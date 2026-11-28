@@ -18,6 +18,7 @@ pub mod asset_build_m1;
 pub(crate) mod asset_build_samples;
 mod asset_dependencies;
 mod atomic_fs;
+mod audio_native;
 mod building_animation_preview;
 mod building_animation_states;
 mod building_motion_timeline;
@@ -314,6 +315,12 @@ pub fn run() {
             read_rw4_material_textures,
             read_rw4_section_detail,
             read_wwise_bank,
+            audio_native::conversion::audio_import,
+            audio_native::authoring::audio_author_bank,
+            audio_native::discovery::audio_read_bank,
+            audio_native::discovery::audio_extract_media,
+            audio_native::discovery::audio_discover,
+            audio_native::writeback::audio_write_package,
             resolve_name,
             resolve_names,
             export,

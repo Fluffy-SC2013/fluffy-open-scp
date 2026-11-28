@@ -954,6 +954,7 @@ dependencies = [
  "flate2",
  "image",
  "rw4",
+ "sc-audio",
  "sc-exporter",
  "sc-properties",
  "sc-registry",
@@ -2935,6 +2936,17 @@ dependencies = [
 [[package]]
 name = "sc-argscript"
 version = "0.12.0"
+
+[[package]]
+name = "sc-audio"
+version = "0.12.0"
+dependencies = [
+ "dbpf",
+ "sc-properties",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
 
 [[package]]
 name = "sc-exporter"

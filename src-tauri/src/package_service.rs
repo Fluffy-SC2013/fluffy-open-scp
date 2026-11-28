@@ -600,6 +600,9 @@ pub struct RasterPreviewData {
 #[serde(rename_all = "camelCase")]
 pub struct LotEditorSession {
     pub tgi: TgiDto,
+    /// Audio declarations and source provenance returned with building source parsing.
+    pub audio_bindings: Vec<sc_audio::references::Binding>,
+    pub audio_sources: Option<crate::audio_native::discovery::DiscoveryReport>,
     pub asset_name: Option<String>,
     /// 完整属性字典（解析产物）。**不序列化**——前端 TS 类型与消费面均无此
     /// 字段，逐响应白抬 JSON 体积（大 property 数十字节→数百 KB 的纯税）。
@@ -2703,8 +2706,22 @@ fn build_lot_editor_session(
         "backend timing: parse+units+LOD {:.1}ms, bake(decode/compose/png) {:.1}ms, total {:.1}ms",
         timing.parse_ms, timing.bake_ms, timing.total_ms
     ));
+    let audio_bindings = sc_audio::references::bindings(&document.properties);
+    let inspect_audio = !audio_bindings.is_empty()
+        || matches!(tgi.group, 0x40E0C000 | 0x40E1C000 | 0x42E1C000 | 0x40E0C700 | 0x40E1C700 | 0x40E0C600 | 0x40E1C600);
+    let audio_sources = if !inspect_audio { None } else {
+        match crate::audio_native::discovery::for_source(manager, package, tgi.clone()) {
+            Ok(report) => Some(report),
+            Err(error) => {
+                diagnostics.push(format!("audio discovery: {}", error.message));
+                None
+            }
+        }
+    };
     Ok(LotEditorSession {
         tgi,
+        audio_bindings,
+        audio_sources,
         asset_name,
         model_key,
         model_lods,

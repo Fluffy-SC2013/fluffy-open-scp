@@ -679,6 +679,8 @@ export interface LotModelLodRef {
 }
 export interface LotEditorSession {
   tgi: Tgi;
+  audioBindings?: import("./audioNative").AudioBinding[];
+  audioSources?: import("./audioNative").AudioDiscovery | null;
   assetName: string | null;
   modelAvailable: boolean;
   modelKey: Tgi | null;
