@@ -7,6 +7,7 @@ use std::ops::Range;
 
 pub mod conditions;
 pub mod macros;
+pub mod rules;
 pub mod source;
 pub mod variables;
 
