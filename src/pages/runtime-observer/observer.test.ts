@@ -25,6 +25,24 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("observer controls", () => {
+  it("shows measured transaction cargo and the sampled component in both languages", async () => {
+    const w = mount(LogStream, { props: { rows: [{
+      channel: "asset.transaction", sequence: 1, phase: "observed", metric: "transactions",
+      unitSlot: 4, unitStamp: 12, role: "creator", transactionSlot: 0, transactionStamp: 8,
+      buildingEntryId: 99, unitEntryId: 88, handlerId: 171, cargo: [{ name: "Mail", amount: 4 }],
+    }] }, global: { plugins: [i18n] } });
+    try {
+      expect(w.text()).toContain("观测到关联事务");
+      expect(w.text()).toContain("载荷 Mail × 4");
+      expect(w.text()).toContain("000000AB");
+      i18n.global.locale.value = "en-US";
+      await flushPromises();
+      expect(w.text()).toContain("Cargo Mail × 4");
+    } finally {
+      i18n.global.locale.value = "zh-CN";
+      w.unmount();
+    }
+  });
   it("switches the building catalog between city and development menus", async () => {
     vi.mocked(runtimeObserver.listProcesses).mockResolvedValue([{ pid: 4, name: "SimCity.exe" }]);
     vi.mocked(runtimeObserver.status).mockResolvedValue(idle);

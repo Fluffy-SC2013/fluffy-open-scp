@@ -560,6 +560,7 @@ onBeforeUnmount(release);
                 :key="`capture-${captureEpoch}`"
                 :rows="status.recent"
                 :target="captureTarget"
+                :skipped-transaction-samples="Number(status.status?.skippedTransactionSamples ?? 0)"
               />
             </TabsContent>
           </div>

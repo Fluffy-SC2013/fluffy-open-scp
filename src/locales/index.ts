@@ -1,4 +1,5 @@
 import { devtoolZh, devtoolEn } from "./devtool";
+import { mechanismsZh, mechanismsEn } from "./mechanisms";
 import { editorPackagesZh, editorPackagesEn } from "./editor-packages";
 import { panelEditorZh, panelEditorEn } from "./panel-editor";
 import { panelRuntimeZh, panelRuntimeEn } from './panel-runtime';
@@ -19,6 +20,7 @@ import { spawnerPanelZh, spawnerPanelEn } from './spawner-panel';
 const messages = {
   "zh-CN": {
     devtool: devtoolZh,
+    mechanisms: mechanismsZh,
     panelEditor: panelEditorZh,
     panelRuntime: panelRuntimeZh,
     panelMetrics: panelMetrics['zh-CN'],
@@ -121,7 +123,19 @@ const messages = {
       vehicleSampling: "汇总所有匹配实例的停车库存。增加和减少来自相邻采样的净变化，逐车进出需用送达事务确认。",
       vehicleIncrease: "实例 {slot} / {stamp}  库存增加 {count} 辆  {before} → {after}",
       vehicleDecrease: "实例 {slot} / {stamp}  库存减少 {count} 辆  {before} → {after}",
-      filter: { all: "全部", vehicles: "车辆", workers: "劳工", tourists: "游客", lighting: "夜间灯光", utilities: "城市服务", commerce: "零售", economy: "收支", residence: "住宅", education: "教育", visitors: "访客", trees: "绿化" },
+      filter: { all: "全部", vehicles: "车辆", workers: "劳工", tourists: "游客", lighting: "夜间灯光", utilities: "城市服务", commerce: "零售", economy: "收支", residence: "住宅", education: "教育", visitors: "访客", trees: "绿化", transactions: "运输事务", localBins: "其他本地资源" },
+      transactionReading: "{role}实例 {slot} / {stamp} · 事务 {tx} / {generation} · handler 0x{handler}",
+      creator: "创建方",
+      transactionCargo: " · 载荷 {cargo}",
+      transactionSkipped: "有 {count} 次采样未取得稳定的事务读数，期间的短途活动可能遗漏。",
+      sourceUnit: "来源方",
+      transactionPhase: { observed: "观测到关联事务", changed: "事务字段变化", unobserved: "不再观测到关联" },
+      netChange: " · 净变化 {amount}",
+      buildEntry: "构建宿主 ID",
+      sampleEntry: "实测 Unit 条目 ID",
+      sampleResource: "资源 ID",
+      sampleSource: "采样来源",
+      staticExample: "同资源的脚本用例（静态）",
       lightingHint: "窗灯比例来自内景控制器。最终画面还受昼夜系数、材质和随机亮度影响。",
       lightReading: "目标 {target}% · 当前 {actual}% · 完好度 {intact}%",
       missingController: "无控制器读数",
@@ -2884,6 +2898,7 @@ const messages = {
   },
   "en-US": {
     devtool: devtoolEn,
+    mechanisms: mechanismsEn,
     panelEditor: panelEditorEn,
     panelRuntime: panelRuntimeEn,
     panelMetrics: panelMetrics['en-US'],
@@ -2986,7 +3001,19 @@ const messages = {
       vehicleSampling: "Parking inventory across matched instances. Additions and removals are net changes between samples. Individual arrivals and departures require transaction evidence.",
       vehicleIncrease: "Instance {slot} / {stamp}  Inventory +{count}  {before} → {after}",
       vehicleDecrease: "Instance {slot} / {stamp}  Inventory −{count}  {before} → {after}",
-      filter: { all: "All", vehicles: "Vehicles", workers: "Workers", tourists: "Tourists", lighting: "Night lighting", utilities: "City services", commerce: "Retail", economy: "Accounts", residence: "Residence", education: "Education", visitors: "Visitors", trees: "Trees" },
+      filter: { all: "All", vehicles: "Vehicles", workers: "Workers", tourists: "Tourists", lighting: "Night lighting", utilities: "City services", commerce: "Retail", economy: "Accounts", residence: "Residence", education: "Education", visitors: "Visitors", trees: "Trees", transactions: "Transport transactions", localBins: "Other local resources" },
+      transactionReading: "{role} instance {slot} / {stamp} · Transaction {tx} / {generation} · Handler 0x{handler}",
+      creator: "Creator",
+      transactionCargo: " · Cargo {cargo}",
+      transactionSkipped: "Transaction readings were unavailable for {count} samples. Short trips may have been missed.",
+      sourceUnit: "Source",
+      transactionPhase: { observed: "Association observed", changed: "Transaction fields changed", unobserved: "Association no longer observed" },
+      netChange: " · net change {amount}",
+      buildEntry: "Build host ID",
+      sampleEntry: "Sampled unit entry ID",
+      sampleResource: "Resource ID",
+      sampleSource: "Reading source",
+      staticExample: "Script example using this resource (static)",
       lightingHint: "The window fractions come from the interiors controller. The rendered result also depends on day/night blending, materials and random variation.",
       lightReading: "Target {target}% · Current {actual}% · Intact {intact}%",
       missingController: "No controller reading",
