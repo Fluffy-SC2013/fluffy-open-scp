@@ -5,8 +5,10 @@
 
 use std::ops::Range;
 
+pub mod conditions;
 pub mod macros;
 pub mod source;
+pub mod variables;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Kind {

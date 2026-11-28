@@ -61,19 +61,19 @@ fn unfinished_input_points_to_the_opening() {
 #[test]
 fn inactive_or_recursive_input_cannot_emit_spurious_commands() {
     let mut called = false;
-    for input in [
-        "if false\nemit wrong\nendif",
-        "define M()\ncreate M()\nenddef\ncreate M()",
+    for (input, recursive) in [
+        ("if false\nemit wrong\nendif", false),
+        ("define M()\ncreate M()\nenddef\ncreate M()", true),
     ] {
-        let err = parse_source(input, |_, _| {
+        let result = parse_source(input, |_, _| {
             called = true;
             Ok::<_, ()>(())
-        })
-        .unwrap_err();
-        assert!(matches!(
-            err.cause,
-            Cause::UnsupportedDirective(_) | Cause::ExpansionLimit
-        ));
+        });
+        if recursive {
+            assert_eq!(result.unwrap_err().cause, Cause::ExpansionLimit);
+        } else {
+            result.unwrap();
+        }
     }
     assert!(!called);
 }
