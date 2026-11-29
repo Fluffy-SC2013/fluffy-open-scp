@@ -10,7 +10,7 @@
 //! 3. `CameraEyeConstraints`（RVA 0x393530）按 `PlayArea` 内外选择地面采样，
 //!    界外走 `PointSampleHeightInRegion`，承担防穿地，不能整段禁用。
 //!
-//! 关键结论：第 2 层是**绝对坐标**常量，与 `PlayArea` 大小无关。默认城市盒
+//! 开发版结论：第 2 层是**绝对坐标**常量，与 `PlayArea` 大小无关。默认城市盒
 //! 半边长正好 1024，所以它看起来“和边界重合”；一旦把 `PlayArea` 扩到 1024
 //! 以外，镜头反而被钉在 ±1020，比原边界还短 4 m。因此“扩 citybox 顺手解锁
 //! 镜头”不仅无效，还会让可移动范围变小。
@@ -22,10 +22,16 @@
 use crate::play_area::PlayArea;
 use serde::Serialize;
 
-/// 零售相对移动分支的绝对 XY 上限（米）。
-pub const RETAIL_ABSOLUTE_XY_LIMIT: f32 = 1024.0;
+/// 开发版相对移动分支的绝对 XY 上限（米）。
+pub const DEV_ABSOLUTE_XY_LIMIT: f32 = 1024.0;
 /// 越界后写入的夹取值（米）。
-pub const RETAIL_RELATIVE_CLAMP: f32 = 1020.0;
+pub const DEV_RELATIVE_CLAMP: f32 = 1020.0;
+
+// Kept for source compatibility with consumers of the earlier, mislabelled profile.
+#[deprecated(note = "use DEV_ABSOLUTE_XY_LIMIT for the PDB profile")]
+pub const RETAIL_ABSOLUTE_XY_LIMIT: f32 = DEV_ABSOLUTE_XY_LIMIT;
+#[deprecated(note = "use DEV_RELATIVE_CLAMP for the PDB profile")]
+pub const RETAIL_RELATIVE_CLAMP: f32 = DEV_RELATIVE_CLAMP;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,10 +78,11 @@ pub struct CameraConstraintProfile {
     pub mode: CameraMode,
     /// 城市局部坐标下的逻辑范围。
     pub play_area: PlayArea,
-    /// `None` = 已替换为自由边界；零售城市控制器为 `Some(1024)`。
+    /// `None` = 已替换为自由边界；开发版城市控制器为 `Some(1024)`。
     pub absolute_xy_limit: Option<f32>,
-    /// 越界后写入的夹取值（零售 1020）。
+    /// 越界后写入的夹取值（开发版 1020）。
     pub relative_move_clamp: f32,
+    pub glide_scale: f32,
     /// 是否仍保留防穿地采样（应恒为 true；仅作审计记录）。
     pub preserves_ground_sample: bool,
 }
@@ -83,19 +90,28 @@ pub struct CameraConstraintProfile {
 impl CameraConstraintProfile {
     pub fn retail_city(play_area: PlayArea) -> Self {
         Self {
+            absolute_xy_limit: None,
+            glide_scale: 0.996,
+            ..Self::dev_pdb_city(play_area)
+        }
+    }
+
+    pub fn dev_pdb_city(play_area: PlayArea) -> Self {
+        Self {
             mode: CameraMode::City,
             play_area,
-            absolute_xy_limit: Some(RETAIL_ABSOLUTE_XY_LIMIT),
-            relative_move_clamp: RETAIL_RELATIVE_CLAMP,
+            absolute_xy_limit: Some(DEV_ABSOLUTE_XY_LIMIT),
+            relative_move_clamp: DEV_RELATIVE_CLAMP,
+            glide_scale: 1.0,
             preserves_ground_sample: true,
         }
     }
 
-    /// `regionedit` 与城市控制器共用同一 clamp 链，仅渲染后处理不同。
+    /// Legacy region-edit estimate based on the developer controller; retail Region uses a separate vtable.
     pub fn retail_region_edit(play_area: PlayArea) -> Self {
         Self {
             mode: CameraMode::RegionEdit,
-            ..Self::retail_city(play_area)
+            ..Self::dev_pdb_city(play_area)
         }
     }
 
@@ -105,17 +121,17 @@ impl CameraConstraintProfile {
         let half = self.play_area.half_extent();
         match self.absolute_xy_limit {
             Some(limit) => [half[0].min(limit), half[1].min(limit)],
-            None => half,
+            None => half.map(|v| v * self.glide_scale),
         }
     }
 
-    /// 绝对层造成的额外内缩（`limit - clamp`，零售 4 m）。第 2 层触发时，
+    /// 零售 Glide 返回 X 半幅的 0.4%；开发版返回绝对层造成的额外内缩（`limit - clamp`，开发版 4 m）。第 2 层触发时，
     /// 目标会被写到 `±clamp`，因此可用上界实际是 `limit` 而不是 `clamp`，
     /// 但“刚好到边”的目标会被拉回 `clamp`。
     pub fn absolute_inset(&self) -> f32 {
         match self.absolute_xy_limit {
             Some(limit) => (limit - self.relative_move_clamp).max(0.0),
-            None => 0.0,
+            None => self.play_area.half_extent()[0] * (1.0 - self.glide_scale),
         }
     }
 
@@ -123,8 +139,20 @@ impl CameraConstraintProfile {
     pub fn evaluate(&self, target: [f32; 3], relative_move: bool) -> CameraTrace {
         let mut layers = Vec::new();
         let [mut x, mut y, mut z] = target;
-        let min = self.play_area.min_xy;
-        let max = self.play_area.max_xy;
+        let inset = |lo: f32, hi: f32| {
+            if self.glide_scale == 1.0 {
+                return [lo, hi];
+            }
+            let mid = (lo + hi) * 0.5;
+            [
+                mid + (lo - mid) * self.glide_scale,
+                mid + (hi - mid) * self.glide_scale,
+            ]
+        };
+        let [xmin, xmax] = inset(self.play_area.min_xy[0], self.play_area.max_xy[0]);
+        let [ymin, ymax] = inset(self.play_area.min_xy[1], self.play_area.max_xy[1]);
+        let min = [xmin, ymin];
+        let max = [xmax, ymax];
         if x < min[0] {
             x = min[0];
             layers.push(ClampLayer::PlayAreaX);
@@ -139,7 +167,8 @@ impl CameraConstraintProfile {
             y = max[1];
             layers.push(ClampLayer::PlayAreaY);
         }
-        if let Some(zr) = self.play_area.z {
+        if let Some([lo, hi]) = self.play_area.z {
+            let zr = inset(lo, hi);
             if z < zr[0] {
                 z = zr[0];
                 layers.push(ClampLayer::PlayAreaZ);
@@ -181,10 +210,11 @@ impl CameraConstraintProfile {
         let current = self.reachable_half_extent();
         let mut steps = Vec::new();
         let half = self.play_area.half_extent();
-        if half[0].min(half[1]) + 1e-4 < target_half {
+        let required_half = target_half / self.glide_scale;
+        if half[0].min(half[1]) + 1e-4 < required_half {
             steps.push(UnlockStep::ExpandPlayArea {
                 from_half: half[0].min(half[1]),
-                to_half: target_half,
+                to_half: required_half,
             });
         }
         match self.absolute_xy_limit {
@@ -244,8 +274,39 @@ mod tests {
     }
 
     #[test]
-    fn retail_box_edge_is_pulled_back_to_1020() {
-        let profile = CameraConstraintProfile::retail_city(area(1024.0));
+    fn glide_scales_both_axes_for_expanded_cities() {
+        for half in [1024.0, 2048.0, 4096.0] {
+            let profile = CameraConstraintProfile::retail_city(area(half));
+            assert_eq!(
+                profile.evaluate([half, -half, 10.0], true).final_target,
+                [half * 0.996, -half * 0.996, 10.0]
+            );
+        }
+    }
+    #[test]
+    fn glide_insets_about_each_axis_midpoint_including_z() {
+        let profile = CameraConstraintProfile::retail_city(PlayArea::city_box(
+            [128.0, 256.0],
+            1024.0,
+            Some([0.0, 300.0]),
+            [128; 2],
+        ));
+        let expected = [
+            128.0 - 1024.0 * 0.996,
+            256.0 + 1024.0 * 0.996,
+            150.0 + 150.0 * 0.996,
+        ];
+        assert_eq!(
+            profile
+                .evaluate([-2000.0, 3000.0, 600.0], false)
+                .final_target,
+            expected
+        );
+    }
+
+    #[test]
+    fn dev_box_edge_is_pulled_back_to_1020() {
+        let profile = CameraConstraintProfile::dev_pdb_city(area(1024.0));
         // 目标正好在盒边：第 1 层不动，第 2 层把它写成 1020。
         let at_edge = profile.evaluate([1024.0, 0.0, 5.0], true);
         assert_eq!(at_edge.after_play_area[0], 1024.0);
@@ -256,8 +317,8 @@ mod tests {
 
     #[test]
     fn expanding_play_area_does_not_widen_camera() {
-        let retail = CameraConstraintProfile::retail_city(area(1024.0));
-        let expanded = CameraConstraintProfile::retail_city(area(2048.0));
+        let retail = CameraConstraintProfile::dev_pdb_city(area(1024.0));
+        let expanded = CameraConstraintProfile::dev_pdb_city(area(2048.0));
         assert_eq!(retail.reachable_half_extent(), [1024.0, 1024.0]);
         // 第二层仍压到 1024：扩盒后有效半幅没有增加。
         assert_eq!(expanded.reachable_half_extent(), [1024.0, 1024.0]);
@@ -272,7 +333,7 @@ mod tests {
 
     #[test]
     fn play_area_clamp_applies_without_relative_move() {
-        let profile = CameraConstraintProfile::retail_city(area(1024.0));
+        let profile = CameraConstraintProfile::dev_pdb_city(area(1024.0));
         let trace = profile.evaluate([2048.0, -2048.0, 0.0], false);
         assert_eq!(trace.final_target[0], 1024.0);
         assert_eq!(trace.final_target[1], -1024.0);
@@ -284,12 +345,12 @@ mod tests {
 
     #[test]
     fn z_unknown_does_not_fake_a_clamp() {
-        let profile = CameraConstraintProfile::retail_city(area(1024.0));
+        let profile = CameraConstraintProfile::dev_pdb_city(area(1024.0));
         let trace = profile.evaluate([0.0, 0.0, 1.0e6], false);
         assert_eq!(trace.final_target[2], 1.0e6);
         assert!(!trace.layers.contains(&ClampLayer::PlayAreaZ));
 
-        let with_z = CameraConstraintProfile::retail_city(PlayArea::city_box(
+        let with_z = CameraConstraintProfile::dev_pdb_city(PlayArea::city_box(
             [0.0, 0.0],
             1024.0,
             Some([0.0, 300.0]),
@@ -302,7 +363,7 @@ mod tests {
 
     #[test]
     fn unlock_plan_requires_both_layers() {
-        let profile = CameraConstraintProfile::retail_city(area(1024.0));
+        let profile = CameraConstraintProfile::dev_pdb_city(area(1024.0));
         let plan = profile.plan_unlock(2048.0);
         assert!(!plan.ready, "静态方案不得宣称已解锁");
         assert!(
@@ -324,7 +385,7 @@ mod tests {
 
     #[test]
     fn expanding_by_only_4m_still_needs_limit_change() {
-        let profile = CameraConstraintProfile::retail_city(area(1028.0));
+        let profile = CameraConstraintProfile::dev_pdb_city(area(1028.0));
         let plan = profile.plan_unlock(1028.0);
         assert!(
             plan.steps

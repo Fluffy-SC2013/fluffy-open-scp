@@ -5,7 +5,7 @@ mod retail;
 mod water_bounds;
 
 pub use retail::{
-    RegionBuildReport, RegionLocale, RetailSources, build_coastal_region, verify_coastal_region,
+    RegionBuildReport, RegionLocale, RetailSources, build_coastal_region, coastal_ui_registries, verify_coastal_region,
 };
 
 use crate::region_state::StateCurve;

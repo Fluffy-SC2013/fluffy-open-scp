@@ -320,6 +320,17 @@ fn decode_state(raw: &[u8]) -> Result<RegionState, String> {
     read_state(&super::bootstrap::decompress(raw)?)
 }
 
+const WIND_MAP: u32 = 0x5b9db0f3;
+
+fn expand_wind(values: &[i32], side: usize) -> Result<Vec<i32>, String> {
+    if side != 128 || values.len() != side * side || !values.iter().any(|&v| v > 0) {
+        return Err("Invalid Cape Trinity city wind field".into());
+    }
+    Ok((0..ECO_SIDE * ECO_SIDE)
+        .map(|i| values[(i / ECO_SIDE * side / ECO_SIDE) * side + i % ECO_SIDE * side / ECO_SIDE])
+        .collect())
+}
+
 fn state_entry(
     source: &[u8],
     target: ResourceId,
@@ -333,6 +344,7 @@ fn state_entry(
     let mut expected_resources = HashSet::from(RESOURCE_MAPS);
     for map in &mut state.maps {
         if city {
+            let donor_side = map.size;
             map.size = ECO_SIDE;
             let stock_default = match map.id {
                 // Donor city land-use baselines and resource mirror maps.
@@ -342,6 +354,7 @@ fn state_entry(
                 _ => 0,
             };
             map.values = match map.id {
+                WIND_MAP => expand_wind(&map.values, donor_side)?,
                 0x6f9f6ab3 => generated.ground.clone(),
                 0xab4a0ea0 => generated.water_depth.clone(),
                 _ => vec![stock_default; ECO_SIDE * ECO_SIDE],
@@ -358,7 +371,7 @@ fn state_entry(
     }
     Ok(OverlayEntry::new(
         target,
-        super::bootstrap::encode(&source, generated, &state)?,
+        super::bootstrap::encode(&source, generated, &state, city)?,
     ))
 }
 
@@ -462,9 +475,10 @@ fn template_entries(
     Ok(entries)
 }
 
-fn ui_entries(
-    sources: &RetailSources<'_>,
-    generated: &CoastalRegion,
+/// Extend the effective launcher and game registries, including local UI overlays.
+pub fn coastal_ui_registries(
+    launcher: &Package,
+    game_ui: &Package,
 ) -> Result<Vec<OverlayEntry>, String> {
     let localized =
         LOCAL_TEXT_KEYS.map(|name| format!("{TEMPLATE}.json!0x{:08x}", fnv1_lower(name)));
@@ -473,7 +487,7 @@ fn ui_entries(
         r#"{TEMPLATE}:{{Enabled:1,regionName:"{region_name}",regionDescription:"{region_description}",regionLoadingImage:"{TEMPLATE}_LoadingBackDrop.png",labels:{{}},cities:{{{SITE}:{{cityName:"{city_name}",cityDescription:"{city_description}",percentageBuildable:"50",residentialDesirability:"3",wind:"3",water:"3",coal:"3",rawOre:"3",crudeOil:"3",tornadoes:"0",earthquakes:"0",rail:"false",shipping:"false",resources:[]}}}}}},"#,
     );
     let mut entries = Vec::new();
-    for (source, instance) in [(sources.app, 0x696447ea), (sources.game, 0x7ccc548c)] {
+    for (source, instance) in [(launcher, 0x696447ea), (game_ui, 0x7ccc548c)] {
         let resource = id(0x67771f5c, 0x40464200, instance);
         let bytes = read(source, resource)?;
         let source = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
@@ -490,6 +504,14 @@ fn ui_entries(
         entries.push(OverlayEntry::new(resource, result.into_bytes()));
     }
 
+    Ok(entries)
+}
+
+fn ui_entries(
+    sources: &RetailSources<'_>,
+    generated: &CoastalRegion,
+) -> Result<Vec<OverlayEntry>, String> {
+    let mut entries = coastal_ui_registries(sources.app, sources.game)?;
     let labels = match sources.language {
         RegionLocale::EnUs => [
             "Half Coast",
@@ -695,13 +717,18 @@ pub fn verify_coastal_region(
         if binding.sites.len() != 2
             || state.environment != environment
             || state.maps.iter().any(|m| m.size != size)
-            || !state.units.is_empty()
+            || !super::bootstrap::valid_starters(&state, site != "0")
             || state.version != 17
             || !super::bootstrap::has_highway(&state, &generated.highway)
         {
             return Err(format!("Invalid state bindings or highway at site {site}"));
         }
         if site != "0" {
+            if !state.maps.iter().any(|m| {
+                m.id == WIND_MAP && m.values.len() == size * size && m.values.iter().any(|&v| v > 0)
+            }) {
+                return Err("City wind field is missing or empty".into());
+            }
             for id in RESOURCE_MAPS {
                 if !state
                     .maps

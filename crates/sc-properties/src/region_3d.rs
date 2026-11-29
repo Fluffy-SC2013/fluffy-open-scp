@@ -666,7 +666,7 @@ pub fn region_visible_size(package: &dbpf::Package, group: u32) -> f32 {
 fn validated_visible_size(value: Option<i32>) -> i32 {
     // Current mesh chunks are 2048m. Only accept supported aligned extents.
     value
-        .filter(|v| (2048..=32768).contains(v) && v % 4096 == 0)
+        .filter(|v| (4096..=32768).contains(v) && v % 4096 == 0)
         .unwrap_or(32768)
 }
 
@@ -706,8 +706,8 @@ mod visible_bounds_tests {
 
     #[test]
     fn shipped_region_extents_map_to_safe_centered_source_windows() {
-        for side in [8192, 16384, 32768] {
-            let side = validated_visible_size(Some(side));
+        for side in [4096, 8192, 16384, 32768] {
+            assert_eq!(validated_visible_size(Some(side)), side);
             let first = (32768 - side) / 16; // source 8m pixels at -side/2
             let last = first + side / 8 - 1;
             assert!(first >= 0 && last < 4096);
@@ -717,7 +717,7 @@ mod visible_bounds_tests {
 
     #[test]
     fn malformed_or_missing_extent_preserves_the_full_field() {
-        for value in [None, Some(0), Some(-8192), Some(65536), Some(8193)] {
+        for value in [None, Some(0), Some(-8192), Some(2048), Some(65536), Some(8193)] {
             assert_eq!(validated_visible_size(value), 32768);
         }
     }

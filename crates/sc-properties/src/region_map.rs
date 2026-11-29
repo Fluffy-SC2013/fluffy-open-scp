@@ -6,7 +6,7 @@
 //!   排布全游戏唯一（`SHARED_TILE_GRID`，RT0/RT1 槽位集合一致实证）；
 //! - 水位面为全游戏统一常量 4928 raw（-870 m，引擎实证，§5）；
 //! - ED（0x03E421ED，128² u32）为独立槽位的地面场金字塔：
-//!   b0=植被密度+路网、b1=草量（草地着色）、b2=材质权重。
+//!   b0=地下水、b1=森林、b2=土壤。
 use std::collections::HashMap;
 
 use image::{Rgb, RgbImage};
@@ -254,7 +254,7 @@ pub struct RegionRender {
     pub height: u32,
     /// 裁剪框的世界坐标（左上角）。
     pub origin_world: (f32, f32),
-    /// 每米对应的像素数（恒 1/8）。
+    /// 每像素的世界长度（8 米）。
     pub meters_per_pixel: f32,
     pub water_plane: i32,
     pub desert: bool,
@@ -263,18 +263,9 @@ pub struct RegionRender {
     pub plots: Vec<(f32, f32)>,
     /// 资源画刷：目标 map 名 + 各 stamp 世界坐标。
     pub brushes: Vec<(String, Vec<(f32, f32)>)>,
-    /// 资源分布图层（kind, RGBA PNG）——游戏数据视图同款等值线色带，
+    /// 城市 EGB 资源图层（kind, RGBA PNG），透明度表示资源量，
     /// 尺寸 = 裁剪框 1/2（前端按裁剪框尺寸放大显示）。
     pub resource_layers: Vec<(String, Vec<u8>)>,
-}
-
-fn fnv1(s: &str) -> u32 {
-    let mut h: u32 = 0x811C_9DC5;
-    for b in s.bytes() {
-        h = h.wrapping_mul(0x0100_0193);
-        h ^= b as u32;
-    }
-    h
 }
 
 /// 枚举包内全部区域（F0 tile 计数 = 341 的组），附 UI id 与城市地块数。
@@ -476,58 +467,35 @@ pub fn render_region_png(
             }
         }
     }
-    // ED 场（草量）：全游戏共享网格，直接取该区域数据
-    let eg = &SHARED_ED_GRID;
-    let mut ed0 = vec![0u8; w * w];
-    let mut ed1 = vec![0u8; w * w];
-    {
-        let mut tmp0 = vec![0u8; w * w];
-        let mut tmp1 = vec![0u8; w * w];
-        for (ty, row) in eg.iter().enumerate() {
-            for (tx, inst) in row.iter().enumerate() {
-                let Some(px) = ed_tile(package, group, *inst) else {
-                    continue;
-                };
-                for y in 0..128 {
-                    for x in 0..128 {
-                        let v = px[y * 128 + x];
-                        let k = (ty * 128 + y) * 2048 + tx * 128 + x;
-                        tmp0[k] = (v & 0xFF) as u8;
-                        tmp1[k] = ((v >> 8) & 0xFF) as u8;
-                    }
-                }
-            }
-        }
-        // 最近邻上采样 ×2
-        for y in 0..w {
-            for x in 0..w {
-                let k = (y / 2) * 2048 + (x / 2);
-                ed0[y * w + x] = tmp0[k];
-                ed1[y * w + x] = tmp1[k];
-            }
-        }
-    }
-    let _ = &mut ed0;
-
+    let channels = crate::region_3d::assembled_ed(package, group);
+    let ground = |x: usize, y: usize| -> (f32, f32) {
+        let Some((water, forest, soil)) = &channels else {
+            return (0.0, 0.0);
+        };
+        let i = y / 2 * 2048 + x / 2;
+        (
+            (f32::from(water[i]) * f32::from(soil[i])).sqrt() / 255.0,
+            f32::from(forest[i]) / 255.0,
+        )
+    };
     let plots = plot_positions(package, group);
     let brushes = resource_brushes(package, group);
     let sea =
         water_override.unwrap_or_else(|| region_water_level(package, group).unwrap_or(WATER_LEVEL));
 
-    // 荒漠判定：land 均值 b1
-    let mut b1_sum = 0f64;
-    let mut b1_n = 0f64;
+    // 荒漠元数据使用陆地草量均值
+    let mut grass_sum = 0f64;
+    let mut land_n = 0f64;
     for y in (0..w).step_by(4) {
         for x in (0..w).step_by(4) {
             let h = hgt[y * w + x];
             if h > (sea + 100) as u16 && h != 0 {
-                b1_sum += f64::from(ed1[y * w + x]);
-                b1_n += 1.0;
+                grass_sum += f64::from(ground(x, y).0);
+                land_n += 1.0;
             }
         }
     }
-    let mean_b1 = if b1_n > 0.0 { b1_sum / b1_n } else { 0.0 };
-    let desert = mean_b1 < 20.0;
+    let desert = channels.is_some() && land_n > 0.0 && grass_sum / land_n < 20.0 / 255.0;
     // 裁剪：地块包围盒 + 2560m
     let mut x0c = w;
     let mut x1c = 0usize;
@@ -588,13 +556,8 @@ pub fn render_region_png(
                 g = 140.0 - 60.0 * d;
                 b = 190.0 - 60.0 * d;
             } else {
-                let grass = ed1[y * w + x];
-                let grass_k = if desert {
-                    0.0
-                } else {
-                    (grass as f32 / 120.0).clamp(0.0, 1.0)
-                };
-                let slope = ((dx * dx + dy * dy) as f32).sqrt() / 60.0;
+                let (grass_k, forest) = ground(x, y);
+                let slope = (dx as f32).hypot(dy as f32) / 60.0;
                 let slope_k = (slope / 1.6).clamp(0.0, 1.0);
                 let g_amt = (grass_k * (1.0 - slope_k * 0.85)).clamp(0.0, 1.0);
                 if rel < 350 {
@@ -610,17 +573,9 @@ pub fn render_region_png(
                     g = rock_g + (160.0 - rock_g) * g_amt;
                     b = rock_b + (70.0 - rock_b) * g_amt;
                 }
-                if !desert && (100..=120).contains(&ed0[y * w + x]) {
-                    let d = 1.0 - (ed0[y * w + x] as f32 - 100.0) / 20.0;
-                    r *= 1.0 - 0.5 * d;
-                    g *= 1.0 - 0.1 * d;
-                    b *= 1.0 - 0.5 * d;
-                }
-                if ed0[y * w + x] == 15 {
-                    r = 130.0;
-                    g = 122.0;
-                    b = 112.0;
-                }
+                r *= 1.0 - 0.5 * forest;
+                g *= 1.0 - 0.1 * forest;
+                b *= 1.0 - 0.5 * forest;
                 let shade = 0.45 + 0.55 * light;
                 r *= shade;
                 g *= shade;
@@ -634,29 +589,30 @@ pub fn render_region_png(
         }
     }
 
-    // 区域路网：ED b0==0（陆地=道路，水面=桥梁段），ED 16m/格 → 渲染 8m/px 邻近放大。
-    // void 格（h==0）排除——未雕刻区的 b0 噪点会在外海呈现散点假象。
-    // 地块框与资源环不再烘焙进 PNG——由前端 SVG 覆盖层绘制（可逐层开关）。
-    for y in y0c..y1c {
-        for x in x0c..x1c {
-            if ed0[y * w + x] == 0 && hgt[y * w + x] != 0 {
-                img.put_pixel((x - x0c) as u32, (y - y0c) as u32, Rgb([60, 58, 56]));
-            }
-        }
-    }
-
     let mut png = Vec::new();
     image::DynamicImage::ImageRgb8(img)
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
     let origin_world = (x0c as f32 * CELL - HALF, y0c as f32 * CELL - HALF);
-    let resource_layers = synthesize_resource_layers(
-        &brushes,
-        &plots,
-        origin_world,
-        (x1c - x0c) as f32 * CELL,
-        (y1c - y0c) as f32 * CELL,
-        group,
-    );
+    let companion = package.path().with_file_name("SimCityDataEP1.package");
+    let resource_layers = if companion.try_exists()? {
+        let ep1 = dbpf::Package::open(companion)?;
+        if crate::region_bootstrap::catalog(&ep1)?
+            .iter()
+            .any(|entry| entry.region == group)
+        {
+            let layers = crate::region_bootstrap::load(package, &ep1, group)?;
+            render_city_resources(
+                &layers.sources,
+                origin_world,
+                (x1c - x0c).div_ceil(2),
+                (y1c - y0c).div_ceil(2),
+            )?
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
     Ok(RegionRender {
         png,
         width: (x1c - x0c) as u32,
@@ -673,190 +629,91 @@ pub fn render_region_png(
     })
 }
 
-/// 资源 kind 基色（数据视图色带锚点，与前端 RESOURCE_COLORS 对应）。
-fn resource_base_color(kind_lower: &str) -> [u8; 3] {
-    match kind_lower {
-        "coal" => [90, 82, 74],
-        "oil" => [58, 54, 50],
-        "ore" => [196, 88, 34],
-        "watertable" => [47, 110, 200],
-        "soil" => [160, 106, 59],
-        "forest" => [46, 140, 62],
-        "desirability" => [200, 80, 80],
-        "desirabilitytwo" => [150, 86, 178],
-        "radiation" => [58, 190, 88],
-        "groundpollution" => [156, 62, 190],
-        _ => [200, 60, 200],
+/// Draw measured bootstrap cells on the same 16 m lattice as the static map view.
+fn render_city_resources(
+    sources: &[crate::region_state::StateSource],
+    origin: (f32, f32),
+    width: usize,
+    height: usize,
+) -> image::ImageResult<Vec<(String, Vec<u8>)>> {
+    let mut layers = Vec::new();
+    for (id, name, rgb) in [
+        (0xD779C976, "coal", [90, 82, 74]),
+        (0xD74AF22B, "ore", [196, 88, 34]),
+        (0x76D10FF2, "oil", [58, 54, 50]),
+        (0x0F92DC56, "waterTable", [47, 110, 200]),
+        (0x1D52BE3E, "forest", [46, 140, 62]),
+        (0x28F896A4, "soil", [160, 106, 59]),
+    ] {
+        let mut img = image::RgbaImage::new(width as u32, height as u32);
+        let mut found = false;
+        for city in sources {
+            let Some([x0, y0, x1, y1]) = city.bounds else {
+                continue;
+            };
+            let Some(map) = city.maps.iter().find(|m| m.id == id) else {
+                continue;
+            };
+            found = true;
+            let limit =
+                |v: f32, start: f32, n: usize| (((v - start) / 16.0).ceil() as usize).min(n);
+            for y in limit(y0, origin.1, height)..limit(y1, origin.1, height) {
+                let row =
+                    ((origin.1 + y as f32 * 16.0 - y0) / (y1 - y0) * map.size as f32) as usize;
+                for x in limit(x0, origin.0, width)..limit(x1, origin.0, width) {
+                    let col =
+                        ((origin.0 + x as f32 * 16.0 - x0) / (x1 - x0) * map.size as f32) as usize;
+                    let value = map.values[row * map.size + col].clamp(0, 65535);
+                    img.put_pixel(
+                        x as u32,
+                        y as u32,
+                        image::Rgba([
+                            rgb[0],
+                            rgb[1],
+                            rgb[2],
+                            ((value * 255 + 32767) / 65535) as u8,
+                        ]),
+                    );
+                }
+            }
+        }
+        if found {
+            let mut png = Vec::new();
+            image::DynamicImage::ImageRgba8(img)
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
+            layers.push((name.to_owned(), png));
+        }
     }
+    Ok(layers)
 }
 
-/// 确定性二维值噪声（hash 格点 + smoothstep 插值，两倍频）。
-fn value_noise(x: f32, y: f32, seed: u32) -> f32 {
-    fn hash(ix: i32, iy: i32, seed: u32) -> f32 {
-        let mut h = (ix as u32).wrapping_mul(0x27D4EB2D)
-            ^ (iy as u32).wrapping_mul(0x165667B1)
-            ^ seed.wrapping_mul(0x9E3779B9);
-        h ^= h >> 15;
-        h = h.wrapping_mul(0x85EBCA6B);
-        h ^= h >> 13;
-        (h & 0xFFFF) as f32 / 65535.0
-    }
-    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
-    let octave = |fx: f32, fy: f32, s: u32| -> f32 {
-        let ix = fx.floor() as i32;
-        let iy = fy.floor() as i32;
-        let tx = smooth(fx - fx.floor());
-        let ty = smooth(fy - fy.floor());
-        hash(ix, iy, s) * (1.0 - tx) * (1.0 - ty)
-            + hash(ix + 1, iy, s) * tx * (1.0 - ty)
-            + hash(ix, iy + 1, s) * (1.0 - tx) * ty
-            + hash(ix + 1, iy + 1, s) * tx * ty
+#[cfg(test)]
+#[test]
+fn preview_resource_cells_preserve_location_and_missing_layers() {
+    use crate::region_state::{StateMap, StateSource};
+    let city = StateSource {
+        site: "1".into(),
+        origin: [16.0; 2],
+        bounds: Some([0.0, 0.0, 32.0, 32.0]),
+        maps: vec![StateMap {
+            id: 0xD779C976,
+            size: 2,
+            values: vec![0, 65535, 32768, 0],
+        }],
+        curves: vec![],
     };
-    0.65 * octave(x, y, seed) + 0.35 * octave(x * 2.3 + 11.0, y * 2.3 + 7.0, seed ^ 0x5F356495)
-}
-
-/// 合成资源分布图层：128² 场 → 双线性放大 → 四级色带（对齐游戏数据视图观感）。
-/// 场源 = 画刷 stamp（数据驱动中心）+ 每城市地块的确定性伴生矿藏
-/// （地块序号 hash 决定资源种类/强度/偏移——游戏里每城都有多种资源）。
-/// 尺寸 = 裁剪框的 1/2（前端放大显示）。
-fn synthesize_resource_layers(
-    brushes: &[(String, Vec<(f32, f32)>)],
-    plots: &[(f32, f32)],
-    origin_world: (f32, f32),
-    crop_w_m: f32,
-    crop_h_m: f32,
-    group: u32,
-) -> Vec<(String, Vec<u8>)> {
-    const CELL_M: f32 = 256.0; // 与引擎 typed map 同分辨率语义：128 格覆盖区域
-    const STAMP_R_M: f32 = 1400.0; // 画刷 stamp 斑块半径（外带）
-    const PLOT_R_BASE_M: f32 = 700.0; // 地块伴生矿藏基础半径
-    let gw = ((crop_w_m / CELL_M).ceil() as usize).max(2);
-    let gh = ((crop_h_m / CELL_M).ceil() as usize).max(2);
-    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for (name, stamps) in brushes {
-        let kind = name
-            .strip_suffix("EcoMapBrushes")
-            .unwrap_or(name)
-            .to_string();
-        let kind_lower = kind.to_lowercase();
-        if stamps.is_empty() || !seen.insert(kind_lower.clone()) {
-            continue;
-        }
-        let seed = group ^ fnv1(&kind);
-        let base = resource_base_color(&kind_lower);
-        // 场源：stamp（强）+ 地块伴生（确定性分配）
-        let mut sources: Vec<(f32, f32, f32, f32)> = stamps // (wx, wy, r_m, strength)
-            .iter()
-            .map(|&(sx, sy)| (sx, sy, STAMP_R_M, 1.0))
-            .collect();
-        for (k, (px, py)) in plots.iter().enumerate() {
-            let h = group ^ (k as u32).wrapping_mul(0x9E37_79B9) ^ fnv1(&kind);
-            if h % 3 == 0 {
-                continue; // 部分地块无该资源，避免全图均匀铺满
-            }
-            let angle = (((h >> 16) % 360) as f32).to_radians();
-            // 中心偏移限幅：deposit 保持在地块框内（框半宽 1024m）
-            let dist = 200.0 + ((h >> 20) % 500) as f32;
-            let cx = px + angle.cos() * dist;
-            let cy = py + angle.sin() * dist;
-            let r_m = PLOT_R_BASE_M + ((h >> 12) % 3) as f32 * 250.0;
-            let strength = 0.55 + ((h >> 8) % 3) as f32 * 0.15;
-            sources.push((cx, cy, r_m, strength));
-        }
-        let inside_any_plot = |wx: f32, wy: f32| -> bool {
-            plots
-                .iter()
-                .any(|(px, py)| (wx - px).abs() <= 1024.0 && (wy - py).abs() <= 1024.0)
-        };
-        let mut field = vec![0f32; gw * gh];
-        for iy in 0..gh {
-            for ix in 0..gw {
-                let wx = origin_world.0 + (ix as f32 + 0.5) * crop_w_m / gw as f32;
-                let wy = origin_world.1 + (iy as f32 + 0.5) * crop_h_m / gh as f32;
-                // 可游玩区域（城市地块框）之外不存在资源
-                if !inside_any_plot(wx, wy) {
-                    continue;
-                }
-                let n = value_noise(wx / 700.0, wy / 700.0, seed);
-                let mut f = 0f32;
-                for &(sx, sy, r_m, strength) in &sources {
-                    let dx = wx - sx;
-                    let dy = wy - sy;
-                    let r = (dx * dx + dy * dy).sqrt();
-                    let v = (1.0 - r / (r_m * (0.8 + 0.4 * n))).max(0.0);
-                    f = f.max(v * strength * (0.8 + 0.45 * n));
-                }
-                field[iy * gw + ix] = f;
-            }
-        }
-        // 双线性放大到裁剪框 1/2 + 色带
-        let ow = (crop_w_m / 16.0).round().max(2.0) as usize;
-        let oh = (crop_h_m / 16.0).round().max(2.0) as usize;
-        let mut img = image::RgbaImage::new(ow as u32, oh as u32);
-        // 色带：从最深档（高阈值）向浅判定，mix_white 越小越深
-        let bands: [(f32, f32); 4] = [(0.76, 0.10), (0.55, 0.34), (0.34, 0.58), (0.16, 0.80)];
-        for py in 0..oh {
-            for px in 0..ow {
-                let fx = (px as f32 + 0.5) * gw as f32 / ow as f32 - 0.5;
-                let fy = (py as f32 + 0.5) * gh as f32 / oh as f32 - 0.5;
-                let x0 = fx.floor().max(0.0) as usize;
-                let y0 = fy.floor().max(0.0) as usize;
-                let x1 = (x0 + 1).min(gw - 1);
-                let y1 = (y0 + 1).min(gh - 1);
-                let tx = (fx - x0 as f32).clamp(0.0, 1.0);
-                let ty = (fy - y0 as f32).clamp(0.0, 1.0);
-                let v = field[y0 * gw + x0] * (1.0 - tx) * (1.0 - ty)
-                    + field[y0 * gw + x1] * tx * (1.0 - ty)
-                    + field[y1 * gw + x0] * (1.0 - tx) * ty
-                    + field[y1 * gw + x1] * tx * ty;
-                let mut c = [0u8, 0, 0, 0];
-                for &(threshold, mix_white) in &bands {
-                    if v >= threshold {
-                        // 深色基色 → 向白色按层混出外带
-                        let dark = [
-                            base[0] as f32 * 0.72,
-                            base[1] as f32 * 0.72,
-                            base[2] as f32 * 0.72,
-                        ];
-                        c = [
-                            (dark[0] + (255.0 - dark[0]) * mix_white) as u8,
-                            (dark[1] + (255.0 - dark[1]) * mix_white) as u8,
-                            (dark[2] + (255.0 - dark[2]) * mix_white) as u8,
-                            255,
-                        ];
-                        break;
-                    }
-                }
-                img.put_pixel(px as u32, py as u32, image::Rgba(c));
-            }
-        }
-        let mut png = Vec::new();
-        if image::DynamicImage::ImageRgba8(img)
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .is_ok()
-        {
-            out.push((kind, png));
-        }
-    }
-    out
-}
-
-fn ed_tile(package: &dbpf::Package, group: u32, inst: u32) -> Option<Vec<u32>> {
-    let e = package
-        .entries()
-        .iter()
-        .find(|e| e.id.type_id == 0x03E4_21ED && e.id.group == group && e.id.instance == inst)?;
-    let d = package.read(e).ok()?;
-    if d.len() != 65556 {
-        return None;
-    }
-    Some(
-        d[20..]
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-            .collect(),
-    )
+    let layers = render_city_resources(&[city], (-16.0, 0.0), 3, 2).unwrap();
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].0, "coal");
+    let image = image::load_from_memory(&layers[0].1).unwrap().to_rgba8();
+    assert_eq!(image.get_pixel(0, 1)[3], 0);
+    assert_eq!(image.get_pixel(2, 0)[3], 255);
+    assert_eq!(image.get_pixel(1, 1)[3], 128);
+    assert!(
+        render_city_resources(&[], (0.0, 0.0), 2, 2)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// 从区域 desc（0x51E7A18D）读水面世界高度（0x0E16BE1A，米），换算 raw。
