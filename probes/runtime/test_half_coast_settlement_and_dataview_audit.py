@@ -250,6 +250,10 @@ class HalfCoastSettlementAndDataViewAuditTest(unittest.TestCase):
         )
 
         before = diagnose_egb_starters(played_save)
+        for original, replacement in [(0xC8156BE2, 0xC2A9C48F), (UNIT_PORTAL_AIR, 1)]:
+            wrong = donor.replace(struct.pack('>I', original), struct.pack('>I', replacement), 1)
+            with self.assertRaises(ValueError):
+                migrate_city_egb_starters(played_save, wrong)
         self.assertFalse(before['hasTelemetryTaxController'])
         self.assertEqual(len(before['missingCoreStarters']), len(CORE_CITY_STARTERS))
         self.assertEqual(len(before['missingPortalStarters']), len(PORTAL_CITY_STARTERS))

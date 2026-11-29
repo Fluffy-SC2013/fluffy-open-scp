@@ -589,13 +589,32 @@ def migrate_city_egb_starters(
     target = parse_egb_layout(target_raw)
     donor = parse_egb_layout(donor_raw)
     donor_by_slot = {u['slot']: u for u in donor['units']}
+    if donor['environment'] != 0xC8156BE2 or donor['version'] != 17:
+        raise ValueError('expected Cape Trinity city v17 donor')
+    if target['environment'] != 0xE11F2425:
+        raise ValueError('expected Half Coast city target')
 
     wanted_donor_slots = list(DONOR_STARTER_SLOTS_CORE)
     if include_portals:
         wanted_donor_slots.extend(DONOR_STARTER_SLOTS_PORTALS)
+    expected = dict(zip(DONOR_STARTER_SLOTS_CORE + DONOR_STARTER_SLOTS_PORTALS,
+                        CORE_CITY_STARTERS + PORTAL_CITY_STARTERS, strict=True))
+    for slot in wanted_donor_slots:
+        unit = donor_by_slot.get(slot)
+        if not unit or unit['propId'] != expected[slot]:
+            raise ValueError(f'unexpected donor identity at slot {slot}')
+        links = [16, 17, 18, 19] if slot == 15 else [15] if slot in (16, 17, 18, 19) else []
+        if sorted(unit['connections']) != links:
+            raise ValueError(f'unexpected donor connections at slot {slot}')
 
     existing_props = {u['propId']: u['slot'] for u in target['units']}
     used_slots = {u['slot'] for u in target['units']}
+    def check_graph(layout):
+        for slot in wanted_donor_slots:
+            matches = [u for u in layout['units'] if u['propId'] == expected[slot]]
+            links = sorted(slot_remap[i] for i in donor_by_slot[slot]['connections'])
+            if len(matches) != 1 or sorted(matches[0]['connections']) != links:
+                raise ValueError(f'incomplete or ambiguous starter graph at donor slot {slot}')
 
     # Select donor units whose propId is not already present in the target city
     to_inject: list[int] = []
@@ -610,6 +629,7 @@ def migrate_city_egb_starters(
             to_inject.append(dslot)
 
     if not to_inject:
+        check_graph(target)
         return target_raw, {
             'changed': False,
             'injectedCount': 0,
@@ -674,6 +694,7 @@ def migrate_city_egb_starters(
 
     result_bytes = bytes(out)
     verified = parse_egb_layout(result_bytes)
+    check_graph(verified)
     if verified['unitCount'] != len(merged_records) or verified['nextUid'] != next_uid:
         raise ValueError('migrated EGB failed structural readback')
 
@@ -1060,6 +1081,10 @@ def main() -> int:
             pe = pefile.PE(str(args.exe), fast_load=True)
             mapped = pe.get_memory_mapped_image()
             sites = audit_exe_sites(mapped, is_memory_mapped=True)
+        if not all(site['matchedStock1024Signature'] for site in sites):
+            print(json.dumps({'sha256': hashlib.sha256(raw).hexdigest(), 'sites': sites,
+                              'replay': 'skipped: executable signatures differ'}, indent=2))
+            return 2
         replay_1024 = replay_unit_map_uv_unicorn(
             mapped, (-1024.0, -1024.0, -1024.0, 1024.0, 1024.0, 1024.0), (2048.0, 0.0)
         )
