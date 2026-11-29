@@ -766,6 +766,10 @@ name = "edgewater_surface_data"
 path = "region/edgewater_surface_data.rs"
 
 [[example]]
+name = "map_surface_candidate"
+path = "region/map_surface_candidate.rs"
+
+[[example]]
 name = "edgewater_aligned_surface"
 path = "region/edgewater_aligned_surface.rs"
 
