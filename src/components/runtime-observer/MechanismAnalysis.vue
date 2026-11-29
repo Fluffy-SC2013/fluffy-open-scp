@@ -17,6 +17,7 @@ import {
   record,
   type Story,
 } from "./mechanismAnalysis";
+import HourlyCharts from "./HourlyCharts.vue";
 import ruleIndex from "./hv-rule-index.json";
 
 const catalog: Record<
@@ -236,6 +237,7 @@ const successors = computed(() =>
 );
 </script>
 <template>
+  <HourlyCharts :stories="analysis.stories" />
   <section class="analysis" :aria-label="t('mechanisms.title')">
     <header>
       <h3>{{ t("mechanisms.title") }}</h3>
@@ -281,7 +283,8 @@ const successors = computed(() =>
         }}
       </p>
       <div class="columns">
-        <nav :aria-label="t('mechanisms.subjects')">
+        <nav><small>{{ t("mechanisms.subjects") }}</small>
+          <div class="choices" role="group" :aria-label="t('mechanisms.subjects')">
           <button
             v-for="s in visible"
             :key="s.key"
@@ -307,6 +310,7 @@ const successors = computed(() =>
               @click="changePage(1)"
               >›</FButton
             >
+          </div>
           </div>
         </nav>
         <article>
@@ -500,4 +504,23 @@ li {
     grid-template-columns: 1fr;
   }
 }
+
+.choices > button:not(:disabled) { cursor:pointer; transition:background-color .15s, transform .12s, border-color .15s }
+.choices > button:not(:disabled):hover { background:var(--surface-elevated); border-color:var(--ring) }
+.choices > button:not(:disabled):active { transform:scale(.96) }
+.choices > button[aria-pressed="true"] { outline:1px solid var(--primary); outline-offset:-1px; background:color-mix(in srgb,var(--primary) 15%,var(--surface)) }
+.choices > button:focus-visible { outline:2px solid var(--ring); outline-offset:1px }
+@media(prefers-reduced-motion:reduce){ .choices > button:not(:disabled){transition:none} .choices > button:not(:disabled):active{transform:none} }
+
+.analysis { height:34rem; box-sizing:border-box; display:flex; flex-direction:column; gap:.35rem; overflow:auto }
+.analysis input { align-self:flex-start; border:1px solid var(--border); background:var(--surface-elevated); padding:.4rem .75rem; border-radius:var(--radius-sm); color:inherit }
+.columns { flex:1; min-height:0 }
+.columns nav,.columns article { overflow:auto; padding:3px; scrollbar-width:none }
+.analysis {scrollbar-width:none}
+.choices {display:grid; gap:5px}
+.choices > button {text-align:start; color:inherit; padding:.5rem .7rem; border:1px solid var(--border);border-radius:var(--radius-sm); background:transparent}
+article ol {list-style:none; padding:0;display:grid;gap:.65rem}
+article li {padding:.8rem 1rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-elevated)}
+article li > small:first-child {display:block;margin-bottom:.4rem;font-variant-numeric:tabular-nums}
+@media(max-width:740px){.columns{grid-template-rows:minmax(6rem,1fr) minmax(9rem,2fr)}}
 </style>

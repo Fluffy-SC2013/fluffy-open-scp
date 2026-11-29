@@ -1,4 +1,9 @@
 export const mechanismsZh = {
+  hourCount: "每游戏小时观测次数",
+  interval: "平均观测间隔（游戏分钟）",
+  noTime: "暂无带游戏时间的观测",
+  noPair: "间隔需要同类的两次观测",
+  hourAxis: "游戏小时 · D 为相对日序",
   title: "机制分析",
   live: "跟随当前日志",
   paused: "已暂停分析",
@@ -48,6 +53,11 @@ export const mechanismsZh = {
     "同 tick 的规则阶段按条件、规则记录、效果展示；同一规则可能多次求值。",
 };
 export const mechanismsEn: typeof mechanismsZh = {
+  hourCount: "Observations per game hour",
+  interval: "Mean interval (game minutes)",
+  noTime: "No observations with game time",
+  noPair: "Intervals require two observations of one type",
+  hourAxis: "Game hour · D denotes relative day",
   title: "Mechanism analysis",
   live: "Following current log",
   paused: "Analysis paused",

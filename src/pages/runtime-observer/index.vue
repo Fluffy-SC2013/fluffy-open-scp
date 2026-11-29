@@ -654,7 +654,9 @@ onBeforeUnmount(release);
   min-width: 0;
 }
 .mode-tabs {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
+  margin-bottom: 12px;
   margin-inline-start: auto;
 }
 .mode-tabs button {
