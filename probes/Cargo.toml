@@ -205,6 +205,10 @@ name = "behavior_census"
 path = "property/behavior_census.rs"
 
 [[example]]
+name = "building_behavior_diff"
+path = "property/building_behavior_diff.rs"
+
+[[example]]
 name = "prop_fixture"
 path = "property/prop_fixture.rs"
 
