@@ -12,16 +12,12 @@
 
 ## 1. 结论速览
 
-**可能，而且是引擎原生能力，不是黑魔法。**"地图信息只在首次进入游戏时加载"是误解：
-进图时加载进内存的是**活数据**，GlassBox 的模拟在游玩全程持续改写它们；游戏自带
-的建城地形工具、debug UI、以及 EcoMap 画刷机制，全都是"运行时修改地形/资源"的
-官方实现。Reddit 作者做的事情 = 把这些引擎内建机制通过 debug 菜单暴露出来 +
-扩展引擎常量。
+零售版的城市模拟持续更新内存中的资源格。开城初值来自 EGB。原版离线编辑器的画刷清单保留在资源包中，零售版未注册其执行入口。
 
 | 子问题 | 答案 | 依据 |
 |---|---|---|
 | 游戏中能否实时改地形？ | ✅ 引擎原生支持（effect 消息 → 服务器 cTerrainGame 落盘内存） | terrain.md:92-95 |
-| 能否动态添加资源？ | ✅ EcoMap 画刷机制，清单 property 可增删 | region-and-map.md:248-287 |
+| 能否动态添加资源？ | OpenSCP 可编辑 EGB 资源格；运行时编辑需另外验证 | region-and-map.md:248-287 |
 | debug 菜单如何实现？ | UI 菜单分类是 property 门控，overlay 包即可重开（本项目已有探针验证） | `sc-exporter/examples/enable_debug_tools.rs:1-30` |
 | 城市能突破 2048×2048m 吗？ | ✅ 但要改引擎核心（silkiokas 已实证 4096²），且性能坑明确（单核模拟、agent 路径扫描） | 帖子评论 + region-and-map.md:374-376 |
 | OpenSCP 走哪条路？ | 数据工程为主（不改 exe）：三件套 + 地图生成器；游戏内解锁为辅 | 本文 §4 |
@@ -65,13 +61,7 @@ GlassBox 是**客户端-服务端架构**：模拟在服务器侧（单机模式
    （terrain.md:28,53；region-and-map.md §4.2）。**"笔刷创建新陆地"就是这个
    机制**——工具（cTool 子类）经 hash 消息总线发布模拟变更，参数来自 RCD 数据
    块（`glassbox-subsystems-deep.md:158-161`，注意：无撤销/重做）。
-2. **资源 = EcoMap 画刷**。资源分布由画刷清单 property 驱动：清单名 `0x00B2CCCA`
-   （`*EcoMapBrushes`）+ `0x02A907B6` Transform 数组（世界摆放 + 强度），目标
-   map 索引 soil=1/watertable=2/forest=3/oil=4/coal=5/ore=6/radiation=10/
-   groundPollution=11/desirability=8,9（`region-and-map.md:248-287`）。stamp
-   位图**不在包内**，由引擎按区域种子程序化生成——所以"动态添加资源"既可以在
-   运行时加画刷（游戏内路线），也可以在数据侧往清单 property 追加条目
-   （OpenSCP 路线，`encode_canonical` 写出能力已具备）。
+2. **开城资源**来自 0x08068AED 快照。写回各城 cEcoMap，扩图时同时调整全城与辅助 cEcoZone。
 3. **debug 菜单 = property 门控的 UI 可见性**。本项目探针已实证：把 3 个 debug
    工具的菜单分类键 `0x0975695E=0x3D752D6A` 与 UI 子分类键 `0x0DB9FC63=
    0xA2A33338` 重指到可见分类，生成未压缩 overlay 放入 `SimCityUserData/Packages/`
@@ -103,12 +93,12 @@ BoC（出界游玩）取证已给出界外缺陷三根源与对策
 
 | 根源 | 症状 | 对策 |
 |---|---|---|
-| 界外 eco map 恒 0 | 区域外资源数据为空 | 补画界外画刷：往 `*EcoMapBrushes` 清单 property 追加 stamp 条目 |
+| 界外 eco map 恒 0 | 区域外资源数据为空 | 扩大 EGB 资源图并填充外圈，同步各 Zone 扫描线 |
 | 格网定义域外漂移 | 建筑摆放偏移 | 地块表扩展 + 城市域隐式定义的对齐（城市范围 = 256×256 高度图域的隐式定义，region-and-map.md:128-132） |
 | 区域 tile 与城市高度场两种高度源不一致 | 道路/地形接缝错位 | 高度源对齐：区域 4096² 金字塔与城市 256² 场从同一源生成 |
 
 加上**地块表扩展**即三件套：
-1. 界外 eco map 补画（画刷清单 property 追加，`encode_canonical` 已可写出）；
+1. 写入扩展后的 EGB 资源格与 Zone；
 2. 高度源对齐（区域 tile 重生成，`tile_arrange` 已验证可逆，
    region-and-map.md:590-592）；
 3. 地块表扩展（property instance `0x2B9C480C`：城市 id `0x16B7B1EF`、位置
@@ -117,7 +107,7 @@ BoC（出界游玩）取证已给出界外缺陷三根源与对策
 
 **"只保留一个可选区域、区域外映射进当前城市坐标"的落地含义**：地块表删到只剩
 1 个入口城市（或全部保留但只开放 1 个），城市 2048m 域之外的世界由区域背景
-（4096²@8m 高度场 + ED 场 + 画刷资源）承担，坐标换算
+（4096²@8m 高度场 + ED 场）承担，坐标换算
 `tile = (regionExtent/2 + world) × 1/2048`（Ghidra FUN_00beb730，
 region-and-map.md:225-235）保证城市与背景共享寻址。
 **注意硬上限**：不改引擎时城市箱仍是 2048×2048m（UI JS 自证
@@ -129,7 +119,7 @@ region-and-map.md:225-235）保证城市与背景共享寻址。
 - **尺度口径修正（出处已定位）**：需求稿写"1px = 0.75m"，该值实为 **Lot raster 的
   官方惯例**（米/像素 = LotSize ÷ mask 宽高，官方主流 0.75、少数 0.625/1.5，
   `docs/design/raster-painter.md:69`；停车标线实测同证 `tools.ts:219`），被需求稿
-  误带入地图语境。地图域的真相是 **8m/格**：城市地形 256×256 格覆盖 2048m
+  误带入地图语境。地图域的真相是 **高度场 8m/格，城市模拟图 16m/格**：城市地形 256×256 格覆盖 2048m
   （terrain.md:28,53），区域高度图 4096²@8m 全幅（`region_map.rs:465` 恒定
   `meters_per_pixel=8.0`）。地图面板代码无 0.75 残留（MapViewer MPP=8、标尺
   梯子 8–4096 系，git 历史 `-S "0.75"` 零命中），**无需修代码，只需修口径**。
@@ -141,10 +131,7 @@ region-and-map.md:225-235）保证城市与背景共享寻址。
 - **灰度图切割算法** = 上述金字塔重排的逆过程库化（tile_arrange 探针已验证
   可逆性）；外部灰度 PNG 导入同管线入口（水位用区域 desc `0x51E7A18D` 的
   `0x0E16BE1A` 覆盖，region_map.rs:654-666）。
-- **资源绘制笔刷** = 画刷清单 property 的编辑器（读取已有
-  `resource_brushes`，写出走 `encode_canonical`）。
-- **区域道路绘制** = ED 场 b0 通道（植被/路网）编辑：ED tile 128×128 u32、
-  字节语义 b0=路网（`region_map.rs:643-650`；模块文档 region_map.rs:8-9）。
+- **资源绘制笔刷**编辑城市 EGB 模拟格。区域道路由 site 0 路径及静态单元提供，ED 的 b0 表示地下水。
 
 ## 5. 风险与开放问题
 
@@ -167,7 +154,7 @@ region-and-map.md:225-235）保证城市与背景共享寻址。
 |---|---|---|
 | FM0 | debug 工具 overlay 包产品化（enable_debug_tools 探针 → 一键命令） | 已验证 |
 | FM1 | 高度图 PNG 导入 → F0 tile 回写 → overlay 包（灰度切割库化） | map-workbench MW1 |
-| FM2 | 地块表编辑器（单可选地块 + 区域外映射）+ 画刷清单编辑器 | FM1 |
+| FM2 | 地块表编辑器（单可选地块 + 区域外映射）+ 城市 EGB 资源格编辑器 | FM1 |
 | FM3 | 柏林噪声地图生成器（fBm → 4096² → 金字塔 → 打包） | FM1 |
 | FM4 | 游戏内重建验证：出界行走、区域外资源、道路接缝、建筑无偏移 | FM0-FM3 |
 | （远） | 路线 A 对接：silkiokas 开源后评估 4096 城市箱补丁的兼容 | 外部 |
