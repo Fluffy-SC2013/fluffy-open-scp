@@ -1,3 +1,5 @@
+import { mapEditorZh, mapEditorEn } from "./map-editor";
+import { mapGenerationZh, mapGenerationEn } from "./map-generation";
 import { devtoolZh, devtoolEn } from "./devtool";
 import { mechanismsZh, mechanismsEn } from "./mechanisms";
 import { editorPackagesZh, editorPackagesEn } from "./editor-packages";
@@ -45,6 +47,8 @@ const messages = {
     flow: flowZh,
     roadAsset: roadAssetZh,
     mapResources: mapResourcesZh,
+    mapEditor: mapEditorZh,
+    mapGeneration: mapGenerationZh,
     mapGraph: mapGraphZh,
     rasterEditor: rasterZh,
     diagnostics: diagnosticsZh,
@@ -2923,6 +2927,8 @@ const messages = {
     flow: flowEn,
     roadAsset: roadAssetEn,
     mapResources: mapResourcesEn,
+    mapEditor: mapEditorEn,
+    mapGeneration: mapGenerationEn,
     mapGraph: mapGraphEn,
     rasterEditor: rasterEn,
     diagnostics: diagnosticsEn,

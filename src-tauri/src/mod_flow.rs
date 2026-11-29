@@ -11,6 +11,16 @@ use std::{
 
 #[path = "mod_flow_assets.rs"]
 mod asset_inputs;
+#[path = "mod_flow_map.rs"]
+pub(crate) mod map_project;
+#[path = "mod_flow_map_recipe.rs"]
+mod map_recipe;
+#[path = "mod_flow_map_editor.rs"]
+mod map_editor;
+#[path = "mod_flow_map_editor_generation.rs"]
+mod map_editor_generation;
+#[path = "mod_flow_map_editor_assets.rs"]
+mod map_editor_assets;
 
 pub const FORMAT: &str = "openscp.mod";
 /// Stable resource locations shared by project creation, existing projects and schemas.
@@ -23,6 +33,7 @@ pub fn ensure_project_layout(root: &Path, mod_type: &str) -> Result<Value, Strin
             "assets/maps/vegetation",
             "assets/maps/water",
             "assets/maps/metadata",
+            "assets/maps/images",
         ],
         "code" => vec!["scripts", "assets/config"],
         "assets" => vec![
@@ -56,6 +67,13 @@ pub fn dispatch(
     match action {
         "road-project-read" => crate::road_asset::read_project(root),
         "road-project-save" => crate::road_asset::save_project(root, &payload),
+        "map-editor-open" => map_editor::open(root),
+        "map-editor-save" => map_editor::save(root,&payload),
+        "map-editor-preview" => map_editor::preview(root,&payload),
+        "map-editor-assets" => map_editor_assets::load(&payload),
+        "map-editor-import" => map_editor::import_height(root,&payload),
+        "map-project-read" => serde_json::to_value(inspect(root)?).map_err(|e| e.to_string()),
+        "map-project-save" => map_project::save(root, string("revision"), serde_json::from_value(payload["schemas"].clone()).map_err(|e| e.to_string())?),
         "map-resource-preview" => crate::map_resources::preview(&payload),
         "map-resource-save" => crate::map_resources::save(root, &payload),
         "import-asset" => asset_inputs::import(root, &payload, blend_atlas),
@@ -327,7 +345,7 @@ pub fn initialize(
     if !["map", "code", "assets", "gameplay"].contains(&mod_type) {
         return Err("Unknown mod type".into());
     }
-    if !["original", "whole-region", "generated", "assets"].contains(&mode) {
+    if !["original", "whole-region", "generated", "half-coast", "assets"].contains(&mode) {
         return Err("Unknown workflow".into());
     }
     if (mod_type == "map") == (mode == "assets") {
@@ -371,6 +389,7 @@ fn initialize_workflow(
     previous: Option<Value>,
 ) -> Result<FlowState, String> {
     let kinds: Vec<&str> = match mode {
+        "half-coast" => vec!["map-recipe", "output"],
         "original" => vec![
             "map-source",
             "height-edit",
@@ -423,6 +442,7 @@ fn initialize_workflow(
         let id = format!("{kind}-{}", i + 1);
         let schema = format!("{schema_dir}/{id}.json");
         let config = match *kind {
+            "map-recipe" => map_recipe::default_config(),
             "map-source" => json!({"package":"","group":""}),
             "height-edit" => json!({"delta_meters":0}),
             "noise-height" => {
@@ -486,6 +506,7 @@ fn initialize_workflow(
         .as_millis() as u64;
     let replace_manifest = previous.is_some();
     let mut manifest = json!({"format":FORMAT,"manifest_version":2,"name":name,"version":"0.1.0","description":description,"author":author,"mod_type":mod_type,"origin":"openscp","created_at":now,"engine":{"enabled":true,"version":1},"workflow":mode,"nodes":nodes,"internal_dependencies":deps,"outer_dependencies":[],"resource_layout":layout});
+    map_project::register(&mut manifest, &schema_files.iter().map(|(_, value)| serde_json::from_value::<Schema>(value.clone()).unwrap()).collect::<Vec<_>>());
     if let Some(previous) = previous {
         manifest["legacy_metadata"] = previous;
     }
@@ -732,10 +753,14 @@ pub fn inspect(root: &Path) -> Result<FlowState, String> {
         }
     }
     asset_inputs::validate_links(&schemas, &deps, &mut diagnostics);
+    let recipes = schemas.iter().filter(|s| s.kind == "map-recipe").count();
+    if recipes > 1 || (recipes > 0 && (manifest["mod_type"] != "map" || schemas.iter().any(|s| matches!(s.kind.as_str(), "height-edit" | "noise-height" | "map-source" | "resources" | "roads" | "city-slots" | "map-metadata")))) {
+        diagnostic(&mut diagnostics,None,"map_recipe","A complete map recipe cannot be mixed with legacy map writers");
+    }
     if height == 0
         && !schemas
             .iter()
-            .any(|s| matches!(s.kind.as_str(), "static-resource" | "building-asset"))
+            .any(|s| matches!(s.kind.as_str(), "static-resource" | "building-asset" | "map-recipe"))
     {
         diagnostic(
             &mut diagnostics,
@@ -744,7 +769,8 @@ pub fn inspect(root: &Path) -> Result<FlowState, String> {
             "No resource-producing node",
         );
     }
-    let mut inputs = BTreeMap::new();
+    let mut inputs = map_project::validate(root, &manifest, &schemas, &mut diagnostics);
+    inputs.extend(map_editor::inspect_inputs(root,&manifest,&schemas,&mut diagnostics));
     if diagnostics.is_empty() {
         for s in &schemas {
             let path = match s.kind.as_str() {
@@ -786,6 +812,10 @@ pub fn inspect(root: &Path) -> Result<FlowState, String> {
 }
 fn validate_schema(root: &Path, s: &Schema, out: &mut Vec<Diagnostic>) {
     let error = match s.kind.as_str() {
+        "map-recipe" => {
+            if let Err(error) = map_recipe::validate(&s.config) {diagnostic(out,Some(&s.id),"map_recipe",error);}
+            None
+        }
         "texture-input" | "building-asset" => asset_inputs::validate(root, s),
         "map-source" => {
             let p = s.config["package"].as_str().unwrap_or("");
@@ -858,7 +888,7 @@ fn validate_schema(root: &Path, s: &Schema, out: &mut Vec<Diagnostic>) {
             {
                 if s.config["input_mode"] == "grayscale" {
                     let asset = s.config["grayscale_asset"].as_str().unwrap_or("");
-                    if asset.is_empty() || safe_path(root, asset).is_ok_and(|p| !p.is_file()) {
+                    if asset.is_empty() || !safe_path(root, asset).is_ok_and(|p| p.is_file()) {
                         Some("Select a project-relative grayscale height image")
                     } else {
                         None
@@ -965,6 +995,7 @@ pub fn save_node(root: &Path, revision: &str, schema: Schema) -> Result<FlowStat
         if s.kind=="map-source" {Some(json!({"node":s.id,"source_package":s.config["package"],"group":s.config["group"],"type":"03E421F0"}))}
         else if s.kind=="static-resource" {Some(json!({"node":s.id,"source_package":s.config["source_package"],"tgi":s.config["tgi"]}))}else{None}
     }).collect::<Vec<_>>());
+    map_project::register(&mut manifest, &schemas);
     save_json(root, "package.json", &manifest, true)?;
     inspect(root)
 }
@@ -979,6 +1010,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
     }
     let mut entries = vec![];
     let source = im.schemas.iter().find(|s| s.kind == "map-source");
+    let mut recipe_ui = Vec::new();
     for id in &im.order {
         let s = im
             .schemas
@@ -986,6 +1018,11 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
             .find(|s| &s.id == id)
             .ok_or("Missing schema")?;
         match s.kind.as_str() {
+            "map-recipe" => {
+                let built = map_recipe::build(s)?;
+                entries.extend(dbpf::memory::entries(&built.map).map_err(|e|e.to_string())?);
+                recipe_ui = built.ui;
+            }
             "building-asset" => {
                 let p = safe_path(root, s.config["asset"].as_str().unwrap())?;
                 let package = dbpf::Package::open(p).map_err(|e| e.to_string())?;
@@ -1100,6 +1137,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
             "static-resource" | "building-asset" => {
                 Some(safe_path(root, s.config["asset"].as_str().unwrap())?)
             }
+            "noise-height" if s.config["input_mode"] == "grayscale" => Some(safe_path(root, s.config["grayscale_asset"].as_str().unwrap())?),
             _ => None,
         };
         if let Some(path) = path {
@@ -1108,7 +1146,15 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
             }
         }
     }
-    let bytes = dbpf::write_uncompressed_overlay(&entries).map_err(|e| e.to_string())?;
+    let current_manifest = read_json(&safe_path(root, "package.json")?)?;
+    let mut dependency_diagnostics = Vec::new();
+    let current_dependencies = map_project::validate(root, &current_manifest, &im.schemas, &mut dependency_diagnostics);
+    if !dependency_diagnostics.is_empty() || current_dependencies.iter().any(|(key, hash)| im.inputs.get(key) != Some(hash)) {
+        return Err("Map dependency changed during build; validate again".into());
+    }
+    let latest=inspect(root)?;
+    if serde_json::to_value(&latest.im).unwrap()!=json!(Some(&im)) {return Err("Project changed during build; validate again".into());}
+    let bytes = if im.schemas.iter().any(|s|s.kind=="map-recipe") {sc_map::half_coast::write_overlay(&entries)?} else {dbpf::write_uncompressed_overlay(&entries).map_err(|e| e.to_string())?};
     let hash = digest(&bytes);
     let dir = safe_path(root, &format!("build/{}", &hash[..16]))?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1142,7 +1188,17 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
             return Err("Output payload readback failed".into());
         }
     }
-    let record = json!({"im":im,"artifact":relative,"sha256":hash,"resources":entries.iter().map(|e|format!("{:08X}:{:08X}:{:08X}",e.id.type_id,e.id.group,e.id.instance)).collect::<Vec<_>>()});
+    let mut shared_ui = Vec::new();
+    for resource in &recipe_ui {
+        let resource_hash = digest(&resource.data);
+        let name = format!("build/{}/shared-ui/{:08X}-{}.js", &hash[..16], resource.id.instance, &resource_hash[..16]);
+        let target = safe_path(root,&name)?;
+        fs::create_dir_all(target.parent().ok_or("Missing UI output parent")?).map_err(|e|e.to_string())?;
+        if target.exists() {if fs::read(&target).map_err(|e|e.to_string())?!=resource.data {return Err("Existing shared UI differs".into());}}
+        else {crate::atomic_fs::write_atomic(&target,&resource.data,false).map_err(|e|e.to_string())?;}
+        shared_ui.push(json!({"path":name,"sha256":digest(&resource.data),"tgi":format!("{:08X}:{:08X}:{:08X}",resource.id.type_id,resource.id.group,resource.id.instance)}));
+    }
+    let record = json!({"im":im,"shared_ui":shared_ui,"artifact":relative,"sha256":hash,"resources":entries.iter().map(|e|format!("{:08X}:{:08X}:{:08X}",e.id.type_id,e.id.group,e.id.instance)).collect::<Vec<_>>()});
     save_json(
         root,
         &format!("build/{}/build.json", &hash[..16]),

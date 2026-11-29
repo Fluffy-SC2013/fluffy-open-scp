@@ -1,4 +1,7 @@
 import {
+  Wind,
+  Radiation,
+  Factory,
   Mountain,
   Waves,
   LandPlot,
@@ -212,6 +215,9 @@ export const iconAliases = {
 export type FluffyIconAlias = keyof typeof iconAliases;
 
 const iconRegistry: Record<string, LucideIcon> = {
+  Wind,
+  Radiation,
+  Factory,
   Mountain,
   Waves,
   LandPlot,

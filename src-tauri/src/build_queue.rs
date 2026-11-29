@@ -354,7 +354,9 @@ impl BuildQueueManager {
             });
             let root = Path::new(&job.project_root);
             std::panic::catch_unwind(|| {
-                if crate::map_resources::is_schema(&job.schema) {
+                if crate::mod_flow::map_project::is_schema(&job.schema) {
+                    crate::mod_flow::map_project::build_saved(root, &job.schema, tx)
+                } else if crate::map_resources::is_schema(&job.schema) {
                     crate::map_resources::build(root, &job.schema, tx)
                 } else if crate::road_asset::is_schema(&job.schema) {
                     crate::road_asset::build(root, &job.schema, Some(tx))
@@ -615,7 +617,9 @@ mod tests {
 }
 
 fn stage_count(schema: &str) -> usize {
-    if crate::map_resources::is_schema(schema) {
+    if crate::mod_flow::map_project::is_schema(schema) {
+        1
+    } else if crate::map_resources::is_schema(schema) {
         crate::map_resources::STAGES
     } else if crate::road_asset::is_schema(schema) {
         1
@@ -655,6 +659,13 @@ fn enqueue_project(
     label: Option<String>,
 ) -> Result<Json, crate::activity::CommandError> {
     let root_path = Path::new(root);
+    if let Some(raw) = crate::mod_flow::map_project::project_schema(root_path)
+        .map_err(|e| crate::activity::CommandError::new("map_schema_invalid", e))?
+    {
+        let job = queue.enqueue(root, raw, label, None)
+            .map_err(|e| crate::activity::CommandError::new("build_queue_enqueue_failed", e))?;
+        return Ok(serde_json::json!({"jobId":job,"schema":"package.json","logic":null}));
+    }
     if let Some(raw) = crate::map_resources::project_schema(root_path)
         .map_err(|e| crate::activity::CommandError::new("map_resources_schema_invalid", e))?
     {

@@ -33,6 +33,7 @@ mod package;
 mod reader;
 mod refpack;
 mod writer;
+pub mod memory;
 
 pub use error::{Error, Result};
 pub use erz::{

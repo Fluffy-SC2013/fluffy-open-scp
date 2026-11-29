@@ -1,0 +1,161 @@
+import { defineComponent, ref } from "vue";
+import { mount, flushPromises } from "@vue/test-utils";
+import { describe, expect, it } from "vitest";
+import { i18n } from "@/locales";
+import MapGenerationPanel from "./MapGenerationPanel.vue";
+import MapResourceLayers from "./MapResourceLayers.vue";
+import MapPackageProjectForm from "./MapPackageProjectForm.vue";
+import FSelect from "@/components/ui/FSelect.vue";
+import type { MapDraft, MapRecipe } from "./mapProject";
+const baseline = (): MapDraft => ({
+  version: 1,
+  sideMeters: 8192,
+  seaLevel: -870,
+  generation: {
+    mode: "coastal",
+    seed: 523,
+    frequency: 4,
+    amplitude: 24,
+    asset: "",
+  },
+  cities: [],
+  routes: [],
+  strokes: [],
+});
+describe("map generation authoring", () => {
+  it("switches algorithms, edits parameters, and retains the imported grayscale source", async () => {
+    const draft = ref(baseline());
+    draft.value.generation.asset = "assets/maps/heightmaps/a.png";
+    const wrapper = mount(
+      defineComponent({
+        components: { MapGenerationPanel },
+        setup: () => ({ draft }),
+        template: '<MapGenerationPanel v-model="draft" />',
+      }),
+      { global: { plugins: [i18n] } },
+    );
+    try {
+      const selectors = wrapper.findAllComponents(FSelect);
+      selectors[1]!.vm.$emit("update:modelValue", "ridged");
+      await flushPromises();
+      expect(draft.value.generation.mode).toBe("noise");
+      expect(draft.value.generation.noise?.algorithm).toBe("ridged");
+      const octaves = wrapper.findAll(".noise-parameters input")[0]!;
+      await octaves.setValue("7");
+      await octaves.trigger("change");
+      expect(draft.value.generation.noise?.octaves).toBe(7);
+      wrapper
+        .findAllComponents(FSelect)[0]!
+        .vm.$emit("update:modelValue", "grayscale");
+      await flushPromises();
+      expect(draft.value.generation.asset).toBe("assets/maps/heightmaps/a.png");
+      expect(wrapper.text()).toContain("导入灰度图");
+      wrapper
+        .findAllComponents(FSelect)[0]!
+        .vm.$emit("update:modelValue", "coastal");
+      await flushPromises();
+      expect(draft.value.generation.noise).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+  it("creates ordered independent land layers, excludes wind, and uses the shared Switch", async () => {
+    const draft = ref(baseline());
+    const wrapper = mount(
+      defineComponent({
+        components: { MapResourceLayers },
+        setup: () => ({ draft }),
+        template: '<MapResourceLayers v-model="draft" />',
+      }),
+      { global: { plugins: [i18n] } },
+    );
+    try {
+      const options = wrapper.findComponent(FSelect).props("options") as {
+        value: string;
+      }[];
+      expect(options.some((option) => option.value.startsWith("wind"))).toBe(
+        false,
+      );
+      expect(options).toHaveLength(8);
+      await wrapper
+        .findAll(".add-layer button")
+        .find((button) => button.text() === "添加算法层")!
+        .trigger("click");
+      expect(draft.value.resourceLayers?.[0]).toMatchObject({
+        kind: "forest",
+        enabled: true,
+        seed: 524,
+      });
+      wrapper.findComponent(FSelect).vm.$emit("update:modelValue", "coal");
+      await flushPromises();
+      await wrapper
+        .findAll(".add-layer button")
+        .find((button) => button.text() === "添加算法层")!
+        .trigger("click");
+      expect(draft.value.resourceLayers?.map((layer) => layer.kind)).toEqual([
+        "forest",
+        "coal",
+      ]);
+      await wrapper.get(".layer-actions button:first-child").trigger("click");
+      expect(draft.value.resourceLayers?.map((layer) => layer.kind)).toEqual([
+        "coal",
+        "forest",
+      ]);
+      expect(wrapper.find("input[type=checkbox]").exists()).toBe(false);
+      await wrapper.get("header [role=switch]").trigger("click");
+      await flushPromises();
+      expect(draft.value.resourceLayers?.[0]?.enabled).toBe(false);
+      i18n.global.locale.value = "en-US";
+      await flushPromises();
+      expect(wrapper.text()).toContain("Add generator layer");
+    } finally {
+      wrapper.unmount();
+      i18n.global.locale.value = "zh-CN";
+    }
+  });
+  it("renders the current authored JSON with Monaco", async () => {
+    const draft = baseline();
+    const recipe = { labels: {}, sources: {}, shared_sources: {} } as MapRecipe;
+    const wrapper = mount(MapPackageProjectForm, {
+      props: {
+        modelValue: draft,
+        recipe,
+        metadata: {
+          name: "draft-name",
+          author: "author",
+          description: "",
+          version: "0.1.0",
+        },
+        manifest: { mod_type: "map" },
+        busy: false,
+        dirty: true,
+      },
+      global: {
+        plugins: [i18n],
+        stubs: {
+          MonacoEditor: {
+            name: "MonacoEditor",
+            props: ["value", "language", "editable", "fill"],
+            template: "<div data-monaco />",
+          },
+        },
+      },
+    });
+    try {
+      const advanced = wrapper
+        .findAll(".project-tabs button")
+        .find((button) => button.text() === "高级（JSON）")!;
+      await advanced.trigger("click");
+      const editor = wrapper.getComponent({ name: "MonacoEditor" });
+      expect(editor.props("language")).toBe("json");
+      expect(editor.props("editable")).toBe(false);
+      expect(JSON.parse(editor.props("value")).map_editor.generation.seed).toBe(
+        523,
+      );
+      expect(JSON.parse(editor.props("value")).name).toBe("draft-name");
+      expect(wrapper.find("pre").exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});

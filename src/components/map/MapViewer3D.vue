@@ -22,10 +22,13 @@ import { nativeTreeAssets } from "./map-native-assets";
 import { createNativeRoads, hasNativeRoadNetwork } from "./map-native-roads";
 import { createMapWater } from "./map-water";
 import { createMapSceneRoot, mapToScene, sceneToMap } from "./map-coordinates";
+import { createEditorRoutes } from "./map-editor-routes";
 import { createWindArrows } from "./wind-arrows";
 
 const props = defineProps<{
   data: Region3DData | null;
+  preserveView?: boolean;
+  editorRoutes?: { id: string; kind: string; vertices: [number, number, number][] }[];
   /** 地块框层开关（默认开）。 */
   showPlots?: boolean;
   selectedPlotUid?: string | null;
@@ -418,7 +421,7 @@ async function build(data: Region3DData, preserveView = false) {
   camera = new THREE.PerspectiveCamera(45, 1, 20, 200000);
   const ORG = data.originWorld;
   const SPAN = data.size * data.metersPerPixel;
-  const CTR = mapToScene(ORG[0] + SPAN / 2, ORG[1] + SPAN / 2, 0);
+  const CTR = mapToScene(ORG[0] + SPAN / 2, ORG[1] + SPAN / 2, props.preserveView ? data.waterZ + 24 : 0);
   camera.position.copy(mapToScene(ORG[0] + SPAN * 0.78, ORG[1] + SPAN * 1.8, SPAN * 1.05));
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
@@ -552,6 +555,11 @@ async function build(data: Region3DData, preserveView = false) {
     },
   );
   root.add(terrain.group);
+  if (props.editorRoutes) {
+    const routes = createEditorRoutes(data, props.editorRoutes, roadPixels, terrain.heightWorld);
+    routes.visible = props.showRoads !== false;
+    root.add(routes);
+  }
   const ringPositions = new THREE.BufferAttribute(new Float32Array(96 * 3), 3);
   ringPositions.setUsage(THREE.DynamicDrawUsage);
   const ringGeometry = new THREE.BufferGeometry().setAttribute("position", ringPositions);
@@ -584,10 +592,10 @@ async function build(data: Region3DData, preserveView = false) {
   }
   setResource = terrain.setResource;
   setResource(scalarLayer(), props.resourceOpacity ?? 0.75, props.resourceData);
-  const wind = createWindArrows(data.plots.length, terrain.heightWorld, data.waterZ);
+  const wind = createWindArrows(Math.max(data.plots.length, data.windArrows?.length ?? 0), terrain.heightWorld, data.waterZ);
   root.add(wind.layer);
   updateWindArrows = wind.update;
-  wind.update(props.resourceData?.windArrows, props.activeResource === "wind");
+  wind.update((props.resourceData ?? data).windArrows, props.activeResource === "wind");
   const roadMask = roadPreviewMask(groundPx.data, S);
 
   terrain.updateLods();
@@ -660,7 +668,7 @@ async function build(data: Region3DData, preserveView = false) {
       lg.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
       outline = new THREE.LineLoop(lg, magenta);
     } else {
-      const sizeHalf = 1024;
+      const sizeHalf = (p.size ?? 2048) / 2;
       const pts: number[] = [];
       const corners: [number, number][] = [
         [p.x - sizeHalf, p.y - sizeHalf],
@@ -704,7 +712,7 @@ async function build(data: Region3DData, preserveView = false) {
     );
     label.position.set(p.x, z + (isGw ? 430 : 180), p.y);
     label.userData.plotUid = p.uid;
-    const hitArea = new THREE.Mesh(new THREE.PlaneGeometry(isGw ? 1536 : 2048, isGw ? 1536 : 2048), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+    const hitArea = new THREE.Mesh(new THREE.PlaneGeometry(isGw ? 1536 : p.size ?? 2048, isGw ? 1536 : p.size ?? 2048), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
     hitArea.rotation.x = -Math.PI / 2;
     hitArea.position.set(p.x, z, p.y);
     hitArea.userData.plotUid = p.uid;
@@ -870,7 +878,7 @@ onBeforeUnmount(() => {
 watch(
   () => [props.data, props.editedHeight] as const,
   ([d], [previous]) => {
-    if (d) void build(d, d === previous);
+    if (d) void build(d, props.preserveView || d === previous);
     else { buildGeneration++; ready.value = false; disposeScene(); }
   },
 );
@@ -895,9 +903,10 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   const resourceView = Boolean(scalarLayer());
   if (vegetationGroup) vegetationGroup.visible = props.showVegetation !== false && !resourceView;
   if (roadGroup) roadGroup.visible = props.showRoads !== false;
+  root?.children.filter(child => child.name === "editor-route-network").forEach(child => {child.visible = props.showRoads !== false;});
   if (waterMesh) waterMesh.visible = waterMesh.userData.hasWater && props.showWater !== false && !resourceView;
   setResource?.(scalarLayer(), props.resourceOpacity ?? 0.75, props.resourceData);
-  updateWindArrows?.(props.resourceData?.windArrows, props.activeResource === "wind");
+  updateWindArrows?.((props.resourceData ?? props.data)?.windArrows, props.activeResource === "wind");
   needsRenderFlag = true;
 });
 </script>

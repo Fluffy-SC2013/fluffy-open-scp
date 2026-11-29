@@ -1,0 +1,165 @@
+import {
+  computed,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+  type Ref,
+} from "vue";
+import { invoke } from "@tauri-apps/api/core";
+import type { Region3DData } from "@/lib/region-map";
+import {
+  clone,
+  type MapDraft,
+  type MapProjectState,
+  type MapRecipe,
+} from "./mapProject";
+
+export function useMapProject(project: Ref<string>) {
+  const state = shallowRef<MapProjectState | null>(null);
+  const draft = ref<MapDraft>();
+  const recipe = ref<MapRecipe>();
+  const metadata = ref({
+    name: "",
+    version: "0.1.0",
+    author: "",
+    description: "",
+  });
+  const preview = shallowRef<Region3DData | null>(null);
+  const busy = shallowRef(false),
+    previewBusy = shallowRef(false),
+    error = shallowRef("");
+  const baseline = shallowRef("");
+  const snapshot = computed(() =>
+    JSON.stringify({
+      draft: draft.value,
+      recipe: recipe.value,
+      metadata: metadata.value,
+    }),
+  );
+  const dirty = computed(
+    () => !!draft.value && snapshot.value !== baseline.value,
+  );
+  let generation = 0,
+    previewGeneration = 0;
+  function action<T>(name: string, payload = {}) {
+    return invoke<T>("code_flow", {
+      request: { project: project.value, action: name, payload },
+    });
+  }
+  function apply(value: MapProjectState) {
+    state.value = value;
+    draft.value = clone(value.draft);
+    recipe.value = clone(value.recipe);
+    for (const key of ["name", "version", "author", "description"] as const)
+      metadata.value[key] = String(value.manifest[key] ?? "");
+    baseline.value = snapshot.value;
+  }
+  async function load() {
+    const token = ++generation;
+    busy.value = true;
+    error.value = "";
+    preview.value = null;
+    draft.value = undefined;
+    state.value = null;
+    try {
+      const value = await action<MapProjectState>("map-editor-open");
+      if (token === generation) apply(value);
+    } catch (cause) {
+      if (token === generation) error.value = String(cause);
+    } finally {
+      if (token === generation) busy.value = false;
+    }
+  }
+  async function save() {
+    if (!state.value || !draft.value || busy.value) return false;
+    busy.value = true;
+    error.value = "";
+    const token = generation,
+      captured = snapshot.value;
+    try {
+      const result = await action<MapProjectState>("map-editor-save", {
+        revision: state.value.revision,
+        draft: clone(draft.value),
+        recipe: clone(recipe.value),
+        metadata: clone(metadata.value),
+      });
+      if (token !== generation) return false;
+      if (captured === snapshot.value) apply(result);
+      else {
+        state.value = result;
+        baseline.value = captured;
+      }
+      return true;
+    } catch (cause) {
+      if (token === generation) error.value = String(cause);
+      return false;
+    } finally {
+      if (token === generation) busy.value = false;
+    }
+  }
+  async function render() {
+    if (!draft.value) return;
+    const token = ++previewGeneration,
+      current = generation;
+    previewBusy.value = true;
+    error.value = "";
+    try {
+      const result = await action<Region3DData>("map-editor-preview", {
+        draft: clone(draft.value),
+      });
+      if (token === previewGeneration && current === generation)
+        preview.value = result;
+    } catch (cause) {
+      if (token === previewGeneration && current === generation)
+        error.value = String(cause);
+    } finally {
+      if (token === previewGeneration && current === generation)
+        previewBusy.value = false;
+    }
+  }
+  async function importHeight(path: string) {
+    const token = generation;
+    try {
+      const result = await action<{ asset: string }>("map-editor-import", {
+        path,
+      });
+      if (token === generation && draft.value) {
+        draft.value.generation.asset = result.asset;
+        draft.value.generation.mode = "grayscale";
+      }
+    } catch (cause) {
+      if (token === generation) error.value = String(cause);
+    }
+  }
+  watch(project, load, { immediate: true });
+  watch(
+    draft,
+    (_, __, onCleanup) => {
+      ++previewGeneration;
+      const timer = setTimeout(() => void render(), 180);
+      onCleanup(() => clearTimeout(timer));
+    },
+    { deep: true },
+  );
+  onBeforeUnmount(() => {
+    generation++;
+    previewGeneration++;
+  });
+  return {
+    state,
+    draft,
+    recipe,
+    metadata,
+    preview,
+    busy,
+    previewBusy,
+    error,
+    dirty,
+    save,
+    load,
+    render,
+    importHeight,
+  };
+}
+export type MapProjectEditor = ReturnType<typeof useMapProject>;

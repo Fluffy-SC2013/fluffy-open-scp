@@ -1,0 +1,584 @@
+<script setup lang="ts">
+import { computed, provide, shallowRef, toRef, watch } from "vue";
+import { useEventListener } from "@vueuse/core";
+import { useI18n } from "vue-i18n";
+import { open } from "@tauri-apps/plugin-dialog";
+import { tauriApi } from "@/api";
+import { command } from "@/api/tauri";
+import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
+import {
+  EDITOR_PACKAGES,
+  useEditorPackages,
+} from "@/composables/useEditorPackages";
+import MapViewer3D from "@/components/map/MapViewer3D.vue";
+import FIcon from "@/components/extensions/FIcon.vue";
+import MonacoEditor from "@/components/ui/MonacoEditor.vue";
+import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
+import AssetSourceTree from "../asset/AssetSourceTree.vue";
+import MapEditorSidebar from "./MapEditorSidebar.vue";
+import MapEditorInspector from "./MapEditorInspector.vue";
+import MapPackageProjectForm from "./MapPackageProjectForm.vue";
+import { useMapProject } from "./useMapProject";
+import { useMapAppearance } from "./useMapAppearance";
+import {
+  addCity,
+  appendRoute,
+  clone,
+  type BrushKind,
+  type RouteKind,
+} from "./mapProject";
+const props = defineProps<{
+  project: string;
+  manifest: Record<string, unknown>;
+}>();
+const emit = defineEmits<{ saved: []; ready: [] }>();
+const { t, te } = useI18n();
+const packages = useEditorPackages("terrain");
+provide(EDITOR_PACKAGES, packages);
+const editor = useMapProject(toRef(props, "project"));
+const {
+  state,
+  draft,
+  recipe,
+  metadata,
+  preview,
+  busy,
+  previewBusy,
+  error,
+  dirty,
+} = editor;
+const appearance = useMapAppearance(
+  toRef(props, "project"),
+  toRef(packages, "directory"),
+  recipe,
+  preview,
+);
+const selected = shallowRef("");
+const tab = shallowRef("tree");
+const file = shallowRef<string | null>(null),
+  fileText = shallowRef("");
+const fileError = shallowRef("");
+const fileImage = shallowRef("");
+const tree = shallowRef<InstanceType<typeof AssetSourceTree>>();
+const radius = shallowRef(256),
+  strength = shallowRef(64);
+const layers = shallowRef({
+  plots: true,
+  water: true,
+  vegetation: true,
+  roads: true,
+});
+const brush = computed(() =>
+  selected.value.startsWith("brush:")
+    ? (selected.value.slice(6) as BrushKind)
+    : null,
+);
+const route = computed(() =>
+  draft.value?.routes.find((item) => `route:${item.id}` === selected.value),
+);
+const selectedCity = computed(() =>
+  selected.value.startsWith("city:") ? selected.value.slice(5) : null,
+);
+const activeResource = computed(() =>
+  brush.value &&
+  [
+    "coal",
+    "ore",
+    "oil",
+    "waterTable",
+    "forest",
+    "soil",
+    "wind",
+    "windSpeed",
+    "radiation",
+    "groundPollution",
+  ].includes(brush.value)
+    ? brush.value
+    : null,
+);
+const displayError = computed(() =>
+  te(error.value) ? t(error.value) : error.value,
+);
+let fileRequest = 0;
+let ready = false;
+watch(state, (value) => {
+  if (value && !ready) {
+    ready = true;
+    emit("ready");
+  }
+});
+watch(brush, (value) => {
+  if (value)
+    strength.value =
+      value === "wind"
+        ? 90
+        : ["raise", "lower", "level"].includes(value)
+          ? 64
+          : 32767;
+});
+watch(
+  () => props.project,
+  () => {
+    selected.value = "";
+    file.value = null;
+    fileRequest++;
+  },
+);
+async function selectFile(path: string) {
+  const token = ++fileRequest;
+  file.value = path;
+  fileError.value = "";
+  fileText.value = "";
+  fileImage.value = "";
+  if (path === "package.json") return;
+  try {
+    if (/\.(png|jpe?g)$/i.test(path)) {
+      const result = await command<{ data: string }>("code_flow", {
+        request: {
+          project: props.project,
+          action: "read-menu-image",
+          payload: { kind: "marquee", asset: path },
+        },
+      });
+      if (token === fileRequest) fileImage.value = result.data;
+      return;
+    }
+    const result = await tauriApi.workspace.codeReadText(props.project, path);
+    if (token === fileRequest) fileText.value = result.content;
+  } catch {
+    if (token === fileRequest) fileError.value = "mapEditor.filePreview";
+  }
+}
+async function save() {
+  const result = await editor.save();
+  if (result) {
+    emit("saved");
+    void tree.value?.refresh();
+  }
+  return result;
+}
+defineExpose({ save });
+async function importHeight() {
+  const path = await open({
+    multiple: false,
+    title: t("mapEditor.importHeight"),
+    filters: [
+      { name: t("mapEditor.grayscale"), extensions: ["png", "jpg", "jpeg"] },
+    ],
+  });
+  if (typeof path === "string") {
+    await editor.importHeight(path);
+    void tree.value?.refresh();
+  }
+}
+async function chooseSource(group: "sources" | "shared_sources", key: string) {
+  const path = await open({
+    multiple: false,
+    title: t("mapEditor.choose"),
+    filters: [{ name: ".package", extensions: ["package"] }],
+  });
+  if (typeof path === "string" && recipe.value)
+    recipe.value = {
+      ...recipe.value,
+      [group]: { ...recipe.value[group], [key]: path },
+    };
+}
+function newCity() {
+  if (draft.value) {
+    const next = clone(draft.value);
+    const city = addCity(next);
+    draft.value = next;
+    selected.value = `city:${city.uid}`;
+  }
+}
+function newRoute(kind: RouteKind) {
+  if (draft.value) {
+    const next = clone(draft.value);
+    const route = appendRoute(next, kind);
+    draft.value = next;
+    selected.value = `route:${route.id}`;
+  }
+}
+function removeSelection() {
+  if (!draft.value) return;
+  draft.value = {
+    ...draft.value,
+    cities: draft.value.cities.filter(
+      (city) => `city:${city.uid}` !== selected.value,
+    ),
+    routes: draft.value.routes.filter(
+      (route) => `route:${route.id}` !== selected.value,
+    ),
+  };
+  selected.value = "";
+}
+function stamp(x: number, y: number) {
+  if (!draft.value) return;
+  if (
+    brush.value === "wind" &&
+    !draft.value.cities.some(
+      (city) =>
+        Math.abs(x - city.x) <= city.size / 2 &&
+        Math.abs(y - city.y) <= city.size / 2,
+    )
+  )
+    return;
+  if (route.value) {
+    const z =
+      draft.value.seaLevel +
+      (route.value.kind === "air"
+        ? 300
+        : ["shipping", "shore"].includes(route.value.kind)
+          ? 7
+          : 24);
+    const next = {
+      ...route.value,
+      vertices: [
+        ...route.value.vertices,
+        [x, y, z] as [number, number, number],
+      ],
+    };
+    draft.value = {
+      ...draft.value,
+      routes: draft.value.routes.map((item) =>
+        item.id === next.id ? next : item,
+      ),
+    };
+    return;
+  }
+  if (!brush.value || busy.value || draft.value.strokes.length >= 256) return;
+  draft.value = {
+    ...draft.value,
+    strokes: [
+      ...draft.value.strokes,
+      {
+        kind: brush.value,
+        x,
+        y,
+        radius: radius.value,
+        strength: strength.value,
+      },
+    ],
+  };
+}
+function stampMany(points: [number, number][]) {
+  for (const [x, y] of points) stamp(x, y);
+}
+function undo() {
+  if (draft.value?.strokes.length)
+    draft.value = { ...draft.value, strokes: draft.value.strokes.slice(0, -1) };
+}
+useEventListener(window, "keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    void save();
+  }
+});
+useEventListener(window, "beforeunload", (event) => {
+  if (dirty.value) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+</script>
+<template>
+  <section class="map-workbench" :aria-label="t('mapEditor.title')">
+    <EditorPackagesBar :scope="packages" />
+    <header class="map-toolbar">
+      <div>
+        <FIcon name="Map" :size="15" aria-label="" /><strong>{{
+          metadata.name || t("mapEditor.title")
+        }}</strong
+        ><span v-if="dirty" class="dirty">{{ t("mapEditor.unsaved") }}</span>
+      </div>
+      <div>
+        <button
+          type="button"
+          :disabled="busy || !draft"
+          @click="file = 'package.json'"
+        >
+          {{ t("mapEditor.configTitle") }}</button
+        ><button type="button" :disabled="busy || !draft" @click="importHeight">
+          {{ t("mapEditor.importHeight") }}</button
+        ><button
+          type="button"
+          class="save"
+          :disabled="busy || !draft"
+          @click="save"
+        >
+          <FIcon name="Save" :size="13" aria-label="" />{{
+            t("mapEditor.save")
+          }}
+        </button>
+      </div>
+    </header>
+    <div v-if="error" role="alert" class="map-error">
+      {{ t("mapEditor.previewError") }} · {{ displayError
+      }}<button type="button" @click="editor.load">
+        {{ t("mapEditor.retry") }}
+      </button>
+    </div>
+    <div v-if="appearance.error.value" role="status" class="map-error">
+      {{ t(appearance.error.value) }}
+    </div>
+    <SceneWorkbenchLayout
+      :key="file === 'package.json' ? 'config' : 'scene'"
+      hide-lower
+      :hide-right="file === 'package.json'"
+    >
+      <template #files
+        ><AssetSourceTree
+          ref="tree"
+          :project="project"
+          active-asset=""
+          :selected-path="file"
+          read-only
+          @select="selectFile"
+      /></template>
+      <template #center>
+        <MapPackageProjectForm
+          v-if="file === 'package.json' && draft && recipe"
+          v-model="draft"
+          v-model:recipe="recipe"
+          v-model:metadata="metadata"
+          :manifest="state?.manifest ?? manifest"
+          :busy="busy"
+          :dirty="dirty"
+          :generation-preview="preview?.generationPreviews"
+          :preview-busy="previewBusy"
+          @close="file = null"
+          @save="save"
+          @import-height="importHeight"
+          @choose-source="chooseSource"
+        />
+        <section v-else-if="file" class="map-file">
+          <header>
+            <strong>{{ file }}</strong
+            ><button type="button" @click="file = null">
+              {{ t("mapEditor.back") }}
+            </button>
+          </header>
+          <p v-if="fileError">{{ t(fileError) }}</p>
+          <img
+            v-else-if="fileImage"
+            class="map-file-image"
+            :src="fileImage"
+            :alt="file"
+          />
+          <MonacoEditor
+            v-else
+            :value="fileText"
+            language="json"
+            :editable="false"
+            fill
+          />
+        </section>
+        <section v-else class="map-viewport" :aria-busy="previewBusy || busy">
+          <MapViewer3D
+            v-if="preview"
+            :data="appearance.data.value"
+            preserve-view
+            :selected-plot-uid="selectedCity"
+            :show-plots="layers.plots"
+            :show-water="layers.water"
+            :show-roads="layers.roads"
+            :show-vegetation="layers.vegetation"
+            :editor-routes="draft?.routes"
+            :active-resource="activeResource"
+            :resource-data="preview"
+            :resource-brush-drag="!!brush && brush !== 'wind'"
+            :terrain-editing="!!brush || !!route"
+            :brush-radius="brush && brush !== 'wind' ? radius : 0"
+            @select-plot="selected = `city:${$event}`"
+            @terrain-point="stamp"
+            @resource-stroke="stampMany"
+          />
+          <div
+            v-if="!preview || previewBusy"
+            class="preview-status"
+            role="status"
+          >
+            {{ t("mapEditor.previewBusy") }}
+          </div>
+          <footer>
+            <button
+              type="button"
+              :disabled="!draft?.strokes.length || busy"
+              @click="undo"
+            >
+              {{ t("mapEditor.undo") }}</button
+            ><span v-if="draft"
+              >{{ draft.sideMeters / 1000 }} km · {{ draft.cities.length }}
+              {{ t("mapEditor.cities") }}</span
+            ><span v-if="draft && draft.strokes.length >= 256">{{
+              t("mapEditor.brushLimit")
+            }}</span
+            ><button v-if="selected" type="button" @click="selected = ''">
+              {{ t("mapEditor.clearTool") }}
+            </button>
+          </footer>
+        </section>
+      </template>
+      <template #library
+        ><MapEditorSidebar
+          v-if="draft"
+          v-model="draft"
+          v-model:selected="selected"
+          v-model:tab="tab"
+          v-model:layers="layers"
+          :generation-preview="preview?.generationPreviews"
+          :preview-busy="previewBusy"
+          :disabled="busy"
+          @add-city="newCity"
+          @add-route="newRoute"
+      /></template>
+      <template v-if="selected && draft" #inspector
+        ><MapEditorInspector
+          v-model="draft"
+          v-model:radius="radius"
+          v-model:strength="strength"
+          :selected="selected"
+          :disabled="busy"
+          @clear="selected = ''"
+          @remove="removeSelection"
+      /></template>
+    </SceneWorkbenchLayout>
+  </section>
+</template>
+<style scoped>
+.map-workbench {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: var(--surface);
+  color: var(--foreground);
+}
+.map-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-block: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.map-toolbar > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.map-toolbar strong {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dirty {
+  font-size: 10px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
+  font-size: 11px;
+  background: var(--surface-hover);
+  color: var(--foreground);
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.save {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.map-error {
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 8px 12px;
+  color: var(--danger);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.map-viewport {
+  height: 100%;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: #0b1018;
+}
+.map-viewport > :deep(.viewer3d) {
+  flex: 1;
+  min-height: 0;
+}
+.map-viewport :deep(canvas) {
+  outline: none;
+}
+.preview-status {
+  position: absolute;
+  inset: 12px auto auto 12px;
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
+footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+footer span {
+  margin-inline-end: auto;
+}
+.map-file {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.map-file-image {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  object-fit: contain;
+  padding: 16px;
+  box-sizing: border-box;
+}
+.map-file header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.map-file :deep(.monaco-editor) {
+  flex: 1;
+  min-height: 0;
+}
+</style>

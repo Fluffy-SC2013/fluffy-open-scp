@@ -173,6 +173,7 @@ fn remap_property_keys(props: &mut PropertyFile, groups: &[(u32, u32)]) {
 fn terrain_entries(
     sources: &RetailSources<'_>,
     generated: &CoastalRegion,
+    forest: &forest::Forest,
 ) -> Result<Vec<OverlayEntry>, String> {
     let table_id = city_list_id(DONOR_REGION_NUMERIC_ID);
     let mut table = props_at(sources.terrain, table_id)?;
@@ -277,9 +278,9 @@ fn terrain_entries(
         if tile.len() != 20 + 128 * 128 * 4 {
             return Err(format!("Unexpected ED tile size for {:?}", entry.id));
         }
-        for pixel in tile[20..].chunks_exact_mut(4) {
-            // Groundwater and soil are full, with a clear test surface and no inherited road marks.
-            pixel.copy_from_slice(&[255, 0, 255, 0]);
+        let densities = forest.tiles.get(&entry.id.instance).ok_or("Unknown ED mip tile")?;
+        for (pixel, &density) in tile[20..].chunks_exact_mut(4).zip(densities) {
+            pixel.copy_from_slice(&[255, density, 255, 0]);
         }
         entries.push(OverlayEntry::new(
             id(ED, region_group(), entry.id.instance),
@@ -337,6 +338,7 @@ fn state_entry(
     environment: u32,
     city: bool,
     generated: &CoastalRegion,
+    forest: &forest::Forest,
 ) -> Result<OverlayEntry, String> {
     let source = super::bootstrap::decompress(source)?;
     let mut state = read_state(&source)?;
@@ -354,6 +356,7 @@ fn state_entry(
                 _ => 0,
             };
             map.values = match map.id {
+                forest::FOREST => forest.city.clone(),
                 WIND_MAP => expand_wind(&map.values, donor_side)?,
                 0x6f9f6ab3 => generated.ground.clone(),
                 0xab4a0ea0 => generated.water_depth.clone(),
@@ -378,6 +381,7 @@ fn state_entry(
 fn template_entries(
     sources: &RetailSources<'_>,
     generated: &CoastalRegion,
+    forest: &forest::Forest,
 ) -> Result<Vec<OverlayEntry>, String> {
     let ep = sources.ep1;
     let bindings = region_bootstrap::catalog(ep)?;
@@ -434,6 +438,7 @@ fn template_entries(
             environment,
             site != 0,
             generated,
+            forest,
         )?);
         keys.push(key(target));
     }
@@ -634,8 +639,9 @@ pub fn build_coastal_region(
     {
         return Err("Highway PathEntry missing".into());
     }
-    let mut entries = terrain_entries(sources, &generated)?;
-    entries.extend(template_entries(sources, &generated)?);
+    let forest = forest::Forest::new(spec.seed, &generated)?;
+    let mut entries = terrain_entries(sources, &generated, &forest)?;
+    entries.extend(template_entries(sources, &generated, &forest)?);
     for entry in &entries {
         if [sources.terrain, sources.ep1, sources.app, sources.game]
             .iter()
@@ -728,6 +734,17 @@ pub fn verify_coastal_region(
                 m.id == WIND_MAP && m.values.len() == size * size && m.values.iter().any(|&v| v > 0)
             }) {
                 return Err("City wind field is missing or empty".into());
+            }
+            let forest = forest::Forest::new(spec.seed, &generated)?;
+            if !state.maps.iter().any(|m| m.id == forest::FOREST && m.values == forest.city) {
+                return Err("City forest does not match regional ED".into());
+            }
+            for (instance, densities) in &forest.tiles {
+                let tile = read(package, id(ED, region_group(), *instance))?;
+                if tile.len() != 20 + densities.len() * 4 ||
+                    !tile[20..].chunks_exact(4).zip(densities).all(|(p, &d)| p == [255, d, 255, 0]) {
+                    return Err(format!("Invalid regional ecology tile {instance:08X}"));
+                }
             }
             for id in RESOURCE_MAPS {
                 if !state

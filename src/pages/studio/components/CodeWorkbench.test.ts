@@ -52,3 +52,10 @@ it.each([true, false])("routes an asset manifest with engine enabled=%s", async 
     wrapper.unmount();
   }
 });
+
+it.each([undefined,"half-coast","generated","original"])("selects the map editor only for new or current recipe projects (%s)",async(workflow)=>{
+  vi.mocked(tauriApi.workspace.codeTree).mockResolvedValue({rootPath:"D:/mods/Map",fileCount:1,folderCount:1,truncated:false,entries:[]});
+  vi.mocked(tauriApi.workspace.codeManifest).mockResolvedValue({existed:true,created:false,manifest:{format:"openscp.mod",manifest_version:2,origin:"openscp",mod_type:"map",engine:{enabled:!!workflow,version:1},...(workflow?{workflow}:{})}});
+  const wrapper=shallowMount(CodeWorkbench,{props:{embedded:true,project:{id:2,name:"Map",relPath:"Map",status:"active",folderExists:true,createdAt:0,updatedAt:0}},global:{plugins:[createPinia(),i18n]}});
+  try {await flushPromises();expect(wrapper.findComponent({name:"MapProjectWorkbench"}).exists()).toBe(!workflow||workflow==="half-coast");}finally{wrapper.unmount()}
+});

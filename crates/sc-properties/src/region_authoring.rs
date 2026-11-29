@@ -1,5 +1,6 @@
 //! Deterministic coastal-region authoring, independent of the desktop and saves.
 mod bootstrap;
+mod forest;
 mod preview;
 mod retail;
 mod water_bounds;
@@ -156,4 +157,11 @@ mod tests {
         assert_eq!(region.highway.controls[0], [2048., -4096., -846.]);
         assert_eq!(region.highway.controls[3], [2048., 4096., -846.]);
     }
+}
+
+/// The already verified city forest density, exposed for editor previews.
+/// Uses the same generator and ED contract as retail package authoring.
+pub fn generate_coastal_forest(spec: CoastalRegionSpec) -> Result<Vec<i32>, String> {
+    let region = generate_coastal_region(spec);
+    forest::Forest::new(spec.seed, &region).map(|forest| forest.city)
 }

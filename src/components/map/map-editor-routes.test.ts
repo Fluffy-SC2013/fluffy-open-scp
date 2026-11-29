@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import * as THREE from "three";
+import { createEditorRoutes, editorRoadData } from "./map-editor-routes";
+import { PATH_LINE_COLOR } from "@/render/exec/three/overlays";
+import type { Region3DData } from "@/lib/region-map";
+
+const data = {
+  size: 512,
+  metersPerPixel: 16,
+  originWorld: [-4096, -4096],
+} as Region3DData;
+describe("authored map routes", () => {
+  it("uses Property Viewer path points without connecting independent waterways", () => {
+    const routes = [0, 1].map((id) => ({
+      id: String(id),
+      kind: "shipping",
+      vertices: [
+        [id * 200, 10, -863],
+        [id * 200, 100, -863],
+      ] as [number, number, number][],
+    }));
+    const group = createEditorRoutes(data, routes, {}, () => -870);
+    const paths = group.children.filter((child) =>
+      child.name.startsWith("editor-route-"),
+    );
+    expect(paths).toHaveLength(2);
+    for (const path of paths) {
+      expect(
+        path.children.filter((child) => child instanceof THREE.Mesh),
+      ).toHaveLength(2);
+      const line = path.children.find(
+        (child) => child instanceof THREE.Line,
+      ) as THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+      expect(line.material.color.getHex()).toBe(PATH_LINE_COLOR);
+      expect(line.material.transparent).toBe(true);
+      expect(line.geometry.getAttribute("position").getY(0)).toBe(-861);
+      expect(line.geometry.getAttribute("position").getZ(0)).toBe(10);
+    }
+  });
+  it("renders native highway ribbons using original texture and UVs", () => {
+    const scene = {
+      ...data,
+      roadAssets: {
+        instances: [],
+        sweeps: {},
+        models: {},
+        textures: { "7": "native" },
+        unsupportedComponents: [],
+        ribbons: {
+          [0x017a430a]: [
+            {
+              component: 1,
+              offset: [0, 0, 0],
+              scale: [1, 1, 1],
+              worldSize: [32, 16],
+              texture: 7,
+              uvStart: [0, 0],
+              uvEnd: [1, 1],
+            },
+          ],
+        },
+      },
+    } as Region3DData;
+    const routes = [
+      {
+        id: "road",
+        kind: "highway",
+        vertices: [
+          [0, 0, -846],
+          [0, 256, -846],
+        ] as [number, number, number][],
+      },
+    ];
+    expect(
+      editorRoadData(scene, routes).staticLayers?.sources[0]?.curves[0]
+        ?.entryId,
+    ).toBe(0x017a430a);
+    const pixels = {
+      "7": {
+        width: 1,
+        height: 1,
+        data: new Uint8ClampedArray([255, 255, 255, 255]),
+      } as ImageData,
+    };
+    const group = createEditorRoutes(scene, routes, pixels, () => -870);
+    const native = group.children[0]!.children[0] as THREE.Mesh<
+      THREE.BufferGeometry,
+      THREE.MeshLambertMaterial
+    >;
+    expect(native.material.map).toBeTruthy();
+    expect(native.geometry.getAttribute("uv").count).toBeGreaterThan(4);
+    expect(group.children).toHaveLength(1);
+  });
+});
