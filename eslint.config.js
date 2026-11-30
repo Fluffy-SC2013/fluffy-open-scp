@@ -48,12 +48,27 @@ export default tseslint.config(
     }
   },
   {
-    // 注入到游戏 UI / WebView 的 ES5 脚本：由 include_str! 按字节嵌入并以
-    // 「整个文件是一个 IIFE 表达式」的方式求值，旧引擎不支持省略 catch 绑定。
-    // 改写源码会改变已部署脚本字节，因此只在 lint 侧放宽对应规则。
-    files: ['crates/sc-ui/src/**/*.js', 'probes/ui/**/*.js'],
+    // 由 include_str! 按字节嵌入、宿主以「整个文件是一个函数表达式」求值后
+    // 再调用的 ES5 脚本（注入游戏 UI / WebView）。文件本身就是一个未使用的
+    // 表达式；改写源码会改变已嵌入的脚本字节，因此只在 lint 侧关闭该规则。
+    files: [
+      'crates/sc-ui/src/highlight_control.js',
+      'crates/sc-ui/src/inspect_dom_point.js',
+      'crates/sc-ui/src/inspect_ui_tree.js',
+      'crates/sc-ui/src/updater_test_button.js',
+      'probes/ui/updater_live_reload.js',
+      'probes/ui/updater_resource_dialog.js',
+      'probes/ui/updater_test_bootstrap.js'
+    ],
     rules: {
-      '@typescript-eslint/no-unused-expressions': 'off',
+      '@typescript-eslint/no-unused-expressions': 'off'
+    }
+  },
+  {
+    // inspect_ui_tree.js 面向不支持省略 catch 绑定的旧引擎，故意保留未使用的
+    // catch 参数与空 catch 块（尽力探测，失败即跳过）。
+    files: ['crates/sc-ui/src/inspect_ui_tree.js'],
+    rules: {
       '@typescript-eslint/no-unused-vars': ['error', { caughtErrors: 'none' }],
       'no-empty': ['error', { allowEmptyCatch: true }]
     }
@@ -68,7 +83,7 @@ export default tseslint.config(
   },
   {
     // node:test 编写的 CommonJS 探针测试。
-    files: ['**/*.test.cjs'],
+    files: ['crates/sc-ui/tests/**/*.test.cjs'],
     rules: {
       '@typescript-eslint/no-require-imports': 'off'
     }
