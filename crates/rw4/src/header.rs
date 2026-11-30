@@ -13,6 +13,7 @@
 //!
 //! Blob section 的 `pos` 以 `section_index_end` 为基准存储，读取时重定位。
 
+use crate::alloc::try_vec_with_capacity;
 use crate::error::{Error, Result};
 use crate::model::{FileType, Rw4File};
 use crate::reader::Reader;
@@ -97,8 +98,10 @@ pub(crate) fn parse(data: &[u8]) -> Result<Rw4File> {
     r.expect_u32(12, "H151")?;
     // 容量按剩余字节可容纳的条目数封顶：伪造的超大 count 不得触发预分配 OOM；
     // 真正越界时由逐项读取返回 Truncated（与未封顶时的错误语义一致）。
-    let mut section_types =
-        Vec::with_capacity(bounded_capacity(section_type_count, r.remaining(), 4));
+    let mut section_types = try_vec_with_capacity(
+        bounded_capacity(section_type_count, r.remaining(), 4),
+        "H150_alloc",
+    )?;
     for _ in 0..section_type_count {
         section_types.push(r.u32("section_type")?);
     }
@@ -137,11 +140,10 @@ pub(crate) fn parse(data: &[u8]) -> Result<Rw4File> {
 
     // ---- section index ----
     r.seek(section_index_begin as usize)?;
-    let mut sections = Vec::with_capacity(bounded_capacity(
-        section_count,
-        r.remaining(),
-        SECTION_ENTRY_SIZE,
-    ));
+    let mut sections = try_vec_with_capacity(
+        bounded_capacity(section_count, r.remaining(), SECTION_ENTRY_SIZE),
+        "H200_alloc",
+    )?;
     for number in 0..section_count {
         let pos = r.u32("H201_pos")?;
         r.expect_u32(0, "H201")?;
@@ -149,9 +151,11 @@ pub(crate) fn parse(data: &[u8]) -> Result<Rw4File> {
         let alignment = r.u32("section_alignment")?;
         let type_code_indirect = r.u32("section_indirect")?;
         let type_code = r.u32("section_type_code")?;
-        // Blob 的 pos 以 section index 结束处为基准（C# `LoadHeader`）。
+        // Blob 的 pos 以 section index 结束处为基准（C# `LoadHeader`）；
+        // 重定位溢出 u32 的 pos 不可能指向文件内，直接拒绝。
         let pos = if type_code == SectionType::BLOB {
-            pos.wrapping_add(section_index_end)
+            pos.checked_add(section_index_end)
+                .ok_or(Error::Overflow { check: "H202" })?
         } else {
             pos
         };
@@ -242,6 +246,7 @@ const SECTION_ENTRY_SIZE: usize = 24;
 
 /// 声明数量与剩余字节可容纳条目数取小，作为预分配容量上限。
 pub(crate) fn bounded_capacity(count: u32, remaining: usize, entry_size: usize) -> usize {
+    debug_assert!(entry_size > 0, "entry_size must be nonzero");
     usize::try_from(count)
         .unwrap_or(usize::MAX)
         .min(remaining / entry_size)

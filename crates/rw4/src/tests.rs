@@ -1602,7 +1602,8 @@ fn hierarchy_pointer_arithmetic_does_not_overflow_u32() {
 
 /// 定位 0x98 之后首个 `marker` 头部块的字节偏移。
 fn header_block_offset(data: &[u8], marker: u32) -> usize {
-    (0x98..data.len() - 4)
+    assert!(data.len() >= 0x9c, "header blocks start at 0x98");
+    (0x98..=data.len() - 4)
         .step_by(4)
         .find(|&i| u32::from_le_bytes(data[i..i + 4].try_into().unwrap()) == marker)
         .expect("header block marker present")
@@ -1624,8 +1625,13 @@ fn huge_section_type_count_fails_without_preallocation() {
     for huge in [u32::MAX, 0x1000_0000] {
         let mut data = valid.clone();
         patch_u32(&mut data, count_at, huge);
+        // 类型表逐项读到文件末尾仍不足：最后一次 4 字节读取于文件末尾截断。
         match Rw4File::parse(&data) {
-            Err(Error::Truncated { .. }) => {}
+            Err(Error::Truncated { needed, at, size }) => {
+                assert_eq!(needed, 4, "type count {huge:#x}");
+                assert_eq!(size, data.len(), "type count {huge:#x}");
+                assert!(at > count_at && at + 4 > size, "at {at:#x}, size {size:#x}");
+            }
             other => panic!("expected Truncated for type count {huge:#x}, got {other:?}"),
         }
     }
@@ -1645,14 +1651,21 @@ fn huge_section_count_fails_without_preallocation() {
     patch_u32(&mut data, 36, huge);
     patch_u32(&mut data, block + 16, begin + 24 * huge + 8 * fixups);
     patch_u32(&mut data, block + 20, begin + 24 * huge);
-    // 预分配已按剩余字节封顶；随后逐项读取越过真实 index，以 Err 结束（不 OOM）。
-    assert!(Rw4File::parse(&data).is_err());
+    // 预分配已按剩余字节封顶；逐项读取越过真实 index 后首个 H201 零字段
+    // 落在 fixup 区（非零），证明解析确实进入了 section 循环（不 OOM）。
+    match Rw4File::parse(&data) {
+        Err(Error::UnexpectedValue { check: "H201", .. }) => {}
+        other => panic!("expected H201 inside the section loop, got {other:?}"),
+    }
 
     // u32::MAX 时 H173 期望值超出 u32，在预分配前以不一致拒绝。
     let mut data = valid.clone();
     patch_u32(&mut data, 32, u32::MAX);
     patch_u32(&mut data, 36, u32::MAX);
-    assert!(Rw4File::parse(&data).is_err());
+    match Rw4File::parse(&data) {
+        Err(Error::UnexpectedValue { check: "H173", .. }) => {}
+        other => panic!("expected H173 before preallocation, got {other:?}"),
+    }
 }
 
 #[test]
@@ -1666,4 +1679,143 @@ fn huge_fixup_count_is_rejected_by_index_consistency() {
         Err(Error::UnexpectedValue { check: "H173", .. }) => {}
         other => panic!("expected H173 mismatch, got {other:?}"),
     }
+}
+
+#[test]
+fn blob_pos_relocation_overflow_is_rejected() {
+    let valid = build(1, &mesh_stack(), &[]);
+    let file = Rw4File::parse(&valid).unwrap();
+    let blob = file.section(4).unwrap();
+    assert!(blob.is_blob());
+    // blob 条目的 pos 字段（以 section_index_end 为基准存储）
+    let pos_at = file.section_index_begin() as usize + 24 * 4;
+    let mut data = valid.clone();
+    patch_u32(&mut data, pos_at, u32::MAX - file.section_index_end() + 1);
+    match Rw4File::parse(&data) {
+        Err(Error::Overflow { check: "H202" }) => {}
+        other => panic!("expected H202 overflow, got {other:?}"),
+    }
+}
+
+// ---- 可失败预分配 / isize::MAX 布局边界 ----
+
+#[test]
+fn layout_bytes_rejects_sizes_beyond_isize_max() {
+    use crate::alloc::layout_bytes;
+    let max = isize::MAX as usize;
+    assert_eq!(layout_bytes::<u8>(max), Some(max));
+    assert_eq!(layout_bytes::<u8>(max + 1), None);
+    assert_eq!(layout_bytes::<[u32; 3]>(max / 12), Some(max / 12 * 12));
+    assert_eq!(layout_bytes::<[u32; 3]>(max / 12 + 1), None);
+    assert_eq!(layout_bytes::<u64>(usize::MAX), None, "usize overflow");
+    assert_eq!(layout_bytes::<()>(usize::MAX), Some(0), "zero-sized");
+}
+
+#[test]
+fn try_vec_with_capacity_fails_cleanly_without_allocating() {
+    use crate::alloc::try_vec_with_capacity;
+    let max = isize::MAX as usize;
+    match try_vec_with_capacity::<[u32; 3]>(max / 12 + 1, "T_layout") {
+        Err(Error::Overflow { check: "T_layout" }) => {}
+        other => panic!("expected layout overflow, got {other:?}"),
+    }
+    match try_vec_with_capacity::<DecodedVertex>(usize::MAX, "T_usize") {
+        Err(Error::Overflow { check: "T_usize" }) => {}
+        other => panic!("expected usize overflow, got {other:?}"),
+    }
+    let v = try_vec_with_capacity::<u32>(16, "T_ok").unwrap();
+    assert!(v.is_empty() && v.capacity() >= 16);
+    let empty = try_vec_with_capacity::<u64>(0, "T_zero").unwrap();
+    assert!(empty.is_empty());
+}
+
+#[test]
+fn rgba_len_respects_layout_boundary() {
+    use crate::texture::rgba_len;
+    assert_eq!(rgba_len(4, 4), Some(64));
+    assert_eq!(rgba_len(0, 65535), Some(0));
+    // 65535² × 4 ≈ 16 GiB：64 位可表示；32 位上超出 usize / isize::MAX。
+    let largest = rgba_len(u16::MAX, u16::MAX);
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(largest, Some(65535 * 65535 * 4));
+    } else {
+        assert_eq!(largest, None);
+    }
+    // 32 位上 2 GiB ≤ w×h×4 < 4 GiB 的尺寸（不回绕但超 isize::MAX）必须拒绝。
+    let between = rgba_len(32768, 16384);
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(between, Some(1 << 31));
+    } else {
+        assert_eq!(between, None);
+    }
+}
+
+#[test]
+fn decode_dxt_handles_empty_and_degenerate_sizes() {
+    assert!(decode_dxt1(&[], 0, 0).is_empty());
+    assert_eq!(decode_dxt5(&[], 0, 7).len(), 0);
+    // 数据不足：输出仍为完整尺寸（缺块保持全零），不 panic
+    assert_eq!(decode_dxt1(&[], 4, 4), vec![0u8; 64]);
+}
+
+// ---- 零 stride 顶点格式不得按 vertex_count 循环 ----
+
+/// 0 个组件、stride 0 的 VertexFormat。
+fn empty_vertex_format_payload() -> Vec<u8> {
+    let mut p = vec![0u8; 12];
+    p.extend(0u16.to_le_bytes()); // 0 个组件
+    p.extend(0u16.to_be_bytes()); // stride 0（BE）
+    p.extend(0u32.to_be_bytes());
+    p.extend(0u32.to_be_bytes());
+    p
+}
+
+#[test]
+fn zero_stride_with_vertices_is_rejected_before_looping() {
+    for vertex_count in [10_000_000u32, u32::MAX] {
+        let specs = vec![
+            spec(SectionType::VERTEX_FORMAT, empty_vertex_format_payload()),
+            spec(
+                SectionType::VERTEX_ARRAY,
+                vertex_array_payload(0, 2, vertex_count, 0),
+            ),
+            spec(SectionType::BLOB, Vec::new()),
+            Spec {
+                fixups: vec![(4, 0)],
+                ..spec(SectionType::BLOB, triangle_data_payload(&[[0, 0, 0]]))
+            },
+            spec(SectionType::TRIANGLE_ARRAY, triangle_array_payload(3, 3)),
+            spec(SectionType::MESH, mesh_payload(4, 1, vertex_count, 1)),
+        ];
+        let data = build(1, &specs, &[]);
+        let file = Rw4File::parse(&data).unwrap();
+        match file.decode_mesh(&data, 5) {
+            Err(Error::UnexpectedValue {
+                check: "VA103",
+                expected: 1,
+                actual: 0,
+            }) => {}
+            other => panic!("expected VA103 for {vertex_count:#x} vertices, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn zero_stride_without_vertices_still_decodes() {
+    let specs = vec![
+        spec(SectionType::VERTEX_FORMAT, empty_vertex_format_payload()),
+        spec(SectionType::VERTEX_ARRAY, vertex_array_payload(0, 2, 0, 0)),
+        spec(SectionType::BLOB, Vec::new()),
+        Spec {
+            fixups: vec![(4, 0)],
+            ..spec(SectionType::BLOB, triangle_data_payload(&[]))
+        },
+        spec(SectionType::TRIANGLE_ARRAY, triangle_array_payload(3, 0)),
+        spec(SectionType::MESH, mesh_payload(4, 0, 0, 1)),
+    ];
+    let data = build(1, &specs, &[]);
+    let file = Rw4File::parse(&data).unwrap();
+    let decoded = file.decode_mesh(&data, 5).unwrap();
+    assert!(decoded.triangles.is_empty());
+    assert!(decoded.vertices.is_empty());
 }

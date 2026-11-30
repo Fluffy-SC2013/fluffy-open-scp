@@ -11,6 +11,7 @@
 //!
 //! DXT 解码为标准 CPU 实现（参照 DDSLib 语义，无需 GPU / XNA）。
 
+use crate::alloc::{layout_bytes, try_vec_with_capacity};
 use crate::error::{Error, Result};
 use crate::model::Rw4File;
 use crate::reader::Reader;
@@ -221,23 +222,25 @@ impl Rw4File {
 
 /// 解码 DXT1 块压缩数据为 RGBA8。
 ///
-/// RGBA 输出字节数（w×h×4）超出 `usize` 时（仅 32 位目标可能）返回空 `Vec`。
+/// RGBA 输出字节数（w×h×4）超出 `isize::MAX` 或分配失败时（仅 32 位目标可能）
+/// 返回空 `Vec`。
 pub fn decode_dxt1(data: &[u8], width: u16, height: u16) -> Vec<u8> {
     decode_dxt(data, width, height, false)
 }
 
 /// 解码 DXT5 块压缩数据为 RGBA8。
 ///
-/// RGBA 输出字节数（w×h×4）超出 `usize` 时（仅 32 位目标可能）返回空 `Vec`。
+/// RGBA 输出字节数（w×h×4）超出 `isize::MAX` 或分配失败时（仅 32 位目标可能）
+/// 返回空 `Vec`。
 pub fn decode_dxt5(data: &[u8], width: u16, height: u16) -> Vec<u8> {
     decode_dxt(data, width, height, true)
 }
 
-/// RGBA8 输出字节数 w×h×4（checked：32 位 usize 上 65535×65535×4 回绕）。
-fn rgba_len(width: u16, height: u16) -> Option<usize> {
-    usize::from(width)
-        .checked_mul(usize::from(height))?
-        .checked_mul(4)
+/// RGBA8 输出字节数 w×h×4（checked：32 位 usize 上 65535×65535×4 回绕；
+/// 超过 `isize::MAX` 的长度无法构成 `Vec` 布局，同样拒绝）。
+pub(crate) fn rgba_len(width: u16, height: u16) -> Option<usize> {
+    let pixels = usize::from(width).checked_mul(usize::from(height))?;
+    layout_bytes::<[u8; 4]>(pixels)
 }
 
 fn decode_dxt(data: &[u8], width: u16, height: u16, dxt5: bool) -> Vec<u8> {
@@ -248,7 +251,11 @@ fn decode_dxt(data: &[u8], width: u16, height: u16, dxt5: bool) -> Vec<u8> {
     let bw = w.div_ceil(4);
     let bh = h.div_ceil(4);
     let block_size = if dxt5 { 16 } else { 8 };
-    let mut out = vec![0u8; out_len];
+    // 32 位目标上接近 isize::MAX 的输出可能分配失败：返回空而非 abort。
+    let Ok(mut out) = try_vec_with_capacity::<u8>(out_len, "TX102") else {
+        return Vec::new();
+    };
+    out.resize(out_len, 0);
 
     for by in 0..bh {
         for bx in 0..bw {

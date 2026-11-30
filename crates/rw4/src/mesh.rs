@@ -8,6 +8,7 @@
 //! 特例：mesh 的 `vertex_section == 0x400000` 表示无顶点缓冲
 //! （blend-shape 网格），C# 跳过顶点解析，此处 `DecodedMesh.vertices` 为空。
 
+use crate::alloc::try_vec_with_capacity;
 use crate::error::{Error, Result};
 use crate::model::Rw4File;
 use crate::reader::Reader;
@@ -325,7 +326,7 @@ impl Rw4File {
                 u16::from_le_bytes(blob[byte..byte + 2].try_into().unwrap()) as u32
             }
         };
-        let mut triangles = Vec::with_capacity(index_count as usize / 3);
+        let mut triangles = try_vec_with_capacity(index_count as usize / 3, "TA102")?;
         let mut cursor = byte_from;
         for _ in 0..index_count as usize / 3 {
             triangles.push([
@@ -348,6 +349,15 @@ impl Rw4File {
 
         let blob = self.blob_payload(data, header.data_section, "VA100")?;
         let stride = format.vertex_size as usize;
+        // stride == 0 时 `vertex_count * 0` 恒通过长度检查，随后循环 vertex_count
+        // 次产出空顶点（u32::MAX 时约百 GB）：非零顶点数必须有非零 stride。
+        if stride == 0 && header.vertex_count != 0 {
+            return Err(Error::UnexpectedValue {
+                check: "VA103",
+                expected: 1,
+                actual: 0,
+            });
+        }
         // 32 位 usize 上 `vertex_count * stride` 会回绕（如 0x2000_0000 × 16），
         // 回绕后的小值会通过长度检查，随后按 vertex_count 越界切片。
         let needed = usize::try_from(header.vertex_count)
@@ -365,10 +375,10 @@ impl Rw4File {
         let mut elements: Vec<&VertexElement> = format.elements.iter().collect();
         elements.sort_by_key(|e| e.offset);
 
-        // stride == 0 时 needed 恒为 0：容量按 blob 可容纳的顶点数封顶，
-        // 避免按任意 vertex_count 预分配。
+        // 此处 stride > 0 或 vertex_count == 0，且 vertex_count × stride ≤ blob.len()；
+        // 每个 DecodedVertex 仍比 stride 大，故预留走可失败分配。
         let vertex_count = header.vertex_count as usize;
-        let mut vertices = Vec::with_capacity(vertex_count.min(blob.len() / stride.max(1)));
+        let mut vertices = try_vec_with_capacity(vertex_count, "VA104")?;
         for i in 0..vertex_count {
             let vertex_bytes = &blob[i * stride..(i + 1) * stride];
             let mut components = Vec::with_capacity(elements.len());
