@@ -15,6 +15,14 @@ use crate::reader::Reader;
 /// D3DFMT_A8R8G8B8：未压缩 32bit 纹理。
 pub const RASTER_PIXEL_FORMAT_A8R8G8B8: u32 = 21;
 
+/// 32bit 像素字节数 width×height×4（checked：32 位 usize 上会回绕）。
+fn rgba_len(width: u32, height: u32) -> Option<usize> {
+    usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?
+        .checked_mul(4)
+}
+
 /// 已解析的 Raster 容器（mip 载荷原样保留）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RasterImage {
@@ -43,16 +51,17 @@ impl RasterImage {
         if width == 0 || height == 0 {
             return Err(Error::UnsupportedRasterPixelFormat(0));
         }
-        let needed = width as usize * height as usize * 4;
-        if rgba.len() < needed {
+        let needed = rgba_len(width, height);
+        let Some(needed) = needed.filter(|&needed| needed <= rgba.len()) else {
             return Err(Error::InsufficientPayload {
                 check: "RA-enc",
-                needed,
+                needed: needed.unwrap_or(usize::MAX),
                 actual: rgba.len(),
             });
-        }
+        };
+        // 各级 mip 不大于顶层（已证 width×height×4 不溢出 usize）
         let downscale = |src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32| -> Vec<u8> {
-            let mut out = vec![0u8; (dw * dh * 4) as usize];
+            let mut out = vec![0u8; dw as usize * dh as usize * 4];
             for dy in 0..dh {
                 for dx in 0..dw {
                     let x0 = (dx * 2) as usize;
@@ -165,20 +174,16 @@ impl RasterImage {
     }
 
     fn top_mip_bytes(&self) -> Result<&[u8]> {
-        let needed = self.width as usize * self.height as usize * 4;
-        let mip = self.mips.first().ok_or(Error::InsufficientPayload {
-            check: "RA000",
-            needed,
-            actual: 0,
-        })?;
-        if mip.len() < needed {
-            return Err(Error::InsufficientPayload {
+        let needed = rgba_len(self.width, self.height);
+        let actual = self.mips.first().map_or(0, Vec::len);
+        match (self.mips.first(), needed) {
+            (Some(mip), Some(needed)) if needed <= mip.len() => Ok(&mip[..needed]),
+            _ => Err(Error::InsufficientPayload {
                 check: "RA000",
-                needed,
-                actual: mip.len(),
-            });
+                needed: needed.unwrap_or(usize::MAX),
+                actual,
+            }),
         }
-        Ok(&mip[..needed])
     }
 
     /// 顶层 mip 解码为 RGBA8。

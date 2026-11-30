@@ -287,27 +287,37 @@ impl Rw4File {
             });
         }
         // 变体网格共享 TA：本 mesh 只取 [start_index, start_index+count) 切片
-        if start_index + index_count > header.index_count {
+        // （u64 求和：两个 u32 相加可能溢出）
+        let slice_end = u64::from(start_index) + u64::from(index_count);
+        if slice_end > u64::from(header.index_count) {
             return Err(Error::UnexpectedValue {
                 check: "ME100",
                 expected: u64::from(header.index_count),
-                actual: u64::from(start_index + index_count),
+                actual: slice_end,
             });
         }
 
         let blob = self.blob_payload(data, header.data_section, "TA100")?;
-        let (index_size, byte_from, needed) = if header.index_format == 102 {
-            (4usize, start_index as usize * 4, index_count as usize * 4)
+        let index_size = if header.index_format == 102 {
+            4usize
         } else {
-            (2usize, start_index as usize * 2, index_count as usize * 2)
+            2usize
         };
-        if blob.len() < byte_from + needed {
-            return Err(Error::InsufficientPayload {
-                check: "TA101",
-                needed: byte_from + needed,
-                actual: blob.len(),
-            });
-        }
+        // 32 位 usize 上 `count * 4` 会回绕成小值并绕过长度检查，故全程 checked。
+        let span = |count: u32| usize::try_from(count).ok()?.checked_mul(index_size);
+        let byte_range = span(start_index)
+            .zip(span(index_count))
+            .and_then(|(from, len)| Some((from, from.checked_add(len)?)));
+        let byte_from = match byte_range {
+            Some((from, end)) if end <= blob.len() => from,
+            _ => {
+                return Err(Error::InsufficientPayload {
+                    check: "TA101",
+                    needed: byte_range.map_or(usize::MAX, |(_, end)| end),
+                    actual: blob.len(),
+                });
+            }
+        };
         let read_index = |byte: usize| -> u32 {
             if index_size == 4 {
                 u32::from_le_bytes(blob[byte..byte + 4].try_into().unwrap())
@@ -338,11 +348,15 @@ impl Rw4File {
 
         let blob = self.blob_payload(data, header.data_section, "VA100")?;
         let stride = format.vertex_size as usize;
-        let needed = header.vertex_count as usize * stride;
-        if blob.len() < needed {
+        // 32 位 usize 上 `vertex_count * stride` 会回绕（如 0x2000_0000 × 16），
+        // 回绕后的小值会通过长度检查，随后按 vertex_count 越界切片。
+        let needed = usize::try_from(header.vertex_count)
+            .ok()
+            .and_then(|count| count.checked_mul(stride));
+        if !needed.is_some_and(|needed| needed <= blob.len()) {
             return Err(Error::InsufficientPayload {
                 check: "VA102",
-                needed,
+                needed: needed.unwrap_or(usize::MAX),
                 actual: blob.len(),
             });
         }
@@ -351,8 +365,11 @@ impl Rw4File {
         let mut elements: Vec<&VertexElement> = format.elements.iter().collect();
         elements.sort_by_key(|e| e.offset);
 
-        let mut vertices = Vec::with_capacity(header.vertex_count as usize);
-        for i in 0..header.vertex_count as usize {
+        // stride == 0 时 needed 恒为 0：容量按 blob 可容纳的顶点数封顶，
+        // 避免按任意 vertex_count 预分配。
+        let vertex_count = header.vertex_count as usize;
+        let mut vertices = Vec::with_capacity(vertex_count.min(blob.len() / stride.max(1)));
+        for i in 0..vertex_count {
             let vertex_bytes = &blob[i * stride..(i + 1) * stride];
             let mut components = Vec::with_capacity(elements.len());
             for element in &elements {
@@ -434,10 +451,12 @@ pub(crate) fn parse_mesh_header(payload: &[u8]) -> Result<MeshHeader> {
     let min_vertex_index = r.u32("ME_min_vertex")?;
     let vertex_count = r.u32("ME_vertex_count")?;
     let vertex_section = read_section_ref(&mut r, "ME_vertex_section")?;
-    if index_count != triangle_count * 3 {
+    // u64 乘法：`triangle_count * 3` 在 u32 上可能溢出
+    let expected_index_count = u64::from(triangle_count) * 3;
+    if u64::from(index_count) != expected_index_count {
         return Err(Error::UnexpectedValue {
             check: "ME005",
-            expected: u64::from(triangle_count * 3),
+            expected: expected_index_count,
             actual: u64::from(index_count),
         });
     }

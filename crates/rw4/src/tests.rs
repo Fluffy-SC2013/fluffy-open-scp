@@ -1321,3 +1321,279 @@ fn shell_rig_marker_is_decoded_from_texcoord1() {
         "(127,127,127,0) = 静态外壳"
     );
 }
+
+// ---- 32 位 usize 溢出/截断：畸形计数必须干净报错（不 panic、不巨量分配） ----
+
+/// 单组件声明：POS@0 FLOAT4，stride 16。
+fn vertex_format_payload_stride16() -> Vec<u8> {
+    let mut p = Vec::new();
+    p.extend(0u32.to_le_bytes());
+    p.extend(0u32.to_le_bytes());
+    p.extend(0u32.to_le_bytes());
+    p.extend(1u16.to_le_bytes()); // 1 个组件
+    p.extend(16u16.to_be_bytes()); // stride（BE）
+    p.extend(0u32.to_be_bytes());
+    p.extend(0u32.to_be_bytes());
+    p.extend(0u8.to_le_bytes());
+    p.extend(0u16.to_be_bytes()); // offset
+    p.extend(3u16.to_be_bytes()); // FLOAT4
+    p.extend(0u16.to_be_bytes()); // POSITION
+    p.extend([0u8, 0]);
+    p.extend(0u16.to_be_bytes());
+    p.extend(0u8.to_le_bytes());
+    p
+}
+
+/// mesh 头的全字段版本（`mesh_payload` 固定 start_index=0 且在 u32 上算 tri×3）。
+fn mesh_payload_raw(
+    tri_section: u32,
+    tri_count: u32,
+    start_index: u32,
+    index_count: u32,
+    vert_count: u32,
+    vert_section: u32,
+) -> Vec<u8> {
+    let mut p = Vec::new();
+    p.extend(40u32.to_le_bytes());
+    p.extend(4u32.to_le_bytes());
+    p.extend((tri_section as i32).to_le_bytes());
+    p.extend(tri_count.to_le_bytes());
+    p.extend(1u32.to_le_bytes());
+    p.extend(start_index.to_le_bytes());
+    p.extend(index_count.to_le_bytes());
+    p.extend(0u32.to_le_bytes());
+    p.extend(vert_count.to_le_bytes());
+    p.extend((vert_section as i32).to_le_bytes());
+    p
+}
+
+fn triangle_array_payload_format(data_section: u32, index_count: u32, format: u32) -> Vec<u8> {
+    let mut p = triangle_array_payload(data_section, index_count);
+    p[16..20].copy_from_slice(&format.to_le_bytes());
+    p
+}
+
+#[test]
+fn decode_mesh_rejects_vertex_count_that_wraps_on_32bit() {
+    // 0x2000_0000 × 16 = 2^33：32 位 usize 上回绕为 0，旧代码随后按
+    // vertex_count 切片越界 panic。
+    let vertex_count = 0x2000_0000;
+    let specs = vec![
+        spec(SectionType::VERTEX_FORMAT, vertex_format_payload_stride16()),
+        spec(
+            SectionType::VERTEX_ARRAY,
+            vertex_array_payload(0, 2, vertex_count, 16),
+        ),
+        spec(SectionType::BLOB, vec![0u8; 16]),
+        Spec {
+            fixups: vec![(4, 0)],
+            ..spec(SectionType::BLOB, triangle_data_payload(&[[0, 0, 0]]))
+        },
+        spec(SectionType::TRIANGLE_ARRAY, triangle_array_payload(3, 3)),
+        spec(SectionType::MESH, mesh_payload(4, 1, vertex_count, 1)),
+    ];
+    let data = build(1, &specs, &[]);
+    let file = Rw4File::parse(&data).unwrap();
+    match file.decode_mesh(&data, 5) {
+        Err(Error::InsufficientPayload {
+            check: "VA102",
+            actual: 16,
+            ..
+        }) => {}
+        other => panic!("expected VA102, got {other:?}"),
+    }
+}
+
+#[test]
+fn decode_mesh_rejects_index_count_that_wraps_on_32bit() {
+    // INDEX32：0x4000_0002 × 4 = 0x1_0000_0008，32 位上回绕为 8 < 12 字节 blob，
+    // 旧代码通过长度检查后按 index_count/3 次循环读越界。
+    let index_count = 0x4000_0002;
+    assert_eq!(index_count % 3, 0);
+    let mut tri_blob = Vec::new();
+    for i in 0..3u32 {
+        tri_blob.extend(i.to_le_bytes());
+    }
+    let specs = vec![
+        Spec {
+            fixups: vec![(1, 0)],
+            ..spec(SectionType::BLOB, tri_blob)
+        },
+        spec(
+            SectionType::TRIANGLE_ARRAY,
+            triangle_array_payload_format(0, index_count, 102),
+        ),
+        spec(
+            SectionType::MESH,
+            mesh_payload_raw(
+                1,
+                index_count / 3,
+                0,
+                index_count,
+                0,
+                crate::mesh::NO_VERTEX_SECTION,
+            ),
+        ),
+    ];
+    let data = build(1, &specs, &[]);
+    let file = Rw4File::parse(&data).unwrap();
+    match file.decode_mesh(&data, 2) {
+        Err(Error::InsufficientPayload {
+            check: "TA101",
+            actual: 12,
+            ..
+        }) => {}
+        other => panic!("expected TA101, got {other:?}"),
+    }
+}
+
+#[test]
+fn decode_mesh_rejects_start_index_that_overflows_u32() {
+    // start_index + index_count 在 u32 上溢出（旧代码 debug 构建 panic）
+    let specs = vec![
+        Spec {
+            fixups: vec![(1, 0)],
+            ..spec(SectionType::BLOB, triangle_data_payload(&[[0, 1, 2]]))
+        },
+        spec(SectionType::TRIANGLE_ARRAY, triangle_array_payload(0, 3)),
+        spec(
+            SectionType::MESH,
+            mesh_payload_raw(1, 1, u32::MAX, 3, 0, crate::mesh::NO_VERTEX_SECTION),
+        ),
+    ];
+    let data = build(1, &specs, &[]);
+    let file = Rw4File::parse(&data).unwrap();
+    match file.decode_mesh(&data, 2) {
+        Err(Error::UnexpectedValue {
+            check: "ME100",
+            expected: 3,
+            actual: 0x1_0000_0002,
+        }) => {}
+        other => panic!("expected ME100, got {other:?}"),
+    }
+}
+
+#[test]
+fn mesh_header_rejects_triangle_count_that_overflows_u32() {
+    // triangle_count × 3 在 u32 上溢出（旧代码 debug 构建 panic）
+    let payload = mesh_payload_raw(0, 0x6000_0000, 0, 3, 0, crate::mesh::NO_VERTEX_SECTION);
+    match crate::mesh::parse_mesh_header(&payload) {
+        Err(Error::UnexpectedValue {
+            check: "ME005",
+            expected: 0x1_2000_0000,
+            actual: 3,
+        }) => {}
+        other => panic!("expected ME005, got {other:?}"),
+    }
+}
+
+fn huge_texture(texture_type: u32) -> crate::texture::DecodedTexture {
+    crate::texture::DecodedTexture {
+        texture_type,
+        unknown1: 0,
+        width: u16::MAX,
+        height: u16::MAX,
+        mipmap_info: 1 << 8,
+        data_section: 0,
+        blob: vec![0u8; 64],
+    }
+}
+
+#[test]
+fn huge_textures_with_short_blobs_are_rejected() {
+    // 65535×65535：raw ×4 / DXT5 ×16 在 32 位 usize 上溢出；任何位宽下
+    // 64 字节 blob 都必须报 TX100 而不是分配或越界。
+    for texture_type in [
+        crate::texture::TEXTURE_TYPE_RAW_BGRA,
+        TEXTURE_TYPE_DXT1,
+        crate::texture::TEXTURE_TYPE_DXT5,
+    ] {
+        match huge_texture(texture_type).decode_top_mip_rgba() {
+            Err(Error::InsufficientPayload {
+                check: "TX100",
+                actual: 64,
+                ..
+            }) => {}
+            other => panic!("type {texture_type}: expected TX100, got {other:?}"),
+        }
+    }
+    match huge_texture(crate::texture::TEXTURE_TYPE_PALETTE_F32).decode_palette_f32() {
+        Err(Error::InsufficientPayload {
+            check: "TX110",
+            actual: 64,
+            ..
+        }) => {}
+        other => panic!("expected TX110, got {other:?}"),
+    }
+}
+
+#[test]
+fn top_mip_bytes_does_not_wrap() {
+    let dxt5 = huge_texture(crate::texture::TEXTURE_TYPE_DXT5).top_mip_bytes();
+    let raw = huge_texture(crate::texture::TEXTURE_TYPE_RAW_BGRA).top_mip_bytes();
+    // 16384² × 16 = 2^32：旧代码在 u32 上相乘（debug panic / release 回绕为 0）
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(dxt5, Some(1 << 32));
+        assert_eq!(raw, Some(65535 * 65535 * 4));
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        assert_eq!(dxt5, None);
+        assert_eq!(raw, None);
+    }
+}
+
+#[cfg(target_pointer_width = "32")]
+#[test]
+fn decode_dxt_returns_empty_when_rgba_size_overflows() {
+    // 65535×65535×4 超出 32 位 usize：旧代码回绕成小缓冲后越界写 panic
+    assert!(decode_dxt1(&dxt1_block(), u16::MAX, u16::MAX).is_empty());
+    assert!(decode_dxt5(&[0u8; 16], u16::MAX, u16::MAX).is_empty());
+}
+
+#[test]
+fn huge_raster_dimensions_are_rejected() {
+    use crate::raster::RasterImage;
+    // build_raw_bgra：65535×65535×4 在 32 位上回绕
+    match RasterImage::build_raw_bgra(u32::from(u16::MAX), u32::from(u16::MAX), &[0; 16], false) {
+        Err(Error::InsufficientPayload {
+            check: "RA-enc",
+            actual: 16,
+            ..
+        }) => {}
+        other => panic!("expected RA-enc, got {other:?}"),
+    }
+    // u32::MAX × u32::MAX × 4 在任何位宽上都溢出 usize
+    let raster = RasterImage {
+        raster_type: 2,
+        width: u32::MAX,
+        height: u32::MAX,
+        mip_count: 1,
+        pixel_size: 8,
+        pixel_format: crate::raster::RASTER_PIXEL_FORMAT_A8R8G8B8,
+        mips: vec![vec![0u8; 16]],
+    };
+    match raster.decode_top_mip_rgba() {
+        Err(Error::InsufficientPayload {
+            check: "RA000",
+            needed: usize::MAX,
+            actual: 16,
+        }) => {}
+        other => panic!("expected RA000, got {other:?}"),
+    }
+}
+
+#[test]
+fn hierarchy_pointer_arithmetic_does_not_overflow_u32() {
+    // p1 + count × 4 在 u32 上溢出（旧代码 debug 构建 panic）
+    let count = 0x8000_0000u32;
+    let mut payload = Vec::new();
+    for v in [0u32, 0, 24, count, 7, count] {
+        payload.extend(v.to_le_bytes());
+    }
+    match crate::skeleton::parse_hierarchy(&payload, 0) {
+        Err(Error::UnexpectedValue { check: "HI011", .. }) => {}
+        other => panic!("expected HI011, got {other:?}"),
+    }
+}
