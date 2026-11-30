@@ -69,7 +69,8 @@ npm run dev     # 开发运行
 
 - Rust：跟随现有代码风格，`cargo fmt` 不作强制但命名/模块组织保持一致。
 - Vue/TS：`<script setup>` + Composition API；下拉一律 `FDropdown`，
-  开关用 `FCheckbox`，统计图用 lieflat-charts 手写方案，禁止原生 `<select>` 与 echarts。
+  启用/停用类开关一律用共享 `Switch`（`@/components/ui/switch`），复选框只保留给
+  多选/半选场景；统计图用 lieflat-charts 手写方案，禁止原生 `<select>` 与 echarts。
 - 新 UI 文案必须同时补充 `src/locales/index.ts` 的 zh-CN 与 en-US 两份键。
 
 ### 数据与安全边界
@@ -147,8 +148,9 @@ Before committing: `vue-tsc`, `vitest`, `cargo check`, and `cargo test` must all
 
 - Rust: follow the existing style; keep naming and module layout consistent.
 - Vue/TS: `<script setup>` + Composition API; always use `FDropdown` for dropdowns,
-  `FCheckbox` for toggles, hand-rolled lieflat-charts for charts; no native
-  `<select>`, no echarts.
+  the shared `Switch` (`@/components/ui/switch`) for every on/off setting
+  (checkboxes only for multi-select or indeterminate selection), hand-rolled
+  lieflat-charts for charts; no native `<select>`, no echarts.
 - New UI strings must be added to both zh-CN and en-US in `src/locales/index.ts`.
 
 ### Data & Safety Boundaries

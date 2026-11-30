@@ -57,3 +57,32 @@ it("refreshes the bound background after a same-path upload and translates its p
     i18n.global.locale.value = previousLocale;
   }
 });
+
+it("toggles the menu entry with the shared switch instead of a checkbox", async () => {
+  const previousLocale = i18n.global.locale.value;
+  i18n.global.locale.value = "en-US";
+  const wrapper = mount(MenuBindingForm, {
+    global: { plugins: [i18n] },
+    props: { project: "Example", menu: { ...emptyMenuBinding(), enabled: false } },
+  });
+  try {
+    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false);
+    expect(wrapper.find('[role="checkbox"]').exists()).toBe(false);
+    const toggle = wrapper.get('[role="switch"]');
+    expect(toggle.attributes("aria-checked")).toBe("false");
+    expect(toggle.attributes("aria-label")).toBe(i18n.global.t("studio.assetWorkbench.menuEnabled"));
+    await toggle.trigger("click");
+    expect(wrapper.emitted("update:menu")).toEqual([[{ enabled: true }]]);
+
+    await wrapper.setProps({ menu: { ...wrapper.props("menu"), enabled: true } });
+    expect(toggle.attributes("aria-checked")).toBe("true");
+    await toggle.trigger("click");
+    expect(wrapper.emitted("update:menu")?.[1]).toEqual([{ enabled: false }]);
+
+    await wrapper.setProps({ disabled: true });
+    expect(toggle.attributes("disabled")).toBeDefined();
+  } finally {
+    wrapper.unmount();
+    i18n.global.locale.value = previousLocale;
+  }
+});
