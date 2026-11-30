@@ -66,6 +66,7 @@ mod test_scratch;
 mod city_camera;
 mod workspace;
 mod wwise;
+mod wwise_sources;
 
 use activity::{
     AppState, activity_clear, activity_list_events, activity_list_operations,

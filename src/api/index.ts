@@ -80,6 +80,7 @@ import {
   type PathEntrySummary,
   type PathSourceSummary,
 } from "./tauri";
+import type { WwiseBankReport } from "./wwise-bank";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
 export type {
@@ -568,6 +569,10 @@ export const tauriApi = {
     resolveNames: (packageId: number, tgis: Tgi[]) =>
       command<ResolvedResourceName[]>("resolve_names", {
         request: { packageId, tgis },
+      }),
+    readWwiseBank: (packageId: number, tgi: Tgi) =>
+      command<WwiseBankReport>("read_wwise_bank", {
+        request: { packageId, tgi },
       }),
     close: (packageId: number) => command<void>("close_package", { packageId }),
     export: (

@@ -1,4 +1,5 @@
 import type { SceneInfo, TransportDetails } from "./property-semantics";
+import type { WwiseSource } from "./wwise-bank";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -268,6 +269,10 @@ export interface AudioPreview extends PreviewData {
   toolName: string;
   installCommand: string;
   outputBytes?: number;
+  /** Playable media of a SoundBank; absent for a standalone audio resource. */
+  sources?: WwiseSource[];
+  /** Backend notes about SoundBank media that could not be located. */
+  diagnostics?: string[];
 }
 export interface VideoPreview extends PreviewData {
   kind: "video";

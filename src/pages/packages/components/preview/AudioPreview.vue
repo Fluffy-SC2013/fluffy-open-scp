@@ -1,9 +1,20 @@
 <script setup lang="ts">
-import { ref, toRef, watch } from "vue";
+import { computed, ref, toRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FDropdown from "@/components/ui/FDropdown.vue";
+import FInput from "@/components/ui/FInput.vue";
 import type { AudioPreview as AudioPreviewData } from "@/api/tauri";
+import { audioExportTarget, type WwiseLocation } from "@/api/wwise-bank";
+import { decodeAudioToTempWav } from "@/api/data-source";
+import {
+  AUDIO_SOURCE_PAGE_SIZE,
+  filterAudioSourceRows,
+  formatSourceSize,
+  hexId,
+  toAudioSourceRows,
+  type AudioSourceRow,
+} from "./audioSources";
 import {
   defaultAudioExportFormat,
   useResourceExport,
@@ -53,9 +64,35 @@ const AUDIO_FORMATS: { value: ResourceExportFormat; label: string }[] = [
 ];
 const { exporting, exportResource } = useResourceExport(toRef(props, "preview"));
 
+// SoundBank sources. The preview's own `src` is the first playable source; any
+// other row is decoded on demand through the same export job.
+const rows = computed(() => toAudioSourceRows(props.preview.sources ?? []));
+const hasBankReport = computed(() => props.preview.sources !== undefined);
+const showFilter = computed(() => rows.value.length > 8);
+const sourceQuery = ref("");
+const matchedRows = computed(() => filterAudioSourceRows(rows.value, sourceQuery.value));
+const pagedRows = computed(() => matchedRows.value.slice(0, AUDIO_SOURCE_PAGE_SIZE));
+/** Key of the source whose WAV is loaded; `null` means the preview's own `src`. */
+const loadedKey = ref<string | null>(null);
+const loadedSrc = ref<string | null>(null);
+const pendingKey = ref<string | null>(null);
+const currentSrc = computed(() => loadedSrc.value ?? props.preview.src);
+const currentKey = computed(
+  () => loadedKey.value ?? (rows.value.find((row) => row.playable)?.key ?? null),
+);
+const currentRow = computed(
+  () => rows.value.find((row) => row.key === currentKey.value) ?? null,
+);
+let sourceRequest = 0;
+
 watch(
   () => props.preview,
   (preview) => {
+    sourceRequest += 1;
+    sourceQuery.value = "";
+    loadedKey.value = null;
+    loadedSrc.value = null;
+    pendingKey.value = null;
     if (!preview.toolAvailable)
       toast.error(t("package.audioToolMissing"), {
         title: t("package.mediaToolUnavailable"),
@@ -63,6 +100,63 @@ watch(
   },
   { immediate: true },
 );
+
+watch(currentSrc, () => {
+  playing.value = false;
+  currentTime.value = 0;
+  duration.value = 0;
+});
+
+async function selectSource(row: AudioSourceRow) {
+  const location = row.source.location;
+  if (!row.playable || !location || row.key === currentKey.value) return;
+  const request = ++sourceRequest;
+  pendingKey.value = row.key;
+  try {
+    const src = await decodeAudioToTempWav(audioExportTarget(location));
+    if (request !== sourceRequest) return;
+    loadedKey.value = row.key;
+    loadedSrc.value = src;
+  } catch {
+    if (request !== sourceRequest) return;
+    toast.error(t("package.audioSourceLoadFailed"), { title: row.id });
+  } finally {
+    if (request === sourceRequest) pendingKey.value = null;
+  }
+}
+
+function rowIcon(row: AudioSourceRow): string {
+  if (!row.playable) return "VolumeX";
+  return row.kind === "music" ? "Music" : "FileAudio";
+}
+function rowTitle(row: AudioSourceRow): string {
+  const notes: string[] = [];
+  if (row.state !== "ready")
+    notes.push(t(`package.audioSourceState.${row.state}`));
+  if (row.references > 1)
+    notes.push(t("package.audioSourceReferences", { count: row.references }));
+  if (row.candidates > 1)
+    notes.push(t("package.audioSourceCopies", { count: row.candidates }));
+  return notes.join("\n");
+}
+function rowWhere(row: AudioSourceRow): string {
+  return [row.bank, row.package].filter(Boolean).join(" · ");
+}
+function exportCurrent(format: ResourceExportFormat) {
+  const location: WwiseLocation | null = currentRow.value?.playable
+    ? currentRow.value.source.location
+    : null;
+  if (!location) {
+    void exportResource(format);
+    return;
+  }
+  const bank = hexId(props.preview.tgi?.instance ?? 0).slice(2);
+  const source = hexId(currentRow.value?.source.sourceId ?? 0).slice(2);
+  void exportResource(format, {
+    ...audioExportTarget(location),
+    fileName: `openscp-${bank}-${source}.${format}`,
+  });
+}
 
 async function copyInstallCommand() {
   try {
@@ -116,16 +210,75 @@ async function copyInstallCommand() {
         :disabled="exporting"
         :aria-busy="exporting"
         :aria-label="$t('package.exportResource')"
-        @click="exportResource(audioFormat)"
+        @click="exportCurrent(audioFormat)"
       >
         {{ exporting ? $t("package.exporting") : $t("package.export") }}
       </button>
     </div>
-    <div v-if="preview.src" class="media-viewport">
+    <section
+      v-if="hasBankReport"
+      class="source-panel"
+      :aria-label="$t('package.audioSources')"
+    >
+      <div class="source-head">
+        <span class="source-count">{{
+          $t("package.audioSourcesCount", { count: rows.length })
+        }}</span>
+        <FInput
+          v-if="showFilter"
+          v-model="sourceQuery"
+          class="source-filter"
+          :placeholder="$t('package.audioSourcesFilter')"
+          :aria-label="$t('package.audioSourcesFilter')"
+        />
+      </div>
+      <ul v-if="pagedRows.length" class="source-list">
+        <li v-for="row in pagedRows" :key="row.key">
+          <button
+            type="button"
+            class="source-row"
+            :class="{ active: row.key === currentKey, pending: row.key === pendingKey }"
+            :disabled="!row.playable"
+            :aria-pressed="row.key === currentKey"
+            :title="rowTitle(row)"
+            @click="selectSource(row)"
+          >
+            <span class="source-icon">
+              <FIcon :name="rowIcon(row)" :size="14" />
+            </span>
+            <span class="source-id">{{ row.id }}</span>
+            <span class="source-tags">
+              <span class="source-tag">{{ $t(`package.audioSourceKind.${row.kind}`) }}</span>
+              <span class="source-tag" :class="row.storage">{{
+                $t(`package.audioSourceStorage.${row.storage}`)
+              }}</span>
+            </span>
+            <span class="source-size" :class="{ unresolved: !row.playable }">
+              {{
+                row.size === null
+                  ? $t(`package.audioSourceState.${row.state}`)
+                  : formatSourceSize(row.size)
+              }}
+            </span>
+            <span class="source-where">{{ rowWhere(row) }}</span>
+          </button>
+        </li>
+      </ul>
+      <p v-else class="source-note">{{ $t("package.audioSourcesFilteredNone") }}</p>
+      <p v-if="matchedRows.length > pagedRows.length" class="source-note">
+        {{
+          $t("package.audioSourcesTruncated", {
+            shown: pagedRows.length,
+            total: matchedRows.length,
+          })
+        }}
+      </p>
+    </section>
+    <div v-if="currentSrc" class="media-viewport">
       <div class="audio-player" role="group" :aria-label="$t('package.audioPreview')">
         <audio
           ref="audioEl"
-          :src="preview.src"
+          :src="currentSrc"
           preload="metadata"
           @play="playing = true"
           @pause="playing = false"
@@ -154,6 +307,20 @@ async function copyInstallCommand() {
         />
         <span class="audio-time">{{ formatTime(duration) }}</span>
       </div>
+    </div>
+    <div
+      v-else-if="hasBankReport"
+      class="media-viewport media-unavailable"
+      role="status"
+    >
+      <FIcon name="VolumeX" :size="28" aria-label="" />
+      <strong>{{
+        rows.length ? $t("package.audioSourcesNonePlayable") : $t("package.audioSourcesEmpty")
+      }}</strong>
+      <details v-if="preview.diagnostics?.length" class="source-diagnostics">
+        <summary>{{ $t("package.audioSourcesDiagnostics") }}</summary>
+        <pre>{{ preview.diagnostics.join("\n") }}</pre>
+      </details>
     </div>
     <div v-else class="media-viewport media-unavailable" role="alert">
       <FIcon name="VolumeX" :size="28" aria-label="" />
@@ -227,6 +394,145 @@ async function copyInstallCommand() {
 .media-toolbar select:disabled {
   cursor: wait;
   opacity: 0.55;
+}
+.source-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+}
+.source-head {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+}
+.source-count {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.source-filter {
+  flex: 1;
+  min-height: 30px;
+  min-width: 0;
+}
+.source-list {
+  display: grid;
+  gap: 2px;
+  list-style: none;
+  margin: 0;
+  max-height: 264px;
+  overflow-y: auto;
+  padding: 0;
+}
+.source-row {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--foreground);
+  column-gap: 8px;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  font-size: 12px;
+  grid-template-areas:
+    "icon id tags size"
+    ". where where where";
+  padding: 6px 8px;
+  row-gap: 2px;
+  text-align: left;
+  width: 100%;
+}
+.source-row:hover:not(:disabled),
+.source-row:focus-visible {
+  background: var(--accent);
+}
+.source-row:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.source-row.active {
+  background: var(--accent);
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+.source-row.pending {
+  cursor: progress;
+  opacity: 0.6;
+}
+.source-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.source-icon {
+  color: var(--muted-foreground);
+  display: inline-flex;
+  grid-area: icon;
+}
+.source-row.active .source-icon {
+  color: var(--primary);
+}
+.source-id {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  grid-area: id;
+}
+.source-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  grid-area: tags;
+  min-width: 0;
+}
+.source-tag {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  line-height: 16px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+.source-tag.streamed {
+  color: var(--success);
+}
+.source-size {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  grid-area: size;
+  white-space: nowrap;
+}
+.source-size.unresolved {
+  color: var(--warning);
+}
+.source-where {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  grid-area: where;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.source-note {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  margin: 0;
+}
+.source-diagnostics {
+  font-size: 11px;
+  max-width: 100%;
+  text-align: left;
+  width: 100%;
+}
+.source-diagnostics pre {
+  margin: 6px 0 0;
+  overflow: auto;
+  user-select: text;
+  white-space: pre-wrap;
 }
 
 .media-viewport {

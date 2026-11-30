@@ -1,10 +1,17 @@
 import { computed, ref, toValue, type MaybeRefOrGetter } from "vue";
 import { isTauri, tauriApi } from "@/api";
 import type { AudioPreview, ImagePreview, Tgi } from "@/api/tauri";
+import type { AudioExportTarget } from "@/api/wwise-bank";
 import { useToast } from "@/composables/useToast";
 
 export type ResourceExportFormat = "png" | "jpg" | "gif" | "wav" | "mp3" | "ogg" | "flac";
 export type ExportablePreview = ImagePreview | AudioPreview;
+
+/** Exporting one SoundBank source addresses that media instead of the whole resource. */
+export interface ResourceExportTarget extends AudioExportTarget {
+  /** Default file name without the extension. */
+  fileName: string;
+}
 
 const DEFAULT_AUDIO_FORMAT: ResourceExportFormat = "wav";
 
@@ -13,7 +20,10 @@ export function useResourceExport(preview: MaybeRefOrGetter<ExportablePreview>) 
   const exporting = ref(false);
   const currentPreview = computed(() => toValue(preview));
 
-  async function exportResource(format: ResourceExportFormat) {
+  async function exportResource(
+    format: ResourceExportFormat,
+    target?: ResourceExportTarget,
+  ) {
     const activePreview = currentPreview.value;
     if (!isTauri() || !activePreview.packageId || !activePreview.tgi) {
       toast.warning("资源导出需要在 Tauri 桌面应用中使用");
@@ -22,16 +32,22 @@ export function useResourceExport(preview: MaybeRefOrGetter<ExportablePreview>) 
     exporting.value = true;
     try {
       const extension = format;
+      const destination = target ?? {
+        packageId: activePreview.packageId,
+        tgi: activePreview.tgi,
+        fileName: defaultFileName(activePreview.tgi, extension),
+      };
       const outputPath = await tauriApi.packages.saveFile(
-        defaultFileName(activePreview.tgi, extension),
+        destination.fileName,
         extension,
       );
       if (!outputPath) return;
       const accepted = await tauriApi.packages.export(
-        activePreview.packageId,
-        activePreview.tgi,
+        destination.packageId,
+        destination.tgi,
         format,
         outputPath,
+        destination.mediaId,
       );
       await waitForExport(accepted.jobId);
       toast.success(`已导出 ${extension.toUpperCase()} 文件`);

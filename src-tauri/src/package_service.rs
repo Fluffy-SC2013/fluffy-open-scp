@@ -4852,22 +4852,23 @@ pub async fn patch_property_overlay(
 pub async fn read_wwise_bank(
     state: State<'_, AppState>,
     request: ReadResourceDataRequest,
-) -> Result<crate::wwise::WwiseBank, CommandError> {
+) -> Result<crate::wwise_sources::WwiseBankReport, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    let tgi = request.tgi.clone();
+    let package_id = request.package_id;
+    let tgi: ResourceId = request.tgi.clone().into();
     read_resource_with(
         manager,
         store,
         request.package_id,
         request.tgi,
-        move |data, _, _, _| {
+        move |data, package, manager, store| {
             if tgi.type_id != WWISE_BANK_TYPE_ID {
                 return Err(PackageError::InvalidArgument(
                     "Wwise bank inspection requires a BKHD resource".into(),
                 ));
             }
-            Ok(crate::wwise::WwiseBankData::parse(data)?.bank)
+            crate::wwise_sources::read_bank(data, package, package_id, tgi, manager, store)
         },
     )
     .await
@@ -6544,7 +6545,7 @@ fn media_args(
     Ok(args)
 }
 
-fn export_media(
+pub(crate) fn export_media(
     package: &Package,
     tgi: ResourceId,
     media_id: Option<u32>,
