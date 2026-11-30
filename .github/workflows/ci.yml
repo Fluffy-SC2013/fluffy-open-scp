@@ -53,8 +53,32 @@ jobs:
             librsvg2-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Run workspace unit & integration tests
+      - name: Run workspace unit & integration tests (Linux)
+        if: runner.os != 'Windows'
         run: cargo test --locked --workspace --exclude probes --lib --tests
+      - name: Run workspace unit & integration tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Run all non-Tauri workspace crates normally.
+          cargo test --locked --workspace --exclude probes --exclude fluffy-open-scp --lib --tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Tauri app binaries already embed ComCtl32 v6 via tauri-build's resource.lib.
+          cargo test --locked -p fluffy-open-scp --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # The `fluffy-open-scp` lib unit-test harness does NOT link resource.lib,
+          # so embed ComCtl32 v6 only for `--lib` (otherwise `rfd` fails at startup
+          # with STATUS_ENTRYPOINT_NOT_FOUND 0xc0000139 on TaskDialogIndirect).
+          $us = [char]0x1f
+          $env:CARGO_ENCODED_RUSTFLAGS = @(
+            "-C",
+            "link-arg=/MANIFEST:EMBED",
+            "-C",
+            "link-arg=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+          ) -join $us
+          cargo test --locked -p fluffy-open-scp --lib
       - name: Run desktop store preflight tests
         if: runner.os == 'Windows'
         run: node --test scripts/desktop-store-preflight.test.mjs
