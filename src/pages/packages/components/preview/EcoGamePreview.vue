@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { EcoGamePreview } from "@/api/tauri";
 import { useI18n } from "vue-i18n";
-const props = defineProps<{ preview: EcoGamePreview }>();
+defineProps<{ preview: EcoGamePreview }>();
 const { t } = useI18n();
 const hex = (value: number | null) => value == null ? "—" : `0x${value.toString(16).padStart(8, "0").toUpperCase()}`;
 </script>

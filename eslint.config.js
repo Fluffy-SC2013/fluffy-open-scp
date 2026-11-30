@@ -48,6 +48,32 @@ export default tseslint.config(
     }
   },
   {
+    // 注入到游戏 UI / WebView 的 ES5 脚本：由 include_str! 按字节嵌入并以
+    // 「整个文件是一个 IIFE 表达式」的方式求值，旧引擎不支持省略 catch 绑定。
+    // 改写源码会改变已部署脚本字节，因此只在 lint 侧放宽对应规则。
+    files: ['crates/sc-ui/src/**/*.js', 'probes/ui/**/*.js'],
+    rules: {
+      '@typescript-eslint/no-unused-expressions': 'off',
+      '@typescript-eslint/no-unused-vars': ['error', { caughtErrors: 'none' }],
+      'no-empty': ['error', { allowEmptyCatch: true }]
+    }
+  },
+  {
+    // 共享面板运行库：src-tauri 以 include_str! 原样打包进游戏（GOLDEN 运行库哈希
+    // 受冻结约束）。函数内同名 `var` 重复声明在 ES5 中无副作用，不为 lint 改写字节。
+    files: ['src/pages/studio/components/asset/panel-editor/native/runtime.js'],
+    rules: {
+      'no-redeclare': 'off'
+    }
+  },
+  {
+    // node:test 编写的 CommonJS 探针测试。
+    files: ['**/*.test.cjs'],
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off'
+    }
+  },
+  {
     files: ['**/*.vue'],
     languageOptions: {
       parserOptions: {

@@ -58,7 +58,8 @@ onBeforeUnmount(()=>{window.removeEventListener('message',message);window.remove
 <template>
   <section class="panel-canvas">
     <div v-if="fusionPreview && !closed" class="canvas-tools">
-      <button v-for="stage in fusionStages" :key="stage" type="button"
+      <button
+        v-for="stage in fusionStages" :key="stage" type="button"
         :aria-pressed="fusionStage===stage" @click="fusionStage=stage">{{t(`panelEditor.fusionPreview.${stage}`)}}</button>
     </div>
     <div class="canvas-tools"><span>{{t('panelEditor.canvas')}}</span><div><button type="button" :aria-label="t('panelEditor.zoomOut')" @click="zoomAt(zoom/1.2)">−</button><output>{{Math.round(zoom*100)}}%</output><button type="button" :aria-label="t('panelEditor.zoomIn')" @click="zoomAt(zoom*1.2)">＋</button><button type="button" @click="fit">{{t('panelEditor.fit')}}</button></div></div>

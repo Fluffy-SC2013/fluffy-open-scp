@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import type { StepperTitleProps } from 'reka-ui'
 import { StepperTitle, useForwardProps } from 'reka-ui'
+import { reactiveOmit } from '@vueuse/core'
 import { computed } from 'vue'
 import { cn } from '@/lib/utils'
 
 const props = withDefaults(defineProps<StepperTitleProps & { class?: string }>(), {})
-const delegatedProps = computed(() => {
-  const { class: _, ...delegated } = props
-  return delegated
-})
+const delegatedProps = reactiveOmit(props, 'class')
 const forwarded = useForwardProps(delegatedProps)
 const classes = computed(() => cn('text-xs font-semibold', props.class))
 </script>

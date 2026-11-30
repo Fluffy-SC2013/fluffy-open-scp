@@ -46,7 +46,8 @@ const failure = computed(() => {
     <div class="controls">
       <div class="field">
         <label :for="processId">{{ t("assetCapture.process") }}</label>
-        <FSelect :id="processId" v-model="selection" :options="processOptions"
+        <FSelect
+          :id="processId" v-model="selection" :options="processOptions"
           :placeholder="t('assetCapture.noProcess')" :disabled="busy || running || loading || !processes.length" />
       </div>
       <div class="field">
