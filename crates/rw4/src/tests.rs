@@ -1597,3 +1597,73 @@ fn hierarchy_pointer_arithmetic_does_not_overflow_u32() {
         other => panic!("expected HI011, got {other:?}"),
     }
 }
+
+// ---- 头部计数预分配边界（恶意/截断头部不得按声明数量预分配）----
+
+/// 定位 0x98 之后首个 `marker` 头部块的字节偏移。
+fn header_block_offset(data: &[u8], marker: u32) -> usize {
+    (0x98..data.len() - 4)
+        .step_by(4)
+        .find(|&i| u32::from_le_bytes(data[i..i + 4].try_into().unwrap()) == marker)
+        .expect("header block marker present")
+}
+
+#[test]
+fn bounded_capacity_caps_declared_count_by_remaining_bytes() {
+    use crate::header::bounded_capacity;
+    assert_eq!(bounded_capacity(u32::MAX, 100, 4), 25);
+    assert_eq!(bounded_capacity(0x0100_0000, 240, 24), 10);
+    assert_eq!(bounded_capacity(3, 1 << 20, 24), 3);
+    assert_eq!(bounded_capacity(7, 0, 4), 0);
+}
+
+#[test]
+fn huge_section_type_count_fails_without_preallocation() {
+    let valid = build(1, &mesh_stack(), &[]);
+    let count_at = header_block_offset(&valid, 0x10_005) + 4;
+    for huge in [u32::MAX, 0x1000_0000] {
+        let mut data = valid.clone();
+        patch_u32(&mut data, count_at, huge);
+        match Rw4File::parse(&data) {
+            Err(Error::Truncated { .. }) => {}
+            other => panic!("expected Truncated for type count {huge:#x}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn huge_section_count_fails_without_preallocation() {
+    let valid = build(1, &mesh_stack(), &[]);
+    let file = Rw4File::parse(&valid).unwrap();
+    let begin = file.section_index_begin();
+    let block = header_block_offset(&valid, 0x10_007);
+    let fixups = u32::from_le_bytes(valid[block + 4..block + 8].try_into().unwrap());
+    let huge: u32 = 0x0100_0000;
+    let mut data = valid.clone();
+    // H001 count + repeat，以及 H173/H174 一致性字段，使解析走到 section index 预分配。
+    patch_u32(&mut data, 32, huge);
+    patch_u32(&mut data, 36, huge);
+    patch_u32(&mut data, block + 16, begin + 24 * huge + 8 * fixups);
+    patch_u32(&mut data, block + 20, begin + 24 * huge);
+    // 预分配已按剩余字节封顶；随后逐项读取越过真实 index，以 Err 结束（不 OOM）。
+    assert!(Rw4File::parse(&data).is_err());
+
+    // u32::MAX 时 H173 期望值超出 u32，在预分配前以不一致拒绝。
+    let mut data = valid.clone();
+    patch_u32(&mut data, 32, u32::MAX);
+    patch_u32(&mut data, 36, u32::MAX);
+    assert!(Rw4File::parse(&data).is_err());
+}
+
+#[test]
+fn huge_fixup_count_is_rejected_by_index_consistency() {
+    let valid = build(1, &mesh_stack(), &[]);
+    let block = header_block_offset(&valid, 0x10_007);
+    let mut data = valid.clone();
+    patch_u32(&mut data, block + 4, u32::MAX);
+    patch_u32(&mut data, block + 24, u32::MAX);
+    match Rw4File::parse(&data) {
+        Err(Error::UnexpectedValue { check: "H173", .. }) => {}
+        other => panic!("expected H173 mismatch, got {other:?}"),
+    }
+}

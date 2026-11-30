@@ -95,7 +95,10 @@ pub(crate) fn parse(data: &[u8]) -> Result<Rw4File> {
     r.expect_u32(0x10_005, "H150")?;
     let section_type_count = r.u32("H150_count")?;
     r.expect_u32(12, "H151")?;
-    let mut section_types = Vec::with_capacity(section_type_count as usize);
+    // 容量按剩余字节可容纳的条目数封顶：伪造的超大 count 不得触发预分配 OOM；
+    // 真正越界时由逐项读取返回 Truncated（与未封顶时的错误语义一致）。
+    let mut section_types =
+        Vec::with_capacity(bounded_capacity(section_type_count, r.remaining(), 4));
     for _ in 0..section_type_count {
         section_types.push(r.u32("section_type")?);
     }
@@ -134,7 +137,11 @@ pub(crate) fn parse(data: &[u8]) -> Result<Rw4File> {
 
     // ---- section index ----
     r.seek(section_index_begin as usize)?;
-    let mut sections = Vec::with_capacity(section_count as usize);
+    let mut sections = Vec::with_capacity(bounded_capacity(
+        section_count,
+        r.remaining(),
+        SECTION_ENTRY_SIZE,
+    ));
     for number in 0..section_count {
         let pos = r.u32("H201_pos")?;
         r.expect_u32(0, "H201")?;
@@ -228,6 +235,16 @@ pub(crate) fn parse(data: &[u8]) -> Result<Rw4File> {
         header_end,
         sections,
     ))
+}
+
+/// section index 中每个条目的字节数（pos, 0, size, alignment, indirect, type）。
+const SECTION_ENTRY_SIZE: usize = 24;
+
+/// 声明数量与剩余字节可容纳条目数取小，作为预分配容量上限。
+pub(crate) fn bounded_capacity(count: u32, remaining: usize, entry_size: usize) -> usize {
+    usize::try_from(count)
+        .unwrap_or(usize::MAX)
+        .min(remaining / entry_size)
 }
 
 fn expect_pos(r: &Reader<'_>, expected: u32, check: &'static str) -> Result<()> {
