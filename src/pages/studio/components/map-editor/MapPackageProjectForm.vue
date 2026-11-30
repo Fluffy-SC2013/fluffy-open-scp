@@ -25,20 +25,19 @@ const metadata = defineModel<{
   description: string;
 }>("metadata", { required: true });
 const props = defineProps<{
+  initialTab?: ConfigTab;
   manifest: Record<string, unknown>;
   generationPreview?: GenerationPreviews;
   previewBusy?: boolean;
   busy: boolean;
-  dirty: boolean;
 }>();
 const emit = defineEmits<{
   close: [];
-  save: [];
   importHeight: [];
   chooseSource: [group: "sources" | "shared_sources", key: string];
 }>();
-const { t } = useI18n();
-const tab = shallowRef<ConfigTab>("overview");
+const { t, locale } = useI18n();
+const tab = shallowRef<ConfigTab>(props.initialTab ?? "overview");
 const cityId = shallowRef(draft.value.cities[0]?.uid ?? "");
 const city = computed({
   get: () => draft.value.cities.find((item) => item.uid === cityId.value),
@@ -52,27 +51,35 @@ const city = computed({
       };
   },
 });
+const cityOptions = computed(() =>
+  draft.value.cities.map((item) => ({
+    value: item.uid,
+    label:
+      (locale.value.startsWith("zh") ? item.nameZh : item.nameEn) ||
+      t("mapEditor.newCity", { id: item.uid }),
+  })),
+);
+const basicFields = ["name", "version", "author", "description"] as const;
+function basicValue(key: (typeof basicFields)[number]) {
+  return metadata.value[key];
+}
+function setBasic(key: (typeof basicFields)[number], event: Event) {
+  metadata.value = {
+    ...metadata.value,
+    [key]: (event.target as HTMLInputElement).value,
+  };
+}
 </script>
 <template>
   <section class="map-config" :aria-label="t('mapEditor.configTitle')">
-    <header>
-      <strong
-        ><FIcon name="FileJson" :size="15" aria-label="" />{{
-          t("mapEditor.configTitle")
-        }}<span v-if="dirty">{{ t("mapEditor.unsaved") }}</span></strong
-      >
-      <div>
-        <button type="button" @click="emit('close')">
-          ← {{ t("mapEditor.back") }}</button
-        ><button
-          type="button"
-          class="primary"
-          :disabled="busy"
-          @click="emit('save')"
-        >
-          {{ t("mapEditor.save") }}
-        </button>
+    <header class="map-config-head">
+      <div class="map-config-title">
+        <FIcon name="FileJson" :size="15" aria-label="" />
+        <strong>{{ t("mapEditor.configTitle") }}</strong>
       </div>
+      <button type="button" class="mapui-button" @click="emit('close')">
+        ← {{ t("mapEditor.back") }}
+      </button>
     </header>
     <div class="config-body">
       <ProjectConfigTabs
@@ -81,34 +88,36 @@ const city = computed({
         :label="t('mapEditor.configTitle')"
       />
       <div
-        class="config-content"
+        class="config-content mapui-panel"
         :class="{ 'config-content-json': tab === 'advanced' }"
         role="tabpanel"
         :aria-label="t(configTabs.find((item) => item.id === tab)!.labelKey)"
       >
         <template v-if="tab === 'overview'"
-          ><p class="hint">{{ t("mapEditor.draftHint") }}</p>
+          ><p class="mapui-hint">{{ t("mapEditor.draftHint") }}</p>
           <MapProjectOverview
             :draft="draft"
             :recipe="recipe"
             :metadata="metadata"
-            :manifest="props.manifest"
+            :manifest="manifest"
         /></template>
-        <fieldset v-else-if="tab === 'basic'" :disabled="busy">
-          <label
-            v-for="key in ['name', 'version', 'author', 'description'] as const"
-            :key="key"
-            >{{ t(`mapEditor.${key}`)
-            }}<input
-              :value="metadata[key]"
-              @input="
-                metadata = {
-                  ...metadata,
-                  [key]: ($event.target as HTMLInputElement).value,
-                }
-              "
-          /></label>
-        </fieldset>
+        <template v-else-if="tab === 'basic'"
+          ><p class="mapui-hint">
+            {{ t("mapEditor.basicHint", { path: "package.json" }) }}
+          </p>
+          <fieldset class="mapui-form" :disabled="busy">
+            <label
+              v-for="key in basicFields"
+              :key="key"
+              class="mapui-field"
+              :class="{
+                'mapui-start': key === 'author',
+                'mapui-from-second': key === 'description',
+              }"
+              >{{ t(`mapEditor.${key}`)
+              }}<input :value="basicValue(key)" @input="setBasic(key, $event)"
+            /></label></fieldset
+        ></template>
         <MonacoEditor
           v-else-if="tab === 'advanced'"
           :value="
@@ -127,40 +136,39 @@ const city = computed({
           :editable="false"
           fill
         />
-        <MapGenerationPanel
-          v-else-if="tab === 'generation'"
-          v-model="draft"
-          :disabled="busy"
-          :preview="generationPreview"
-          :pending="previewBusy"
-          @import-height="emit('importHeight')"
-        />
-        <MapResourceLayers
-          v-else-if="tab === 'resources'"
-          v-model="draft"
-          :disabled="busy"
-          :preview="generationPreview"
-          :pending="previewBusy"
-        />
         <template v-else
-          ><FSelect
-            v-if="tab === 'cities'"
-            v-model="cityId"
-            :aria-label="t('mapEditor.cities')"
-            :options="
-              draft.cities.map((item) => ({
-                value: item.uid,
-                label: t('mapEditor.newCity', { id: item.uid }),
-              }))
-            " /><MapProjectFields
+          ><MapGenerationPanel
+            v-if="tab === 'generation'"
             v-model="draft"
-            v-model:recipe="recipe"
-            v-model:city="city"
-            :section="tab"
             :disabled="busy"
-            @import-height="emit('importHeight')"
-            @choose-source="(group, key) => emit('chooseSource', group, key)"
-        /></template>
+            :preview="generationPreview"
+            :pending="previewBusy"
+            @import-height="emit('importHeight')" />
+          <MapResourceLayers
+            v-else-if="tab === 'resources'"
+            v-model="draft"
+            :disabled="busy"
+            :preview="generationPreview"
+            :pending="previewBusy" />
+          <template v-else>
+            <div v-if="tab === 'cities'" class="mapui-form">
+              <label class="mapui-field"
+                >{{ t("mapEditor.cities")
+                }}<FSelect
+                  v-model="cityId"
+                  :aria-label="t('mapEditor.cities')"
+                  :options="cityOptions"
+              /></label>
+            </div>
+            <MapProjectFields
+              v-model="draft"
+              v-model:recipe="recipe"
+              v-model:city="city"
+              :section="tab"
+              :disabled="busy"
+              @choose-source="(group, key) => emit('chooseSource', group, key)"
+            /> </template
+        ></template>
       </div>
     </div>
   </section>
@@ -172,38 +180,28 @@ const city = computed({
   display: flex;
   flex-direction: column;
   background: var(--surface);
+  color: var(--foreground);
 }
-header {
+.map-config-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
   gap: 10px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border);
+  font-size: 12px;
 }
-header strong,
-header > div {
+.map-config-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  min-width: 0;
+  font-size: 13px;
 }
-header strong span {
-  font-size: 10px;
-  color: var(--muted-foreground);
-  font-weight: 400;
-}
-button {
-  border: 1px solid var(--border);
-  background: var(--surface-hover);
-  color: var(--foreground);
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-.primary {
-  background: var(--primary);
-  color: var(--primary-foreground);
+.map-config-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .config-body {
   display: flex;
@@ -214,73 +212,22 @@ button {
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding: 16px;
+  padding: 14px 18px;
 }
 .config-content-json {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
   padding: 0;
   overflow: hidden;
 }
-.hint {
-  font-size: 12px;
-  color: var(--muted-foreground);
-  line-height: 1.7;
-  margin: 0 0 16px;
-}
-details {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 12px;
-  margin-bottom: 12px;
-  font-size: 12px;
-}
-summary {
-  font-weight: 600;
-  cursor: pointer;
-}
-pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--muted-foreground);
-}
-fieldset {
-  border: 0;
-  padding: 0;
-  display: grid;
-  gap: 16px;
-}
-label {
-  display: grid;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-input,
-select {
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 6px 8px;
-  color: var(--foreground);
-}
-button:focus-visible,
-input:focus-visible,
-select:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
+.config-content-json > :deep(.monaco-editor) {
+  flex: 1;
+  min-height: 0;
 }
 @media (max-width: 720px) {
   .config-body :deep(.project-tabs) {
     min-inline-size: 128px;
   }
   .config-content {
-    padding: 10px;
+    padding: 10px 12px;
   }
 }
 </style>

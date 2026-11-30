@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import FSelect from "@/components/ui/FSelect.vue";
 import MapNoiseParameters from "./MapNoiseParameters.vue";
+import MapMaximumElevation from "./MapMaximumElevation.vue";
 import {
   algorithms,
   defaultNoise,
@@ -27,6 +28,8 @@ const algorithm = computed(() =>
     ? "coastal"
     : (draft.value.generation.noise?.algorithm ?? "legacy"),
 );
+/** The coast recipe fixes its own terrain; every other source spans base ± relief. */
+const relief = computed(() => draft.value.generation.mode !== "coastal");
 function update(patch: Partial<MapDraft["generation"]>) {
   draft.value = {
     ...draft.value,
@@ -40,6 +43,8 @@ function mode(value: string) {
   }
   update({
     mode: value as MapDraft["generation"]["mode"],
+    nativeHeights: value !== "coastal",
+    ...(value === "coastal" ? { maxElevation: undefined } : {}),
     ...(value === "noise"
       ? { noise: defaultNoise() }
       : value === "coastal"
@@ -49,105 +54,129 @@ function mode(value: string) {
 }
 function choose(value: string) {
   if (value === "coastal") {
-    update({ mode: "coastal", noise: undefined });
+    update({ mode: "coastal", noise: undefined, maxElevation: undefined });
     return;
   }
   if (value === "legacy") {
-    update({ mode: "noise", noise: undefined });
+    update({ mode: "noise", noise: undefined, nativeHeights: true });
     return;
   }
   update({
     mode: "noise",
+    nativeHeights: true,
     noise: {
       ...settings.value,
       algorithm: value as NoiseSettings["algorithm"],
     },
   });
 }
+function number(event: Event) {
+  return Number((event.target as HTMLInputElement).value);
+}
 </script>
 <template>
-  <section class="generation-panel">
-    <p class="hint">{{ t("mapGeneration.workflow") }}</p>
-    <fieldset :disabled="disabled">
-      <label
+  <section class="mapui-panel generation-panel">
+    <p class="mapui-hint">{{ t("mapGeneration.workflow") }}</p>
+    <fieldset class="mapui-form" :disabled="disabled">
+      <label class="mapui-field"
         >{{ t("mapEditor.sourceMode")
         }}<FSelect
           :model-value="draft.generation.mode"
           :disabled="disabled"
           :aria-label="t('mapEditor.sourceMode')"
           :options="
-            ['coastal', 'noise', 'grayscale'].map((value) => ({
+            ['empty', 'coastal', 'noise', 'grayscale'].map((value) => ({
               value,
               label: t(`mapEditor.${value}`),
             }))
           "
           @update:model-value="mode"
       /></label>
-      <template v-if="draft.generation.mode !== 'grayscale'">
-        <label
-          >{{ t("mapGeneration.algorithm")
-          }}<FSelect
-            :model-value="algorithm"
-            :disabled="disabled"
-            :aria-label="t('mapGeneration.algorithm')"
-            :options="
-              ['coastal', 'legacy', ...algorithms].map((value) => ({
-                value,
-                label: t(`mapGeneration.algorithms.${value}`),
-              }))
-            "
-            @update:model-value="choose"
-        /></label>
-        <label
-          >{{ t("mapEditor.seed")
-          }}<input
-            type="number"
-            min="0"
-            max="4294967295"
-            :value="draft.generation.seed"
-            @change="
-              update({
-                seed: Number(($event.target as HTMLInputElement).value),
-              })
-            "
-        /></label>
-      </template>
-      <template v-else
-        ><button type="button" @click="emit('importHeight')">
-          {{ t("mapEditor.importHeight") }}</button
-        ><label
-          >{{ t("mapEditor.grayAsset")
-          }}<input :value="draft.generation.asset" readonly /></label
-      ></template>
-      <template v-if="draft.generation.mode !== 'coastal'">
-        <label
-          >{{ t("mapEditor.amplitude")
-          }}<input
-            type="number"
-            min="0.1"
-            max="512"
-            :value="draft.generation.amplitude"
-            @change="
-              update({
-                amplitude: Number(($event.target as HTMLInputElement).value),
-              })
-            "
-        /></label>
-        <label v-if="draft.generation.mode === 'noise'"
-          >{{ t("mapEditor.frequency")
-          }}<input
-            type="number"
-            min="0.001"
-            max="128"
-            step="0.1"
-            :value="draft.generation.frequency"
-            @change="
-              update({
-                frequency: Number(($event.target as HTMLInputElement).value),
-              })
-            "
-        /></label>
-      </template>
+      <label
+        v-if="!['grayscale', 'empty'].includes(draft.generation.mode)"
+        class="mapui-field"
+        >{{ t("mapGeneration.algorithm")
+        }}<FSelect
+          :model-value="algorithm"
+          :disabled="disabled"
+          :aria-label="t('mapGeneration.algorithm')"
+          :options="
+            ['coastal', 'legacy', ...algorithms].map((value) => ({
+              value,
+              label: t(`mapGeneration.algorithms.${value}`),
+            }))
+          "
+          @update:model-value="choose"
+      /></label>
+      <label
+        v-if="!['grayscale', 'empty'].includes(draft.generation.mode)"
+        class="mapui-field"
+        >{{ t("mapEditor.seed")
+        }}<input
+          type="number"
+          min="0"
+          max="4294967295"
+          :value="draft.generation.seed"
+          @change="update({ seed: number($event) })"
+      /></label>
+      <p v-if="relief" class="mapui-hint mapui-span">
+        {{
+          t(
+            draft.generation.nativeHeights
+              ? "mapEditor.nativeHeightInfo"
+              : "mapEditor.legacyHeightInfo",
+          )
+        }}
+      </p>
+      <button
+        v-if="relief && !draft.generation.nativeHeights"
+        type="button"
+        class="mapui-button"
+        :disabled="disabled"
+        @click="update({ nativeHeights: true })"
+      >
+        {{ t("mapEditor.useNativeHeights") }}
+      </button>
+      <MapMaximumElevation
+        v-if="
+          draft.generation.nativeHeights &&
+          ['empty', 'grayscale', 'noise'].includes(draft.generation.mode)
+        "
+        v-model="draft"
+        :disabled="disabled"
+        :actual-maximum="preview?.terrain.maxHeight"
+      />
+      <label v-if="draft.generation.mode === 'noise'" class="mapui-field">
+        {{ t("mapEditor.frequency")
+        }}<input
+          type="number"
+          min="0.001"
+          max="128"
+          step="0.1"
+          :value="draft.generation.frequency"
+          @change="update({ frequency: number($event) })"
+        />
+      </label>
+      <div
+        v-if="draft.generation.mode === 'grayscale'"
+        class="mapui-field mapui-span"
+      >
+        {{ t("mapEditor.grayAsset") }}
+        <div class="mapui-field-row">
+          <input
+            :value="draft.generation.asset"
+            readonly
+            :aria-label="t('mapEditor.grayAsset')"
+          />
+          <button
+            type="button"
+            class="mapui-button"
+            @click="emit('importHeight')"
+          >
+            {{ t("mapEditor.importHeight") }}
+          </button>
+        </div>
+      </div>
     </fieldset>
     <MapNoiseParameters
       v-if="draft.generation.mode === 'noise' && draft.generation.noise"
@@ -155,7 +184,7 @@ function choose(value: string) {
       hide-algorithm
       :disabled="disabled"
     />
-    <figure :aria-busy="pending">
+    <figure class="mapui-figure" :aria-busy="pending">
       <figcaption>
         {{ t("mapGeneration.terrainPreview")
         }}<span v-if="pending"> · {{ t("mapEditor.previewBusy") }}</span>
@@ -165,8 +194,8 @@ function choose(value: string) {
         :src="`data:image/png;base64,${preview.terrain.png}`"
         :alt="t('mapGeneration.terrainPreview')"
       />
-      <p v-else>{{ t("mapEditor.previewBusy") }}</p>
-      <p v-if="preview">
+      <p v-else class="mapui-hint">{{ t("mapEditor.previewBusy") }}</p>
+      <p v-if="preview" class="mapui-hint">
         {{
           t("mapGeneration.heightRange", {
             min: preview.terrain.minHeight.toFixed(1),
@@ -177,69 +206,3 @@ function choose(value: string) {
     </figure>
   </section>
 </template>
-<style scoped>
-.generation-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.hint,
-figure p {
-  color: var(--muted-foreground);
-  font-size: 12px;
-  line-height: 1.6;
-  margin: 0;
-}
-fieldset {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
-}
-label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-  min-width: 0;
-}
-input,
-button {
-  box-sizing: border-box;
-  width: 100%;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 8px;
-  color: var(--foreground);
-}
-figure {
-  margin: 0;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-figcaption {
-  font-size: 12px;
-  font-weight: 600;
-}
-img {
-  width: min(100%, 512px);
-  aspect-ratio: 1;
-  object-fit: contain;
-  image-rendering: pixelated;
-  align-self: center;
-  background: #0b0f17;
-}
-input:focus-visible,
-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-</style>

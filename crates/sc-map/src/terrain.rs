@@ -156,6 +156,7 @@ impl Terrain {
                     + 2)
                     / 4
                     - 1;
+                let raw = raw.max(0);
                 ground.push(raw);
                 water.push((((self.sea_level + 1024.) * 32.).round() as i32 - 48 - raw).max(0));
             }

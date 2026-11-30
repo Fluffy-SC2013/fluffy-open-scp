@@ -8,9 +8,9 @@ import type { GenerationPreviews } from "./mapGeneration";
 import MapProjectFields from "./MapProjectFields.vue";
 import {
   brushes,
-  resourceBrushes,
   brushIcons,
   routeKinds,
+  type MapCity,
   type MapDraft,
   type RouteKind,
 } from "./mapProject";
@@ -35,7 +35,15 @@ const emit = defineEmits<{
 }>();
 const { t, locale } = useI18n();
 const generatorId = shallowRef("");
-const tabs = ["tree", "size", "cities", "generators", "brushes"];
+const tabs = ["tree", "components", "generators", "size", "brushes"];
+const routeIcons: Record<RouteKind, string> = {
+  highway: "Route",
+  road: "Route",
+  rail: "Route",
+  shipping: "Waves",
+  shore: "Waves",
+  air: "Route",
+};
 function moveTab(event: KeyboardEvent) {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
@@ -52,10 +60,31 @@ function moveTab(event: KeyboardEvent) {
     .querySelectorAll<HTMLButtonElement>("button")
     [next]?.focus();
 }
+function cityName(city: MapCity) {
+  return (
+    (locale.value.startsWith("zh") ? city.nameZh : city.nameEn) ||
+    t("mapEditor.newCity", { id: city.uid })
+  );
+}
+function openGenerator(id: string) {
+  generatorId.value = id;
+  selected.value = "";
+  tab.value = "generators";
+}
+/** A component added from the library now exists in the scene: show it there, selected. */
+function addToScene(add: () => void) {
+  add();
+  tab.value = "tree";
+}
 </script>
 <template>
   <section class="map-sidebar">
-    <nav @keydown="moveTab" role="tablist" :aria-label="t('mapEditor.title')">
+    <nav
+      class="mapui-tabs"
+      @keydown="moveTab"
+      role="tablist"
+      :aria-label="t('mapEditor.title')"
+    >
       <button
         v-for="id in tabs"
         :key="id"
@@ -63,7 +92,6 @@ function moveTab(event: KeyboardEvent) {
         type="button"
         :aria-selected="tab === id"
         :tabindex="tab === id ? 0 : -1"
-        :class="{ active: tab === id }"
         @click="tab = id"
       >
         {{ t(`mapEditor.${id}`) }}
@@ -74,87 +102,155 @@ function moveTab(event: KeyboardEvent) {
       role="tabpanel"
       :aria-label="t(`mapEditor.${tab}`)"
     >
+      <!-- Component tree: what the scene holds right now, nothing to add or paint with. -->
       <template v-if="tab === 'tree'">
-        <section v-if="draft.resourceLayers?.length" class="group">
-          <strong>{{ t("mapGeneration.resources") }}</strong>
+        <section v-if="draft.resourceLayers?.length" class="mapui-section">
+          <strong class="mapui-section-title">{{
+            t("mapGeneration.resources")
+          }}</strong>
           <button
             v-for="layer in draft.resourceLayers"
             :key="layer.id"
             type="button"
-            class="item"
-            @click="
-              generatorId = layer.id;
-              selected = '';
-              tab = 'generators';
-            "
+            class="mapui-row"
+            @click="openGenerator(layer.id)"
           >
             <FIcon name="Layers" :size="13" aria-label="" />{{
               t(`mapEditor.brush.${layer.kind}`)
             }}<small>{{ layer.id }}</small>
           </button>
         </section>
-        <section class="group">
-          <strong>{{ t("mapEditor.cities") }}</strong
-          ><button
+        <section class="mapui-section">
+          <strong class="mapui-section-title">{{
+            t("mapEditor.cities")
+          }}</strong>
+          <button
             v-for="city in draft.cities"
             :key="city.uid"
-            class="item"
+            class="mapui-row"
             :class="{ selected: selected === `city:${city.uid}` }"
             type="button"
             @click="selected = `city:${city.uid}`"
           >
-            <FIcon name="MapPin" :size="13" aria-label="" />{{
-              (locale.startsWith("zh") ? city.nameZh : city.nameEn) ||
-              t("mapEditor.newCity", { id: city.uid })
-            }}
+            <FIcon name="MapPin" :size="13" aria-label="" />{{ cityName(city) }}
           </button>
         </section>
-        <section class="group">
-          <strong>{{ t("mapEditor.roadLayers") }}</strong
-          ><button
+        <section class="mapui-section">
+          <strong class="mapui-section-title">{{
+            t("mapEditor.roadLayers")
+          }}</strong>
+          <button
             v-for="route in draft.routes"
             :key="route.id"
-            class="item"
+            class="mapui-row"
             :class="{ selected: selected === `route:${route.id}` }"
             type="button"
             @click="selected = `route:${route.id}`"
           >
-            <FIcon name="Route" :size="13" aria-label="" />{{
+            <FIcon :name="routeIcons[route.kind]" :size="13" aria-label="" />{{
               t(`mapEditor.routeKinds.${route.kind}`)
             }}<small>{{ route.id }}</small>
           </button>
-          <div class="route-library">
+        </section>
+        <p
+          v-if="
+            !draft.cities.length &&
+            !draft.routes.length &&
+            !draft.resourceLayers?.length
+          "
+          class="mapui-hint"
+        >
+          {{ t("mapEditor.emptyTree") }}
+        </p>
+      </template>
+      <!-- Component library: what can be added to the scene. -->
+      <section v-else-if="tab === 'components'" class="library">
+        <p class="mapui-hint">{{ t("mapEditor.libraryHint") }}</p>
+        <section class="mapui-section">
+          <strong class="mapui-section-title">{{
+            t("mapEditor.cities")
+          }}</strong>
+          <div class="tile-grid">
             <button
-              v-for="kind in routeKinds"
-              :key="kind"
-              :disabled="disabled || draft.routes.length >= 256"
               type="button"
-              @click="emit('addRoute', kind)"
+              class="tile"
+              :disabled="disabled || draft.cities.length >= 64"
+              @click="addToScene(() => emit('addCity'))"
             >
-              + {{ t(`mapEditor.routeKinds.${kind}`) }}
+              <FIcon name="MapPin" :size="20" aria-label="" /><span>{{
+                t("mapEditor.addCity")
+              }}</span>
             </button>
           </div>
         </section>
-        <section class="group">
-          <strong>{{ t("mapEditor.ecologyLayers") }}</strong
-          ><button
-            v-for="kind in resourceBrushes"
-            :key="kind"
-            class="item"
-            type="button"
-            :class="{ selected: selected === `brush:${kind}` }"
-            @click="selected = `brush:${kind}`"
-          >
-            <FIcon :name="brushIcons[kind]" :size="13" aria-label="" />{{
-              t(`mapEditor.brush.${kind}`)
-            }}<small>{{
-              draft.strokes.filter((stroke) => stroke.kind === kind).length
-            }}</small>
-          </button>
+        <section class="mapui-section">
+          <strong class="mapui-section-title">{{
+            t("mapEditor.roadLayers")
+          }}</strong>
+          <div class="tile-grid">
+            <button
+              v-for="kind in routeKinds"
+              :key="kind"
+              type="button"
+              class="tile"
+              :disabled="disabled || draft.routes.length >= 256"
+              @click="addToScene(() => emit('addRoute', kind))"
+            >
+              <FIcon
+                :name="routeIcons[kind]"
+                :size="20"
+                aria-label=""
+              /><span>{{ t(`mapEditor.routeKinds.${kind}`) }}</span>
+            </button>
+          </div>
         </section>
-        <section class="group">
-          <strong>{{ t("mapEditor.layers") }}</strong
-          ><label v-for="(_, key) in layers" :key="key" class="layer"
+        <section class="mapui-section">
+          <strong class="mapui-section-title">{{
+            t("mapGeneration.resources")
+          }}</strong>
+          <div class="tile-grid">
+            <button
+              type="button"
+              class="tile"
+              :disabled="disabled"
+              @click="tab = 'generators'"
+            >
+              <FIcon name="Layers" :size="20" aria-label="" /><span>{{
+                t("mapGeneration.addLayer")
+              }}</span>
+            </button>
+          </div>
+        </section>
+      </section>
+      <MapResourceLayers
+        v-else-if="tab === 'generators'"
+        v-model="draft"
+        v-model:selected-id="generatorId"
+        :disabled="disabled"
+        :preview="generationPreview"
+        :pending="previewBusy"
+      />
+      <template v-else-if="tab === 'size'">
+        <MapProjectFields v-model="draft" section="size" :disabled="disabled" />
+        <section class="mapui-section air-switch">
+          <label class="mapui-field mapui-switch layer"
+            >{{ t("mapEditor.airAccess")
+            }}<Switch
+              :model-value="draft.air !== false"
+              :aria-label="t('mapEditor.airAccess')"
+              @update:model-value="
+                draft = { ...draft, air: $event as boolean }
+              "
+          /></label>
+        </section>
+        <section class="mapui-section display-layers">
+          <strong class="mapui-section-title">{{
+            t("mapEditor.layers")
+          }}</strong>
+          <label
+            v-for="(_, key) in layers"
+            :key="key"
+            class="mapui-field mapui-switch layer"
             >{{ t(`mapEditor.${key}`)
             }}<Switch
               :model-value="layers[key]"
@@ -163,51 +259,15 @@ function moveTab(event: KeyboardEvent) {
           /></label>
         </section>
       </template>
-      <MapResourceLayers
-        v-else-if="tab === 'generators'"
-        class="generator-panel"
-        v-model="draft"
-        v-model:selected-id="generatorId"
-        :disabled="disabled"
-        :preview="generationPreview"
-        :pending="previewBusy"
-      />
-      <MapProjectFields
-        v-else-if="tab === 'size'"
-        v-model="draft"
-        section="size"
-        :disabled="disabled"
-      />
-      <section v-else-if="tab === 'cities'" class="group">
-        <button
-          v-for="city in draft.cities"
-          :key="city.uid"
-          type="button"
-          class="item"
-          :class="{ selected: selected === `city:${city.uid}` }"
-          @click="selected = `city:${city.uid}`"
-        >
-          <FIcon name="MapPin" :size="13" aria-label="" />{{
-            (locale.startsWith("zh") ? city.nameZh : city.nameEn) ||
-            t("mapEditor.newCity", { id: city.uid })
-          }}</button
-        ><button
-          type="button"
-          class="add"
-          :disabled="disabled || draft.cities.length >= 64"
-          @click="emit('addCity')"
-        >
-          + {{ t("mapEditor.addCity") }}
-        </button>
-      </section>
-      <section v-else class="brush-grid">
+      <section v-else class="tile-grid">
         <button
           v-for="kind in brushes"
           :key="kind"
           type="button"
+          class="tile"
+          :class="{ selected: selected === `brush:${kind}` }"
           :disabled="disabled"
           :aria-pressed="selected === `brush:${kind}`"
-          :class="{ selected: selected === `brush:${kind}` }"
           @click="selected = `brush:${kind}`"
         >
           <FIcon :name="brushIcons[kind]" :size="20" aria-label="" /><span>{{
@@ -225,125 +285,57 @@ function moveTab(event: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   background: var(--surface);
-}
-nav {
-  display: flex;
-  gap: 2px;
-  overflow: auto;
-  border-bottom: 1px solid var(--border);
-  padding-inline: 6px;
-  flex-shrink: 0;
-}
-nav button {
-  white-space: nowrap;
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: var(--muted-foreground);
-  padding: 11px 5px;
-  cursor: pointer;
-  font-size: 11px;
-}
-nav button.active {
-  color: var(--primary);
-  border-bottom-color: var(--primary);
+  color: var(--foreground);
 }
 .sidebar-body {
-  overflow: auto;
-  min-height: 0;
+  container-type: inline-size;
   flex: 1;
-  padding-block: 8px;
-}
-.generator-panel {
-  box-sizing: border-box;
+  min-height: 0;
+  overflow: auto;
   padding: 8px 12px 16px;
 }
-.group {
-  display: grid;
-  gap: 3px;
-  padding: 8px 10px;
+.library > .mapui-hint {
+  margin-bottom: 12px;
 }
-.group + .group {
-  margin-top: 10px;
-}
-.group strong {
-  font-size: 11px;
-  color: var(--muted-foreground);
-  padding: 4px 5px 8px;
-}
-.item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 30px;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-sm);
-  color: var(--foreground);
-  padding: 5px 8px;
-  text-align: start;
-  cursor: pointer;
-  font-size: 12px;
-}
-.item small {
-  margin-inline-start: auto;
-  color: var(--muted-foreground);
-  font: 10px var(--font-mono);
-}
-.item:hover,
-.route-library button:hover {
-  background: var(--surface-hover);
-}
-.selected {
-  background: color-mix(in srgb, var(--primary) 14%, transparent) !important;
-  color: var(--primary) !important;
-}
-.route-library {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
-  margin-top: 8px;
-}
-.route-library button,
-.add {
-  background: var(--surface-hover);
-  border: 1px solid var(--border);
-  color: var(--foreground);
-  border-radius: var(--radius-sm);
-  padding: 6px;
-  font-size: 11px;
-  cursor: pointer;
-}
-.layer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 5px 7px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-.brush-grid {
+/* Tiles are one action each: a component to add, or a brush to pick. */
+.tile-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  padding: 8px 12px;
 }
-.brush-grid button {
+.tile {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 78px;
+  min-height: 72px;
+  padding: 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--muted-foreground);
+  background: var(--surface-elevated);
+  color: var(--foreground);
+  font: inherit;
   font-size: 12px;
   cursor: pointer;
 }
-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
+.tile:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.tile:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.tile.selected {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+.display-layers {
+  margin-top: 16px;
+}
+.layer {
+  min-height: 30px;
+  padding: 0 8px;
 }
 </style>

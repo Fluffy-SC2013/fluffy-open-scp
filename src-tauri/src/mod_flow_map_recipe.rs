@@ -10,18 +10,15 @@ pub(super) fn input_paths(config: &Value) -> Result<BTreeMap<String, PathBuf>, S
     }
     let mut paths = BTreeMap::new();
     for field in ["terrain", "ep1", "app", "game", "locale"] {
-        let path = config["sources"][field]
-            .as_str()
-            .filter(|p| !p.is_empty())
-            .ok_or_else(|| format!("Missing map source {field}"))?;
-        paths.insert(field.into(), PathBuf::from(path));
+        let filename=match field {
+            "terrain"=>"SimCity_RegionTerrain0.package", "ep1"=>"SimCityDataEP1.package",
+            "app"=>"SimCity_App.package", "game"=>"SimCity_Game.package", _=>"Locale/en-us/Data.package",
+        };
+        paths.insert(field.into(), super::map_sources::resolve(config["sources"][field].as_str(),filename)?);
     }
     for field in ["launcher", "panel"] {
-        let path = config["shared_sources"][field]
-            .as_str()
-            .filter(|p| !p.is_empty())
-            .ok_or_else(|| format!("Missing effective shared UI source {field}"))?;
-        paths.insert(format!("shared_{field}"), PathBuf::from(path));
+        let filename=if field=="launcher" {"000_LauncherTweak.package"} else {"openscp-panel-runtime-v1.package"};
+        paths.insert(format!("shared_{field}"), super::map_sources::resolve(config["shared_sources"][field].as_str(),filename)?);
     }
     Ok(paths)
 }
@@ -117,6 +114,99 @@ pub(super) fn build(schema: &Schema) -> Result<sc_map::half_coast::Build, String
         &labels.try_into().map_err(|_| "Invalid map label count")?,
     )?;
     sc_map::half_coast::with_shared_ui(built, &open("shared_launcher")?, &open("shared_panel")?)
+}
+
+/// Build from the saved draft: authored terrain, resources, lanes and city box,
+/// on the verified stock scaffolding. The recipe material only supplies the
+/// source packages and labels.
+pub(super) fn build_draft(
+    schema: &Schema,
+    root: &std::path::Path,
+) -> Result<sc_map::half_coast::Build, String> {
+    validate(&schema.config)?;
+    let draft = super::map_editor::draft(root)?;
+    super::map_editor::ensure_buildable(&draft)?;
+    // An untouched material draft builds exactly as before; only real edits compile.
+    if draft == super::map_editor::defaults(draft.generation.seed) {
+        return build(schema);
+    }
+    let paths = input_paths(&schema.config)?;
+    let open = |key: &str| dbpf::Package::open(&paths[key]).map_err(|e| e.to_string());
+    let terrain = open("terrain")?;
+    let ep1 = open("ep1")?;
+    let app = open("app")?;
+    let game = open("game")?;
+    let locale = open("locale")?;
+    let sources = RetailSources {
+        terrain: &terrain,
+        ep1: &ep1,
+        app: &app,
+        game: &game,
+        locale: &locale,
+        language: language(&schema.config)?,
+    };
+    let mut heights = super::map_editor_terrain::height_field(root, &draft)?;
+    let mut draft = draft;
+    draft.routes = super::map_ground_routes::resolve(&draft, &heights)?;
+    super::map_ground_routes::roadbed(&draft, &draft.routes, &mut heights);
+    let mut compiled = super::map_editor_terrain::terrain_from_field(&draft, heights)?;
+    compiled.highway = super::map_editor_terrain::highway(&draft)?;
+    let resources = super::map_editor_terrain::resources(&draft, &compiled)?;
+    let mut routes = super::map_editor_terrain::routes(&draft)?;
+    routes.sort_by_key(|r| r.entry_id != 0x017a430a);
+    sc_map::shore_junction::join_shore(&mut routes);
+    let city = super::map_editor_terrain::connected_city(&draft)?;
+    let maps: std::collections::BTreeMap<u32, Vec<i32>> = resources
+        .into_iter()
+        .map(|(kind, values)| (resource_map_id(kind), values))
+        .collect();
+    let (width, _height) = super::map_editor_terrain::dims(&draft)?;
+    let base = sc_properties::region_authoring::build_region_with_resources(
+        &sources,
+        &compiled,
+        draft.generation.seed,
+        Some(&maps),
+        width,
+        super::map_editor_terrain::eco_side(&draft)?,
+    )?;
+    let built = sc_map::half_coast::overlay(
+        &sources,
+        &base,
+        &routes,
+        &city.starters,
+        city.plot_meters as f32,
+        city.plot_meters_height as f32,
+    )?;
+    let labels: Vec<String> = schema.config["labels"][schema.config["language"].as_str().unwrap()]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    let built = sc_map::half_coast::with_labels(
+        built,
+        &labels.try_into().map_err(|_| "Invalid map label count")?,
+    )?;
+    let mut built = built;
+    built.map=sc_map::half_coast::authored_region_highways(&built.map,&routes)?;
+    built.map=sc_map::authored_environment::sea_level(&built.map,draft.sea_level as f32)?;
+    built.map=sc_map::authored_artwork::replace(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft))?;
+    sc_map::half_coast::with_shared_ui(built, &open("shared_launcher")?, &open("shared_panel")?)
+}
+
+/// Editor resource kind → the native map instance the package carries.
+fn resource_map_id(kind: &str) -> u32 {
+    match kind {
+        "forest" => 0x1d52_be3e,
+        "waterTable" => 0x0f92_dc56,
+        "coal" => 0xd779_c976,
+        "ore" => 0xd74a_f22b,
+        "oil" => 0x76d1_0ff2,
+        "soil" => 0x28f8_96a4,
+        "windSpeed" => 0x5b9d_b0f3,
+        "radiation" => 0x1d71_6f2e,
+        _ => 0xf69d_f1c6,
+    }
 }
 
 pub(super) fn default_config() -> Value {

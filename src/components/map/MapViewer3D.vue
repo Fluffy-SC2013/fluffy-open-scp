@@ -23,12 +23,14 @@ import { createNativeRoads, hasNativeRoadNetwork } from "./map-native-roads";
 import { createMapWater } from "./map-water";
 import { createMapSceneRoot, mapToScene, sceneToMap } from "./map-coordinates";
 import { createEditorRoutes } from "./map-editor-routes";
+import { routeBoundaryPoint } from "./map-route-boundary";
 import { createWindArrows } from "./wind-arrows";
 
 const props = defineProps<{
   data: Region3DData | null;
   preserveView?: boolean;
   editorRoutes?: { id: string; kind: string; vertices: [number, number, number][] }[];
+  routeEditing?: boolean;
   /** 地块框层开关（默认开）。 */
   showPlots?: boolean;
   selectedPlotUid?: string | null;
@@ -506,6 +508,9 @@ async function build(data: Region3DData, preserveView = false) {
       if (hit) {
         const point = sceneToMap(hit.point);
         emit("terrainPoint", point.x, point.y);
+      } else if (props.routeEditing) {
+        const point = routeBoundaryPoint(ray.ray, ORG, SPAN, data.waterZ);
+        if (point) emit("terrainPoint", ...point);
       }
       return;
     }
@@ -915,8 +920,9 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   <div ref="wrap" class="viewer3d" :class="{ 'terrain-editing': terrainEditing }">
     <div v-if="!data && !error" class="ph"></div>
     <div v-if="error" class="err">{{ error }}</div>
+    <div v-if="ready" class="scene-toolbar" role="toolbar" :aria-label="t('studio.map.sceneTools')">
+    <slot name="toolbar" />
     <button
-      v-if="ready"
       type="button"
       class="reset-btn"
       :title="t('studio.map.resetView')"
@@ -928,6 +934,7 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
     >
       <FIcon name="RotateCcw" :size="14" aria-label="" />
     </button>
+    </div>
     <div v-if="ready" class="hud">
       <span class="hud-item">{{ t('studio.map.mapExtent', { size: data ? (data.size * data.metersPerPixel / 1000).toFixed(1) : '?' }) }}</span>
       <span class="hud-item">{{ t('studio.map.sampleDetail', { sample: data?.metersPerPixel.toFixed(1) ?? '?', mesh: data ? (data.size * data.metersPerPixel / Math.max(1, Math.round(data.size * data.metersPerPixel / 2048)) / 256).toFixed(1) : '?' }) }}</span>
@@ -965,11 +972,16 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   font-size: 0.75rem;
   color: var(--destruct, #b91c1c);
 }
-.reset-btn {
+.scene-toolbar {
   position: absolute;
   top: 8px;
   right: 8px;
   z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.reset-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;

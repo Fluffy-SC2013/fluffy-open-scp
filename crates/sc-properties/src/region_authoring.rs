@@ -1,12 +1,15 @@
 //! Deterministic coastal-region authoring, independent of the desktop and saves.
 mod bootstrap;
 mod forest;
+mod forest_authored;
 mod preview;
 mod retail;
 mod water_bounds;
 
 pub use retail::{
-    RegionBuildReport, RegionLocale, RetailSources, build_coastal_region, coastal_ui_registries, verify_coastal_region,
+    RegionBuildReport, RegionLocale, RetailSources, build_coastal_region, build_region_from,
+    build_region_with_resources,
+    coastal_ui_registries, verify_coastal_region,
 };
 
 use crate::region_state::StateCurve;
@@ -163,5 +166,5 @@ mod tests {
 /// Uses the same generator and ED contract as retail package authoring.
 pub fn generate_coastal_forest(spec: CoastalRegionSpec) -> Result<Vec<i32>, String> {
     let region = generate_coastal_region(spec);
-    forest::Forest::new(spec.seed, &region).map(|forest| forest.city)
+    forest::Forest::new(spec.seed, &region, HEIGHT_SIDE, HEIGHT_SIDE).map(|forest| forest.city)
 }

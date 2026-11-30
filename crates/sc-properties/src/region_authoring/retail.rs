@@ -174,6 +174,8 @@ fn terrain_entries(
     sources: &RetailSources<'_>,
     generated: &CoastalRegion,
     forest: &forest::Forest,
+    width: usize,
+    height: usize,
 ) -> Result<Vec<OverlayEntry>, String> {
     let table_id = city_list_id(DONOR_REGION_NUMERIC_ID);
     let mut table = props_at(sources.terrain, table_id)?;
@@ -238,12 +240,12 @@ fn terrain_entries(
     push_prop(&mut entries, id(PROP, city_group(), ENV), &environment)?;
 
     // Preserve the native 32 km backing extent. Outside the 8 km view, extend the nearest edge samples.
-    let start = (REGION_FIELD_PX - HEIGHT_SIDE) / 2;
+    let (start_x, start_y) = ((REGION_FIELD_PX - width) / 2, (REGION_FIELD_PX - height) / 2);
     let mut field = Vec::with_capacity(REGION_FIELD_PX * REGION_FIELD_PX);
     for y in 0..REGION_FIELD_PX {
-        let row = y.saturating_sub(start).min(HEIGHT_SIDE - 1) * HEIGHT_SIDE;
+        let row = y.saturating_sub(start_y).min(height - 1) * width;
         for x in 0..REGION_FIELD_PX {
-            field.push(generated.heights[row + x.saturating_sub(start).min(HEIGHT_SIDE - 1)]);
+            field.push(generated.heights[row + x.saturating_sub(start_x).min(width - 1)]);
         }
     }
     let mut terrain = heightmap_entries(sources.terrain, DONOR_REGION, &field)?;
@@ -298,13 +300,13 @@ fn terrain_entries(
         .iter()
         .find(|e| e.id.type_id == F0 && e.id.group == DONOR_CITY)
         .ok_or("Missing stock city F0")?;
-    let height = read(sources.terrain, source.id)?;
-    let mut city = height
+    let stock = read(sources.terrain, source.id)?;
+    let mut city = stock
         .get(..20)
         .ok_or("City F0 header is truncated")?
         .to_vec();
-    for offset in [4, 8] {
-        city[offset..offset + 4].copy_from_slice(&(HEIGHT_SIDE as u32).to_be_bytes());
+    for (offset, value) in [(4, width), (8, height)] {
+        city[offset..offset + 4].copy_from_slice(&(value as u32).to_be_bytes());
     }
     city[16..20].copy_from_slice(&((generated.heights.len() * 2) as u32).to_be_bytes());
     for pixel in &generated.heights {
@@ -339,6 +341,8 @@ fn state_entry(
     city: bool,
     generated: &CoastalRegion,
     forest: &forest::Forest,
+    resources: Option<&std::collections::BTreeMap<u32, Vec<i32>>>,
+    eco: usize,
 ) -> Result<OverlayEntry, String> {
     let source = super::bootstrap::decompress(source)?;
     let mut state = read_state(&source)?;
@@ -362,8 +366,13 @@ fn state_entry(
                 0xab4a0ea0 => generated.water_depth.clone(),
                 _ => vec![stock_default; ECO_SIDE * ECO_SIDE],
             };
+            // The draft decides every resource cell; stock baselines are only a fallback.
+            if let Some(values) = resources.and_then(|maps| maps.get(&map.id)) {
+                map.values = values.clone();
+            }
         }
-        if expected_resources.remove(&map.id) && city {
+        let overridden = resources.and_then(|maps| maps.get(&map.id)).is_some();
+        if expected_resources.remove(&map.id) && city && !overridden {
             map.values.fill(FULL);
         }
     }
@@ -382,6 +391,8 @@ fn template_entries(
     sources: &RetailSources<'_>,
     generated: &CoastalRegion,
     forest: &forest::Forest,
+    resources: Option<&std::collections::BTreeMap<u32, Vec<i32>>>,
+    eco: usize,
 ) -> Result<Vec<OverlayEntry>, String> {
     let ep = sources.ep1;
     let bindings = region_bootstrap::catalog(ep)?;
@@ -439,6 +450,8 @@ fn template_entries(
             site != 0,
             generated,
             forest,
+            resources,
+            eco,
         )?);
         keys.push(key(target));
     }
@@ -632,6 +645,30 @@ pub fn build_coastal_region(
     spec: CoastalRegionSpec,
 ) -> Result<Vec<u8>, String> {
     let generated = generate_coastal_region(spec);
+    build_region_from(sources, &generated, spec.seed)
+}
+
+/// Assemble the region package around terrain the caller prepared. Stock tiles,
+/// template, bootstrap and UI registries stay the verified ones; only whose
+/// heights, ground/water fields and highway curve are supplied by the caller.
+pub fn build_region_from(
+    sources: &RetailSources<'_>,
+    generated: &CoastalRegion,
+    seed: u32,
+) -> Result<Vec<u8>, String> {
+    build_region_with_resources(sources, generated, seed, None, HEIGHT_SIDE, ECO_SIDE)
+}
+
+/// Assembler variant that writes the caller's resource maps instead of the
+/// stock baselines, so a draft decides every resource cell.
+pub fn build_region_with_resources(
+    sources: &RetailSources<'_>,
+    generated: &CoastalRegion,
+    seed: u32,
+    resources: Option<&std::collections::BTreeMap<u32, Vec<i32>>>,
+    width: usize,
+    eco: usize,
+) -> Result<Vec<u8>, String> {
     if sources
         .game
         .entry(id(PROP, 0x40e1c400, HIGHWAY_PATH_ENTRY))
@@ -639,9 +676,13 @@ pub fn build_coastal_region(
     {
         return Err("Highway PathEntry missing".into());
     }
-    let forest = forest::Forest::new(spec.seed, &generated)?;
-    let mut entries = terrain_entries(sources, &generated, &forest)?;
-    entries.extend(template_entries(sources, &generated, &forest)?);
+    let height = generated.heights.len() / width;
+    // Forest and eco grids cover the city box at 16 m, not the whole map.
+    let forest = if let Some(maps)=resources {
+        super::forest_authored::build(maps.get(&forest::FOREST).ok_or("mapEditor.invalidForestField")?,eco)?
+    } else {forest::Forest::new(seed, generated, eco * 2, eco * 2)?};
+    let mut entries = terrain_entries(sources, generated, &forest, width, height)?;
+    entries.extend(template_entries(sources, generated, &forest, resources, eco)?);
     for entry in &entries {
         if [sources.terrain, sources.ep1, sources.app, sources.game]
             .iter()
@@ -650,7 +691,7 @@ pub fn build_coastal_region(
             return Err(format!("New region collides with stock TGI {:?}", entry.id));
         }
     }
-    entries.extend(ui_entries(sources, &generated)?);
+    entries.extend(ui_entries(sources, generated)?);
     if entries
         .iter()
         .map(|entry| entry.id)
@@ -735,7 +776,7 @@ pub fn verify_coastal_region(
             }) {
                 return Err("City wind field is missing or empty".into());
             }
-            let forest = forest::Forest::new(spec.seed, &generated)?;
+            let forest = forest::Forest::new(spec.seed, &generated, HEIGHT_SIDE, HEIGHT_SIDE)?;
             if !state.maps.iter().any(|m| m.id == forest::FOREST && m.values == forest.city) {
                 return Err("City forest does not match regional ED".into());
             }

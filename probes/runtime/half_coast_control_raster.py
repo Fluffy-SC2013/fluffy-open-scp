@@ -35,7 +35,9 @@ def locate_raster(reader, base):
         seen.add(node)
         instance, group, kind, value, next_node = struct.unpack("<5I", reader.read(node, 20))
         if (instance, group, kind) == CONTROL:
-            raster = reader.u32(value)
+            # Hash value is a texture-list entry; +0 is its link, +8 the raster.
+            # Confirmed against the live control targets and retail GetTexture.
+            raster = reader.u32(value + 8)
             width, height = struct.unpack("<HH", reader.read(raster + 0xC, 4))
             if not 1 <= width <= 16384 or not 1 <= height <= 16384:
                 raise ValueError("unexpected raster size")

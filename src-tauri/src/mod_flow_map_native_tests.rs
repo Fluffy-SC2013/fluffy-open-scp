@@ -1,0 +1,104 @@
+use super::{map_editor, map_editor_terrain};
+use serde_json::json;
+
+#[test]
+fn native_gray_and_noise_preview_sample_the_packaged_field_and_keep_sea_independent() {
+    let root=crate::test_scratch::scratch_base().join(format!("native-map-fields-{}",std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut image=image::GrayImage::new(2,2);
+    for (i,v) in [0,255,64,128].into_iter().enumerate() {image.put_pixel((i%2) as u32,(i/2) as u32,image::Luma([v]));}
+    image.save(root.join("height.png")).unwrap();
+    let mut draft=map_editor::defaults(523);
+    draft.generation.native_heights=true;
+    for (mode,maximum) in [("grayscale",None),("noise",None),("grayscale",Some(-500.)),("noise",Some(-500.)),("grayscale",Some(-950.))] {
+        draft.generation.mode=mode.into();
+        draft.generation.max_elevation=maximum;
+        draft.generation.asset="height.png".into();
+        draft.generation.noise=Some(sc_map::procedural::NoiseSettings::default());
+        let built=map_editor_terrain::height_field(&root,&draft).unwrap();
+        if let Some(maximum)=maximum {assert_eq!(*built.iter().max().unwrap(),sc_map::native_height::from_world(maximum).unwrap());}
+        let preview=map_editor::preview(&root,&json!({"draft":draft})).unwrap();
+        assert_eq!(preview["heightDiv"],sc_map::native_height::RAW_PER_METER);
+        use base64::Engine;
+        let png=base64::engine::general_purpose::STANDARD.decode(preview["heightPngBase64"].as_str().unwrap()).unwrap();
+        let decoded=image::load_from_memory(&png).unwrap().to_rgba8();
+        let side=(built.len() as f64).sqrt() as usize;
+        for (x,y) in [(0,0),(128,128),(511,511)] {
+            let px=decoded.get_pixel(x,y).0;
+            let sample=u16::from(px[0])*256+u16::from(px[1]);
+            assert_eq!(sample,built[(y as usize*side/512)*side+x as usize*side/512]);
+        }
+        draft.sea_level=-950.;
+        assert_eq!(built,map_editor_terrain::height_field(&root,&draft).unwrap());
+        let serialized=serde_json::to_vec(&draft).unwrap();
+        let loaded:map_editor::Draft=serde_json::from_slice(&serialized).unwrap();
+        assert!(loaded.generation.native_heights);
+        assert_eq!(built,map_editor_terrain::height_field(&root,&loaded).unwrap());
+    }
+    let legacy=map_editor::defaults(523);
+    assert!(!serde_json::to_string(&legacy).unwrap().contains("nativeHeights"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR and OPENSCP_NATIVE_HEIGHT_PNG"]
+fn native_gray_and_noise_build_through_saved_actions_ticket() {
+    let source=std::path::PathBuf::from(std::env::var_os("OPENSCP_HALF_COAST_SOURCE_DIR").unwrap());
+    let root=crate::test_scratch::scratch_base().join(format!("native-map-build-{}-{}",std::process::id(),super::digest(&std::fs::read(std::env::var_os("OPENSCP_NATIVE_HEIGHT_PNG").unwrap()).unwrap())[..8].to_string()));
+    std::fs::create_dir(&root).unwrap();
+    super::initialize(&root,"Native map checks","OpenSCP","Offline native heights","map","half-coast").unwrap();
+    let initial=map_editor::open(&root).unwrap();
+    let mut recipe=initial["recipe"].clone();
+    for (key,file) in [("terrain","SimCity_RegionTerrain0.package"),("ep1","SimCityDataEP1.package"),("app","SimCity_App.package"),("game","SimCity_Game.package"),("locale","Locale/en-us/Data.package")] {
+        recipe["sources"][key]=json!(source.join(file));
+    }
+    recipe["shared_sources"]["launcher"]=json!(source.join("000_LauncherTweak.package"));
+    recipe["shared_sources"]["panel"]=json!(source.join("openscp-panel-runtime-v1.package"));
+    let mut draft:map_editor::Draft=serde_json::from_value(initial["draft"].clone()).unwrap();
+    draft.generation.native_heights=true;
+    draft.generation.noise=Some(sc_map::procedural::NoiseSettings::default());
+    draft.generation.asset=map_editor::import_height(&root,&json!({"path":std::path::PathBuf::from(std::env::var_os("OPENSCP_NATIVE_HEIGHT_PNG").unwrap())})).unwrap()["asset"].as_str().unwrap().into();
+    for (mode,maximum) in [("grayscale",None),("noise",None),("grayscale",Some(-500.)),("noise",Some(-500.)),("grayscale",Some(-950.))] {
+        draft.generation.mode=mode.into();
+        draft.generation.max_elevation=maximum;
+        let current=map_editor::open(&root).unwrap();
+        // Exercise the real saved-project compiler with ordered smooth waypoints.
+        draft.routes[0].smooth=Some(true);
+        draft.routes[0].snap_to_ground=Some(true);
+        draft.routes[0].vertices=vec![[-4096.,-2000.,0.],[-1000.,-1000.,0.],[1000.,500.,0.],[4096.,2000.,0.]];
+        map_editor::save(&root,&json!({"revision":current["revision"],"draft":draft,"recipe":recipe})).unwrap();
+        let ticket=super::map_project::project_schema(&root).unwrap().unwrap();
+        let (tx,_)=std::sync::mpsc::channel();
+        let output=super::map_project::build_saved(&root,&ticket,tx).unwrap();
+        assert!(std::fs::metadata(&output.path).unwrap().len()>1024);
+        assert_ne!(output.sha256,sc_map::half_coast::GOLDEN_SHA256);
+        println!("native {mode} maximum={maximum:?}: {} {}",output.sha256,output.path.display());
+    }
+}
+
+
+#[test]
+fn maximum_height_persists_and_applies_to_brushes() {
+    let root=crate::test_scratch::scratch_base().join(format!("maximum-map-{}",std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    super::initialize(&root,"Maximum map","OpenSCP","Ceiling regression","map","half-coast").unwrap();
+    let initial=map_editor::open(&root).unwrap();
+    let mut draft:map_editor::Draft=serde_json::from_value(initial["draft"].clone()).unwrap();
+    draft.generation.mode="noise".into();
+    draft.generation.native_heights=true;
+    draft.generation.max_elevation=Some(-500.);
+    draft.strokes.push(map_editor::Stroke {kind:"raise".into(),x:0.,y:0.,radius:4096.,strength:512.});
+    let saved=map_editor::save(&root,&json!({"revision":initial["revision"],"draft":draft,"recipe":initial["recipe"]})).unwrap();
+    assert_eq!(saved["draft"]["generation"]["maxElevation"],-500.);
+    let reloaded:map_editor::Draft=serde_json::from_value(map_editor::open(&root).unwrap()["draft"].clone()).unwrap();
+    let built=map_editor_terrain::height_field(&root,&reloaded).unwrap();
+    assert!(*built.iter().max().unwrap()<=sc_map::native_height::from_world(-500.).unwrap());
+    let preview=map_editor::preview(&root,&json!({"draft":reloaded})).unwrap();
+    use base64::Engine;
+    let bytes=base64::engine::general_purpose::STANDARD.decode(preview["heightPngBase64"].as_str().unwrap()).unwrap();
+    let pixels=image::load_from_memory(&bytes).unwrap().to_rgba8();
+    assert!(pixels.pixels().all(|p|u16::from(p.0[0])*256+u16::from(p.0[1])<=sc_map::native_height::from_world(-500.).unwrap()));
+    let mut invalid=reloaded;invalid.generation.max_elevation=Some(1025.);
+    assert!(map_editor::preview(&root,&json!({"draft":invalid})).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}

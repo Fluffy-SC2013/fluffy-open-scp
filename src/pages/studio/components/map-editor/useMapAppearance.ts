@@ -3,6 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Region3DData } from "@/lib/region-map";
 import type { MapRecipe } from "./mapProject";
 
+/** Original appearance the package viewer draws too: roads, ground faces, trees and shore foam. */
+export type MapAppearance = Pick<
+  Region3DData,
+  "roadAssets" | "terrainTextures" | "forestModels" | "waterFoamPngBase64"
+>;
+
 /** Original appearance data is loaded once per source change, independently of strokes. */
 export function useMapAppearance(
   project: Ref<string>,
@@ -10,7 +16,7 @@ export function useMapAppearance(
   recipe: Ref<MapRecipe | undefined>,
   preview: Ref<Region3DData | null>,
 ) {
-  const assets = shallowRef<Pick<Region3DData, "roadAssets"> | null>(null);
+  const assets = shallowRef<MapAppearance | null>(null);
   const error = shallowRef("");
   let generation = 0;
   watch(
@@ -23,22 +29,24 @@ export function useMapAppearance(
       const token = ++generation;
       assets.value = null;
       error.value = "";
-      if (!recipe.value || (!directory.value && !recipe.value.sources.game))
+      if (!recipe.value) return;
+      // Without any package location the scene would silently fall back to flat
+      // ground and placeholder trees; name the fix instead.
+      if (!directory.value && !recipe.value.sources.game) {
+        error.value = "mapEditor.roadAssetsMissing";
         return;
+      }
       try {
-        const result = await invoke<Pick<Region3DData, "roadAssets">>(
-          "code_flow",
-          {
-            request: {
-              project: project.value,
-              action: "map-editor-assets",
-              payload: {
-                directory: directory.value,
-                sources: recipe.value.sources,
-              },
+        const result = await invoke<MapAppearance>("code_flow", {
+          request: {
+            project: project.value,
+            action: "map-editor-assets",
+            payload: {
+              directory: directory.value,
+              sources: recipe.value.sources,
             },
           },
-        );
+        });
         if (token === generation) assets.value = result;
       } catch {
         if (token === generation) error.value = "mapEditor.roadAssetsMissing";

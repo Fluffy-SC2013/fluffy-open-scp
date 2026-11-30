@@ -24,6 +24,7 @@ import {
   addCity,
   appendRoute,
   clone,
+  routeVertexHeight,
   type BrushKind,
   type RouteKind,
 } from "./mapProject";
@@ -55,6 +56,11 @@ const appearance = useMapAppearance(
 );
 const selected = shallowRef("");
 const tab = shallowRef("tree");
+const configStart = shallowRef<"overview" | "generation">("overview");
+function openGeneration() {
+  configStart.value = "generation";
+  file.value = "package.json";
+}
 const file = shallowRef<string | null>(null),
   fileText = shallowRef("");
 const fileError = shallowRef("");
@@ -149,7 +155,9 @@ async function selectFile(path: string) {
     if (token === fileRequest) fileError.value = "mapEditor.filePreview";
   }
 }
+/** A clean document is a successful no-op: nothing is written, announced or refreshed. */
 async function save() {
+  if (!dirty.value) return true;
   const result = await editor.save();
   if (result) {
     emit("saved");
@@ -224,13 +232,7 @@ function stamp(x: number, y: number) {
   )
     return;
   if (route.value) {
-    const z =
-      draft.value.seaLevel +
-      (route.value.kind === "air"
-        ? 300
-        : ["shipping", "shore"].includes(route.value.kind)
-          ? 7
-          : 24);
+    const z = routeVertexHeight(route.value.kind, draft.value.seaLevel);
     const next = {
       ...route.value,
       vertices: [
@@ -285,25 +287,33 @@ useEventListener(window, "beforeunload", (event) => {
   <section class="map-workbench" :aria-label="t('mapEditor.title')">
     <EditorPackagesBar :scope="packages" />
     <header class="map-toolbar">
-      <div>
+      <div class="map-toolbar-title">
         <FIcon name="Map" :size="15" aria-label="" /><strong>{{
           metadata.name || t("mapEditor.title")
         }}</strong
-        ><span v-if="dirty" class="dirty">{{ t("mapEditor.unsaved") }}</span>
+        ><span v-if="dirty" class="mapui-pill">{{
+          t("mapEditor.unsaved")
+        }}</span>
       </div>
-      <div>
+      <div class="map-toolbar-actions">
         <button
           type="button"
+          class="mapui-button"
           :disabled="busy || !draft"
           @click="file = 'package.json'"
         >
           {{ t("mapEditor.configTitle") }}</button
-        ><button type="button" :disabled="busy || !draft" @click="importHeight">
+        ><button
+          type="button"
+          class="mapui-button"
+          :disabled="busy || !draft"
+          @click="importHeight"
+        >
           {{ t("mapEditor.importHeight") }}</button
         ><button
           type="button"
-          class="save"
-          :disabled="busy || !draft"
+          class="save mapui-button mapui-button-primary"
+          :disabled="busy || !draft || !dirty"
           @click="save"
         >
           <FIcon name="Save" :size="13" aria-label="" />{{
@@ -313,10 +323,7 @@ useEventListener(window, "beforeunload", (event) => {
       </div>
     </header>
     <div v-if="error" role="alert" class="map-error">
-      {{ t("mapEditor.previewError") }} · {{ displayError
-      }}<button type="button" @click="editor.load">
-        {{ t("mapEditor.retry") }}
-      </button>
+      {{ t("mapEditor.previewError") }} · {{ displayError }}
     </div>
     <div v-if="appearance.error.value" role="status" class="map-error">
       {{ t(appearance.error.value) }}
@@ -324,7 +331,9 @@ useEventListener(window, "beforeunload", (event) => {
     <SceneWorkbenchLayout
       :key="file === 'package.json' ? 'config' : 'scene'"
       hide-lower
-      :hide-right="file === 'package.json'"
+      :hide-right="
+        file === 'package.json' || draft?.generation.mode === 'empty'
+      "
     >
       <template #files
         ><AssetSourceTree
@@ -341,9 +350,9 @@ useEventListener(window, "beforeunload", (event) => {
           v-model="draft"
           v-model:recipe="recipe"
           v-model:metadata="metadata"
+          :initial-tab="configStart"
           :manifest="state?.manifest ?? manifest"
           :busy="busy"
-          :dirty="dirty"
           :generation-preview="preview?.generationPreviews"
           :preview-busy="previewBusy"
           @close="file = null"
@@ -354,7 +363,7 @@ useEventListener(window, "beforeunload", (event) => {
         <section v-else-if="file" class="map-file">
           <header>
             <strong>{{ file }}</strong
-            ><button type="button" @click="file = null">
+            ><button type="button" class="mapui-button" @click="file = null">
               {{ t("mapEditor.back") }}
             </button>
           </header>
@@ -373,6 +382,23 @@ useEventListener(window, "beforeunload", (event) => {
             fill
           />
         </section>
+        <section
+          v-else-if="draft?.generation.mode === 'empty'"
+          class="map-empty"
+        >
+          <div class="mapui-panel map-empty-card">
+            <FIcon name="Map" :size="32" aria-label="" />
+            <h2>{{ t("mapEditor.emptyTitle") }}</h2>
+            <p class="mapui-hint">{{ t("mapEditor.emptyHint") }}</p>
+            <button
+              type="button"
+              class="mapui-button mapui-button-primary"
+              @click="openGeneration"
+            >
+              {{ t("mapEditor.openGeneration") }}
+            </button>
+          </div>
+        </section>
         <section v-else class="map-viewport" :aria-busy="previewBusy || busy">
           <MapViewer3D
             v-if="preview"
@@ -383,37 +409,52 @@ useEventListener(window, "beforeunload", (event) => {
             :show-water="layers.water"
             :show-roads="layers.roads"
             :show-vegetation="layers.vegetation"
-            :editor-routes="draft?.routes"
+            :editor-routes="preview?.resolvedRoutes ?? draft?.routes"
             :active-resource="activeResource"
             :resource-data="preview"
             :resource-brush-drag="!!brush && brush !== 'wind'"
             :terrain-editing="!!brush || !!route"
+            :route-editing="!!route"
             :brush-radius="brush && brush !== 'wind' ? radius : 0"
             @select-plot="selected = `city:${$event}`"
             @terrain-point="stamp"
             @resource-stroke="stampMany"
-          />
+          >
+            <template #toolbar>
+              <button
+                type="button"
+                class="mapui-button"
+                :disabled="!draft?.strokes.length || busy"
+                :title="t('mapEditor.undo')"
+                :aria-label="t('mapEditor.undo')"
+                @click="undo"
+              >
+                <FIcon name="Undo2" :size="14" aria-label="" />{{
+                  t("mapEditor.undo")
+                }}
+              </button>
+            </template>
+          </MapViewer3D>
           <div
-            v-if="!preview || previewBusy"
+            v-if="previewBusy || (!preview && !error)"
             class="preview-status"
             role="status"
           >
             {{ t("mapEditor.previewBusy") }}
           </div>
           <footer>
-            <button
-              type="button"
-              :disabled="!draft?.strokes.length || busy"
-              @click="undo"
-            >
-              {{ t("mapEditor.undo") }}</button
-            ><span v-if="draft"
+            <span v-if="draft"
               >{{ draft.sideMeters / 1000 }} km · {{ draft.cities.length }}
               {{ t("mapEditor.cities") }}</span
             ><span v-if="draft && draft.strokes.length >= 256">{{
               t("mapEditor.brushLimit")
             }}</span
-            ><button v-if="selected" type="button" @click="selected = ''">
+            ><button
+              v-if="selected"
+              type="button"
+              class="mapui-button"
+              @click="selected = ''"
+            >
               {{ t("mapEditor.clearTool") }}
             </button>
           </footer>
@@ -441,11 +482,29 @@ useEventListener(window, "beforeunload", (event) => {
           :disabled="busy"
           @clear="selected = ''"
           @remove="removeSelection"
+          @finish="selected = ''"
       /></template>
     </SceneWorkbenchLayout>
   </section>
 </template>
 <style scoped>
+.map-empty {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  padding: 24px;
+}
+.map-empty-card {
+  max-width: 440px;
+  display: grid;
+  gap: 16px;
+  padding: 28px;
+}
+.map-empty-card h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
 .map-workbench {
   display: flex;
   flex-direction: column;
@@ -460,51 +519,27 @@ useEventListener(window, "beforeunload", (event) => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-block: 1px solid var(--border);
   flex-shrink: 0;
 }
-.map-toolbar > div {
+.map-toolbar-title,
+.map-toolbar-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.map-toolbar strong {
-  font-size: 12px;
+.map-toolbar-title {
+  font-size: 13px;
+}
+.map-toolbar-title strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dirty {
-  font-size: 10px;
-  color: var(--muted-foreground);
-  white-space: nowrap;
-}
-button {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 5px 8px;
-  font-size: 11px;
-  background: var(--surface-hover);
-  color: var(--foreground);
-  cursor: pointer;
-  white-space: nowrap;
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-.save {
-  background: var(--primary);
-  color: var(--primary-foreground);
+.map-toolbar-actions {
+  flex-shrink: 0;
 }
 .map-error {
   font-size: 12px;
@@ -513,6 +548,7 @@ button:focus-visible {
   color: var(--danger);
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
 }
 .map-viewport {

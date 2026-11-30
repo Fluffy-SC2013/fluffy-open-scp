@@ -182,7 +182,8 @@ async function buildM1InBackground(): Promise<boolean> {
       projectRoot: root,
       projectLabel: props.project.name,
     });
-    toast.error(t("studio.assetWorkbench.buildEnqueueFailed", { error: message }));
+    const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];
+    toast.error(mapIssue ? t(mapIssue) : t("studio.assetWorkbench.buildEnqueueFailed", { error: message }));
     return false;
   } finally {
     buildBusy.value = false;

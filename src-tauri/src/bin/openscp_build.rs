@@ -14,6 +14,18 @@ use std::path::PathBuf;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg|arg=="--map-runtime-surface") {
+        let [_,app,surface,output]=args.as_slice() else {eprintln!("expected --map-runtime-surface App.package existing-surface.package new-output.package");std::process::exit(2)};
+        let result=(||->Result<(),String>{
+            let app=dbpf::Package::open(app).map_err(|e|e.to_string())?;
+            let original=std::fs::read(surface).map_err(|e|e.to_string())?;
+            let bytes=sc_map::runtime_targets::complete(&app,&original)?;
+            use std::io::Write;
+            std::fs::OpenOptions::new().write(true).create_new(true).open(output).map_err(|e|e.to_string())?.write_all(&bytes).map_err(|e|e.to_string())?;
+            Ok(())
+        })();
+        if let Err(e)=result {eprintln!("{e}");std::process::exit(1)}return;
+    }
     if args.first().is_some_and(|arg| arg == "--panel-runtime-export") {
         let [_, game_data, output] = args.as_slice() else {
             eprintln!("usage: openscp-build --panel-runtime-export <SimCityData> <output-directory>");
@@ -43,6 +55,13 @@ fn main() {
         std::process::exit(2);
     }
     let root = PathBuf::from(root_arg);
+    if args.len()==1 {
+        match fluffy_open_scp_lib::build_saved_map_project(&root) {
+            Ok(Some(result))=>{println!("{}",serde_json::to_string_pretty(&result).unwrap());return;},
+            Ok(None)=>{},
+            Err(error)=>{eprintln!("{error}");std::process::exit(1);},
+        }
+    }
     let (raw, input_label) = if let Some(schema) = args.get(1) {
         (match std::fs::read_to_string(schema) {
             Ok(raw) => raw,

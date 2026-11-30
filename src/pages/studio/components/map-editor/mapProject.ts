@@ -20,7 +20,10 @@ export interface MapCity {
   uid: string;
   x: number;
   y: number;
+  /** Square side; `width`/`height` override it for a rectangular box. */
   size: number;
+  width?: number;
+  height?: number;
   nameZh: string;
   nameEn: string;
 }
@@ -32,17 +35,26 @@ export interface MapStroke {
   strength: number;
 }
 export interface MapRoute {
+  smooth?: boolean;
+  snapToGround?: boolean;
   id: string;
   kind: RouteKind;
   vertices: [number, number, number][];
 }
 export interface MapDraft {
   version: 1;
+  /** Air Portal switch (default on); air travel is not authored as a path. */
+  air?: boolean;
   sideMeters: number;
   seaLevel: number;
   generation: {
-    mode: "coastal" | "noise" | "grayscale";
+    nativeHeights?: boolean;
+    /** Absolute game-world ceiling; water level never changes its value. */
+    maxElevation?: number;
+    mode: "empty" | "coastal" | "noise" | "grayscale";
     seed: number;
+    /** Absolute world height at the middle of the relief; the sea level never moves it. */
+    base: number;
     amplitude: number;
     frequency: number;
     asset: string;
@@ -86,13 +98,13 @@ export const brushes: readonly BrushKind[] = [
   "groundPollution",
   "erase",
 ];
+// The native transport the map itself carries. Roads and highways are the same
+// road entry (017A430A); air travel is the Air Portal switch, not a path.
 export const routeKinds: readonly RouteKind[] = [
   "highway",
-  "road",
   "rail",
   "shipping",
   "shore",
-  "air",
 ];
 export const configTabs = [
   { id: "overview", icon: "ListChecks", labelKey: "mapEditor.overview" },
@@ -130,16 +142,39 @@ export function resizeMap(draft: MapDraft, side: number) {
     city.y = Math.max(-limit, Math.min(limit, city.y));
   }
 }
+/** Water-borne lanes ride the surface: the native R2.2 recipe keeps the boat portal at sea level + 7 m. */
+export const WATER_ROUTE_LIFT = 7;
+export function isWaterRoute(kind: RouteKind) {
+  return kind === "shipping" || kind === "shore";
+}
+/** Height of a new control point: each lane on its own surface, aircraft well above. */
+export function routeVertexHeight(kind: RouteKind, seaLevel: number) {
+  return (
+    seaLevel +
+    (kind === "air" ? 300 : isWaterRoute(kind) ? WATER_ROUTE_LIFT : 24)
+  );
+}
+/** Moves the water surface. Terrain and land lanes keep their height; ship lanes stay on the surface. */
+export function setSeaLevel(draft: MapDraft, seaLevel: number) {
+  draft.seaLevel = seaLevel;
+  for (const route of draft.routes)
+    if (isWaterRoute(route.kind))
+      route.vertices = route.vertices.map(([x, y]) => [
+        x,
+        y,
+        routeVertexHeight(route.kind, seaLevel),
+      ]);
+}
+/** A new lane is empty: every control point is placed by the author on their own terrain. */
 export function appendRoute(draft: MapDraft, kind: RouteKind): MapRoute {
   let index = 1;
   while (draft.routes.some((route) => route.id === `route-${index}`)) index++;
   const route: MapRoute = {
     id: `route-${index}`,
     kind,
-    vertices: [
-      [-256, 0, draft.seaLevel + 24],
-      [256, 0, draft.seaLevel + 24],
-    ],
+    vertices: [],
+    smooth: true,
+    snapToGround: ["highway", "road", "rail"].includes(kind),
   };
   draft.routes.push(route);
   return route;

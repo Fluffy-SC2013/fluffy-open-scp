@@ -15,6 +15,20 @@ import {
   type MapRecipe,
 } from "./mapProject";
 
+export function flowErrorMessage(cause: unknown): string {
+  if (cause && typeof cause === "object" && "message" in cause)
+    return flowErrorMessage(cause.message);
+  if (typeof cause === "string") {
+    try {
+      const parsed: unknown = JSON.parse(cause);
+      if (parsed && typeof parsed === "object") return flowErrorMessage(parsed);
+    } catch {
+      /* Plain error text. */
+    }
+    return cause;
+  }
+  return String(cause);
+}
 export function useMapProject(project: Ref<string>) {
   const state = shallowRef<MapProjectState | null>(null);
   const draft = ref<MapDraft>();
@@ -66,13 +80,15 @@ export function useMapProject(project: Ref<string>) {
       const value = await action<MapProjectState>("map-editor-open");
       if (token === generation) apply(value);
     } catch (cause) {
-      if (token === generation) error.value = String(cause);
+      if (token === generation) error.value = flowErrorMessage(cause);
     } finally {
       if (token === generation) busy.value = false;
     }
   }
+  /** Persists the draft. A clean document is a successful no-op, so callers may always save. */
   async function save() {
     if (!state.value || !draft.value || busy.value) return false;
+    if (!dirty.value) return true;
     busy.value = true;
     error.value = "";
     const token = generation,
@@ -92,7 +108,7 @@ export function useMapProject(project: Ref<string>) {
       }
       return true;
     } catch (cause) {
-      if (token === generation) error.value = String(cause);
+      if (token === generation) error.value = flowErrorMessage(cause);
       return false;
     } finally {
       if (token === generation) busy.value = false;
@@ -111,8 +127,10 @@ export function useMapProject(project: Ref<string>) {
       if (token === previewGeneration && current === generation)
         preview.value = result;
     } catch (cause) {
-      if (token === previewGeneration && current === generation)
-        error.value = String(cause);
+      if (token === previewGeneration && current === generation) {
+        preview.value = null;
+        error.value = flowErrorMessage(cause);
+      }
     } finally {
       if (token === previewGeneration && current === generation)
         previewBusy.value = false;
@@ -127,9 +145,10 @@ export function useMapProject(project: Ref<string>) {
       if (token === generation && draft.value) {
         draft.value.generation.asset = result.asset;
         draft.value.generation.mode = "grayscale";
+        draft.value.generation.nativeHeights = true;
       }
     } catch (cause) {
-      if (token === generation) error.value = String(cause);
+      if (token === generation) error.value = flowErrorMessage(cause);
     }
   }
   watch(project, load, { immediate: true });

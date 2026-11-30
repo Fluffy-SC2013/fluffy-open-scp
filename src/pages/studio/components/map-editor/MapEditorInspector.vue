@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { Switch } from "@/components/ui/switch";
 import { useI18n } from "vue-i18n";
 import MapProjectFields from "./MapProjectFields.vue";
 import type { MapDraft, MapCity, MapRoute } from "./mapProject";
@@ -7,7 +8,7 @@ const draft = defineModel<MapDraft>({ required: true });
 const radius = defineModel<number>("radius", { required: true });
 const strength = defineModel<number>("strength", { required: true });
 const props = defineProps<{ selected: string; disabled: boolean }>();
-const emit = defineEmits<{ clear: []; remove: [] }>();
+const emit = defineEmits<{ clear: []; remove: []; finish: [] }>();
 const { t } = useI18n();
 const brush = computed(() =>
   props.selected.startsWith("brush:") ? props.selected.slice(6) : null,
@@ -27,6 +28,18 @@ const amount = computed({
         : Math.round((value / 100) * 65534);
   },
 });
+const amountLabel = computed(() =>
+  t(
+    brush.value === "wind"
+      ? "mapEditor.windDirection"
+      : terrainBrush.value
+        ? "mapEditor.terrainStrength"
+        : "mapEditor.strength",
+  ),
+);
+const amountMax = computed(() =>
+  brush.value === "wind" ? 359 : terrainBrush.value ? 512 : 100,
+);
 const city = computed({
   get: () =>
     draft.value.cities.find((item) => `city:${item.uid}` === props.selected),
@@ -43,6 +56,23 @@ const city = computed({
 const route = computed(() =>
   draft.value.routes.find((item) => `route:${item.id}` === props.selected),
 );
+const groundRoute = computed(() =>
+  ["highway", "road", "rail"].includes(route.value?.kind ?? ""),
+);
+function setSnap(value: boolean) {
+  draft.value = {
+    ...draft.value,
+    routes: draft.value.routes.map((item) =>
+      item.id === route.value?.id
+        ? {
+            ...item,
+            smooth: item.smooth ?? item.snapToGround === true,
+            snapToGround: value,
+          }
+        : item,
+    ),
+  };
+}
 function vertex(index: number, axis: number, event: Event) {
   if (!route.value) return;
   const next: MapRoute = {
@@ -59,112 +89,160 @@ function vertex(index: number, axis: number, event: Event) {
     ),
   };
 }
+function removeVertex(index: number) {
+  if (!route.value || props.disabled) return;
+  draft.value = {
+    ...draft.value,
+    routes: draft.value.routes.map((item) =>
+      item.id === route.value?.id
+        ? { ...item, vertices: item.vertices.filter((_, i) => i !== index) }
+        : item,
+    ),
+  };
+}
 </script>
 <template>
   <section class="map-inspector" :aria-label="t('mapEditor.property')">
-    <header>
+    <header class="map-inspector-head">
       <strong>{{
         brush ? t("mapEditor.brushProperties") : t("mapEditor.property")
-      }}</strong
-      ><button type="button" @click="emit('clear')">
+      }}</strong>
+      <button type="button" class="mapui-button" @click="emit('clear')">
         {{ t("mapEditor.clearTool") }}
       </button>
     </header>
-    <fieldset v-if="brush" :disabled="disabled" class="brush-properties">
-      <strong>{{ t(`mapEditor.brush.${brush}`) }}</strong>
-      <p v-if="brush === 'wind'">{{ t("mapEditor.windHint") }}</p>
-      <label v-if="brush !== 'wind'"
-        >{{ t("mapEditor.radius")
-        }}<input
-          v-model.number="radius"
-          type="range"
-          min="8"
-          max="4096"
-          step="8" /><input
-          v-model.number="radius"
-          type="number"
-          min="8"
-          max="4096"
-          step="8"
-          :aria-label="t('mapEditor.radius')" /></label
-      ><label v-if="brush !== 'erase'"
-        >{{
-          t(
-            brush === "wind"
-              ? "mapEditor.windDirection"
-              : ["raise", "lower", "level"].includes(brush)
-                ? "mapEditor.terrainStrength"
-                : "mapEditor.strength",
-          )
-        }}<input
-          v-model.number="amount"
-          type="range"
-          :min="brush === 'wind' ? 0 : 1"
-          :max="
-            brush === 'wind'
-              ? 359
-              : ['raise', 'lower', 'level'].includes(brush)
-                ? 512
-                : 100
-          " /><input
-          v-model.number="amount"
-          type="number"
-          :min="brush === 'wind' ? 0 : 1"
-          :max="
-            brush === 'wind'
-              ? 359
-              : ['raise', 'lower', 'level'].includes(brush)
-                ? 512
-                : 100
-          "
-          :aria-label="
-            t(
-              brush === 'wind'
-                ? 'mapEditor.windDirection'
-                : 'mapEditor.strength',
-            )
-          "
-      /></label>
-    </fieldset>
-    <template v-else-if="city"
-      ><MapProjectFields
-        v-model="draft"
-        v-model:city="city"
-        section="cities"
-        :disabled="disabled"
-      /><button
-        type="button"
-        class="remove"
-        :disabled="disabled"
-        @click="emit('remove')"
-      >
-        {{ t("mapEditor.remove") }}
-      </button></template
-    >
-    <section v-else-if="route" class="route-properties">
-      <strong>{{ t(`mapEditor.routeKinds.${route.kind}`) }}</strong>
-      <p>{{ t("mapEditor.routeHint") }}</p>
-      <div v-for="(point, index) in route.vertices" :key="index" class="vertex">
-        <span>{{ index + 1 }}</span
-        ><label v-for="(axis, key) in ['X', 'Y', 'Z']" :key="axis"
-          ><span>{{ axis }}</span
-          ><input
-            type="number"
-            :value="point[key]"
+    <div class="map-inspector-body mapui-panel">
+      <fieldset v-if="brush" :disabled="disabled" class="mapui-form">
+        <strong class="mapui-card-title mapui-span">{{
+          t(`mapEditor.brush.${brush}`)
+        }}</strong>
+        <p v-if="brush === 'wind'" class="mapui-hint mapui-span">
+          {{ t("mapEditor.windHint") }}
+        </p>
+        <label v-if="brush !== 'wind'" class="mapui-field mapui-span"
+          >{{ t("mapEditor.radius") }}
+          <div class="mapui-slider">
+            <input
+              v-model.number="radius"
+              type="range"
+              min="8"
+              max="4096"
+              step="8"
+              :aria-label="t('mapEditor.radius')"
+            />
+            <input
+              v-model.number="radius"
+              type="number"
+              min="8"
+              max="4096"
+              step="8"
+              :aria-label="t('mapEditor.radius')"
+            /></div
+        ></label>
+        <label v-if="brush !== 'erase'" class="mapui-field mapui-span"
+          >{{ amountLabel }}
+          <div class="mapui-slider">
+            <input
+              v-model.number="amount"
+              type="range"
+              :min="brush === 'wind' ? 0 : 1"
+              :max="amountMax"
+              :aria-label="amountLabel"
+            />
+            <input
+              v-model.number="amount"
+              type="number"
+              :min="brush === 'wind' ? 0 : 1"
+              :max="amountMax"
+              :aria-label="amountLabel"
+            /></div
+        ></label>
+      </fieldset>
+      <template v-else-if="city">
+        <MapProjectFields
+          v-model="draft"
+          v-model:city="city"
+          section="cities"
+          :disabled="disabled"
+        />
+        <button
+          type="button"
+          class="mapui-button mapui-button-danger remove"
+          :disabled="disabled"
+          @click="emit('remove')"
+        >
+          {{ t("mapEditor.remove") }}
+        </button>
+      </template>
+      <section v-else-if="route" class="mapui-panel route-properties">
+        <strong class="mapui-card-title">{{
+          t(`mapEditor.routeKinds.${route.kind}`)
+        }}</strong>
+        <p class="mapui-hint">{{ t("mapEditor.routeHint") }}</p>
+        <label v-if="groundRoute" class="mapui-field">
+          {{ t("mapEditor.snapToGround") }}
+          <Switch
+            :model-value="route.snapToGround === true"
             :disabled="disabled"
-            :aria-label="`${t('mapEditor.vertices')} ${index + 1} ${axis}`"
-            @change="vertex(index, key, $event)"
-        /></label>
-      </div>
-      <button
-        type="button"
-        class="remove"
-        :disabled="disabled"
-        @click="emit('remove')"
-      >
-        {{ t("mapEditor.remove") }}
-      </button>
-    </section>
+            :aria-label="t('mapEditor.snapToGround')"
+            @update:model-value="setSnap"
+          />
+        </label>
+        <p v-if="groundRoute" class="mapui-hint">
+          {{ t("mapEditor.snapToGroundHint") }}
+        </p>
+        <div class="route-actions">
+          <button
+            type="button"
+            class="mapui-button mapui-button-primary"
+            :disabled="disabled"
+            @click="emit('finish')"
+          >
+            {{ t("mapEditor.finishRoute") }}</button
+          ><button
+            type="button"
+            class="mapui-button mapui-button-danger"
+            :disabled="disabled"
+            @click="emit('remove')"
+          >
+            {{ t("mapEditor.removeRoute") }}
+          </button>
+        </div>
+        <div class="mapui-form">
+          <div
+            v-for="(point, index) in route.vertices"
+            :key="index"
+            class="mapui-span vertex"
+          >
+            <span>{{ index + 1 }}</span>
+            <label
+              v-for="(axis, key) in ['X', 'Y', 'Z']"
+              :key="axis"
+              class="mapui-field"
+              >{{ axis
+              }}<input
+                type="number"
+                :value="point[key]"
+                :disabled="
+                  disabled ||
+                  (key === 2 && groundRoute && route.snapToGround === true)
+                "
+                :aria-label="`${t('mapEditor.vertices')} ${index + 1} ${axis}`"
+                @change="vertex(index, key, $event)"
+            /></label>
+            <button
+              type="button"
+              class="mapui-button mapui-button-danger"
+              :disabled="disabled"
+              :aria-label="t('mapEditor.removeVertex', { index: index + 1 })"
+              @click="removeVertex(index)"
+            >
+              {{ t("mapEditor.removePoint") }}
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
   </section>
 </template>
 <style scoped>
@@ -173,98 +251,49 @@ function vertex(index: number, axis: number, event: Event) {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: auto;
   background: var(--surface);
+  color: var(--foreground);
 }
-header {
+.map-inspector-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  border-bottom: 1px solid var(--border);
-  padding: 10px 12px;
-  font-size: 11px;
   flex-shrink: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
 }
-header strong {
+.map-inspector-head strong {
+  font-size: 12px;
   color: var(--primary);
 }
-button {
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-hover);
-  color: var(--muted-foreground);
-  padding: 4px 8px;
-}
-.brush-properties,
-.route-properties {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-  padding: 16px;
-  border: 0;
-  margin: 0;
-}
-.brush-properties strong,
-.route-properties strong {
-  font-size: 12px;
-}
-.brush-properties label {
-  display: grid;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-input {
-  min-width: 0;
-  box-sizing: border-box;
-  width: 100%;
-  font: inherit;
-  font-size: 12px;
-  background: var(--surface);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 5px 8px;
-}
-input[type="range"] {
-  padding: 0;
-  accent-color: var(--primary);
-}
-.route-properties p {
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--muted-foreground);
-  margin: 0;
-}
-.vertex {
-  display: flex;
-  gap: 5px;
-  align-items: end;
-  font-size: 11px;
-}
-.vertex > span {
-  padding-bottom: 7px;
-  color: var(--muted-foreground);
-}
-.vertex label {
-  min-width: 0;
+.map-inspector-body {
   flex: 1;
-  display: grid;
-  gap: 4px;
-  color: var(--muted-foreground);
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+}
+.map-inspector-body .mapui-card-title {
+  cursor: default;
 }
 .remove {
-  margin: 0 14px 14px;
-  align-self: start;
-  color: var(--danger);
+  align-self: flex-start;
 }
-button:focus-visible,
-input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
+.vertex {
+  display: grid;
+  grid-template-columns: 16px repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 6px;
+}
+.route-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vertex > span {
+  padding-bottom: 8px;
+  font-size: 11px;
+  color: var(--muted-foreground);
 }
 </style>

@@ -17,12 +17,19 @@ const basic = computed(() => [
   { label: "mod_type", value: "map" },
   {
     label: t("mapEditor.workflow"),
-    value:
-      props.manifest.workflow === "half-coast"
+    value: props.manifest.map_editor
+      ? t("mapEditor.title")
+      : props.manifest.workflow === "half-coast"
         ? t("mapEditor.coastRecipe")
         : String(props.manifest.workflow ?? ""),
   },
 ]);
+/** The coast recipe fixes its own terrain; every other source spans base ± relief. */
+const relief = computed(
+  () =>
+    props.draft.generation.mode !== "coastal" &&
+    !props.draft.generation.nativeHeights,
+);
 const fields = [
   "regionName",
   "regionDescription",
@@ -32,20 +39,41 @@ const fields = [
 </script>
 <template>
   <div class="map-overview">
-    <details open>
-      <summary>{{ t("mapEditor.basic") }}</summary>
-      <dl>
+    <details open class="mapui-card">
+      <summary class="mapui-card-title">{{ t("mapEditor.basic") }}</summary>
+      <dl class="mapui-kv">
         <template v-for="row in basic" :key="row.label"
           ><dt>{{ row.label }}</dt>
           <dd>{{ row.value || t("mapEditor.noFile") }}</dd></template
         >
       </dl>
     </details>
-    <details open>
-      <summary>{{ t("mapEditor.generation") }}</summary>
-      <dl>
+    <details open class="mapui-card">
+      <summary class="mapui-card-title">
+        {{ t("mapEditor.generation") }}
+      </summary>
+      <dl class="mapui-kv">
         <dt>{{ t("mapEditor.sourceMode") }}</dt>
         <dd>{{ t(`mapEditor.${draft.generation.mode}`) }}</dd>
+        <template
+          v-if="
+            draft.generation.nativeHeights &&
+            draft.generation.mode !== 'coastal'
+          "
+        >
+          <dt>{{ t("mapEditor.elevationMode") }}</dt>
+          <dd>{{ t("mapEditor.nativeElevation") }}</dd>
+          <template v-if="draft.generation.maxElevation !== undefined">
+            <dt>{{ t("mapEditor.maximumElevation") }}</dt>
+            <dd>{{ draft.generation.maxElevation }}</dd>
+          </template>
+        </template>
+        <template v-if="relief">
+          <dt>{{ t("mapEditor.base") }}</dt>
+          <dd>{{ draft.generation.base }}</dd>
+          <dt>{{ t("mapEditor.amplitude") }}</dt>
+          <dd>{{ draft.generation.amplitude }}</dd>
+        </template>
         <dt>{{ t("mapEditor.seed") }}</dt>
         <dd>{{ draft.generation.seed }}</dd>
         <dt>{{ t("mapEditor.meters") }}</dt>
@@ -60,13 +88,13 @@ const fields = [
         >
       </dl>
     </details>
-    <details open>
-      <summary>{{ t("mapEditor.cities") }}</summary>
+    <details open class="mapui-card">
+      <summary class="mapui-card-title">{{ t("mapEditor.cities") }}</summary>
       <section v-for="city in draft.cities" :key="city.uid" class="city">
-        <strong>{{
+        <strong class="mapui-card-title">{{
           city.nameZh || city.nameEn || t("mapEditor.newCity", { id: city.uid })
         }}</strong>
-        <dl>
+        <dl class="mapui-kv">
           <dt>{{ t("mapEditor.nameZh") }}</dt>
           <dd>{{ city.nameZh }}</dd>
           <dt>{{ t("mapEditor.nameEn") }}</dt>
@@ -80,26 +108,28 @@ const fields = [
         </dl>
       </section>
     </details>
-    <details open>
-      <summary>{{ t("mapEditor.entries") }}</summary>
+    <details open class="mapui-card">
+      <summary class="mapui-card-title">{{ t("mapEditor.entries") }}</summary>
       <section
         v-for="(labels, language) in recipe.labels"
         :key="language"
         class="labels"
       >
-        <strong>{{ language }}</strong>
-        <dl>
+        <strong class="mapui-card-title">{{ language }}</strong>
+        <dl class="mapui-kv">
           <template v-for="(label, index) in labels" :key="index"
             ><dt>{{ t(`mapEditor.${fields[index]}`) }}</dt>
             <dd>{{ label }}</dd></template
           >
         </dl>
       </section>
-      <p>{{ t("mapEditor.staticImages") }}</p>
+      <p class="mapui-hint">{{ t("mapEditor.staticImages") }}</p>
     </details>
-    <details open>
-      <summary>{{ t("mapEditor.dependencies") }}</summary>
-      <dl>
+    <details open class="mapui-card">
+      <summary class="mapui-card-title">
+        {{ t("mapEditor.dependencies") }}
+      </summary>
+      <dl class="mapui-kv">
         <template
           v-for="(path, key) in { ...recipe.sources, ...recipe.shared_sources }"
           :key="key"
@@ -111,48 +141,23 @@ const fields = [
   </div>
 </template>
 <style scoped>
-details {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 12px 14px;
-  margin-bottom: 12px;
-  font-size: 12px;
-}
-summary {
-  font-weight: 600;
-  cursor: pointer;
-}
-dl {
+.map-overview {
   display: grid;
-  grid-template-columns: minmax(100px, 32%) minmax(0, 1fr);
-  gap: 14px 18px;
-  margin: 18px 0 4px;
+  min-width: 0;
 }
-dt {
-  color: var(--muted-foreground);
-}
-dd {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-weight: 500;
-}
-.city,
-.labels {
-  margin-top: 16px;
-}
+.city + .city,
 .labels + .labels {
-  padding-top: 16px;
+  margin-top: 12px;
+  padding-top: 12px;
   border-top: 1px solid var(--border);
 }
-strong {
-  font-size: 11px;
-  color: var(--muted-foreground);
+.city > strong,
+.labels > strong {
+  display: block;
+  margin-bottom: 6px;
+  cursor: default;
 }
-p {
-  font-size: 11px;
-  color: var(--muted-foreground);
-  line-height: 1.7;
-  margin: 18px 0 0;
+.labels + .mapui-hint {
+  margin-top: 12px;
 }
 </style>

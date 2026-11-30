@@ -12,21 +12,30 @@ pub(super) struct Forest {
 }
 
 impl Forest {
-    pub fn new(seed: u32, region: &CoastalRegion) -> Result<Self, String> {
+    /// `width`/`height` are the city height-field extents in 8 m samples; the
+    /// 16 m eco grid is their quarter, centred in the shared region field.
+    pub fn new(seed: u32, region: &CoastalRegion, width: usize, height: usize) -> Result<Self, String> {
+        // `width`/`height` count 8 m samples; the eco grid is 16 m.
+        let eco_w = width / 2;
+        let eco_h = height / 2;
+        if eco_w == 0 || eco_h == 0 || region.ground.len() != eco_w * eco_h {
+            return Err("Forest grid does not match the city extents".into());
+        }
         let mut field = vec![0u8; FIELD * FIELD];
-        let mut city = Vec::with_capacity(ECO_SIDE * ECO_SIDE);
-        for (index, &height) in region.ground.iter().enumerate() {
-            let x = index % ECO_SIDE;
-            let y = index / ECO_SIDE;
-            let wx = x as i32 * 16 + 8 - 4096;
-            let offset = (START + y) * FIELD + START + x;
+        let mut city = Vec::with_capacity(eco_w * eco_h);
+        let (start_x, start_y) = ((FIELD - eco_w) / 2, (FIELD - eco_h) / 2);
+        for (index, &ground) in region.ground.iter().enumerate() {
+            let x = index % eco_w;
+            let y = index / eco_w;
+            let wx = x as i32 * 16 + 8 - (width as i32 * 4);
+            let offset = (start_y + y) * FIELD + start_x + x;
             // Beach tree line from the stock terrain shader. Reserve the
             // authored highway and parallel R2 rail corridor in city space.
-            let allowed = height as f32 > (SEA as f32 + 1024.0 + 1.4) * 32.0
+            let allowed = ground as f32 > (SEA as f32 + 1024.0 + 1.4) * 32.0
                 && (wx - HIGHWAY_X).abs() > 24
                 && (wx - (HIGHWAY_X + 64)).abs() > 16;
             let density = if allowed {
-                let wy = y as i32 * 16 + 8 - 4096;
+                let wy = y as i32 * 16 + 8 - (height as i32 * 4);
                 let (x, y) = (f64::from(wx), f64::from(wy));
                 let woodland = super::perlin(seed ^ 0x464f5245, x / 720.0, y / 720.0);
                 let edge = super::perlin(seed ^ 0x53544544, x / 160.0, y / 160.0);

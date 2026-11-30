@@ -4,7 +4,7 @@ export const mapGenerationZh = {
   workflow:
     "先用算法或灰度图建立地形，再返回三维场景用笔刷局部精修。相同种子与参数会得到相同结果。",
   resourceWorkflow:
-    "每层独立生成一种资源，仅覆盖海平面以上的陆地。各层按列表顺序叠加，最后应用局部资源笔刷。风向与风力使用独立工具。",
+    "每层独立生成一种资源，覆盖整张地图，地形与水面不限制资源分布。各层按列表顺序叠加，最后应用局部资源笔刷。风向与风力使用独立工具。",
   algorithms: {
     coastal: "半水湾已验证配方",
     legacy: "旧版值噪声（兼容）",
@@ -31,8 +31,8 @@ export const mapGenerationZh = {
   blend: "叠加方式",
   blends: { replace: "替换", max: "取较大值", add: "累加" },
   rawNoise: "原始噪声",
-  landMask: "陆地资源分布（笔刷前）",
-  measuredCoverage: "当前层占陆地面积：{value}%（算法参数预览）",
+  landMask: "资源分布（笔刷前）",
+  measuredCoverage: "当前层覆盖地图面积：{value}%（算法参数预览）",
   moveUp: "上移",
   moveDown: "下移",
 };
@@ -42,7 +42,7 @@ export const mapGenerationEn = {
   workflow:
     "Generate the terrain with an algorithm or grayscale image, then refine local areas with brushes in the 3D scene. The same seed and parameters produce the same result.",
   resourceWorkflow:
-    "Each layer generates one resource above sea level. Layers blend in list order, followed by local resource brushes. Wind direction and strength use separate tools.",
+    "Each layer generates one resource across the whole map; terrain and water never restrict it. Layers blend in list order, followed by local resource brushes. Wind direction and strength use separate tools.",
   algorithms: {
     coastal: "Verified Half Coast recipe",
     legacy: "Legacy value noise",
@@ -70,8 +70,8 @@ export const mapGenerationEn = {
   blend: "Blend mode",
   blends: { replace: "Replace", max: "Maximum", add: "Add" },
   rawNoise: "Raw noise",
-  landMask: "Land resource mask (before brushes)",
-  measuredCoverage: "This layer covers {value}% of land (generator preview)",
+  landMask: "Resource distribution (before brushes)",
+  measuredCoverage: "This layer covers {value}% of the map (generator preview)",
   moveUp: "Move up",
   moveDown: "Move down",
 };

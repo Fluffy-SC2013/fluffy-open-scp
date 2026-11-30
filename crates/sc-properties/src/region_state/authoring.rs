@@ -22,10 +22,13 @@ pub fn assemble_new_city(
     donor: &[u8],
     starters: &[(u32, u32, [f32; 3])],
     half: f32,
+    half_height: f32,
     paths: &[u8],
 ) -> Result<Vec<u8>, String> {
     if !half.is_finite()
         || half <= 0.
+        || !half_height.is_finite()
+        || half_height <= 0.
         || starters
             .iter()
             .any(|(_, _, p)| p.iter().any(|v| !v.is_finite()))
@@ -102,7 +105,7 @@ pub fn assemble_new_city(
             &mut out,
             [
                 ((position[0] + half) / (2. * half)).to_bits(),
-                ((position[1] + half) / (2. * half)).to_bits(),
+                ((position[1] + half_height) / (2. * half_height)).to_bits(),
             ],
         );
         let has_position = *position != [0.; 3];
@@ -115,6 +118,11 @@ pub fn assemble_new_city(
         let mut connections = Vec::new();
         for i in 0..count {
             let original = word(record, connections_at + 4 + i * 4)?;
+            // A custom city may omit optional rail, boat or air portals.
+            // These are the donor trade controller's optional transport edges.
+            if *id == 0x4109a3cd && matches!(original, 17..=19) && !remap.contains_key(&original) {
+                continue;
+            }
             connections.push(
                 *remap
                     .get(&original)
@@ -138,5 +146,22 @@ pub fn assemble_new_city(
     {
         return Err("Starter assembly readback failed".into());
     }
+    Ok(out)
+}
+
+/// Region bootstraps contain no starter units (or only the native tax unit).
+/// Locate their existing path section using the normal v17 table decoder.
+pub fn replace_region_paths(raw:&[u8], paths:&[u8])->Result<Vec<u8>,String>{
+    let mut after_unit=None;
+    let (state,end)=read_state_observing_units(raw,|_,r|after_unit=Some(r.end))?;
+    let start=if let Some(pos)=after_unit {pos} else {
+        let (mut reader,_,_,count,version)=super::map_reader(raw)?;
+        for _ in 0..count {reader.u()?; let cells=reader.count(4_194_304)?;reader.take(cells*4+if version==4{8}else{4})?;}
+        reader.take(12)?;
+        reader.pos
+    };
+    if state.version!=17 || word(raw,start)?!=6 {return Err("Unsupported region path table".into());}
+    let mut out=raw[..start].to_vec();out.extend_from_slice(paths);out.extend_from_slice(&raw[end.pos..]);
+    read_state_prefix(&out)?;
     Ok(out)
 }

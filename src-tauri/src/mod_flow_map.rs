@@ -119,7 +119,13 @@ pub(super) fn validate(
             continue;
         }
         let result = if kind.starts_with("recipe-source-") {
-            file_digest(std::path::Path::new(relative))
+            schemas.iter().find(|s|s.id==node).ok_or_else(||"Missing map recipe".to_string())
+                .and_then(|s|super::map_recipe::input_paths(&s.config))
+                .and_then(|paths| {
+                    let key=kind.trim_start_matches("recipe-source-").replace("shared-","shared_");
+                    paths.get(&key).ok_or_else(||format!("Missing map source {key}"))
+                        .and_then(|path|file_digest(path))
+                })
         } else {
             safe_path(root, relative).and_then(|p| file_digest(&p))
         };
@@ -330,6 +336,9 @@ pub(crate) fn project_schema(root: &Path) -> Result<Option<String>, String> {
     let manifest = read_json(&path)?;
     if manifest["mod_type"] != "map" || !super::engine_manifest(&manifest) {
         return Ok(None);
+    }
+    if manifest.get("map_editor").is_some() {
+        super::map_editor::ensure_buildable(&super::map_editor::draft(root)?)?;
     }
     let state = super::inspect(root)?;
     Ok(Some(

@@ -94,9 +94,20 @@ export interface Region3DPlot {
 /** map_panel_region_3d 返回的区域 3D 数据。 */
 export interface GenerationPreviews {
   terrain: { png: string; minHeight: number; maxHeight: number };
-  resources: { id: string; noisePng: string; resultPng: string; landCoverage: number }[];
+  resources: {
+    id: string;
+    noisePng: string;
+    resultPng: string;
+    landCoverage: number;
+  }[];
 }
 export interface Region3DData {
+  empty?: boolean;
+  resolvedRoutes?: {
+    id: string;
+    kind: string;
+    vertices: [number, number, number][];
+  }[];
   generationPreviews?: GenerationPreviews;
   windArrows?: { site: string; x: number; y: number; direction: number }[];
   staticStatus?: "ready" | "missing" | "invalid";

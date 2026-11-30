@@ -21,6 +21,17 @@ mod map_editor;
 mod map_editor_generation;
 #[path = "mod_flow_map_editor_assets.rs"]
 mod map_editor_assets;
+#[path = "mod_flow_map_editor_terrain.rs"]
+mod map_editor_terrain;
+#[path = "mod_flow_map_ground_routes.rs"]
+mod map_ground_routes;
+#[path = "mod_flow_map_sources.rs"]
+mod map_sources;
+#[path = "mod_flow_map_route_smoothing.rs"]
+mod map_route_smoothing;
+#[cfg(test)]
+#[path = "mod_flow_map_native_tests.rs"]
+mod map_native_tests;
 
 pub const FORMAT: &str = "openscp.mod";
 /// Stable resource locations shared by project creation, existing projects and schemas.
@@ -1019,7 +1030,11 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
             .ok_or("Missing schema")?;
         match s.kind.as_str() {
             "map-recipe" => {
-                let built = map_recipe::build(s)?;
+                let built = if state.manifest.get("map_editor").is_some() {
+                    map_recipe::build_draft(s, root)?
+                } else {
+                    map_recipe::build(s)?
+                };
                 entries.extend(dbpf::memory::entries(&built.map).map_err(|e|e.to_string())?);
                 recipe_ui = built.ui;
             }

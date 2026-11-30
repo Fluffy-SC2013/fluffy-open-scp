@@ -1,9 +1,13 @@
 //! Editor-side authoring. World XY is horizontal, Z is height in metres.
 //! Raster row zero is south. This crate never accesses saves or a game install.
 pub mod artwork;
+pub mod authored_environment;
+pub mod authored_artwork;
+pub mod runtime_targets;
 pub mod half_coast;
 mod swarm_bounds;
 pub mod terrain;
+pub mod native_height;
 pub mod procedural;
 pub mod transport;
 
@@ -175,3 +179,5 @@ impl MapDocument {
             .collect()
     }
 }
+pub mod shore_junction;
+pub mod plains;

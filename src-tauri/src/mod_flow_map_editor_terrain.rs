@@ -1,0 +1,688 @@
+//! Draft terrain → the verified region assembler's inputs.
+//!
+//! The editor authors heights; the stock tiles, template, bootstrap and UI
+//! registries stay untouched. This module only turns the draft's terrain source
+//! and brushes into the 1024² city height field plus its derived ground and
+//! water-depth fields and the highway curve the template expects.
+use super::map_editor::{Draft, Stroke};
+use sc_properties::region_authoring::{CoastalRegion, CoastalRegionSpec, ECO_SIDE, HEIGHT_SIDE, generate_coastal_region};
+use sc_properties::region_state::StateCurve;
+use sc_map::terrain::Terrain;
+
+/// The stock regional highway PathEntry the template writes.
+const HIGHWAY_ENTRY: u32 = 0x017a_17a4;
+const HIGHWAY_PATH_ENTRY: u32 = 0x017a_430a;
+/// Air Portal "Region by Air": the unit that makes planes reach the city.
+const AIR_PORTAL: u32 = 0xc069_767c;
+
+/// The map's height grid: one uniform 8 m sample per cell across the whole map,
+/// whatever its side.
+pub(crate) fn dims(draft: &Draft) -> Result<(usize, usize), String> {
+    let side = (draft.side_meters / 8.).round() as usize;
+    Ok((side, side))
+}
+
+/// Resource and eco cells cover the city box at 16 m.
+pub(crate) fn eco_side(draft: &Draft) -> Result<usize, String> {
+    let city = draft.cities.first().ok_or("mapEditor.invalidCity")?;
+    Ok((city.extent().0 / 16.).round() as usize)
+}
+
+/// Compile the draft's terrain into an assembler input. `root` resolves the
+/// grayscale asset; it is unused for the other modes.
+pub(crate) fn height_field(
+    root: &std::path::Path,
+    draft: &Draft,
+) -> Result<Vec<u16>, String> {
+    let (width, height) = dims(draft)?;
+    let mut field = if draft.generation.native_heights && draft.generation.mode != "coastal" {
+        native_base(root, draft)?
+    } else { match draft.generation.mode.as_str() {
+        "coastal" => {
+            let generated = generate_coastal_region(CoastalRegionSpec {
+                seed: draft.generation.seed,
+            });
+            // The coast material is a square; a rectangular box samples it.
+            Terrain {
+                side: HEIGHT_SIDE,
+                side_meters: draft.side_meters,
+                sea_level: draft.sea_level,
+                heights: generated.heights,
+            }
+        }
+        "grayscale" => {
+            let bytes = std::fs::read(crate::mod_flow::safe_path(root, &draft.generation.asset)?)
+                .map_err(|e| e.to_string())?;
+            let center = draft.generation.base;
+            Terrain::import_image(
+                &bytes,
+                draft.side_meters,
+                center,
+                center - draft.generation.amplitude,
+                center + draft.generation.amplitude,
+            )?
+        }
+        "noise" if draft.generation.noise.is_some() => {
+            let values = sc_map::procedural::field(draft.generation.noise.as_ref().unwrap(), draft.generation.seed, draft.generation.frequency, width)?;
+            Terrain { side: width, side_meters: draft.side_meters, sea_level: draft.sea_level, heights: values.into_iter().map(|n| ((draft.generation.base + (n * 2. - 1.) * draft.generation.amplitude + 1024.) * 32.).round().clamp(0.,65535.) as u16).collect() }
+        }
+        "noise" => {
+            let center = draft.generation.base;
+            let mut noise = Terrain::noise(
+                width,
+                draft.side_meters,
+                center,
+                draft.generation.seed,
+                draft.generation.amplitude,
+                draft.generation.frequency,
+            )?;
+            noise.sea_level = draft.sea_level;
+            noise
+        }
+        other => return Err(format!("Unsupported generation mode {other}")),
+    }};
+    // One uniform 8 m grid across the whole map, whatever its side.
+    let mut heights = resample(&field, width, height);
+    if matches!(draft.generation.mode.as_str(), "noise" | "grayscale") {
+        sc_map::plains::smooth_plains(&mut heights,width,raw_per_meter(draft));
+    }
+    apply_strokes(&mut heights, draft, width, height)?;
+    Ok(heights)
+}
+pub(crate) fn terrain(root: &std::path::Path, draft: &Draft) -> Result<CoastalRegion, String> {
+    terrain_from_field(draft,height_field(root, draft)?)
+}
+
+pub(super) fn terrain_from_field(draft:&Draft, heights:Vec<u16>) -> Result<CoastalRegion,String> {
+    let (width, _) = dims(draft)?;
+    // The eco grid covers the city box at 16 m, cropped out of the map grid.
+    let eco = eco_side(draft)?;
+    let (bx, by) = box_origin(draft, width)?;
+    let ground = ground_box(&heights, width, bx, by, eco);
+    let sea = ((draft.sea_level + 1024.) * raw_per_meter(draft)).round() as i32;
+    let water = ground.iter().map(|raw| (sea - 48 - raw).max(0)).collect();
+    Ok(CoastalRegion {
+        ground,
+        water_depth: water,
+        highway: highway(draft)?,
+        heights,
+    })
+}
+
+/// Nearest-neighbour resample of a square source field to `width` × `height`.
+fn resample(field: &Terrain, width: usize, height: usize) -> Vec<u16> {
+    if field.side == width && width == height {
+        return field.heights.clone();
+    }
+    (0..width * height)
+        .map(|i| {
+            let y = (i / width) * field.side / height;
+            let x = (i % width) * field.side / width;
+            field.heights[y.min(field.side - 1) * field.side + x.min(field.side - 1)]
+        })
+        .collect()
+}
+
+/// Edge and interior brushes, on the 1024² build grid. The editor preview runs
+/// the same stamps at its own resolution, so both show the same shape.
+fn apply_strokes(heights: &mut Vec<u16>, draft: &Draft, width: usize, height: usize) -> Result<(), String> {
+    let side = width;
+    let _ = height;
+    let half = draft.side_meters / 2.;
+    for stroke in &draft.strokes {
+        let Stroke { kind, x, y, radius, strength } = stroke;
+        if !["raise", "lower", "level"].contains(&kind.as_str()) {
+            continue;
+        }
+        let strength = strength.min(512.);
+        if kind == "level" {
+            let cell = sc_properties::region_state::edit::round_stamp(
+                side,
+                [-half, -half, half, half],
+                [*x, *y],
+                *radius,
+                0,
+            )?;
+            let cx = (((x + half) / draft.side_meters * side as f64) as usize).min(side - 1);
+            let cy = (((y + half) / draft.side_meters * side as f64) as usize).min(side - 1);
+            let target = heights[cy * side + cx];
+            for c in cell {
+                let v = &mut heights[c.y * side + c.x];
+                *v = (f64::from(*v)
+                    + (f64::from(target) - f64::from(*v)) * (strength / 512.).min(1.))
+                .round() as u16;
+            }
+        } else {
+            let edits = sc_properties::region_state::edit::round_stamp(
+                side,
+                [-half, -half, half, half],
+                [*x, *y],
+                *radius,
+                0,
+            )?;
+            let delta = if kind == "lower" { -strength } else { strength };
+            for edit in edits {
+                let i = edit.y * side + edit.x;
+                let px = (edit.x as f64 + 0.5) * draft.side_meters / side as f64 - half;
+                let py = (edit.y as f64 + 0.5) * draft.side_meters / side as f64 - half;
+                let weight = (1. - (px - x).hypot(py - y) / radius).max(0.);
+                heights[i] = (f64::from(heights[i]) + delta * raw_per_meter(draft) * weight)
+                    .round()
+                    .clamp(0., 65535.) as u16;
+            }
+        }
+        if let Some(maximum)=draft.generation.max_elevation {
+            sc_map::native_height::clamp_maximum(heights,maximum)?;
+        }
+    }
+    Ok(())
+}
+
+/// First 8 m sample of the city box inside the map grid.
+fn box_origin(draft: &Draft, map_side: usize) -> Result<(isize, isize), String> {
+    let city = draft.cities.first().ok_or("mapEditor.invalidCity")?;
+    let (w, h) = city.extent();
+    let half = draft.side_meters / 2.;
+    let span = map_side as f64 * 8. / draft.side_meters;
+    let bx = ((city.x - w / 2. + half) / 8. * span).round() as isize;
+    let by = ((city.y - h / 2. + half) / 8. * span).round() as isize;
+    Ok((bx, by))
+}
+
+/// Cell-averaged ground raw values over the city box, 2×2 of the map's 8 m grid.
+fn ground_box(heights: &[u16], side: usize, bx: isize, by: isize, eco: usize) -> Vec<i32> {
+    let at = |x: isize, y: isize| {
+        let x = x.clamp(0, side as isize - 1) as usize;
+        let y = y.clamp(0, side as isize - 1) as usize;
+        i32::from(heights[y * side + x])
+    };
+    let mut ground = Vec::with_capacity(eco * eco);
+    for ey in 0..eco as isize {
+        for ex in 0..eco as isize {
+            let x = bx + ex * 2;
+            let y = by + ey * 2;
+            let sum = at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1);
+            ground.push(((sum + 2) / 4 - 1).max(0));
+        }
+    }
+    ground
+}
+
+/// Cell-averaged ground raw values, matching the generator's own derivation.
+fn ground_along(heights: &[u16], width: usize, height: usize) -> Vec<i32> {
+    let mut ground = Vec::with_capacity(width / 2 * (height / 2));
+    for y in (0..height).step_by(2) {
+        for x in (0..width).step_by(2) {
+            let k = y * width + x;
+            let sum: i32 = [k, k + 1, k + width, k + width + 1]
+                .into_iter()
+                .map(|i| i32::from(heights[i]))
+                .sum();
+            ground.push(((sum + 2) / 4 - 1).max(0));
+        }
+    }
+    ground
+}
+
+/// Stock water-thickness contract: sea raw − 48 − ground, never negative.
+fn water_depth(heights: &[u16], sea_level: f64, width: usize, height: usize) -> Vec<i32> {
+    let sea = ((sea_level + 1024.) * 32.).round() as i32;
+    ground_along(heights, width, height)
+        .into_iter()
+        .map(|raw| (sea - 48 - raw).max(0))
+        .collect()
+}
+
+/// The template writes one highway curve; take the draft's first highway lane.
+pub(super) fn highway(draft: &Draft) -> Result<StateCurve, String> {
+    let _ = HIGHWAY_ENTRY;
+    let route = draft
+        .routes
+        .iter()
+        .find(|route| route.kind == "highway")
+        .ok_or("mapEditor.highwayRequired")?;
+    let points = &route.vertices;
+    let at = |t: f64| -> [f32; 3] {
+        if points.is_empty() {
+            return [0., 0., -846.];
+        }
+        if points.len() == 1 {
+            return points[0];
+        }
+        let span = (points.len() - 1) as f64 * t;
+        let i = (span.floor() as usize).min(points.len() - 2);
+        let f = (span - i as f64) as f32;
+        let (a, b) = (points[i], points[i + 1]);
+        [
+            a[0] + (b[0] - a[0]) * f,
+            a[1] + (b[1] - a[1]) * f,
+            a[2] + (b[2] - a[2]) * f,
+        ]
+    };
+    let (last, first) = (if route.snap_to_ground == Some(true) || route.smooth == Some(true) { 1. } else { points.len().saturating_sub(1) as f64 }, 0.);
+    Ok(StateCurve {
+        entry_id: HIGHWAY_PATH_ENTRY,
+        path: 0,
+        controls: [at(first), at(0.333), at(0.666), at(last)],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn black_heightmap_pixels_produce_zero_ground() {
+        assert_eq!(ground_box(&[0; 4], 2, 0, 0, 1), [0]);
+        assert_eq!(ground_along(&[0; 4], 2, 2), [0]);
+    }
+    use crate::mod_flow::map_editor::defaults;
+
+    fn project() -> std::path::PathBuf {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let root = crate::test_scratch::scratch_base().join(format!(
+            "openscp-draft-terrain-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn the_coast_material_keeps_its_own_terrain_exactly() {
+        let root = project();
+        let draft = defaults(523);
+        let built = terrain(&root, &draft).unwrap();
+        let generated = generate_coastal_region(CoastalRegionSpec { seed: 523 });
+        // The material's terrain is untouched, so its package stays identical.
+        assert_eq!(built.heights, generated.heights);
+        assert_eq!(built.ground, generated.ground);
+        assert_eq!(built.water_depth, generated.water_depth);
+        assert_eq!(built.highway.entry_id, HIGHWAY_PATH_ENTRY);
+        assert!(draft.routes.iter().any(|route| route.kind == "highway"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn generated_terrain_is_a_full_resolution_field_with_derived_water() {
+        let root = project();
+        let mut draft = defaults(523);
+        draft.generation.mode = "noise".into();
+        draft.generation.noise = Some(sc_map::procedural::NoiseSettings::default());
+        let built = terrain(&root, &draft).unwrap();
+        assert_eq!(built.heights.len(), HEIGHT_SIDE * HEIGHT_SIDE);
+        assert_eq!(built.ground.len(), ECO_SIDE * ECO_SIDE);
+        assert_eq!(built.water_depth.len(), ECO_SIDE * ECO_SIDE);
+        // Without water there is no water thickness anywhere.
+        draft.sea_level = -1000.;
+        let dry = terrain(&root, &draft).unwrap();
+        assert!(dry.water_depth.iter().all(|depth| *depth == 0));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn strokes_reshape_the_built_heights() {
+        let root = project();
+        let mut draft = defaults(523);
+        draft.generation.mode = "noise".into();
+        draft.generation.noise = Some(sc_map::procedural::NoiseSettings::default());
+        let before = terrain(&root, &draft).unwrap();
+        draft.strokes.push(Stroke {
+            kind: "raise".into(),
+            x: 1000.,
+            y: 0.,
+            radius: 256.,
+            strength: 512.,
+        });
+        let after = terrain(&root, &draft).unwrap();
+        assert_eq!(before.heights.len(), after.heights.len());
+        assert_ne!(before.heights, after.heights);
+        assert!(
+            after.heights.iter().zip(&before.heights).all(|(a, b)| a >= b),
+            "raise never lowers a cell"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// Build-grid resource maps: generator layers first, then local strokes. The
+/// baseline is empty — no generation mode presets a resource.
+pub(crate) fn resources(
+    draft: &Draft,
+    built: &CoastalRegion,
+) -> Result<std::collections::BTreeMap<&'static str, Vec<i32>>, String> {
+    const KINDS: [&str; 9] = [
+        "forest",
+        "waterTable",
+        "coal",
+        "ore",
+        "oil",
+        "soil",
+        "windSpeed",
+        "radiation",
+        "groundPollution",
+    ];
+    let side = (built.heights.len() as f64).sqrt().round() as usize;
+    let eco = eco_side(draft)?;
+    let mut maps: std::collections::BTreeMap<&'static str, Vec<i32>> =
+        KINDS.into_iter().map(|key| (key, vec![0; eco * eco])).collect();
+    let terrain = Terrain {
+        side: eco,
+        side_meters: draft.side_meters,
+        sea_level: draft.sea_level,
+        heights: resample(
+            &Terrain {
+                side,
+                side_meters: draft.side_meters,
+                sea_level: draft.sea_level,
+                heights: built.heights.clone(),
+            },
+            eco,
+            eco,
+        ),
+    };
+    super::map_editor_generation::apply(&draft.resource_layers, &terrain, &mut maps)?;
+    let half = draft.side_meters / 2.;
+    for stroke in &draft.strokes {
+        if ["raise", "lower", "level", "wind"].contains(&stroke.kind.as_str()) {
+            continue;
+        }
+        let edits = sc_properties::region_state::edit::round_stamp(
+            eco,
+            [-half, -half, half, half],
+            [stroke.x, stroke.y],
+            stroke.radius,
+            stroke.strength as i32,
+        )?;
+        for (kind, values) in &mut maps {
+            if stroke.kind == "erase" || stroke.kind == *kind {
+                for cell in &edits {
+                    values[cell.y * eco + cell.x] =
+                        if stroke.kind == "erase" { 0 } else { cell.value };
+                }
+            }
+        }
+    }
+    Ok(maps)
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+    use crate::mod_flow::map_editor::defaults;
+
+    fn terrain_of(draft: &Draft) -> CoastalRegion {
+        let root = std::env::temp_dir().join("openscp-resource-probe");
+        std::fs::create_dir_all(&root).unwrap();
+        let built = super::terrain(&root, draft).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+        built
+    }
+
+    #[test]
+    fn a_new_map_starts_with_no_resources() {
+        let draft = defaults(523);
+        let maps = resources(&draft, &terrain_of(&draft)).unwrap();
+        assert_eq!(maps.len(), 9);
+        assert!(maps.values().all(|values| values.iter().all(|value| *value == 0)));
+    }
+
+    #[test]
+    fn layers_and_strokes_become_the_build_maps() {
+        let mut draft = defaults(523);
+        draft.resource_layers.push(crate::mod_flow::map_editor_generation::ResourceLayer {
+            id: "coal-1".into(),
+            kind: "coal".into(),
+            enabled: true,
+            seed: 54,
+            frequency: 6.,
+            noise: sc_map::procedural::NoiseSettings::default(),
+            coverage: 1.,
+            density: 1.,
+            blend: "replace".into(),
+        });
+        let maps = resources(&draft, &terrain_of(&draft)).unwrap();
+        assert!(maps["coal"].iter().any(|value| *value > 0));
+        assert!(maps["forest"].iter().all(|value| *value == 0));
+        // A radiation stroke writes only its own map, even below the water line.
+        draft.sea_level = -1000.;
+        draft.strokes.push(Stroke {
+            kind: "radiation".into(),
+            x: 0.,
+            y: 0.,
+            radius: 256.,
+            strength: 40000.,
+        });
+        let maps = resources(&draft, &terrain_of(&draft)).unwrap();
+        assert!(maps["radiation"].iter().any(|value| *value == 40000));
+        assert!(maps["ore"].iter().all(|value| *value == 0));
+    }
+}
+
+/// Draft lanes → native PathEntry routes. Only kinds with a verified entry can
+/// be encoded; a lane still waiting for its points is skipped, and a map without
+/// a drawn highway is rejected here as everywhere else.
+pub(crate) fn routes(draft: &Draft) -> Result<Vec<sc_map::transport::Route>, String> {
+    let mut out = Vec::new();
+    for route in &draft.routes {
+        if route.vertices.len() < 2 {
+            continue;
+        }
+        // Roads and highways are the same native road entry (ROAD = 017A430A);
+        // a road that reaches the border is what lets cars enter the map.
+        let entry_id = match route.kind.as_str() {
+            "highway" | "road" => 0x017a_430a,
+            "rail" => 0x7b7a_0394,
+            "shipping" => 0xf2c4_6aa3,
+            "shore" => 0x04f9_0ccd,
+            // Air travel is a portal unit (draft.air), not a path.
+            _ => return Err("mapEditor.routeKindUnverified".into()),
+        };
+        out.push(sc_map::transport::Route {
+            entry_id,
+            vertices: route.vertices.clone(),
+        });
+    }
+    if !out.iter().any(|route| route.entry_id == 0x017a_430a) {
+        return Err("mapEditor.highwayRequired".into());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use crate::mod_flow::map_editor::defaults;
+
+    #[test]
+    fn the_coast_material_lanes_keep_their_native_entries() {
+        let draft = defaults(523);
+        let routes = routes(&draft).unwrap();
+        assert_eq!(routes.len(), draft.routes.len());
+        assert_eq!(routes[0].entry_id, 0x017a_430a);
+        assert_eq!(routes[1].entry_id, 0xf2c4_6aa3);
+        assert_eq!(routes[3].entry_id, 0x04f9_0ccd);
+        assert_eq!(routes[7].entry_id, 0x7b7a_0394);
+        assert_eq!(routes[0].vertices, draft.routes[0].vertices);
+    }
+
+    #[test]
+    fn a_lane_waiting_for_points_is_skipped_and_unverified_kinds_are_reported() {
+        let mut draft = defaults(523);
+        draft.routes.push(crate::mod_flow::map_editor::Route {
+            smooth: None,
+            snap_to_ground: None,
+            id: "route-99".into(),
+            kind: "shipping".into(),
+            vertices: vec![],
+        });
+        // The new lane has no points yet and must not reach the encoder.
+        assert_eq!(routes(&draft).unwrap().len(), draft.routes.len() - 1);
+        // A road is the same native entry, so it encodes.
+        draft.routes.last_mut().unwrap().kind = "road".into();
+        draft.routes.last_mut().unwrap().vertices = vec![[0., 0., -846.], [512., 0., -846.]];
+        assert_eq!(routes(&draft).unwrap().last().unwrap().entry_id, 0x017a_430a);
+        // Air has no path entry at all.
+        draft.routes.last_mut().unwrap().kind = "air".into();
+        assert_eq!(routes(&draft).unwrap_err(), "mapEditor.routeKindUnverified");
+        // A highway that still has no points is not a map either.
+        let mut draft = defaults(523);
+        for route in &mut draft.routes {
+            if route.kind == "highway" {
+                route.vertices.clear();
+            }
+        }
+        assert_eq!(routes(&draft).unwrap_err(), "mapEditor.highwayRequired");
+    }
+}
+
+/// The recipe's city is one 8192 m box at the region centre; its bootstrap
+/// controllers sit at fixed offsets. A draft box moves and scales them.
+const RECIPE_CITY_METERS: f64 = 8192.;
+const RECIPE_STARTERS: [(u32, u32, [f32; 3]); 11] = [
+    (0, 0xe9708da6, [0., 0., 0.]),
+    (2, 0xead38a03, [0., 0., -846.]),
+    (8, 0xfdc12539, [0., 0., -200.]),
+    (25, 0x9085e5ac, [1600., -1856., -846.]),
+    (11, 0xf9cb4467, [0., -4000., -55.3]),
+    (12, 0xc557a5d1, [0., 4000., -55.3]),
+    (15, 0x4109a3cd, [2048., 0., 244.7]),
+    (16, 0xa70fd2ca, [2048., -4032., -846.]),
+    (17, 0xa30b4f58, [2112., -4032., -846.]),
+    (18, 0xb9426eca, [-1024., 0., -863.]),
+    (19, 0xc069767c, [2048., 3800., -155.3]),
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CityPlacement {
+    pub starters: Vec<(u32, u32, [f32; 3])>,
+    /// Plot half width and half height handed to the bootstrap writer.
+    pub plot_meters: f64,
+    pub plot_meters_height: f64,
+}
+
+/// Place the bootstrap controllers for the draft's first CityBox. The recipe
+/// box reproduces the constants exactly; a moved or resized box carries them.
+pub(crate) fn city(draft: &Draft) -> Result<CityPlacement, String> {
+    let boxed = draft.cities.first().ok_or("mapEditor.invalidCity")?;
+    let (width, height) = boxed.extent();
+    let scale = (width / RECIPE_CITY_METERS) as f32;
+    let offset = [boxed.x as f32, boxed.y as f32];
+    // Air is a portal unit, not a path: the switch decides whether it exists.
+    let mut starters: Vec<(u32, u32, [f32; 3])> = RECIPE_STARTERS
+        .into_iter()
+        .filter(|(_, instance, _)| draft.air || *instance != AIR_PORTAL)
+        .collect();
+    for (_, _, position) in &mut starters {
+        position[0] = position[0] * scale + offset[0];
+        position[1] = position[1] * scale + offset[1];
+    }
+    Ok(CityPlacement {
+        starters,
+        plot_meters: width / 2.,
+        plot_meters_height: height / 2.,
+    })
+}
+
+/// Place transport controllers on the authored lane. The golden highway
+/// controller sits 64 m inside its boundary, while rail and shipping start
+/// directly on their paths. Keep the donor controller IDs and connection graph.
+pub(crate) fn connected_city(draft: &Draft) -> Result<CityPlacement, String> {
+    let mut placed = city(draft)?;
+    let city = &draft.cities[0];
+    let (width, height) = city.extent();
+    let border_distance = |p: [f32; 3]| {
+        let x = ((p[0] as f64 - city.x).abs() - width / 2.).abs();
+        let y = ((p[1] as f64 - city.y).abs() - height / 2.).abs();
+        x.min(y)
+    };
+    for (kind, portal) in [("highway", 0xa70fd2ca), ("rail", 0xa30b4f58), ("shipping", 0xb9426eca)] {
+        let ends = draft.routes.iter()
+            .filter(|r| r.kind == kind && r.vertices.len() >= 2)
+            .flat_map(|r| [false, true].map(|reverse| {
+                let index = if reverse {r.vertices.len()-1} else {0};
+                (border_distance(r.vertices[index]), &r.vertices, reverse)
+            }));
+        let Some((_, points, reverse)) = ends.min_by(|a,b| a.0.total_cmp(&b.0)) else {
+            placed.starters.retain(|(_, id, _)| *id != portal);
+            continue;
+        };
+        let at = |i:usize| points[if reverse {points.len()-1-i} else {i}];
+        let mut position = at(0);
+        let mut remaining = if kind == "highway" {64.0_f32} else {0.0};
+        for i in 1..points.len() {
+            let next = at(i);
+            let distance = (next[0]-position[0]).hypot(next[1]-position[1]);
+            if remaining <= distance && distance > 0. {
+                position = std::array::from_fn(|k|position[k]+(next[k]-position[k])*remaining/distance);
+                break;
+            }
+            remaining -= distance;
+            position = next;
+        }
+        let starter = placed.starters.iter_mut().find(|(_, id, _)| *id == portal)
+            .ok_or("Missing transport starter")?;
+        starter.2 = position;
+    }
+    Ok(placed)
+}
+
+#[cfg(test)]
+mod city_tests {
+    use super::*;
+    use crate::mod_flow::map_editor::defaults;
+
+    #[test]
+    fn the_coast_material_places_its_controllers_exactly_as_before() {
+        let draft = defaults(523);
+        let placed = city(&draft).unwrap();
+        assert_eq!(placed.starters, RECIPE_STARTERS);
+        assert_eq!(placed.plot_meters, 4096.);
+    }
+
+    #[test]
+    fn a_moved_and_resized_box_carries_the_controllers() {
+        let mut draft = defaults(523);
+        draft.cities[0].x = 1024.;
+        draft.cities[0].y = -1024.;
+        draft.cities[0].size = 4096.;
+        let placed = city(&draft).unwrap();
+        // Scale 0.5, then translate.
+        let (_, _, first) = placed.starters[0];
+        assert_eq!((first[0], first[1]), (1024., -1024.));
+        let (_, _, highway) = placed.starters[6];
+        assert_eq!((highway[0], highway[1]), (2048., -1024.));
+        assert_eq!(placed.plot_meters, 2048.);
+        // A map without a CityBox is not a map.
+        draft.cities.clear();
+        assert_eq!(city(&draft).unwrap_err(), "mapEditor.invalidCity");
+    }
+}
+
+
+pub(super) fn raw_per_meter(draft: &Draft) -> f64 {
+    if draft.generation.native_heights && draft.generation.mode != "coastal" {sc_map::native_height::RAW_PER_METER} else {32.}
+}
+/// Native normalized sample heights; source algorithm parameters remain independent.
+pub(super) fn native_base(root: &std::path::Path, draft: &Draft) -> Result<Terrain,String> {
+    let (width,height)=dims(draft)?;
+    let source=if draft.generation.mode == "grayscale" {
+        let bytes=std::fs::read(crate::mod_flow::safe_path(root,&draft.generation.asset)?).map_err(|e|e.to_string())?;
+        sc_map::native_height::import(&bytes,draft.side_meters,draft.sea_level)?
+    } else if draft.generation.mode == "noise" {
+        let side=width.min(2048);
+        let heights=if let Some(settings)=&draft.generation.noise {
+            sc_map::procedural::field(settings,draft.generation.seed,draft.generation.frequency,side)?
+                .into_iter().map(sc_map::native_height::encode).collect()
+        } else {
+            Terrain::noise(side,draft.side_meters,0.,draft.generation.seed,512.,draft.generation.frequency)?
+                .heights.into_iter().map(|v| sc_map::native_height::encode((f64::from(v)-16384.)/32768.)).collect()
+        };
+        Terrain {side,side_meters:draft.side_meters,sea_level:draft.sea_level,heights}
+    } else {return Err("mapEditor.terrainRequired".into());};
+    // Calibrate the actual 8 m output grid, so downsampling cannot lose the configured peak.
+    let mut heights=resample(&source,width,height);
+    if let Some(maximum)=draft.generation.max_elevation {sc_map::native_height::fit_maximum(&mut heights,maximum)?;}
+    Ok(Terrain {side:width,side_meters:draft.side_meters,sea_level:draft.sea_level,heights})
+}

@@ -81,7 +81,6 @@ pub(super) fn apply(
     maps: &mut BTreeMap<&str, Vec<i32>>,
 ) -> Result<Vec<Value>, String> {
     validate(layers)?;
-    let sea = (terrain.sea_level + 1024.) * 32.;
     let mut previews = vec![];
     for layer in layers.iter().filter(|l| l.enabled) {
         let noise = field(&layer.noise, layer.seed, layer.frequency, terrain.side)?;
@@ -89,14 +88,9 @@ pub(super) fn apply(
             .get_mut(layer.kind.as_str())
             .ok_or("mapEditor.invalidGenerator")?;
         let mut generated = vec![0.; noise.len()];
-        let mut land = 0usize;
         let mut occupied = 0usize;
         for i in 0..noise.len() {
-            if f64::from(terrain.heights[i]) <= sea {
-                values[i] = 0;
-                continue;
-            }
-            land += 1;
+            // Terrain and water never decide where a resource may exist.
             let amount = if layer.coverage <= 0. {
                 0.
             } else {
@@ -113,7 +107,8 @@ pub(super) fn apply(
                 _ => value,
             };
         }
-        previews.push(json!({"id":layer.id,"noisePng":grayscale(&noise,terrain.side)?,"resultPng":grayscale(&generated,terrain.side)?,"landCoverage":if land==0 {0.} else {100.*occupied as f64/land as f64}}));
+        let cells = noise.len().max(1);
+        previews.push(json!({"id":layer.id,"noisePng":grayscale(&noise,terrain.side)?,"resultPng":grayscale(&generated,terrain.side)?,"landCoverage":100.*occupied as f64/cells as f64}));
     }
     Ok(previews)
 }
@@ -135,36 +130,69 @@ mod tests {
         }
     }
     #[test]
-    fn land_mask_blending_disabled_and_wind_exclusion() {
-        let terrain = sc_map::terrain::Terrain {
+    fn resources_ignore_terrain_and_water() {
+        // The same layer over a drowned map and a fully dry one: identical output.
+        let drowned = sc_map::terrain::Terrain {
             side: 2,
             side_meters: 2048.,
             sea_level: 0.,
-            heights: vec![32767, 32768, 32769, 32800],
+            heights: vec![0; 4],
         };
-        let mut maps = BTreeMap::from([("forest", vec![65534; 4])]);
-        let mut first = layer();
-        first.density = 0.5;
-        let result = apply(&[first.clone()], &terrain, &mut maps).unwrap();
-        assert_eq!(&maps["forest"][..2], &[0, 0]);
-        assert!(maps["forest"][2] > 0 && maps["forest"][2] <= 32767);
-        assert!(!result[0]["noisePng"].as_str().unwrap().is_empty());
-        let before = maps["forest"].clone();
+        let dry = sc_map::terrain::Terrain {
+            side: 2,
+            side_meters: 2048.,
+            sea_level: 0.,
+            heights: vec![65535; 4],
+        };
+        let mut wet_maps = BTreeMap::from([("forest", vec![0; 4])]);
+        let mut dry_maps = BTreeMap::from([("forest", vec![0; 4])]);
+        let first = layer();
+        let wet = apply(&[first.clone()], &drowned, &mut wet_maps).unwrap();
+        let dry_run = apply(&[first.clone()], &dry, &mut dry_maps).unwrap();
+        assert_eq!(wet_maps, dry_maps);
+        assert_eq!(wet[0]["resultPng"], dry_run[0]["resultPng"]);
+        assert!(!wet[0]["noisePng"].as_str().unwrap().is_empty());
+        // Blending still follows the layer order.
+        let before = wet_maps["forest"].clone();
         let mut second = layer();
         second.id = "forest-2".into();
         second.blend = "add".into();
-        apply(&[second.clone()], &terrain, &mut maps).unwrap();
-        assert!(maps["forest"][2] > before[2]);
+        apply(&[second.clone()], &drowned, &mut wet_maps).unwrap();
+        assert!(wet_maps["forest"][2] > before[2]);
         second.enabled = false;
-        let before = maps.clone();
+        let before = wet_maps.clone();
         assert!(
-            apply(&[second.clone()], &terrain, &mut maps)
+            apply(&[second.clone()], &drowned, &mut wet_maps)
                 .unwrap()
                 .is_empty()
         );
-        assert_eq!(before, maps);
+        assert_eq!(before, wet_maps);
         second.kind = "windSpeed".into();
         assert!(validate(&[second]).is_err());
         assert!(validate(&[first.clone(), first]).is_err());
+    }
+}
+
+
+pub(super) fn native_terrain_preview(terrain: &sc_map::terrain::Terrain) -> Result<Value,String> {
+    let low=*terrain.heights.iter().min().ok_or("Empty terrain")?;
+    let high=*terrain.heights.iter().max().unwrap();
+    let samples:Vec<f64>=terrain.heights.iter().map(|&v|f64::from(v)/65535.).collect();
+    Ok(json!({"png":grayscale(&samples,terrain.side)?,
+        "minHeight":sc_map::native_height::world(low),
+        "maxHeight":sc_map::native_height::world(high)}))
+}
+
+#[cfg(test)]
+mod native_preview_tests {
+    #[test]
+    fn native_preview_shows_adjusted_sample_colours_without_restretching_contrast() {
+        let terrain=sc_map::terrain::Terrain {side:2,side_meters:8192.,sea_level:-900.,heights:vec![0,32768,0,32768]};
+        let preview=super::native_terrain_preview(&terrain).unwrap();
+        use base64::Engine;
+        let png=base64::engine::general_purpose::STANDARD.decode(preview["png"].as_str().unwrap()).unwrap();
+        let image=image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(image.pixels().map(|p|p.0[0]).max(),Some(128));
+        assert!(preview["maxHeight"].as_f64().unwrap().abs()<0.02);
     }
 }

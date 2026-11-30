@@ -14,8 +14,8 @@ const fields = [
 ] as const;
 </script>
 <template>
-  <div class="noise-parameters">
-    <label v-if="!hideAlgorithm"
+  <div class="mapui-form noise-parameters">
+    <label v-if="!hideAlgorithm" class="mapui-field"
       >{{ t("mapGeneration.algorithm")
       }}<FSelect
         :model-value="model.algorithm"
@@ -37,6 +37,7 @@ const fields = [
           !['octaves', 'persistence', 'lacunarity'].includes(field.key) ||
           ['fbm', 'ridged'].includes(model.algorithm)
         "
+        class="mapui-field"
       >
         {{ t(`mapGeneration.${field.key}`) }}
         <input
@@ -57,31 +58,3 @@ const fields = [
     </template>
   </div>
 </template>
-<style scoped>
-.noise-parameters {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 12px;
-}
-label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-  min-width: 0;
-}
-input {
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 7px;
-  color: var(--foreground);
-}
-input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-</style>

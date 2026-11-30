@@ -61,11 +61,14 @@ function move(delta: number) {
   [next[i], next[j]] = [next[j]!, next[i]!];
   draft.value = { ...draft.value, resourceLayers: next };
 }
+function number(event: Event) {
+  return Number((event.target as HTMLInputElement).value);
+}
 </script>
 <template>
-  <section class="resource-generators">
-    <p class="hint">{{ t("mapGeneration.resourceWorkflow") }}</p>
-    <div class="add-layer">
+  <section class="mapui-panel resource-generators">
+    <p class="mapui-hint">{{ t("mapGeneration.resourceWorkflow") }}</p>
+    <div class="mapui-field-row add-layer">
       <FSelect
         v-model="kind"
         :disabled="disabled"
@@ -78,19 +81,21 @@ function move(delta: number) {
         "
       /><button
         type="button"
+        class="mapui-button"
         :disabled="disabled || layers.length >= 16"
         @click="add"
       >
         {{ t("mapGeneration.addLayer") }}
       </button>
     </div>
-    <p v-if="!layers.length" class="hint">
+    <p v-if="!layers.length" class="mapui-hint">
       {{ t("mapGeneration.emptyLayers") }}
     </p>
     <ol v-else class="layer-list">
       <li v-for="layer in layers" :key="layer.id">
         <button
           type="button"
+          class="mapui-option"
           :aria-pressed="active?.id === layer.id"
           @click="selected = layer.id"
         >
@@ -109,9 +114,11 @@ function move(delta: number) {
       </li>
     </ol>
     <template v-if="active">
-      <header>
-        <strong>{{ t(`mapEditor.brush.${active.kind}`) }}</strong
-        ><label
+      <header class="layer-head">
+        <strong class="mapui-card-title">{{
+          t(`mapEditor.brush.${active.kind}`)
+        }}</strong
+        ><label class="mapui-field mapui-switch"
           >{{ t("mapGeneration.enabled")
           }}<Switch
             :model-value="active.enabled"
@@ -120,19 +127,17 @@ function move(delta: number) {
             @update:model-value="patch({ enabled: $event })"
         /></label>
       </header>
-      <fieldset :disabled="disabled">
-        <label
+      <fieldset class="mapui-form" :disabled="disabled">
+        <label class="mapui-field"
           >{{ t("mapEditor.seed")
           }}<input
             type="number"
             min="0"
             max="4294967295"
             :value="active.seed"
-            @change="
-              patch({ seed: Number(($event.target as HTMLInputElement).value) })
-            "
+            @change="patch({ seed: number($event) })"
         /></label>
-        <label
+        <label class="mapui-field"
           >{{ t("mapEditor.frequency")
           }}<input
             type="number"
@@ -140,41 +145,27 @@ function move(delta: number) {
             max="128"
             step="0.1"
             :value="active.frequency"
-            @change="
-              patch({
-                frequency: Number(($event.target as HTMLInputElement).value),
-              })
-            "
+            @change="patch({ frequency: number($event) })"
         /></label>
-        <label
+        <label class="mapui-field"
           >{{ t("mapGeneration.coverage")
           }}<input
             type="number"
             min="0"
             max="100"
             :value="Math.round(active.coverage * 100)"
-            @change="
-              patch({
-                coverage:
-                  Number(($event.target as HTMLInputElement).value) / 100,
-              })
-            "
+            @change="patch({ coverage: number($event) / 100 })"
         /></label>
-        <label
+        <label class="mapui-field"
           >{{ t("mapGeneration.density")
           }}<input
             type="number"
             min="0"
             max="100"
             :value="Math.round(active.density * 100)"
-            @change="
-              patch({
-                density:
-                  Number(($event.target as HTMLInputElement).value) / 100,
-              })
-            "
+            @change="patch({ density: number($event) / 100 })"
         /></label>
-        <label
+        <label class="mapui-field"
           >{{ t("mapGeneration.blend")
           }}<FSelect
             :model-value="active.blend"
@@ -196,7 +187,7 @@ function move(delta: number) {
         :disabled="disabled"
         @update:model-value="patch({ noise: $event })"
       />
-      <p v-if="pending" role="status" class="hint">
+      <p v-if="pending" role="status" class="mapui-hint">
         {{ t("mapEditor.previewBusy") }}
       </p>
       <template
@@ -205,15 +196,15 @@ function move(delta: number) {
         ) ?? []"
         :key="image.id"
       >
-        <div class="previews" :aria-busy="pending">
-          <figure>
+        <div class="mapui-figure-pair" :aria-busy="pending">
+          <figure class="mapui-figure">
             <figcaption>{{ t("mapGeneration.rawNoise") }}</figcaption>
             <img
               :src="`data:image/png;base64,${image.noisePng}`"
               :alt="t('mapGeneration.rawNoise')"
             />
           </figure>
-          <figure>
+          <figure class="mapui-figure">
             <figcaption>{{ t("mapGeneration.landMask") }}</figcaption>
             <img
               :src="`data:image/png;base64,${image.resultPng}`"
@@ -221,7 +212,7 @@ function move(delta: number) {
             />
           </figure>
         </div>
-        <p class="hint">
+        <p class="mapui-hint">
           {{
             t("mapGeneration.measuredCoverage", {
               value: image.landCoverage.toFixed(1),
@@ -232,17 +223,24 @@ function move(delta: number) {
       <div class="layer-actions">
         <button
           type="button"
+          class="mapui-button"
           :disabled="disabled || layers[0]?.id === active.id"
           @click="move(-1)"
         >
           {{ t("mapGeneration.moveUp") }}</button
         ><button
           type="button"
+          class="mapui-button"
           :disabled="disabled || layers.at(-1)?.id === active.id"
           @click="move(1)"
         >
           {{ t("mapGeneration.moveDown") }}</button
-        ><button type="button" :disabled="disabled" @click="remove">
+        ><button
+          type="button"
+          class="mapui-button mapui-button-danger"
+          :disabled="disabled"
+          @click="remove"
+        >
           {{ t("mapEditor.remove") }}
         </button>
       </div>
@@ -250,128 +248,33 @@ function move(delta: number) {
   </section>
 </template>
 <style scoped>
+/* Rows, list, header and fields share one width with the form grid. */
 .resource-generators {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-}
-.hint {
-  font-size: 12px;
-  color: var(--muted-foreground);
-  line-height: 1.6;
-  margin: 0;
-}
-.add-layer {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.add-layer > :first-child {
-  flex: 1;
-  min-width: 0;
-}
-button,
-input {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--foreground);
-  padding: 7px;
-  box-sizing: border-box;
-}
-button {
-  cursor: pointer;
-  font-size: 12px;
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
+  max-width: 760px;
 }
 .layer-list {
   list-style: none;
-  padding: 0;
   margin: 0;
-  display: flex;
-  flex-direction: column;
+  padding: 0;
+  display: grid;
   gap: 5px;
   max-height: 180px;
   overflow: auto;
 }
-.layer-list button {
-  width: 100%;
-  text-align: start;
+.layer-head {
   display: flex;
-  justify-content: space-between;
-  gap: 6px;
-}
-.layer-list button[aria-pressed="true"] {
-  border-color: var(--primary);
-  background: var(--surface-hover);
-}
-small {
-  color: var(--muted-foreground);
-  font-size: 10px;
-}
-header {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-  font-size: 12px;
-}
-header label {
-  flex-direction: row;
-  align-items: center;
-}
-fieldset {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 10px;
-  border: 0;
-  padding: 0;
-  margin: 0;
-}
-label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  min-width: 0;
-}
-input {
-  width: 100%;
-}
-.previews {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  justify-content: space-between;
   gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
-figure {
-  margin: 0;
-  min-width: 0;
-}
-figcaption {
-  font-size: 12px;
-  color: var(--muted-foreground);
-  margin-block-end: 6px;
-}
-img {
-  width: 100%;
-  max-height: 360px;
-  aspect-ratio: 1;
-  object-fit: contain;
-  image-rendering: pixelated;
-  background: #0b0f17;
+.layer-head .mapui-card-title {
+  cursor: default;
 }
 .layer-actions {
   display: flex;
-  gap: 6px;
   flex-wrap: wrap;
-}
-button:focus-visible,
-input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
+  gap: 6px;
 }
 </style>

@@ -9,13 +9,24 @@ use std::{collections::BTreeMap, io::Cursor, path::Path};
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Generation {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_heights: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_elevation: Option<f64>,
     pub mode: String,
     pub seed: u32,
+    /// Absolute world height at the middle of the relief. Terrain never follows the sea level.
+    #[serde(default = "default_base")]
+    pub base: f64,
     pub amplitude: f64,
     pub frequency: f64,
     pub asset: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noise: Option<sc_map::procedural::NoiseSettings>,
+}
+/// The game's universal water surface: the neutral middle of an imported or generated relief.
+fn default_base() -> f64 {
+    f64::from(sc_properties::region_map::WATER_LEVEL_WORLD_Z)
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -23,9 +34,21 @@ pub struct City {
     pub uid: String,
     pub x: f64,
     pub y: f64,
+    /// Square side, kept for documents written before the box had two extents.
     pub size: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
     pub name_zh: String,
     pub name_en: String,
+}
+impl City {
+    /// East-west and north-south extents. A city box may be rectangular; an old
+    /// document only carries `size`, which stays square.
+    pub(super) fn extent(&self) -> (f64, f64) {
+        (self.width.unwrap_or(self.size), self.height.unwrap_or(self.size))
+    }
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -39,6 +62,10 @@ pub struct Stroke {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Route {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snap_to_ground: Option<bool>,
     pub id: String,
     pub kind: String,
     pub vertices: Vec<[f32; 3]>,
@@ -47,6 +74,9 @@ pub struct Route {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Draft {
     pub version: u32,
+    /// Air travel is a portal unit, not a path. Off means no Air Portal starter.
+    #[serde(default = "default_air")]
+    pub air: bool,
     pub side_meters: f64,
     pub sea_level: f64,
     pub generation: Generation,
@@ -56,14 +86,21 @@ pub struct Draft {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resource_layers: Vec<super::map_editor_generation::ResourceLayer>,
 }
-fn defaults(seed: u32) -> Draft {
+pub(super) fn default_air() -> bool {
+    true
+}
+pub(super) fn defaults(seed: u32) -> Draft {
     Draft {
         version: 1,
+        air: true,
         side_meters: 8192.,
         sea_level: -870.,
         generation: Generation {
+            native_heights: false,
+            max_elevation: None,
             mode: "coastal".into(),
             seed,
+            base: default_base(),
             amplitude: 24.,
             frequency: 4.,
             asset: String::new(),
@@ -74,39 +111,59 @@ fn defaults(seed: u32) -> Draft {
             x: 0.,
             y: 0.,
             size: 8192.,
+            width: None,
+            height: None,
             name_zh: "东岸".into(),
             name_en: "East Shore".into(),
         }],
         strokes: vec![],
         resource_layers: vec![],
-        routes: sc_map::half_coast::routes()
-            .into_iter()
-            .enumerate()
-            .map(|(i, r)| Route {
-                id: format!("route-{i}"),
-                kind: match r.entry_id {
-                    0x017a430a => "highway",
-                    0x7b7a0394 => "rail",
-                    0x04f90ccd => "shore",
-                    _ => "shipping",
-                }
-                .into(),
-                vertices: r.vertices,
-            })
-            .collect(),
+        // The recipe's own network is part of the verified map, not an editor preset.
+        routes: recipe_routes(),
     }
+}
+/// Routes the verified Half Coast recipe builds into the package.
+fn recipe_routes() -> Vec<Route> {
+    sc_map::half_coast::routes()
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| Route {
+            smooth: None,
+            snap_to_ground: None,
+            id: format!("route-{i}"),
+            kind: match r.entry_id {
+                0x017a430a => "highway",
+                0x7b7a0394 => "rail",
+                0x04f90ccd => "shore",
+                _ => "shipping",
+            }
+            .into(),
+            vertices: r.vertices,
+        })
+        .collect()
 }
 fn validate(d: &Draft) -> Result<(), String> {
     if let Some(settings) = &d.generation.noise {settings.validate()?;}
     super::map_editor_generation::validate(&d.resource_layers)?;
+    if let Some(maximum)=d.generation.max_elevation {
+        sc_map::native_height::from_world(maximum)?;
+        if !d.generation.native_heights || !["grayscale","noise","empty"].contains(&d.generation.mode.as_str()) {
+            return Err("mapEditor.invalidMaximumElevation".into());
+        }
+    }
     if d.version != 1
         || !d.side_meters.is_finite()
         || !(2048.0..=32768.).contains(&d.side_meters)
         || !d.sea_level.is_finite()
         || !(-1000.0..=1000.).contains(&d.sea_level)
-        || !["coastal", "noise", "grayscale"].contains(&d.generation.mode.as_str())
+        || !["empty", "coastal", "noise", "grayscale"].contains(&d.generation.mode.as_str())
         || !d.generation.amplitude.is_finite()
         || !(0.1..=512.).contains(&d.generation.amplitude)
+        || !d.generation.base.is_finite()
+        || (d.generation.mode != "coastal"
+            && !d.generation.native_heights
+            && (d.generation.base - d.generation.amplitude < -1024.
+                || d.generation.base + d.generation.amplitude > 1023.96875))
         || !d.generation.frequency.is_finite()
         || !(0.001..=128.).contains(&d.generation.frequency)
         || d.strokes.len() > 256
@@ -119,10 +176,15 @@ fn validate(d: &Draft) -> Result<(), String> {
     for c in &d.cities {
         if !ids.insert(&c.uid)
             || c.uid.is_empty()
-            || ![c.x, c.y, c.size].into_iter().all(f64::is_finite)
-            || !(256.0..=d.side_meters).contains(&c.size)
-            || c.x.abs() + c.size / 2. > d.side_meters / 2.
-            || c.y.abs() + c.size / 2. > d.side_meters / 2.
+            || ![c.x, c.y].into_iter().all(f64::is_finite)
+            || {
+                let (width, height) = c.extent();
+                [width, height].into_iter().any(|v| !v.is_finite())
+                    || !(256.0..=d.side_meters).contains(&width)
+                    || !(256.0..=d.side_meters).contains(&height)
+                    || c.x.abs() + width / 2. > d.side_meters / 2.
+                    || c.y.abs() + height / 2. > d.side_meters / 2.
+            }
         {
             return Err("mapEditor.invalidCity".into());
         }
@@ -155,8 +217,8 @@ fn validate(d: &Draft) -> Result<(), String> {
     }
     let mut route_ids = std::collections::BTreeSet::new();
     for route in &d.routes {
+        // A lane may still be waiting for its first control point.
         if !route_ids.insert(&route.id)
-            || route.vertices.len() < 2
             || route.vertices.len() > 1024
             || !["highway", "road", "rail", "shipping", "shore", "air"]
                 .contains(&route.kind.as_str())
@@ -167,9 +229,32 @@ fn validate(d: &Draft) -> Result<(), String> {
     }
     Ok(())
 }
+pub(super) fn ensure_buildable(draft: &Draft) -> Result<(), String> {
+    validate(draft)?;
+    if draft.generation.mode == "empty" { return Err("mapEditor.terrainRequired".into()); }
+    if !draft.routes.iter().any(|r| r.kind == "highway" && r.vertices.len() >= 2) {
+        return Err("mapEditor.highwayRequired".into());
+    }
+    if draft.cities.is_empty() { return Err("mapEditor.cityRequired".into()); }
+    Ok(())
+}
+/// Documents saved before an explicit base centred their relief on the sea level.
+/// Keep that absolute terrain; from now on only the water surface follows the sea level.
+fn migrate_legacy(mut value: Value) -> Value {
+    let sea = value["seaLevel"].as_f64();
+    if let Some(generation) = value.get_mut("generation").and_then(Value::as_object_mut) {
+        if !generation.contains_key("base") {
+            if let Some(sea) = sea {
+                generation.insert("base".into(), json!(sea));
+            }
+        }
+    }
+    value
+}
 fn load(root: &Path, manifest: &Value, seed: u32) -> Result<Draft, String> {
     let draft = if let Some(path) = manifest["map_editor"]["schema"].as_str() {
-        serde_json::from_value(read_json(&safe_path(root, path)?)?).map_err(|e| e.to_string())?
+        serde_json::from_value(migrate_legacy(read_json(&safe_path(root, path)?)?))
+            .map_err(|e| e.to_string())?
     } else {
         defaults(seed)
     };
@@ -178,6 +263,7 @@ fn load(root: &Path, manifest: &Value, seed: u32) -> Result<Draft, String> {
 }
 pub(super) fn open(root: &Path) -> Result<Value, String> {
     let mut state = super::inspect(root)?;
+    let new_project = !super::engine_manifest(&state.manifest);
     if state.manifest["mod_type"] != "map" {
         return Err("mapEditor.notMap".into());
     }
@@ -200,10 +286,23 @@ pub(super) fn open(root: &Path) -> Result<Value, String> {
         .map(|s| s.config.clone())
         .unwrap_or_else(super::map_recipe::default_config);
     let seed = recipe["seed"].as_u64().unwrap_or(523) as u32;
+    if new_project {
+        let mut blank = defaults(seed);
+        blank.generation.mode = "empty".into();
+        blank.generation.native_heights = true;
+        blank.cities.clear();
+        blank.routes.clear();
+        blank.air = false;
+        return save(root, &json!({"revision":state.revision,"draft":blank,"recipe":recipe}));
+    }
     let draft = load(root, &state.manifest, seed)?;
     Ok(
         json!({"manifest":state.manifest,"revision":state.revision,"draft":draft,"recipe":recipe,"diagnostics":state.diagnostics}),
     )
+}
+/// The saved draft, through the same validated open path the editor uses.
+pub(super) fn draft(root: &Path) -> Result<Draft, String> {
+    serde_json::from_value(open(root)?["draft"].clone()).map_err(|e| e.to_string())
 }
 pub(super) fn save(root: &Path, payload: &Value) -> Result<Value, String> {
     let state = super::inspect(root)?;
@@ -297,15 +396,6 @@ pub(super) fn inspect_inputs(
                 super::file_digest(&safe_path(root, &d.generation.asset)?)?,
             );
         }
-        let mut comparable = d.clone();
-        let baseline = defaults(seed);
-        if comparable.cities.len() == 1 {
-            comparable.cities[0].name_zh = baseline.cities[0].name_zh.clone();
-            comparable.cities[0].name_en = baseline.cities[0].name_en.clone();
-        }
-        if comparable != baseline {
-            return Err("mapEditor.buildDraftPending".to_string());
-        }
         Ok(())
     })();
     if let Err(error) = result {
@@ -327,8 +417,15 @@ pub(super) fn png(image: image::RgbaImage) -> Result<String, String> {
 pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     let d: Draft = serde_json::from_value(payload["draft"].clone()).map_err(|e| e.to_string())?;
     validate(&d)?;
+    if d.generation.mode == "empty" { return Ok(json!({"empty":true})); }
     let side = 512usize;
-    let mut terrain = if d.generation.mode == "coastal" {
+    // Terrain is absolute world height; only Terrain.sea_level and waterZ follow the draft.
+    let center = d.generation.base;
+    let mut terrain = if d.generation.native_heights && d.generation.mode != "coastal" {
+        let full = super::map_editor_terrain::native_base(root, &d)?;
+        sc_map::terrain::Terrain {side,side_meters:d.side_meters,sea_level:d.sea_level,
+          heights:(0..side*side).map(|i| full.heights[(i/side*full.side/side)*full.side+i%side*full.side/side]).collect()}
+    } else if d.generation.mode == "coastal" {
         let generated = sc_properties::region_authoring::generate_coastal_region(
             sc_properties::region_authoring::CoastalRegionSpec {
                 seed: d.generation.seed,
@@ -352,9 +449,9 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         let full = sc_map::terrain::Terrain::import_image(
             &bytes,
             d.side_meters,
-            d.sea_level,
-            d.sea_level - d.generation.amplitude,
-            d.sea_level + d.generation.amplitude,
+            center,
+            center - d.generation.amplitude,
+            center + d.generation.amplitude,
         )?;
         sc_map::terrain::Terrain {
             side,
@@ -369,49 +466,30 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         }
     } else if let Some(settings) = &d.generation.noise {
         let values=sc_map::procedural::field(settings,d.generation.seed,d.generation.frequency,side)?;
-        let heights=values.iter().map(|n|((d.sea_level+(n*2.-1.)*d.generation.amplitude+1024.)*32.).round().clamp(0.,65535.) as u16).collect();
+        let heights=values.iter().map(|n|((center+(n*2.-1.)*d.generation.amplitude+1024.)*32.).round().clamp(0.,65535.) as u16).collect();
         sc_map::terrain::Terrain {side,side_meters:d.side_meters,sea_level:d.sea_level,heights}
     } else {
-        sc_map::terrain::Terrain::noise(
+        let mut noise = sc_map::terrain::Terrain::noise(
             side,
             d.side_meters,
-            d.sea_level,
+            center,
             d.generation.seed,
             d.generation.amplitude,
             d.generation.frequency,
-        )?
+        )?;
+        noise.sea_level = d.sea_level;
+        noise
     };
     let mut maps: BTreeMap<&str, Vec<i32>> = ["forest", "waterTable", "coal", "ore", "oil", "soil", "windSpeed", "radiation", "groundPollution"]
         .into_iter()
         .map(|key| (key, vec![0; side * side]))
         .collect();
-    maps.get_mut("soil").unwrap().fill(65535);
+    // Half Coast, grayscale and noise all define terrain only. Every resource comes
+    // from a generator layer or a brush; no generation mode presets one.
     let mut wind_directions = vec![90.; d.cities.len()];
-    if d.generation.mode == "coastal" {
-        for key in ["waterTable", "coal", "ore", "oil"] {
-            maps.get_mut(key).unwrap().fill(65534);
-        }
-        let field = sc_properties::region_authoring::generate_coastal_forest(
-            sc_properties::region_authoring::CoastalRegionSpec {
-                seed: d.generation.seed,
-            },
-        )?;
-        maps.insert(
-            "forest",
-            (0..side * side)
-                .map(|i| {
-                    field[(i / side * (512 / side) + 512 / side / 2) * 512
-                        + i % side * (512 / side)
-                        + 512 / side / 2]
-                })
-                .collect(),
-        );
-        let offset = (d.sea_level + 870.) * 32.;
-        for value in &mut terrain.heights {
-            *value = (f64::from(*value) + offset).round().clamp(0., 65535.) as u16;
-        }
-    }
-    let terrain_preview=super::map_editor_generation::terrain_preview(&terrain)?;
+    let terrain_preview = if d.generation.native_heights && d.generation.mode != "coastal" {
+        super::map_editor_generation::native_terrain_preview(&terrain)?
+    } else {super::map_editor_generation::terrain_preview(&terrain)?};
     for s in &d.strokes {
         if s.kind == "wind" {
             for (i, city) in d.cities.iter().enumerate() {
@@ -441,15 +519,32 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
                 terrain.brush(
                     [s.x, s.y],
                     s.radius,
-                    if s.kind == "lower" {
-                        -strength
-                    } else {
-                        strength
-                    },
+                    (if s.kind == "lower" {-strength} else {strength}) * super::map_editor_terrain::raw_per_meter(&d) / 32.,
                 )?;
+            }
+            if let Some(maximum)=d.generation.max_elevation {
+                sc_map::native_height::clamp_maximum(&mut terrain.heights,maximum)?;
             }
         }
     }
+    if let Some(maximum)=d.generation.max_elevation {
+        sc_map::native_height::clamp_maximum(&mut terrain.heights,maximum)?;
+    }
+    let generated = matches!(d.generation.mode.as_str(), "noise" | "grayscale");
+    let resolved_routes = if generated || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
+        let mut heights=super::map_editor_terrain::height_field(root,&d)?;
+        let resolved=super::map_ground_routes::resolve(&d,&heights)?;
+        if resolved.iter().any(|r|r.kind=="highway" && r.snap_to_ground==Some(true)) {
+            super::map_ground_routes::roadbed(&d,&resolved,&mut heights);
+        }
+        if generated || resolved.iter().any(|r|r.kind=="highway" && r.snap_to_ground==Some(true)) {
+            let width=(heights.len() as f64).sqrt() as usize;
+            for (i,h) in terrain.heights.iter_mut().enumerate() {
+                *h=heights[(i/side*width/side)*width+i%side*width/side];
+            }
+        }
+        resolved
+    } else { d.routes.clone() };
     let resource_previews=super::map_editor_generation::apply(&d.resource_layers,&terrain,&mut maps)?;
     for s in d.strokes.iter().filter(|s| !["raise","lower","level","wind"].contains(&s.kind.as_str())) {
             let half = d.side_meters / 2.;
@@ -490,7 +585,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     }
     let resource_maps=maps.into_iter().map(|(kind,values)|json!({"id":match kind {"forest"=>0x1d52be3eu32,"coal"=>0xd779c976,"ore"=>0xd74af22b,"oil"=>0x76d10ff2,"soil"=>0x28f896a4,"windSpeed"=>0x5b9db0f3,"radiation"=>0x1d716f2e,"groundPollution"=>0xf69df1c6,_=>0x0f92dc56},"size":side,"values":values})).collect::<Vec<_>>();
     Ok(
-        json!({"generationPreviews":{"terrain":terrain_preview,"resources":resource_previews},"windArrows":d.cities.iter().enumerate().map(|(i,c)|json!({"site":c.uid,"x":c.x,"y":c.y,"direction":wind_directions[i]})).collect::<Vec<_>>(),"size":side,"metersPerPixel":d.side_meters/side as f64,"originWorld":[-d.side_meters/2.,-d.side_meters/2.],"heightPngBase64":png(heights)?,"groundPngBase64":png(ground)?,"heightDiv":32,"heightBias":-1024,"waterZ":d.sea_level,"desert":false,"displayName":null,"displayNameEn":null,"brushes":[],"plots":d.cities.iter().map(|c|json!({"uid":c.uid,"x":c.x,"y":c.y,"z":d.sea_level+24.,"size":c.size,"name":c.name_zh,"nameEn":c.name_en,"kind":"city"})).collect::<Vec<_>>(),"staticLayers":{"sources":[{"site":"editor","origin":[0,0],"bounds":[-d.side_meters/2.,-d.side_meters/2.,d.side_meters/2.,d.side_meters/2.],"maps":resource_maps,"curves":[]}],"template":"editor","cities":[]}}),
+        json!({"resolvedRoutes":resolved_routes,"generationPreviews":{"terrain":terrain_preview,"resources":resource_previews},"windArrows":d.cities.iter().enumerate().map(|(i,c)|json!({"site":c.uid,"x":c.x,"y":c.y,"direction":wind_directions[i]})).collect::<Vec<_>>(),"size":side,"metersPerPixel":d.side_meters/side as f64,"originWorld":[-d.side_meters/2.,-d.side_meters/2.],"heightPngBase64":png(heights)?,"groundPngBase64":png(ground)?,"heightDiv":if d.generation.native_heights && d.generation.mode != "coastal" {sc_map::native_height::RAW_PER_METER}else{32.},"heightBias":-1024,"waterZ":d.sea_level,"desert":false,"displayName":null,"displayNameEn":null,"brushes":[],"plots":d.cities.iter().map(|c|json!({"uid":c.uid,"x":c.x,"y":c.y,"z":d.sea_level+24.,"size":c.extent().0.max(c.extent().1),"width":c.extent().0,"height":c.extent().1,"name":c.name_zh,"nameEn":c.name_en,"kind":"city"})).collect::<Vec<_>>(),"staticLayers":{"sources":[{"site":"editor","origin":[0,0],"bounds":[-d.side_meters/2.,-d.side_meters/2.,d.side_meters/2.,d.side_meters/2.],"maps":resource_maps,"curves":[]}],"template":"editor","cities":[]}}),
     )
 }
 
@@ -507,7 +602,7 @@ pub(super) fn import_height(root: &Path, payload: &Value) -> Result<Value, Strin
         return Err("mapEditor.invalidDraft".into());
     }
     let bytes = std::fs::read(source).map_err(|e| e.to_string())?;
-    sc_map::terrain::Terrain::import_image(&bytes, 8192., -870., -894., -846.)?;
+    sc_map::native_height::import(&bytes, 8192., -870.)?;
     let hash = digest(&bytes);
     let asset = format!("assets/maps/heightmaps/{}.{}", &hash[..24], extension);
     let target = safe_path(root, &asset)?;
@@ -528,14 +623,47 @@ mod tests {
     use super::*;
     fn project() -> std::path::PathBuf {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
+        let root = crate::test_scratch::scratch_base().join(format!(
             "openscp-map-editor-{}-{}",
             std::process::id(),
             SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&root).unwrap();
-        save_json(&root,"package.json",&json!({"format":"openscp.mod","mod_type":"map","name":"地图编辑测试","author":"Editor tests","description":"Map editor acceptance"}),false).unwrap();
+        super::super::initialize(&root,"地图编辑测试","Editor tests","Map editor acceptance","map","half-coast").unwrap();
         root
+    }
+    #[test]
+    fn blank_project_and_grayscale_without_highway_survive_save_and_reopen() {
+        let root = project().join("blank-project");
+        std::fs::create_dir_all(&root).unwrap();
+        save_json(&root,"package.json",&json!({"format":"openscp.mod","mod_type":"map","name":"Blank map"}),true).unwrap();
+        let initial = open(&root).unwrap();
+        assert_eq!(initial["draft"]["generation"]["mode"],"empty");
+        assert_eq!(initial["draft"]["routes"],json!([]));
+        assert_eq!(initial["draft"]["cities"],json!([]));
+        assert_eq!(preview(&root,&json!({"draft":initial["draft"]})).unwrap()["empty"],true);
+        let mut draft: Draft = serde_json::from_value(initial["draft"].clone()).unwrap();
+        assert_eq!(ensure_buildable(&draft).unwrap_err(),"mapEditor.terrainRequired");
+        let input = root.join("regression-gray.png");
+        let mut image = image::GrayImage::new(4,4);
+        image.put_pixel(1,0,image::Luma([255]));
+        image.save(&input).unwrap();
+        draft.generation.mode = "grayscale".into();
+        draft.generation.asset = import_height(&root,&json!({"path":input})).unwrap()["asset"].as_str().unwrap().into();
+        // A remaining snapped rail must also preview without a highway or CityBox.
+        draft.routes.push(Route {smooth: None,id:"rail".into(),kind:"rail".into(),snap_to_ground:Some(true),vertices:vec![[0.,0.,0.],[64.,64.,0.]]});
+        for sea in [-870.,-1000.,-800.] {
+            draft.sea_level = sea;
+            let state = open(&root).unwrap();
+            let saved = save(&root,&json!({"revision":state["revision"],"draft":draft,"recipe":state["recipe"]})).unwrap();
+            let reopened = open(&root).unwrap();
+            assert_eq!(reopened["draft"],saved["draft"]);
+            assert_eq!(reopened["draft"]["generation"]["mode"],"grayscale");
+            assert_eq!(reopened["draft"]["seaLevel"],sea);
+            assert!(preview(&root,&json!({"draft":reopened["draft"]})).is_ok());
+            assert_eq!(super::super::map_project::project_schema(&root).unwrap_err(),"mapEditor.highwayRequired");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn map_editor_open_save_preview_and_gray_import_roundtrip() {
@@ -569,11 +697,12 @@ mod tests {
         assert_eq!(saved["manifest"]["author"], "Edited author");
         assert_eq!(open(&root).unwrap()["draft"], saved["draft"]);
         assert!(
-            saved["diagnostics"]
+            !saved["diagnostics"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|d| d["detail"] == "mapEditor.buildDraftPending")
+                .any(|d| d["detail"] == "mapEditor.buildDraftPending"),
+            "the compiler consumes drafts; nothing may be reported as pending"
         );
         assert!(
             save(
@@ -661,7 +790,220 @@ mod tests {
         assert_eq!(result["generationPreviews"]["resources"][0]["id"],"coal-1");
         let maps=result["staticLayers"]["sources"][0]["maps"].as_array().unwrap();
         assert_eq!(maps.iter().find(|m|m["id"]==0xd779c976u32).unwrap()["values"][256*512+256],54321);
-        assert!(saved["diagnostics"].as_array().unwrap().iter().any(|d|d["detail"]=="mapEditor.buildDraftPending"));
+        assert!(!saved["diagnostics"].as_array().unwrap().iter().any(|d|d["detail"]=="mapEditor.buildDraftPending"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    fn decode_heights(rendered: &Value) -> Vec<u16> {
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(rendered["heightPngBase64"].as_str().unwrap())
+            .unwrap();
+        image::load_from_memory(&png)
+            .unwrap()
+            .to_rgba8()
+            .pixels()
+            .map(|p| (u16::from(p[0]) << 8) | u16::from(p[1]))
+            .collect()
+    }
+    fn land_cells(rendered: &Value) -> usize {
+        let sea = ((rendered["waterZ"].as_f64().unwrap() + 1024.) * 32.).round() as u16;
+        decode_heights(rendered)
+            .into_iter()
+            .filter(|raw| *raw > sea)
+            .count()
+    }
+    #[test]
+    fn sea_level_moves_only_the_water_surface() {
+        let root = project();
+        let mut draft = defaults(523);
+        let mut captured = std::env::var_os("OPENSCP_MAP_EDITOR_SEA_CAPTURE")
+            .map(|_| serde_json::Map::new());
+        for mode in ["empty", "coastal", "noise", "grayscale"] {
+            match mode {
+                "noise" => {
+                    draft.generation.mode = "noise".into();
+                    draft.generation.noise = Some(sc_map::procedural::NoiseSettings::default());
+                }
+                "grayscale" => {
+                    let input = root.join("gray.png");
+                    let mut image = image::GrayImage::new(64, 64);
+                    for y in 0..64 {
+                        for x in 0..64 {
+                            image.put_pixel(x, y, image::Luma([((x * 4 + y) % 256) as u8]));
+                        }
+                    }
+                    image.save(&input).unwrap();
+                    draft.generation.mode = "grayscale".into();
+                    draft.generation.asset = import_height(&root, &json!({"path":input}))
+                        .unwrap()["asset"]
+                        .as_str()
+                        .unwrap()
+                        .into();
+                }
+                _ => {}
+            }
+            let mut render = |sea: f64| {
+                draft.sea_level = sea;
+                preview(&root, &json!({"draft": draft})).unwrap()
+            };
+            let (high, middle, low) = (render(-800.), render(-870.), render(-920.));
+            assert_eq!(decode_heights(&high), decode_heights(&middle), "{mode}");
+            assert_eq!(decode_heights(&low), decode_heights(&middle), "{mode}");
+            for (rendered, sea) in [(&high, -800.), (&middle, -870.), (&low, -920.)] {
+                assert_eq!(rendered["waterZ"].as_f64(), Some(sea), "{mode}");
+            }
+            assert!(
+                land_cells(&low) > land_cells(&middle)
+                    && land_cells(&middle) > land_cells(&high),
+                "{mode}"
+            );
+            // Water is a surface, not a requirement: below the terrain it does not exist.
+            let dry = render(-1000.);
+            let heights = decode_heights(&dry);
+            let sea = ((-1000_f64 + 1024.) * 32.).round() as u16;
+            assert!(
+                heights.iter().all(|raw| *raw > sea),
+                "{mode}: a level under the terrain leaves no water"
+            );
+            assert_eq!(land_cells(&dry), heights.len(), "{mode}");
+            // Optional browser fixture: the same verified previews for visual acceptance.
+            if let Some(captured) = captured.as_mut() {
+                let levels = [(-800., &high), (-870., &middle), (-920., &low), (-1000., &dry)].map(
+                    |(sea, rendered)| {
+                        let mut at = draft.clone();
+                        at.sea_level = sea;
+                        json!({"seaLevel":sea,"draft":at,"preview":rendered})
+                    },
+                );
+                captured.insert(mode.into(), json!(levels));
+            }
+        }
+        if let Some(path) = std::env::var_os("OPENSCP_MAP_EDITOR_SEA_CAPTURE") {
+            std::fs::write(
+                path,
+                serde_json::to_vec(&Value::Object(captured.unwrap_or_default())).unwrap(),
+            )
+            .unwrap();
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    /// Total of one resource map in a preview, by native map id.
+    fn resource_total(rendered: &Value, id: u32) -> i64 {
+        rendered["staticLayers"]["sources"][0]["maps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|map| map["id"] == id)
+            .unwrap()["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_i64().unwrap())
+            .sum()
+    }
+    #[test]
+    fn a_map_needs_a_highway_and_nothing_else() {
+        let mut draft = defaults(523);
+        assert!(validate(&draft).is_ok());
+        // The one structural requirement: without a highway there is no map.
+        draft.routes.retain(|route| route.kind != "highway");
+        assert!(validate(&draft).is_ok());
+        assert_eq!(ensure_buildable(&draft).unwrap_err(), "mapEditor.highwayRequired");
+        // Water and resources are the author's business and are never required.
+        draft.sea_level = -1000.;
+        draft.resource_layers.clear();
+        draft.routes.push(Route { smooth: None, snap_to_ground: None, id: "route-99".into(), kind: "highway".into(), vertices: vec![] });
+        assert!(validate(&draft).is_ok());
+    }
+    #[test]
+    fn no_generation_mode_presets_resources() {
+        const SOIL: u32 = 0x28f8_96a4;
+        const WATER_TABLE: u32 = 0x0f92_dc56;
+        const COAL: u32 = 0xd779_c976;
+        const ORE: u32 = 0xd74a_f22b;
+        const OIL: u32 = 0x76d1_0ff2;
+        const FOREST: u32 = 0x1d52_be3e;
+        let root = project();
+        // Half Coast, grayscale and noise all define terrain only.
+        let mut draft = defaults(523);
+        for mode in ["empty", "coastal", "noise", "grayscale"] {
+            match mode {
+                "noise" => {
+                    draft.generation.mode = "noise".into();
+                    draft.generation.noise = Some(sc_map::procedural::NoiseSettings::default());
+                }
+                "grayscale" => {
+                    let input = root.join("gray.png");
+                    let mut image = image::GrayImage::new(64, 64);
+                    for y in 0..64 {
+                        for x in 0..64 {
+                            image.put_pixel(x, y, image::Luma([((x * 4 + y) % 256) as u8]));
+                        }
+                    }
+                    image.save(&input).unwrap();
+                    draft.generation.mode = "grayscale".into();
+                    draft.generation.asset = import_height(&root, &json!({"path":input}))
+                        .unwrap()["asset"]
+                        .as_str()
+                        .unwrap()
+                        .into();
+                }
+                _ => {}
+            }
+            let rendered = preview(&root, &json!({"draft": draft})).unwrap();
+            for id in [SOIL, WATER_TABLE, COAL, ORE, OIL, FOREST] {
+                assert_eq!(resource_total(&rendered, id), 0, "{mode} {id:08X}");
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn legacy_documents_keep_their_absolute_terrain_and_gain_an_explicit_base() {
+        let root = project();
+        let initial = open(&root).unwrap();
+        let saved = save(
+            &root,
+            &json!({"revision":initial["revision"],"draft":initial["draft"],"recipe":initial["recipe"],"metadata":{}}),
+        )
+        .unwrap();
+        // Only the editor gate matters here: sources are not configured in this fixture.
+        let gated = |state: &Value| {
+            state["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["detail"] == "mapEditor.buildDraftPending")
+        };
+        assert!(!gated(&saved));
+        assert_eq!(saved["draft"]["generation"]["base"].as_f64(), Some(-870.));
+        // A default document saved before `base` existed still passes the build gate.
+        let path = saved["manifest"]["map_editor"]["schema"].as_str().unwrap();
+        let mut untouched = saved["draft"].clone();
+        untouched["generation"].as_object_mut().unwrap().remove("base");
+        save_json(&root, path, &untouched, true).unwrap();
+        let reopened = open(&root).unwrap();
+        assert!(!gated(&reopened));
+        assert_eq!(reopened["draft"]["generation"]["base"].as_f64(), Some(-870.));
+        // An edited document keeps the terrain it showed; the sea level now only moves the water.
+        let mut legacy = untouched;
+        legacy["generation"]["mode"] = json!("noise");
+        legacy["generation"]["amplitude"] = json!(150.);
+        legacy["seaLevel"] = json!(-700.);
+        save_json(&root, "schemas/map/editor-legacy.json", &legacy, false).unwrap();
+        let mut manifest = saved["manifest"].clone();
+        manifest["map_editor"] = json!({"version":1,"schema":"schemas/map/editor-legacy.json"});
+        save_json(&root, "package.json", &manifest, true).unwrap();
+        let opened = open(&root).unwrap();
+        assert_eq!(opened["draft"]["generation"]["base"].as_f64(), Some(-700.));
+        let mut draft = opened["draft"].clone();
+        draft["seaLevel"] = json!(-850.);
+        assert_eq!(
+            preview(&root, &json!({"draft":draft})).unwrap()["heightPngBase64"],
+            preview(&root, &json!({"draft":opened["draft"]})).unwrap()["heightPngBase64"]
+        );
+        for (base, valid) in [(-920., false), (-870., true), (900., false)] {
+            draft["generation"]["base"] = json!(base);
+            assert_eq!(preview(&root, &json!({"draft":draft})).is_ok(), valid);
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -669,6 +1011,86 @@ mod tests {
 #[cfg(test)]
 mod recipe_acceptance {
     use super::*;
+    #[test]
+    #[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR and OPENSCP_MAP_EDITOR_REPRO"]
+    fn a_sixteen_kilometre_map_packages_at_the_same_precision() {
+        let source =
+            std::path::PathBuf::from(std::env::var_os("OPENSCP_HALF_COAST_SOURCE_DIR").unwrap());
+        let root = std::path::PathBuf::from(std::env::var_os("OPENSCP_MAP_EDITOR_REPRO").unwrap());
+        std::fs::create_dir(&root).unwrap();
+        save_json(&root,"package.json",&json!({"format":"openscp.mod","mod_type":"map","name":"Sixteen km map","author":"OpenSCP","description":"Uniform precision acceptance"}),false).unwrap();
+        super::super::initialize_workflow(&root,"Map sample","OpenSCP","Acceptance","map","half-coast",Some(read_json(&root.join("package.json")).unwrap())).unwrap();
+        let initial = open(&root).unwrap();
+        let mut recipe = initial["recipe"].clone();
+        for (key, file) in [
+            ("terrain", "SimCity_RegionTerrain0.package"),
+            ("ep1", "SimCityDataEP1.package"),
+            ("app", "SimCity_App.package"),
+            ("game", "SimCity_Game.package"),
+            ("locale", "Locale/en-us/Data.package"),
+        ] {
+            recipe["sources"][key] = json!(source.join(file));
+        }
+        recipe["shared_sources"]["launcher"] = json!(source.join("000_LauncherTweak.package"));
+        recipe["shared_sources"]["panel"] = json!(source.join("openscp-panel-runtime-v1.package"));
+        let mut draft: Draft = serde_json::from_value(initial["draft"].clone()).unwrap();
+        draft.side_meters = 16384.;
+        draft.generation.mode = "noise".into();
+        draft.generation.noise = Some(sc_map::procedural::NoiseSettings::default());
+        let saved = save(
+            &root,
+            &json!({"revision":initial["revision"],"draft":draft,"recipe":recipe}),
+        )
+        .unwrap();
+        assert_eq!(saved["draft"]["sideMeters"].as_f64(), Some(16384.));
+        let ticket = super::super::map_project::project_schema(&root)
+            .unwrap()
+            .unwrap();
+        let (tx, _) = std::sync::mpsc::channel();
+        let result = super::super::map_project::build_saved(&root, &ticket, tx).unwrap();
+        assert_ne!(result.sha256, sc_map::half_coast::GOLDEN_SHA256);
+        println!("Sixteen km map SHA256 {}", result.sha256);
+    }
+    #[test]
+    #[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR and OPENSCP_MAP_EDITOR_REPRO"]
+    fn a_smaller_square_city_packages_and_differs_from_the_material() {
+        let source =
+            std::path::PathBuf::from(std::env::var_os("OPENSCP_HALF_COAST_SOURCE_DIR").unwrap());
+        let root = std::path::PathBuf::from(std::env::var_os("OPENSCP_MAP_EDITOR_REPRO").unwrap());
+        std::fs::create_dir(&root).unwrap();
+        save_json(&root,"package.json",&json!({"format":"openscp.mod","mod_type":"map","name":"Half size map","author":"OpenSCP","description":"Square size acceptance"}),false).unwrap();
+        super::super::initialize_workflow(&root,"Map sample","OpenSCP","Acceptance","map","half-coast",Some(read_json(&root.join("package.json")).unwrap())).unwrap();
+        let initial = open(&root).unwrap();
+        let mut recipe = initial["recipe"].clone();
+        for (key, file) in [
+            ("terrain", "SimCity_RegionTerrain0.package"),
+            ("ep1", "SimCityDataEP1.package"),
+            ("app", "SimCity_App.package"),
+            ("game", "SimCity_Game.package"),
+            ("locale", "Locale/en-us/Data.package"),
+        ] {
+            recipe["sources"][key] = json!(source.join(file));
+        }
+        recipe["shared_sources"]["launcher"] = json!(source.join("000_LauncherTweak.package"));
+        recipe["shared_sources"]["panel"] = json!(source.join("openscp-panel-runtime-v1.package"));
+        let mut draft: Draft = serde_json::from_value(initial["draft"].clone()).unwrap();
+        draft.cities[0].size = 4096.;
+        let saved = save(
+            &root,
+            &json!({"revision":initial["revision"],"draft":draft,"recipe":recipe}),
+        )
+        .unwrap();
+        let ticket = super::super::map_project::project_schema(&root)
+            .unwrap()
+            .unwrap();
+        let (tx, _) = std::sync::mpsc::channel();
+        let result = super::super::map_project::build_saved(&root, &ticket, tx).unwrap();
+        let bytes = std::fs::read(&result.path).unwrap();
+        assert_ne!(result.sha256, sc_map::half_coast::GOLDEN_SHA256);
+        assert!(bytes.len() > 1024);
+        println!("Half-size square city SHA256 {} ({} bytes)", result.sha256, bytes.len());
+        let _ = saved;
+    }
     #[test]
     #[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR, OPENSCP_HALF_COAST_REFERENCE and a new OPENSCP_MAP_EDITOR_REPRO output directory"]
     fn saved_editor_baseline_builds_identical_and_blocks_unverified_strokes() {
@@ -680,6 +1102,7 @@ mod recipe_acceptance {
         let root = std::path::PathBuf::from(std::env::var_os("OPENSCP_MAP_EDITOR_REPRO").unwrap());
         std::fs::create_dir(&root).unwrap();
         save_json(&root,"package.json",&json!({"format":"openscp.mod","mod_type":"map","name":"Map editor reproduction","author":"OpenSCP","description":"Map editor recipe acceptance"}),false).unwrap();
+        super::super::initialize_workflow(&root,"Map sample","OpenSCP","Acceptance","map","half-coast",Some(read_json(&root.join("package.json")).unwrap())).unwrap();
         let initial = open(&root).unwrap();
         let mut recipe = initial["recipe"].clone();
         for (key, file) in [
@@ -725,18 +1148,22 @@ mod recipe_acceptance {
         )
         .unwrap();
         assert!(
-            saved["diagnostics"]
+            !saved["diagnostics"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|d| d["detail"] == "mapEditor.buildDraftPending")
+                .any(|d| d["detail"] == "mapEditor.buildDraftPending"),
+            "the compiler consumes drafts; nothing may be reported as pending"
         );
         let ticket = super::super::map_project::project_schema(&root)
             .unwrap()
             .unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let error = super::super::map_project::build_saved(&root, &ticket, tx).unwrap_err();
-        assert!(error.contains("mapEditor.buildDraftPending"));
-        assert_eq!(rx.iter().last().unwrap().detail, json!(error));
+        let (tx, _) = std::sync::mpsc::channel();
+        let edited = super::super::map_project::build_saved(&root, &ticket, tx).unwrap();
+        assert_ne!(
+            edited.sha256,
+            sc_map::half_coast::GOLDEN_SHA256,
+            "an edited draft must compile its own map"
+        );
     }
 }

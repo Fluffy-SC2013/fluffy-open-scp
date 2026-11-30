@@ -1,4 +1,4 @@
-import { defineComponent, ref } from "vue";
+import { defineComponent, nextTick, ref } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 import { i18n } from "@/locales";
@@ -14,6 +14,7 @@ const baseline = (): MapDraft => ({
   generation: {
     mode: "coastal",
     seed: 523,
+    base: -870,
     frequency: 4,
     amplitude: 24,
     asset: "",
@@ -40,6 +41,8 @@ describe("map generation authoring", () => {
       await flushPromises();
       expect(draft.value.generation.mode).toBe("noise");
       expect(draft.value.generation.noise?.algorithm).toBe("ridged");
+      // The relief is anchored on its own base height, never on the sea level.
+      expect(wrapper.text()).toContain("按游戏原生规则自动计算高程");
       const octaves = wrapper.findAll(".noise-parameters input")[0]!;
       await octaves.setValue("7");
       await octaves.trigger("change");
@@ -50,11 +53,14 @@ describe("map generation authoring", () => {
       await flushPromises();
       expect(draft.value.generation.asset).toBe("assets/maps/heightmaps/a.png");
       expect(wrapper.text()).toContain("导入灰度图");
+      expect(wrapper.text()).not.toContain("黑色对应高度（米）");
+      expect(draft.value.generation.nativeHeights).toBe(true);
       wrapper
         .findAllComponents(FSelect)[0]!
         .vm.$emit("update:modelValue", "coastal");
       await flushPromises();
       expect(draft.value.generation.noise).toBeUndefined();
+      expect(wrapper.text()).not.toContain("基准高度（米）");
     } finally {
       wrapper.unmount();
     }
@@ -128,7 +134,6 @@ describe("map generation authoring", () => {
         },
         manifest: { mod_type: "map" },
         busy: false,
-        dirty: true,
       },
       global: {
         plugins: [i18n],
@@ -158,4 +163,81 @@ describe("map generation authoring", () => {
       wrapper.unmount();
     }
   });
+  it("renders every settings tab with its own panel and a single save-free header", async () => {
+    const recipe = { labels: {}, sources: {}, shared_sources: {} } as MapRecipe;
+    const wrapper = mount(MapPackageProjectForm, {
+      props: {
+        modelValue: baseline(),
+        recipe,
+        metadata: {
+          name: "draft-name",
+          author: "",
+          description: "",
+          version: "0.1.0",
+        },
+        manifest: { mod_type: "map" },
+        busy: false,
+      },
+      global: { plugins: [i18n] },
+    });
+    const tab = (label: string) =>
+      wrapper
+        .findAll(".project-tabs button")
+        .find((button) => button.text() === label)!;
+    try {
+      // Saving and the unsaved marker live in the workbench toolbar only.
+      expect(
+        wrapper.findAll("button").filter((button) => button.text() === "保存"),
+      ).toHaveLength(0);
+      expect(wrapper.find(".mapui-pill").exists()).toBe(false);
+      await tab("地形生成").trigger("click");
+      expect(wrapper.findComponent(MapGenerationPanel).exists()).toBe(true);
+      expect(wrapper.findComponent(MapResourceLayers).exists()).toBe(false);
+      await tab("资源生成").trigger("click");
+      expect(wrapper.findComponent(MapResourceLayers).exists()).toBe(true);
+      expect(wrapper.findComponent(MapGenerationPanel).exists()).toBe(false);
+      await tab("地图尺寸").trigger("click");
+      expect(wrapper.text()).toContain("海平面（米）");
+      expect(wrapper.text()).toContain("海平面只升降水面");
+      await tab("CityBox").trigger("click");
+      expect(wrapper.findComponent(FSelect).exists()).toBe(true);
+      await tab("词条与图片").trigger("click");
+      expect(wrapper.text()).toContain("输出语言");
+      await tab("依赖与资源").trigger("click");
+      expect(wrapper.text()).toContain("原版来源包");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      await tab("Map size").trigger("click");
+      expect(wrapper.text()).toContain("Sea level (m)");
+      expect(wrapper.text()).toContain(
+        "The sea level only raises or lowers the water surface",
+      );
+      await tab("Terrain generation").trigger("click");
+      // The coast recipe fixes its own terrain, so it has no base height.
+      expect(wrapper.text()).toContain("Generation mode");
+      expect(wrapper.text()).not.toContain("Base height (m)");
+    } finally {
+      wrapper.unmount();
+      i18n.global.locale.value = "zh-CN";
+    }
+  });
+});
+
+it("preserves old documents until native conversion is requested and updates translations", async () => {
+  const draft = baseline();
+  draft.generation.mode = "grayscale";
+  draft.generation.asset = "height.png";
+  const wrapper = mount(MapGenerationPanel,{props:{modelValue:draft,
+    "onUpdate:modelValue": (value:MapDraft) => {void wrapper.setProps({modelValue:value});}},
+    global:{plugins:[i18n]}});
+  try {
+    expect(wrapper.props("modelValue").generation.nativeHeights).toBeUndefined();
+    expect(wrapper.findAll("input").some(node=>node.attributes("aria-label")?.includes("黑色"))).toBe(false);
+    const convert=wrapper.findAll("button").find(node=>node.text()==="按游戏规则重新计算高程")!;
+    await convert.trigger("click");
+    expect(wrapper.props("modelValue").generation.nativeHeights).toBe(true);
+    expect(wrapper.props("modelValue").generation.amplitude).toBe(24);
+    i18n.global.locale.value="en-US"; await nextTick();
+    expect(wrapper.text()).toContain("Elevation follows the native game rule");
+  } finally {wrapper.unmount();i18n.global.locale.value="zh-CN";}
 });
