@@ -11,18 +11,20 @@ use tauri::{AppHandle, Manager, Runtime};
 
 pub const DOCS_DIR_NAME: &str = "docs";
 pub const MODS_DIR_NAME: &str = "mods";
-/// User-mandated authority shared by development and installed builds.
+/// User-mandated authority shared by development and installed builds on Windows.
+#[cfg(windows)]
 pub const MANAGED_APP_ROOT: &str = r"D:\openscp";
 
+#[cfg(windows)]
 fn managed_mods_path() -> PathBuf {
     PathBuf::from(MANAGED_APP_ROOT).join(MODS_DIR_NAME)
 }
 
-fn normalize_mod_root(store: &Store) -> Result<(), sc_store::StoreError> {
+fn normalize_mod_root_to(store: &Store, root: &Path) -> Result<(), sc_store::StoreError> {
     let studio = store.studio_config()?;
-    let root = managed_mods_path();
-    if studio.mod_root.as_deref() != Some(root.to_string_lossy().as_ref()) {
-        store.set_studio_config(Some(&root.to_string_lossy()), studio.onboarding_completed)?;
+    let expected = root.to_string_lossy();
+    if studio.mod_root.as_deref() != Some(expected.as_ref()) {
+        store.set_studio_config(Some(expected.as_ref()), studio.onboarding_completed)?;
     }
     Ok(())
 }
@@ -57,12 +59,25 @@ fn internal_base<R: Runtime>(app: &AppHandle<R>) -> io::Result<PathBuf> {
     Ok(data_dir)
 }
 
-/// All builds use the installed database; executable-relative debug databases
-/// are not authoritative and must never provide the project list.
-pub fn persistent_root<R: Runtime>(_app: &AppHandle<R>) -> io::Result<PathBuf> {
-    let root = PathBuf::from(MANAGED_APP_ROOT);
-    fs::create_dir_all(&root)?;
-    Ok(root)
+/// All builds use the installed database on Windows (`MANAGED_APP_ROOT`);
+/// non-Windows platforms fall back to Tauri's standard `app_data_dir()`.
+pub fn persistent_root<R: Runtime>(app: &AppHandle<R>) -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        let _ = app;
+        let root = PathBuf::from(MANAGED_APP_ROOT);
+        fs::create_dir_all(&root)?;
+        Ok(root)
+    }
+    #[cfg(not(windows))]
+    {
+        let root = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        fs::create_dir_all(&root)?;
+        Ok(root)
+    }
 }
 
 fn ensure_subdir<R: Runtime>(app: &AppHandle<R>, name: &str) -> io::Result<PathBuf> {
@@ -103,8 +118,13 @@ pub fn docs_dir(app: &AppHandle) -> io::Result<PathBuf> {
 
 /// 唯一模组项目目录（不随可执行文件位置或历史配置改变）。
 pub fn mods_dir(app: &AppHandle) -> io::Result<PathBuf> {
-    let _ = app;
-    let root = managed_mods_path();
+    #[cfg(windows)]
+    let root = {
+        let _ = app;
+        managed_mods_path()
+    };
+    #[cfg(not(windows))]
+    let root = persistent_root(app)?.join(MODS_DIR_NAME);
     fs::create_dir_all(&root)?;
     Ok(root)
 }
@@ -112,7 +132,7 @@ pub fn mods_dir(app: &AppHandle) -> io::Result<PathBuf> {
 /// 初始化文档目录，并强制纠正历史 mod 配置到唯一受管目录。
 pub fn ensure_internal_roots(app: &AppHandle, store: &Store) -> Result<(), sc_store::StoreError> {
     let docs = docs_dir(app)?;
-    mods_dir(app)?;
+    let mods = mods_dir(app)?;
     let legacy_root = app
         .path()
         .app_data_dir()
@@ -128,7 +148,7 @@ pub fn ensure_internal_roots(app: &AppHandle, store: &Store) -> Result<(), sc_st
         store.set_workspace_config(&docs.to_string_lossy())?;
     }
     // Repair stale roots without merging non-authoritative project folders.
-    normalize_mod_root(store)?;
+    normalize_mod_root_to(store, &mods)?;
     Ok(())
 }
 
@@ -138,17 +158,22 @@ mod tests {
 
     #[test]
     fn managed_mod_root_repairs_debug_and_legacy_configuration_without_resetting_onboarding() {
+        #[cfg(windows)]
+        let expected = managed_mods_path();
+        #[cfg(not(windows))]
+        let expected = PathBuf::from("/var/tmp/openscp/mods");
+        let expected_str = expected.to_string_lossy().into_owned();
         for wrong in [
             r"D:\rust\packages\fluffy-open-scp\target\debug\mods",
             r"C:\legacy\mods",
         ] {
             let store = Store::open(":memory:").unwrap();
             store.set_studio_config(Some(wrong), true).unwrap();
-            normalize_mod_root(&store).unwrap();
+            normalize_mod_root_to(&store, &expected).unwrap();
             let config = store.studio_config().unwrap();
-            assert_eq!(config.mod_root.as_deref(), Some(r"D:\openscp\mods"));
+            assert_eq!(config.mod_root.as_deref(), Some(expected_str.as_str()));
             assert!(config.onboarding_completed);
-            normalize_mod_root(&store).unwrap();
+            normalize_mod_root_to(&store, &expected).unwrap();
             assert_eq!(store.studio_config().unwrap().mod_root, config.mod_root);
         }
     }
