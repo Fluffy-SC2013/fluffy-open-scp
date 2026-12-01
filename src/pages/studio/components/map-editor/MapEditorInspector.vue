@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { Switch } from "@/components/ui/switch";
 import { useI18n } from "vue-i18n";
 import MapProjectFields from "./MapProjectFields.vue";
 import type { MapDraft, MapCity, MapRoute } from "./mapProject";
@@ -8,7 +7,7 @@ const draft = defineModel<MapDraft>({ required: true });
 const radius = defineModel<number>("radius", { required: true });
 const strength = defineModel<number>("strength", { required: true });
 const props = defineProps<{ selected: string; disabled: boolean }>();
-const emit = defineEmits<{ clear: []; remove: []; finish: [] }>();
+const emit = defineEmits<{ clear: []; remove: []; finish: []; flattenArea: [] }>();
 const { t } = useI18n();
 const brush = computed(() =>
   props.selected.startsWith("brush:") ? props.selected.slice(6) : null,
@@ -16,29 +15,41 @@ const brush = computed(() =>
 const terrainBrush = computed(() =>
   ["raise", "lower", "level"].includes(brush.value ?? ""),
 );
+const flattenBrush = computed(() => brush.value === "flatten");
 const amount = computed({
   get: () =>
-    terrainBrush.value || brush.value === "wind"
-      ? strength.value
-      : Math.round((strength.value / 65534) * 100),
+    flattenBrush.value
+      ? Math.round((strength.value / 512) * 100)
+      : terrainBrush.value || brush.value === "wind"
+        ? strength.value
+        : Math.round((strength.value / 65534) * 100),
   set: (value) => {
-    strength.value =
-      terrainBrush.value || brush.value === "wind"
+    strength.value = flattenBrush.value
+      ? Math.round((value / 100) * 512)
+      : terrainBrush.value || brush.value === "wind"
         ? value
         : Math.round((value / 100) * 65534);
   },
 });
 const amountLabel = computed(() =>
   t(
-    brush.value === "wind"
-      ? "mapEditor.windDirection"
-      : terrainBrush.value
-        ? "mapEditor.terrainStrength"
-        : "mapEditor.strength",
+    flattenBrush.value
+      ? "mapEditor.flattenStrength"
+      : brush.value === "wind"
+        ? "mapEditor.windDirection"
+        : terrainBrush.value
+          ? "mapEditor.terrainStrength"
+          : "mapEditor.strength",
   ),
 );
 const amountMax = computed(() =>
-  brush.value === "wind" ? 359 : terrainBrush.value ? 512 : 100,
+  flattenBrush.value
+    ? 100
+    : brush.value === "wind"
+      ? 359
+      : terrainBrush.value
+        ? 512
+        : 100,
 );
 const city = computed({
   get: () =>
@@ -56,23 +67,6 @@ const city = computed({
 const route = computed(() =>
   draft.value.routes.find((item) => `route:${item.id}` === props.selected),
 );
-const groundRoute = computed(() =>
-  ["highway", "road", "rail"].includes(route.value?.kind ?? ""),
-);
-function setSnap(value: boolean) {
-  draft.value = {
-    ...draft.value,
-    routes: draft.value.routes.map((item) =>
-      item.id === route.value?.id
-        ? {
-            ...item,
-            smooth: item.smooth ?? item.snapToGround === true,
-            snapToGround: value,
-          }
-        : item,
-    ),
-  };
-}
 function vertex(index: number, axis: number, event: Event) {
   if (!route.value) return;
   const next: MapRoute = {
@@ -157,6 +151,15 @@ function removeVertex(index: number) {
               :aria-label="amountLabel"
             /></div
         ></label>
+        <button
+          v-if="flattenBrush"
+          type="button"
+          class="mapui-button mapui-span"
+          :disabled="disabled"
+          @click="emit('flattenArea')"
+        >
+          {{ t("mapEditor.flattenArea") }}
+        </button>
       </fieldset>
       <template v-else-if="city">
         <MapProjectFields
@@ -179,18 +182,7 @@ function removeVertex(index: number) {
           t(`mapEditor.routeKinds.${route.kind}`)
         }}</strong>
         <p class="mapui-hint">{{ t("mapEditor.routeHint") }}</p>
-        <label v-if="groundRoute" class="mapui-field">
-          {{ t("mapEditor.snapToGround") }}
-          <Switch
-            :model-value="route.snapToGround === true"
-            :disabled="disabled"
-            :aria-label="t('mapEditor.snapToGround')"
-            @update:model-value="setSnap"
-          />
-        </label>
-        <p v-if="groundRoute" class="mapui-hint">
-          {{ t("mapEditor.snapToGroundHint") }}
-        </p>
+        <p class="mapui-hint">{{ t("mapEditor.routeHeightHint") }}</p>
         <div class="route-actions">
           <button
             type="button"
@@ -216,17 +208,14 @@ function removeVertex(index: number) {
           >
             <span>{{ index + 1 }}</span>
             <label
-              v-for="(axis, key) in ['X', 'Y', 'Z']"
+              v-for="(axis, key) in ['X', 'Y']"
               :key="axis"
               class="mapui-field"
               >{{ axis
               }}<input
                 type="number"
                 :value="point[key]"
-                :disabled="
-                  disabled ||
-                  (key === 2 && groundRoute && route.snapToGround === true)
-                "
+                :disabled="disabled"
                 :aria-label="`${t('mapEditor.vertices')} ${index + 1} ${axis}`"
                 @change="vertex(index, key, $event)"
             /></label>

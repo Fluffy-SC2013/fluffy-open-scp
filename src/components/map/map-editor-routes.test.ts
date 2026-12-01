@@ -37,6 +37,68 @@ describe("authored map routes", () => {
       expect(line.geometry.getAttribute("position").getZ(0)).toBe(10);
     }
   });
+  it("keeps water lanes as control lines even when their entry has native geometry", () => {
+    const scene = {
+      ...data,
+      roadAssets: {
+        instances: [],
+        sweeps: {},
+        models: {},
+        textures: { "9": "native" },
+        unsupportedComponents: [],
+        ribbons: {
+          [0x04f90ccd]: [
+            {
+              component: 1,
+              offset: [0, 0, 0],
+              scale: [1, 1, 1],
+              worldSize: [32, 16],
+              texture: 9,
+              uvStart: [0, 0],
+              uvEnd: [1, 1],
+            },
+          ],
+        },
+      },
+    } as Region3DData;
+    const routes = [
+      {
+        id: "shore",
+        kind: "shore",
+        vertices: [
+          [-100, 200, -863],
+          [300, 400, -863],
+        ] as [number, number, number][],
+        spans: [
+          {
+            entryId: 0x04f90ccd,
+            vertices: [
+              [-100, 200, -863],
+              [300, 400, -863],
+            ] as [number, number, number][],
+          },
+        ],
+      },
+    ];
+    expect(
+      editorRoadData(scene, routes).staticLayers?.sources[0]?.curves,
+    ).toHaveLength(0);
+    const pixels = {
+      "9": {
+        width: 1,
+        height: 1,
+        data: new Uint8ClampedArray([255, 255, 255, 255]),
+      } as ImageData,
+    };
+    const group = createEditorRoutes(scene, routes, pixels, () => -870);
+    const line = group.children.find((child) =>
+      child.name.startsWith("editor-route-"),
+    );
+    expect(line).toBeTruthy();
+    expect(line!.children.some((child) => child instanceof THREE.Line)).toBe(
+      true,
+    );
+  });
   it("renders native highway ribbons using original texture and UVs", () => {
     const scene = {
       ...data,

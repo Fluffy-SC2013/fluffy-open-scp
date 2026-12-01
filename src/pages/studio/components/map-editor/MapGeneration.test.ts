@@ -201,8 +201,10 @@ describe("map generation authoring", () => {
       expect(wrapper.text()).toContain("海平面只升降水面");
       await tab("CityBox").trigger("click");
       expect(wrapper.findComponent(FSelect).exists()).toBe(true);
-      await tab("词条与图片").trigger("click");
+      await tab("词条").trigger("click");
       expect(wrapper.text()).toContain("输出语言");
+      await tab("地图图片").trigger("click");
+      expect(wrapper.text()).toContain("地区卡片封面");
       await tab("依赖与资源").trigger("click");
       expect(wrapper.text()).toContain("原版来源包");
       i18n.global.locale.value = "en-US";

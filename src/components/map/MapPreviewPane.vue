@@ -75,12 +75,14 @@ async function preview(next: TerrainStroke[]) {
   }
 }
 
+const STROKE_LIMIT = 16384;
+
 function stamp(x: number, y: number) {
   if (props.resourceEditor?.pointPlacement) {
     emit("resourceStroke", [[x, y]]);
     return;
   }
-  if (mode.value && strokes.value.length < 256) {
+  if (mode.value && strokes.value.length < STROKE_LIMIT) {
     void preview([...strokes.value, { mode: mode.value, x, y, radius: radius.value, strength: strength.value }]);
   } else if (mode.value && !busy.value) {
     statusKey.value = "limit";

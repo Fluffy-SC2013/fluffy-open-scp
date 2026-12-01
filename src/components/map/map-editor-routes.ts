@@ -20,6 +20,13 @@ export const routeEntries: Record<string, number> = {
   rail: 0x7b7a0394,
 };
 
+/**
+ * Only authored roads carry native span geometry (ground/bridge/tunnel). Water and air lanes
+ * are planning control paths: resolving their path entry extrudes the lane ribbon into a
+ * thick tube instead of the line between the authored points.
+ */
+const NATIVE_SPAN_KINDS = new Set(["road", "highway", "rail"]);
+
 function hasNativeAppearance(
   data: Region3DData,
   pixels: Record<string, ImageData>,
@@ -42,6 +49,7 @@ export function editorRoadData(
 ): Region3DData {
   const curves: StateSource["curves"] = [];
   for (const [path, route] of routes.entries()) {
+    if (!NATIVE_SPAN_KINDS.has(route.kind)) continue;
     const spans =
       route.spans && route.spans.length > 0
         ? route.spans
@@ -90,7 +98,7 @@ export function createEditorRoutes(
     // Loaded road appearances use native geometry; water/air/unresolved types
     // remain explicit control paths rather than painted roads.
     const entryIds =
-      route.spans && route.spans.length > 0
+      route.spans && route.spans.length > 0 && NATIVE_SPAN_KINDS.has(route.kind)
         ? route.spans.map((s) => s.entryId)
         : [routeEntries[route.kind]];
     if (

@@ -58,6 +58,9 @@ pub struct Stroke {
     pub y: f64,
     pub radius: f64,
     pub strength: f64,
+    /// Drag path for region operations (`flatten`); absent means a single stamp at (x, y).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<Vec<[f64; 2]>>,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -142,6 +145,11 @@ fn recipe_routes() -> Vec<Route> {
         })
         .collect()
 }
+/// The document keeps terrain stamps because the height field is derived from them. The old
+/// 256 cap only ever fit hand-driven edits; generated level/wind stamps already exceed it.
+/// The 4 MiB saved-draft limit is the real size guard.
+const MAX_STROKES: usize = 16384;
+
 fn validate(d: &Draft) -> Result<(), String> {
     if let Some(settings) = &d.generation.noise {settings.validate()?;}
     super::map_editor_generation::validate(&d.resource_layers)?;
@@ -156,7 +164,7 @@ fn validate(d: &Draft) -> Result<(), String> {
         || !(2048.0..=32768.).contains(&d.side_meters)
         || !d.sea_level.is_finite()
         || !(-1000.0..=1000.).contains(&d.sea_level)
-        || !["empty", "coastal", "noise", "grayscale"].contains(&d.generation.mode.as_str())
+        || !["empty", "coastal", "noise", "grayscale", "baked"].contains(&d.generation.mode.as_str())
         || !d.generation.amplitude.is_finite()
         || !(0.1..=512.).contains(&d.generation.amplitude)
         || !d.generation.base.is_finite()
@@ -166,7 +174,7 @@ fn validate(d: &Draft) -> Result<(), String> {
                 || d.generation.base + d.generation.amplitude > 1023.96875))
         || !d.generation.frequency.is_finite()
         || !(0.001..=128.).contains(&d.generation.frequency)
-        || d.strokes.len() > 256
+        || d.strokes.len() > MAX_STROKES
         || d.cities.len() > 64
         || d.routes.len() > 256
     {
@@ -198,6 +206,14 @@ fn validate(d: &Draft) -> Result<(), String> {
             || !(8.0..=4096.).contains(&s.radius)
             || !(0.0..=65534.).contains(&s.strength)
             || (s.kind == "wind" && s.strength >= 360.)
+            || (s.kind == "flatten"
+                && (s.points.as_ref().is_some_and(|points| {
+                    points.len() > 4096
+                        || points.iter().flatten().any(|v| {
+                            !v.is_finite()
+                                || v.abs() > d.side_meters / 2.
+                        })
+                })))
             || ![
                 "raise",
                 "lower",
@@ -208,7 +224,7 @@ fn validate(d: &Draft) -> Result<(), String> {
                 "ore",
                 "oil",
                 "soil", "wind", "windSpeed", "radiation", "groundPollution",
-                "erase",
+                "erase", "flatten",
             ]
             .contains(&s.kind.as_str())
         {
@@ -315,7 +331,15 @@ pub(super) fn save(root: &Path, payload: &Value) -> Result<Value, String> {
     let draft: Draft =
         serde_json::from_value(payload["draft"].clone()).map_err(|e| e.to_string())?;
     validate(&draft)?;
-    if draft.generation.mode == "grayscale" {
+    if matches!(draft.generation.mode.as_str(), "grayscale" | "baked") {
+        safe_path(root, &draft.generation.asset)?;
+    }
+    // Saving commits the terrain strokes: the height field becomes a lossless 16-bit asset and
+    // the stroke list keeps only resource strokes, so the brush budget starts over.
+    let mut draft = draft;
+    super::map_editor_terrain::bake_height_strokes(root, &mut draft)?;
+    validate(&draft)?;
+    if matches!(draft.generation.mode.as_str(), "grayscale" | "baked") {
         safe_path(root, &draft.generation.asset)?;
     }
     let value = json!(draft);
@@ -495,7 +519,25 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
             for (i, city) in d.cities.iter().enumerate() {
                 if (s.x-city.x).abs() <= city.size/2. && (s.y-city.y).abs() <= city.size/2. { wind_directions[i] = s.strength; }
             }
-        } else if ["raise", "lower", "level"].contains(&s.kind.as_str()) {
+        } else if ["raise", "lower", "level", "flatten"].contains(&s.kind.as_str()) {
+            if s.kind == "flatten" {
+                let points = s
+                    .points
+                    .clone()
+                    .unwrap_or_else(|| vec![[s.x, s.y]]);
+                super::map_editor_terrain::flatten_region(
+                    &mut terrain.heights,
+                    side,
+                    d.side_meters,
+                    s.radius,
+                    &points,
+                    s.strength,
+                )?;
+                if let Some(maximum) = d.generation.max_elevation {
+                    sc_map::native_height::clamp_maximum(&mut terrain.heights, maximum)?;
+                }
+                continue;
+            }
             let strength = s.strength.min(512.);
             if s.kind == "level" {
                 let half = d.side_meters / 2.;
@@ -577,7 +619,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         (d.routes.clone(), spans_json)
     };
     let resource_previews=super::map_editor_generation::apply(&d.resource_layers,&terrain,&mut maps)?;
-    for s in d.strokes.iter().filter(|s| !["raise","lower","level","wind"].contains(&s.kind.as_str())) {
+    for s in d.strokes.iter().filter(|s| !["raise","lower","level","wind","flatten"].contains(&s.kind.as_str())) {
             let half = d.side_meters / 2.;
             let edits = sc_properties::region_state::edit::round_stamp(
                 side,
@@ -722,6 +764,7 @@ mod tests {
             y: 0.,
             radius: 128.,
             strength: 65534.,
+            points: None,
         });
         let saved=save(&root,&json!({"revision":initial["revision"],"draft":draft,"recipe":initial["recipe"],"metadata":{"author":"Edited author"}})).unwrap();
         assert_eq!(saved["draft"]["cities"][0]["x"].as_f64(), Some(512.));
@@ -791,9 +834,9 @@ mod tests {
         let initial = open(&root).unwrap();
         let mut draft = defaults(523);
         for kind in ["soil", "windSpeed", "radiation", "groundPollution"] {
-            draft.strokes.push(Stroke {kind: kind.into(),x:0.,y:0.,radius:256.,strength:32767.});
+            draft.strokes.push(Stroke {kind: kind.into(),x:0.,y:0.,radius:256.,strength:32767.,points:None});
         }
-        draft.strokes.push(Stroke {kind:"wind".into(),x:0.,y:0.,radius:256.,strength:270.});
+        draft.strokes.push(Stroke {kind:"wind".into(),x:0.,y:0.,radius:256.,strength:270.,points:None});
         let saved = save(&root, &json!({"revision":initial["revision"],"draft":draft,"recipe":initial["recipe"]})).unwrap();
         assert_eq!(open(&root).unwrap()["draft"], saved["draft"]);
         let rendered = preview(&root, &json!({"draft":saved["draft"]})).unwrap();
@@ -814,7 +857,7 @@ mod tests {
         draft.resource_layers.push(super::super::map_editor_generation::ResourceLayer {
             id:"coal-1".into(),kind:"coal".into(),enabled:true,seed:54,frequency:6.,noise:sc_map::procedural::NoiseSettings::default(),coverage:1.,density:0.2,blend:"replace".into()
         });
-        draft.strokes.push(Stroke{kind:"coal".into(),x:0.,y:0.,radius:256.,strength:54321.});
+        draft.strokes.push(Stroke{kind:"coal".into(),x:0.,y:0.,radius:256.,strength:54321.,points:None});
         let saved=save(&root,&json!({"revision":initial["revision"],"draft":draft,"recipe":initial["recipe"]})).unwrap();
         assert_eq!(open(&root).unwrap()["draft"],saved["draft"]);
         let result=preview(&root,&json!({"draft":saved["draft"]})).unwrap();
@@ -1172,6 +1215,7 @@ mod recipe_acceptance {
             y: 0.,
             radius: 256.,
             strength: 64.,
+            points: None,
         });
         let saved = save(
             &root,

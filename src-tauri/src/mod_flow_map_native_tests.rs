@@ -87,7 +87,7 @@ fn maximum_height_persists_and_applies_to_brushes() {
     draft.generation.mode="noise".into();
     draft.generation.native_heights=true;
     draft.generation.max_elevation=Some(-500.);
-    draft.strokes.push(map_editor::Stroke {kind:"raise".into(),x:0.,y:0.,radius:4096.,strength:512.});
+    draft.strokes.push(map_editor::Stroke {kind:"raise".into(),x:0.,y:0.,radius:4096.,strength:512.,points:None});
     let saved=map_editor::save(&root,&json!({"revision":initial["revision"],"draft":draft,"recipe":initial["recipe"]})).unwrap();
     assert_eq!(saved["draft"]["generation"]["maxElevation"],-500.);
     let reloaded:map_editor::Draft=serde_json::from_value(map_editor::open(&root).unwrap()["draft"].clone()).unwrap();

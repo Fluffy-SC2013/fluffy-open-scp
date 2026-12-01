@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { i18n } from "@/locales";
 import MapProjectWorkbench from "./MapProjectWorkbench.vue";
-import { clone, type MapProjectState } from "./mapProject";
+import FSelect from "@/components/ui/FSelect.vue";
+import { clone, type MapDraft, type MapProjectState } from "./mapProject";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@/api", () => ({
   isTauri: () => true,
@@ -192,6 +193,64 @@ describe("map project workbench", () => {
       const draft=(saved![1] as {request:{payload:{draft:MapProjectState['draft']}}}).request.payload.draft;
       expect(draft.routes[0]!.vertices).toEqual([[2048,-4096,-846],[0,100,-846]]);
     } finally { wrapper.unmount(); }
+  });
+  it("previews a resource layer from the viewer toolbar", async () => {
+    const wrapper = start();
+    try {
+      await flushPromises();
+      await vi.waitFor(() =>
+        expect(wrapper.find("[data-map-viewer]").exists()).toBe(true),
+      );
+      const map = wrapper.getComponent({ name: "MapViewer3D" });
+      expect(map.props("activeResource")).toBeFalsy();
+      const select = wrapper.get('[data-toolbar]').findComponent(FSelect);
+      select.vm.$emit("update:modelValue", "wind");
+      await nextTick();
+      expect(map.props("activeResource")).toBe("wind");
+      select.vm.$emit("update:modelValue", "");
+      await nextTick();
+      expect(map.props("activeResource")).toBeFalsy();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+  it("flattens a dragged area as one stroke and starts a new area on demand", async () => {
+    const wrapper = start();
+    try {
+      await flushPromises();
+      await vi.waitFor(() =>
+        expect(wrapper.find("[data-map-viewer]").exists()).toBe(true),
+      );
+      const map = wrapper.getComponent({ name: "MapViewer3D" });
+      const sidebar = wrapper.getComponent({ name: "MapEditorSidebar" });
+      await sidebar.vm.$emit("update:selected", "brush:flatten");
+      await nextTick();
+      map.vm.$emit("terrainPoint", 0, 0);
+      map.vm.$emit("terrainPoint", 30, 0);
+      map.vm.$emit("terrainPoint", 60, 0);
+      await nextTick();
+      const strokes = () =>
+        (sidebar.props("modelValue") as MapDraft).strokes.filter(
+          (stroke) => stroke.kind === "flatten",
+        );
+      expect(strokes()).toHaveLength(1);
+      expect(strokes()[0]!.points).toEqual([
+        [0, 0],
+        [30, 0],
+        [60, 0],
+      ]);
+      const reset = wrapper
+        .findAll("button")
+        .find((node) => node.text() === "开始新的平整区域");
+      expect(reset).toBeTruthy();
+      await reset!.trigger("click");
+      map.vm.$emit("terrainPoint", 200, 200);
+      await nextTick();
+      expect(strokes()).toHaveLength(2);
+      expect(strokes()[1]!.points).toEqual([[200, 200]]);
+    } finally {
+      wrapper.unmount();
+    }
   });
   it("exposes all resource brushes and saves wind as a directional city edit", async () => {
     const wrapper = start();

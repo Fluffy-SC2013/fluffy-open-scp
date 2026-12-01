@@ -492,6 +492,9 @@ fn solve_highway_or_rail(
     for idx in 0..=n_stations {
         lo[idx] = match span[idx] {
             SpanKind::Bridge if wet[idx] => sea + p.bridge_water_clearance,
+            // Only an actual water crossing can demand an elevated rail approach.
+            // Propagating dry ridge elevations would turn neighbouring valleys into viaducts.
+            _ if route_kind == "rail" => sea + 2.5,
             SpanKind::Bridge => t_center[idx].max(sea + 3.0),
             SpanKind::Ground => (t_center[idx] - p.max_ground_cut).max(sea + 2.5),
             SpanKind::Tunnel => sea + 2.5,
@@ -533,7 +536,12 @@ fn solve_highway_or_rail(
     while idx <= n_stations {
         if span[idx] != SpanKind::Tunnel {
             if span[idx] == SpanKind::Ground {
-                hi[idx] = (t_center[idx] + p.max_ground_fill).max(lo[idx]);
+                if route_kind == "rail" {
+                    lo[idx] = t_center[idx].max(lo[idx]);
+                    hi[idx] = lo[idx];
+                } else {
+                    hi[idx] = (t_center[idx] + p.max_ground_fill).max(lo[idx]);
+                }
             }
             idx += 1;
             continue;
@@ -1055,6 +1063,31 @@ mod tests {
         draft.routes[0].kind = "shipping".into();
         draft.routes[0].snap_to_ground = Some(true);
         assert_eq!(resolve(&draft, &heights).unwrap()[0].vertices, draft.routes[0].vertices);
+    }
+
+    #[test]
+    fn snapped_rail_follows_a_dry_valley_to_its_endpoint() {
+        let mut draft = super::super::map_editor::defaults(523);
+        draft.routes.truncate(1);
+        let route = &mut draft.routes[0];
+        route.kind = "rail".into();
+        route.snap_to_ground = Some(true);
+        route.vertices = vec![[-512., 0., 0.], [0., 0., 0.]];
+        let side = 1024;
+        let heights: Vec<u16> = (0..side * side).map(|i| {
+            let x = (i % side) as f32 * 8. - 4096.;
+            ((200. + (-x * 0.12).clamp(0., 60.)) * 32.) as u16
+        }).collect();
+        let routes = compile(&draft, &heights).unwrap();
+        for span in &routes[0].spans {
+            assert_ne!(span.entry_id, RAIL_BRIDGE);
+            if span.entry_id == RAIL_GROUND {
+                for &[x, y, z] in &span.vertices {
+                    assert!((z - sample_height(&draft, &heights, side, x, y)).abs() < 0.1);
+                }
+            }
+        }
+        assert_eq!(routes[0].spans.last().unwrap().entry_id, RAIL_GROUND);
     }
 
     #[test]

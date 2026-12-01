@@ -4,6 +4,7 @@ import { useEventListener } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { open } from "@tauri-apps/plugin-dialog";
 import { tauriApi } from "@/api";
+import { useToast } from "@/composables/useToast";
 import { command } from "@/api/tauri";
 import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@/composables/useEditorPackages";
 import MapViewer3D from "@/components/map/MapViewer3D.vue";
 import FIcon from "@/components/extensions/FIcon.vue";
+import FSelect from "@/components/ui/FSelect.vue";
 import MonacoEditor from "@/components/ui/MonacoEditor.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
 import AssetSourceTree from "../asset/AssetSourceTree.vue";
@@ -34,6 +36,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ saved: []; ready: [] }>();
 const { t, te } = useI18n();
+const toast = useToast();
 const packages = useEditorPackages("terrain");
 provide(EDITOR_PACKAGES, packages);
 const editor = useMapProject(toRef(props, "project"));
@@ -85,6 +88,8 @@ const route = computed(() =>
 const selectedCity = computed(() =>
   selected.value.startsWith("city:") ? selected.value.slice(5) : null,
 );
+/** Preview-only resource layer from the toolbar; a resource brush overrides it while painting. */
+const previewResource = shallowRef<string | null>(null);
 const activeResource = computed(() =>
   brush.value &&
   [
@@ -100,8 +105,20 @@ const activeResource = computed(() =>
     "groundPollution",
   ].includes(brush.value)
     ? brush.value
-    : null,
+    : previewResource.value,
 );
+const resourcePreviewOptions = computed(() => {
+  const kinds = (draft.value?.resourceLayers ?? []).map((layer) => layer.kind);
+  if (!kinds.includes("wind")) kinds.push("wind");
+  const unique = kinds.filter((kind, index) => kinds.indexOf(kind) === index);
+  return [
+    { value: "", label: t("mapEditor.resourcePreviewNone") },
+    ...unique.map((kind) => ({
+      value: kind,
+      label: t(`mapEditor.brush.${kind}`),
+    })),
+  ];
+});
 const displayError = computed(() =>
   te(error.value) ? t(error.value) : error.value,
 );
@@ -160,6 +177,8 @@ async function save() {
   if (!dirty.value) return true;
   const result = await editor.save();
   if (result) {
+    limitNoticeShown = false;
+    flattenArea = null;
     emit("saved");
     void tree.value?.refresh();
   }
@@ -220,6 +239,16 @@ function removeSelection() {
   };
   selected.value = "";
 }
+const STROKE_LIMIT = 16384;
+/** The toast fires once per limit hit; saving commits the strokes and clears it. */
+let limitNoticeShown = false;
+/** One flatten operation per drag; a new area starts after a brush change or the reset action. */
+let flattenArea: [number, number][] | null = null;
+function startFlattenArea() {
+  flattenArea = null;
+}
+watch(brush, startFlattenArea);
+
 function stamp(x: number, y: number) {
   if (!draft.value) return;
   if (
@@ -248,7 +277,51 @@ function stamp(x: number, y: number) {
     };
     return;
   }
-  if (!brush.value || busy.value || draft.value.strokes.length >= 256) return;
+  if (!brush.value || busy.value) return;
+  if (draft.value.strokes.length >= STROKE_LIMIT) {
+    if (!limitNoticeShown) {
+      limitNoticeShown = true;
+      toast.warning(t("mapEditor.brushLimit"));
+    }
+    return;
+  }
+  if (brush.value === "flatten") {
+    const last = draft.value.strokes.at(-1);
+    const previous = flattenArea?.at(-1);
+    // Keep the drag path compact; the builder unions overlapping stamps, so sub-metre
+    // sampling would only grow the document.
+    const spawned =
+      !previous ||
+      Math.hypot(x - previous[0], y - previous[1]) >=
+        Math.max(8, radius.value * 0.05);
+    if (flattenArea && last?.kind === "flatten" && spawned) {
+      flattenArea = [...flattenArea, [x, y]].slice(-4096) as [number, number][];
+      draft.value = {
+        ...draft.value,
+        strokes: [
+          ...draft.value.strokes.slice(0, -1),
+          { ...last, points: flattenArea },
+        ],
+      };
+    } else if (!flattenArea) {
+      flattenArea = [[x, y]];
+      draft.value = {
+        ...draft.value,
+        strokes: [
+          ...draft.value.strokes,
+          {
+            kind: "flatten",
+            x,
+            y,
+            radius: radius.value,
+            strength: strength.value,
+            points: flattenArea,
+          },
+        ],
+      };
+    }
+    return;
+  }
   draft.value = {
     ...draft.value,
     strokes: [
@@ -267,6 +340,7 @@ function stampMany(points: [number, number][]) {
   for (const [x, y] of points) stamp(x, y);
 }
 function undo() {
+  flattenArea = null;
   if (draft.value?.strokes.length)
     draft.value = { ...draft.value, strokes: draft.value.strokes.slice(0, -1) };
 }
@@ -351,6 +425,7 @@ useEventListener(window, "beforeunload", (event) => {
           v-model:recipe="recipe"
           v-model:metadata="metadata"
           :initial-tab="configStart"
+          :project="project"
           :manifest="state?.manifest ?? manifest"
           :busy="busy"
           :generation-preview="preview?.generationPreviews"
@@ -399,6 +474,13 @@ useEventListener(window, "beforeunload", (event) => {
             </button>
           </div>
         </section>
+        <section v-else-if="!draft" class="map-viewport" aria-busy="true">
+          <div class="preview-loading" role="status">
+            <span class="preview-status-chip">{{
+              t("mapEditor.loadingProject")
+            }}</span>
+          </div>
+        </section>
         <section v-else class="map-viewport" :aria-busy="previewBusy || busy">
           <MapViewer3D
             v-if="preview"
@@ -421,6 +503,15 @@ useEventListener(window, "beforeunload", (event) => {
             @resource-stroke="stampMany"
           >
             <template #toolbar>
+              <label class="mapui-field preview-resource">
+                <span>{{ t("mapEditor.resourcePreview") }}</span>
+                <FSelect
+                  :model-value="previewResource ?? ''"
+                  :options="resourcePreviewOptions"
+                  :aria-label="t('mapEditor.resourcePreview')"
+                  @update:model-value="previewResource = $event || null"
+                />
+              </label>
               <button
                 type="button"
                 class="mapui-button"
@@ -435,20 +526,18 @@ useEventListener(window, "beforeunload", (event) => {
               </button>
             </template>
           </MapViewer3D>
-          <div
-            v-if="previewBusy || (!preview && !error)"
-            class="preview-status"
-            role="status"
-          >
+          <div v-if="!preview && !error" class="preview-loading" role="status">
+            <span class="preview-status-chip">{{
+              t("mapEditor.previewBusy")
+            }}</span>
+          </div>
+          <div v-else-if="previewBusy" class="preview-status" role="status">
             {{ t("mapEditor.previewBusy") }}
           </div>
           <footer>
             <span v-if="draft"
               >{{ draft.sideMeters / 1000 }} km · {{ draft.cities.length }}
               {{ t("mapEditor.cities") }}</span
-            ><span v-if="draft && draft.strokes.length >= 256">{{
-              t("mapEditor.brushLimit")
-            }}</span
             ><button
               v-if="selected"
               type="button"
@@ -483,6 +572,7 @@ useEventListener(window, "beforeunload", (event) => {
           @clear="selected = ''"
           @remove="removeSelection"
           @finish="selected = ''"
+          @flatten-area="startFlattenArea"
       /></template>
     </SceneWorkbenchLayout>
   </section>
@@ -541,6 +631,13 @@ useEventListener(window, "beforeunload", (event) => {
 .map-toolbar-actions {
   flex-shrink: 0;
 }
+.preview-resource {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
 .map-error {
   font-size: 12px;
   line-height: 1.6;
@@ -565,6 +662,21 @@ useEventListener(window, "beforeunload", (event) => {
 }
 .map-viewport :deep(canvas) {
   outline: none;
+}
+.preview-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.preview-status-chip {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 .preview-status {
   position: absolute;

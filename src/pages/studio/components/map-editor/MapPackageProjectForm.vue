@@ -9,6 +9,7 @@ import MapGenerationPanel from "./MapGenerationPanel.vue";
 import MapResourceLayers from "./MapResourceLayers.vue";
 import type { GenerationPreviews } from "./mapGeneration";
 import MapProjectOverview from "./MapProjectOverview.vue";
+import MapImagesPanel from "./MapImagesPanel.vue";
 import MapProjectFields from "./MapProjectFields.vue";
 import {
   configTabs,
@@ -26,6 +27,7 @@ const metadata = defineModel<{
 }>("metadata", { required: true });
 const props = defineProps<{
   initialTab?: ConfigTab;
+  project?: string;
   manifest: Record<string, unknown>;
   generationPreview?: GenerationPreviews;
   previewBusy?: boolean;
@@ -150,6 +152,11 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
             :disabled="busy"
             :preview="generationPreview"
             :pending="previewBusy" />
+          <MapImagesPanel
+            v-else-if="tab === 'images'"
+            v-model="recipe"
+            :project="project"
+            :busy="busy" />
           <template v-else>
             <div v-if="tab === 'cities'" class="mapui-form">
               <label class="mapui-field"

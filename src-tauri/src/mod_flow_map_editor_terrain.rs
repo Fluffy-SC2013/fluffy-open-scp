@@ -96,6 +96,10 @@ pub(crate) fn height_field(
 }
 
 pub(crate) fn apply_coastal_freeboard(draft: &Draft, heights: &mut [u16]) -> Result<(), String> {
+    // A baked field already carries the freeboard it had when it was committed.
+    if draft.generation.mode == "baked" {
+        return Ok(());
+    }
     if draft.generation.mode == "coastal" && draft.strokes.is_empty() && draft.sea_level == -870.0 {
         return Ok(());
     }
@@ -151,8 +155,16 @@ fn apply_strokes(heights: &mut Vec<u16>, draft: &Draft, width: usize, height: us
     let _ = height;
     let half = draft.side_meters / 2.;
     for stroke in &draft.strokes {
-        let Stroke { kind, x, y, radius, strength } = stroke;
-        if !["raise", "lower", "level"].contains(&kind.as_str()) {
+        let Stroke { kind, x, y, radius, strength, .. } = stroke;
+        if !["raise", "lower", "level", "flatten"].contains(&kind.as_str()) {
+            continue;
+        }
+        if kind == "flatten" {
+            let points = stroke.points.clone().unwrap_or_else(|| vec![[*x, *y]]);
+            flatten_region(heights, side, draft.side_meters, *radius, &points, *strength)?;
+            if let Some(maximum) = draft.generation.max_elevation {
+                sc_map::native_height::clamp_maximum(heights, maximum)?;
+            }
             continue;
         }
         let strength = strength.min(512.);
@@ -288,6 +300,165 @@ pub(super) fn highway(draft: &Draft) -> Result<StateCurve, String> {
     })
 }
 
+/// Commit every terrain stroke into a 16-bit heightmap asset and clear them.
+///
+/// The saved document keeps resource strokes (wind, coal, ...) and switches to the `baked`
+/// generation mode, which reads the asset back losslessly. This is what "save" means for the
+/// editor's stroke budget: the terrain is committed, the undo list empties and the brush
+/// capacity starts over on every save.
+pub(crate) fn bake_height_strokes(root: &std::path::Path, draft: &mut Draft) -> Result<(), String> {
+    const HEIGHT_KINDS: [&str; 4] = ["raise", "lower", "level", "flatten"];
+    if !draft
+        .strokes
+        .iter()
+        .any(|stroke| HEIGHT_KINDS.contains(&stroke.kind.as_str()))
+    {
+        return Ok(());
+    }
+    let (width, height) = dims(draft)?;
+    // Commit exactly what the editor previews; the build-only coastal freeboard must not
+    // silently reshape the terrain during a save.
+    let heights = height_field(root, draft)?;
+    let mut raw = Vec::with_capacity(heights.len() * 2);
+    for value in &heights {
+        raw.extend_from_slice(&value.to_le_bytes());
+    }
+    let digest = &crate::mod_flow::digest(&raw)[..24];
+    let relative = format!("assets/maps/heightmaps/baked-{digest}.png");
+    let path = root.join(&relative);
+    if !path.exists() {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut image = image::ImageBuffer::<image::Luma<u16>, Vec<u16>>::new(
+            width as u32,
+            height as u32,
+        );
+        // `native_height::import` reads rows south-first, so store them that way.
+        for y in 0..height {
+            for x in 0..width {
+                image.put_pixel(
+                    x as u32,
+                    (height - 1 - y) as u32,
+                    image::Luma([heights[y * width + x]]),
+                );
+            }
+        }
+        image::DynamicImage::ImageLuma16(image)
+            .save(&path)
+            .map_err(|e| e.to_string())?;
+    }
+    draft.generation.mode = "baked".into();
+    draft.generation.asset = relative;
+    draft.generation.native_heights = true;
+    draft.generation.max_elevation = None;
+    draft
+        .strokes
+        .retain(|stroke| !HEIGHT_KINDS.contains(&stroke.kind.as_str()));
+    Ok(())
+}
+
+/// Region flatten: union the drag-path stamps into a soft mask, take the masked median as the
+/// common level, and pull every masked cell toward it. The outer half of each stamp fades back to
+/// the surrounding terrain, so the result is one plateau that blends into its edges instead of a
+/// cliff. `strength` 0..512 is the blend amount (512 = fully flat).
+pub(crate) fn flatten_region(
+    heights: &mut [u16],
+    side: usize,
+    side_meters: f64,
+    radius: f64,
+    points: &[[f64; 2]],
+    strength: f64,
+) -> Result<(), String> {
+    if side == 0 || heights.len() != side * side {
+        return Err("mapEditor.invalidDraft".into());
+    }
+    if !radius.is_finite() || !(8.0..=8192.0).contains(&radius) || !strength.is_finite() {
+        return Err("mapEditor.invalidStroke".into());
+    }
+    let half = side_meters / 2.;
+    let cell = side_meters / side as f64;
+    let mut weights = vec![0.0f32; heights.len()];
+    let mut last: Option<[f64; 2]> = None;
+    for point in points {
+        if !point.iter().all(|value| value.is_finite()) {
+            return Err("mapEditor.invalidStroke".into());
+        }
+        if let Some(previous) = last {
+            if (point[0] - previous[0]).hypot(point[1] - previous[1]) < radius * 0.25 {
+                continue;
+            }
+        }
+        last = Some(*point);
+        let px = point[0] + half;
+        let py = point[1] + half;
+        let x0 = (((px - radius) / cell).floor().max(0.0)) as usize;
+        let x1 = (((px + radius) / cell).ceil().min((side - 1) as f64)) as usize;
+        let y0 = (((py - radius) / cell).floor().max(0.0)) as usize;
+        let y1 = (((py + radius) / cell).ceil().min((side - 1) as f64)) as usize;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let cx = (x as f64 + 0.5) * cell;
+                let cy = (y as f64 + 0.5) * cell;
+                let t = 1.0 - (cx - px).hypot(cy - py) / radius;
+                if t <= 0.0 {
+                    continue;
+                }
+                // Full flatten inside 50% of the radius, smootherstep feather to the rim.
+                let u = ((t / 0.5).min(1.0)) as f32;
+                let weight = u * u * (3.0 - 2.0 * u);
+                let slot = &mut weights[y * side + x];
+                if weight > *slot {
+                    *slot = weight;
+                }
+            }
+        }
+    }
+    let mut histogram = vec![0u64; 65536];
+    let mut total = 0u64;
+    for (index, value) in heights.iter().enumerate() {
+        if weights[index] >= 0.5 {
+            histogram[*value as usize] += 1;
+            total += 1;
+        }
+    }
+    if total == 0 {
+        for (index, value) in heights.iter().enumerate() {
+            if weights[index] > 0.0 {
+                histogram[*value as usize] += 1;
+                total += 1;
+            }
+        }
+    }
+    if total == 0 {
+        return Ok(());
+    }
+    let mut cumulative = 0u64;
+    let mut target = 0u16;
+    for (value, count) in histogram.iter().enumerate() {
+        cumulative += count;
+        if cumulative * 2 >= total {
+            target = value as u16;
+            break;
+        }
+    }
+    let blend = (strength / 512.0).clamp(0.0, 1.0);
+    if blend <= 0.0 {
+        return Ok(());
+    }
+    for (index, value) in heights.iter_mut().enumerate() {
+        let weight = weights[index] as f64;
+        if weight <= 0.0 {
+            continue;
+        }
+        let delta = f64::from(target) - f64::from(*value);
+        *value = (f64::from(*value) + delta * blend * weight)
+            .round()
+            .clamp(0.0, 65535.0) as u16;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,6 +514,80 @@ mod tests {
     }
 
     #[test]
+    fn region_flatten_levels_the_painted_area_and_blends_its_rim() {
+        let side = 64usize;
+        let side_meters = 512.0;
+        let mut heights: Vec<u16> = (0..side * side)
+            .map(|i| {
+                let x = (i % side) as f64;
+                let y = (i / side) as f64;
+                32000 + (((x * 0.9).sin() + (y * 1.3).cos()) * 900.0) as u16
+            })
+            .collect();
+        let before = heights.clone();
+        flatten_region(
+            &mut heights,
+            side,
+            side_meters,
+            96.0,
+            &[[0.0, 0.0], [40.0, 0.0], [80.0, 0.0]],
+            512.0,
+        )
+        .unwrap();
+        let half = side_meters / 2.0;
+        let cell = side_meters / side as f64;
+        // Core cells are one common level.
+        let mut core = Vec::new();
+        for y in 0..side {
+            for x in 0..side {
+                let cx = (x as f64 + 0.5) * cell - half;
+                let cy = (y as f64 + 0.5) * cell - half;
+                if (cx - 40.0).hypot(cy) <= 40.0 {
+                    core.push(heights[y * side + x]);
+                }
+            }
+        }
+        assert!(core.len() > 100);
+        assert!(
+            *core.iter().max().unwrap() - *core.iter().min().unwrap() <= 1,
+            "core still uneven"
+        );
+        // Far outside the stamps nothing moves.
+        let far = 5 * side + 2;
+        assert_eq!(heights[far], before[far]);
+        // Zero strength is a no-op.
+        let mut untouched = before.clone();
+        flatten_region(&mut untouched, side, side_meters, 96.0, &[[0.0, 0.0]], 0.0).unwrap();
+        assert_eq!(untouched, before);
+    }
+
+    #[test]
+    fn saving_bakes_height_strokes_and_empties_the_budget() {
+        use crate::mod_flow::map_editor::defaults;
+        let root = std::env::temp_dir().join(format!("openscp-bake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut draft = defaults(523);
+        draft.generation.mode = "coastal".into();
+        draft.sea_level = -870.;
+        draft.strokes.push(Stroke {
+            kind: "raise".into(),
+            x: 0.,
+            y: 0.,
+            radius: 256.,
+            strength: 64.,
+            points: None,
+        });
+        let before = height_field(&root, &draft).unwrap();
+        bake_height_strokes(&root, &mut draft).unwrap();
+        assert_eq!(draft.generation.mode, "baked");
+        assert!(draft.strokes.is_empty());
+        assert!(root.join(&draft.generation.asset).is_file());
+        assert_eq!(height_field(&root, &draft).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn strokes_reshape_the_built_heights() {
         let root = project();
         let mut draft = defaults(523);
@@ -355,6 +600,7 @@ mod tests {
             y: 0.,
             radius: 256.,
             strength: 512.,
+            points: None,
         });
         let after = terrain(&root, &draft).unwrap();
         assert_eq!(before.heights.len(), after.heights.len());
@@ -474,6 +720,7 @@ mod resource_tests {
             y: 0.,
             radius: 256.,
             strength: 40000.,
+            points: None,
         });
         let maps = resources(&draft, &terrain_of(&draft)).unwrap();
         assert!(maps["radiation"].iter().any(|value| *value == 40000));
@@ -782,7 +1029,7 @@ pub(super) fn raw_per_meter(draft: &Draft) -> f64 {
 /// Native normalized sample heights; source algorithm parameters remain independent.
 pub(super) fn native_base(root: &std::path::Path, draft: &Draft) -> Result<Terrain,String> {
     let (width,height)=dims(draft)?;
-    let source=if draft.generation.mode == "grayscale" {
+    let source=if matches!(draft.generation.mode.as_str(), "grayscale" | "baked") {
         let bytes=std::fs::read(crate::mod_flow::safe_path(root,&draft.generation.asset)?).map_err(|e|e.to_string())?;
         sc_map::native_height::import(&bytes,draft.side_meters,draft.sea_level)?
     } else if draft.generation.mode == "noise" {
@@ -798,6 +1045,9 @@ pub(super) fn native_base(root: &std::path::Path, draft: &Draft) -> Result<Terra
     } else {return Err("mapEditor.terrainRequired".into());};
     // Calibrate the actual 8 m output grid, so downsampling cannot lose the configured peak.
     let mut heights=resample(&source,width,height);
-    if let Some(maximum)=draft.generation.max_elevation {sc_map::native_height::fit_maximum(&mut heights,maximum)?;}
+    // A baked field already contains the fitted peak and must round-trip unchanged.
+    if draft.generation.mode != "baked" {
+        if let Some(maximum)=draft.generation.max_elevation {sc_map::native_height::fit_maximum(&mut heights,maximum)?;}
+    }
     Ok(Terrain {side:width,side_meters:draft.side_meters,sea_level:draft.sea_level,heights})
 }
