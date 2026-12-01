@@ -12,6 +12,8 @@ export interface EditorRoute {
   id: string;
   kind: string;
   vertices: [number, number, number][];
+  /** Authored points when `vertices` was resampled for grading/smoothing. */
+  controls?: [number, number, number][];
   spans?: EditorRouteSpan[];
 }
 // Verified Half Coast native path entries. Unresolved road types stay control paths.
@@ -92,7 +94,11 @@ export function createEditorRoutes(
   group.name = "editor-route-network";
   group.add(createNativeRoads(editorRoadData(data, routes), pixels, height));
   for (const route of routes) {
-    const points = route.vertices.map(
+    // The preview resamples smoothed/graded routes. Control paths (water, air,
+    // missing appearance) must follow the points the author placed, not every
+    // generated sample: a marker per sample overlaps into a solid tube.
+    const controls = route.controls ?? route.vertices;
+    const points = controls.map(
       ([x, y, z]) => new THREE.Vector3(x, z + 2, y),
     );
     // Loaded road appearances use native geometry; water/air/unresolved types

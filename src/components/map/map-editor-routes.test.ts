@@ -99,6 +99,37 @@ describe("authored map routes", () => {
       true,
     );
   });
+  it("draws control paths through the authored points, not every resampled vertex", () => {
+    // A smoothed 3-point shore lane arrives resampled to many vertices.
+    const sampled = Array.from(
+      { length: 61 },
+      (_, i) => [i * 10, 200, -863] as [number, number, number],
+    );
+    const routes = [
+      {
+        id: "shore",
+        kind: "shore",
+        vertices: sampled,
+        controls: [
+          [0, 200, -863],
+          [300, 260, -863],
+          [600, 200, -863],
+        ] as [number, number, number][],
+      },
+    ];
+    const group = createEditorRoutes(data, routes, {}, () => -870);
+    const routeGroup = group.children.find((child) =>
+      child.name.startsWith("editor-route-"),
+    )!;
+    const line = routeGroup.children.find(
+      (child) => child instanceof THREE.Line,
+    ) as THREE.Line;
+    expect(line.geometry.getAttribute("position").count).toBe(3);
+    const markers = routeGroup.children.filter(
+      (child) => child instanceof THREE.Mesh,
+    );
+    expect(markers).toHaveLength(3);
+  });
   it("renders native highway ribbons using original texture and UVs", () => {
     const scene = {
       ...data,

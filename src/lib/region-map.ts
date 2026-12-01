@@ -112,6 +112,8 @@ export interface Region3DData {
     id: string;
     kind: string;
     vertices: [number, number, number][];
+    /** Authored points before the route was resampled for grading/smoothing. */
+    controls?: [number, number, number][];
     spans?: {
       entryId: number;
       vertices: [number, number, number][];

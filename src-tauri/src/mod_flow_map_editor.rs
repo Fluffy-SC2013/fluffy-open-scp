@@ -592,7 +592,16 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         let spans_json: Vec<Value> = compiled_routes
             .iter()
             .map(|c| {
-                json!({
+                // Compiled routes may be resampled (smooth lanes, graded roads). Keep the
+                // authored control points so the editor draws the polyline between the
+                // points the map author placed, not one marker per generated sample.
+                let controls = d
+                    .routes
+                    .iter()
+                    .find(|r| r.id == c.route.id)
+                    .filter(|r| r.vertices != c.route.vertices)
+                    .map(|r| r.vertices.clone());
+                let mut entry = json!({
                     "id": c.route.id,
                     "kind": c.route.kind,
                     "vertices": c.route.vertices,
@@ -600,7 +609,11 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
                         "entryId": s.entry_id,
                         "vertices": s.vertices,
                     })).collect::<Vec<_>>(),
-                })
+                });
+                if let Some(controls) = controls {
+                    entry["controls"] = json!(controls);
+                }
+                entry
             })
             .collect();
         (resolved, spans_json)
@@ -808,6 +821,32 @@ mod tests {
         assert!(preview(&root, &json!({"draft":draft})).is_ok());
         draft.cities[0].x = 90000.;
         assert!(validate(&draft).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn preview_keeps_authored_control_points_for_resampled_water_routes() {
+        let root = project();
+        let mut draft = defaults(523);
+        draft.routes.push(Route {
+            smooth: Some(true),
+            id: "shore".into(),
+            kind: "shore".into(),
+            snap_to_ground: None,
+            vertices: vec![
+                [-1000., 1000., -863.],
+                [-500., 1500., -863.],
+                [0., 1000., -863.],
+            ],
+        });
+        let rendered = preview(&root, &json!({"draft":draft})).unwrap();
+        let shore = rendered["resolvedRouteSpans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|route| route["kind"] == "shore")
+            .unwrap();
+        assert_eq!(shore["controls"].as_array().unwrap().len(), 3);
+        assert!(shore["vertices"].as_array().unwrap().len() > 3);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
