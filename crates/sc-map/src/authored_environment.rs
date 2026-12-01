@@ -17,6 +17,18 @@ pub fn sea_level(map: &[u8], sea: f32) -> Result<Vec<u8>,String> {
     row.data=props.encode_canonical().map_err(|e|e.to_string())?;
     let decoded=PropertyFile::parse(&row.data).map_err(|e|e.to_string())?;
     if decoded.values!=props.values {return Err("Authored sea property readback failed".into());}
+    if let Some(meta_row)=rows.iter_mut().find(|r|r.id.type_id==0x4529f96f && r.id.instance==0x4529f96f) {
+        if let Ok(mut meta)=serde_json::from_slice::<serde_json::Value>(&meta_row.data) {
+            if let Some(cities)=meta.pointer_mut("/map/cities").and_then(serde_json::Value::as_array_mut) {
+                for city in cities {
+                    if city.is_object() {
+                        city["z"]=serde_json::json!(sea);
+                    }
+                }
+                meta_row.data=serde_json::to_vec(&meta).map_err(|e|e.to_string())?;
+            }
+        }
+    }
     let out=crate::half_coast::write_overlay(&rows.into_iter().map(|r|OverlayEntry::new(r.id,r.data)).collect::<Vec<_>>())?;
     let check=dbpf::memory::entries(&out).map_err(|e|e.to_string())?;
     let descriptor=check.iter().find(|r|r.id.type_id==0x00b1b104 && r.id.group==0x6bec5dff && r.id.instance==0x51e7a18d).ok_or("Sea readback descriptor missing")?;

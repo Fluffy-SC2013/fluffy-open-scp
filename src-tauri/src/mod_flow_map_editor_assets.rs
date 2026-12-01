@@ -53,7 +53,18 @@ pub(super) fn load(payload: &Value) -> Result<Value, String> {
     let app = dbpf::Package::open(path("app", "SimCity_App.package")).ok();
     let ep1 = dbpf::Package::open(path("ep1", "SimCityDataEP1.package")).ok();
     let textures: Vec<_> = [graphics.as_ref(), app.as_ref(), ep1.as_ref()].into_iter().flatten().collect();
-    let roads = sc_properties::map_assets::road_assets(&game, &textures, &[0x017a430a, 0x7b7a0394]);
+    let roads = sc_properties::map_assets::road_assets(
+        &game,
+        &textures,
+        &[
+            0x017a_430a,
+            0x4cb8_f48e,
+            0xf77c_acd0,
+            0x7b7a_0394,
+            0x6f14_0e38,
+            0xc24e_2ff4,
+        ],
+    );
     let terrain = app.as_ref().map(sc_properties::region_3d::terrain_detail_pngs).unwrap_or_default();
     let forest = graphics.as_ref().map(sc_properties::map_assets::forest_models).unwrap_or_default();
     let foam = app.as_ref().and_then(crate::map_panel::water_foam_png);
@@ -101,7 +112,14 @@ mod tests {
         let directory = std::env::var("OPENSCP_MAP_APPEARANCE_SOURCE").unwrap();
         let result = load(&json!({"directory":directory})).unwrap();
         let assets = &result["roadAssets"];
-        for id in [0x017a430au32, 0x7b7a0394] {
+        for id in [
+            0x017a430au32,
+            0x4cb8f48e,
+            0xf77cacd0,
+            0x7b7a0394,
+            0x6f140e38,
+            0xc24e2ff4,
+        ] {
             let key = id.to_string();
             assert!(assets["ribbons"][&key].as_array().is_some_and(|v|!v.is_empty()) || assets["sweeps"][&key].as_array().is_some_and(|v|!v.is_empty()));
         }

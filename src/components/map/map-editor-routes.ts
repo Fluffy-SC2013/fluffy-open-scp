@@ -3,10 +3,16 @@ import { buildPathLine, buildUnitObject } from "@/render/exec/three/overlays";
 import type { Region3DData, StateSource } from "@/lib/region-map";
 import { createNativeRoads } from "./map-native-roads";
 
+export interface EditorRouteSpan {
+  entryId: number;
+  vertices: [number, number, number][];
+}
+
 export interface EditorRoute {
   id: string;
   kind: string;
   vertices: [number, number, number][];
+  spans?: EditorRouteSpan[];
 }
 // Verified Half Coast native path entries. Unresolved road types stay control paths.
 export const routeEntries: Record<string, number> = {
@@ -14,27 +20,49 @@ export const routeEntries: Record<string, number> = {
   rail: 0x7b7a0394,
 };
 
+function hasNativeAppearance(
+  data: Region3DData,
+  pixels: Record<string, ImageData>,
+  entryId: number | undefined,
+): boolean {
+  if (!entryId) return false;
+  return Boolean(
+    data.roadAssets?.ribbons[entryId]?.some(
+      (ribbon) => pixels[ribbon.texture],
+    ) ||
+      data.roadAssets?.sweeps[entryId]?.some(
+        (sweep) => pixels[`model:${sweep.model}`],
+      ),
+  );
+}
+
 export function editorRoadData(
   data: Region3DData,
   routes: EditorRoute[],
 ): Region3DData {
   const curves: StateSource["curves"] = [];
   for (const [path, route] of routes.entries()) {
-    const entryId = routeEntries[route.kind];
-    if (!entryId) continue;
-    for (let i = 1; i < route.vertices.length; i++) {
-      const a = route.vertices[i - 1]!,
-        b = route.vertices[i]!;
-      const mix = (t: number): [number, number, number] => [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-      ];
-      curves.push({
-        entryId,
-        path,
-        controls: [[...a], mix(1 / 3), mix(2 / 3), [...b]],
-      });
+    const spans =
+      route.spans && route.spans.length > 0
+        ? route.spans
+        : routeEntries[route.kind]
+          ? [{ entryId: routeEntries[route.kind]!, vertices: route.vertices }]
+          : [];
+    for (const span of spans) {
+      for (let i = 1; i < span.vertices.length; i++) {
+        const a = span.vertices[i - 1]!,
+          b = span.vertices[i]!;
+        const mix = (t: number): [number, number, number] => [
+          a[0] + (b[0] - a[0]) * t,
+          a[1] + (b[1] - a[1]) * t,
+          a[2] + (b[2] - a[2]) * t,
+        ];
+        curves.push({
+          entryId: span.entryId,
+          path,
+          controls: [[...a], mix(1 / 3), mix(2 / 3), [...b]],
+        });
+      }
     }
   }
   return {
@@ -61,15 +89,13 @@ export function createEditorRoutes(
     );
     // Loaded road appearances use native geometry; water/air/unresolved types
     // remain explicit control paths rather than painted roads.
-    const appearance = routeEntries[route.kind];
+    const entryIds =
+      route.spans && route.spans.length > 0
+        ? route.spans.map((s) => s.entryId)
+        : [routeEntries[route.kind]];
     if (
-      appearance &&
-      (data.roadAssets?.ribbons[appearance]?.some(
-        (ribbon) => pixels[ribbon.texture],
-      ) ||
-        data.roadAssets?.sweeps[appearance]?.some(
-          (sweep) => pixels[`model:${sweep.model}`],
-        ))
+      entryIds.length > 0 &&
+      entryIds.every((id) => hasNativeAppearance(data, pixels, id))
     )
       continue;
     const routeGroup = new THREE.Group();

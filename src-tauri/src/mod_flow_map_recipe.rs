@@ -146,14 +146,16 @@ pub(super) fn build_draft(
         language: language(&schema.config)?,
     };
     let mut heights = super::map_editor_terrain::height_field(root, &draft)?;
+    super::map_editor_terrain::apply_coastal_freeboard(&draft, &mut heights)?;
     let mut draft = draft;
-    draft.routes = super::map_ground_routes::resolve(&draft, &heights)?;
-    super::map_ground_routes::roadbed(&draft, &draft.routes, &mut heights);
+    let mut compiled_routes = super::map_ground_routes::compile(&draft, &heights)?;
+    super::map_ground_routes::roadbed_compiled(&draft, &mut compiled_routes, &mut heights);
+    let mut routes = super::map_ground_routes::transport_routes(&draft, &compiled_routes)?;
+    draft.routes = compiled_routes.into_iter().map(|c| c.route).collect();
     let mut compiled = super::map_editor_terrain::terrain_from_field(&draft, heights)?;
     compiled.highway = super::map_editor_terrain::highway(&draft)?;
     let resources = super::map_editor_terrain::resources(&draft, &compiled)?;
-    let mut routes = super::map_editor_terrain::routes(&draft)?;
-    routes.sort_by_key(|r| r.entry_id != 0x017a430a);
+    routes.sort_by_key(|r| !sc_map::transport::is_highway_entry(r.entry_id));
     sc_map::shore_junction::join_shore(&mut routes);
     let city = super::map_editor_terrain::connected_city(&draft)?;
     let maps: std::collections::BTreeMap<u32, Vec<i32>> = resources
