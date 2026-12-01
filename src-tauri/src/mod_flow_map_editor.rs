@@ -703,7 +703,9 @@ pub(super) fn import_height(root: &Path, payload: &Value) -> Result<Value, Strin
         return Err("mapEditor.invalidDraft".into());
     }
     let bytes = std::fs::read(source).map_err(|e| e.to_string())?;
-    sc_map::native_height::import(&bytes, 8192., -870.)?;
+    let terrain = sc_map::native_height::import(&bytes, 8192., -870.)?;
+    let peak = terrain.heights.iter().copied().max().unwrap_or(0);
+    let minimum = terrain.heights.iter().copied().min().unwrap_or(0);
     let hash = digest(&bytes);
     let asset = format!("assets/maps/heightmaps/{}.{}", &hash[..24], extension);
     let target = safe_path(root, &asset)?;
@@ -716,7 +718,11 @@ pub(super) fn import_height(root: &Path, payload: &Value) -> Result<Value, Strin
     } else {
         crate::atomic_fs::write_atomic(&target, &bytes, false).map_err(|e| e.to_string())?;
     }
-    Ok(json!({"asset":asset}))
+    Ok(json!({
+        "asset":asset,
+        "peakMeters": sc_map::native_height::world(peak),
+        "minimumMeters": sc_map::native_height::world(minimum),
+    }))
 }
 
 #[cfg(test)]
@@ -1146,6 +1152,20 @@ mod tests {
             draft["generation"]["base"] = json!(base);
             assert_eq!(preview(&root, &json!({"draft":draft})).is_ok(), valid);
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn import_reports_the_native_peak_for_default_placement() {
+        let root = project();
+        let input = root.join("peak.png");
+        let mut image = image::GrayImage::new(2, 2);
+        image.put_pixel(0, 0, image::Luma([128]));
+        image.save(&input).unwrap();
+        let imported = import_height(&root, &json!({"path": input})).unwrap();
+        let peak = imported["peakMeters"].as_f64().unwrap();
+        assert!((peak - 4.0).abs() < 0.1, "{peak}");
+        let minimum = imported["minimumMeters"].as_f64().unwrap();
+        assert!((minimum + 1024.0).abs() < 0.1, "{minimum}");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -188,6 +188,12 @@ function number(event: Event) {
           </button>
         </div>
       </div>
+      <p
+        v-if="draft.generation.mode === 'grayscale'"
+        class="mapui-hint mapui-span"
+      >
+        {{ t("mapEditor.importNormalizedHint") }}
+      </p>
     </fieldset>
     <MapNoiseParameters
       v-if="draft.generation.mode === 'noise' && draft.generation.noise"

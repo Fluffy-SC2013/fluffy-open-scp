@@ -176,6 +176,29 @@ export function setSeaLevel(draft: MapDraft, seaLevel: number) {
         routeVertexHeight(route.kind, seaLevel),
       ]);
 }
+/** Stock-like placement for a fresh grayscale import. */
+export const IMPORT_PEAK_METERS = 200;
+export const IMPORT_RELIEF_SCALE = 6;
+/**
+ * A raw grayscale often occupies only the bottom of the native -1024..1024 band,
+ * which leaves a thin map slab and no room to dig. Lift a low import until its peak
+ * reaches the stock band, move the sea surface with it so the coastline is unchanged,
+ * and deepen the water body. Tall imports are left alone.
+ */
+export function normalizeImportedTerrain(
+  draft: MapDraft,
+  peakMeters: number,
+): MapDraft {
+  if (!Number.isFinite(peakMeters)) return draft;
+  const next = clone(draft);
+  const previous = next.generation.offset ?? 0;
+  const offset = Math.max(0, Math.round(IMPORT_PEAK_METERS - peakMeters));
+  next.generation.offset = offset;
+  if (offset > 0) next.generation.reliefScale = IMPORT_RELIEF_SCALE;
+  if (offset !== previous)
+    setSeaLevel(next, next.seaLevel + offset - previous);
+  return next;
+}
 /** A new lane is empty: every control point is placed by the author on their own terrain. */
 export function appendRoute(draft: MapDraft, kind: RouteKind): MapRoute {
   let index = 1;

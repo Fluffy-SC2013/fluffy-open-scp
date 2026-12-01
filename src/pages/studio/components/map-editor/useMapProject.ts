@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Region3DData } from "@/lib/region-map";
 import {
   clone,
+  normalizeImportedTerrain,
   type MapDraft,
   type MapProjectState,
   type MapRecipe,
@@ -139,13 +140,21 @@ export function useMapProject(project: Ref<string>) {
   async function importHeight(path: string) {
     const token = generation;
     try {
-      const result = await action<{ asset: string }>("map-editor-import", {
+      const result = await action<{
+        asset: string;
+        peakMeters?: number;
+      }>("map-editor-import", {
         path,
       });
       if (token === generation && draft.value) {
-        draft.value.generation.asset = result.asset;
-        draft.value.generation.mode = "grayscale";
-        draft.value.generation.nativeHeights = true;
+        const next = clone(draft.value);
+        next.generation.asset = result.asset;
+        next.generation.mode = "grayscale";
+        next.generation.nativeHeights = true;
+        draft.value =
+          result.peakMeters == null
+            ? next
+            : normalizeImportedTerrain(next, result.peakMeters);
       }
     } catch (cause) {
       if (token === generation) error.value = flowErrorMessage(cause);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   appendRoute,
   clone,
+  normalizeImportedTerrain,
   routeVertexHeight,
   setSeaLevel,
   type MapDraft,
@@ -128,4 +129,31 @@ it("new road and rail lanes opt into ground snapping without rewriting existing 
     expect(appendRoute(doc, kind).snapToGround).toBe(true);
   expect(appendRoute(doc, "shipping").snapToGround).toBe(false);
   expect(doc.routes.slice(0, original.length)).toEqual(original);
+});
+
+describe("fresh grayscale imports get a stock-like vertical envelope", () => {
+  it("lifts a low import, moves the sea with it and deepens the water", () => {
+    const before = draft();
+    before.seaLevel = -1000;
+    before.routes[1]!.vertices = before.routes[1]!.vertices.map(
+      ([x, y]) => [x, y, -993],
+    );
+    const next = normalizeImportedTerrain(before, -680);
+    expect(next.generation.offset).toBe(880);
+    expect(next.generation.reliefScale).toBe(6);
+    expect(next.seaLevel).toBe(-120);
+    // Ship lanes stay 7 m above the moved surface.
+    expect(next.routes[1]!.vertices.map((point) => point[2])).toEqual([
+      -113, -113,
+    ]);
+    // Land, rail and air lanes keep their authored heights.
+    expect(next.routes[0]).toEqual(before.routes[0]);
+    expect(next.routes[3]).toEqual(before.routes[3]);
+  });
+  it("leaves an import that already reaches the stock band alone", () => {
+    const next = normalizeImportedTerrain(draft(), 900);
+    expect(next.generation.offset).toBe(0);
+    expect(next.generation.reliefScale).toBeUndefined();
+    expect(next.seaLevel).toBe(-870);
+  });
 });

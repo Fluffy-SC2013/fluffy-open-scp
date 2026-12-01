@@ -152,6 +152,8 @@ export const mapEditorZh = {
   readOnly: "只读 JSON",
   coastRecipe: "半水湾已验证配方",
   grayAsset: "灰度图依赖",
+  importNormalizedHint:
+    "导入低起伏灰度图时自动把地形峰值抬到 +200 米、海平面同步上移，并把水下深度设为 6 倍，使新图默认具备原版的岩体厚度和足够水深；高度足够的灰度图不会被压低。导入后仍可在地图尺寸页微调。",
   noFile: "未选择文件",
   diagnostics: "构建诊断",
   refreshTree: "刷新文件树",
@@ -350,6 +352,8 @@ export const mapEditorEn = {
   readOnly: "Read-only JSON",
   coastRecipe: "Verified Half Coast recipe",
   grayAsset: "Grayscale dependency",
+  importNormalizedHint:
+    "A low-relief import is lifted so its peak reaches +200 m, the sea level moves with it and the underwater depth defaults to 6x, giving a new map stock-like slab thickness and water depth. Taller imports are left alone. Both stay adjustable on the Map size tab.",
   noFile: "No file selected",
   diagnostics: "Build diagnostics",
   refreshTree: "Refresh files",
