@@ -92,8 +92,10 @@ pub(crate) fn height_field(
         }
     }
     apply_strokes(&mut heights, draft, width, height)?;
-    apply_relief_scale(&mut heights, draft);
+    // Raise the whole landscape before reading the water depth, so a paired
+    // sea-level change keeps the same coastline while the slab gets thicker.
     apply_offset(&mut heights, draft);
+    apply_relief_scale(&mut heights, draft);
     if let Some(maximum) = draft.generation.max_elevation {
         sc_map::native_height::clamp_maximum(&mut heights, maximum)?;
     }

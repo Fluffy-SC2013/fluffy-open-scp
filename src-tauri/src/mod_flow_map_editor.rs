@@ -582,8 +582,8 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
             }
         }
     }
-    super::map_editor_terrain::apply_relief_scale(&mut terrain.heights, &d);
     super::map_editor_terrain::apply_offset(&mut terrain.heights, &d);
+    super::map_editor_terrain::apply_relief_scale(&mut terrain.heights, &d);
     if let Some(maximum)=d.generation.max_elevation {
         sc_map::native_height::clamp_maximum(&mut terrain.heights,maximum)?;
     }

@@ -96,7 +96,7 @@ export const mapEditorZh = {
     "海平面只升降水面，不改变地形高度；调低会露出更多陆地，调到地形最低点以下就没有水面。船只航线（主航道、近岸水路）自动贴合新水面。",
   terrainOffset: "地形整体升降（米）",
   terrainOffsetHint:
-    "把整张地形统一抬高或压低，海平面保持不动。用于灰度图整体偏低、只想让陆地露出水面的情况；保存并继续绘制高程笔刷时，偏移会并入烘焙高度图并清零。",
+    "把整张地形统一抬高或压低，海平面保持不动。灰度图整张偏低时，把这里和海平面同时加同一个值，可以整体抬高地图而不改变海岸线和相对山高，同时让地图四周的岩体更厚、可向下挖掘的空间更大。保存并继续绘制高程笔刷时，偏移会并入烘焙高度图并清零。",
   reliefScale: "水下深度倍数",
   reliefScaleHint:
     "只放大或压缩海平面以下的地形：海底更深、浅水泡沫消失，陆地高度完全不变。海平面与海岸线保持不动。",
@@ -292,7 +292,7 @@ export const mapEditorEn = {
     "The sea level only raises or lowers the water surface; a lower level exposes more land, and below the lowest terrain there is no water at all. Ship lanes (shipping lanes and nearshore waterways) follow the new surface.",
   terrainOffset: "Terrain offset (m)",
   terrainOffsetHint:
-    "Lifts or lowers the whole terrain while the sea surface stays put. Use it when a grayscale import sits too low and only the land should emerge. On a save that bakes height strokes, the offset is folded into the baked heightmap and reset.",
+    "Lifts or lowers the whole terrain while the sea surface stays put. When a grayscale map sits too low, add the same value here and to the sea level: the landscape rises as a whole without moving the coastline or the mountains' height above water, and the map slab becomes thicker with more room to dig down. On a save that bakes height strokes, the offset is folded into the baked heightmap and reset.",
   reliefScale: "Underwater depth scale",
   reliefScaleHint:
     "Scales only the terrain below the sea surface: the seabed deepens and shallow-water foam clears, while land heights stay exactly as authored. Sea level and coastlines do not move.",
