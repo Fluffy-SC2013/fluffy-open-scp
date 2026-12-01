@@ -461,16 +461,20 @@ useEventListener(window, "beforeunload", (event) => {
           v-else-if="draft?.generation.mode === 'empty'"
           class="map-empty"
         >
-          <div class="mapui-panel map-empty-card">
-            <FIcon name="Map" :size="32" aria-label="" />
+          <div class="map-empty-card">
+            <span class="map-empty-icon"
+              ><FIcon name="Map" :size="22" aria-label=""
+            /></span>
             <h2>{{ t("mapEditor.emptyTitle") }}</h2>
             <p class="mapui-hint">{{ t("mapEditor.emptyHint") }}</p>
             <button
               type="button"
-              class="mapui-button mapui-button-primary"
+              class="mapui-button mapui-button-primary map-empty-action"
               @click="openGeneration"
             >
-              {{ t("mapEditor.openGeneration") }}
+              <FIcon name="SlidersHorizontal" :size="14" aria-label="" />{{
+                t("mapEditor.openGeneration")
+              }}
             </button>
           </div>
         </section>
@@ -503,27 +507,31 @@ useEventListener(window, "beforeunload", (event) => {
             @resource-stroke="stampMany"
           >
             <template #toolbar>
-              <label class="mapui-field preview-resource">
-                <span>{{ t("mapEditor.resourcePreview") }}</span>
+              <div class="preview-tools" role="group">
+                <span class="preview-tools-label">{{
+                  t("mapEditor.resourcePreview")
+                }}</span>
                 <FSelect
+                  class="preview-tools-select"
                   :model-value="previewResource ?? ''"
                   :options="resourcePreviewOptions"
                   :aria-label="t('mapEditor.resourcePreview')"
                   @update:model-value="previewResource = $event || null"
                 />
-              </label>
-              <button
-                type="button"
-                class="mapui-button"
-                :disabled="!draft?.strokes.length || busy"
-                :title="t('mapEditor.undo')"
-                :aria-label="t('mapEditor.undo')"
-                @click="undo"
-              >
-                <FIcon name="Undo2" :size="14" aria-label="" />{{
-                  t("mapEditor.undo")
-                }}
-              </button>
+                <span class="preview-tools-divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  class="preview-tools-action"
+                  :disabled="!draft?.strokes.length || busy"
+                  :title="t('mapEditor.undo')"
+                  :aria-label="t('mapEditor.undo')"
+                  @click="undo"
+                >
+                  <FIcon name="Undo2" :size="14" aria-label="" />{{
+                    t("mapEditor.undo")
+                  }}
+                </button>
+              </div>
             </template>
           </MapViewer3D>
           <div v-if="!preview && !error" class="preview-loading" role="status">
@@ -582,17 +590,45 @@ useEventListener(window, "beforeunload", (event) => {
   display: grid;
   place-items: center;
   flex: 1;
-  padding: 24px;
+  padding: 32px;
+  background: radial-gradient(
+    ellipse 60% 55% at 50% 45%,
+    color-mix(in srgb, var(--primary) 7%, transparent),
+    transparent 72%
+  );
 }
 .map-empty-card {
-  max-width: 440px;
+  width: min(100%, 420px);
   display: grid;
-  gap: 16px;
-  padding: 28px;
+  justify-items: center;
+  gap: 10px;
+  padding: 30px 28px;
+  text-align: center;
+  border: 1px dashed color-mix(in srgb, var(--border) 85%, var(--foreground));
+  border-radius: calc(var(--radius-sm) + 4px);
+  background: color-mix(in srgb, var(--surface-elevated) 88%, transparent);
+}
+.map-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 2px;
+  border-radius: calc(var(--radius-sm) + 4px);
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
 }
 .map-empty-card h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.map-empty-card p {
+  max-width: 30ch;
+  margin: 0 auto;
+}
+.map-empty-action {
+  margin-top: 6px;
 }
 
 .map-workbench {
@@ -631,12 +667,62 @@ useEventListener(window, "beforeunload", (event) => {
 .map-toolbar-actions {
   flex-shrink: 0;
 }
-.preview-resource {
+.preview-tools {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  height: 26px;
+  padding: 0 2px 0 8px;
+}
+.preview-tools-label {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.preview-tools-select {
+  width: 120px;
+}
+.preview-tools-select :deep(.f-select-anchor) {
+  width: 100%;
+}
+.preview-tools-select :deep(.f-select) {
+  min-height: 26px;
+  height: 26px;
+  padding-inline: 8px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 11px;
+}
+.preview-tools-select :deep(.f-select:hover:not(:disabled)) {
+  background: var(--surface-hover);
+}
+.preview-tools-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+.preview-tools-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
   font-size: 11px;
   white-space: nowrap;
+  cursor: pointer;
+}
+.preview-tools-action:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+.preview-tools-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 .map-error {
   font-size: 12px;

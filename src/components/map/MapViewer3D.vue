@@ -984,17 +984,24 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-sm) + 2px);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.22);
+  backdrop-filter: blur(10px);
 }
 .reset-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
-  border: 1px solid var(--border);
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
 }
