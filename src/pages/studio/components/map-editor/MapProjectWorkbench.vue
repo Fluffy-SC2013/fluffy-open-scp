@@ -590,6 +590,10 @@ useEventListener(window, "beforeunload", (event) => {
   display: grid;
   place-items: center;
   flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
   padding: 32px;
   background: radial-gradient(
     ellipse 60% 55% at 50% 45%,
