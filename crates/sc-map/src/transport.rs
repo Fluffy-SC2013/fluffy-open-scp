@@ -2,7 +2,35 @@
 //! Preserves shared vertices, tangent order and closed incidence rings.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-#[derive(Debug, Serialize, Deserialize)]
+
+pub const HIGHWAY_GROUND: u32 = 0x017a_430a;
+pub const HIGHWAY_BRIDGE: u32 = 0x4cb8_f48e;
+pub const HIGHWAY_TUNNEL: u32 = 0xf77c_acd0;
+
+pub const RAIL_GROUND: u32 = 0x7b7a_0394;
+pub const RAIL_BRIDGE: u32 = 0x6f14_0e38;
+pub const RAIL_TRESTLE: u32 = 0x5509_dda9;
+pub const RAIL_TUNNEL: u32 = 0xc24e_2ff4;
+
+pub const SHIPPING_MAIN: u32 = 0xf2c4_6aa3;
+pub const SHIPPING_SHORE: u32 = 0x04f9_0ccd;
+
+pub const fn is_highway_entry(entry_id: u32) -> bool {
+    matches!(entry_id, HIGHWAY_GROUND | HIGHWAY_BRIDGE | HIGHWAY_TUNNEL)
+}
+
+pub const fn is_rail_entry(entry_id: u32) -> bool {
+    matches!(
+        entry_id,
+        RAIL_GROUND | RAIL_BRIDGE | RAIL_TRESTLE | RAIL_TUNNEL
+    )
+}
+
+pub const fn is_ground_entry(entry_id: u32) -> bool {
+    matches!(entry_id, HIGHWAY_GROUND | RAIL_GROUND)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Route {
     /// Explicit native entry ID: road/rail/water/air assets are resolved by caller.

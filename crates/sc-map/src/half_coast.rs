@@ -136,7 +136,9 @@ pub fn build(sources: &RetailSources<'_>, spec: CoastalRegionSpec) -> Result<Bui
 /// Rail and water transport are advertised on the map card only when the map
 /// carries them; a map with no rail route must not claim rail support.
 pub fn transport_flags(routes: &[Route]) -> (bool, bool) {
-    let rail = routes.iter().any(|route| route.entry_id == 0x7b7a_0394);
+    let rail = routes
+        .iter()
+        .any(|route| crate::transport::is_rail_entry(route.entry_id));
     let shipping = routes
         .iter()
         .any(|route| [0xf2c4_6aa3, 0x04f9_0ccd].contains(&route.entry_id));
@@ -218,7 +220,7 @@ pub fn overlay(
 pub fn authored_region_highways(map:&[u8], routes:&[Route])->Result<Vec<u8>,String>{
     let mut rows=dbpf::memory::entries(map).map_err(|e|e.to_string())?;
     let row=rows.iter_mut().find(|r|r.id==id(0x08068aed,0x77fa899e,0x7439cb9c)).ok_or("Missing region path table")?;
-    let roads:Vec<_>=routes.iter().filter(|r|r.entry_id==0x017a430a).map(|r|Route{entry_id:r.entry_id,vertices:r.vertices.clone()}).collect();
+    let roads:Vec<_>=routes.iter().filter(|r|crate::transport::is_highway_entry(r.entry_id)).map(|r|Route{entry_id:r.entry_id,vertices:r.vertices.clone()}).collect();
     let encoded=encode_paths(&roads)?;
     let raw=sc_properties::region_state::authoring::replace_region_paths(&unpack(&row.data)?,&encoded)?;
     let decoded=sc_properties::region_state::read_state(&raw)?;

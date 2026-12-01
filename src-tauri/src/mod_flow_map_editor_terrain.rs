@@ -35,7 +35,7 @@ pub(crate) fn height_field(
     draft: &Draft,
 ) -> Result<Vec<u16>, String> {
     let (width, height) = dims(draft)?;
-    let mut field = if draft.generation.native_heights && draft.generation.mode != "coastal" {
+    let field = if draft.generation.native_heights && draft.generation.mode != "coastal" {
         native_base(root, draft)?
     } else { match draft.generation.mode.as_str() {
         "coastal" => {
@@ -85,9 +85,39 @@ pub(crate) fn height_field(
     let mut heights = resample(&field, width, height);
     if matches!(draft.generation.mode.as_str(), "noise" | "grayscale") {
         sc_map::plains::smooth_plains(&mut heights,width,raw_per_meter(draft));
+        if draft.generation.native_heights {
+            if let Some(maximum) = draft.generation.max_elevation {
+                sc_map::native_height::fit_maximum(&mut heights, maximum)?;
+            }
+        }
     }
     apply_strokes(&mut heights, draft, width, height)?;
     Ok(heights)
+}
+
+pub(crate) fn apply_coastal_freeboard(draft: &Draft, heights: &mut [u16]) -> Result<(), String> {
+    if draft.generation.mode == "coastal" && draft.strokes.is_empty() && draft.sea_level == -870.0 {
+        return Ok(());
+    }
+    let (width, _) = dims(draft)?;
+    let ceiling = if draft.generation.native_heights {
+        draft
+            .generation
+            .max_elevation
+            .map(sc_map::native_height::from_world)
+            .transpose()?
+    } else {
+        None
+    };
+    sc_map::plains::apply_coastal_freeboard(
+        heights,
+        width,
+        draft.side_meters,
+        draft.sea_level,
+        raw_per_meter(draft),
+        ceiling,
+    );
+    Ok(())
 }
 pub(crate) fn terrain(root: &std::path::Path, draft: &Draft) -> Result<CoastalRegion, String> {
     terrain_from_field(draft,height_field(root, draft)?)
@@ -109,18 +139,9 @@ pub(super) fn terrain_from_field(draft:&Draft, heights:Vec<u16>) -> Result<Coast
     })
 }
 
-/// Nearest-neighbour resample of a square source field to `width` × `height`.
+/// Smooth monotone-clamped bicubic / footprint resample of a square source field to `width` × `height`.
 fn resample(field: &Terrain, width: usize, height: usize) -> Vec<u16> {
-    if field.side == width && width == height {
-        return field.heights.clone();
-    }
-    (0..width * height)
-        .map(|i| {
-            let y = (i / width) * field.side / height;
-            let x = (i % width) * field.side / width;
-            field.heights[y.min(field.side - 1) * field.side + x.min(field.side - 1)]
-        })
-        .collect()
+    sc_map::plains::resample_heights(&field.heights, field.side, width, height)
 }
 
 /// Edge and interior brushes, on the 1024² build grid. The editor preview runs
@@ -597,6 +618,7 @@ pub(crate) fn connected_city(draft: &Draft) -> Result<CityPlacement, String> {
         let y = ((p[1] as f64 - city.y).abs() - height / 2.).abs();
         x.min(y)
     };
+    let mut highway_midpoint = None;
     for (kind, portal) in [("highway", 0xa70fd2ca), ("rail", 0xa30b4f58), ("shipping", 0xb9426eca)] {
         let ends = draft.routes.iter()
             .filter(|r| r.kind == kind && r.vertices.len() >= 2)
@@ -604,13 +626,17 @@ pub(crate) fn connected_city(draft: &Draft) -> Result<CityPlacement, String> {
                 let index = if reverse {r.vertices.len()-1} else {0};
                 (border_distance(r.vertices[index]), &r.vertices, reverse)
             }));
-        let Some((_, points, reverse)) = ends.min_by(|a,b| a.0.total_cmp(&b.0)) else {
+        let Some((edge_dist, points, reverse)) = ends.min_by(|a,b| a.0.total_cmp(&b.0)) else {
             placed.starters.retain(|(_, id, _)| *id != portal);
             continue;
         };
         let at = |i:usize| points[if reverse {points.len()-1-i} else {i}];
         let mut position = at(0);
-        let mut remaining = if kind == "highway" {64.0_f32} else {0.0};
+        let mut remaining = if kind == "highway" || (kind == "rail" && edge_dist < 16.0) {
+            64.0_f32
+        } else {
+            0.0
+        };
         for i in 1..points.len() {
             let next = at(i);
             let distance = (next[0]-position[0]).hypot(next[1]-position[1]);
@@ -621,9 +647,29 @@ pub(crate) fn connected_city(draft: &Draft) -> Result<CityPlacement, String> {
             remaining -= distance;
             position = next;
         }
+        if kind == "highway" && highway_midpoint.is_none() {
+            let mut cum = vec![0.0f32];
+            for w in points.windows(2) {
+                cum.push(cum.last().unwrap() + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+            }
+            let half_len = 0.5 * cum.last().copied().unwrap_or(0.0);
+            let j = cum.partition_point(|&d| d < half_len).clamp(1, points.len() - 1);
+            let seg = (cum[j] - cum[j - 1]).max(1e-5);
+            let t = ((half_len - cum[j - 1]) / seg).clamp(0.0, 1.0);
+            highway_midpoint = Some([
+                points[j - 1][0] + t * (points[j][0] - points[j - 1][0]),
+                points[j - 1][1] + t * (points[j][1] - points[j - 1][1]),
+            ]);
+        }
         let starter = placed.starters.iter_mut().find(|(_, id, _)| *id == portal)
             .ok_or("Missing transport starter")?;
         starter.2 = position;
+    }
+    if let Some([mx, my]) = highway_midpoint {
+        if let Some(tcc) = placed.starters.iter_mut().find(|(_, id, _)| *id == 0x4109a3cd) {
+            tcc.2[0] = mx;
+            tcc.2[1] = my;
+        }
     }
     Ok(placed)
 }

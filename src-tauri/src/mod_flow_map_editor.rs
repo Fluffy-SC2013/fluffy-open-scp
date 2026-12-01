@@ -534,10 +534,13 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     let resolved_routes = if generated || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
         let mut heights=super::map_editor_terrain::height_field(root,&d)?;
         let resolved=super::map_ground_routes::resolve(&d,&heights)?;
-        if resolved.iter().any(|r|r.kind=="highway" && r.snap_to_ground==Some(true)) {
+        let has_graded_route = resolved
+            .iter()
+            .any(|r| matches!(r.kind.as_str(), "highway" | "rail") && r.snap_to_ground == Some(true));
+        if has_graded_route {
             super::map_ground_routes::roadbed(&d,&resolved,&mut heights);
         }
-        if generated || resolved.iter().any(|r|r.kind=="highway" && r.snap_to_ground==Some(true)) {
+        if generated || has_graded_route {
             let width=(heights.len() as f64).sqrt() as usize;
             for (i,h) in terrain.heights.iter_mut().enumerate() {
                 *h=heights[(i/side*width/side)*width+i%side*width/side];
