@@ -896,14 +896,6 @@ pub(crate) fn roadbed_compiled(
     }
 }
 
-pub(super) fn roadbed(draft: &Draft, routes: &[Route], heights: &mut [u16]) {
-    let mut proxy = draft.clone();
-    proxy.routes = routes.to_vec();
-    if let Ok(mut compiled) = compile(draft, heights) {
-        roadbed_compiled(&proxy, &mut compiled, heights);
-    }
-}
-
 /// Convert compiled routes into native `EcoPathSet` v6 routes (`Ground`, `Bridge`, `Tunnel`),
 /// preventing unintended 3D vertex collisions across unrelated non-shore routes.
 pub(crate) fn transport_routes(

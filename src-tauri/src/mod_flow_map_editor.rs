@@ -531,14 +531,15 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         sc_map::native_height::clamp_maximum(&mut terrain.heights,maximum)?;
     }
     let generated = matches!(d.generation.mode.as_str(), "noise" | "grayscale");
-    let resolved_routes = if generated || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
+    let (resolved_routes, resolved_route_spans) = if generated || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
         let mut heights=super::map_editor_terrain::height_field(root,&d)?;
-        let resolved=super::map_ground_routes::resolve(&d,&heights)?;
+        let mut compiled_routes = super::map_ground_routes::compile(&d, &heights)?;
+        let resolved: Vec<Route> = compiled_routes.iter().map(|c| c.route.clone()).collect();
         let has_graded_route = resolved
             .iter()
             .any(|r| matches!(r.kind.as_str(), "highway" | "rail") && r.snap_to_ground == Some(true));
         if has_graded_route {
-            super::map_ground_routes::roadbed(&d,&resolved,&mut heights);
+            super::map_ground_routes::roadbed_compiled(&d, &mut compiled_routes, &mut heights);
         }
         if generated || has_graded_route {
             let width=(heights.len() as f64).sqrt() as usize;
@@ -546,8 +547,35 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
                 *h=heights[(i/side*width/side)*width+i%side*width/side];
             }
         }
-        resolved
-    } else { d.routes.clone() };
+        let spans_json: Vec<Value> = compiled_routes
+            .iter()
+            .map(|c| {
+                json!({
+                    "id": c.route.id,
+                    "kind": c.route.kind,
+                    "vertices": c.route.vertices,
+                    "spans": c.spans.iter().map(|s| json!({
+                        "entryId": s.entry_id,
+                        "vertices": s.vertices,
+                    })).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        (resolved, spans_json)
+    } else {
+        let spans_json: Vec<Value> = d
+            .routes
+            .iter()
+            .map(|r| {
+                json!({
+                    "id": r.id,
+                    "kind": r.kind,
+                    "vertices": r.vertices,
+                })
+            })
+            .collect();
+        (d.routes.clone(), spans_json)
+    };
     let resource_previews=super::map_editor_generation::apply(&d.resource_layers,&terrain,&mut maps)?;
     for s in d.strokes.iter().filter(|s| !["raise","lower","level","wind"].contains(&s.kind.as_str())) {
             let half = d.side_meters / 2.;
@@ -588,7 +616,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     }
     let resource_maps=maps.into_iter().map(|(kind,values)|json!({"id":match kind {"forest"=>0x1d52be3eu32,"coal"=>0xd779c976,"ore"=>0xd74af22b,"oil"=>0x76d10ff2,"soil"=>0x28f896a4,"windSpeed"=>0x5b9db0f3,"radiation"=>0x1d716f2e,"groundPollution"=>0xf69df1c6,_=>0x0f92dc56},"size":side,"values":values})).collect::<Vec<_>>();
     Ok(
-        json!({"resolvedRoutes":resolved_routes,"generationPreviews":{"terrain":terrain_preview,"resources":resource_previews},"windArrows":d.cities.iter().enumerate().map(|(i,c)|json!({"site":c.uid,"x":c.x,"y":c.y,"direction":wind_directions[i]})).collect::<Vec<_>>(),"size":side,"metersPerPixel":d.side_meters/side as f64,"originWorld":[-d.side_meters/2.,-d.side_meters/2.],"heightPngBase64":png(heights)?,"groundPngBase64":png(ground)?,"heightDiv":if d.generation.native_heights && d.generation.mode != "coastal" {sc_map::native_height::RAW_PER_METER}else{32.},"heightBias":-1024,"waterZ":d.sea_level,"desert":false,"displayName":null,"displayNameEn":null,"brushes":[],"plots":d.cities.iter().map(|c|json!({"uid":c.uid,"x":c.x,"y":c.y,"z":d.sea_level+24.,"size":c.extent().0.max(c.extent().1),"width":c.extent().0,"height":c.extent().1,"name":c.name_zh,"nameEn":c.name_en,"kind":"city"})).collect::<Vec<_>>(),"staticLayers":{"sources":[{"site":"editor","origin":[0,0],"bounds":[-d.side_meters/2.,-d.side_meters/2.,d.side_meters/2.,d.side_meters/2.],"maps":resource_maps,"curves":[]}],"template":"editor","cities":[]}}),
+        json!({"resolvedRoutes":resolved_routes,"resolvedRouteSpans":resolved_route_spans,"generationPreviews":{"terrain":terrain_preview,"resources":resource_previews},"windArrows":d.cities.iter().enumerate().map(|(i,c)|json!({"site":c.uid,"x":c.x,"y":c.y,"direction":wind_directions[i]})).collect::<Vec<_>>(),"size":side,"metersPerPixel":d.side_meters/side as f64,"originWorld":[-d.side_meters/2.,-d.side_meters/2.],"heightPngBase64":png(heights)?,"groundPngBase64":png(ground)?,"heightDiv":if d.generation.native_heights && d.generation.mode != "coastal" {sc_map::native_height::RAW_PER_METER}else{32.},"heightBias":-1024,"waterZ":d.sea_level,"desert":false,"displayName":null,"displayNameEn":null,"brushes":[],"plots":d.cities.iter().map(|c|json!({"uid":c.uid,"x":c.x,"y":c.y,"z":d.sea_level+24.,"size":c.extent().0.max(c.extent().1),"width":c.extent().0,"height":c.extent().1,"name":c.name_zh,"nameEn":c.name_en,"kind":"city"})).collect::<Vec<_>>(),"staticLayers":{"sources":[{"site":"editor","origin":[0,0],"bounds":[-d.side_meters/2.,-d.side_meters/2.,d.side_meters/2.,d.side_meters/2.],"maps":resource_maps,"curves":[]}],"template":"editor","cities":[]}}),
     )
 }
 

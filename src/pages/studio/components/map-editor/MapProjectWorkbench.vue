@@ -409,7 +409,7 @@ useEventListener(window, "beforeunload", (event) => {
             :show-water="layers.water"
             :show-roads="layers.roads"
             :show-vegetation="layers.vegetation"
-            :editor-routes="preview?.resolvedRoutes ?? draft?.routes"
+            :editor-routes="preview?.resolvedRouteSpans ?? preview?.resolvedRoutes ?? draft?.routes"
             :active-resource="activeResource"
             :resource-data="preview"
             :resource-brush-drag="!!brush && brush !== 'wind'"

@@ -91,4 +91,46 @@ describe("authored map routes", () => {
     expect(native.geometry.getAttribute("uv").count).toBeGreaterThan(4);
     expect(group.children).toHaveLength(1);
   });
+  it("maps compiled ground, bridge, and tunnel spans to their native EcoPath entries", () => {
+    const routes = [
+      {
+        id: "hw-1",
+        kind: "highway",
+        vertices: [
+          [-200, 0, -860],
+          [0, 0, -860],
+          [200, 0, -855],
+          [400, 0, -855],
+        ] as [number, number, number][],
+        spans: [
+          {
+            entryId: 0x017a430a,
+            vertices: [
+              [-200, 0, -860],
+              [0, 0, -860],
+            ] as [number, number, number][],
+          },
+          {
+            entryId: 0x4cb8f48e,
+            vertices: [
+              [0, 0, -860],
+              [200, 0, -855],
+            ] as [number, number, number][],
+          },
+          {
+            entryId: 0xf77cacd0,
+            vertices: [
+              [200, 0, -855],
+              [400, 0, -855],
+            ] as [number, number, number][],
+          },
+        ],
+      },
+    ];
+    const curves =
+      editorRoadData(data, routes).staticLayers?.sources[0]?.curves ?? [];
+    expect(curves.map((c) => c.entryId)).toEqual([
+      0x017a430a, 0x4cb8f48e, 0xf77cacd0,
+    ]);
+  });
 });

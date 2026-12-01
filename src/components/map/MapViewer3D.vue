@@ -29,7 +29,12 @@ import { createWindArrows } from "./wind-arrows";
 const props = defineProps<{
   data: Region3DData | null;
   preserveView?: boolean;
-  editorRoutes?: { id: string; kind: string; vertices: [number, number, number][] }[];
+  editorRoutes?: {
+    id: string;
+    kind: string;
+    vertices: [number, number, number][];
+    spans?: { entryId: number; vertices: [number, number, number][] }[];
+  }[];
   routeEditing?: boolean;
   /** 地块框层开关（默认开）。 */
   showPlots?: boolean;

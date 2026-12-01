@@ -108,6 +108,15 @@ export interface Region3DData {
     kind: string;
     vertices: [number, number, number][];
   }[];
+  resolvedRouteSpans?: {
+    id: string;
+    kind: string;
+    vertices: [number, number, number][];
+    spans?: {
+      entryId: number;
+      vertices: [number, number, number][];
+    }[];
+  }[];
   generationPreviews?: GenerationPreviews;
   windArrows?: { site: string; x: number; y: number; direction: number }[];
   staticStatus?: "ready" | "missing" | "invalid";
