@@ -52,7 +52,7 @@ it("accepts a sea floor below the old margin and shifts terrain independently", 
     i18n.global.locale.value = "en-US";
     await nextTick();
     expect(wrapper.text()).toContain("Terrain offset (m)");
-    expect(wrapper.text()).toContain("Relief scale");
+    expect(wrapper.text()).toContain("Underwater depth scale");
   } finally {
     wrapper.unmount();
     i18n.global.locale.value = "zh-CN";

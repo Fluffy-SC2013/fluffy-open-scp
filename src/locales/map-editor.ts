@@ -97,9 +97,9 @@ export const mapEditorZh = {
   terrainOffset: "地形整体升降（米）",
   terrainOffsetHint:
     "把整张地形统一抬高或压低，海平面保持不动。用于灰度图整体偏低、只想让陆地露出水面的情况；保存并继续绘制高程笔刷时，偏移会并入烘焙高度图并清零。",
-  reliefScale: "地形起伏倍数",
+  reliefScale: "水下深度倍数",
   reliefScaleHint:
-    "以海平面为中心放大或压缩垂直起伏：海岸线平面形状不变，倍数越大海底越深、陆地越高。浅水泡沫成片时提高它，并保持海平面不变。",
+    "只放大或压缩海平面以下的地形：海底更深、浅水泡沫消失，陆地高度完全不变。海平面与海岸线保持不动。",
   frequency: "噪声频率",
   meters: "边长（米）",
   seaLevel: "海平面（米）",
@@ -293,9 +293,9 @@ export const mapEditorEn = {
   terrainOffset: "Terrain offset (m)",
   terrainOffsetHint:
     "Lifts or lowers the whole terrain while the sea surface stays put. Use it when a grayscale import sits too low and only the land should emerge. On a save that bakes height strokes, the offset is folded into the baked heightmap and reset.",
-  reliefScale: "Relief scale",
+  reliefScale: "Underwater depth scale",
   reliefScaleHint:
-    "Exaggerates or compresses vertical relief about the sea surface. Coastlines keep their plan shape; higher values deepen the seabed and raise the land. Raise it when shallow-water foam covers whole bays.",
+    "Scales only the terrain below the sea surface: the seabed deepens and shallow-water foam clears, while land heights stay exactly as authored. Sea level and coastlines do not move.",
   frequency: "Noise frequency",
   meters: "Side length (m)",
   seaLevel: "Sea level (m)",

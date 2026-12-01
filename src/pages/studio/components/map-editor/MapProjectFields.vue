@@ -121,10 +121,10 @@ function label(language: string, index: number, event: Event) {
       /></label>
       <p class="mapui-hint mapui-span">{{ t("mapEditor.seaLevelHint") }}</p>
       <p class="mapui-hint mapui-span">
-        {{ t("mapEditor.terrainOffsetHint") }}
+        {{ t("mapEditor.reliefScaleHint") }}
       </p>
       <p class="mapui-hint mapui-span">
-        {{ t("mapEditor.reliefScaleHint") }}
+        {{ t("mapEditor.terrainOffsetHint") }}
       </p>
     </template>
     <template v-else-if="section === 'cities' && city">

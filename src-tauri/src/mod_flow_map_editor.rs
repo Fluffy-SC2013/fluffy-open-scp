@@ -22,7 +22,7 @@ pub struct Generation {
     /// Uniform shift of the finished terrain, in metres. Sea level stays put.
     #[serde(default)]
     pub offset: f64,
-    /// Vertical exaggeration about the sea surface. Coastlines keep their plan shape.
+    /// Underwater depth multiplier below the sea surface. Land heights are untouched.
     #[serde(default = "default_relief_scale")]
     pub relief_scale: f64,
     pub frequency: f64,

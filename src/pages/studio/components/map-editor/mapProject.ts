@@ -61,7 +61,7 @@ export interface MapDraft {
     amplitude: number;
     /** Uniform shift of the finished terrain, in metres; the sea level stays put. */
     offset?: number;
-    /** Vertical exaggeration about the sea surface; coastlines keep their plan shape. */
+    /** Underwater depth multiplier below the sea surface; land heights stay unchanged. */
     reliefScale?: number;
     frequency: number;
     asset: string;

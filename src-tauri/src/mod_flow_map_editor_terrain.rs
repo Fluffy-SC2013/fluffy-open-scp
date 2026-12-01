@@ -623,6 +623,18 @@ mod tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn relief_scale_deepens_water_without_touching_land() {
+        use crate::mod_flow::map_editor::defaults;
+        let mut draft = defaults(523);
+        draft.sea_level = -1000.;
+        draft.generation.relief_scale = 2.5;
+        let sea = ((draft.sea_level + 1024.) * raw_per_meter(&draft)) as u16;
+        let mut heights = vec![sea - 64, sea, sea + 64, 65535];
+        apply_relief_scale(&mut heights, &draft);
+        assert_eq!(heights, vec![sea - 160, sea, sea + 64, 65535]);
+    }
 }
 
 /// Build-grid resource maps: generator layers first, then local strokes. The
@@ -1046,13 +1058,16 @@ pub(crate) fn apply_offset(heights: &mut [u16], draft: &Draft) {
         *h = (f64::from(*h) + delta).clamp(0., 65535.) as u16;
     }
 }
-/// Exaggerate or flatten relief about the sea surface. The coastline keeps its plan shape.
+/// Deepen or shallow the water body by scaling only samples below the sea surface.
+/// Land keeps its exact heights and the coastline keeps its plan shape.
 pub(crate) fn apply_relief_scale(heights: &mut [u16], draft: &Draft) {
     let scale = draft.generation.relief_scale;
     if !scale.is_finite() || (scale - 1.).abs() < 1e-9 { return; }
     let sea = (draft.sea_level + 1024.) * raw_per_meter(draft);
     for h in heights {
-        *h = (sea + (f64::from(*h) - sea) * scale).clamp(0., 65535.) as u16;
+        if f64::from(*h) < sea {
+            *h = (sea + (f64::from(*h) - sea) * scale).clamp(0., 65535.) as u16;
+        }
     }
 }
 /// Native normalized sample heights; source algorithm parameters remain independent.
