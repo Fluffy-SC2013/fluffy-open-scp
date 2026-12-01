@@ -17,7 +17,7 @@ pub fn sea_level(map: &[u8], sea: f32) -> Result<Vec<u8>,String> {
     row.data=props.encode_canonical().map_err(|e|e.to_string())?;
     let decoded=PropertyFile::parse(&row.data).map_err(|e|e.to_string())?;
     if decoded.values!=props.values {return Err("Authored sea property readback failed".into());}
-    if let Some(meta_row)=rows.iter_mut().find(|r|r.id.type_id==0x4529f96f && r.id.instance==0x4529f96f) {
+    if let Some(meta_row)=rows.iter_mut().find(|r|matches!(r.id.type_id, 0x0a98eaf0 | 0x4529f96f) && r.id.instance==0x4529f96f) {
         if let Ok(mut meta)=serde_json::from_slice::<serde_json::Value>(&meta_row.data) {
             if let Some(cities)=meta.pointer_mut("/map/cities").and_then(serde_json::Value::as_array_mut) {
                 for city in cities {
@@ -48,13 +48,17 @@ mod tests {
         props.extend(13u16.to_be_bytes());props.extend(0x8000u16.to_be_bytes());props.extend((-870f32).to_be_bytes());
         let id=dbpf::ResourceId{type_id:0x00b1b104,group:0x6bec5dff,instance:0x51e7a18d};
         let other=dbpf::ResourceId{type_id:0x03e421f0,group:0xe11f2425,instance:5};
-        let input=crate::half_coast::write_overlay(&[OverlayEntry::new(id,props),OverlayEntry::new(other,vec![1,2,3])]).unwrap();
+        let meta_id=dbpf::ResourceId{type_id:0x0a98eaf0,group:0x77fa899e,instance:0x4529f96f};
+        let meta_json=br#"{"map":{"cities":[{"uid":1026,"x":0,"y":0,"z":-870}]}}"#.to_vec();
+        let input=crate::half_coast::write_overlay(&[OverlayEntry::new(id,props),OverlayEntry::new(other,vec![1,2,3]),OverlayEntry::new(meta_id,meta_json)]).unwrap();
         assert_eq!(sea_level(&input,-870.).unwrap(),input);
         let output=sea_level(&input,-1000.).unwrap();
         let rows=dbpf::memory::entries(&output).unwrap();
         assert_eq!(rows.iter().find(|r|r.id==other).unwrap().data,vec![1,2,3]);
         let props=PropertyFile::parse(&rows.iter().find(|r|r.id==id).unwrap().data).unwrap();
         assert_eq!(props.get(SEA_PROPERTY).unwrap().kind,Kind::Scalar(Value::Float(-1000.)));
+        let meta:serde_json::Value=serde_json::from_slice(&rows.iter().find(|r|r.id==meta_id).unwrap().data).unwrap();
+        assert_eq!(meta["map"]["cities"][0]["z"],serde_json::json!(-1000.0));
         assert!(sea_level(&input,f32::NAN).is_err());
     }
 }
