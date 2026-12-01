@@ -2,7 +2,7 @@
 //! Old documents keep authored Z; new lanes explicitly opt in.
 use super::map_editor::{Draft, Route};
 use sc_map::transport::{
-    HIGHWAY_BRIDGE, HIGHWAY_GROUND, HIGHWAY_TUNNEL, RAIL_BRIDGE, RAIL_GROUND, RAIL_TUNNEL,
+    HIGHWAY_BRIDGE, HIGHWAY_GROUND, HIGHWAY_TUNNEL, RAIL_GROUND, RAIL_TRESTLE, RAIL_TUNNEL,
     SHIPPING_MAIN, SHIPPING_SHORE,
 };
 
@@ -70,7 +70,9 @@ fn base_entry_id(kind: &str) -> Option<u32> {
 fn span_entry_id(route_kind: &str, span: SpanKind) -> u32 {
     match (route_kind, span) {
         ("rail", SpanKind::Ground) => RAIL_GROUND,
-        ("rail", SpanKind::Bridge) => RAIL_BRIDGE,
+        // Use RAIL_TRESTLE (0x5509DDA9), which carries repeating 20 m bents and
+        // extendable vertical columns to terrain/seabed (unlike arch 0x6F140E38).
+        ("rail", SpanKind::Bridge) => RAIL_TRESTLE,
         ("rail", SpanKind::Tunnel) => RAIL_TUNNEL,
         (_, SpanKind::Ground) => HIGHWAY_GROUND,
         (_, SpanKind::Bridge) => HIGHWAY_BRIDGE,
@@ -92,10 +94,10 @@ fn border_distance_xy(draft: &Draft, x: f32, y: f32) -> f32 {
 
 #[derive(Clone, Copy)]
 struct ProfileParams {
-    g_max: f32,
+    g_struct: f32,
+    g_ground_max: f32,
     lat_half: f32,
     bridge_water_clearance: f32,
-    viaduct_height: f32,
     max_ground_cut: f32,
     max_ground_fill: f32,
     tunnel_enter_cover: f32,
@@ -108,24 +110,25 @@ struct ProfileParams {
 fn params_for(kind: &str) -> ProfileParams {
     if kind == "rail" {
         ProfileParams {
-            g_max: 0.028,
+            g_struct: 0.032,
+            // Retail Cape Trinity ground rail (0x7B7A0394) climbs 16-17% natural hillsides directly on ground.
+            g_ground_max: 0.18,
             lat_half: 6.0,
             bridge_water_clearance: 9.0,
-            viaduct_height: 5.5,
             max_ground_cut: 4.5,
             max_ground_fill: 5.5,
             tunnel_enter_cover: 12.0,
             tunnel_portal_cover: 5.5,
             target_ground_chord: 128.0,
-            target_struct_chord: 112.0,
+            target_struct_chord: 96.0,
             min_chord: 64.0,
         }
     } else {
         ProfileParams {
-            g_max: 0.058,
+            g_struct: 0.058,
+            g_ground_max: 0.16,
             lat_half: 14.0,
             bridge_water_clearance: 10.0,
-            viaduct_height: 6.0,
             max_ground_cut: 6.0,
             max_ground_fill: 6.0,
             tunnel_enter_cover: 14.0,
@@ -281,28 +284,59 @@ fn solve_highway_or_rail(
         t_max.push(hi);
     }
 
-    // Reserve ground approach zones at CityBox border portals so Road/Rail Portals always bind to dry ground.
+    // Reserve ground approach zones at CityBox border portals and dry interior terminals
+    // so Road/Rail Portals and dead-end spurs always seat flush on dry ground.
     let start_on_border = border_distance_xy(draft, xy[0][0], xy[0][1]) <= 64.0;
     let end_on_border = border_distance_xy(draft, xy[n_stations][0], xy[n_stations][1]) <= 64.0;
-    let guard_stations = if length >= 400.0 {
+    let border_guard = if length >= 400.0 {
         ((160.0 / ds).ceil() as usize).min(n_stations / 3)
     } else if length >= 192.0 {
         ((80.0 / ds).ceil() as usize).min(n_stations / 3)
     } else {
         0
     };
+    let interior_guard = if length >= 192.0 {
+        ((48.0 / ds).ceil() as usize).min(n_stations / 4)
+    } else {
+        0
+    };
+    let start_dry_terminal = !start_on_border && t_center[0] > sea + 1.0;
+    let end_dry_terminal = !end_on_border && t_center[n_stations] > sea + 1.0;
     let is_guarded = |k: usize| -> bool {
-        (start_on_border && k <= guard_stations)
-            || (end_on_border && k + guard_stations >= n_stations)
+        (start_on_border && k <= border_guard)
+            || (end_on_border && k + border_guard >= n_stations)
+            || (start_dry_terminal && k <= interior_guard)
+            || (end_dry_terminal && k + interior_guard >= n_stations)
     };
 
+    // Actual water crossing requires centerline at/below waterline (+0.25 m shoreline margin)
+    // or footprint dipping below sea (+0.05 m), never dry land hillsides or plateaus.
     let wet: Vec<bool> = (0..=n_stations)
-        .map(|k| !is_guarded(k) && t_min[k] < sea + 0.5)
+        .map(|k| !is_guarded(k) && (t_center[k] <= sea + 0.25 || t_min[k] <= sea + 0.05))
         .collect();
+
+    // Propagate bridge deck clearance cone ONLY from actual water crossings (`wet[k]`),
+    // never from high dry plateaus! If there is no water crossing, `lo_water` stays -INF.
+    let mut lo_water: Vec<f32> = (0..=n_stations)
+        .map(|k| {
+            if wet[k] {
+                sea + p.bridge_water_clearance
+            } else {
+                f32::NEG_INFINITY
+            }
+        })
+        .collect();
+    for idx in 1..=n_stations {
+        lo_water[idx] = lo_water[idx].max(lo_water[idx - 1] - p.g_struct * ds);
+    }
+    for idx in (0..n_stations).rev() {
+        lo_water[idx] = lo_water[idx].max(lo_water[idx + 1] - p.g_struct * ds);
+    }
 
     let mut span = vec![SpanKind::Ground; n_stations + 1];
 
-    // 1. Water crossings -> Bridge, dilated by 3 stations (24 m) onto dry banks.
+    // 1. Water crossings -> Bridge, dilated by 3 stations (24 m) onto dry banks, plus
+    //    low-shore bridge approach ramps directly driven by `lo_water` (never dry hills!).
     let bank_pad = 3usize;
     for k in 0..=n_stations {
         if wet[k] {
@@ -315,8 +349,16 @@ fn solve_highway_or_rail(
             }
         }
     }
+    for idx in 0..=n_stations {
+        if !is_guarded(idx)
+            && lo_water[idx].is_finite()
+            && lo_water[idx] - t_center[idx] > p.max_ground_fill
+        {
+            span[idx] = SpanKind::Bridge;
+        }
+    }
 
-    // 2. Mountain ridges -> Tunnel where grade-limited ground climb leaves deep overburden.
+    // 2. Mountain ridges -> Tunnel where grade-limited chord across a two-sided ridge leaves deep overburden.
     let mut z_ground_climb: Vec<f32> = (0..=n_stations)
         .map(|k| {
             if wet[k] {
@@ -327,18 +369,18 @@ fn solve_highway_or_rail(
         })
         .collect();
     for k in 1..=n_stations {
-        z_ground_climb[k] = z_ground_climb[k].min(z_ground_climb[k - 1] + p.g_max * ds);
+        z_ground_climb[k] = z_ground_climb[k].min(z_ground_climb[k - 1] + p.g_struct * ds);
     }
     for k in (0..n_stations).rev() {
-        z_ground_climb[k] = z_ground_climb[k].min(z_ground_climb[k + 1] + p.g_max * ds);
+        z_ground_climb[k] = z_ground_climb[k].min(z_ground_climb[k + 1] + p.g_struct * ds);
     }
     // Also detect broad steep-sided ridges via a half-grade regional baseline.
     let mut z_valley = z_ground_climb.clone();
     for k in 1..=n_stations {
-        z_valley[k] = z_valley[k].min(z_valley[k - 1] + 0.45 * p.g_max * ds);
+        z_valley[k] = z_valley[k].min(z_valley[k - 1] + 0.45 * p.g_struct * ds);
     }
     for k in (0..n_stations).rev() {
-        z_valley[k] = z_valley[k].min(z_valley[k + 1] + 0.45 * p.g_max * ds);
+        z_valley[k] = z_valley[k].min(z_valley[k + 1] + 0.45 * p.g_struct * ds);
     }
 
     let tunnel_seed: Vec<bool> = (0..=n_stations)
@@ -385,7 +427,7 @@ fn solve_highway_or_rail(
             let z_in = t_center[p_in].max(sea + 3.0);
             let z_out = t_center[p_out].max(sea + 3.0);
             let bore_len = ((p_out - p_in) as f32 * ds).max(ds);
-            if ((z_out - z_in).abs() / bore_len) <= p.g_max * 1.15 {
+            if ((z_out - z_in).abs() / bore_len) <= p.g_struct * 1.15 {
                 let mut peak_cover = 0.0f32;
                 let mut valid = true;
                 for m in (p_in + 1)..p_out {
@@ -408,7 +450,7 @@ fn solve_highway_or_rail(
         k = s_end + 1;
     }
 
-    // 3. Minimum span lengths, hysteresis merging, and viaduct extension for tall bridge approaches.
+    // 3. Minimum span lengths and narrow sandbar/gap hysteresis merging.
     let merge_gap = ((96.0 / ds).round() as usize).max(4);
     for target in [SpanKind::Bridge, SpanKind::Tunnel] {
         let mut i = 0usize;
@@ -422,7 +464,13 @@ fn solve_highway_or_rail(
                 end += 1;
             }
             let mut look = end + 1;
-            while look <= n_stations && look - end <= merge_gap && span[look] == SpanKind::Ground && !is_guarded(look) {
+            while look <= n_stations
+                && look - end <= merge_gap
+                && span[look] == SpanKind::Ground
+                && !is_guarded(look)
+                && (target != SpanKind::Bridge
+                    || t_center[look] <= sea + p.bridge_water_clearance + 1.5)
+            {
                 look += 1;
             }
             if look <= n_stations && look - end <= merge_gap + 1 && span[look] == target {
@@ -487,62 +535,45 @@ fn solve_highway_or_rail(
         }
     }
 
-    // 4. Longitudinal elevation profile z(s) with slope-cone lower envelope + viaduct promotion.
+    // 4. Solve one continuous longitudinal profile z(s) across all spans without dry-land viaducts.
     let mut lo = vec![0.0f32; n_stations + 1];
+    let mut hi = vec![f32::INFINITY; n_stations + 1];
+    let mut z = vec![0.0f32; n_stations + 1];
+
     for idx in 0..=n_stations {
-        lo[idx] = match span[idx] {
-            SpanKind::Bridge if wet[idx] => sea + p.bridge_water_clearance,
-            // Only an actual water crossing can demand an elevated rail approach.
-            // Propagating dry ridge elevations would turn neighbouring valleys into viaducts.
-            _ if route_kind == "rail" => sea + 2.5,
-            SpanKind::Bridge => t_center[idx].max(sea + 3.0),
-            SpanKind::Ground => (t_center[idx] - p.max_ground_cut).max(sea + 2.5),
-            SpanKind::Tunnel => sea + 2.5,
-        };
-    }
-    // Propagate wet bridge clearance smoothly onto approaches at <= g_max.
-    for idx in 1..=n_stations {
-        lo[idx] = lo[idx].max(lo[idx - 1] - p.g_max * ds);
-    }
-    for idx in (0..n_stations).rev() {
-        lo[idx] = lo[idx].max(lo[idx + 1] - p.g_max * ds);
-    }
-    // Promote tall approach fills (> viaduct_height above terrain) to Bridge viaducts outside portal guard.
-    for idx in 0..=n_stations {
-        if span[idx] == SpanKind::Ground
-            && !is_guarded(idx)
-            && lo[idx] - t_center[idx] > p.viaduct_height
-        {
-            span[idx] = SpanKind::Bridge;
+        match span[idx] {
+            SpanKind::Ground => {
+                let floor = (t_center[idx] - p.max_ground_cut)
+                    .max(lo_water[idx])
+                    .max(sea + 2.5);
+                let ceil = (t_center[idx] + p.max_ground_fill).max(floor);
+                lo[idx] = floor;
+                hi[idx] = ceil;
+                z[idx] = t_center[idx].clamp(floor, ceil);
+            }
+            SpanKind::Bridge => {
+                let deck_min = if wet[idx] {
+                    sea + p.bridge_water_clearance
+                } else {
+                    t_center[idx].max(sea + 3.0)
+                };
+                let floor = lo_water[idx].max(deck_min);
+                let ceil = (floor + 4.0).max(t_center[idx] + p.max_ground_fill);
+                lo[idx] = floor;
+                hi[idx] = ceil;
+                z[idx] = floor;
+            }
+            SpanKind::Tunnel => {
+                lo[idx] = sea + 2.5;
+                z[idx] = t_center[idx].max(lo_water[idx]).max(sea + 3.0);
+            }
         }
     }
 
-    let mut hi = vec![f32::INFINITY; n_stations + 1];
-    let mut z = vec![0.0f32; n_stations + 1];
-    for idx in 0..=n_stations {
-        z[idx] = match span[idx] {
-            SpanKind::Ground => (t_center[idx]).clamp(lo[idx], (t_center[idx] + p.max_ground_fill).max(lo[idx])),
-            SpanKind::Bridge => lo[idx].max(if wet[idx] {
-                sea + p.bridge_water_clearance
-            } else {
-                t_center[idx].max(sea + 3.0)
-            }),
-            SpanKind::Tunnel => lo[idx],
-        };
-    }
-
-    // Interpolate straight bore chords across Tunnel spans and set roof cover upper bounds.
+    // Interpolate straight bore chords across Tunnel spans and seat tunnel portals on terrain.
     let mut idx = 0usize;
     while idx <= n_stations {
         if span[idx] != SpanKind::Tunnel {
-            if span[idx] == SpanKind::Ground {
-                if route_kind == "rail" {
-                    lo[idx] = t_center[idx].max(lo[idx]);
-                    hi[idx] = lo[idx];
-                } else {
-                    hi[idx] = (t_center[idx] + p.max_ground_fill).max(lo[idx]);
-                }
-            }
             idx += 1;
             continue;
         }
@@ -550,8 +581,8 @@ fn solve_highway_or_rail(
         while end + 1 <= n_stations && span[end + 1] == SpanKind::Tunnel {
             end += 1;
         }
-        let z_a = t_center[idx].max(lo[idx]).max(sea + 3.0);
-        let z_b = t_center[end].max(lo[end]).max(sea + 3.0);
+        let z_a = t_center[idx].max(lo_water[idx]).max(sea + 3.0);
+        let z_b = t_center[end].max(lo_water[end]).max(sea + 3.0);
         for m in idx..=end {
             let frac = if end > idx {
                 (m - idx) as f32 / (end - idx) as f32
@@ -559,7 +590,11 @@ fn solve_highway_or_rail(
                 0.0
             };
             let chord_z = z_a + frac * (z_b - z_a);
-            if m > idx + 1 && m + 1 < end {
+            if m == idx || m == end {
+                lo[m] = chord_z;
+                hi[m] = chord_z;
+                z[m] = chord_z;
+            } else if m > idx + 1 && m + 1 < end {
                 let roof_cap = (t_max[m] - p.tunnel_portal_cover * 0.85).max(lo[m]);
                 hi[m] = roof_cap;
                 z[m] = chord_z.clamp(lo[m], roof_cap);
@@ -571,9 +606,19 @@ fn solve_highway_or_rail(
         idx = end + 1;
     }
 
-    // Smooth vertical curves while enforcing [lo, hi] and |dz/ds| <= g_max.
+    // Pin start and end stations (border portals & interior terminals) directly onto ground/deck datum.
+    let z_first = t_center[0].max(lo_water[0]).max(sea + 2.5);
+    let z_last = t_center[n_stations].max(lo_water[n_stations]).max(sea + 2.5);
+    lo[0] = z_first;
+    hi[0] = z_first;
+    z[0] = z_first;
+    lo[n_stations] = z_last;
+    hi[n_stations] = z_last;
+    z[n_stations] = z_last;
+
+    // Smooth vertical curvature while enforcing [lo, hi] and span-appropriate grade limits.
     let mut scratch = z.clone();
-    for _ in 0..16 {
+    for _ in 0..24 {
         scratch[0] = z[0];
         scratch[n_stations] = z[n_stations];
         for m in 1..n_stations {
@@ -581,13 +626,23 @@ fn solve_highway_or_rail(
         }
         z.copy_from_slice(&scratch);
         for m in 1..=n_stations {
+            let g_lim = if span[m] == SpanKind::Ground && span[m - 1] == SpanKind::Ground {
+                p.g_ground_max
+            } else {
+                p.g_struct.max(0.06)
+            };
             z[m] = z[m]
-                .clamp(z[m - 1] - p.g_max * ds, z[m - 1] + p.g_max * ds)
+                .clamp(z[m - 1] - g_lim * ds, z[m - 1] + g_lim * ds)
                 .clamp(lo[m], hi[m].max(lo[m]));
         }
         for m in (0..n_stations).rev() {
+            let g_lim = if span[m] == SpanKind::Ground && span[m + 1] == SpanKind::Ground {
+                p.g_ground_max
+            } else {
+                p.g_struct.max(0.06)
+            };
             z[m] = z[m]
-                .clamp(z[m + 1] - p.g_max * ds, z[m + 1] + p.g_max * ds)
+                .clamp(z[m + 1] - g_lim * ds, z[m + 1] + g_lim * ds)
                 .clamp(lo[m], hi[m].max(lo[m]));
         }
     }
@@ -786,18 +841,23 @@ pub(crate) fn roadbed_compiled(
             continue;
         }
         let (w_flat, w_outer) = if item.route.kind == "rail" {
-            (8.0f32, 24.0f32)
+            (8.0f32, 28.0f32)
         } else {
-            (18.0f32, 46.0f32)
+            // 20 m flat carriageway + 34 m shoulder apron keeps embankment side slopes < 15% (< 21% parcel limit).
+            (20.0f32, 54.0f32)
         };
+        let sea_raw = ((draft.sea_level + 1024.0) * f64::from(raw)).round() as u16;
         let n_spans = item.spans.len();
         for (s_idx, span) in item.spans.iter().enumerate() {
             if span.kind != SpanKind::Ground || span.vertices.len() < 2 {
                 continue;
             }
-            let prev_is_struct = s_idx > 0 && item.spans[s_idx - 1].kind != SpanKind::Ground;
-            let next_is_struct =
-                s_idx + 1 < n_spans && item.spans[s_idx + 1].kind != SpanKind::Ground;
+            let prev_kind = (s_idx > 0)
+                .then(|| item.spans[s_idx - 1].kind)
+                .filter(|&k| k != SpanKind::Ground);
+            let next_kind = (s_idx + 1 < n_spans)
+                .then(|| item.spans[s_idx + 1].kind)
+                .filter(|&k| k != SpanKind::Ground);
 
             let n_segs = span.vertices.len() - 1;
             let mut seg_s0 = 0.0f32;
@@ -817,15 +877,32 @@ pub(crate) fn roadbed_compiled(
 
                 for y in grid(a[1].min(b[1]) - pad)..=grid(a[1].max(b[1]) + pad) {
                     for x in grid(a[0].min(b[0]) - pad)..=grid(a[0].max(b[0]) + pad) {
+                        let cell_idx = y * side + x;
                         let (px, py) = (x as f32 * cell - half - a[0], y as f32 * cell - half - a[1]);
                         let raw_proj = (px * dx + py * dy) / seg_len;
 
-                        // Prevent circular end-cap from spilling past Bridge/Tunnel transitions!
-                        if seg_idx == 0 && prev_is_struct && raw_proj < -6.0 {
-                            continue;
+                        // Prevent circular end-cap from spilling into water or tunnel overburden!
+                        if seg_idx == 0 {
+                            match prev_kind {
+                                Some(SpanKind::Tunnel) if raw_proj < 0.0 => continue,
+                                Some(SpanKind::Bridge)
+                                    if raw_proj < -4.0 || heights[cell_idx] <= sea_raw =>
+                                {
+                                    continue;
+                                }
+                                _ => {}
+                            }
                         }
-                        if seg_idx + 1 == n_segs && next_is_struct && raw_proj > seg_len + 6.0 {
-                            continue;
+                        if seg_idx + 1 == n_segs {
+                            match next_kind {
+                                Some(SpanKind::Tunnel) if raw_proj > seg_len => continue,
+                                Some(SpanKind::Bridge)
+                                    if raw_proj > seg_len + 4.0 || heights[cell_idx] <= sea_raw =>
+                                {
+                                    continue;
+                                }
+                                _ => {}
+                            }
                         }
 
                         let t = (raw_proj / seg_len).clamp(0.0, 1.0);
@@ -836,19 +913,33 @@ pub(crate) fn roadbed_compiled(
                         let w_lat = 1.0 - smootherstep((d - w_flat) / (w_outer - w_flat));
                         let mut w_long = 1.0f32;
                         let s_along = seg_s0 + raw_proj;
-                        if prev_is_struct {
-                            w_long = w_long.min(smootherstep((s_along + 6.0) / 22.0));
+                        match prev_kind {
+                            // Bridge abutments hold full weight right up to s_along == 0 so deck Z has 0.0 m step!
+                            Some(SpanKind::Bridge) if s_along < 0.0 => {
+                                w_long = w_long.min(smootherstep((s_along + 4.0) / 4.0));
+                            }
+                            // Tunnel portals taper longitudinally so overburden above the portal face is not trenched.
+                            Some(SpanKind::Tunnel) => {
+                                w_long = w_long.min(smootherstep((s_along + 2.0) / 24.0));
+                            }
+                            _ => {}
                         }
-                        if next_is_struct {
-                            let rem = total_span_len - s_along;
-                            w_long = w_long.min(smootherstep((rem + 6.0) / 22.0));
+                        let rem = total_span_len - s_along;
+                        match next_kind {
+                            Some(SpanKind::Bridge) if rem < 0.0 => {
+                                w_long = w_long.min(smootherstep((rem + 4.0) / 4.0));
+                            }
+                            Some(SpanKind::Tunnel) => {
+                                w_long = w_long.min(smootherstep((rem + 2.0) / 24.0));
+                            }
+                            _ => {}
                         }
                         let weight = w_lat * w_long;
                         if weight <= 1e-4 {
                             continue;
                         }
                         let target_z = (a[2] + t * (b[2] - a[2])).max(sea_floor);
-                        let slot = &mut best_grade[y * side + x];
+                        let slot = &mut best_grade[cell_idx];
                         if weight > slot.0 + 1e-4 || ((weight - slot.0).abs() <= 1e-4 && d < slot.1) {
                             *slot = (weight, d, target_z);
                         }
@@ -1066,31 +1157,6 @@ mod tests {
     }
 
     #[test]
-    fn snapped_rail_follows_a_dry_valley_to_its_endpoint() {
-        let mut draft = super::super::map_editor::defaults(523);
-        draft.routes.truncate(1);
-        let route = &mut draft.routes[0];
-        route.kind = "rail".into();
-        route.snap_to_ground = Some(true);
-        route.vertices = vec![[-512., 0., 0.], [0., 0., 0.]];
-        let side = 1024;
-        let heights: Vec<u16> = (0..side * side).map(|i| {
-            let x = (i % side) as f32 * 8. - 4096.;
-            ((200. + (-x * 0.12).clamp(0., 60.)) * 32.) as u16
-        }).collect();
-        let routes = compile(&draft, &heights).unwrap();
-        for span in &routes[0].spans {
-            assert_ne!(span.entry_id, RAIL_BRIDGE);
-            if span.entry_id == RAIL_GROUND {
-                for &[x, y, z] in &span.vertices {
-                    assert!((z - sample_height(&draft, &heights, side, x, y)).abs() < 0.1);
-                }
-            }
-        }
-        assert_eq!(routes[0].spans.last().unwrap().entry_id, RAIL_GROUND);
-    }
-
-    #[test]
     fn highway_and_rail_auto_bridge_over_water_and_auto_tunnel_through_mountains() {
         let mut draft = super::super::map_editor::defaults(523);
         draft.side_meters = 8192.;
@@ -1134,7 +1200,7 @@ mod tests {
         assert!(compiled[0].spans.iter().any(|s| s.entry_id == HIGHWAY_BRIDGE));
         assert!(compiled[0].spans.iter().any(|s| s.entry_id == HIGHWAY_TUNNEL));
         assert!(compiled[1].spans.iter().any(|s| s.entry_id == RAIL_GROUND));
-        assert!(compiled[1].spans.iter().any(|s| s.entry_id == RAIL_BRIDGE));
+        assert!(compiled[1].spans.iter().any(|s| s.entry_id == RAIL_TRESTLE));
         assert!(compiled[1].spans.iter().any(|s| s.entry_id == RAIL_TUNNEL));
 
         // All chords >= 64 m (no 24 m micro-segments!), and no vertex underwater!
@@ -1285,5 +1351,107 @@ mod tests {
             (trading[0] - 2048.0).hypot(trading[1]) > 500.0,
             "Trading_City_Connection should follow highway midpoint, got {trading:?}"
         );
+    }
+
+    #[test]
+    fn dry_plateau_rail_descent_and_bridge_abutments_never_float_or_step() {
+        let mut draft = super::super::map_editor::defaults(523);
+        draft.generation.mode = "grayscale".into();
+        draft.generation.native_heights = true;
+        draft.generation.max_elevation = Some(-600.0);
+        draft.side_meters = 8192.0;
+        draft.sea_level = -1000.0;
+        draft.routes.truncate(3);
+
+        // 1) All-dry San Diego plateau-to-plain railway: North border (1674.07, 4096, -842.37)
+        //    descending ~5.6% across dry hillsides to interior terminal (1279.64, 1635.45, -983.36).
+        draft.routes[0].kind = "rail".into();
+        draft.routes[0].smooth = Some(true);
+        draft.routes[0].snap_to_ground = Some(true);
+        draft.routes[0].vertices = vec![
+            [1674.07, 4096.0, 0.0],
+            [1718.0, 3570.0, 0.0],
+            [1560.0, 2750.0, 0.0],
+            [1279.64, 1635.45, 0.0],
+        ];
+
+        // 2) Dry coastal-bench highway (-991.36 m > sea -1000.0 m): must stay 100% HIGHWAY_GROUND.
+        draft.routes[1].kind = "highway".into();
+        draft.routes[1].smooth = Some(true);
+        draft.routes[1].snap_to_ground = Some(true);
+        draft.routes[1].vertices = vec![
+            [443.79, 4096.0, 0.0],
+            [-236.54, 3333.02, 0.0],
+            [-361.84, 3128.61, 0.0],
+            [1263.01, 4096.0, 0.0],
+        ];
+
+        // 3) Water-crossing rail over an actual -1018 m channel at y = -1200..-800:
+        //    must emit RAIL_TRESTLE (0x5509DDA9) with smooth 0.0 m step abutments on both banks.
+        draft.routes[2].kind = "rail".into();
+        draft.routes[2].smooth = Some(false);
+        draft.routes[2].snap_to_ground = Some(true);
+        draft.routes[2].vertices = vec![[-2200.0, -2400.0, 0.0], [-2200.0, 0.0, 0.0]];
+
+        let rpm = super::super::map_editor_terrain::raw_per_meter(&draft);
+        let side = 1024usize;
+        let cell = 8.0f64;
+        let half = 4096.0f64;
+        let mut heights = vec![0u16; side * side];
+        for y in 0..side {
+            for x in 0..side {
+                let wx = x as f64 * cell - half;
+                let wy = y as f64 * cell - half;
+                let z = if wx < -1800.0 && (-1200.0..-800.0).contains(&wy) {
+                    -1018.0 // 18 m deep water channel for route[2]
+                } else if wx > 900.0 && wy > 1400.0 {
+                    // Plateau descending smoothly from -842.37 m at y=4096 to -983.36 m at y=1635.45
+                    let t = ((wy - 1635.45) / (4096.0 - 1635.45)).clamp(0.0, 1.0);
+                    -983.36 + t * (-842.37 - (-983.36))
+                } else {
+                    // Dry coastal plain at -991.36 m (+8.64 m above -1000 m sea)
+                    -991.36 + ((wy - 3100.0).max(0.0) / 1000.0) * 60.0
+                };
+                heights[y * side + x] = ((z + 1024.0) * rpm).round().clamp(0.0, 65535.0) as u16;
+            }
+        }
+
+        let mut compiled = compile(&draft, &heights).unwrap();
+        // Route 0 (all-dry plateau railway): ZERO bridges, single continuous RAIL_GROUND span!
+        assert_eq!(compiled[0].spans.len(), 1, "dry railway spans: {:?}", compiled[0].spans);
+        assert_eq!(compiled[0].spans[0].entry_id, RAIL_GROUND);
+
+        // Route 1 (all-dry highway above -1000 m sea): ZERO false bridges, single HIGHWAY_GROUND span!
+        assert_eq!(compiled[1].spans.len(), 1, "dry highway spans: {:?}", compiled[1].spans);
+        assert_eq!(compiled[1].spans[0].entry_id, HIGHWAY_GROUND);
+
+        // Route 2 (water-crossing rail): uses piered RAIL_TRESTLE (0x5509DDA9), never pierless 0x6F140E38!
+        assert!(compiled[2].spans.iter().any(|s| s.entry_id == RAIL_TRESTLE));
+        assert!(!compiled[2].spans.iter().any(|s| s.entry_id == 0x6f14_0e38));
+
+        roadbed_compiled(&draft, &mut compiled, &mut heights);
+
+        // Every vertex of the dry railway (including interior terminal!) sits flush on final terrain.
+        for v in &compiled[0].spans[0].vertices {
+            let tz = sample_height(&draft, &heights, side, v[0], v[1]);
+            assert!(
+                (v[2] - tz).abs() <= 0.12,
+                "dry rail vertex {v:?} floated off terrain {tz}"
+            );
+        }
+        let end_v = *compiled[0].spans[0].vertices.last().unwrap();
+        let end_tz = sample_height(&draft, &heights, side, end_v[0], end_v[1]);
+        assert!((end_v[2] - end_tz).abs() <= 0.05, "rail terminal z={} vs {end_tz}", end_v[2]);
+
+        // Bridge abutment check on Route 2: Ground <-> Bridge joints have graded abutments (no 5 m cliff!).
+        for pair in compiled[2].spans.windows(2) {
+            let joint = *pair[0].vertices.last().unwrap();
+            assert_eq!(joint, pair[1].vertices[0], "shared joint vertex mismatch");
+            let abutment_tz = sample_height(&draft, &heights, side, joint[0], joint[1]);
+            assert!(
+                (joint[2] - abutment_tz).abs() <= 0.45,
+                "bridge abutment cliff remained at {joint:?}: terrain={abutment_tz}"
+            );
+        }
     }
 }

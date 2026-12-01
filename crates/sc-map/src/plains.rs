@@ -114,12 +114,88 @@ fn box_cascade_square(field: &mut [f32], n: usize, radius: usize, passes: usize)
     transpose_square(&transposed, field, n);
 }
 
-/// At the 8 m build spacing, classify relief across 264 m, then de-terrace and
-/// smooth plains with a 4-pass separable cubic B-spline kernel (`box_9^4`,
-/// support radius 16 cells = 128 m, matching the 16-cell relief guard) using
-/// antisymmetric linear boundary extension so constant linear grades reproduce
-/// with zero bias right up to map edges, without C0 kinks, mountain bleed, or
-/// valley-floor cliffs.
+#[inline]
+fn net_grade_at(src: &[u16], n: usize, x: usize, y: usize, k: usize, raw_per_meter: f64) -> f64 {
+    let k = k.min(n - 1).max(1);
+    let (x0, x1) = (x.saturating_sub(k), (x + k).min(n - 1));
+    let (y0, y1) = (y.saturating_sub(k), (y + k).min(n - 1));
+    let dx_m = ((x1 - x0).max(1) * 8) as f64;
+    let dy_m = ((y1 - y0).max(1) * 8) as f64;
+    let gx = (f64::from(src[y * n + x1]) - f64::from(src[y * n + x0])).abs() / (raw_per_meter * dx_m);
+    let gy = (f64::from(src[y1 * n + x]) - f64::from(src[y0 * n + x])).abs() / (raw_per_meter * dy_m);
+
+    let kd = ((k as f64 * std::f64::consts::FRAC_1_SQRT_2).round() as usize)
+        .max(1)
+        .min(n - 1);
+    let (dx0, dx1) = (x.saturating_sub(kd), (x + kd).min(n - 1));
+    let (dy0, dy1) = (y.saturating_sub(kd), (y + kd).min(n - 1));
+    let dd_m = (((dx1 - dx0) as f64).hypot((dy1 - dy0) as f64)).max(1.0) * 8.0;
+    let gd1 = (f64::from(src[dy1 * n + dx1]) - f64::from(src[dy0 * n + dx0])).abs()
+        / (raw_per_meter * dd_m);
+    let gd2 = (f64::from(src[dy1 * n + dx0]) - f64::from(src[dy0 * n + dx1])).abs()
+        / (raw_per_meter * dd_m);
+    gx.hypot(gy).max(gd1.max(gd2))
+}
+
+#[inline]
+fn net_grade_f64_at(src: &[f64], n: usize, x: usize, y: usize, k: usize, raw_per_meter: f64) -> f64 {
+    let k = k.min(n - 1).max(1);
+    let (x0, x1) = (x.saturating_sub(k), (x + k).min(n - 1));
+    let (y0, y1) = (y.saturating_sub(k), (y + k).min(n - 1));
+    let dx_m = ((x1 - x0).max(1) * 8) as f64;
+    let dy_m = ((y1 - y0).max(1) * 8) as f64;
+    let gx = (src[y * n + x1] - src[y * n + x0]).abs() / (raw_per_meter * dx_m);
+    let gy = (src[y1 * n + x] - src[y0 * n + x]).abs() / (raw_per_meter * dy_m);
+    gx.hypot(gy)
+}
+
+#[inline]
+fn sample_antisym(
+    arr: &[f64],
+    n: usize,
+    x: isize,
+    y: isize,
+    cx: usize,
+    cy: usize,
+) -> (f64, usize, usize, bool) {
+    let last = n as isize - 1;
+    let oob = x < 0 || x > last || y < 0 || y > last;
+    if !oob {
+        let (ux, uy) = (x as usize, y as usize);
+        return (arr[uy * n + ux], ux, uy, false);
+    }
+    let rx = if x < 0 {
+        (-x).min(last)
+    } else if x > last {
+        (2 * last - x).max(0)
+    } else {
+        x
+    } as usize;
+    let ry = if y < 0 {
+        (-y).min(last)
+    } else if y > last {
+        (2 * last - y).max(0)
+    } else {
+        y
+    } as usize;
+    let x_clamped = x.clamp(0, last) as usize;
+    let y_clamped = y.clamp(0, last) as usize;
+    let anchor = arr[y_clamped * n + x_clamped];
+    let _ = (cx, cy);
+    (2.0 * anchor - arr[ry * n + rx], x_clamped, y_clamped, true)
+}
+
+/// Condition buildable plains, hillsides, and canyon-dissected mesas at the 8 m
+/// build spacing:
+/// 1. Wide open plains (`264 m` relief `< 48 m`) receive a 4-pass separable cubic
+///    B-spline trend (`box_9^4`, `128 m` support) that eliminates `256 m`-wide
+///    8-bit terraces cleanly.
+/// 2. Dissected mesas, benches, and hillsides near canyons (where `264 m` relief
+///    exceeds `48 m` only because of an adjacent canyon, while sustained `64 m` /
+///    `128 m` net directional grade stays `<= 35%` / `<= 30%`) receive symmetric-pair
+///    edge-preserving smoothing plus multi-chord (`16 m` / `32 m` / `64 m`) convex
+///    protrusion suppression, while true steep cliffs and mountains (`s64 > 35%`
+///    or sheer `> 18 m` walls) remain strictly untouched.
 pub fn smooth_plains(h: &mut [u16], n: usize, raw_per_meter: f64) {
     if n < 3 || n.checked_mul(n) != Some(h.len()) || !raw_per_meter.is_finite() || raw_per_meter <= 0.0 {
         return;
@@ -131,15 +207,219 @@ pub fn smooth_plains(h: &mut [u16], n: usize, raw_per_meter: f64) {
     let radius = 4.min((n - 1) / 2);
     box_cascade_square(&mut trend, n, radius, 4);
 
+    let mut work = vec![0.0f64; h.len()];
     for i in 0..h.len() {
+        let orig = f64::from(h[i]);
         let relief = f64::from(hi[i] - lo[i]) / raw_per_meter;
         let w = smootherstep((48.0 - relief) / 28.0);
-        if w <= 0.0 {
+        work[i] = if w > 0.0 {
+            orig + (f64::from(trend[i]) - orig) * w
+        } else {
+            orig
+        };
+    }
+
+    // Stage 2: Scale-local mesa & hillside conditioning with strict cliff/mountain protection.
+    let mut s64 = vec![0.0f64; h.len()];
+    let mut s128 = vec![0.0f64; h.len()];
+    let mut cliff_flag = vec![0u16; h.len()];
+    let sheer_raw = 18.0 * raw_per_meter;
+
+    for y in 0..n {
+        for x in 0..n {
+            let idx = y * n + x;
+            let g64 = net_grade_at(h, n, x, y, 4, raw_per_meter);
+            let g128 = net_grade_at(h, n, x, y, 8, raw_per_meter);
+            s64[idx] = g64;
+            s128[idx] = g128;
+
+            let c = f64::from(h[idx]);
+            let dx_max = (c - f64::from(h[y * n + x.saturating_sub(1)]))
+                .abs()
+                .max((f64::from(h[y * n + (x + 1).min(n - 1)]) - c).abs());
+            let dy_max = (c - f64::from(h[y.saturating_sub(1) * n + x]))
+                .abs()
+                .max((f64::from(h[(y + 1).min(n - 1) * n + x]) - c).abs());
+            if g64 > 0.35 || g128 > 0.30 || dx_max.max(dy_max) > sheer_raw {
+                cliff_flag[idx] = 1;
+            }
+        }
+    }
+
+    let cliff_guard1 = neighbourhood_limit(&cliff_flag, n, 1, false);
+    let cliff_halo2 = neighbourhood_limit(&cliff_flag, n, 2, false);
+    let cliff_halo3 = neighbourhood_limit(&cliff_flag, n, 3, false);
+
+    let mut w_mesa = vec![0.0f64; h.len()];
+    for i in 0..h.len() {
+        if cliff_guard1[i] > 0 {
             continue;
         }
-        let orig = f64::from(h[i]);
-        let smoothed = orig + (f64::from(trend[i]) - orig) * w;
-        h[i] = smoothed.round().clamp(0.0, 65535.0) as u16;
+        let mut w = smootherstep((0.35 - s64[i]) / 0.13) * smootherstep((0.30 - s128[i]) / 0.10);
+        if cliff_halo2[i] > 0 {
+            w *= 0.30;
+        } else if cliff_halo3[i] > 0 {
+            w *= 0.65;
+        }
+        w_mesa[i] = w;
+    }
+
+    const PAIRS: [(isize, isize, f64); 16] = [
+        (1, 0, 1.00),
+        (0, 1, 1.00),
+        (1, 1, 0.75),
+        (1, -1, 0.75),
+        (2, 0, 0.95),
+        (0, 2, 0.95),
+        (2, 2, 0.65),
+        (2, -2, 0.65),
+        (3, 0, 0.85),
+        (0, 3, 0.85),
+        (3, 3, 0.55),
+        (3, -3, 0.55),
+        (5, 0, 0.70),
+        (0, 5, 0.70),
+        (7, 0, 0.50),
+        (0, 7, 0.50),
+    ];
+
+    let mut next = work.clone();
+    for _ in 0..6 {
+        for y in 0..n {
+            for x in 0..n {
+                let idx = y * n + x;
+                let wm = w_mesa[idx];
+                if wm <= 1e-6 {
+                    next[idx] = work[idx];
+                    continue;
+                }
+                let mut w_sum = 0.0f64;
+                let mut v_sum = 0.0f64;
+                for &(dx, dy, sw) in &PAIRS {
+                    let (vm, xm, ym, _) = sample_antisym(&work, n, x as isize - dx, y as isize - dy, x, y);
+                    let (vp, xp, yp, _) = sample_antisym(&work, n, x as isize + dx, y as isize + dy, x, y);
+                    if cliff_flag[ym * n + xm] > 0 || cliff_flag[yp * n + xp] > 0 {
+                        continue;
+                    }
+                    let xhm = (x as isize - dx / 2).clamp(0, n as isize - 1) as usize;
+                    let yhm = (y as isize - dy / 2).clamp(0, n as isize - 1) as usize;
+                    let xhp = (x as isize + dx / 2).clamp(0, n as isize - 1) as usize;
+                    let yhp = (y as isize + dy / 2).clamp(0, n as isize - 1) as usize;
+                    if cliff_flag[yhm * n + xhm] > 0 || cliff_flag[yhp * n + xhp] > 0 {
+                        continue;
+                    }
+                    let span_m = ((dx as f64).hypot(dy as f64)) * 16.0;
+                    let pair_slope = (vp - vm).abs() / (raw_per_meter * span_m);
+                    let pw = sw * smootherstep((0.42 - pair_slope) / 0.16);
+                    if pw > 1e-6 {
+                        w_sum += pw;
+                        v_sum += pw * 0.5 * (vm + vp);
+                    }
+                }
+                if w_sum > 1e-6 {
+                    let avg = v_sum / w_sum;
+                    next[idx] = work[idx] + 0.85 * wm * (avg - work[idx]);
+                } else {
+                    next[idx] = work[idx];
+                }
+            }
+        }
+        work.copy_from_slice(&next);
+    }
+
+    // Suppress sub-cell (16 m) and street-scale (32 m / 64 m) convex humps on buildable slopes.
+    const CHORDS: [(isize, isize, f64); 12] = [
+        (1, 0, 0.05),
+        (0, 1, 0.05),
+        (1, 1, 0.07),
+        (1, -1, 0.07),
+        (2, 0, 0.12),
+        (0, 2, 0.12),
+        (2, 2, 0.16),
+        (2, -2, 0.16),
+        (4, 0, 0.30),
+        (0, 4, 0.30),
+        (4, 4, 0.38),
+        (4, -4, 0.38),
+    ];
+
+    let mut w_build = vec![0.0f64; h.len()];
+    for y in 0..n {
+        for x in 0..n {
+            let idx = y * n + x;
+            if cliff_halo2[idx] == 0 {
+                let g64_post = net_grade_f64_at(&work, n, x, y, 4, raw_per_meter);
+                w_build[idx] = smootherstep((0.26 - g64_post) / 0.08);
+            }
+        }
+    }
+
+    for _ in 0..4 {
+        for y in 0..n {
+            for x in 0..n {
+                let idx = y * n + x;
+                let wb = w_build[idx];
+                let cur = work[idx];
+                if wb <= 1e-6 {
+                    next[idx] = cur;
+                    continue;
+                }
+                let mut cap = cur;
+                for &(dx, dy, tol_m) in &CHORDS {
+                    let (vm, xm, ym, oob_m) = sample_antisym(&work, n, x as isize - dx, y as isize - dy, x, y);
+                    let (vp, xp, yp, oob_p) = sample_antisym(&work, n, x as isize + dx, y as isize + dy, x, y);
+                    if oob_m || oob_p || cliff_flag[ym * n + xm] > 0 || cliff_flag[yp * n + xp] > 0 {
+                        continue;
+                    }
+                    let allowed = 0.5 * (vm + vp) + tol_m * raw_per_meter;
+                    if allowed < cap {
+                        cap = allowed;
+                    }
+                }
+                next[idx] = cur - 0.75 * wb * (cur - cap).max(0.0);
+            }
+        }
+        work.copy_from_slice(&next);
+    }
+
+    // Two gentle symmetric polish passes so chord-clamped crests remain C2 smooth.
+    for _ in 0..2 {
+        for y in 0..n {
+            for x in 0..n {
+                let idx = y * n + x;
+                let wm = w_mesa[idx];
+                if wm <= 1e-6 {
+                    next[idx] = work[idx];
+                    continue;
+                }
+                let mut w_sum = 0.0f64;
+                let mut v_sum = 0.0f64;
+                for &(dx, dy, sw) in &PAIRS[..8] {
+                    let (vm, xm, ym, _) = sample_antisym(&work, n, x as isize - dx, y as isize - dy, x, y);
+                    let (vp, xp, yp, _) = sample_antisym(&work, n, x as isize + dx, y as isize + dy, x, y);
+                    if cliff_flag[ym * n + xm] > 0 || cliff_flag[yp * n + xp] > 0 {
+                        continue;
+                    }
+                    let span_m = ((dx as f64).hypot(dy as f64)) * 16.0;
+                    let pair_slope = (vp - vm).abs() / (raw_per_meter * span_m);
+                    let pw = sw * smootherstep((0.40 - pair_slope) / 0.15);
+                    if pw > 1e-6 {
+                        w_sum += pw;
+                        v_sum += pw * 0.5 * (vm + vp);
+                    }
+                }
+                if w_sum > 1e-6 {
+                    next[idx] = work[idx] + 0.65 * wm * (v_sum / w_sum - work[idx]);
+                } else {
+                    next[idx] = work[idx];
+                }
+            }
+        }
+        work.copy_from_slice(&next);
+    }
+
+    for (dst, &val) in h.iter_mut().zip(&work) {
+        *dst = val.round().clamp(0.0, 65535.0) as u16;
     }
 }
 
@@ -574,5 +854,41 @@ mod tests {
                 h[row + x]
             );
         }
+    }
+
+    #[test]
+    fn dissected_mesa_terraces_and_convex_bumps_smooth_near_canyon_rims() {
+        let n = 128;
+        let rpm = 32.0_f64;
+        // Columns 0..88: a 10% hillside dissected into 3.2 m (102 raw) 8-bit terraces every 3 cells (24 m)
+        // plus +1.8 m (58 raw) sub-16m convex bumps — previously left 100% unsmoothed near the x>=88 canyon!
+        // Columns 88..128: a 55 m deep canyon wall (s64 > 55%) that must remain sharp.
+        let src: Vec<u16> = (0..n * n)
+            .map(|i| {
+                let (x, y) = (i % n, i / n);
+                if x >= 88 {
+                    let drop = ((x - 87) * 190).min(1800) as u16;
+                    5200u16.saturating_sub(drop)
+                } else {
+                    let terrace = ((y / 3) as u16) * 78;
+                    let bump = if x % 2 == 1 && y % 2 == 1 { 58 } else { 0 };
+                    4200 + terrace + bump
+                }
+            })
+            .collect();
+        let mut h = src.clone();
+        smooth_plains(&mut h, n, rpm);
+
+        // Check x = 76 (only 96 m from the canyon rim, where 264 m relief > 55 m previously forced w = 0!):
+        // 3.2 m stair-steps and +1.8 m convex bumps are eliminated, leaving a smooth ~10% grade.
+        for y in 6..118 {
+            let step_m = (f64::from(h[(y + 1) * n + 76]) - f64::from(h[y * n + 76])).abs() / rpm;
+            assert!(step_m <= 1.25, "8-bit terrace riser remained at y={y}: step={step_m:.3} m");
+            let mid16 = 0.5 * (f64::from(h[(y - 1) * n + 76]) + f64::from(h[(y + 1) * n + 76]));
+            let prot16_m = (f64::from(h[y * n + 76]) - mid16) / rpm;
+            assert!(prot16_m <= 0.15, "16 m convex bump remained at y={y}: {prot16_m:.3} m");
+        }
+        // Steep canyon wall (x = 90..96) stays sharp and unblurred.
+        assert_eq!(&h[64 * n + 90..64 * n + 96], &src[64 * n + 90..64 * n + 96]);
     }
 }

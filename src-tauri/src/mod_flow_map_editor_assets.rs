@@ -62,6 +62,7 @@ pub(super) fn load(payload: &Value) -> Result<Value, String> {
             0xf77c_acd0,
             0x7b7a_0394,
             0x6f14_0e38,
+            0x5509_dda9,
             0xc24e_2ff4,
         ],
     );
@@ -118,6 +119,7 @@ mod tests {
             0xf77cacd0,
             0x7b7a0394,
             0x6f140e38,
+            0x5509dda9,
             0xc24e2ff4,
         ] {
             let key = id.to_string();
