@@ -22,6 +22,9 @@ pub struct Generation {
     /// Uniform shift of the finished terrain, in metres. Sea level stays put.
     #[serde(default)]
     pub offset: f64,
+    /// Vertical exaggeration about the sea surface. Coastlines keep their plan shape.
+    #[serde(default = "default_relief_scale")]
+    pub relief_scale: f64,
     pub frequency: f64,
     pub asset: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -30,6 +33,9 @@ pub struct Generation {
 /// The game's universal water surface: the neutral middle of an imported or generated relief.
 fn default_base() -> f64 {
     f64::from(sc_properties::region_map::WATER_LEVEL_WORLD_Z)
+}
+fn default_relief_scale() -> f64 {
+    1.
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -109,6 +115,7 @@ pub(super) fn defaults(seed: u32) -> Draft {
             base: default_base(),
             amplitude: 24.,
             offset: 0.,
+            relief_scale: 1.,
             frequency: 4.,
             asset: String::new(),
             noise: None,
@@ -172,6 +179,8 @@ fn validate(d: &Draft) -> Result<(), String> {
         || !(0.1..=512.).contains(&d.generation.amplitude)
         || !d.generation.base.is_finite()
         || !d.generation.offset.is_finite()
+        || !d.generation.relief_scale.is_finite()
+        || d.generation.relief_scale <= 0.
         || (d.generation.mode != "coastal"
             && !d.generation.native_heights
             && (d.generation.base - d.generation.amplitude < -1024.
@@ -573,10 +582,11 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
             }
         }
     }
+    super::map_editor_terrain::apply_relief_scale(&mut terrain.heights, &d);
+    super::map_editor_terrain::apply_offset(&mut terrain.heights, &d);
     if let Some(maximum)=d.generation.max_elevation {
         sc_map::native_height::clamp_maximum(&mut terrain.heights,maximum)?;
     }
-    super::map_editor_terrain::apply_offset(&mut terrain.heights, &d);
     let generated = matches!(d.generation.mode.as_str(), "noise" | "grayscale");
     let (resolved_routes, resolved_route_spans) = if generated || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
         let mut heights=super::map_editor_terrain::height_field(root,&d)?;
@@ -860,8 +870,12 @@ mod tests {
         // The old ±1000 editor margin is gone; the surface may sit below the terrain floor.
         draft.sea_level = -1100.;
         draft.generation.offset = 120.;
+        draft.generation.relief_scale = 2.5;
         assert!(validate(&draft).is_ok());
         draft.generation.offset = f64::NAN;
+        assert!(validate(&draft).is_err());
+        draft.generation.offset = 0.;
+        draft.generation.relief_scale = 0.;
         assert!(validate(&draft).is_err());
     }
     #[test]

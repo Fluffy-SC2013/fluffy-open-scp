@@ -105,9 +105,26 @@ function label(language: string, index: number, event: Event) {
             }
           "
       /></label>
+      <label class="mapui-field"
+        >{{ t("mapEditor.reliefScale")
+        }}<input
+          type="number"
+          step="0.1"
+          :value="draft.generation.reliefScale ?? 1"
+          @change="
+            (event) => {
+              const next = clone(draft);
+              next.generation.reliefScale = number(event);
+              draft = next;
+            }
+          "
+      /></label>
       <p class="mapui-hint mapui-span">{{ t("mapEditor.seaLevelHint") }}</p>
       <p class="mapui-hint mapui-span">
         {{ t("mapEditor.terrainOffsetHint") }}
+      </p>
+      <p class="mapui-hint mapui-span">
+        {{ t("mapEditor.reliefScaleHint") }}
       </p>
     </template>
     <template v-else-if="section === 'cities' && city">

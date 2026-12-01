@@ -39,6 +39,7 @@ it("accepts a sea floor below the old margin and shifts terrain independently", 
     const inputs = wrapper.findAll("input[type=number]");
     const sea = inputs[1]!;
     const offset = inputs[2]!;
+    const relief = inputs[3]!;
     expect(sea.attributes("min")).toBeUndefined();
     expect(sea.attributes("max")).toBeUndefined();
     expect(wrapper.text()).toContain("地形整体升降");
@@ -46,9 +47,12 @@ it("accepts a sea floor below the old margin and shifts terrain independently", 
     expect(wrapper.props("modelValue").seaLevel).toBe(-1100);
     await offset.setValue("120");
     expect(wrapper.props("modelValue").generation.offset).toBe(120);
+    await relief.setValue("2.5");
+    expect(wrapper.props("modelValue").generation.reliefScale).toBe(2.5);
     i18n.global.locale.value = "en-US";
     await nextTick();
     expect(wrapper.text()).toContain("Terrain offset (m)");
+    expect(wrapper.text()).toContain("Relief scale");
   } finally {
     wrapper.unmount();
     i18n.global.locale.value = "zh-CN";

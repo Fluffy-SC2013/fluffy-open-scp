@@ -92,7 +92,11 @@ pub(crate) fn height_field(
         }
     }
     apply_strokes(&mut heights, draft, width, height)?;
+    apply_relief_scale(&mut heights, draft);
     apply_offset(&mut heights, draft);
+    if let Some(maximum) = draft.generation.max_elevation {
+        sc_map::native_height::clamp_maximum(&mut heights, maximum)?;
+    }
     Ok(heights)
 }
 
@@ -353,8 +357,9 @@ pub(crate) fn bake_height_strokes(root: &std::path::Path, draft: &mut Draft) -> 
     draft.generation.asset = relative;
     draft.generation.native_heights = true;
     draft.generation.max_elevation = None;
-    // The saved samples already contain the shift; keeping it would apply it twice.
+    // The saved samples already contain the shift and scale; keeping them would apply twice.
     draft.generation.offset = 0.;
+    draft.generation.relief_scale = 1.;
     draft
         .strokes
         .retain(|stroke| !HEIGHT_KINDS.contains(&stroke.kind.as_str()));
@@ -574,6 +579,7 @@ mod tests {
         draft.generation.mode = "coastal".into();
         draft.sea_level = -870.;
         draft.generation.offset = 64.;
+        draft.generation.relief_scale = 2.5;
         draft.strokes.push(Stroke {
             kind: "raise".into(),
             x: 0.,
@@ -587,6 +593,7 @@ mod tests {
         assert_eq!(draft.generation.mode, "baked");
         assert!(draft.strokes.is_empty());
         assert_eq!(draft.generation.offset, 0., "the bake folds the shift into the PNG");
+        assert_eq!(draft.generation.relief_scale, 1., "the bake folds the scale into the PNG");
         assert!(root.join(&draft.generation.asset).is_file());
         assert_eq!(height_field(&root, &draft).unwrap(), before);
         let _ = std::fs::remove_dir_all(&root);
@@ -1037,6 +1044,15 @@ pub(crate) fn apply_offset(heights: &mut [u16], draft: &Draft) {
     if delta == 0. { return; }
     for h in heights {
         *h = (f64::from(*h) + delta).clamp(0., 65535.) as u16;
+    }
+}
+/// Exaggerate or flatten relief about the sea surface. The coastline keeps its plan shape.
+pub(crate) fn apply_relief_scale(heights: &mut [u16], draft: &Draft) {
+    let scale = draft.generation.relief_scale;
+    if !scale.is_finite() || (scale - 1.).abs() < 1e-9 { return; }
+    let sea = (draft.sea_level + 1024.) * raw_per_meter(draft);
+    for h in heights {
+        *h = (sea + (f64::from(*h) - sea) * scale).clamp(0., 65535.) as u16;
     }
 }
 /// Native normalized sample heights; source algorithm parameters remain independent.
