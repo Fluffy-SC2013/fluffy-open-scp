@@ -153,23 +153,54 @@ pub fn overlay(
     plot_half: f32,
     plot_half_height: f32,
 ) -> Result<Build, String> {
+    let paths = encode_paths(routes)?;
+    overlay_with_paths(sources, base, routes, &paths, starters, plot_half, plot_half_height)
+}
+
+/// Same overlay with caller-supplied path bytes (the map editor's C1 tangent encoding).
+pub fn overlay_with_paths(
+    sources: &RetailSources<'_>,
+    base: &[u8],
+    routes: &[Route],
+    paths: &[u8],
+    starters: &[(u32, u32, [f32; 3])],
+    plot_half: f32,
+    plot_half_height: f32,
+) -> Result<Build, String> {
+    overlay_with_paths_and_units(
+        sources, base, routes, paths, starters, &[], plot_half, plot_half_height,
+    )
+}
+
+/// Like [`overlay_with_paths`] but also authors extra units cloned from a donor record.
+/// The map builder passes the region edge marker (`0x22DD0345`) here.
+pub fn overlay_with_paths_and_units(
+    sources: &RetailSources<'_>,
+    base: &[u8],
+    routes: &[Route],
+    paths: &[u8],
+    starters: &[(u32, u32, [f32; 3])],
+    extra: &[(u32, u32, u32, [f32; 3])],
+    plot_half: f32,
+    plot_half_height: f32,
+) -> Result<Build, String> {
     // Parse in memory without writing a staging or reference package.
     let package = dbpf::memory::entries(base).map_err(|e| e.to_string())?;
     let mut entries = Vec::new();
     let mut ui = Vec::new();
     let city = id(0x08068aed, 0x77fa899e, 0x031bdb87);
-    let paths = encode_paths(routes)?;
     for entry in package {
         let mut data = entry.data;
         if entry.id == city {
             let donor = unpack(&read(sources.ep1, id(0x08068aed, 0xdacb5a49, 0x031bdb87))?)?;
-            let raw = sc_properties::region_state::authoring::assemble_new_city(
+            let raw = sc_properties::region_state::authoring::assemble_new_city_with_units(
                 &unpack(&data)?,
                 &donor,
                 starters,
+                extra,
                 plot_half,
                 plot_half_height,
-                &paths,
+                paths,
             )?;
             data = gzip(&raw)?;
         }
@@ -218,13 +249,28 @@ pub fn overlay(
 }
 /// Bake the same authored highways into the region and city bootstraps.
 pub fn authored_region_highways(map:&[u8], routes:&[Route])->Result<Vec<u8>,String>{
+    let roads=highway_routes(routes);
+    let encoded=encode_paths(&roads)?;
+    authored_region_highways_with_paths(map, &encoded, roads.iter().map(|r|r.vertices.len()-1).sum())
+}
+
+/// C1 tangent variant used by the map editor build.
+pub fn authored_region_highways_smooth(map:&[u8], routes:&[Route])->Result<Vec<u8>,String>{
+    let roads=highway_routes(routes);
+    let encoded=crate::transport::encode_paths_smooth(&roads)?;
+    authored_region_highways_with_paths(map, &encoded, roads.iter().map(|r|r.vertices.len()-1).sum())
+}
+
+fn highway_routes(routes:&[Route])->Vec<Route>{
+    routes.iter().filter(|r|crate::transport::is_highway_entry(r.entry_id)).map(|r|Route{entry_id:r.entry_id,vertices:r.vertices.clone()}).collect()
+}
+
+fn authored_region_highways_with_paths(map:&[u8], encoded:&[u8], expected:usize)->Result<Vec<u8>,String>{
     let mut rows=dbpf::memory::entries(map).map_err(|e|e.to_string())?;
     let row=rows.iter_mut().find(|r|r.id==id(0x08068aed,0x77fa899e,0x7439cb9c)).ok_or("Missing region path table")?;
-    let roads:Vec<_>=routes.iter().filter(|r|crate::transport::is_highway_entry(r.entry_id)).map(|r|Route{entry_id:r.entry_id,vertices:r.vertices.clone()}).collect();
-    let encoded=encode_paths(&roads)?;
-    let raw=sc_properties::region_state::authoring::replace_region_paths(&unpack(&row.data)?,&encoded)?;
+    let raw=sc_properties::region_state::authoring::replace_region_paths(&unpack(&row.data)?,encoded)?;
     let decoded=sc_properties::region_state::read_state(&raw)?;
-    if decoded.curves.len()!=roads.iter().map(|r|r.vertices.len()-1).sum::<usize>() {return Err("Regional highway segment count mismatch".into());}
+    if decoded.curves.len()!=expected {return Err("Regional highway segment count mismatch".into());}
     row.data=gzip(&raw)?;
     write_delivery(&map[..96],&rows)
 }

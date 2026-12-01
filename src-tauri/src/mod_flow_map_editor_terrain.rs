@@ -578,6 +578,8 @@ const RECIPE_STARTERS: [(u32, u32, [f32; 3]); 11] = [
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CityPlacement {
     pub starters: Vec<(u32, u32, [f32; 3])>,
+    /// Region edge marker (`0x22DD0345`) positions at border road ends.
+    pub markers: Vec<[f32; 3]>,
     /// Plot half width and half height handed to the bootstrap writer.
     pub plot_meters: f64,
     pub plot_meters_height: f64,
@@ -601,6 +603,7 @@ pub(crate) fn city(draft: &Draft) -> Result<CityPlacement, String> {
     }
     Ok(CityPlacement {
         starters,
+        markers: Vec::new(),
         plot_meters: width / 2.,
         plot_meters_height: height / 2.,
     })
@@ -671,6 +674,49 @@ pub(crate) fn connected_city(draft: &Draft) -> Result<CityPlacement, String> {
             tcc.2[1] = my;
         }
     }
+    // Region link default: stock region roads carry inter-region traffic and inter-box
+    // water/power through the edge marker unit `0x22DD0345`; its sink must attach to the
+    // road. Author one marker 64 m inside every highway end that meets the box border so a
+    // new city is connected on first load; map authors only plan the alignment.
+    for route in draft
+        .routes
+        .iter()
+        .filter(|r| r.kind == "highway" && r.vertices.len() >= 2)
+    {
+        for reverse in [false, true] {
+            let index = if reverse { route.vertices.len() - 1 } else { 0 };
+            if border_distance(route.vertices[index]) > 64.0 {
+                continue;
+            }
+            let at = |i: usize| {
+                route.vertices[if reverse {
+                    route.vertices.len() - 1 - i
+                } else {
+                    i
+                }]
+            };
+            let mut position = at(0);
+            let mut remaining = 64.0_f32;
+            for i in 1..route.vertices.len() {
+                let next = at(i);
+                let distance = (next[0] - position[0]).hypot(next[1] - position[1]);
+                if remaining <= distance && distance > 0. {
+                    position =
+                        std::array::from_fn(|k| position[k] + (next[k] - position[k]) * remaining / distance);
+                    break;
+                }
+                remaining -= distance;
+                position = next;
+            }
+            if placed
+                .markers
+                .iter()
+                .all(|p| (p[0] - position[0]).hypot(p[1] - position[1]) > 8.0)
+            {
+                placed.markers.push(position);
+            }
+        }
+    }
     Ok(placed)
 }
 
@@ -685,6 +731,29 @@ mod city_tests {
         let placed = city(&draft).unwrap();
         assert_eq!(placed.starters, RECIPE_STARTERS);
         assert_eq!(placed.plot_meters, 4096.);
+    }
+
+    #[test]
+    fn border_highway_ends_carry_region_markers() {
+        let mut draft = defaults(523);
+        draft.air = false;
+        let placed = connected_city(&draft).unwrap();
+        assert_eq!(placed.markers.len(), 2, "{:?}", placed.markers);
+        for marker in &placed.markers {
+            assert!(marker[1].abs() > 3891.2, "marker outside the edge band: {marker:?}");
+            assert!(marker[1].abs() < 4096.0, "marker on the boundary: {marker:?}");
+        }
+        // A route that stops inside the box authors no region link.
+        for route in &mut draft.routes {
+            if route.kind == "highway" {
+                route.vertices = route
+                    .vertices
+                    .iter()
+                    .map(|v| [v[0], v[1].clamp(-3000., 3000.), v[2]])
+                    .collect();
+            }
+        }
+        assert!(connected_city(&draft).unwrap().markers.is_empty());
     }
 
     #[test]

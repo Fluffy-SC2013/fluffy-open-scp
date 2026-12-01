@@ -49,10 +49,22 @@ pub(super) fn validate(config: &Value) -> Result<(), String> {
             "labels",
             "forest",
             "artwork",
+            "images",
         ]
         .contains(&key.as_str())
         {
             return Err(format!("Unsupported map recipe field {key}"));
+        }
+    }
+    if let Some(images) = config.get("images") {
+        let object = images.as_object().ok_or("Invalid map images")?;
+        for (key, value) in object {
+            if !["loadingBackdrop", "browseSellSheet", "thumb"].contains(&key.as_str()) {
+                return Err(format!("Unsupported map image {key}"));
+            }
+            if !value.as_str().is_some_and(|path| !path.trim().is_empty()) {
+                return Err(format!("Invalid map image path {key}"));
+            }
         }
     }
     for lang in ["en-US", "zh-CN", config["language"].as_str().unwrap()] {
@@ -171,11 +183,23 @@ pub(super) fn build_draft(
         width,
         super::map_editor_terrain::eco_side(&draft)?,
     )?;
-    let built = sc_map::half_coast::overlay(
+    // Retail road tangents are shared per vertex (C1). The per-segment chord tangents would make
+    // every joint a kink, and the road-mask shader's curvature compensation then carves pits.
+    let paths = sc_map::transport::encode_paths_smooth(&routes)?;
+    // Region edge markers: cloned from the donor's plain slot-0 unit and written under the
+    // stock marker entry, so every border highway end is region-linked on first load.
+    let extra: Vec<(u32, u32, u32, [f32; 3])> = city
+        .markers
+        .iter()
+        .map(|p| (0xE9708DA6, 0, 0x22DD0345, *p))
+        .collect();
+    let built = sc_map::half_coast::overlay_with_paths_and_units(
         &sources,
         &base,
         &routes,
+        &paths,
         &city.starters,
+        &extra,
         city.plot_meters as f32,
         city.plot_meters_height as f32,
     )?;
@@ -190,9 +214,20 @@ pub(super) fn build_draft(
         &labels.try_into().map_err(|_| "Invalid map label count")?,
     )?;
     let mut built = built;
-    built.map=sc_map::half_coast::authored_region_highways(&built.map,&routes)?;
+    built.map=sc_map::half_coast::authored_region_highways_smooth(&built.map,&routes)?;
     built.map=sc_map::authored_environment::sea_level(&built.map,draft.sea_level as f32)?;
-    built.map=sc_map::authored_artwork::replace(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft))?;
+    let mut uploads=std::collections::BTreeMap::new();
+    for (key, slot) in [
+        ("loadingBackdrop", sc_map::authored_artwork::LOADING_BACKDROP_SLOT),
+        ("browseSellSheet", sc_map::authored_artwork::BROWSE_SHELL_SLOT),
+        ("thumb", sc_map::authored_artwork::THUMB_SLOT),
+    ] {
+        let Some(relative)=schema.config["images"][key].as_str().filter(|path|!path.is_empty()) else {continue};
+        let path=super::safe_path(root,relative)?;
+        let bytes=std::fs::read(&path).map_err(|e|format!("Missing map image {key}: {e}"))?;
+        uploads.insert(slot.to_string(),sc_map::authored_artwork::normalize_png(&bytes)?);
+    }
+    built.map=sc_map::authored_artwork::replace(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),&uploads)?;
     sc_map::half_coast::with_shared_ui(built, &open("shared_launcher")?, &open("shared_panel")?)
 }
 

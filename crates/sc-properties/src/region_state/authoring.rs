@@ -247,6 +247,34 @@ pub fn assemble_new_city(
     half_height: f32,
     paths: &[u8],
 ) -> Result<Vec<u8>, String> {
+    assemble_new_city_impl(target, donor, starters, &[], half, half_height, paths)
+}
+
+/// Extra units cloned from a donor record but written under another entry id.
+/// The map builder uses this to author the stock region edge marker (`0x22DD0345`) at
+/// border road ends, so a new city is region-linked on first load without the player
+/// having to build to the box edge. `(source entry, source slot, entry, position)`.
+pub fn assemble_new_city_with_units(
+    target: &[u8],
+    donor: &[u8],
+    starters: &[(u32, u32, [f32; 3])],
+    extra: &[(u32, u32, u32, [f32; 3])],
+    half: f32,
+    half_height: f32,
+    paths: &[u8],
+) -> Result<Vec<u8>, String> {
+    assemble_new_city_impl(target, donor, starters, extra, half, half_height, paths)
+}
+
+fn assemble_new_city_impl(
+    target: &[u8],
+    donor: &[u8],
+    starters: &[(u32, u32, [f32; 3])],
+    extra: &[(u32, u32, u32, [f32; 3])],
+    half: f32,
+    half_height: f32,
+    paths: &[u8],
+) -> Result<Vec<u8>, String> {
     if !half.is_finite()
         || half <= 0.
         || !half_height.is_finite()
@@ -254,6 +282,9 @@ pub fn assemble_new_city(
         || starters
             .iter()
             .any(|(_, _, p)| p.iter().any(|v| !v.is_finite()))
+        || extra
+            .iter()
+            .any(|(_, _, _, p)| p.iter().any(|v| !v.is_finite()))
     {
         return Err("Invalid starter coordinates".into());
     }
@@ -305,7 +336,11 @@ pub fn assemble_new_city(
     let mut out = target[..first - 12].to_vec();
     append(
         &mut out,
-        [(starters.len() + 1) as u32, (starters.len() + 1) as u32, 13],
+        [
+            (starters.len() + extra.len() + 1) as u32,
+            (starters.len() + extra.len() + 1) as u32,
+            13,
+        ],
     );
     out.extend_from_slice(&target[target_ranges[0].1.clone()]);
     for (wanted_slot, id, position) in starters {
@@ -373,12 +408,51 @@ pub fn assemble_new_city(
         append(&mut out, [connections.len() as u32]);
         append(&mut out, connections);
     }
+    // Cloned donor records written under a caller-chosen entry id (region edge marker).
+    for (index, (source_entry, source_slot, entry, position)) in extra.iter().enumerate() {
+        let record = &donor[donor_ranges
+            .iter()
+            .find(|(other, range)| {
+                other == source_entry && word(donor, range.start).ok() == Some(*source_slot)
+            })
+            .ok_or("Missing synthetic donor record")?
+            .1
+            .clone()];
+        let flags = u16::from_be_bytes(record[28..30].try_into().unwrap());
+        let scale_end = 30 + if flags & 1 != 0 { 4 } else { 0 };
+        let transform_end = scale_end + if flags & 2 != 0 { 36 } else { 0 };
+        let old_end = transform_end + if flags & 4 != 0 { 12 } else { 0 };
+        let bins = word(record, old_end + 16)? as usize;
+        let connections_at = old_end + 20 + bins * 8;
+        let count = word(record, connections_at)? as usize;
+        if bins != 0 || count != 0 {
+            return Err("Synthetic donor record carries state".into());
+        }
+        let slot = (starters.len() + 1 + index) as u32;
+        append(
+            &mut out,
+            [slot, *entry, next_uid, word(record, 12)?, word(record, 16)?],
+        );
+        next_uid = next_uid.checked_add(1).ok_or("Starter UID overflow")?;
+        append(
+            &mut out,
+            [
+                ((position[0] + half) / (2. * half)).to_bits(),
+                ((position[1] + half_height) / (2. * half_height)).to_bits(),
+            ],
+        );
+        out.extend(((flags & !4) | 4).to_be_bytes());
+        out.extend_from_slice(&record[30..transform_end]);
+        append(&mut out, position.map(f32::to_bits));
+        out.extend_from_slice(&record[old_end..connections_at]);
+        append(&mut out, [0]);
+    }
     out[uid_at..uid_at + 4].copy_from_slice(&next_uid.to_be_bytes());
     out.extend_from_slice(paths);
     out.extend_from_slice(&target[end.pos..]);
     let (check, _) = read_state_prefix(&out)
         .map_err(|e| format!("Assembly readback: {e}; uid_at={uid_at}, first={first}"))?;
-    if check.units.len() != starters.len() + 1
+    if check.units.len() != starters.len() + extra.len() + 1
         || check
             .maps
             .iter()

@@ -30,6 +30,10 @@ pub const fn is_ground_entry(entry_id: u32) -> bool {
     matches!(entry_id, HIGHWAY_GROUND | RAIL_GROUND)
 }
 
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Route {
@@ -40,6 +44,22 @@ pub struct Route {
 }
 /// Native path bytes, ready for a bootstrap writer's path section.
 pub fn encode_paths(routes: &[Route]) -> Result<Vec<u8>, String> {
+    encode(routes, false)
+}
+
+/// Retail-tangent variant: one shared tangent per (route, vertex).
+///
+/// Stock region path sets reference the same tangent from both segments meeting at an interior
+/// vertex (Catmull-Rom style `(P[i+1] - P[i-1]) / 2`) and each joint is therefore C1.
+/// `encode_paths` emits a per-segment chord tangent instead, so every joint is a C0 kink; the
+/// road-mask shader's curvature compensation (`CalculateHeightOffsetFromAcceleration`, clamped to
+/// -10 m) then pushes the terrain down at those joints and carves local pits. The map editor
+/// uses this variant so authored roads, rails and water lanes are C1 like retail roads.
+pub fn encode_paths_smooth(routes: &[Route]) -> Result<Vec<u8>, String> {
+    encode(routes, true)
+}
+
+fn encode(routes: &[Route], smooth_tangents: bool) -> Result<Vec<u8>, String> {
     let total: usize = routes.iter().map(|r| r.vertices.len()).sum();
     if total > 65536 || routes.len() > 4096 {
         return Err("map.routes.limitExceeded".into());
@@ -58,7 +78,25 @@ pub fn encode_paths(routes: &[Route]) -> Result<Vec<u8>, String> {
             return Err("map.routes.invalidRoute".into());
         }
         let start = segments.len() as u32;
-        for pair in route.vertices.windows(2) {
+        let tangent_base = tangents.len() as u32;
+        if smooth_tangents {
+            let v = &route.vertices;
+            for i in 0..v.len() {
+                let tangent = if i == 0 {
+                    sub(v[1], v[0])
+                } else if i + 1 == v.len() {
+                    sub(v[i], v[i - 1])
+                } else {
+                    let sum = sub(v[i + 1], v[i - 1]);
+                    [sum[0] * 0.5, sum[1] * 0.5, sum[2] * 0.5]
+                };
+                if tangent.iter().any(|value| !value.is_finite()) {
+                    return Err("map.routes.invalidTangent".into());
+                }
+                tangents.push(tangent);
+            }
+        }
+        for (segment, pair) in route.vertices.windows(2).enumerate() {
             if pair[0] == pair[1] {
                 return Err("map.routes.zeroLength".into());
             }
@@ -74,13 +112,26 @@ pub fn encode_paths(routes: &[Route]) -> Result<Vec<u8>, String> {
                 rings[index].push(2 * segments.len() as u32 + direction as u32);
                 ends[direction] = index as u32;
             }
-            let delta = std::array::from_fn::<_, 3, _>(|i| pair[1][i] - pair[0][i]);
-            if delta.iter().any(|v| !v.is_finite()) {
-                return Err("map.routes.invalidTangent".into());
-            }
-            let tangent = tangents.len() as u32;
-            tangents.extend([delta, delta]);
-            segments.push([ends[0], ends[1], tangent, tangent + 1, 0, 0, path as u32]);
+            let (start_tangent, end_tangent) = if smooth_tangents {
+                (tangent_base + segment as u32, tangent_base + segment as u32 + 1)
+            } else {
+                let delta = std::array::from_fn::<_, 3, _>(|i| pair[1][i] - pair[0][i]);
+                if delta.iter().any(|v| !v.is_finite()) {
+                    return Err("map.routes.invalidTangent".into());
+                }
+                let tangent = tangents.len() as u32;
+                tangents.extend([delta, delta]);
+                (tangent, tangent + 1)
+            };
+            segments.push([
+                ends[0],
+                ends[1],
+                start_tangent,
+                end_tangent,
+                0,
+                0,
+                path as u32,
+            ]);
         }
         let end = segments.len() as u32;
         paths.push([
@@ -136,4 +187,70 @@ pub fn encode_paths(routes: &[Route]) -> Result<Vec<u8>, String> {
     }
     words(&mut out, [0, 0]);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(bytes: &[u8]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[u32; 7]>) {
+        let word = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+        let flt = |at: usize| f32::from_bits(word(at));
+        let mut at = 0;
+        assert_eq!([word(0), word(8)], [6, 0]);
+        let point_count = word(4) as usize;
+        at += 12;
+        let points: Vec<_> = (0..point_count)
+            .map(|i| [flt(at + 12 * i), flt(at + 12 * i + 4), flt(at + 12 * i + 8)])
+            .collect();
+        at += 12 * point_count;
+        let tangent_count = word(at) as usize;
+        at += 8;
+        let tangents: Vec<_> = (0..tangent_count)
+            .map(|i| [flt(at + 12 * i), flt(at + 12 * i + 4), flt(at + 12 * i + 8)])
+            .collect();
+        at += 12 * tangent_count;
+        let segment_count = word(at) as usize;
+        at += 8;
+        let segments: Vec<[u32; 7]> = (0..segment_count)
+            .map(|i| std::array::from_fn(|k| word(at + 28 * i + 4 * k)))
+            .collect();
+        (points, tangents, segments)
+    }
+
+    #[test]
+    fn smooth_paths_share_one_tangent_per_vertex() {
+        let route = Route {
+            entry_id: HIGHWAY_GROUND,
+            vertices: vec![
+                [0., 0., 0.],
+                [100., 0., 2.],
+                [200., 10., 6.],
+                [300., 10., 8.],
+            ],
+        };
+        let (points, tangents, segments) = parse(&encode_paths_smooth(&[route]).unwrap());
+        assert_eq!(tangents.len(), points.len());
+        assert_eq!(segments[0][3], segments[1][2]);
+        assert_eq!(segments[1][3], segments[2][2]);
+        // Interior tangents are the retail Catmull-Rom central difference.
+        assert_eq!(tangents[1], [100., 5., 3.]);
+        assert_eq!(tangents[2], [100., 5., 3.]);
+        // Endpoints keep the chord.
+        assert_eq!(tangents[0], [100., 0., 2.]);
+        assert_eq!(tangents[3], [100., 0., 2.]);
+    }
+
+    #[test]
+    fn chord_paths_keep_per_segment_tangents() {
+        let route = Route {
+            entry_id: HIGHWAY_GROUND,
+            vertices: vec![[0., 0., 0.], [100., 0., 2.], [200., 10., 6.]],
+        };
+        let (_, tangents, segments) = parse(&encode_paths(&[route]).unwrap());
+        assert_eq!(tangents.len(), 4);
+        assert_ne!(segments[0][3], segments[1][2]);
+        assert_eq!(tangents[segments[0][2] as usize], [100., 0., 2.]);
+        assert_eq!(tangents[segments[1][2] as usize], [100., 10., 4.]);
+    }
 }
