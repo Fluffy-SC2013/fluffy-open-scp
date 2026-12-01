@@ -92,6 +92,7 @@ pub(crate) fn height_field(
         }
     }
     apply_strokes(&mut heights, draft, width, height)?;
+    apply_offset(&mut heights, draft);
     Ok(heights)
 }
 
@@ -352,6 +353,8 @@ pub(crate) fn bake_height_strokes(root: &std::path::Path, draft: &mut Draft) -> 
     draft.generation.asset = relative;
     draft.generation.native_heights = true;
     draft.generation.max_elevation = None;
+    // The saved samples already contain the shift; keeping it would apply it twice.
+    draft.generation.offset = 0.;
     draft
         .strokes
         .retain(|stroke| !HEIGHT_KINDS.contains(&stroke.kind.as_str()));
@@ -570,6 +573,7 @@ mod tests {
         let mut draft = defaults(523);
         draft.generation.mode = "coastal".into();
         draft.sea_level = -870.;
+        draft.generation.offset = 64.;
         draft.strokes.push(Stroke {
             kind: "raise".into(),
             x: 0.,
@@ -582,6 +586,7 @@ mod tests {
         bake_height_strokes(&root, &mut draft).unwrap();
         assert_eq!(draft.generation.mode, "baked");
         assert!(draft.strokes.is_empty());
+        assert_eq!(draft.generation.offset, 0., "the bake folds the shift into the PNG");
         assert!(root.join(&draft.generation.asset).is_file());
         assert_eq!(height_field(&root, &draft).unwrap(), before);
         let _ = std::fs::remove_dir_all(&root);
@@ -1025,6 +1030,14 @@ mod city_tests {
 
 pub(super) fn raw_per_meter(draft: &Draft) -> f64 {
     if draft.generation.native_heights && draft.generation.mode != "coastal" {sc_map::native_height::RAW_PER_METER} else {32.}
+}
+/// Shift the finished field uniformly. The sea surface stays at its own height.
+pub(crate) fn apply_offset(heights: &mut [u16], draft: &Draft) {
+    let delta = (draft.generation.offset * raw_per_meter(draft)).round();
+    if delta == 0. { return; }
+    for h in heights {
+        *h = (f64::from(*h) + delta).clamp(0., 65535.) as u16;
+    }
 }
 /// Native normalized sample heights; source algorithm parameters remain independent.
 pub(super) fn native_base(root: &std::path::Path, draft: &Draft) -> Result<Terrain,String> {

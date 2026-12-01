@@ -19,6 +19,9 @@ pub struct Generation {
     #[serde(default = "default_base")]
     pub base: f64,
     pub amplitude: f64,
+    /// Uniform shift of the finished terrain, in metres. Sea level stays put.
+    #[serde(default)]
+    pub offset: f64,
     pub frequency: f64,
     pub asset: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -105,6 +108,7 @@ pub(super) fn defaults(seed: u32) -> Draft {
             seed,
             base: default_base(),
             amplitude: 24.,
+            offset: 0.,
             frequency: 4.,
             asset: String::new(),
             noise: None,
@@ -163,11 +167,11 @@ fn validate(d: &Draft) -> Result<(), String> {
         || !d.side_meters.is_finite()
         || !(2048.0..=32768.).contains(&d.side_meters)
         || !d.sea_level.is_finite()
-        || !(-1000.0..=1000.).contains(&d.sea_level)
         || !["empty", "coastal", "noise", "grayscale", "baked"].contains(&d.generation.mode.as_str())
         || !d.generation.amplitude.is_finite()
         || !(0.1..=512.).contains(&d.generation.amplitude)
         || !d.generation.base.is_finite()
+        || !d.generation.offset.is_finite()
         || (d.generation.mode != "coastal"
             && !d.generation.native_heights
             && (d.generation.base - d.generation.amplitude < -1024.
@@ -572,6 +576,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     if let Some(maximum)=d.generation.max_elevation {
         sc_map::native_height::clamp_maximum(&mut terrain.heights,maximum)?;
     }
+    super::map_editor_terrain::apply_offset(&mut terrain.heights, &d);
     let generated = matches!(d.generation.mode.as_str(), "noise" | "grayscale");
     let (resolved_routes, resolved_route_spans) = if generated || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
         let mut heights=super::map_editor_terrain::height_field(root,&d)?;
@@ -848,6 +853,16 @@ mod tests {
         assert_eq!(shore["controls"].as_array().unwrap().len(), 3);
         assert!(shore["vertices"].as_array().unwrap().len() > 3);
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn sea_level_and_terrain_offset_are_author_values() {
+        let mut draft = defaults(523);
+        // The old ±1000 editor margin is gone; the surface may sit below the terrain floor.
+        draft.sea_level = -1100.;
+        draft.generation.offset = 120.;
+        assert!(validate(&draft).is_ok());
+        draft.generation.offset = f64::NAN;
+        assert!(validate(&draft).is_err());
     }
     #[test]
     fn editor_cannot_silently_build_modified_or_missing_document() {

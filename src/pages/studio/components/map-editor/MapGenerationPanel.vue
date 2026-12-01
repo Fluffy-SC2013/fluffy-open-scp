@@ -30,6 +30,17 @@ const algorithm = computed(() =>
 );
 /** The coast recipe fixes its own terrain; every other source spans base ± relief. */
 const relief = computed(() => draft.value.generation.mode !== "coastal");
+/** A saved bake is a real source state; show it instead of an empty select. */
+const sourceModes = computed(() => {
+  const values: MapDraft["generation"]["mode"][] = [
+    "empty",
+    "coastal",
+    "noise",
+    "grayscale",
+  ];
+  if (draft.value.generation.mode === "baked") values.push("baked");
+  return values;
+});
 function update(patch: Partial<MapDraft["generation"]>) {
   draft.value = {
     ...draft.value,
@@ -85,7 +96,7 @@ function number(event: Event) {
           :disabled="disabled"
           :aria-label="t('mapEditor.sourceMode')"
           :options="
-            ['empty', 'coastal', 'noise', 'grayscale'].map((value) => ({
+            sourceModes.map((value) => ({
               value,
               label: t(`mapEditor.${value}`),
             }))

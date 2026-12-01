@@ -94,9 +94,13 @@ export const mapEditorZh = {
     "地形以基准高度为中心、按地形起伏上下展开；海平面只升降水面，不改变地形高度。",
   seaLevelHint:
     "海平面只升降水面，不改变地形高度；调低会露出更多陆地，调到地形最低点以下就没有水面。船只航线（主航道、近岸水路）自动贴合新水面。",
+  terrainOffset: "地形整体升降（米）",
+  terrainOffsetHint:
+    "把整张地形统一抬高或压低，海平面保持不动。用于灰度图整体偏低、只想让陆地露出水面的情况；保存并继续绘制高程笔刷时，偏移会并入烘焙高度图并清零。",
   frequency: "噪声频率",
   meters: "边长（米）",
   seaLevel: "海平面（米）",
+  baked: "已烘焙地形",
   citySize: "CityBox 边长（米）",
   x: "X 位置（米）",
   y: "Y 位置（米）",
@@ -283,9 +287,13 @@ export const mapEditorEn = {
     "The relief extends above and below the base height. The sea level only raises or lowers the water surface and never moves the terrain.",
   seaLevelHint:
     "The sea level only raises or lowers the water surface; a lower level exposes more land, and below the lowest terrain there is no water at all. Ship lanes (shipping lanes and nearshore waterways) follow the new surface.",
+  terrainOffset: "Terrain offset (m)",
+  terrainOffsetHint:
+    "Lifts or lowers the whole terrain while the sea surface stays put. Use it when a grayscale import sits too low and only the land should emerge. On a save that bakes height strokes, the offset is folded into the baked heightmap and reset.",
   frequency: "Noise frequency",
   meters: "Side length (m)",
   seaLevel: "Sea level (m)",
+  baked: "Baked terrain",
   citySize: "CityBox side (m)",
   x: "X position (m)",
   y: "Y position (m)",

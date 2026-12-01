@@ -54,11 +54,13 @@ export interface MapDraft {
     nativeHeights?: boolean;
     /** Absolute game-world ceiling; water level never changes its value. */
     maxElevation?: number;
-    mode: "empty" | "coastal" | "noise" | "grayscale";
+    mode: "empty" | "coastal" | "noise" | "grayscale" | "baked";
     seed: number;
     /** Absolute world height at the middle of the relief; the sea level never moves it. */
     base: number;
     amplitude: number;
+    /** Uniform shift of the finished terrain, in metres; the sea level stays put. */
+    offset?: number;
     frequency: number;
     asset: string;
     noise?: NoiseSettings;
