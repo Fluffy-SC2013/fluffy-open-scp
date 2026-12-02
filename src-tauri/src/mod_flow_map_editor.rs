@@ -876,7 +876,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|route| route["kind"] == "shore")
+            .find(|route| route["id"] == "shore")
             .unwrap();
         assert_eq!(shore["controls"].as_array().unwrap().len(), 3);
         assert!(shore["vertices"].as_array().unwrap().len() > 3);
