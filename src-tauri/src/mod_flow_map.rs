@@ -451,6 +451,7 @@ mod queue_tests {
         let state = super::super::save_node(&root, &state.revision, asset).unwrap();
         let mut manifest = state.manifest;
         manifest["mod_type"] = json!("map");
+        manifest["description"] = json!("");
         register(&mut manifest, &state.schemas);
         save_json(&root, "package.json", &manifest, true).unwrap();
         let ticket = project_schema(&root).unwrap().unwrap();

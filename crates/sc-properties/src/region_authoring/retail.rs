@@ -639,6 +639,15 @@ fn single_city_trade_ui(mut source: String) -> Result<String, String> {
     Ok(source)
 }
 
+/// Reuse the proven single-city trade callbacks for an independent template.
+/// The existing recipe's byte output and original path remain unchanged.
+pub fn single_city_trade_ui_for_template(source:String,template:&str)->Result<String,String>{
+    if !template.bytes().all(|b|b.is_ascii_alphanumeric()) {return Err("mapEditor.runtimeUiInvalid".into());}
+    let patched=single_city_trade_ui(source)?;
+    Ok(patched.replace(&format!("b.mRegionData.mRegionTypeName===\"{TEMPLATE}\""),
+        &format!("b.mRegionData.mRegionTypeName===\"{template}\"")))
+}
+
 /// Build an offline candidate. Requires an 8192 m-capable city runtime for first claim.
 pub fn build_coastal_region(
     sources: &RetailSources<'_>,

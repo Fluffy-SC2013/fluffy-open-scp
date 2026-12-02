@@ -125,7 +125,54 @@ pub(super) fn build(schema: &Schema) -> Result<sc_map::half_coast::Build, String
         built,
         &labels.try_into().map_err(|_| "Invalid map label count")?,
     )?;
-    sc_map::half_coast::with_shared_ui(built, &open("shared_launcher")?, &open("shared_panel")?)
+    shared_ui(built,&paths)
+}
+
+fn shared_ui(built:sc_map::half_coast::Build, paths:&BTreeMap<String,PathBuf>)
+    -> Result<sc_map::half_coast::Build,String> {
+    let generated:Vec<_>=built.ui.iter().map(|r|(r.id,r.data.clone())).collect();
+    let launcher=dbpf::Package::open(&paths["shared_launcher"]).map_err(|e|e.to_string())?;
+    let panel=dbpf::Package::open(&paths["shared_panel"]).map_err(|e|e.to_string())?;
+    let mut merged=sc_map::half_coast::with_shared_ui(built,&launcher,&panel)?;
+    // Stock sources have no previous map card or single-city trade callback
+    // patches to preserve. Keep the complete generated registry in that case.
+    for ((key,stock),row) in [("shared_launcher","SimCity_App.package"),("shared_panel","SimCity_Game.package")].into_iter().zip(&mut merged.ui) {
+        if paths[key].file_name().is_some_and(|name|name==stock) {
+            row.data=generated.iter().find(|(id,_)|*id==row.id).ok_or("Incomplete generated map UI")?.1.clone();
+        }
+    }
+    Ok(merged)
+}
+
+pub(super) fn project_identity(schema:&Schema, manifest:&Value, built:sc_map::half_coast::Build)
+    -> Result<sc_map::half_coast::Build,String> {
+    let Some(identity)=manifest.get("map_identity") else {return Ok(built)};
+    let paths=input_paths(&schema.config)?;
+    let open=|key:&str|dbpf::Package::open(&paths[key]).map_err(|e|e.to_string());
+    sc_map::identity::isolate(built,
+        identity["template"].as_str().ok_or("mapEditor.invalidMapIdentity")?,
+        identity["region"].as_str().ok_or("mapEditor.invalidMapIdentity")?,
+        &open("shared_launcher")?, &open("shared_panel")?)
+}
+
+/// Persist once at new-project initialization; moving/renaming a saved project
+/// never changes its region, terrain, bootstrap or localization namespace.
+pub(super) fn new_identity(manifest:&Value)->Value {
+    let seed=serde_json::json!([manifest["created_at"],manifest["name"],manifest["author"]]).to_string();
+    let digest=super::digest(seed.as_bytes());
+    let mut number=(u32::from_str_radix(&digest[..8],16).unwrap()&0x7fffffff)|0x10000000;
+    if number==1840525230 {number+=1;}
+    serde_json::json!({"template":format!("OpenSCPMap{}",&digest[..16]),"region":number.to_string()})
+}
+
+#[cfg(test)]mod identity_tests {
+    #[test]fn new_projects_get_stable_distinct_namespaces_without_rekeying_existing_projects(){
+        let a=serde_json::json!({"name":"Map A","author":"Author","created_at":1});
+        let b=serde_json::json!({"name":"Map B","author":"Author","created_at":1});
+        assert_eq!(super::new_identity(&a),super::new_identity(&a));
+        assert_ne!(super::new_identity(&a),super::new_identity(&b));
+        assert_ne!(super::new_identity(&a)["region"],"1840525230");
+    }
 }
 
 /// Build from the saved draft: authored terrain, resources, lanes and city box,
@@ -185,7 +232,7 @@ pub(super) fn build_draft(
     )?;
     // Retail road tangents are shared per vertex (C1). The per-segment chord tangents would make
     // every joint a kink, and the road-mask shader's curvature compensation then carves pits.
-    let paths = sc_map::transport::encode_paths_smooth(&routes)?;
+    let route_paths = sc_map::transport::encode_paths_smooth(&routes)?;
     // Region edge markers: cloned from the donor's plain slot-0 unit and written under the
     // stock marker entry, so every border highway end is region-linked on first load.
     let extra: Vec<(u32, u32, u32, [f32; 3])> = city
@@ -197,7 +244,7 @@ pub(super) fn build_draft(
         &sources,
         &base,
         &routes,
-        &paths,
+        &route_paths,
         &city.starters,
         &extra,
         city.plot_meters as f32,
@@ -235,7 +282,7 @@ pub(super) fn build_draft(
         uploads.insert(slot.to_string(),sc_map::authored_artwork::normalize_png(&bytes)?);
     }
     built.map=sc_map::authored_artwork::replace_for_biome(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),&uploads,biome)?;
-    sc_map::half_coast::with_shared_ui(built, &open("shared_launcher")?, &open("shared_panel")?)
+    shared_ui(built,&paths)
 }
 
 /// Editor resource kind → the native map instance the package carries.

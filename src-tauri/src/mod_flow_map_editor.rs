@@ -326,6 +326,11 @@ pub(super) fn open(root: &Path) -> Result<Value, String> {
             Some(m.clone()),
         )?;
     }
+    if new_project && state.manifest.get("map_identity").is_none() {
+        state.manifest["map_identity"]=super::map_recipe::new_identity(&state.manifest);
+        save_json(root,"package.json",&state.manifest,true)?;
+        state=super::inspect(root)?;
+    }
     let recipe = state
         .schemas
         .iter()

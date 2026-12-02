@@ -26,7 +26,7 @@ mod map_editor_terrain;
 #[path = "mod_flow_map_ground_routes.rs"]
 mod map_ground_routes;
 #[path = "mod_flow_map_sources.rs"]
-mod map_sources;
+pub(crate) mod map_sources;
 #[path = "mod_flow_map_route_smoothing.rs"]
 mod map_route_smoothing;
 #[cfg(test)]
@@ -586,6 +586,8 @@ pub fn inspect(root: &Path) -> Result<FlowState, String> {
         return Err("Workflow exceeds 128 nodes".into());
     }
     for field in ["name", "version", "description", "author"] {
+        // Map projects may start with an empty optional description in the UI.
+        if field == "description" && manifest["mod_type"] == "map" { continue; }
         if manifest[field].as_str().is_none_or(|x| x.trim().is_empty()) {
             diagnostic(
                 &mut diagnostics,
@@ -1037,6 +1039,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
                 } else {
                     map_recipe::build(s)?
                 };
+                let built=map_recipe::project_identity(s,&state.manifest,built)?;
                 entries.extend(dbpf::memory::entries(&built.map).map_err(|e|e.to_string())?);
                 recipe_ui = built.ui;
             }
@@ -1193,6 +1196,11 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
         crate::atomic_fs::write_atomic(&path, &bytes, false).map_err(|e| e.to_string())?;
     }
     let check = dbpf::Package::open(&path).map_err(|e| e.to_string())?;
+    if let Some(identity)=state.manifest.get("map_identity") {
+        sc_map::identity::verify(&check,
+            identity["template"].as_str().ok_or("mapEditor.invalidMapIdentity")?,
+            identity["region"].as_str().ok_or("mapEditor.invalidMapIdentity")?)?;
+    }
     if check.entries().len() != entries.len() {
         return Err("Output readback failed".into());
     }
@@ -1215,14 +1223,15 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
         else {crate::atomic_fs::write_atomic(&target,&resource.data,false).map_err(|e|e.to_string())?;}
         shared_ui.push(json!({"path":name,"sha256":digest(&resource.data),"tgi":format!("{:08X}:{:08X}:{:08X}",resource.id.type_id,resource.id.group,resource.id.instance)}));
     }
-    let record = json!({"im":im,"shared_ui":shared_ui,"artifact":relative,"sha256":hash,"resources":entries.iter().map(|e|format!("{:08X}:{:08X}:{:08X}",e.id.type_id,e.id.group,e.id.instance)).collect::<Vec<_>>()});
+    let map_runtime=sc_map::runtime_contract::inspect(&check)?;
+    let record = json!({"im":im,"map_runtime":map_runtime,"shared_ui":shared_ui,"artifact":relative,"sha256":hash,"resources":entries.iter().map(|e|format!("{:08X}:{:08X}:{:08X}",e.id.type_id,e.id.group,e.id.instance)).collect::<Vec<_>>()});
     save_json(
         root,
         &format!("build/{}/build.json", &hash[..16]),
         &record,
         true,
     )?;
-    Ok(json!({"path":path,"sha256":hash,"resourceCount":entries.len()}))
+    Ok(json!({"path":path,"sha256":hash,"resourceCount":entries.len(),"mapRuntime":map_runtime}))
 }
 /// Seeded gradient Perlin noise, sampled in continuous world coordinates.
 fn noise(x: f64, y: f64, seed: u32) -> f64 {

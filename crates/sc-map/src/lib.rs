@@ -192,3 +192,5 @@ pub mod authored_forest_bounds;
 pub mod coastal_land;
 
 pub mod coastal_balance;
+pub mod identity;
+pub mod runtime_contract;

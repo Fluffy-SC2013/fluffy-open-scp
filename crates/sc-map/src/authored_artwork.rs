@@ -19,12 +19,13 @@ pub fn png_for_biome(heights:&[u16],side:usize,sea:f64,raw_per_meter:f64,biome:B
             let z=f64::from(heights[y*side+x])/raw_per_meter-1024.;
             if z<sea {[39,102,142,255]} else {
                 let light=((z-sea)/4.).clamp(0.,100.) as u8;
+                let warm=(u16::from(light)*3/4) as u8;
                 match biome {
                     Biome::Temperate => [85+light,118+light/2,65+light/2,255],
-                    Biome::Coastal => [68+light*3/4,104+light/2,64+light/3,255],
-                    Biome::Tropical => [52+light*3/4,116+light/2,54+light/3,255],
-                    Biome::Desert => [172+light*3/4,132+light/2,82+light/3,255],
-                    Biome::Delta => [110+light*3/4,114+light/2,62+light/3,255],
+                    Biome::Coastal => [68+warm,104+light/2,64+light/3,255],
+                    Biome::Tropical => [52+warm,116+light/2,54+light/3,255],
+                    Biome::Desert => [172+warm,132+light/2,82+light/3,255],
+                    Biome::Delta => [110+warm,114+light/2,62+light/3,255],
                 }
             }
         } else {
@@ -89,6 +90,13 @@ pub fn replace_for_biome(map:&[u8],heights:&[u16],side:usize,sea:f64,raw_per_met
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn high_desert_artwork_does_not_overflow_or_wrap_its_palette() {
+        let field=vec![u16::MAX;4];
+        let png=png_for_biome(&field,2,-870.,crate::native_height::RAW_PER_METER,Biome::Desert).unwrap();
+        let image=image::load_from_memory(&png).unwrap().to_rgba8();
+        assert!(image.pixels().any(|p|p.0==[247,182,115,255]));
+    }
     #[test]
     fn uploaded_images_are_normalized_and_oversized_ones_rejected() {
         let mut image=image::RgbaImage::new(2,2);

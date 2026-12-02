@@ -9,7 +9,7 @@ mod water_bounds;
 pub use retail::{
     RegionBuildReport, RegionLocale, RetailSources, build_coastal_region, build_region_from,
     build_region_with_resources,
-    coastal_ui_registries, verify_coastal_region,
+    coastal_ui_registries, verify_coastal_region, single_city_trade_ui_for_template,
 };
 
 use crate::region_state::StateCurve;
