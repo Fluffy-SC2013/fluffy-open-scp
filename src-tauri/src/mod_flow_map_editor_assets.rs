@@ -41,6 +41,11 @@ fn appearance(
 }
 
 pub(super) fn load(payload: &Value) -> Result<Value, String> {
+    let biome = payload["biome"]
+        .as_str()
+        .map(sc_map::authored_environment::Biome::parse)
+        .transpose()?
+        .unwrap_or_default();
     let directory = Path::new(payload["directory"].as_str().unwrap_or(""));
     let path = |key: &str, filename: &str| -> PathBuf {
         payload["sources"][key].as_str().filter(|p| !p.is_empty())
@@ -66,8 +71,20 @@ pub(super) fn load(payload: &Value) -> Result<Value, String> {
             0xc24e_2ff4,
         ],
     );
-    let terrain = app.as_ref().map(sc_properties::region_3d::terrain_detail_pngs).unwrap_or_default();
-    let forest = graphics.as_ref().map(sc_properties::map_assets::forest_models).unwrap_or_default();
+    let terrain = match (app.as_ref(), biome) {
+        (Some(app_pkg), sc_map::authored_environment::Biome::Temperate) => {
+            sc_properties::region_3d::terrain_detail_pngs(app_pkg)
+        }
+        (Some(app_pkg), custom) => {
+            sc_properties::region_3d::terrain_cubemap_pngs(app_pkg, custom.diffuse_cubemap())
+                .unwrap_or_else(|| sc_properties::region_3d::terrain_detail_pngs(app_pkg))
+        }
+        (None, _) => TerrainFaces::new(),
+    };
+    let forest = graphics
+        .as_ref()
+        .map(|gfx| sc_properties::map_assets::forest_models_for_ids(gfx, &biome.tree_model_ids()))
+        .unwrap_or_default();
     let foam = app.as_ref().and_then(crate::map_panel::water_foam_png);
     appearance(roads, terrain, forest, foam)
 }
@@ -132,6 +149,22 @@ mod tests {
         assert!(faces.values().all(|png| png.as_str().is_some_and(|s| s.len() > 1000)));
         assert!(result["forestModels"].as_array().is_some_and(|models| models.iter().all(|model| model["indices"].as_array().is_some_and(|i| !i.is_empty()))));
         assert!(result["waterFoamPngBase64"].as_str().is_some());
+        for (biome, expected_first_tree) in [
+            ("coastal", 0x4df4_3690u64),
+            ("tropical", 0xef33_fbce),
+            ("desert", 0x395b_dbf2),
+            ("delta", 0x4df4_3690),
+        ] {
+            let custom = load(&json!({"directory":directory,"biome":biome})).unwrap();
+            let custom_faces = custom["terrainTextures"].as_object().unwrap();
+            assert_eq!(custom_faces.keys().collect::<Vec<_>>(), ["cliff", "dirt", "grass", "sand"]);
+            assert_ne!(custom_faces["grass"], faces["grass"], "biome {biome} grass face must differ from temperate");
+            let trees = custom["forestModels"].as_array().unwrap();
+            assert_eq!(trees.len(), 4);
+            assert_eq!(trees[0]["id"].as_u64(), Some(expected_first_tree));
+            assert!(trees.iter().all(|m| m["indices"].as_array().is_some_and(|i| !i.is_empty())));
+        }
+        assert_eq!(load(&json!({"directory":directory,"biome":"unknown"})).unwrap_err(), "mapEditor.invalidBiome");
         if let Ok(path) = std::env::var("OPENSCP_MAP_APPEARANCE_CAPTURE") {
             std::fs::write(path,serde_json::to_vec(&result).unwrap()).unwrap();
         }

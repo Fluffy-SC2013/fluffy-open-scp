@@ -93,4 +93,46 @@ describe("map appearance sources", () => {
       wrapper.unmount();
     }
   });
+  it("reloads ground faces and flora models whenever the biome preset changes", async () => {
+    vi.mocked(invoke).mockReset().mockResolvedValue(original);
+    const project = ref("map-project"),
+      directory = ref("original");
+    const recipe = ref({ sources: {} } as MapRecipe);
+    const preview = ref({ size: 512 } as Region3DData);
+    const biome = ref<string | undefined>("temperate");
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          useMapAppearance(project, directory, recipe, preview, biome);
+          return () => null;
+        },
+      }),
+    );
+    try {
+      await flushPromises();
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(
+        (vi.mocked(invoke).mock.calls[0]?.[1] as { request: { payload: Record<string, unknown> } })
+          .request.payload.biome,
+      ).toBeUndefined();
+
+      biome.value = "desert";
+      await flushPromises();
+      expect(invoke).toHaveBeenCalledTimes(2);
+      expect(
+        (vi.mocked(invoke).mock.calls[1]?.[1] as { request: { payload: Record<string, unknown> } })
+          .request.payload.biome,
+      ).toBe("desert");
+
+      biome.value = "tropical";
+      await flushPromises();
+      expect(invoke).toHaveBeenCalledTimes(3);
+      expect(
+        (vi.mocked(invoke).mock.calls[2]?.[1] as { request: { payload: Record<string, unknown> } })
+          .request.payload.biome,
+      ).toBe("tropical");
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

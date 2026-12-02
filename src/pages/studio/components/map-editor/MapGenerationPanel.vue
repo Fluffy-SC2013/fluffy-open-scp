@@ -10,7 +10,12 @@ import {
   type NoiseSettings,
   type GenerationPreviews,
 } from "./mapGeneration";
-import type { MapDraft } from "./mapProject";
+import {
+  clone,
+  mapBiomes,
+  setBiome,
+  type MapDraft,
+} from "./mapProject";
 const draft = defineModel<MapDraft>({ required: true });
 defineProps<{
   disabled?: boolean;
@@ -118,6 +123,26 @@ function number(event: Event) {
             }))
           "
           @update:model-value="choose"
+      /></label>
+      <label class="mapui-field"
+        >{{ t("mapEditor.biome")
+        }}<FSelect
+          :model-value="draft.biome ?? 'temperate'"
+          :disabled="disabled"
+          :aria-label="t('mapEditor.biome')"
+          :options="
+            mapBiomes.map((value) => ({
+              value,
+              label: t(`mapEditor.biomes.${value}`),
+            }))
+          "
+          @update:model-value="
+            (value) => {
+              const next = clone(draft);
+              setBiome(next, value);
+              draft = next;
+            }
+          "
       /></label>
       <label
         v-if="!['grayscale', 'empty'].includes(draft.generation.mode)"

@@ -168,6 +168,7 @@ export interface Region3DData {
   /** z = raw / heightDiv + heightBias。 */
   heightDiv: number;
   heightBias: number;
+  biome?: string;
   desert: boolean;
   displayName: string | null;
   displayNameEn: string | null;

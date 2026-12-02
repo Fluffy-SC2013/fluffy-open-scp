@@ -99,11 +99,66 @@ export function createTerrainMaterial(
     tex.needsUpdate = true;
     return tex;
   };
+  const biome = data.biome ?? (data.desert ? "desert" : "temperate");
+  const fallbackPalette =
+    biome === "desert"
+      ? {
+          dirt: "#9a714a",
+          grass: "#c69e66",
+          cliff: "#9f6440",
+          sand: "#b8905b",
+          forest: "#7a5e3d",
+          forestMix: 0.16,
+          gain: 1.45,
+        }
+      : biome === "tropical"
+        ? {
+            dirt: "#5c6d42",
+            grass: "#2e6d2c",
+            cliff: "#4b5e3d",
+            sand: "#dcc089",
+            forest: "#1f5222",
+            forestMix: 0.62,
+            gain: 1.28,
+          }
+        : biome === "coastal"
+          ? {
+              dirt: "#7a6955",
+              grass: "#3b6538",
+              cliff: "#606a58",
+              sand: "#b39d76",
+              forest: "#294930",
+              forestMix: 0.58,
+              gain: 1.32,
+            }
+          : biome === "delta"
+            ? {
+                dirt: "#6f5842",
+                grass: "#69773c",
+                cliff: "#8a8d8b",
+                sand: "#9f845c",
+                forest: "#5c6630",
+                forestMix: 0.55,
+                gain: 1.25,
+              }
+            : {
+                dirt: "#ac946d",
+                grass: "#58813f",
+                cliff: "#b7a07b",
+                sand: "#c5b588",
+                forest: "#395c38",
+                forestMix: 0.6,
+                gain: 1.0,
+              };
+  const pxGain = (
+    faces: Partial<Record<"dirt" | "grass" | "cliff" | "sand", ImageData>>,
+    gain: number,
+  ) => (faces.grass ? gain : 1.0);
   const textures = {
-    dirtMap: detail("dirt", "#ac946d"),
-    grassMap: detail("grass", "#58813f"),
-    cliffMap: detail("cliff", "#b7a07b"),
-    sandMap: detail("sand", "#c5b588"),
+    dirtMap: detail("dirt", fallbackPalette.dirt),
+    grassMap: detail("grass", fallbackPalette.grass),
+    cliffMap: detail("cliff", fallbackPalette.cliff),
+    sandMap: detail("sand", fallbackPalette.sand),
   };
   const mat = new THREE.MeshLambertMaterial() as TerrainMaterial;
   const overlay = {
@@ -154,11 +209,13 @@ export function createTerrainMaterial(
       terrainExtent: { value: size * spacing },
       terrainTexel: { value: 0.5 / size },
       terrainWaterZ: { value: data.waterZ },
-      dryColor: { value: new THREE.Color("#ac946d") },
-      grassColor: { value: new THREE.Color("#58813f") },
-      cliffColor: { value: new THREE.Color("#b7a07b") },
-      sandColor: { value: new THREE.Color("#c5b588") },
-      forestColor: { value: new THREE.Color("#395c38") },
+      dryColor: { value: new THREE.Color(fallbackPalette.dirt) },
+      grassColor: { value: new THREE.Color(fallbackPalette.grass) },
+      cliffColor: { value: new THREE.Color(fallbackPalette.cliff) },
+      sandColor: { value: new THREE.Color(fallbackPalette.sand) },
+      forestColor: { value: new THREE.Color(fallbackPalette.forest) },
+      forestMix: { value: fallbackPalette.forestMix },
+      biomeGain: { value: pxGain(detailPixels, fallbackPalette.gain) },
     });
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -182,6 +239,8 @@ uniform float terrainExtent;
 uniform float terrainTexel;
 uniform float terrainWaterZ;
 uniform vec3 dryColor, grassColor, cliffColor, sandColor, forestColor;
+uniform float forestMix;
+uniform float biomeGain;
 uniform int resourceChannel;
 uniform sampler2D staticResource;
 uniform bool hasStaticResource;
@@ -233,7 +292,8 @@ vec3 surface = ground * weights.y + rockX * weights.x + rockZ * weights.z;
 // not a reconstruction of the game's individual tree impostors.
 float canopy = smoothstep(0.40, 0.72, terrainNoise(worldXZ / 23.0));
 float forest = eco.g * canopy * flatness * smoothstep(2.0, 8.0, aboveWater);
-surface = mix(surface, forestColor, forest * 0.6);
+surface *= biomeGain;
+surface = mix(surface, forestColor, forest * forestMix);
 float detail = terrainNoise(worldXZ / 8.0);
 surface *= 0.95 + detail * 0.10;
 diffuseColor.rgb = surface;
@@ -251,7 +311,7 @@ if (resourceChannel >= 0) {
 `,
       );
   };
-  mat.customProgramCacheKey = () => "region-game-diffuse-resource-v6-static";
+  mat.customProgramCacheKey = () => "region-game-diffuse-resource-v7-biome";
   mat.addEventListener("dispose", () => {
     eco.dispose();
     normal.dispose();

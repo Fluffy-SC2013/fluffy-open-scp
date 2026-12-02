@@ -9,12 +9,13 @@ export type MapAppearance = Pick<
   "roadAssets" | "terrainTextures" | "forestModels" | "waterFoamPngBase64"
 >;
 
-/** Original appearance data is loaded once per source change, independently of strokes. */
+/** Original appearance data is loaded per source / biome change, independently of strokes. */
 export function useMapAppearance(
   project: Ref<string>,
   directory: Ref<string>,
   recipe: Ref<MapRecipe | undefined>,
   preview: Ref<Region3DData | null>,
+  biome?: Ref<string | undefined>,
 ) {
   const assets = shallowRef<MapAppearance | null>(null);
   const error = shallowRef("");
@@ -24,6 +25,7 @@ export function useMapAppearance(
       project.value,
       directory.value,
       JSON.stringify(recipe.value?.sources),
+      biome?.value ?? "temperate",
     ],
     async () => {
       const token = ++generation;
@@ -36,6 +38,7 @@ export function useMapAppearance(
         error.value = "mapEditor.roadAssetsMissing";
         return;
       }
+      const selectedBiome = biome?.value || "temperate";
       try {
         const result = await invoke<MapAppearance>("code_flow", {
           request: {
@@ -44,6 +47,9 @@ export function useMapAppearance(
             payload: {
               directory: directory.value,
               sources: recipe.value.sources,
+              ...(selectedBiome !== "temperate"
+                ? { biome: selectedBiome }
+                : {}),
             },
           },
         });

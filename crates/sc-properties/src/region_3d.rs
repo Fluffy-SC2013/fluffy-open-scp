@@ -88,6 +88,97 @@ pub fn fnv1_lower(s: &str) -> u32 {
     h
 }
 
+/// Default cMaterialGroundType diffuse cubemap instance (`SimCity_App.package` `0x2F4E681B:0:0x176A607A`).
+pub const DEFAULT_TERRAIN_CUBEMAP: u32 = 0x176A_607A;
+/// Desert diffuse cubemap instance (`SC_Desolation` / `Oasis`: `0x2F4E681B:0:0x4071E8AF`).
+pub const DESERT_TERRAIN_CUBEMAP: u32 = 0x4071_E8AF;
+/// Region descriptor (`0x51E7A18D`) diffuse cubemap property hash (`cTerrainRegion::FillFromProps`).
+pub const TERRAIN_CUBEMAP_PROP: u32 = 0x2687_C033;
+/// Region descriptor (`0x51E7A18D`) regional tree model array property hash.
+pub const TERRAIN_TREE_MODELS_PROP: u32 = 0x1018_9300;
+
+/// Reads the region's diffuse terrain cubemap instance (`0x2687C033`) from `0x51E7A18D`, if present.
+pub fn region_terrain_cubemap(package: &dbpf::Package, group: u32) -> Option<u32> {
+    let entry = package.entries().iter().find(|e| {
+        e.id.type_id == 0x00B1_B104 && e.id.group == group && e.id.instance == 0x51E7_A18D
+    })?;
+    let bytes = package.read(entry).ok()?;
+    let props = crate::PropertyFile::parse(&bytes).ok()?;
+    match &props.get(TERRAIN_CUBEMAP_PROP)?.kind {
+        crate::Kind::Scalar(crate::Value::Key(key)) => Some(key.instance),
+        _ => None,
+    }
+}
+
+/// Reads custom biome tree model IDs (`0x10189300`) from `0x51E7A18D`, if overridden by the region.
+pub fn region_tree_model_ids(package: &dbpf::Package, group: u32) -> Option<Vec<u32>> {
+    let entry = package.entries().iter().find(|e| {
+        e.id.type_id == 0x00B1_B104 && e.id.group == group && e.id.instance == 0x51E7_A18D
+    })?;
+    let bytes = package.read(entry).ok()?;
+    let props = crate::PropertyFile::parse(&bytes).ok()?;
+    let crate::Kind::Array(values) = &props.get(TERRAIN_TREE_MODELS_PROP)?.kind else {
+        return None;
+    };
+    let ids: Vec<u32> = values
+        .iter()
+        .filter_map(|v| match v {
+            crate::Value::Key(key) => Some(key.instance),
+            _ => None,
+        })
+        .collect();
+    (!ids.is_empty()).then_some(ids)
+}
+
+/// Decodes the four ground detail slots (`dirt`, `grass`, `cliff`, `sand`) from a regional
+/// diffuse cubemap (`0x2F4E681B:0:<cubemap_instance>` in `SimCity_App.package`).
+/// Face mapping verified against `0x176A607A` vs `terrain_*` ED faces:
+/// `face[0]` = `dirt` (+X), `face[2]` = `grass` (+Y), `face[4]` = `cliff` (+Z), `face[5]` = `sand` (-Z).
+pub fn terrain_cubemap_pngs(
+    package: &dbpf::Package,
+    cubemap_instance: u32,
+) -> Option<HashMap<String, Vec<u8>>> {
+    let entry = package.entries().iter().find(|e| {
+        e.id.type_id == 0x2F4E_681B && e.id.group == 0 && e.id.instance == cubemap_instance
+    })?;
+    let bytes = package.read(entry).ok()?;
+    let file = rw4::Rw4File::parse(&bytes).ok()?;
+    let section = file.sections_of_type(rw4::SectionType::TEXTURE).next()?;
+    let cubemap = file.decode_cubemap(&bytes, section.number).ok()?;
+    let mut out = HashMap::with_capacity(4);
+    for (slot, face) in [("dirt", 0usize), ("grass", 2), ("cliff", 4), ("sand", 5)] {
+        let mut pixels = cubemap.decode_face_top_mip_rgba(face).ok()?;
+        for px in pixels.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        let image =
+            RgbaImage::from_raw(u32::from(cubemap.width), u32::from(cubemap.height), pixels)?;
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .ok()?;
+        out.insert(slot.to_string(), png);
+    }
+    Some(out)
+}
+
+/// Resolves ground detail PNGs for a specific region group: uses its custom cubemap when
+/// `0x2687C033` selects a non-default biome cubemap, falling back to default ED faces.
+pub fn region_terrain_detail_pngs(
+    region_package: &dbpf::Package,
+    group: u32,
+    app_package: &dbpf::Package,
+) -> HashMap<String, Vec<u8>> {
+    if let Some(cubemap) = region_terrain_cubemap(region_package, group) {
+        if cubemap != DEFAULT_TERRAIN_CUBEMAP {
+            if let Some(faces) = terrain_cubemap_pngs(app_package, cubemap) {
+                return faces;
+            }
+        }
+    }
+    terrain_detail_pngs(app_package)
+}
+
 /// Default cMaterialGroundType color faces. Assets stay in the user's App package.
 /// ED has a 20-byte header and little-endian A8R8G8B8 pixels (BGRA bytes).
 pub fn terrain_detail_pngs(package: &dbpf::Package) -> HashMap<String, Vec<u8>> {
@@ -784,12 +875,14 @@ pub fn region_3d(
             }
         }
     }
-    // Descriptive metadata only; the renderer evaluates each texel independently.
-    let desert = if land_n > 0.0 {
-        land_grass / land_n < 20.0 / 255.0
-    } else {
-        false
-    };
+    // Descriptive metadata only; desert cubemap regions (`SC_Desolation` / `Oasis`) carry normal
+    // ED soil & groundwater, so check both the biome cubemap and the soil*water heuristic.
+    let desert = region_terrain_cubemap(package, group) == Some(DESERT_TERRAIN_CUBEMAP)
+        || if land_n > 0.0 {
+            land_grass / land_n < 20.0 / 255.0
+        } else {
+            false
+        };
     let mut height_png = Vec::new();
     image::DynamicImage::ImageRgba8(hp).write_to(
         &mut std::io::Cursor::new(&mut height_png),
