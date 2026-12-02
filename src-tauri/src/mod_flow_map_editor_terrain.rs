@@ -103,10 +103,6 @@ pub(crate) fn height_field(
 }
 
 pub(crate) fn apply_coastal_freeboard(draft: &Draft, heights: &mut [u16]) -> Result<(), String> {
-    // A baked field already carries the freeboard it had when it was committed.
-    if draft.generation.mode == "baked" {
-        return Ok(());
-    }
     if draft.generation.mode == "coastal" && draft.strokes.is_empty() && draft.sea_level == -870.0 {
         return Ok(());
     }
@@ -186,11 +182,18 @@ fn apply_strokes(heights: &mut Vec<u16>, draft: &Draft, width: usize, height: us
             let cx = (((x + half) / draft.side_meters * side as f64) as usize).min(side - 1);
             let cy = (((y + half) / draft.side_meters * side as f64) as usize).min(side - 1);
             let target = heights[cy * side + cx];
+            let blend = (strength / 512.).clamp(0., 1.);
             for c in cell {
+                let px = (c.x as f64 + 0.5) * draft.side_meters / side as f64 - half;
+                let py = (c.y as f64 + 0.5) * draft.side_meters / side as f64 - half;
+                let t = (1. - (px - x).hypot(py - y) / radius.max(1e-6)).clamp(0., 1.);
+                // Keep inner 60% radius completely level and feather outer 40% smoothly to avoid circular step rings.
+                let u = (t / 0.4).min(1.);
+                let feather = u * u * (3. - 2. * u);
                 let v = &mut heights[c.y * side + c.x];
-                *v = (f64::from(*v)
-                    + (f64::from(target) - f64::from(*v)) * (strength / 512.).min(1.))
-                .round() as u16;
+                *v = (f64::from(*v) + (f64::from(target) - f64::from(*v)) * blend * feather)
+                    .round()
+                    .clamp(0., 65535.) as u16;
             }
         } else {
             let edits = sc_properties::region_state::edit::round_stamp(
@@ -358,7 +361,8 @@ pub(crate) fn bake_height_strokes(root: &std::path::Path, draft: &mut Draft) -> 
     draft.generation.mode = "baked".into();
     draft.generation.asset = relative;
     draft.generation.native_heights = true;
-    draft.generation.max_elevation = None;
+    // Keep `max_elevation` intact: `native_base` skips `fit_maximum` on `"baked"`, while
+    // keeping the author's ceiling enforces `clamp_maximum` on subsequent raise strokes.
     // The saved samples already contain the shift and scale; keeping them would apply twice.
     draft.generation.offset = 0.;
     draft.generation.relief_scale = 1.;
@@ -557,7 +561,8 @@ mod tests {
                 }
             }
         }
-        assert!(core.len() > 100);
+        // r = 40 m on an 8 m grid covers pi * 5^2 ~= 78 cell centers.
+        assert!(core.len() > 60);
         assert!(
             *core.iter().max().unwrap() - *core.iter().min().unwrap() <= 1,
             "core still uneven"
@@ -968,8 +973,10 @@ pub(crate) fn connected_city(draft: &Draft) -> Result<CityPlacement, String> {
                     i
                 }]
             };
+            // Place 80 m inside the border: well within the 204.8 m IsPointOnEdgeOfBox band
+            // and PathCreate's 100 m dedup radius, while 16 m clear of the Road Portal at 64 m.
             let mut position = at(0);
-            let mut remaining = 64.0_f32;
+            let mut remaining = 80.0_f32;
             for i in 1..route.vertices.len() {
                 let next = at(i);
                 let distance = (next[0] - position[0]).hypot(next[1] - position[1]);
@@ -1027,6 +1034,40 @@ mod city_tests {
             }
         }
         assert!(connected_city(&draft).unwrap().markers.is_empty());
+    }
+
+    #[test]
+    fn border_markers_stay_clear_of_road_portal_and_baked_plains_receive_freeboard() {
+        let mut draft = defaults(523);
+        draft.air = false;
+        let placed = connected_city(&draft).unwrap();
+        let road_portal = placed
+            .starters
+            .iter()
+            .find(|(_, id, _)| *id == 0xa70f_d2ca)
+            .unwrap()
+            .2;
+        for marker in &placed.markers {
+            let sep = (marker[0] - road_portal[0]).hypot(marker[1] - road_portal[1]);
+            assert!(sep >= 12.0, "marker overlapped Road Portal: sep={sep} m");
+        }
+
+        // Baked low coastal plain (+0.8 m above -200 m sea) must still receive build-time freeboard.
+        draft.generation.mode = "baked".into();
+        draft.generation.native_heights = true;
+        draft.sea_level = -200.0;
+        let rpm = raw_per_meter(&draft);
+        let side = 1024usize;
+        let mut heights = vec![0u16; side * side];
+        for y in 0..side {
+            for x in 0..side {
+                let z = if x < 256 { -215.0 } else { -199.2 };
+                heights[y * side + x] = ((z + 1024.0) * rpm).round() as u16;
+            }
+        }
+        apply_coastal_freeboard(&draft, &mut heights).unwrap();
+        let inland_z = f64::from(heights[512 * side + 512]) / rpm - 1024.0;
+        assert!(inland_z >= -200.0 + 4.4, "baked coastal plain missed freeboard: z={inland_z}");
     }
 
     #[test]

@@ -122,7 +122,7 @@ fn decode_v6_segments(paths: &[u8]) -> Option<Vec<PathSeg>> {
 
 fn portal_matches_entry(portal_id: u32, entry_id: u32) -> bool {
     match portal_id {
-        0xa70fd2ca => matches!(
+        0xa70fd2ca | 0x22dd0345 => matches!(
             entry_id,
             0x017a430a | 0x4cb8f48e | 0xf77cacd0 | 0x7bca0112 | 0x5203387d
         ),
@@ -441,8 +441,16 @@ fn assemble_new_city_impl(
                 ((position[1] + half_height) / (2. * half_height)).to_bits(),
             ],
         );
-        out.extend(((flags & !4) | 4).to_be_bytes());
-        out.extend_from_slice(&record[30..transform_end]);
+        let extra_rot = portal_rotation_for_segments(*entry, *position, &seg_tuples)
+            .or_else(|| (*entry == 0x22dd0345).then_some([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]));
+        if let Some(rot) = extra_rot {
+            out.extend(((flags & !4) | 2 | 4).to_be_bytes());
+            out.extend_from_slice(&record[30..scale_end]);
+            append(&mut out, rot.map(f32::to_bits));
+        } else {
+            out.extend(((flags & !4) | 4).to_be_bytes());
+            out.extend_from_slice(&record[30..transform_end]);
+        }
         append(&mut out, position.map(f32::to_bits));
         out.extend_from_slice(&record[old_end..connections_at]);
         append(&mut out, [0]);

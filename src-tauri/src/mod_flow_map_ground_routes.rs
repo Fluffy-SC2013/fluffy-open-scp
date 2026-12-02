@@ -689,6 +689,169 @@ fn solve_highway_or_rail(
     Ok(spans)
 }
 
+/// Decimate a densely sampled 3D polyline while preserving endpoints, curvature, and minimum chord length.
+fn decimate_polyline_3d(
+    pts: &[[f32; 3]],
+    target_chord: f32,
+    min_chord: f32,
+    max_xy_dev: f32,
+    max_z_dev: f32,
+) -> Vec<[f32; 3]> {
+    if pts.len() <= 2 {
+        return pts.to_vec();
+    }
+    let mut cum = Vec::with_capacity(pts.len());
+    cum.push(0.0f32);
+    for w in pts.windows(2) {
+        let d = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        cum.push(cum.last().copied().unwrap_or(0.0) + d);
+    }
+    let total_len = *cum.last().unwrap_or(&0.0);
+    if total_len < min_chord * 2.0 {
+        return vec![pts[0], *pts.last().unwrap()];
+    }
+
+    let mut out = vec![pts[0]];
+    let mut cur = 0usize;
+    let last = pts.len() - 1;
+    while cur < last {
+        if cum[last] - cum[cur] < min_chord * 1.5 {
+            break;
+        }
+        let mut chosen = cur + 1;
+        for cand in (cur + 1)..last {
+            let span_s = cum[cand] - cum[cur];
+            if span_s < min_chord {
+                chosen = cand;
+                continue;
+            }
+            if cum[last] - cum[cand] < min_chord {
+                break;
+            }
+            if span_s > target_chord {
+                break;
+            }
+            let (ax, ay, az) = (pts[cur][0], pts[cur][1], pts[cur][2]);
+            let (bx, by, bz) = (pts[cand][0], pts[cand][1], pts[cand][2]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let len2 = (dx * dx + dy * dy).max(1e-6);
+            let mut ok = true;
+            for mid in (cur + 1)..cand {
+                let (mx, my, mz) = (pts[mid][0], pts[mid][1], pts[mid][2]);
+                let t = (((mx - ax) * dx + (my - ay) * dy) / len2).clamp(0.0, 1.0);
+                let xy_err = (mx - (ax + t * dx)).hypot(my - (ay + t * dy));
+                let z_err = (mz - (az + t * (bz - az))).abs();
+                if xy_err > max_xy_dev || z_err > max_z_dev {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                chosen = cand;
+            } else {
+                break;
+            }
+        }
+        let next_pt = pts[chosen];
+        if out.last().is_none_or(|p| (p[0] - next_pt[0]).hypot(p[1] - next_pt[1]) >= 1.0) {
+            out.push(next_pt);
+        }
+        cur = chosen;
+    }
+    let end_pt = pts[last];
+    if out.len() >= 2 {
+        let prev = *out.last().unwrap();
+        if (prev[0] - end_pt[0]).hypot(prev[1] - end_pt[1]) < min_chord * 0.5 {
+            out.pop();
+        }
+    }
+    if out.last() != Some(&end_pt) {
+        out.push(end_pt);
+    }
+    out
+}
+
+/// Keep `0x04F90CCD` shore docking lanes in wet water right along the coast so subterranean
+/// shore `cParcel`s are never generated underneath buildable dry land.
+fn project_shore_vertices_to_wet_coast(
+    draft: &Draft,
+    heights: &[u16],
+    side: usize,
+    verts: &[[f32; 3]],
+) -> Vec<[f32; 3]> {
+    if verts.len() < 2 || side < 16 || draft.side_meters < 1024.0 {
+        return verts.to_vec();
+    }
+    let sea = draft.sea_level as f32;
+    let cell = draft.side_meters as f32 / side as f32;
+    let half = draft.side_meters as f32 / 2.0;
+    let raw = super::map_editor_terrain::raw_per_meter(draft) as f32;
+    // Require >= 1.5 m water depth (`sea - 1.5`) so shore segments sit cleanly in wet water.
+    let wet_raw_limit = ((f64::from(sea) - 1.5 + 1024.0) * f64::from(raw)).round() as u16;
+    let max_ring = ((768.0 / cell).ceil() as isize).clamp(4, side as isize / 2);
+
+    let mut nudged = Vec::with_capacity(verts.len());
+    for &v in verts {
+        let tz = sample_height(draft, heights, side, v[0], v[1]);
+        if tz <= sea - 0.5 {
+            nudged.push(v);
+            continue;
+        }
+        let gx0 = ((v[0] + half) / cell).round() as isize;
+        let gy0 = ((v[1] + half) / cell).round() as isize;
+        let mut best: Option<(f32, f32, f32)> = None;
+        for r in 1..=max_ring {
+            if let Some((bd, _, _)) = best {
+                if (r as f32) * cell > bd + cell * 2.0 {
+                    break;
+                }
+            }
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let (gx, gy) = (gx0 + dx, gy0 + dy);
+                    if gx < 1 || gy < 1 || gx + 1 >= side as isize || gy + 1 >= side as isize {
+                        continue;
+                    }
+                    let (ux, uy) = (gx as usize, gy as usize);
+                    if heights[uy * side + ux] <= wet_raw_limit
+                        && heights[uy * side + ux - 1] <= wet_raw_limit
+                        && heights[uy * side + ux + 1] <= wet_raw_limit
+                        && heights[(uy - 1) * side + ux] <= wet_raw_limit
+                        && heights[(uy + 1) * side + ux] <= wet_raw_limit
+                    {
+                        let wx = (ux as f32 + 0.5) * cell - half;
+                        let wy = (uy as f32 + 0.5) * cell - half;
+                        let dist = (wx - v[0]).hypot(wy - v[1]);
+                        if best.is_none_or(|(bd, _, _)| dist < bd) {
+                            best = Some((dist, wx, wy));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((dist, wx, wy)) = best {
+            let (ux_d, uy_d) = if dist > 1e-4 {
+                ((wx - v[0]) / dist, (wy - v[1]) / dist)
+            } else {
+                (0.0, 0.0)
+            };
+            let tx = (wx + ux_d * 8.0).clamp(-half, half);
+            let ty = (wy + uy_d * 8.0).clamp(-half, half);
+            nudged.push(clean_pt([tx, ty, v[2]]));
+        } else if sample_height(draft, heights, side, v[0], v[1]) <= sea + 1.0 {
+            nudged.push(v);
+        }
+    }
+
+    if nudged.len() < 2 {
+        return Vec::new();
+    }
+    decimate_polyline_3d(&nudged, 128.0, 48.0, 8.0, 1.0)
+}
+
 pub(crate) fn compile(draft: &Draft, heights: &[u16]) -> Result<Vec<CompiledRoute>, String> {
     let side = (heights.len() as f64).sqrt() as usize;
     if side == 0 || side * side != heights.len() {
@@ -713,6 +876,9 @@ pub(crate) fn compile(draft: &Draft, heights: &[u16]) -> Result<Vec<CompiledRout
 
         if route.smooth.unwrap_or(route.snap_to_ground == Some(true)) {
             route.vertices = super::map_route_smoothing::sample(&route.vertices)?;
+            if matches!(route.kind.as_str(), "shipping" | "shore") && route.vertices.len() > 2 {
+                route.vertices = decimate_polyline_3d(&route.vertices, 128.0, 48.0, 6.0, 1.0);
+            }
         }
 
         if route.snap_to_ground == Some(true)
@@ -769,6 +935,9 @@ pub(crate) fn compile(draft: &Draft, heights: &[u16]) -> Result<Vec<CompiledRout
                     p[1],
                     sample_height(draft, heights, side, p[0], p[1]),
                 ]));
+            }
+            if total_len >= 96.0 && points.len() > 2 {
+                points = decimate_polyline_3d(&points, 96.0, 32.0, 2.0, 0.25);
             }
             total += points.len();
             if total > 65536 {
@@ -993,6 +1162,26 @@ pub(crate) fn roadbed_compiled(
         }
         item.route.vertices = combined;
     }
+
+    // Project any inland `shore` (`0x04F90CCD`) docking segments out to actual wet water so
+    // subterranean shore `cParcel`s never collide with streets placed on coastal land.
+    for item in compiled.iter_mut() {
+        if item.route.kind != "shore" || item.spans.is_empty() {
+            continue;
+        }
+        let projected = project_shore_vertices_to_wet_coast(draft, heights, side, &item.route.vertices);
+        if projected.len() >= 2 {
+            item.route.vertices = projected.clone();
+            item.spans = vec![CompiledSpan {
+                kind: SpanKind::Ground,
+                entry_id: SHIPPING_SHORE,
+                vertices: projected,
+            }];
+        } else {
+            item.route.vertices.clear();
+            item.spans.clear();
+        }
+    }
 }
 
 /// Convert compiled routes into native `EcoPathSet` v6 routes (`Ground`, `Bridge`, `Tunnel`),
@@ -1017,21 +1206,19 @@ pub(crate) fn transport_routes(
                 continue;
             }
             let mut verts = span.vertices.clone();
-            if !is_water_lane {
-                let v_len = verts.len();
-                for (v_idx, v) in verts.iter_mut().enumerate() {
-                    let is_shared_prev = s_idx > 0 && v_idx == 0;
-                    if is_shared_prev {
-                        continue;
-                    }
-                    let mut key = [v[0].to_bits(), v[1].to_bits(), v[2].to_bits()];
-                    while occupied.contains(&key) {
-                        v[2] = f32::from_bits(v[2].to_bits().wrapping_add(1));
-                        key = [v[0].to_bits(), v[1].to_bits(), v[2].to_bits()];
-                    }
-                    occupied.insert(key);
-                    let _ = v_len;
+            let v_len = verts.len();
+            for (v_idx, v) in verts.iter_mut().enumerate() {
+                let is_shared_prev = s_idx > 0 && v_idx == 0;
+                let is_water_endpoint = is_water_lane && (v_idx == 0 || v_idx + 1 == v_len);
+                if is_shared_prev || is_water_endpoint {
+                    continue;
                 }
+                let mut key = [v[0].to_bits(), v[1].to_bits(), v[2].to_bits()];
+                while occupied.contains(&key) {
+                    v[2] = f32::from_bits(v[2].to_bits().wrapping_add(1));
+                    key = [v[0].to_bits(), v[1].to_bits(), v[2].to_bits()];
+                }
+                occupied.insert(key);
             }
             out.push(sc_map::transport::Route {
                 entry_id: span.entry_id,
@@ -1453,5 +1640,76 @@ mod tests {
                 "bridge abutment cliff remained at {joint:?}: terrain={abutment_tz}"
             );
         }
+    }
+
+    #[test]
+    fn water_and_shore_lanes_decimate_micro_segments_and_project_off_dry_land() {
+        let mut draft = super::super::map_editor::defaults(523);
+        draft.generation.mode = "grayscale".into();
+        draft.generation.native_heights = true;
+        draft.side_meters = 8192.0;
+        draft.sea_level = -200.0;
+        draft.routes.truncate(3);
+
+        draft.routes[0].kind = "highway".into();
+        draft.routes[0].smooth = Some(true);
+        draft.routes[0].snap_to_ground = Some(true);
+        draft.routes[0].vertices = vec![[4096.0, 2425.0, -155.0], [2146.0, 4096.0, -163.0]];
+
+        draft.routes[1].kind = "shipping".into();
+        draft.routes[1].smooth = Some(true);
+        draft.routes[1].snap_to_ground = Some(false);
+        draft.routes[1].vertices = vec![
+            [-1762.5, 4096.0, -193.0],
+            [-800.0, 1200.0, -193.0],
+            [200.0, -400.0, -193.0],
+            [1086.8, -1912.8, -193.0],
+        ];
+
+        // Shore route drawn ~120 m inland on dry Downtown land (x = 620, where bay water starts at x >= 740).
+        draft.routes[2].kind = "shore".into();
+        draft.routes[2].smooth = Some(true);
+        draft.routes[2].snap_to_ground = Some(false);
+        draft.routes[2].vertices = vec![
+            [620.0, 1400.0, -193.0],
+            [640.0, 200.0, -193.0],
+            [610.0, -1100.0, -193.0],
+        ];
+
+        let rpm = super::super::map_editor_terrain::raw_per_meter(&draft);
+        let side = 1024usize;
+        let mut heights = vec![0u16; side * side];
+        for y in 0..side {
+            for x in 0..side {
+                let wx = x as f64 * 8.0 - 4096.0;
+                // West of x = 740 (except west bay wx < -400) is dry land at -185 m (+15 m above sea -200 m);
+                // East bay wx >= 740 and West bay wx < -400 are -220 m deep water.
+                let z = if wx >= 740.0 || wx < -400.0 { -220.0 } else { -185.0 };
+                heights[y * side + x] = ((z + 1024.0) * rpm).round() as u16;
+            }
+        }
+
+        let mut compiled = compile(&draft, &heights).unwrap();
+        // Smoothed shipping (~7.1 km) must decimate cleanly instead of exploding into 880+ 8 m segments.
+        assert!(compiled[1].route.vertices.len() <= 80, "shipping vertices={}", compiled[1].route.vertices.len());
+        for w in compiled[1].route.vertices.windows(2) {
+            let d = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            assert!(d >= 40.0, "water micro-segment {d} m");
+        }
+
+        roadbed_compiled(&draft, &mut compiled, &mut heights);
+        assert!(compiled[2].spans.len() == 1 && compiled[2].route.vertices.len() >= 2);
+        for v in &compiled[2].route.vertices {
+            let tz = sample_height(&draft, &heights, side, v[0], v[1]);
+            assert!(tz <= -200.5, "shore vertex {v:?} remained on dry land (terrain_z={tz})");
+        }
+        for w in compiled[2].route.vertices.windows(2) {
+            let d = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            assert!(d >= 24.0, "shore micro-segment {d} m");
+        }
+
+        let native = transport_routes(&draft, &compiled).unwrap();
+        let encoded = sc_map::transport::encode_paths_smooth(&native).unwrap();
+        assert_eq!(&encoded[..4], &6u32.to_be_bytes());
     }
 }
