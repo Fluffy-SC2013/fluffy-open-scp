@@ -89,6 +89,9 @@ pub struct Draft {
     /// Air travel is a portal unit, not a path. Off means no Air Portal starter.
     #[serde(default = "default_air")]
     pub air: bool,
+    /// Regional ecology / biome preset (`temperate`, `coastal`, `tropical`, `desert`, `delta`).
+    #[serde(default = "default_biome", skip_serializing_if = "is_default_biome")]
+    pub biome: String,
     pub side_meters: f64,
     pub sea_level: f64,
     pub generation: Generation,
@@ -101,10 +104,17 @@ pub struct Draft {
 pub(super) fn default_air() -> bool {
     true
 }
+fn default_biome() -> String {
+    sc_map::authored_environment::Biome::Temperate.as_str().into()
+}
+fn is_default_biome(biome: &str) -> bool {
+    biome.is_empty() || biome == sc_map::authored_environment::Biome::Temperate.as_str()
+}
 pub(super) fn defaults(seed: u32) -> Draft {
     Draft {
         version: 1,
         air: true,
+        biome: default_biome(),
         side_meters: 8192.,
         sea_level: -870.,
         generation: Generation {
@@ -162,11 +172,12 @@ fn recipe_routes() -> Vec<Route> {
 const MAX_STROKES: usize = 16384;
 
 fn validate(d: &Draft) -> Result<(), String> {
+    sc_map::authored_environment::Biome::parse(&d.biome)?;
     if let Some(settings) = &d.generation.noise {settings.validate()?;}
     super::map_editor_generation::validate(&d.resource_layers)?;
     if let Some(maximum)=d.generation.max_elevation {
         sc_map::native_height::from_world(maximum)?;
-        if !d.generation.native_heights || !["grayscale","noise","empty"].contains(&d.generation.mode.as_str()) {
+        if !d.generation.native_heights || !["grayscale","noise","empty","baked"].contains(&d.generation.mode.as_str()) {
             return Err("mapEditor.invalidMaximumElevation".into());
         }
     }
@@ -684,9 +695,10 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
             ]),
         );
     }
+    let biome = sc_map::authored_environment::Biome::parse(&d.biome)?;
     let resource_maps=maps.into_iter().map(|(kind,values)|json!({"id":match kind {"forest"=>0x1d52be3eu32,"coal"=>0xd779c976,"ore"=>0xd74af22b,"oil"=>0x76d10ff2,"soil"=>0x28f896a4,"windSpeed"=>0x5b9db0f3,"radiation"=>0x1d716f2e,"groundPollution"=>0xf69df1c6,_=>0x0f92dc56},"size":side,"values":values})).collect::<Vec<_>>();
     Ok(
-        json!({"resolvedRoutes":resolved_routes,"resolvedRouteSpans":resolved_route_spans,"generationPreviews":{"terrain":terrain_preview,"resources":resource_previews},"windArrows":d.cities.iter().enumerate().map(|(i,c)|json!({"site":c.uid,"x":c.x,"y":c.y,"direction":wind_directions[i]})).collect::<Vec<_>>(),"size":side,"metersPerPixel":d.side_meters/side as f64,"originWorld":[-d.side_meters/2.,-d.side_meters/2.],"heightPngBase64":png(heights)?,"groundPngBase64":png(ground)?,"heightDiv":if d.generation.native_heights && d.generation.mode != "coastal" {sc_map::native_height::RAW_PER_METER}else{32.},"heightBias":-1024,"waterZ":d.sea_level,"desert":false,"displayName":null,"displayNameEn":null,"brushes":[],"plots":d.cities.iter().map(|c|json!({"uid":c.uid,"x":c.x,"y":c.y,"z":d.sea_level+24.,"size":c.extent().0.max(c.extent().1),"width":c.extent().0,"height":c.extent().1,"name":c.name_zh,"nameEn":c.name_en,"kind":"city"})).collect::<Vec<_>>(),"staticLayers":{"sources":[{"site":"editor","origin":[0,0],"bounds":[-d.side_meters/2.,-d.side_meters/2.,d.side_meters/2.,d.side_meters/2.],"maps":resource_maps,"curves":[]}],"template":"editor","cities":[]}}),
+        json!({"resolvedRoutes":resolved_routes,"resolvedRouteSpans":resolved_route_spans,"generationPreviews":{"terrain":terrain_preview,"resources":resource_previews},"windArrows":d.cities.iter().enumerate().map(|(i,c)|json!({"site":c.uid,"x":c.x,"y":c.y,"direction":wind_directions[i]})).collect::<Vec<_>>(),"size":side,"metersPerPixel":d.side_meters/side as f64,"originWorld":[-d.side_meters/2.,-d.side_meters/2.],"heightPngBase64":png(heights)?,"groundPngBase64":png(ground)?,"heightDiv":if d.generation.native_heights && d.generation.mode != "coastal" {sc_map::native_height::RAW_PER_METER}else{32.},"heightBias":-1024,"waterZ":d.sea_level,"biome":biome.as_str(),"desert":biome.is_desert(),"displayName":null,"displayNameEn":null,"brushes":[],"plots":d.cities.iter().map(|c|json!({"uid":c.uid,"x":c.x,"y":c.y,"z":d.sea_level+24.,"size":c.extent().0.max(c.extent().1),"width":c.extent().0,"height":c.extent().1,"name":c.name_zh,"nameEn":c.name_en,"kind":"city"})).collect::<Vec<_>>(),"staticLayers":{"sources":[{"site":"editor","origin":[0,0],"bounds":[-d.side_meters/2.,-d.side_meters/2.,d.side_meters/2.,d.side_meters/2.],"maps":resource_maps,"curves":[]}],"template":"editor","cities":[]}}),
     )
 }
 
@@ -1327,6 +1339,56 @@ mod recipe_acceptance {
             edited.sha256,
             sc_map::half_coast::GOLDEN_SHA256,
             "an edited draft must compile its own map"
+        );
+    }
+
+    #[test]
+    fn biome_selection_persists_updates_preview_and_validates_presets() {
+        let root = crate::test_scratch::scratch_base()
+            .join(format!("openscp-biome-selection-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        super::super::initialize(
+            &root,
+            "生态测试",
+            "Editor tests",
+            "Biome selection acceptance",
+            "map",
+            "half-coast",
+        )
+        .unwrap();
+        let initial = open(&root).unwrap();
+        // Default temperate omits `biome` in JSON so untouched documents stay canonical.
+        assert!(initial["draft"].get("biome").is_none());
+        let default_preview = preview(&root, &json!({"draft": initial["draft"]})).unwrap();
+        assert_eq!(default_preview["biome"], "temperate");
+        assert_eq!(default_preview["desert"], false);
+
+        let mut draft: Draft = serde_json::from_value(initial["draft"].clone()).unwrap();
+        draft.biome = "desert".into();
+        let saved = save(
+            &root,
+            &json!({"revision": initial["revision"], "draft": draft, "recipe": initial["recipe"]}),
+        )
+        .unwrap();
+        assert_eq!(saved["draft"]["biome"], "desert");
+        let desert_preview = preview(&root, &json!({"draft": saved["draft"]})).unwrap();
+        assert_eq!(desert_preview["biome"], "desert");
+        assert_eq!(desert_preview["desert"], true);
+
+        for valid in ["coastal", "tropical", "delta", "temperate"] {
+            let mut next: Draft = serde_json::from_value(saved["draft"].clone()).unwrap();
+            next.biome = valid.into();
+            let p = preview(&root, &json!({"draft": next})).unwrap();
+            assert_eq!(p["biome"], valid);
+            assert_eq!(p["desert"], false);
+        }
+
+        let mut invalid: Draft = serde_json::from_value(saved["draft"].clone()).unwrap();
+        invalid.biome = "lunar".into();
+        assert_eq!(
+            preview(&root, &json!({"draft": invalid})).unwrap_err(),
+            "mapEditor.invalidBiome"
         );
     }
 }

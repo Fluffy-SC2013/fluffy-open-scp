@@ -17,6 +17,19 @@ export type BrushKind =
   | "erase";
 export type RouteKind =
   "highway" | "road" | "rail" | "shipping" | "shore" | "air";
+export type MapBiome =
+  | "temperate"
+  | "coastal"
+  | "tropical"
+  | "desert"
+  | "delta";
+export const mapBiomes: readonly MapBiome[] = [
+  "temperate",
+  "coastal",
+  "tropical",
+  "desert",
+  "delta",
+];
 export interface MapCity {
   uid: string;
   x: number;
@@ -48,6 +61,8 @@ export interface MapDraft {
   version: 1;
   /** Air Portal switch (default on); air travel is not authored as a path. */
   air?: boolean;
+  /** Regional ecology / biome preset (default `"temperate"`). */
+  biome?: MapBiome;
   sideMeters: number;
   seaLevel: number;
   generation: {
@@ -152,6 +167,12 @@ export function resizeMap(draft: MapDraft, side: number) {
     city.x = Math.max(-limit, Math.min(limit, city.x));
     city.y = Math.max(-limit, Math.min(limit, city.y));
   }
+}
+/** Sets the regional ecology preset, omitting the default key so clean drafts stay canonical. */
+export function setBiome(draft: MapDraft, value: string) {
+  if (!value || value === "temperate") delete draft.biome;
+  else if ((mapBiomes as readonly string[]).includes(value))
+    draft.biome = value as MapBiome;
 }
 /** Water-borne lanes ride the surface: the native R2.2 recipe keeps the boat portal at sea level + 7 m. */
 export const WATER_ROUTE_LIFT = 7;

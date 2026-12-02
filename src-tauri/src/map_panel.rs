@@ -239,18 +239,27 @@ pub fn map_panel_region_3d(package_path: String, group: String) -> Result<Region
     Ok(Region3DDto {
         forest_models: graphics
             .as_ref()
-            .map(sc_properties::map_assets::forest_models)
+            .map(|gfx| {
+                sc_properties::region_3d::region_tree_model_ids(&package, group)
+                    .map(|ids| sc_properties::map_assets::forest_models_for_ids(gfx, &ids))
+                    .filter(|models| !models.is_empty())
+                    .unwrap_or_else(|| sc_properties::map_assets::forest_models(gfx))
+            })
             .unwrap_or_default(),
         static_layers,
         static_status,
         static_error,
         road_assets,
         water_params: sc_properties::region_3d::region_water_params(&package, group),
-        water_foam_png_base64: sibling("SimCity_App.package")
-            .and_then(|p| water_foam_png(&p))
+        water_foam_png_base64: app
+            .as_ref()
+            .and_then(water_foam_png)
             .map(|png| base64::engine::general_purpose::STANDARD.encode(png)),
-        terrain_textures: sibling("SimCity_App.package")
-            .map(|p| sc_properties::region_3d::terrain_detail_pngs(&p))
+        terrain_textures: app
+            .as_ref()
+            .map(|app_pkg| {
+                sc_properties::region_3d::region_terrain_detail_pngs(&package, group, app_pkg)
+            })
             .unwrap_or_default()
             .into_iter()
             .map(|(name, png)| (name, base64::engine::general_purpose::STANDARD.encode(png)))

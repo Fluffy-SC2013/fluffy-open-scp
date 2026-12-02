@@ -1,8 +1,13 @@
 //! Selection artwork from the authored samples, water level and route geometry.
+use crate::authored_environment::Biome;
 use image::{DynamicImage,ImageFormat,Rgba,RgbaImage};
 use std::io::Cursor;
 
 pub fn png(heights:&[u16],side:usize,sea:f64,raw_per_meter:f64)->Result<Vec<u8>,String> {
+    png_for_biome(heights,side,sea,raw_per_meter,Biome::Temperate)
+}
+
+pub fn png_for_biome(heights:&[u16],side:usize,sea:f64,raw_per_meter:f64,biome:Biome)->Result<Vec<u8>,String> {
     if side<2 || heights.len()!=side*side || !sea.is_finite() || raw_per_meter<=0. {return Err("Invalid authored artwork field".into());}
     let mut image=RgbaImage::new(1280,720);
     for (px,py,pixel) in image.enumerate_pixels_mut() {
@@ -14,12 +19,23 @@ pub fn png(heights:&[u16],side:usize,sea:f64,raw_per_meter:f64)->Result<Vec<u8>,
             let z=f64::from(heights[y*side+x])/raw_per_meter-1024.;
             if z<sea {[39,102,142,255]} else {
                 let light=((z-sea)/4.).clamp(0.,100.) as u8;
-                [85+light,118+light/2,65+light/2,255]
+                match biome {
+                    Biome::Temperate => [85+light,118+light/2,65+light/2,255],
+                    Biome::Coastal => [68+light*3/4,104+light/2,64+light/3,255],
+                    Biome::Tropical => [52+light*3/4,116+light/2,54+light/3,255],
+                    Biome::Desert => [172+light*3/4,132+light/2,82+light/3,255],
+                    Biome::Delta => [110+light*3/4,114+light/2,62+light/3,255],
+                }
             }
         } else {
             let edge=1.-u.abs();
             if u.abs()>=1. || v<edge || v>edge+0.44 {continue;}
-            if u<0. {[97,75,56,255]} else {[126,99,72,255]}
+            match (biome, u<0.) {
+                (Biome::Desert, true) => [118,76,48,255],
+                (Biome::Desert, false) => [148,98,64,255],
+                (_, true) => [97,75,56,255],
+                (_, false) => [126,99,72,255],
+            }
         };
         *pixel=Rgba(color);
     }
@@ -48,7 +64,11 @@ pub fn normalize_png(bytes:&[u8])->Result<Vec<u8>,String> {
 /// Uploaded slot images keyed by slot name (see the slot constants). A slot without an entry
 /// keeps whatever the base recipe produced; the generated isometric is never copied across.
 pub fn replace(map:&[u8],heights:&[u16],side:usize,sea:f64,raw_per_meter:f64,uploads:&std::collections::BTreeMap<String,Vec<u8>>)->Result<Vec<u8>,String> {
-    let artwork=png(heights,side,sea,raw_per_meter)?;
+    replace_for_biome(map,heights,side,sea,raw_per_meter,uploads,Biome::Temperate)
+}
+
+pub fn replace_for_biome(map:&[u8],heights:&[u16],side:usize,sea:f64,raw_per_meter:f64,uploads:&std::collections::BTreeMap<String,Vec<u8>>,biome:Biome)->Result<Vec<u8>,String> {
+    let artwork=png_for_biome(heights,side,sea,raw_per_meter,biome)?;
     let mut rows=dbpf::memory::entries(map).map_err(|e|e.to_string())?;
     for name in [ISOMETRIC_SLOT,LOADING_BACKDROP_SLOT,BROWSE_SHELL_SLOT,THUMB_SLOT] {
         let Some(data)=uploads.get(name) else {

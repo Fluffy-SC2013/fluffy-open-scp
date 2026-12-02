@@ -5,6 +5,8 @@ import FIcon from "@/components/extensions/FIcon.vue";
 import {
   resizeMap,
   setSeaLevel,
+  setBiome,
+  mapBiomes,
   clone,
   type MapDraft,
   type MapRecipe,
@@ -62,6 +64,27 @@ function label(language: string, index: number, event: Event) {
     :disabled="disabled"
   >
     <template v-if="section === 'size'">
+      <label class="mapui-field mapui-span"
+        >{{ t("mapEditor.biome")
+        }}<FSelect
+          :model-value="draft.biome ?? 'temperate'"
+          :disabled="disabled"
+          :aria-label="t('mapEditor.biome')"
+          :options="
+            mapBiomes.map((value) => ({
+              value,
+              label: t(`mapEditor.biomes.${value}`),
+            }))
+          "
+          @update:model-value="
+            (value) => {
+              const next = clone(draft);
+              setBiome(next, value);
+              draft = next;
+            }
+          "
+      /></label>
+      <p class="mapui-hint mapui-span">{{ t("mapEditor.biomeHint") }}</p>
       <label class="mapui-field"
         >{{ t("mapEditor.meters")
         }}<input

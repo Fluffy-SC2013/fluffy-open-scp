@@ -55,6 +55,8 @@ const fields = [
       <dl class="mapui-kv">
         <dt>{{ t("mapEditor.sourceMode") }}</dt>
         <dd>{{ t(`mapEditor.${draft.generation.mode}`) }}</dd>
+        <dt>{{ t("mapEditor.biome") }}</dt>
+        <dd>{{ t(`mapEditor.biomes.${draft.biome ?? "temperate"}`) }}</dd>
         <template
           v-if="
             draft.generation.nativeHeights &&

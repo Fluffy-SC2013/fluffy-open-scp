@@ -56,6 +56,7 @@ const appearance = useMapAppearance(
   toRef(packages, "directory"),
   recipe,
   preview,
+  computed(() => draft.value?.biome ?? "temperate"),
 );
 const selected = shallowRef("");
 const tab = shallowRef("tree");

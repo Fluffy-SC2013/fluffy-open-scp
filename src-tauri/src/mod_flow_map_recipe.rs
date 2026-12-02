@@ -214,8 +214,10 @@ pub(super) fn build_draft(
         &labels.try_into().map_err(|_| "Invalid map label count")?,
     )?;
     let mut built = built;
+    let biome = sc_map::authored_environment::Biome::parse(&draft.biome)?;
     built.map=sc_map::half_coast::authored_region_highways_smooth(&built.map,&routes)?;
     built.map=sc_map::authored_environment::sea_level(&built.map,draft.sea_level as f32)?;
+    built.map=sc_map::authored_environment::apply_biome(&built.map,biome)?;
     let mut uploads=std::collections::BTreeMap::new();
     for (key, slot) in [
         ("loadingBackdrop", sc_map::authored_artwork::LOADING_BACKDROP_SLOT),
@@ -227,7 +229,7 @@ pub(super) fn build_draft(
         let bytes=std::fs::read(&path).map_err(|e|format!("Missing map image {key}: {e}"))?;
         uploads.insert(slot.to_string(),sc_map::authored_artwork::normalize_png(&bytes)?);
     }
-    built.map=sc_map::authored_artwork::replace(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),&uploads)?;
+    built.map=sc_map::authored_artwork::replace_for_biome(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),&uploads,biome)?;
     sc_map::half_coast::with_shared_ui(built, &open("shared_launcher")?, &open("shared_panel")?)
 }
 
