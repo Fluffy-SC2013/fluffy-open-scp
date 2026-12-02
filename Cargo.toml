@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/scmod",
     "crates/sc-map",
     "src-tauri",
     "crates/dbpf",
