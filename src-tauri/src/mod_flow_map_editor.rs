@@ -166,7 +166,7 @@ fn validate(d: &Draft) -> Result<(), String> {
     super::map_editor_generation::validate(&d.resource_layers)?;
     if let Some(maximum)=d.generation.max_elevation {
         sc_map::native_height::from_world(maximum)?;
-        if !d.generation.native_heights || !["grayscale","noise","empty"].contains(&d.generation.mode.as_str()) {
+        if !d.generation.native_heights || !["grayscale","noise","empty","baked"].contains(&d.generation.mode.as_str()) {
             return Err("mapEditor.invalidMaximumElevation".into());
         }
     }
@@ -864,7 +864,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|route| route["kind"] == "shore")
+            .find(|route| route["id"] == "shore")
             .unwrap();
         assert_eq!(shore["controls"].as_array().unwrap().len(), 3);
         assert!(shore["vertices"].as_array().unwrap().len() > 3);

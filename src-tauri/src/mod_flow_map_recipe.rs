@@ -216,6 +216,10 @@ pub(super) fn build_draft(
     let mut built = built;
     built.map=sc_map::half_coast::authored_region_highways_smooth(&built.map,&routes)?;
     built.map=sc_map::authored_environment::sea_level(&built.map,draft.sea_level as f32)?;
+    let city_meters = (city.plot_meters.max(city.plot_meters_height) * 2.0).round() as u32;
+    if matches!(city_meters, 4096 | 8192) {
+        built.map = sc_map::runtime_targets::with_surface_targets(&built.map, &app, city_meters)?;
+    }
     let mut uploads=std::collections::BTreeMap::new();
     for (key, slot) in [
         ("loadingBackdrop", sc_map::authored_artwork::LOADING_BACKDROP_SLOT),
