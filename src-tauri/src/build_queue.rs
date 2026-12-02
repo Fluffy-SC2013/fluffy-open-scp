@@ -354,8 +354,10 @@ impl BuildQueueManager {
             });
             let root = Path::new(&job.project_root);
             std::panic::catch_unwind(|| {
-                if crate::mod_flow::map_project::is_schema(&job.schema) {
-                    crate::mod_flow::map_project::build_saved(root, &job.schema, tx)
+                let progress = tx.clone();
+                let mut result = if crate::mod_flow::map_project::is_schema(&job.schema) {
+                    crate::mod_flow::map_sources::with_installation(job.game_data.as_deref(), ||
+                        crate::mod_flow::map_project::build_saved(root, &job.schema, tx))
                 } else if crate::map_resources::is_schema(&job.schema) {
                     crate::map_resources::build(root, &job.schema, tx)
                 } else if crate::road_asset::is_schema(&job.schema) {
@@ -364,6 +366,23 @@ impl BuildQueueManager {
                     crate::asset_build_m1::build_from_schema_for_installation(
                         root, &job.schema, Some(tx), job.game_data.as_deref(),
                     )
+                }?;
+                let stage = "distribution::package";
+                let started = crate::asset_build_m1::events::now_ms();
+                let event = crate::asset_build_m1::events::started(stage, Json::Null);
+                let _ = progress.send(event.clone());
+                result.events.push(event);
+                match crate::distribution::finalize(root, &result) {
+                    Ok(release) => {
+                        let event = crate::asset_build_m1::events::finished(stage, serde_json::json!({"release":release}), crate::asset_build_m1::events::now_ms().saturating_sub(started));
+                        let _ = progress.send(event.clone());
+                        result.events.push(event);
+                        Ok(result)
+                    }
+                    Err(error) => {
+                        let _ = progress.send(crate::asset_build_m1::events::failed(stage, &error, crate::asset_build_m1::events::now_ms().saturating_sub(started)));
+                        Err(error)
+                    }
                 }
             })
             .unwrap_or_else(|_| Err(INTERRUPTED_ERROR.into()))
@@ -511,6 +530,9 @@ fn result_summary(result: &crate::asset_build_m1::M1BuildResult) -> Json {
         "durationMs": result.duration_ms,
     });
     if result.requires_panel_runtime { summary["requiresPanelRuntime"] = serde_json::json!(true); }
+    if let Some(event) = result.events.iter().find(|event|event.stage=="distribution::package") {
+        summary["distribution"] = event.detail["release"].clone();
+    }
     summary
 }
 
@@ -617,6 +639,10 @@ mod tests {
 }
 
 fn stage_count(schema: &str) -> usize {
+    native_stage_count(schema) + 1
+}
+
+fn native_stage_count(schema: &str) -> usize {
     if crate::mod_flow::map_project::is_schema(schema) {
         1
     } else if crate::map_resources::is_schema(schema) {
@@ -659,10 +685,13 @@ fn enqueue_project(
     label: Option<String>,
 ) -> Result<Json, crate::activity::CommandError> {
     let root_path = Path::new(root);
-    if let Some(raw) = crate::mod_flow::map_project::project_schema(root_path)
+    let map_game_data = state.store.app_settings().map_err(crate::activity::CommandError::from)?
+        .and_then(|settings| settings.game_data_path).map(PathBuf::from);
+    if let Some(raw) = crate::mod_flow::map_sources::with_installation(map_game_data.as_deref(), ||
+        crate::mod_flow::map_project::project_schema(root_path))
         .map_err(|e| crate::activity::CommandError::new("map_schema_invalid", e))?
     {
-        let job = queue.enqueue(root, raw, label, None)
+        let job = queue.enqueue(root, raw, label, map_game_data)
             .map_err(|e| crate::activity::CommandError::new("build_queue_enqueue_failed", e))?;
         return Ok(serde_json::json!({"jobId":job,"schema":"package.json","logic":null}));
     }

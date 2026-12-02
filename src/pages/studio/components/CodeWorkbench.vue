@@ -42,6 +42,7 @@ import MapProjectWorkbench from "./map-editor/MapProjectWorkbench.vue";
 import MapResourceWorkbench from "./map-resources/MapResourceWorkbench.vue";
 import ModAssetWorkbench from './asset/ModAssetWorkbench.vue';
 import VanillaVariantPicker from "./asset/VanillaVariantPicker.vue";
+import ScmodInstallButton from "./distribution/ScmodInstallButton.vue";
 
 /**
  * Code 工作台（M-CM1 文件浏览 + M-CM2 解析预览）：
@@ -537,6 +538,7 @@ watch(
           <FIcon :name="buildBusy ? 'Loader2' : 'Hammer'" :size="13" aria-label="" />
           {{ t(buildBusy ? 'studio.assetWorkbench.buildEnqueueing' : 'flow.build') }}
         </button>
+        <ScmodInstallButton :project="project.relPath" :building="buildBusy || deployBusy" />
         <button v-if="engineEnabled && !isMapEditorProject && !isRoadProject && !isVanillaVariant && !isMapResourceProject" class="refresh-button deploy-button" :disabled="!engineReady || deployBusy" :title="t('flow.buildDeployTitle')" @click="buildDeployAndLaunch">
           <FIcon :name="deployBusy ? 'Loader2' : 'Play'" :size="13" aria-label="" />
           {{ t(deployBusy ? 'flow.buildDeploying' : 'flow.buildDeploy') }}

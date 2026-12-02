@@ -1,0 +1,344 @@
+use super::*;
+
+#[test]
+fn map_runtime_preflight_rejects_forged_declarations_and_ignores_non_maps() {
+    let (root,target,result)=fixture();
+    let stage=root.join("runtime-check");fs::create_dir_all(&stage).unwrap();
+    let files=vec![json!({"source":result.path})];
+    assert!(map_runtime::prepare(&files,None,&target,&stage).unwrap().is_null());
+    let forged=json!([{"environment":1,"width":8192,"height":8192}]);
+    let error=map_runtime::prepare(&files,Some(&forged),&target,&stage).unwrap_err();
+    assert!(error.message.contains("runtimeContractInvalid"));
+    assert!(!stage.join("map-runtime.exe").exists());
+    assert_eq!(fs::read_dir(&target).unwrap().count(),0);
+}
+use crate::asset_build_m1::M1BuildResult;
+
+#[test]
+fn real_map_publication_prepares_runtime_and_merges_cards_without_mutating_game() {
+    let Some(source)=std::env::var_os("OPENSCP_MAP_SOURCE_DIR").map(PathBuf::from) else {return};
+    let native=source.join("000_OpenSCP_LanZhou_8192_Desert.package");
+    if !native.is_file(){return;}
+    let (root,target,mut result)=fixture();
+    fs::copy(&native,&result.path).unwrap();result.scope="map";
+    result.sha256=crate::mod_flow::digest(&fs::read(&result.path).unwrap());
+    let mut rows=Vec::new();
+    for (name,instance,old) in [("000_LauncherTweak.package",0x696447ea,"000_LauncherTweak-c5069eb6.package"),
+        ("openscp-panel-runtime-v1.package",0x7ccc548c,"openscp-panel-runtime-v1-037c514d.package")] {
+        let package=dbpf::Package::open(source.join(name)).unwrap();
+        let id=dbpf::ResourceId{type_id:0x67771f5c,group:0x40464200,instance};
+        let script=package.read(package.entry(id).unwrap()).unwrap();
+        let path=format!("{instance:08x}.js");fs::write(root.join(&path),&script).unwrap();
+        rows.push(json!({"path":path,"sha256":crate::mod_flow::digest(&script)}));
+        fs::copy(source.parent().unwrap().join("archive").join(old),target.join(name)).unwrap();
+    }
+    fs::write(root.join("build.json"),serde_json::to_vec(&json!({"shared_ui":rows})).unwrap()).unwrap();
+    finalize(&root,&result).unwrap();
+    let release=latest(&root).unwrap().unwrap();
+    let archive=scmod::verify(fs::File::open(root.join(&release.path)).unwrap(),&scmod::Limits::default(),&scmod::OperationContext::default()).unwrap();
+    let manifest=archive.manifest();
+    assert!(manifest.runtime.requires.iter().any(|r|r.id==map_runtime::EXTENSION));
+    assert!(manifest.runtime.requires.iter().any(|r|r.id==map_ui::EXTENSION));
+    let files=vec![json!({"source":result.path,"name":"OpenSCP_fixture.package","sha256":result.sha256})];
+    let stage=root.join("runtime-preparation");fs::create_dir(&stage).unwrap();
+    let game=target.parent().unwrap();fs::create_dir(game.join("SimCity")).unwrap();
+    let base=source.parent().unwrap().join("archive/SimCity-HalfCoast-8192-Frontage-ec73512e.exe");
+    let exe=game.join("SimCity/SimCity-HalfCoast-8192-Frontage.exe");fs::copy(&base,&exe).unwrap();
+    let before=fs::read(&exe).unwrap();
+    let runtime=map_runtime::prepare(&files,manifest.extensions.get(map_runtime::EXTENSION),&target,&stage).unwrap();
+    assert_eq!(runtime["sha256"],"e65cc90ed14fc7d3bad13b5293149ceb3f08129b6fbdfd28eb06cc60078eda0f");
+    assert_eq!(fs::read(&exe).unwrap(),before,"preparation cannot modify the game");
+    let ui=map_ui::prepare(&files,manifest.extensions.get(map_ui::EXTENSION),&target,&stage).unwrap();
+    assert_eq!(ui.as_array().unwrap().len(),2);
+    for entry in ui.as_array().unwrap(){
+        let package=dbpf::Package::open(entry["candidate"].as_str().unwrap()).unwrap();
+        let row=package.entries().iter().find(|r|r.id.type_id==0x67771f5c&&[0x696447ea,0x7ccc548c].contains(&r.id.instance)).unwrap();
+        let bytes=package.read(row).unwrap();let text=std::str::from_utf8(&bytes).unwrap();
+        for template in ["OpenSCPHalfCoast","OpenSCPLanZhou"]{assert_eq!(text.matches(&format!("{template}:{{Enabled:1,")).count(),1);}
+        let original=dbpf::Package::open(target.join(entry["name"].as_str().unwrap())).unwrap();
+        assert_eq!(original.entries().len(),package.entries().len());
+        for old in original.entries().iter().filter(|e|e.id!=row.id){
+            assert_eq!(original.read(old).unwrap(),package.read(package.entry(old.id).unwrap()).unwrap(),"unrelated shared UI resources must stay exact");
+        }
+    }
+    let sf=target.join("000_OpenSCP_HalfCoast_8192_Claim.package");
+    fs::copy(source.join(sf.file_name().unwrap()),&sf).unwrap();
+    assert!(install::legacy_packages(&root,&target,&manifest.id,&files).unwrap().is_empty(),"identical shared map resources must coexist");
+    let package=dbpf::Package::open(&sf).unwrap();
+    let mut entries=dbpf::memory::entries(&fs::read(&sf).unwrap()).unwrap();
+    let row=entries.iter_mut().find(|r|sc_map::runtime_contract::shared_resource(r.id)).unwrap();row.data[0]^=1;
+    drop(package);fs::write(&sf,dbpf::write_uncompressed_overlay(&entries).unwrap()).unwrap();
+    assert!(install::legacy_packages(&root,&target,&manifest.id,&files).unwrap_err().message.contains("unmanaged_package_overlap"));
+}
+
+fn fixture() -> (PathBuf, PathBuf, M1BuildResult) {
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("tmp/scmod-install-tests-20261203")
+        .join(format!(
+            "{}-{}-{}",
+            std::process::id(),
+            crate::asset_build_m1::events::now_ms(),
+            SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+    let root = base.join("project");
+    let target = base.join("SimCityData");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    fs::write(
+        root.join("package.json"),
+        br#"{"name":"Fixture","version":"1.0.0","mod_type":"road"}"#,
+    )
+    .unwrap();
+    let bytes = dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(
+        dbpf::ResourceId {
+            type_id: 1,
+            group: 2,
+            instance: 3,
+        },
+        vec![1, 2, 3],
+    )])
+    .unwrap();
+    let path = root.join("road.package");
+    fs::write(&path, &bytes).unwrap();
+    let result = M1BuildResult {
+        requires_panel_runtime: false,
+        path,
+        schema_hash: "schema".into(),
+        build_hash: "build".into(),
+        source_hash: "source".into(),
+        sha256: crate::mod_flow::digest(&bytes),
+        resource_count: 1,
+        delta_mode: true,
+        menu_instance: None,
+        patched_resources: 1,
+        scope: "road",
+        scene: Default::default(),
+        events: vec![],
+        started_at_ms: 0,
+        finished_at_ms: 1,
+        duration_ms: 1,
+    };
+    (root, target, result)
+}
+
+#[test]
+fn publication_install_and_replacement_preserve_bytes_and_archive_ownership() {
+    let (root, target, mut result) = fixture();
+    let original = fs::read(&result.path).unwrap();
+    let authored_manifest = fs::read(root.join("package.json")).unwrap();
+    assert!(!status(&root, target.to_str().unwrap()).unwrap().installable);
+    finalize(&root, &result).unwrap();
+    assert_eq!(
+        fs::read(root.join("package.json")).unwrap(),
+        authored_manifest,
+        "publication must not invalidate an open editor's revision"
+    );
+    let before = status(&root, target.to_str().unwrap()).unwrap();
+    assert!(before.installable);
+    let installed = install::install_with_preflight(
+        &root,
+        target.to_str().unwrap(),
+        before.artifact.as_deref().unwrap(),
+        |_, _| Ok(()),
+    )
+    .unwrap();
+    let name = installed["installed"][0].as_str().unwrap();
+    assert_eq!(fs::read(target.join(name)).unwrap(), original);
+    assert_eq!(fs::read(&result.path).unwrap(), original);
+    let changed = dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(
+        dbpf::ResourceId {
+            type_id: 1,
+            group: 2,
+            instance: 3,
+        },
+        vec![4, 5, 6],
+    )])
+    .unwrap();
+    fs::write(&result.path, &changed).unwrap();
+    result.sha256 = crate::mod_flow::digest(&changed);
+    finalize(&root, &result).unwrap();
+    let after = status(&root, target.to_str().unwrap()).unwrap();
+    install::install_with_preflight(
+        &root,
+        target.to_str().unwrap(),
+        after.artifact.as_deref().unwrap(),
+        |_, _| Ok(()),
+    )
+    .unwrap();
+    assert!(!target.join(name).exists());
+    assert_eq!(
+        fs::read_dir(&target)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|s| s == "package"))
+            .count(),
+        1
+    );
+    let ledger =
+        fs::read_to_string(target.parent().unwrap().join("test-archive/MANIFEST.md")).unwrap();
+    assert!(ledger.contains("SCMOD deploy"));
+    assert!(ledger.contains("archived"));
+}
+
+#[test]
+fn disabled_missing_stale_revision_and_tampering_cannot_install() {
+    let (root, target, result) = fixture();
+    let default = target.to_str().unwrap();
+    let initial = status(&root, default).unwrap();
+    let req = SaveRequest {
+        project: "fixture".into(),
+        revision: initial.revision.clone(),
+        enabled: false,
+        deployment_directory: default.into(),
+    };
+    save(&root, &req, default).unwrap();
+    assert!(save(&root, &req, default).is_err());
+    assert!(finalize(&root, &result).unwrap().is_none());
+    assert!(install::install_with_preflight(&root, default, "none", |_, _| Ok(())).is_err());
+    let current = status(&root, default).unwrap();
+    save(
+        &root,
+        &SaveRequest {
+            revision: current.revision,
+            enabled: true,
+            ..req
+        },
+        default,
+    )
+    .unwrap();
+    finalize(&root, &result).unwrap();
+    let release = latest(&root).unwrap().unwrap();
+    fs::write(root.join(&release.path), b"corrupt container").unwrap();
+    assert!(install::install_with_preflight(&root, default, &release.path, |_, _| Ok(())).is_err());
+    assert_eq!(fs::read_dir(target).unwrap().count(), 0);
+}
+
+#[test]
+fn legacy_bytes_are_archived_but_unmanaged_conflicts_are_rejected() {
+    let (root, target, result) = fixture();
+    finalize(&root, &result).unwrap();
+    let release = latest(&root).unwrap().unwrap();
+    let old = target.join("000_legacy.package");
+    let unrelated = dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(
+        dbpf::ResourceId {
+            type_id: 1,
+            group: 2,
+            instance: 3,
+        },
+        vec![7, 8, 9],
+    )])
+    .unwrap();
+    fs::write(&old, &unrelated).unwrap();
+    assert!(
+        install::install_with_preflight(&root, target.to_str().unwrap(), &release.path, |_, _| Ok(
+            ()
+        ))
+        .is_err()
+    );
+    assert_eq!(fs::read(&old).unwrap(), unrelated);
+    fs::copy(&result.path, &old).unwrap();
+    install::install_with_preflight(
+        &root,
+        target.to_str().unwrap(),
+        &release.path,
+        |_, _| Ok(()),
+    )
+    .unwrap();
+    assert!(!old.exists());
+    assert!(
+        fs::read_dir(target.parent().unwrap().join("test-archive"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with("000_legacy-"))
+    );
+}
+
+#[test]
+fn external_archives_use_the_same_installer_and_retain_details() {
+    let (root, target, result) = fixture();
+    finalize(&root, &result).unwrap();
+    let release = latest(&root).unwrap().unwrap();
+    let external = root.parent().unwrap().join("renamed.SCMOD");
+    fs::copy(root.join(&release.path), &external).unwrap();
+    let preview = library::inspect(&external).unwrap();
+    assert_eq!(preview.package_count, 1);
+    assert_eq!(preview.sha256, release.sha256);
+    let cache = root.parent().unwrap().join("imports");
+    fs::create_dir_all(&cache).unwrap();
+    assert!(
+        install::install_archive(
+            &cache,
+            &target,
+            &external,
+            &"0".repeat(64),
+            None,
+            |_, _| Ok(())
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+    install::install_archive(&cache, &target, &external, &preview.sha256, None, |_, _| {
+        Ok(())
+    })
+    .unwrap();
+    let records = library::read_inventory(&target).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].manifest.as_ref().unwrap().version, "1.0.0");
+    assert!(
+        records[0]
+            .source_archive
+            .as_ref()
+            .unwrap()
+            .ends_with("renamed.SCMOD")
+    );
+    assert!(records[0].installed_at.is_some());
+    assert!(records[0].files[0].present);
+    fs::remove_file(target.join(&records[0].files[0].name)).unwrap();
+    assert!(!library::read_inventory(&target).unwrap()[0].files[0].present);
+}
+
+#[test]
+fn folder_scan_lists_candidates_but_never_trusts_corrupt_files() {
+    let (root, _, result) = fixture();
+    finalize(&root, &result).unwrap();
+    let release = latest(&root).unwrap().unwrap();
+    let folder = root.join("chosen");
+    fs::create_dir_all(folder.join("nested")).unwrap();
+    fs::copy(root.join(&release.path), folder.join("nested/mod.scmod")).unwrap();
+    fs::write(folder.join("broken.scmod"), b"not a zip").unwrap();
+    fs::write(folder.join("raw.package"), b"not a scmod").unwrap();
+    let paths = library::scan_folder(&folder).unwrap();
+    assert_eq!(paths.len(), 2);
+    assert!(library::inspect(&folder.join("broken.scmod")).is_err());
+    assert!(library::source_path(Path::new("relative.scmod")).is_err());
+    for index in 0..32 {
+        fs::write(folder.join(format!("extra-{index}.scmod")), b"x").unwrap();
+    }
+    assert!(library::scan_folder(&folder).is_err());
+}
+
+#[test]
+fn inventory_supports_old_records_and_rejects_path_escape() {
+    let (_, target, _) = fixture();
+    let digest = "a".repeat(64);
+    let record = json!({"org.example.legacy":{"archive_sha256":digest,"files":[{"name":"OpenSCP_legacy.package","sha256":digest}]}});
+    fs::write(
+        target.join(".openscp-installations.json"),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    let records = library::read_inventory(&target).unwrap();
+    assert!(records[0].manifest.is_none());
+    assert!(!records[0].files[0].present);
+    let mut escaped = record;
+    escaped["org.example.legacy"]["files"][0]["name"] = json!("../outside.package");
+    fs::write(
+        target.join(".openscp-installations.json"),
+        serde_json::to_vec(&escaped).unwrap(),
+    )
+    .unwrap();
+    assert!(library::read_inventory(&target).is_err());
+}

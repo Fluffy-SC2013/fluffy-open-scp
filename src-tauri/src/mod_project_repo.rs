@@ -24,6 +24,7 @@ const SKIP_DIRS: &[&str] = &[".build", ".git", "node_modules", "target", "dist"]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModProjectRelease {
+    pub format: &'static str,
     pub name: String,
     pub relative_path: String,
     pub build_hash: String,
@@ -187,7 +188,7 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
     let Ok(hashes) = fs::read_dir(&build_root) else {
         return Vec::new();
     };
-    let mut releases = Vec::new();
+    let mut releases = scan_scmod_releases(root);
     for hash_entry in hashes.flatten() {
         let Ok(meta) = fs::symlink_metadata(hash_entry.path()) else {
             continue;
@@ -230,6 +231,7 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
                     continue;
                 }
                 releases.push(ModProjectRelease {
+                    format: "package",
                     relative_path: format!("{prefix}/{name}"),
                     name,
                     build_hash: build_hash.clone(),
@@ -242,6 +244,23 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
     }
     releases.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.name.cmp(&b.name)));
     releases
+}
+
+fn scan_scmod_releases(root:&Path)->Vec<ModProjectRelease>{
+    let Ok(folder)=crate::mod_flow::safe_path(root,".build/releases") else{return vec![]};
+    let Ok(entries)=fs::read_dir(folder) else{return vec![]};
+    entries.take(1000).flatten().filter_map(|entry|{
+        let path=entry.path();let name=entry.file_name().to_string_lossy().into_owned();
+        if extension_of(&name)!="scmod" {return None;}
+        let metadata=fs::symlink_metadata(&path).ok()?;
+        if !metadata.is_file() || metadata.file_type().is_symlink(){return None;}
+        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if metadata.file_attributes()&0x400!=0{return None;}}
+        // Metadata preview only: listing releases must not hash every large payload.
+        scmod::read_manifest(fs::File::open(&path).ok()?,&scmod::Limits::default()).ok()?;
+        let build_hash=name.strip_prefix("OpenSCP_").unwrap_or(&name).trim_end_matches(".scmod").to_owned();
+        Some(ModProjectRelease{format:"scmod",name:name.clone(),relative_path:format!(".build/releases/{name}"),build_hash,
+            size:metadata.len(),modified_ms:modified_ms(&path),panel_runtime:None})
+    }).collect()
 }
 
 fn read_manifest(root: &Path) -> PackageManifestLite {
@@ -316,6 +335,34 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn releases_include_valid_scmod_archives_and_preserve_native_packages(){
+        use std::io::{Cursor,Read};
+        struct Source;
+        impl scmod::ArtifactSource for Source{
+            fn open(&mut self,_:&str)->scmod::Result<Box<dyn Read+'_>>{Ok(Box::new(Cursor::new(b"synthetic package")))}
+        }
+        let root=Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tmp/scmod-library-20261203")
+            .join(format!("releases-{}-{}",std::process::id(),crate::asset_build_m1::events::now_ms()));
+        fs::create_dir_all(root.join(".build/releases")).unwrap();
+        fs::create_dir_all(root.join(".build/native/packages")).unwrap();
+        fs::write(root.join(".build/native/packages/legacy.package"),b"native").unwrap();
+        let hash=scmod::Sha256Digest::of(b"synthetic package");
+        let manifest:scmod::Manifest=serde_json::from_value(serde_json::json!({
+            "format":"openscp.distribution","format_version":1,"id":"org.example.release","version":"1.0.0",
+            "name":{"en-US":"Release"},"content_kinds":["building"],"runtime":{"game":{"id":"simcity-2013","platforms":["windows-x86"],"build_ids":["fixture"],"required_products":["base"]}},
+            "files":[{"path":format!("payload/packages/{}",hash.package_name()),"sha256":hash,"size":17,"kind":"dbpf-package","role":"building-main","target":"game-data","install_policy":"resource-deploy","naming_policy":"content-addressed"}]
+        })).unwrap();
+        let (archive,report)=scmod::write(Cursor::new(Vec::new()),&manifest,&mut Source,&scmod::Limits::default(),&scmod::OperationContext::default()).unwrap();
+        let name=report.archive_sha256.archive_name();
+        fs::write(root.join(".build/releases").join(&name),archive.into_inner()).unwrap();
+        fs::write(root.join(".build/releases/broken.scmod"),b"bad zip").unwrap();
+        let releases=scan_releases(&root);
+        assert_eq!(releases.len(),2);
+        assert!(releases.iter().any(|r|r.format=="scmod"&&r.relative_path==format!(".build/releases/{name}")));
+        assert!(releases.iter().any(|r|r.format=="package"&&r.name=="legacy.package"));
+    }
 
     fn write_file(path: &Path, body: &[u8]) {
         if let Some(parent) = path.parent() {

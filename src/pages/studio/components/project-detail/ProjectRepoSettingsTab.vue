@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FDropdown from "@/components/ui/FDropdown.vue";
 import FSelect from "@/components/ui/FSelect.vue";
+import ProjectDistributionSettings from "../distribution/ProjectDistributionSettings.vue";
 import { useModProjectsStore } from "@/stores/modProjects";
 import { useToast } from "@/composables/useToast";
 import type { ModProjectGroup, ModProjectView } from "@/api/tauri";
@@ -183,6 +184,7 @@ function confirmDelete() {
       </div>
     </div>
   </article>
+  <ProjectDistributionSettings :project="project.relPath" />
 </template>
 
 <style scoped>

@@ -307,7 +307,7 @@ watch(
               {{ release.name }}
             </button>
             <small
-              >{{ formatCodeSize(release.size) }} ·
+              >{{ t(release.format === 'scmod' || release.name.toLowerCase().endsWith('.scmod') ? 'distribution.scmodFormat' : 'distribution.packageFormat') }} · {{ formatCodeSize(release.size) }} ·
               {{ dateFormatter.format(new Date(release.modifiedMs)) }}</small
             >
             <template v-if="release.panelRuntime">

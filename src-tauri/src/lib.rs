@@ -28,6 +28,7 @@ mod blender_service;
 mod blend_scene;
 mod blend_scene_ground;
 mod build_queue;
+mod distribution;
 mod debug_tools;
 mod effect_annotations;
 mod effect_resources;
@@ -208,6 +209,13 @@ pub fn run() {
             asset_build_m1::panel::commands::panel_library,
             asset_build_m1::panel::commands::panel_export_shared_runtime,
             build_queue::build_queue_enqueue_project,
+            distribution::distribution_status,
+            distribution::distribution_library,
+            distribution::distribution_inspect_file,
+            distribution::distribution_scan_folder,
+            distribution::distribution_install_file,
+            distribution::distribution_save,
+            distribution::distribution_install,
             asset_build_m1::vanilla_variant::selection::vanilla_variant_lookup,
             asset_build_m1::vanilla_variant::workbench::vanilla_variant_register,
             asset_build_m1::vanilla_variant::workbench::vanilla_variant_utility_fields,
