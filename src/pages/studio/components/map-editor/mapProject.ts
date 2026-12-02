@@ -67,6 +67,8 @@ export interface MapDraft {
   seaLevel: number;
   generation: {
     nativeHeights?: boolean;
+    flattenPlains?: boolean;
+    autoWaterDepth?: boolean;
     /** Absolute game-world ceiling; water level never changes its value. */
     maxElevation?: number;
     mode: "empty" | "coastal" | "noise" | "grayscale" | "baked";

@@ -165,6 +165,36 @@ function button(wrapper: ReturnType<typeof start>, label: string) {
   return wrapper.findAll("button").find((node) => node.text() === label)!;
 }
 describe("map project workbench", () => {
+  it("offers every resource even without generator layers and places biome in basic config", async () => {
+    const wrapper = start();
+    try {
+      await flushPromises();
+      await vi.waitFor(() => expect(wrapper.find('[data-map-viewer]').exists()).toBe(true));
+      const select = wrapper.findAllComponents(FSelect).find(c =>
+        (c.props("options") as { value: string }[]).some(o => o.value === "coal"))!;
+      expect((select.props("options") as { value: string }[]).map(o => o.value)).toEqual([
+        "", "forest", "waterTable", "coal", "ore", "oil", "soil", "wind", "windSpeed", "radiation", "groundPollution",
+      ]);
+      select.vm.$emit("update:modelValue", "oil");
+      await nextTick();
+      expect(wrapper.getComponent({ name: "MapViewer3D" }).props("activeResource")).toBe("oil");
+      await wrapper.get('[data-package]').trigger('click');
+      await flushPromises();
+      await button(wrapper, "基础配置").trigger("click");
+      const biome = wrapper.findAllComponents(FSelect).find(c =>
+        (c.props("options") as { value: string }[]).some(o => o.value === "desert"))!;
+      expect(biome.exists()).toBe(true);
+      biome.vm.$emit("update:modelValue", "tropical");
+      await nextTick();
+      expect(wrapper.getComponent({ name: "MapPackageProjectForm" }).props("modelValue").biome).toBe("tropical");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(JSON.stringify(biome.props("options"))).toContain("Tropical");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("deletes individual points, persists the remaining authored route and finishes drawing", async () => {
     const wrapper = start();
     try {
@@ -611,8 +641,8 @@ describe("map project workbench", () => {
       await button(wrapper, "地图尺寸").trigger("click");
       expect(sidebar().text()).toContain("显示图层");
       expect(sidebar().text()).toContain("航空（机场门户）");
-      expect(sidebar().findAll("[role=switch]")).toHaveLength(5);
-      expect(sidebar().findAll("[role=switch]")).toHaveLength(5);
+      expect(sidebar().findAll("[role=switch]")).toHaveLength(6);
+      expect(sidebar().findAll("[role=switch]")).toHaveLength(6);
       expect(sidebar().find("input[type=checkbox]").exists()).toBe(false);
       // Brush tools live in the brush library only.
       await button(wrapper, "笔刷库").trigger("click");

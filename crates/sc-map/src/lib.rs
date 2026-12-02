@@ -181,3 +181,14 @@ impl MapDocument {
 }
 pub mod shore_junction;
 pub mod plains;
+
+pub mod plateaus;
+
+pub mod coastal_direction;
+pub mod ocean_depth;
+
+pub mod authored_forest_bounds;
+
+pub mod coastal_land;
+
+pub mod coastal_balance;

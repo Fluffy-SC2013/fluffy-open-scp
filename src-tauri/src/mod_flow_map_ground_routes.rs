@@ -1189,6 +1189,7 @@ pub(crate) fn roadbed_compiled(
 pub(crate) fn transport_routes(
     draft: &Draft,
     compiled: &[CompiledRoute],
+    heights: &[u16],
 ) -> Result<Vec<sc_map::transport::Route>, String> {
     let mut out = Vec::new();
     let mut occupied = std::collections::HashSet::<[u32; 3]>::new();
@@ -1226,6 +1227,17 @@ pub(crate) fn transport_routes(
             });
         }
     }
+    let side=(heights.len() as f64).sqrt() as usize;
+    let mut directed=Vec::new();
+    for lane in out {
+        if lane.entry_id==SHIPPING_SHORE {
+            for vertices in sc_map::coastal_direction::water_right(&lane.vertices, draft.sea_level,
+                |x,y| f64::from(sample_height(draft,heights,side,x,y)))? {
+                directed.push(sc_map::transport::Route {entry_id:SHIPPING_SHORE,vertices});
+            }
+        }else{directed.push(lane);}
+    }
+    let out=directed;
     if !out
         .iter()
         .any(|route| sc_map::transport::is_highway_entry(route.entry_id))
@@ -1267,7 +1279,7 @@ mod tests {
         let mut compiled_list = compile(&loaded, &heights).unwrap();
         let mut build_heights = heights.clone();
         roadbed_compiled(&loaded, &mut compiled_list, &mut build_heights);
-        let encoded = transport_routes(&loaded, &compiled_list).unwrap();
+        let encoded = transport_routes(&loaded, &compiled_list, &build_heights).unwrap();
         sc_map::transport::encode_paths(&encoded).unwrap();
         let mut manual_hw = loaded.clone();
         manual_hw.routes = resolved;
@@ -1415,7 +1427,7 @@ mod tests {
         );
 
         // Native EcoPathSet v6 encoding succeeds with exact closed junction rings!
-        let native_routes = transport_routes(&draft, &compiled).unwrap();
+        let native_routes = transport_routes(&draft, &compiled, &heights).unwrap();
         let bytes = sc_map::transport::encode_paths(&native_routes).unwrap();
         assert_eq!(&bytes[..4], &6u32.to_be_bytes());
     }
@@ -1493,7 +1505,7 @@ mod tests {
             }
         }
 
-        let native_routes = transport_routes(&draft, &compiled).unwrap();
+        let native_routes = transport_routes(&draft, &compiled, &heights).unwrap();
         let encoded = sc_map::transport::encode_paths(&native_routes).unwrap();
         assert_eq!(&encoded[..4], &6u32.to_be_bytes());
 
@@ -1708,8 +1720,33 @@ mod tests {
             assert!(d >= 24.0, "shore micro-segment {d} m");
         }
 
-        let native = transport_routes(&draft, &compiled).unwrap();
+        let native = transport_routes(&draft, &compiled, &heights).unwrap();
         let encoded = sc_map::transport::encode_paths_smooth(&native).unwrap();
         assert_eq!(&encoded[..4], &6u32.to_be_bytes());
+    }
+}
+
+#[cfg(test)]
+mod coastal_contract_tests {
+    use super::*;
+    #[test]
+    fn reversed_authored_shore_builds_the_same_water_facing_native_lane() {
+        let mut draft=super::super::map_editor::defaults(523);
+        draft.side_meters=2048.;draft.cities[0].size=2048.;draft.sea_level=-200.;
+        draft.generation.native_heights=true;
+        draft.routes.truncate(1);
+        draft.routes[0].smooth=Some(false);draft.routes[0].snap_to_ground=Some(false);
+        draft.routes[0].vertices=vec![[-900.,0.,-190.],[-500.,0.,-190.]];
+        draft.routes.push(Route{id:"shore-auto".into(),kind:"shore".into(),smooth:Some(false),snap_to_ground:Some(false),vertices:vec![[24.,-500.,-193.],[24.,0.,-193.],[24.,500.,-193.]]});
+        let side=256;let rpm=super::super::map_editor_terrain::raw_per_meter(&draft);
+        let heights:Vec<_>=(0..side*side).map(|i|(((if i%side<128 {-190.}else{-230.})+1024.)*rpm).round() as u16).collect();
+        let build=|d:&Draft| {
+            let mut compiled=compile(d,&heights).unwrap();let mut field=heights.clone();
+            roadbed_compiled(d,&mut compiled,&mut field);
+            transport_routes(d,&compiled,&field).unwrap()
+        };
+        let forward=build(&draft);draft.routes[1].vertices.reverse();let reverse=build(&draft);
+        let shore=|lanes:Vec<sc_map::transport::Route>|lanes.into_iter().filter(|r|r.entry_id==SHIPPING_SHORE).map(|r|r.vertices).collect::<Vec<_>>();
+        assert_eq!(shore(forward),shore(reverse));
     }
 }

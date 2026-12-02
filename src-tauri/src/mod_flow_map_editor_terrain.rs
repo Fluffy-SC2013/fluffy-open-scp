@@ -83,7 +83,8 @@ pub(crate) fn height_field(
     }};
     // One uniform 8 m grid across the whole map, whatever its side.
     let mut heights = resample(&field, width, height);
-    if matches!(draft.generation.mode.as_str(), "noise" | "grayscale") {
+    if matches!(draft.generation.mode.as_str(), "noise" | "grayscale")
+        && !(draft.generation.native_heights && draft.generation.mode == "grayscale" && draft.generation.flatten_plains) {
         sc_map::plains::smooth_plains(&mut heights,width,raw_per_meter(draft));
         if draft.generation.native_heights {
             if let Some(maximum) = draft.generation.max_elevation {
@@ -91,11 +92,16 @@ pub(crate) fn height_field(
             }
         }
     }
+    if draft.generation.auto_water_depth {
+        condition_coast(&mut heights,draft,draft.sea_level-draft.generation.offset);
+    }
+    // Automatic source conditioning precedes manual edits. Raising terrain must
+    // never trigger a fresh coastline classification that lowers other cells.
     apply_strokes(&mut heights, draft, width, height)?;
     // Raise the whole landscape before reading the water depth, so a paired
     // sea-level change keeps the same coastline while the slab gets thicker.
     apply_offset(&mut heights, draft);
-    apply_relief_scale(&mut heights, draft);
+    if !draft.generation.auto_water_depth { apply_relief_scale(&mut heights, draft); }
     if let Some(maximum) = draft.generation.max_elevation {
         sc_map::native_height::clamp_maximum(&mut heights, maximum)?;
     }
@@ -358,6 +364,8 @@ pub(crate) fn bake_height_strokes(root: &std::path::Path, draft: &mut Draft) -> 
             .save(&path)
             .map_err(|e| e.to_string())?;
     }
+    draft.generation.flatten_plains = false;
+    draft.generation.auto_water_depth = false;
     draft.generation.mode = "baked".into();
     draft.generation.asset = relative;
     draft.generation.native_heights = true;
@@ -586,6 +594,7 @@ mod tests {
         draft.generation.mode = "coastal".into();
         draft.sea_level = -870.;
         draft.generation.offset = 64.;
+        draft.generation.auto_water_depth = false;
         draft.generation.relief_scale = 2.5;
         draft.strokes.push(Stroke {
             kind: "raise".into(),
@@ -636,6 +645,7 @@ mod tests {
         use crate::mod_flow::map_editor::defaults;
         let mut draft = defaults(523);
         draft.sea_level = -1000.;
+        draft.generation.auto_water_depth = false;
         draft.generation.relief_scale = 2.5;
         let sea = ((draft.sea_level + 1024.) * raw_per_meter(&draft)) as u16;
         let mut heights = vec![sea - 64, sea, sea + 64, 65535];
@@ -1053,7 +1063,8 @@ mod city_tests {
         }
 
         // Baked low coastal plain (+0.8 m above -200 m sea) must still receive build-time freeboard.
-        draft.generation.mode = "baked".into();
+        draft.generation.flatten_plains = false;
+    draft.generation.mode = "baked".into();
         draft.generation.native_heights = true;
         draft.sea_level = -200.0;
         let rpm = raw_per_meter(&draft);
@@ -1104,6 +1115,11 @@ pub(crate) fn apply_offset(heights: &mut [u16], draft: &Draft) {
 /// Deepen or shallow the water body by scaling only samples below the sea surface.
 /// Land keeps its exact heights and the coastline keeps its plan shape.
 pub(crate) fn apply_relief_scale(heights: &mut [u16], draft: &Draft) {
+    if draft.generation.auto_water_depth {
+        condition_coast(heights,draft,draft.sea_level);
+        return;
+    }
+
     let scale = draft.generation.relief_scale;
     if !scale.is_finite() || (scale - 1.).abs() < 1e-9 { return; }
     let sea = (draft.sea_level + 1024.) * raw_per_meter(draft);
@@ -1112,6 +1128,16 @@ pub(crate) fn apply_relief_scale(heights: &mut [u16], draft: &Draft) {
             *h = (sea + (f64::from(*h) - sea) * scale).clamp(0., 65535.) as u16;
         }
     }
+}
+/// All automatic changes share one source stage, before author strokes and bake.
+fn condition_coast(heights:&mut[u16],draft:&Draft,sea:f64) {
+    if *draft==super::map_editor::defaults(draft.generation.seed) {return;}
+    let side=(heights.len() as f64).sqrt() as usize;
+    let before=heights.to_vec();let rpm=raw_per_meter(draft);
+    sc_map::ocean_depth::condition(heights,side,draft.side_meters,sea,rpm);
+    let ceiling=draft.generation.max_elevation.and_then(|z|sc_map::native_height::from_world(z-(draft.sea_level-sea)).ok());
+    sc_map::coastal_land::condition(heights,side,draft.side_meters,sea,rpm,ceiling);
+    sc_map::coastal_balance::preserve_land_lods(&before,heights,side,draft.side_meters,sea,rpm);
 }
 /// Native normalized sample heights; source algorithm parameters remain independent.
 pub(super) fn native_base(root: &std::path::Path, draft: &Draft) -> Result<Terrain,String> {
@@ -1136,5 +1162,62 @@ pub(super) fn native_base(root: &std::path::Path, draft: &Draft) -> Result<Terra
     if draft.generation.mode != "baked" {
         if let Some(maximum)=draft.generation.max_elevation {sc_map::native_height::fit_maximum(&mut heights,maximum)?;}
     }
+    if matches!(draft.generation.mode.as_str(), "grayscale" | "baked") && draft.generation.flatten_plains {
+        if draft.generation.mode == "grayscale" {
+            sc_map::plains::smooth_plains(&mut heights, width, raw_per_meter(draft));
+        }
+        // Calibrate first: a later height fit would amplify road-scale variation again.
+        sc_map::plateaus::level_near_flat(&mut heights, width, draft.side_meters,
+            draft.sea_level - draft.generation.offset, raw_per_meter(draft));
+    }
     Ok(Terrain {side:width,side_meters:draft.side_meters,sea_level:draft.sea_level,heights})
+}
+
+#[cfg(test)]
+mod imported_plateau_tests {
+    #[test]
+    fn plateau_native_preview_and_compiled_field_match_and_setting_roundtrips() {
+        let root=std::env::temp_dir().join("plateau-shared-field");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut image=image::ImageBuffer::<image::Luma<u16>,Vec<u16>>::new(64,64);
+        for (x,y,pixel) in image.enumerate_pixels_mut() {
+            *pixel=image::Luma([sc_map::native_height::from_world(-800.+(x as f64/4.).sin()*0.8+(y as f64/5.).sin()*0.3).unwrap()]);
+        }
+        image.save(root.join("input.png")).unwrap();
+        let mut draft=crate::mod_flow::map_editor::defaults(53);
+        draft.side_meters=2048.;draft.cities[0].size=2048.;draft.routes.clear();
+        draft.generation.mode="grayscale".into();draft.generation.native_heights=true;
+        draft.generation.asset="input.png".into();draft.generation.flatten_plains=true;
+        let base=super::native_base(&root,&draft).unwrap();
+        let compiled=super::height_field(&root,&draft).unwrap();
+        assert_eq!(base.heights,compiled,"preview and build must share the same platform samples");
+        assert!(compiled[128*256+80..128*256+160].iter().all(|&v|v==compiled[128*256+80]));
+        let document=serde_json::to_value(&draft).unwrap();
+        assert_eq!(document["generation"]["flattenPlains"],true);
+        let decoded:crate::mod_flow::map_editor::Draft=serde_json::from_value(document).unwrap();
+        assert!(decoded.generation.flatten_plains);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod automatic_ocean_tests {
+    use super::*;
+    #[test]
+    fn automatic_ocean_is_default_persists_and_preserves_dry_land() {
+        let mut draft=super::super::map_editor::defaults(523);
+        assert!(draft.generation.auto_water_depth);
+        draft.sea_level=-200.;draft.side_meters=2048.;draft.generation.native_heights=true;
+        let n=256;let rpm=raw_per_meter(&draft);
+        let raw=|z:f64|((z+1024.)*rpm).round() as u16;
+        let mut heights:Vec<_>=(0..n*n).map(|i|raw(if i%n<128 {-190.}else{-210.})).collect();
+        let before=heights.clone();
+        apply_relief_scale(&mut heights,&draft);
+        for y in 0..n {for x in 0..128 {assert!(heights[y*n+x]>=before[y*n+x]);}}
+        assert!(f64::from(heights[128*n+240])/rpm-1024.< -250.);
+        let once=heights.clone();apply_relief_scale(&mut heights,&draft);assert_eq!(heights,once);
+        draft.generation.auto_water_depth=false;
+        let json=serde_json::to_value(&draft).unwrap();assert_eq!(json["generation"]["autoWaterDepth"],false);
+        assert!(!serde_json::from_value::<Draft>(json).unwrap().generation.auto_water_depth);
+    }
 }

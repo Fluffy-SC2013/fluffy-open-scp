@@ -100,10 +100,11 @@ describe("map appearance sources", () => {
     const recipe = ref({ sources: {} } as MapRecipe);
     const preview = ref({ size: 512 } as Region3DData);
     const biome = ref<string | undefined>("temperate");
+    let appearance!: ReturnType<typeof useMapAppearance>;
     const wrapper = mount(
       defineComponent({
         setup() {
-          useMapAppearance(project, directory, recipe, preview, biome);
+          appearance = useMapAppearance(project, directory, recipe, preview, biome);
           return () => null;
         },
       }),
@@ -118,6 +119,8 @@ describe("map appearance sources", () => {
 
       biome.value = "desert";
       await flushPromises();
+      expect(appearance.data.value?.biome).toBe("desert");
+      expect(appearance.data.value?.desert).toBe(true);
       expect(invoke).toHaveBeenCalledTimes(2);
       expect(
         (vi.mocked(invoke).mock.calls[1]?.[1] as { request: { payload: Record<string, unknown> } })
@@ -126,6 +129,8 @@ describe("map appearance sources", () => {
 
       biome.value = "tropical";
       await flushPromises();
+      expect(appearance.data.value?.biome).toBe("tropical");
+      expect(appearance.data.value?.desert).toBe(false);
       expect(invoke).toHaveBeenCalledTimes(3);
       expect(
         (vi.mocked(invoke).mock.calls[2]?.[1] as { request: { payload: Record<string, unknown> } })

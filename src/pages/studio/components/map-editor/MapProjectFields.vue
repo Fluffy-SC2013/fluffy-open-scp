@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
+import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
 import FIcon from "@/components/extensions/FIcon.vue";
 import {
@@ -16,7 +17,7 @@ const draft = defineModel<MapDraft>({ required: true });
 const recipe = defineModel<MapRecipe>("recipe");
 const city = defineModel<MapCity>("city");
 defineProps<{
-  section: "size" | "cities" | "entries" | "dependencies";
+  section: "biome" | "size" | "cities" | "entries" | "dependencies";
   disabled?: boolean;
 }>();
 const emit = defineEmits<{
@@ -63,7 +64,7 @@ function label(language: string, index: number, event: Event) {
     :class="{ 'mapui-form-pair': section === 'size' }"
     :disabled="disabled"
   >
-    <template v-if="section === 'size'">
+    <template v-if="section === 'biome'">
       <label class="mapui-field mapui-span"
         >{{ t("mapEditor.biome")
         }}<FSelect
@@ -85,6 +86,8 @@ function label(language: string, index: number, event: Event) {
           "
       /></label>
       <p class="mapui-hint mapui-span">{{ t("mapEditor.biomeHint") }}</p>
+    </template>
+    <template v-else-if="section === 'size'">
       <label class="mapui-field"
         >{{ t("mapEditor.meters")
         }}<input
@@ -128,11 +131,22 @@ function label(language: string, index: number, event: Event) {
             }
           "
       /></label>
+      <label class="mapui-field mapui-span">
+        {{ t("mapEditor.autoWaterDepth") }}
+        <Switch
+          :model-value="draft.generation.autoWaterDepth ?? true"
+          :disabled="disabled"
+          :aria-label="t('mapEditor.autoWaterDepth')"
+          @update:model-value="(value) => draft = { ...draft, generation: { ...draft.generation, autoWaterDepth: value } }"
+        />
+        <span class="mapui-hint">{{ t("mapEditor.autoWaterDepthHint") }}</span>
+      </label>
       <label class="mapui-field"
         >{{ t("mapEditor.reliefScale")
         }}<input
           type="number"
           step="0.1"
+          :disabled="draft.generation.autoWaterDepth ?? true"
           :value="draft.generation.reliefScale ?? 1"
           @change="
             (event) => {

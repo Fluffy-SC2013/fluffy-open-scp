@@ -155,6 +155,7 @@ pub struct Region3DDto {
     pub height_div: f32,
     pub height_bias: f32,
     pub desert: bool,
+    pub biome: &'static str,
     pub display_name: Option<String>,
     pub display_name_en: Option<String>,
     pub plots: Vec<sc_properties::region_3d::Region3DPlot>,
@@ -236,6 +237,14 @@ pub fn map_panel_region_3d(package_path: String, group: String) -> Result<Region
         );
         Some(roads)
     });
+    let cubemap = sc_properties::region_3d::region_terrain_cubemap(&package, group);
+    let biome = sc_map::authored_environment::Biome::ALL.into_iter()
+        .find(|preset| Some(preset.diffuse_cubemap()) == cubemap)
+        .unwrap_or(if out.desert {
+            sc_map::authored_environment::Biome::Desert
+        } else {
+            sc_map::authored_environment::Biome::Temperate
+        });
     Ok(Region3DDto {
         forest_models: graphics
             .as_ref()
@@ -243,7 +252,7 @@ pub fn map_panel_region_3d(package_path: String, group: String) -> Result<Region
                 sc_properties::region_3d::region_tree_model_ids(&package, group)
                     .map(|ids| sc_properties::map_assets::forest_models_for_ids(gfx, &ids))
                     .filter(|models| !models.is_empty())
-                    .unwrap_or_else(|| sc_properties::map_assets::forest_models(gfx))
+                    .unwrap_or_else(|| sc_properties::map_assets::forest_models_for_ids(gfx, &biome.tree_model_ids()))
             })
             .unwrap_or_default(),
         static_layers,
@@ -272,7 +281,8 @@ pub fn map_panel_region_3d(package_path: String, group: String) -> Result<Region
         water_z: out.water_z,
         height_div: out.height_div,
         height_bias: out.height_bias,
-        desert: out.desert,
+        desert: biome.is_desert(),
+        biome: biome.as_str(),
         display_name: out.display_name,
         display_name_en: out.display_name_en,
         plots: out.plots,
@@ -424,4 +434,83 @@ pub fn map_panel_write_heightmap(
         out_path,
         region_px: region_write::REGION_FIELD_PX as u32,
     })
+}
+
+#[cfg(test)]
+mod ecology_preview_tests {
+    #[test]
+    fn native_desolation_preview_uses_desert_textures_and_flora() {
+        let Some(source) = std::env::var_os("OPENSCP_MAP_SOURCE_DIR") else { return; };
+        let root = std::path::PathBuf::from(source);
+        let preview = super::map_panel_region_3d(
+            root.join("SimCity_RegionTerrain1.package").to_string_lossy().into_owned(),
+            "DD1935B6".into(),
+        ).unwrap();
+        assert_eq!(preview.biome, "desert");
+        assert!(preview.desert);
+        let graphics = dbpf::Package::open(root.join("SimCity_Graphics.package")).unwrap();
+        let models = sc_properties::map_assets::forest_models_for_ids(
+            &graphics, &sc_map::authored_environment::Biome::Desert.tree_model_ids());
+        assert!(!models.is_empty());
+        assert_eq!(preview.forest_models.iter().map(|m| m.id).collect::<Vec<_>>(),
+            models.iter().map(|m| m.id).collect::<Vec<_>>());
+        let app = dbpf::Package::open(root.join("SimCity_App.package")).unwrap();
+        let faces = sc_properties::region_3d::terrain_cubemap_pngs(
+            &app, sc_map::authored_environment::Biome::Desert.diffuse_cubemap()).unwrap();
+        assert_eq!(preview.terrain_textures.len(), 4);
+        use base64::Engine;
+        for (slot, png) in faces {
+            assert_eq!(preview.terrain_textures[&slot], base64::engine::general_purpose::STANDARD.encode(png));
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_ecology_capture {
+    #[test]
+    fn capture_native_ecology_previews() {
+        let Ok(output) = std::env::var("OPENSCP_NATIVE_PREVIEW_OUTPUT") else { return; };
+        let source = std::path::PathBuf::from(std::env::var_os("OPENSCP_MAP_SOURCE_DIR").unwrap());
+        std::fs::create_dir_all(&output).unwrap();
+        for (name, group, biome) in [
+            ("temperate", "C2A9C48F", "temperate"), ("coastal", "A0B60DDE", "coastal"),
+            ("tropical", "936ECB37", "tropical"), ("desert", "DD1935B6", "desert"),
+            ("delta", "9E9B1FF0", "delta"),
+        ] {
+            let group_id = u32::from_str_radix(group, 16).unwrap();
+            let path = ["SimCity_RegionTerrain0.package", "SimCity_RegionTerrain1.package"].into_iter()
+                .map(|n| source.join(n)).find(|p| dbpf::Package::open(p).unwrap().entries().iter()
+                    .any(|e| e.id.group == group_id)).unwrap();
+            let dto = super::map_panel_region_3d(path.to_string_lossy().into_owned(), group.into()).unwrap();
+            assert_eq!(dto.biome, biome);
+            assert_eq!(dto.terrain_textures.len(), 4);
+            assert!(!dto.forest_models.is_empty());
+            std::fs::write(std::path::Path::new(&output).join(format!("{name}.json")), serde_json::to_vec(&dto).unwrap()).unwrap();
+            println!("captured {name}: {group}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod plateau_acceptance {
+    #[test]
+    fn near_flat_wave_road_profile_becomes_level_and_cliffs_stay_exact() {
+        let n=128; let raw=sc_map::native_height::RAW_PER_METER;
+        let mut h=vec![0u16;n*n];
+        for y in 0..n {for x in 0..n {
+            let z=if x<88 {-800. + (x as f64/5.).sin()*0.8+(y as f64/7.).sin()*0.3}
+                else {-800.+(x-88) as f64*5.};
+            h[y*n+x]=sc_map::native_height::from_world(z).unwrap();
+        }}
+        let before=h.clone();
+        sc_map::plateaus::level_near_flat(&mut h,n,1024.,-870.,raw);
+        let road=&h[64*n+16..64*n+64];
+        assert!(road.iter().all(|v|*v==road[0]), "road interior must have zero undulation");
+        for y in 0..n {for x in 104..n {assert_eq!(h[y*n+x],before[y*n+x]);}}
+        let once=h.clone();
+        sc_map::plateaus::level_near_flat(&mut h,n,1024.,-870.,raw);
+        assert!(h[64*n+16..64*n+64].iter().all(|v|*v==once[64*n+16]));
+        let mut sea=vec![sc_map::native_height::from_world(-871.).unwrap();n*n];let original=sea.clone();
+        sc_map::plateaus::level_near_flat(&mut sea,n,1024.,-870.,raw);assert_eq!(sea,original);
+    }
 }

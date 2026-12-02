@@ -151,6 +151,7 @@ export function useMapProject(project: Ref<string>) {
         next.generation.asset = result.asset;
         next.generation.mode = "grayscale";
         next.generation.nativeHeights = true;
+        next.generation.flattenPlains = true;
         draft.value =
           result.peakMeters == null
             ? next

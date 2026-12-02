@@ -11,6 +11,10 @@ use std::{collections::BTreeMap, io::Cursor, path::Path};
 pub struct Generation {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub native_heights: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flatten_plains: bool,
+    #[serde(default = "default_air", skip_serializing_if = "is_true")]
+    pub auto_water_depth: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_elevation: Option<f64>,
     pub mode: String,
@@ -31,6 +35,7 @@ pub struct Generation {
     pub noise: Option<sc_map::procedural::NoiseSettings>,
 }
 /// The game's universal water surface: the neutral middle of an imported or generated relief.
+fn is_true(value: &bool) -> bool { *value }
 fn default_base() -> f64 {
     f64::from(sc_properties::region_map::WATER_LEVEL_WORLD_Z)
 }
@@ -124,6 +129,8 @@ pub(super) fn defaults(seed: u32) -> Draft {
             seed,
             base: default_base(),
             amplitude: 24.,
+            flatten_plains: false,
+            auto_water_depth: true,
             offset: 0.,
             relief_scale: 1.,
             frequency: 4.,
@@ -599,7 +606,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         sc_map::native_height::clamp_maximum(&mut terrain.heights,maximum)?;
     }
     let generated = matches!(d.generation.mode.as_str(), "noise" | "grayscale");
-    let (resolved_routes, resolved_route_spans) = if generated || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
+    let (resolved_routes, resolved_route_spans) = if generated || d.generation.auto_water_depth || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
         let mut heights=super::map_editor_terrain::height_field(root,&d)?;
         let mut compiled_routes = super::map_ground_routes::compile(&d, &heights)?;
         let resolved: Vec<Route> = compiled_routes.iter().map(|c| c.route.clone()).collect();
@@ -609,7 +616,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         if has_graded_route {
             super::map_ground_routes::roadbed_compiled(&d, &mut compiled_routes, &mut heights);
         }
-        if generated || has_graded_route {
+        if generated || has_graded_route || d.generation.auto_water_depth {
             let width=(heights.len() as f64).sqrt() as usize;
             for (i,h) in terrain.heights.iter_mut().enumerate() {
                 *h=heights[(i/side*width/side)*width+i%side*width/side];
@@ -975,6 +982,7 @@ mod tests {
     fn sea_level_moves_only_the_water_surface() {
         let root = project();
         let mut draft = defaults(523);
+        draft.generation.auto_water_depth = false;
         let mut captured = std::env::var_os("OPENSCP_MAP_EDITOR_SEA_CAPTURE")
             .map(|_| serde_json::Map::new());
         for mode in ["empty", "coastal", "noise", "grayscale"] {
@@ -1146,6 +1154,8 @@ mod tests {
         // An edited document keeps the terrain it showed; the sea level now only moves the water.
         let mut legacy = untouched;
         legacy["generation"]["mode"] = json!("noise");
+        // Manual bathymetry retains the legacy sea-level-independent terrain contract.
+        legacy["generation"]["autoWaterDepth"] = json!(false);
         legacy["generation"]["amplitude"] = json!(150.);
         legacy["seaLevel"] = json!(-700.);
         save_json(&root, "schemas/map/editor-legacy.json", &legacy, false).unwrap();

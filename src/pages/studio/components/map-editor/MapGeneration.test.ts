@@ -5,6 +5,7 @@ import { i18n } from "@/locales";
 import MapGenerationPanel from "./MapGenerationPanel.vue";
 import MapResourceLayers from "./MapResourceLayers.vue";
 import MapPackageProjectForm from "./MapPackageProjectForm.vue";
+import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
 import type { MapDraft, MapRecipe } from "./mapProject";
 const baseline = (): MapDraft => ({
@@ -55,6 +56,11 @@ describe("map generation authoring", () => {
       expect(wrapper.text()).toContain("导入灰度图");
       expect(wrapper.text()).not.toContain("黑色对应高度（米）");
       expect(draft.value.generation.nativeHeights).toBe(true);
+      const flatten = wrapper.findComponent(Switch);
+      expect(flatten.exists()).toBe(true);
+      flatten.vm.$emit("update:modelValue", true);
+      await nextTick();
+      expect(draft.value.generation.flattenPlains).toBe(true);
       wrapper
         .findAllComponents(FSelect)[0]!
         .vm.$emit("update:modelValue", "coastal");

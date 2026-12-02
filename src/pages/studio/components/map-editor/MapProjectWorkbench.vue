@@ -27,6 +27,7 @@ import {
   appendRoute,
   clone,
   routeVertexHeight,
+  resourceBrushes,
   type BrushKind,
   type RouteKind,
 } from "./mapProject";
@@ -109,12 +110,9 @@ const activeResource = computed(() =>
     : previewResource.value,
 );
 const resourcePreviewOptions = computed(() => {
-  const kinds = (draft.value?.resourceLayers ?? []).map((layer) => layer.kind);
-  if (!kinds.includes("wind")) kinds.push("wind");
-  const unique = kinds.filter((kind, index) => kinds.indexOf(kind) === index);
   return [
     { value: "", label: t("mapEditor.resourcePreviewNone") },
-    ...unique.map((kind) => ({
+    ...resourceBrushes.map((kind) => ({
       value: kind,
       label: t(`mapEditor.brush.${kind}`),
     })),

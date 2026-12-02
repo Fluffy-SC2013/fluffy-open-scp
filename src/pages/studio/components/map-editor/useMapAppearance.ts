@@ -64,7 +64,18 @@ export function useMapAppearance(
   return {
     error,
     data: computed(() =>
-      preview.value ? { ...preview.value, ...assets.value } : null,
+      preview.value
+        ? {
+            ...preview.value,
+            ...assets.value,
+            // Appearance requests finish independently of the terrain preview.
+            // Keep the shader palette in step with the selected native assets.
+            ...(biome ? {
+              biome: biome.value ?? "temperate",
+              desert: biome.value === "desert",
+            } : {}),
+          }
+        : null,
     ),
   };
 }

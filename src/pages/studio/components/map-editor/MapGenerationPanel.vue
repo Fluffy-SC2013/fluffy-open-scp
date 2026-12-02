@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
+import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
 import MapNoiseParameters from "./MapNoiseParameters.vue";
 import MapMaximumElevation from "./MapMaximumElevation.vue";
@@ -94,6 +95,19 @@ function number(event: Event) {
   <section class="mapui-panel generation-panel">
     <p class="mapui-hint">{{ t("mapGeneration.workflow") }}</p>
     <fieldset class="mapui-form" :disabled="disabled">
+      <label
+        v-if="['grayscale', 'baked'].includes(draft.generation.mode)"
+        class="mapui-field mapui-span"
+      >
+        {{ t("mapEditor.flattenPlains") }}
+        <Switch
+          :model-value="draft.generation.flattenPlains ?? false"
+          :disabled="disabled"
+          :aria-label="t('mapEditor.flattenPlains')"
+          @update:model-value="(value) => update({ flattenPlains: value })"
+        />
+        <span class="mapui-hint">{{ t("mapEditor.flattenPlainsHint") }}</span>
+      </label>
       <label class="mapui-field"
         >{{ t("mapEditor.sourceMode")
         }}<FSelect
@@ -194,7 +208,7 @@ function number(event: Event) {
         />
       </label>
       <div
-        v-if="draft.generation.mode === 'grayscale'"
+        v-if="['grayscale', 'baked'].includes(draft.generation.mode)"
         class="mapui-field mapui-span"
       >
         {{ t("mapEditor.grayAsset") }}
@@ -214,7 +228,7 @@ function number(event: Event) {
         </div>
       </div>
       <p
-        v-if="draft.generation.mode === 'grayscale'"
+        v-if="['grayscale', 'baked'].includes(draft.generation.mode)"
         class="mapui-hint mapui-span"
       >
         {{ t("mapEditor.importNormalizedHint") }}

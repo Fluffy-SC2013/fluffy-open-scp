@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { i18n } from "@/locales";
+import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
 import MapProjectFields from "./MapProjectFields.vue";
 import type { MapDraft } from "./mapProject";
@@ -48,12 +49,17 @@ it("accepts a sea floor below the old margin and shifts terrain independently", 
     expect(wrapper.props("modelValue").seaLevel).toBe(-1100);
     await offset.setValue("120");
     expect(wrapper.props("modelValue").generation.offset).toBe(120);
+    expect(relief.attributes("disabled")).toBeDefined();
+    wrapper.findComponent(Switch).vm.$emit("update:modelValue", false);
+    await nextTick();
+    expect(relief.attributes("disabled")).toBeUndefined();
     await relief.setValue("2.5");
     expect(wrapper.props("modelValue").generation.reliefScale).toBe(2.5);
     i18n.global.locale.value = "en-US";
     await nextTick();
     expect(wrapper.text()).toContain("Terrain offset (m)");
     expect(wrapper.text()).toContain("Underwater depth scale");
+    await wrapper.setProps({ section: "biome" });
     const biomeSelect = wrapper.findComponent(FSelect);
     const options = biomeSelect.props("options") as { value: string; label: string }[];
     expect(options.map((item) => item.value)).toEqual([

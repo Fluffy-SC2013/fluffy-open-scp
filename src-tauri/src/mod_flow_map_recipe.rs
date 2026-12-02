@@ -162,7 +162,7 @@ pub(super) fn build_draft(
     let mut draft = draft;
     let mut compiled_routes = super::map_ground_routes::compile(&draft, &heights)?;
     super::map_ground_routes::roadbed_compiled(&draft, &mut compiled_routes, &mut heights);
-    let mut routes = super::map_ground_routes::transport_routes(&draft, &compiled_routes)?;
+    let mut routes = super::map_ground_routes::transport_routes(&draft, &compiled_routes, &heights)?;
     draft.routes = compiled_routes.into_iter().map(|c| c.route).collect();
     let mut compiled = super::map_editor_terrain::terrain_from_field(&draft, heights)?;
     compiled.highway = super::map_editor_terrain::highway(&draft)?;
@@ -218,6 +218,7 @@ pub(super) fn build_draft(
     built.map=sc_map::half_coast::authored_region_highways_smooth(&built.map,&routes)?;
     built.map=sc_map::authored_environment::sea_level(&built.map,draft.sea_level as f32)?;
     built.map=sc_map::authored_environment::apply_biome(&built.map,biome)?;
+    built.map=sc_map::authored_forest_bounds::apply(&built.map)?;
     let city_meters = (city.plot_meters.max(city.plot_meters_height) * 2.0).round() as u32;
     if matches!(city_meters, 4096 | 8192) {
         built.map = sc_map::runtime_targets::with_surface_targets(&built.map, &app, city_meters)?;

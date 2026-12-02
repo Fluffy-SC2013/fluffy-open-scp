@@ -118,8 +118,12 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
               }"
               >{{ t(`mapEditor.${key}`)
               }}<input :value="basicValue(key)" @input="setBasic(key, $event)"
-            /></label></fieldset
-        ></template>
+            /></label>
+            <div class="mapui-span">
+              <MapProjectFields v-model="draft" section="biome" :disabled="busy" />
+            </div>
+          </fieldset>
+        </template>
         <MonacoEditor
           v-else-if="tab === 'advanced'"
           :value="

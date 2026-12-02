@@ -10,6 +10,7 @@ fn native_gray_and_noise_preview_sample_the_packaged_field_and_keep_sea_independ
     image.save(root.join("height.png")).unwrap();
     let mut draft=map_editor::defaults(523);
     draft.generation.native_heights=true;
+    draft.generation.auto_water_depth=false;
     for (mode,maximum) in [("grayscale",None),("noise",None),("grayscale",Some(-500.)),("noise",Some(-500.)),("grayscale",Some(-950.))] {
         draft.generation.mode=mode.into();
         draft.generation.max_elevation=maximum;
