@@ -37,6 +37,11 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 | `package` | `package` 模块、根目录 `ResourceId` | 是 |
 | `properties` | `properties` 模块，含 PROP 编解码、继承、locale 与 debug_tools | 是 |
 | `rw4` | `rw4` 模块 | 是 |
+| `distribution` | `distribution` 重导出 scmod，清单与有界 SCMOD 读写校验 | 否 |
+| `protocol` | `protocol` 重导出 sc-protocol，WS 应用报文与 Content-MD5 表示 | 否 |
+
+上述两个可选入口目前仅在本分支源码中提供，尚未发布到 crates.io。
+distribution 不负责安装或存档语义解析；protocol 不负责联网、登录或生成 server delta。
 
 只需格式探测时设 `default-features = false`；只读包时再开启 `package`。
 `properties` 自身依赖 DBPF、RW4 和 image，因此它不是轻量 PROP-only 构建。

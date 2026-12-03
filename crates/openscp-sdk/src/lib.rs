@@ -25,3 +25,7 @@ pub use rw4;
 pub use sc_format as format;
 #[cfg(feature = "properties")]
 pub use sc_properties as properties;
+#[cfg(feature = "protocol")]
+pub use sc_protocol as protocol;
+#[cfg(feature = "distribution")]
+pub use scmod as distribution;

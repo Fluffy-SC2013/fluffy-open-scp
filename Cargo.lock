@@ -2438,6 +2438,8 @@ dependencies = [
  "rw4",
  "sc-format",
  "sc-properties",
+ "sc-protocol",
+ "scmod",
  "thiserror 2.0.20",
 ]
 
@@ -3007,6 +3009,10 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.20",
 ]
+
+[[package]]
+name = "sc-protocol"
+version = "0.1.0"
 
 [[package]]
 name = "sc-registry"

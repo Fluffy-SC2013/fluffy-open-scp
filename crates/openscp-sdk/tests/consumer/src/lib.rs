@@ -1,5 +1,20 @@
 //! Independent consumer: imports only the public SDK dependency.
 
+#[cfg(all(test, feature = "extensions"))]
+#[test]
+fn optional_extensions_are_available_to_independent_hosts() {
+    use openscp_sdk::{distribution, protocol};
+    use protocol::websocket::{Direction, Message, decode};
+    assert_eq!(
+        distribution::Sha256Digest::of(b"").as_str(),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        decode(&[1, 144, 0, 0, 0, 42], Direction::ClientToServer, 6).unwrap(),
+        Message::Subscribe { box_id: 42 }
+    );
+}
+
 #[cfg(test)]
 mod simoder_workload;
 
