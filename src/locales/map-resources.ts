@@ -1,4 +1,9 @@
 export const mapResourcesZh = {
+  chooseEgb: "导入 EGB 存档", advancedSource: "地形包与区域存档（原有入口）",
+  egbSource: "EGB 存档",
+  egbHint: "选择城市的 EGB 文件即可编辑资源，无需先导入地形包。保存编辑后，在 Actions 中构建 EGB 副本。",
+  egbGridHint: "存档资源网格 · 本地坐标；方向键移动光标，空格或 Enter 应用当前工具。",
+  egbGridLabel: "城市资源编辑网格", localCoordinates: "本地坐标：{x}, {y}",
   residentialLandValueW2: "中收入住宅地价影响",
   residentialLandValueW3: "高收入住宅地价影响",
   title: "地图资源编辑", source: "选择地图来源", loaded: "已加载的地形包",
@@ -33,6 +38,11 @@ export const mapResourcesZh = {
 };
 
 export const mapResourcesEn: typeof mapResourcesZh = {
+  chooseEgb: "Import EGB save", advancedSource: "Terrain package and region save (existing workflow)",
+  egbSource: "EGB save",
+  egbHint: "Choose a city EGB to edit resources without a terrain package. Save edits, then build an EGB copy in Actions.",
+  egbGridHint: "Save resource grid · local coordinates. Arrow keys move the cursor; Space or Enter applies the current tool.",
+  egbGridLabel: "City resource editing grid", localCoordinates: "Local coordinates: {x}, {y}",
   residentialLandValueW2: "Medium-wealth residential land value",
   residentialLandValueW3: "High-wealth residential land value",
   title: "Map resources", source: "Choose a map source", loaded: "Loaded terrain packages",

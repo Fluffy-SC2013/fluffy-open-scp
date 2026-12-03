@@ -2,13 +2,14 @@ use super::*;
 use scmod::{ArtifactSource, Limits, Manifest, OperationContext, Sha256Digest};
 use std::io::{Read, Write};
 
-struct Source(PathBuf, String);
+struct Source(std::collections::BTreeMap<String, PathBuf>);
 impl ArtifactSource for Source {
     fn open(&mut self, path: &str) -> scmod::Result<Box<dyn Read + '_>> {
-        if path != self.1 {
-            return Err(std::io::Error::from(std::io::ErrorKind::NotFound).into());
-        }
-        Ok(Box::new(fs::File::open(&self.0)?))
+        let input = self
+            .0
+            .get(path)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        Ok(Box::new(fs::File::open(input)?))
     }
 }
 
@@ -27,31 +28,9 @@ fn publish(
     if !enabled(&project)? {
         return Ok(None);
     }
-    // Existing save exports remain usable; this package-only installer does not
-    // reinterpret a save directory as a native package or fail its build.
-    if result.path.is_dir() {
-        return Ok(None);
-    }
-    let input = fs::canonicalize(&result.path).map_err(error)?;
-    if !input.starts_with(fs::canonicalize(root).map_err(error)?) {
-        return Err(error("artifact_outside_project"));
-    }
-    let bytes = fs::read(&input).map_err(error)?;
-    let digest = Sha256Digest::of(&bytes);
-    if digest.as_str() != result.sha256 {
-        return Err(error("native_hash_mismatch"));
-    }
+    let mut artifacts = artifacts::collect(root, &project, result)?;
     let id = identity(root, &project, true)?.ok_or_else(|| error("missing_distribution_id"))?;
-    let filename = digest.package_name();
-    let payload = format!("payload/packages/{filename}");
-    let kind = match result.scope {
-        "road" => "road",
-        scope if scope.starts_with("map") => "map",
-        _ => "building",
-    };
-    let priority = input
-        .file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with("000_0_Map"));
+    let kind = artifacts.kind;
     let mut requirements = if result.requires_panel_runtime {
         if crate::asset_build_m1::panel::manifest::RUNTIME_VERSION != "openscp.panel-runtime/1" {
             return Err(error("unknown_panel_runtime"));
@@ -60,26 +39,42 @@ fn publish(
     } else {
         json!([])
     };
-    let map_cities=map_runtime::cities(&input)?;
+    let map_cities = if let Some(input) = &artifacts.package {
+        map_runtime::cities(input)?
+    } else {
+        vec![]
+    };
     if !map_cities.is_empty() {
-        requirements.as_array_mut().unwrap().push(json!({"id":map_runtime::EXTENSION,"version":map_runtime::VERSION}));
+        requirements
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":map_runtime::EXTENSION,"version":map_runtime::VERSION}));
     }
     let mut spec = json!({"format":"openscp.distribution","format_version":1,"id":id,
         "version":project.pointer("/distribution/version").or_else(||project.get("version")).and_then(Value::as_str).unwrap_or("0.1.0"),
         "name":{"zh-CN":project["name"].as_str().unwrap_or("OpenSCP"),"en-US":project["name"].as_str().unwrap_or("OpenSCP")},
         "content_kinds":[kind],"runtime":{"game":{"id":"simcity-2013","platforms":["windows-x86"],
             "build_ids":["openscp-local-development"],"required_products":["base"]},"requires":requirements},
-        "files":[{"path":payload,"size":bytes.len(),"sha256":digest,"kind":"dbpf-package","role":format!("{kind}-main"),
-            "target":"game-data","install_policy":"resource-deploy","naming_policy":if priority {"openscp.map-resource-priority-v1"} else {"content-addressed"}}]});
-    spec["extensions"]=json!({});
-    if !map_cities.is_empty() {spec["extensions"][map_runtime::EXTENSION]=json!(map_cities);}
-    if kind=="map" {
-        let package=dbpf::Package::open(&input).map_err(error)?;
-        if let Some(cards)=map_ui::publication(&input,&package,root)?{
-            spec["extensions"][map_ui::EXTENSION]=cards;
-            spec["runtime"]["requires"].as_array_mut().unwrap().push(json!({"id":map_ui::EXTENSION,"version":map_runtime::VERSION}));
+        "files":artifacts.files,"save_families":artifacts.families});
+    spec["extensions"] = json!({});
+    if !map_cities.is_empty() {
+        spec["extensions"][map_runtime::EXTENSION] = json!(map_cities);
+    }
+    if kind == "map" {
+        let input = artifacts
+            .package
+            .as_ref()
+            .ok_or_else(|| error("missing_map_package"))?;
+        let package = dbpf::Package::open(&input).map_err(error)?;
+        if let Some(cards) = map_ui::publication(&input, &package, root)? {
+            spec["extensions"][map_ui::EXTENSION] = cards;
+            spec["runtime"]["requires"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":map_ui::EXTENSION,"version":map_runtime::VERSION}));
         }
     }
+    presentation::append(root, &project, &mut spec, &mut artifacts.sources)?;
     // Local developer exports are not a claim of verified retail build compatibility.
     let manifest: Manifest = serde_json::from_value(spec).map_err(error)?;
     let folder = crate::mod_flow::safe_path(root, ".build/releases").map_err(error)?;
@@ -95,7 +90,7 @@ fn publish(
         let (mut target, report) = scmod::write(
             target,
             &manifest,
-            &mut Source(input, payload),
+            &mut Source(artifacts.sources),
             &Limits::default(),
             &OperationContext::default(),
         )

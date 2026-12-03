@@ -1273,7 +1273,7 @@ export interface ModProjectStats {
 }
 /** 项目详情页 Releases：资产包和同一次构建发布的可选 Panel 运行库。 */
 export interface ModProjectRelease {
-  format?: "package" | "scmod";
+  format?: "package" | "scmod" | "egb" | "save";
   name: string;
   relativePath: string;
   buildHash: string;

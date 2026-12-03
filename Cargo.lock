@@ -968,6 +968,7 @@ dependencies = [
  "dbpf",
  "flate2",
  "image",
+ "openscp-sdk",
  "rw4",
  "sc-audio",
  "sc-exporter",
@@ -975,7 +976,7 @@ dependencies = [
  "sc-properties",
  "sc-registry",
  "sc-store",
- "scmod",
+ "scmod 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "serde_json",
  "sha2",
@@ -2433,6 +2434,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "openscp-sdk"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e444a9ead319e867a031bbf7507b59db35a2d517bf796406ec50aecb4bd94eb1"
+dependencies = [
+ "sc-format 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sc-save",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3000,6 +3012,12 @@ name = "sc-format"
 version = "0.12.0"
 
 [[package]]
+name = "sc-format"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70531f02a7685f14b84f771675313c7cb4100f2fc976c5844aa29120fcbd79ad"
+
+[[package]]
 name = "sc-map"
 version = "0.12.0"
 dependencies = [
@@ -3033,6 +3051,18 @@ name = "sc-registry"
 version = "0.12.0"
 dependencies = [
  "rusqlite",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "sc-save"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3260f438233c76de8b87d358f5e772f305553da3cf27604c6ff55b4637e0a6e4"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
  "thiserror 2.0.20",
 ]
 
@@ -3120,6 +3150,23 @@ dependencies = [
 [[package]]
 name = "scmod"
 version = "0.1.0"
+dependencies = [
+ "flate2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.20",
+ "unicode-casefold",
+ "unicode-normalization",
+ "zip",
+]
+
+[[package]]
+name = "scmod"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ac6fe18d76a47b11027a9f8495b2b62ea3da1e8a5a2e26026682baae054c258"
 dependencies = [
  "flate2",
  "semver",

@@ -90,6 +90,8 @@ pub fn dispatch(
         "import-asset" => asset_inputs::import(root, &payload, blend_atlas),
         "import-menu-image" => asset_inputs::import_menu_image(root, &payload),
         "import-map-image" => asset_inputs::import_map_image(root, &payload),
+        "import-mod-image" => crate::distribution::presentation::import(root, &payload),
+        "read-mod-image" => crate::distribution::presentation::read(root, &payload),
         "read-map-image" => asset_inputs::read_map_image(root, &payload),
         "read-menu-image" => asset_inputs::read_menu_image(root, &payload),
         "read-asset" => asset_inputs::describe(root, string("asset")),

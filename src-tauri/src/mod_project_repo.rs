@@ -221,9 +221,14 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
             for package_entry in packages.flatten() {
                 let path = package_entry.path();
                 let name = package_entry.file_name().to_string_lossy().into_owned();
-                if extension_of(&name) != "package" {
+                if name == "region-save" && path.join("misc/MetaData").is_file() {
+                    if let Some(size) = save_release_size(&path, 0, &mut 2048) {
+                        releases.push(ModProjectRelease { format: "save", relative_path: format!("{prefix}/{name}"), name,
+                            build_hash: build_hash.clone(), size, modified_ms: modified_ms(&path), panel_runtime: None });
+                    }
                     continue;
                 }
+                let format = match extension_of(&name).as_str() { "package" => "package", "egb" => "egb", _ => continue };
                 let Ok(package_meta) = fs::symlink_metadata(&path) else {
                     continue;
                 };
@@ -231,19 +236,29 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
                     continue;
                 }
                 releases.push(ModProjectRelease {
-                    format: "package",
+                    format,
                     relative_path: format!("{prefix}/{name}"),
                     name,
                     build_hash: build_hash.clone(),
                     size: package_meta.len(),
                     modified_ms: modified_ms(&path),
-                    panel_runtime: panel_runtime.clone(),
+                    panel_runtime: if format == "package" { panel_runtime.clone() } else { None },
                 });
             }
         }
     }
     releases.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.name.cmp(&b.name)));
     releases
+}
+
+fn save_release_size(path: &Path, depth: usize, budget: &mut usize) -> Option<u64> {
+    if depth > 8 || *budget == 0 { return None; }
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() { return None; }
+    #[cfg(windows)] { use std::os::windows::fs::MetadataExt; if meta.file_attributes() & 0x400 != 0 { return None; } }
+    *budget -= 1;
+    if meta.is_file() { return Some(meta.len()); }
+    fs::read_dir(path).ok()?.try_fold(0u64, |size, entry| size.checked_add(save_release_size(&entry.ok()?.path(), depth + 1, budget)?))
 }
 
 fn scan_scmod_releases(root:&Path)->Vec<ModProjectRelease>{
@@ -369,6 +384,20 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, body).unwrap();
+    }
+
+    #[test]
+    fn releases_list_native_city_and_region_saves_alongside_packages() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tmp/mod-distribution-20261203")
+            .join(format!("release-list-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        write_file(&root.join(".build/abc/city.egb"), b"city");
+        write_file(&root.join(".build/abc/native.package"), b"package");
+        write_file(&root.join(".build/def/region-save/misc/MetaData"), b"metadata");
+        write_file(&root.join(".build/def/region-save/1036/state.egb"), b"city");
+        let releases = scan_releases(&root);
+        assert_eq!(releases.len(),3);
+        assert!(releases.iter().any(|r|r.format=="egb"&&r.size==4));
+        assert!(releases.iter().any(|r|r.format=="save"&&r.size==12&&r.relative_path==".build/def/region-save"));
     }
 
     #[test]

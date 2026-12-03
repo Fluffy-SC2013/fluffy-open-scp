@@ -132,6 +132,7 @@ describe("SCMOD installation controls", () => {
       revision: "r1",
       enabled: false,
       deploymentDirectory: "D:/custom/SimCityData",
+      presentation: { avatar: null, gallery: [] },
     });
     wrapper.unmount();
   });

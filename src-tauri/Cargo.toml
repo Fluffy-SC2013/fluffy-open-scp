@@ -33,7 +33,8 @@ dbpf = { path = "../crates/dbpf" }
 rw4 = { path = "../crates/rw4" }
 sc-properties = { path = "../crates/sc-properties" }
 sc-map = { path = "../crates/sc-map" }
-scmod = { path = "../crates/scmod" }
+scmod = { version = "=0.1.0" }
+openscp-sdk = { version = "=0.1.1", default-features = false, features = ["save"] }
 sc-exporter = { path = "../crates/sc-exporter" }
 sc-audio = { path = "../crates/sc-audio" }
 sc-store = { path = "../crates/sc-store" }

@@ -4,6 +4,8 @@ import { useI18n } from "vue-i18n";
 import { Switch } from "@/components/ui/switch";
 import { tauriApi } from "@/api";
 import { distributionApi } from "@/api/distribution";
+import type { ModPresentation } from "@/api/distribution";
+import ModPresentationForm from "./ModPresentationForm.vue";
 import { useDistribution, distributionChanged } from "./useDistribution";
 const props = defineProps<{ project: string }>();
 const { t } = useI18n();
@@ -13,13 +15,16 @@ const enabled = shallowRef(true);
 const directory = shallowRef("");
 const busy = shallowRef(false);
 const saved = shallowRef(false);
-watch([enabled, directory], () => {
+const presentation = shallowRef<ModPresentation>({ avatar: null, gallery: [] });
+const uploading = shallowRef(false);
+watch([enabled, directory, presentation], () => {
   saved.value = false;
 });
 watch(state, (next, previous) => {
   if (next && !previous) {
     enabled.value = next.enabled;
     directory.value = next.deploymentDirectory;
+    presentation.value = next.presentation ?? { avatar: null, gallery: [] };
   }
 });
 async function pickDirectory() {
@@ -46,6 +51,7 @@ async function save() {
       revision: state.value.revision,
       enabled: enabled.value,
       deploymentDirectory: directory.value.trim(),
+      presentation: presentation.value,
     });
     await refresh();
     window.dispatchEvent(new Event(distributionChanged));
@@ -86,11 +92,21 @@ async function save() {
         />
       </label>
       <p class="hint">{{ t("distribution.directoryHint") }}</p>
+      <ModPresentationForm
+        v-model="presentation"
+        :project="project"
+        :disabled="busy || !state"
+        @busy="uploading = $event"
+      />
       <div class="actions">
         <button type="button" :disabled="busy || !state" @click="pickDirectory">
           {{ t("distribution.chooseDirectory") }}
         </button>
-        <button type="button" :disabled="busy || !state" @click="save">
+        <button
+          type="button"
+          :disabled="busy || uploading || !state"
+          @click="save"
+        >
           {{ t(busy ? "distribution.saving" : "distribution.save") }}
         </button>
       </div>

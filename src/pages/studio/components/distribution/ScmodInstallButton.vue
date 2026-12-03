@@ -22,9 +22,11 @@ const hint = computed(() =>
       ? t("distribution.disabledHint")
       : !state.value.artifact
         ? t("distribution.missingHint")
-        : t("distribution.installHint", {
-            path: state.value.deploymentDirectory,
-          }),
+        : !state.value.installable
+          ? t("distribution.archiveOnlyHint")
+          : t("distribution.installHint", {
+              path: state.value.deploymentDirectory,
+            }),
 );
 async function install() {
   const current = state.value;
@@ -53,9 +55,11 @@ async function install() {
       cause && typeof cause === "object" && "message" in cause
         ? String(cause.message)
         : String(cause);
-    toast.error(t("distribution.installFailed", {
-      detail: detail.startsWith("mapEditor.runtime") ? t(detail) : detail,
-    }));
+    toast.error(
+      t("distribution.installFailed", {
+        detail: detail.startsWith("mapEditor.runtime") ? t(detail) : detail,
+      }),
+    );
   } finally {
     busy.value = false;
     await refresh();

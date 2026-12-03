@@ -1,5 +1,8 @@
 import { command } from "./tauri";
 export interface ScmodManifest {
+  description?: Record<string, string>;
+  avatar?: string;
+  gallery?: GalleryImage[];
   id: string;
   version: string;
   name: Record<string, string>;
@@ -33,11 +36,20 @@ export interface ScmodLibrary {
   warnings: string[];
 }
 export interface DistributionStatus {
+  presentation?: ModPresentation;
   enabled: boolean;
   revision: string;
   deploymentDirectory: string;
   artifact: string | null;
   installable: boolean;
+}
+export interface GalleryImage {
+  path: string;
+  caption?: Record<string, string>;
+}
+export interface ModPresentation {
+  avatar: string | null;
+  gallery: GalleryImage[];
 }
 export const distributionApi = {
   library: () => command<ScmodLibrary>("distribution_library"),
@@ -61,6 +73,7 @@ export const distributionApi = {
     revision: string;
     enabled: boolean;
     deploymentDirectory: string;
+    presentation?: ModPresentation;
   }) => command<DistributionStatus>("distribution_save", { request }),
   install: (project: string, expectedArtifact: string) =>
     command<{ directory: string; installed: string[]; archive: string }>(

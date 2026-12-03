@@ -193,6 +193,7 @@ fn disabled_missing_stale_revision_and_tampering_cannot_install() {
         revision: initial.revision.clone(),
         enabled: false,
         deployment_directory: default.into(),
+        presentation: None,
     };
     save(&root, &req, default).unwrap();
     assert!(save(&root, &req, default).is_err());
@@ -341,4 +342,71 @@ fn inventory_supports_old_records_and_rejects_path_escape() {
     )
     .unwrap();
     assert!(library::read_inventory(&target).is_err());
+}
+
+#[test]
+fn all_native_package_scopes_publish_without_mutating_payloads_and_can_disable_archiving() {
+    for (scope,mod_type,expected) in [("property+scene-model","assets","building"),("road","road","road"),("map","map","map"),("map_resources","map-resources","map"),("property+scene-model","code","runtime"),("property+scene-model","gameplay","mixed")] {
+        let (root,_,mut result)=fixture();result.scope=scope;
+        fs::write(root.join("package.json"),serde_json::to_vec(&json!({"name":"Native","version":"1.0.0","mod_type":mod_type})).unwrap()).unwrap();
+        let before=fs::read(&result.path).unwrap();
+        finalize(&root,&result).unwrap();
+        let release=latest(&root).unwrap().unwrap();
+        let mut archive=scmod::verify(fs::File::open(root.join(release.path)).unwrap(),&scmod::Limits::default(),&scmod::OperationContext::default()).unwrap();
+        assert_eq!(serde_json::to_value(&archive.manifest().content_kinds).unwrap(),json!([expected]));
+        let path=archive.manifest().files[0].path.clone();let mut decoded=Vec::new();
+        archive.copy_file(&path,&mut decoded,&Default::default()).unwrap();assert_eq!(decoded,before);assert_eq!(fs::read(&result.path).unwrap(),before);
+        fs::write(root.join("package.json"),br#"{"distribution":{"scmod":"disabled"}}"#).unwrap();
+        assert!(finalize(&root,&result).unwrap().is_none());assert_eq!(fs::read(&result.path).unwrap(),before);
+    }
+}
+#[test]
+fn artwork_roundtrips_settings_archive_and_installs_packages_only() {
+    let (root,target,result)=fixture();
+    let source=root.join("source.png");
+    image::RgbaImage::from_pixel(2,2,image::Rgba([40,90,130,255])).save(&source).unwrap();
+    let imported=crate::mod_flow::dispatch(&root,"Fixture","import-mod-image",json!({"path":source}),None).unwrap();
+    let path=imported["asset"].as_str().unwrap();
+    assert!(crate::mod_flow::dispatch(&root,"Fixture","read-mod-image",json!({"asset":"../source.png"}),None).is_err());
+    let mut project:Value=serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
+    project["author"]=json!("Mod Author");project["description"]=json!("Mod Description");project["license"]=json!("MIT");
+    fs::write(root.join("package.json"),serde_json::to_vec(&project).unwrap()).unwrap();
+    let initial=status(&root,"").unwrap();
+    let request=SaveRequest{project:"Fixture".into(),revision:initial.revision,enabled:true,deployment_directory:target.to_str().unwrap().into(),
+        presentation:Some(serde_json::from_value(json!({"avatar":path,"gallery":[{"path":path,"caption":{"en-US":"Landscape","zh-CN":"风景"}}]})).unwrap())};
+    let saved=save(&root,&request,"").unwrap();assert_eq!(saved.presentation.avatar.as_deref(),Some(path));
+    assert!(save(&root,&request,"").is_err(),"stale settings revision must fail");
+    finalize(&root,&result).unwrap();let release=latest(&root).unwrap().unwrap();
+    let mut archive=scmod::verify(fs::File::open(root.join(&release.path)).unwrap(),&Default::default(),&Default::default()).unwrap();
+    assert_eq!(archive.manifest().description["en-US"],"Mod Description");assert_eq!(archive.manifest().authors[0].name,"Mod Author");
+    assert_eq!(archive.manifest().avatar.as_deref(),Some(path));assert_eq!(archive.manifest().gallery[0].caption["en-US"],"Landscape");
+    assert_eq!(archive.manifest().files.iter().filter(|f|f.kind==scmod::manifest::FileKind::Image&&f.target==scmod::manifest::Target::None).count(),1);
+    let mut image=Vec::new();archive.copy_file(path,&mut image,&Default::default()).unwrap();assert_eq!(image,fs::read(root.join(path)).unwrap());
+    install::install_with_preflight(&root,"",&release.path,|_,_|Ok(())).unwrap();
+    assert!(!target.join("assets").exists());
+    let mut bad=request;bad.revision=saved.revision;bad.presentation.as_mut().unwrap().avatar=Some("../source.png".into());assert!(save(&root,&bad,"").is_err());
+}
+fn city_snapshot()->Vec<u8>{
+    sc_properties::region_state::write_state(&sc_properties::region_state::RegionState{version:20,environment:7,maps:vec![],curves:vec![],units:vec![]}).unwrap()
+}
+#[test]
+fn city_and_region_save_archives_preserve_members_and_cannot_install_into_game_data(){
+    use std::collections::BTreeMap;
+    for directory in [false,true] {
+        let (root,target,mut result)=fixture();let bytes=city_snapshot();
+        let native=if directory {let folder=root.join(".build/save/region-save");fs::create_dir_all(folder.join("misc")).unwrap();fs::create_dir_all(folder.join("1036")).unwrap();
+            fs::write(folder.join("misc/MetaData"),b"metadata").unwrap();fs::write(folder.join("1036/state_file_1_2.egb"),&bytes).unwrap();
+            let files:BTreeMap<PathBuf,Vec<u8>>=[(PathBuf::from("misc").join("MetaData"),b"metadata".to_vec()),(PathBuf::from("1036").join("state_file_1_2.egb"),bytes.clone())].into_iter().collect();
+            let hashes:Vec<_>=files.iter().map(|(p,b)|(p,crate::mod_flow::digest(b))).collect();result.sha256=crate::mod_flow::digest(&serde_json::to_vec(&hashes).unwrap());folder
+        }else {let file=root.join("city.egb");fs::write(&file,&bytes).unwrap();result.sha256=crate::mod_flow::digest(&bytes);file};
+        result.path=native.clone();result.scope=if directory{"map_resources_save"}else{"map_resources_egb"};
+        finalize(&root,&result).unwrap();let current=status(&root,target.to_str().unwrap()).unwrap();assert!(!current.installable);let release=latest(&root).unwrap().unwrap();
+        let mut archive=scmod::verify(fs::File::open(root.join(&release.path)).unwrap(),&Default::default(),&Default::default()).unwrap();
+        assert_eq!(archive.manifest().content_kinds,vec![scmod::manifest::ContentKind::Save]);assert_eq!(archive.manifest().save_families.len(),1);
+        assert!(archive.manifest().files.iter().all(|f|f.target==scmod::manifest::Target::SaveFamily));
+        let egb=archive.manifest().files.iter().find(|f|f.kind==scmod::manifest::FileKind::Egb).unwrap().path.clone();let mut decoded=Vec::new();archive.copy_file(&egb,&mut decoded,&Default::default()).unwrap();assert_eq!(decoded,bytes);
+        assert!(install::install_with_preflight(&root,target.to_str().unwrap(),&release.path,|_,_|Ok(())).unwrap_err().message.contains("save_install_unsupported"));
+        assert_eq!(fs::read_dir(target).unwrap().count(),0);
+        if !directory {assert_eq!(fs::read(native).unwrap(),bytes);}
+    }
 }

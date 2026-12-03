@@ -530,7 +530,7 @@ fn result_summary(result: &crate::asset_build_m1::M1BuildResult) -> Json {
         "durationMs": result.duration_ms,
     });
     if result.requires_panel_runtime { summary["requiresPanelRuntime"] = serde_json::json!(true); }
-    if let Some(event) = result.events.iter().find(|event|event.stage=="distribution::package") {
+    if let Some(event) = result.events.iter().rev().find(|event|event.stage=="distribution::package" && matches!(event.kind, crate::asset_build_m1::events::StageEventKind::Finished)) {
         summary["distribution"] = event.detail["release"].clone();
     }
     summary
@@ -559,6 +559,47 @@ mod tests {
     impl Drop for TestProject {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn saved_egb_actions_support_native_and_scmod_and_record_publication_failures() {
+        use crate::mod_flow::{digest, dispatch};
+        use serde_json::json;
+        for mode in ["enabled", "disabled", "bad-artwork"] {
+            let project = TestProject::new();
+            std::fs::create_dir_all(project.0.join("schemas/map_resources")).unwrap();
+            let file = project.0.join("city.egb");
+            let state = sc_properties::region_state::RegionState { version: 20, environment: 7,
+                maps: vec![sc_properties::region_state::StateMap { id: 0xd779c976, size: 128, values: vec![1; 128*128] }], curves: vec![], units: vec![] };
+            let mut bytes = sc_properties::region_state::write_state(&state).unwrap();
+            for word in [0u32, 0, 3, 1, 0x3136055a, 90, 0, 0] { bytes.extend_from_slice(&word.to_be_bytes()); }
+            std::fs::write(&file, &bytes).unwrap();
+            let source = json!({"packagePath":"","group":"","egbFile":file});
+            let preview = dispatch(&project.0, "EGB", "map-resource-preview", source.clone(), None).unwrap();
+            let schema = json!({"$schema":"openscp.map-resources","version":1,"source":source,"fingerprint":preview["fingerprint"],
+                "strokes":[{"site":"snapshot","layer":0xd779c976u32,"center":[0,0],"radius":48,"value":32768}]});
+            dispatch(&project.0, "EGB", "map-resource-save", json!({"revision":null,"schema":schema}), None).unwrap();
+            let mut manifest = json!({"name":"Queue EGB","version":"1.0.0","mod_type":"map_resources","distribution":{"scmod":if mode=="disabled" {"disabled"} else {"enabled"}}});
+            if mode=="bad-artwork" { manifest["avatar"] = json!("../missing.png"); }
+            std::fs::write(project.0.join("package.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let raw = crate::map_resources::project_schema(&project.0).unwrap().unwrap();
+            let manager = BuildQueueManager::new();
+            let job = BuildJob::new(project.root(), raw, None);
+            manager.jobs.lock().unwrap().push(job.clone());
+            manager.run_job(&job.id);
+            let disk: BuildJob = serde_json::from_slice(&std::fs::read(project.0.join(format!(".build/queue/{}.json",job.id))).unwrap()).unwrap();
+            assert_eq!(digest(&std::fs::read(&file).unwrap()), digest(&bytes));
+            if mode=="bad-artwork" {
+                assert_eq!(disk.status, BuildJobStatus::Failed);
+                assert!(disk.error.is_some());
+                assert!(disk.events.iter().any(|e|e.stage=="distribution::package" && matches!(e.kind, crate::asset_build_m1::events::StageEventKind::Failed)));
+            } else {
+                assert_eq!(disk.status, BuildJobStatus::Finished, "{:?}", disk.error);
+                let result = disk.result.unwrap();
+                assert!(Path::new(result["path"].as_str().unwrap()).is_file());
+                assert_eq!(result["distribution"].is_null(), mode=="disabled");
+            }
         }
     }
 

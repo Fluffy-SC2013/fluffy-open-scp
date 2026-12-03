@@ -13,6 +13,8 @@ mod library;
 mod map_runtime;
 mod map_ui;
 mod publish;
+pub(crate) mod presentation;
+mod artifacts;
 #[cfg(test)]
 mod tests;
 pub(crate) use publish::finalize;
@@ -38,6 +40,7 @@ pub struct DistributionStatus {
     pub deployment_directory: String,
     pub artifact: Option<String>,
     pub installable: bool,
+    pub presentation: presentation::Presentation,
 }
 
 pub(super) fn enabled(manifest: &Value) -> Result<bool, CommandError> {
@@ -142,8 +145,14 @@ pub(super) fn status(
         enabled,
         revision,
         deployment_directory,
-        installable: enabled && release.is_some(),
+        installable: enabled && release.as_ref().is_some_and(|r| {
+            crate::mod_flow::safe_path(root, &r.path).ok()
+                .and_then(|path| fs::File::open(path).ok())
+                .and_then(|file| scmod::read_manifest(file, &scmod::Limits::default()).ok())
+                .is_some_and(|m| !m.manifest.files.iter().any(|f| f.target == scmod::manifest::Target::SaveFamily))
+        }),
         artifact: release.map(|r| r.path),
+        presentation: presentation::from_project(&manifest)?,
     })
 }
 
@@ -176,6 +185,8 @@ pub struct SaveRequest {
     pub revision: String,
     pub enabled: bool,
     pub deployment_directory: String,
+    #[serde(default)]
+    pub presentation: Option<presentation::Presentation>,
 }
 
 pub(super) fn save(
@@ -206,6 +217,11 @@ pub(super) fn save(
         "disabled"
     });
     manifest["distribution"]["deployment_directory"] = json!(directory);
+    if let Some(presentation) = &request.presentation {
+        presentation::validate(root, presentation)?;
+        manifest["avatar"] = json!(presentation.avatar);
+        manifest["gallery"] = json!(presentation.gallery);
+    }
     let bytes = serde_json::to_vec_pretty(&manifest).map_err(error)?;
     crate::atomic_fs::write_atomic(&root.join("package.json"), &bytes, true).map_err(error)?;
     status(root, default)
