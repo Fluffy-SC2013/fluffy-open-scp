@@ -24,6 +24,7 @@ fn publish(
     root: &Path,
     result: &crate::asset_build_m1::M1BuildResult,
 ) -> Result<Option<Value>, CommandError> {
+    super::cleanup::releases(root)?;
     let (project, _) = read_manifest(root)?;
     if !enabled(&project)? {
         return Ok(None);

@@ -248,6 +248,7 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
         }
     }
     releases.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.name.cmp(&b.name)));
+    releases.truncate(1);
     releases
 }
 
@@ -374,9 +375,9 @@ mod tests {
         fs::write(root.join(".build/releases").join(&name),archive.into_inner()).unwrap();
         fs::write(root.join(".build/releases/broken.scmod"),b"bad zip").unwrap();
         let releases=scan_releases(&root);
-        assert_eq!(releases.len(),2);
+        assert_eq!(releases.len(),1);
         assert!(releases.iter().any(|r|r.format=="scmod"&&r.relative_path==format!(".build/releases/{name}")));
-        assert!(releases.iter().any(|r|r.format=="package"&&r.name=="legacy.package"));
+        assert!(root.join(".build/native/packages/legacy.package").is_file());
     }
 
     fn write_file(path: &Path, body: &[u8]) {
@@ -394,9 +395,10 @@ mod tests {
         write_file(&root.join(".build/abc/native.package"), b"package");
         write_file(&root.join(".build/def/region-save/misc/MetaData"), b"metadata");
         write_file(&root.join(".build/def/region-save/1036/state.egb"), b"city");
+        fs::File::options().write(true).open(root.join(".build/abc/city.egb")).unwrap().set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH)).unwrap();
+        fs::File::options().write(true).open(root.join(".build/abc/native.package")).unwrap().set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH)).unwrap();
         let releases = scan_releases(&root);
-        assert_eq!(releases.len(),3);
-        assert!(releases.iter().any(|r|r.format=="egb"&&r.size==4));
+        assert_eq!(releases.len(),1);
         assert!(releases.iter().any(|r|r.format=="save"&&r.size==12&&r.relative_path==".build/def/region-save"));
     }
 
@@ -430,11 +432,12 @@ mod tests {
         // 产物不应进入语言统计
         write_file(&root.join(".build/noise.bin"), b"xxxxxxxx");
 
+        fs::File::options().write(true).open(root.join(".build/def456/road.package")).unwrap().set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH)).unwrap();
         let summary = summarize_project(&root);
         assert_eq!(summary.author, "Ada");
         assert_eq!(summary.version, "1.2.3");
         assert_eq!(summary.mod_type, "assets");
-        assert_eq!(summary.releases.len(), 2);
+        assert_eq!(summary.releases.len(), 1);
         let asset = summary.releases.iter()
             .find(|r| r.relative_path == ".build/abc123/packages/demo.package").unwrap();
         assert_eq!(asset.size, 5);
@@ -442,9 +445,7 @@ mod tests {
         assert_eq!(panel.name, "openscp-panel-runtime-v1.package");
         assert_eq!(panel.relative_path, format!(".build/abc123/{panel_output}"));
         assert_eq!(panel.size, 13);
-        assert!(summary.releases.iter().any(|r| {
-            r.relative_path == ".build/def456/road.package" && r.size == 4 && r.panel_runtime.is_none()
-        }));
+        assert!(root.join(".build/def456/road.package").is_file());
         assert!(summary
             .languages
             .iter()

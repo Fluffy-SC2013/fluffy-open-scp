@@ -55,6 +55,10 @@ fn main() {
         std::process::exit(2);
     }
     let root = PathBuf::from(root_arg);
+    if let Err(error) = fluffy_open_scp_lib::prepare_project_build(&root) {
+        eprintln!("clean previous build: {error}");
+        std::process::exit(1);
+    }
     if args.len()==1 {
         match fluffy_open_scp_lib::build_saved_map_project(&root) {
             Ok(Some(result))=>{println!("{}",serde_json::to_string_pretty(&result).unwrap());return;},

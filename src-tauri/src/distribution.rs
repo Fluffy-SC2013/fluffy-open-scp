@@ -15,6 +15,7 @@ mod map_ui;
 mod publish;
 pub(crate) mod presentation;
 mod artifacts;
+pub(crate) mod cleanup;
 #[cfg(test)]
 mod tests;
 pub(crate) use publish::finalize;

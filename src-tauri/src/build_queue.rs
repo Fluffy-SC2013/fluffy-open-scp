@@ -355,6 +355,15 @@ impl BuildQueueManager {
             let root = Path::new(&job.project_root);
             std::panic::catch_unwind(|| {
                 let progress = tx.clone();
+                let clean_stage = "distribution::clean";
+                let clean_started = crate::asset_build_m1::events::started(clean_stage, Json::Null);
+                let _ = progress.send(clean_started.clone());
+                if let Err(error) = crate::distribution::cleanup::prepare(root) {
+                    let _ = progress.send(crate::asset_build_m1::events::failed(clean_stage, &error, 0));
+                    return Err(error);
+                }
+                let clean_finished = crate::asset_build_m1::events::finished(clean_stage, Json::Null, 0);
+                let _ = progress.send(clean_finished.clone());
                 let mut result = if crate::mod_flow::map_project::is_schema(&job.schema) {
                     crate::mod_flow::map_sources::with_installation(job.game_data.as_deref(), ||
                         crate::mod_flow::map_project::build_saved(root, &job.schema, tx))
@@ -367,6 +376,7 @@ impl BuildQueueManager {
                         root, &job.schema, Some(tx), job.game_data.as_deref(),
                     )
                 }?;
+                result.events.splice(0..0, [clean_started, clean_finished]);
                 let stage = "distribution::package";
                 let started = crate::asset_build_m1::events::now_ms();
                 let event = crate::asset_build_m1::events::started(stage, Json::Null);
@@ -584,10 +594,16 @@ mod tests {
             if mode=="bad-artwork" { manifest["avatar"] = json!("../missing.png"); }
             std::fs::write(project.0.join("package.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
             let raw = crate::map_resources::project_schema(&project.0).unwrap().unwrap();
+            let old = project.0.join(".build").join("a".repeat(64));
+            std::fs::create_dir_all(&old).unwrap(); std::fs::write(old.join("old.package"), b"old").unwrap();
+            std::fs::create_dir_all(project.0.join(".build/releases")).unwrap();
+            std::fs::write(project.0.join(".build/releases/old.scmod"), b"old").unwrap();
             let manager = BuildQueueManager::new();
             let job = BuildJob::new(project.root(), raw, None);
             manager.jobs.lock().unwrap().push(job.clone());
             manager.run_job(&job.id);
+            assert!(!old.exists());
+            assert!(!project.0.join(".build/releases/old.scmod").exists());
             let disk: BuildJob = serde_json::from_slice(&std::fs::read(project.0.join(format!(".build/queue/{}.json",job.id))).unwrap()).unwrap();
             assert_eq!(digest(&std::fs::read(&file).unwrap()), digest(&bytes));
             if mode=="bad-artwork" {
@@ -680,7 +696,7 @@ mod tests {
 }
 
 fn stage_count(schema: &str) -> usize {
-    native_stage_count(schema) + 1
+    native_stage_count(schema) + 2
 }
 
 fn native_stage_count(schema: &str) -> usize {

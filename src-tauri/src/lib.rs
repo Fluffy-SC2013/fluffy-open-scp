@@ -43,6 +43,8 @@ mod map_resources;
 mod media_tools;
 mod mod_flow;
 /// Headless maps use the same saved-project ticket and compiler as Actions.
+pub fn prepare_project_build(root: &std::path::Path) -> Result<(), String> { distribution::cleanup::prepare(root) }
+
 pub fn build_saved_map_project(root: &std::path::Path) -> Result<Option<asset_build_m1::M1BuildResult>, String> {
     let Some(ticket)=mod_flow::map_project::project_schema(root)? else {return Ok(None)};
     let (tx,_)=std::sync::mpsc::channel();
