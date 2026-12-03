@@ -6,6 +6,7 @@ mod json;
 mod limits;
 pub mod manifest;
 mod path;
+mod presentation;
 mod version;
 mod zip_guard;
 

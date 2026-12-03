@@ -57,3 +57,24 @@ set TMP/TEMP to the project's tmp directory before invoking Cargo on Windows.
 Remaining work: bounded unit/path and later-record parsing, save-family metadata
 and history selection, and evidence-based delta replay. Full-save validation is
 not inferred from the implemented map checks.
+
+## Current launcher-facing information coverage
+
+| Information | `openscp_sdk::save` status |
+|---|---|
+| Compression, state/map versions, game/scripts identity | Parsed |
+| Environment ID, simulation ticks, next UID | Parsed; environment is not a region-instance ID |
+| Map ID, dimensions, signed cells and checksum | Parsed and validated |
+| City population, treasury, income/expenses or other economic aggregates | Not parsed |
+| Region instance ID/name, city instance ID/name | Not parsed |
+| City slots, claim/owner state, slot-to-city/name mapping | Not parsed |
+| Units, paths, later simulation records and play/server history | Unvalidated tail / not replayed |
+
+The older `properties::region_state` API also exposes a map/unit/path subset and
+can use `misc/MetaData` template identity for discovery. That is not a typed save
+summary API and does not supply the missing population/economy/name/slot contract.
+SCMOD `save_families[].region_id/city_id` fields are publisher declarations, not
+values extracted and verified from a game's save. A launcher must not display
+them as parsed save facts. Filling this gap requires a bounded family-metadata
+reader plus evidence-backed aggregate extraction and delta/history selection;
+missing values must remain unknown rather than being inferred as zero.

@@ -42,6 +42,129 @@ fn fixture() -> (Manifest, Sources) {
     (manifest, sources)
 }
 
+#[test]
+fn optional_presentation_roundtrips_and_keeps_gallery_order() {
+    let (mut manifest, mut sources) = fixture();
+    let old = manifest.canonical_bytes(&Limits::default()).unwrap();
+    let old_json: serde_json::Value = serde_json::from_slice(&old).unwrap();
+    for field in ["description", "avatar", "gallery"] {
+        assert!(old_json.get(field).is_none());
+    }
+    manifest.description = BTreeMap::from([
+        ("en-US".into(), "Detailed mod information".into()),
+        ("zh-CN".into(), "模组详细介绍".into()),
+    ]);
+    manifest.avatar = Some("assets/icon.png".into());
+    let second = b"synthetic screenshot";
+    sources.0.insert("assets/scene.png".into(), second.to_vec());
+    manifest.files.push(FileEntry {
+        path: "assets/scene.png".into(),
+        sha256: Sha256Digest::of(second),
+        size: second.len() as u64,
+        kind: FileKind::Image,
+        role: "gallery".into(),
+        target: Target::None,
+        install_policy: None,
+        naming_policy: None,
+        family_id: None,
+    });
+    manifest.gallery = vec![
+        GalleryImage {
+            path: "assets/scene.png".into(),
+            caption: BTreeMap::from([("en-US".into(), "Daytime".into())]),
+        },
+        GalleryImage {
+            path: "assets/icon.png".into(),
+            caption: BTreeMap::new(),
+        },
+    ];
+    let bytes = encode(&manifest, &mut sources);
+    let preview = read_manifest(Cursor::new(&bytes), &Limits::default()).unwrap();
+    assert_eq!(preview.manifest.avatar.as_deref(), Some("assets/icon.png"));
+    assert_eq!(preview.manifest.description["zh-CN"], "模组详细介绍");
+    assert_eq!(preview.manifest.gallery[0].path, "assets/scene.png");
+    let mut verified = verify(
+        Cursor::new(&bytes),
+        &Limits::default(),
+        &OperationContext::default(),
+    )
+    .unwrap();
+    assert_eq!(verified.manifest().gallery[0].caption["en-US"], "Daytime");
+    let mut copied = Vec::new();
+    verified
+        .copy_file(
+            &verified.manifest().gallery[0].path.clone(),
+            &mut copied,
+            &OperationContext::default(),
+        )
+        .unwrap();
+    assert_eq!(copied, second);
+    assert_eq!(bytes, encode(&manifest, &mut sources));
+    // Gallery is an ordered presentation list, not a canonicalized file set.
+    manifest.gallery.reverse();
+    assert_ne!(bytes, encode(&manifest, &mut sources));
+    sources
+        .0
+        .insert("assets/icon.png".into(), b"altered".to_vec());
+    assert!(
+        write(
+            Cursor::new(Vec::new()),
+            &manifest,
+            &mut sources,
+            &Limits::default(),
+            &OperationContext::default()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn presentation_rejects_unsafe_missing_wrong_kind_and_duplicate_images() {
+    let (manifest, _) = fixture();
+    for path in [
+        "../avatar.png",
+        "https://example.org/image.png",
+        "assets/missing.png",
+        &manifest.files[0].path,
+    ] {
+        let mut bad = manifest.clone();
+        bad.avatar = Some(path.into());
+        assert!(bad.validate(&Limits::default()).is_err(), "path {path}");
+        bad.avatar = None;
+        bad.gallery = vec![GalleryImage {
+            path: path.into(),
+            caption: BTreeMap::new(),
+        }];
+        assert!(bad.validate(&Limits::default()).is_err(), "gallery {path}");
+    }
+    let entry = GalleryImage {
+        path: "assets/icon.png".into(),
+        caption: BTreeMap::new(),
+    };
+    let mut bad = manifest.clone();
+    bad.gallery = vec![entry.clone(), entry];
+    assert!(bad.validate(&Limits::default()).is_err());
+    for map in [
+        BTreeMap::from([("".into(), "text".into())]),
+        BTreeMap::from([("en-US".into(), " ".into())]),
+    ] {
+        let mut bad = manifest.clone();
+        bad.description = map.clone();
+        assert!(bad.validate(&Limits::default()).is_err());
+        bad.description.clear();
+        bad.gallery = vec![GalleryImage {
+            path: "assets/icon.png".into(),
+            caption: map,
+        }];
+        assert!(bad.validate(&Limits::default()).is_err());
+    }
+    let mut value = serde_json::to_value(&manifest).unwrap();
+    value["gallery"] = serde_json::json!([{"path":"assets/icon.png","unexpected":true}]);
+    assert!(
+        Manifest::from_slice(&serde_json::to_vec(&value).unwrap(), &Limits::default()).is_err()
+    );
+}
+
 fn encode(manifest: &Manifest, sources: &mut Sources) -> Vec<u8> {
     write(
         Cursor::new(Vec::new()),
