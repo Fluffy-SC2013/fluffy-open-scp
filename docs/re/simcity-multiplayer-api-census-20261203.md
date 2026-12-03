@@ -392,3 +392,17 @@ WS:
 
 - `D:/ea-games/simcity_offline/SimCity：Cites of Tomorrow/SimCityUserData/Preferences/Preferences.prop`
 - `D:/ea-games/simcity_offline/SimCity：Cites of Tomorrow/SimCity/SimCity.exe`（0x67B170/0x67B830，key 0xD1EFDC）
+
+## 10. 归档与复现边界
+
+- fluffy-context 归档：
+  - `know-mx78l92s-6ef6d333`：API 普查摘要
+  - `know-mx783j44-612ef63b`：REST/WebSocket/Box/增量服务器模型
+  - `know-mx783jl2-47dfec7e`：`scWorld*` 地址编码与认证头
+  - checkpoint `ctx-mx783pe9-86171e56` / `snap-mx783peg-6b9297ad`
+- 本机机器可读清单：`tmp/api-census-20261203/simcity-multiplayer-api-census.json`。
+  按仓库 `.gitignore` 的“`docs/re/**/*.json` 导出证据只留本地”约定，不随本报告入库。
+- 边界：本报告是静态反编译 + UI JS + exe 字符串普查，**没有启动游戏、没有抓包**。
+  `★★★` 项可作为实现契约；`★★`/`★` 项在写 Rust 服务器前必须用一次运行期抓包确认，尤其是认证头、
+  453 的 payload 分隔、server delta 的 `boxUID ↔ boxID` 映射，以及 `delta/session`/`exit`/legacy
+  `serverdelta` 路径的真实消费者。
