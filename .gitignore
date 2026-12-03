@@ -80,3 +80,4 @@ tools/
 
 # build staging temp (hope/material/mask intermediates)
 .tmp-build/
+crates/scmod/tests/consumer/Cargo.lock

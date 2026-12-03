@@ -1,6 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/sc-launch",
+    "crates/sc-save",
+    "crates/sc-protocol",
+    "crates/scmod",
     "src-tauri",
     "crates/dbpf",
     "crates/rw4",
@@ -9,6 +13,7 @@ members = [
     "crates/sc-exporter",
     "crates/sc-shader",
     "crates/sc-format",
+    "crates/openscp-sdk",
     "crates/sc-store",
     "crates/sc-ui",
     "crates/ui-inspect",
