@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [features]
-extensions = ["openscp-sdk/distribution", "openscp-sdk/protocol"]
+extensions = ["openscp-sdk/distribution", "openscp-sdk/protocol", "openscp-sdk/save"]
 
 [dependencies]
 openscp-sdk = { path = "../.." }

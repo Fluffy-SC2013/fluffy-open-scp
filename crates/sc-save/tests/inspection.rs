@@ -1,0 +1,208 @@
+use sc_save::{Encoding, Error, Limits, Save, Snapshot};
+use std::io::Write;
+
+fn fixture(version: u32, map_version: u32) -> Vec<u8> {
+    let mut words = vec![
+        version, 12, 34, 1, 111, 222, 0xc04182e4, 1, 333, 444, 56, 78,
+    ];
+    if version <= 18 {
+        words.push(0);
+    }
+    words.extend([1, map_version, 0x12345678, 4, 1, (-2i32) as u32, 3, 4]);
+    if map_version == 4 {
+        words.push(0);
+    }
+    words.push(6);
+    let mut bytes: Vec<u8> = words.into_iter().flat_map(u32::to_be_bytes).collect();
+    bytes.extend(b"opaque units/path/runtime bytes\0\xff");
+    bytes
+}
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let mut writer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    writer.write_all(bytes).unwrap();
+    writer.finish().unwrap()
+}
+
+#[test]
+fn supported_versions_preserve_identity_cells_and_unknown_tail() {
+    for v in [17, 18, 20] {
+        for m in [3, 4] {
+            let raw = fixture(v, m);
+            for input in [raw.clone(), gzip(&raw)] {
+                let save = Save::parse(&input, Limits::default()).unwrap();
+                assert_eq!(save.original_bytes(), input);
+                assert_eq!(save.decoded_bytes(), raw);
+                assert_eq!(
+                    save.encoding(),
+                    if input == raw {
+                        Encoding::Raw
+                    } else {
+                        Encoding::Gzip
+                    }
+                );
+                let view = save.inspect().unwrap();
+                assert_eq!(view.header.version, v);
+                assert_eq!(view.header.game_id, 12);
+                assert_eq!(view.header.scripts_version, 34);
+                assert_eq!(view.header.environment, 0xc04182e4);
+                assert_eq!((view.header.ticks, view.header.next_uid), (56, 78));
+                assert_eq!((view.header.addon_count, view.header.skill_count), (1, 1));
+                assert_eq!(view.maps[0].side, 2);
+                assert_eq!(view.maps[0].id, 0x12345678);
+                assert_eq!(view.maps[0].values().collect::<Vec<_>>(), [1, -2, 3, 4]);
+                assert_eq!(view.opaque_tail, b"opaque units/path/runtime bytes\0\xff");
+            }
+        }
+    }
+}
+
+#[test]
+fn rejects_truncation_checksums_versions_and_oversized_counts() {
+    let raw = fixture(20, 4);
+    let view = Snapshot::parse(&raw, Limits::default()).unwrap();
+    let end = raw.len() - view.opaque_tail.len();
+    for cut in 0..end {
+        assert!(
+            Snapshot::parse(&raw[..cut], Limits::default()).is_err(),
+            "cut {cut}"
+        );
+    }
+    let mut corrupt = raw.clone();
+    corrupt[end - 1] ^= 1;
+    assert!(matches!(
+        Snapshot::parse(&corrupt, Limits::default()),
+        Err(Error::Checksum { .. })
+    ));
+    for version in [0, 19, 21, u32::MAX] {
+        let mut bad = raw.clone();
+        bad[..4].copy_from_slice(&version.to_be_bytes());
+        assert!(matches!(
+            Snapshot::parse(&bad, Limits::default()),
+            Err(Error::Unsupported { .. })
+        ));
+    }
+    let mut bad = raw.clone();
+    bad[12..16].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(matches!(
+        Snapshot::parse(&bad, Limits::default()),
+        Err(Error::Limit(_))
+    ));
+    let mut bad = raw;
+    bad[60..64].copy_from_slice(&3u32.to_be_bytes());
+    assert!(matches!(
+        Snapshot::parse(&bad, Limits::default()),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn byte_map_and_cell_budgets_are_enforced() {
+    let raw = fixture(20, 4);
+    let defaults = Limits::default();
+    for limits in [
+        Limits {
+            max_input_bytes: raw.len() - 1,
+            ..defaults
+        },
+        Limits {
+            max_decoded_bytes: raw.len() - 1,
+            ..defaults
+        },
+        Limits {
+            max_maps: 0,
+            ..defaults
+        },
+        Limits {
+            max_cells_per_map: 3,
+            ..defaults
+        },
+        Limits {
+            max_total_cells: 3,
+            ..defaults
+        },
+    ] {
+        assert!(matches!(Save::parse(&raw, limits), Err(Error::Limit(_))));
+    }
+    let packed = gzip(&raw);
+    assert!(matches!(
+        Save::parse(
+            &packed,
+            Limits {
+                max_decoded_bytes: raw.len() - 1,
+                ..defaults
+            }
+        ),
+        Err(Error::Limit(_))
+    ));
+    assert!(
+        Save::parse(
+            &packed,
+            Limits {
+                max_decoded_bytes: raw.len(),
+                ..defaults
+            }
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn gzip_crc_truncation_and_extra_members_fail() {
+    let packed = gzip(&fixture(20, 4));
+    for cut in 2..packed.len() {
+        assert!(Save::parse(&packed[..cut], Limits::default()).is_err());
+    }
+    let mut bad = packed.clone();
+    let n = bad.len();
+    bad[n - 8] ^= 1;
+    assert!(matches!(
+        Save::parse(&bad, Limits::default()),
+        Err(Error::Compression(_))
+    ));
+    for extra in [vec![0], packed.clone()] {
+        let mut bad = packed.clone();
+        bad.extend(extra);
+        assert!(matches!(
+            Save::parse(&bad, Limits::default()),
+            Err(Error::Invalid(_))
+        ));
+    }
+}
+
+#[test]
+fn total_budget_spans_maps_and_unsupported_layouts_fail_explicitly() {
+    let raw = fixture(20, 4);
+    let mut two = raw[..88].to_vec();
+    two[48..52].copy_from_slice(&2u32.to_be_bytes());
+    two.extend_from_slice(&raw[56..88]);
+    two.extend_from_slice(b"tail");
+    assert_eq!(
+        Snapshot::parse(&two, Limits::default()).unwrap().maps.len(),
+        2
+    );
+    assert!(matches!(
+        Snapshot::parse(
+            &two,
+            Limits {
+                max_total_cells: 7,
+                ..Default::default()
+            }
+        ),
+        Err(Error::Limit("total cells"))
+    ));
+    let mut legacy = fixture(18, 4);
+    legacy[48..52].copy_from_slice(&1u32.to_be_bytes());
+    assert!(matches!(
+        Snapshot::parse(&legacy, Limits::default()),
+        Err(Error::Invalid(_))
+    ));
+    let mut unsupported_map = raw;
+    unsupported_map[52..56].copy_from_slice(&5u32.to_be_bytes());
+    assert!(matches!(
+        Snapshot::parse(&unsupported_map, Limits::default()),
+        Err(Error::Unsupported {
+            field: "EcoMap",
+            value: 5
+        })
+    ));
+}

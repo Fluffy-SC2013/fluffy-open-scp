@@ -4,6 +4,11 @@
 #[test]
 fn optional_extensions_are_available_to_independent_hosts() {
     use openscp_sdk::{distribution, protocol};
+    let error: openscp_sdk::Error = openscp_sdk::save::Save::parse(&[], Default::default())
+        .err()
+        .unwrap()
+        .into();
+    assert_eq!(error.code(), "save.truncated");
     use protocol::websocket::{Direction, Message, decode};
     assert_eq!(
         distribution::Sha256Digest::of(b"").as_str(),

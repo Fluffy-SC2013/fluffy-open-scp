@@ -27,5 +27,7 @@ pub use sc_format as format;
 pub use sc_properties as properties;
 #[cfg(feature = "protocol")]
 pub use sc_protocol as protocol;
+#[cfg(feature = "save")]
+pub use sc_save as save;
 #[cfg(feature = "distribution")]
 pub use scmod as distribution;

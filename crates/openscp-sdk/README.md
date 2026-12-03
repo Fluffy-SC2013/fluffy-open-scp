@@ -39,9 +39,12 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 | `rw4` | `rw4` 模块 | 是 |
 | `distribution` | `distribution` 重导出 scmod，清单与有界 SCMOD 读写校验 | 否 |
 | `protocol` | `protocol` 重导出 sc-protocol，WS 应用报文与 Content-MD5 表示 | 否 |
+| `save` | `save` 重导出 sc-save，raw/gzip 状态头与地图的有界只读解析 | 否 |
 
-上述两个可选入口目前仅在本分支源码中提供，尚未发布到 crates.io。
+上述三个可选入口目前仅在本分支源码中提供，尚未发布到 crates.io。
 distribution 不负责安装或存档语义解析；protocol 不负责联网、登录或生成 server delta。
+save 仅校验 v17/18/20 状态头与 v3/4 地图；单位、路径与后续模拟数据作为未验证尾部保留。
+三个新模块的错误均可通过 `?` 转入 SDK `Error`，保留原始错误链与模块错误码。
 
 只需格式探测时设 `default-features = false`；只读包时再开启 `package`。
 `properties` 自身依赖 DBPF、RW4 和 image，因此它不是轻量 PROP-only 构建。

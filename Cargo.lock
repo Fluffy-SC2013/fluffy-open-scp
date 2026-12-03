@@ -2439,6 +2439,7 @@ dependencies = [
  "sc-format",
  "sc-properties",
  "sc-protocol",
+ "sc-save",
  "scmod",
  "thiserror 2.0.20",
 ]
@@ -3019,6 +3020,14 @@ name = "sc-registry"
 version = "0.12.0"
 dependencies = [
  "rusqlite",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "sc-save"
+version = "0.1.0"
+dependencies = [
+ "flate2",
  "thiserror 2.0.20",
 ]
 

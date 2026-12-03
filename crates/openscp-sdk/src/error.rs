@@ -6,6 +6,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    #[cfg(feature = "save")]
+    #[error("save: {0}")]
+    Save(#[from] sc_save::Error),
+    #[cfg(feature = "distribution")]
+    #[error("SCMOD: {0}")]
+    Distribution(#[from] scmod::Error),
+    #[cfg(feature = "protocol")]
+    #[error("protocol: {0}")]
+    Protocol(#[from] sc_protocol::Error),
     #[cfg(feature = "package")]
     #[error("manifest instance {instance:#018x} cannot fit the u32 DBPF identity")]
     InstanceOutOfRange { instance: u64 },
@@ -38,6 +47,12 @@ impl Error {
     /// Machine-readable category; callers translate presentation text.
     pub fn code(&self) -> &'static str {
         match self {
+            #[cfg(feature = "save")]
+            Self::Save(error) => error.code(),
+            #[cfg(feature = "distribution")]
+            Self::Distribution(error) => error.code,
+            #[cfg(feature = "protocol")]
+            Self::Protocol(error) => error.code(),
             #[cfg(feature = "package")]
             Self::InstanceOutOfRange { .. } => "openscp.identity.instance_range",
             #[cfg(feature = "package")]
