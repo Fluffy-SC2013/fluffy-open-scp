@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn sdk_panel_compiler_preserves_the_frozen_editor_runtime_bytes_for_real_stock(){
+    let Some(source)=std::env::var_os("OPENSCP_MAP_SOURCE_DIR").map(PathBuf::from)else{return};
+    let package=dbpf::Package::open(source.join("SimCity_Game.package")).unwrap();
+    let id=dbpf::ResourceId{type_id:0x67771f5c,group:0x40464200,instance:0x7ccc548c};
+    let stock=package.read(package.entry(id).unwrap()).unwrap();
+    let frozen=crate::asset_build_m1::panel::runtime_bundle::compose(&stock).unwrap();
+    let sdk=openscp_sdk::distribution::install::panel::runtime_bundle::compose(&stock).unwrap();
+    assert_eq!(crate::mod_flow::digest(&sdk),crate::mod_flow::digest(&frozen));
+    assert_eq!(sdk,frozen);
+}
+
+#[test]
 fn map_runtime_preflight_rejects_forged_declarations_and_ignores_non_maps() {
     let (root,target,result)=fixture();
     let stage=root.join("runtime-check");fs::create_dir_all(&stage).unwrap();
@@ -188,7 +200,7 @@ fn disabled_missing_stale_revision_and_tampering_cannot_install() {
     let (root, target, result) = fixture();
     let default = target.to_str().unwrap();
     let initial = status(&root, default).unwrap();
-    let req = SaveRequest {
+    let req = SaveRequest {save_directory:String::new(),
         project: "fixture".into(),
         revision: initial.revision.clone(),
         enabled: false,
@@ -202,7 +214,7 @@ fn disabled_missing_stale_revision_and_tampering_cannot_install() {
     let current = status(&root, default).unwrap();
     save(
         &root,
-        &SaveRequest {
+        &SaveRequest {save_directory:String::new(),
             revision: current.revision,
             enabled: true,
             ..req
@@ -346,15 +358,18 @@ fn inventory_supports_old_records_and_rejects_path_escape() {
 
 #[test]
 fn all_native_package_scopes_publish_without_mutating_payloads_and_can_disable_archiving() {
-    for (scope,mod_type,expected) in [("property+scene-model","assets","building"),("road","road","road"),("map","map","map"),("map_resources","map-resources","map"),("property+scene-model","code","runtime"),("property+scene-model","gameplay","mixed")] {
+    for (scope,mod_type,expected) in [("property+scene-model","assets","building"),("road","road","road"),("map","map","map"),("map_resources","map_resources","map"),("property+scene-model","vanilla_variant","building"),("property+scene-model","code","runtime"),("property+scene-model","gameplay","mixed")] {
         let (root,_,mut result)=fixture();result.scope=scope;
         fs::write(root.join("package.json"),serde_json::to_vec(&json!({"name":"Native","version":"1.0.0","mod_type":mod_type})).unwrap()).unwrap();
+        let artwork = fixture_artwork(&root);
         let before=fs::read(&result.path).unwrap();
         finalize(&root,&result).unwrap();
         let release=latest(&root).unwrap().unwrap();
         let mut archive=scmod::verify(fs::File::open(root.join(release.path)).unwrap(),&scmod::Limits::default(),&scmod::OperationContext::default()).unwrap();
         assert_eq!(serde_json::to_value(&archive.manifest().content_kinds).unwrap(),json!([expected]));
-        let path=archive.manifest().files[0].path.clone();let mut decoded=Vec::new();
+        assert_eq!(archive.manifest().avatar.as_deref(),Some(artwork.as_str()));
+        assert_eq!(archive.manifest().gallery[0].path,artwork);
+        let path=archive.manifest().files.iter().find(|f|f.target==scmod::manifest::Target::GameData).unwrap().path.clone();let mut decoded=Vec::new();
         archive.copy_file(&path,&mut decoded,&Default::default()).unwrap();assert_eq!(decoded,before);assert_eq!(fs::read(&result.path).unwrap(),before);
         fs::write(root.join("package.json"),br#"{"distribution":{"scmod":"disabled"}}"#).unwrap();
         assert!(finalize(&root,&result).unwrap().is_none());assert_eq!(fs::read(&result.path).unwrap(),before);
@@ -372,7 +387,7 @@ fn artwork_roundtrips_settings_archive_and_installs_packages_only() {
     project["author"]=json!("Mod Author");project["description"]=json!("Mod Description");project["license"]=json!("MIT");
     fs::write(root.join("package.json"),serde_json::to_vec(&project).unwrap()).unwrap();
     let initial=status(&root,"").unwrap();
-    let request=SaveRequest{project:"Fixture".into(),revision:initial.revision,enabled:true,deployment_directory:target.to_str().unwrap().into(),
+    let request=SaveRequest{save_directory:String::new(),project:"Fixture".into(),revision:initial.revision,enabled:true,deployment_directory:target.to_str().unwrap().into(),
         presentation:Some(serde_json::from_value(json!({"avatar":path,"gallery":[{"path":path,"caption":{"en-US":"Landscape","zh-CN":"风景"}}]})).unwrap())};
     let saved=save(&root,&request,"").unwrap();assert_eq!(saved.presentation.avatar.as_deref(),Some(path));
     assert!(save(&root,&request,"").is_err(),"stale settings revision must fail");
@@ -390,7 +405,7 @@ fn city_snapshot()->Vec<u8>{
     sc_properties::region_state::write_state(&sc_properties::region_state::RegionState{version:20,environment:7,maps:vec![],curves:vec![],units:vec![]}).unwrap()
 }
 #[test]
-fn city_and_region_save_archives_preserve_members_and_cannot_install_into_game_data(){
+fn city_and_region_save_archives_preserve_members_and_install_only_into_the_explicit_save_root(){
     use std::collections::BTreeMap;
     for directory in [false,true] {
         let (root,target,mut result)=fixture();let bytes=city_snapshot();
@@ -399,14 +414,31 @@ fn city_and_region_save_archives_preserve_members_and_cannot_install_into_game_d
             let files:BTreeMap<PathBuf,Vec<u8>>=[(PathBuf::from("misc").join("MetaData"),b"metadata".to_vec()),(PathBuf::from("1036").join("state_file_1_2.egb"),bytes.clone())].into_iter().collect();
             let hashes:Vec<_>=files.iter().map(|(p,b)|(p,crate::mod_flow::digest(b))).collect();result.sha256=crate::mod_flow::digest(&serde_json::to_vec(&hashes).unwrap());folder
         }else {let file=root.join("city.egb");fs::write(&file,&bytes).unwrap();result.sha256=crate::mod_flow::digest(&bytes);file};
+        let artwork = fixture_artwork(&root);
         result.path=native.clone();result.scope=if directory{"map_resources_save"}else{"map_resources_egb"};
-        finalize(&root,&result).unwrap();let current=status(&root,target.to_str().unwrap()).unwrap();assert!(!current.installable);let release=latest(&root).unwrap().unwrap();
+        finalize(&root,&result).unwrap();let current=status(&root,target.to_str().unwrap()).unwrap();assert!(!current.installable);assert!(current.requires_save_directory);let release=latest(&root).unwrap().unwrap();
         let mut archive=scmod::verify(fs::File::open(root.join(&release.path)).unwrap(),&Default::default(),&Default::default()).unwrap();
         assert_eq!(archive.manifest().content_kinds,vec![scmod::manifest::ContentKind::Save]);assert_eq!(archive.manifest().save_families.len(),1);
-        assert!(archive.manifest().files.iter().all(|f|f.target==scmod::manifest::Target::SaveFamily));
+        assert_eq!(archive.manifest().avatar.as_deref(),Some(artwork.as_str()));
+        assert_eq!(archive.manifest().gallery[0].path,artwork);
+        assert!(archive.manifest().files.iter().all(|f|f.target==scmod::manifest::Target::SaveFamily || f.kind==scmod::manifest::FileKind::Image));
         let egb=archive.manifest().files.iter().find(|f|f.kind==scmod::manifest::FileKind::Egb).unwrap().path.clone();let mut decoded=Vec::new();archive.copy_file(&egb,&mut decoded,&Default::default()).unwrap();assert_eq!(decoded,bytes);
-        assert!(install::install_with_preflight(&root,target.to_str().unwrap(),&release.path,|_,_|Ok(())).unwrap_err().message.contains("save_install_unsupported"));
+        assert!(install::install_with_preflight(&root,target.to_str().unwrap(),&release.path,|_,_|Ok(())).unwrap_err().message.contains("save_destination_required"));
+        let saves=root.join("saves");fs::create_dir(&saves).unwrap();let mut project:Value=serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();project["distribution"]["save_directory"]=json!(saves);fs::write(root.join("package.json"),serde_json::to_vec(&project).unwrap()).unwrap();
+        let installed=install::install_with_preflight(&root,target.to_str().unwrap(),&release.path,|_,_|Ok(())).unwrap();assert!(!installed["installed"].as_array().unwrap().is_empty());
         assert_eq!(fs::read_dir(target).unwrap().count(),0);
         if !directory {assert_eq!(fs::read(native).unwrap(),bytes);}
     }
+}
+
+fn fixture_artwork(root: &Path) -> String {
+    let source = root.join("presentation-fixture.png");
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([30, 80, 140, 255])).save(&source).unwrap();
+    let image = crate::mod_flow::dispatch(root, "Fixture", "import-mod-image", json!({"path":source}), None).unwrap();
+    let path = image["asset"].as_str().unwrap().to_owned();
+    let mut manifest: Value = serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
+    manifest["avatar"] = json!(path);
+    manifest["gallery"] = json!([{"path":path,"caption":{"en-US":"Preview"}}]);
+    fs::write(root.join("package.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    path
 }

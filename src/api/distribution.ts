@@ -40,8 +40,10 @@ export interface DistributionStatus {
   enabled: boolean;
   revision: string;
   deploymentDirectory: string;
+  saveDirectory?: string;
   artifact: string | null;
   installable: boolean;
+  requiresSaveDirectory?: boolean;
 }
 export interface GalleryImage {
   path: string;
@@ -73,6 +75,7 @@ export const distributionApi = {
     revision: string;
     enabled: boolean;
     deploymentDirectory: string;
+    saveDirectory?: string;
     presentation?: ModPresentation;
   }) => command<DistributionStatus>("distribution_save", { request }),
   install: (project: string, expectedArtifact: string) =>

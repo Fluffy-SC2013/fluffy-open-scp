@@ -86,22 +86,22 @@ pub(super) fn install_archive(
     {
         return Err(error("scmod_hash_mismatch"));
     }
-    let requirements = &archive.manifest().runtime.requires;
-    if requirements
-        .iter()
-        .any(|d| !["org.openscp.panel-runtime",map_runtime::EXTENSION,map_ui::EXTENSION].contains(&d.id.as_str()) || d.version != ">=1.0.0 <2.0.0")
-        || !archive.manifest().runtime.optional.is_empty()
-        || !archive.manifest().runtime.conflicts.is_empty()
-    {
-        return Err(error("scmod_dependencies_unsupported"));
-    }
     if archive
         .manifest()
         .files
         .iter()
         .any(|f| f.target == Target::SaveFamily)
     {
-        return Err(error("save_install_unsupported"));
+        let (project,_)=read_manifest(root)?;
+        let saves=project.pointer("/distribution/save_directory").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or_else(||error("save_destination_required"))?;
+        let staging=root.join(".build/install").join(format!("save-{}",crate::asset_build_m1::events::now_ms()));
+        let targets=openscp_sdk::distribution::install::archive_install::Targets{game_data:directory.clone(),saves:PathBuf::from(saves),updates:Default::default()};
+        let plan=openscp_sdk::distribution::install::archive_install::prepare_archive(artifact,&targets,&staging,&Limits::default(),&OperationContext::default()).map_err(error)?;
+        if plan.archive_sha256!=expected_sha256{return Err(error("scmod_hash_mismatch"));}
+        return openscp_sdk::distribution::install::archive_install::install_archive(&plan,&staging,|files|{
+            for file in files.iter().filter(|f|f.target==Target::GameData){preflight(&file.destination,&directory).map_err(|e|e.message)?;}
+            Ok(json!({"directory":saves,"installed":files.iter().map(|f|f.destination.to_string_lossy().into_owned()).collect::<Vec<_>>(),"archive":expected_sha256}))
+        }).map_err(error);
     }
     let files = archive.manifest().files.clone();
     let staging = crate::mod_flow::safe_path(
@@ -138,20 +138,21 @@ pub(super) fn install_archive(
         output.sync_all().map_err(error)?;
         drop(output);
         // Includes shared runtime, ControlNet and fusion installation contracts.
-        preflight(&path, &directory)?;
+
         plan.push(json!({"source":path,"name":name,"sha256":file.sha256}));
     }
     if plan.is_empty() {
         return Err(error("scmod_no_packages"));
     }
     let legacy = legacy_packages(root, &directory, &archive.manifest().id, &plan)?;
-    let runtime=map_runtime::prepare(&plan,archive.manifest().extensions.get(map_runtime::EXTENSION),&directory,&staging)?;
-    let ui=map_ui::prepare(&plan,archive.manifest().extensions.get(map_ui::EXTENSION),&directory,&staging)?;
+    let targets=openscp_sdk::distribution::install::archive_install::Targets{game_data:directory.clone(),saves:PathBuf::new(),updates:Default::default()};
+    let capabilities=openscp_sdk::distribution::install::archive_install::prepare_archive(artifact,&targets,&staging,&Limits::default(),&OperationContext::default()).map_err(error)?;
+    if capabilities.archive_sha256!=expected_sha256{return Err(error("scmod_hash_mismatch"));}
     let plan = json!({"id":archive.manifest().id,"directory":directory,"archive_sha256":expected_sha256,
         "manifest":archive.manifest(),"source_archive":artifact,"files":plan,"legacy":legacy});
-    let runtime=map_runtime::apply(&runtime,&staging)?;
-    let ui=map_ui::apply(&ui,&staging)?;
-    let mut installed=run_archive_script(&plan, &staging)?;
+    let runtime=capabilities.runtime().clone();
+    let ui=capabilities.shared_ui().clone();
+    let mut installed=openscp_sdk::distribution::install::archive_install::install_archive(&capabilities,&staging,|_|{for file in plan["files"].as_array().ok_or("Missing package plan")?{preflight(Path::new(file["source"].as_str().ok_or("Missing staged source")?),&directory).map_err(|e|e.message)?;}run_archive_script(&plan,&staging).map_err(|e|e.message)}).map_err(error)?;
     if !runtime.is_null(){installed["mapRuntime"]=runtime;}
     if !ui.is_null(){installed["mapUi"]=ui;}
     Ok(installed)

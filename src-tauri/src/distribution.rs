@@ -39,8 +39,11 @@ pub struct DistributionStatus {
     pub enabled: bool,
     pub revision: String,
     pub deployment_directory: String,
+    #[serde(default)]
+    pub save_directory: String,
     pub artifact: Option<String>,
     pub installable: bool,
+    pub requires_save_directory:bool,
     pub presentation: presentation::Presentation,
 }
 
@@ -142,15 +145,19 @@ pub(super) fn status(
     let project_id = identity(root, &manifest, false)?;
     let release =
         latest(root)?.filter(|release| project_id.as_deref() == Some(release.project_id.as_str()));
+    let requires_save_directory=release.as_ref().and_then(|r|crate::mod_flow::safe_path(root,&r.path).ok()).and_then(|p|fs::File::open(p).ok()).and_then(|file|scmod::read_manifest(file,&scmod::Limits::default()).ok()).is_some_and(|m|m.manifest.files.iter().any(|f|f.target==scmod::manifest::Target::SaveFamily));
+    let has_save_directory=manifest.pointer("/distribution/save_directory").and_then(Value::as_str).is_some_and(|s|!s.trim().is_empty());
     Ok(DistributionStatus {
         enabled,
         revision,
+        requires_save_directory,
         deployment_directory,
-        installable: enabled && release.as_ref().is_some_and(|r| {
+        save_directory:manifest.pointer("/distribution/save_directory").and_then(Value::as_str).unwrap_or("").into(),
+        installable: enabled && (!requires_save_directory || has_save_directory) && release.as_ref().is_some_and(|r| {
             crate::mod_flow::safe_path(root, &r.path).ok()
                 .and_then(|path| fs::File::open(path).ok())
                 .and_then(|file| scmod::read_manifest(file, &scmod::Limits::default()).ok())
-                .is_some_and(|m| !m.manifest.files.iter().any(|f| f.target == scmod::manifest::Target::SaveFamily))
+                .is_some()
         }),
         artifact: release.map(|r| r.path),
         presentation: presentation::from_project(&manifest)?,
@@ -187,6 +194,8 @@ pub struct SaveRequest {
     pub enabled: bool,
     pub deployment_directory: String,
     #[serde(default)]
+    pub save_directory: String,
+    #[serde(default)]
     pub presentation: Option<presentation::Presentation>,
 }
 
@@ -218,6 +227,8 @@ pub(super) fn save(
         "disabled"
     });
     manifest["distribution"]["deployment_directory"] = json!(directory);
+    if !request.save_directory.trim().is_empty(){install::validate_directory(Path::new(request.save_directory.trim()))?;}
+    manifest["distribution"]["save_directory"]=json!(request.save_directory.trim());
     if let Some(presentation) = &request.presentation {
         presentation::validate(root, presentation)?;
         manifest["avatar"] = json!(presentation.avatar);

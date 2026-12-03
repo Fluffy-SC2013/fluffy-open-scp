@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/openscp-sdk",
+    "crates/sc-save",
+    "crates/sc-launch",
+    "crates/sc-protocol",
+    "crates/scmod-install",
     "crates/scmod",
     "crates/sc-map",
     "src-tauri",
