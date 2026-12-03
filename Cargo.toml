@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/sc-launch",
     "crates/sc-save",
     "crates/sc-protocol",
     "crates/scmod",

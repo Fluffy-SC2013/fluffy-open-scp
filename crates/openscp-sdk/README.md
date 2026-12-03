@@ -40,10 +40,16 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 | `distribution` | `distribution` 重导出 scmod，清单与有界 SCMOD 读写校验 | 否 |
 | `protocol` | `protocol` 重导出 sc-protocol，WS 应用报文与 Content-MD5 表示 | 否 |
 | `save` | `save` 重导出 sc-save，raw/gzip 状态头与地图的有界只读解析 | 否 |
+| `save-editor` | `save_editor`，单 EGB 资源格补丁及现有笔刷、风向接口（启用 save/properties） | 否 |
+| `launch` | `launch`，显式启动计划、按 Box ID 载入请求与 Windows 进程拉起 | 否 |
 
-上述三个可选入口目前仅在本分支源码中提供，尚未发布到 crates.io。
+上述新增可选入口目前仅在本分支源码中提供，尚未发布到 crates.io。
 distribution 不负责安装或存档语义解析；protocol 不负责联网、登录或生成 server delta。
-save 仅校验 v17/18/20 状态头与 v3/4 地图；单位、路径与后续模拟数据作为未验证尾部保留。
+save 校验 v17/18/20 状态头与 v3/4 地图；单位、路径与后续模拟数据作为未验证尾部保留。
+`save::metadata::RegionSummary` 可有界读取 `misc/MetaData` 的区域/城市名称、模板、Box ID/UID、坐标、认领状态、人口、资金和更新时间；统计来源是伴随元数据，不是 EGB。
+`SnapshotName` 提供快照文件名时间解析/选择；`bind_snapshot` 绑定槽位并公开元数据与快照 ticks 是否一致，不自动重放增量。更新时间/保存时间不等于累计游玩时长。
+经游戏 UI 核对，`RegionSummary.last_played_unix_ms` 按存档卡片取各 Box 的 `updated` 最大值；`joined_unix_ms(user_id)` 按当前用户取 `created` 最小值。城市 `last_played_unix_ms` 仅在 ticks>0 时返回 updated（ticks=0 的 UI 显示刚认领）。
+`launch` 只在显式调用 `LaunchPlan::spawn` 时启动进程，构建计划不启动游戏。按城市 `box_id`（非槽位 UID）生成 `-loadBox`；离线直进城市仍需实机验收。官方客户端 URI 由宿主交给 OS 处理，不根据 DLL 文件名推断授权方式。
 三个新模块的错误均可通过 `?` 转入 SDK `Error`，保留原始错误链与模块错误码。
 
 只需格式探测时设 `default-features = false`；只读包时再开启 `package`。

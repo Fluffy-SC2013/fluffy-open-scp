@@ -206,3 +206,70 @@ fn total_budget_spans_maps_and_unsupported_layouts_fail_explicitly() {
         })
     ));
 }
+
+#[test]
+fn single_egb_edits_are_lossless_outside_cells_and_checksums() {
+    use sc_save::edit::CellEdit;
+    use std::collections::BTreeMap;
+    for version in [3, 4] {
+        let raw = fixture(20, version);
+        for input in [raw.clone(), gzip(&raw)] {
+            let save = Save::parse(&input, Default::default()).unwrap();
+            let edits = BTreeMap::from([(
+                0x12345678,
+                vec![
+                    CellEdit {
+                        x: 0,
+                        y: 0,
+                        value: 5,
+                    },
+                    CellEdit {
+                        x: 0,
+                        y: 0,
+                        value: 9,
+                    },
+                ],
+            )]);
+            let amended = save.with_map_edits(0xc04182e4, &edits).unwrap();
+            assert_eq!(amended.inspect().unwrap().maps[0].values().next(), Some(9));
+            assert_eq!(
+                amended.inspect().unwrap().opaque_tail,
+                save.inspect().unwrap().opaque_tail
+            );
+            let undo = BTreeMap::from([(
+                0x12345678,
+                vec![CellEdit {
+                    x: 0,
+                    y: 0,
+                    value: 1,
+                }],
+            )]);
+            assert_eq!(
+                amended
+                    .with_map_edits(0xc04182e4, &undo)
+                    .unwrap()
+                    .decoded_bytes(),
+                raw
+            );
+            assert_eq!(
+                save.with_map_edits(0xc04182e4, &BTreeMap::new())
+                    .unwrap()
+                    .original_bytes(),
+                input
+            );
+            assert_eq!(save.original_bytes(), input);
+            assert!(save.with_map_edits(99, &edits).is_err());
+            let missing = BTreeMap::from([(99, vec![])]);
+            assert!(save.with_map_edits(0xc04182e4, &missing).is_err());
+            let outside = BTreeMap::from([(
+                0x12345678,
+                vec![CellEdit {
+                    x: 2,
+                    y: 0,
+                    value: 1,
+                }],
+            )]);
+            assert!(save.with_map_edits(0xc04182e4, &outside).is_err());
+        }
+    }
+}

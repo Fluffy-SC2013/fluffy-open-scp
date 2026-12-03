@@ -29,5 +29,9 @@ pub use sc_properties as properties;
 pub use sc_protocol as protocol;
 #[cfg(feature = "save")]
 pub use sc_save as save;
+#[cfg(feature = "save-editor")]
+pub mod save_editor;
+#[cfg(feature = "launch")]
+pub use sc_launch as launch;
 #[cfg(feature = "distribution")]
 pub use scmod as distribution;

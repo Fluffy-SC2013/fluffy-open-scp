@@ -12,8 +12,9 @@ values, square dimensions and checksums. Unknown bytes are retained exactly.
 
 Scope is explicitly header/map inspection: units, paths and subsequent simulation
 records remain an unvalidated opaque tail. A successful parse does not certify a
-complete save or game loadability. No writer, directory discovery, save import,
-family selection, delta replay, or game invocation is introduced.
+complete save or game loadability. Surgical cell patching is now provided as
+described below; no full-state reserializer, directory discovery, save import,
+delta replay or game invocation is introduced.
 
 Per-input, decompression, map-count, per-map-cell and aggregate-cell budgets are
 checked before expensive traversal. Cell views borrow bytes rather than allocating
@@ -54,8 +55,8 @@ logs are under `tmp/sdk-save-20261203/`. Example inspection is available via
 `cargo run -p sc-save --example inspect -- <explicit-file.egb>`; the caller must
 set TMP/TEMP to the project's tmp directory before invoking Cargo on Windows.
 
-Remaining work: bounded unit/path and later-record parsing, save-family metadata
-and history selection, and evidence-based delta replay. Full-save validation is
+Remaining work: bounded unit/path and later-record parsing, save-history
+selection and evidence-based delta replay. Full-save validation is
 not inferred from the implemented map checks.
 
 ## Current launcher-facing information coverage
@@ -64,10 +65,12 @@ not inferred from the implemented map checks.
 |---|---|
 | Compression, state/map versions, game/scripts identity | Parsed |
 | Environment ID, simulation ticks, next UID | Parsed; environment is not a region-instance ID |
-| Map ID, dimensions, signed cells and checksum | Parsed and validated |
-| City population, treasury, income/expenses or other economic aggregates | Not parsed |
-| Region instance ID/name, city instance ID/name | Not parsed |
-| City slots, claim/owner state, slot-to-city/name mapping | Not parsed |
+| Map ID, dimensions, signed cells and checksum | Parsed, validated and surgically editable |
+| City population, treasury, separate front-end balance, mayor rating | Parsed from companion MetaData; income/expenses remain unavailable |
+| Region ID/name, city Box ID/name, map template | Parsed from companion MetaData, not a bare EGB |
+| City slot UID, claim/abandoned state, creator ID, coordinates | Parsed from companion MetaData |
+| Metadata update time / snapshot filename save time | Parsed separately; neither is measured wall-clock session duration |
+| Game UI last-played / joining labels | max(boxes.updated) / min(created for current creator), confirmed from Continue-tab UI; see launch/lastplayed follow-up |
 | Units, paths, later simulation records and play/server history | Unvalidated tail / not replayed |
 
 The older `properties::region_state` API also exposes a map/unit/path subset and
@@ -75,6 +78,34 @@ can use `misc/MetaData` template identity for discovery. That is not a typed sav
 summary API and does not supply the missing population/economy/name/slot contract.
 SCMOD `save_families[].region_id/city_id` fields are publisher declarations, not
 values extracted and verified from a game's save. A launcher must not display
-them as parsed save facts. Filling this gap requires a bounded family-metadata
-reader plus evidence-backed aggregate extraction and delta/history selection;
-missing values must remain unknown rather than being inferred as zero.
+them as parsed save facts. The new bounded companion-metadata reader fills the
+summary gap; it does not replace evidence-backed delta/history selection. Missing
+values remain unknown rather than being inferred as zero.
+
+## Resource-editor acceptance follow-up
+
+`sc-save::edit::patch_maps` and `Save::with_map_edits` now support surgical cell
+edits and same-encoding EGB readback without a terrain package or region folder.
+Unknown decoded bytes are preserved. `openscp_sdk::save_editor` additionally
+exposes the existing native brush and wind APIs, gated by `save-editor`.
+Source reference: `region_state/edit.rs::patch_maps`; brush/wind implementations
+are re-exported unchanged. Existing application code has not been rerouted.
+
+Local verification used existing archived user files directly, read-only: played
+city slot 1036 and unplayed slot 1030 in a LittleGorge region. Both passed new-vs-
+existing map-patch byte equality, wind changes, complete decoded-byte undo, metadata
+binding and original-file preservation. Actual save metadata exposes 16 slots.
+The normal SDK suite and independent consumer checks passed (66 normal dependency
+packages); save tests and strict sc-save Clippy passed. Input hashes and probe
+logs are under `tmp/sdk-save-family-20261203/`. These are offline file checks,
+not a game launch or proof that an edited save loads in-game.
+
+A single EGB is sufficient for the SDK's resource grid edits. It does not contain
+the regional overview mesh/texture assets or the complete region/city summary.
+The current application's screenshot flow still requires a terrain package for
+its 3D preview; simplifying that UI is not implemented by this SDK increment.
+For a launcher or future file-picker, selecting one EGB can be the user action,
+while a host adapter optionally resolves `misc/MetaData` from its parent save
+family and existing game assets from the selected install. With a standalone
+copied/renamed EGB those fields must stay unknown; do not synthesize a new region
+or overwrite the original save family to fill them in.

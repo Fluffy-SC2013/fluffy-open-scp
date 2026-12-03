@@ -2,6 +2,8 @@
 #![doc = include_str!("../README.md")]
 
 use std::io::Read;
+pub mod edit;
+pub mod metadata;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -142,6 +144,8 @@ pub struct Map<'a> {
     pub id: u32,
     pub side: usize,
     cells: &'a [u8],
+    cells_offset: usize,
+    checksum_offset: usize,
 }
 impl Map<'_> {
     pub fn values(&self) -> impl ExactSizeIterator<Item = i32> + '_ {
@@ -226,11 +230,14 @@ impl<'a> Snapshot<'a> {
             if side == 0 || side.checked_mul(side) != Some(cells) {
                 return Err(Error::Invalid("non-square map"));
             }
+            let cells_offset = r.pos;
             let data = r.take(cells.checked_mul(4).ok_or(Error::Limit("map bytes"))?)?;
             let map = Map {
                 id,
                 side,
                 cells: data,
+                cells_offset,
+                checksum_offset: r.pos,
             };
             let stored = if map_version == 4 {
                 i64::from_be_bytes(r.take(8)?.try_into().unwrap())

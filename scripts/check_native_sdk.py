@@ -33,13 +33,14 @@ def main():
     for features in (None, "", "package", "properties", "rw4",
                      "package,properties", "package,rw4", "properties,rw4",
                      "distribution", "protocol", "distribution,protocol",
-                     "save", "save,distribution,protocol", "save,properties"):
+                     "save", "save,distribution,protocol", "save,properties", "save-editor",
+                     "launch", "save,launch", "save,distribution,protocol,launch"):
         options = [] if features is None else ["--no-default-features"]
         if features:
             options += ["--features", features]
         cargo("test", "--locked", "-p", "openscp-sdk", *options)
     cargo("test", "--locked", "-p", "dbpf", "-p", "sc-properties", "-p", "rw4", "-p", "sc-format")
-    cargo("test", "--locked", "-p", "scmod", "-p", "sc-protocol", "-p", "sc-save")
+    cargo("test", "--locked", "-p", "scmod", "-p", "sc-protocol", "-p", "sc-save", "-p", "sc-launch")
     cargo("run", "--manifest-path", str(ROOT / "crates/scmod/tests/consumer/Cargo.toml"))
     cargo("test", "--manifest-path", str(CONSUMER))
     cargo("test", "--manifest-path", str(CONSUMER), "--features", "extensions")

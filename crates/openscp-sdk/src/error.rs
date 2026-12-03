@@ -6,6 +6,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    #[cfg(feature = "launch")]
+    #[error("launch: {0}")]
+    Launch(#[from] sc_launch::Error),
     #[cfg(feature = "save")]
     #[error("save: {0}")]
     Save(#[from] sc_save::Error),
@@ -47,6 +50,8 @@ impl Error {
     /// Machine-readable category; callers translate presentation text.
     pub fn code(&self) -> &'static str {
         match self {
+            #[cfg(feature = "launch")]
+            Self::Launch(error) => error.code(),
             #[cfg(feature = "save")]
             Self::Save(error) => error.code(),
             #[cfg(feature = "distribution")]

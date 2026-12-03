@@ -3,6 +3,18 @@
 #[cfg(all(test, feature = "extensions"))]
 #[test]
 fn optional_extensions_are_available_to_independent_hosts() {
+    let id = openscp_sdk::launch::BoxId::try_from(18).unwrap();
+    let exe = std::env::current_dir()
+        .unwrap()
+        .join("SimCity")
+        .join("SimCity.exe");
+    let plan = openscp_sdk::launch::LaunchPlan::direct(
+        exe,
+        openscp_sdk::launch::Target::LoadBox(id),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(plan.args().last().unwrap(), "18");
     use openscp_sdk::{distribution, protocol};
     let error: openscp_sdk::Error = openscp_sdk::save::Save::parse(&[], Default::default())
         .err()

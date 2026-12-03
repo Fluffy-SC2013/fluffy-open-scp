@@ -2437,6 +2437,7 @@ dependencies = [
  "dbpf",
  "rw4",
  "sc-format",
+ "sc-launch",
  "sc-properties",
  "sc-protocol",
  "sc-save",
@@ -2997,6 +2998,13 @@ name = "sc-format"
 version = "0.12.0"
 
 [[package]]
+name = "sc-launch"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "sc-properties"
 version = "0.12.0"
 dependencies = [
@@ -3028,6 +3036,8 @@ name = "sc-save"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "serde",
+ "serde_json",
  "thiserror 2.0.20",
 ]
 

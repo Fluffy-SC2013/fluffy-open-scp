@@ -71,3 +71,38 @@ fn save_maps_agree_with_existing_subset_reader() {
     );
     assert!(!view.opaque_tail.is_empty());
 }
+
+#[cfg(feature = "launch")]
+#[test]
+fn launch_error_joins_sdk_error_contract() {
+    let error: openscp_sdk::Error = openscp_sdk::launch::BoxId::try_from(0).unwrap_err().into();
+    assert_eq!(error.code(), "launch.invalid_box_id");
+    assert!(std::error::Error::source(&error).is_some());
+}
+
+#[cfg(all(feature = "save", feature = "launch"))]
+#[test]
+fn city_box_id_not_slot_uid_drives_launch_arguments() {
+    use openscp_sdk::{
+        launch::{BoxId, LaunchPlan, Options, Target},
+        save::metadata::RegionSummary,
+    };
+    let raw=br#"{"id":2,"boxId":7,"boxes":[{"type":"CITY","id":18,"uid":1036,"ticks":49384,"updated":"1795531743061"}]}"#;
+    let region = RegionSummary::parse(raw, 1024, 16).unwrap();
+    let city = &region.cities[0];
+    let exe = std::env::current_dir()
+        .unwrap()
+        .join("SimCity")
+        .join("SimCity.exe");
+    let plan = LaunchPlan::direct(
+        exe,
+        Target::LoadBox(BoxId::try_from(city.box_id).unwrap()),
+        Options::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.args().collect::<Vec<_>>(),
+        [std::ffi::OsStr::new("-loadBox"), std::ffi::OsStr::new("18")]
+    );
+    assert_eq!(city.last_played_unix_ms, Some(1795531743061));
+}
