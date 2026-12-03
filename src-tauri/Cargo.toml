@@ -32,6 +32,7 @@ serde_json = "1"
 dbpf = { path = "../crates/dbpf" }
 rw4 = { path = "../crates/rw4" }
 sc-properties = { path = "../crates/sc-properties" }
+scmod = { path = "../crates/scmod" }
 sc-exporter = { path = "../crates/sc-exporter" }
 sc-store = { path = "../crates/sc-store" }
 sc-registry = { path = "../crates/sc-registry" }
