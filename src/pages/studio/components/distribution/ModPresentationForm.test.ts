@@ -65,7 +65,8 @@ describe("Mod presentation uploads", () => {
       .find((b) => b.text() === "添加图库图片")!
       .trigger("click");
     await flushPromises();
-    expect(wrapper.findAll(".gallery li")).toHaveLength(2);
+    expect(wrapper.findAll(".gallery-stage img")).toHaveLength(1);
+    expect(wrapper.findAll(".gallery-thumbnails button")).toHaveLength(2);
     await wrapper.findAll(".gallery input")[1]!.setValue("English caption");
     await wrapper.get('[aria-label="向后移动图片 1"]').trigger("click");
     await flushPromises();
@@ -75,6 +76,7 @@ describe("Mod presentation uploads", () => {
     i18n.global.locale.value = "en-US";
     await flushPromises();
     expect(wrapper.text()).toContain("Upload avatar");
+    await wrapper.get('[aria-label="Show image 1"]').trigger("click");
     await wrapper.get('[aria-label="Remove image 1"]').trigger("click");
     expect(wrapper.props("modelValue").gallery).toHaveLength(1);
     await wrapper

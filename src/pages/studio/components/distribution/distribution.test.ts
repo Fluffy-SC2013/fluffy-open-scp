@@ -1,8 +1,10 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ScmodInstallButton from "./ScmodInstallButton.vue";
 import ProjectDistributionSettings from "./ProjectDistributionSettings.vue";
+import ModPresentationForm from "./ModPresentationForm.vue";
+import { flushProjectWrites } from "@/lib/project-writes";
 import { distributionZh, distributionEn } from "@/locales/distribution";
 
 const mocks = vi.hoisted(() => ({
@@ -12,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   pick: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
+  warning: vi.fn(),
+  info: vi.fn(),
 }));
 vi.mock("@/api/distribution", () => ({ distributionApi: mocks }));
 vi.mock("@/api/tauri", () => ({
@@ -21,7 +25,12 @@ vi.mock("@/api", () => ({
   tauriApi: { workspace: { pickDirectory: mocks.pick } },
 }));
 vi.mock("@/composables/useToast", () => ({
-  useToast: () => ({ success: mocks.success, error: mocks.error }),
+  useToast: () => ({
+    success: mocks.success,
+    error: mocks.error,
+    info: mocks.info,
+    warning: mocks.warning,
+  }),
 }));
 const baseline = {
   enabled: true,
@@ -114,26 +123,144 @@ describe("SCMOD installation controls", () => {
     expect(mocks.install).not.toHaveBeenCalled();
     wrapper.unmount();
   });
-  it("saves a manually entered directory and disabled option with project revision", async () => {
-    const wrapper = mount(ProjectDistributionSettings, {
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const settle = async () => {
+    await vi.advanceTimersByTimeAsync(350);
+    await flushPromises();
+  };
+  function settings() {
+    vi.useFakeTimers();
+    return mount(ProjectDistributionSettings, {
       props: { project: "map" },
       global: { plugins: [setup()], stubs },
     });
+  }
+  it("autosaves enabled, directory and artwork together with success feedback and no Save button", async () => {
+    const wrapper = settings();
     await flushPromises();
+    expect(mocks.save).not.toHaveBeenCalled();
     await wrapper.get("input").setValue("D:/custom/SimCityData");
     await wrapper.get('[role="switch"]').trigger("click");
-    const save = wrapper
-      .findAll("button")
-      .find((button) => button.text() === "保存安装设置")!;
-    await save.trigger("click");
-    await flushPromises();
+    const artwork = {
+      avatar: "assets/mod/avatar.png",
+      gallery: [{ path: "assets/mod/preview.png" }],
+    };
+    wrapper
+      .getComponent(ModPresentationForm)
+      .vm.$emit("update:modelValue", artwork);
+    await settle();
     expect(mocks.save).toHaveBeenCalledWith({
       project: "map",
       revision: "r1",
       enabled: false,
       deploymentDirectory: "D:/custom/SimCityData",
+      presentation: artwork,
+    });
+    expect(mocks.success).toHaveBeenCalledWith(distributionZh.autosaveSaved);
+    expect(
+      wrapper.findAll("button").some((b) => b.text() === "保存安装设置"),
+    ).toBe(false);
+    wrapper.unmount();
+  });
+  it("validates a relative path inline and in Toast, blocks saving it, and accepts empty global-directory fallback", async () => {
+    const wrapper = settings();
+    await flushPromises();
+    await wrapper.get("input").setValue("relative/folder");
+    await settle();
+    expect(wrapper.get("input").attributes("aria-invalid")).toBe("true");
+    expect(mocks.warning).toHaveBeenCalledWith(distributionZh.directoryInvalid);
+    expect(mocks.save).not.toHaveBeenCalled();
+    await wrapper.get("input").setValue(baseline.deploymentDirectory);
+    await flushProjectWrites("map");
+    expect(mocks.save).not.toHaveBeenCalled();
+    await wrapper.get("input").setValue("");
+    await settle();
+    expect(mocks.save).toHaveBeenCalledWith(
+      expect.objectContaining({ deploymentDirectory: "" }),
+    );
+    wrapper.unmount();
+  });
+  it("serializes clearing artwork while a save is pending and flushes the latest edits when Settings closes", async () => {
+    let complete!: (value: object) => void;
+    mocks.save.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const wrapper = settings();
+    await flushPromises();
+    const artwork = { avatar: "assets/mod/avatar.png", gallery: [] };
+    wrapper
+      .getComponent(ModPresentationForm)
+      .vm.$emit("update:modelValue", artwork);
+    await settle();
+    wrapper
+      .getComponent(ModPresentationForm)
+      .vm.$emit("update:modelValue", { avatar: null, gallery: [] });
+    await flushPromises();
+    wrapper.unmount();
+    complete({ ...baseline, revision: "r2", presentation: artwork });
+    await flushPromises();
+    expect(mocks.save).toHaveBeenNthCalledWith(2, {
+      project: "map",
+      revision: "r2",
+      enabled: true,
+      deploymentDirectory: baseline.deploymentDirectory,
       presentation: { avatar: null, gallery: [] },
     });
+  });
+  it("keeps failed edits, shows an error Toast and retries against a refreshed project revision", async () => {
+    mocks.save.mockRejectedValueOnce(new Error("project_changed"));
+    const wrapper = settings();
+    await flushPromises();
+    wrapper.getComponent(ModPresentationForm).vm.$emit("update:modelValue", {
+      avatar: "assets/mod/a.png",
+      gallery: [],
+    });
+    await settle();
+    expect(wrapper.text()).toContain(distributionZh.projectChanged);
+    expect(mocks.error).toHaveBeenCalledWith(
+      distributionZh.projectChanged,
+      expect.anything(),
+    );
+    mocks.status.mockResolvedValue({ ...baseline, revision: "r3" });
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text() === distributionZh.retrySave)!
+      .trigger("click");
+    await flushPromises();
+    expect(mocks.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        revision: "r3",
+        presentation: { avatar: "assets/mod/a.png", gallery: [] },
+      }),
+    );
+    wrapper.unmount();
+  });
+  it("waits for pending settings before a build can proceed", async () => {
+    let complete!: (value: object) => void;
+    mocks.save.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const wrapper = settings();
+    await flushPromises();
+    await wrapper.get('[role="switch"]').trigger("click");
+    let proceeded = false;
+    const waiting = flushProjectWrites("map").then(() => {
+      proceeded = true;
+    });
+    await flushPromises();
+    expect(proceeded).toBe(false);
+    complete({ ...baseline, enabled: false, revision: "r2" });
+    await waiting;
+    expect(proceeded).toBe(true);
     wrapper.unmount();
   });
 });

@@ -1,32 +1,65 @@
 <script setup lang="ts">
-import { shallowRef, toRef, useId, watch } from "vue";
+import { computed, shallowRef, toRef, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Switch } from "@/components/ui/switch";
 import { tauriApi } from "@/api";
-import { distributionApi } from "@/api/distribution";
 import type { ModPresentation } from "@/api/distribution";
 import ModPresentationForm from "./ModPresentationForm.vue";
-import { useDistribution, distributionChanged } from "./useDistribution";
+import { useDistribution } from "./useDistribution";
+import { useDistributionAutosave } from "./useDistributionAutosave";
+import { useToast } from "@/composables/useToast";
 const props = defineProps<{ project: string }>();
 const { t } = useI18n();
 const switchId = useId();
-const { state, error, refresh } = useDistribution(toRef(props, "project"));
+const { state, error } = useDistribution(toRef(props, "project"));
 const enabled = shallowRef(true);
 const directory = shallowRef("");
-const busy = shallowRef(false);
-const saved = shallowRef(false);
+const saveDirectory = shallowRef("");
 const presentation = shallowRef<ModPresentation>({ avatar: null, gallery: [] });
 const uploading = shallowRef(false);
-watch([enabled, directory, presentation], () => {
-  saved.value = false;
-});
+const hydrating = shallowRef(true);
+const toast = useToast();
+const directoryId = useId();
+const draft = computed(() => ({
+  enabled: enabled.value,
+  deploymentDirectory: directory.value,
+  saveDirectory: saveDirectory.value || undefined,
+  presentation: presentation.value,
+}));
+const {
+  saving: busy,
+  saved,
+  dirty,
+  validation,
+  retry,
+} = useDistributionAutosave(
+  toRef(props, "project"),
+  draft,
+  state,
+  error,
+  hydrating,
+);
 watch(state, (next, previous) => {
   if (next && !previous) {
+    hydrating.value = true;
     enabled.value = next.enabled;
     directory.value = next.deploymentDirectory;
+    saveDirectory.value = next.saveDirectory ?? "";
     presentation.value = next.presentation ?? { avatar: null, gallery: [] };
+    hydrating.value = false;
   }
 });
+async function pickSaveDirectory() {
+  try {
+    const selected = await tauriApi.workspace.pickDirectory(
+      t("distribution.chooseSaveDirectory"),
+    );
+    if (selected) saveDirectory.value = selected;
+  } catch (cause) {
+    error.value = String(cause);
+    toast.error(t("distribution.settingsFailed", { detail: error.value }));
+  }
+}
 async function pickDirectory() {
   try {
     const selected = await tauriApi.workspace.pickDirectory(
@@ -34,35 +67,10 @@ async function pickDirectory() {
     );
     if (selected) {
       directory.value = selected;
-      saved.value = false;
     }
   } catch (cause) {
     error.value = String(cause);
-  }
-}
-async function save() {
-  if (!state.value || busy.value) return;
-  busy.value = true;
-  saved.value = false;
-  error.value = "";
-  try {
-    await distributionApi.save({
-      project: props.project,
-      revision: state.value.revision,
-      enabled: enabled.value,
-      deploymentDirectory: directory.value.trim(),
-      presentation: presentation.value,
-    });
-    await refresh();
-    window.dispatchEvent(new Event(distributionChanged));
-    saved.value = true;
-  } catch (cause) {
-    error.value =
-      cause && typeof cause === "object" && "message" in cause
-        ? String(cause.message)
-        : String(cause);
-  } finally {
-    busy.value = false;
+    toast.error(t("distribution.settingsFailed", { detail: error.value }));
   }
 }
 </script>
@@ -78,7 +86,7 @@ async function save() {
         <Switch
           :id="switchId"
           v-model="enabled"
-          :disabled="busy || !state"
+          :disabled="!state"
           :aria-label="t('distribution.enabledLabel')"
         />
       </div>
@@ -87,30 +95,60 @@ async function save() {
         <input
           v-model="directory"
           type="text"
-          :disabled="busy || !state"
+          :aria-invalid="!!validation"
+          :aria-describedby="directoryId"
+          :disabled="!state"
           :placeholder="t('distribution.directoryPlaceholder')"
         />
       </label>
-      <p class="hint">{{ t("distribution.directoryHint") }}</p>
+      <p :id="directoryId" :class="validation ? 'field-error' : 'hint'">
+        {{ t(validation || "distribution.directoryHint") }}
+      </p>
+      <label class="directory-field"
+        ><span>{{ t("distribution.saveDirectoryLabel") }}</span
+        ><input
+          v-model="saveDirectory"
+          type="text"
+          :disabled="!state"
+          :aria-invalid="!!validation"
+          :aria-describedby="directoryId"
+      /></label>
+      <p class="hint">{{ t("distribution.saveDirectoryHint") }}</p>
+      <button type="button" :disabled="!state" @click="pickSaveDirectory">
+        {{ t("distribution.chooseSaveDirectory") }}
+      </button>
       <ModPresentationForm
         v-model="presentation"
         :project="project"
-        :disabled="busy || !state"
+        :disabled="!state"
         @busy="uploading = $event"
       />
       <div class="actions">
-        <button type="button" :disabled="busy || !state" @click="pickDirectory">
+        <button type="button" :disabled="!state" @click="pickDirectory">
           {{ t("distribution.chooseDirectory") }}
         </button>
-        <button
-          type="button"
-          :disabled="busy || uploading || !state"
-          @click="save"
-        >
-          {{ t(busy ? "distribution.saving" : "distribution.save") }}
-        </button>
       </div>
-      <p v-if="saved" role="status">{{ t("distribution.saved") }}</p>
+      <p role="status">
+        {{
+          t(
+            busy
+              ? "distribution.autosaveSaving"
+              : dirty
+                ? "distribution.autosavePending"
+                : saved
+                  ? "distribution.autosaveSaved"
+                  : "distribution.autosaveHint",
+          )
+        }}
+      </p>
+      <button
+        v-if="error"
+        type="button"
+        :disabled="busy || !!validation"
+        @click="retry"
+      >
+        {{ t("distribution.retrySave") }}
+      </button>
       <p v-if="error" role="alert">
         {{ t("distribution.settingsFailed", { detail: error }) }}
       </p>
@@ -118,6 +156,12 @@ async function save() {
   </article>
 </template>
 <style scoped>
+.directory-field input[aria-invalid="true"] {
+  border-color: var(--destructive, #f87171);
+}
+.field-error {
+  color: var(--destructive, #f87171);
+}
 .distribution-card {
   max-width: 560px;
   margin-top: 20px;

@@ -1,10 +1,43 @@
 export const distributionZh = {
-  archiveOnlyHint: "此产物不适用资源包安装器。EGB／区域存档分发包需通过存档导入流程使用。",
+  saveDirectoryRequired: "此 SCMOD 包含存档，请先选择存档安装目录。",
+  saveDirectoryLabel: "存档安装目录（包含存档的 SCMOD 必填）",
+  saveDirectoryHint:
+    "选择 SimCity/Games 存档根目录。SDK 将新存档导入独立目录，保留所有成员，不会写入 SimCityData。",
+  chooseSaveDirectory: "选择存档目录",
+  autosaveHint: "修改后自动保存，无需另点保存；图片更新后需重新构建 SCMOD。",
+  autosavePending: "有待自动保存的更改…",
+  autosaveSaving: "正在保存…",
+  autosaveSaved: "打包与图片设置已自动保存。",
+  autosaveFailed: "自动保存失败，改动尚未保存。{detail}",
+  projectChanged: "项目已在其他位置修改，本次改动尚未保存。请检查后重试保存。",
+  retrySave: "重试保存",
+  unsavedChanges: "有未保存的更改。",
+  directoryInvalid:
+    "请输入完整的绝对目录，例如 D:/Games/SimCityData；留空则使用全局目录。",
+  nameRequired: "请填写项目名称。",
+  nameTooLong: "项目名称过长，请缩短名称。",
+  nameInvalid: "项目名称不能以点开头，不能包含路径分隔符或 Windows 禁用字符。",
+  groupInvalid: "请选择有效分组，或选择未分组。",
+  statusInvalid: "请选择有效的项目状态。",
+  saveProjectSettings: "保存项目设置",
+  discardChanges: "放弃更改",
+  projectUpToDate: "没有未保存的更改。",
+  projectSaveFailed: "项目设置保存失败，改动尚未保存。{detail}",
+  galleryLimit: "图库最多 32 张图片，请减少本次选择的数量。",
+
+  artworkSaving: "正在保存图片配置…",
+  artworkSaved: "图片配置已自动保存。重新构建 SCMOD 后生效。",
+  previousImage: "上一张图片",
+  nextImage: "下一张图片",
+  showImage: "查看图片 {index}",
+  galleryPosition: "{index} / {count}",
+  archiveOnlyHint:
+    "请先在项目设置中选择存档安装目录，然后使用统一的 SCMOD 安装入口。",
   egbFormat: "原生 EGB 存档",
   saveFormat: "原生区域存档",
   artworkTitle: "模组展示信息",
   artworkHint:
-    "可选：图标及最多 32 张图库图片。支持 PNG、JPG、WebP，单张不超过 8 MiB、4096×4096；保存后随 SCMOD 打包，不部署到游戏目录。名称、作者及介绍使用本项目的 package.json。",
+    "可选：图标及最多 32 张图库图片。支持 PNG、JPG、WebP，单张不超过 8 MiB、4096×4096。图片、顺序及说明自动保存，重新构建后随 SCMOD 打包。名称、作者及介绍使用本项目的 package.json。",
   imageFiles: "图片",
   avatar: "模组图标",
   uploadAvatar: "上传图标",
@@ -90,12 +123,51 @@ export const distributionZh = {
   settingsFailed: "无法保存或读取安装设置：{detail}",
 };
 export const distributionEn = {
-  archiveOnlyHint: "This artifact cannot use the package installer. EGB and region save archives require a save import workflow.",
+  saveDirectoryRequired:
+    "This SCMOD contains saves. Choose a save destination first.",
+  saveDirectoryLabel: "Save destination (required for SCMODs containing saves)",
+  saveDirectoryHint:
+    "Choose the SimCity/Games save root. The SDK imports each new save into its own directory, preserving every member outside SimCityData.",
+  chooseSaveDirectory: "Choose save directory",
+  autosaveHint:
+    "Changes save automatically. Rebuild SCMOD after updating images.",
+  autosavePending: "Changes are waiting to save automatically…",
+  autosaveSaving: "Saving…",
+  autosaveSaved: "Packaging and image settings saved automatically.",
+  autosaveFailed: "Automatic saving failed. Changes are not saved. {detail}",
+  projectChanged:
+    "The project changed elsewhere. Your changes are not saved. Review them and retry saving.",
+  retrySave: "Retry saving",
+  unsavedChanges: "You have unsaved changes.",
+  directoryInvalid:
+    "Enter an absolute directory, such as D:/Games/SimCityData, or leave empty to use the global directory.",
+  nameRequired: "Enter a project name.",
+  nameTooLong: "The project name is too long. Use a shorter name.",
+  nameInvalid:
+    "Use a name without a leading dot, path separators or characters forbidden in Windows folder names.",
+  groupInvalid: "Choose a valid group or Ungrouped.",
+  statusInvalid: "Choose a valid project status.",
+  saveProjectSettings: "Save project settings",
+  discardChanges: "Discard changes",
+  projectUpToDate: "No unsaved changes.",
+  projectSaveFailed:
+    "Unable to save project settings. Changes are not saved. {detail}",
+  galleryLimit: "The gallery supports up to 32 images. Select fewer images.",
+
+  artworkSaving: "Saving image settings…",
+  artworkSaved:
+    "Image settings saved automatically. Rebuild SCMOD to include them.",
+  previousImage: "Previous image",
+  nextImage: "Next image",
+  showImage: "Show image {index}",
+  galleryPosition: "{index} / {count}",
+  archiveOnlyHint:
+    "Choose a save destination in project settings, then use the unified SCMOD installer.",
   egbFormat: "Native EGB save",
   saveFormat: "Native region save",
   artworkTitle: "Mod presentation",
   artworkHint:
-    "Optional avatar and up to 32 gallery images. PNG, JPG or WebP, up to 8 MiB and 4096×4096 per image. Save to include them in SCMOD; images are not deployed to the game directory. Name, authors and description come from this project's package.json.",
+    "Optional avatar and up to 32 gallery images. PNG, JPG or WebP, up to 8 MiB and 4096×4096 per image. Images, order and captions save automatically and are included when rebuilding SCMOD. Name, authors and description come from this project's package.json.",
   imageFiles: "Images",
   avatar: "Mod avatar",
   uploadAvatar: "Upload avatar",

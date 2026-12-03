@@ -3,11 +3,14 @@ import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { GalleryImage, ModPresentation } from "@/api/distribution";
+import ModGalleryCarousel from "./ModGalleryCarousel.vue";
+import { useToast } from "@/composables/useToast";
+import type { ModPresentation } from "@/api/distribution";
 const props = defineProps<{ project: string; disabled: boolean }>();
 const model = defineModel<ModPresentation>({ required: true });
 const emit = defineEmits<{ busy: [value: boolean] }>();
 const { t } = useI18n();
+const toast = useToast();
 const previews = shallowRef<Record<string, string>>({});
 const busy = shallowRef(false);
 const error = shallowRef(false);
@@ -78,7 +81,7 @@ async function upload(kind: "avatar" | "gallery") {
     if (!selection || ticket !== sequence) return;
     const paths = Array.isArray(selection) ? selection : [selection];
     if (kind === "gallery" && paths.length + model.value.gallery.length > 32)
-      throw new Error("limit");
+      { toast.warning(t("distribution.galleryLimit")); return; }
     const imported = [];
     for (const path of paths)
       imported.push(
@@ -101,35 +104,11 @@ async function upload(kind: "avatar" | "gallery") {
       };
     }
   } catch {
-    if (ticket === sequence) error.value = true;
+    if (ticket === sequence) { error.value = true; toast.error(t("distribution.artworkFailed")); }
   } finally {
     busy.value = false;
     emit("busy", false);
   }
-}
-function remove(index: number) {
-  model.value = {
-    ...model.value,
-    gallery: model.value.gallery.filter((_, i) => i !== index),
-  };
-}
-function move(index: number, delta: number) {
-  const gallery = [...model.value.gallery];
-  [gallery[index], gallery[index + delta]] = [
-    gallery[index + delta]!,
-    gallery[index]!,
-  ];
-  model.value = { ...model.value, gallery };
-}
-function caption(index: number, locale: string, value: string) {
-  const gallery: GalleryImage[] = model.value.gallery.map((image, i) => {
-    if (i !== index) return image;
-    const caption = { ...image.caption };
-    if (value.trim()) caption[locale] = value;
-    else delete caption[locale];
-    return { ...image, caption };
-  });
-  model.value = { ...model.value, gallery };
 }
 </script>
 <template>
@@ -168,56 +147,12 @@ function caption(index: number, locale: string, value: string) {
         {{ t("distribution.addGallery") }}
       </button>
     </div>
-    <ol class="gallery">
-      <li v-for="(image, index) in model.gallery" :key="image.path">
-        <img
-          v-if="previews[image.path]"
-          :src="previews[image.path]"
-          :alt="t('distribution.galleryImage', { index: index + 1 })"
-        />
-        <label v-for="language in ['zh-CN', 'en-US']" :key="language">
-          <span>{{
-            t("distribution.caption", { language, index: index + 1 })
-          }}</span>
-          <input
-            type="text"
-            :value="image.caption?.[language] ?? ''"
-            @input="
-              caption(
-                index,
-                language,
-                ($event.target as HTMLInputElement).value,
-              )
-            "
-          />
-        </label>
-        <div class="buttons">
-          <button
-            type="button"
-            :disabled="index === 0"
-            :aria-label="t('distribution.moveImageUp', { index: index + 1 })"
-            @click="move(index, -1)"
-          >
-            {{ t("distribution.moveUp") }}
-          </button>
-          <button
-            type="button"
-            :disabled="index === model.gallery.length - 1"
-            :aria-label="t('distribution.moveImageDown', { index: index + 1 })"
-            @click="move(index, 1)"
-          >
-            {{ t("distribution.moveDown") }}
-          </button>
-          <button
-            type="button"
-            :aria-label="t('distribution.removeImage', { index: index + 1 })"
-            @click="remove(index)"
-          >
-            {{ t("distribution.remove") }}
-          </button>
-        </div>
-      </li>
-    </ol>
+    <ModGalleryCarousel
+      :key="project"
+      :images="model.gallery"
+      :previews="previews"
+      @update="model = { ...model, gallery: $event }"
+    />
   </fieldset>
   <p v-if="busy" role="status">{{ t("distribution.uploading") }}</p>
   <p v-if="error" role="alert">{{ t("distribution.artworkFailed") }}</p>
@@ -258,41 +193,12 @@ function caption(index: number, locale: string, value: string) {
   object-fit: contain;
   border-radius: var(--radius-md);
 }
-.gallery {
-  display: grid;
-  gap: 14px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.gallery li {
-  display: grid;
-  gap: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 10px;
-}
-.gallery img {
-  width: 100%;
-  max-height: 200px;
-  object-fit: contain;
-}
-.gallery label {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
-}
-.gallery input,
 button {
   padding: 7px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--background);
   color: var(--foreground);
-}
-.gallery input {
-  width: 100%;
-  min-width: 0;
 }
 button {
   cursor: pointer;
@@ -302,8 +208,7 @@ button:disabled,
 fieldset:disabled {
   opacity: 0.55;
 }
-button:focus-visible,
-input:focus-visible {
+button:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }

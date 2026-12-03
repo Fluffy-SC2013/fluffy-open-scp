@@ -190,8 +190,9 @@ export const tauriApi = {
   // ── P2 构建队列(OpenSCP Actions 页) ──
   buildQueue: {
     /** 一键构建：自动发现 schema，并把工作台逻辑图编译进 semantics 后入队。 */
-    enqueueProject: (project: string, label?: string) =>
-      command<{
+    enqueueProject: async (project: string, label?: string) => {
+      await (await import("@/lib/project-writes")).flushProjectWrites(project);
+      return command<{
         jobId: string;
         schema: string;
         logic?: {
@@ -200,7 +201,8 @@ export const tauriApi = {
           behaviors: number;
           warnings: string[];
         } | null;
-      }>("build_queue_enqueue_project", { root: project, label }),
+      }>("build_queue_enqueue_project", { root: project, label });
+    },
     list: (project: string) =>
       command<import("@/api/tauri").BuildJobDto[]>("build_queue_list", { root: project }),
     detail: (project: string, jobId: string) =>

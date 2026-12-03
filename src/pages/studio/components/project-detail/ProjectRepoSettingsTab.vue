@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
+import { projectNameError } from "../distribution/settingsValidation";
+import { flushProjectWrites } from "@/lib/project-writes";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FDropdown from "@/components/ui/FDropdown.vue";
@@ -32,6 +34,45 @@ const status = ref("active");
 const groupMenuOpen = ref(false);
 const busy = ref(false);
 const error = ref("");
+const nameHintId = useId();
+const baseline = shallowRef("");
+const snapshot = () =>
+  JSON.stringify([
+    name.value.trim(),
+    groupId.value ?? null,
+    description.value.trim(),
+    status.value,
+  ]);
+const dirty = computed(() => !!baseline.value && snapshot() !== baseline.value);
+const nameError = computed(() => projectNameError(name.value));
+const validation = computed(
+  () =>
+    nameError.value ||
+    (groupId.value !== undefined &&
+    !props.groups.some((g) => g.id === groupId.value)
+      ? "distribution.groupInvalid"
+      : "") ||
+    (!["active", "released", "archived"].includes(status.value)
+      ? "distribution.statusInvalid"
+      : ""),
+);
+watch(dirty, (changed) => {
+  if (changed && !busy.value) toast.info(t("distribution.unsavedChanges"));
+});
+function warnInvalid() {
+  if (validation.value) toast.warning(t(validation.value));
+}
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (dirty.value) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+}
+window.addEventListener("beforeunload", beforeUnload);
+onBeforeUnmount(() => {
+  window.removeEventListener("beforeunload", beforeUnload);
+  if (dirty.value) toast.warning(t("distribution.unsavedChanges"));
+});
 
 const statusOptions = computed(() =>
   (["active", "released", "archived"] as const).map((value) => ({
@@ -47,16 +88,21 @@ const selectedGroupName = computed(
 );
 
 function syncFromProject() {
+  baseline.value = "";
   name.value = props.project.name;
   groupId.value = props.project.groupId;
   description.value = props.project.description ?? "";
   status.value = props.project.status;
   error.value = "";
+  baseline.value = snapshot();
 }
 
 watch(
   () => props.project.id,
-  () => syncFromProject(),
+  () => {
+    if (dirty.value) toast.warning(t("distribution.unsavedChanges"));
+    syncFromProject();
+  },
   { immediate: true },
 );
 
@@ -68,7 +114,9 @@ watch(
       props.project.description,
       props.project.status,
     ] as const,
-  () => syncFromProject(),
+  () => {
+    if (!dirty.value || busy.value) syncFromProject();
+  },
 );
 
 function chooseGroup(id: number | undefined) {
@@ -78,9 +126,15 @@ function chooseGroup(id: number | undefined) {
 
 async function save() {
   if (busy.value) return;
+  if (validation.value) {
+    warnInvalid();
+    return;
+  }
+  if (!dirty.value) return;
   busy.value = true;
   error.value = "";
   try {
+    await flushProjectWrites(props.project.relPath);
     await store.updateProject(props.project.id, {
       name: name.value.trim(),
       groupId: groupId.value,
@@ -88,11 +142,15 @@ async function save() {
       status: status.value,
     });
     toast.success(t("studio.repo.settingsSaved"));
+    baseline.value = snapshot();
   } catch (cause) {
     error.value =
       cause && typeof cause === "object" && "message" in cause
         ? String((cause as { message: unknown }).message)
         : String(cause);
+    toast.error(t("distribution.projectSaveFailed", { detail: error.value }), {
+      duration: 8000,
+    });
   } finally {
     busy.value = false;
   }
@@ -113,21 +171,36 @@ function confirmDelete() {
 
     <div class="settings-form">
       <label class="field">
-        <span>{{ $t("studio.projects.form.nameLabel") }}</span>
-        <input v-model="name" type="text" autocomplete="off" />
-        <small>{{ $t("studio.projects.form.nameHint") }}</small>
+        <span>{{ $t("studio.projects.form.nameLabel") }} *</span>
+        <input
+          v-model="name"
+          type="text"
+          autocomplete="off"
+          required
+          :disabled="busy"
+          :aria-invalid="!!nameError"
+          :aria-describedby="nameHintId"
+          @blur="warnInvalid"
+        />
+        <small :id="nameHintId" :class="{ error: !!nameError }">{{
+          nameError ? $t(nameError) : $t("studio.projects.form.nameHint")
+        }}</small>
       </label>
 
       <div class="field">
         <span>{{ $t("studio.projects.form.groupLabel") }}</span>
         <FDropdown v-model:open="groupMenuOpen" :width="260">
           <template #trigger>
-            <button class="select-trigger" type="button">
+            <button class="select-trigger" type="button" :disabled="busy">
               <span>{{ selectedGroupName }}</span>
               <FIcon name="ChevronDown" :size="13" aria-label="" />
             </button>
           </template>
-          <button type="button" class="menu-item" @click="chooseGroup(undefined)">
+          <button
+            type="button"
+            class="menu-item"
+            @click="chooseGroup(undefined)"
+          >
             <FIcon
               :name="groupId === undefined ? 'Check' : 'Minus'"
               :size="14"
@@ -154,23 +227,62 @@ function confirmDelete() {
 
       <label class="field">
         <span>{{ $t("studio.projects.form.statusLabel") }}</span>
-        <FSelect v-model="status" :options="statusOptions" />
+        <FSelect
+          v-model="status"
+          :options="statusOptions"
+          :disabled="busy"
+          :invalid="!!validation && !nameError"
+        />
       </label>
 
       <label class="field">
         <span>{{ $t("studio.projects.form.descLabel") }}</span>
         <textarea
           v-model="description"
+          :disabled="busy"
           rows="4"
           :placeholder="$t('studio.projects.form.descPlaceholder')"
         ></textarea>
       </label>
 
       <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-if="validation && !nameError" class="error" role="alert">
+        {{ $t(validation) }}
+      </p>
+      <p role="status">
+        {{
+          $t(
+            busy
+              ? "distribution.autosaveSaving"
+              : dirty
+                ? "distribution.unsavedChanges"
+                : "distribution.projectUpToDate",
+          )
+        }}
+      </p>
 
       <div class="actions">
-        <button class="primary" type="button" :disabled="busy" @click="save">
-          {{ $t("studio.projects.form.save") }}
+        <button
+          class="primary"
+          type="button"
+          :disabled="busy || !dirty || !!validation"
+          @click="save"
+        >
+          {{
+            $t(
+              busy
+                ? "distribution.autosaveSaving"
+                : "distribution.saveProjectSettings",
+            )
+          }}
+        </button>
+        <button
+          v-if="dirty"
+          type="button"
+          :disabled="busy"
+          @click="syncFromProject"
+        >
+          {{ $t("distribution.discardChanges") }}
         </button>
         <button
           class="danger"
@@ -188,6 +300,8 @@ function confirmDelete() {
 </template>
 
 <style scoped>
+.field small.error { color: var(--destructive, #f87171); }
+.field input[aria-invalid="true"] { border-color: var(--destructive, #f87171); }
 .settings-card {
   background: var(--surface);
   border: 1px solid var(--border);
