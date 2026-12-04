@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0 — 2026-12-04
+
+- Correct city-card population using the retail display curve; preserve raw residential counts separately.
+- Expose card balance independently from raw treasury.
+- Export coal, ore, oil, groundwater, ground pollution and radiation as raw parameters and/or 512x512 PNG.
+- Port existing retail tick clock conversion into save inspection.
+- Add installation-scoped Windows process detection and conservative observed runtime accounting.
+- Preserve the released 0.1.2 distribution installer entry point, with the updated save dependency.
+
+Migration: population now means displayed population; use residential_agents for raw counts.
+Use displayed_simoleons for city cards. Runtime SimCity startup/exit validation remains user-owned.
+
+
 ## 0.1.0 — 2026-11-28
 
 - Unified format/package/properties/RW4 Cargo facade with optional features.

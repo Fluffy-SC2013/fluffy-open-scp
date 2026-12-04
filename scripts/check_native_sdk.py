@@ -40,7 +40,8 @@ def main():
             options += ["--features", features]
         cargo("test", "--locked", "-p", "openscp-sdk", *options)
     cargo("test", "--locked", "-p", "dbpf", "-p", "sc-properties", "-p", "rw4", "-p", "sc-format")
-    cargo("test", "--locked", "-p", "scmod", "-p", "sc-protocol", "-p", "sc-save", "-p", "sc-launch")
+    for package in ("scmod", "sc-protocol", "sc-save", "sc-launch", "scmod-install"):
+        cargo("test", "--locked", "--manifest-path", str(ROOT / "crates" / package / "Cargo.toml"))
     cargo("run", "--manifest-path", str(ROOT / "crates/scmod/tests/consumer/Cargo.toml"))
     cargo("test", "--manifest-path", str(CONSUMER))
     cargo("test", "--manifest-path", str(CONSUMER), "--features", "extensions")

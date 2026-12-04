@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
 };
+pub mod process;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]

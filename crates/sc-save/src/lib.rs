@@ -3,7 +3,9 @@
 
 use std::io::Read;
 pub mod edit;
+pub mod inspection;
 pub mod metadata;
+pub mod resource_output;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]

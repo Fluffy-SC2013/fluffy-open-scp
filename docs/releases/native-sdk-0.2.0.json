@@ -1,0 +1,55 @@
+{
+  "date": "2026-12-04",
+  "source_base_commit": "bbdb78ca34a6ac3e3ff6a6fd54bc711b717eb2f2",
+  "published_before_final_commit": true,
+  "packages": [
+    {
+      "name": "sc-save",
+      "version": "0.2.0",
+      "sha256": "9d713321b68b24ed22d9913ede3405815e3ca806dbdec721a83bd468296da5e6",
+      "url": "https://crates.io/crates/sc-save/0.2.0",
+      "source_files_matched": 13
+    },
+    {
+      "name": "sc-launch",
+      "version": "0.1.1",
+      "sha256": "c0ec65f2dccb8f397f34e47a580b49e443113da3e4d8628058686f52007ad36c",
+      "url": "https://crates.io/crates/sc-launch/0.1.1",
+      "source_files_matched": 6
+    },
+    {
+      "name": "scmod-install",
+      "version": "0.1.2",
+      "sha256": "e753a4c0d473cd1eb0dba6196dc09636709acd6ee280c6fdafad62d57b1ea41e",
+      "url": "https://crates.io/crates/scmod-install/0.1.2",
+      "source_files_matched": 23
+    },
+    {
+      "name": "openscp-sdk",
+      "version": "0.2.0",
+      "sha256": "91ff05fba74adb12c480a9aae53fa48f104685f3b2cce3beaf32ee2ac66c1dc1",
+      "url": "https://crates.io/crates/openscp-sdk/0.2.0",
+      "source_files_matched": 11
+    }
+  ],
+  "population_proof": {
+    "raw_range": [
+      0,
+      1000000
+    ],
+    "exact_matches": 1000001,
+    "actual_city_raw": 19257,
+    "actual_city_displayed": 134713
+  },
+  "validation": {
+    "full_feature_matrix": "passed",
+    "windows_x64": "4 registry tests passed",
+    "windows_i686": "4 registry tests passed",
+    "registry_only_dependencies": true,
+    "checksums_match_upload_and_consumer_lock": true,
+    "source_files_match_package_bytes": true,
+    "linux": "not run locally; WSL unavailable",
+    "actual_simcity_lifecycle": "not run; game remained closed"
+  },
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)"
+}

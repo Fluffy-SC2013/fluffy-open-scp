@@ -22,6 +22,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     for c in summary.cities {
         println!(
+            "agents={:?} displayed_simoleons={:?}",
+            c.residential_agents, c.displayed_simoleons
+        );
+        println!(
             "box={} slot={} name={:?} claimed={:?} simulated={:?} ticks={:?} population={:?} simoleons={:?} frontend={:?} updated_ms={:?} position={:?}",
             c.box_id,
             c.slot_uid,

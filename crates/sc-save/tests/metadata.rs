@@ -26,7 +26,11 @@ fn parses_launcher_summary_without_conflating_ids_timestamps_or_economy() {
     assert_eq!(c.name.as_deref(), Some("City"));
     assert_eq!(
         (c.population, c.simoleons, c.simoleons_for_front_end),
-        (Some(18988), Some(2659189), Some(2700000))
+        (
+            Some(sc_save::metadata::display_population(18988)),
+            Some(2659189),
+            Some(2700000)
+        )
     );
     assert_eq!(c.position, Some([1., 2., 3.]));
     assert_eq!(c.has_simulated, Some(true));
@@ -131,4 +135,39 @@ fn last_played_and_joined_follow_game_continue_card_sources() {
     v["boxes"][0]["updated"] = serde_json::Value::Null;
     v["boxes"][1]["updated"] = serde_json::json!(0);
     assert_eq!(parse(&v).unwrap().last_played_unix_ms, None);
+}
+
+#[test]
+fn retail_card_population_and_balance_regression() {
+    use sc_save::metadata::display_population;
+    for (agents, displayed) in [
+        (0, 0),
+        (500, 500),
+        (501, 501),
+        (19257, 134713),
+        (40844, 336961),
+        (40845, 336971),
+        (40846, 336979),
+        (100000, 825000),
+        (1000000, 8250000),
+    ] {
+        assert_eq!(display_population(agents), displayed);
+    }
+    let mut v = fixture();
+    v["boxes"][0]["resources"] = serde_json::json!({
+        "total_Residential": {"amount":19257}, "simoleons":{"amount":842856},
+        "simoleonsForFrontEnd":{"amount":847014},
+        "unknownCommodity":{"amount":-3,"capacity":9,"future":true}});
+    let summary = parse(&v).unwrap();
+    let c = &summary.cities[0];
+    assert_eq!(c.population, Some(134713));
+    assert_eq!(c.residential_agents, Some(19257));
+    assert_eq!(c.simoleons, Some(842856));
+    assert_eq!(c.displayed_simoleons, Some(847014));
+    assert_eq!(c.resources["unknownCommodity"]["future"], true);
+    assert_eq!(summary.cities[1].displayed_simoleons, Some(50000));
+    v["boxes"][0]["resources"]["simoleonsForFrontEnd"] = serde_json::Value::Null;
+    assert_eq!(parse(&v).unwrap().cities[0].displayed_simoleons, None);
+    v["boxes"][0]["ticks"] = serde_json::Value::Null;
+    assert_eq!(parse(&v).unwrap().cities[0].displayed_simoleons, None);
 }

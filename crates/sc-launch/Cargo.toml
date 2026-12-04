@@ -1,11 +1,13 @@
 [package]
 name = "sc-launch"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 description = "Explicit, shell-free SimCity launch plans and process startup"
-repository = "https://github.com/FluffyChi-Xing/fluffy-open-scp"
+repository = "https://github.com/Fluffy-SC2013/fluffy-open-scp"
 readme = "README.md"
 
 [dependencies]
 thiserror.workspace = true
+serde.workspace = true
+serde_json = "1"

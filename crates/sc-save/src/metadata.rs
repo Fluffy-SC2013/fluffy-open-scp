@@ -3,7 +3,7 @@
 use crate::Error;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RegionSummary {
@@ -36,7 +36,14 @@ pub struct CitySummary {
     pub updated_unix_ms: Option<u64>,
     /// Game UI uses updated when ticks > 0; ticks == 0 displays JustClaimed.
     pub last_played_unix_ms: Option<u64>,
+    /// Population shown by the retail city card (exponential presentation curve).
     pub population: Option<i64>,
+    /// Actual total_Residential amount; not the displayed population.
+    pub residential_agents: Option<i64>,
+    /// Retail city-card balance; zero ticks displays the initial 50,000.
+    pub displayed_simoleons: Option<i64>,
+    /// All companion metadata resources, including unknown resource fields.
+    pub resources: BTreeMap<String, Value>,
     pub simoleons: Option<i64>,
     pub simoleons_for_front_end: Option<i64>,
     pub mayor_rating: Option<i64>,
@@ -200,7 +207,20 @@ impl RegionSummary {
                 } else {
                     None
                 },
-                population: amount(city, "total_Residential")?,
+                population: amount(city, "total_Residential")?.map(display_population),
+                residential_agents: amount(city, "total_Residential")?,
+                displayed_simoleons: match ticks {
+                    Some(0) => Some(50_000),
+                    Some(_) => amount(city, "simoleonsForFrontEnd")?,
+                    None => None,
+                },
+                resources: match &city["resources"] {
+                    Value::Null => BTreeMap::new(),
+                    Value::Object(values) => {
+                        values.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+                    }
+                    _ => return Err(Error::Invalid("expected resource object")),
+                },
                 simoleons: amount(city, "simoleons")?,
                 simoleons_for_front_end: amount(city, "simoleonsForFrontEnd")?,
                 mayor_rating: amount(city, "mayor_Rating")?,
@@ -259,7 +279,7 @@ impl SnapshotName {
         }
         Ok(best.map(|(_, name)| name))
     }
-    /// Parses the existing client's state_file_<ticks>_<epoch-ms>.egb naming
+    /// Parses the existing client's `state_file_<ticks>_<epoch-ms>.egb` naming
     /// convention. A bare EGB has no wall-clock play timestamp in its header.
     pub fn parse(name: &str) -> Result<Self, Error> {
         let value = name
@@ -280,5 +300,17 @@ impl SnapshotName {
             ticks: decimal(ticks).ok_or(Error::Invalid("snapshot ticks"))?,
             saved_unix_ms: decimal(time).ok_or(Error::Invalid("snapshot time"))?,
         })
+    }
+}
+
+/// Exact retail gUIToolbox.GetExponentialPopulation branches (launcher JS).
+/// This is presentation only; never use it to count agents or sum region agents.
+pub fn display_population(agents: i64) -> i64 {
+    if agents <= 500 {
+        agents
+    } else if agents > 40_845 {
+        (8.25 * agents as f64).floor() as i64
+    } else {
+        ((agents as f64 - 500.0).powf(1.2) + 500.0).round() as i64
     }
 }

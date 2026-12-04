@@ -12,6 +12,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .read_to_end(&mut input)?;
     let save = sc_save::Save::parse(&input, limits)?;
     let view = save.inspect()?;
+    let clock = sc_save::inspection::RETAIL_DAY_CLOCK.at_tick(view.header.ticks)?;
+    println!(
+        "clock_profile=retail_day game_clock={:02}:{:02}:{:02}",
+        clock.hour, clock.minute, clock.second
+    );
     println!(
         "encoding={:?} version={} environment={:08x} ticks={} maps={}",
         save.encoding(),
@@ -27,6 +32,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             map.side,
             map.values().len()
         );
+    }
+    for grid in view.resource_grids() {
+        println!("{}", serde_json::to_string(&grid)?);
     }
     println!("unvalidated_tail_bytes={}", view.opaque_tail.len());
     Ok(())

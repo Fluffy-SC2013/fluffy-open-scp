@@ -649,6 +649,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbpf"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a599577912ef4ac1be6cce9f2af9b267d9c40df70e4607686ffc7b7575c1b5b4"
+dependencies = [
+ "lru",
+ "memmap2",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "dbus"
 version = "0.9.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -965,15 +976,15 @@ name = "fluffy-open-scp"
 version = "0.12.0"
 dependencies = [
  "base64 0.22.1",
- "dbpf",
+ "dbpf 0.12.0",
  "flate2",
  "image",
- "rw4",
+ "rw4 0.12.0",
  "sc-exporter",
- "sc-properties",
+ "sc-properties 0.12.0",
  "sc-registry",
  "sc-store",
- "scmod",
+ "scmod 0.1.0",
  "serde",
  "serde_json",
  "sha2",
@@ -2432,16 +2443,17 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openscp-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
- "dbpf",
- "rw4",
- "sc-format",
+ "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "rw4 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sc-format 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sc-launch",
- "sc-properties",
+ "sc-properties 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sc-protocol",
  "sc-save",
- "scmod",
+ "scmod 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "scmod-install",
  "thiserror 2.0.20",
 ]
 
@@ -2650,12 +2662,12 @@ name = "probes"
 version = "0.12.0"
 dependencies = [
  "base64 0.22.1",
- "dbpf",
+ "dbpf 0.12.0",
  "flate2",
  "image",
- "rw4",
+ "rw4 0.12.0",
  "sc-exporter",
- "sc-properties",
+ "sc-properties 0.12.0",
  "sc-registry",
  "serde",
  "serde_json",
@@ -2963,8 +2975,17 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "rw4"
 version = "0.12.0"
 dependencies = [
- "dbpf",
+ "dbpf 0.12.0",
  "image",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "rw4"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f52feb897eae8c9fe2c0439937950cdf61b9896633d51eb5ef19e1a3df30a271"
+dependencies = [
  "thiserror 2.0.20",
 ]
 
@@ -2981,12 +3002,12 @@ dependencies = [
 name = "sc-exporter"
 version = "0.12.0"
 dependencies = [
- "dbpf",
+ "dbpf 0.12.0",
  "flate2",
  "image",
  "rayon",
- "rw4",
- "sc-properties",
+ "rw4 0.12.0",
+ "sc-properties 0.12.0",
  "sc-registry",
  "serde",
  "serde_json",
@@ -2998,9 +3019,17 @@ name = "sc-format"
 version = "0.12.0"
 
 [[package]]
+name = "sc-format"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70531f02a7685f14b84f771675313c7cb4100f2fc976c5844aa29120fcbd79ad"
+
+[[package]]
 name = "sc-launch"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
+ "serde",
+ "serde_json",
  "thiserror 2.0.20",
 ]
 
@@ -3009,11 +3038,27 @@ name = "sc-properties"
 version = "0.12.0"
 dependencies = [
  "base64 0.22.1",
- "dbpf",
+ "dbpf 0.12.0",
  "flate2",
  "image",
- "rw4",
+ "rw4 0.12.0",
  "sc-registry",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "sc-properties"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccdeeb8d0f7923749f3574bd3dddf98a910f8906c463d73efacf5fe1c84406ac"
+dependencies = [
+ "base64 0.22.1",
+ "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "flate2",
+ "image",
+ "rw4 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -3033,9 +3078,10 @@ dependencies = [
 
 [[package]]
 name = "sc-save"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
+ "png 0.18.1",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -3135,6 +3181,39 @@ dependencies = [
  "unicode-casefold",
  "unicode-normalization",
  "zip",
+]
+
+[[package]]
+name = "scmod"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ac6fe18d76a47b11027a9f8495b2b62ea3da1e8a5a2e26026682baae054c258"
+dependencies = [
+ "flate2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.20",
+ "unicode-casefold",
+ "unicode-normalization",
+ "zip",
+]
+
+[[package]]
+name = "scmod-install"
+version = "0.1.2"
+dependencies = [
+ "chrono",
+ "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "flate2",
+ "sc-properties 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sc-save",
+ "scmod 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
