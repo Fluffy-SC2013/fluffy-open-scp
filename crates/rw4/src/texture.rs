@@ -25,6 +25,10 @@ pub const TEXTURE_TYPE_DXT5: u32 = 0x3554_5844;
 pub const TEXTURE_TYPE_RAW_BGRA: u32 = 21;
 /// A32B32G32R32F 调色板条（4×f32/像素）。
 pub const TEXTURE_TYPE_PALETTE_F32: u32 = 116;
+/// 常规 2D 贴图头标志位。
+pub const TEXTURE_FLAG_2D: u32 = 8;
+/// 立方体贴图（6 面连续 mip 链）头标志位（如区域地表漫反射 / 法线 cubemap）。
+pub const TEXTURE_FLAG_CUBEMAP: u32 = 0x1008;
 
 /// 已解析的贴图 section（Blob 字节保留，顶层 mip 可随时解码）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,6 +179,102 @@ pub enum TextureFormat {
     Unknown(u32),
 }
 
+/// 已解析的立方体贴图 section（6 个面按 +X/-X/+Y/-Y/+Z/-Z 顺序各自存放完整 mip 链）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedCubemap {
+    pub texture_type: u32,
+    pub unknown1: u32,
+    pub width: u16,
+    pub height: u16,
+    pub mipmap_info: u32,
+    pub data_section: u32,
+    pub blob: Vec<u8>,
+}
+
+impl DecodedCubemap {
+    /// mip 级数（至少为 1）。
+    pub fn mip_count(&self) -> u32 {
+        (self.mipmap_info >> 8).max(1)
+    }
+
+    /// 贴图数据格式分类。
+    pub fn format(&self) -> TextureFormat {
+        match self.texture_type {
+            TEXTURE_TYPE_DXT1 => TextureFormat::Dxt1,
+            TEXTURE_TYPE_DXT5 => TextureFormat::Dxt5,
+            TEXTURE_TYPE_RAW_BGRA | TEXTURE_TYPE_PALETTE_F32 => TextureFormat::Raw,
+            _ => TextureFormat::Unknown(self.texture_type),
+        }
+    }
+
+    /// 单个面顶层 mip 的字节数。
+    pub fn top_mip_bytes(&self) -> Option<usize> {
+        let (w, h) = (u32::from(self.width), u32::from(self.height));
+        match self.format() {
+            TextureFormat::Dxt1 => Some((w.div_ceil(4) * h.div_ceil(4) * 8) as usize),
+            TextureFormat::Dxt5 => Some((w.div_ceil(4) * h.div_ceil(4) * 16) as usize),
+            TextureFormat::Raw => Some(w as usize * h as usize * 4),
+            TextureFormat::Unknown(_) => None,
+        }
+    }
+
+    /// 单个面完整 mip 链的字节跨度。
+    pub fn face_stride_bytes(&self) -> Option<usize> {
+        let mut total = 0usize;
+        for level in 0..self.mip_count() {
+            let w = (u32::from(self.width) >> level).max(1);
+            let h = (u32::from(self.height) >> level).max(1);
+            let level_bytes = match self.format() {
+                TextureFormat::Dxt1 => (w.div_ceil(4) * h.div_ceil(4) * 8) as usize,
+                TextureFormat::Dxt5 => (w.div_ceil(4) * h.div_ceil(4) * 16) as usize,
+                TextureFormat::Raw => w as usize * h as usize * 4,
+                TextureFormat::Unknown(_) => return None,
+            };
+            total = total.checked_add(level_bytes)?;
+        }
+        Some(total)
+    }
+
+    /// 解码指定面（`0..6`）的顶层 mip 为 RGBA8。
+    pub fn decode_face_top_mip_rgba(&self, face: usize) -> Result<Vec<u8>> {
+        if face >= 6 {
+            return Err(Error::InsufficientPayload {
+                check: "TX120",
+                needed: (face + 1) * self.face_stride_bytes().unwrap_or(1),
+                actual: self.blob.len(),
+            });
+        }
+        let top = self
+            .top_mip_bytes()
+            .ok_or(Error::UnsupportedTextureType(self.texture_type))?;
+        let stride = self
+            .face_stride_bytes()
+            .ok_or(Error::UnsupportedTextureType(self.texture_type))?;
+        let needed = stride.saturating_mul(6);
+        if self.blob.len() < needed {
+            return Err(Error::InsufficientPayload {
+                check: "TX121",
+                needed,
+                actual: self.blob.len(),
+            });
+        }
+        let slice = &self.blob[face * stride..face * stride + top];
+        let (w, h) = (self.width, self.height);
+        Ok(match self.format() {
+            TextureFormat::Dxt1 => decode_dxt1(slice, w, h),
+            TextureFormat::Dxt5 => decode_dxt5(slice, w, h),
+            TextureFormat::Raw => {
+                let mut rgba = Vec::with_capacity(top);
+                for px in slice.as_chunks::<4>().0 {
+                    rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                }
+                rgba
+            }
+            TextureFormat::Unknown(t) => return Err(Error::UnsupportedTextureType(t)),
+        })
+    }
+}
+
 impl Rw4File {
     /// 解析一个贴图 section（含数据 section 的 Blob 字节）。
     pub fn decode_texture(&self, data: &[u8], number: u32) -> Result<DecodedTexture> {
@@ -183,7 +283,7 @@ impl Rw4File {
 
         let mut r = Reader::new(payload);
         let texture_type = r.u32("T_type")?;
-        r.expect_u32(8, "T001")?;
+        r.expect_u32(TEXTURE_FLAG_2D, "T001")?;
         let unknown1 = r.u32("T_unk1")?;
         let width = r.u16("T_width")?;
         let height = r.u16("T_height")?;
@@ -209,6 +309,49 @@ impl Rw4File {
         let blob = self.payload(data, data_section)?.to_vec();
 
         Ok(DecodedTexture {
+            texture_type,
+            unknown1,
+            width,
+            height,
+            mipmap_info,
+            data_section,
+            blob,
+        })
+    }
+
+    /// 解析一个立方体贴图 section（标志位 `0x1008`，含 6 个面的完整 mip 链）。
+    pub fn decode_cubemap(&self, data: &[u8], number: u32) -> Result<DecodedCubemap> {
+        let section = self.section_for(number, "T000", SectionType::TEXTURE)?;
+        let payload = self.payload(data, section.number)?;
+
+        let mut r = Reader::new(payload);
+        let texture_type = r.u32("T_type")?;
+        r.expect_u32(TEXTURE_FLAG_CUBEMAP, "T001")?;
+        let unknown1 = r.u32("T_unk1")?;
+        let width = r.u16("T_width")?;
+        let height = r.u16("T_height")?;
+        let mipmap_info = r.u32("T_mipmap")?;
+        r.expect_u32(0, "T002")?;
+        r.expect_u32(0, "T003")?;
+        let data_section = u32::try_from(r.i32("T_data_section")?).unwrap_or(u32::MAX);
+
+        let blob_section = self
+            .section(data_section)
+            .ok_or(Error::SectionNumberOutOfRange {
+                number: data_section,
+                count: self.sections().len() as u32,
+            })?;
+        if blob_section.type_code != SectionType::BLOB {
+            return Err(Error::BadSectionType {
+                check: "TX000",
+                number: data_section,
+                expected: SectionType::BLOB,
+                actual: blob_section.type_code,
+            });
+        }
+        let blob = self.payload(data, data_section)?.to_vec();
+
+        Ok(DecodedCubemap {
             texture_type,
             unknown1,
             width,
@@ -374,4 +517,51 @@ fn alpha_palette(a0: u8, a1: u8, indices6: &[u8]) -> [u8; 16] {
         *slot = table[((bits >> (i * 3)) & 0b111) as usize];
     }
     out
+}
+
+#[cfg(test)]
+mod cubemap_tests {
+    use super::*;
+
+    #[test]
+    fn cubemap_stride_matches_retail_terrain_cubemap_and_decodes_each_face() {
+        let retail_shape = DecodedCubemap {
+            texture_type: TEXTURE_TYPE_DXT1,
+            unknown1: 0,
+            width: 256,
+            height: 256,
+            mipmap_info: 0x0904,
+            data_section: 1,
+            blob: Vec::new(),
+        };
+        assert_eq!(retail_shape.mip_count(), 9);
+        assert_eq!(retail_shape.top_mip_bytes(), Some(32_768));
+        assert_eq!(retail_shape.face_stride_bytes(), Some(43_704));
+
+        // 4x4 2-mip DXT1 cubemap: 8B top + 8B mip1 = 16B per face, 96B total.
+        let colors: [u16; 6] = [0xF800, 0x07E0, 0x001F, 0xFFE0, 0xF81F, 0x07FF];
+        let mut blob = Vec::new();
+        for &c in &colors {
+            for _mip in 0..2 {
+                blob.extend(c.to_le_bytes());
+                blob.extend(0u16.to_le_bytes());
+                blob.extend(0u32.to_le_bytes());
+            }
+        }
+        let cube = DecodedCubemap {
+            texture_type: TEXTURE_TYPE_DXT1,
+            unknown1: 0,
+            width: 4,
+            height: 4,
+            mipmap_info: 0x0204,
+            data_section: 1,
+            blob,
+        };
+        assert_eq!(cube.face_stride_bytes(), Some(16));
+        let f0 = cube.decode_face_top_mip_rgba(0).unwrap();
+        let f2 = cube.decode_face_top_mip_rgba(2).unwrap();
+        assert_eq!(&f0[..4], &[255, 0, 0, 255]);
+        assert_eq!(&f2[..4], &[0, 0, 255, 255]);
+        assert!(cube.decode_face_top_mip_rgba(6).is_err());
+    }
 }

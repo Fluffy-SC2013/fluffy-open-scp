@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import Navbar from "@/components/layout/Navbar.vue";
+import WindowTitlebar from "@/components/layout/WindowTitlebar.vue";
+import { isTauri } from "@tauri-apps/api/core";
 import SidebarNav from "@/components/layout/SidebarNav.vue";
 import TabBar from "@/components/layout/TabBar.vue";
 import CommandPalette from "@/components/navigation/CommandPalette.vue";
@@ -21,6 +23,7 @@ import { useAppStore } from "@/stores/app";
 import { useTabStore, type AppTab } from "@/stores/tabs";
 
 const app = useAppStore();
+const desktop = isTauri();
 const tabs = useTabStore();
 const route = useRoute();
 const router = useRouter();
@@ -43,6 +46,7 @@ const sidebarClass = computed(() => ({
 }));
 const appShellStyle = computed(() => ({
   "--menu-width": `${app.menuWidth}px`,
+  "--shell-header-height": app.showNavbar ? "56px" : desktop ? "32px" : "0px",
 }));
 
 function routeTab(): AppTab {
@@ -175,7 +179,7 @@ watch(
 <template>
   <div
     class="app-shell"
-    :class="{ 'no-navbar': !app.showNavbar }"
+    :class="{ 'no-navbar': !app.showNavbar && !desktop }"
     :style="appShellStyle"
   >
     <Navbar
@@ -191,7 +195,9 @@ watch(
       @toggle-locale="app.toggleLocale"
       @open-search="isSearchOpen = true"
       @open-settings="isSettingsOpen = true"
-    /><CommandPalette
+    />
+    <WindowTitlebar v-else-if="desktop" />
+    <CommandPalette
       :open="isSearchOpen"
       :items="leafNavigationItems"
       @close="isSearchOpen = false"
@@ -265,7 +271,7 @@ watch(
 }
 .shell-body {
   display: flex;
-  min-height: calc(100vh - 56px);
+  min-height: calc(100vh - var(--shell-header-height, 56px));
 }
 .no-navbar .shell-body {
   min-height: 100vh;
@@ -325,7 +331,7 @@ watch(
 }
 /* 沉浸式路由：视口高度锁定在 shell-body，页内自管滚动（文档工作区等） */
 .shell-body.shell-fullbleed {
-  height: calc(100vh - 56px);
+  height: calc(100vh - var(--shell-header-height, 56px));
   min-height: 0;
 }
 .no-navbar .shell-body.shell-fullbleed {
@@ -377,7 +383,7 @@ watch(
 .drawer-overlay {
   background: oklch(0.1 0.01 260 / 0.45);
   border: 0;
-  inset: 56px 0 0;
+  inset: var(--shell-header-height, 56px) 0 0;
   padding: 0;
   position: fixed;
   z-index: 29;
@@ -388,8 +394,8 @@ watch(
 @media (max-width: 720px) {
   .sidebar {
     box-shadow: var(--shadow-md);
-    height: calc(100vh - 56px);
-    inset: 56px auto 0 0;
+    height: calc(100vh - var(--shell-header-height, 56px));
+    inset: var(--shell-header-height, 56px) auto 0 0;
     position: fixed;
     transform: translateX(-102%);
     transition: transform 160ms ease;

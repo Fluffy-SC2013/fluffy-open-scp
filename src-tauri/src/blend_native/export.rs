@@ -54,6 +54,7 @@ struct Group {
     maps: [Vec<u8>; 5],
     params: [f32; 16],
     param_cols: u32,
+    room_v_scale: f64,
 }
 
 pub fn export(input: &ExportInput<'_>) -> Result<ExportReport, String> {
@@ -81,6 +82,7 @@ fn export_with_windows(
     let unit = input.bundle.unit;
     let mut groups: Vec<Group> = Vec::new();
     let mut by_key: HashMap<String, usize> = HashMap::new();
+    let mut window_recipes: HashMap<String, recipe::RecipeOutput> = HashMap::new();
     let mut windows = 0usize;
     let mut lit_windows = 0usize;
     let mut decor_panels = 0usize;
@@ -564,11 +566,28 @@ fn export_with_windows(
                         if let Some(key) = &recovered_recipe_key {
                             window_key.push_str(key);
                         }
+                        let source_recipe_key = window_key.clone();
+                        let room_width = if group_mode {
+                            layout.width + (layout.nc - 1) as f64 * layout.col_pitch
+                        } else { layout.width };
+                        let aspect = super::native_projection::room_aspect(room_width, layout.height)?;
+                        window_key.push_str(&format!("|physical-v1:{aspect:?}"));
                         let window_group = if let Some(index) = by_key.get(&window_key) {
                             *index
                         } else {
-                            let output = recipe::build(input.store, input.catalog, &window_input)?;
-                            ensure_group(&mut groups, &mut by_key, window_key, "NY_Native", output)
+                            // Aspect splits parameter rows, not the verified texture recipe.
+                            // Preserve the original first-writer fallback palette for each recipe.
+                            let mut output = if let Some(output) = window_recipes.get(&source_recipe_key) {
+                                output.clone()
+                            } else {
+                                let output = recipe::build(input.store, input.catalog, &window_input)?;
+                                window_recipes.insert(source_recipe_key, output.clone());
+                                output
+                            };
+                            let scale = super::native_projection::apply_room_aspect(&mut output.params, aspect)?;
+                            let index = ensure_group(&mut groups, &mut by_key, window_key, "NY_Native", output);
+                            groups[index].room_v_scale = scale;
+                            index
                         };
                         let seed = 0.5
                             + ((window_seed
@@ -751,7 +770,7 @@ fn export_with_windows(
     // Interiors already place night emission in columns 1/5/9/13 via the Office
     // room sheet (`resources::office_room_sheet`).
     let diagnostics = format!(
-        "{{\"schema\":\"openscp.ny-native/1\",\"source\":\"OpenSCP native Rust\",\"uvConvention\":\"native-v-down\",\"nativeControlProfile\":\"native-room-states-transparent-top-v3\",\"windows\":{windows},\"litWindows\":{lit_windows},\"darkWindows\":{},\"decorPanels\":{decor_panels},\"sourceFaces\":{source_faces},\"nativeMaterials\":{},\"warnings\":[],\"decals\":{decals},\"triangles\":{triangles_total}}}",
+        "{{\"schema\":\"openscp.ny-native/1\",\"source\":\"OpenSCP native Rust\",\"uvConvention\":\"native-v-down\",\"nativeControlProfile\":\"native-room-states-transparent-top-v3\",\"roomProjectionAspect\":\"physical-v1\",\"windows\":{windows},\"litWindows\":{lit_windows},\"darkWindows\":{},\"decorPanels\":{decor_panels},\"sourceFaces\":{source_faces},\"nativeMaterials\":{},\"warnings\":[],\"decals\":{decals},\"triangles\":{triangles_total}}}",
         windows - lit_windows,
         materials.len(),
     );
@@ -811,6 +830,7 @@ fn ensure_group(
         maps: output.maps,
         params: output.params,
         param_cols: output.param_cols,
+        room_v_scale: 1.0,
     });
     by_key.insert(key, index);
     index
@@ -989,7 +1009,7 @@ fn overlay(
                         ]
                     })
                     .collect();
-                let base: Vec<[f64; 2]> = if let Some(room) = room {
+                let mut base: Vec<[f64; 2]> = if let Some(room) = room {
                     clipped
                         .iter()
                         .map(|(_, uv)| {
@@ -1002,6 +1022,9 @@ fn overlay(
                 } else {
                     coords.clone()
                 };
+                if group.room_v_scale != 1.0 {
+                    for uv in &mut base { uv[1] *= group.room_v_scale; }
+                }
                 let positions: Vec<[f64; 3]> =
                     clipped.iter().map(|(position, _)| *position).collect();
                 let mut reversed_positions = positions.clone();

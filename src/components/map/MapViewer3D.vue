@@ -22,10 +22,20 @@ import { nativeTreeAssets } from "./map-native-assets";
 import { createNativeRoads, hasNativeRoadNetwork } from "./map-native-roads";
 import { createMapWater } from "./map-water";
 import { createMapSceneRoot, mapToScene, sceneToMap } from "./map-coordinates";
+import { createEditorRoutes } from "./map-editor-routes";
+import { routeBoundaryPoint } from "./map-route-boundary";
 import { createWindArrows } from "./wind-arrows";
 
 const props = defineProps<{
   data: Region3DData | null;
+  preserveView?: boolean;
+  editorRoutes?: {
+    id: string;
+    kind: string;
+    vertices: [number, number, number][];
+    spans?: { entryId: number; vertices: [number, number, number][] }[];
+  }[];
+  routeEditing?: boolean;
   /** 地块框层开关（默认开）。 */
   showPlots?: boolean;
   selectedPlotUid?: string | null;
@@ -418,7 +428,7 @@ async function build(data: Region3DData, preserveView = false) {
   camera = new THREE.PerspectiveCamera(45, 1, 20, 200000);
   const ORG = data.originWorld;
   const SPAN = data.size * data.metersPerPixel;
-  const CTR = mapToScene(ORG[0] + SPAN / 2, ORG[1] + SPAN / 2, 0);
+  const CTR = mapToScene(ORG[0] + SPAN / 2, ORG[1] + SPAN / 2, props.preserveView ? data.waterZ + 24 : 0);
   camera.position.copy(mapToScene(ORG[0] + SPAN * 0.78, ORG[1] + SPAN * 1.8, SPAN * 1.05));
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
@@ -503,6 +513,9 @@ async function build(data: Region3DData, preserveView = false) {
       if (hit) {
         const point = sceneToMap(hit.point);
         emit("terrainPoint", point.x, point.y);
+      } else if (props.routeEditing) {
+        const point = routeBoundaryPoint(ray.ray, ORG, SPAN, data.waterZ);
+        if (point) emit("terrainPoint", ...point);
       }
       return;
     }
@@ -552,6 +565,11 @@ async function build(data: Region3DData, preserveView = false) {
     },
   );
   root.add(terrain.group);
+  if (props.editorRoutes) {
+    const routes = createEditorRoutes(data, props.editorRoutes, roadPixels, terrain.heightWorld);
+    routes.visible = props.showRoads !== false;
+    root.add(routes);
+  }
   const ringPositions = new THREE.BufferAttribute(new Float32Array(96 * 3), 3);
   ringPositions.setUsage(THREE.DynamicDrawUsage);
   const ringGeometry = new THREE.BufferGeometry().setAttribute("position", ringPositions);
@@ -584,10 +602,10 @@ async function build(data: Region3DData, preserveView = false) {
   }
   setResource = terrain.setResource;
   setResource(scalarLayer(), props.resourceOpacity ?? 0.75, props.resourceData);
-  const wind = createWindArrows(data.plots.length, terrain.heightWorld, data.waterZ);
+  const wind = createWindArrows(Math.max(data.plots.length, data.windArrows?.length ?? 0), terrain.heightWorld, data.waterZ);
   root.add(wind.layer);
   updateWindArrows = wind.update;
-  wind.update(props.resourceData?.windArrows, props.activeResource === "wind");
+  wind.update((props.resourceData ?? data).windArrows, props.activeResource === "wind");
   const roadMask = roadPreviewMask(groundPx.data, S);
 
   terrain.updateLods();
@@ -660,7 +678,7 @@ async function build(data: Region3DData, preserveView = false) {
       lg.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
       outline = new THREE.LineLoop(lg, magenta);
     } else {
-      const sizeHalf = 1024;
+      const sizeHalf = (p.size ?? 2048) / 2;
       const pts: number[] = [];
       const corners: [number, number][] = [
         [p.x - sizeHalf, p.y - sizeHalf],
@@ -704,7 +722,7 @@ async function build(data: Region3DData, preserveView = false) {
     );
     label.position.set(p.x, z + (isGw ? 430 : 180), p.y);
     label.userData.plotUid = p.uid;
-    const hitArea = new THREE.Mesh(new THREE.PlaneGeometry(isGw ? 1536 : 2048, isGw ? 1536 : 2048), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+    const hitArea = new THREE.Mesh(new THREE.PlaneGeometry(isGw ? 1536 : p.size ?? 2048, isGw ? 1536 : p.size ?? 2048), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
     hitArea.rotation.x = -Math.PI / 2;
     hitArea.position.set(p.x, z, p.y);
     hitArea.userData.plotUid = p.uid;
@@ -870,7 +888,7 @@ onBeforeUnmount(() => {
 watch(
   () => [props.data, props.editedHeight] as const,
   ([d], [previous]) => {
-    if (d) void build(d, d === previous);
+    if (d) void build(d, props.preserveView || d === previous);
     else { buildGeneration++; ready.value = false; disposeScene(); }
   },
 );
@@ -895,9 +913,10 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   const resourceView = Boolean(scalarLayer());
   if (vegetationGroup) vegetationGroup.visible = props.showVegetation !== false && !resourceView;
   if (roadGroup) roadGroup.visible = props.showRoads !== false;
+  root?.children.filter(child => child.name === "editor-route-network").forEach(child => {child.visible = props.showRoads !== false;});
   if (waterMesh) waterMesh.visible = waterMesh.userData.hasWater && props.showWater !== false && !resourceView;
   setResource?.(scalarLayer(), props.resourceOpacity ?? 0.75, props.resourceData);
-  updateWindArrows?.(props.resourceData?.windArrows, props.activeResource === "wind");
+  updateWindArrows?.((props.resourceData ?? props.data)?.windArrows, props.activeResource === "wind");
   needsRenderFlag = true;
 });
 </script>
@@ -906,8 +925,9 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   <div ref="wrap" class="viewer3d" :class="{ 'terrain-editing': terrainEditing }">
     <div v-if="!data && !error" class="ph"></div>
     <div v-if="error" class="err">{{ error }}</div>
+    <div v-if="ready" class="scene-toolbar" role="toolbar" :aria-label="t('studio.map.sceneTools')">
+    <slot name="toolbar" />
     <button
-      v-if="ready"
       type="button"
       class="reset-btn"
       :title="t('studio.map.resetView')"
@@ -919,6 +939,7 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
     >
       <FIcon name="RotateCcw" :size="14" aria-label="" />
     </button>
+    </div>
     <div v-if="ready" class="hud">
       <span class="hud-item">{{ t('studio.map.mapExtent', { size: data ? (data.size * data.metersPerPixel / 1000).toFixed(1) : '?' }) }}</span>
       <span class="hud-item">{{ t('studio.map.sampleDetail', { sample: data?.metersPerPixel.toFixed(1) ?? '?', mesh: data ? (data.size * data.metersPerPixel / Math.max(1, Math.round(data.size * data.metersPerPixel / 2048)) / 256).toFixed(1) : '?' }) }}</span>
@@ -956,19 +977,31 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   font-size: 0.75rem;
   color: var(--destruct, #b91c1c);
 }
-.reset-btn {
+.scene-toolbar {
   position: absolute;
   top: 8px;
   right: 8px;
   z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-sm) + 2px);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.22);
+  backdrop-filter: blur(10px);
+}
+.reset-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
-  border: 1px solid var(--border);
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
 }

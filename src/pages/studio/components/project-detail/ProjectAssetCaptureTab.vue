@@ -28,7 +28,7 @@ const {
 const metric = shallowRef("");
 const metricLabel = useId();
 const metricOptions = computed(() =>
-  ["", "vehicles", "workers", "tourists", "lighting", "utilities", "commerce", "economy", "residence", "education", "visitors", "trees"].map((value) => ({
+  ["", "vehicles", "workers", "tourists", "lighting", "utilities", "commerce", "economy", "residence", "education", "visitors", "trees", "localBins", "transactions"].map((value) => ({
     value,
     label: t(`assetCapture.filter.${value || "all"}`),
   })),
@@ -179,7 +179,8 @@ const summary = computed(() => {
     <p v-if="(status?.records ?? 0) > 1000" class="capture-status">
       {{ t("assetCapture.displayLimit", { records: status?.records }) }}
     </p>
-    <LogStream :key="epoch" :rows="status?.recent ?? []" :metric="landValueCapture ? '' : metric" />
+    <LogStream :key="epoch" :rows="status?.recent ?? []" :metric="landValueCapture ? '' : metric"
+      :skipped-transaction-samples="Number(status?.status?.skippedTransactionSamples ?? 0)" />
   </section>
 </template>
 

@@ -32,7 +32,11 @@ serde_json = "1"
 dbpf = { path = "../crates/dbpf" }
 rw4 = { path = "../crates/rw4" }
 sc-properties = { path = "../crates/sc-properties" }
+sc-map = { path = "../crates/sc-map" }
+scmod = { version = "=0.1.0" }
+openscp-sdk = { version = "=0.1.2", default-features = false, features = ["save", "distribution"] }
 sc-exporter = { path = "../crates/sc-exporter" }
+sc-audio = { path = "../crates/sc-audio" }
 sc-store = { path = "../crates/sc-store" }
 sc-registry = { path = "../crates/sc-registry" }
 thiserror.workspace = true

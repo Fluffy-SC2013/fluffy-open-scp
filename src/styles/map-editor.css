@@ -1,0 +1,362 @@
+/* Map editor form primitives (Mod Studio → map project).
+   One source of truth for control size, grid rhythm and card chrome, so the
+   config tabs, the sidebar and the inspector share the same metrics.
+   The `mapui-` prefix is reserved for this file. */
+
+:root {
+  --mapui-control: 32px;
+  --mapui-button: 28px;
+}
+
+/* Stacks a page's blocks with one rhythm and lets its form grids measure their own width. */
+.mapui-panel {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* Evenly divided columns: two on narrow hosts, three once there is room. */
+.mapui-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 760px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+@container (min-width: 720px) {
+  .mapui-form {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.mapui-span {
+  grid-column: 1 / -1;
+}
+/* Exactly two fields share the row, whatever the host width. */
+.mapui-form.mapui-form-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* Fills the row from the second column, next to the field before it. */
+.mapui-from-second {
+  grid-column: 2 / -1;
+}
+/* Starts a new row, whatever column the previous field ended in. */
+.mapui-start {
+  grid-column: 1;
+}
+
+.mapui-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.mapui-field input:not([type="range"]) {
+  width: 100%;
+  min-width: 0;
+  height: var(--mapui-control);
+  padding: 0 9px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+}
+.mapui-field input[readonly] {
+  background: var(--surface);
+  color: var(--muted-foreground);
+}
+.mapui-field .f-select-anchor .f-select {
+  min-height: var(--mapui-control);
+  font-size: 12px;
+}
+.mapui-field :disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+/* A control with an attached action: the control takes the room, the action keeps its size. */
+.mapui-field-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mapui-field-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.mapui-field-row .mapui-button {
+  flex-shrink: 0;
+  min-height: var(--mapui-control);
+}
+.mapui-switch {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+/* A slider with its exact value side by side. */
+.mapui-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px;
+  align-items: center;
+  gap: 8px;
+}
+.mapui-slider input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.mapui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: var(--mapui-button);
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mapui-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.mapui-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.mapui-button-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.mapui-button-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+/* An idle primary action turns grey instead of staying a faded accent. */
+.mapui-button-primary:disabled {
+  background: var(--surface-hover);
+  border-color: var(--border);
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+.mapui-button-danger {
+  color: var(--danger);
+}
+.mapui-button-block {
+  width: 100%;
+}
+
+/* Sectioned tabs that share the available width equally. */
+.mapui-tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.mapui-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mapui-tabs button:hover {
+  color: var(--foreground);
+}
+.mapui-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.mapui-card {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+.mapui-card + .mapui-card {
+  margin-top: 10px;
+}
+.mapui-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+  cursor: pointer;
+}
+details.mapui-card[open] > summary {
+  margin-bottom: 10px;
+}
+
+/* Label and value stay adjacent; the value takes the remaining width. */
+.mapui-kv {
+  display: grid;
+  grid-template-columns: minmax(96px, 160px) minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 0;
+}
+.mapui-kv dt {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.mapui-kv dd {
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Selectable rows and options. */
+.mapui-section {
+  display: grid;
+  gap: 2px;
+}
+.mapui-section + .mapui-section {
+  margin-top: 12px;
+}
+.mapui-section-title {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.mapui-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+.mapui-row:hover {
+  background: var(--surface-hover);
+}
+.mapui-row small {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font: 10px var(--font-mono, monospace);
+}
+.mapui-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-height: var(--mapui-control);
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+.mapui-option:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.mapui-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.mapui-option small {
+  color: var(--muted-foreground);
+  font-size: 10px;
+}
+.mapui-row[aria-selected="true"],
+.mapui-row.selected,
+.mapui-option[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+
+/* Image previews: one square, or a pair sharing the row. */
+.mapui-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(100%, 540px);
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.mapui-figure figcaption {
+  font-size: 12px;
+  font-weight: 600;
+}
+.mapui-figure img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: #0b0f17;
+}
+.mapui-figure-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+.mapui-figure-pair .mapui-figure {
+  width: auto;
+}
+.mapui-figure-pair figcaption {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+.mapui-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+}
+.mapui-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--primary);
+  font-size: 10px;
+  white-space: nowrap;
+}

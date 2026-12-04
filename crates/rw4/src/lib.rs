@@ -64,8 +64,9 @@ pub use raster::{DEFAULT_QUANTIZED_COLORS, RASTER_PIXEL_FORMAT_A8R8G8B8, RasterI
 pub use section::{Section, SectionType};
 pub use skeleton::{DecodedSkeleton, Hierarchy, Joint};
 pub use texture::{
-    DecodedTexture, TEXTURE_TYPE_DXT1, TEXTURE_TYPE_DXT5, TEXTURE_TYPE_PALETTE_F32,
-    TEXTURE_TYPE_RAW_BGRA, TextureFormat, decode_dxt1, decode_dxt5,
+    DecodedCubemap, DecodedTexture, TEXTURE_FLAG_2D, TEXTURE_FLAG_CUBEMAP, TEXTURE_TYPE_DXT1,
+    TEXTURE_TYPE_DXT5, TEXTURE_TYPE_PALETTE_F32, TEXTURE_TYPE_RAW_BGRA, TextureFormat,
+    decode_dxt1, decode_dxt5,
 };
 pub use vertex::{ComponentValue, DeclarationType, DeclarationUsage, VertexElement, VertexFormat};
 pub use writer::{SectionSpec, build as build_file, section as writer_section};

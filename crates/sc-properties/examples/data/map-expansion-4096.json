@@ -1,0 +1,7 @@
+{
+  "cityOrigin": [0, 0],
+  "sideMeters": 4096,
+  "ecoSize": 256,
+  "terrainTexSize": 256,
+  "verticalBounds": [-1024, 1024]
+}

@@ -68,6 +68,39 @@ pub(super) fn read_menu_image(root: &Path, payload: &Value) -> Result<Value, Str
     }))
 }
 
+/// Map UI slot images: normalized to PNG in the project, one fixed path per purpose.
+pub(super) fn import_map_image(root: &Path, payload: &Value) -> Result<Value, String> {
+    let source = PathBuf::from(payload["path"].as_str().ok_or("Missing source path")?);
+    if fs::metadata(&source).map_err(|e| e.to_string())?.len() > 32 * 1024 * 1024 {
+        return Err("Map image exceeds 32 MiB".into());
+    }
+    let relative = match payload["kind"].as_str().unwrap_or("") {
+        "loadingBackdrop" => "assets/maps/images/loading-backdrop.png",
+        "browseSellSheet" => "assets/maps/images/browse-sell-sheet.png",
+        "thumb" => "assets/maps/images/region-thumb.png",
+        _ => return Err("Unknown map image kind".into()),
+    };
+    let bytes = fs::read(&source).map_err(|e| e.to_string())?;
+    let png = sc_map::authored_artwork::normalize_png(&bytes)?;
+    let target = safe_path(root, relative)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    crate::atomic_fs::write_atomic(&target, &png, true).map_err(|e| e.to_string())?;
+    Ok(json!({ "asset": relative }))
+}
+
+pub(super) fn read_map_image(root: &Path, payload: &Value) -> Result<Value, String> {
+    let relative = payload["asset"].as_str().ok_or("Missing map image path")?;
+    let path = safe_path(root, relative)?;
+    if !path.is_file() {
+        return Ok(json!({ "data": serde_json::Value::Null }));
+    }
+    let image = describe(root, relative)?;
+    let encoded = image["base64"].as_str().ok_or("Missing map image data")?;
+    Ok(json!({ "data": format!("data:image/png;base64,{encoded}") }))
+}
+
 /// 菜单图标保留 PNG，背景图统一转成 JPG，重传覆盖固定文件。
 pub(super) fn import_menu_image(root: &Path, payload: &Value) -> Result<Value, String> {
     let source = PathBuf::from(payload["path"].as_str().ok_or("Missing source path")?);
@@ -212,7 +245,7 @@ fn import_blend(root: &Path, source: &Path, blend_atlas: Option<&Path>) -> Resul
 }
 
 // Older exports could flatten authored cutout faces into opaque walls.
-const BLEND_CACHE_VERSION: &str = "openscp.blender.2026-11-27.slot1-cutout";
+const BLEND_CACHE_VERSION: &str = "openscp.blender.2026-12-04.physical-room-relief";
 
 fn blend_cache_key(source: &Path) -> Result<String, String> {
     let bytes = fs::read(source).map_err(|error| error.to_string())?;

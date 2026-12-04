@@ -40,6 +40,12 @@ import type {
   WorkspaceStatus,
   TypeCountInfo,
 } from "./tauri";
+import {
+  audioExportTarget,
+  isPlayableSource,
+  type AudioExportTarget,
+  type WwiseBankReport,
+} from "./wwise-bank";
 import { mockOverview } from "./mock-data";
 import {
   decodeTextBytes,
@@ -800,6 +806,31 @@ async function waitForExport(jobId: number) {
   throw new Error("媒体转换超时");
 }
 
+/** SoundBank media listed by the backend; `null` when the bank could not be inspected. */
+async function readBankReport(packageId: number, tgi: Tgi): Promise<WwiseBankReport | null> {
+  try {
+    return await tauriApi.packages.readWwiseBank(packageId, tgi);
+  } catch {
+    return null;
+  }
+}
+
+/** Decodes one SoundBank source to a temporary WAV and returns its asset URL. */
+export async function decodeAudioToTempWav(target: AudioExportTarget): Promise<string> {
+  const directory = await tempDir();
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const outputPath = await join(directory, `openscp-preview-${suffix}.wav`);
+  const accepted = await tauriApi.packages.export(
+    target.packageId,
+    target.tgi,
+    "wav",
+    outputPath,
+    target.mediaId,
+  );
+  await waitForExport(accepted.jobId);
+  return convertFileSrc(outputPath);
+}
+
 async function tauriMediaPreview(
   packageId: number,
   resource: ResourceSummary,
@@ -825,6 +856,26 @@ async function tauriMediaPreview(
   };
   if (!tool.available || !tool.path) {
     return { kind, ...base } as AudioPreview | VideoPreview;
+  }
+  if (resource.tgi.typeId === WWISE_BANK_TYPE_ID) {
+    const report = await readBankReport(packageId, resource.tgi);
+    // A bank the backend can list plays through its sources, starting with the
+    // first playable one. Any other bank keeps the single-export path below.
+    if (report?.sources) {
+      const first = report.sources.find(isPlayableSource);
+      const src = first?.location
+        ? await decodeAudioToTempWav(audioExportTarget(first.location))
+        : null;
+      return {
+        kind,
+        ...base,
+        src,
+        toolAvailable: true,
+        outputBytes: undefined,
+        sources: report.sources,
+        diagnostics: report.diagnostics,
+      } as AudioPreview;
+    }
   }
   const directory = await tempDir();
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;

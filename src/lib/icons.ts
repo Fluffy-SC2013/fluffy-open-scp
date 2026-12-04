@@ -1,4 +1,7 @@
 import {
+  Wind,
+  Radiation,
+  Factory,
   Mountain,
   Waves,
   LandPlot,
@@ -139,6 +142,8 @@ import {
   Ruler,
   Camera,
   FileMusic,
+  FileAudio,
+  Music,
   History,
   List,
   ListOrdered,
@@ -212,6 +217,9 @@ export const iconAliases = {
 export type FluffyIconAlias = keyof typeof iconAliases;
 
 const iconRegistry: Record<string, LucideIcon> = {
+  Wind,
+  Radiation,
+  Factory,
   Mountain,
   Waves,
   LandPlot,
@@ -351,6 +359,8 @@ const iconRegistry: Record<string, LucideIcon> = {
   VolumeX,
   Camera,
   FileMusic,
+  FileAudio,
+  Music,
   List,
   ListOrdered,
   ListTodo,

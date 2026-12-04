@@ -33,6 +33,7 @@ mod package;
 mod reader;
 mod refpack;
 mod writer;
+pub mod memory;
 
 pub use error::{Error, Result};
 pub use erz::{
@@ -41,6 +42,7 @@ pub use erz::{
 };
 pub use header::{Header, PackageKind};
 pub use index::{IndexEntry, ResourceId};
+pub use memory::{MemoryPackage, MemoryParseError, MemoryParseLimits, MemoryReadError};
 pub use package::{CachedPackage, Package};
 pub use refpack::{decompress as refpack_decompress, parse_stream_header as refpack_stream_header};
 pub use writer::{
