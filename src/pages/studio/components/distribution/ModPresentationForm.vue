@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import ModGalleryCarousel from "./ModGalleryCarousel.vue";
+import ModArtworkEditor from "./ModArtworkEditor.vue";
 import { useToast } from "@/composables/useToast";
 import type { ModPresentation } from "@/api/distribution";
 const props = defineProps<{ project: string; disabled: boolean }>();
@@ -80,8 +80,10 @@ async function upload(kind: "avatar" | "gallery") {
     });
     if (!selection || ticket !== sequence) return;
     const paths = Array.isArray(selection) ? selection : [selection];
-    if (kind === "gallery" && paths.length + model.value.gallery.length > 32)
-      { toast.warning(t("distribution.galleryLimit")); return; }
+    if (kind === "gallery" && paths.length + model.value.gallery.length > 32) {
+      toast.warning(t("distribution.galleryLimit"));
+      return;
+    }
     const imported = [];
     for (const path of paths)
       imported.push(
@@ -104,7 +106,10 @@ async function upload(kind: "avatar" | "gallery") {
       };
     }
   } catch {
-    if (ticket === sequence) { error.value = true; toast.error(t("distribution.artworkFailed")); }
+    if (ticket === sequence) {
+      error.value = true;
+      toast.error(t("distribution.artworkFailed"));
+    }
   } finally {
     busy.value = false;
     emit("busy", false);
@@ -112,104 +117,35 @@ async function upload(kind: "avatar" | "gallery") {
 }
 </script>
 <template>
-  <fieldset class="mod-artwork" :disabled="disabled || busy">
-    <legend>{{ t("distribution.artworkTitle") }}</legend>
-    <p class="hint">{{ t("distribution.artworkHint") }}</p>
-    <div class="avatar-row">
-      <img
-        v-if="model.avatar && previews[model.avatar]"
-        :src="previews[model.avatar]"
-        :alt="t('distribution.avatar')"
-        class="avatar"
-      />
-      <div class="buttons">
-        <button type="button" @click="upload('avatar')">
-          {{ t("distribution.uploadAvatar") }}
-        </button>
-        <button
-          v-if="model.avatar"
-          type="button"
-          @click="model = { ...model, avatar: null }"
-        >
-          {{ t("distribution.removeAvatar") }}
-        </button>
+  <fieldset class="ui-subsection mod-artwork" :disabled="disabled || busy">
+    <legend class="sr-only">{{ t("distribution.artworkTitle") }}</legend>
+    <div class="ui-subsection-head">
+      <div>
+        <h3>{{ t("distribution.artworkTitle") }}</h3>
+        <p>{{ t("distribution.artworkHint") }}</p>
       </div>
     </div>
-    <div class="gallery-heading">
-      <span>{{
-        t("distribution.gallery", { count: model.gallery.length })
-      }}</span>
-      <button
-        type="button"
-        :disabled="model.gallery.length >= 32"
-        @click="upload('gallery')"
-      >
-        {{ t("distribution.addGallery") }}
-      </button>
-    </div>
-    <ModGalleryCarousel
-      :key="project"
-      :images="model.gallery"
+    <ModArtworkEditor
+      v-model="model"
       :previews="previews"
-      @update="model = { ...model, gallery: $event }"
+      :project="project"
+      @upload="upload"
     />
   </fieldset>
-  <p v-if="busy" role="status">{{ t("distribution.uploading") }}</p>
-  <p v-if="error" role="alert">{{ t("distribution.artworkFailed") }}</p>
+  <p v-if="busy" class="ui-hint" role="status">
+    {{ t("distribution.uploading") }}
+  </p>
+  <p v-if="error" class="ui-error" role="alert">
+    {{ t("distribution.artworkFailed") }}
+  </p>
 </template>
 <style scoped>
+/* fieldset keeps native group-disabling; the shared subsection owns the chrome. */
 .mod-artwork {
-  border: 0;
-  border-top: 1px solid var(--border);
-  padding: 16px 0 0;
-  min-width: 0;
-  display: grid;
-  gap: 12px;
-}
-.mod-artwork legend {
-  font-size: 13px;
-  padding-right: 8px;
-}
-.hint {
-  color: var(--muted-foreground);
-  font-size: 12px;
   margin: 0;
-}
-.avatar-row,
-.buttons,
-.gallery-heading {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.gallery-heading {
-  justify-content: space-between;
-  font-size: 13px;
-}
-.avatar {
-  width: 72px;
-  height: 72px;
-  object-fit: contain;
-  border-radius: var(--radius-md);
-}
-button {
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--background);
-  color: var(--foreground);
-}
-button {
-  cursor: pointer;
-  font-size: 12px;
-}
-button:disabled,
-fieldset:disabled {
-  opacity: 0.55;
-}
-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
+  min-inline-size: 0;
+  padding-bottom: 0;
+  padding-inline: 0;
+  padding-top: 18px;
 }
 </style>

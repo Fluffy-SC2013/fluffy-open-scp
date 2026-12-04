@@ -12,7 +12,7 @@ import { useToast } from "@/composables/useToast";
 import type { ModProjectGroup, ModProjectView } from "@/api/tauri";
 
 /**
- * Settings tab：内联编辑项目元数据 + 删除记录。
+ * Settings tab：项目元数据卡片 + 打包与安装卡片，共用全局 forms.css。
  * 状态使用 FSelect（禁止原生 select / radio group）。
  */
 const props = defineProps<{
@@ -34,7 +34,9 @@ const status = ref("active");
 const groupMenuOpen = ref(false);
 const busy = ref(false);
 const error = ref("");
+const nameId = useId();
 const nameHintId = useId();
+const descriptionId = useId();
 const baseline = shallowRef("");
 const snapshot = () =>
   JSON.stringify([
@@ -163,222 +165,180 @@ function confirmDelete() {
 </script>
 
 <template>
-  <article class="settings-card">
-    <header class="settings-head">
-      <h2>{{ $t("studio.repo.settingsTitle") }}</h2>
-      <p>{{ $t("studio.repo.settingsHint") }}</p>
-    </header>
+  <div class="settings-page">
+    <article class="ui-card">
+      <header class="ui-card-head">
+        <div class="ui-card-title">
+          <div>
+            <h2>{{ $t("studio.repo.settingsTitle") }}</h2>
+            <p>{{ $t("studio.repo.settingsHint") }}</p>
+          </div>
+        </div>
+      </header>
 
-    <div class="settings-form">
-      <label class="field">
-        <span>{{ $t("studio.projects.form.nameLabel") }} *</span>
-        <input
-          v-model="name"
-          type="text"
-          autocomplete="off"
-          required
-          :disabled="busy"
-          :aria-invalid="!!nameError"
-          :aria-describedby="nameHintId"
-          @blur="warnInvalid"
-        />
-        <small :id="nameHintId" :class="{ error: !!nameError }">{{
-          nameError ? $t(nameError) : $t("studio.projects.form.nameHint")
-        }}</small>
-      </label>
+      <div class="ui-card-body ui-form-grid">
+        <label class="ui-field ui-span-6" :for="nameId">
+          <span class="ui-label"
+            >{{ $t("studio.projects.form.nameLabel")
+            }}<b aria-hidden="true">*</b></span
+          >
+          <input
+            :id="nameId"
+            v-model="name"
+            class="ui-input"
+            type="text"
+            autocomplete="off"
+            required
+            :disabled="busy"
+            :aria-invalid="!!nameError"
+            :aria-describedby="nameHintId"
+            @blur="warnInvalid"
+          />
+          <p
+            :id="nameHintId"
+            :class="nameError ? 'ui-error' : 'ui-hint'"
+            :role="nameError ? 'alert' : undefined"
+          >
+            {{
+              nameError ? $t(nameError) : $t("studio.projects.form.nameHint")
+            }}
+          </p>
+        </label>
 
-      <div class="field">
-        <span>{{ $t("studio.projects.form.groupLabel") }}</span>
-        <FDropdown v-model:open="groupMenuOpen" :width="260">
-          <template #trigger>
-            <button class="select-trigger" type="button" :disabled="busy">
-              <span>{{ selectedGroupName }}</span>
-              <FIcon name="ChevronDown" :size="13" aria-label="" />
+        <div class="ui-field ui-span-3">
+          <span class="ui-label">{{
+            $t("studio.projects.form.groupLabel")
+          }}</span>
+          <FDropdown v-model:open="groupMenuOpen" :width="260">
+            <template #trigger>
+              <button class="ui-select" type="button" :disabled="busy">
+                <span>{{ selectedGroupName }}</span>
+                <FIcon name="ChevronDown" :size="13" aria-label="" />
+              </button>
+            </template>
+            <button
+              type="button"
+              class="menu-item"
+              @click="chooseGroup(undefined)"
+            >
+              <FIcon
+                :name="groupId === undefined ? 'Check' : 'Minus'"
+                :size="14"
+                aria-label=""
+              />
+              {{ $t("studio.projects.form.groupNone") }}
             </button>
-          </template>
-          <button
-            type="button"
-            class="menu-item"
-            @click="chooseGroup(undefined)"
-          >
-            <FIcon
-              :name="groupId === undefined ? 'Check' : 'Minus'"
-              :size="14"
-              aria-label=""
-            />
-            {{ $t("studio.projects.form.groupNone") }}
-          </button>
-          <button
-            v-for="group in groups"
-            :key="group.id"
-            type="button"
-            class="menu-item"
-            @click="chooseGroup(group.id)"
-          >
-            <FIcon
-              :name="groupId === group.id ? 'Check' : 'Tag'"
-              :size="14"
-              aria-label=""
-            />
-            {{ group.name }}
-          </button>
-        </FDropdown>
+            <button
+              v-for="group in groups"
+              :key="group.id"
+              type="button"
+              class="menu-item"
+              @click="chooseGroup(group.id)"
+            >
+              <FIcon
+                :name="groupId === group.id ? 'Check' : 'Tag'"
+                :size="14"
+                aria-label=""
+              />
+              {{ group.name }}
+            </button>
+          </FDropdown>
+        </div>
+
+        <label class="ui-field ui-span-3">
+          <span class="ui-label">{{
+            $t("studio.projects.form.statusLabel")
+          }}</span>
+          <FSelect
+            v-model="status"
+            :options="statusOptions"
+            :disabled="busy"
+            :invalid="!!validation && !nameError"
+          />
+        </label>
+
+        <label class="ui-field" :for="descriptionId">
+          <span class="ui-label">{{
+            $t("studio.projects.form.descLabel")
+          }}</span>
+          <textarea
+            :id="descriptionId"
+            v-model="description"
+            class="ui-textarea"
+            :disabled="busy"
+            rows="4"
+            :placeholder="$t('studio.projects.form.descPlaceholder')"
+          ></textarea>
+        </label>
+
+        <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
+        <p v-if="validation && !nameError" class="ui-error" role="alert">
+          {{ $t(validation) }}
+        </p>
       </div>
 
-      <label class="field">
-        <span>{{ $t("studio.projects.form.statusLabel") }}</span>
-        <FSelect
-          v-model="status"
-          :options="statusOptions"
-          :disabled="busy"
-          :invalid="!!validation && !nameError"
-        />
-      </label>
+      <footer class="ui-card-foot">
+        <div class="ui-foot-status">
+          <p class="ui-hint" role="status">
+            {{
+              $t(
+                busy
+                  ? "distribution.autosaveSaving"
+                  : dirty
+                    ? "distribution.unsavedChanges"
+                    : "distribution.projectUpToDate",
+              )
+            }}
+          </p>
+        </div>
+        <div class="ui-actions">
+          <button
+            v-if="dirty"
+            type="button"
+            class="ui-btn"
+            :disabled="busy"
+            @click="syncFromProject"
+          >
+            {{ $t("distribution.discardChanges") }}
+          </button>
+          <button
+            type="button"
+            class="ui-btn danger"
+            :disabled="busy"
+            @click="confirmDelete"
+          >
+            <FIcon name="Trash2" :size="13" aria-label="" />
+            {{ $t("studio.projects.delete") }}
+          </button>
+          <button
+            type="button"
+            class="ui-btn primary"
+            :disabled="busy || !dirty || !!validation"
+            @click="save"
+          >
+            {{
+              $t(
+                busy
+                  ? "distribution.autosaveSaving"
+                  : "distribution.saveProjectSettings",
+              )
+            }}
+          </button>
+        </div>
+      </footer>
+    </article>
 
-      <label class="field">
-        <span>{{ $t("studio.projects.form.descLabel") }}</span>
-        <textarea
-          v-model="description"
-          :disabled="busy"
-          rows="4"
-          :placeholder="$t('studio.projects.form.descPlaceholder')"
-        ></textarea>
-      </label>
-
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <p v-if="validation && !nameError" class="error" role="alert">
-        {{ $t(validation) }}
-      </p>
-      <p role="status">
-        {{
-          $t(
-            busy
-              ? "distribution.autosaveSaving"
-              : dirty
-                ? "distribution.unsavedChanges"
-                : "distribution.projectUpToDate",
-          )
-        }}
-      </p>
-
-      <div class="actions">
-        <button
-          class="primary"
-          type="button"
-          :disabled="busy || !dirty || !!validation"
-          @click="save"
-        >
-          {{
-            $t(
-              busy
-                ? "distribution.autosaveSaving"
-                : "distribution.saveProjectSettings",
-            )
-          }}
-        </button>
-        <button
-          v-if="dirty"
-          type="button"
-          :disabled="busy"
-          @click="syncFromProject"
-        >
-          {{ $t("distribution.discardChanges") }}
-        </button>
-        <button
-          class="danger"
-          type="button"
-          :disabled="busy"
-          @click="confirmDelete"
-        >
-          <FIcon name="Trash2" :size="13" aria-label="" />
-          {{ $t("studio.projects.delete") }}
-        </button>
-      </div>
-    </div>
-  </article>
-  <ProjectDistributionSettings :project="project.relPath" />
+    <ProjectDistributionSettings :project="project.relPath" />
+  </div>
 </template>
 
 <style scoped>
-.field small.error { color: var(--destructive, #f87171); }
-.field input[aria-invalid="true"] { border-color: var(--destructive, #f87171); }
-.settings-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  display: grid;
-  gap: 0;
-  max-width: 560px;
-  overflow: hidden;
-}
-.settings-head {
-  border-bottom: 1px solid var(--border);
-  display: grid;
-  gap: 4px;
-  padding: 16px 18px;
-}
-.settings-head h2 {
-  font-size: 15px;
-  font-weight: 650;
-  line-height: 1.3;
-  margin: 0;
-}
-.settings-head p {
-  color: var(--muted-foreground);
-  font-size: 12.5px;
-  line-height: 1.45;
-  margin: 0;
-}
-.settings-form {
+.settings-page {
   display: grid;
   gap: 16px;
-  padding: 16px 18px 18px;
-}
-.field {
-  display: grid;
-  gap: 6px;
   min-width: 0;
 }
-.field :deep(.f-dropdown-anchor),
-.field :deep(.f-select) {
-  width: 100%;
-}
-.field > span {
-  color: var(--muted-foreground);
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.field input,
-.field textarea,
-.select-trigger {
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--foreground);
-  font: inherit;
-  font-size: 13px;
-  min-height: 36px;
-  padding: 8px 10px;
-  width: 100%;
-}
-.field textarea {
-  line-height: 1.45;
-  min-height: 96px;
-  resize: vertical;
-}
-.field small {
-  color: var(--subtle-foreground);
-  font-size: 11px;
-}
-.select-trigger {
-  align-items: center;
-  cursor: pointer;
-  display: inline-flex;
-  gap: 8px;
-  justify-content: space-between;
-  text-align: start;
-}
+/* Dropdown menu items are teleported to <body>; FDropdown styles their chrome. */
 .menu-item {
   align-items: center;
   background: transparent;
@@ -394,41 +354,5 @@ function confirmDelete() {
 }
 .menu-item:hover {
   background: var(--surface-hover);
-}
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
-}
-.actions button {
-  align-items: center;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  display: inline-flex;
-  font: inherit;
-  font-size: 12.5px;
-  gap: 6px;
-  min-height: 34px;
-  padding: 0 12px;
-}
-.actions .primary {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-foreground, #fff);
-}
-.actions .danger {
-  background: transparent;
-  color: var(--destructive, #f87171);
-}
-.actions button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-.error {
-  color: var(--destructive, #f87171);
-  font-size: 12.5px;
-  margin: 0;
 }
 </style>

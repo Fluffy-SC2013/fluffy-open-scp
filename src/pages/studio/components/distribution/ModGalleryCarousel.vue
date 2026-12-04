@@ -83,149 +83,202 @@ function caption(language: string, value: string) {
     class="gallery"
     :aria-label="t('distribution.gallery', { count: images.length })"
   >
-    <div class="gallery-navigation">
-      <button
-        type="button"
-        :disabled="images.length < 2"
-        :aria-label="t('distribution.previousImage')"
-        @click="step(-1)"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m14 6-6 6 6 6" />
-        </svg>
-      </button>
-      <div
-        class="gallery-stage"
-        tabindex="0"
-        :aria-label="t('distribution.galleryImage', { index: index + 1 })"
-        @keydown="keyboard"
-      >
-        <img
-          v-if="previews[active.path]"
-          :src="previews[active.path]"
-          :alt="t('distribution.galleryImage', { index: index + 1 })"
-        />
+    <div class="gallery-main">
+      <div class="gallery-navigation">
+        <button
+          type="button"
+          :disabled="images.length < 2"
+          :aria-label="t('distribution.previousImage')"
+          @click="step(-1)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m14 6-6 6 6 6" />
+          </svg>
+        </button>
+        <div
+          class="gallery-stage"
+          tabindex="0"
+          :aria-label="t('distribution.galleryImage', { index: index + 1 })"
+          @keydown="keyboard"
+        >
+          <img
+            v-if="previews[active.path]"
+            :src="previews[active.path]"
+            :alt="t('distribution.galleryImage', { index: index + 1 })"
+          />
+        </div>
+        <button
+          type="button"
+          :disabled="images.length < 2"
+          :aria-label="t('distribution.nextImage')"
+          @click="step(1)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m10 6 6 6-6 6" />
+          </svg>
+        </button>
       </div>
-      <button
-        type="button"
-        :disabled="images.length < 2"
-        :aria-label="t('distribution.nextImage')"
-        @click="step(1)"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m10 6 6 6-6 6" />
-        </svg>
-      </button>
+      <p class="gallery-position" role="status" aria-live="polite">
+        {{
+          t("distribution.galleryPosition", {
+            index: index + 1,
+            count: images.length,
+          })
+        }}
+      </p>
     </div>
-    <p class="gallery-position" role="status" aria-live="polite">
-      {{
-        t("distribution.galleryPosition", {
-          index: index + 1,
-          count: images.length,
-        })
-      }}
-    </p>
-    <div v-if="images.length > 1" ref="thumbnails" class="gallery-thumbnails">
-      <button
-        v-for="(image, i) in images"
-        :key="image.path"
-        type="button"
-        :aria-label="t('distribution.showImage', { index: i + 1 })"
-        :aria-current="i === index ? 'true' : undefined"
-        @click="selected = image.path"
+    <div class="gallery-side">
+      <div v-if="images.length > 1" ref="thumbnails" class="gallery-thumbnails">
+        <button
+          v-for="(image, i) in images"
+          :key="image.path"
+          type="button"
+          :aria-label="t('distribution.showImage', { index: i + 1 })"
+          :aria-current="i === index ? 'true' : undefined"
+          @click="selected = image.path"
+        >
+          <img v-if="previews[image.path]" :src="previews[image.path]" alt="" />
+          <span v-else>{{ i + 1 }}</span>
+        </button>
+      </div>
+      <label
+        v-for="language in ['zh-CN', 'en-US']"
+        :key="`${active.path}-${language}`"
       >
-        <img v-if="previews[image.path]" :src="previews[image.path]" alt="" />
-        <span v-else>{{ i + 1 }}</span>
-      </button>
-    </div>
-    <label
-      v-for="language in ['zh-CN', 'en-US']"
-      :key="`${active.path}-${language}`"
-    >
-      <span>{{
-        t("distribution.caption", { language, index: index + 1 })
-      }}</span>
-      <input
-        type="text"
-        :value="active.caption?.[language] ?? ''"
-        @input="caption(language, ($event.target as HTMLInputElement).value)"
-      />
-    </label>
-    <div class="gallery-actions">
-      <button
-        type="button"
-        :disabled="index === 0"
-        :aria-label="t('distribution.moveImageUp', { index: index + 1 })"
-        @click="move(-1)"
-      >
-        {{ t("distribution.moveUp") }}
-      </button>
-      <button
-        type="button"
-        :disabled="index === images.length - 1"
-        :aria-label="t('distribution.moveImageDown', { index: index + 1 })"
-        @click="move(1)"
-      >
-        {{ t("distribution.moveDown") }}
-      </button>
-      <button
-        type="button"
-        :aria-label="t('distribution.removeImage', { index: index + 1 })"
-        @click="remove"
-      >
-        {{ t("distribution.remove") }}
-      </button>
+        <span class="ui-label">{{
+          t("distribution.caption", { language, index: index + 1 })
+        }}</span>
+        <input
+          class="ui-input"
+          type="text"
+          :value="active.caption?.[language] ?? ''"
+          @input="caption(language, ($event.target as HTMLInputElement).value)"
+        />
+      </label>
+      <div class="gallery-actions">
+        <button
+          type="button"
+          class="ui-btn sm"
+          :disabled="index === 0"
+          :aria-label="t('distribution.moveImageUp', { index: index + 1 })"
+          @click="move(-1)"
+        >
+          {{ t("distribution.moveUp") }}
+        </button>
+        <button
+          type="button"
+          class="ui-btn sm"
+          :disabled="index === images.length - 1"
+          :aria-label="t('distribution.moveImageDown', { index: index + 1 })"
+          @click="move(1)"
+        >
+          {{ t("distribution.moveDown") }}
+        </button>
+        <button
+          type="button"
+          class="ui-btn sm ghost"
+          :aria-label="t('distribution.removeImage', { index: index + 1 })"
+          @click="remove"
+        >
+          {{ t("distribution.remove") }}
+        </button>
+      </div>
     </div>
   </section>
 </template>
 <style scoped>
+/* Stacked by default; the owning gallery block is the query container. */
 .gallery {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+@container (min-width: 820px) {
+  .gallery {
+    gap: 8px 18px;
+    grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
+  }
+}
+.gallery-main {
+  align-content: start;
   display: grid;
   gap: 8px;
   min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
 }
 .gallery-navigation {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) 30px;
   align-items: center;
+  display: grid;
   gap: 6px;
+  grid-template-columns: 30px minmax(0, 1fr) 30px;
 }
 .gallery-stage {
   aspect-ratio: 16 / 9;
-  min-width: 0;
-  max-height: 220px;
-  display: grid;
-  place-items: center;
+  /* Fill the column; the ratio then follows the width up to the height cap. */
+  width: 100%;
   background: var(--background);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  display: grid;
+  max-height: 430px;
+  min-width: 0;
   overflow: hidden;
+  place-items: center;
+}
+.gallery-stage:focus-visible,
+.gallery-side :focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 .gallery-stage img {
-  width: 100%;
   height: 100%;
-  min-height: 0;
   object-fit: contain;
+  width: 100%;
 }
 .gallery-navigation button {
-  padding: 0;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  display: grid;
   height: 34px;
+  padding: 0;
+  place-items: center;
+  width: 30px;
+}
+.gallery-navigation button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--foreground);
+}
+.gallery-navigation button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 .gallery-navigation svg {
-  width: 16px;
-  height: 16px;
   fill: none;
+  height: 16px;
   stroke: currentColor;
   stroke-width: 1.7;
+  width: 16px;
 }
 .gallery-position {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   margin: 0;
   text-align: center;
-  font-size: 12px;
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
+}
+.gallery-side {
+  align-content: start;
+  background: color-mix(in srgb, var(--background) 22%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
 }
 .gallery-thumbnails {
   display: flex;
@@ -234,8 +287,14 @@ function caption(language: string, value: string) {
   padding: 3px;
 }
 .gallery-thumbnails button {
-  flex: 0 0 48px;
-  height: 34px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  flex: 0 0 56px;
+  font-size: 11px;
+  height: 38px;
   padding: 2px;
 }
 .gallery-thumbnails button[aria-current="true"] {
@@ -243,49 +302,20 @@ function caption(language: string, value: string) {
   box-shadow: 0 0 0 1px var(--primary);
 }
 .gallery-thumbnails img {
-  width: 100%;
+  border-radius: 2px;
+  display: block;
   height: 100%;
   object-fit: cover;
-  border-radius: 2px;
-}
-.gallery label {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
-}
-.gallery input,
-.gallery button {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--background);
-  color: var(--foreground);
-  font: inherit;
-}
-.gallery input {
   width: 100%;
-  min-width: 0;
-  padding: 7px 10px;
 }
-.gallery button {
-  cursor: pointer;
+.gallery-side label {
+  display: grid;
   font-size: 12px;
+  gap: 5px;
 }
 .gallery-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-.gallery-actions button {
-  padding: 7px 10px;
-}
-.gallery button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.gallery button:focus-visible,
-.gallery input:focus-visible,
-.gallery-stage:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
 }
 </style>
