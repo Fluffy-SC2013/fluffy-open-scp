@@ -1,0 +1,32 @@
+{
+  "date": "2026-12-04",
+  "source_commit": "d4939b4f13b7797ccf1a996c42b8403e51c73c3e",
+  "source_ci": "https://github.com/Fluffy-SC2013/fluffy-open-scp/actions/runs/47356406322",
+  "windows_ci": "passed including i686 native scan and consumer",
+  "ubuntu_ci": "passed",
+  "packages": [
+    {
+      "name": "sc-launch",
+      "version": "0.1.2",
+      "sha256": "c30caa222cf700e3cc53a156ef260eb291567672eef950d24c68100c2276b4ee",
+      "url": "https://crates.io/crates/sc-launch/0.1.2"
+    },
+    {
+      "name": "openscp-sdk",
+      "version": "0.2.1",
+      "sha256": "b81efc3a67e39368aa3e104abbce11cbcde73b7b0fb38243d820d76443cfe1c8",
+      "url": "https://crates.io/crates/openscp-sdk/0.2.1"
+    }
+  ],
+  "root_cause": "Hardcoded five-second deadline included PowerShell/CIM cold startup and timed out on Windows CI.",
+  "fix": "30-second production default; configurable positive deadline up to 60 seconds; native helper cleanup on timeout remains tested.",
+  "registry_consumers": {
+    "windows_x64": {
+      "passed": 5
+    },
+    "windows_i686": {
+      "passed": 5
+    },
+    "checksum_and_clean_source_commit_match": true
+  }
+}
