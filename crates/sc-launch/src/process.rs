@@ -7,6 +7,10 @@ use std::{
     time::Duration,
 };
 
+/// Includes Windows PowerShell and CIM cold-start time. Hosts may opt into a
+/// shorter deadline; a timeout is an error, never evidence that the game exited.
+pub const DEFAULT_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProcessCandidate {
     pub pid: u32,
@@ -46,6 +50,7 @@ pub struct ProcessSnapshot {
 
 pub struct ProcessScanner {
     executable: PathBuf,
+    timeout: Duration,
 }
 fn path_key(path: &Path) -> String {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
@@ -60,7 +65,21 @@ impl ProcessScanner {
         let plan = LaunchPlan::direct(executable, Target::MainMenu, Options::default())?;
         Ok(Self {
             executable: plan.executable().to_owned(),
+            timeout: DEFAULT_SCAN_TIMEOUT,
         })
+    }
+    /// Bounds one complete enumeration, including helper startup (1 ns..=60 s).
+    /// Run scans off the host's UI thread and avoid overlapping polls.
+    pub fn with_timeout(mut self, timeout: Duration) -> Result<Self, Error> {
+        if timeout.is_zero() || timeout > Duration::from_secs(60) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "scan timeout must be greater than zero and at most 60 seconds",
+            )
+            .into());
+        }
+        self.timeout = timeout;
+        Ok(self)
     }
     /// Candidates must come from a SimCity.exe-only enumeration. Public for
     /// host adapters and deterministic tests; scan() supplies the Windows source.
@@ -110,22 +129,22 @@ impl ProcessScanner {
         if cfg!(windows) && !self.executable.is_file() {
             return Err(Error::MissingExecutable(self.executable.clone()));
         }
-        scan_candidates().map(|c| self.classify(&c))
+        scan_candidates(self.timeout).map(|c| self.classify(&c))
     }
 }
 
 #[cfg(not(windows))]
-fn scan_candidates() -> Result<Vec<ProcessCandidate>, Error> {
+fn scan_candidates(_timeout: Duration) -> Result<Vec<ProcessCandidate>, Error> {
     Err(Error::UnsupportedHost)
 }
 
 #[cfg(windows)]
-fn scan_candidates() -> Result<Vec<ProcessCandidate>, Error> {
-    scan_named_candidates("SimCity.exe")
+fn scan_candidates(timeout: Duration) -> Result<Vec<ProcessCandidate>, Error> {
+    scan_named_candidates("SimCity.exe", timeout)
 }
 
 #[cfg(windows)]
-fn scan_named_candidates(name: &str) -> Result<Vec<ProcessCandidate>, Error> {
+fn scan_named_candidates(name: &str, timeout: Duration) -> Result<Vec<ProcessCandidate>, Error> {
     use std::{
         io,
         os::windows::process::CommandExt,
@@ -161,7 +180,7 @@ fn scan_named_candidates(name: &str) -> Result<Vec<ProcessCandidate>, Error> {
         .spawn()?;
     let start = Instant::now();
     while child.try_wait()?.is_none() {
-        if start.elapsed() >= Duration::from_secs(5) {
+        if start.elapsed() >= timeout {
             let _ = child.kill();
             let _ = child.wait();
             return Err(
@@ -196,19 +215,31 @@ mod native_tests {
     fn cim_reads_real_current_process_identity_without_starting_a_game() {
         let exe = std::env::current_exe().unwrap();
         let name = exe.file_name().unwrap().to_str().unwrap();
-        let first = scan_named_candidates(name).unwrap();
+        let first = scan_named_candidates(name, DEFAULT_SCAN_TIMEOUT).unwrap();
         let first = first.iter().find(|p| p.pid == std::process::id()).unwrap();
         assert_eq!(path_key(first.executable.as_ref().unwrap()), path_key(&exe));
         assert!(first.started_unix_ms.unwrap() > 0);
-        let second = scan_named_candidates(name).unwrap();
+        let second = scan_named_candidates(name, DEFAULT_SCAN_TIMEOUT).unwrap();
         let second = second.iter().find(|p| p.pid == std::process::id()).unwrap();
         assert_eq!(first.started_unix_ms, second.started_unix_ms);
         assert!(
-            scan_named_candidates("OpenSCP-nonexistent-process-2741.exe")
+            scan_named_candidates("OpenSCP-nonexistent-process-2741.exe", DEFAULT_SCAN_TIMEOUT)
                 .unwrap()
                 .is_empty()
         );
-        assert!(scan_named_candidates("bad'name").is_err());
+        assert!(scan_named_candidates("bad'name", DEFAULT_SCAN_TIMEOUT).is_err());
+    }
+    #[test]
+    fn deadline_kills_the_helper_and_preserves_timeout_error() {
+        let error = scan_named_candidates(
+            "OpenSCP-nonexistent-process-2741.exe",
+            Duration::from_nanos(1),
+        )
+        .unwrap_err();
+        match error {
+            Error::Io(source) => assert_eq!(source.kind(), std::io::ErrorKind::TimedOut),
+            other => panic!("expected timeout, got {other}"),
+        }
     }
 }
 

@@ -2443,7 +2443,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openscp-sdk"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "rw4 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -3026,7 +3026,7 @@ checksum = "70531f02a7685f14b84f771675313c7cb4100f2fc976c5844aa29120fcbd79ad"
 
 [[package]]
 name = "sc-launch"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",

@@ -5,12 +5,12 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-SDK 独立为 0.2.0，通过 crates.io 提供；消费者应提交自己的 Cargo.lock。
+SDK 独立为 0.2.1，通过 crates.io 提供；消费者应提交自己的 Cargo.lock。
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml
 [dependencies]
-openscp-sdk = "0.2.0"
+openscp-sdk = "0.2.1"
 ```
 
 ```rust,no_run

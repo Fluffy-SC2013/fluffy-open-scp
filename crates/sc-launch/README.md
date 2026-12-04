@@ -46,12 +46,18 @@ ASCII case. It does not identify arbitrary hard-link aliases as the same install
 
 States are Running, NotRunning and Unknown. Unreadable paths/creation times remain
 unresolved candidates; an empty successful enumeration means NotRunning. CIM,
-permission, parse and five-second timeout failures return Error, never NotRunning.
+permission, parse and timeout failures return Error, never NotRunning.
 An absent configured executable returns MissingExecutable instead of a false stop.
 The fixed helper script receives no executable path interpolation, runs hidden,
 and has no persistent service, background polling or game-start side effects.
 PowerShell/CIM must be available; scanner errors retain the launch.io code and
 underlying I/O source. Non-Windows hosts return UnsupportedHost.
+
+The default deadline is 30 seconds, including PowerShell/CIM cold startup.
+`scanner.with_timeout(Duration::from_secs(5))?` lets hosts choose a shorter bound;
+allowed deadlines are greater than zero and at most 60 seconds. Run scanning on
+a worker thread/task, with no overlapping scans. A cold-start timeout is a scan
+failure, not evidence that the game stopped; pass it to the timer as None.
 
 `GameProcess::runtime_at(epoch_ms)` gives OS lifetime including menus, pause and
 background time. It is not active simulation time or a claim of launcher origin.

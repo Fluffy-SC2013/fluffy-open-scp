@@ -9,6 +9,17 @@ fn scanner() -> ProcessScanner {
     )
     .unwrap()
 }
+
+#[test]
+fn scan_deadline_is_configurable_and_rejects_unbounded_values() {
+    assert_eq!(
+        sc_launch::process::DEFAULT_SCAN_TIMEOUT,
+        Duration::from_secs(30)
+    );
+    assert!(scanner().with_timeout(Duration::from_secs(5)).is_ok());
+    assert!(scanner().with_timeout(Duration::ZERO).is_err());
+    assert!(scanner().with_timeout(Duration::from_secs(61)).is_err());
+}
 fn candidate(pid: u32, start: u64) -> ProcessCandidate {
     ProcessCandidate {
         pid,

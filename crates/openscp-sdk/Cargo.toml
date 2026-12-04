@@ -2,7 +2,7 @@
 name = "openscp-sdk"
 description = "Host-independent Rust SDK for SimCity package and resource formats"
 edition.workspace = true
-version = "0.2.0"
+version = "0.2.1"
 license.workspace = true
 readme = "README.md"
 publish = ["crates-io"]
@@ -29,7 +29,7 @@ thiserror.workspace = true
 scmod = { version = "=0.1.0", optional = true }
 sc-protocol = { path = "../sc-protocol", version = "=0.1.0", optional = true }
 sc-save = { path = "../sc-save", version = "=0.2.0", optional = true }
-sc-launch = { path = "../sc-launch", version = "=0.1.1", optional = true }
+sc-launch = { path = "../sc-launch", version = "=0.1.2", optional = true }
 
 [[example]]
 name = "inspect_package"

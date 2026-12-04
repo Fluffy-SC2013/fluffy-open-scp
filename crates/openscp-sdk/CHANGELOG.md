@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 — 2026-12-04
+
+- Fix Windows process enumeration cold-start timeouts: default 30 seconds with an explicit host-configurable deadline.
+- Preserve timeout errors and helper cleanup; add native timeout regression coverage and i686 CI checks.
+- Population, resources, clock, installer and accounting semantics remain as in 0.2.0.
+
+
 ## 0.2.0 — 2026-12-04
 
 - Correct city-card population using the retail display curve; preserve raw residential counts separately.

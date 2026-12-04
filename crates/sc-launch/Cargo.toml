@@ -1,6 +1,6 @@
 [package]
 name = "sc-launch"
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 license.workspace = true
 description = "Explicit, shell-free SimCity launch plans and process startup"
