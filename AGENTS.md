@@ -44,6 +44,8 @@ Use `ctx import` to preview existing agent memories, and `ctx import --apply` to
 - 回归闸门（2026-11-24）只用于用户点名的“大改动”；小改动、重新部署、合并别人已测过的 PR
   不跑全量套件，只跑与改动直接相关的检查。
 - 汇报从简：做了什么、哈希、用户接下来验证什么，三五句以内。
+- 自测通过即提交（2026-12-04）：做完且与改动直接相关的检查通过后，直接 `git commit`，不要
+  等用户通知，也不要只汇报“未提交”。按逻辑拆分提交；只提交不推送，推送仍需用户明确要求。
 
 ## SQLite startup stability (user directive, 2026-11-22)
 Database location, startup migration and permissions are a frozen boundary;
