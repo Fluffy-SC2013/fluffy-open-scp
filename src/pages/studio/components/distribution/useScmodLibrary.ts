@@ -13,7 +13,14 @@ export interface ScmodCandidate {
   preview?: ScmodPreview;
   error?: string;
   installed?: boolean;
+  /** Set by the user; only archives declaring save-family members carry it. */
+  saveDirectory?: string;
 }
+/** Save-bearing archives import into a save root the user names for this install. */
+export const requiresSaveDirectory = (candidate: ScmodCandidate) =>
+  !!candidate.preview?.manifest.files.some(
+    (file) => file.target === "save-family",
+  );
 export const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 export const scmodError = (cause: unknown) =>
   cause && typeof cause === "object" && "message" in cause
@@ -27,6 +34,8 @@ export function useScmodLibrary() {
   const installing = shallowRef("");
   const error = shallowRef("");
   const candidates = shallowRef<ScmodCandidate[]>([]);
+  /** Reused for the remaining save-bearing candidates of this session. */
+  const saveRoot = shallowRef("");
   let disposed = false;
   let generation = 0;
   let refreshSequence = 0;
@@ -83,7 +92,15 @@ export function useScmodLibrary() {
         const preview = await distributionApi.inspect(path);
         if (disposed || generation !== ticket) return;
         candidates.value = candidates.value.map((item) =>
-          item.path === path ? { path, preview } : item,
+          item.path === path
+            ? {
+                path,
+                preview,
+                ...(saveRoot.value && requiresSaveDirectory({ path, preview })
+                  ? { saveDirectory: saveRoot.value }
+                  : {}),
+              }
+            : item,
         );
       } catch (cause) {
         if (disposed || generation !== ticket) return;
@@ -119,22 +136,47 @@ export function useScmodLibrary() {
       error.value = scmodError(cause);
     }
   }
+  function setSaveDirectory(path: string, value: string) {
+    candidates.value = candidates.value.map((item) =>
+      item.path === path ? { ...item, saveDirectory: value } : item,
+    );
+    if (value.trim()) saveRoot.value = value;
+  }
+  async function pickSaveDirectory(path: string, title: string) {
+    try {
+      const selected = await tauriApi.workspace.pickDirectory(title);
+      if (selected) setSaveDirectory(path, selected);
+    } catch (cause) {
+      error.value = scmodError(cause);
+    }
+  }
   async function install(candidate: ScmodCandidate) {
+    const carriesSaves = requiresSaveDirectory(candidate);
+    const saveDirectory = candidate.saveDirectory?.trim();
     if (
       !candidate.preview ||
       installing.value ||
       checking.value ||
-      !library.value?.directory
+      !library.value?.directory ||
+      (carriesSaves && !saveDirectory)
     )
       return false;
     installing.value = candidate.path;
     error.value = "";
     try {
-      await distributionApi.installFile(
-        candidate.preview.path,
-        candidate.preview.sha256,
-        library.value.directory,
-      );
+      if (carriesSaves && saveDirectory)
+        await distributionApi.installFile(
+          candidate.preview.path,
+          candidate.preview.sha256,
+          library.value.directory,
+          saveDirectory,
+        );
+      else
+        await distributionApi.installFile(
+          candidate.preview.path,
+          candidate.preview.sha256,
+          library.value.directory,
+        );
       if (!disposed) {
         candidates.value = candidates.value.map((item) =>
           item.path === candidate.path ? { ...item, installed: true } : item,
@@ -173,6 +215,8 @@ export function useScmodLibrary() {
     acceptPaths,
     pickFiles,
     pickFolder,
+    setSaveDirectory,
+    pickSaveDirectory,
     install,
   };
 }

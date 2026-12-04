@@ -13,8 +13,10 @@ mod library;
 mod map_runtime;
 mod map_ui;
 mod publish;
+mod standalone;
 pub(crate) mod presentation;
 mod artifacts;
+pub(crate) mod convert;
 pub(crate) mod cleanup;
 #[cfg(test)]
 mod tests;
@@ -296,6 +298,7 @@ pub async fn distribution_install_file(
     path: String,
     expected_sha256: String,
     expected_directory: String,
+    save_directory: Option<String>,
 ) -> Result<Value, CommandError> {
     let directory = state
         .store
@@ -313,12 +316,12 @@ pub async fn distribution_install_file(
         }
         fs::create_dir_all(&root).map_err(error)?;
         let source = library::source_path(Path::new(&path))?;
-        install::install_archive(
+        standalone::install(
             &root,
             &directory,
             &source,
             &expected_sha256,
-            None,
+            save_directory.as_deref(),
             crate::game_launch::verify_scmod_install,
         )
     })

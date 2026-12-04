@@ -53,21 +53,64 @@ export interface ModPresentation {
   avatar: string | null;
   gallery: GalleryImage[];
 }
+/** A legacy community file accepted for SCMOD conversion. */
+export interface LegacySource {
+  path: string;
+  name: string;
+  kind: "package" | "egb";
+  sha256: string;
+  size: number;
+}
+export interface ConvertRequest {
+  sources: string[];
+  id: string;
+  version: string;
+  name: Record<string, string>;
+  description: Record<string, string>;
+  authors: string[];
+  kind: string;
+  avatar: string | null;
+  gallery: GalleryImage[];
+  destination: string;
+}
+export interface ConvertResult {
+  path: string;
+  sha256: string;
+  size: number;
+  fileCount: number;
+}
 export const distributionApi = {
   library: () => command<ScmodLibrary>("distribution_library"),
   inspect: (path: string) =>
     command<ScmodPreview>("distribution_inspect_file", { path }),
   scanFolder: (path: string) =>
     command<string[]>("distribution_scan_folder", { path }),
+  /** Archives declaring save-family members need a save root for this install. */
   installFile: (
     path: string,
     expectedSha256: string,
     expectedDirectory: string,
+    saveDirectory?: string,
   ) =>
     command<{ directory: string; installed: string[]; archive: string }>(
       "distribution_install_file",
-      { path, expectedSha256, expectedDirectory },
+      {
+        path,
+        expectedSha256,
+        expectedDirectory,
+        ...(saveDirectory ? { saveDirectory } : {}),
+      },
     ),
+  convertInspect: (path: string) =>
+    command<LegacySource>("distribution_convert_inspect", { path }),
+  convertScan: (path: string) =>
+    command<string[]>("distribution_convert_scan", { path }),
+  convertImage: (path: string) =>
+    command<{ path: string; data: string }>("distribution_convert_image", {
+      path,
+    }),
+  convertBuild: (request: ConvertRequest) =>
+    command<ConvertResult>("distribution_convert_build", { request }),
   status: (project: string) =>
     command<DistributionStatus>("distribution_status", { project }),
   save: (request: {

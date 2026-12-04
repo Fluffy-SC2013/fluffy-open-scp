@@ -10,6 +10,10 @@ const mocks = vi.hoisted(() => ({
   inspect: vi.fn(),
   scanFolder: vi.fn(),
   installFile: vi.fn(),
+  convertInspect: vi.fn(),
+  convertScan: vi.fn(),
+  convertImage: vi.fn(),
+  convertBuild: vi.fn(),
   open: vi.fn(),
   pick: vi.fn(),
   stop: vi.fn(),
@@ -78,6 +82,19 @@ const preview = {
   manifest,
   packageCount: 1,
 };
+const legacy = {
+  path: "D:/mods/legacy-mod.package",
+  name: "legacy-mod.package",
+  kind: "package",
+  sha256: "c".repeat(64),
+  size: 2048,
+};
+const converted = {
+  path: "D:/mods/OpenSCP_x.scmod",
+  sha256: "d".repeat(64),
+  size: 1000,
+  fileCount: 2,
+};
 const setup = () =>
   createI18n({
     legacy: false,
@@ -110,6 +127,8 @@ describe("native SCMOD management card", () => {
     mocks.open.mockResolvedValue([preview.path]);
     mocks.pick.mockResolvedValue("D:/mods");
     mocks.scanFolder.mockResolvedValue([preview.path]);
+    mocks.convertInspect.mockResolvedValue(legacy);
+    mocks.convertBuild.mockResolvedValue(converted);
     vi.spyOn(window, "confirm").mockReturnValue(true);
   });
   afterEach(() => {
@@ -136,7 +155,9 @@ describe("native SCMOD management card", () => {
     expect(mocks.stop).toHaveBeenCalled();
   });
   it("localizes map runtime failures and updates them when the language changes", async () => {
-    mocks.library.mockRejectedValueOnce({ message: "mapEditor.runtimeUnsupported" });
+    mocks.library.mockRejectedValueOnce({
+      message: "mapEditor.runtimeUnsupported",
+    });
     const { wrapper, i18n } = render();
     await flushPromises();
     expect(wrapper.text()).toContain(mapEditorZh.runtimeUnsupported);
@@ -259,6 +280,166 @@ describe("native SCMOD management card", () => {
     expect(wrapper.text()).toContain("版本未知");
     expect(wrapper.text()).toContain("文件缺失");
     expect(wrapper.get(".mod-details").text()).toContain("历史安装记录");
+    wrapper.unmount();
+  });
+  it("packages dropped legacy files into one SCMOD from user-supplied metadata", async () => {
+    const { wrapper } = render();
+    await flushPromises();
+    await wrapper
+      .get('[role="tab"][aria-controls$="-convert"]')
+      .trigger("click");
+    expect(mocks.library).toHaveBeenCalledTimes(1);
+    await wrapper.get(".ui-dropzone").trigger("drop", {
+      dataTransfer: {
+        files: [{ path: legacy.path }, { path: "D:/mods/notes.txt" }],
+      },
+    });
+    await flushPromises();
+    expect(mocks.convertInspect).toHaveBeenCalledTimes(1);
+    expect(wrapper.get(".candidate-list, .ui-file-list").text()).toContain(
+      "不支持的文件类型",
+    );
+    await wrapper.get(".convert-submit").trigger("click");
+    await flushPromises();
+    expect(mocks.convertBuild).toHaveBeenCalledWith({
+      sources: [legacy.path],
+      id: "org.openscp.legacy.legacy-mod",
+      version: "1.0.0",
+      name: { "zh-CN": "legacy-mod", "en-US": "legacy-mod" },
+      description: {},
+      authors: [],
+      kind: "building",
+      avatar: null,
+      gallery: [],
+      destination: "",
+    });
+    expect(mocks.installFile).not.toHaveBeenCalled();
+    expect(mocks.success).toHaveBeenCalledWith(
+      expect.stringContaining("OpenSCP_x.scmod"),
+    );
+    wrapper.unmount();
+  });
+  it("blocks an invalid mod ID and translates backend conversion failures", async () => {
+    const { wrapper, i18n } = render();
+    await flushPromises();
+    await wrapper
+      .get('[role="tab"][aria-controls$="-convert"]')
+      .trigger("click");
+    await wrapper
+      .get(".ui-dropzone")
+      .trigger("drop", { dataTransfer: { files: [{ path: legacy.path }] } });
+    await flushPromises();
+    const id = wrapper
+      .findAll("input")
+      .find(
+        (input) =>
+          input.element.id &&
+          input.attributes("spellcheck") === "false" &&
+          (input.element as HTMLInputElement).value ===
+            "org.openscp.legacy.legacy-mod",
+      )!;
+    await id.setValue("No Dots");
+    expect(wrapper.get(".convert-submit").attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("模组 ID 须为小写字母开头的点分段");
+    await id.setValue("org.example.legacy");
+    mocks.convertBuild.mockRejectedValueOnce({
+      message: "convert.invalidPackage broken.package",
+    });
+    await wrapper.get(".convert-submit").trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain(
+      "不是有效的 DBPF package",
+    );
+    i18n.global.locale.value = "en-US";
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain(
+      "Not a valid DBPF package",
+    );
+    expect(wrapper.text()).toContain("Convert legacy mods");
+    wrapper.unmount();
+  });
+  it("asks for a save root before installing an archive that carries saves", async () => {
+    const save = {
+      ...preview,
+      packageCount: 0,
+      manifest: {
+        ...manifest,
+        content_kinds: ["save"],
+        files: [
+          {
+            path: "payload/saves/export/City.egb",
+            size: 9,
+            sha256: "c".repeat(64),
+            target: "save-family",
+          },
+        ],
+      },
+    };
+    mocks.inspect.mockResolvedValue(save);
+    mocks.pick.mockResolvedValue("D:/Documents/SimCity/Games");
+    const { wrapper, i18n } = render();
+    await flushPromises();
+    await wrapper
+      .get(".import-zone")
+      .trigger("drop", { dataTransfer: { files: [{ path: save.path }] } });
+    await flushPromises();
+    const row = wrapper.get(".candidate-list li");
+    const install = () => row.get(".install-button");
+    expect(row.get(".candidate-save").text()).toContain("存档安装目录");
+    expect(row.text()).toContain("1 个存档文件");
+    expect(install().attributes("disabled")).toBeDefined();
+    expect(mocks.installFile).not.toHaveBeenCalled();
+    await row
+      .findAll("button")
+      .find((button) => button.text() === "选择存档目录")!
+      .trigger("click");
+    await flushPromises();
+    expect(mocks.pick).toHaveBeenCalledWith("选择存档目录");
+    expect(
+      (row.get(".candidate-save input").element as HTMLInputElement).value,
+    ).toBe("D:/Documents/SimCity/Games");
+    expect(install().attributes("disabled")).toBeUndefined();
+    i18n.global.locale.value = "en-US";
+    await flushPromises();
+    expect(row.get(".candidate-save").text()).toContain("Save destination");
+    await install().trigger("click");
+    await flushPromises();
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Saves import into: D:/Documents/SimCity/Games"),
+    );
+    expect(mocks.installFile).toHaveBeenCalledWith(
+      save.path,
+      save.sha256,
+      record.directory,
+      "D:/Documents/SimCity/Games",
+    );
+    wrapper.unmount();
+  });
+  it("tells the user that packaged saves need a save root when installed", async () => {
+    const city = {
+      ...legacy,
+      path: "D:/mods/City.egb",
+      name: "City.egb",
+      kind: "egb",
+    };
+    mocks.convertInspect.mockImplementation(async (path: string) =>
+      path.endsWith(".egb") ? city : legacy,
+    );
+    const { wrapper } = render();
+    await flushPromises();
+    await wrapper
+      .get('[role="tab"][aria-controls$="-convert"]')
+      .trigger("click");
+    await wrapper.get(".ui-dropzone").trigger("drop", {
+      dataTransfer: { files: [{ path: legacy.path }, { path: city.path }] },
+    });
+    await flushPromises();
+    expect(wrapper.get(".convert-save-note").text()).toContain("包含存档文件");
+    await wrapper.get(".convert-submit").trigger("click");
+    await flushPromises();
+    expect(mocks.convertBuild).toHaveBeenCalledWith(
+      expect.objectContaining({ sources: [legacy.path, city.path] }),
+    );
     wrapper.unmount();
   });
   it("blocks cancellation and an unconfigured game directory", async () => {
