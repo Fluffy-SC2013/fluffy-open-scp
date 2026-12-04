@@ -10,8 +10,8 @@ it('keeps native live tourist counts and reads configured capacity without the r
     TouristW3: ['connectedUnits', 'host', 'binAmount', 3],
   };
   const update = vi.fn();
-  const native = {
-    updateQueries: (_unit: string) => ({ ...counts, shoppers: ['retail'], openShoppers: ['retail-open'] }),
+  const native: { updateQueries: (unit: string) => Record<string, unknown[]>; update: typeof update } = {
+    updateQueries: () => ({ ...counts, shoppers: ['retail'], openShoppers: ['retail-open'] }),
     update,
   };
   const items: Record<string, typeof native> = { OpenSCPPanel_tourists: native };

@@ -227,6 +227,62 @@ describe("BehaviorLeafSheet", () => {
     }
   });
 
+  it("picks hotel wealth from a dropdown that stays inside the modal sheet", async () => {
+    i18n.global.locale.value = "en-US";
+    const wrapper = mount(BehaviorLeafSheet, {
+      attachTo: document.body,
+      global: { plugins: [i18n] },
+      props: {
+        node: { ...node, id: "leaf-hotel-1", position: [0, 0] },
+        params: { type: "hotel", wealth: 2 },
+        labelKey: "studio.assetWorkbench.logicNode.leafHotel",
+        trigger: null,
+      },
+    });
+    const panel = () => document.querySelector<HTMLElement>(".f-dropdown-panel");
+    try {
+      // Reka arms its outside-pointerdown listener on the next macrotask.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const trigger = dialog.querySelector<HTMLButtonElement>("button.f-select")!;
+      expect(trigger.textContent?.trim()).toBe("Medium wealth");
+
+      trigger.click();
+      await nextTick();
+      expect(panel()?.getAttribute("role")).toBe("menu");
+      expect(dialog.contains(panel())).toBe(true);
+      expect(panel()?.parentElement).not.toBe(document.body);
+
+      // Esc closes only the dropdown, not the sheet.
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await nextTick();
+      expect(panel()).toBeNull();
+      expect(wrapper.emitted("close")).toBeUndefined();
+
+      trigger.click();
+      await nextTick();
+      const high = [...panel()!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+        .find((option) => option.textContent?.trim() === "High wealth")!;
+      high.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      high.click();
+      await nextTick();
+      expect(panel()).toBeNull();
+      expect(trigger.textContent?.trim()).toBe("High wealth");
+      expect(wrapper.emitted("close")).toBeUndefined();
+
+      dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+      expect(wrapper.emitted("apply")).toEqual([[{ type: "hotel", wealth: 3 }]]);
+      expect(wrapper.emitted("close")).toBeUndefined();
+
+      // Control: with no dropdown open, Esc still dismisses the sheet.
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await nextTick();
+      expect(wrapper.emitted("close")).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("edits the Copan resident capacity and translates the active control", async () => {
     i18n.global.locale.value = "zh-CN";
     const wrapper = mount(BehaviorLeafSheet, {

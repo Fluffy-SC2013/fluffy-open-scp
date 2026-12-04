@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useId } from "vue";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import ShiftScheduleSlider from "./ShiftScheduleSlider.vue";
@@ -10,6 +10,7 @@ import UtilityConsumerFields from "./UtilityConsumerFields.vue";
 import type { ResidenceParams } from "./residenceBehavior";
 import { COMMERCIAL_FIELDS, COMMERCIAL_SHOPPER_FIELDS, MIXED_COMMERCIAL, commercialValues, type CommercialParams } from "./commercialBehavior";
 import { Switch } from "@/components/ui/switch";
+import FSelect from "@/components/ui/FSelect.vue";
 import {
   LOGIC_NODE_SPECS,
   CASINO_DEFAULTS,
@@ -63,8 +64,13 @@ function editOptionalNumber(field: string, event: Event): void {
 }
 const hotelParams = computed(() => props.params as HotelParams);
 const controlNetParams = computed(() => props.params as ControlNetParams);
-function updateHotelWealth(event: Event): void {
-  emit("update-params", { wealth: Number((event.target as HTMLSelectElement).value) });
+const hotelWealthId = useId();
+const hotelWealthOptions = computed(() => [1, 2, 3].map((tier) => ({
+  value: String(tier),
+  label: t(`studio.assetWorkbench.behaviorSheet.hotelWealthTier${tier}`),
+})));
+function updateHotelWealth(value: string): void {
+  emit("update-params", { wealth: Number(value) });
 }
 const commercialParams = computed(() => props.params as CommercialParams);
 const retailValues = computed(() => commercialValues(commercialParams.value));
@@ -421,20 +427,30 @@ const leafOptions = computed(() =>
       <template v-else-if="leafType === 'controlnet'">
         <label v-for="field in CONTROLNET_FIELDS" :key="field.key" class="logic-field">
           <span>{{ t(`studio.assetWorkbench.behaviorSheet.controlnetFields.${field.key}`) }}</span>
-          <input type="number" min="0" :max="field.max" step="1"
-            :value="controlNetParams[field.key] ?? ''" :placeholder="String(field.default)"
-            :disabled="disabled" @input="editOptionalNumber(field.key, $event)" />
+          <input
+            type="number"
+            min="0"
+            :max="field.max"
+            step="1"
+            :value="controlNetParams[field.key] ?? ''"
+            :placeholder="String(field.default)"
+            :disabled="disabled"
+            @input="editOptionalNumber(field.key, $event)"
+          />
         </label>
       </template>
       <template v-else-if="leafType === 'hotel'">
-        <label class="logic-field">
-          <span>{{ t("studio.assetWorkbench.behaviorSheet.hotelWealth") }}</span>
-          <select :value="hotelParams.wealth ?? 2" :disabled="disabled" @change="updateHotelWealth">
-            <option v-for="tier in [1, 2, 3]" :key="tier" :value="tier">
-              {{ t(`studio.assetWorkbench.behaviorSheet.hotelWealthTier${tier}`) }}
-            </option>
-          </select>
-        </label>
+        <div class="logic-field">
+          <label :for="hotelWealthId">{{ t("studio.assetWorkbench.behaviorSheet.hotelWealth") }}</label>
+          <FSelect
+            :id="hotelWealthId"
+            class="logic-select"
+            :model-value="String(hotelParams.wealth ?? 2)"
+            :disabled="disabled"
+            :options="hotelWealthOptions"
+            @update:model-value="updateHotelWealth"
+          />
+        </div>
       <label class="logic-field">
         <span>{{ t("studio.assetWorkbench.behaviorSheet.hotelRoomCount") }}</span>
         <input
@@ -557,7 +573,8 @@ const leafOptions = computed(() =>
   gap: 6px;
   grid-template-columns: 112px minmax(0, 1fr);
 }
-.logic-field > span {
+.logic-field > span,
+.logic-field > label {
   color: var(--flow-text-dim, #9b9b9b);
 }
 .logic-field input {
