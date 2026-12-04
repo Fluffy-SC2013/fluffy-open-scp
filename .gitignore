@@ -62,7 +62,8 @@ __pycache__/
 /src-tauri/resources/blender/ny_facade/
 
 # Rust Blend 导入使用的本地图集数据（打包资源）
-/src-tauri/resources/blend-atlas/
+/src-tauri/resources/blend-atlas/*
+!/src-tauri/resources/blend-atlas/.gitkeep
 
 # tools/ 是本地临时工作区（迁移工具运行时、流水线脚本等），不入库 2026-11-08
 tools/

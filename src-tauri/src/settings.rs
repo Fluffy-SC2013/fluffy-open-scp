@@ -9,7 +9,29 @@ use tauri::State;
 
 use crate::activity::{AppState, CommandError};
 
+#[cfg(windows)]
 pub const DEFAULT_GAME_DATA_PATH: &str = r"C:\Games\SimCity\SimCityData";
+#[cfg(not(windows))]
+pub const DEFAULT_GAME_DATA_PATH: &str = "Games/SimCity/SimCityData";
+
+fn default_game_data_candidates() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        vec![PathBuf::from(DEFAULT_GAME_DATA_PATH)]
+    }
+    #[cfg(not(windows))]
+    {
+        let mut candidates = Vec::new();
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            candidates.push(home.join(".steam/steam/steamapps/common/SimCity/SimCityData"));
+            candidates.push(home.join(".wine/drive_c/Games/SimCity/SimCityData"));
+            candidates.push(home.join("Games/SimCity/SimCityData"));
+        } else {
+            candidates.push(PathBuf::from(DEFAULT_GAME_DATA_PATH));
+        }
+        candidates
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -205,13 +227,14 @@ pub async fn game_directory_detect(
             .app_settings()
             .map_err(CommandError::from)?
             .and_then(|settings| settings.game_data_path.map(PathBuf::from));
-        let default = PathBuf::from(DEFAULT_GAME_DATA_PATH);
         let mut paths = Vec::new();
         if let Some(configured) = configured {
             paths.push(configured);
         }
-        if !paths.iter().any(|path| path == &default) {
-            paths.push(default);
+        for candidate in default_game_data_candidates() {
+            if !paths.iter().any(|path| path == &candidate) {
+                paths.push(candidate);
+            }
         }
         Ok(GameDirectoryDetection {
             candidates: paths.iter().map(|path| inspect_directory(path)).collect(),
