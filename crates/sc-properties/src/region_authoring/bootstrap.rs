@@ -1,8 +1,18 @@
 use super::*;
-use crate::region_state::{RegionState, read_bootstrap_layout, read_state};
+use crate::region_state::{RegionState, bootstrap_unit_record, read_bootstrap_layout, read_state};
 use std::io::{Read, Write};
 
 const MAX_BOOTSTRAP_BYTES: u64 = 128 * 1024 * 1024;
+// Stock precreated unit that owns the periodic R/C/I tax rules.
+pub(super) const TELEMETRY: u32 = 0x484e6e46;
+
+pub(super) fn valid_starters(state: &RegionState, city: bool) -> bool {
+    if city {
+        matches!(state.units.as_slice(), [unit] if unit.id == TELEMETRY)
+    } else {
+        state.units.is_empty()
+    }
+}
 const ROAD_SEGMENT_METERS: i32 = 256;
 const SEGMENTS: u32 = (SIDE_METERS / ROAD_SEGMENT_METERS) as u32;
 
@@ -151,6 +161,7 @@ pub(super) fn encode(
     source: &[u8],
     region: &CoastalRegion,
     state: &RegionState,
+    city: bool,
 ) -> Result<Vec<u8>, String> {
     let (donor, records) = read_bootstrap_layout(source)?;
     if donor.version != 17
@@ -165,8 +176,12 @@ pub(super) fn encode(
     let environment_at = 16 + 8 * word(source, 12)? as usize;
     let mut payload = source[..records.start].to_vec();
     payload[environment_at..environment_at + 4].copy_from_slice(&state.environment.to_be_bytes());
-    // Write fresh tick and UID counter. The intervening skill definitions stay native.
+    // A city retains a stock unit UID, so preserve its donor's next UID.
     payload[records.start - 12..records.start - 4].copy_from_slice(&[0; 8]);
+    if city {
+        payload[records.start - 8..records.start - 4]
+            .copy_from_slice(&source[records.start - 8..records.start - 4]);
+    }
     append(&mut payload, [state.maps.len() as u32, 4]);
     for map in &state.maps {
         append(&mut payload, [map.id, map.values.len() as u32]);
@@ -178,7 +193,19 @@ pub(super) fn encode(
             .sum::<i64>();
         payload.extend_from_slice(&total.to_be_bytes());
     }
-    append(&mut payload, [0, 0, 13]); // empty unit table
+    if city {
+        let record = bootstrap_unit_record(source, TELEMETRY)?;
+        // Cape Trinity's singleton has no bins or connections to other donor slots.
+        if record.len() != 66 || record[28..30] != [0, 12] || record[58..66] != [0; 8]
+            || word(source, records.start - 8)? <= word(record, 8)?
+        {
+            return Err("Unsupported city tax controller record or UID counter".into());
+        }
+        append(&mut payload, [1, 1, 13, 0]);
+        payload.extend_from_slice(&record[4..]); // remap only the unit-table slot
+    } else {
+        append(&mut payload, [0, 0, 13]);
+    }
     paths(&mut payload, &region.highway);
     let side = state.maps.first().ok_or("Empty EcoMap table")?.size;
     zones(&mut payload, &source[records.end..], side)?;
@@ -186,7 +213,7 @@ pub(super) fn encode(
     let check = read_state(&payload)?;
     if check.version != 17
         || check.environment != state.environment
-        || !check.units.is_empty()
+        || !valid_starters(&check, city)
         || check.maps.len() != state.maps.len()
         || check
             .maps

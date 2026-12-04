@@ -8,6 +8,7 @@ import type { Region3DData } from "@/lib/region-map";
 const props = defineProps<{
   data: Region3DData | null;
   group: string;
+  snapshotOnly?: boolean;
   abundance: ReadonlyMap<string, ReadonlyArray<{ key: string; color: string; coverage: number | null; changed: boolean }>>;
 }>();
 const emit = defineEmits<{ back: []; select: [uid: string] }>();
@@ -26,10 +27,10 @@ const title = computed(() => (chinese.value ? props.data?.displayName : props.da
     <header v-if="data" class="region">
       <div class="region-mark"><Map :size="24" aria-hidden="true" /></div>
       <div class="region-name">
-        <p>{{ t("mapResources.region") }}</p>
+        <p>{{ t(snapshotOnly ? "mapResources.egbSource" : "mapResources.region") }}</p>
         <h2>{{ title }}</h2>
       </div>
-      <div class="region-facts">
+      <div v-if="!snapshotOnly" class="region-facts">
         <span>{{ t("mapResources.regionId") }} <code>{{ group }}</code></span>
         <span>{{ t("mapResources.cityCount", { count: cities.length }) }}</span>
       </div>
@@ -39,7 +40,7 @@ const title = computed(() => (chinese.value ? props.data?.displayName : props.da
       <article v-for="city in cities" :key="city.uid" class="city-card">
         <div class="city-header">
           <div class="city-name">
-            <p>{{ t("mapResources.citySlot", { id: city.uid }) }}</p>
+            <p>{{ snapshotOnly ? t("mapResources.egbSource") : t("mapResources.citySlot", { id: city.uid }) }}</p>
             <h3>{{ (chinese ? city.name : city.nameEn) ?? city.name ?? city.nameEn ?? city.uid }}</h3>
           </div>
           <FButton
@@ -49,7 +50,7 @@ variant="secondary" class="open-city" :title="t('mapResources.openCity')"
           </FButton>
         </div>
         <div class="city-meta">
-          <span>{{ t("mapResources.coordinates") }} <code>{{ n(city.x) }}, {{ n(city.y) }}</code></span>
+          <span v-if="!snapshotOnly">{{ t("mapResources.coordinates") }} <code>{{ n(city.x) }}, {{ n(city.y) }}</code></span>
           <span :class="{ changed: abundance.get(city.uid)?.some((layer) => layer.changed) }">
             {{ t(abundance.get(city.uid)?.some((layer) => layer.changed) ? "mapResources.modified" : "mapResources.unchanged") }}
           </span>

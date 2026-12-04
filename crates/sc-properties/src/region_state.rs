@@ -7,6 +7,7 @@ use std::io::Read;
 use std::io::Write;
 
 pub mod edit;
+pub mod authoring;
 pub mod wind;
 
 #[derive(Debug, Serialize, serde::Deserialize)]
@@ -202,14 +203,34 @@ pub struct StateUnit {
     pub position: [f32; 3],
 }
 
+fn transform_static_vector(unit: &StateUnit, v: [f32; 3]) -> [f32; 3] {
+    let r = &unit.rotation;
+    std::array::from_fn(|i| unit.scale * (r[i] * v[0] + r[3 + i] * v[1] + r[6 + i] * v[2]))
+}
+
+#[cfg(test)]
+#[test]
+fn static_unit_axes_rotate_and_scale_local_xyz() {
+    let unit = StateUnit {
+        id: 1,
+        graphics_group: 0,
+        graphics_state: 0,
+        position: [100.0, 200.0, 300.0],
+        scale: 2.0,
+        rotation: [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+    };
+    assert_eq!(
+        transform_static_vector(&unit, [2.0, 3.0, 4.0]),
+        [-6.0, 4.0, 8.0]
+    );
+}
+
 /// Rebuild the authored path segments carried by a static Unit property.
 ///
 /// Region EGBs store only the resulting world splines.  The retail bootstrap
 /// starts from the Unit's `0x0CAA680D` points, `0x0CB00ED8` tangents,
 /// `0x0CAA6841` point pairs and `0x0CC8FE7A` path-entry keys, then applies the
-/// Unit transform.  The point Z values are lane/path metadata; the world
-/// elevation comes from the Unit transform and terrain, so this function
-/// preserves the transform Z for the bootstrap candidate.
+/// Unit transform to points and its linear part to tangents.
 pub fn curves_from_static_unit(prop: &crate::PropertyFile, unit: &StateUnit) -> Vec<StateCurve> {
     let vecs = |hash: u32| -> Vec<[f32; 3]> {
         prop.get(hash)
@@ -244,21 +265,10 @@ pub fn curves_from_static_unit(prop: &crate::PropertyFile, unit: &StateUnit) -> 
         .collect();
     let points = vecs(0x0CAA_680D);
     let tangents = vecs(0x0CB0_0ED8);
-    let transform = |v: [f32; 3]| -> [f32; 3] {
-        let r = &unit.rotation;
-        [
-            unit.position[0] + r[0] * v[0] + r[1] * v[1] + r[2] * v[2],
-            unit.position[1] + r[3] * v[0] + r[4] * v[1] + r[5] * v[2],
-            unit.position[2],
-        ]
-    };
-    let tangent = |v: [f32; 3]| -> [f32; 3] {
-        let r = &unit.rotation;
-        [
-            r[0] * v[0] + r[1] * v[1] + r[2] * v[2],
-            r[3] * v[0] + r[4] * v[1] + r[5] * v[2],
-            r[6] * v[0] + r[7] * v[1] + r[8] * v[2],
-        ]
+    let tangent = |v| transform_static_vector(unit, v);
+    let transform = |v| -> [f32; 3] {
+        let delta = tangent(v);
+        std::array::from_fn(|i| unit.position[i] + delta[i])
     };
     let mut out = Vec::new();
     for i in 0..entries.len() {
@@ -525,6 +535,26 @@ pub(crate) fn read_bootstrap_layout(
 }
 
 fn read_state_prefix(bytes: &[u8]) -> Result<(RegionState, Reader<'_>), String> {
+    read_state_observing_units(bytes, |_, _| {})
+}
+
+pub(crate) fn bootstrap_unit_record(bytes: &[u8], wanted: u32) -> Result<&[u8], String> {
+    let mut matches = Vec::new();
+    read_state_observing_units(bytes, |id, range| {
+        if id == wanted {
+            matches.push(range);
+        }
+    })?;
+    match matches.as_slice() {
+        [range] => Ok(&bytes[range.clone()]),
+        _ => Err(format!("Expected exactly one bootstrap unit {wanted:08X}")),
+    }
+}
+
+fn read_state_observing_units(
+    bytes: &[u8],
+    mut observe: impl FnMut(u32, std::ops::Range<usize>),
+) -> Result<(RegionState, Reader<'_>), String> {
     let (mut r, version, environment, n, map_version) = map_reader(bytes)?;
     let mut maps = Vec::new();
     for _ in 0..n {
@@ -556,6 +586,7 @@ fn read_state_prefix(bytes: &[u8]) -> Result<(RegionState, Reader<'_>), String> 
     let mut used = HashSet::new();
     let mut unit_records = Vec::new();
     for _ in 0..units {
+        let start = r.pos;
         let slot = r.u()? as usize;
         if slot >= max_slots || !used.insert(slot) {
             return Err("invalid unit slot".into());
@@ -597,6 +628,7 @@ fn read_state_prefix(bytes: &[u8]) -> Result<(RegionState, Reader<'_>), String> 
         r.take(bins * 8)?;
         let connected = r.count(max_slots)?;
         r.take(connected * 4)?;
+        observe(id, start..r.pos);
     }
     if r.u()? != 6 {
         return Err("unsupported path-set version".into());

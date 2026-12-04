@@ -5,12 +5,12 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-SDK 独立为 0.1.0，通过 crates.io 提供；消费者应提交自己的 Cargo.lock。
+SDK 独立为 0.1.1，通过 crates.io 提供；消费者应提交自己的 Cargo.lock。
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml
 [dependencies]
-openscp-sdk = "0.1.0"
+openscp-sdk = "0.1.1"
 ```
 
 ```rust,no_run
@@ -37,14 +37,14 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 | `package` | `package` 模块、根目录 `ResourceId` | 是 |
 | `properties` | `properties` 模块，含 PROP 编解码、继承、locale 与 debug_tools | 是 |
 | `rw4` | `rw4` 模块 | 是 |
-| `distribution` | `distribution` 重导出 scmod，清单与有界 SCMOD 读写校验 | 否 |
+| `distribution` | `distribution` 重导出 scmod，并提供有界读写校验与统一安装事务 | 否 |
 | `protocol` | `protocol` 重导出 sc-protocol，WS 应用报文与 Content-MD5 表示 | 否 |
 | `save` | `save` 重导出 sc-save，raw/gzip 状态头与地图的有界只读解析 | 否 |
 | `save-editor` | `save_editor`，单 EGB 资源格补丁及现有笔刷、风向接口（启用 save/properties） | 否 |
 | `launch` | `launch`，显式启动计划、按 Box ID 载入请求与 Windows 进程拉起 | 否 |
 
-上述新增可选入口目前仅在本分支源码中提供，尚未发布到 crates.io。
-distribution 不负责安装或存档语义解析；protocol 不负责联网、登录或生成 server delta。
+上述新增可选入口随 SDK 0.1.1 提供，按需启用对应 feature。
+distribution 的 codec 层负责格式；distribution::install 负责统一安装与目标路由。存档语义解析由 save 提供；protocol 不负责联网、登录或生成 server delta。
 save 校验 v17/18/20 状态头与 v3/4 地图；单位、路径与后续模拟数据作为未验证尾部保留。
 `save::metadata::RegionSummary` 可有界读取 `misc/MetaData` 的区域/城市名称、模板、Box ID/UID、坐标、认领状态、人口、资金和更新时间；统计来源是伴随元数据，不是 EGB。
 `SnapshotName` 提供快照文件名时间解析/选择；`bind_snapshot` 绑定槽位并公开元数据与快照 ticks 是否一致，不自动重放增量。更新时间/保存时间不等于累计游玩时长。
@@ -87,3 +87,15 @@ Windows/Linux CI 均已通过，Windows 额外运行 i686 消费者。
 Simoder 可保留 `simoder-formats` 门面，逐步把 import 改为 SDK 模块；其宿主配置、
 激活状态与运行期语义仍由 Simoder 持有。本轮不改其固定 revision，也不宣称已完成
 Simoder x64/i686 升级验收。UI 移植、包冲突扫描、建筑构建与运行期热加载留待独立实现。
+
+## Unified SCMOD installation (0.1.2)
+
+Enable `distribution` and use `distribution::install::archive_install`.
+One manifest-driven entry installs building, road, map, runtime, save and mixed
+archives; map runtime/UI and shared panel capabilities ship as transitive SDK
+code and embedded resources. No Python executable or sibling repository is required.
+Hosts supply `Targets` (game-data and save roots), call `prepare_archive`, then
+`install_archive` with their inventory commit callback. Save updates additionally
+require a selected identity and the exact `save_fingerprint` baseline.
+Any failure restores payloads, native support files, SDK receipts and save members.
+Installation preserves file bytes and does not imply an in-game loading check.

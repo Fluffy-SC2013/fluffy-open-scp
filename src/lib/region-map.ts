@@ -55,6 +55,7 @@ export const RESOURCE_COLORS: Record<string, string> = {
   desirabilitytwo: "#9b59b6",
   radiation: "#35c94f",
   wind: "#70d9da",
+  windspeed: "#70d9da",
   groundpollution: "#a03cc8",
 };
 
@@ -64,6 +65,8 @@ export function resourceColor(kind: string): string {
 
 /** 3D 预览地块（城市或伟工位）。 */
 export interface Region3DPlot {
+  /** Authored CityBox width; stock plots retain the native 2048m default. */
+  size?: number;
   info?: {
     nameEntry: string;
     descriptionEntry: string | null;
@@ -89,7 +92,34 @@ export interface Region3DPlot {
 }
 
 /** map_panel_region_3d 返回的区域 3D 数据。 */
+export interface GenerationPreviews {
+  terrain: { png: string; minHeight: number; maxHeight: number };
+  resources: {
+    id: string;
+    noisePng: string;
+    resultPng: string;
+    landCoverage: number;
+  }[];
+}
 export interface Region3DData {
+  empty?: boolean;
+  resolvedRoutes?: {
+    id: string;
+    kind: string;
+    vertices: [number, number, number][];
+  }[];
+  resolvedRouteSpans?: {
+    id: string;
+    kind: string;
+    vertices: [number, number, number][];
+    /** Authored points before the route was resampled for grading/smoothing. */
+    controls?: [number, number, number][];
+    spans?: {
+      entryId: number;
+      vertices: [number, number, number][];
+    }[];
+  }[];
+  generationPreviews?: GenerationPreviews;
   windArrows?: { site: string; x: number; y: number; direction: number }[];
   staticStatus?: "ready" | "missing" | "invalid";
   staticError?: string | null;
@@ -138,6 +168,7 @@ export interface Region3DData {
   /** z = raw / heightDiv + heightBias。 */
   heightDiv: number;
   heightBias: number;
+  biome?: string;
   desert: boolean;
   displayName: string | null;
   displayNameEn: string | null;

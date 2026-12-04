@@ -560,6 +560,7 @@ onBeforeUnmount(release);
                 :key="`capture-${captureEpoch}`"
                 :rows="status.recent"
                 :target="captureTarget"
+                :skipped-transaction-samples="Number(status.status?.skippedTransactionSamples ?? 0)"
               />
             </TabsContent>
           </div>
@@ -653,7 +654,9 @@ onBeforeUnmount(release);
   min-width: 0;
 }
 .mode-tabs {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
+  margin-bottom: 12px;
   margin-inline-start: auto;
 }
 .mode-tabs button {

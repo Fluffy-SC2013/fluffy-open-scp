@@ -34,4 +34,7 @@ pub mod save_editor;
 #[cfg(feature = "launch")]
 pub use sc_launch as launch;
 #[cfg(feature = "distribution")]
-pub use scmod as distribution;
+pub mod distribution {
+    pub use scmod::*;
+    pub use scmod_install as install;
+}

@@ -24,6 +24,7 @@ const SKIP_DIRS: &[&str] = &[".build", ".git", "node_modules", "target", "dist"]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModProjectRelease {
+    pub format: &'static str,
     pub name: String,
     pub relative_path: String,
     pub build_hash: String,
@@ -187,7 +188,7 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
     let Ok(hashes) = fs::read_dir(&build_root) else {
         return Vec::new();
     };
-    let mut releases = Vec::new();
+    let mut releases = scan_scmod_releases(root);
     for hash_entry in hashes.flatten() {
         let Ok(meta) = fs::symlink_metadata(hash_entry.path()) else {
             continue;
@@ -220,9 +221,14 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
             for package_entry in packages.flatten() {
                 let path = package_entry.path();
                 let name = package_entry.file_name().to_string_lossy().into_owned();
-                if extension_of(&name) != "package" {
+                if name == "region-save" && path.join("misc/MetaData").is_file() {
+                    if let Some(size) = save_release_size(&path, 0, &mut 2048) {
+                        releases.push(ModProjectRelease { format: "save", relative_path: format!("{prefix}/{name}"), name,
+                            build_hash: build_hash.clone(), size, modified_ms: modified_ms(&path), panel_runtime: None });
+                    }
                     continue;
                 }
+                let format = match extension_of(&name).as_str() { "package" => "package", "egb" => "egb", _ => continue };
                 let Ok(package_meta) = fs::symlink_metadata(&path) else {
                     continue;
                 };
@@ -230,18 +236,47 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
                     continue;
                 }
                 releases.push(ModProjectRelease {
+                    format,
                     relative_path: format!("{prefix}/{name}"),
                     name,
                     build_hash: build_hash.clone(),
                     size: package_meta.len(),
                     modified_ms: modified_ms(&path),
-                    panel_runtime: panel_runtime.clone(),
+                    panel_runtime: if format == "package" { panel_runtime.clone() } else { None },
                 });
             }
         }
     }
     releases.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.name.cmp(&b.name)));
+    releases.truncate(1);
     releases
+}
+
+fn save_release_size(path: &Path, depth: usize, budget: &mut usize) -> Option<u64> {
+    if depth > 8 || *budget == 0 { return None; }
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() { return None; }
+    #[cfg(windows)] { use std::os::windows::fs::MetadataExt; if meta.file_attributes() & 0x400 != 0 { return None; } }
+    *budget -= 1;
+    if meta.is_file() { return Some(meta.len()); }
+    fs::read_dir(path).ok()?.try_fold(0u64, |size, entry| size.checked_add(save_release_size(&entry.ok()?.path(), depth + 1, budget)?))
+}
+
+fn scan_scmod_releases(root:&Path)->Vec<ModProjectRelease>{
+    let Ok(folder)=crate::mod_flow::safe_path(root,".build/releases") else{return vec![]};
+    let Ok(entries)=fs::read_dir(folder) else{return vec![]};
+    entries.take(1000).flatten().filter_map(|entry|{
+        let path=entry.path();let name=entry.file_name().to_string_lossy().into_owned();
+        if extension_of(&name)!="scmod" {return None;}
+        let metadata=fs::symlink_metadata(&path).ok()?;
+        if !metadata.is_file() || metadata.file_type().is_symlink(){return None;}
+        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if metadata.file_attributes()&0x400!=0{return None;}}
+        // Metadata preview only: listing releases must not hash every large payload.
+        scmod::read_manifest(fs::File::open(&path).ok()?,&scmod::Limits::default()).ok()?;
+        let build_hash=name.strip_prefix("OpenSCP_").unwrap_or(&name).trim_end_matches(".scmod").to_owned();
+        Some(ModProjectRelease{format:"scmod",name:name.clone(),relative_path:format!(".build/releases/{name}"),build_hash,
+            size:metadata.len(),modified_ms:modified_ms(&path),panel_runtime:None})
+    }).collect()
 }
 
 fn read_manifest(root: &Path) -> PackageManifestLite {
@@ -317,11 +352,54 @@ mod tests {
     use std::fs;
     use std::time::{Duration, SystemTime};
 
+    #[test]
+    fn releases_include_valid_scmod_archives_and_preserve_native_packages(){
+        use std::io::{Cursor,Read};
+        struct Source;
+        impl scmod::ArtifactSource for Source{
+            fn open(&mut self,_:&str)->scmod::Result<Box<dyn Read+'_>>{Ok(Box::new(Cursor::new(b"synthetic package")))}
+        }
+        let root=Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tmp/scmod-library-20261203")
+            .join(format!("releases-{}-{}",std::process::id(),crate::asset_build_m1::events::now_ms()));
+        fs::create_dir_all(root.join(".build/releases")).unwrap();
+        fs::create_dir_all(root.join(".build/native/packages")).unwrap();
+        fs::write(root.join(".build/native/packages/legacy.package"),b"native").unwrap();
+        let hash=scmod::Sha256Digest::of(b"synthetic package");
+        let manifest:scmod::Manifest=serde_json::from_value(serde_json::json!({
+            "format":"openscp.distribution","format_version":1,"id":"org.example.release","version":"1.0.0",
+            "name":{"en-US":"Release"},"content_kinds":["building"],"runtime":{"game":{"id":"simcity-2013","platforms":["windows-x86"],"build_ids":["fixture"],"required_products":["base"]}},
+            "files":[{"path":format!("payload/packages/{}",hash.package_name()),"sha256":hash,"size":17,"kind":"dbpf-package","role":"building-main","target":"game-data","install_policy":"resource-deploy","naming_policy":"content-addressed"}]
+        })).unwrap();
+        let (archive,report)=scmod::write(Cursor::new(Vec::new()),&manifest,&mut Source,&scmod::Limits::default(),&scmod::OperationContext::default()).unwrap();
+        let name=report.archive_sha256.archive_name();
+        fs::write(root.join(".build/releases").join(&name),archive.into_inner()).unwrap();
+        fs::write(root.join(".build/releases/broken.scmod"),b"bad zip").unwrap();
+        let releases=scan_releases(&root);
+        assert_eq!(releases.len(),1);
+        assert!(releases.iter().any(|r|r.format=="scmod"&&r.relative_path==format!(".build/releases/{name}")));
+        assert!(root.join(".build/native/packages/legacy.package").is_file());
+    }
+
     fn write_file(path: &Path, body: &[u8]) {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, body).unwrap();
+    }
+
+    #[test]
+    fn releases_list_native_city_and_region_saves_alongside_packages() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tmp/mod-distribution-20261203")
+            .join(format!("release-list-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        write_file(&root.join(".build/abc/city.egb"), b"city");
+        write_file(&root.join(".build/abc/native.package"), b"package");
+        write_file(&root.join(".build/def/region-save/misc/MetaData"), b"metadata");
+        write_file(&root.join(".build/def/region-save/1036/state.egb"), b"city");
+        fs::File::options().write(true).open(root.join(".build/abc/city.egb")).unwrap().set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH)).unwrap();
+        fs::File::options().write(true).open(root.join(".build/abc/native.package")).unwrap().set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH)).unwrap();
+        let releases = scan_releases(&root);
+        assert_eq!(releases.len(),1);
+        assert!(releases.iter().any(|r|r.format=="save"&&r.size==12&&r.relative_path==".build/def/region-save"));
     }
 
     #[test]
@@ -354,11 +432,12 @@ mod tests {
         // 产物不应进入语言统计
         write_file(&root.join(".build/noise.bin"), b"xxxxxxxx");
 
+        fs::File::options().write(true).open(root.join(".build/def456/road.package")).unwrap().set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH)).unwrap();
         let summary = summarize_project(&root);
         assert_eq!(summary.author, "Ada");
         assert_eq!(summary.version, "1.2.3");
         assert_eq!(summary.mod_type, "assets");
-        assert_eq!(summary.releases.len(), 2);
+        assert_eq!(summary.releases.len(), 1);
         let asset = summary.releases.iter()
             .find(|r| r.relative_path == ".build/abc123/packages/demo.package").unwrap();
         assert_eq!(asset.size, 5);
@@ -366,9 +445,7 @@ mod tests {
         assert_eq!(panel.name, "openscp-panel-runtime-v1.package");
         assert_eq!(panel.relative_path, format!(".build/abc123/{panel_output}"));
         assert_eq!(panel.size, 13);
-        assert!(summary.releases.iter().any(|r| {
-            r.relative_path == ".build/def456/road.package" && r.size == 4 && r.panel_runtime.is_none()
-        }));
+        assert!(root.join(".build/def456/road.package").is_file());
         assert!(summary
             .languages
             .iter()

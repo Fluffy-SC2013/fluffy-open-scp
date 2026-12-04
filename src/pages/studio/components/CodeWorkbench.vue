@@ -38,9 +38,11 @@ import FlowInitializeSheet from './mod-flow/FlowInitializeSheet.vue';
 import { isEngineManifest } from './mod-flow/contracts';
 import StandardModEditorPanel from './StandardModEditorPanel.vue';
 import RoadAssetWorkbench from "./road/RoadAssetWorkbench.vue";
+import MapProjectWorkbench from "./map-editor/MapProjectWorkbench.vue";
 import MapResourceWorkbench from "./map-resources/MapResourceWorkbench.vue";
 import ModAssetWorkbench from './asset/ModAssetWorkbench.vue';
 import VanillaVariantPicker from "./asset/VanillaVariantPicker.vue";
+import ScmodInstallButton from "./distribution/ScmodInstallButton.vue";
 
 /**
  * Code 工作台（M-CM1 文件浏览 + M-CM2 解析预览）：
@@ -134,6 +136,7 @@ const standardModKind = computed(() => {
 const buildBusy = ref(false);
 const roadWorkbench = ref<InstanceType<typeof RoadAssetWorkbench> | null>(null);
 const mapResourceWorkbench = ref<InstanceType<typeof MapResourceWorkbench> | null>(null);
+const mapWorkbench = ref<InstanceType<typeof MapProjectWorkbench> | null>(null);
 const variantWorkbench = ref<InstanceType<typeof ModAssetWorkbench> | null>(null);
 const buildActivity = useBuildActivityStore();
 
@@ -150,6 +153,7 @@ async function buildM1InBackground(): Promise<boolean> {
         return false;
       }
     }
+    if (isMapEditorProject.value && !(await mapWorkbench.value?.save())) return false;
     if (isMapResourceProject.value && !(await mapResourceWorkbench.value?.save())) return false;
     if (isVanillaVariant.value && !(await variantWorkbench.value?.saveVariantScene())) return false;
     const submitted = await tauriApi.buildQueue.enqueueProject(
@@ -179,7 +183,8 @@ async function buildM1InBackground(): Promise<boolean> {
       projectRoot: root,
       projectLabel: props.project.name,
     });
-    toast.error(t("studio.assetWorkbench.buildEnqueueFailed", { error: message }));
+    const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];
+    toast.error(mapIssue ? t(mapIssue) : t("studio.assetWorkbench.buildEnqueueFailed", { error: message }));
     return false;
   } finally {
     buildBusy.value = false;
@@ -211,9 +216,10 @@ async function initializeVanillaVariant(source: { gameData: string; scripts: str
   return Boolean(variantSource.value);
 }
 
+const isMapEditorProject = computed(() => standardModKind.value === "map" && (!engineEnabled.value || projectManifest.value.workflow === "half-coast" || Boolean(projectManifest.value.map_editor)));
 const projectBuildAvailable = computed(
   () => manifestReady.value
-    && (standardModKind.value === "assets" || isRoadProject.value || isMapResourceProject.value || (isVanillaVariant.value && variantSource.value))
+    && (standardModKind.value === "assets" || isMapEditorProject.value || isRoadProject.value || isMapResourceProject.value || (isVanillaVariant.value && variantSource.value))
     && Boolean(props.project.folderPath),
 );
 
@@ -532,7 +538,8 @@ watch(
           <FIcon :name="buildBusy ? 'Loader2' : 'Hammer'" :size="13" aria-label="" />
           {{ t(buildBusy ? 'studio.assetWorkbench.buildEnqueueing' : 'flow.build') }}
         </button>
-        <button v-if="engineEnabled && !isRoadProject && !isVanillaVariant && !isMapResourceProject" class="refresh-button deploy-button" :disabled="!engineReady || deployBusy" :title="t('flow.buildDeployTitle')" @click="buildDeployAndLaunch">
+        <ScmodInstallButton :project="project.relPath" :building="buildBusy || deployBusy" />
+        <button v-if="engineEnabled && !isMapEditorProject && !isRoadProject && !isVanillaVariant && !isMapResourceProject" class="refresh-button deploy-button" :disabled="!engineReady || deployBusy" :title="t('flow.buildDeployTitle')" @click="buildDeployAndLaunch">
           <FIcon :name="deployBusy ? 'Loader2' : 'Play'" :size="13" aria-label="" />
           {{ t(deployBusy ? 'flow.buildDeploying' : 'flow.buildDeploy') }}
         </button>
@@ -607,6 +614,8 @@ watch(
       :manifest="projectManifest"
       class="asset-workbench-host"
     />
+
+    <MapProjectWorkbench v-else-if="isMapEditorProject" ref="mapWorkbench" :key="project.relPath" :project="project.relPath" :manifest="projectManifest" class="asset-workbench-host" @saved="loadTree(true)" @ready="loadTree(true)" />
 
     <!-- 资产 Mod：整栏 Blender 式工作台（自带文件树，不套 Code 外壳左右分栏） -->
     <ModAssetWorkbench

@@ -38,6 +38,17 @@ export function bridgeResult(row: Record<string, unknown>) {
   }
 }
 
+/** Named scalar payload fields reported by the bridge, in capture order. */
+export function bridgeEventFields(row: Record<string, unknown>) {
+  const payload = (row.event as { items?: { properties?: unknown }[] } | undefined)?.items?.[1];
+  if (!Array.isArray(payload?.properties)) return [];
+  return payload.properties.flatMap((property: {name?: string; value?: {value?: unknown; text?: string}} | null) => {
+    const value = property?.value?.value ?? property?.value?.text;
+    if (typeof property?.name !== "string" || !["boolean", "string", "number"].includes(typeof value)) return [];
+    return [[property.name, String(value)] as const];
+  });
+}
+
 export function bridgeEventValue(row: Record<string, unknown>, name: string) {
   const event = row.event as
     | {

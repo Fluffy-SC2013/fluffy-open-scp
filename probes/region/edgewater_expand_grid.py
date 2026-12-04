@@ -3,6 +3,8 @@ import argparse
 import gzip
 import hashlib
 import struct
+import subprocess
+import tempfile
 from pathlib import Path
 
 
@@ -52,7 +54,15 @@ def expand(payload):
     result.extend(payload[offset:])
     recovered.extend(payload[offset:])
     assert recovered == payload
-    return bytes(result)
+    # Locate the Zone table through the same version-aware parser as the aligned build.
+    with tempfile.TemporaryDirectory() as directory:
+        raw = Path(directory) / "expanded.bin"
+        fixed = Path(directory) / "zones.bin"
+        raw.write_bytes(result)
+        subprocess.run(["cargo", "run", "--quiet", "-p", "sc-properties",
+                        "--example", "map_zone_repair", "--", str(raw), str(OLD), str(fixed)],
+                       cwd=Path(__file__).resolve().parents[2], check=True)
+        return fixed.read_bytes()
 
 
 def main():
