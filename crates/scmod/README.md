@@ -35,6 +35,39 @@ Save-family files are carried with their original paths; there is no save import
 
 ## API
 
+### Optional launcher presentation metadata
+
+`name` and `authors` retain their existing meanings. New optional fields:
+
+```json
+{
+  "description": {"en-US": "Detailed mod information", "zh-CN": "模组详细介绍"},
+  "avatar": "assets/avatar.png",
+  "gallery": [
+    {"path": "assets/day.png", "caption": {"en-US": "Daytime", "zh-CN": "日间"}},
+    {"path": "assets/night.png"}
+  ]
+}
+```
+
+The snippet extends a complete manifest. `avatar` is the mod's thumbnail; gallery
+entries preserve authored order and may have localized captions. `description`
+and captions are plain text, not HTML. Missing/empty description or gallery and
+missing avatar are omitted on write; existing manifests remain valid.
+
+Every referenced image must also be declared in `files` with `kind: "image"`,
+`target: "none"`, size and SHA-256. The existing archive verification/copy APIs
+apply unchanged. References are archive-relative paths, not URLs or filesystem
+paths. A preview exposes metadata before payload verification; use `verify` and
+`copy_file` before displaying bundled image bytes. Image decoding is the host's
+responsibility; the archive codec verifies bytes, not image format validity.
+
+Available unchanged via `openscp_sdk::distribution::Manifest` and
+`openscp_sdk::distribution::manifest::GalleryImage`. New fields require an updated
+SDK: older strict v1 readers reject unknown fields. No format-version bump or
+automatic compatibility with older readers is claimed. Programmatic struct
+initializers must supply the added fields; serde defaults cover JSON readers.
+
 `Manifest::from_slice` validates typed JSON under `Limits`.
 `Manifest::canonical_bytes` normalizes set ordering for reproducible serialization.
 `read_manifest` returns `ManifestPreview`; payload integrity is **unverified**.

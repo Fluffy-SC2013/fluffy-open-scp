@@ -361,7 +361,7 @@ WS:
   453     UI JSON 上行
 ```
 
-这 9 个 REST + 6 个 WS 就能支撑“单客户端本地进存档 + 两客户端同区域的基础增量中继”；市场/榜单/挑战/社交可以返回空 JSON 或 404，先不影响进城。
+这组接口目前只能作为兼容原型的候选范围，尚未证明足以进城或支持两客户端。play delta 与 server delta 格式不同，不能直接中继；外围接口返回空 JSON 或 404 是否影响进城也尚未验证。第二轮静态追踪与修正见第 11 节。
 
 ## 9. 证据索引
 
@@ -406,3 +406,168 @@ WS:
   `★★★` 项可作为实现契约；`★★`/`★` 项在写 Rust 服务器前必须用一次运行期抓包确认，尤其是认证头、
   453 的 payload 分隔、server delta 的 `boxUID ↔ boxID` 映射，以及 `delta/session`/`exit`/legacy
   `serverdelta` 路径的真实消费者。
+
+## 11. 第二轮：增量契约与私服边界（2026-12-03）
+
+本轮直接复核现有 CodeDumper 反编译文件，未启动游戏、未抓包、未修改客户端配置。
+以下是静态代码观察及其推论，不是运行期验收；未生成新的 REA Evidence ID。
+反编译类型、虚表参数恢复不完全，不能把伪 C 的调用签名当 ABI 原型。
+本节覆盖前文相冲突的初步结论。源码根仍同上，证据快照及 SHA-256 清单位于
+`tmp/multiplayer-deep-20261203/evidence/` 与 `evidence-manifest.json`。
+
+### 11.1 原生 REST 的认证头已定位
+
+`SP/cNetManager/AddActiveTransaction.c:43–83`（EA `0x44F3D0`）在 transaction
+创建请求后、交给 HTTPClient 前统一补头：
+
+| 条件 | 发送内容 |
+|---|---|
+| 请求创建成功 | `Accept-Language`，值来自 `mAcceptLanguage` |
+| `mUserID` 非空 | `User-ID: <mUserID>` |
+| `mMachineID` 非空 | `X-Machine-ID: <mMachineID>` |
+| `mSessionID` 非空 | `X-SimCity-Ajax-Cookie: sessionid=<mSessionID>` |
+| `mBuildID` 非空 | `X-Build-ID: <mBuildID>` |
+
+这里没有另加名为 `sessionid` 的请求头，也没有对 session 做 URL 编码；
+某些接口自己的 query 参数不受此结论影响。这只覆盖通过该管理器发出的原生请求，
+不能推广到 UI JavaScript 或 WS 握手。初稿第 1.2 节的头名称清单应按此收窄。
+登录如何填充上述成员、Origin ticket 的请求字段仍未闭合。
+
+### 11.2 WS 地址和身份传递不能沿用 REST 假设
+
+`SP/cNetWebSocketManager/CreateUrl.c:23–37`（`0x44C920`）仅格式化
+`ws://<address>` 或 `wss://<address>`；开关同 REST 的 app property `232638768`。
+该函数没有附加 `/simcity/rest`、session query 或固定 WS 路径。
+`SP/cNetWebSocketManager/Init.c:50–59` 设置通知目标、30 秒超时并向客户端虚表调用
+传入 `SP::CookieHandler()`。这是共享 cookie 处理的线索，尚不能确认真实握手 Cookie。
+私服 WS 入口路径与身份绑定需单独验证，不能假定 REST 的 Ajax-Cookie 头自动用于 WS。
+
+### 11.3 GetUID 不是自定义 ID 映射；内部宽度要区分
+
+`GB/cDeltaManager/GetUID.c:16–19`（`0x5DD480`）只有：
+
+```text
+return StrtoI32(boxId, base=10)
+```
+
+所以该实现的 UID 是 boxId 十进制文本的整数解释，没有哈希、查表或额外命名空间。
+`AddServerDeltaReq.c`（`0x5E6E00`）使用 `unsigned int uId, unsigned int deltaId`，
+按 box 分队列，并在当前队列内线性去重后尾插；没有排序。
+`cServerDeltaListTransaction/HandleResult.c:90–105` 虽使用 `StrtoU64`，接收局部量
+`iId` 却是 `unsigned int`，且 GetUID/虚表调用的反编译参数恢复有明显不一致。
+
+结论：线上 int64 字段不代表客户端所有内部路径支持任意 64 位 ID；原型应先选小范围
+正整数，并把 boxID、下载 deltaId、payload stamp 分开存储，不能因为数值相似就合并。
+是否所有构建使用同一整数范围、溢出行为如何，仍需汇编或边界探针确认。
+
+### 11.4 Content-MD5 是小写 hex，且上传不含本地 chunk 包装
+
+证据链：
+
+1. `cDeltaUploadTask/Process.c`（`0x5E4FD0`）状态 8 对 `mChunk->GetDataStream()`
+   算 MD5；状态 9 对同一数据视图调用 `AddBoxDelta(..., mGameDeltaSimTicks)`。
+2. `cChunk/GetDataStream.c:28–37` 用虚方法 `DataOffset/DataSize` 构建有界子流。
+3. `cDeltaChunk/DataOffset.c:16–19` 返回 `mStreamOffset + 14`；
+   `DataSize.c:16–19` 返回 `mSize - 14`。
+4. `cMD5Stream/Result.c:29–32` 调用 `MD5HashAsString`；
+   `GB/MD5HashAsString.c:26–27` 对 16 字节逐个 `%.2x` 输出。
+5. `cUploadDeltaTransaction/CreateRequest.c:22–29` 在 MD5 非空时写入 `Content-MD5`。
+
+因此当前上传链发送的是 chunk 的数据区，排除了本地 14 字节包装；Content-MD5
+值为 **32 字符小写十六进制**，不可按常见的 Base64 MD5 约定实现。
+初稿“必须带 MD5”也需限定：客户端代码允许空 MD5 时不写头；服务端是否强制要求未知。
+下载方向是否以完全相同编码校验仍需继续追踪，不能仅由头名推定。
+
+### 11.5 成功响应会释放客户端重传责任
+
+`cDeltaManager/HandleMessage.c:28–30` 从事务结果码是否为 0 得到 success，
+随后以 box/delta ID 调 `DeltaUploadFinished`。
+`DeltaUploadFinished.c:45–53` 只接受匹配的任务、delta ID 与上传状态 9，转交 success+3。
+`cDeltaUploadTask/Process.c` 状态 9 收到成功通知后：
+
+- 将本地 chunk 状态写为 1；
+- 调 retry policy 的 Success，推进到 chunk 末尾；
+- 状态 10 调 `cMultiFileStream::Purge`，在 upload-only 情况下还可删除空流。
+
+失败通知则进入 retry policy 的 Failure/ShouldWait 路径，重新尝试上传。
+这里的 success 是客户端事务结果，尚未还原 HTTP 状态码到结果码的全部映射。
+
+**实现推论**：兼容服务必须在可靠保存后才确认成功；重复上传需要幂等处理。
+可从 `(boxID, tick, body hash)` 建立接收记录，同 key 不同 body 应保留冲突证据。
+这是建议的存储策略，尚不能宣称等同于官方并发、锁或回滚规则。
+
+### 11.6 play delta 与 server delta 是两种格式，并由 stamp 关联
+
+| 层 | 直接观察 |
+|---|---|
+| play delta | `ApplyDeltaToStateInternal.c:205–221` 要求四个大端 `0xA5A5A5A5`，再经 `SP::DecompressStream` 读取 version、gameInstance、gameScriptsVersion、simTicks |
+| play 版本/身份 | 同函数检查版本范围 11–24 的反编译表达式，并核对 `gameInstance == mScripts->ID()`；不能跨城市/脚本身份任意回放 |
+| server delta | `cEcoServerDelta/Write.c:40–52` 写大端 version=3、stamp、property list；随后 messages、packages、addOns、viewOnlyAddOns |
+| server 可选包装 | `cEcoServerDelta/Read.c:75–87` 识别四个 `0x69696969` 后再读版本，尾部尝试读取四个 `0x96969696`；Write 本身不写这层 marker |
+| 入队去重 | `AttachServerDelta.c:58–105` 读取后只接受非零 stamp，并排除当前待应用队列中相同 stamp |
+| 回放依赖 | `ApplyDeltaToStateInternal.c:1507–1562` 的 `kLogActionApplyServerDelta` 从 play log 读取 stamp，寻找对应 server delta，非空则 `AddDelta` 并 Clear；找不到有效非零 stamp 时返回 7 |
+
+server delta 的 v3 消息字符串是“32 位长度 + UTF-16BE 单元”，package URL 是
+“32 位字节数 + 原始字节”；tradeID、UID、资源 ID/amount 都以 32 位字段读写。
+property list 的内部编码没有在本轮展开，尚不足以独立编写完整序列化器。
+
+初稿把 `GetAvailable() >= 0x40` 称为“每个至少 0x40 字节头”不成立：
+`cServerGetDeltaTransaction/HandleResult.c:62–65` 的 0x40 是循环进入阈值；
+`cEcoServerDelta::Write` 的固定开头只有 version 与 stamp，后面是变长内容。
+不能据此给服务端包添加一个假定的 64 字节头。
+
+**实现推论**：历史 play log 的恢复依赖对应 server payload 的保留与提前加载。
+仅保存最新 state 或仅保存 play blobs，均未证明足够；不能把 play blob 作为 server
+delta 原样发给另一客户端。stamp 去重也仅证实当前队列范围，不能宣称永久 exactly-once。
+跨城资源交易、统计聚合及官方 server delta 生成规则仍未还原。
+
+### 11.7 453 没有自动插入 NUL 分隔
+
+`anonymous/cNetWebSocketSendUIJsonTransaction/Create.c:35–76`（`0x5DD100`）
+先写 453，再按 `mpEnd-mpBegin` 写 `mDataToSend`，然后按 JSON 文本长度写可选 JSON。
+两段之间没有自动写 NUL 或长度前缀，也没有复制字符串末尾的隐含终止符。
+因此不应再把“编码器是否添加 NUL”列为待抓包事项。
+调用方是否主动把分隔字符放在第一段，以及哪些路径同时提供两段，仍待追踪；
+不能直接断言所有 453 整帧总是单个合法 JSON。
+
+### 11.8 修订后的实现顺序与验收缺口
+
+| 阶段 | 可以推进的工作 | 通过标准 / 未闭合项 |
+|---|---|---|
+| A：协议存储探针 | REST 接收/读取、WS 订阅确认、ID/MD5 记录 | 用离线输入验证字节保存、重复请求与失败保留；尚非进城 |
+| B：单客户端恢复 | 完整 state + 有序 play history + stamp 所需 server payload | 用户启动后，存储、退出、再次加载恢复同一状态；认证/初始请求序列未抓取 |
+| C：双客户端区域 | 每城独立状态，生成对应目标城的 server delta | 需还原跨城业务和 stamp 分配；纯 blob 中继不足以作为完成标准 |
+
+本轮闭合：原生 REST 通用头、GetUID 实现、上传 MD5 编码与数据边界、453 自动分隔问题。
+部分闭合：上传成功/失败和清理链、server/play stamp 回放依赖。
+仍未闭合：登录 schema、WS 握手身份、HTTP 状态码映射、server delta 生成与回收、
+城市占用/并发冲突、bootstrap、外围响应的必需性、两客户端运行期流程。
+本轮仅文档与证据归档，无产品代码变更，未运行构建或游戏回归。
+
+## 12. 第三轮：仅静态分析与英文社区交接
+
+用户目前没有可启动多人的游戏环境；后续调查继续静态推进，不把抓包作为当前工作的前置条件。
+英文方法、观察、可实现范围及社区求助材料见
+[community brief](simcity-multiplayer-community-brief-20261203.md)，内含可直接粘贴的 Discord 短帖。
+
+新增直接证据（相对同一源码根）：
+
+- `SP/cWebSocketClient/HandshakeWriteHeader.c`（`0x489320`）：发送
+  `Sec-WebSocket-Version: 8`，按 URL 组装路径，并显式以 host/path 调共享 cookie handler
+  添加普通 `Cookie`。不是沿用 REST 的 Ajax-Cookie 头。是否与现代服务器库互通尚未测试。
+- `SP/cCookieHandler/AddCookiesToHeaders.c`（`0x451800`）：选择匹配 cookie 并生成请求头；
+  登录阶段的 cookie 名称和值仍未确定。
+- `SP/cWebSocketClient/HandshakeValidate.c`（`0x487390`）：要求 101 与正确的
+  SHA1/Base64 accept 值；`HandshakeReceive.c` 还把响应头送回 cookie handler。
+- `SP/cWebSocketClient/CreateHeader.c`（`0x484F50`）与 `EncodeDataToBuffer.c`：
+  上行设置 mask 位并实际掩码；不能据此省略 version 8 的握手兼容检查。
+- `GB/cDeltaManager/ServerDeltaDownloadFinished.c`（`0x5E1AB0`）保存响应 MD5，
+  `cServerDeltaDownloadTask/Process.c`（`0x5E6750`）状态 8 将数据区算出的 hex 字符串
+  与该字符串直接比较，相等才进入状态 9，不等转状态 5。因此后台下载链的 MD5 编码也已闭合。
+- `SP/cNetManager/HandleTransactionResult.c`（`0x44FFE0`）以 transaction handler
+  返回值形成事务成功/失败消息。必须选对匿名命名空间：上传链的
+  `anonymous/cUploadDataTransaction/HandleResult__2.c`（`0xa23e81cb`，`0x5DA630`）
+  仅 resultCode=0 返回成功；同名另一实现不能替代。HTTP 状态到 resultCode 的完整映射仍待还原。
+
+本轮证据快照与哈希清单：`tmp/multiplayer-community-20261203/`。
+没有启动游戏、改配置、访问线上服务或实现服务器；能力矩阵指可开始实现的范围，不代表已完成或验收。

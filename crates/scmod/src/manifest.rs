@@ -59,6 +59,14 @@ pub struct Manifest {
     pub id: String,
     pub version: String,
     pub name: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub description: BTreeMap<String, String>,
+    /// Archive-relative path to a declared, non-deployable image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// Presentation order is significant and retained by canonical serialization.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gallery: Vec<GalleryImage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<Author>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,6 +88,14 @@ pub struct Manifest {
 #[serde(deny_unknown_fields)]
 pub struct Author {
     pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GalleryImage {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub caption: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -256,6 +272,7 @@ impl Manifest {
         {
             return Err(invalid("missing localized name"));
         }
+        self.validate_presentation()?;
         let game = &self.runtime.game;
         if game.id != "simcity-2013"
             || game.platforms.is_empty()
