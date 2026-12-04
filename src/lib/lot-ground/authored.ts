@@ -191,6 +191,11 @@ export function authoredAlbedoDataUrl(lot: AuthoredLot): string {
     normalAtlas: null,
     tilesX: 1,
     tilesY: 1,
+    // This fallback contains only palette colours (no atlas detail). Large
+    // authored masks already have enough density; multiplying them by four
+    // only bloats the persisted albedo and preview allocations.
+    ...(Math.max(image.width, image.height) > 512
+      ? { outSize: { width: image.width, height: image.height } } : {}),
   });
   const png = encodeRgbaPng(output.width, output.height, output.albedo);
   return `data:image/png;base64,${rgbaToBase64(new Uint8ClampedArray(png.buffer, png.byteOffset, png.byteLength))}`;

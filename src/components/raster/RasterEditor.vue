@@ -54,6 +54,7 @@ import LotGroundSize from "@/components/lot-ground/LotGroundSize.vue";
 import LotMaterialPalette from "@/components/lot-ground/LotMaterialPalette.vue";
 import { useLotGround } from "@/components/lot-ground/useLotGround";
 import { maskSizeForLot, resampleNearest } from "@/lib/lot-ground/ground";
+import { lotDrawingSampling } from "@/lib/lot-ground/lotDrawing";
 import {
   PROFILE_BEHAVIOR,
   layerPaint,
@@ -111,6 +112,7 @@ const packages = inject(EDITOR_PACKAGES, null) ?? useEditorPackages("assets");
 provide(EDITOR_PACKAGES, packages);
 const canvas = ref<InstanceType<typeof RasterCanvas> | null>(null);
 if (!props.initialSchema && profile.value === "lot-mask" && props.initialLotSize) {
+  sampling.value = { ...sampling.value, metersPerPixel: lotDrawingSampling(props.initialLotSize) };
   const { width, height } = maskSizeForLot(props.initialLotSize, sampling.value.metersPerPixel);
   session.create(width, height);
   lot.value = { ...lot.value, size: props.initialLotSize };
@@ -299,10 +301,12 @@ function resetLotLayers() {
   lotLastPixels.value = null;
 }
 function applyLotSize(size: [number, number]) {
-  const next = maskSizeForLot(size, sampling.value.metersPerPixel);
+  const metersPerPixel = lotDrawingSampling(size, sampling.value.metersPerPixel);
+  const next = maskSizeForLot(size, metersPerPixel);
   const image = doc.value;
   if (!image) {
     if (replace(() => session.create(next.width, next.height))) {
+      sampling.value = { ...sampling.value, metersPerPixel };
       lot.value = { ...lot.value, size };
       resetLotLayers();
     }
@@ -314,6 +318,7 @@ function applyLotSize(size: [number, number]) {
     session.install(new RasterDocument(next.width, next.height, pixels), source.value, name.value);
     resetLotLayers();
   }
+  sampling.value = { ...sampling.value, metersPerPixel };
   lot.value = { ...lot.value, size };
   changed();
 }

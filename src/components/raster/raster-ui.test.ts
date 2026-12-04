@@ -86,9 +86,9 @@ describe("Raster editor regressions", () => {
       await surface.trigger("pointerdown", pointer);
       await surface.trigger("pointerup", pointer);
       const doc = canvas.props("doc");
-      expect(doc.getPixel(12, 11)).toEqual([0, 0, 0, 0]);
-      expect(doc.getPixel(15, 11)).toEqual(canvas.props("color"));
-      expect(doc.getPixel(16, 11)).toEqual([0, 0, 0, 0]);
+      expect(doc.getPixel(144, 143)).toEqual([0, 0, 0, 0]);
+      expect(doc.getPixel(147, 143)).toEqual(canvas.props("color"));
+      expect(doc.getPixel(148, 143)).toEqual([0, 0, 0, 0]);
 
       i18n.global.locale.value = "en-US";
       await nextTick();
@@ -98,12 +98,12 @@ describe("Raster editor regressions", () => {
       await controls.get<HTMLInputElement>("input").setValue("5");
       await surface.trigger("pointerdown", pointer);
       await surface.trigger("pointerup", pointer);
-      expect(doc.getPixel(12, 11)).toEqual(canvas.props("color"));
-      expect(doc.getPixel(17, 11)).toEqual(canvas.props("color"));
-      expect(doc.getPixel(18, 11)).toEqual([0, 0, 0, 0]);
+      expect(doc.getPixel(144, 143)).toEqual(canvas.props("color"));
+      expect(doc.getPixel(149, 143)).toEqual(canvas.props("color"));
+      expect(doc.getPixel(150, 143)).toEqual([0, 0, 0, 0]);
       await toolbar.get('button[aria-label="Undo"]').trigger("click");
-      expect(doc.getPixel(12, 11)).toEqual([0, 0, 0, 0]);
-      expect(doc.getPixel(15, 11)).toEqual(canvas.props("color"));
+      expect(doc.getPixel(144, 143)).toEqual([0, 0, 0, 0]);
+      expect(doc.getPixel(147, 143)).toEqual(canvas.props("color"));
     } finally {
       panel.unmount();
       getContext.mockRestore();
@@ -122,7 +122,7 @@ describe("Raster editor regressions", () => {
       global: { ...global, renderStubDefaultSlot: true },
     });
     const canvas = wrapper.getComponent(RasterCanvas);
-    expect(canvas.props("doc")).toMatchObject({ width: 120, height: 271 });
+    expect(canvas.props("doc")).toMatchObject({ width: 908, height: 2048 });
     expect(wrapper.vm.snapshot()?.lot.size).toEqual([90, 203]);
     const before = wrapper.vm.snapshot();
     const guide = wrapper.getComponent(LotProjectionOverlay);
