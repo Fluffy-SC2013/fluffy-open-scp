@@ -223,13 +223,19 @@ mod tests {
     #[test]
     fn ep1_material_references_have_texture_slots_when_installed() {
         use crate::swarm::EFFECT_COLLECTION_TYPE;
-        let path = "D:/ea-games/SimCity/SimCityData/SimCity_App.package";
-        let Ok(package) = dbpf::Package::open(path) else {
+        // 真包回归（env 门控）：OPENSCP_GAME_DATA 指向零售 SimCityData 目录
+        let Some(root) = std::env::var_os("OPENSCP_GAME_DATA") else {
+            eprintln!("skip：未设置 OPENSCP_GAME_DATA");
             return;
         };
-        let graphics =
-            dbpf::Package::open("D:/ea-games/SimCity/SimCityData/SimCity_Graphics.package")
-                .unwrap();
+        let root = std::path::PathBuf::from(root);
+        let (Ok(package), Ok(graphics)) = (
+            dbpf::Package::open(root.join("SimCity_App.package")),
+            dbpf::Package::open(root.join("SimCity_Graphics.package")),
+        ) else {
+            eprintln!("skip：OPENSCP_GAME_DATA 下缺少 SimCity_App/SimCity_Graphics.package");
+            return;
+        };
         let entry = package
             .entries()
             .iter()

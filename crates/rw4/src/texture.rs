@@ -11,6 +11,7 @@
 //!
 //! DXT 解码为标准 CPU 实现（参照 DDSLib 语义，无需 GPU / XNA）。
 
+use crate::alloc::{layout_bytes, try_vec_with_capacity};
 use crate::error::{Error, Result};
 use crate::model::Rw4File;
 use crate::reader::Reader;
@@ -60,29 +61,38 @@ impl DecodedTexture {
     }
 
     /// 顶层 mip 的像素字节数。
+    ///
+    /// 未知格式返回 `None`；字节数超出 `usize`（仅 32 位目标可能，如
+    /// 65535×65535 raw/DXT5）同样返回 `None`。
     pub fn top_mip_bytes(&self) -> Option<usize> {
-        let (w, h) = (u32::from(self.width), u32::from(self.height));
+        let (w, h) = (usize::from(self.width), usize::from(self.height));
+        let blocks = || w.div_ceil(4).checked_mul(h.div_ceil(4));
         match self.format() {
-            TextureFormat::Dxt1 => Some((w.div_ceil(4) * h.div_ceil(4) * 8) as usize),
-            TextureFormat::Dxt5 => Some((w.div_ceil(4) * h.div_ceil(4) * 16) as usize),
-            TextureFormat::Raw => Some(w as usize * h as usize * 4),
+            TextureFormat::Dxt1 => blocks()?.checked_mul(8),
+            TextureFormat::Dxt5 => blocks()?.checked_mul(16),
+            TextureFormat::Raw => w.checked_mul(h)?.checked_mul(4),
             TextureFormat::Unknown(_) => None,
         }
     }
 
     /// 解码顶层 mip 为 RGBA8（raw 类型为 BGRA→RGBA 重排）。
     pub fn decode_top_mip_rgba(&self) -> Result<Vec<u8>> {
-        let needed = self
-            .top_mip_bytes()
-            .ok_or(Error::UnsupportedTextureType(self.texture_type))?;
-        if self.blob.len() < needed {
+        if let TextureFormat::Unknown(t) = self.format() {
+            return Err(Error::UnsupportedTextureType(t));
+        }
+        let needed = self.top_mip_bytes();
+        let Some(needed) = needed.filter(|&needed| needed <= self.blob.len()) else {
             return Err(Error::InsufficientPayload {
                 check: "TX100",
-                needed,
+                needed: needed.unwrap_or(usize::MAX),
                 actual: self.blob.len(),
             });
-        }
+        };
         let (w, h) = (self.width, self.height);
+        // RGBA 输出 = w×h×4；32 位 usize 上可能溢出（decode_dxt 内部同样防护）
+        if rgba_len(w, h).is_none() {
+            return Err(Error::Overflow { check: "TX101" });
+        }
         Ok(match self.format() {
             TextureFormat::Dxt1 => decode_dxt1(&self.blob[..needed], w, h),
             TextureFormat::Dxt5 => decode_dxt5(&self.blob[..needed], w, h),
@@ -105,15 +115,16 @@ impl DecodedTexture {
         if self.texture_type != TEXTURE_TYPE_PALETTE_F32 {
             return Err(Error::UnsupportedTextureType(self.texture_type));
         }
-        let pixels = u32::from(self.width) as usize * u32::from(self.height) as usize;
-        let needed = pixels * 16;
-        if self.blob.len() < needed {
+        let needed = usize::from(self.width)
+            .checked_mul(usize::from(self.height))
+            .and_then(|pixels| pixels.checked_mul(16));
+        let Some(needed) = needed.filter(|&needed| needed <= self.blob.len()) else {
             return Err(Error::InsufficientPayload {
                 check: "TX110",
-                needed,
+                needed: needed.unwrap_or(usize::MAX),
                 actual: self.blob.len(),
             });
-        }
+        };
         Ok(self.blob[..needed]
             .as_chunks::<16>()
             .0
@@ -353,29 +364,51 @@ impl Rw4File {
 }
 
 /// 解码 DXT1 块压缩数据为 RGBA8。
+///
+/// RGBA 输出字节数（w×h×4）超出 `isize::MAX` 或分配失败时（仅 32 位目标可能）
+/// 返回空 `Vec`。
 pub fn decode_dxt1(data: &[u8], width: u16, height: u16) -> Vec<u8> {
     decode_dxt(data, width, height, false)
 }
 
 /// 解码 DXT5 块压缩数据为 RGBA8。
+///
+/// RGBA 输出字节数（w×h×4）超出 `isize::MAX` 或分配失败时（仅 32 位目标可能）
+/// 返回空 `Vec`。
 pub fn decode_dxt5(data: &[u8], width: u16, height: u16) -> Vec<u8> {
     decode_dxt(data, width, height, true)
 }
 
+/// RGBA8 输出字节数 w×h×4（checked：32 位 usize 上 65535×65535×4 回绕；
+/// 超过 `isize::MAX` 的长度无法构成 `Vec` 布局，同样拒绝）。
+pub(crate) fn rgba_len(width: u16, height: u16) -> Option<usize> {
+    let pixels = usize::from(width).checked_mul(usize::from(height))?;
+    layout_bytes::<[u8; 4]>(pixels)
+}
+
 fn decode_dxt(data: &[u8], width: u16, height: u16, dxt5: bool) -> Vec<u8> {
-    let (w, h) = (u32::from(width) as usize, u32::from(height) as usize);
+    let (w, h) = (usize::from(width), usize::from(height));
+    let Some(out_len) = rgba_len(width, height) else {
+        return Vec::new();
+    };
     let bw = w.div_ceil(4);
     let bh = h.div_ceil(4);
     let block_size = if dxt5 { 16 } else { 8 };
-    let mut out = vec![0u8; w * h * 4];
+    // 32 位目标上接近 isize::MAX 的输出可能分配失败：返回空而非 abort。
+    let Ok(mut out) = try_vec_with_capacity::<u8>(out_len, "TX102") else {
+        return Vec::new();
+    };
+    out.resize(out_len, 0);
 
     for by in 0..bh {
         for bx in 0..bw {
-            let base = (by * bw + bx) * block_size;
-            if base + block_size > data.len() {
+            let block = (by * bw + bx)
+                .checked_mul(block_size)
+                .and_then(|base| data.get(base..))
+                .and_then(|rest| rest.get(..block_size));
+            let Some(block) = block else {
                 break;
-            }
-            let block = &data[base..base + block_size];
+            };
 
             // 颜色端点（DXT5 时颜色块在后 8 字节）
             let color = if dxt5 { &block[8..16] } else { block };
