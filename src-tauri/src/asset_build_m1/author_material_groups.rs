@@ -28,7 +28,7 @@ pub(super) fn material_layout(doc: &LotmDocument) -> Result<MaterialLayout, Stri
             ));
         }
     }
-    if count <= MAX_MATERIAL_ROWS {
+    if count <= 128 {
         return Ok(MaterialLayout {
             source_by_row: (0..count).collect(),
             row_by_group: (0..count).collect(),
@@ -98,15 +98,13 @@ mod tests {
         assert_eq!(layout.row_by_group[128..], [0, 1]);
         assert_eq!(layout.write_order[126..], [0, 1]);
         doc.materials[129].pngs[LotmMaterial::PNG_INTERIOR] = Some(vec![1]);
-        assert!(
-            material_layout(&doc)
-                .err()
-                .unwrap()
-                .contains("129 unique material rows")
-        );
+        assert_eq!(material_layout(&doc).unwrap().source_by_row.len(), 129);
         doc.materials[129] = doc.materials[1].clone();
         doc.materials[129].params_f32.as_mut().unwrap()[0] ^= 1;
-        assert!(material_layout(&doc).is_err());
+        assert_eq!(material_layout(&doc).unwrap().source_by_row.len(), 129);
+        let mut over = fixture(257);
+        over.materials[256].pngs[7] = Some(vec![1]);
+        assert!(material_layout(&over).is_err());
     }
 
     #[test]

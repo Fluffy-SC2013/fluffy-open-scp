@@ -43,3 +43,5 @@ pub mod trace;
 mod window_signature;
 mod packed_windows;
 pub(crate) mod atlas_extension;
+
+mod native_projection;

@@ -245,7 +245,7 @@ fn import_blend(root: &Path, source: &Path, blend_atlas: Option<&Path>) -> Resul
 }
 
 // Older exports could flatten authored cutout faces into opaque walls.
-const BLEND_CACHE_VERSION: &str = "openscp.blender.2026-11-27.slot1-cutout";
+const BLEND_CACHE_VERSION: &str = "openscp.blender.2026-12-04.physical-room-relief";
 
 fn blend_cache_key(source: &Path) -> Result<String, String> {
     let bytes = fs::read(source).map_err(|error| error.to_string())?;
