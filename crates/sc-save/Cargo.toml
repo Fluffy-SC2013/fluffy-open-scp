@@ -3,8 +3,8 @@ name = "sc-save"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "Bounded read-only EcoGame save header and map inspection"
-repository = "https://github.com/FluffyChi-Xing/fluffy-open-scp"
+description = "Bounded EcoGame save inspection, city metadata and surgical map edits"
+repository = "https://github.com/Fluffy-SC2013/fluffy-open-scp"
 readme = "README.md"
 
 [dependencies]

@@ -8,17 +8,20 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { command } from "@/api/tauri";
 import {
   bridgeEventValue,
+  bridgeEventFields,
   bridgeRequest,
   bridgeResult,
   matchesBridgeTarget,
 } from "./bridgePresentation";
 import { useToast } from "@/composables/useToast";
+import MechanismAnalysis from "./MechanismAnalysis.vue";
 const props = defineProps<{
   rows: Record<string, unknown>[];
   metric?: string;
   mapLayer?: string;
   scope?: "ui" | "building" | "agent";
   target?: string;
+  skippedTransactionSamples?: number;
 }>();
 const { t, n } = useI18n();
 const toast = useToast();
@@ -44,6 +47,14 @@ watch(
   { immediate: true },
 );
 function text(row: Record<string, unknown>) {
+  if (row.channel === "asset.transaction") {
+    const cargo = Array.isArray(row.cargo) ? row.cargo.map(bin => `${bin.name} × ${bin.amount}`).join(", ") : "";
+    return t("assetCapture.transactionReading", {
+      role: t(row.role === "creator" ? "assetCapture.creator" : "assetCapture.sourceUnit"),
+      slot: row.unitSlot, stamp: row.unitStamp, tx: row.transactionSlot, generation: row.transactionStamp,
+      handler: Number(row.handlerId).toString(16).toUpperCase().padStart(8, "0"),
+    }) + (cargo ? t("assetCapture.transactionCargo", { cargo }) : "");
+  }
   if (row.channel === "map.resource") {
     return t("observerMenu.mapChange", {
       count: n(Number(row.changedCells)),
@@ -83,7 +94,8 @@ function text(row: Record<string, unknown>) {
           : "assetCapture.vehicleDecrease",
         { ...reading, count: Math.abs(delta) },
       );
-    return t("assetCapture.reading", reading);
+    return t("assetCapture.reading", reading) + (typeof delta === "number" && delta !== 0
+      ? t("assetCapture.netChange", { amount: n(delta, { signDisplay: "always" }) }) : "");
   }
   const request = bridgeRequest(row);
   const result = bridgeResult(row);
@@ -102,6 +114,10 @@ function text(row: Record<string, unknown>) {
               ? "3×"
               : speed;
     if (label !== undefined) return String(label);
+  }
+  if (row.observationScope === "agent" && row.channel === "event") {
+    const fields = bridgeEventFields(row);
+    if (fields.length) return fields.map(([key, value]) => `${key}=${value}`).join(" · ");
   }
   return (
     (row.channel === "invoke" && request ? request : undefined) ??
@@ -125,6 +141,7 @@ type LogTone =
   | "unknown";
 function tone(row: Record<string, unknown>): LogTone {
   const channel = String(row.channel ?? "");
+  if (channel === "asset.transaction") return "simulation";
   if (channel === "asset.resource") {
     switch (row.metric) {
       case "vehicles":
@@ -159,6 +176,23 @@ function toneLabel(value: LogTone) {
   return t(`runtimeObserver.category.${value}`);
 }
 function detailFields(row: Record<string, unknown>) {
+  if (row.channel === "asset.transaction") {
+    return ["buildingEntryId", "unitEntryId", "creatorRef", "sourceRef", "transportEntryIndex", "ruleIndex", "simTicks", "source"]
+      .filter(key => row[key] !== undefined).map(key => [key, row[key]] as const);
+  }
+  if (row.channel === "asset.resource") {
+    const hex = (id: unknown) => typeof id === "number" ? `0x${id.toString(16).toUpperCase().padStart(8, "0")}` : undefined;
+    const example = row.staticRuleExample as { rule: string; file: string; line: number } | undefined;
+    const fields = [
+      [t("assetCapture.buildEntry"), hex(row.buildingEntryId)],
+      [t("assetCapture.sampleEntry"), hex(row.unitEntryId)],
+      [t("assetCapture.sampleResource"), hex(row.resourceId)],
+      [t("assetCapture.sampleSource"), row.source],
+      [t("assetCapture.staticExample"), example && `${example.rule} · ${example.file}:${example.line}`],
+      ["tick", row.simTicks],
+    ] as const;
+    return fields.filter(([,value]) => value !== undefined);
+  }
   const keys = [
     "phase",
     "ruleId",
@@ -206,10 +240,11 @@ const lines = computed(() =>
             .includes(query.value.trim().toLowerCase())),
     ),
 );
+const analysisRows = computed(() => lines.value.map(({ row }) => row));
 const instances = computed(() => [
   ...new Set(
     history.value
-      .filter((row) => row.channel === "asset.resource")
+      .filter((row) => row.channel === "asset.resource" || row.channel === "asset.transaction")
       .map((row) => `${row.unitSlot} / ${row.unitStamp}`),
   ),
 ]);
@@ -269,6 +304,7 @@ async function copyLogs() {
   }
 }
 function lineName(row: Record<string, unknown>) {
+  if (row.channel === "asset.transaction") return t(`assetCapture.transactionPhase.${row.phase}`);
   if (row.channel === "map.resource") return t(`mapResources.${row.name}`);
   if (row.channel === "event" && row.eventID === 182429322)
     return t("observerMenu.speedChanged");
@@ -283,6 +319,8 @@ function lineName(row: Record<string, unknown>) {
     if (row.name === "RequestGameData") return t("observerMenu.query");
     if (row.name === "PostGameCommand") return t("observerMenu.command");
   }
+  if (row.channel === "asset.resource" && row.metric === "localBins")
+    return String(row.name);
   return row.channel === "asset.resource"
     ? t(`assetCapture.resource.${row.name}`)
     : (row.name ?? row.channel);
@@ -312,6 +350,7 @@ watch([follow, lines], async () => {
 </script>
 <template>
   <section class="logs">
+    <p v-if="skippedTransactionSamples">{{ t("assetCapture.transactionSkipped", { count: skippedTransactionSamples }) }}</p>
     <header>
       <FButton
         variant="secondary"
@@ -416,6 +455,7 @@ watch([follow, lines], async () => {
       </div>
     </div>
   </section>
+  <MechanismAnalysis :rows="analysisRows" />
 </template>
 <style scoped>
 .logs {

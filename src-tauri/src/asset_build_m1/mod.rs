@@ -58,6 +58,7 @@ pub mod geometry_route;
 mod interior_lighting;
 mod ambient_occlusion;
 mod author_material_groups;
+mod author_palette;
 pub mod lotm;
 pub mod material_atlas;
 pub mod material_gate;

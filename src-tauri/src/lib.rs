@@ -18,6 +18,7 @@ pub mod asset_build_m1;
 pub(crate) mod asset_build_samples;
 mod asset_dependencies;
 mod atomic_fs;
+mod audio_native;
 mod building_animation_preview;
 mod building_animation_states;
 mod building_motion_timeline;
@@ -27,6 +28,7 @@ mod blender_service;
 mod blend_scene;
 mod blend_scene_ground;
 mod build_queue;
+mod distribution;
 mod debug_tools;
 mod effect_annotations;
 mod effect_resources;
@@ -40,6 +42,14 @@ mod map_panel;
 mod map_resources;
 mod media_tools;
 mod mod_flow;
+/// Headless maps use the same saved-project ticket and compiler as Actions.
+pub fn prepare_project_build(root: &std::path::Path) -> Result<(), String> { distribution::cleanup::prepare(root) }
+
+pub fn build_saved_map_project(root: &std::path::Path) -> Result<Option<asset_build_m1::M1BuildResult>, String> {
+    let Some(ticket)=mod_flow::map_project::project_schema(root)? else {return Ok(None)};
+    let (tx,_)=std::sync::mpsc::channel();
+    mod_flow::map_project::build_saved(root,&ticket,tx).map(Some)
+}
 pub mod road_asset;
 mod road_appearance_preview;
 mod mod_project;
@@ -65,6 +75,7 @@ mod test_scratch;
 mod city_camera;
 mod workspace;
 mod wwise;
+mod wwise_sources;
 
 use activity::{
     AppState, activity_clear, activity_list_events, activity_list_operations,
@@ -200,6 +211,17 @@ pub fn run() {
             asset_build_m1::panel::commands::panel_library,
             asset_build_m1::panel::commands::panel_export_shared_runtime,
             build_queue::build_queue_enqueue_project,
+            distribution::distribution_status,
+            distribution::distribution_library,
+            distribution::distribution_inspect_file,
+            distribution::distribution_scan_folder,
+            distribution::distribution_install_file,
+            distribution::distribution_save,
+            distribution::distribution_install,
+            distribution::convert::distribution_convert_inspect,
+            distribution::convert::distribution_convert_scan,
+            distribution::convert::distribution_convert_image,
+            distribution::convert::distribution_convert_build,
             asset_build_m1::vanilla_variant::selection::vanilla_variant_lookup,
             asset_build_m1::vanilla_variant::workbench::vanilla_variant_register,
             asset_build_m1::vanilla_variant::workbench::vanilla_variant_utility_fields,
@@ -314,6 +336,12 @@ pub fn run() {
             read_rw4_material_textures,
             read_rw4_section_detail,
             read_wwise_bank,
+            audio_native::conversion::audio_import,
+            audio_native::authoring::audio_author_bank,
+            audio_native::discovery::audio_read_bank,
+            audio_native::discovery::audio_extract_media,
+            audio_native::discovery::audio_discover,
+            audio_native::writeback::audio_write_package,
             resolve_name,
             resolve_names,
             export,

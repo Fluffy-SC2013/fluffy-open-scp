@@ -2,6 +2,7 @@ import struct
 import unittest
 
 from asset_watch import GAME_VTABLE, GRAPHICS_GAME_VTABLE, INTERIORS_VTABLE, changes, sample, select_city, vehicle_inventory
+from asset_transactions import snapshot, association_changes
 
 
 class Memory:
@@ -22,6 +23,39 @@ class Memory:
 
 
 class AssetWatchTest(unittest.TestCase):
+    def test_local_custom_bins_and_static_examples(self):
+        empty = {(1, 2, 0x12345678): {"amount": 0, "capacity": 8}}
+        occupied = {(1, 2, 0x12345678): {"amount": 3, "capacity": 8}}
+        self.assertEqual(list(changes({}, empty, 1, 0, 99)), [])
+        row, = changes(empty, occupied, 2, 0, 99)
+        self.assertEqual((row["metric"], row["name"], row["amountDelta"]), ("localBins", "0x12345678", 3))
+        example, = changes({}, {(1, 2, 0x03812CB3): {"amount": 1, "capacity": 1}}, 2, 0, 99)
+        self.assertEqual(example["staticRuleExample"]["name"], "WorkerSpotOpen")
+        self.assertNotIn("ruleId", example)
+
+    def test_transport_requires_matched_stamp_and_stable_tick(self):
+        mem = Memory()
+        game = 0x10000
+        mem.put(game+0x166c,"<II",0x30000,0x300c8)
+        mem.put(game+0x165c,"<II",0x40000,0x40004)
+        mem.put(0x40000,"<I",8)
+        mem.put(game+0x10,"<I",0x50000)
+        mem.put(0x50090,"<II",0x60000,0x60008)
+        mem.put(0x60000,"<Ii",0x12345678,3)
+        mem.put(0x70000,"<hHii",3,0,4,6)
+        record = bytearray(200)
+        struct.pack_into("<iIiIiIiII",record,0,1,0xAB,4,12,9,18,27,0x70000,0x7000c)
+        mem.blocks[0x30000] = record
+        mem.put(game+0x17a0,"<I",44)
+        tx = snapshot(mem,game,44,{(4,12):88,(9,20):77})
+        row, = association_changes({},tx,99,44,0)
+        self.assertEqual((row["role"],row["phase"],row["unitEntryId"]),("creator","observed",88))
+        self.assertEqual(row["cargo"],[{"resourceId":0x12345678,"name":"0x12345678","amount":4}])
+        self.assertIsNone(snapshot(mem,game,43,{(4,12):88}))
+        self.assertFalse(snapshot(mem,game,44,{(4,13):88}))
+        self.assertEqual(list(association_changes(tx,tx,99,44,0)),[])
+        gone, = association_changes(tx,{},99,45,0)
+        self.assertEqual(gone["phase"],"unobserved")
     def test_selects_rendered_city_from_two_candidates_in_one_process(self):
         mem = Memory()
         base, rendered, other, scripts = 0x400000, 0x10000, 0x20000, 0x30000

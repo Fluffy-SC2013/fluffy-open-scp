@@ -196,4 +196,11 @@ p {
   font-size: 12px;
   color: var(--muted-foreground);
 }
+
+.filter-row > button:not(:disabled) { cursor:pointer; transition:background-color .15s, transform .12s, border-color .15s }
+.filter-row > button:not(:disabled):hover { background:var(--surface-elevated); border-color:var(--ring) }
+.filter-row > button:not(:disabled):active { transform:scale(.96) }
+.filter-row > button[aria-pressed="true"] { outline:1px solid var(--primary); outline-offset:-1px; background:color-mix(in srgb,var(--primary) 15%,var(--surface)) }
+.filter-row > button:focus-visible { outline:2px solid var(--ring); outline-offset:1px }
+@media(prefers-reduced-motion:reduce){ .filter-row > button:not(:disabled){transition:none} .filter-row > button:not(:disabled):active{transform:none} }
 </style>

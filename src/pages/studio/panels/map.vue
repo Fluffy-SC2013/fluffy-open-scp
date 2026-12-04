@@ -76,13 +76,6 @@ function packagePathOf(packageId: number): string {
   );
 }
 
-const terrainSource = computed(() => {
-  const id = selectedPackageId.value;
-  if (id === null || !selectedGroup.value) return null;
-  const packagePath = packagePathOf(id);
-  return packagePath ? { packagePath, group: selectedGroup.value } : null;
-});
-
 let renderRequest = 0;
 let regionsRequest = 0;
 function selectRegion(group: string) {
@@ -271,7 +264,6 @@ watch(() => gamePackages.opened.map(p => p.package.packageId), ids => {
           :title="renderRegionName"
           :empty-hint="!openedPackages.length ? t('studio.map.needPackage') : undefined"
           :options="resourceOptions"
-          :terrain-source="terrainSource"
           :selected-plot-uid="selectedPlotUid"
           @select-plot="selectedPlotUid = $event"
         />

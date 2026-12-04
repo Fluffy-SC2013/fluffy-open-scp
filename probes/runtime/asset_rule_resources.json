@@ -1,0 +1,332 @@
+{
+  "03812CB3": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 279,
+    "name": "WorkerSpotOpen",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW3_Residential"
+  },
+  "0439AD84": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 278,
+    "name": "TotalResidents",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW3_Residential"
+  },
+  "05F62454": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 257,
+    "name": "Injury",
+    "rule": "HeroEmergencyResponse_Health_HealInjuredW3_Residential"
+  },
+  "0C864FC0": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 64,
+    "name": "CriminalShoplifter",
+    "rule": "HeroEmergencyResponse_Crime_Capture_CriminalShoplifter"
+  },
+  "0EBF3FF5": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 126,
+    "name": "RegionalCriminal",
+    "rule": "HeroEmergencyResponse_Crime_CheckRegional_CriminalShoplifter"
+  },
+  "13427167": {
+    "file": "VillainBase.er2",
+    "line": 137,
+    "name": "CriminalsAtLarge",
+    "rule": "VillainBase_SetHenchmanLoose_CriminalArsonistLight"
+  },
+  "13E133EE": {
+    "file": "HeroBase.er2",
+    "line": 143,
+    "name": "Hero_Garage_Built",
+    "rule": "HeroBase_MaxisManSummonToNeedsAmbulance"
+  },
+  "14A99156": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 171,
+    "name": "OverCrowding",
+    "rule": "HeroEmergencyResponse_Crime_DepositAtFullJail"
+  },
+  "1C28703C": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 32,
+    "name": "CriminalLevel",
+    "rule": "HeroEmergencyResponse_Crime_TestForCriminal"
+  },
+  "1D2ED65B": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 64,
+    "name": "CriminalArsonist",
+    "rule": "HeroEmergencyResponse_Crime_Capture_CriminalArsonist"
+  },
+  "1E14B6C2": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 31,
+    "name": "Criminal",
+    "rule": "HeroEmergencyResponse_Crime_TestForCriminal"
+  },
+  "1E92C11B": {
+    "file": "VillainBase.er2",
+    "line": 282,
+    "name": "Villain_Garage_Built",
+    "rule": "VillainBase_DrVu_Patrol"
+  },
+  "1FD156B6": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 282,
+    "name": "TotalWorkers",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW3_Work"
+  },
+  "22764509": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 64,
+    "name": "CriminalArsonistLight",
+    "rule": "HeroEmergencyResponse_Crime_Capture_CriminalArsonistLight"
+  },
+  "2581E047": {
+    "file": "HeroBase.er2",
+    "line": 7,
+    "name": "MaxisMan",
+    "rule": "HeroBase_SetMaxisMan"
+  },
+  "30DB2EE9": {
+    "file": "HeroReticulator.er2",
+    "line": 51,
+    "name": "Reticulator",
+    "rule": "HeroReticulator_MaxisManSummonToActiveFire_Send"
+  },
+  "31912F17": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 64,
+    "name": "CriminalMugger",
+    "rule": "HeroEmergencyResponse_Crime_Capture_CriminalMugger"
+  },
+  "3462B642": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 64,
+    "name": "CriminalTaxEvader",
+    "rule": "HeroEmergencyResponse_Crime_Capture_CriminalTaxEvader"
+  },
+  "3F372262": {
+    "file": "HeroVillainRules.er2",
+    "line": 117,
+    "name": "MaxisMan_Cost_Police",
+    "rule": "HeroBase_SetCost_Police"
+  },
+  "52A1C93F": {
+    "file": "HeroReticulator.er2",
+    "line": 12,
+    "name": "Hero_Reticulator_Built",
+    "rule": "HeroReticulator_Switch_On"
+  },
+  "6106B1C8": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 281,
+    "name": "ExtraWorkerW2",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW2_Work"
+  },
+  "6106B1C9": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 281,
+    "name": "ExtraWorkerW3",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW3_Work"
+  },
+  "6106B1CB": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 281,
+    "name": "ExtraWorkerW1",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW1_Work"
+  },
+  "66A03667": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 14,
+    "name": "Zombie",
+    "rule": "HeroEmergencyResponse_Crime_TestForZombies"
+  },
+  "694A8A24": {
+    "file": "VillainBase.er2",
+    "line": 90,
+    "name": "DrVuHenchman",
+    "rule": "VillainBase_ConvertToHenchmen_Violence"
+  },
+  "6B78BD7D": {
+    "file": "HeroBase.er2",
+    "line": 110,
+    "name": "InjuryHealed",
+    "rule": "HeroBase_MaxisManReturn_EmptyHeroTrackingPoints"
+  },
+  "7020F315": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 216,
+    "name": "FireFuel",
+    "rule": "HeroEmergencyResponse_ActiveFire"
+  },
+  "86EF44CF": {
+    "file": "VillainBase.er2",
+    "line": 261,
+    "name": "Villain_Lab_Built",
+    "rule": "VillainBase_CreateSkill_LabBonus_E2"
+  },
+  "88FAA1F8": {
+    "file": "VillainBase.er2",
+    "line": 284,
+    "name": "DrVu",
+    "rule": "VillainBase_DrVu_Patrol"
+  },
+  "8EED0620": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 258,
+    "name": "InjuryW1",
+    "rule": "HeroEmergencyResponse_Health_HealInjuredW1_Residential"
+  },
+  "8EED0622": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 258,
+    "name": "InjuryW3",
+    "rule": "HeroEmergencyResponse_Health_HealInjuredW3_Residential"
+  },
+  "8EED0623": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 258,
+    "name": "InjuryW2",
+    "rule": "HeroEmergencyResponse_Health_HealInjuredW2_Residential"
+  },
+  "9284DF69": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 215,
+    "name": "FireLevel",
+    "rule": "HeroEmergencyResponse_ActiveFire"
+  },
+  "984516B3": {
+    "file": "VillainBase.er2",
+    "line": 56,
+    "name": "CriminalHome",
+    "rule": "VillainBase_ConvertToHenchmen_CountAbsentHenchmen"
+  },
+  "9C1BF3BC": {
+    "file": "HeroVillainRules.er2",
+    "line": 123,
+    "name": "MaxisMan_Cost_Fire",
+    "rule": "HeroBase_SetCost_Fire"
+  },
+  "A6F51A6C": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 159,
+    "name": "OpenCells",
+    "rule": "HeroEmergencyResponse_Crime_DepositAtJail_TransferCriminal"
+  },
+  "A9FB4077": {
+    "file": "HeroBase.er2",
+    "line": 27,
+    "name": "DrVu_Imprisoned",
+    "rule": "HeroBase_Switch_Off"
+  },
+  "B455A812": {
+    "file": "HeroVillainRules.er2",
+    "line": 110,
+    "name": "MaxisMan_Cost_Health",
+    "rule": "HeroBase_SetCost"
+  },
+  "B729BAB6": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 64,
+    "name": "CriminalRobber",
+    "rule": "HeroEmergencyResponse_Crime_Capture_CriminalRobber"
+  },
+  "C34CE87C": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 276,
+    "name": "ResidentWorkerW2",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW2_Residential"
+  },
+  "C34CE87D": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 276,
+    "name": "ResidentWorkerW3",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW3_Residential"
+  },
+  "C34CE87F": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 276,
+    "name": "ResidentWorkerW1",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW1_Residential"
+  },
+  "CD887E17": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 214,
+    "name": "Heat",
+    "rule": "HeroEmergencyResponse_ActiveFire"
+  },
+  "CF526BAE": {
+    "file": "DrVuRules.er2",
+    "line": 23,
+    "name": "ProfitToken",
+    "rule": "DrVu_HighTechReward_Profit"
+  },
+  "D2D88BC1": {
+    "file": "HeroVillainRules.er2",
+    "line": 129,
+    "name": "MaxisMan_Cost_DrVu",
+    "rule": "HeroBase_SetCost_DrVu"
+  },
+  "DACC2A94": {
+    "file": "DrVuRules.er2",
+    "line": 6,
+    "name": "DrVu_HighTechTarget",
+    "rule": "DrVu_HighTechTarget_Clear"
+  },
+  "DE54D66C": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 277,
+    "name": "TotalResidentWorkersW3",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW3_Residential"
+  },
+  "DE54D66D": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 277,
+    "name": "TotalResidentWorkersW2",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW2_Residential"
+  },
+  "DE54D66E": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 277,
+    "name": "TotalResidentWorkersW1",
+    "rule": "HeroEmergencyResponse_Health_ReturnInjuredW1_Residential"
+  },
+  "E1F98D9D": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 160,
+    "name": "PrisonTerm_2",
+    "rule": "HeroEmergencyResponse_Crime_DepositAtJail_TransferCriminal"
+  },
+  "E21834E0": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 64,
+    "name": "CriminalEmbezzler",
+    "rule": "HeroEmergencyResponse_Crime_Capture_CriminalEmbezzler"
+  },
+  "EC92ADED": {
+    "file": "HeroBase.er2",
+    "line": 109,
+    "name": "CriminalsArrested",
+    "rule": "HeroBase_MaxisManReturn_EmptyHeroTrackingPoints"
+  },
+  "F0C210EA": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 64,
+    "name": "CriminalMurderer",
+    "rule": "HeroEmergencyResponse_Crime_Capture_CriminalMurderer"
+  },
+  "F5CC9DCC": {
+    "file": "HeroEmergencyResponse.er2",
+    "line": 8,
+    "name": "PoliceNeeded",
+    "rule": "HeroEmergencyResponse_CrimeInProgress"
+  },
+  "FD4A6843": {
+    "file": "HeroReticulator.er2",
+    "line": 92,
+    "name": "NumberOfFiresExtinguished",
+    "rule": "HeroReticulator_MaxisManReturn_EmptyTrackingPoints"
+  }
+}

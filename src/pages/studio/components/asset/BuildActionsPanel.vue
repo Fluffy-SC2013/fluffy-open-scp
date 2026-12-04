@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
+import { useToast } from "@/composables/useToast";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import { tauriApi } from "@/api";
@@ -212,6 +213,8 @@ function toggleStep(stage: string) {
 }
 
 function buildError(message: string): string {
+  const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];
+  if (mapIssue) return t(mapIssue);
   if (/\broad_frontage_donor_missing\b/.test(message)) return t("roadAsset.frontage.donorMissing");
   if (/\broad_unit_cost_invalid\b/.test(message)) return t("roadAsset.project.unitCostInvalid");
   if (/\broad_unit_cost_resource_missing\b/.test(message)) return t("roadAsset.project.unitCostResourceMissing");
@@ -300,6 +303,8 @@ async function enqueueProject() {
         ? (cause as { message: string }).message
         : String(cause);
     projectBuildError.value = message;
+    const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];
+    if (mapIssue) useToast().error(t(mapIssue));
     await refresh();
     const failed = jobs.value.filter(job => job.status === "failed" && job.error === message).at(-1);
     if (failed) {

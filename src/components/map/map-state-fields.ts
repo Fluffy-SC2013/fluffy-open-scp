@@ -27,6 +27,7 @@ export function hasStateResource(
 /** Keep resource names stable across package keys and UI labels. */
 export function canonicalResourceKind(kind: string): string {
   const lower = kind.toLowerCase();
+  if (kind === "windSpeed") return "wind";
   return lower === "watertable" || lower === "citywatertable"
     ? "waterTable"
     : kind;

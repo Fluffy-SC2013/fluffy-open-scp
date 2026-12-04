@@ -8,6 +8,7 @@ import { isTauri } from "@/api";
 import { useModProjectsStore } from "@/stores/modProjects";
 import ProjectDashboard from "./components/dashboard/ProjectDashboard.vue";
 import BuildActionsCard from "./components/BuildActionsCard.vue";
+import ScmodLibraryCard from "./components/distribution/ScmodLibraryCard.vue";
 import ProjectFormSheet from "./components/ProjectFormSheet.vue";
 import GroupManagerSheet from "./components/GroupManagerSheet.vue";
 import type { ModProjectView } from "@/api/tauri";
@@ -162,6 +163,7 @@ function statusLabel(status: string): string {
 
       <ProjectDashboard :stats="store.stats" />
 
+      <ScmodLibraryCard />
       <BuildActionsCard />
 
       <div v-if="store.devRoot || store.projects.length" class="project-pane ui-glass-card">

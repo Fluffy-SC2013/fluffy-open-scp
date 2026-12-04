@@ -30,8 +30,8 @@ const router = createRouter({
       ],
     },
     // 首次安装引导：全屏独立页，不套 DefaultLayout（同 not-found 先例）
-    { path: "/onboarding", name: "onboarding", component: OnboardingPage },
-    { path: "/:pathMatch(.*)*", name: "not-found", component: NotFoundPage },
+    { path: "/onboarding", name: "onboarding", component: OnboardingPage, meta: { standalone: true } },
+    { path: "/:pathMatch(.*)*", name: "not-found", component: NotFoundPage, meta: { standalone: true } },
   ],
 });
 

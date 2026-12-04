@@ -8,7 +8,7 @@ import {
 
 const { t } = useI18n();
 const columnHandleMargins = { coarse: 0, fine: 0 };
-defineProps<{ hideLower?: boolean }>();
+defineProps<{ hideLower?: boolean; hideRight?: boolean }>();
 </script>
 
 <template>
@@ -21,7 +21,11 @@ defineProps<{ hideLower?: boolean }>();
       :hit-area-margins="columnHandleMargins"
       :label="t('studio.assetWorkbench.resizeTree')"
     />
-    <ResizablePanel id="maw-center" :default-size="57" :min-size="0">
+    <ResizablePanel
+      id="maw-center"
+      :default-size="hideRight ? 83 : 57"
+      :min-size="0"
+    >
       <slot v-if="$slots.center" name="center" />
       <slot v-else-if="hideLower" name="viewport" />
       <Resizable v-else class="maw-column" direction="vertical">
@@ -38,11 +42,17 @@ defineProps<{ hideLower?: boolean }>();
       </Resizable>
     </ResizablePanel>
     <ResizableHandle
+      v-if="!hideRight"
       orientation="horizontal"
       :hit-area-margins="columnHandleMargins"
       :label="t('studio.assetWorkbench.resizeRight')"
     />
-    <ResizablePanel id="maw-right" :default-size="26" :min-size="0">
+    <ResizablePanel
+      v-if="!hideRight"
+      id="maw-right"
+      :default-size="26"
+      :min-size="0"
+    >
       <Resizable
         v-if="$slots.inspector"
         direction="vertical"

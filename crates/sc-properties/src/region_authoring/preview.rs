@@ -32,7 +32,7 @@ pub(crate) fn isometric_png(region: &CoastalRegion) -> Result<Vec<u8>, String> {
                 [200, 177, 126]
             } else {
                 let light = ((relief - 7.0) * 1.6) as u8;
-                [79 + light, 111 + light, 63 + light / 2]
+                [79_u8.saturating_add(light), 111_u8.saturating_add(light), 63 + light / 2]
             }
         } else {
             let front_edge = 1.0 - u.abs();
@@ -119,4 +119,18 @@ fn elevation(region: &CoastalRegion, x: f64, y: f64) -> f64 {
 
 fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn isometric_artwork_accepts_the_full_native_height_range() {
+        let mut region=generate_coastal_region(CoastalRegionSpec {seed:523});
+        region.heights.fill(u16::MAX);
+        let bytes=isometric_png(&region).unwrap();
+        let pixels=image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert!(pixels.pixels().any(|p|p.0==[255,255,190,255]));
+    }
 }
