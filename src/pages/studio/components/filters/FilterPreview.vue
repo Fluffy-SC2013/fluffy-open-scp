@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import FIcon from "@/components/extensions/FIcon.vue";
 import {
   bakeLut,
   sampleLut,
@@ -15,12 +16,89 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 const canvas = shallowRef<HTMLCanvasElement | null>(null),
+  viewport = shallowRef<HTMLElement | null>(null),
+  viewportSize = shallowRef({ width: 0, height: 0 }),
+  imageSize = shallowRef({ width: 900, height: 540 }),
+  pointer = shallowRef<number | null>(null),
   split = shallowRef(50),
   failure = shallowRef(false);
 let table: Uint8ClampedArray | undefined,
   original: ImageData | undefined,
   generation = 0,
   frame = 0;
+let observer: ResizeObserver | undefined;
+const imageFrame = computed(() => {
+  const ratio = imageSize.value.width / imageSize.value.height;
+  const width = Math.min(
+    viewportSize.value.width,
+    viewportSize.value.height * ratio,
+  );
+  const height = width / ratio;
+  return {
+    width,
+    height,
+    left: (viewportSize.value.width - width) / 2,
+    top: (viewportSize.value.height - height) / 2,
+  };
+});
+const frameStyle = computed(() =>
+  Object.fromEntries(
+    Object.entries(imageFrame.value).map(([key, value]) => [key, `${value}px`]),
+  ),
+);
+function move(event: PointerEvent) {
+  if (
+    pointer.value !== event.pointerId ||
+    !viewport.value ||
+    !imageFrame.value.width
+  )
+    return;
+  const x =
+    event.clientX -
+    viewport.value.getBoundingClientRect().left -
+    imageFrame.value.left;
+  split.value = Math.max(0, Math.min(100, (x / imageFrame.value.width) * 100));
+}
+function startDrag(event: PointerEvent) {
+  if (event.button !== 0 || pointer.value !== null) return;
+  const handle = event.currentTarget as HTMLElement;
+  handle.focus({ preventScroll: true });
+  handle.setPointerCapture(event.pointerId);
+  pointer.value = event.pointerId;
+  move(event);
+}
+function stopDrag(event: PointerEvent) {
+  if (pointer.value !== event.pointerId) return;
+  pointer.value = null;
+  const handle = event.currentTarget as HTMLElement;
+  if (handle.hasPointerCapture(event.pointerId))
+    handle.releasePointerCapture(event.pointerId);
+}
+function keyMove(event: KeyboardEvent) {
+  const step = event.shiftKey ? 10 : 1;
+  const next = {
+    ArrowLeft: split.value - step,
+    ArrowRight: split.value + step,
+    Home: 0,
+    End: 100,
+  }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  split.value = Math.max(0, Math.min(100, next));
+}
+watch(viewport, (element) => {
+  observer?.disconnect();
+  if (!element) return;
+  const resize = () => {
+    viewportSize.value = {
+      width: element.clientWidth,
+      height: element.clientHeight,
+    };
+  };
+  observer = new ResizeObserver(resize);
+  observer.observe(element);
+  resize();
+});
 const off = computed(() => !props.entry && props.base === 0);
 async function loadImage(url: string) {
   const value = new Image();
@@ -92,11 +170,6 @@ function draw() {
         for (let k = 0; k < 3; k++) out.data[i + k] = Math.round(c[k]! * 255);
       }
   context.putImageData(out, 0, 0);
-  context.strokeStyle = getComputedStyle(host).getPropertyValue("--primary");
-  context.beginPath();
-  context.moveTo(cutoff, 0);
-  context.lineTo(cutoff, height);
-  context.stroke();
 }
 watch(
   [() => props.png, () => props.image],
@@ -125,6 +198,7 @@ watch(
         x.drawImage(scene, 0, 0, c.width, c.height);
         original = x.getImageData(0, 0, c.width, c.height);
       } else original = calibration();
+      imageSize.value = { width: original.width, height: original.height };
       schedule();
     } catch {
       if (current === generation) failure.value = true;
@@ -136,6 +210,7 @@ watch([canvas, split, () => props.entry, () => props.base], schedule);
 onBeforeUnmount(() => {
   generation++;
   cancelAnimationFrame(frame);
+  observer?.disconnect();
 });
 </script>
 <template>
@@ -147,13 +222,36 @@ onBeforeUnmount(() => {
     <p v-if="failure" class="ui-hint" role="alert">
       {{ t("filterStudio.errors.filter_preview_invalid") }}
     </p>
-    <div v-else class="preview-canvas">
-      <canvas ref="canvas" :aria-label="t('filterStudio.preview')" />
+    <div v-else ref="viewport" class="preview-canvas">
+      <div class="preview-image" :style="frameStyle">
+        <canvas ref="canvas" :aria-label="t('filterStudio.preview')" />
+        <button
+          type="button"
+          role="slider"
+          class="comparison-divider"
+          :class="{ dragging: pointer !== null }"
+          :style="{ left: `${split}%` }"
+          :aria-label="t('filterStudio.comparison')"
+          :title="t('filterStudio.comparisonHint')"
+          aria-orientation="horizontal"
+          :aria-valuemin="0"
+          :aria-valuemax="100"
+          :aria-valuenow="Math.round(split)"
+          @pointerdown.prevent="startDrag"
+          @pointermove="move"
+          @pointerup="stopDrag"
+          @pointercancel="stopDrag"
+          @lostpointercapture="stopDrag"
+          @keydown="keyMove"
+        >
+          <span class="comparison-handle" aria-hidden="true"
+            ><FIcon name="ChevronLeft" :size="12" /><FIcon
+              name="ChevronRight"
+              :size="12"
+          /></span>
+        </button>
+      </div>
     </div>
-    <label class="comparison"
-      ><span>{{ t("filterStudio.comparison") }}</span
-      ><input v-model.number="split" type="range" min="0" max="100"
-    /></label>
     <p class="ui-hint">
       {{
         t(image ? "filterStudio.previewHint" : "filterStudio.calibrationHint")
@@ -179,6 +277,7 @@ header {
   color: var(--muted-foreground);
 }
 .preview-canvas {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -190,22 +289,59 @@ canvas {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  border: 1px solid var(--border);
 }
-.comparison {
+.preview-image {
+  position: absolute;
+  min-width: 0;
+}
+.comparison-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  padding: 0;
+  border: 0;
+  transform: translateX(-50%);
+  background: transparent;
+  color: var(--foreground);
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: var(--text-caption);
-  margin-block: 10px;
+  justify-content: center;
 }
-.comparison span {
-  white-space: nowrap;
+.comparison-divider::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--primary);
 }
-input {
-  width: 100%;
-  min-width: 0;
-  accent-color: var(--primary);
+.comparison-handle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.comparison-divider:hover .comparison-handle {
+  background: var(--surface-hover);
+}
+.comparison-divider.dragging .comparison-handle {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.comparison-divider:focus-visible {
+  outline: none;
+}
+.comparison-divider:focus-visible .comparison-handle {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 </style>

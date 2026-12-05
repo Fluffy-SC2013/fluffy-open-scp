@@ -33,6 +33,8 @@ export const filterStudioZh = {
   before: "原图",
   after: "滤镜预览",
   comparison: "对比位置",
+  comparisonHint:
+    "左右拖动分隔线；方向键微调，Shift 加速，Home / End 移到两端。",
   preview: "滤镜效果对比",
   previewHint: "截图预览用于调色；游戏内后处理与截图可能存在差异。",
   calibrationHint:
@@ -131,6 +133,8 @@ export const filterStudioEn = {
   before: "Original",
   after: "Filter preview",
   comparison: "Compare",
+  comparisonHint:
+    "Drag the divider horizontally; use arrow keys to adjust, Shift for larger steps, and Home / End for either edge.",
   preview: "Filter comparison",
   previewHint:
     "Screenshot previews guide color editing. In-game postprocessing may differ.",
