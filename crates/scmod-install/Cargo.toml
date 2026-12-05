@@ -15,7 +15,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 flate2 = "1"
-scmod = { version = "=0.1.0" }
+scmod = { path = "../scmod", version = "=0.1.0" }
 sc-save = { path = "../sc-save", version = "=0.1.0" }
 semver = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

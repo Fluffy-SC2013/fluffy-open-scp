@@ -15,7 +15,12 @@ payloads, then call `prepare` and `transaction`. The commit callback publishes
 payloads and inventory together. Any failure restores the prior executable,
 shared UI providers and runtime receipt. Hosts retain ownership of their own
 inventory formats and package-file rollback. Presentation images stay outside
-GameData. `install_name` implements both supported native load-order policies.
+GameData. `native_install_name` preserves native load order for content-addressed,
+map-priority and picture-filter-priority payloads. Filters use
+`openscp.picture-filter-priority-v1` so the installed name retains
+`000_0_PictureFilters_` and takes precedence over the launcher menu. Legacy
+archives declaring `org.openscp.picture-filters` version 1 receive the same
+priority name, allowing reinstall to migrate an old content-addressed file.
 
 The installer capabilities are `org.openscp.map-runtime` and
 `org.openscp.map-ui` and `org.openscp.panel-runtime`, version 1.0.0. They are adapters, not separately installed

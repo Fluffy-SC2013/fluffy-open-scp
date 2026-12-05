@@ -159,7 +159,8 @@ pub(super) fn collect(
             let priority = input
                 .file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with("000_0_Map"));
-            out.files.push(json!({"path":path,"size":bytes.len(),"sha256":digest,"kind":"dbpf-package","role":format!("{kind}-main"),"target":"game-data","install_policy":"resource-deploy","naming_policy":if priority{"openscp.map-resource-priority-v1"}else{"content-addressed"}}));
+            let filter_priority = input.file_name().is_some_and(|n| n.to_string_lossy().starts_with("000_0_PictureFilters"));
+            out.files.push(json!({"path":path,"size":bytes.len(),"sha256":digest,"kind":"dbpf-package","role":format!("{kind}-main"),"target":"game-data","install_policy":"resource-deploy","naming_policy":if filter_priority{"openscp.picture-filter-priority-v1"}else if priority{"openscp.map-resource-priority-v1"}else{"content-addressed"}}));
         }
         out.sources.insert(path, source);
     }

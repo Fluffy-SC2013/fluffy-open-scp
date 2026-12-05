@@ -119,15 +119,8 @@ pub(super) fn install_archive(
         if file.kind != FileKind::DbpfPackage {
             return Err(error("scmod_payload_unsupported"));
         }
-        let name = if archive.manifest().extensions.get("org.openscp.picture-filters").is_some_and(|v|v["version"]==1) {
-            format!("000_0_PictureFilters_{}",file.sha256.package_name())
-        } else { match file.naming_policy.as_deref() {
-            Some("content-addressed") => file.sha256.package_name(),
-            Some("openscp.map-resource-priority-v1") => {
-                format!("000_0_Map_{}", file.sha256.package_name())
-            }
-            _ => return Err(error("scmod_naming_unsupported")),
-        }};
+        let name = openscp_sdk::distribution::install::native_install_name(file, &archive.manifest().extensions)
+            .map_err(|_| error("scmod_naming_unsupported"))?;
         let path = staging.join(&name);
         let mut output = fs::OpenOptions::new()
             .write(true)

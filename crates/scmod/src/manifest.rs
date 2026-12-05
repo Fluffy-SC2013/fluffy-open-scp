@@ -345,7 +345,7 @@ impl Manifest {
                         || file.install_policy != Some(InstallPolicy::ResourceDeploy)
                         || !matches!(
                             file.naming_policy.as_deref(),
-                            Some("content-addressed" | "openscp.map-resource-priority-v1")
+                            Some("content-addressed" | "openscp.map-resource-priority-v1" | "openscp.picture-filter-priority-v1")
                         )
                         || file.family_id.is_some()
                         || file.path != format!("payload/packages/{}", file.sha256.package_name())
