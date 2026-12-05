@@ -3067,6 +3067,9 @@ dependencies = [
 [[package]]
 name = "sc-protocol"
 version = "0.1.0"
+dependencies = [
+ "flate2",
+]
 
 [[package]]
 name = "sc-registry"

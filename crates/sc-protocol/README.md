@@ -7,6 +7,10 @@ HTTP/WS client, filesystem, database, or game-install dependency. Available via
 Implemented: bounded big-endian codecs for IDs 400/401/403/406/407/609/452/453,
 explicit direction checking, borrowed opaque payloads and unknown IDs, and the
 game's lowercase hexadecimal Content-MD5 representation (no hash calculation).
+`citybox::decode_state_body` separately validates and decodes the first gzip
+member of a CityBox state body, borrowing both the original member and the
+remaining bytes. Callers set body and decoded-state size limits. The codec does
+not validate the decoded EcoGame save or interpret subsequent delta bytes.
 
 ```rust
 use sc_protocol::websocket::{decode, Direction, Message};
