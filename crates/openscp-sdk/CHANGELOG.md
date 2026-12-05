@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 — 2026-12-06
+
+- Forward-compatible Mod classifications retain unknown names instead of rejecting new categories. `ContentKind` is now non-exhaustive, Clone rather than Copy, and exposes `as_str()`.
+- Generic `priority:0` through `priority:65535` installation policy expresses native load order independently of Mod type; old map and filter policies remain aliases.
+- Shared installation uses file target, kind and policy, never content classification. Optional unknown extensions survive archive roundtrips and do not block installation. Unsupported required capabilities still fail explicitly.
+- Legacy picture-filter archives retain their priority prefix on reinstall, including transactional removal/rollback of the prior content-addressed path.
+- Preserve the published SDK 0.2.1 save 0.2.0 and launch 0.1.2 interfaces.
+
+Consumers upgrade once to the 0.3 contract; new classifications and numeric priority values need no later SDK or consumer update. A genuinely new required file format or executable capability remains a versioned feature change.
+
+
 ## 0.2.1 — 2026-12-04
 
 - Fix Windows process enumeration cold-start timeouts: default 30 seconds with an explicit host-configurable deadline.

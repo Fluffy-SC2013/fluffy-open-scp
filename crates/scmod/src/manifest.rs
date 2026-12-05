@@ -98,16 +98,7 @@ pub struct GalleryImage {
     pub caption: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ContentKind {
-    Building,
-    Road,
-    Map,
-    Save,
-    Runtime,
-    Mixed,
-}
+pub use crate::content_kind::ContentKind;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -290,7 +281,8 @@ impl Manifest {
             ));
         }
         if self.content_kinds.is_empty()
-            || self.content_kinds.iter().collect::<BTreeSet<_>>().len() != self.content_kinds.len()
+            || self.content_kinds.iter().map(ContentKind::as_str).collect::<BTreeSet<_>>().len() != self.content_kinds.len()
+            || self.content_kinds.iter().any(|kind| ContentKind::try_from(kind.as_str().to_owned()).is_err())
         {
             return Err(invalid("empty or duplicate content kinds"));
         }
@@ -343,10 +335,7 @@ impl Manifest {
                     if file.size == 0
                         || file.kind != FileKind::DbpfPackage
                         || file.install_policy != Some(InstallPolicy::ResourceDeploy)
-                        || !matches!(
-                            file.naming_policy.as_deref(),
-                            Some("content-addressed" | "openscp.map-resource-priority-v1" | "openscp.picture-filter-priority-v1")
-                        )
+                        || file.naming_policy.as_deref().and_then(crate::PackageNaming::parse).is_none()
                         || file.family_id.is_some()
                         || file.path != format!("payload/packages/{}", file.sha256.package_name())
                     {

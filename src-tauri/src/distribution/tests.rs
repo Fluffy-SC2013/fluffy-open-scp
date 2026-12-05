@@ -5,10 +5,10 @@ fn picture_filter_install_preserves_exact_imported_menu_and_rejects_changed_or_u
     use crate::picture_filter::{self,tests::Fixture};
     let fixture=Fixture::new();let saved=fixture.saved();let raw=picture_filter::project_schema(&fixture.0).unwrap().unwrap();let(tx,_)=std::sync::mpsc::channel();let result=picture_filter::build(&fixture.0,&raw,tx).unwrap();finalize(&fixture.0,&result).unwrap();let release=latest(&fixture.0).unwrap().unwrap();
     let release_archive=scmod::verify(fs::File::open(fixture.0.join(&release.path)).unwrap(),&Default::default(),&Default::default()).unwrap();
-    assert!(release_archive.manifest().files.iter().filter(|f|f.target==scmod::manifest::Target::GameData).all(|f|f.naming_policy.as_deref()==Some("openscp.picture-filter-priority-v1")));
+    assert!(release_archive.manifest().files.iter().filter(|f|f.target==scmod::manifest::Target::GameData).all(|f|f.naming_policy.as_deref()==Some("priority:0")));
     let source=dbpf::Package::open(fixture.0.join(saved["document"]["source"]["bundle"].as_str().unwrap())).unwrap();let menu_id=dbpf::ResourceId{type_id:0x67771F5C,group:0x40464200,instance:0x696447EA};let menu=source.read(source.entry(menu_id).unwrap()).unwrap();
     let target=fixture.0.join("SimCityData");fs::create_dir(&target).unwrap();let old=target.join("000_LauncherTweak.package");let dummy=dbpf::ResourceId{type_id:0x67771F5C,group:0x40464200,instance:0xABCD};let bytes=dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(menu_id,menu.clone()),dbpf::OverlayEntry::new(dummy,b"unrelated feature".to_vec())]).unwrap();fs::write(&old,&bytes).unwrap();
-    let installed=install::install_archive(&fixture.0,&target,&fixture.0.join(&release.path),&release.sha256,None,|_,_|Ok(())).unwrap();assert_eq!(fs::read(&old).unwrap(),bytes);let paths=installed["installed"].as_array().unwrap();assert_eq!(paths.len(),1);assert!(Path::new(paths[0].as_str().unwrap()).file_name().unwrap().to_string_lossy().starts_with("000_0_PictureFilters_"));
+    let installed=install::install_archive(&fixture.0,&target,&fixture.0.join(&release.path),&release.sha256,None,|_,_|Ok(())).unwrap();assert_eq!(fs::read(&old).unwrap(),bytes);let paths=installed["installed"].as_array().unwrap();assert_eq!(paths.len(),1);assert!(Path::new(paths[0].as_str().unwrap()).file_name().unwrap().to_string_lossy().starts_with("000_00000_"));
     let mut changed=menu;changed.extend_from_slice(b"/*another edit*/");fs::write(&old,dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(menu_id,changed)]).unwrap()).unwrap();assert!(install::install_archive(&fixture.0,&target,&fixture.0.join(&release.path),&release.sha256,None,|_,_|Ok(())).unwrap_err().message.contains("unmanaged_package_overlap"));
 }
 
@@ -370,7 +370,7 @@ fn inventory_supports_old_records_and_rejects_path_escape() {
 
 #[test]
 fn all_native_package_scopes_publish_without_mutating_payloads_and_can_disable_archiving() {
-    for (scope,mod_type,expected) in [("property+scene-model","assets","building"),("road","road","road"),("camera","camera","mixed"),("map","map","map"),("map_resources","map_resources","map"),("property+scene-model","vanilla_variant","building"),("property+scene-model","code","runtime"),("property+scene-model","gameplay","mixed")] {
+    for (scope,mod_type,expected) in [("property+scene-model","assets","building"),("road","road","road"),("future-tools","org.future.weather-controller","org.future.weather-controller"),("camera","camera","camera"),("map","map","map"),("map_resources","map_resources","map"),("property+scene-model","vanilla_variant","building"),("property+scene-model","code","runtime"),("property+scene-model","gameplay","mixed")] {
         let (root,_,mut result)=fixture();result.scope=scope;
         fs::write(root.join("package.json"),serde_json::to_vec(&json!({"name":"Native","version":"1.0.0","mod_type":mod_type})).unwrap()).unwrap();
         let artwork = fixture_artwork(&root);

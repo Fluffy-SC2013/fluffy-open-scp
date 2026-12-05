@@ -5,7 +5,7 @@ pub(super) struct Artifacts {
     pub sources: BTreeMap<String, PathBuf>,
     pub files: Vec<Value>,
     pub families: Vec<Value>,
-    pub kind: &'static str,
+    pub kind: String,
     pub package: Option<PathBuf>,
 }
 fn bounded(path: &Path, budget: &mut usize) -> Result<Vec<u8>, CommandError> {
@@ -108,13 +108,12 @@ pub(super) fn collect(
     } else {
         match result.scope {
             "road" => "road",
-            // Camera tuning uses the existing generic distribution kind.
-            "camera" | "picture_filter" => "mixed",
             s if s.starts_with("map") => "map",
             _ => match project["mod_type"].as_str() {
                 Some("code") => "runtime",
                 Some("gameplay") => "mixed",
-                _ => "building",
+                Some("asset" | "assets" | "vanilla_variant") | None => "building",
+                Some(kind) => kind,
             },
         }
     };
@@ -122,7 +121,7 @@ pub(super) fn collect(
         sources: BTreeMap::new(),
         files: vec![],
         families: vec![],
-        kind,
+        kind: kind.to_owned(),
         package: (!save).then_some(input.clone()),
     };
     let mut members = vec![];
@@ -156,11 +155,8 @@ pub(super) fn collect(
             out.files.push(json!({"path":path,"size":bytes.len(),"sha256":digest,"kind":file_kind,"role":"save-member","target":"save-family","family_id":"export"}));
             members.push(path.clone());
         } else {
-            let priority = input
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("000_0_Map"));
-            let filter_priority = input.file_name().is_some_and(|n| n.to_string_lossy().starts_with("000_0_PictureFilters"));
-            out.files.push(json!({"path":path,"size":bytes.len(),"sha256":digest,"kind":"dbpf-package","role":format!("{kind}-main"),"target":"game-data","install_policy":"resource-deploy","naming_policy":if filter_priority{"openscp.picture-filter-priority-v1"}else if priority{"openscp.map-resource-priority-v1"}else{"content-addressed"}}));
+            let priority = input.file_name().is_some_and(|n| n.to_string_lossy().starts_with("000_0_"));
+            out.files.push(json!({"path":path,"size":bytes.len(),"sha256":digest,"kind":"dbpf-package","role":format!("{kind}-main"),"target":"game-data","install_policy":"resource-deploy","naming_policy":if priority{"priority:0"}else{"content-addressed"}}));
         }
         out.sources.insert(path, source);
     }

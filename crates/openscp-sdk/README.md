@@ -5,12 +5,12 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-SDK 独立为 0.2.1，通过 crates.io 提供；消费者应提交自己的 Cargo.lock。
+SDK 独立为 0.3.0，通过 crates.io 提供；消费者应提交自己的 Cargo.lock。
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml
 [dependencies]
-openscp-sdk = "0.2.1"
+openscp-sdk = "0.3"
 ```
 
 ```rust,no_run
@@ -90,3 +90,27 @@ Windows/Linux CI 均已通过，Windows 额外运行 i686 消费者。
 Simoder 可保留 `simoder-formats` 门面，逐步把 import 改为 SDK 模块；其宿主配置、
 激活状态与运行期语义仍由 Simoder 持有。本轮不改其固定 revision，也不宣称已完成
 Simoder x64/i686 升级验收。UI 移植、包冲突扫描、建筑构建与运行期热加载留待独立实现。
+
+
+## Forward-compatible Mod installation (0.3)
+
+`content_kinds` is descriptive, open metadata. `camera`, `picture-filter` and
+namespaced future categories roundtrip unchanged. Existing enum variants remain;
+consumers must allow `ContentKind::Other(String)` and use `as_str()` for display.
+Do not maintain a category allowlist or route installation from these values.
+
+All hosts call the same `archive_install::{prepare_archive, install_archive}`.
+Deployment follows `files[].target`, `kind`, `install_policy` and `naming_policy`.
+For native packages, use `content-addressed` or `priority:N` (0–65535, lower first).
+Priority names are bounded, hash-owned `000_NNNNN_OpenSCP_<sha256>.package` files;
+a manifest cannot supply an arbitrary destination path. New priority numbers and
+Mod names require no SDK update. Old map/filter policies remain supported.
+
+Unknown optional `extensions` are retained and do not select an install path.
+Unknown required features or a truly new executable/file-format capability fail
+explicitly. The SDK does not execute author-supplied hooks or pretend to implement
+an unknown required capability. Runtime/save routing, receipts, byte verification
+and rollback retain the same semantics for known and future classifications.
+
+A consumer migration to 0.3 is needed once. Afterwards newly authored Mod types
+using this existing native/save contract do not require recompiling that consumer.

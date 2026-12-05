@@ -137,3 +137,13 @@ cargo clippy -p scmod --all-targets --locked -- -D warnings
 Tests use synthetic payloads, never proprietary game fixtures or game deployment.
 See [the format design](../../docs/scmod-format-and-native-sdk-design-20261202.md)
 for the remaining SDK layers and integration acceptance scope.
+
+
+### Forward-compatible classifications and load order
+`content_kinds` preserves unknown bounded identifiers. Known `ContentKind`
+variants remain available; `Other(String)` and `as_str()` allow generic consumers.
+Classification never determines file routing. A native payload declares either
+`content-addressed` or numeric `priority:0` through `priority:65535`; these values
+are interpreted by every SDK consumer without per-Mod-type code. Legacy map and
+picture-filter naming strings remain supported. Optional unknown extension data
+is preserved, while unsupported required features continue to fail explicitly.

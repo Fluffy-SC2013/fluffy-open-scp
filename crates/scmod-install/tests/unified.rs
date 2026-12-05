@@ -382,3 +382,25 @@ fn filter_priority_survives_archive_install_and_migrates_legacy_name_with_rollba
     assert!(!previous.exists());
     assert_eq!(fs::read(&plan.files[0].destination).unwrap(), sources.0[&plan.files[0].archive_path]);
 }
+#[test]
+fn unknown_future_mods_use_generic_file_routing_priority_and_rollback() {
+    for kind in ["camera", "picture-filter", "org.future.weather-controller"] {
+        for rank in [0u16,17,65535] {
+            let root=root();let targets=Targets{game_data:root.join("game/SimCityData"),saves:root.join("saves"),updates:BTreeMap::new()};
+            fs::create_dir_all(&targets.game_data).unwrap();fs::create_dir(&targets.saves).unwrap();
+            let (mut manifest,mut sources)=fixture(kind,true,true);
+            manifest.extensions.insert("org.future.optional".into(),serde_json::json!({"version":9,"authoring":"unrecognized metadata"}));
+            for file in manifest.files.iter_mut().filter(|f|f.target==Target::GameData){file.naming_policy=Some(format!("priority:{rank}"));}
+            let path=archive(&root,&manifest,&mut sources);let staging=root.join("staging");
+            let plan=prepare_archive(&path,&targets,&staging,&Default::default(),&Default::default()).unwrap();
+            let failed:std::result::Result<(),String>=install_archive(&plan,&staging,|_|Err("inventory failure".into()));assert!(failed.is_err());assert!(plan.files.iter().all(|f|!f.destination.exists()));
+            let plan=prepare_archive(&path,&targets,&staging,&Default::default(),&Default::default()).unwrap();
+            install_archive(&plan,&staging,|_|Ok(())).unwrap();
+            for file in &plan.files {
+                assert_eq!(fs::read(&file.destination).unwrap(),sources.0[&file.archive_path]);
+                if file.target==Target::GameData {assert!(file.destination.file_name().unwrap().to_string_lossy().starts_with(&format!("000_{rank:05}_")));}
+                else {assert!(file.destination.starts_with(targets.saves.canonicalize().unwrap()));}
+            }
+        }
+    }
+}
