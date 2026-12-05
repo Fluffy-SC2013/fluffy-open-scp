@@ -17,7 +17,7 @@ const { t, link } = useLocale()
     <DocPage v-else><Content /></DocPage>
   </main>
   <footer class="site-footer wrap">
-    <div class="flex flex-wrap items-start justify-between gap-6"><a :href="link()" class="wordmark">OpenSCP<span class="brand-dot">.</span></a><p>{{ t.footer }}</p><a href="https://github.com/FluffyChi-Xing/fluffy-open-scp">GitHub ↗</a></div>
+    <div class="flex flex-wrap items-start justify-between gap-6"><a :href="link()" class="wordmark">OpenSCP<span class="brand-plus" aria-hidden="true">+</span></a><p>{{ t.footer }}</p><a href="https://github.com/FluffyChi-Xing/fluffy-open-scp">GitHub ↗</a></div>
     <div class="footer-bottom"><span>{{ t.legal }}</span><span>MIT · OpenSCP</span></div>
   </footer>
 </template>

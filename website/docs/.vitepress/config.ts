@@ -14,7 +14,7 @@ const verification = [
   ['msvalidate.01', process.env.BING_SITE_VERIFICATION || '6C718B6C7AB6FA176E4E482759901E92']
 ] as const
 export default defineConfig({
-  title: 'OpenSCP',
+  title: 'OpenSCP +',
   description: '探索 SimCity (2013) 的资源、渲染与模组制作。',
   base,
   cleanUrls: true,
@@ -35,8 +35,8 @@ export default defineConfig({
     await writeFile(join(config.outDir, 'robots.txt'), robots)
   },
   locales: {
-    root: { label: '简体中文', lang: 'zh-CN', title: 'OpenSCP', description: '探索 SimCity (2013) 的资源、渲染与模组制作。' },
-    en: { label: 'English', lang: 'en-US', title: 'OpenSCP', description: 'Explore the assets, rendering and modding of SimCity (2013).' }
+    root: { label: '简体中文', lang: 'zh-CN', title: 'OpenSCP +', description: '探索 SimCity (2013) 的资源、渲染与模组制作。' },
+    en: { label: 'English', lang: 'en-US', title: 'OpenSCP +', description: 'Explore the assets, rendering and modding of SimCity (2013).' }
   },
   vite: { plugins: [tailwindcss()] },
   markdown: { anchor: { permalink: () => {} }, headers: { level: [2, 3] } }

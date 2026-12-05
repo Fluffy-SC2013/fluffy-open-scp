@@ -23,7 +23,7 @@ test('unconfigured and preview deployments avoid indexing and fabricated canonic
 test('built page includes search and social metadata', async ({ page }) => {
   await page.goto('/en/research/decals')
   await expect(page.locator('head meta[name="description"]')).toHaveAttribute('content', /Property dictionaries/)
-  await expect(page.locator('head meta[property="og:title"]')).toHaveAttribute('content', 'How a decal reaches a building | OpenSCP')
+  await expect(page.locator('head meta[property="og:title"]')).toHaveAttribute('content', 'How a decal reaches a building | OpenSCP +')
   await expect(page.locator('head meta[property="og:locale"]')).toHaveAttribute('content', 'en_US')
   await expect(page.locator('head meta[name="twitter:card"]')).toHaveAttribute('content', 'summary')
 })

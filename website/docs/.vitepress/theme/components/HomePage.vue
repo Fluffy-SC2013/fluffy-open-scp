@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EcosystemSection from './EcosystemSection.vue'
 import HeroSection from './HeroSection.vue'
 import WorkbenchSection from './WorkbenchSection.vue'
 import ResearchSection from './ResearchSection.vue'
@@ -8,6 +9,7 @@ const { t, link } = useLocale()
 </script>
 <template>
   <HeroSection />
+  <EcosystemSection />
   <WorkbenchSection />
   <ResearchSection />
   <ProgressSection />

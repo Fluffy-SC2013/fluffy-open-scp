@@ -1,5 +1,5 @@
 ---
 layout: home
-title: 打开资源，看见城市的另一面
-description: OpenSCP 是面向 SimCity (2013) 的开源资源浏览器与模组工具链。浏览模型和材质、编辑资源，阅读使用指南、开发进度与游戏引擎研究。
+title: 模拟城市 2013 开发工具链
+description: OpenSCP + 连接 OpenSCP、Dawn、Rust SDK、规划中的 Node SDK 与 scmod，以及社区开源生态。
 ---

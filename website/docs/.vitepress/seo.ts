@@ -15,11 +15,11 @@ export function createSeoHead(page: Pick<PageData, 'relativePath' | 'title' | 'd
   const description = page.description || (english
     ? 'OpenSCP: an open-source SimCity (2013) asset browser and modding toolchain. Explore usage guides, development progress and engine research.'
     : 'OpenSCP：面向 SimCity (2013) 的开源资源浏览器与模组工具链，提供使用指南、开发进度和游戏引擎研究档案。')
-  const title = page.title ? `${page.title} | OpenSCP` : 'OpenSCP'
+  const title = page.title ? `${page.title} | OpenSCP +` : 'OpenSCP +'
   const missing = /(^|\/)404\.md$/.test(page.relativePath)
   const head: HeadConfig[] = [
     ['meta', { name: 'robots', content: preview || !siteUrl || missing ? 'noindex, nofollow' : 'index, follow, max-image-preview:large' }],
-    ['meta', { property: 'og:site_name', content: 'OpenSCP' }],
+    ['meta', { property: 'og:site_name', content: 'OpenSCP +' }],
     ['meta', { property: 'og:title', content: title }],
     ['meta', { property: 'og:description', content: description }],
     ['meta', { property: 'og:type', content: page.frontmatter.research ? 'article' : 'website' }],
@@ -41,13 +41,13 @@ export function createSeoHead(page: Pick<PageData, 'relativePath' | 'title' | 'd
     ['link', { rel: 'alternate', hreflang: 'x-default', href: `${siteUrl}${base}${neutralPath}` }],
     ['meta', { property: 'og:url', content: canonical }],
     ['meta', { property: 'og:image', content: image }],
-    ['meta', { property: 'og:image:alt', content: 'OpenSCP' }],
+    ['meta', { property: 'og:image:alt', content: 'OpenSCP +' }],
     ['meta', { name: 'twitter:image', content: image }],
-    ['meta', { name: 'twitter:image:alt', content: 'OpenSCP' }],
+    ['meta', { name: 'twitter:image:alt', content: 'OpenSCP +' }],
     ['script', { type: 'application/ld+json' }, JSON.stringify({
       '@context': 'https://schema.org', '@type': 'WebPage', name: title,
       description, url: canonical, inLanguage: english ? 'en-US' : 'zh-CN',
-      isPartOf: { '@type': 'WebSite', name: 'OpenSCP', url: `${siteUrl}${base}` }
+      isPartOf: { '@type': 'WebSite', name: 'OpenSCP +', url: `${siteUrl}${base}` }
     }).replace(/</g, '\\u003c')]
   )
   return head

@@ -14,10 +14,10 @@ test('theme follows system until overridden and persists across routes and langu
   await page.getByRole('link', { name: 'Switch to English' }).click()
   await expect(page.getByRole('switch', { name: 'Dark mode' })).toBeChecked()
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.screenshot({ path: 'artifacts/dark-home.png', fullPage: true })
+  await page.screenshot({ path: '../tmp/site-20261205/artifacts/dark-home.png', fullPage: true })
   await page.goto('/en/research/decals')
   await expect(page.locator('html')).toHaveClass(/dark/)
-  await page.screenshot({ path: 'artifacts/dark-article.png', fullPage: true })
+  await page.screenshot({ path: '../tmp/site-20261205/artifacts/dark-article.png', fullPage: true })
   await page.getByRole('switch', { name: 'Dark mode' }).focus()
   await page.keyboard.press('Space')
   await expect(page.locator('html')).not.toHaveClass(/dark/)
@@ -39,7 +39,7 @@ test('dark mode switch fits mobile and works without WebGL', async ({ page }) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole('button', { name: '导航菜单' }).click()
   await expect(page.locator('#mobile-nav')).toBeVisible()
-  await page.screenshot({ path: 'artifacts/dark-mobile-menu.png', fullPage: false })
+  await page.screenshot({ path: '../tmp/site-20261205/artifacts/dark-mobile-menu.png', fullPage: false })
 })
 
 test('language switch preserves article and updates active UI', async ({ page }) => {
@@ -67,7 +67,7 @@ test('workbench tabs support pointer and keyboard navigation', async ({ page }) 
   await expect(page.getByRole('tabpanel')).toContainText('可编辑的画布')
   await page.getByRole('link', { name: 'Switch to English' }).click()
   await expect(page.getByRole('tab', { name: 'Asset browser' })).toBeVisible()
-  await expect(page.locator('h1')).toContainText('Open the assets.')
+  await expect(page.locator('h1')).toContainText('A SimCity (2013)')
   await expect(page.getByRole('link', { name: 'Join our Discord' })).toHaveAttribute('href', 'https://discord.gg/VuRDH8px2')
   await page.getByRole('tab', { name: 'Models & materials' }).click()
   await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/en-US/rendering.png')
@@ -98,7 +98,7 @@ test('mobile navigation and layout', async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
   await page.goto('/')
-  await page.screenshot({ path: 'artifacts/mobile-zh.png', fullPage: true })
+  await page.screenshot({ path: '../tmp/site-20261205/artifacts/mobile-zh.png', fullPage: true })
 })
 
 test('all pages, local links and images resolve', async ({ page, request }) => {
@@ -112,7 +112,8 @@ test('all pages, local links and images resolve', async ({ page, request }) => {
       await expect(page.locator('html')).toHaveAttribute('lang', locale ? 'en-US' : 'zh-CN')
       const urls = await page.locator('a[href], img[src]').evaluateAll(elements => elements.map(element => element.getAttribute('href') || element.getAttribute('src') || '').filter(url => url.startsWith('/') && !url.startsWith('//')))
       urls.forEach(url => targets.add(url.split('#')[0]))
-      expect(await page.locator('img').evaluateAll(images => images.every(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0))).toBe(true)
+      await page.locator('img').evaluateAll(images => images.forEach(img => { (img as HTMLImageElement).loading = 'eager' }))
+      await expect.poll(() => page.locator('img').evaluateAll(images => images.every(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0))).toBe(true)
     }
   }
   for (const target of targets) expect((await request.get(target)).status(), target).toBe(200)
@@ -124,9 +125,23 @@ test('desktop visual review and reduced motion', async ({ page }) => {
   for (const [path, file] of [['/', 'desktop-zh'], ['/en/', 'desktop-en']]) {
     await page.goto(path)
     await page.evaluate(() => document.fonts.ready)
-    await page.screenshot({ path: `artifacts/${file}.png`, fullPage: true })
+    await page.screenshot({ path: `../tmp/site-20261205/artifacts/${file}.png`, fullPage: true })
     await expect(page.locator('canvas')).toBeVisible()
   }
   await page.goto('/en/research/decals')
-  await page.screenshot({ path: 'artifacts/article-en.png', fullPage: true })
+  await page.screenshot({ path: '../tmp/site-20261205/artifacts/article-en.png', fullPage: true })
+})
+
+ test('ecosystem layers expose localized descriptions by pointer and keyboard', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  await expect(page.locator('.brand-plus').first()).toHaveText('+')
+  await page.getByRole('button', { name: /Rust & Node SDK/ }).click()
+  await expect(page.locator('.stack-detail')).toContainText('规划中')
+  await page.getByRole('button', { name: /scmod/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.stack-detail')).toContainText('.egb')
+  await page.getByRole('link', { name: 'Switch to English' }).click()
+  await page.getByRole('button', { name: /Community/ }).click()
+  await expect(page.locator('.stack-detail')).toContainText('Simoder')
 })

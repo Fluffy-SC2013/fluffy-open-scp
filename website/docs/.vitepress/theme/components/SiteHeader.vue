@@ -14,7 +14,7 @@ watch(() => route.path, () => { open.value = false })
 <template>
   <header class="site-header" @keydown.esc="open = false">
     <div class="header-inner wrap">
-      <a class="brand" :href="link()" :aria-label="`OpenSCP · ${t.home}`"><img :src="withBase('/images/logo.png')" alt="" width="42" height="42"><span class="wordmark">OpenSCP<span class="brand-dot">.</span></span></a>
+      <a class="brand" :href="link()" :aria-label="`OpenSCP + · ${t.home}`"><img :src="withBase('/images/logo.png')" alt="" width="42" height="42"><span class="wordmark">OpenSCP<span class="brand-plus" aria-hidden="true">+</span></span></a>
       <nav class="desktop-nav" :aria-label="t.menu"><a v-for="(label, i) in t.nav" :key="paths[i]" :href="link(paths[i])" :aria-current="route.path === link(paths[i]) ? 'page' : undefined">{{ label }}</a></nav>
       <div class="header-actions"><button class="theme-toggle" type="button" role="switch" :aria-checked="isDark" :aria-label="t.darkMode" :title="isDark ? t.lightModeAction : t.darkModeAction" @click="isDark = !isDark"><Sun v-if="isDark" :size="18" aria-hidden="true"/><Moon v-else :size="18" aria-hidden="true"/></button><a class="language-button" :href="alternate" :aria-label="t.language" :hreflang="english ? 'zh-CN' : 'en-US'"><Languages :size="17"/><span>{{ english ? '中文' : 'EN' }}</span></a><a class="github-link" href="https://github.com/FluffyChi-Xing/fluffy-open-scp">GitHub <ArrowUpRight :size="15"/></a><button class="mobile-toggle" :aria-label="open ? t.close : t.menu" :aria-expanded="open" aria-controls="mobile-nav" @click="open = !open"><X v-if="open" :size="22"/><Menu v-else :size="22"/></button></div>
     </div>
