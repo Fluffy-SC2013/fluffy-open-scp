@@ -1,39 +1,33 @@
 ---
 title: Development progress
-description: Available capabilities, evolving editors and the planned Modding Suite.
+description: OpenSCP map, save, building and road development has been tested in game. Dawn core capabilities are available.
 ---
-# Visible progress. Honest boundaries.
+# From asset development to playing your city
 
-**Content snapshot: 2026-10-15.** This page summarizes the project README and roadmap. It is not a live CI dashboard and does not imply that every feature ships in every release. Check individual release notes.
+**Updated: December 5, 2026.** This status reflects the project maintainer's confirmed development and game-testing progress.
 
-## Available: workbench and export foundations
+## OpenSCP: core asset development tested in game
 
-- DBPF / RefPack, RW4 and Property parsing; model, texture and text previews.
-- TGI override detection across original packages and mods.
-- Locale editing and deterministic overlay package exports.
-- Roadmap execution records mark the heightmap write-back library, debug-tools overlay command and blueprint foundation spike as completed.
+OpenSCP now provides core development support for **maps, saves, building assets, roads and related components**, with in-game testing completed for these development workflows.
 
-“Available” indicates an implementation or delivery record, not coverage of every format variant.
+Project management, Develop scene editing and Actions builds connect asset creation into a working development process. The project has moved beyond resource browsing and overlay exports.
 
-## In progress: editors and previews
+[Explore OpenSCP](./about)
 
-The README identifies the Property editor, game UI editing pipeline, material fidelity, time-of-day and power-state rendering as ongoing work.
+## Blender Asset Plugin: the designated modeling and texturing toolkit
 
-Game UI preview and a complete editable UI workflow are different milestones. A visible panel in a screenshot does not imply that all its functions are finished.
+The Blender asset development plugin is OpenSCP's designated toolkit for model and texture development. It connects asset authoring in Blender with the OpenSCP development workflow.
 
-## Planned: declarative Modding Suite
+## Dawn: core capabilities available
 
-The proposed `openscp.mod.toml` project manifest connects:
+Dawn's basic capabilities are available: game instances, mod content management, save browsing and collections. It is the player-facing entry point within OpenSCP +.
 
-- A complete workflow for OBJ imports and LOD management;
-- Resource dependency resolution and automatic validation;
-- Deterministic overlay builds and actionable diagnostics;
-- Previews, file watching, and later advanced material and skeleton editing.
+[Explore Dawn](./dawn)
 
-These are directions, not promised delivery dates.
+## Next: open SDKs and extensions
+
+Rust provides the underlying infrastructure. The Node SDK is planned to share the project's game rendering pipeline work through npm. OpenSCP plugin extensions remain planned.
 
 ## Follow changes
 
-Read [Releases](https://github.com/FluffyChi-Xing/fluffy-open-scp/releases) for shipped changes and [Issues](https://github.com/FluffyChi-Xing/fluffy-open-scp/issues) for public discussions and reported problems.
-
-Sources: [README](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/670503b4bdc09c6823ff1bfa32c9de9918167284/README.md), [development priorities](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/670503b4bdc09c6823ff1bfa32c9de9918167284/docs/roadmap/priorities.md), and [Modding Suite roadmap](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/670503b4bdc09c6823ff1bfa32c9de9918167284/docs/roadmap/modding-suite.md). These follow the current source layout and may move when branches are reorganized.
+In-game testing here describes the confirmed workflows above; it does not claim that every possible asset, format variant or feature combination has been verified. Check [Releases](https://github.com/FluffyChi-Xing/fluffy-open-scp/releases) for individual builds and [Issues](https://github.com/FluffyChi-Xing/fluffy-open-scp/issues) for reported problems.

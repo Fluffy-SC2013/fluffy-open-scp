@@ -151,7 +151,7 @@ test('product pages link from home, switch language and fit mobile', async ({ pa
   await page.getByRole('link', { name: '探索 Dawn' }).click()
   await expect(page).toHaveURL(/\/dawn$/)
   await expect(page.locator('h1')).toContainText('Dawn')
-  await expect(page.locator('.prose')).toContainText('实际部署尚未开放')
+  await expect(page.locator('.prose')).toContainText('播放集基本能力已可用')
   await expect(page.locator('.prose img')).toHaveCount(4)
   await page.getByRole('link', { name: 'Switch to English' }).click()
   await expect(page).toHaveURL(/\/en\/dawn$/)
@@ -167,4 +167,21 @@ test('product pages link from home, switch language and fit mobile', async ({ pa
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: `../tmp/product-pages-20261205/${path.replaceAll('/', '-')}-mobile.png`, fullPage: true })
   }
+})
+
+
+test('Blender layer and current progress are localized', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('.stack-label')).toHaveCount(5)
+  await page.getByRole('button', { name: /Blender 资产开发插件/ }).click()
+  await expect(page.locator('.stack-detail')).toContainText('指定使用')
+  await expect(page.locator('.progress-grid')).toContainText('已完成游戏测试')
+  await page.getByRole('link', { name: 'Switch to English' }).click()
+  await page.getByRole('button', { name: /Blender Asset Plugin/ }).click()
+  await expect(page.locator('.stack-detail')).toContainText('designated')
+  await page.goto('/en/development')
+  await expect(page.locator('.prose')).toContainText('roads')
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.goto('/')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

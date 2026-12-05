@@ -18,10 +18,10 @@ export const messages = {
       { slug: 'decals', category: '渲染管线', title: '一张贴花，如何抵达建筑表面', description: '从 Property 字典与纹理载体，到投影盒和材质通道。', meta: '渲染笔记 · 依据已归档' },
       { slug: 'formats', category: '资源格式', title: '从 DBPF 开始读懂资源', description: '理解 TGI 索引、RefPack 压缩与 RW4 的职责边界。', meta: '格式入门 · 依据已归档' }
     ],
-    progressEyebrow: '持续构建中', progressTitle: '把进展摊开，也把边界说清。', progressIntro: '以仓库文档为依据，区分当前能力与未来计划。', roadmapLink: '查看完整开发进度',
-    phases: [ { state: '已可用', title: '资源工作台与基础写回', body: '资源浏览、模型预览、TGI 复写检测、Locale 编辑与 overlay 导出。' }, { state: '持续完善', title: '编辑器与预览体验', body: 'Property 编辑、游戏 UI 编辑及材质表现，逐步补齐验证与工作流。' }, { state: '规划中', title: '声明式 Modding Suite', body: '项目描述、LOD 与依赖管理、自动校验，以及确定性构建。' } ],
+    progressEyebrow: '持续构建中', progressTitle: '把进展摊开，也把边界说清。', progressIntro: '地图、存档、建筑资产与道路等组件开发已基本支持，并已完成游戏测试。', roadmapLink: '查看完整开发进度',
+    phases: [ { state: '已完成游戏测试', title: 'OpenSCP 资产开发', body: '已基本支持地图、存档、建筑资产、道路等组件开发，连接项目管理、场景编辑与 Actions 构建。' }, { state: '基本能力可用', title: 'Dawn 游戏与内容管理', body: '游戏实例、模组内容、存档浏览与播放集等基本能力已可用。' }, { state: '继续拓展', title: '开放工具链与插件生态', body: 'Blender 资产插件用于模型与贴图开发；Node SDK 与 OpenSCP 插件扩展继续规划。' } ],
     ctaTitle: '下一次探索，从打开一个包开始。', ctaBody: '为好奇的玩家、模组作者与引擎研究者而构建。',
-    footer: '让城市的内部世界，成为开放的知识。', legal: '独立社区项目，与 EA / Maxis 无隶属关系。SimCity 商标归各权利人所有。', onPage: '本页内容', docsTitle: '探索 OpenSCP', updated: '内容快照：2026-10-15', notFound: '这条路径还没有被探索。', notFoundBody: '页面不存在或已移动，请返回首页继续浏览。', articleBack: '所有研究',
+    footer: '让城市的内部世界，成为开放的知识。', legal: '独立社区项目，与 EA / Maxis 无隶属关系。SimCity 商标归各权利人所有。', onPage: '本页内容', docsTitle: '探索 OpenSCP', updated: '进度更新：2026-12-05', notFound: '这条路径还没有被探索。', notFoundBody: '页面不存在或已移动，请返回首页继续浏览。', articleBack: '所有研究',
   },
   en: {
     discord: 'Join our Discord',
@@ -41,8 +41,8 @@ export const messages = {
       { slug: 'decals', category: 'RENDERING PIPELINE', title: 'How a decal reaches a building', description: 'From Property dictionaries and texture containers to projection volumes and material channels.', meta: 'Rendering notes · Sources included' },
       { slug: 'formats', category: 'ASSET FORMATS', title: 'Reading assets, starting with DBPF', description: 'TGI indices, RefPack compression and the boundary between containers and RW4 payloads.', meta: 'Format primer · Sources included' }
     ],
-    progressEyebrow: 'BUILDING IN THE OPEN', progressTitle: 'Visible progress. Honest boundaries.', progressIntro: 'A documentation-based view of what works today and what comes next.', roadmapLink: 'View development progress',
-    phases: [ { state: 'Available', title: 'Asset workbench & overlay exports', body: 'Asset browsing, model previews, TGI override detection, Locale editing and overlay exports.' }, { state: 'In progress', title: 'Editors & preview fidelity', body: 'Property and game UI editing, material rendering, validation and connected workflows.' }, { state: 'Planned', title: 'Declarative Modding Suite', body: 'Project manifests, LOD and dependency management, automatic checks and deterministic builds.' } ],
-    ctaTitle: 'Your next discovery starts with a package.', ctaBody: 'Built for curious players, mod authors and engine researchers.', footer: 'Opening the inner world of the city to everyone.', legal: 'An independent community project, unaffiliated with EA / Maxis. SimCity trademarks belong to their respective owners.', onPage: 'On this page', docsTitle: 'Explore OpenSCP', updated: 'Content snapshot: 2026-10-15', notFound: 'This path is still unexplored.', notFoundBody: 'This page does not exist or has moved. Return home to keep exploring.', articleBack: 'All research',
+    progressEyebrow: 'BUILDING IN THE OPEN', progressTitle: 'Visible progress. Honest boundaries.', progressIntro: 'Core development support for maps, saves, buildings and road components has been tested in game.', roadmapLink: 'View development progress',
+    phases: [ { state: 'Tested in game', title: 'OpenSCP asset development', body: 'Core support for maps, saves, buildings and road components, connected through projects, scene editing and Actions builds.' }, { state: 'Core capabilities available', title: 'Dawn game & content management', body: 'Basic game instance, mod content, save browsing and collection capabilities are available.' }, { state: 'Expanding the ecosystem', title: 'Open tooling & extensions', body: 'The Blender asset plugin supports modeling and texturing. The Node SDK and OpenSCP plugin extensions remain planned.' } ],
+    ctaTitle: 'Your next discovery starts with a package.', ctaBody: 'Built for curious players, mod authors and engine researchers.', footer: 'Opening the inner world of the city to everyone.', legal: 'An independent community project, unaffiliated with EA / Maxis. SimCity trademarks belong to their respective owners.', onPage: 'On this page', docsTitle: 'Explore OpenSCP', updated: 'Progress updated: 2026-12-05', notFound: 'This path is still unexplored.', notFoundBody: 'This page does not exist or has moved. Return home to keep exploring.', articleBack: 'All research',
   }
 }

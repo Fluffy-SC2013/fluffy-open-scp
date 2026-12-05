@@ -59,6 +59,6 @@ import { withBase } from "vitepress"
 
 OpenSCP 为资产开发者提供创作工具，[Dawn](./dawn) 为玩家连接游戏与内容管理。Rust 提供底层基础设施，Node SDK 与插件扩展仍是规划方向。
 
-桌面应用使用 Rust、Tauri 2 与 Vue 3。这里展示开发中界面，不代表所有功能组合均已完成游戏内验收。
+桌面应用使用 Rust、Tauri 2 与 Vue 3。地图、存档、建筑资产、道路等组件的开发已基本支持并完成游戏测试；Blender 资产开发插件是指定的模型与贴图开发套件。
 
 [开始使用](./guide/getting-started) · [阅读研究档案](./research/) · [查看源码](https://github.com/FluffyChi-Xing/fluffy-open-scp)

@@ -31,7 +31,7 @@ import { withBase } from "vitepress"
 
 ## 播放集，为不同玩法保存组合。
 
-为不同游戏实例准备模组播放集，查看成员、编辑启用标记并保存配方。当前界面保存的是配方；实际部署尚未开放。
+为不同游戏实例准备模组播放集，查看成员、编辑启用标记并保存配方。播放集基本能力已可用；下方截图保留了开发阶段的状态提示。
 
 <img :src="withBase('/images/dawn/collections/zhcn.png')" alt="播放集，为不同玩法保存组合。" loading="lazy">
 

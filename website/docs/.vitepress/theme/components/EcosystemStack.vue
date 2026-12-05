@@ -6,11 +6,13 @@ const active = shallowRef(0)
 const canvas = shallowRef<HTMLCanvasElement | null>(null)
 const layers = computed(() => english.value ? [
   { name: 'OpenSCP & Dawn', kind: 'APPLICATIONS', detail: 'Professional asset development for creators. A personal third-party launcher for players.' },
+  { name: 'Blender Asset Plugin', kind: 'ASSET DEVELOPMENT', detail: 'The designated modeling and texturing toolkit for OpenSCP asset development.' },
   { name: 'Rust & Node SDK', kind: 'INFRASTRUCTURE', detail: 'Rust powers the foundations. A planned npm SDK will open our game rendering pipeline research to more developers.' },
   { name: 'scmod', kind: 'UNIFIED FORMAT', detail: 'A planned common format for .package mods and .egb saves, with unified management, dependency and compatibility checks.' },
   { name: 'Community +', kind: 'OPEN ECOSYSTEM', detail: 'Simoder, OpenSC5 and the wider open-source community. Future OpenSCP plugin extensions keep the ecosystem growing.' }
 ] : [
   { name: 'OpenSCP & Dawn', kind: '应用平台', detail: 'OpenSCP 面向开发者，提供专业全栈资产开发工具；Dawn 面向个人用户，提供第三方游戏启动器。' },
+  { name: 'Blender 资产开发插件', kind: '模型与贴图开发', detail: 'OpenSCP 指定使用的模型与贴图开发套件，将 Blender 资产制作接入 OpenSCP 开发工作流。' },
   { name: 'Rust & Node SDK', kind: '底层基础设施', detail: 'Rust 承载底层基础设施。Node SDK 规划中：将游戏渲染管线的研究积累开放为可通过 npm 安装的 SDK。' },
   { name: 'scmod', kind: '统一 MOD 格式', detail: '规划统一 .package 模组与 .egb 存档的管理方式，让依赖检测、兼容性检测成为现代模组生态的共同能力。' },
   { name: 'Community +', kind: '社区开源生态', detail: '连接 Simoder、OpenSC5 系列与社区开源项目，以及未来计划支持的 OpenSCP 插件扩展。' }
@@ -33,9 +35,9 @@ onMounted(() => {
     const ink = styles.getPropertyValue('--color-line').trim()
     const accent = styles.getPropertyValue('--color-cobalt').trim()
     const paper = styles.getPropertyValue('--color-paper').trim()
-    const scale = Math.min(width / 700, height / 420)
-    ctx.save(); ctx.translate(width/2, height*.25); ctx.scale(scale,scale)
-    for (let i=3;i>=0;i--) {
+    const scale = Math.min(width / 700, height / 470)
+    ctx.save(); ctx.translate(width/2, height*.22); ctx.scale(scale,scale)
+    for (let i=layers.value.length-1;i>=0;i--) {
       const lift = i === active.value ? -13 : 0
       const y = i*57 + lift + (motion.matches ? 0 : Math.sin(tick/75+i*.5)*4)
       const diamond = (offset: number) => { ctx.beginPath(); ctx.moveTo(0,y-85+offset); ctx.lineTo(157,y+offset); ctx.quadraticCurveTo(165,y+5+offset,157,y+11+offset); ctx.lineTo(10,y+91+offset); ctx.quadraticCurveTo(0,y+97+offset,-10,y+91+offset); ctx.lineTo(-157,y+11+offset); ctx.quadraticCurveTo(-165,y+5+offset,-157,y+offset); ctx.closePath() }

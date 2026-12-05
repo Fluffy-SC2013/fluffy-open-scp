@@ -39,3 +39,14 @@
   .product-layout .prose img { height: auto; display: block; margin-block: 28px 48px; }
   @media(width < 800px) { .product-layout { grid-template-columns: minmax(0, 1fr); gap: 0; } }
 }
+
+@layer components {
+.stack-scene { height: 460px; }
+.stack-label-0 { left: 3%; top: 12%; }
+.stack-label-1 { right: 0; top: 29%; }
+.stack-label-2 { left: 3%; top: 46%; }
+.stack-label-3 { right: 5%; top: 63%; }
+.stack-label-4 { left: 6%; top: 80%; }
+@media(width < 800px) { .stack-scene { height: 400px; }.stack-label-0,.stack-label-2,.stack-label-4 { left: 0; }.stack-label-1,.stack-label-3 { right: 0; } }
+@media(width < 480px) { .stack-scene { height: 360px; }.stack-label-1 strong { font-size: 10px; } }
+}

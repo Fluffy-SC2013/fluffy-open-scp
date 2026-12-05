@@ -31,7 +31,7 @@ Browse cities by region and review population, funds, mayor approval and update 
 
 ## Collections. Save a setup for each way to play.
 
-Prepare mod collections for game instances, review members and save enabled flags as a recipe. The current interface saves recipes; actual deployment is not yet available.
+Prepare mod collections for game instances, review members and save enabled flags as a recipe. Core collection capabilities are available; the screenshot below retains a development-stage status message.
 
 <img :src="withBase('/images/dawn/collections/en.png')" alt="Collections. Save a setup for each way to play." loading="lazy">
 

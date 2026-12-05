@@ -59,6 +59,6 @@ Use a dedicated painting workspace for Raster data, bringing surface and mask de
 
 OpenSCP serves asset creators; [Dawn](./dawn) brings game and content management to players. Rust supports the infrastructure. The Node SDK and plugin extensions remain planned directions.
 
-The desktop application uses Rust, Tauri 2 and Vue 3. These screenshots show development interfaces, not a claim that every feature combination has passed in-game verification.
+The desktop application uses Rust, Tauri 2 and Vue 3. Core map, save, building and road component development has been tested in game. The Blender Asset Plugin is the designated modeling and texturing toolkit.
 
 [Get started](./guide/getting-started) · [Explore the research](./research/) · [View source](https://github.com/FluffyChi-Xing/fluffy-open-scp)
