@@ -1,5 +1,9 @@
 # SimCity(2013) 多人接口 API 普查（2026-12-03）
 
+> 后续运行期证据见 [2026-12-06 样本分析](simcity-multiplayer-runtime-evidence-20261206.md)：
+> 实测 state 响应包含 gzip 状态及 11 个 v4 服务端增量；本样本 stamp 为 64 位，
+> 不能直接沿用下文旧开发版 v3／32 位路径。该补充不代表私服或完整多人已经验收。
+
 > 只读静态分析，未启动游戏。反编译源码根：
 > `D:/ea-games/simcity_dev/new-cource/SimCity2013-source-tree/src`。
 > 置信度：`★★★` = `CreateRequest` / `HandleResult` 直接证据；`★★` = UI JS、exe 字符串与调用链互证；`★` = 仅有路径字符串，消费方未闭合。

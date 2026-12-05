@@ -1,0 +1,160 @@
+# SimCity 多人运行期样本分析（2026-12-06）
+
+本轮读取社区提供的抓包、脱敏响应及一份真实 `application/simcity-box` 响应。
+格式检查和编解码回归均为离线操作；没有完成私服登录、城市回放或跨城交易验收。
+游戏只能由用户启动。本轮不处理本机网络问题，不继续运行已撤回的代理或内存扫描采集器。
+
+此前仅有静态普查，见 [API 普查](simcity-multiplayer-api-census-20261203.md) 和
+[社区交接说明](simcity-multiplayer-community-brief-20261203.md)。以下实测事实补充这些文档，
+其中当前样本的 v4 增量格式不能套用旧开发版的 v3 读取器。
+
+## 证据与边界
+
+原始数据保存在项目 `tmp/`，不提交城市内容、账号资料、密钥或明文抓包。
+
+| 文件／层次 | SHA-256 或范围 |
+| --- | --- |
+| 原始城市响应体，216,881 字节 | `8789ba280f1c6fb4294a83597555ba7f718c44a69f89cacdfc538e366b8f5169` |
+| 首个 gzip 解压结果，2,247,654 字节 | `ac4e697fc0f5f42d7212c87ece8eb49d95b47f8a513571af7ee80c4a05923f21` |
+| 增量尾部，2,860 字节 | `1d93b74cda98be629e4b41b04b8fc75045c4490b1642a0d549bef6ad4f03d371` |
+| 明文采集记录 | 12 条连接、163 条通过 TLS HMAC 校验的记录、268,254 字节应用明文 |
+
+只有部分连接解密成功；已接受连接中仍有 6 条记录未通过校验，未把它们当作明文使用。
+脱敏索引可能含抓包缺口，不能据此声称观察到完整启动顺序。
+
+可复核的本机文件：
+
+- `tmp/multiplayer-research-samples-20261206/inspect_sample.py`、`verified-format.json`。
+- `observed_delta_v4.py`、`check_delta_codec.py`、`codec-validation.json`（同目录）。
+- `response-contracts.json`、`market-price-properties.json`（同目录）。
+- `tmp/multiplayer-tls-compat-20261206/verified-findings.json`。
+
+## 状态下载包含压缩状态和服务端增量
+
+观察到的请求路径为 `/simcity/box/<脱敏ID>/state`，响应 HTTP 200，
+`Content-Type: application/simcity-box`，未设置 HTTP `Content-Encoding`。
+gzip 是响应体内部的数据格式，不能仅依赖 HTTP 编码头识别。
+
+这个响应体的布局为：
+
+```text
+0 .. 214020       一个完整 gzip member，CRC 校验通过
+214021 .. 216880  11 个带边界标记的 v4 server-delta 结构
+```
+
+因此不能把整个响应交给要求尾部只能有 gzip member 的解压器，也不能丢弃解压器的
+`unused_data`。Python `gzip.decompress` 会因 gzip 后出现 `0x69` 标记而拒绝整个输入；
+逐 member 读取可以保留实际增量尾部。
+
+项目现有 `sc_properties::region_state::read_state` 成功读取解压后的 v17 状态子集：
+33 张 128×128 地图、51 个单位、243 条曲线；该读取器执行地图求和检查。
+它只读取地图／单位／路径子集，不能由此宣称全部模拟状态或加载回放已验证。
+
+## 本样本的 v4 增量字段
+
+所有整数按大端读取。11 个块都符合下列布局，完整消耗 2,860 字节：
+
+```text
+16 bytes  0x69 重复
+u32       version = 4
+u64       stamp
+u32       property count = 10
+repeat:
+  u32     property ID
+  u16     variant kind = 9
+  u16     flags = 0x8000
+  4 bytes scalar payload
+u32       message count = 0
+u32       resource-package count = 0
+u32       add-on count
+u32[]     add-on IDs
+u32       view-only add-on count
+u32[]     view-only add-on IDs
+16 bytes  0x96 重复
+```
+
+这是当前样本支持的子集，不是完整的通用 v4 序列化契约。标量在本样本中均为正数；
+编解码探针保留其原始 32 位位模式，不据此推广所有 variant 的符号／数值语义。
+消息和资源包均为空，尚不能证实非空部分是否与旧版布局完全相同。
+
+stamp 从 `4938930845` 增至 `4939135343`，11 个值严格递增且全部超过 `u32::MAX`。
+32 位截断会丢失本样本的线上数据；但本轮没有证明 stamp 的时间单位、分配算法，
+也没有建立 stamp 与下载 delta ID、城市 tick 的等价关系。
+
+离线检查：11 个块分别和整体重编码后均与原始字节一致；将重编码尾部接回未改动的
+gzip member，完整 HTTP 响应体仍逐字节一致。截断、额外字节、坏标记、错误版本、
+负值和溢出 stamp 均被拒绝。这是字节层验证，不是客户端应用增量的运行期验证。
+
+## 10 个属性的登记名称是市场买入价
+
+以下名称逐项来自只读查询 `docs/packages/database_main.s3db` 的 `Properties(id,name,comments)`。
+它是 SimCityPak 属性描述数据库，属于名称映射证据；本轮没有在旧开发版源码导出中
+找到这些属性的直接字面量消费方，价格的单位／比例及官方价格生成算法仍未知。
+
+| 属性 ID | 描述数据库中的名称 | 11 块内不同值数量 |
+| --- | --- | ---: |
+| `0E012450` | `kPropscCoalBuyPrice` | 4 |
+| `0E01245A` | `kPropscOreRawBuyPrice` | 5 |
+| `0E012454` | `kPropscAlloyBuyPrice` | 7 |
+| `0E012456` | `kPropscElectronicsBuyPrice` | 4 |
+| `0E016E82` | `kPropscComputerBuyPrice` | 1 |
+| `0E016EA0` | `kPropscTelevisionBuyPrice` | 1 |
+| `0E01245E` | `kPropscFuelBuyPrice` | 4 |
+| `0E01245C` | `kPropscMetalBuyPrice` | 5 |
+| `0E012452` | `kPropscPlasticBuyPrice` | 5 |
+| `0E012458` | `kPropscOilCrudeBuyPrice` | 4 |
+
+据名称和变化值，可将这批负载作为市场买价同步样本研究；不能将其当作跨城赠款、
+资源交付或通勤／服务回执。该样本完全没有非空 message/resource-package 案例。
+即使属性值不变，不同 stamp 的块也可能有资源列表差异，不能仅按属性表去重。
+view-only 列表数量依次为 0、14、18，之后保持 18；不能直接认定这是用户安装 DLC 的变化。
+
+## 用户、区域与城市标识必须分开
+
+同一份脱敏响应内可以比较一致别名；不同导出的随机盐不同，不能跨文件集直接连接别名。
+
+本样本区域为 4×4：`boxes` 恰好等于 `claimedBoxes + unclaimedBoxes`，数量为 5+11。
+`boxes[].x` 唯一覆盖 0..15；每行 `uid` 等于 `map.cities[x].uid`。
+因此这里的 `x` 表现为槽位索引，不是已经证明的世界坐标。
+
+- 城市 `id` 是整数，`uid` 是字符串；16 行中两者的实际值均不同。
+- 已认领城市 `resources.*.boxId` 对应其城市 `id`，不对应 `uid`。
+- 区域 `id`、区域 `boxId` 与所有城市 `id/uid` 在本样本中均不相同。
+- 这些身份不能因为都叫 ID 就合并；仍需原始请求证据确认各端点使用哪一个标识。
+- 当前用户拥有一个城市槽位；区域创建者是另一个用户。区域创建权不能代替城市拥有权。
+
+11 个未认领城市省略 `creator`、`creatorId`、`creatorName`、`description`、`name`，
+不是发送这些字段的 null 值；其 `resources` 为 `{}`。已有城市的资源展示项包含
+`simoleonsForFrontEnd`、`total_Residential`、`simoleons`、`mayor_Rating`。
+
+## JSON 类型与错误处理
+
+包含 `message/success/type/waitTime/user` 的响应是登录形状的候选，但对应请求未完整解析，
+不能把端点名称或登录请求字段列为已闭合。嵌套 `user` 与 `GET /simcity/rest/user.json`
+的身份字段一致；两份资料的 `isOnline` 和 `lastLogin` 有差异，不能默认为同一时刻快照。
+
+以下字段在真实响应中是**字符串**：`success`、`isOnline`、`canChat`、`isClaimed`、
+`abandoned`、`isFriend`、`isTutorial`、`offensive`、`sandbox`。
+原始字符串值已脱敏，本轮没有据别名猜测其 true/false 字面量，不能使用一般语言的
+非空字符串真值规则代替协议解析。
+
+另一个响应是 HTTP 200，但正文包含 `errorCode: 400`。HTTP 状态成功不能替代业务结果判定；
+该响应的请求未完整解析，不能把它推广为任意端点都必须遵守的统一错误 schema。
+
+## TLS 与采集方式的结论
+
+被动样本中 141 个已解析 ServerHello 选择 TLS 1.0／`0x002F`；18 个完整 ClientHello 无 SNI。
+本机对相同上游 IP/端口的无账号握手探测也成功协商了 TLS 1.2，因此不能说服务端只支持旧 TLS。
+EA 自签发证书链、严格 CA 属性检查、按 IP 校验名称均在本机复现兼容障碍；
+这些不是原失败代理缺失的确切异常，也不是客户端证书固定的证据。
+
+发生系统无响应的采集器继续撤回。一次成功生成数据不构成系统稳定性通过，
+不再要求社区复现，不因本机新装正版而自动启动游戏。
+
+## 可以继续离线推进与仍缺的证据
+
+可以离线维护状态响应拆分、当前 v4 子集的无损编解码、市场价格字段夹具，
+以及身份命名空间／响应类型检查。现有内容不足以宣称兼容服务器可登录或可进城。
+
+尚缺完整登录请求和会话绑定、WS 消息及重连、保存上传与恢复的匹配 play history、
+非空 server-delta 资源包／消息、跨城交易和服务生成规则、并发占用／认领冲突的运行期证据。
