@@ -422,6 +422,30 @@ HTTP 正文。对旧客户端是否支持 `SSLKEYLOGFILE`，本轮没有找到�
 下一次实验应先验证正式版是否有受支持的诊断出口。若无，只有确认正式版对应的应用层边界
 和参数布局后，才适合做有停止条件的定点观察。本轮没有附加进程或取得正式版明文。
 
+#### 开发版与离线零售版的交接点交叉验证
+
+开发版 `EA/SSL/StreamSSLSocket/Read.c` 和 `Write.c` 确认包裹 `SSL_read` 和 `SSL_write`。
+`global/SSLSocketBIORead.c` / `SSLSocketBIOWrite.c` 在另一侧调用普通 socket，属于网络传输
+位置。`SP/cWebSocketClient/AllocateSocket.c:32` 在 TLS 分支创建 `StreamSSLSocket`。
+因此观察本机业务格式时，可优先找已解密响应或已重组 WS 消息；直接观察普通 socket
+仍只能得到加密流，嵌入式 SSL 也不能用已加载的 Windows SSPI 导出证明调用路径。
+
+对前述 SHA-256 为 `03045b…f056e` 的开发版和 `2b0aff…d48ab` 的离线零售版，使用
+Capstone 保留指令及非地址操作数，屏蔽调用目标、镜像内地址后，在零售 `.text` 中各有
+一处候选。进一步反汇编核对了函数内的调用位置和参数处理：
+
+| 功能 | 开发版 VA | 离线零售版 VA |
+| --- | --- | --- |
+| `StreamSSLSocket::Read` | `0x90AD10` | `0x95B430` |
+| `StreamSSLSocket::Write` | `0x90AD90` | `0x95B4B0` |
+| `cNetWebSocketManager::HandleReceiveJobFinished` | `0x44CA80` | `0x4101B0` |
+
+`ReceiveData`、CityBox 下载回调和 delta 上传构造函数未命中同一签名，不能据此认定
+这些函数不存在。脚本 `tmp/multiplayer-p0-20261206/plaintext_matches.py` 与输出保留本地。
+正在运行的正版安装不是上述已验证 PE，不能套用这些 VA。下一次验收先确认同一构建的
+函数边界，再只观察目标事务，记录脱敏路由、类型、长度和字段结构。此次是静态核对，
+没有破解 TLS、读取会话密钥、附加游戏或获取新的应用明文。
+
 ### 正式版区域切换与拜访观察窗口
 
 用户计划在区域与自己城市之间切换并拜访另一城市。对既有 PID 32816 被动观察 150 秒，
