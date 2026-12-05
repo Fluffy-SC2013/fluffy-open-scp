@@ -6,7 +6,7 @@ export const filterStudioZh = {
     directory: "游戏资源目录",
     directoryPlaceholder: "选择 SimCityData 目录",
     detecting: "正在识别游戏资源…",
-    detected: "源包与语言表已就绪，可直接继续。",
+    detected: "源包已就绪。语言包可选，缺失词条使用内置名称。",
     missing: "请选择游戏资源目录，或补齐下方文件。",
     detect: "重新检测",
     snapshotHint: "配置保存到本项目，游戏源文件保持不变。",
@@ -44,8 +44,8 @@ export const filterStudioZh = {
   sourceOptions: "源包与语言表",
   appPath: "SimCity_App.package",
   menuPath: "菜单覆盖包（可选）",
-  enPath: "英文语言包",
-  zhPath: "中文语言包",
+  enPath: "英文语言包（可选）",
+  zhPath: "中文语言包（可选）",
   sourceHint:
     "默认读取同一安装目录的语言包及 000_LauncherTweak 菜单覆盖包；也可指定其他源文件。项目保存源资源副本。",
   sourceMenu: "菜单源包",
@@ -69,7 +69,7 @@ export const filterStudioZh = {
     filter_source_invalid: "源包缺少完整的滤镜配置。",
     filter_source_changed: "项目源资源已被修改，请重新导入。",
     filter_locale_missing:
-      "未找到完整的 Settings 语言表，请在“源包与语言表”中指定英文和中文 Data.package。",
+      "所选语言包无法读取 Settings 词条。请选择有效文件，或清空该可选项以使用内置名称。",
     filter_registry_conflict:
       "源菜单已包含自定义滤镜注册。请使用对应的原项目编辑整个集合，避免覆盖其注册信息。",
     filter_menu_invalid: "源包中的滤镜菜单结构不受支持，请检查菜单覆盖包。",
@@ -102,7 +102,8 @@ export const filterStudioEn = {
     directory: "Game data directory",
     directoryPlaceholder: "Select the SimCityData directory",
     detecting: "Detecting game resources…",
-    detected: "Source packages and locale tables are ready.",
+    detected:
+      "Source package is ready. Locale packages are optional; missing labels use built-in names.",
     missing: "Select the game data directory or complete the files below.",
     detect: "Detect again",
     snapshotHint:
@@ -142,8 +143,8 @@ export const filterStudioEn = {
   sourceOptions: "Source and language tables",
   appPath: "SimCity_App.package",
   menuPath: "Menu overlay (optional)",
-  enPath: "English locale",
-  zhPath: "Chinese locale",
+  enPath: "English locale (optional)",
+  zhPath: "Chinese locale (optional)",
   sourceHint:
     "Uses locale packages from the same installation and the 000_LauncherTweak menu overlay when present. Other source files can be selected. Source copies are saved in the project.",
   sourceMenu: "Menu source",
@@ -171,7 +172,7 @@ export const filterStudioEn = {
     filter_source_changed:
       "The source copy has changed. Import the source again.",
     filter_locale_missing:
-      "Complete Settings locale tables were not found. Select English and Chinese Data.package files under Source and language tables.",
+      "The selected locale package has no readable Settings table. Select a valid file or clear this optional field to use built-in names.",
     filter_registry_conflict:
       "The source menu already registers custom filters. Edit the complete collection in its original project to preserve the registry.",
     filter_menu_invalid:

@@ -53,30 +53,14 @@ pub fn discover(root: &Path, host_app: Option<&Path>, payload: &Json) -> Result<
                 })
         });
     let data = Path::new(&app).parent().unwrap_or(Path::new(""));
-    let installation = data.parent().unwrap_or(Path::new(""));
-    let locale = |code: &str| {
-        existing([
-            installation.join(format!("SimCity/Locale/{code}/Data.package")),
-            installation.join(format!("Locale/{code}/Data.package")),
-            data.join(format!("Locale/{code}/Data.package")),
-        ])
-    };
     let paths = saved_paths.unwrap_or_else(|| SourcePaths {
         app_path: app.clone(),
         menu_path: existing([data.join("000_LauncherTweak.package"), PathBuf::from(&app)]),
-        en_path: locale("en-us"),
-        zh_path: {
-            let cn = locale("zh-cn");
-            if cn.is_empty() { locale("zh-tw") } else { cn }
-        },
+        en_path: locale_source::discover(Path::new(&app), false),
+        zh_path: locale_source::discover(Path::new(&app), true),
     });
     let mut missing = Vec::new();
-    for (key, value) in [
-        ("appPath", &paths.app_path),
-        ("menuPath", &paths.menu_path),
-        ("enPath", &paths.en_path),
-        ("zhPath", &paths.zh_path),
-    ] {
+    for (key, value) in [("appPath", &paths.app_path)] {
         if value.is_empty() || !Path::new(value).is_file() {
             missing.push(key)
         }

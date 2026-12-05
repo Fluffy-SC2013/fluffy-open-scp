@@ -1,6 +1,7 @@
 //! Original CLUT resources, authored filter collections and settings-menu registration.
 mod compile;
 mod configuration;
+mod locale_source;
 mod lut;
 mod model;
 mod project;

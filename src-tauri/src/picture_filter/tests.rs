@@ -6,7 +6,7 @@ fn picture_filter_setup_discovers_host_and_project_paths_and_handles_missing_con
     let view=discover(&fixture.0,Some(&fixture.0.join("App.package")),&json!({})).unwrap();
     assert_eq!(view["paths"]["appPath"],fixture.0.join("App.package").to_string_lossy().as_ref());
     assert_eq!(view["paths"]["menuPath"],view["paths"]["appPath"]);
-    assert_eq!(view["ready"],false);assert!(view["missing"].as_array().unwrap().contains(&json!("enPath")));
+    assert_eq!(view["ready"],true);assert!(view["missing"].as_array().unwrap().is_empty());
     let empty=discover(&fixture.0,None,&json!({})).unwrap();assert_eq!(empty["paths"]["appPath"],"");assert_eq!(empty["hasDocument"],false);
     let doc:Document=serde_json::from_value(imported["document"].clone()).unwrap();assert!(doc.source.paths.is_some());
 }
@@ -409,5 +409,39 @@ fn picture_filter_real_source_and_existing_menu_overlay_roundtrip() {
         .unwrap();
         fs::copy(&result.path, out.join("filter-validation.package")).unwrap();
         fs::write(out.join("real-build.json"),serde_json::to_vec_pretty(&json!({"sha256":result.sha256,"resources":result.resource_count,"sourceRevision":doc.source.revision,"menuSource":doc.source.menu_source,"gameRuntimeAcceptance":false})).unwrap()).unwrap();
+    }
+}
+#[test]
+fn picture_filter_optional_locales_support_every_installation_and_build_both_tables() {
+    for (english, chinese) in [(false, true), (true, false), (true, true), (false, false)] {
+        let f = Fixture::new();
+        f.imported();
+        let request = json!({"appPath": f.0.join("App.package"),
+            "enPath": if english { f.0.join("en.package").to_string_lossy().into_owned() } else { String::new() },
+            "zhPath": if chinese { f.0.join("zh.package").to_string_lossy().into_owned() } else { String::new() },
+            "documentRevision": null});
+        let configured = configure(&f.0, &request).unwrap();
+        let mut doc: Document = serde_json::from_value(configured["document"].clone()).unwrap();
+        assert_eq!(doc.source.names[1].en, if english { "en 2" } else { "Natural" });
+        assert_eq!(doc.source.names[1].zh, if chinese { "zh 2" } else { "自然" });
+        assert_eq!(doc.source.paths.as_ref().unwrap().en_path.is_empty(), !english);
+        assert_eq!(doc.source.paths.as_ref().unwrap().zh_path.is_empty(), !chinese);
+        assert_eq!(discover(&f.0, None, &json!({})).unwrap()["ready"], true);
+        doc.original_names[1] = Names { en: "Edited name".into(), zh: "编辑名称".into() };
+        doc.entries.push(Entry { id: "new-filter".into(), base: 1,
+            names: Names { en: "New filter".into(), zh: "新增滤镜".into() }, parameters: Parameters::default() });
+        save(&f.0, &json!({"documentRevision": configured["documentRevision"], "document": doc})).unwrap();
+        let (tx, _) = std::sync::mpsc::channel();
+        let result = build(&f.0, &project_schema(&f.0).unwrap().unwrap(), tx).unwrap();
+        let output = Package::open(&result.path).unwrap();
+        let tables = output.entries().iter().filter(|e| e.id.type_id == 0x0A98EAF0)
+            .map(|e| sc_properties::locale::parse_string_table(&output.read(e).unwrap()).unwrap()).collect::<Vec<_>>();
+        assert_eq!(tables.len(), 2);
+        assert!(tables.iter().all(|t| t.len() == 22));
+        for name in ["Edited name", "编辑名称", "New filter", "新增滤镜"] {
+            assert!(tables.iter().any(|t| t.values().any(|value| value == name)), "{name}");
+        }
+        let invalid = json!({"appPath":f.0.join("App.package"), "enPath":f.0.join("missing.package")});
+        assert!(import(&f.0, &invalid).unwrap_err().contains("filter_locale_missing"));
     }
 }

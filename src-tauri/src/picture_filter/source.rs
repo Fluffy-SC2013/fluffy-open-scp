@@ -75,34 +75,49 @@ pub fn capture(root: &Path, payload: &Json) -> Result<Source, String> {
     let menu = resource(&menu_package, MENU)?;
     let text = std::str::from_utf8(&menu).map_err(|_| "filter_menu_invalid")?;
     let (_, keys) = menu_keys(text)?;
-    let parent = app_path
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("filter_locale_missing")?;
-    let locale_path = |key: &str, code: &str| {
-        payload[key]
-            .as_str()
-            .filter(|v| !v.is_empty())
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| parent.join(format!("SimCity/Locale/{code}/Data.package")))
-    };
-    let en = locale(&locale_path("enPath", "en-us"))?;
-    let zh = locale(&locale_path("zhPath", "zh-tw"))?;
+    let en_path = locale_source::resolve(app_path, payload, "enPath", false);
+    let zh_path = locale_source::resolve(app_path, payload, "zhPath", true);
+    // A missing optional language uses editor defaults. An explicitly supplied invalid
+    // package still fails visibly instead of silently discarding the user's choice.
+    let en = en_path
+        .as_deref()
+        .map(locale)
+        .transpose()?
+        .unwrap_or_default();
+    let zh = zh_path
+        .as_deref()
+        .map(locale)
+        .transpose()?
+        .unwrap_or_default();
     let paths = SourcePaths {
         app_path: app_path.to_string_lossy().into(),
         menu_path: menu_path.to_string_lossy().into(),
-        en_path: locale_path("enPath", "en-us").to_string_lossy().into(),
-        zh_path: locale_path("zhPath", "zh-tw").to_string_lossy().into(),
+        en_path: en_path
+            .map(|p| p.to_string_lossy().into())
+            .unwrap_or_default(),
+        zh_path: zh_path
+            .map(|p| p.to_string_lossy().into())
+            .unwrap_or_default(),
     };
     let names = keys
         .iter()
-        .map(|key| {
-            Ok(Names {
-                en: en.get(key).ok_or("filter_locale_missing")?.clone(),
-                zh: zh.get(key).ok_or("filter_locale_missing")?.clone(),
-            })
+        .enumerate()
+        .map(|(slot, key)| {
+            let defaults = locale_source::fallback(slot);
+            Names {
+                en: en
+                    .get(key)
+                    .filter(|v| !v.trim().is_empty())
+                    .cloned()
+                    .unwrap_or(defaults.en),
+                zh: zh
+                    .get(key)
+                    .filter(|v| !v.trim().is_empty())
+                    .cloned()
+                    .unwrap_or(defaults.zh),
+            }
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect();
     let mut entries = vec![
         OverlayEntry::new(MASTER, resource(&app, MASTER)?),
         OverlayEntry::new(MENU, menu),

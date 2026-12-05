@@ -105,3 +105,49 @@ it("retains entered paths after a concurrent configuration change is rejected", 
   expect(view.emitted("configured")).toBeUndefined();
   view.unmount();
 });
+it.each([
+  ["Chinese only", "", paths.zhPath],
+  ["English only", paths.enPath, ""],
+  ["both languages", paths.enPath, paths.zhPath],
+  ["no locale packages", "", ""],
+])(
+  "allows %s installations to start development",
+  async (_label, enPath, zhPath) => {
+    const selected = { ...paths, menuPath: "", enPath, zhPath };
+    vi.mocked(command)
+      .mockResolvedValueOnce({
+        paths: selected,
+        directory: "D:/Game/SimCityData",
+        ready: true,
+        documentRevision: null,
+        hasDocument: false,
+      })
+      .mockResolvedValueOnce({
+        document: { id: "collection" },
+        documentRevision: "saved",
+        bases: [],
+        preview: null,
+      });
+    const view = mount(Setup, {
+      props: { project: "Filters", initial: true },
+      global: { plugins: [i18n] },
+    });
+    await flushPromises();
+    expect(
+      view.get("button[type=submit]").attributes("disabled"),
+    ).toBeUndefined();
+    expect(view.text()).toContain("英文语言包（可选）");
+    expect(view.text()).toContain("中文语言包（可选）");
+    await view.get("form").trigger("submit");
+    await flushPromises();
+    expect(vi.mocked(command).mock.calls[1]?.[1]).toMatchObject({
+      request: { action: "filter-project-configure", payload: selected },
+    });
+    expect(view.emitted("configured")).toHaveLength(1);
+    i18n.global.locale.value = "en-US";
+    await flushPromises();
+    expect(view.text()).toContain("English locale (optional)");
+    expect(view.text()).toContain("Chinese locale (optional)");
+    view.unmount();
+  },
+);

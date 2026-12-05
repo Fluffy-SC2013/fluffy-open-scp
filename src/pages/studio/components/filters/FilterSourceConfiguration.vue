@@ -37,11 +37,7 @@ const directory = shallowRef(""),
   saved = shallowRef(false);
 let generation = 0;
 const fields = ["appPath", "menuPath", "enPath", "zhPath"] as const;
-const complete = computed(() =>
-  ["appPath", "enPath", "zhPath"].every((key) =>
-    paths.value[key as keyof Paths].trim(),
-  ),
-);
+const complete = computed(() => Boolean(paths.value.appPath.trim()));
 const message = computed(() =>
   error.value
     ? t(
