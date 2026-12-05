@@ -46,6 +46,25 @@ cargo test -p probes --example building_behavior_diff
 
 ## 新增探针
 
+### CityBox 只读模拟端
+
+用合成城市数据重放正式版观察到的 `box/<id>?active=true`、`box/<id>` 与
+`box/<id>/state`。默认启动回环服务并用 Rust SDK 自检，覆盖自己城市、并行拜访下载、
+返回自己城市、404 和只读拒绝写入（405）。两个城市使用不同的状态标识。
+
+```powershell
+$scratch = Join-Path (Get-Location) 'tmp/citybox-read-milestone-20261206'
+New-Item -ItemType Directory -Force $scratch | Out-Null
+$env:TMP = $scratch
+$env:TEMP = $scratch
+cargo run --locked --offline -p probes --example citybox_read_milestone
+```
+
+加 `-- --serve` 可保持运行。地址打印后，可从本机读取 `/simcity/box/41?active=true`、
+`/simcity/box/42` 或 `/simcity/box/42/state`。仅绑定 `127.0.0.1`，用 Ctrl+C 停止。
+媒体类型、状态与增量组合是明确的合成夹具。此次验收用探针内置客户端，游戏客户端、
+真实完整城市正文、保存及 WebSocket 往返需要另外验收。
+
 全城旧快照离线分析（不连接进程）：
 
 ```powershell

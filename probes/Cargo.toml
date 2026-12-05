@@ -9,6 +9,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+openscp-sdk = { path = "../crates/openscp-sdk", default-features = false, features = ["protocol", "save"] }
 dbpf = { path = "../crates/dbpf" }
 rw4 = { path = "../crates/rw4" }
 sc-properties = { path = "../crates/sc-properties" }
@@ -26,6 +27,10 @@ name = "lot_alignment"
 path = "property/lot_alignment.rs"
 
 # runtime —— validate a single Menu2 change before a live experiment
+[[example]]
+name = "citybox_read_milestone"
+path = "runtime/citybox_read_milestone.rs"
+
 [[example]]
 name = "package_reload_prepare"
 path = "runtime/package_reload_prepare.rs"

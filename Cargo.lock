@@ -2788,6 +2788,7 @@ dependencies = [
  "dbpf 0.12.0",
  "flate2",
  "image",
+ "openscp-sdk",
  "rw4 0.12.0",
  "sc-exporter",
  "sc-properties 0.12.0",
