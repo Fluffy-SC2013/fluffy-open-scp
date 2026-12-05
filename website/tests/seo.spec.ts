@@ -27,3 +27,19 @@ test('built page includes search and social metadata', async ({ page }) => {
   await expect(page.locator('head meta[property="og:locale"]')).toHaveAttribute('content', 'en_US')
   await expect(page.locator('head meta[name="twitter:card"]')).toHaveAttribute('content', 'summary')
 })
+
+
+test('production build exposes an indexable sitemap and canonical pages', async ({ page, request }) => {
+  const robots = await request.get('/robots.txt')
+  expect(robots.status()).toBe(200)
+  expect(await robots.text()).toContain('Sitemap: https://openscp.fluffycx.cn/sitemap.xml')
+  expect(await robots.text()).not.toContain('Disallow: /')
+  const sitemap = await request.get('/sitemap.xml')
+  expect(sitemap.status()).toBe(200)
+  expect(await sitemap.text()).toContain('<loc>https://openscp.fluffycx.cn/en/dawn</loc>')
+  for (const route of ['/', '/about', '/dawn', '/development', '/en/']) {
+    await page.goto(route)
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'index, follow, max-image-preview:large')
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `https://openscp.fluffycx.cn${route}`)
+  }
+})

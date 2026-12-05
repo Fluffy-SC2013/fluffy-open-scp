@@ -1,8 +1,8 @@
 # OpenSCP Website
 
-官网运维分支：`dev/docs`；源码位置：仓库根目录下的 `website/`。在此目录运行 npm 命令，与根目录桌面应用的构建相互独立。
+官网运维分支：`dev/website`；源码位置：仓库根目录下的 `website/`。在此目录运行 npm 命令，与根目录桌面应用的构建相互独立。
 
-Vercel 部署时选择 `dev/docs` 作为 Production Branch，Root Directory 设置为 `website`；本目录的 `vercel.json` 已配置构建命令、静态输出与 clean URLs。正式上线前设置 `SITE_URL`，Google/Bing 验证值可稍后补充。
+Vercel 部署时选择 `dev/website` 作为 Production Branch，Root Directory 设置为 `website`；本目录的 `vercel.json` 已配置构建命令、静态输出与 clean URLs。正式域名默认使用 `https://openscp.fluffycx.cn`，迁移域名时可用 `SITE_URL` 覆盖。
 
 ```powershell
 cd website
@@ -48,7 +48,7 @@ npm run build
 
 ## SEO 与 Vercel 部署配置
 
-每页生成双语标题、description、Open Graph 与 Twitter 分享元数据。设置正式域名后，构建会生成 canonical、中英文 hreflang、WebPage JSON-LD、sitemap.xml 与 robots.txt。
+每页生成双语标题、description、Open Graph 与 Twitter 分享元数据。默认构建会生成 canonical、中英文 hreflang、WebPage JSON-LD、sitemap.xml 与 robots.txt。
 
 在 Vercel 项目环境变量中设置以下值（更改后重新部署）：
 
@@ -59,7 +59,7 @@ npm run build
 | `GOOGLE_SITE_VERIFICATION` | Google Search Console 验证 meta 的 content 值，可暂不设置 |
 | `BING_SITE_VERIFICATION` | Bing Webmaster Tools 验证 meta 的 content 值，可暂不设置 |
 
-未设置 SITE_URL 时，不生成假域名 canonical 或 sitemap，并输出 noindex；Vercel Preview 环境也默认禁止索引。正式部署必须设置 SITE_URL 才开放索引。Google/Bing 的验证值留空时不输出验证标签。
+默认构建使用正式域名 `https://openscp.fluffycx.cn`，生成 sitemap.xml、开放 robots.txt、canonical 和双语 hreflang；无需额外环境变量即可索引。Vercel Preview 仍禁止索引且不生成 sitemap。构建后自动运行 `scripts/check-seo.mjs`，生产页面出现 noindex、缺少 canonical 或 sitemap 将导致构建失败。Google/Bing 验证仅验证站点所有权，不代表已经收录。
 
 目前不加载 Google Analytics、Microsoft Clarity 或其他追踪脚本。后续提供具体脚本类型和 ID 后，可在 `docs/.vitepress/config.ts` / `seo.ts` 集中加入；验证 meta token 与统计脚本 ID 不能混用。Vercel 环境变量由构建读取；本地测试请先在 PowerShell 中设置 `$env:SITE_URL` 等变量。
 
@@ -110,3 +110,19 @@ npm test
 `docs/public/images/logo.png` 原样复制自 OpenSCP 的 `docs/assets/scp-logo.png`；新版截图来自用户提供的 `D:/rust/packages/openscp-assets/`，原样复制到 `docs/public/images/zh-CN/` 与 `en-US/`；包含资源总览、源文件解析、模型预览、地图和 Raster 五组。素材映射见 `docs/public/images/SOURCES.md`，运行时无需原素材目录。字体 Manrope 通过 npm 本地打包。SimCity 及相关游戏资产的权利归各自权利人，OpenSCP 为独立社区项目。
 
 构建工具使用 Vite 6.4.4 或更新的 6.x 修复版本覆盖 VitePress 1.x 的旧间接依赖；升级 VitePress 后应重新评估此 override。
+
+## 2026-12-05 SEO 修复与上线核对
+
+修复前实测：正式站 robots.txt 为 `Disallow: /`、首页含 `noindex, nofollow`、sitemap.xml 返回 404。
+修复由当前分支构建部署后生效；本地构建成功不等于线上已更新。
+
+1. 正式部署使用 Vercel Production 环境（Preview 保持禁止索引）。
+2. 访问 `https://openscp.fluffycx.cn/robots.txt`，应为 Allow 并声明 Sitemap；`/sitemap.xml` 应为 200 XML。
+3. Google Search Console 与 Bing Webmaster Tools 提交 `https://openscp.fluffycx.cn/sitemap.xml`，再使用网址检查请求抓取首页、OpenSCP 和 Dawn 页面。
+4. 搜索收录由搜索引擎决定，不能以站点验证成功代替收录检查。
+
+```powershell
+$env:VERCEL_ENV = 'preview'
+npx vitepress build docs --outDir D:/rust/packages/fluffy-open-scp/tmp/seo-20261205/preview
+node scripts/check-seo.mjs D:/rust/packages/fluffy-open-scp/tmp/seo-20261205/preview
+```
