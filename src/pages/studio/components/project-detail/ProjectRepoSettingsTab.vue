@@ -176,7 +176,7 @@ function confirmDelete() {
         </div>
       </header>
 
-      <div class="ui-card-body ui-form-grid">
+      <div class="ui-card-body ui-form-grid metadata-fields">
         <label class="ui-field ui-span-6" :for="nameId">
           <span class="ui-label"
             >{{ $t("studio.projects.form.nameLabel")
@@ -338,6 +338,27 @@ function confirmDelete() {
   display: grid;
   gap: var(--space-xl);
   min-width: 0;
+}
+/* Keep every field label beside its control, including on narrow cards. */
+.metadata-fields {
+  align-items: start;
+}
+.metadata-fields > .ui-field {
+  align-content: start;
+  align-items: center;
+  column-gap: var(--space-md);
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+.metadata-fields .ui-label {
+  align-items: center;
+  align-self: start;
+  display: flex;
+  min-height: var(--control-height);
+  white-space: nowrap;
+}
+.metadata-fields .ui-field > .ui-hint,
+.metadata-fields .ui-field > .ui-error {
+  grid-column: 2;
 }
 /* Dropdown menu items are teleported to <body>; FDropdown styles their chrome. */
 .menu-item {
