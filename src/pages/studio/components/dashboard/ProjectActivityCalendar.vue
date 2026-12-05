@@ -65,8 +65,8 @@ function navigate(event: KeyboardEvent, day: CalendarDay) {
 .calendar-summary { display: flex; gap: 6px; color: var(--muted-foreground); font-size: var(--text-caption); }
 .calendar-summary strong { color: var(--foreground); font-weight: 600; }
 .calendar-layout { display: flex; gap: 12px; min-width: 0; }
-.calendar-scroll { flex: 1; min-width: 0; overflow-x: auto; padding-bottom: 3px; }
-.calendar-body { --cell: 11px; --gap: 3px; min-width: 640px; display: grid; grid-template-columns: 34px 1fr; grid-template-rows: 22px auto; column-gap: 6px; }
+.calendar-scroll { flex: 1; min-width: 0; overflow-x: auto; padding-bottom: 3px; container-type: inline-size; }
+.calendar-body { --cell: clamp(8px, calc((100cqi - 40px - (var(--weeks) - 1) * 3px) / var(--weeks)), 14px); --gap: 3px; min-width: 540px; display: grid; grid-template-columns: 34px 1fr; grid-template-rows: 22px auto; column-gap: 6px; }
 .month-labels { grid-column: 2; display: grid; grid-template-columns: repeat(var(--weeks), 1fr); color: var(--muted-foreground); font-size: var(--text-micro); }
 .month-labels span { white-space: nowrap; }
 .weekday-labels { display: grid; grid-template-rows: repeat(7, var(--cell)); gap: var(--gap); font-size: var(--text-micro); color: var(--muted-foreground); align-items: center; }
