@@ -268,6 +268,7 @@ function label(language: string, index: number, event: Event) {
   </fieldset>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .mapui-card-title {
   cursor: default;
 }

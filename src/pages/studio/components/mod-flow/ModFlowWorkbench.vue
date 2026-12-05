@@ -335,6 +335,7 @@ defineExpose({
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .flow-workbench {
   height: 100%;
   min-height: 400px;
@@ -348,27 +349,27 @@ defineExpose({
   inset: 12px;
   z-index: 70;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
 }
 .flow-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: var(--space-lg) var(--space-xl);
   border-bottom: 1px solid var(--border);
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .flow-toolbar div {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .flow-hint {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   margin: 10px 16px;
 }
-.asset-flow-strip { align-items: center; background: color-mix(in srgb, var(--primary) 7%, var(--surface)); border-bottom: 1px solid var(--border); color: var(--muted-foreground); display: flex; flex-wrap: wrap; font-size: 11px; gap: 7px; padding: 7px 16px; }
+.asset-flow-strip { align-items: center; background: color-mix(in srgb, var(--primary) 7%, var(--surface)); border-bottom: 1px solid var(--border); color: var(--muted-foreground); display: flex; flex-wrap: wrap; font-size: var(--text-caption); gap: 7px; padding: 7px var(--space-xl); }
 .asset-flow-strip span { color: var(--foreground); }
 .asset-flow-strip b { color: var(--primary); font-weight: 600; }
 .flow-workbench :deep(.vue-flow) {
@@ -381,26 +382,26 @@ defineExpose({
   color: inherit;
   border-radius: 5px;
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .flow-workbench button:disabled {
   opacity: 0.5;
   cursor: wait;
 }
 .flow-result {
-  padding: 10px 16px;
+  padding: var(--space-md) var(--space-xl);
   border-top: 1px solid var(--border);
   max-height: 150px;
   overflow: auto;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .flow-result p {
   margin: 4px 0;
 }
 .flow-result ul {
-  padding-left: 16px;
+  padding-left: var(--space-xl);
 }
 .flow-result li {
   margin: 6px 0;

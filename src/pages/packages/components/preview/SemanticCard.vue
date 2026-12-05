@@ -414,6 +414,7 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .semantic-card {
   contain: inline-size;
   color: var(--foreground);
@@ -421,14 +422,14 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
   min-width: 0;
-  padding: 14px;
+  padding: var(--space-lg);
 }
 .alert-row {
   align-items: center;
   display: flex;
-  gap: 14px;
+  gap: var(--space-lg);
   min-width: 0;
 }
 .alert-icon {
@@ -451,11 +452,11 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
 .alert-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-sm);
   min-width: 0;
 }
 .alert-text {
-  font-size: 14px;
+  font-size: var(--text-body);
   line-height: 1.5;
   margin: 0;
   overflow-wrap: anywhere;
@@ -463,25 +464,25 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
 .meta-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .duration-badge {
   background: var(--surface-hover);
   border-radius: 4px;
   color: var(--muted-foreground);
-  font-size: 11px;
-  padding: 1px 6px;
+  font-size: var(--text-caption);
+  padding: 1px var(--space-sm);
   white-space: nowrap;
 }
 .card-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-sm);
   min-width: 0;
 }
 .card-section h4 {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.02em;
   margin: 0;
@@ -495,12 +496,12 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
 }
 .text-list li {
   display: block;
-  font-size: 13px;
+  font-size: var(--text-body);
   /* 固定 px 行高：避免被全局样式按比例压缩导致相邻行字形重叠 */
   line-height: 20px;
   list-style: none;
   overflow: hidden;
-  padding: 2px 0;
+  padding: var(--space-2xs) 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -509,7 +510,7 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
 }
 .card-empty {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .bar-colors {
@@ -522,20 +523,20 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
   align-items: center;
   border-top: 1px solid var(--border);
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   margin-top: 2px;
   min-width: 0;
-  padding-top: 8px;
+  padding-top: var(--space-md);
 }
 .parent-label {
   color: var(--muted-foreground);
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .view-toggle {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   flex-wrap: wrap;
 }
 .view-toggle button {
@@ -544,8 +545,8 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   cursor: pointer;
-  font-size: 12px;
-  padding: 3px 10px;
+  font-size: var(--text-caption);
+  padding: 3px var(--space-md);
 }
 .view-toggle button[aria-pressed="true"] {
   color: var(--foreground);
@@ -558,7 +559,7 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
 .texture-toggle {
   align-items: center;
   display: inline-flex;
-  gap: 8px;
+  gap: var(--space-md);
   line-height: 1;
   margin-inline-start: 4px;
   white-space: nowrap;
@@ -566,7 +567,7 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
 .vehicle-3d {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
   min-width: 0;
 }
 .vehicle-mesh {
@@ -588,28 +589,28 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
   color: var(--foreground);
   cursor: pointer;
   display: inline-flex;
-  font-size: 12px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   max-width: 100%;
-  padding: 4px 10px;
+  padding: var(--space-xs) var(--space-md);
 }
 .model-trigger :deep(svg) {
   flex-shrink: 0;
 }
 .meta-line {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .slot-table {
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--text-caption);
   width: 100%;
 }
 .slot-table th,
 .slot-table td {
   border: 1px solid var(--border);
-  padding: 3px 8px;
+  padding: 3px var(--space-md);
   text-align: left;
 }
 .slot-table th {
@@ -618,7 +619,7 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
 }
 .semantic-hint {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 18px;
   margin: 0 0 8px;
 }
@@ -632,12 +633,12 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
 }
 .slot-resource-name {
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 500;
 }
 .slot-resource-tgi {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin-top: 2px;
 }
 .slot-value {
@@ -648,13 +649,13 @@ watch(textured, () => { if (show3d.value) void (async () => { const index = acti
   color: var(--muted-foreground);
 }
 .menu-description {
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 20px;
   margin: 0;
   overflow-wrap: anywhere;
 }
 .ref-code {
-  font-size: 11px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

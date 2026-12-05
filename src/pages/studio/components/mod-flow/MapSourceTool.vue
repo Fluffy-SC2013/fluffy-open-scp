@@ -110,15 +110,16 @@ async function render() {
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .map-source-tool {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .map-source-tool > button {
   min-height: 26px;
-  padding: 0 8px;
-  font-size: 11px;
+  padding: 0 var(--space-md);
+  font-size: var(--text-caption);
   cursor: pointer;
   color: var(--flow-text, #e6e6e6);
   background: var(--flow-field, #1a1a1a);
@@ -136,7 +137,7 @@ async function render() {
   min-height: 0;
 }
 .map-source-tool p {
-  font-size: 12px;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 </style>

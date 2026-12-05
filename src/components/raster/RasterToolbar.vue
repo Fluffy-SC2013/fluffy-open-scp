@@ -71,7 +71,7 @@ button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 4px;
-  min-height: 30px;
+  min-height: var(--control-height);
   width: 30px;
   display: inline-flex;
   align-items: center;

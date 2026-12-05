@@ -145,10 +145,10 @@ onBeforeUnmount(() => {
   border-radius: var(--sign-control-radius, 6px);
   background: var(--surface);
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .preview-lighting button[aria-pressed="true"] { background: var(--accent); border-color: var(--primary); }
 .preview-lighting button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-p { margin: 0; font-size: 11px; color: var(--muted-foreground); }
+p { margin: 0; font-size: var(--text-caption); color: var(--muted-foreground); }
 </style>

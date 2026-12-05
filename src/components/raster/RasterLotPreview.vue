@@ -167,7 +167,7 @@ const edgePreviewKey = computed(() => JSON.stringify([
   min-height: 0;
 }
 p {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   margin: 4px 0;
 }

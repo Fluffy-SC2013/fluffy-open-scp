@@ -101,3 +101,10 @@ describe("extensionStatsModel", () => {
     expect(path.includes(" L ")).toBe(true);
   });
 });
+
+
+it("returns an actual palette color for extensions whose FNV hash is signed-negative", () => {
+  for (const ext of ["rw4", "raster", "property", "text", "wav audio", "vp6 video", "Wwise SoundBank"]) {
+    expect(colorOf({ ext, known: true })).toMatch(/^#[0-9A-F]{6}$/i);
+  }
+});

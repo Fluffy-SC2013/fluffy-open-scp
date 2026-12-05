@@ -240,17 +240,18 @@ function removeStat(index: number): void {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .sheet-form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-xl);
 }
 .form-section {
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-top: 12px;
+  gap: var(--space-md);
+  padding-top: var(--space-lg);
 }
 .form-section:first-child {
   border-top: 0;
@@ -260,9 +261,9 @@ function removeStat(index: number): void {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
-  font-size: 11px;
-  font-weight: 700;
-  gap: 8px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  gap: var(--space-md);
   justify-content: space-between;
   letter-spacing: 0.06em;
   margin: 0;
@@ -271,8 +272,8 @@ function removeStat(index: number): void {
 .field {
   display: flex;
   flex-direction: column;
-  font-size: 12px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
   min-width: 0;
 }
 .field > span {
@@ -280,7 +281,7 @@ function removeStat(index: number): void {
 }
 .field-row {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   grid-template-columns: 1fr 1fr;
 }
 .field input,
@@ -290,8 +291,8 @@ function removeStat(index: number): void {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 13px;
-  height: 32px;
+  font-size: var(--text-body);
+  height: var(--control-height);
   min-width: 0;
   padding: 5px 9px;
   width: 100%;
@@ -302,18 +303,18 @@ function removeStat(index: number): void {
 }
 .field-hint {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .field-check {
   align-items: center;
   display: flex;
   flex-direction: row;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .field-check span {
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .member-chips {
   display: flex;
@@ -326,21 +327,21 @@ function removeStat(index: number): void {
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--foreground);
-  font-size: 11px;
-  padding: 2px 9px;
+  font-size: var(--text-caption);
+  padding: var(--space-2xs) 9px;
 }
 .chip.none {
   color: var(--muted-foreground);
 }
 .copy-row {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: 1fr auto;
 }
 .copy-row :deep(.f-select) {
-  height: 32px;
-  min-height: 32px;
-  font-size: 13px;
+  height: var(--control-height);
+  min-height: var(--control-height);
+  font-size: var(--text-body);
 }
 .copy-row :deep(.f-select-anchor) {
   display: flex;
@@ -354,9 +355,9 @@ function removeStat(index: number): void {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--text-caption);
   height: 32px;
-  padding: 0 12px;
+  padding: 0 var(--space-lg);
   white-space: nowrap;
 }
 .copy-btn:hover:not(:disabled) {
@@ -398,8 +399,8 @@ function removeStat(index: number): void {
   object-fit: contain;
 }
 .img-btn-hint {
-  font-size: 11px;
-  padding: 0 6px;
+  font-size: var(--text-caption);
+  padding: 0 var(--space-sm);
   text-align: center;
 }
 .img-remove {
@@ -410,7 +411,7 @@ function removeStat(index: number): void {
   color: #fff;
   cursor: pointer;
   display: inline-flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   height: 18px;
   justify-content: center;
   line-height: 1;
@@ -431,9 +432,9 @@ function removeStat(index: number): void {
   color: var(--foreground);
   cursor: pointer;
   display: inline-flex;
-  font-size: 11px;
-  gap: 4px;
-  padding: 3px 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
+  padding: 3px var(--space-md);
 }
 .mini-btn:hover {
   border-color: var(--primary);
@@ -441,7 +442,7 @@ function removeStat(index: number): void {
 }
 .stat-row {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
   grid-template-columns: 1fr 1fr auto;
 }
 /* 与字段输入同规格（裸 input 会继承 16px，视觉过大） */
@@ -451,8 +452,8 @@ function removeStat(index: number): void {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 13px;
-  height: 32px;
+  font-size: var(--text-body);
+  height: var(--control-height);
   min-width: 0;
   padding: 5px 9px;
   width: 100%;
@@ -464,8 +465,8 @@ function removeStat(index: number): void {
   border-radius: var(--radius-md);
   cursor: pointer;
   display: flex;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-md);
   text-align: start;
   transition: background-color 120ms ease, border-color 120ms ease;
   width: 100%;
@@ -494,17 +495,17 @@ function removeStat(index: number): void {
 .submenu-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   min-width: 0;
 }
 .submenu-name {
   color: var(--foreground);
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .submenu-meta {
   color: var(--muted-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
 }
 .submenu-chev {
   color: var(--muted-foreground);

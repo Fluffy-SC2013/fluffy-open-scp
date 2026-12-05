@@ -261,26 +261,26 @@ const label = (s: RasterSource | null) =>
 </template>
 <style scoped>
 .material-panel {
-  padding: 16px;
+  padding: var(--space-xl);
   border-top: 1px solid var(--border);
 }
 h3 {
   margin: 0 0 12px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 fieldset {
   border: 0;
   padding: 0;
   min-width: 0;
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
 }
 label {
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   align-items: center;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 input,
@@ -292,25 +292,25 @@ select {
   border-radius: 4px;
   padding: 5px;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 input:not([type="color"], [type="checkbox"]) {
   width: 100%;
 }
 input[type="color"] {
   width: 32px;
-  padding: 2px;
+  padding: var(--space-2xs);
 }
 .colors,
 .color-row {
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .color-row label {
   flex: 1;
 }
 p {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   margin: 0;
   line-height: 1.6;

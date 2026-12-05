@@ -137,11 +137,11 @@ function choose(option: SelectOption) {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: space-between;
-  min-height: 38px;
+  min-height:var(--control-height);
   outline: 0;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
   width: 100%;
 }
 .f-select:hover:not(:disabled) {

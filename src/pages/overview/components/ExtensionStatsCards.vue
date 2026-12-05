@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ResourceCountChart from "./ResourceCountChart.vue";
 import FStatValue from "@/components/ui/FStatValue.vue";
 import { computed, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
@@ -130,29 +131,7 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
             <strong class="metric-value"><FStatValue :value="formatCompact(totals.entryCount)" /></strong>
             <span class="metric-sub">{{ t("home.fileCount") }}</span>
           </div>
-          <ul class="rank-bars" :aria-label="t('home.cardCountMix')">
-            <li
-              v-for="bar in countBars"
-              :key="bar.key"
-              @mouseenter="
-                showTooltip($event, bar.label, [
-                  { label: t('home.fileCount'), value: bar.value.toLocaleString() },
-                  { label: '%', value: formatPercent(bar.percent, 1) },
-                ])
-              "
-              @mousemove="moveTooltip"
-              @mouseleave="hideTooltip"
-            >
-              <span class="rank-label">{{ bar.label }}</span>
-              <span class="rank-track">
-                <span
-                  class="rank-fill"
-                  :style="{ width: `${bar.percent}%`, color: bar.color }"
-                />
-              </span>
-              <span class="rank-pct">{{ formatPercent(bar.percent, 1) }}</span>
-            </li>
-          </ul>
+          <ResourceCountChart :bars="countBars" />
           <p class="metric-note">{{ t("home.cardCountMixHint") }}</p>
         </article>
 
@@ -362,7 +341,7 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
     <Teleport to="body">
       <div
         v-if="tooltip.visible"
-        class="stats-tooltip"
+        class="stats-tooltip ide-chart-tooltip"
         :style="{ left: `${tooltip.x}px`, top: `${tooltip.y}px` }"
         aria-hidden="true"
       >
@@ -381,14 +360,15 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .analytics {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .analytics-toolbar {
   align-items: flex-start;
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
   justify-content: space-between;
 }
 .scope-chip {
@@ -396,25 +376,25 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
-  padding: 6px 12px;
+  padding: var(--space-sm) var(--space-lg);
   white-space: nowrap;
 }
 .analytics-grid {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   grid-template-columns: repeat(12, minmax(0, 1fr));
 }
 .metric-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
-  padding: 16px 18px 14px;
+  padding: var(--space-lg);
 }
 .span-8 { grid-column: span 8; }
 .span-4 { grid-column: span 4; }
@@ -429,31 +409,31 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 }
 .metric-title {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .metric-value-row {
   align-items: baseline;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .metric-value {
   color: var(--foreground);
-  font-size: 28px;
-  font-weight: 800;
+  font-size: var(--text-metric);
+  font-weight: 600;
   letter-spacing: -0.03em;
   line-height: 1.1;
 }
 .metric-sub {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .trend {
   border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 8px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  padding: var(--space-2xs) var(--space-md);
 }
 .trend.up {
   background: color-mix(in srgb, var(--success) 16%, transparent);
@@ -469,55 +449,13 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 }
 .metric-note {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.45;
   margin: auto 0 0;
 }
-.rank-bars {
-  display: grid;
-  gap: 6px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.rank-bars li {
-  align-items: center;
-  display: grid;
-  gap: 8px;
-  grid-template-columns: 72px minmax(0, 1fr) 44px;
-}
-.rank-label {
-  color: var(--foreground);
-  font-size: 11px;
-  font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rank-track {
-  background: color-mix(in oklab, var(--muted-foreground) 12%, transparent);
-  height: 12px;
-  overflow: hidden;
-}
-.rank-fill {
-  background: repeating-linear-gradient(
-    90deg,
-    currentColor 0 2.5px,
-    transparent 2.5px 5px
-  );
-  display: block;
-  height: 100%;
-  opacity: 0.92;
-}
-.rank-pct {
-  color: var(--muted-foreground);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  text-align: end;
-}
 .coverage-visual {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   margin-top: 4px;
 }
 .coverage-track {
@@ -534,7 +472,7 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 .coverage-split {
   color: var(--foreground);
   display: flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
   justify-content: space-between;
 }
@@ -544,7 +482,7 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 }
 .spark {
   display: block;
-  height: 56px;
+  height: 32px;
   margin-top: auto;
   width: 100%;
 }
@@ -560,21 +498,21 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 }
 .spark-empty {
   fill: var(--muted-foreground);
-  font-size: 7px;
-  font-weight: 700;
+  font-size: var(--text-micro);
+  font-weight: 600;
   text-anchor: middle;
 }
 .dual-bars {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   margin-top: 2px;
 }
 .dual-row {
   align-items: center;
   color: var(--muted-foreground);
   display: grid;
-  font-size: 11px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   grid-template-columns: 56px minmax(0, 1fr);
 }
 .dual-track {
@@ -595,7 +533,7 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 }
 .mini-ranks {
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -603,7 +541,7 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 .mini-ranks li {
   align-items: center;
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
   grid-template-columns: 8px minmax(0, 1fr) 40px;
 }
 .mini-swatch {
@@ -613,7 +551,7 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 }
 .mini-label {
   color: var(--foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -621,7 +559,7 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 }
 .mini-pct {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   text-align: end;
 }
@@ -629,11 +567,11 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
   align-items: center;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   color: var(--muted-foreground);
   display: inline-flex;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: 600;
   gap: 7px;
   justify-self: start;
   min-height: 34px;
@@ -644,42 +582,42 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 }
 .package-breakdown {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .package-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  padding: var(--space-lg) var(--space-lg);
 }
 .package-head {
   align-items: center;
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
   margin-bottom: 8px;
 }
 .package-head strong {
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .package-head .muted {
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin-inline-start: auto;
 }
 .stats-empty {
   align-items: center;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   color: var(--muted-foreground);
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
   min-height: 100px;
-  padding: 20px;
+  padding: var(--space-xl);
 }
 .stats-error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 @media (max-width: 1100px) {
@@ -706,28 +644,22 @@ function sparkTip(points: { label: string; value: number }[], format: (n: number
 
 <style>
 .stats-tooltip {
-  background: var(--surface-elevated, var(--surface));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-  color: var(--foreground);
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   min-width: 160px;
-  padding: 8px 11px;
   pointer-events: none;
   position: fixed;
   z-index: 1000;
 }
 .stats-tooltip-title {
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: 600;
 }
 .stats-tooltip-row {
   align-items: center;
   display: flex;
-  font-size: 12px;
-  gap: 20px;
+  font-size: var(--text-caption);
+  gap: var(--space-xl);
   justify-content: space-between;
 }
 .stats-tooltip-row .muted {

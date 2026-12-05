@@ -143,6 +143,7 @@ const fields = [
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .map-overview {
   display: grid;
   min-width: 0;
@@ -150,7 +151,7 @@ const fields = [
 .city + .city,
 .labels + .labels {
   margin-top: 12px;
-  padding-top: 12px;
+  padding-top: var(--space-lg);
   border-top: 1px solid var(--border);
 }
 .city > strong,

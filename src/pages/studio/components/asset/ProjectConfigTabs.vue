@@ -55,13 +55,14 @@ function moveTab(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .project-tabs {
   border-inline-end: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   min-inline-size: 168px;
-  padding: 10px 8px;
+  padding: var(--space-md) var(--space-md);
   overflow-y: auto;
 }
 .project-tabs button {
@@ -73,9 +74,9 @@ function moveTab(event: KeyboardEvent) {
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   gap: 7px;
-  min-height: 32px;
+  min-height: var(--control-height);
   padding: 0 9px;
   text-align: start;
 }

@@ -131,13 +131,14 @@ const unsupported = computed(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .resource-preview {
   min-height: 300px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
   min-width: 0;
-  padding-top: 14px;
+  padding-top: var(--space-lg);
 }
 .resource-preview.fill-table {
   flex: 1;
@@ -156,15 +157,15 @@ const unsupported = computed(
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 16px;
+  gap: var(--space-xl);
   min-height: 300px;
-  padding: 24px;
+  padding: var(--space-2xl);
 }
 .preview-error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: auto;
-  padding: 24px;
+  padding: var(--space-2xl);
 }
 .preview-empty {
   align-items: center;
@@ -172,14 +173,14 @@ const unsupported = computed(
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
   min-height: 300px;
-  padding: 24px;
+  padding: var(--space-2xl);
   text-align: center;
 }
 .preview-empty p {
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   margin: 0;
   max-width: 340px;

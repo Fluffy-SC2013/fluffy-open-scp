@@ -216,6 +216,7 @@ async function pickExtraRoot() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .diagnostics-page {
   padding-bottom: 3rem;
   display: flex;
@@ -226,7 +227,7 @@ async function pickExtraRoot() {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   text-decoration: none;
   width: fit-content;
@@ -257,7 +258,7 @@ async function pickExtraRoot() {
 .page-meta {
   margin: 0.2rem 0 0;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   color: var(--subtle-foreground);
 }
 .notice,
@@ -265,7 +266,7 @@ async function pickExtraRoot() {
   margin: 0;
   padding: 0.7rem 1rem;
   border-radius: var(--radius-md);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
 }
 .notice {
   border: 1px solid var(--border);
@@ -317,7 +318,7 @@ async function pickExtraRoot() {
   border-color: var(--accent);
 }
 .field-label {
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 .field-input {
@@ -326,7 +327,7 @@ async function pickExtraRoot() {
   border-radius: var(--radius-sm);
   background: var(--background);
   color: var(--foreground);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
 }
 .field-input:focus-visible {
   outline: 2px solid var(--primary);
@@ -348,7 +349,7 @@ async function pickExtraRoot() {
   border-radius: var(--radius-sm);
   background: var(--primary);
   color: var(--primary-foreground);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   cursor: pointer;
 }
 .run-button:disabled {
@@ -377,12 +378,12 @@ async function pickExtraRoot() {
   background: var(--surface);
 }
 .stat-value {
-  font-size: 1.5rem;
+  font-size: var(--text-title);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .stat-label {
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 .section-title {
@@ -390,12 +391,12 @@ async function pickExtraRoot() {
   align-items: center;
   gap: 0.5rem;
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--text-body);
   font-weight: 600;
 }
 .count-badge {
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   padding: 0.1rem 0.5rem;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -415,7 +416,7 @@ async function pickExtraRoot() {
   border: 1px dashed var(--border);
   border-radius: var(--radius-lg);
   text-align: center;
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   color: var(--subtle-foreground);
 }
 .conflict-list {
@@ -438,7 +439,7 @@ async function pickExtraRoot() {
   border: none;
   background: var(--surface);
   color: var(--foreground);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   cursor: pointer;
   text-align: left;
 }
@@ -451,7 +452,7 @@ async function pickExtraRoot() {
 }
 .conflict-tgi {
   color: var(--muted-foreground);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -459,7 +460,7 @@ async function pickExtraRoot() {
 .conflict-chain-count {
   margin-left: auto;
   color: var(--subtle-foreground);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 .chain-list {
@@ -475,7 +476,7 @@ async function pickExtraRoot() {
   gap: 0.7rem;
   padding: 0.35rem 0.6rem;
   border-radius: var(--radius-sm);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   background: color-mix(in oklab, var(--accent) 4%, transparent);
 }
 .chain-item[data-wins="true"] {
@@ -496,7 +497,7 @@ async function pickExtraRoot() {
   white-space: nowrap;
 }
 .chain-badge {
-  font-size: 0.625rem;
+  font-size: var(--text-micro);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   padding: 0.1rem 0.45rem;
@@ -507,7 +508,7 @@ async function pickExtraRoot() {
 }
 .more-hint {
   margin: 0.6rem 0 0;
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   color: var(--subtle-foreground);
 }
 </style>

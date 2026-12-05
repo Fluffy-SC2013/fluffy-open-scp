@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
+import FSelect from "@/components/ui/FSelect.vue";
 import ShiftScheduleSlider from "./ShiftScheduleSlider.vue";
 import BlueprintPortRow from "./BlueprintPortRow.vue";
 import ResidenceBehaviorFields from "./ResidenceBehaviorFields.vue";
@@ -63,8 +64,8 @@ function editOptionalNumber(field: string, event: Event): void {
 }
 const hotelParams = computed(() => props.params as HotelParams);
 const controlNetParams = computed(() => props.params as ControlNetParams);
-function updateHotelWealth(event: Event): void {
-  emit("update-params", { wealth: Number((event.target as HTMLSelectElement).value) });
+function updateHotelWealth(value: string): void {
+  emit("update-params", { wealth: Number(value) });
 }
 const commercialParams = computed(() => props.params as CommercialParams);
 const retailValues = computed(() => commercialValues(commercialParams.value));
@@ -421,7 +422,8 @@ const leafOptions = computed(() =>
       <template v-else-if="leafType === 'controlnet'">
         <label v-for="field in CONTROLNET_FIELDS" :key="field.key" class="logic-field">
           <span>{{ t(`studio.assetWorkbench.behaviorSheet.controlnetFields.${field.key}`) }}</span>
-          <input type="number" min="0" :max="field.max" step="1"
+          <input
+type="number" min="0" :max="field.max" step="1"
             :value="controlNetParams[field.key] ?? ''" :placeholder="String(field.default)"
             :disabled="disabled" @input="editOptionalNumber(field.key, $event)" />
         </label>
@@ -429,11 +431,13 @@ const leafOptions = computed(() =>
       <template v-else-if="leafType === 'hotel'">
         <label class="logic-field">
           <span>{{ t("studio.assetWorkbench.behaviorSheet.hotelWealth") }}</span>
-          <select :value="hotelParams.wealth ?? 2" :disabled="disabled" @change="updateHotelWealth">
-            <option v-for="tier in [1, 2, 3]" :key="tier" :value="tier">
-              {{ t(`studio.assetWorkbench.behaviorSheet.hotelWealthTier${tier}`) }}
-            </option>
-          </select>
+          <FSelect
+            class="logic-select"
+            :model-value="String(hotelParams.wealth ?? 2)"
+            :options="[1, 2, 3].map(tier => ({ value: String(tier), label: t(`studio.assetWorkbench.behaviorSheet.hotelWealthTier${tier}`) }))"
+            :disabled="disabled"
+            @update:model-value="updateHotelWealth"
+          />
         </label>
       <label class="logic-field">
         <span>{{ t("studio.assetWorkbench.behaviorSheet.hotelRoomCount") }}</span>
@@ -494,10 +498,11 @@ const leafOptions = computed(() =>
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .logic-card {
   background: var(--flow-node, #282828);
   border: 1px solid var(--flow-border, #141414);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
   color: var(--flow-text, #e6e6e6);
   width: 320px;
@@ -516,18 +521,18 @@ const leafOptions = computed(() =>
   background: var(--flow-head-process, #2e6b2e);
   border-radius: 7px 7px 0 0;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   min-height: 34px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .logic-head strong {
   flex: 1;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .logic-id {
   color: rgba(255, 255, 255, 0.55);
   font-family: var(--font-mono, monospace);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
 }
 .logic-icon-btn {
   background: transparent;
@@ -535,7 +540,7 @@ const leafOptions = computed(() =>
   color: rgba(255, 255, 255, 0.7);
   cursor: pointer;
   display: inline-flex;
-  padding: 2px;
+  padding: var(--space-2xs);
 }
 .logic-icon-btn:hover:not(:disabled) {
   color: #fff;
@@ -547,14 +552,14 @@ const leafOptions = computed(() =>
 .logic-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
+  gap: var(--space-sm);
+  padding: var(--space-md);
 }
 .logic-field {
   align-items: center;
   display: grid;
-  font-size: 10.5px;
-  gap: 6px;
+  font-size: var(--text-micro);
+  gap: var(--space-sm);
   grid-template-columns: 112px minmax(0, 1fr);
 }
 .logic-field > span {
@@ -566,22 +571,22 @@ const leafOptions = computed(() =>
   border-radius: 4px;
   color: var(--flow-text, #e6e6e6);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   height: 26px;
   min-width: 0;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
 }
 .logic-checks {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  font-size: 10.5px;
-  gap: 8px;
+  font-size: var(--text-micro);
+  gap: var(--space-md);
 }
 .logic-checks label {
   align-items: center;
   display: inline-flex;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .logic-utility {
   border: 1px solid var(--flow-field-border, #3a3a3a);
@@ -589,13 +594,13 @@ const leafOptions = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 6px;
+  padding: var(--space-sm);
 }
 .logic-utility-head {
   align-items: center;
   display: flex;
-  font-size: 10.5px;
-  gap: 6px;
+  font-size: var(--text-micro);
+  gap: var(--space-sm);
   justify-content: space-between;
 }
 .logic-select {
@@ -603,18 +608,18 @@ const leafOptions = computed(() =>
 }
 .logic-select :deep(.f-select) {
   background: var(--flow-field, #1a1a1a);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   min-height: 24px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
 }
 .logic-utility-params {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .logic-hint {
   color: var(--flow-text-dim, #9b9b9b);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   line-height: 1.4;
   margin: 0;
 }
@@ -623,12 +628,12 @@ const leafOptions = computed(() =>
   border-top: 1px dashed var(--flow-field-border, #3a3a3a);
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding-top: 6px;
+  gap: var(--space-xs);
+  padding-top: var(--space-sm);
 }
 .logic-add-leaf > span {
   color: var(--flow-text-dim, #9b9b9b);
-  font-size: 10px;
+  font-size: var(--text-micro);
   width: 100%;
 }
 .logic-chip {
@@ -640,9 +645,9 @@ const leafOptions = computed(() =>
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 10px;
+  font-size: var(--text-micro);
   gap: 3px;
-  padding: 2px 7px;
+  padding: var(--space-2xs) 7px;
 }
 .logic-chip:hover:not(:disabled) {
   border-color: #6a6a6a;
@@ -653,7 +658,7 @@ const leafOptions = computed(() =>
 }
 .logic-issues {
   color: #d9a53d;
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   list-style: none;
   margin: 0;
   padding: 0;

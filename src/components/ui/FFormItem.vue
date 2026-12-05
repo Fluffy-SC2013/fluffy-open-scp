@@ -13,5 +13,5 @@ const props = defineProps<Props>()
 </template>
 
 <style scoped>
-.f-form-field{display:grid;gap:7px}.f-form-label{color:var(--foreground);font-size:13px;font-weight:700}.f-form-label b{color:var(--danger);margin-inline-start:3px}.f-form-help,.f-form-error{font-size:12px;line-height:1.45}.f-form-help{color:var(--muted-foreground)}.f-form-error{color:var(--danger)}
+.f-form-field{display:grid;gap: 7px}.f-form-label{color:var(--foreground);font-size: var(--text-body);font-weight: 600}.f-form-label b{color:var(--danger);margin-inline-start:3px}.f-form-help,.f-form-error{font-size: var(--text-caption);line-height:1.45}.f-form-help{color:var(--muted-foreground)}.f-form-error{color:var(--danger)}
 </style>

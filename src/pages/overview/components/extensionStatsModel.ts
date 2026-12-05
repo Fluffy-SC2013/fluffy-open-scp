@@ -61,7 +61,7 @@ export function colorOf(item: Pick<ExtSlice, "ext" | "known">): string {
     hash ^= item.ext.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  return PALM_SER[hash % PALM_SER.length]!;
+  return PALM_SER[((hash % PALM_SER.length) + PALM_SER.length) % PALM_SER.length]!;
 }
 
 export function formatCompact(value: number): string {

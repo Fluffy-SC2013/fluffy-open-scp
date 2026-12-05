@@ -47,10 +47,11 @@ function offsetLabel(value: number) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .hex-preview {
   display: grid;
   flex: 1;
-  gap: 10px;
+  gap: var(--space-md);
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
@@ -58,18 +59,18 @@ function offsetLabel(value: number) {
 .preview-meta {
   color: var(--muted-foreground);
   display: flex;
-  font-size: 11px;
-  gap: 10px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
 }
 .hex-scroll {
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow: auto;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .hex-row {
-  column-gap: 14px;
+  column-gap: var(--space-lg);
   display: grid;
   grid-template-columns: 9ch 47ch 16ch;
   justify-content: start;

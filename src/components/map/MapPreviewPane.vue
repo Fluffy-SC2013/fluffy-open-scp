@@ -192,15 +192,15 @@ watch(options, () => {
 .viewport-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 14px;
+  gap: var(--space-md) var(--space-lg);
   justify-content: flex-end;
   align-items: center;
-  padding: 8px 12px;
+  padding: var(--space-md) var(--space-lg);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
 .region-title {
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   overflow-wrap: anywhere;
   margin-inline-end: auto;
 }
@@ -255,13 +255,13 @@ watch(options, () => {
 .layers {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-lg);
   flex-wrap: wrap;
-  padding: 10px;
+  padding: var(--space-md);
   background: var(--surface);
   color: var(--foreground);
   border-top: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .camera-hint {
   margin-inline-start: auto;
@@ -270,7 +270,7 @@ watch(options, () => {
 .layers label {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .layers.floating {
   position: fixed;

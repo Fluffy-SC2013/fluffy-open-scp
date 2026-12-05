@@ -182,6 +182,7 @@ watch(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .file-tree {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -196,9 +197,9 @@ watch(
   background: color-mix(in srgb, var(--surface-elevated) 70%, transparent);
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: 10px;
-  min-height: 40px;
-  padding: 0 12px;
+  gap: var(--space-md);
+  min-height: var(--control-height);
+  padding: 0 var(--space-lg);
 }
 .branch-pill {
   align-items: center;
@@ -207,14 +208,14 @@ watch(
   border-radius: 999px;
   color: var(--foreground);
   display: inline-flex;
-  font-size: 12px;
+  font-size: var(--text-caption);
   gap: 5px;
-  padding: 3px 10px;
+  padding: 3px var(--space-md);
 }
 .tree-meta {
   color: var(--muted-foreground);
   flex: 1;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   min-width: 0;
 }
 .refresh {
@@ -224,7 +225,7 @@ watch(
   color: var(--muted-foreground);
   cursor: pointer;
   display: inline-flex;
-  padding: 4px;
+  padding: var(--space-xs);
 }
 .refresh:hover:not(:disabled) {
   color: var(--foreground);
@@ -239,11 +240,11 @@ watch(
   display: inline-flex;
   flex: none;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
-  gap: 6px;
+  gap: var(--space-sm);
   min-height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
   white-space: nowrap;
 }
 .open-folder:disabled {
@@ -252,9 +253,9 @@ watch(
 }
 .tree-empty {
   color: var(--muted-foreground);
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 28px 14px;
+  padding: var(--space-2xl) var(--space-lg);
   text-align: center;
 }
 .tree-table {
@@ -269,11 +270,11 @@ watch(
   cursor: default;
   display: grid;
   font: inherit;
-  font-size: 13px;
-  gap: 8px;
+  font-size: var(--text-body);
+  gap: var(--space-md);
   grid-template-columns: 16px minmax(0, 1fr) auto;
   min-height: 36px;
-  padding-right: 12px;
+  padding-right: var(--space-lg);
   text-align: start;
 }
 .tree-row:hover {
@@ -290,13 +291,13 @@ watch(
 }
 .file-size {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .tree-truncated {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 8px 12px 10px;
+  padding: var(--space-md) var(--space-lg) var(--space-md);
 }
 </style>

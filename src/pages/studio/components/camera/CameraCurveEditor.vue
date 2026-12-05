@@ -321,6 +321,7 @@ watchEffect(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .chart {
   display: block;
   width: 100%;
@@ -348,13 +349,13 @@ watchEffect(
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .chart-footer,
 .hint,
 .error,
 .sample-nav {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 .legend i {
@@ -366,23 +367,23 @@ watchEffect(
 }
 .sample-controls {
   align-items: end;
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .sample-nav {
   gap: 9px;
   min-height: 38px;
 }
 .sample-nav button {
-  min-height: 36px;
+  min-height: var(--control-height);
   min-width: 36px;
   padding: 0;
-  font-size: 18px;
+  font-size: var(--text-title);
 }
 .sample-value,
 .sample-label {
   display: grid;
-  gap: 6px;
-  font-size: 13px;
+  gap: var(--space-sm);
+  font-size: var(--text-body);
 }
 .sample-value {
   flex: 1 1 108px;
@@ -392,7 +393,7 @@ watchEffect(
 .sample-label textarea {
   min-width: 0;
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
   color: var(--foreground);
   background: var(--background);
   border: 1px solid var(--border);
@@ -404,7 +405,7 @@ watchEffect(
 }
 .batch-edit summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .batch-edit[open] summary,
 .batch-edit .sample-label {

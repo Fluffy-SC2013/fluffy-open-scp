@@ -185,6 +185,7 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .map-config {
   height: 100%;
   min-height: 0;
@@ -197,17 +198,17 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .map-config-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .map-config-title strong {
   overflow: hidden;
@@ -223,7 +224,7 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding: 14px 18px;
+  padding: var(--space-lg) var(--space-xl);
 }
 .config-content-json {
   padding: 0;
@@ -238,7 +239,7 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
     min-inline-size: 128px;
   }
   .config-content {
-    padding: 10px 12px;
+    padding: var(--space-md) var(--space-lg);
   }
 }
 </style>

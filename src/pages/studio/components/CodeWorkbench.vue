@@ -530,7 +530,6 @@ watch(
   <section class="code-page" :class="{ embedded, 'filter-editor': isFilterProject }">
     <header class="page-heading" :class="{ compact: embedded }">
       <div v-if="!embedded">
-        <p class="eyebrow">{{ $t("studio.code.sheetTitle") }}</p>
         <FTypography :header="1" spacing="none">{{ project.name }}</FTypography>
         <p v-if="tree" class="root-path">{{ tree.rootPath }}</p>
       </div>
@@ -1005,18 +1004,19 @@ watch(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .code-page {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-md);
   min-height: 0;
-  padding: 16px 18px;
+  padding: var(--space-xl) var(--space-xl);
 }
 .code-page.filter-editor.embedded { overflow: hidden; padding: 0; }
 .code-page.embedded {
   padding: 0;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .page-heading {
   align-items: flex-start;
@@ -1033,15 +1033,15 @@ watch(
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 8px;
 }
 .root-path {
   color: var(--subtle-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 6px 0 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1050,11 +1050,11 @@ watch(
 .heading-actions {
   align-items: center;
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .tree-stats {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .refresh-button {
@@ -1066,10 +1066,10 @@ watch(
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11.5px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 26px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
 }
 .refresh-button:hover {
   color: var(--foreground);
@@ -1087,12 +1087,12 @@ watch(
 }
 .code-hint {
   color: var(--subtle-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .web-hint {
   color: var(--warning);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .empty-state {
   align-items: center;
@@ -1100,11 +1100,11 @@ watch(
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
 }
 .empty-state p {
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .code-shell {
@@ -1142,20 +1142,20 @@ watch(
   border-radius: var(--radius-md);
   height: 100%;
   overflow: auto;
-  padding: 6px;
+  padding: var(--space-sm);
 }
 .tree-warning {
   background: color-mix(in srgb, var(--warning) 12%, transparent);
   border-radius: var(--radius-sm);
   color: var(--warning);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 2px 2px 6px;
-  padding: 4px 8px;
+  padding: var(--space-xs) var(--space-md);
 }
 .tree-empty {
   color: var(--subtle-foreground);
-  font-size: 11.5px;
-  padding: 8px;
+  font-size: var(--text-caption);
+  padding: var(--space-md);
 }
 .tree-row {
   align-items: center;
@@ -1166,10 +1166,10 @@ watch(
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 26px;
-  padding-right: 8px;
+  padding-right: var(--space-md);
   text-align: start;
   width: 100%;
 }
@@ -1184,7 +1184,7 @@ watch(
   /* 选中态两套主题都必须可读：前景色 + 加粗，背景仅作位置提示。 */
   background: var(--surface-hover);
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 .tree-row.selected .tree-size,
 .tree-row.selected .tree-name {
@@ -1198,7 +1198,7 @@ watch(
 }
 .tree-size {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
 }
 .tree-file-icon {
@@ -1216,18 +1216,18 @@ watch(
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .viewer.empty {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
 }
 .viewer.empty p {
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .viewer-head {
@@ -1235,25 +1235,25 @@ watch(
   border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
   display: flex;
-  gap: 8px;
-  padding-bottom: 8px;
+  gap: var(--space-md);
+  padding-bottom: var(--space-md);
 }
 .viewer-path {
   flex: 1;
   font-family: var(--font-mono, monospace);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .viewer-size {
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
 }
 .viewer-toolbar {
   align-items: center;
   display: flex;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .tool-chip {
   align-items: center;
@@ -1264,10 +1264,10 @@ watch(
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
   min-height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .tool-chip:hover {
   color: var(--foreground);
@@ -1276,38 +1276,38 @@ watch(
   background: color-mix(in srgb, var(--primary) 16%, transparent);
   border-color: var(--primary);
   color: var(--primary);
-  font-weight: 650;
+  font-weight: 600;
 }
 .more-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .more-panel h4 {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
   margin: 0;
   text-transform: uppercase;
 }
 .more-meta {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
   margin: 0;
 }
 .more-meta dt {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
 }
 .more-meta dd {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   margin: 1px 0 0;
   overflow-wrap: anywhere;
 }
 .more-hint {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   margin: 0;
 }
 .mono {
@@ -1315,7 +1315,7 @@ watch(
 }
 .viewer-state {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .viewer-state.error {
   color: var(--warning);
@@ -1336,7 +1336,7 @@ watch(
   margin-top: 10px;
   min-height: 0;
   overflow: auto;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .image-viewer img {
   image-rendering: pixelated;
@@ -1356,18 +1356,18 @@ watch(
   height: 100%;
   min-height: 0;
   overflow: auto;
-  padding: 8px;
+  padding: var(--space-md);
 }
 .entry-filters {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-bottom: 8px;
+  gap: var(--space-sm);
+  padding-bottom: var(--space-md);
 }
 .type-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .chip-count {
   color: var(--subtle-foreground);
@@ -1379,9 +1379,9 @@ watch(
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   width: 100%;
 }
 .entry-search:focus {
@@ -1392,7 +1392,7 @@ watch(
   border-radius: 999px;
   color: var(--primary);
   flex: none;
-  font-size: 10px;
+  font-size: var(--text-micro);
   padding: 0 7px;
   white-space: nowrap;
 }
@@ -1400,11 +1400,11 @@ watch(
   align-items: center;
   color: var(--subtle-foreground);
   display: flex;
-  font-size: 10.5px;
-  font-weight: 700;
-  gap: 6px;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  gap: var(--space-sm);
   letter-spacing: 0.06em;
-  padding: 2px 4px 8px;
+  padding: var(--space-2xs) var(--space-xs) var(--space-md);
   text-transform: uppercase;
 }
 .pane-count {
@@ -1415,8 +1415,8 @@ watch(
 }
 .pane-state {
   color: var(--subtle-foreground);
-  font-size: 11.5px;
-  padding: 8px 4px;
+  font-size: var(--text-caption);
+  padding: var(--space-md) var(--space-xs);
 }
 .pane-state.warn {
   color: var(--warning);
@@ -1429,10 +1429,10 @@ watch(
   color: var(--foreground);
   cursor: pointer;
   display: flex;
-  font-size: 11px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   min-height: 25px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
   text-align: start;
   width: 100%;
 }
@@ -1442,7 +1442,7 @@ watch(
 .entry-row.selected {
   background: var(--surface-hover);
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 .entry-label {
   flex: 1;
@@ -1457,13 +1457,13 @@ watch(
 .entries-pager {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
-  padding-top: 8px;
+  padding-top: var(--space-md);
 }
 .pager-label {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 </style>

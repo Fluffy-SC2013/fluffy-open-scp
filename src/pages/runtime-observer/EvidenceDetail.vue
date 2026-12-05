@@ -44,8 +44,9 @@ const pairOpen = shallowRef(false);
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .evidence-detail {
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .evidence-detail :deep(.f-code) {
   max-height: 320px;

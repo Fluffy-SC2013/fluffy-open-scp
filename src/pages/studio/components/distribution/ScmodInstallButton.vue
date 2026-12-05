@@ -82,19 +82,20 @@ async function install() {
   </span>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .install-action {
   display: inline-flex;
 }
 .install-button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: var(--space-sm);
+  padding: 5px var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .install-button:disabled {

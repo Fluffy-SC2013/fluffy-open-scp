@@ -104,6 +104,7 @@ function atlasLabel(tgi: Tgi): string {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .decal-library {
   flex: 1;
   min-height: 0;
@@ -111,7 +112,7 @@ function atlasLabel(tgi: Tgi): string {
 }
 .decal-library-status {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 8px;
   text-align: center;
 }
@@ -122,17 +123,17 @@ function atlasLabel(tgi: Tgi): string {
   background: var(--surface-elevated);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
   min-height: 27px;
-  padding: 5px 8px;
+  padding: 5px var(--space-md);
 }
 .decal-library-count {
   background: var(--surface-hover);
   border-radius: 999px;
   color: var(--muted-foreground);
   float: right;
-  font-size: 10px;
+  font-size: var(--text-micro);
   padding: 0 7px;
 }
 .decal-library-atlas {
@@ -141,7 +142,7 @@ function atlasLabel(tgi: Tgi): string {
 .decal-library-atlas h3 {
   color: var(--muted-foreground);
   font-family: monospace;
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin: 0 2px 4px;
 }
 </style>

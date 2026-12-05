@@ -1427,6 +1427,7 @@ function templateOf(resourceId: number) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .maw {
   background: var(--surface);
   display: flex;
@@ -1441,18 +1442,18 @@ function templateOf(resourceId: number) {
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 7px 10px;
+  gap: var(--space-md);
+  padding: 7px var(--space-md);
 }
 .maw-title {
   align-items: center;
   display: flex;
   flex: 1;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .maw-title strong {
-  font-size: 13px;
+  font-size: var(--text-body);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1465,9 +1466,9 @@ function templateOf(resourceId: number) {
   color: var(--muted-foreground);
   display: inline-flex;
   flex: none;
-  font-size: 10px;
-  gap: 4px;
-  padding: 2px 8px;
+  font-size: var(--text-micro);
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-md);
 }
 .maw-badge[data-kind="native"] {
   color: var(--primary);
@@ -1475,7 +1476,7 @@ function templateOf(resourceId: number) {
 .maw-dirty {
   color: var(--warning);
   flex: none;
-  font-size: 10.5px;
+  font-size: var(--text-micro);
 }
 .maw-actions {
   align-items: center;
@@ -1496,7 +1497,7 @@ function templateOf(resourceId: number) {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
   min-height: 27px;
   padding: 0 9px;
@@ -1537,9 +1538,9 @@ function templateOf(resourceId: number) {
   color: var(--muted-foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   min-height: 25px;
-  padding: 2px 9px;
+  padding: var(--space-2xs) 9px;
 }
 .maw-seg button:first-child {
   border-end-end-radius: 0;
@@ -1561,8 +1562,8 @@ function templateOf(resourceId: number) {
   align-items: center;
   color: var(--muted-foreground);
   display: inline-flex;
-  font-size: 11px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   white-space: nowrap;
 }
 .maw-daynight input[type="range"] {
@@ -1578,8 +1579,8 @@ function templateOf(resourceId: number) {
   color: var(--muted-foreground);
   cursor: pointer;
   display: inline-flex;
-  font-size: 11px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   white-space: nowrap;
 }
 .maw-scroll-pane {
@@ -1647,9 +1648,9 @@ function templateOf(resourceId: number) {
 }
 .maw-load-error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 22px 14px;
+  padding: 22px var(--space-lg);
   text-align: center;
 }
 .maw-status {
@@ -1690,11 +1691,11 @@ function templateOf(resourceId: number) {
 }
 .maw-empty strong {
   color: var(--foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .maw-empty p {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   margin: 0;
   max-width: 340px;
 }
@@ -1730,11 +1731,11 @@ function templateOf(resourceId: number) {
   display: inline-flex;
   flex: 1;
   font: inherit;
-  font-size: 10.5px;
-  gap: 4px;
+  font-size: var(--text-micro);
+  gap: var(--space-xs);
   justify-content: center;
   min-height: 29px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
   white-space: nowrap;
 }
 .maw-tab:hover {
@@ -1758,20 +1759,20 @@ function templateOf(resourceId: number) {
 }
 .maw-tab-empty {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 20px 10px;
+  padding: var(--space-xl) var(--space-md);
   text-align: center;
 }
 .tgi-body {
   display: flex;
   flex-direction: column;
   gap: 11px;
-  padding: 12px 14px;
+  padding: var(--space-lg) var(--space-lg);
 }
 .tgi-hint {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   line-height: 1.55;
   margin: 0;
 }
@@ -1779,7 +1780,7 @@ function templateOf(resourceId: number) {
   color: var(--muted-foreground);
   display: flex;
   flex-direction: column;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
 }
 .tgi-field input {
@@ -1801,11 +1802,11 @@ function templateOf(resourceId: number) {
 }
 .tgi-mono {
   font-family: var(--font-mono, monospace);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .tgi-candidates-title {
   color: var(--muted-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.05em;
   margin: 0;
   text-transform: uppercase;
@@ -1841,9 +1842,9 @@ function templateOf(resourceId: number) {
   border: 1px solid var(--primary);
   border-radius: var(--radius-sm);
   color: var(--primary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 8px;
-  padding: 4px 10px;
+  padding: var(--space-xs) var(--space-md);
   pointer-events: none;
   position: absolute;
   top: 0;

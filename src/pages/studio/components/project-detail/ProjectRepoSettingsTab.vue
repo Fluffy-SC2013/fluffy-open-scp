@@ -336,9 +336,10 @@ function confirmDelete() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .settings-page {
   display: grid;
-  gap: 16px;
+  gap: var(--space-xl);
   min-width: 0;
 }
 /* Keep every field label beside its control, including on narrow cards. */
@@ -371,8 +372,8 @@ function confirmDelete() {
   cursor: pointer;
   display: flex;
   font: inherit;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-md);
   text-align: start;
   width: 100%;
 }

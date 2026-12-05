@@ -79,6 +79,7 @@ function openPackage(file: PackageFile) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .tree-row {
   align-items: center;
   background: transparent;
@@ -87,10 +88,10 @@ function openPackage(file: PackageFile) {
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 27px;
-  padding-inline-end: 10px;
+  padding-inline-end: var(--space-md);
   text-align: start;
   width: 100%;
 }
@@ -135,9 +136,9 @@ function openPackage(file: PackageFile) {
   border-radius: 999px;
   color: var(--subtle-foreground);
   flex: none;
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin-inline-start: auto;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
 }
 .file-row {
   color: var(--muted-foreground);

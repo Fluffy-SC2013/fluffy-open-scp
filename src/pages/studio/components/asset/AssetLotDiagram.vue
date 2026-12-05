@@ -212,6 +212,7 @@ const pngUrl = (value?: string | null) =>
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .lot-diagram {
   background: #10192b;
   border: 1px solid var(--border);
@@ -235,9 +236,9 @@ const pngUrl = (value?: string | null) =>
 }
 .lot-diagram p {
   color: var(--muted-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   margin: 0;
-  padding: 8px;
+  padding: var(--space-md);
   text-align: center;
 }
 </style>

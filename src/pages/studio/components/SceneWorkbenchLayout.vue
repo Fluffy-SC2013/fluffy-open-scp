@@ -79,6 +79,7 @@ defineProps<{ hideLower?: boolean; hideRight?: boolean }>();
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .maw-split {
   border-inline: 1px solid var(--border);
   flex: 1;

@@ -585,6 +585,7 @@ useEventListener(window, "beforeunload", (event) => {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .map-empty {
   display: grid;
   place-items: center;
@@ -593,7 +594,7 @@ useEventListener(window, "beforeunload", (event) => {
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
-  padding: 32px;
+  padding: var(--space-2xl);
   background: radial-gradient(
     ellipse 60% 55% at 50% 45%,
     color-mix(in srgb, var(--primary) 7%, transparent),
@@ -604,8 +605,8 @@ useEventListener(window, "beforeunload", (event) => {
   width: min(100%, 420px);
   display: grid;
   justify-items: center;
-  gap: 10px;
-  padding: 30px 28px;
+  gap: var(--space-md);
+  padding: 30px var(--space-2xl);
   text-align: center;
   border: 1px dashed color-mix(in srgb, var(--border) 85%, var(--foreground));
   border-radius: calc(var(--radius-sm) + 4px);
@@ -623,7 +624,7 @@ useEventListener(window, "beforeunload", (event) => {
 }
 .map-empty-card h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-section);
   font-weight: 600;
 }
 .map-empty-card p {
@@ -647,8 +648,8 @@ useEventListener(window, "beforeunload", (event) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
   border-block: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -656,11 +657,11 @@ useEventListener(window, "beforeunload", (event) => {
 .map-toolbar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .map-toolbar-title {
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .map-toolbar-title strong {
   overflow: hidden;
@@ -675,10 +676,10 @@ useEventListener(window, "beforeunload", (event) => {
   align-items: center;
   gap: 7px;
   height: 26px;
-  padding: 0 2px 0 8px;
+  padding: 0 var(--space-2xs) 0 var(--space-md);
 }
 .preview-tools-label {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -691,10 +692,10 @@ useEventListener(window, "beforeunload", (event) => {
 .preview-tools-select :deep(.f-select) {
   min-height: 26px;
   height: 26px;
-  padding-inline: 8px;
+  padding-inline: var(--space-md);
   border-color: transparent;
   background: transparent;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .preview-tools-select :deep(.f-select:hover:not(:disabled)) {
   background: var(--surface-hover);
@@ -709,13 +710,13 @@ useEventListener(window, "beforeunload", (event) => {
   align-items: center;
   gap: 5px;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted-foreground);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -728,14 +729,14 @@ useEventListener(window, "beforeunload", (event) => {
   opacity: 0.5;
 }
 .map-error {
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.6;
-  padding: 8px 12px;
+  padding: var(--space-md) var(--space-lg);
   color: var(--danger);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .map-viewport {
   height: 100%;
@@ -760,8 +761,8 @@ useEventListener(window, "beforeunload", (event) => {
   pointer-events: none;
 }
 .preview-status-chip {
-  padding: 6px 10px;
-  font-size: 11px;
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -770,8 +771,8 @@ useEventListener(window, "beforeunload", (event) => {
 .preview-status {
   position: absolute;
   inset: 12px auto auto 12px;
-  padding: 6px 10px;
-  font-size: 11px;
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -781,10 +782,10 @@ useEventListener(window, "beforeunload", (event) => {
 footer {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 7px 10px;
+  gap: var(--space-lg);
+  padding: 7px var(--space-md);
   border-top: 1px solid var(--border);
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   background: var(--surface);
   flex-shrink: 0;
@@ -803,16 +804,16 @@ footer span {
   flex: 1;
   min-height: 0;
   object-fit: contain;
-  padding: 16px;
+  padding: var(--space-xl);
   box-sizing: border-box;
 }
 .map-file header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px;
+  padding: var(--space-md);
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .map-file :deep(.monaco-editor) {
   flex: 1;
