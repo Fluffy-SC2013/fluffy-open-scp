@@ -182,3 +182,34 @@ EA 自签发证书链、严格 CA 属性检查、按 IP 校验名称均在本机
 本轮只证明本机正常会话可用 Wireshark/Npcap 被动抓包，尚未取得新业务明文。
 未改游戏配置、未启动或重启游戏、未运行已撤回的代理或内存采集器。
 后续需覆盖新连接握手并解决安全稳定的明文获取，才能闭合请求／响应契约。
+
+## Rust SDK protocol 实测
+
+以独立 Cargo 消费者调用 `openscp_sdk::protocol::websocket`，使用本地 SDK 0.3.0
+和 `sc-protocol` 0.1.0，关闭 SDK 默认特性，只启用 `protocol`。探针与可重放命令所需
+的输入放在 `tmp/protocol-sdk-20261206/`，城市样本沿用上文核验过的本地文件。
+
+| 输入 | 实际结果 |
+| --- | --- |
+| 按静态契约独立构造的 18 字节 `403` 消息 | 识别为 `ServerDelta` 通知，重编码逐字节相同 |
+| 正版 2001 连接的 37 字节 TLS TCP payload | 返回 `Unknown`，仅原样保留 |
+| 216,881 字节真实 `application/simcity-box` HTTP body | 返回 `Unknown`，仅原样保留 |
+| 2,247,654 字节解压状态及 2,860 字节 v4 增量尾部 | 分别返回 `Unknown`，仅原样保留 |
+
+`cargo test --locked -p sc-protocol` 与 `cargo test --locked -p openscp-sdk
+--no-default-features --features protocol` 均通过（各 3 条集成测试和 1 条文档测试）。
+8 个已知消息 ID 的覆盖来自静态契约向量。`403` 只解析通知中的标识，未解析真实
+v4 增量块。`Unknown` 可无损保存任意输入，其往返成功不能当作格式识别。
+另用 `sc-properties` 的状态读取器重跑真实解压状态，仍为 v17、33 张地图、51 个单位、
+243 条曲线。SDK `protocol` 没有 HTTP/TLS 层、状态容器或 v4 增量解码入口。
+
+本机 Frida 完成一次模块和导出枚举后已卸载。游戏仍为同一 PID 且 Windows 报告响应正常。
+看到 SSPI 相关导出，但没有调用证据表明游戏多人连接使用它们。本次没有安装钩子、读取
+会话密钥或取得业务明文。此前 45 秒的 `live-02.pcapng` 记录了同一条 2001 连接
+上的 3 个包，零丢包，无握手。真实 WS 应用帧仍缺样本。
+
+90 秒的 `tmp/protocol-sdk-20261206/live-03.pcapng` 共 363 个包，零丢包，SHA-256 为
+`6f4f76ff2d78cae3e6e10d77aa32791f57afd62c10152ffcaf73f8a3544857cd`。
+本机 443 端口连接捕获 7 个 ServerHello，均选择 TLS 1.0 与 `0x002F`。
+2001 端口仍是同一条连接，19 个包仅见应用数据和 TCP 控制流量，没有新握手。
+443 的握手参数不能直接代入 2001 的应用数据，也不能确定是由哪个 UI 操作触发。
