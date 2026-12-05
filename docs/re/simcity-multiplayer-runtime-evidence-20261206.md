@@ -345,6 +345,22 @@ TShark 在同一 TCP 流恢复 `GET /fixture/state` 与 HTTP 200。该对照验�
 | 城市增量订阅 | `GB/cManagedGame/OnEndLoad.c:28–46` 在加载成功分支调用 `DeltaStart`；`DeltaStart.c:20–27` 要求 full、owned、未开始 delta，以 `mServerBoxID` 注册 `400→401`。`GB/cGameManager/SwapGameHandling.c:80–87` 还有切换游戏处理路径 | 对自有活跃城市观察 `400`，同时记录加载、切换和重连的触发点。不把它设为只读或非自有城市的通用前置条件 |
 
 共用订阅基类 `anonymous/cNetWebSocketSubscribeBoxTransactionBase/Create.c:21–24`
-写消息 ID 和 Box ID，`HandleResponse.c:20–23` 读取 8-bit 与 64-bit 字段。仍需补齐
-区域订阅派生类与这些槽位的绑定证据，以及零售应用帧，才能把这些宽度和字段含义写成
-`600–603` 的 SDK 公共契约。占用／权限判断也不能从 `mOwned` 推出服务端完整规则。
+写消息 ID 和 Box ID，`HandleResponse.c:20–23` 读取 8-bit 与 64-bit 字段。
+随后按构造指令中的消息号、回执号和实际虚表地址追踪，证实两组区域事务与两组城市
+增量事务共用相同的创建和回执读取槽位：
+
+| PE SHA-256 | 600/601 虚表 | 602/603 虚表 | 共用创建／回执函数 |
+| --- | --- | --- | --- |
+| 开发版 unwrapped `03045b870a3b3c405af72e0cd21c07aed1dfa9f08c0b8dd12aece4bcbf1f056e` | `0xC5BB9C` | `0xC5BBC0` | `0x5DCD70` / `0x5DCDC0` |
+| 离线零售版 `2b0aff527baa3aa536aca6c68332c208d1dbd904695f0f985d17d56b128d48ab` | `0xD1A028` | `0xD1A04C` | `0x5B1D40` / `0x5B1D90` |
+
+两版的创建函数都从事务对象的同一偏移取消息 ID 和 Box ID，回执函数走相同的
+读字段槽位。结合开发版的迭代器写入函数，最小应用层向量为 `600/602` 的 2 字节大端
+消息号加 4 字节大端 Box ID（6 字节），`601/603` 的 2 字节大端消息号加 1 字节及
+8 字节大端字段（11 字节）。回执消费函数未用返回字段驱动明显分支，因此未证实第一个
+字段的成功字面值或 8 字节字段的身份含义。占用／权限也不能从 `mOwned` 推出完整规则。
+
+验证脚本为 `tmp/multiplayer-p0-20261206/region_ws_slots.py`。正版安装文件
+`4e5f136a7bf58a52c4b97ed9c9a615a118d4a696e13aa8caa6a0a51fd4516d35` 的磁盘代码段未匹配到
+同一指令布局，这不构成运行时缺少这些消息的证据。按已验证版本可先构造服务端向量，
+正版应用帧仍是生产兼容性验收条件；本轮没有修改 SDK 公开枚举。
