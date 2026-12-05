@@ -78,6 +78,7 @@ export function useFilterProject(project: Ref<string>) {
       if (!document.value) error.value = "filter_source_missing";
       return false;
     }
+    if (!dirty.value) return true;
     const current = generation;
     busy.value = true;
     error.value = "";

@@ -14,6 +14,17 @@ const emit = defineEmits<{ settings: []; ready: [ready: boolean] }>();
 const { t, te } = useI18n();
 const editor = useFilterProject(toRef(props, "project")),
   selected = shallowRef("original:1");
+watch(editor.document, (document, previous) => {
+  if (!document) return;
+  const valid = selected.value.startsWith("custom:")
+    ? document.entries.some((entry) => `custom:${entry.id}` === selected.value)
+    : /^original:(?:[0-9]|1[0-9]|20)$/.test(selected.value);
+  if (!previous || previous.id !== document.id || !valid) {
+    selected.value = document.entries[0]
+      ? `custom:${document.entries[0].id}`
+      : "original:1";
+  }
+});
 watch(
   () => Boolean(editor.document.value),
   (value) => emit("ready", value),
@@ -21,7 +32,6 @@ watch(
 );
 function configured(view: FilterView) {
   editor.apply(view, true);
-  selected.value = "original:1";
 }
 async function openSettings() {
   if (editor.dirty.value && !(await editor.save())) return;
@@ -86,7 +96,10 @@ function add() {
 }
 function remove(id: string) {
   editor.remove(id);
-  if (selected.value === `custom:${id}`) selected.value = "original:1";
+  if (selected.value === `custom:${id}`) {
+    const remaining = editor.document.value?.entries[0];
+    selected.value = remaining ? `custom:${remaining.id}` : "original:1";
+  }
 }
 defineExpose({ save: editor.save });
 </script>
@@ -126,9 +139,11 @@ defineExpose({ save: editor.save });
           :disabled="editor.busy.value"
           @click="choosePreview"
           >{{ t("filterStudio.loadImage") }}</FButton
-        ><FButton :disabled="editor.busy.value" @click="editor.save">{{
-          t("common.save")
-        }}</FButton>
+        ><FButton
+          :disabled="editor.busy.value || !editor.dirty.value"
+          @click="editor.save"
+          >{{ t("common.save") }}</FButton
+        >
       </header>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div class="source-status ui-hint">
