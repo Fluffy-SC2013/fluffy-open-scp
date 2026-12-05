@@ -66,7 +66,7 @@ const props = withDefaults(
   }>(),
   { embedded: false },
 );
-const emit = defineEmits<{ close: []; variantRegistered: [] }>();
+const emit = defineEmits<{ close: []; variantRegistered: []; settings: [] }>();
 
 const { t, locale } = useI18n();
 const toast = useToast();
@@ -136,6 +136,7 @@ const standardModKind = computed(() => {
  * Flow 项目仍使用独立的构建/部署按钮。
  */
 const buildBusy = ref(false);
+const filterReady = ref(true);
 const filterWorkbench = ref<InstanceType<typeof FilterWorkbench> | null>(null);
 const cameraWorkbench = ref<InstanceType<typeof CameraWorkbench> | null>(null);
 const roadWorkbench = ref<InstanceType<typeof RoadAssetWorkbench> | null>(null);
@@ -526,7 +527,7 @@ watch(
 </script>
 
 <template>
-  <section class="code-page" :class="{ embedded }">
+  <section class="code-page" :class="{ embedded, 'filter-editor': isFilterProject }">
     <header class="page-heading" :class="{ compact: embedded }">
       <div v-if="!embedded">
         <FTypography :header="1" spacing="none">{{ project.name }}</FTypography>
@@ -538,7 +539,7 @@ watch(
           v-if="projectBuildAvailable"
           class="refresh-button"
           type="button"
-          :disabled="deployBusy || buildBusy"
+          :disabled="deployBusy || buildBusy || (isFilterProject && !filterReady)"
           :title="t('studio.assetWorkbench.buildButtonHint')"
           @click="buildM1InBackground"
         >
@@ -613,7 +614,7 @@ watch(
       class="asset-workbench-host"
     />
 
-    <FilterWorkbench v-else-if="isFilterProject" ref="filterWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" />
+    <FilterWorkbench v-else-if="isFilterProject" ref="filterWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" @settings="emit('settings')" @ready="filterReady = $event" />
 
     <CameraWorkbench v-else-if="isCameraProject" ref="cameraWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" />
 
@@ -1012,6 +1013,7 @@ watch(
   min-height: 0;
   padding: var(--space-xl) var(--space-xl);
 }
+.code-page.filter-editor.embedded { overflow: hidden; padding: 0; }
 .code-page.embedded {
   padding: 0;
   gap: var(--space-md);

@@ -71,6 +71,7 @@ const { t, locale } = useI18n();
 /* Hallmark · Workbench · design.md */
 .filter-list {
   min-width: 0;
+  min-height: 0;
   overflow: auto;
   border-inline-end: 1px solid var(--border);
   padding: 8px;
@@ -123,12 +124,49 @@ code {
   font: var(--text-caption) var(--font-mono);
   min-width: 20px;
 }
-.active {
-  background: var(--accent);
-  color: var(--accent-foreground);
+.original-row,
+.entry-row > button {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--foreground);
+  cursor: pointer;
 }
-button:hover {
-  background: var(--muted);
+.original-row:hover:not(:disabled),
+.entry-row > button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.original-row:active:not(:disabled),
+.entry-row > button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface-hover));
+}
+.original-row[aria-current="true"],
+.entry-row.active > button:first-child {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+.original-row[aria-current="true"]:hover:not(:disabled),
+.entry-row.active > button:first-child:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 20%, transparent);
+}
+.original-row[aria-current="true"]:active:not(:disabled),
+.entry-row.active > button:first-child:active:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 28%, transparent);
+}
+.original-row:focus-visible,
+.entry-row > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.original-row:disabled,
+.entry-row > button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.original-row code,
+.entry-row code {
+  color: inherit;
+  opacity: 0.7;
 }
 .remove {
   color: var(--muted-foreground);

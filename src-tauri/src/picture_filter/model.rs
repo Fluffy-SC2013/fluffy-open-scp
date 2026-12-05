@@ -14,6 +14,16 @@ pub struct Source {
     pub keys: Vec<u32>,
     pub textures: Vec<u32>,
     pub menu_source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<SourcePaths>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SourcePaths {
+    pub app_path: String,
+    pub menu_path: String,
+    pub en_path: String,
+    pub zh_path: String,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -1,4 +1,22 @@
 use super::*;
+
+#[test]
+fn picture_filter_setup_discovers_host_and_project_paths_and_handles_missing_configuration() {
+    let fixture=Fixture::new();let imported=fixture.imported();
+    let view=discover(&fixture.0,Some(&fixture.0.join("App.package")),&json!({})).unwrap();
+    assert_eq!(view["paths"]["appPath"],fixture.0.join("App.package").to_string_lossy().as_ref());
+    assert_eq!(view["paths"]["menuPath"],view["paths"]["appPath"]);
+    assert_eq!(view["ready"],false);assert!(view["missing"].as_array().unwrap().contains(&json!("enPath")));
+    let empty=discover(&fixture.0,None,&json!({})).unwrap();assert_eq!(empty["paths"]["appPath"],"");assert_eq!(empty["hasDocument"],false);
+    let doc:Document=serde_json::from_value(imported["document"].clone()).unwrap();assert!(doc.source.paths.is_some());
+}
+#[test]
+fn picture_filter_source_settings_preserve_collection_names_and_revision() {
+    let fixture=Fixture::new();let saved=fixture.saved();let doc=&saved["document"];let paths=doc["source"]["paths"].clone();let mut request=paths.clone();request["documentRevision"]=saved["documentRevision"].clone();
+    let configured=configure(&fixture.0,&request).unwrap();assert_eq!(configured["document"]["entries"],doc["entries"]);assert_eq!(configured["document"]["id"],doc["id"]);assert_eq!(configured["document"]["originalNames"],doc["originalNames"]);
+    let discovery=discover(&fixture.0,None,&json!({})).unwrap();assert_eq!(discovery["paths"],paths);assert_eq!(discovery["ready"],true);assert_eq!(discovery["hasDocument"],true);
+    request["documentRevision"]=json!("stale");assert!(configure(&fixture.0,&request).unwrap_err().contains("filter_project_changed"));assert_eq!(read(&fixture.0).unwrap()["document"]["entries"],doc["entries"]);
+}
 use sc_properties::locale::{LocaleItem, serialize_locale_items};
 pub(crate) struct Fixture(pub(crate) std::path::PathBuf);
 impl Fixture {

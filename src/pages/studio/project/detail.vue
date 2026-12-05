@@ -237,6 +237,7 @@ watch(
             embedded
             @close="selectTab('code', false)"
             @variant-registered="powerRevision += 1"
+            @settings="selectTab('settings', false)"
           />
         </div>
 
@@ -254,6 +255,7 @@ watch(
           v-else-if="tab === 'settings'"
           :project="project"
           :groups="store.groups"
+          :picture-filter="projectKind === 'picture_filter'"
           @remove="onRemove"
         />
         <ProjectMapCaptureTab
@@ -404,4 +406,9 @@ watch(
 .actions-host :deep(.actions-panel) {
   gap: var(--space-lg);
 }
+/* A filter editor fills the available work area below its project header. */
+.repo-page:has(.filter-workbench) { flex: 1; min-height: 0; overflow: hidden; }
+.repo-body:has(.filter-workbench) { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-top: 8px; }
+.develop-host:has(.filter-workbench) { flex: 1; height: auto; }
+.develop-host :deep(.filter-workbench) { height: auto; }
 </style>

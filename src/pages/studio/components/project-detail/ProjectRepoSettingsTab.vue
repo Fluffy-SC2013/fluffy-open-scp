@@ -6,6 +6,7 @@ import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FDropdown from "@/components/ui/FDropdown.vue";
 import FSelect from "@/components/ui/FSelect.vue";
+import FilterSourceConfiguration from "../filters/FilterSourceConfiguration.vue";
 import ProjectDistributionSettings from "../distribution/ProjectDistributionSettings.vue";
 import { useModProjectsStore } from "@/stores/modProjects";
 import { useToast } from "@/composables/useToast";
@@ -18,6 +19,7 @@ import type { ModProjectGroup, ModProjectView } from "@/api/tauri";
 const props = defineProps<{
   project: ModProjectView;
   groups: ModProjectGroup[];
+  pictureFilter?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -166,6 +168,7 @@ function confirmDelete() {
 
 <template>
   <div class="settings-page">
+    <FilterSourceConfiguration v-if="pictureFilter" :project="project.relPath" />
     <article class="ui-card">
       <header class="ui-card-head">
         <div class="ui-card-title">

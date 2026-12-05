@@ -1,4 +1,20 @@
 export const filterStudioZh = {
+  setup: {
+    title: "滤镜项目配置",
+    initialHint: "已配置的游戏目录会自动识别资源，确认后开始开发。",
+    settingsHint: "修改源资源配置时，保留已有滤镜、参数和菜单词条。",
+    directory: "游戏资源目录",
+    directoryPlaceholder: "选择 SimCityData 目录",
+    detecting: "正在识别游戏资源…",
+    detected: "源包与语言表已就绪，可直接继续。",
+    missing: "请选择游戏资源目录，或补齐下方文件。",
+    detect: "重新检测",
+    snapshotHint: "配置保存到本项目，游戏源文件保持不变。",
+    start: "开始开发",
+    save: "保存源配置",
+    saved: "源配置已保存。",
+    settings: "项目配置",
+  },
   title: "画面滤镜",
   add: "添加",
   collection: "滤镜集合",
@@ -28,8 +44,8 @@ export const filterStudioZh = {
   sourceOptions: "源包与语言表",
   appPath: "SimCity_App.package",
   menuPath: "菜单覆盖包（可选）",
-  enPath: "英文语言包（可选）",
-  zhPath: "中文语言包（可选）",
+  enPath: "英文语言包",
+  zhPath: "中文语言包",
   sourceHint:
     "默认读取同一安装目录的语言包及 000_LauncherTweak 菜单覆盖包；也可指定其他源文件。项目保存源资源副本。",
   sourceMenu: "菜单源包",
@@ -77,6 +93,25 @@ export const filterStudioZh = {
   },
 };
 export const filterStudioEn = {
+  setup: {
+    title: "Filter project setup",
+    initialHint:
+      "Resources are detected from the configured game directory. Confirm to start editing.",
+    settingsHint:
+      "Changing source settings preserves your filters, parameters and menu names.",
+    directory: "Game data directory",
+    directoryPlaceholder: "Select the SimCityData directory",
+    detecting: "Detecting game resources…",
+    detected: "Source packages and locale tables are ready.",
+    missing: "Select the game data directory or complete the files below.",
+    detect: "Detect again",
+    snapshotHint:
+      "Settings are saved in this project. Game source files stay unchanged.",
+    start: "Start editing",
+    save: "Save source settings",
+    saved: "Source settings saved.",
+    settings: "Project setup",
+  },
   title: "Picture filters",
   add: "Add",
   collection: "Filter collection",
@@ -107,8 +142,8 @@ export const filterStudioEn = {
   sourceOptions: "Source and language tables",
   appPath: "SimCity_App.package",
   menuPath: "Menu overlay (optional)",
-  enPath: "English locale (optional)",
-  zhPath: "Chinese locale (optional)",
+  enPath: "English locale",
+  zhPath: "Chinese locale",
   sourceHint:
     "Uses locale packages from the same installation and the 000_LauncherTweak menu overlay when present. Other source files can be selected. Source copies are saved in the project.",
   sourceMenu: "Menu source",

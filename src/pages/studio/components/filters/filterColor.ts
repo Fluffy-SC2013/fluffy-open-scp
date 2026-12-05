@@ -28,6 +28,12 @@ export interface FilterDocument {
     keys: number[];
     textures: number[];
     menuSource: string;
+    paths?: {
+      appPath: string;
+      menuPath: string;
+      enPath: string;
+      zhPath: string;
+    };
   };
   originalNames: FilterNames[];
   entries: FilterEntry[];

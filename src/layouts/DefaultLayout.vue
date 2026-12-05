@@ -410,4 +410,10 @@ watch(
     transform: none;
   }
 }
+/* Filter Develop owns its pane scrolling; other routes keep their current layout. */
+.shell-body:has(.filter-workbench) { height: calc(100dvh - var(--shell-header-height, 36px)); min-height: 0; overflow: hidden; }
+.page-content:has(.filter-workbench) { min-height: 0; overflow: hidden; }
+.content-frame:has(.filter-workbench) { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-bottom: 8px; }
+.route-page:has(.filter-workbench) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.page-content:has(.filter-workbench) > .footer { display: none; }
 </style>

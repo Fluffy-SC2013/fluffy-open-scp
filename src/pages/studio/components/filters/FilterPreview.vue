@@ -147,8 +147,10 @@ onBeforeUnmount(() => {
     <p v-if="failure" class="ui-hint" role="alert">
       {{ t("filterStudio.errors.filter_preview_invalid") }}
     </p>
-    <canvas v-else ref="canvas" :aria-label="t('filterStudio.preview')" /><label
-      class="comparison"
+    <div v-else class="preview-canvas">
+      <canvas ref="canvas" :aria-label="t('filterStudio.preview')" />
+    </div>
+    <label class="comparison"
       ><span>{{ t("filterStudio.comparison") }}</span
       ><input v-model.number="split" type="range" min="0" max="100"
     /></label>
@@ -164,7 +166,10 @@ onBeforeUnmount(() => {
 .filter-preview {
   min-width: 0;
   padding: 12px;
-  align-self: start;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 header {
   display: flex;
@@ -173,10 +178,19 @@ header {
   font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
+.preview-canvas {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
 canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: contain;
   border: 1px solid var(--border);
 }
 .comparison {

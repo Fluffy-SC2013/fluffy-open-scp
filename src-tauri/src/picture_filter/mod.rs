@@ -1,5 +1,6 @@
 //! Original CLUT resources, authored filter collections and settings-menu registration.
 mod compile;
+mod configuration;
 mod lut;
 mod model;
 mod project;
@@ -7,6 +8,7 @@ mod source;
 #[cfg(test)]
 pub(crate) mod tests;
 use crate::mod_flow::{digest, safe_path};
+pub use configuration::{configure, discover};
 use dbpf::{OverlayEntry, Package, ResourceId, write_uncompressed_overlay};
 use model::*;
 pub use project::{

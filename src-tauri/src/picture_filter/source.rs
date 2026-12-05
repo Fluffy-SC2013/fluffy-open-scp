@@ -88,6 +88,12 @@ pub fn capture(root: &Path, payload: &Json) -> Result<Source, String> {
     };
     let en = locale(&locale_path("enPath", "en-us"))?;
     let zh = locale(&locale_path("zhPath", "zh-tw"))?;
+    let paths = SourcePaths {
+        app_path: app_path.to_string_lossy().into(),
+        menu_path: menu_path.to_string_lossy().into(),
+        en_path: locale_path("enPath", "en-us").to_string_lossy().into(),
+        zh_path: locale_path("zhPath", "zh-tw").to_string_lossy().into(),
+    };
     let names = keys
         .iter()
         .map(|key| {
@@ -141,6 +147,7 @@ pub fn capture(root: &Path, payload: &Json) -> Result<Source, String> {
         crate::atomic_fs::write_atomic(&path, &bytes, false).map_err(|e| e.to_string())?;
     }
     Ok(Source {
+        paths: Some(paths),
         bundle: relative,
         revision: hash,
         names,

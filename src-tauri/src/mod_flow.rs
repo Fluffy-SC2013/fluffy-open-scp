@@ -79,6 +79,8 @@ pub fn dispatch(
     let string = |key: &str| payload[key].as_str().unwrap_or("");
     match action {
         "filter-project-read" => crate::picture_filter::read(root),
+        "filter-project-discover" => crate::picture_filter::discover(root, map_sources::resolve(None, "SimCity_App.package").ok().as_deref(), &payload),
+        "filter-project-configure" => crate::picture_filter::configure(root, &payload),
         "filter-project-import" => crate::picture_filter::import(root, &payload),
         "filter-project-save" => crate::picture_filter::save(root, &payload),
         "filter-preview-import" => crate::picture_filter::import_preview(root, &payload),

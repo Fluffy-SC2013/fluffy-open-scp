@@ -1,17 +1,32 @@
 <script setup lang="ts">
-import { computed, shallowRef, toRef } from "vue";
+import { computed, shallowRef, toRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { open, confirm } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
+import FButton from "@/components/ui/FButton.vue";
+import FilterSourceConfiguration from "./FilterSourceConfiguration.vue";
 import { useFilterProject } from "./useFilterProject";
-import type { FilterEntry, FilterNames } from "./filterColor";
+import type { FilterEntry, FilterNames, FilterView } from "./filterColor";
 import FilterEntryList from "./FilterEntryList.vue";
 import FilterControls from "./FilterControls.vue";
 import FilterPreview from "./FilterPreview.vue";
 const props = defineProps<{ project: string }>();
+const emit = defineEmits<{ settings: []; ready: [ready: boolean] }>();
 const { t, te } = useI18n();
 const editor = useFilterProject(toRef(props, "project")),
   selected = shallowRef("original:1");
-const paths = shallowRef({ appPath: "", menuPath: "", enPath: "", zhPath: "" });
+watch(
+  () => Boolean(editor.document.value),
+  (value) => emit("ready", value),
+  { immediate: true },
+);
+function configured(view: FilterView) {
+  editor.apply(view, true);
+  selected.value = "original:1";
+}
+async function openSettings() {
+  if (editor.dirty.value && !(await editor.save())) return;
+  emit("settings");
+}
 const entry = computed(() =>
   editor.document.value?.entries.find(
     (e) => `custom:${e.id}` === selected.value,
@@ -32,34 +47,6 @@ const error = computed(() =>
       )
     : "",
 );
-async function choose(key: keyof typeof paths.value) {
-  try {
-    const path = await open({
-      multiple: false,
-      directory: false,
-      title: t(`filterStudio.${key}`),
-      filters: [{ name: "package", extensions: ["package"] }],
-    });
-    if (typeof path === "string") paths.value = { ...paths.value, [key]: path };
-  } catch {
-    editor.error.value = "filter_operation_failed";
-  }
-}
-async function importSource() {
-  if (
-    editor.document.value &&
-    !(await confirm(t("filterStudio.replaceSource"), {
-      title: t("filterStudio.importSource"),
-      kind: "warning",
-    }))
-  )
-    return;
-  if (!paths.value.appPath) await choose("appPath");
-  if (paths.value.appPath) {
-    await editor.importSource(paths.value);
-    selected.value = "original:1";
-  }
-}
 async function choosePreview() {
   try {
     const path = await open({
@@ -105,78 +92,45 @@ defineExpose({ save: editor.save });
 </script>
 <template>
   <section class="filter-workbench">
-    <header class="filter-toolbar">
-      <strong>{{ t("filterStudio.title") }}</strong
-      ><span class="ui-hint">{{
-        editor.dirty.value
-          ? t("filterStudio.unsaved")
-          : editor.document.value
-            ? t("filterStudio.saved")
-            : ""
-      }}</span
-      ><button
-        class="ui-btn"
-        :disabled="editor.busy.value"
-        @click="importSource"
+    <div v-if="!editor.document.value" class="filter-setup">
+      <p v-if="editor.busy.value" class="ui-hint" role="status">
+        {{ t("common.loading") }}
+      </p>
+      <template v-else
+        ><FilterSourceConfiguration
+          :project="project"
+          initial
+          @configured="configured"
+        />
+        <p v-if="error" class="ui-error" role="alert">
+          {{ error }}
+          <FButton variant="ghost" @click="editor.load">{{
+            t("common.retry")
+          }}</FButton>
+        </p></template
       >
-        {{ t("filterStudio.importSource") }}</button
-      ><button
-        class="ui-btn"
-        :disabled="editor.busy.value || !editor.document.value"
-        @click="choosePreview"
-      >
-        {{ t("filterStudio.loadImage") }}</button
-      ><button
-        class="ui-btn primary"
-        :disabled="editor.busy.value || !editor.document.value"
-        @click="editor.save"
-      >
-        {{ t("common.save") }}
-      </button>
-    </header>
-    <details class="source-options">
-      <summary>{{ t("filterStudio.sourceOptions") }}</summary>
-      <div class="source-fields">
-        <label
-          v-for="key in ['appPath', 'menuPath', 'enPath', 'zhPath'] as const"
-          :key="key"
-          ><span>{{ t(`filterStudio.${key}`) }}</span
-          ><input
-            class="ui-input"
-            :value="paths[key]"
-            :disabled="editor.busy.value"
-            @input="
-              paths = {
-                ...paths,
-                [key]: ($event.target as HTMLInputElement).value,
-              }
-            "
-          /><button
-            class="ui-btn"
-            :disabled="editor.busy.value"
-            @click="choose(key)"
-          >
-            {{ t("filterStudio.browse") }}
-          </button></label
-        >
-        <p class="ui-hint">{{ t("filterStudio.sourceHint") }}</p>
-      </div>
-    </details>
-    <p v-if="error" class="error" role="alert">
-      {{ error }}
-      <button
-        v-if="!editor.document.value"
-        class="ui-btn"
-        :disabled="editor.busy.value"
-        @click="editor.load"
-      >
-        {{ t("common.retry") }}
-      </button>
-    </p>
-    <p v-if="!editor.document.value" class="empty ui-hint">
-      {{ t(editor.busy.value ? "common.loading" : "filterStudio.empty") }}
-    </p>
+    </div>
     <template v-else>
+      <header class="filter-toolbar">
+        <strong>{{ t("filterStudio.title") }}</strong
+        ><span class="ui-hint">{{
+          t(editor.dirty.value ? "filterStudio.unsaved" : "filterStudio.saved")
+        }}</span
+        ><FButton
+          variant="secondary"
+          :disabled="editor.busy.value"
+          @click="openSettings"
+          >{{ t("filterStudio.setup.settings") }}</FButton
+        ><FButton
+          variant="secondary"
+          :disabled="editor.busy.value"
+          @click="choosePreview"
+          >{{ t("filterStudio.loadImage") }}</FButton
+        ><FButton :disabled="editor.busy.value" @click="editor.save">{{
+          t("common.save")
+        }}</FButton>
+      </header>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div class="source-status ui-hint">
         {{ t("filterStudio.sourceMenu") }}
         <code>{{ editor.document.value.source.menuSource }}</code
@@ -212,17 +166,30 @@ defineExpose({ save: editor.save });
   </section>
 </template>
 <style scoped>
-/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 · Workbench · design.md */
+/* Hallmark · Workbench · design.md */
 .filter-workbench {
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+.filter-setup {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 12px;
+  padding: 24px;
   overflow: auto;
 }
 .filter-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  flex: none;
   gap: 8px;
   padding: 8px 12px;
   border-block-end: 1px solid var(--border);
@@ -233,36 +200,15 @@ defineExpose({ save: editor.save });
 .filter-toolbar > span {
   flex: 1;
 }
-.source-options {
-  padding: 8px 12px;
-  border-block-end: 1px solid var(--border);
-  font-size: var(--text-caption);
-}
-summary {
-  cursor: pointer;
-  color: var(--muted-foreground);
-}
-.source-fields {
-  display: grid;
-  gap: 8px;
-  padding-block-start: 8px;
-}
-.source-fields label {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
-  align-items: center;
-  gap: 8px;
-}
-.source-fields span {
-  white-space: nowrap;
-}
 .filter-layout {
   display: grid;
   grid-template-columns: 180px minmax(0, 1fr) 300px;
   flex: 1;
-  min-height: 480px;
+  min-height: 0;
+  overflow: hidden;
 }
 .source-status {
+  flex: none;
   padding: 6px 12px;
   display: flex;
   flex-wrap: wrap;
@@ -276,13 +222,13 @@ summary {
   color: var(--danger);
   padding: 8px 12px;
   font-size: var(--text-body);
+  flex: none;
+  margin: 0;
 }
-.empty {
-  padding: 24px 12px;
-}
-@media (max-width: 1200px) {
+@media (max-width: 1000px) {
   .filter-layout {
     grid-template-columns: 150px minmax(0, 1fr);
+    grid-template-rows: minmax(160px, 1fr) minmax(0, 1fr);
   }
   .filter-layout :deep(.filter-controls) {
     grid-column: 2;
@@ -292,25 +238,27 @@ summary {
     grid-row: span 2;
   }
 }
-@media (min-width: 1201px) {
-  .filter-layout {
-    max-height: max(480px, calc(100vh - 360px));
-  }
-}
 @media (max-width: 600px) {
-  .filter-layout {
-    grid-template-columns: minmax(0, 1fr);
+  .filter-setup {
+    padding: 8px;
   }
-  .filter-layout :deep(.filter-controls) {
-    grid-column: 1;
+  .filter-layout {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
   }
   .filter-layout :deep(.filter-list) {
-    grid-row: auto;
+    flex: none;
     max-height: 180px;
     border-block-end: 1px solid var(--border);
   }
-  .source-fields label {
-    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  .filter-layout :deep(.filter-preview) {
+    min-height: 260px;
+    flex: none;
+  }
+  .filter-layout :deep(.filter-controls) {
+    flex: none;
+    overflow: visible;
   }
 }
 </style>

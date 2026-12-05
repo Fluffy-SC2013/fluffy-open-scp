@@ -128,3 +128,26 @@ it("adds separate preset identities and removes only the selected authored entry
   expect(view.findAll(".original-row")).toHaveLength(21);
   view.unmount();
 });
+it("saves a changed draft before opening source settings and stays in the editor after a save rejection", async () => {
+  vi.mocked(command)
+    .mockResolvedValueOnce(saved())
+    .mockRejectedValueOnce({ message: "filter_project_changed" })
+    .mockResolvedValueOnce(saved());
+  const view = mountEditor();
+  await flushPromises();
+  await view.findAll(".entry-row button")[0]!.trigger("click");
+  await view.get('input[maxlength="80"]').setValue("修改中的滤镜");
+  const settings = view
+    .findAll("button")
+    .find((b) => b.text() === i18n.global.t("filterStudio.setup.settings"))!;
+  await settings.trigger("click");
+  await flushPromises();
+  expect(view.emitted("settings")).toBeUndefined();
+  expect(
+    (view.get('input[maxlength="80"]').element as HTMLInputElement).value,
+  ).toBe("修改中的滤镜");
+  await settings.trigger("click");
+  await flushPromises();
+  expect(view.emitted("settings")).toHaveLength(1);
+  view.unmount();
+});

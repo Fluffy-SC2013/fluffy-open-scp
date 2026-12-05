@@ -142,6 +142,7 @@ export function useFilterProject(project: Ref<string>) {
     generation++;
   });
   return {
+    apply,
     document,
     bases,
     preview,
