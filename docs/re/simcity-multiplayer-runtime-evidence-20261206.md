@@ -401,3 +401,23 @@ TShark 在同一 TCP 流恢复 `GET /fixture/state` 与 HTTP 200。该对照验�
   不作为切区域或进城加载样本。没有逐次建设操作的时间戳，不能把某个动作和流 4 建立因果关系。
   大块上行可用于后续对照城内同步或保存，但不能据大小认定为 play delta、快照上传，也不能
   认定后续记录是保存回执。本轮未得到明文，不能用于验证 SDK 的业务载荷解码。
+
+### 正式版明文取证路径
+
+用 TShark 对正式版 1,204 包重新启用 2001 的 TLS 解码，过滤 `http or websocket` 仍为零行。
+抓包未附带可用于解密该会话的材料。可见的 TLS 1.0 和套件号是协商元数据，不能直接恢复
+HTTP 正文。对旧客户端是否支持 `SSLKEYLOGFILE`，本轮没有找到源码证据，不能直接套用
+受控 Python 客户端的成功结果。
+
+旧开发版源码提供了两个比套接字层更接近业务数据的候选点：
+
+| 目标 | 证据位置 | 可验证内容 |
+| --- | --- | --- |
+| HTTP 方法、状态及正文 | `EA/Internet/HTTPClient/ReadResponseHeaders.c:178–189` 组装响应头；`ReadResponseData.c:70–103` 从客户端 socket 抽象读取并写入响应流；上传由 `WorkerThreadFunction.c:117–149` 处理 | 首个样本只记录脱敏路由、状态码、内容类型、长度和结构，区分上行初始快照与 play delta |
+| 完整 WebSocket 应用消息 | `SP/cWebSocketClient/ReceiveData.c:32–41` 在帧解析之前收到字节；`SP/cNetWebSocketManager/HandleReceiveJobFinished.c:35–39` 对处理后的消息先读取 16-bit ID 再分派 | 优先在分派层验证方向、ID 和帧长度。`600–603` 的字段验证可在脱敏或自有夹具上独立完成 |
+
+开发版的 HTTP 和 WebSocket 类都有明文日志函数，但构造分别在 `HTTPClient.c:39`
+和 `cWebSocketClient.c:69` 将 `mnLoggingEnabled` 设为零。未在已导出的 C 函数中确认
+运行期开关，也未确认正式版保留该日志路径。以前撤回的代理和内存扫描不作为默认采集方法。
+下一次实验应先验证正式版是否有受支持的诊断出口。若无，只有确认正式版对应的应用层边界
+和参数布局后，才适合做有停止条件的定点观察。本轮没有附加进程或取得正式版明文。
