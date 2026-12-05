@@ -31,7 +31,7 @@ fn publish(
     }
     let mut artifacts = artifacts::collect(root, &project, result)?;
     let id = identity(root, &project, true)?.ok_or_else(|| error("missing_distribution_id"))?;
-    let kind = artifacts.kind;
+    let kind = artifacts.kind.clone();
     let mut requirements = if result.requires_panel_runtime {
         if crate::asset_build_m1::panel::manifest::RUNTIME_VERSION != "openscp.panel-runtime/1" {
             return Err(error("unknown_panel_runtime"));

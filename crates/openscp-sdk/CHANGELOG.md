@@ -1,15 +1,35 @@
 # Changelog
 
-## 0.1.1 — 2026-12-03
+## 0.3.0 — 2026-12-06
 
-- Optional SCMOD archive verification/writing and localized launcher presentation metadata.
-- Bounded save header/map inspection, companion region/city metadata and UI-derived last-played timestamps.
-- Surgical map edits, existing brush/wind API integration and original-byte preservation checks.
-- Transport-independent WebSocket application codecs and Content-MD5 representation.
-- Explicit shell-free launch plans, checked city Box IDs and opt-in Windows process startup.
-- Unified error conversion for all optional modules; existing default features and format-crate versions remain unchanged.
+- Forward-compatible Mod classifications retain unknown names instead of rejecting new categories. `ContentKind` is now non-exhaustive, Clone rather than Copy, and exposes `as_str()`.
+- Generic `priority:0` through `priority:65535` installation policy expresses native load order independently of Mod type; old map and filter policies remain aliases.
+- Shared installation uses file target, kind and policy, never content classification. Optional unknown extensions survive archive roundtrips and do not block installation. Unsupported required capabilities still fail explicitly.
+- Legacy picture-filter archives retain their priority prefix on reinstall, including transactional removal/rollback of the prior content-addressed path.
+- Preserve the published SDK 0.2.1 save 0.2.0 and launch 0.1.2 interfaces.
 
-Game startup/direct-city loading and edited-save runtime acceptance remain user-verified scopes.
+Consumers upgrade once to the 0.3 contract; new classifications and numeric priority values need no later SDK or consumer update. A genuinely new required file format or executable capability remains a versioned feature change.
+
+
+## 0.2.1 — 2026-12-04
+
+- Fix Windows process enumeration cold-start timeouts: default 30 seconds with an explicit host-configurable deadline.
+- Preserve timeout errors and helper cleanup; add native timeout regression coverage and i686 CI checks.
+- Population, resources, clock, installer and accounting semantics remain as in 0.2.0.
+
+
+## 0.2.0 — 2026-12-04
+
+- Correct city-card population using the retail display curve; preserve raw residential counts separately.
+- Expose card balance independently from raw treasury.
+- Export coal, ore, oil, groundwater, ground pollution and radiation as raw parameters and/or 512x512 PNG.
+- Port existing retail tick clock conversion into save inspection.
+- Add installation-scoped Windows process detection and conservative observed runtime accounting.
+- Preserve the released 0.1.2 distribution installer entry point, with the updated save dependency.
+
+Migration: population now means displayed population; use residential_agents for raw counts.
+Use displayed_simoleons for city cards. Runtime SimCity startup/exit validation remains user-owned.
+
 
 ## 0.1.0 — 2026-11-28
 

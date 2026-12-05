@@ -1,9 +1,12 @@
 //! SCMOD distribution codec. No game installation, implicit paths, or host runtime.
 #![doc = include_str!("../README.md")]
 mod archive;
+mod content_kind;
 mod error;
 mod json;
 mod limits;
+mod naming;
+pub use naming::PackageNaming;
 pub mod manifest;
 mod path;
 mod presentation;

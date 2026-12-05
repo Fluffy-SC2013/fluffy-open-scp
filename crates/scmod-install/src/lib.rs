@@ -82,12 +82,9 @@ pub fn install_name(digest: &str, policy: &str) -> Result<String, String> {
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid payload digest".into());
     }
-    match policy {
-        "content-addressed" => Ok(format!("OpenSCP_{digest}.package")),
-        "openscp.map-resource-priority-v1" => Ok(format!("000_0_Map_OpenSCP_{digest}.package")),
-        "openscp.picture-filter-priority-v1" => Ok(format!("000_0_PictureFilters_OpenSCP_{digest}.package")),
-        _ => Err(format!("Unsupported installation naming policy: {policy}")),
-    }
+    let naming = scmod::PackageNaming::parse(policy).ok_or_else(|| format!("Unsupported installation naming policy: {policy}"))?;
+    let digest = scmod::Sha256Digest::try_from(digest.to_ascii_lowercase())?;
+    Ok(naming.file_name(&digest))
 }
 /// Preserve the load-order contract in every host, including archives authored
 /// before filters declared their own naming policy.

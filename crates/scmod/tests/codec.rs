@@ -789,3 +789,22 @@ fn mutated_source_after_verification_cannot_be_copied_successfully() {
             .is_err()
     );
 }
+#[test]
+fn future_classifications_and_optional_extensions_roundtrip_without_new_sdk_code() {
+    let (mut manifest, mut sources) = fixture();
+    for kind in ["camera", "picture-filter", "org.future.weather-controller"] {
+        manifest.content_kinds = vec![ContentKind::try_from(kind.to_owned()).unwrap()];
+        manifest.extensions.insert("org.future.metadata".into(), serde_json::json!({"version":7,"label":"Future authored data","nested":{"unchanged":true}}));
+        for file in manifest.files.iter_mut().filter(|f|f.target==Target::GameData) { file.naming_policy=Some("priority:17".into()); }
+        let (archive, _) = write(Cursor::new(Vec::new()), &manifest, &mut sources, &Limits::default(), &OperationContext::default()).unwrap();
+        let archive=verify(Cursor::new(archive.into_inner()),&Limits::default(),&OperationContext::default()).unwrap();
+        assert_eq!(archive.manifest().content_kinds[0].as_str(),kind);
+        assert_eq!(archive.manifest().extensions,manifest.extensions);
+    }
+    for value in ["", "../escape", "A", "bad kind"] { assert!(ContentKind::try_from(value.to_owned()).is_err()); }
+    let hash=Sha256Digest::of(b"same native bytes");
+    for (policy,prefix) in [("priority:0","000_00000_"),("priority:17","000_00017_"),("priority:65535","000_65535_")] {
+        assert!(PackageNaming::parse(policy).unwrap().file_name(&hash).starts_with(prefix));
+    }
+    for value in ["priority:","priority:-1","priority:65536","priority:1/../x","priority:1.5","future-executable-hook"] { assert!(PackageNaming::parse(value).is_none()); }
+}

@@ -5,3 +5,7 @@ src/pages/studio/components/asset/panel-editor/native/tower-operations.js text e
 src/pages/studio/components/asset/panel-editor/native/container-tourists.js text eol=lf
 src/pages/studio/components/asset/panel-editor/native/container-shoppers.js text eol=lf
 src/pages/studio/components/asset/panel-editor/native/component-queries.js text eol=lf
+
+# SDK embeds the same frozen panel bytes; Windows checkouts must preserve them.
+crates/scmod-install/resources/panel/*.js text eol=lf
+crates/scmod-install/resources/panel/*.json text eol=lf

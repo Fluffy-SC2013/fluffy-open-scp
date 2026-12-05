@@ -66,3 +66,12 @@ and reconstructs golden SHA-256
 `ec73512ead5b540ab0f205b83f0380cf05baf76a9284bef61d2b705e5e61f993`.
 The Rust port matches the Python reference's short- and long-branch encodings
 byte-for-byte; unknown executables and unsupported native dimensions fail preflight.
+
+
+Numeric priority and future categories
+--------------------------------------
+`priority:N` (unsigned 16-bit) installs as `000_NNNNN_OpenSCP_<sha256>.package`.
+Native file naming and targets are independent of `content_kinds`. Unknown
+classifications and optional extension metadata do not require installer changes.
+The existing map/filter-specific policy names are legacy aliases only; new
+builders declare generic priority rather than adding another policy per Mod type.

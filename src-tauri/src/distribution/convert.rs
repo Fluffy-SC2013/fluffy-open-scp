@@ -321,10 +321,10 @@ pub(super) fn build(request: &ConvertRequest) -> Result<Value, CommandError> {
                 continue;
             }
             let archive_path = format!("payload/packages/{}", digest.package_name());
-            let priority = file_name(&path).starts_with("000_0_Map");
+            let priority = file_name(&path).starts_with("000_0_");
             files.push(json!({"path":archive_path,"size":size,"sha256":digest,"kind":"dbpf-package",
                 "role":format!("{kind}-main"),"target":"game-data","install_policy":"resource-deploy",
-                "naming_policy":if priority{"openscp.map-resource-priority-v1"}else{"content-addressed"}}));
+                "naming_policy":if priority{"priority:0"}else{"content-addressed"}}));
             sources.files.insert(archive_path, path);
         } else {
             let bytes = save_bytes.unwrap_or_default();
@@ -621,7 +621,7 @@ mod tests {
         );
         let priority = packages
             .iter()
-            .find(|f| f.naming_policy.as_deref() == Some("openscp.map-resource-priority-v1"))
+            .find(|f| f.naming_policy.as_deref() == Some("priority:0"))
             .unwrap();
         assert_eq!(priority.sha256.as_str(), crate::mod_flow::digest(&package(4)));
         assert_eq!(

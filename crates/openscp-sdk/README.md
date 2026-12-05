@@ -5,12 +5,12 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-SDK 独立为 0.1.1，通过 crates.io 提供；消费者应提交自己的 Cargo.lock。
+SDK 独立为 0.3.0，通过 crates.io 提供；消费者应提交自己的 Cargo.lock。
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml
 [dependencies]
-openscp-sdk = "0.1.1"
+openscp-sdk = "0.3"
 ```
 
 ```rust,no_run
@@ -37,14 +37,17 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 | `package` | `package` 模块、根目录 `ResourceId` | 是 |
 | `properties` | `properties` 模块，含 PROP 编解码、继承、locale 与 debug_tools | 是 |
 | `rw4` | `rw4` 模块 | 是 |
-| `distribution` | `distribution` 重导出 scmod，并提供有界读写校验与统一安装事务 | 否 |
+| `distribution` | `distribution` 重导出 scmod，清单与有界 SCMOD 读写校验及 `distribution::install` | 否 |
 | `protocol` | `protocol` 重导出 sc-protocol，WS 应用报文与 Content-MD5 表示 | 否 |
 | `save` | `save` 重导出 sc-save，raw/gzip 状态头与地图的有界只读解析 | 否 |
 | `save-editor` | `save_editor`，单 EGB 资源格补丁及现有笔刷、风向接口（启用 save/properties） | 否 |
 | `launch` | `launch`，显式启动计划、按 Box ID 载入请求与 Windows 进程拉起 | 否 |
 
-上述新增可选入口随 SDK 0.1.1 提供，按需启用对应 feature。
-distribution 的 codec 层负责格式；distribution::install 负责统一安装与目标路由。存档语义解析由 save 提供；protocol 不负责联网、登录或生成 server delta。
+0.2.0 更新存档显示口径、六类资源参数/PNG 输出和 Windows 进程检测；保留 0.1.2 的 `distribution::install` 安装入口。
+
+迁移：`CitySummary.population` 为游戏展示人口；原始居民统计改读 `residential_agents`。选城卡片资金读 `displayed_simoleons`，`simoleons` 保留原始模拟资金。
+`save::resource_output` 提供参数、512×512 PNG 或两者；`launch::process` 提供安装路径匹配的进程扫描与单调时钟观测计时。
+distribution 不负责安装或存档语义解析；protocol 不负责联网、登录或生成 server delta。
 save 校验 v17/18/20 状态头与 v3/4 地图；单位、路径与后续模拟数据作为未验证尾部保留。
 `save::metadata::RegionSummary` 可有界读取 `misc/MetaData` 的区域/城市名称、模板、Box ID/UID、坐标、认领状态、人口、资金和更新时间；统计来源是伴随元数据，不是 EGB。
 `SnapshotName` 提供快照文件名时间解析/选择；`bind_snapshot` 绑定槽位并公开元数据与快照 ticks 是否一致，不自动重放增量。更新时间/保存时间不等于累计游玩时长。
@@ -55,7 +58,7 @@ save 校验 v17/18/20 状态头与 v3/4 地图；单位、路径与后续模拟�
 只需格式探测时设 `default-features = false`；只读包时再开启 `package`。
 `properties` 自身依赖 DBPF、RW4 和 image，因此它不是轻量 PROP-only 构建。
 模块重导出原库，`ResourceId` 与 `dbpf::ResourceId` 是同一类型，不复制模型或解析实现。
-SDK 正常依赖不包含 Tauri、SQLite、registry、编辑器或游戏进程控制。
+SDK 正常依赖不包含 Tauri、SQLite、registry 或编辑器；游戏进程启动/扫描仅在显式调用时执行。
 
 `ResourceId` 的三个字段均为 u32；64 位清单 instance 不能无检查地截断。
 `Package::read_raw` 返回存储字节，`Package::read` 返回解压后的 payload。
@@ -88,14 +91,26 @@ Simoder 可保留 `simoder-formats` 门面，逐步把 import 改为 SDK 模块�
 激活状态与运行期语义仍由 Simoder 持有。本轮不改其固定 revision，也不宣称已完成
 Simoder x64/i686 升级验收。UI 移植、包冲突扫描、建筑构建与运行期热加载留待独立实现。
 
-## Unified SCMOD installation (0.1.2)
 
-Enable `distribution` and use `distribution::install::archive_install`.
-One manifest-driven entry installs building, road, map, runtime, save and mixed
-archives; map runtime/UI and shared panel capabilities ship as transitive SDK
-code and embedded resources. No Python executable or sibling repository is required.
-Hosts supply `Targets` (game-data and save roots), call `prepare_archive`, then
-`install_archive` with their inventory commit callback. Save updates additionally
-require a selected identity and the exact `save_fingerprint` baseline.
-Any failure restores payloads, native support files, SDK receipts and save members.
-Installation preserves file bytes and does not imply an in-game loading check.
+## Forward-compatible Mod installation (0.3)
+
+`content_kinds` is descriptive, open metadata. `camera`, `picture-filter` and
+namespaced future categories roundtrip unchanged. Existing enum variants remain;
+consumers must allow `ContentKind::Other(String)` and use `as_str()` for display.
+Do not maintain a category allowlist or route installation from these values.
+
+All hosts call the same `archive_install::{prepare_archive, install_archive}`.
+Deployment follows `files[].target`, `kind`, `install_policy` and `naming_policy`.
+For native packages, use `content-addressed` or `priority:N` (0–65535, lower first).
+Priority names are bounded, hash-owned `000_NNNNN_OpenSCP_<sha256>.package` files;
+a manifest cannot supply an arbitrary destination path. New priority numbers and
+Mod names require no SDK update. Old map/filter policies remain supported.
+
+Unknown optional `extensions` are retained and do not select an install path.
+Unknown required features or a truly new executable/file-format capability fail
+explicitly. The SDK does not execute author-supplied hooks or pretend to implement
+an unknown required capability. Runtime/save routing, receipts, byte verification
+and rollback retain the same semantics for known and future classifications.
+
+A consumer migration to 0.3 is needed once. Afterwards newly authored Mod types
+using this existing native/save contract do not require recompiling that consumer.
