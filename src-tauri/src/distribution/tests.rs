@@ -358,7 +358,7 @@ fn inventory_supports_old_records_and_rejects_path_escape() {
 
 #[test]
 fn all_native_package_scopes_publish_without_mutating_payloads_and_can_disable_archiving() {
-    for (scope,mod_type,expected) in [("property+scene-model","assets","building"),("road","road","road"),("map","map","map"),("map_resources","map_resources","map"),("property+scene-model","vanilla_variant","building"),("property+scene-model","code","runtime"),("property+scene-model","gameplay","mixed")] {
+    for (scope,mod_type,expected) in [("property+scene-model","assets","building"),("road","road","road"),("camera","camera","mixed"),("map","map","map"),("map_resources","map_resources","map"),("property+scene-model","vanilla_variant","building"),("property+scene-model","code","runtime"),("property+scene-model","gameplay","mixed")] {
         let (root,_,mut result)=fixture();result.scope=scope;
         fs::write(root.join("package.json"),serde_json::to_vec(&json!({"name":"Native","version":"1.0.0","mod_type":mod_type})).unwrap()).unwrap();
         let artwork = fixture_artwork(&root);

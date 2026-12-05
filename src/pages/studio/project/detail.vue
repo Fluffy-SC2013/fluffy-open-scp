@@ -53,7 +53,7 @@ watch(
   { immediate: true },
 );
 const showCapture = computed(() =>
-  projectKind.value !== undefined && projectKind.value !== "road",
+  projectKind.value !== undefined && !["road", "camera"].includes(projectKind.value),
 );
 const supportedPowerProject = ref<string>();
 const powerRevision = ref(0);
@@ -245,6 +245,7 @@ watch(
             v-if="project.folderPath"
             :project="project.folderPath"
             :road="projectKind === 'road'"
+            :camera="projectKind === 'camera'"
           />
         </section>
 

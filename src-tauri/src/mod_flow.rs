@@ -54,6 +54,7 @@ pub fn ensure_project_layout(root: &Path, mod_type: &str) -> Result<Value, Strin
             "assets/audio",
         ],
         "road" => vec!["assets/roads", "assets/images"],
+        "camera" => vec!["assets/camera"],
         "map_resources" => vec![],
         "vanilla_variant" => vec!["assets/properties", "assets/textures"],
         "gameplay" => vec!["assets/properties", "assets/tuning", "assets/localization"],
@@ -76,6 +77,8 @@ pub fn dispatch(
     let _guard = FLOW_LOCK.lock().map_err(|_| "Workflow lock failed")?;
     let string = |key: &str| payload[key].as_str().unwrap_or("");
     match action {
+        "camera-project-read" => crate::city_camera::project::read(root),
+        "camera-project-save" => crate::city_camera::project::save(root, &payload),
         "road-project-read" => crate::road_asset::read_project(root),
         "road-project-save" => crate::road_asset::save_project(root, &payload),
         "map-editor-open" => map_editor::open(root),

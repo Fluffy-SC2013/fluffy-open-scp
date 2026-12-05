@@ -6,6 +6,9 @@ import { i18n } from "@/locales";
 import CodeWorkbench from "./CodeWorkbench.vue";
 import ModAssetWorkbench from "./asset/ModAssetWorkbench.vue";
 
+const camera = vi.hoisted(() => ({ save: vi.fn() }));
+vi.mock("./camera/CameraWorkbench.vue", async () => { const {defineComponent} = await import("vue"); return {default:defineComponent({name:"CameraWorkbench",props:{project:String},setup(_, {expose}){expose({save:camera.save});return()=>null;}})}; });
+
 vi.mock("@/api", async (load) => {
   const api = await load<typeof import("@/api")>();
   return {
@@ -14,6 +17,7 @@ vi.mock("@/api", async (load) => {
     tauriApi: {
       ...api.tauriApi,
       workspace: { ...api.tauriApi.workspace, codeTree: vi.fn(), codeManifest: vi.fn() },
+      buildQueue: { ...api.tauriApi.buildQueue, enqueueProject: vi.fn() },
     },
   };
 });
@@ -58,4 +62,17 @@ it.each([undefined,"half-coast","generated","original"])("selects the map editor
   vi.mocked(tauriApi.workspace.codeManifest).mockResolvedValue({existed:true,created:false,manifest:{format:"openscp.mod",manifest_version:2,origin:"openscp",mod_type:"map",engine:{enabled:!!workflow,version:1},...(workflow?{workflow}:{})}});
   const wrapper=shallowMount(CodeWorkbench,{props:{embedded:true,project:{id:2,name:"Map",relPath:"Map",status:"active",folderExists:true,createdAt:0,updatedAt:0}},global:{plugins:[createPinia(),i18n]}});
   try {await flushPromises();expect(wrapper.findComponent({name:"MapProjectWorkbench"}).exists()).toBe(!workflow||workflow==="half-coast");}finally{wrapper.unmount()}
+});
+
+it("uses the camera editor and stops enqueueing if its save fails",async()=>{
+  vi.mocked(tauriApi.workspace.codeTree).mockResolvedValue({rootPath:"D:/mods/Camera",fileCount:1,folderCount:1,truncated:false,entries:[]});
+  vi.mocked(tauriApi.workspace.codeManifest).mockResolvedValue({existed:true,created:false,manifest:{format:"openscp.mod",manifest_version:2,origin:"openscp",mod_type:"camera",engine:{enabled:true,version:1}}});
+  vi.mocked(tauriApi.buildQueue.enqueueProject).mockResolvedValue({jobId:"camera-build",schema:"schemas/camera/camera.json",logic:null});
+  camera.save.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const view=shallowMount(CodeWorkbench,{props:{embedded:true,project:{id:3,name:"Camera",relPath:"Camera",folderPath:"D:/mods/Camera",status:"active",folderExists:true,createdAt:0,updatedAt:0}},global:{stubs:{CameraWorkbench:false},plugins:[createPinia(),i18n]}});
+  await flushPromises();expect(view.getComponent({name:"CameraWorkbench"}).props('project')).toBe('Camera');
+  expect(view.text()).not.toContain(i18n.global.t('flow.buildDeploy'));expect(view.text()).not.toContain(i18n.global.t('flow.initialize'));
+  const button=view.findAll('button').find(item=>item.text()===i18n.global.t('flow.build'))!;
+  await button.trigger('click');await flushPromises();expect(tauriApi.buildQueue.enqueueProject).not.toHaveBeenCalled();
+  await button.trigger('click');await flushPromises();expect(tauriApi.buildQueue.enqueueProject).toHaveBeenCalledWith('D:/mods/Camera','Camera');view.unmount();
 });

@@ -24,6 +24,7 @@ import { describeBehaviorConflict } from './behaviorBuildDiagnostics';
 const props = defineProps<{
   project: string;
   road?: boolean;
+  camera?: boolean;
   /** 场景编辑器刚入队的任务；打开面板时自动展开详情。 */
   focusJobId?: string | null;
 }>();
@@ -332,14 +333,14 @@ async function enqueueProject() {
                 ? t("studio.assetWorkbench.actionsBuildProjectSchema", {
                     path: projectSchema,
                   })
-                : t(road ? "roadAsset.actionsHint" : "studio.assetWorkbench.actionsBuildProjectHint")
+                : t(camera ? "studio.camera.actionsHint" : road ? "roadAsset.actionsHint" : "studio.assetWorkbench.actionsBuildProjectHint")
             }}
           </p>
         </div>
         <button
           type="button"
           class="build-button"
-          :title="t(road ? 'roadAsset.compileStage' : 'studio.assetWorkbench.actionsBuildProjectCaption')"
+          :title="t(camera ? 'studio.camera.compileStage' : road ? 'roadAsset.compileStage' : 'studio.assetWorkbench.actionsBuildProjectCaption')"
           :disabled="projectBuildBusy"
           @click="enqueueProject"
         >

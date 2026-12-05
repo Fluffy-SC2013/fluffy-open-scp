@@ -369,6 +369,8 @@ impl BuildQueueManager {
                         crate::mod_flow::map_project::build_saved(root, &job.schema, tx))
                 } else if crate::map_resources::is_schema(&job.schema) {
                     crate::map_resources::build(root, &job.schema, tx)
+                } else if crate::city_camera::project::is_schema(&job.schema) {
+                    crate::city_camera::project::build(root, &job.schema, tx)
                 } else if crate::road_asset::is_schema(&job.schema) {
                     crate::road_asset::build(root, &job.schema, Some(tx))
                 } else {
@@ -573,6 +575,32 @@ mod tests {
     }
 
     #[test]
+    fn camera_projects_build_in_actions_and_preserve_failure_phase() {
+        use crate::city_camera::project::{self,tests::Fixture};
+        use serde_json::json;
+        for mode in ["enabled","disabled","invalid-source","bad-artwork"] {
+            let fixture=Fixture::new();let saved=project::save(&fixture.0,&fixture.payload()).unwrap();
+            let mut manifest:Json=serde_json::from_slice(&std::fs::read(fixture.0.join("package.json")).unwrap()).unwrap();
+            manifest["distribution"]=json!({"scmod":if mode=="disabled"{"disabled"}else{"enabled"}});
+            if mode=="bad-artwork"{manifest["avatar"]=json!("../missing.png");}
+            std::fs::write(fixture.0.join("package.json"),serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let raw=project::project_schema(&fixture.0).unwrap().unwrap();assert_eq!(native_stage_count(&raw),1);
+            let manager=BuildQueueManager::new();let root=fixture.0.to_str().unwrap();let job=BuildJob::new(root,raw,None);let id=job.id.clone();manager.jobs.lock().unwrap().push(job);
+            if mode=="invalid-source"{std::fs::write(saved["sourcePath"].as_str().unwrap(),b"changed").unwrap();}
+            manager.run_job(&id);
+            let jobs=manager.jobs.lock().unwrap();let job=jobs.iter().find(|job|job.id==id).unwrap();
+            let failed=mode=="invalid-source"||mode=="bad-artwork";
+            assert_eq!(job.status,if failed{BuildJobStatus::Failed}else{BuildJobStatus::Finished});
+            if failed {
+                let phase=if mode=="invalid-source"{"camera::package"}else{"distribution::package"};
+                assert!(job.events.iter().any(|event|event.stage==phase&&matches!(event.kind,crate::asset_build_m1::events::StageEventKind::Failed)));
+                assert!(job.error.is_some());
+            } else {assert_eq!(job.result.as_ref().unwrap()["scope"],"camera");}
+            assert_eq!(fixture.0.join(".build/releases/latest.json").exists(),mode=="enabled");
+        }
+    }
+
+    #[test]
     fn saved_egb_actions_support_native_and_scmod_and_record_publication_failures() {
         use crate::mod_flow::{digest, dispatch};
         use serde_json::json;
@@ -704,6 +732,8 @@ fn native_stage_count(schema: &str) -> usize {
         1
     } else if crate::map_resources::is_schema(schema) {
         crate::map_resources::STAGES
+    } else if crate::city_camera::project::is_schema(schema) {
+        1
     } else if crate::road_asset::is_schema(schema) {
         1
     } else {
@@ -751,6 +781,11 @@ fn enqueue_project(
         let job = queue.enqueue(root, raw, label, map_game_data)
             .map_err(|e| crate::activity::CommandError::new("build_queue_enqueue_failed", e))?;
         return Ok(serde_json::json!({"jobId":job,"schema":"package.json","logic":null}));
+    }
+    if let Some(raw) = crate::city_camera::project::project_schema(root_path)
+        .map_err(|error| crate::activity::CommandError::new("camera_project_invalid",error))? {
+        let job=queue.enqueue(root,raw,label,None).map_err(|error|crate::activity::CommandError::new("build_queue_enqueue_failed",error))?;
+        return Ok(serde_json::json!({"jobId":job,"schema":crate::city_camera::project::SCHEMA_PATH,"logic":null}));
     }
     if let Some(raw) = crate::map_resources::project_schema(root_path)
         .map_err(|e| crate::activity::CommandError::new("map_resources_schema_invalid", e))?
