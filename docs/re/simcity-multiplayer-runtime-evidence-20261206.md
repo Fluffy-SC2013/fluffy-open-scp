@@ -233,3 +233,26 @@ v4 增量块。`Unknown` 可无损保存任意输入，其往返成功不能当�
 标为重传的数据段后，443 下行 TCP payload 从进入窗口的 274,227 字节（55 秒）降至
 城内窗口的 14,508 字节（20 秒）。2001 下行 payload 分别为 435 和 0 字节。
 两个窗口长度不同，这些统计仅用于确定下一轮取证优先观察的连接，不能识别 HTTP 请求类型。
+
+## CityBox 状态读取与现有 SDK 复用
+
+独立消费者使用 SDK 0.3.0 的 `save` 和 `properties` 特性，实际解析上文 SHA-256
+为 `8789ba280f1c6fb4294a83597555ba7f718c44a69f89cacdfc538e366b8f5169` 的 CityBox
+正文。探针位于 `tmp/citybox-sdk-20261206/`，没有修改 SDK 公开接口。
+
+- `format::probe` 将完整正文识别为 gzip 签名。`Save::parse` 正确拒绝 gzip 后的额外数据。
+  单 member 解压器在字节 214,021 处结束并保留原始尾部，避免把增量混入独立存档。
+- `Save::parse` 接受拆出的 gzip member，保留原始压缩字节。`Snapshot::parse` 可直接借用
+  已解压的字节，检查 v17 头部、地图限制和校验和，适合快速批量排查。`properties::region_state::read_state`
+  进一步给出 51 个单位及 243 条曲线。两个读取器对 33 张地图的 ID、尺寸和所有单元格值一致。
+- 2,860 字节尾部按独立 Rust 探针完整读出 11 块 v4，全部时间戳保留 64 位。探针拒绝坏 gzip CRC、
+  解压超限、截断增量、未知版本及非空消息段。只支持已观测的标量属性和空消息／资源包子集。
+
+可复跑：`cargo run --offline --manifest-path tmp/citybox-sdk-20261206/Cargo.toml -- tmp/multiplayer-research-samples-20261206/city-state-response.bin`，运行前将 `TMP` 与 `TEMP` 指向探针目录。
+
+最先适合放入 `sc-protocol` 的是有大小限制的 CityBox 容器拆分入口，返回 gzip 原始范围和原样
+尾部，让调用者选择用 `sc-save` 检查状态或保存原始字节。独立存档仍应拒绝尾部，不改变
+`Save::parse` 的契约。v4 解码可随后作为显式的受限读取器，未知结构返回可区分的错误，待有
+非空消息／资源包样本再扩展。JSON 消费者要等稳定的请求响应契约，WebSocket 现有解码器等完整的
+线上应用帧验证。保存原型宜先持久化提交的原始字节，避免用 `write_state` 对不完整的状态模型
+重序列化。此次没有运行游戏内重放、保存上传或跨客户端同步。
