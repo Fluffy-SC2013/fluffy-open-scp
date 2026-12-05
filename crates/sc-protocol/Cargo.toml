@@ -8,3 +8,4 @@ repository = "https://github.com/Fluffy-SC2013/fluffy-open-scp"
 readme = "README.md"
 
 [dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
