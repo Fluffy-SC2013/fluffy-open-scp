@@ -9,6 +9,7 @@ import App from "./App.vue";
 import router from "./router";
 import { useAppStore } from "./stores/app";
 import { createPermissionPlugin } from "./directives";
+import { dismissStartup } from "./lib/startup";
 
 import "./styles/main.css";
 
@@ -46,14 +47,5 @@ createApp(App)
 // Presentation only: dismiss once the initial lazy route has rendered.
 void router.isReady().then(async () => {
   await nextTick();
-  const splash = document.getElementById("app-startup");
-  if (!splash) return;
-  requestAnimationFrame(() => {
-    splash.classList.add("is-ready");
-    splash.addEventListener("transitionend", () => splash.remove(), {
-      once: true,
-    });
-    // Reduced-motion has no transitionend event.
-    window.setTimeout(() => splash.remove(), 250);
-  });
+  dismissStartup();
 });
