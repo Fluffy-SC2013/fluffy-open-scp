@@ -417,6 +417,7 @@ async function submit() {
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .convert-save-note {
   align-items: start;
   background: color-mix(in srgb, var(--info) 9%, transparent);
@@ -424,11 +425,11 @@ async function submit() {
   border-radius: var(--radius-md);
   color: var(--foreground);
   display: flex;
-  font-size: 12.5px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   line-height: 1.5;
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--space-md) var(--space-lg);
 }
 .convert-save-note > svg {
   color: var(--info);
@@ -443,26 +444,26 @@ async function submit() {
   color: var(--success);
   display: flex;
   flex-wrap: wrap;
-  font-size: 12.5px;
-  gap: 6px 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm) var(--space-md);
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--space-md) var(--space-lg);
 }
 .convert-result code {
   color: var(--foreground);
   flex-basis: 100%;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
-  padding-inline-start: 24px;
+  padding-inline-start: var(--space-2xl);
 }
 .convert-foot {
   align-items: flex-start;
   border-top: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 16px;
+  gap: var(--space-lg) var(--space-xl);
   justify-content: space-between;
-  padding-top: 16px;
+  padding-top: var(--space-xl);
 }
 .output-field {
   flex: 1 1 420px;

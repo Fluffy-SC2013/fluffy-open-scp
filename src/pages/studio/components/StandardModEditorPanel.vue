@@ -31,7 +31,6 @@ const editorTitle = computed(() => {
   <section class="standard-editor" :class="{ fullscreen }" :aria-label="editorTitle">
     <header v-if="kind !== 'assets'" class="standard-editor-head">
       <div>
-        <p class="eyebrow">{{ t("studio.code.standardWorkbench") }}</p>
         <h2>{{ editorTitle }}</h2>
       </div>
       <div class="editor-actions">
@@ -54,19 +53,20 @@ const editorTitle = computed(() => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .standard-editor { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--surface); }
-.standard-editor.fullscreen { inset: 12px; position: fixed; z-index: 90; border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-xl); }
-.standard-editor-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
-.standard-editor-head h2 { margin: 2px 0 0; font-size: 14px; font-weight: 600; }
-.eyebrow { margin: 0; color: var(--muted-foreground); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+.standard-editor.fullscreen { inset: 12px; position: fixed; z-index: 90; border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-xl); }
+.standard-editor-head { display: flex; align-items: center; justify-content: space-between; padding: var(--space-lg) var(--space-lg); border-bottom: 1px solid var(--border); flex: 0 0 auto; }
+.standard-editor-head h2 { margin: 2px 0 0; font-size: var(--text-body); font-weight: 600; }
+.eyebrow { margin: 0; color: var(--muted-foreground); font-size: var(--text-micro); text-transform: uppercase; letter-spacing: .08em; }
 .editor-kind { color: var(--muted-foreground); font: 11px var(--font-mono, monospace); }
 .editor-actions { align-items: center; display: flex; gap: 5px; }
 .editor-icon { align-items: center; background: transparent; border: 1px solid var(--border); border-radius: 5px; color: var(--muted-foreground); cursor: pointer; display: inline-flex; height: 25px; justify-content: center; width: 25px; }
 .editor-icon:hover { background: var(--surface-hover); color: var(--foreground); }
-.editor-content { min-height: 0; flex: 1; overflow: auto; padding: 14px; }
-.map-content { padding: 14px; }
+.editor-content { min-height: 0; flex: 1; overflow: auto; padding: var(--space-lg); }
+.map-content { padding: var(--space-lg); }
 .map-content :deep(.map-source-tool) { min-height: 100%; }
 .asset-content { align-items: stretch; display: flex; flex-direction: column; gap: 0; overflow: hidden; padding: 0; border-top: 1px solid var(--border); }
 .asset-content :deep(.maw) { flex: 1; min-height: 0; width: 100%; }
-.editor-description, .editor-empty { margin: 0; color: var(--muted-foreground); font-size: 12px; }
+.editor-description, .editor-empty { margin: 0; color: var(--muted-foreground); font-size: var(--text-caption); }
 </style>

@@ -47,8 +47,9 @@ const source = computed(() => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .knowledge-page {
   /* 全宽：内容（含宽表格）由工作区框架自身的内边距约束 */
-  padding: 18px 20px 40px;
+  padding: var(--space-xl) var(--space-xl) var(--space-2xl);
 }
 </style>

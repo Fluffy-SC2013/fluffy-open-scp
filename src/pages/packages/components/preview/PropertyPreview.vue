@@ -368,16 +368,17 @@ function hashLabel(hash: number) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .structured-preview {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .preview-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .preview-toolbar button {
   align-items: center;
@@ -388,7 +389,7 @@ function hashLabel(hash: number) {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
   min-height: 28px;
   padding: 0 9px;
@@ -406,22 +407,22 @@ function hashLabel(hash: number) {
   display: grid;
   flex: 1;
   justify-items: center;
-  padding: 16px;
+  padding: var(--space-xl);
 }
-.texture-export-dialog { display: grid; gap: 16px; padding: 22px; }
-.texture-export-heading { align-items: flex-start; display: flex; gap: 12px; }
+.texture-export-dialog { display: grid; gap: var(--space-xl); padding: 22px; }
+.texture-export-heading { align-items: flex-start; display: flex; gap: var(--space-lg); }
 .texture-export-heading > svg { color: var(--primary); flex: none; margin-top: 2px; }
-.texture-export-heading h3 { font-size: 16px; margin: 0; }
-.texture-export-heading p { color: var(--muted-foreground); font-size: 12px; line-height: 1.5; margin: 6px 0 0; }
-.texture-export-label { color: var(--muted-foreground); font-size: 12px; }
-.texture-export-path-row { display: flex; gap: 8px; }
-.texture-export-path-row input { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--foreground); flex: 1; font: inherit; font-size: 12px; min-width: 0; padding: 9px 10px; }
-.texture-export-secondary, .texture-export-primary { align-items: center; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; font: inherit; font-size: 12px; gap: 6px; justify-content: center; min-height: 34px; padding: 0 12px; }
+.texture-export-heading h3 { font-size: var(--text-section); margin: 0; }
+.texture-export-heading p { color: var(--muted-foreground); font-size: var(--text-caption); line-height: 1.5; margin: 6px 0 0; }
+.texture-export-label { color: var(--muted-foreground); font-size: var(--text-caption); }
+.texture-export-path-row { display: flex; gap: var(--space-md); }
+.texture-export-path-row input { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--foreground); flex: 1; font: inherit; font-size: var(--text-caption); min-width: 0; padding: 9px var(--space-md); }
+.texture-export-secondary, .texture-export-primary { align-items: center; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; font: inherit; font-size: var(--text-caption); gap: var(--space-sm); justify-content: center; min-height: 34px; padding: 0 var(--space-lg); }
 .texture-export-secondary { background: var(--surface-elevated); color: var(--foreground); }
 .texture-export-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
 .texture-export-primary:disabled { cursor: not-allowed; opacity: 0.55; }
-.texture-export-actions { display: flex; gap: 8px; justify-content: flex-end; }
-.texture-export-error { color: var(--danger); font-size: 12px; margin: 0; }
+.texture-export-actions { display: flex; gap: var(--space-md); justify-content: flex-end; }
+.texture-export-error { color: var(--danger); font-size: var(--text-caption); margin: 0; }
 /* compact 变体上图标再缩一圈（52px 圆 → 40px）；FEmpty 内部以
    内联 style 固定 svg 尺寸，需 !important 才能覆盖 */
 .edit-sheet-body :deep(.f-empty-icon) {
@@ -442,7 +443,7 @@ function hashLabel(hash: number) {
 }
 .structured-table {
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--text-caption);
   table-layout: fixed;
   text-align: start;
   width: 100%;
@@ -450,9 +451,9 @@ function hashLabel(hash: number) {
 .structured-table th {
   border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
-  padding: 9px 10px;
+  padding: 9px var(--space-md);
   position: sticky;
   text-transform: uppercase;
   top: 0;
@@ -461,7 +462,7 @@ function hashLabel(hash: number) {
 }
 .structured-table td {
   border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
   vertical-align: top;
 }
 .structured-table .prop-name-heading {
@@ -477,7 +478,7 @@ function hashLabel(hash: number) {
 }
 .prop-name small {
   color: var(--subtle-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .prop-value {
   color: var(--muted-foreground);
@@ -486,8 +487,8 @@ function hashLabel(hash: number) {
 }
 .empty-hint {
   color: var(--subtle-foreground);
-  font-size: 12px;
-  padding: 26px 12px;
+  font-size: var(--text-caption);
+  padding: 26px var(--space-lg);
   text-align: center;
 }
 </style>

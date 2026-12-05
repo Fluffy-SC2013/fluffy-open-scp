@@ -96,26 +96,26 @@ function collapse() {
 .f-typography-h4,
 .f-typography-h5,
 .f-typography-h6 {
-  font-weight: 700;
-  letter-spacing: -0.03em;
+  font-weight: 600;
+  letter-spacing: normal;
   line-height: 1.2;
 }
 .f-typography-h1 {
-  font-size: clamp(1.75rem, 3vw, 2.35rem);
+  font-size: var(--text-title);
 }
 .f-typography-h2 {
-  font-size: clamp(1.4rem, 2.4vw, 1.85rem);
+  font-size: var(--text-section);
 }
 .f-typography-h3 {
-  font-size: 1.5rem;
+  font-size: var(--text-section);
 }
 .f-typography-h4 {
-  font-size: 1.25rem;
+  font-size: var(--text-section);
 }
 .f-typography-h5 {
-  font-size: 1.125rem;
+  font-size: var(--text-body);
 }
 .f-typography-h6 {
-  font-size: 1rem;
+  font-size: var(--text-body);
 }
 </style>

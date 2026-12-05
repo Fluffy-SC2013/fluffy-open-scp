@@ -22,6 +22,7 @@ import { spawnerPanelZh, spawnerPanelEn } from './spawner-panel';
 
 const messages = {
   "zh-CN": {
+    interface: { expand: "展开", collapse: "收起", selectAll: "全选" },
     devtool: devtoolZh,
     mechanisms: mechanismsZh,
     panelEditor: panelEditorZh,
@@ -228,7 +229,7 @@ const messages = {
     runtimeObserver: {
       overview: {
         title: "游戏运行日志",
-        description: "查看游戏事件，追踪每一次运行。",
+        description: "游戏事件与捕获记录。",
         open: "打开日志监控台",
         recent: "近期已保存事件",
         latest: "最近事件",
@@ -666,8 +667,8 @@ const messages = {
         unsupportedFormat: "不支持的 Raster 像素格式 {format}",
       },
       projects: {
-        title: "项目管理",
-        description: "把模组开发组织成项目：分组、状态与统计，一屏掌握。",
+        title: "项目",
+        description: "管理项目、分组和构建。",
 
         devRootLabel: "项目管理目录",
         devRootMissing: "未配置",
@@ -722,7 +723,7 @@ const messages = {
         kpiTotal: "项目总数",
         kpiGroups: "活跃分组",
         kpiDisk: "磁盘占用",
-        groupDistTitle: "项目集中在少数分组",
+        groupDistTitle: "项目分组",
         groupDistSub: "每个分组的项目数",
         activityTitle: "近期开发节奏",
         activitySub: "近 30 天创建 vs 更新",
@@ -730,9 +731,13 @@ const messages = {
         updated: "更新",
         statusTitle: "项目状态构成",
         statusSub: "一个方块代表一个项目",
-        contributionsTitle: "近期开发热度",
+        contributionsTitle: "最近活动",
+        activityUnknown: "无统计数据",
+        activityYear: "活动年份",
+        activitySummary: "{n} 个活跃日 · 单日最高 {max} 次",
+        activityCoverage: "按 UTC 日统计 · 当前覆盖 {n} 天，空心方格无统计数据",
         contributionsCount: "{n} 次活动 · 近 30 天",
-        contributionsSub: "一格一天 · 明度 = 创建 + 更新；下方为项目状态",
+        contributionsSub: "每日创建与更新数量",
         weekdayMon: "一",
         weekdayWed: "三",
         weekdayFri: "五",
@@ -754,7 +759,7 @@ const messages = {
         tabDevelop: "Develop",
         tabActions: "Actions",
         tabSettings: "Settings",
-        private: "Private",
+        private: "本地项目",
         backToList: "返回项目列表",
         notFound: "找不到这个项目。",
         about: "介绍",
@@ -1170,9 +1175,9 @@ const messages = {
       actionsTab: "构建任务",
       buildQueueTimeout: "构建超时。排队和执行合计最多 45 分钟。",
       buildQueueInterrupted: "构建在完成前中断。",
-      actionsEmpty: "暂无构建任务——请用「构建项目」（场景+逻辑编排）入队",
+      actionsEmpty: "暂无构建任务",
       actionsProductionKicker: "生产构建",
-      actionsBuildProjectCaption: "场景 + 逻辑编排 → Building40",
+      actionsBuildProjectCaption: "使用已保存的场景和行为",
       actionsStatus: {
         queued: "排队中",
         running: "构建中",
@@ -1230,9 +1235,9 @@ const messages = {
         tgiOpened: "已解析资产 {tgi}",
         tgiNoLotProperty: "该包中未找到 Lot property 资源（0x00B1B104）",
         tgiCandidates: "包内 Lot property（{count}）",
-        emptyTitle: "从资产到菜单的全流程开发",
+        emptyTitle: "未加载模型",
         emptyHint:
-          "从左侧文件树点击 Blender 导出的 GLB/LOTM 模型，或输入 TGI 解析游戏已有建筑；然后从右侧组件库拖拽放置 Lot、灯光、道具、效果、生成器与路径。",
+          "选择 GLB/LOTM 模型文件，或输入 TGI 解析游戏资源。",
         emptyPickTree: "从文件树选择模型",
         noAssetRight: "加载资产后这里显示组件与属性。",
         schemaEmpty: "当前文档为空",
@@ -1245,7 +1250,7 @@ const messages = {
         lotLibraryTab: "Lot 库",
         actionsBuildProject: "构建项目",
         actionsBuildProjectHint:
-          "唯一生产入口：发现 schemas/ 下 openscp.asset，编译场景+逻辑编排，经 Rust Building40 建筑核打包（禁止外部 Packager）",
+          "根据已保存的场景和行为配置构建项目。",
         actionsBuildProjectSchema: "使用 {path}",
         actionsBuildLogic:
           "逻辑编排：菜单 {menu} · 岗位 {labor} · 行为节点 {behaviors}",
@@ -1921,7 +1926,7 @@ const messages = {
     },
     home: {
       eyebrow: "OpenSCP 工作台",
-      title: "资源地图",
+      title: "概览",
       description:
         "从 package 索引、资产组件到开发者文档，保持每一层都可追溯。",
       openDocs: "打开文档",
@@ -1944,7 +1949,8 @@ const messages = {
       analyticsScope: "历史打开",
       analyticsValue: "数值",
       cardCountMix: "资源类型构成",
-      cardCountMixHint: "按资源数量占比排序 · 颜色按扩展名固定",
+      chartLoadFailed: "图表加载失败，以下为资源数量。",
+      cardCountMixHint: "按资源数量排序 · 标签显示数量与占比",
       cardCoverage: "可识别覆盖",
       cardCoverageHint: "已知类型解压容量 / 总解压容量",
       cardEntries: "资源条目",
@@ -2014,7 +2020,7 @@ const messages = {
     projects: {
       eyebrow: "项目空间",
       title: "项目",
-      description: "在一个位置查看团队所有服务的运行状态。",
+      description: "查看工作区状态。",
       newProject: "创建项目",
       active: "活跃项目",
       activeDescription: "具有最近活动和部署记录的服务。",
@@ -2034,7 +2040,7 @@ const messages = {
     settings: {
       eyebrow: "工作区配置",
       title: "设置",
-      description: "管理团队偏好和通知方式。",
+      description: "配置目录和工作区。",
       workspaceName: "工作区名称",
       notifications: "部署通知",
       notificationsDescription: "在生产部署完成后通知团队。",
@@ -2869,7 +2875,7 @@ const messages = {
     login: {
       eyebrow: "Fluffy 控制台",
       slogan: "让每一次交付都更清晰。",
-      description: "在一个平静、专注的工作区中管理项目、发布和团队活动。",
+      description: "管理项目和工作区。",
       welcome: "欢迎回来",
       detail: "输入演示账号继续访问控制台。",
       email: "邮箱地址",
@@ -2928,6 +2934,7 @@ const messages = {
     },
   },
   "en-US": {
+    interface: { expand: "Expand", collapse: "Collapse", selectAll: "Select all" },
     devtool: devtoolEn,
     mechanisms: mechanismsEn,
     panelEditor: panelEditorEn,
@@ -3585,9 +3592,9 @@ const messages = {
         unsupportedFormat: "Unsupported raster pixel format {format}",
       },
       projects: {
-        title: "Project management",
+        title: "Projects",
         description:
-          "Organize mod development into projects: groups, status and stats at a glance.",
+          "Manage projects, groups and builds.",
 
         devRootLabel: "Mod project root",
         devRootMissing: "Not configured",
@@ -3647,7 +3654,7 @@ const messages = {
         kpiTotal: "Projects",
         kpiGroups: "Active groups",
         kpiDisk: "Disk usage",
-        groupDistTitle: "Projects concentrate in a few groups",
+        groupDistTitle: "Project groups",
         groupDistSub: "Projects per group",
         activityTitle: "Recent development pace",
         activitySub: "Created vs updated in the last 30 days",
@@ -3655,10 +3662,14 @@ const messages = {
         updated: "Updated",
         statusTitle: "Project status mix",
         statusSub: "One square represents one project",
-        contributionsTitle: "Recent development heat",
+        contributionsTitle: "Recent activity",
+        activityUnknown: "No data",
+        activityYear: "Activity year",
+        activitySummary: "{n} active days · Daily maximum {max}",
+        activityCoverage: "UTC days · {n} days covered; outlined cells have no data",
         contributionsCount: "{n} contributions · last 30 days",
         contributionsSub:
-          "One cell per day · luminance = created + updated; status below",
+          "Daily created and updated projects",
         weekdayMon: "Mon",
         weekdayWed: "Wed",
         weekdayFri: "Fri",
@@ -3680,7 +3691,7 @@ const messages = {
         tabDevelop: "Develop",
         tabActions: "Actions",
         tabSettings: "Settings",
-        private: "Private",
+        private: "Local project",
         backToList: "Back to projects",
         notFound: "This project could not be found.",
         about: "About",
@@ -4104,7 +4115,7 @@ const messages = {
       buildQueueInterrupted: "The build was interrupted before it finished.",
       actionsEmpty: "No build runs yet — use Build project (scene + logic orchestration)",
       actionsProductionKicker: "Production build",
-      actionsBuildProjectCaption: "Scene + logic → Building40",
+      actionsBuildProjectCaption: "Saved scene and behaviors",
       actionsStatus: {
         queued: "Queued",
         running: "Building",
@@ -4162,9 +4173,9 @@ const messages = {
         tgiOpened: "Parsed asset {tgi}",
         tgiNoLotProperty: "No Lot property resource (0x00B1B104) found in this package",
         tgiCandidates: "Lot properties in package ({count})",
-        emptyTitle: "Full pipeline from asset to menu",
+        emptyTitle: "No model loaded",
         emptyHint:
-          "Click a Blender-exported GLB/LOTM model in the file tree, or parse an existing game building by TGI; then drag lots, lights, props, effects, spawners and paths from the library on the right.",
+          "Choose a GLB/LOTM model file, or resolve a game resource by TGI.",
         emptyPickTree: "Pick a model from the tree",
         noAssetRight: "Components and properties appear here once an asset is loaded.",
         schemaEmpty: "Document is empty",
@@ -4225,7 +4236,7 @@ const messages = {
         },
         actionsBuildProject: "Build project",
         actionsBuildProjectHint:
-          "Sole production entry: find openscp.asset under schemas/, compile scene+logic, package via the Rust Building40 kernel (no external Packager)",
+          "Build the project from its saved scene and behavior configuration.",
         actionsBuildProjectSchema: "Using {path}",
         actionsBuildLogic:
           "Logic graph: menu {menu} · labor {labor} · behavior nodes {behaviors}",
@@ -4878,7 +4889,8 @@ const messages = {
       analyticsScope: "Opened history",
       analyticsValue: "Value",
       cardCountMix: "Type mix by count",
-      cardCountMixHint: "Ranked by resource count · color is fixed per extension",
+      chartLoadFailed: "Chart could not load. Resource counts are shown below.",
+      cardCountMixHint: "Ranked by resource count · labels show count and share",
       cardCoverage: "Known coverage",
       cardCoverageHint: "Known-type decompressed size / total decompressed size",
       cardEntries: "Resource entries",
@@ -5840,7 +5852,7 @@ const messages = {
       eyebrow: "Fluffy Console",
       slogan: "Make every delivery clearer.",
       description:
-        "Manage projects, releases, and team activity in one calm workspace.",
+        "Manage projects and workspace.",
       welcome: "Welcome back",
       detail: "Enter a demo account to access the console.",
       email: "Email address",

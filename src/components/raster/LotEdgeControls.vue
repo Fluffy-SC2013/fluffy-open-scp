@@ -77,7 +77,7 @@ function update(key: "borderWidths" | (typeof fields)[number]["key"], event: Eve
 <style scoped>
 .lot-edge {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
   min-inline-size: 0;
   margin: 0;
   padding: 0;
@@ -86,27 +86,27 @@ function update(key: "borderWidths" | (typeof fields)[number]["key"], event: Eve
 .lot-edge-title {
   margin-block-end: 6px;
   padding: 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .lot-edge-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 5.75rem);
   align-items: center;
-  gap: 10px;
+  gap: var(--space-md);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .lot-edge-input {
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: 30px;
-  padding: 4px 8px;
+  padding: var(--space-xs) var(--space-md);
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--background);
   color: var(--foreground);
-  font-size: 13px;
+  font-size: var(--text-body);
   font-variant-numeric: tabular-nums;
 }
 .lot-edge-input:focus-visible {
@@ -120,14 +120,14 @@ function update(key: "borderWidths" | (typeof fields)[number]["key"], event: Eve
   display: grid;
   grid-template-columns: minmax(0, 1fr) 3.5ch;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .lot-edge-width .lot-edge-row {
   grid-template-columns: auto minmax(0, 1fr);
 }
 .lot-edge-width-value {
   color: var(--foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   text-align: end;
 }

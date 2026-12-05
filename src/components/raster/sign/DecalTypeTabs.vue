@@ -47,7 +47,7 @@ async function selectWithKeyboard(event: KeyboardEvent) {
 .decal-type-field {
   display: grid;
   gap: var(--sign-row-gap);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .decal-tabs {
@@ -61,7 +61,7 @@ async function selectWithKeyboard(event: KeyboardEvent) {
 .decal-tabs button[aria-selected="true"] {
   border-color: var(--primary);
   background: var(--accent);
-  font-weight: 650;
+  font-weight: 600;
 }
 .decal-tabs button:disabled { color: var(--muted-foreground); opacity: 0.65; }
 </style>

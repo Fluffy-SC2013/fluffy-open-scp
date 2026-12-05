@@ -59,27 +59,28 @@ const checkedKeys = ref<string[]>([]);
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .page {
   display: grid;
-  gap: 24px;
+  gap: var(--space-2xl);
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
   text-transform: uppercase;
 }
 h1 {
-  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-size: var(--text-title);
   letter-spacing: -0.045em;
   margin: 0;
 }
 header p:not(.eyebrow),
 .panel p {
   color: var(--muted-foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 10px 0 0;
 }
 .panel {
@@ -87,6 +88,6 @@ header p:not(.eyebrow),
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
-  padding: 20px;
+  padding: var(--space-xl);
 }
 </style>

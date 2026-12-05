@@ -138,7 +138,7 @@ describe("native SCMOD management card", () => {
   it("shows installed native details and updates the active language", async () => {
     const { wrapper, i18n } = render();
     await flushPromises();
-    expect(wrapper.text()).toContain("原生 SCMOD");
+    expect(wrapper.text()).toContain("SCMOD");
     await wrapper.get(".installed-list button").trigger("click");
     expect(wrapper.get(".mod-details").text()).toContain("滨海公园");
     expect(wrapper.get(".mod-details").text()).toContain(manifest.id);
@@ -149,7 +149,7 @@ describe("native SCMOD management card", () => {
     );
     i18n.global.locale.value = "en-US";
     await flushPromises();
-    expect(wrapper.text()).toContain("Native SCMOD");
+    expect(wrapper.text()).toContain("SCMOD");
     expect(wrapper.get(".mod-details").text()).toContain("Coastal Park");
     wrapper.unmount();
     expect(mocks.stop).toHaveBeenCalled();

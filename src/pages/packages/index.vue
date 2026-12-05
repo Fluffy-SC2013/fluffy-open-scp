@@ -332,7 +332,6 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   <section class="packages-page">
     <header class="page-heading">
       <div>
-        <p class="eyebrow">{{ $t("package.eyebrow") }}</p>
         <FTypography :header="1" spacing="none">{{
           $t("package.title")
         }}</FTypography
@@ -835,11 +834,12 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* 页面锁定在视口剩余高度（用户口径 2026-11-05）：整页不产生纵向滚动，
    资源列表与详情列各自内部滚动。layout 的 shell-body 只有 min-height，
    这里用 :has() 给祖先链补上确定高度，避免分页/切换 package 时高度漂移。 */
 :global(.shell-body:has(.packages-page)) {
-  height: calc(100vh - 56px);
+  height: calc(100vh - var(--shell-header-height, 36px));
   min-height: 0;
   overflow: hidden;
 }
@@ -876,7 +876,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--space-xl);
   min-height: 0;
 }
 .page-heading,
@@ -890,8 +890,8 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
   text-transform: uppercase;
@@ -902,9 +902,9 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: flex;
-  gap: 16px;
+  gap: var(--space-xl);
   justify-content: space-between;
-  padding: 10px 12px;
+  padding: var(--space-md) var(--space-lg);
 }
 .toolbar-title {
   align-items: center;
@@ -918,7 +918,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
 }
 .toolbar-title div {
   display: grid;
-  gap: 2px;
+  gap: var(--space-2xs);
   min-width: 0;
 }
 .toolbar-title strong {
@@ -934,7 +934,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
 }
 .toolbar-title small {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .toolbar-actions {
   display: flex;
@@ -946,16 +946,16 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
-  min-height: 34px;
-  padding: 0 10px;
+  font-size: var(--text-caption);
+  min-height: var(--toolbar-height);
+  padding: 0 var(--space-md);
 }
 .toolbar-button {
   align-items: center;
   cursor: pointer;
   display: inline-flex;
-  gap: 6px;
-  font-weight: 700;
+  gap: var(--space-sm);
+  font-weight: 600;
 }
 .toolbar-button:disabled {
   cursor: wait;
@@ -1001,7 +1001,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   display: flex;
   flex-direction: column;
   overflow: auto;
-  padding: 14px;
+  padding: var(--space-lg);
   scrollbar-gutter: stable;
 }
 .tabs-hint {
@@ -1009,15 +1009,15 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   color: var(--subtle-foreground);
   display: flex;
   flex: 1;
-  font-size: 11px;
+  font-size: var(--text-caption);
   justify-content: center;
   margin: 0;
 }
 .empty-hint {
   color: var(--subtle-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 26px 12px;
+  padding: 26px var(--space-lg);
   text-align: center;
 }
 .package-tabs {
@@ -1047,7 +1047,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   display: flex;
   flex: 0 0 auto;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   max-width: 210px;
   padding-inline-end: 5px;
   transition:
@@ -1062,7 +1062,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   background: var(--accent);
   box-shadow: inset 0 -2px var(--primary);
   color: var(--foreground);
-  font-weight: 700;
+  font-weight: 600;
 }
 .package-tab-select {
   align-items: center;
@@ -1071,7 +1071,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   display: flex;
   gap: 7px;
   min-width: 0;
-  padding-inline: 11px 4px;
+  padding-inline: 11px var(--space-xs);
   scale: none;
 }
 .package-tab-select svg {
@@ -1103,7 +1103,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   flex: none;
   justify-content: space-between;
   min-width: 0;
-  padding: 16px 18px 12px;
+  padding: var(--space-xl) var(--space-xl) var(--space-lg);
 }
 .work-header > div:first-child {
   min-width: 0;
@@ -1112,8 +1112,8 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   align-items: center;
   color: var(--success);
   display: flex;
-  font-size: 11px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
 }
 .work-status span {
   background: currentColor;
@@ -1126,8 +1126,8 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   border-bottom: 1px solid var(--border);
   display: flex;
   flex: none;
-  gap: 2px;
-  padding: 0 8px;
+  gap: var(--space-2xs);
+  padding: 0 var(--space-md);
 }
 .category-tabs-scroll {
   display: flex;
@@ -1149,7 +1149,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   display: flex;
   flex: none;
   justify-content: center;
-  padding: 0 4px;
+  padding: 0 var(--space-xs);
 }
 .tab-scroll-button:hover:not(:disabled) {
   color: var(--foreground);
@@ -1166,8 +1166,8 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   color: var(--muted-foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
-  padding: 10px 8px;
+  font-size: var(--text-caption);
+  padding: var(--space-md) var(--space-md);
   position: relative;
   white-space: nowrap;
 }
@@ -1176,7 +1176,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   color: var(--foreground);
 }
 .category-tab.active {
-  font-weight: 700;
+  font-weight: 600;
 }
 /* 选中下划线由 motion-v 的 layout-id 在标签间滑动（见模板）。 */
 .category-indicator {
@@ -1191,9 +1191,9 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
 .category-tab span:last-child {
   background: var(--surface-hover);
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin-inline-start: 3px;
-  padding: 2px 5px;
+  padding: var(--space-2xs) 5px;
 }
 .category-tab.active span:last-child {
   background: var(--primary);
@@ -1216,8 +1216,8 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   color: var(--foreground);
   flex: 1;
   font: inherit;
-  font-size: 12px;
-  min-height: 32px;
+  font-size: var(--text-caption);
+  min-height: var(--control-height);
   outline: none;
 }
 .resource-search-input::placeholder {
@@ -1232,7 +1232,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   cursor: pointer;
   display: inline-flex;
   min-height: 26px;
-  padding: 0 4px;
+  padding: 0 var(--space-xs);
 }
 .resource-search-clear:hover {
   color: var(--foreground);
@@ -1242,28 +1242,28 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   flex: 1 1 0;
   min-height: 0;
   overflow: auto;
-  padding: 0 14px 14px;
+  padding: 0 var(--space-lg) var(--space-lg);
   /* 翻页时行数变化会切换滚动条；固定 gutter 保持列宽不动。 */
   scrollbar-gutter: stable;
 }
 .resource-table {
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--text-caption);
   min-width: 100%;
   text-align: start;
 }
 .resource-table th {
   color: var(--muted-foreground);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--text-micro);
+  font-weight: 600;
   letter-spacing: 0.06em;
-  padding: 11px 8px;
+  padding: 11px var(--space-md);
   text-align: start;
   text-transform: uppercase;
 }
 .resource-table td {
   border-top: 1px solid var(--border);
-  padding: 11px 8px;
+  padding: 11px var(--space-md);
 }
 .resource-table tbody tr {
   cursor: pointer;
@@ -1277,7 +1277,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
 }
 .resource-table tbody tr.selected .resource-name {
   color: var(--foreground);
-  font-weight: 700;
+  font-weight: 600;
 }
 .resource-table td:first-child {
   align-items: center;
@@ -1301,7 +1301,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
 .category-tab {
   align-items: center;
   display: inline-flex;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .resource-table code,
 .detail-heading code {
@@ -1321,7 +1321,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   background: var(--surface-hover);
   border-radius: 4px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin-left: 6px;
   padding: 1px 5px;
 }
@@ -1330,19 +1330,19 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   border-top: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-md);
   justify-content: space-between;
   margin-top: 10px;
-  padding: 10px 0 2px;
+  padding: var(--space-md) 0 var(--space-2xs);
 }
 .pagination-summary {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .pagination-actions {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .pagination-page {
   color: var(--muted-foreground);
@@ -1360,9 +1360,9 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   color: var(--foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   min-height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
 }
 .pagination-button:disabled {
   cursor: default;
@@ -1372,7 +1372,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-md);
   margin-top: 4px;
 }
 .copy-button {
@@ -1384,10 +1384,10 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 10px;
-  gap: 4px;
+  font-size: var(--text-micro);
+  gap: var(--space-xs);
   min-height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .copy-button:hover {
   background: var(--surface-hover);
@@ -1395,7 +1395,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
 }
 .compression-badge {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .detail-heading {
   align-items: flex-start;
@@ -1407,7 +1407,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   border-bottom: 1px solid var(--border);
   display: flex;
   flex: none;
-  gap: 14px;
+  gap: var(--space-lg);
   margin-top: 20px;
 }
 .detail-tab {
@@ -1416,13 +1416,13 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   border-bottom: 2px solid transparent;
   color: var(--muted-foreground);
   font: inherit;
-  font-size: 11px;
-  padding: 9px 2px;
+  font-size: var(--text-caption);
+  padding: 9px var(--space-2xs);
 }
 .detail-tab.active {
   border-bottom-color: var(--primary);
   color: var(--foreground);
-  font-weight: 700;
+  font-weight: 600;
 }
 .detail-content {
   display: flex;
@@ -1437,7 +1437,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   flex-direction: column;
   gap: 9px;
   justify-content: center;
-  padding: 20px;
+  padding: var(--space-xl);
   text-align: center;
 }
 @media (max-width: 700px) {
@@ -1452,7 +1452,7 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
     flex: 1;
   }
   .page-heading {
-    gap: 12px;
+    gap: var(--space-lg);
   }
 }
 .notes-badge {
@@ -1463,8 +1463,8 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   color: var(--muted-foreground);
   cursor: pointer;
   display: inline-flex;
-  font-size: 11px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
   min-height: 22px;
   padding: 0 7px;
 }
@@ -1497,9 +1497,9 @@ function tgiLabel(tgi: { typeId: number; group: number; instance: number }) {
   color: var(--foreground);
   cursor: pointer;
   display: flex;
-  font-size: 12px;
-  gap: 8px;
-  padding: 8px 9px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
+  padding: var(--space-md) 9px;
   text-align: start;
 }
 .context-menu button:hover {

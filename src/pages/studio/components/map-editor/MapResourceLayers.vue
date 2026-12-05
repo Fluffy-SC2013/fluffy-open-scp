@@ -248,6 +248,7 @@ function number(event: Event) {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* Rows, list, header and fields share one width with the form grid. */
 .resource-generators {
   max-width: 760px;
@@ -265,8 +266,8 @@ function number(event: Event) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding-top: 12px;
+  gap: var(--space-lg);
+  padding-top: var(--space-lg);
   border-top: 1px solid var(--border);
 }
 .layer-head .mapui-card-title {
@@ -275,6 +276,6 @@ function number(event: Event) {
 .layer-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 </style>

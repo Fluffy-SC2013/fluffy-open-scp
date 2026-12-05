@@ -120,15 +120,16 @@ function beginDrag() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .spawner-library {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   min-height: 0;
 }
 .sl-stats {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .sl-preset {
@@ -142,8 +143,8 @@ function beginDrag() {
   display: flex;
   flex-direction: column;
   font: inherit;
-  font-size: 10px;
-  gap: 4px;
+  font-size: var(--text-micro);
+  gap: var(--space-xs);
   justify-content: center;
   min-height: 58px;
   padding: 7px 3px;
@@ -163,7 +164,7 @@ function beginDrag() {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   min-height: 27px;
   padding: 0 9px;
 }
@@ -184,10 +185,10 @@ function beginDrag() {
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 11px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   text-align: start;
 }
 .sl-item:hover {
@@ -205,7 +206,7 @@ function beginDrag() {
 }
 .sl-item-kind {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin-inline-start: auto;
   white-space: nowrap;
 }
@@ -221,9 +222,9 @@ function beginDrag() {
 }
 .sl-empty {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 10px 4px;
+  padding: var(--space-md) var(--space-xs);
   text-align: center;
 }
 </style>

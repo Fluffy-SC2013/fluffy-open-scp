@@ -101,21 +101,22 @@ watch(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .mesh-preview {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .mesh-controls {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .mesh-controls label {
   align-items: center;
   display: grid;
-  font-size: 11px;
+  font-size: var(--text-caption);
   grid-template-columns: minmax(0, 1fr) minmax(80px, 160px);
-  gap: 8px;
+  gap: var(--space-md);
 }
 .mesh-controls span {
   color: var(--subtle-foreground);
@@ -149,8 +150,8 @@ watch(
 }
 .mesh-error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 0 16px;
+  padding: 0 var(--space-xl);
 }
 </style>

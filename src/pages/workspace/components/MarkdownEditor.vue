@@ -214,6 +214,7 @@ function onKeyDown(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .md-editor {
   display: flex;
   flex: 1;
@@ -226,8 +227,8 @@ function onKeyDown(event: KeyboardEvent) {
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  gap: 2px;
-  padding: 4px 10px;
+  gap: var(--space-2xs);
+  padding: var(--space-xs) var(--space-md);
 }
 .tool-button {
   align-items: center;
@@ -255,7 +256,7 @@ function onKeyDown(event: KeyboardEvent) {
   align-self: center;
   color: var(--warning, #e2b341);
   display: inline-flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
   margin-inline-start: auto;
   white-space: nowrap;
@@ -276,7 +277,7 @@ function onKeyDown(event: KeyboardEvent) {
   min-height: 0;
   outline: none;
   overflow: auto;
-  padding: 16px 18px 40px;
+  padding: var(--space-xl) var(--space-xl) var(--space-2xl);
   resize: none;
   tab-size: 2;
   width: min(100%, 880px);

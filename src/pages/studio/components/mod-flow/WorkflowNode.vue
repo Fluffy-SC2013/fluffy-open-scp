@@ -108,14 +108,15 @@ function setDirty(value: boolean) {
   </article>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* Blender node-editor look: fixed gray-black palette, independent of the
    app theme. Shared tokens live in styles/flow-presentation.css. */
-.asset-ports { padding: 6px 16px; font-size: 12px; }
+.asset-ports { padding: var(--space-sm) var(--space-xl); font-size: var(--text-caption); }
 .asset-port { height: 28px; display: flex; align-items: center; }
 .workflow-node {
   width: 340px;
   border: 1px solid var(--flow-border, #141414);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--flow-node, #282828);
   color: var(--flow-text, #e6e6e6);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
@@ -131,8 +132,8 @@ function setDirty(value: boolean) {
   height: 36px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px 0 6px;
+  gap: var(--space-md);
+  padding: 0 var(--space-lg) 0 var(--space-sm);
   background: var(--flow-head-process, #2e6b2e);
   border-radius: 7px 7px 0 0;
   color: #f2f2f2;
@@ -151,7 +152,7 @@ function setDirty(value: boolean) {
   background: var(--flow-head-output, #7f3030);
 }
 .node-heading h3 {
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
   margin: 0;
   flex: 1;
@@ -175,8 +176,8 @@ function setDirty(value: boolean) {
   display: flex;
   align-items: center;
   height: 34px;
-  padding: 0 14px;
-  font-size: 11px;
+  padding: 0 var(--space-lg);
+  font-size: var(--text-caption);
   color: var(--flow-text-dim, #9b9b9b);
 }
 .output-label {
@@ -193,22 +194,22 @@ function setDirty(value: boolean) {
   background: #d9a53d;
 }
 .complex-tool {
-  padding: 0 12px 12px;
+  padding: 0 var(--space-lg) var(--space-lg);
 }
 .complex-tool p {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--flow-text-dim, #9b9b9b);
   line-height: 1.5;
 }
 .complex-tool button {
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   align-items: center;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   border: 1px solid var(--flow-field-border, #3a3a3a);
   border-radius: 4px;
-  font-size: 11px;
+  font-size: var(--text-caption);
   background: var(--flow-field, #1a1a1a);
   color: var(--flow-text, #e6e6e6);
   cursor: pointer;

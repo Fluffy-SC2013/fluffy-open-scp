@@ -59,7 +59,7 @@ export const distributionZh = {
   artworkFailed: "无法导入或读取图片，请检查格式、文件大小及图库数量。",
   scmodFormat: "SCMOD 分发包",
   packageFormat: "原生 package",
-  libraryTitle: "原生 SCMOD",
+  libraryTitle: "SCMOD",
   libraryHint: "安装 .scmod，或把社区现存的 .package / .egb 打包为 SCMOD。",
   refreshLibrary: "刷新",
   dropTitle: "拖入 .scmod 文件开始安装",
@@ -268,7 +268,7 @@ export const distributionEn = {
     "Unable to import or read images. Check their format, size and gallery count.",
   scmodFormat: "SCMOD archive",
   packageFormat: "Native package",
-  libraryTitle: "Native SCMOD",
+  libraryTitle: "SCMOD",
   libraryHint:
     "Install .scmod archives, or package existing community .package / .egb files as SCMOD.",
   refreshLibrary: "Refresh",

@@ -66,35 +66,36 @@ const shadows = ["--shadow-sm", "--shadow-md"];
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .page {
   display: grid;
-  gap: 24px;
+  gap: var(--space-2xl);
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
   text-transform: uppercase;
 }
 .page h1 {
-  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-size: var(--text-title);
   letter-spacing: -0.045em;
   margin: 0;
 }
 .page > header > p:not(.eyebrow) {
   color: var(--muted-foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 10px 0 0;
 }
 .page h2 {
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 0 0 16px;
 }
 .color-grid {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 }
 .color-token {
@@ -110,17 +111,17 @@ const shadows = ["--shadow-sm", "--shadow-md"];
 .shape-stack code,
 .shadow-stack code {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .token-grid {
   display: grid;
-  gap: 18px;
+  gap: var(--space-xl);
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .shape-stack,
 .shadow-stack {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .shape-stack > div,
 .shadow-stack > div {
@@ -130,7 +131,7 @@ const shadows = ["--shadow-sm", "--shadow-md"];
   display: flex;
   height: 56px;
   justify-content: center;
-  padding: 8px;
+  padding: var(--space-md);
 }
 .focus-demo {
   background: var(--surface-elevated);
@@ -138,8 +139,8 @@ const shadows = ["--shadow-sm", "--shadow-md"];
   border-radius: var(--radius-sm);
   color: var(--foreground);
   cursor: pointer;
-  font-size: 13px;
-  padding: 10px 13px;
+  font-size: var(--text-body);
+  padding: var(--space-md) 13px;
 }
 @media (max-width: 860px) {
   .token-grid {

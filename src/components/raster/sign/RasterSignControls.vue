@@ -123,7 +123,7 @@ type="radio" :name="`${id}-axis`" :checked="settings.axis === axis"
   padding: var(--sign-section-padding, 14px) var(--sign-inset, 16px);
 }
 .sign-field { border: 0; padding: 0; margin: 0; min-width: 0; }
-.sign-field legend { margin-bottom: var(--sign-row-gap, 8px); font-size: 12px; font-weight: 600; }
+.sign-field legend { margin-bottom: var(--sign-row-gap, 8px); font-size: var(--text-caption); font-weight: 600; }
 .segments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sign-row-gap, 8px); }
 .segments label { position: relative; display: grid; }
 .segments input { position: absolute; opacity: 0; }
@@ -134,7 +134,7 @@ type="radio" :name="`${id}-axis`" :checked="settings.axis === axis"
 }
 .segments input:focus-visible + span,
 .palette-row :focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-.speed { display: grid; grid-template-columns: 1fr auto; gap: var(--sign-row-gap, 8px); font-size: 12px; }
+.speed { display: grid; grid-template-columns: 1fr auto; gap: var(--sign-row-gap, 8px); font-size: var(--text-caption); }
 .speed output { font-variant-numeric: tabular-nums; }
 .speed input { grid-column: 1 / -1; width: 100%; accent-color: var(--primary); }
 .palette { display: grid; gap: var(--sign-row-gap, 8px); }
@@ -143,12 +143,12 @@ type="radio" :name="`${id}-axis`" :checked="settings.axis === axis"
   display: grid;
   align-items: center;
   grid-template-columns: minmax(0, 1fr) 28px 36px 36px;
-  column-gap: 6px;
-  padding: 0 6px 0 0;
+  column-gap: var(--space-sm);
+  padding: 0 var(--space-sm) 0 0;
 }
 .layer-column-labels {
   grid-template-columns: minmax(0, 1fr) 36px 36px;
-  font-size: 10px;
+  font-size: var(--text-micro);
   color: var(--muted-foreground);
   text-align: center;
 }
@@ -156,20 +156,20 @@ type="radio" :name="`${id}-axis`" :checked="settings.axis === axis"
   align-self: stretch;
   flex: 1;
   min-width: 0;
-  padding: 4px 9px;
+  padding: var(--space-xs) 9px;
   color: var(--foreground);
   background: transparent;
   border: 0;
   text-align: start;
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .palette-row input[type="color"] { width: 28px; height: 26px; border: 0; background: transparent; cursor: pointer; }
 .layer-hidden :is(.layer-select, input[type="color"]) { opacity: 0.55; }
-.layer-help { margin: 8px 0 0; color: var(--muted-foreground); font-size: 11px; line-height: 1.45; }
+.layer-help { margin: 8px 0 0; color: var(--muted-foreground); font-size: var(--text-caption); line-height: 1.45; }
 .sign-field:disabled { opacity: 0.55; }
 .lettering { display: grid; gap: var(--sign-row-gap, 8px); }
-.lettering label { font-size: 12px; font-weight: 600; }
+.lettering label { font-size: var(--text-caption); font-weight: 600; }
 .lettering textarea { inline-size: 100%; resize: vertical; }
 .lettering button { justify-self: end; }
 .lettering button:enabled { cursor: pointer; }

@@ -223,7 +223,7 @@ const currentLotAlbedoPng = computed(() => {
 </template>
 <style scoped>
 .preview-panel {
-  padding: 16px;
+  padding: var(--space-xl);
   border-top: 1px solid var(--border);
 }
 img {
@@ -239,9 +239,9 @@ img {
   place-items: center;
   height: 100%;
   margin: 0;
-  padding: 16px;
+  padding: var(--space-xl);
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   text-align: center;
 }
 </style>

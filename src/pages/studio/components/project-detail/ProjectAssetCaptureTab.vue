@@ -179,34 +179,36 @@ const summary = computed(() => {
     <p v-if="(status?.records ?? 0) > 1000" class="capture-status">
       {{ t("assetCapture.displayLimit", { records: status?.records }) }}
     </p>
-    <LogStream :key="epoch" :rows="status?.recent ?? []" :metric="landValueCapture ? '' : metric"
+    <LogStream
+:key="epoch" :rows="status?.recent ?? []" :metric="landValueCapture ? '' : metric"
       :skipped-transaction-samples="Number(status?.status?.skippedTransactionSamples ?? 0)" />
   </section>
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .capture-panel {
   display: grid;
-  gap: 12px;
-  padding-block: 16px;
+  gap: var(--space-lg);
+  padding-block: var(--space-xl);
   min-inline-size: 0;
 }
 .capture-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .capture-field {
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   inline-size: min(280px, 100%);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .capture-status,
 .capture-error {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .capture-status {
   color: var(--muted-foreground);
@@ -214,7 +216,7 @@ const summary = computed(() => {
 .capture-error {
   color: var(--destructive);
 }
-.capture-build-detail { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.capture-build-detail { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-caption); }
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;

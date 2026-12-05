@@ -339,6 +339,7 @@ async function enqueueProject() {
         <button
           type="button"
           class="build-button"
+          :title="t(road ? 'roadAsset.compileStage' : 'studio.assetWorkbench.actionsBuildProjectCaption')"
           :disabled="projectBuildBusy"
           @click="enqueueProject"
         >
@@ -355,9 +356,6 @@ async function enqueueProject() {
                 ? t("studio.assetWorkbench.buildEnqueueing")
                 : t("studio.assetWorkbench.actionsBuildProject")
             }}</strong>
-            <small>{{
-              t(road ? "roadAsset.compileStage" : "studio.assetWorkbench.actionsBuildProjectCaption")
-            }}</small>
           </span>
         </button>
       </div>
@@ -481,36 +479,27 @@ async function enqueueProject() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .actions-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
   overflow: auto;
-  padding: 4px 2px 8px;
+  padding: var(--space-xs) var(--space-2xs) var(--space-md);
 }
 .hero {
-  background:
-    radial-gradient(
-      120% 80% at 100% 0%,
-      color-mix(in srgb, var(--primary, #2563eb) 18%, transparent),
-      transparent 55%
-    ),
-    linear-gradient(
-      160deg,
-      color-mix(in srgb, var(--surface-elevated) 92%, #1e293b),
-      color-mix(in srgb, var(--surface) 88%, transparent)
-    );
+  background: var(--surface-elevated);
   border: 1px solid color-mix(in srgb, var(--primary, #2563eb) 22%, var(--border));
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   display: grid;
-  gap: 14px;
-  padding: 14px 16px;
+  gap: var(--space-lg);
+  padding: var(--space-lg) var(--space-xl);
 }
 .hero-header {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 14px;
+  gap: var(--space-md) var(--space-lg);
 }
 .hero-copy {
   flex: 1 1 14rem;
@@ -519,16 +508,16 @@ async function enqueueProject() {
 .hero-details {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   min-inline-size: 0;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
 }
 .hero-kicker {
   color: color-mix(in srgb, var(--primary, #60a5fa) 85%, white);
   display: inline-block;
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-weight: 600;
   letter-spacing: 0.08em;
   margin-bottom: 6px;
@@ -538,7 +527,7 @@ async function enqueueProject() {
 .hero-logic,
 .hero-warning {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   margin: 0;
   overflow-wrap: anywhere;
@@ -548,25 +537,19 @@ async function enqueueProject() {
 }
 .build-button {
   align-items: center;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--primary, #3b82f6) 92%, white),
-    var(--primary, #2563eb)
-  );
+  background: var(--primary);
   border: 1px solid color-mix(in srgb, var(--primary, #2563eb) 70%, #0f172a);
-  border-radius: 10px;
-  box-shadow:
-    0 1px 0 color-mix(in srgb, white 18%, transparent) inset,
-    0 8px 20px color-mix(in srgb, var(--primary, #2563eb) 28%, transparent);
-  color: #fff;
+  border-radius: var(--radius-md);
+  box-shadow: none;
+  color: var(--primary-foreground);
   cursor: pointer;
   display: inline-flex;
-  gap: 10px;
+  gap: var(--space-md);
   min-height: 48px;
   margin-inline-start: auto;
   max-inline-size: 100%;
   min-inline-size: min(168px, 100%);
-  padding: 8px 14px;
+  padding: var(--space-md) var(--space-lg);
   text-align: start;
 }
 .build-button:disabled {
@@ -579,7 +562,7 @@ async function enqueueProject() {
 .build-icon {
   align-items: center;
   background: color-mix(in srgb, white 16%, transparent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   display: inline-flex;
   flex-shrink: 0;
   height: 30px;
@@ -595,24 +578,24 @@ async function enqueueProject() {
   line-height: 1.2;
 }
 .build-text strong {
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
 }
 .build-text small {
   color: color-mix(in srgb, white 72%, transparent);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .runs-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .runs-head {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
-  font-size: 11px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   justify-content: space-between;
   letter-spacing: 0.02em;
 }
@@ -621,7 +604,7 @@ async function enqueueProject() {
   border: 1px solid var(--border);
   border-radius: 999px;
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: var(--text-micro);
   min-width: 22px;
   padding: 1px 7px;
   text-align: center;
@@ -630,14 +613,14 @@ async function enqueueProject() {
   align-items: center;
   background: color-mix(in srgb, var(--surface-elevated) 55%, transparent);
   border: 1px dashed var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--subtle-foreground);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
   min-height: 96px;
-  padding: 18px 16px;
+  padding: var(--space-xl) var(--space-xl);
   text-align: center;
 }
 .empty-icon {
@@ -653,14 +636,14 @@ async function enqueueProject() {
 .empty-state p,
 .panel-note {
   color: var(--subtle-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.45;
   margin: 0;
 }
 .run-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -673,15 +656,15 @@ async function enqueueProject() {
   align-items: center;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--foreground);
   cursor: pointer;
   display: grid;
   font: inherit;
-  gap: 10px;
+  gap: var(--space-md);
   grid-template-columns: 28px 1fr auto;
   min-height: 44px;
-  padding: 8px 12px;
+  padding: var(--space-md) var(--space-lg);
   scale: none;
   text-align: start;
   transition:
@@ -729,7 +712,7 @@ async function enqueueProject() {
   min-width: 0;
 }
 .run-id {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -740,12 +723,12 @@ async function enqueueProject() {
   color: var(--muted-foreground);
   display: flex;
   flex-wrap: wrap;
-  font-size: 11px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
 }
 .status-pill {
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--text-micro);
   padding: 1px 7px;
 }
 .status-pill[data-status="finished"] {
@@ -767,7 +750,7 @@ async function enqueueProject() {
 .run-duration {
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .job-detail {
   background: color-mix(in srgb, var(--surface-elevated) 65%, #0b1220);
@@ -775,20 +758,20 @@ async function enqueueProject() {
   border-radius: 0 0 10px 10px;
   border-top: 0;
   margin: 0;
-  padding: 10px 12px 12px;
+  padding: var(--space-md) var(--space-lg) var(--space-lg);
 }
 .job-detail-head {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   justify-content: space-between;
   margin-bottom: 6px;
 }
 .stage-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -802,11 +785,11 @@ async function enqueueProject() {
   cursor: pointer;
   display: grid;
   font: inherit;
-  font-size: 11px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   grid-template-columns: 14px 1fr auto;
   min-height: 26px;
-  padding: 4px 6px;
+  padding: var(--space-xs) var(--space-sm);
   text-align: start;
   width: 100%;
 }
@@ -821,48 +804,48 @@ async function enqueueProject() {
 .stage-duration {
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: var(--text-micro);
   min-width: 48px;
   text-align: end;
 }
 .stage-log {
-  background: #0b1220;
-  border-radius: 8px;
-  color: #d7e0ea;
+  background: var(--background);
+  border-radius: var(--radius-md);
+  color: var(--foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   line-height: 1.45;
   margin: 0 0 4px 22px;
   max-height: 220px;
   overflow: auto;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
   white-space: pre-wrap;
   word-break: break-word;
 }
 .stage-error {
   color: var(--danger, #ef4444);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 8px 0 0;
   word-break: break-all;
 }
 .stage-result {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 8px 0 0;
 }
 .diagnostic {
   border-top: 1px solid var(--border);
-  padding-top: 4px;
+  padding-top: var(--space-xs);
 }
 .diagnostic-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 0 0 4px;
+  gap: var(--space-md);
+  padding: 0 0 var(--space-xs);
 }
 .enqueue-error {
   color: var(--danger, #ef4444);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
   word-break: break-all;
 }

@@ -99,26 +99,27 @@ async function initialize() {
   </FSheet>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .initialize-form {
-  padding: 24px;
+  padding: var(--space-2xl);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--space-xl);
 }
 .initialize-form h2 {
-  font-size: 18px;
+  font-size: var(--text-title);
   margin: 0;
 }
 .initialize-form p {
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.6;
   color: var(--muted-foreground);
 }
 .initialize-form label {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  font-size: 13px;
+  gap: var(--space-md);
+  font-size: var(--text-body);
 }
 .initialize-form input,
 .initialize-form textarea,
@@ -132,7 +133,7 @@ async function initialize() {
 .initialize-form button {
   cursor: pointer;
   min-height: 26px;
-  padding: 0 8px;
-  font-size: 11px;
+  padding: 0 var(--space-md);
+  font-size: var(--text-caption);
 }
 </style>

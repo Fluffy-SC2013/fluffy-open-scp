@@ -96,6 +96,7 @@ function closeOnBackdrop(): void {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .tree-anchor {
   position: relative;
   width: 100%;
@@ -110,12 +111,12 @@ function closeOnBackdrop(): void {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 13px;
-  gap: 8px;
+  font-size: var(--text-body);
+  gap: var(--space-md);
   height: 32px;
   justify-content: space-between;
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
   width: 100%;
 }
 .tree-trigger:hover {
@@ -144,7 +145,7 @@ function closeOnBackdrop(): void {
   box-shadow: 0 10px 28px rgb(0 0 0 / 35%);
   max-height: 260px;
   overflow: auto;
-  padding: 6px;
+  padding: var(--space-sm);
   position: absolute;
   top: calc(100% + 4px);
   width: 100%;
@@ -154,14 +155,14 @@ function closeOnBackdrop(): void {
   align-items: center;
   border-radius: var(--radius-sm);
   display: flex;
-  gap: 2px;
+  gap: var(--space-2xs);
 }
 .tree-row.selected .tree-item {
   color: var(--primary);
   font-weight: 600;
 }
 .tree-row.child .tree-item {
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .tree-expander {
   background: transparent;
@@ -170,7 +171,7 @@ function closeOnBackdrop(): void {
   cursor: pointer;
   display: inline-flex;
   flex: none;
-  padding: 2px;
+  padding: var(--space-2xs);
 }
 .tree-expander-spacer {
   flex: none;
@@ -184,10 +185,10 @@ function closeOnBackdrop(): void {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 13px;
-  gap: 6px;
+  font-size: var(--text-body);
+  gap: var(--space-sm);
   min-width: 0;
-  padding: 5px 8px;
+  padding: 5px var(--space-md);
   text-align: start;
   width: 100%;
 }

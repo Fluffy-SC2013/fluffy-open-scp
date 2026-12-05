@@ -456,30 +456,31 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .notes-page {
   display: grid;
-  gap: 16px;
+  gap: var(--space-xl);
 }
 .notes-head {
   align-items: flex-end;
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-lg);
   justify-content: space-between;
 }
 .notes-head h1 {
-  font-size: 18px;
+  font-size: var(--text-title);
   margin: 0 0 4px;
 }
 .notes-subtitle {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .notes-tools {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .notes-search {
   align-items: center;
@@ -488,7 +489,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   display: inline-flex;
-  gap: 6px;
+  gap: var(--space-sm);
   min-height: 30px;
   padding: 0 9px;
 }
@@ -500,7 +501,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
   border: 0;
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   outline: none;
   width: 208px;
 }
@@ -513,17 +514,17 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 30px;
-  padding: 0 12px;
+  padding: 0 var(--space-lg);
 }
 .notes-refresh:hover {
   background: var(--accent);
 }
 .notes-empty {
   color: var(--muted-foreground);
-  padding: 40px 0;
+  padding: var(--space-2xl) 0;
   text-align: center;
 }
 /* 空态占据右栏内容位（左栏页签常驻，切换入口不消失） */
@@ -532,22 +533,22 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
 }
 .rail-empty {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.6;
   margin: 0;
-  padding: 10px 6px 14px;
+  padding: var(--space-md) var(--space-sm) var(--space-lg);
 }
 
 /* ---- 主从两栏：左栏 sticky 常驻，右栏单分类，页面高度有界 ---- */
 .notes-layout {
   align-items: start;
   display: grid;
-  gap: 14px;
+  gap: var(--space-lg);
   grid-template-columns: minmax(196px, 236px) minmax(0, 1fr);
 }
 .notes-side {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   max-height: calc(100dvh - 108px);
   min-height: 0;
   position: sticky;
@@ -572,10 +573,10 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   justify-content: center;
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .mode-tabs button:hover {
   color: var(--foreground);
@@ -583,7 +584,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
 .mode-tabs button.active {
   background: var(--accent);
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 .notes-rail {
   min-height: 0;
@@ -594,26 +595,26 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: grid;
-  gap: 4px;
-  padding: 12px 14px;
+  gap: var(--space-xs);
+  padding: var(--space-lg) var(--space-lg);
 }
 .pane-head {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding-bottom: 8px;
+  gap: var(--space-md);
+  padding-bottom: var(--space-md);
 }
 .pane-chip {
   background: var(--accent);
   border-radius: 999px;
-  font-size: 12px;
-  font-weight: 650;
-  padding: 3px 12px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  padding: 3px var(--space-lg);
 }
 .pane-meta {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .pane-pkg {
   color: var(--muted-foreground);
@@ -635,7 +636,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
   margin-left: auto;
   min-height: 26px;
@@ -665,7 +666,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
   cursor: pointer;
   flex: 1;
   min-width: 0;
-  padding: 6px 10px 7px 6px;
+  padding: var(--space-sm) var(--space-md) 7px var(--space-sm);
 }
 .note-row-main:focus-visible {
   outline: 2px solid var(--primary);
@@ -674,7 +675,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
 .note-title-line {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .note-chevron {
@@ -694,7 +695,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
 }
 .note-title {
   flex: 0 1 auto;
-  font-size: 12px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -708,7 +709,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
     11px ui-monospace,
     Consolas,
     monospace;
-  padding: 1px 4px;
+  padding: 1px var(--space-xs);
 }
 .note-tgi:hover {
   background: var(--surface-hover);
@@ -717,7 +718,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
 .note-pkg {
   color: var(--muted-foreground);
   flex: none;
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -725,7 +726,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
 }
 .note-preview {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 3px 0 0 20px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -733,9 +734,9 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
 }
 .note-actions {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--space-xs);
   opacity: 0;
-  padding: 5px 8px 0 0;
+  padding: 5px var(--space-md) 0 0;
   transition: opacity 120ms ease;
 }
 .note-row:hover .note-actions,
@@ -756,7 +757,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
   cursor: pointer;
   display: inline-flex;
   min-height: 24px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
 }
 .note-actions button:hover {
   background: var(--accent);
@@ -770,16 +771,16 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
   background: var(--surface-elevated);
   border-radius: var(--radius-sm);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   line-height: 1.65;
   margin: 0;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
   white-space: pre-wrap;
   word-break: break-word;
 }
 .note-time {
   color: var(--muted-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   margin: 5px 0 0;
 }
 
@@ -792,7 +793,7 @@ function sourceTgiTextOf(item: EffectAnnotation): string {
     position: static;
   }
   .note-body {
-    padding-right: 12px;
+    padding-right: var(--space-lg);
   }
 }
 @media (prefers-reduced-motion: reduce) {

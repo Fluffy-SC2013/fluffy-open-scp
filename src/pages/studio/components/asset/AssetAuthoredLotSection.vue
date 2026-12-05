@@ -263,29 +263,30 @@ function onStageKey(event: KeyboardEvent, action: () => void) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .authored-section { flex: none; }
-.authored-cards { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.authored-cards { display: grid; gap: var(--space-md); grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .lot-card { border: 1px solid var(--border); border-radius: var(--radius-sm); display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 5px; }
 .authored-stage { background: #10192b; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; display: flex; flex-direction: column; height: 118px; overflow: hidden; position: relative; }
 .authored-stage:hover, .authored-stage:focus-visible { border-color: var(--primary); outline: none; }
 .authored-preview { pointer-events: none; }
-.draw-stage { align-items: center; color: var(--muted-foreground); gap: 4px; justify-content: center; text-align: center; }
-.draw-stage strong { color: var(--foreground); font-size: 12px; }
-.draw-stage span { font-size: 10px; padding: 0 6px; }
+.draw-stage { align-items: center; color: var(--muted-foreground); gap: var(--space-xs); justify-content: center; text-align: center; }
+.draw-stage strong { color: var(--foreground); font-size: var(--text-caption); }
+.draw-stage span { font-size: var(--text-micro); padding: 0 var(--space-sm); }
 .draw-stage:hover { color: var(--primary); }
-.bound-tag { align-items: center; background: color-mix(in srgb, var(--success) 85%, black); border-radius: 999px; color: white; display: inline-flex; font-size: 10px; gap: 3px; padding: 1px 7px; position: absolute; right: 5px; top: 5px; z-index: 1; }
+.bound-tag { align-items: center; background: color-mix(in srgb, var(--success) 85%, black); border-radius: 999px; color: white; display: inline-flex; font-size: var(--text-micro); gap: 3px; padding: 1px 7px; position: absolute; right: 5px; top: 5px; z-index: 1; }
 .lot-card-meta { align-items: center; display: flex; gap: 5px; }
-.lot-card-name { color: var(--foreground); flex: 1; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lot-card-size { color: var(--muted-foreground); flex: none; font-size: 10px; font-variant-numeric: tabular-nums; }
-.lot-apply { align-items: center; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--foreground); cursor: pointer; display: inline-flex; flex: none; font: inherit; font-size: 10px; gap: 3px; min-height: 22px; padding: 0 6px; white-space: nowrap; }
+.lot-card-name { color: var(--foreground); flex: 1; font-size: var(--text-micro); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lot-card-size { color: var(--muted-foreground); flex: none; font-size: var(--text-micro); font-variant-numeric: tabular-nums; }
+.lot-apply { align-items: center; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--foreground); cursor: pointer; display: inline-flex; flex: none; font: inherit; font-size: var(--text-micro); gap: 3px; min-height: 22px; padding: 0 var(--space-sm); white-space: nowrap; }
 .lot-apply:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
 .lot-apply:disabled { cursor: not-allowed; opacity: 0.5; }
 .lot-apply.applied { border-color: var(--success); color: var(--success); }
 .sheet-body { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.sheet-head { align-items: center; border-bottom: 1px solid var(--border); display: flex; flex: none; gap: 12px; padding: 8px 16px; }
-.sheet-head strong { font-size: 13px; }
-.sheet-error { color: var(--danger); flex: 1; font-size: 11px; margin: 0; overflow-wrap: anywhere; }
-.sheet-close { align-items: center; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--foreground); cursor: pointer; display: inline-flex; font: inherit; font-size: 12px; gap: 5px; margin-left: auto; padding: 5px 10px; }
+.sheet-head { align-items: center; border-bottom: 1px solid var(--border); display: flex; flex: none; gap: var(--space-lg); padding: var(--space-md) var(--space-xl); }
+.sheet-head strong { font-size: var(--text-body); }
+.sheet-error { color: var(--danger); flex: 1; font-size: var(--text-caption); margin: 0; overflow-wrap: anywhere; }
+.sheet-close { align-items: center; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--foreground); cursor: pointer; display: inline-flex; font: inherit; font-size: var(--text-caption); gap: 5px; margin-left: auto; padding: 5px var(--space-md); }
 .sheet-close:disabled { opacity: 0.6; }
 .sheet-editor { flex: 1; min-height: 0; }
 </style>

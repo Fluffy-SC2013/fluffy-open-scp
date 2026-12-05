@@ -119,6 +119,7 @@ const TABS: { id: TabId; icon: string; label: string }[] = [
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .inspector {
   border-left: 1px solid var(--border);
   display: flex;
@@ -131,8 +132,8 @@ const TABS: { id: TabId; icon: string; label: string }[] = [
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  gap: 2px;
-  padding: 0 8px;
+  gap: var(--space-2xs);
+  padding: 0 var(--space-md);
 }
 .inspector-tab {
   align-items: center;
@@ -143,9 +144,9 @@ const TABS: { id: TabId; icon: string; label: string }[] = [
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
-  padding: 8px 10px 7px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-md) 7px;
   white-space: nowrap;
 }
 .inspector-tab:hover {

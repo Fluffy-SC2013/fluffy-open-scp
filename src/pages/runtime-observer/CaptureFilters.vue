@@ -155,6 +155,7 @@ function chooseCategory(value: string) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .filters {
   display: grid;
   gap: 5px;
@@ -169,17 +170,17 @@ function chooseCategory(value: string) {
 .filter-row > span {
   min-inline-size: 7em;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .filter-row > button {
-  padding: 4px 8px;
+  padding: var(--space-xs) var(--space-md);
   min-block-size: 26px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .filter-row > button[aria-pressed="true"] {
   border-color: var(--accent);
@@ -193,7 +194,7 @@ function chooseCategory(value: string) {
 }
 p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 

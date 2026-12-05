@@ -58,10 +58,11 @@ watch([() => props.source, retry], async ([source], _, onCleanup) => {
 </template>
 
 <style scoped>
-.count-limits { border-top: 1px solid var(--border); padding-top: 16px; display: grid; gap: 10px; }
-h3 { font-size: 12px; font-weight: 600; margin: 0; }
-label { display: grid; gap: 6px; font-size: 12px; }
-input { width: 100%; padding: 8px 10px; color: var(--foreground); background: var(--background); border: 1px solid var(--border); border-radius: var(--radius-md); }
-p { margin: 0; color: var(--muted-foreground); font-size: 11px; line-height: 1.5; }
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+.count-limits { border-top: 1px solid var(--border); padding-top: var(--space-xl); display: grid; gap: var(--space-md); }
+h3 { font-size: var(--text-caption); font-weight: 600; margin: 0; }
+label { display: grid; gap: var(--space-sm); font-size: var(--text-caption); }
+input { width: 100%; padding: var(--space-md) var(--space-md); color: var(--foreground); background: var(--background); border: 1px solid var(--border); border-radius: var(--radius-md); }
+p { margin: 0; color: var(--muted-foreground); font-size: var(--text-caption); line-height: 1.5; }
 input[aria-invalid="true"] { border-color: var(--destructive); }
 </style>

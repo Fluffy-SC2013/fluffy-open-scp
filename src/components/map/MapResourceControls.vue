@@ -68,7 +68,7 @@ const { t } = useI18n();
 <style scoped>
 .resource-controls {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .resource-switches {
@@ -78,13 +78,13 @@ const { t } = useI18n();
   gap: 3px;
 }
 .resource-label {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   margin-inline-end: 8px;
 }
 .resource-switch {
   min-height: 24px;
-  padding-inline: 6px;
+  padding-inline: var(--space-sm);
   font-weight: 500;
 }
 .resource-switch[aria-pressed="true"] {
@@ -96,9 +96,9 @@ const { t } = useI18n();
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-md);
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 .resource-ramp {
@@ -109,7 +109,7 @@ const { t } = useI18n();
 .opacity {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   margin-inline-start: 12px;
 }
 .opacity-slider {

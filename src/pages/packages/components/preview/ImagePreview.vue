@@ -153,9 +153,10 @@ function onKeydown(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .image-preview {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .image-toolbar {
@@ -174,7 +175,7 @@ function onKeydown(event: KeyboardEvent) {
   color: var(--foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   min-height: 28px;
   min-width: 28px;
   padding: 0 7px;
@@ -190,7 +191,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 .image-toolbar span {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   min-width: 42px;
   text-align: center;
 }
@@ -203,10 +204,10 @@ function onKeydown(event: KeyboardEvent) {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
   min-height: 28px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .format-trigger:focus-visible {
   outline: 2px solid var(--primary);
@@ -245,6 +246,6 @@ function onKeydown(event: KeyboardEvent) {
 }
 .image-meta {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 </style>

@@ -92,6 +92,7 @@ watch(
   </SidebarMenuSubItem>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .element-row {
   display: flex;
   align-items: center;
@@ -101,12 +102,12 @@ watch(
   white-space: nowrap;
   text-align: left;
   font-family: var(--font-mono, monospace);
-  font-size: 12px;
+  font-size: var(--text-caption);
   border-radius: 3px;
   color: var(--foreground);
   min-height: 28px;
-  padding: 3px 6px;
-  gap: 2px;
+  padding: 3px var(--space-sm);
+  gap: var(--space-2xs);
 }
 .element-row:focus-visible {
   outline: 2px solid var(--ring);
