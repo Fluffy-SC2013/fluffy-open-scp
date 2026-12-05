@@ -1,6 +1,6 @@
 //! One manifest-driven installation path for native resources and save families.
 use crate::{
-    Backup, InstallPlan, backup, check_file, digest, error, install_name, prepare, transaction,
+    Backup, InstallPlan, backup, check_file, digest, error, native_install_name, prepare, transaction,
 };
 use scmod::{
     Limits, OperationContext,
@@ -303,12 +303,7 @@ pub fn prepare_archive(
     let mut native = Vec::new();
     for file in manifest.files.iter().filter(|f| f.target != Target::None) {
         let destination = match file.target {
-            Target::GameData => game.join(install_name(
-                file.sha256.as_str(),
-                file.naming_policy
-                    .as_deref()
-                    .ok_or("Missing naming policy")?,
-            )?),
+            Target::GameData => game.join(native_install_name(file, &manifest.extensions)?),
             Target::SaveFamily => {
                 let family = file.family_id.as_ref().ok_or("Missing save family")?;
                 let prefix = format!("payload/saves/{family}/");

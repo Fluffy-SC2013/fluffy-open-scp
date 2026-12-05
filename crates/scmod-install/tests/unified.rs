@@ -355,3 +355,30 @@ fn native_update_archives_only_its_owned_previous_version_and_rolls_back_as_one_
     ));
     assert!(targets.game_data.parent().unwrap().join("test-archive").is_dir());
 }
+#[test]
+fn filter_priority_survives_archive_install_and_migrates_legacy_name_with_rollback() {
+    let root = root();
+    let targets = Targets { game_data: root.join("game/SimCityData"), saves: root.join("saves"), updates: BTreeMap::new() };
+    fs::create_dir_all(&targets.game_data).unwrap();fs::create_dir(&targets.saves).unwrap();
+    let (mut manifest, mut sources) = fixture("mixed", true, false);
+    let staging = root.join("staging");
+    let path = archive(&root, &manifest, &mut sources);
+    let old = prepare_archive(&path, &targets, &staging, &Default::default(), &Default::default()).unwrap();
+    install_archive(&old, &staging, |_| Ok(())).unwrap();
+    let previous = old.files[0].destination.clone();
+    assert!(previous.file_name().unwrap().to_string_lossy().starts_with("OpenSCP_"));
+    manifest.extensions.insert("org.openscp.picture-filters".into(), serde_json::json!({"version":1}));
+    for policy in ["content-addressed", "openscp.picture-filter-priority-v1"] {
+        manifest.files[0].naming_policy = Some(policy.into());
+        let path = archive(&root, &manifest, &mut sources);
+        let plan = prepare_archive(&path, &targets, &staging, &Default::default(), &Default::default()).unwrap();
+        assert!(plan.files[0].destination.file_name().unwrap().to_string_lossy().starts_with("000_0_PictureFilters_"));
+        let failed: std::result::Result<(), String> = install_archive(&plan, &staging, |_| Err("inventory failure".into()));
+        assert!(failed.is_err());assert!(previous.is_file());assert!(!plan.files[0].destination.exists());
+    }
+    let path = archive(&root, &manifest, &mut sources);
+    let plan = prepare_archive(&path, &targets, &staging, &Default::default(), &Default::default()).unwrap();
+    install_archive(&plan, &staging, |_| Ok(())).unwrap();
+    assert!(!previous.exists());
+    assert_eq!(fs::read(&plan.files[0].destination).unwrap(), sources.0[&plan.files[0].archive_path]);
+}

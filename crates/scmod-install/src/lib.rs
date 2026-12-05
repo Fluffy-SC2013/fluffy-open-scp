@@ -85,8 +85,16 @@ pub fn install_name(digest: &str, policy: &str) -> Result<String, String> {
     match policy {
         "content-addressed" => Ok(format!("OpenSCP_{digest}.package")),
         "openscp.map-resource-priority-v1" => Ok(format!("000_0_Map_OpenSCP_{digest}.package")),
+        "openscp.picture-filter-priority-v1" => Ok(format!("000_0_PictureFilters_OpenSCP_{digest}.package")),
         _ => Err(format!("Unsupported installation naming policy: {policy}")),
     }
+}
+/// Preserve the load-order contract in every host, including archives authored
+/// before filters declared their own naming policy.
+pub fn native_install_name(file: &scmod::manifest::FileEntry, extensions: &std::collections::BTreeMap<String, Value>) -> Result<String, String> {
+    let policy = file.naming_policy.as_deref().ok_or("Missing naming policy")?;
+    let legacy_filter = policy == "content-addressed" && extensions.get("org.openscp.picture-filters").is_some_and(|v| v["version"] == 1);
+    install_name(file.sha256.as_str(), if legacy_filter { "openscp.picture-filter-priority-v1" } else { policy })
 }
 struct Backup {
     path: PathBuf,
