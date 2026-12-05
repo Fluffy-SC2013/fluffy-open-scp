@@ -332,3 +332,19 @@ TShark 在同一 TCP 流恢复 `GET /fixture/state` 与 HTTP 200。该对照验�
 旧 TLS 配置只存在于本回环测试进程。消息内容来自静态契约构造，尚未观察正版 WebSocket
 应用帧，也没有验证长帧、分片消息、会话绑定或断线补拉。后续真实样本应沿用同一验证顺序，
 先核对流、升级与方向，再把完整应用负载交给 SDK。
+
+### P0 进城读链的两类下载与两类订阅
+
+重新交叉核对旧开发版反编译源码。以下是控制流证据，零售客户端的请求与 WS 帧仍需实测。
+
+| 阶段 | 静态证据 | 对首个服务端夹具的影响 |
+| --- | --- | --- |
+| 下载分支 | `GB/cManagedGame/DownloadStart.c:29–56` 中，自有城市走 `LoadBox`，自有且 full 模式时传 active；非自有城市走 `LoadBoxState` | 至少记录自有活跃城和非自有城两个案例，仅有 `/state` 实样不能充当已证实的完整加载响应 |
+| HTTP 路由 | `anonymous/cDownloadGameTransaction/CreateRequest.c:58–82` 依据 `mbStateFileOnly` 选择 `box/<id>` 或 `box/<id>/state`，active 分支附加 `?active=true` | 分开行记录请求和响应，尤其要补 `box/<id>?active=true` 的媒体类型、正文边界和增量组成 |
+| 新区域订阅 | `SC/cGameAppMode/LoadBoxesFromRegionInfo.c:520–522` 用区域 `mRegionBoxID` 排队 `BoxUpdatesRegister`，再结束 group-load 注册。`GB/BoxUpdatesRegister.c:24–39` 注册 `600→601`；`GB/BoxUpdatesUnregister.c:20–33` 注册 `602→603` | 增加区域级订阅取证。应用层排队顺序不能当作网络到达顺序。现有 SDK 对这四个 ID 仍走 `Unknown` |
+| 城市增量订阅 | `GB/cManagedGame/OnEndLoad.c:28–46` 在加载成功分支调用 `DeltaStart`；`DeltaStart.c:20–27` 要求 full、owned、未开始 delta，以 `mServerBoxID` 注册 `400→401`。`GB/cGameManager/SwapGameHandling.c:80–87` 还有切换游戏处理路径 | 对自有活跃城市观察 `400`，同时记录加载、切换和重连的触发点。不把它设为只读或非自有城市的通用前置条件 |
+
+共用订阅基类 `anonymous/cNetWebSocketSubscribeBoxTransactionBase/Create.c:21–24`
+写消息 ID 和 Box ID，`HandleResponse.c:20–23` 读取 8-bit 与 64-bit 字段。仍需补齐
+区域订阅派生类与这些槽位的绑定证据，以及零售应用帧，才能把这些宽度和字段含义写成
+`600–603` 的 SDK 公共契约。占用／权限判断也不能从 `mOwned` 推出服务端完整规则。
