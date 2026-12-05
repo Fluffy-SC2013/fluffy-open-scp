@@ -31,3 +31,11 @@
 @media(width < 480px) { .ecosystem-hero { width: calc(100% - 24px); }.ecosystem-kicker { font-size: 8px; }.stack-scene { height: 300px; }.stack-label { padding: 5px 6px; }.stack-wire { display: none; }.stack-label-0 { top: 8%; }.stack-label-1 { top: 32%; }.stack-label-2 { top: 57%; }.stack-label-3 { top: 79%; }.stack-detail { min-height: 125px; }.ecosystem-hero h1 { font-size: 34px; }.ecosystem-intro { font-size: 13px; } }
 }
 @layer components { @media(width < 480px) { .ecosystem-hero h1 { font-size: clamp(26px, 8vw, 34px); } .header-inner { gap: 8px; } .brand img { width: 32px; height: 32px; } .header-actions { gap: 2px; } } }
+@layer components {
+  .product-layout { grid-template-columns: 150px minmax(0, 920px); gap: 56px; }
+  .product-layout .doc-toc { display: none; }
+  .product-layout .prose h1 { font-size: clamp(30px, 3.3vw, 48px); letter-spacing: -.05em; }
+  .product-layout .prose h2 { margin-top: 64px; }
+  .product-layout .prose img { height: auto; display: block; margin-block: 28px 48px; }
+  @media(width < 800px) { .product-layout { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+}

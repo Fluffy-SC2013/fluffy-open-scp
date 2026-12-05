@@ -1,39 +1,64 @@
 ---
-title: About OpenSCP
-description: An open-source asset browser and modding toolchain for SimCity (2013).
+title: OpenSCP · Full-stack asset development
+description: "A workspace for SimCity (2013) creators: connect resource inspection, project management, scene editing and build records."
+product: true
 ---
-# A window into the other side of the city.
+<script setup>
+import { withBase } from "vitepress"
+</script>
 
-OpenSCP is an open-source **SimCity (2013)** `.package` asset browser and modding toolchain. Starting as a modern rewrite of SimCityPak, it connects asset parsing, visual editing, mod building and engine research.
+# OpenSCP · Full-stack asset development
 
-Use it to inspect game resources, preview models and materials, edit properties and text, and export assets to other creative tools.
+A workspace for SimCity (2013) creators: connect resource inspection, project management, scene editing and build records.
 
-## Why OpenSCP exists
+<img :src="withBase('/images/openscp/dashboard/en.png')" alt="OpenSCP dashboard">
 
-A building's appearance is spread across models, textures, property lists, decals and runtime rules. OpenSCP brings those clues into a single workbench so their relationships can be read, checked and reused.
+## Project management. Give every creation a home.
 
-The project uses **Rust + Tauri 2 + Vue 3**. Parsers are independent Rust crates with no dependency on the desktop interface. The workbench reads game files you provide on your own machine.
+Organize projects, groups and status in the development workbench. Keep building, map and resource development in a clear project structure before working on individual assets.
 
-## Three connected directions
+<img :src="withBase('/images/openscp/mod-studio/en.png')" alt="Project management. Give every creation a home." loading="lazy">
 
-| Direction | Focus |
-| --- | --- |
-| Reliable format foundations | DBPF containers, RefPack decompression, RW4 models and textures, Property lists |
-| A practical asset workbench | Resource trees, TGI filters, model and map previews, text and Raster editing |
-| Reusable mod workflows | Overlay exports, override detection and planned declarative builds |
+## Develop. Work directly in the scene.
 
-Implemented features and future goals are separated on the [development page](./development). Screenshots show the application in development; actual behavior depends on the installed version.
+Project files, a 3D scene and the component tree share one workspace. Inspect dimensions, lots, lights, props and paths, then select components to examine their properties and coordinates.
 
-## Research alongside tools
+<img :src="withBase('/images/openscp/mod-studio/mod-develop-tab/en.png')" alt="Develop. Work directly in the scene." loading="lazy">
 
-The [research archive](./research/) explains asset formats and rendering mechanisms. Each article should state its evidence, validation method and limits so mod authors and researchers can check the conclusions.
+## Actions. Follow the build through every stage.
 
-The first website articles are bilingual summaries of existing project documentation, not a complete account of every engine behavior.
+Build from the saved project and inspect compilation, resource identity, scene configuration, behavior binding, material checks and package writing. Task status and individual steps help trace where a problem occurred.
 
-## Open source and credits
+<img :src="withBase('/images/openscp/mod-studio/openscp-actions/en.png')" alt="Actions. Follow the build through every stage." loading="lazy">
 
-OpenSCP is MIT licensed. Thanks to the original authors of [SimCityPak](https://github.com/altinctrl/SimCityPak) and the contributors to vgmstream, FFmpeg and other open-source tools.
+## Source inspection. Read the game resources.
 
-This is an independent community project, unaffiliated with EA / Maxis. SimCity and related game assets belong to their respective rights holders.
+Browse resources inside .package files and locate content by type and TGI. Read resource fields with the property viewer to ground your asset development in the source data.
 
-[Get started](./guide/getting-started) · [View source](https://github.com/FluffyChi-Xing/fluffy-open-scp)
+<img :src="withBase('/images/openscp/source-viewer/en.png')" alt="Source inspection. Read the game resources." loading="lazy">
+
+## Property inspection. Look inside each field.
+
+Inspect Property data in its resource context, making the configuration behind models, materials and game behavior easier to read and check.
+
+<img :src="withBase('/images/openscp/source-viewer/property-viewer/en.png')" alt="Property inspection. Look inside each field." loading="lazy">
+
+## Map viewer. From a region to its city lots.
+
+Explore terrain, city boundaries, roads and resource layers in a 3D region view. Select a city lot to inspect dimensions, coordinates and resource information.
+
+<img :src="withBase('/images/openscp/map-viewer/en.png')" alt="Map viewer. From a region to its city lots." loading="lazy">
+
+## Raster painting. Work on the ground details.
+
+Use a dedicated painting workspace for Raster data, bringing surface and mask details into a visual editing workflow.
+
+<img :src="withBase('/images/openscp/raster-editor/en.png')" alt="Raster painting. Work on the ground details." loading="lazy">
+
+## Part of OpenSCP +
+
+OpenSCP serves asset creators; [Dawn](./dawn) brings game and content management to players. Rust supports the infrastructure. The Node SDK and plugin extensions remain planned directions.
+
+The desktop application uses Rust, Tauri 2 and Vue 3. These screenshots show development interfaces, not a claim that every feature combination has passed in-game verification.
+
+[Get started](./guide/getting-started) · [Explore the research](./research/) · [View source](https://github.com/FluffyChi-Xing/fluffy-open-scp)

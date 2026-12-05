@@ -69,13 +69,13 @@ test('workbench tabs support pointer and keyboard navigation', async ({ page }) 
   await expect(page.getByRole('tab', { name: 'Asset browser' })).toBeVisible()
   await expect(page.locator('h1')).toContainText('A SimCity (2013)')
   await expect(page.getByRole('link', { name: 'Join our Discord' })).toHaveAttribute('href', 'https://discord.gg/VuRDH8px2')
-  await page.getByRole('tab', { name: 'Models & materials' }).click()
+  await page.getByRole('tab', { name: 'Scene & components' }).click()
   await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/en-US/rendering.png')
   await page.getByRole('tab', { name: 'Asset browser' }).press('End')
   await expect(page.getByRole('tab', { name: 'Resource overview' })).toBeFocused()
   await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/en-US/resource-overview.png')
   await page.getByRole('link', { name: '切换为简体中文' }).click()
-  await page.getByRole('tab', { name: '模型与材质' }).click()
+  await page.getByRole('tab', { name: '场景与组件' }).click()
   await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/zh-CN/rendering.png')
   await page.getByRole('tab', { name: '资源总览' }).click()
   await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/zh-CN/resource-overview.png')
@@ -102,7 +102,7 @@ test('mobile navigation and layout', async ({ page }) => {
 })
 
 test('all pages, local links and images resolve', async ({ page, request }) => {
-  const paths = ['', 'about', 'guide/getting-started', 'guide/workbench', 'development', 'research/', 'research/glassbox', 'research/decals', 'research/formats']
+  const paths = ['', 'about', 'dawn', 'guide/getting-started', 'guide/workbench', 'development', 'research/', 'research/glassbox', 'research/decals', 'research/formats']
   const targets = new Set<string>()
   for (const locale of ['', 'en/']) {
     for (const path of paths) {
@@ -144,4 +144,27 @@ test('desktop visual review and reduced motion', async ({ page }) => {
   await page.getByRole('link', { name: 'Switch to English' }).click()
   await page.getByRole('button', { name: /Community/ }).click()
   await expect(page.locator('.stack-detail')).toContainText('Simoder')
+})
+
+test('product pages link from home, switch language and fit mobile', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: '探索 Dawn' }).click()
+  await expect(page).toHaveURL(/\/dawn$/)
+  await expect(page.locator('h1')).toContainText('Dawn')
+  await expect(page.locator('.prose')).toContainText('实际部署尚未开放')
+  await expect(page.locator('.prose img')).toHaveCount(4)
+  await page.getByRole('link', { name: 'Switch to English' }).click()
+  await expect(page).toHaveURL(/\/en\/dawn$/)
+  await expect(page.locator('.prose img').first()).toHaveAttribute('src', '/images/dawn/dashboard/en.png')
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.screenshot({ path: '../tmp/product-pages-20261205/dawn-en.png', fullPage: true })
+  for (const path of ['/about', '/en/about', '/dawn', '/en/dawn']) {
+    await page.goto(path)
+    await page.locator('img').evaluateAll(images => images.forEach(img => { (img as HTMLImageElement).loading = 'eager' }))
+    await expect.poll(() => page.locator('img').evaluateAll(images => images.every(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0))).toBe(true)
+    if (path === '/about') await page.screenshot({ path: '../tmp/product-pages-20261205/openscp-zh.png', fullPage: true })
+    await page.setViewportSize({ width: 320, height: 740 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.screenshot({ path: `../tmp/product-pages-20261205/${path.replaceAll('/', '-')}-mobile.png`, fullPage: true })
+  }
 })
