@@ -53,7 +53,7 @@ watch(
   { immediate: true },
 );
 const showCapture = computed(() =>
-  projectKind.value !== undefined && !["road", "camera"].includes(projectKind.value),
+  projectKind.value !== undefined && !["road", "camera", "picture_filter"].includes(projectKind.value),
 );
 const supportedPowerProject = ref<string>();
 const powerRevision = ref(0);
@@ -246,6 +246,7 @@ watch(
             :project="project.folderPath"
             :road="projectKind === 'road'"
             :camera="projectKind === 'camera'"
+            :picture-filter="projectKind === 'picture_filter'"
           />
         </section>
 

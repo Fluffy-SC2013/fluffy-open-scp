@@ -36,6 +36,7 @@ export const flowZh = {
   assets: "Assets Mod",
   vanilla_variant: "原版变体",
   camera: "摄像机",
+  picture_filter: "画面滤镜",
   map_resources: "地图资源编辑",
   variant: {
     title: "菜单名称",
@@ -281,6 +282,7 @@ export const flowEn = {
   assets: "Assets Mod",
   vanilla_variant: "Vanilla Variant",
   camera: "Camera",
+  picture_filter: "Picture filters",
   map_resources: "Map Resources",
   variant: {
     title: "Menu name",

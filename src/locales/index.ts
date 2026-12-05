@@ -1,3 +1,4 @@
+import { filterStudioZh, filterStudioEn } from "./picture-filter";
 import { feedbackZh, feedbackEn } from "./feedback";
 import { mapEditorZh, mapEditorEn } from "./map-editor";
 import { distributionZh, distributionEn } from "./distribution";
@@ -24,6 +25,7 @@ import { spawnerPanelZh, spawnerPanelEn } from './spawner-panel';
 const messages = {
   "zh-CN": {
     githubFeedback: feedbackZh,
+    filterStudio: filterStudioZh,
     interface: { expand: "展开", collapse: "收起", selectAll: "全选" },
     devtool: devtoolZh,
     mechanisms: mechanismsZh,
@@ -2948,6 +2950,7 @@ const messages = {
   },
   "en-US": {
     githubFeedback: feedbackEn,
+    filterStudio: filterStudioEn,
     interface: { expand: "Expand", collapse: "Collapse", selectAll: "Select all" },
     devtool: devtoolEn,
     mechanisms: mechanismsEn,

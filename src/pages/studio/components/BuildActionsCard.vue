@@ -98,6 +98,7 @@ watch(lastProjectRoot, pickDefault);
       v-else-if="selectedRoot"
       :project="selectedRoot"
       :camera="selectedKind === 'camera'"
+      :picture-filter="selectedKind === 'picture_filter'"
       :road="selectedKind === 'road'"
       :focus-job-id="selectedRoot === lastProjectRoot ? lastJobId : null"
     />

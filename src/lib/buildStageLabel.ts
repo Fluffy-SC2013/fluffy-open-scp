@@ -7,6 +7,7 @@ export function buildStageLabel(stage: string, t: Translate): string {
   if (Object.prototype.hasOwnProperty.call(buildStagesEn, stage) && stage !== 'unknown') {
     return t(`buildStages.${stage}`);
   }
+  if (stage === 'filter::package') return t('filterStudio.compileStage');
   if (stage === 'camera::package') return t('studio.camera.compileStage');
   if (stage === 'road::compile') return t('roadAsset.compileStage');
   if (stage.startsWith('map_resources::')) return t(`mapResources.${stage.split('::')[1]}`);

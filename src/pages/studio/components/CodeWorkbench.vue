@@ -38,6 +38,7 @@ import FlowInitializeSheet from './mod-flow/FlowInitializeSheet.vue';
 import { isEngineManifest } from './mod-flow/contracts';
 import StandardModEditorPanel from './StandardModEditorPanel.vue';
 import CameraWorkbench from "./camera/CameraWorkbench.vue";
+import FilterWorkbench from "./filters/FilterWorkbench.vue";
 import RoadAssetWorkbench from "./road/RoadAssetWorkbench.vue";
 import MapProjectWorkbench from "./map-editor/MapProjectWorkbench.vue";
 import MapResourceWorkbench from "./map-resources/MapResourceWorkbench.vue";
@@ -135,6 +136,7 @@ const standardModKind = computed(() => {
  * Flow 项目仍使用独立的构建/部署按钮。
  */
 const buildBusy = ref(false);
+const filterWorkbench = ref<InstanceType<typeof FilterWorkbench> | null>(null);
 const cameraWorkbench = ref<InstanceType<typeof CameraWorkbench> | null>(null);
 const roadWorkbench = ref<InstanceType<typeof RoadAssetWorkbench> | null>(null);
 const mapResourceWorkbench = ref<InstanceType<typeof MapResourceWorkbench> | null>(null);
@@ -147,6 +149,7 @@ async function buildM1InBackground(): Promise<boolean> {
   if (!root || buildBusy.value) return false;
   buildBusy.value = true;
   try {
+    if (isFilterProject.value && !(await filterWorkbench.value?.save())) return false;
     if (isCameraProject.value && !(await cameraWorkbench.value?.save())) return false;
     if (isRoadProject.value && !(await roadWorkbench.value?.save())) return false;
     if (isRoadProject.value) {
@@ -194,6 +197,7 @@ async function buildM1InBackground(): Promise<boolean> {
   }
 }
 
+const isFilterProject = computed(() => standardModKind.value === "picture_filter");
 const isCameraProject = computed(() => standardModKind.value === "camera");
 const isRoadProject = computed(() => engineEnabled.value && standardModKind.value === "road");
 const isMapResourceProject = computed(() => standardModKind.value === "map_resources");
@@ -223,7 +227,7 @@ async function initializeVanillaVariant(source: { gameData: string; scripts: str
 const isMapEditorProject = computed(() => standardModKind.value === "map" && (!engineEnabled.value || projectManifest.value.workflow === "half-coast" || Boolean(projectManifest.value.map_editor)));
 const projectBuildAvailable = computed(
   () => manifestReady.value
-    && (standardModKind.value === "assets" || isCameraProject.value || isMapEditorProject.value || isRoadProject.value || isMapResourceProject.value || (isVanillaVariant.value && variantSource.value))
+    && (standardModKind.value === "assets" || isFilterProject.value || isCameraProject.value || isMapEditorProject.value || isRoadProject.value || isMapResourceProject.value || (isVanillaVariant.value && variantSource.value))
     && Boolean(props.project.folderPath),
 );
 
@@ -542,11 +546,11 @@ watch(
           {{ t(buildBusy ? 'studio.assetWorkbench.buildEnqueueing' : 'flow.build') }}
         </button>
         <ScmodInstallButton :project="project.relPath" :building="buildBusy || deployBusy" />
-        <button v-if="engineEnabled && !isMapEditorProject && !isRoadProject && !isVanillaVariant && !isMapResourceProject && !isCameraProject" class="refresh-button deploy-button" :disabled="!engineReady || deployBusy" :title="t('flow.buildDeployTitle')" @click="buildDeployAndLaunch">
+        <button v-if="engineEnabled && !isMapEditorProject && !isRoadProject && !isVanillaVariant && !isMapResourceProject && !isCameraProject && !isFilterProject" class="refresh-button deploy-button" :disabled="!engineReady || deployBusy" :title="t('flow.buildDeployTitle')" @click="buildDeployAndLaunch">
           <FIcon :name="deployBusy ? 'Loader2' : 'Play'" :size="13" aria-label="" />
           {{ t(deployBusy ? 'flow.buildDeploying' : 'flow.buildDeploy') }}
         </button>
-        <button v-else-if="manifestReady && !engineEnabled && !isVanillaVariant && !isCameraProject" class="refresh-button" :disabled="loading || !tree" @click="initializeOpen = true">{{ t('flow.initialize') }}</button>
+        <button v-else-if="manifestReady && !engineEnabled && !isVanillaVariant && !isCameraProject && !isFilterProject" class="refresh-button" :disabled="loading || !tree" @click="initializeOpen = true">{{ t('flow.initialize') }}</button>
         <span v-if="tree" class="tree-stats">
           {{
             $t("studio.code.stats", {
@@ -608,6 +612,8 @@ watch(
       :variant-source="variantSource"
       class="asset-workbench-host"
     />
+
+    <FilterWorkbench v-else-if="isFilterProject" ref="filterWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" />
 
     <CameraWorkbench v-else-if="isCameraProject" ref="cameraWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" />
 

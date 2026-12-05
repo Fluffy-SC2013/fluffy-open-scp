@@ -58,6 +58,9 @@ fn publish(
             "build_ids":["openscp-local-development"],"required_products":["base"]},"requires":requirements},
         "files":artifacts.files,"save_families":artifacts.families});
     spec["extensions"] = json!({});
+    if result.scope == "picture_filter" {
+        spec["extensions"]["org.openscp.picture-filters"] = crate::picture_filter::publication(root).map_err(error)?;
+    }
     if !map_cities.is_empty() {
         spec["extensions"][map_runtime::EXTENSION] = json!(map_cities);
     }

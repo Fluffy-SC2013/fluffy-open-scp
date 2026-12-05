@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn picture_filter_install_preserves_exact_imported_menu_and_rejects_changed_or_unrelated_overlays(){
+    use crate::picture_filter::{self,tests::Fixture};
+    let fixture=Fixture::new();let saved=fixture.saved();let raw=picture_filter::project_schema(&fixture.0).unwrap().unwrap();let(tx,_)=std::sync::mpsc::channel();let result=picture_filter::build(&fixture.0,&raw,tx).unwrap();finalize(&fixture.0,&result).unwrap();let release=latest(&fixture.0).unwrap().unwrap();
+    let source=dbpf::Package::open(fixture.0.join(saved["document"]["source"]["bundle"].as_str().unwrap())).unwrap();let menu_id=dbpf::ResourceId{type_id:0x67771F5C,group:0x40464200,instance:0x696447EA};let menu=source.read(source.entry(menu_id).unwrap()).unwrap();
+    let target=fixture.0.join("SimCityData");fs::create_dir(&target).unwrap();let old=target.join("000_LauncherTweak.package");let dummy=dbpf::ResourceId{type_id:0x67771F5C,group:0x40464200,instance:0xABCD};let bytes=dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(menu_id,menu.clone()),dbpf::OverlayEntry::new(dummy,b"unrelated feature".to_vec())]).unwrap();fs::write(&old,&bytes).unwrap();
+    let installed=install::install_archive(&fixture.0,&target,&fixture.0.join(&release.path),&release.sha256,None,|_,_|Ok(())).unwrap();assert_eq!(fs::read(&old).unwrap(),bytes);let paths=installed["installed"].as_array().unwrap();assert_eq!(paths.len(),1);assert!(Path::new(paths[0].as_str().unwrap()).file_name().unwrap().to_string_lossy().starts_with("000_0_PictureFilters_"));
+    let mut changed=menu;changed.extend_from_slice(b"/*another edit*/");fs::write(&old,dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(menu_id,changed)]).unwrap()).unwrap();assert!(install::install_archive(&fixture.0,&target,&fixture.0.join(&release.path),&release.sha256,None,|_,_|Ok(())).unwrap_err().message.contains("unmanaged_package_overlap"));
+}
+
+#[test]
 fn sdk_panel_compiler_preserves_the_frozen_editor_runtime_bytes_for_real_stock(){
     let Some(source)=std::env::var_os("OPENSCP_MAP_SOURCE_DIR").map(PathBuf::from)else{return};
     let package=dbpf::Package::open(source.join("SimCity_Game.package")).unwrap();

@@ -109,7 +109,7 @@ pub(super) fn collect(
         match result.scope {
             "road" => "road",
             // Camera tuning uses the existing generic distribution kind.
-            "camera" => "mixed",
+            "camera" | "picture_filter" => "mixed",
             s if s.starts_with("map") => "map",
             _ => match project["mod_type"].as_str() {
                 Some("code") => "runtime",

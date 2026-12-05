@@ -369,6 +369,8 @@ impl BuildQueueManager {
                         crate::mod_flow::map_project::build_saved(root, &job.schema, tx))
                 } else if crate::map_resources::is_schema(&job.schema) {
                     crate::map_resources::build(root, &job.schema, tx)
+                } else if crate::picture_filter::is_schema(&job.schema) {
+                    crate::picture_filter::build(root, &job.schema, tx)
                 } else if crate::city_camera::project::is_schema(&job.schema) {
                     crate::city_camera::project::build(root, &job.schema, tx)
                 } else if crate::road_asset::is_schema(&job.schema) {
@@ -575,6 +577,25 @@ mod tests {
     }
 
     #[test]
+    fn picture_filter_projects_use_actions_and_keep_build_and_publish_failures() {
+        use crate::picture_filter::{self,tests::Fixture};
+        for mode in ["enabled","disabled","invalid-source","bad-artwork"] {
+            let fixture=Fixture::new();let saved=fixture.saved();
+            let mut manifest:Json=serde_json::from_slice(&std::fs::read(fixture.0.join("package.json")).unwrap()).unwrap();
+            manifest["distribution"]=serde_json::json!({"scmod":if mode=="disabled"{"disabled"}else{"enabled"}});
+            if mode=="bad-artwork"{manifest["avatar"]=serde_json::json!("../missing.png");}
+            std::fs::write(fixture.0.join("package.json"),serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let raw=picture_filter::project_schema(&fixture.0).unwrap().unwrap();assert_eq!(native_stage_count(&raw),1);
+            let manager=BuildQueueManager::new();let root=fixture.0.to_str().unwrap();let job=BuildJob::new(root,raw,None);let id=job.id.clone();manager.jobs.lock().unwrap().push(job);
+            if mode=="invalid-source"{let path=crate::mod_flow::safe_path(&fixture.0,saved["document"]["source"]["bundle"].as_str().unwrap()).unwrap();std::fs::write(path,b"changed").unwrap();}
+            manager.run_job(&id);let jobs=manager.jobs.lock().unwrap();let job=jobs.iter().find(|job|job.id==id).unwrap();let failed=mode=="invalid-source"||mode=="bad-artwork";
+            assert_eq!(job.status,if failed{BuildJobStatus::Failed}else{BuildJobStatus::Finished});
+            if failed {let phase=if mode=="invalid-source"{"filter::package"}else{"distribution::package"};assert!(job.events.iter().any(|e|e.stage==phase&&matches!(e.kind,crate::asset_build_m1::events::StageEventKind::Failed)));assert!(job.error.is_some());}else{assert_eq!(job.result.as_ref().unwrap()["scope"],"picture_filter");}
+            assert_eq!(fixture.0.join(".build/releases/latest.json").exists(),mode=="enabled");
+        }
+    }
+
+    #[test]
     fn camera_projects_build_in_actions_and_preserve_failure_phase() {
         use crate::city_camera::project::{self,tests::Fixture};
         use serde_json::json;
@@ -732,6 +753,8 @@ fn native_stage_count(schema: &str) -> usize {
         1
     } else if crate::map_resources::is_schema(schema) {
         crate::map_resources::STAGES
+    } else if crate::picture_filter::is_schema(schema) {
+        1
     } else if crate::city_camera::project::is_schema(schema) {
         1
     } else if crate::road_asset::is_schema(schema) {
@@ -781,6 +804,11 @@ fn enqueue_project(
         let job = queue.enqueue(root, raw, label, map_game_data)
             .map_err(|e| crate::activity::CommandError::new("build_queue_enqueue_failed", e))?;
         return Ok(serde_json::json!({"jobId":job,"schema":"package.json","logic":null}));
+    }
+    if let Some(raw) = crate::picture_filter::project_schema(root_path)
+        .map_err(|error|crate::activity::CommandError::new("filter_project_invalid",error))? {
+        let job=queue.enqueue(root,raw,label,None).map_err(|error|crate::activity::CommandError::new("build_queue_enqueue_failed",error))?;
+        return Ok(serde_json::json!({"jobId":job,"schema":crate::picture_filter::SCHEMA_PATH,"logic":null}));
     }
     if let Some(raw) = crate::city_camera::project::project_schema(root_path)
         .map_err(|error| crate::activity::CommandError::new("camera_project_invalid",error))? {

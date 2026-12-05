@@ -119,13 +119,15 @@ pub(super) fn install_archive(
         if file.kind != FileKind::DbpfPackage {
             return Err(error("scmod_payload_unsupported"));
         }
-        let name = match file.naming_policy.as_deref() {
+        let name = if archive.manifest().extensions.get("org.openscp.picture-filters").is_some_and(|v|v["version"]==1) {
+            format!("000_0_PictureFilters_{}",file.sha256.package_name())
+        } else { match file.naming_policy.as_deref() {
             Some("content-addressed") => file.sha256.package_name(),
             Some("openscp.map-resource-priority-v1") => {
                 format!("000_0_Map_{}", file.sha256.package_name())
             }
             _ => return Err(error("scmod_naming_unsupported")),
-        };
+        }};
         let path = staging.join(&name);
         let mut output = fs::OpenOptions::new()
             .write(true)
@@ -144,7 +146,7 @@ pub(super) fn install_archive(
     if plan.is_empty() {
         return Err(error("scmod_no_packages"));
     }
-    let legacy = legacy_packages(root, &directory, &archive.manifest().id, &plan)?;
+    let legacy = legacy_packages_for_filter(root, &directory, &archive.manifest().id, &plan, archive.manifest().extensions.get("org.openscp.picture-filters"))?;
     let targets=openscp_sdk::distribution::install::archive_install::Targets{game_data:directory.clone(),saves:PathBuf::new(),updates:Default::default()};
     let capabilities=openscp_sdk::distribution::install::archive_install::prepare_archive(artifact,&targets,&staging,&Limits::default(),&OperationContext::default()).map_err(error)?;
     if capabilities.archive_sha256!=expected_sha256{return Err(error("scmod_hash_mismatch"));}
@@ -166,6 +168,11 @@ pub(super) fn legacy_packages(
     id: &str,
     incoming: &[Value],
 ) -> Result<Vec<Value>, CommandError> {
+    legacy_packages_for_filter(root,directory,id,incoming,None)
+}
+fn legacy_packages_for_filter(
+    root:&Path,directory:&Path,id:&str,incoming:&[Value],filter:Option<&Value>,
+) -> Result<Vec<Value>,CommandError> {
     use std::collections::{HashMap,HashSet};
     let mut known: HashSet<String> = incoming
         .iter()
@@ -246,7 +253,8 @@ pub(super) fn legacy_packages(
         for row in package.entries().iter().filter(|e|keys.contains(&e.id)) {
             let compatible=shared.get(&row.id).is_some_and(|hash|
                 package.read(row).is_ok_and(|data|crate::mod_flow::digest(&data)==*hash));
-            if !compatible {return Err(error(format!("unmanaged_package_overlap: {name}")));}
+            let imported_filter_menu=filter.is_some_and(|contract|incoming.iter().filter_map(|file|file["source"].as_str()).any(|path|crate::picture_filter::compatible_menu(Path::new(path),&entry.path(),row.id,contract)));
+            if !compatible && !imported_filter_menu {return Err(error(format!("unmanaged_package_overlap: {name}")));}
         }
     }
     Ok(legacy)

@@ -1,0 +1,130 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { command } from "@/api/tauri";
+import { i18n } from "@/locales";
+import FilterWorkbench from "./FilterWorkbench.vue";
+import { defaults, type FilterView } from "./filterColor";
+vi.mock("@/api/tauri", () => ({ command: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: vi.fn(),
+  confirm: vi.fn(),
+}));
+function saved(): FilterView {
+  return {
+    documentRevision: "rev1",
+    preview: null,
+    bases: [],
+    document: {
+      $schema: "openscp.picture-filters",
+      version: 1,
+      id: "collection",
+      source: {
+        bundle: "assets/picture_filter/source.package",
+        revision: "hash",
+        names: Array.from({ length: 21 }, (_, i) => ({
+          zh: `原版${i}`,
+          en: `Original ${i}`,
+        })),
+        keys: [],
+        textures: [],
+        menuSource: "source.package",
+      },
+      originalNames: Array.from({ length: 21 }, (_, i) => ({
+        zh: `原版${i}`,
+        en: `Original ${i}`,
+      })),
+      entries: [
+        {
+          id: "warm",
+          base: 1,
+          names: { zh: "暖调", en: "Warm" },
+          parameters: { ...defaults },
+        },
+      ],
+      preview: null,
+    },
+  };
+}
+function mountEditor() {
+  return mount(FilterWorkbench, {
+    props: { project: "Filters" },
+    global: { plugins: [i18n], stubs: { FilterPreview: true } },
+  });
+}
+afterEach(() => {
+  vi.resetAllMocks();
+  i18n.global.locale.value = "zh-CN";
+});
+it("edits original and new bilingual menu names and saves the authored collection", async () => {
+  const value = saved();
+  vi.mocked(command)
+    .mockResolvedValueOnce(value)
+    .mockImplementation(async (_name, args) => ({
+      ...value,
+      document: (args as { request: { payload: { document: unknown } } })
+        .request.payload.document,
+      documentRevision: "rev2",
+    }));
+  const view = mountEditor();
+  await flushPromises();
+  await view.findAll(".original-row")[1]!.trigger("click");
+  await view.get('input[maxlength="80"]').setValue("自然改名");
+  await view.findAll(".entry-row button")[0]!.trigger("click");
+  await view.findAll('input[maxlength="80"]')[1]!.setValue("Warm revised");
+  await view.get('input[type=range][min="-2"]').setValue(".5");
+  expect(
+    await (view.vm as unknown as { save: () => Promise<boolean> }).save(),
+  ).toBe(true);
+  const call = vi.mocked(command).mock.calls.at(-1)![1] as {
+    request: {
+      action: string;
+      payload: { document: FilterView["document"]; documentRevision: string };
+    };
+  };
+  expect(call.request.action).toBe("filter-project-save");
+  expect(call.request.payload.documentRevision).toBe("rev1");
+  expect(call.request.payload.document?.originalNames[1]?.zh).toBe("自然改名");
+  expect(call.request.payload.document?.entries[0]?.names.en).toBe(
+    "Warm revised",
+  );
+  expect(call.request.payload.document?.entries[0]?.parameters.exposure).toBe(
+    0.5,
+  );
+  view.unmount();
+});
+it("preserves the draft when saving fails and updates active controls on locale changes", async () => {
+  vi.mocked(command)
+    .mockResolvedValueOnce(saved())
+    .mockRejectedValue({ message: "filter_project_changed" });
+  const view = mountEditor();
+  await flushPromises();
+  await view.findAll(".entry-row button")[0]!.trigger("click");
+  await view.get('input[maxlength="80"]').setValue("保留草稿");
+  expect(
+    await (view.vm as unknown as { save: () => Promise<boolean> }).save(),
+  ).toBe(false);
+  expect(view.get("[role=alert]").text()).toContain("其他编辑器");
+  expect(
+    (view.get('input[maxlength="80"]').element as HTMLInputElement).value,
+  ).toBe("保留草稿");
+  i18n.global.locale.value = "en-US";
+  await flushPromises();
+  expect(view.text()).toContain("English name");
+  expect(view.text()).toContain("Another editor");
+  expect(view.find("input[type=checkbox]").exists()).toBe(false);
+  view.unmount();
+});
+it("adds separate preset identities and removes only the selected authored entry", async () => {
+  vi.mocked(command).mockResolvedValue(saved());
+  const view = mountEditor();
+  await flushPromises();
+  await view
+    .findAll("button")
+    .find((b) => b.text() === i18n.global.t("filterStudio.add"))!
+    .trigger("click");
+  expect(view.findAll(".entry-row")).toHaveLength(2);
+  await view.findAll(".entry-row .remove")[1]!.trigger("click");
+  expect(view.findAll(".entry-row")).toHaveLength(1);
+  expect(view.findAll(".original-row")).toHaveLength(21);
+  view.unmount();
+});
