@@ -1,4 +1,5 @@
 import { filterStudioZh, filterStudioEn } from "./picture-filter";
+import { feedbackZh, feedbackEn } from "./feedback";
 import { mapEditorZh, mapEditorEn } from "./map-editor";
 import { distributionZh, distributionEn } from "./distribution";
 import { mapGenerationZh, mapGenerationEn } from "./map-generation";
@@ -24,6 +25,7 @@ import { spawnerPanelZh, spawnerPanelEn } from './spawner-panel';
 const messages = {
   "zh-CN": {
     filterStudio: filterStudioZh,
+    githubFeedback: feedbackZh,
     interface: { expand: "展开", collapse: "收起", selectAll: "全选" },
     devtool: devtoolZh,
     mechanisms: mechanismsZh,
@@ -65,6 +67,8 @@ const messages = {
       showcase: "展示",
       manage: "管理",
       knowledge: "知识库",
+      support: "支持",
+      githubFeedback: "反馈与建议",
       notes: "笔记工作区",
       knowledgeFileTypes: "常见文件类型",
       knowledgeRendering: "渲染管线简介",
@@ -2941,6 +2945,7 @@ const messages = {
   },
   "en-US": {
     filterStudio: filterStudioEn,
+    githubFeedback: feedbackEn,
     interface: { expand: "Expand", collapse: "Collapse", selectAll: "Select all" },
     devtool: devtoolEn,
     mechanisms: mechanismsEn,
@@ -2982,6 +2987,8 @@ const messages = {
       showcase: "Showcase",
       manage: "Manage",
       knowledge: "Knowledge Base",
+      support: "Support",
+      githubFeedback: "Feedback",
       notes: "Notes Workspace",
       knowledgeFileTypes: "Common File Types",
       knowledgeRendering: "Rendering Pipeline",
