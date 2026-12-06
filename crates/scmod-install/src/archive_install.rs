@@ -7,6 +7,8 @@ use scmod::{
     manifest::{Manifest, SavePolicy, Target},
 };
 use serde::Serialize;
+#[path = "archive_update.rs"]
+mod lifecycle;
 use std::{
     collections::BTreeMap,
     fs,
@@ -41,8 +43,14 @@ pub struct ArchivePlan {
     backups: Vec<Backup>,
     update_guards: Vec<(PathBuf, String)>,
     obsolete: Vec<(PathBuf, Vec<u8>)>,
+    lifecycle: lifecycle::PreparedUpdate,
 }
 impl ArchivePlan {
+    /// Planned event; dispatch externally only after installation returns Ok.
+    pub fn event(&self) -> &scmod::update::ModInstallEvent {
+        &self.lifecycle.event
+    }
+
     pub fn runtime(&self) -> &serde_json::Value {
         &self.capabilities.runtime
     }
@@ -141,6 +149,7 @@ pub fn prepare_archive(
     let hash = archive.report().archive_sha256.as_str().to_owned();
     fs::create_dir_all(staging).map_err(error)?;
     let game = targets.game_data.canonicalize().map_err(error)?;
+    let lifecycle = lifecycle::prepare(&game, &manifest, &hash, limits)?;
     for required in &manifest.runtime.requires {
         let version = if let Some(version) = crate::capability_version(&required.id) {
             version.to_owned()
@@ -198,61 +207,6 @@ pub fn prepare_archive(
                     "optional_dependency_version_mismatch: {}",
                     optional.id
                 ));
-            }
-        }
-    }
-    let registry = game
-        .parent()
-        .ok_or("Missing game root")?
-        .join(".openscp/scmod");
-    if registry.is_dir() {
-        for (index, entry) in fs::read_dir(registry).map_err(error)?.enumerate() {
-            if index > 4096 {
-                return Err("Installation registry limit exceeded".into());
-            }
-            let path = entry.map_err(error)?.path();
-            check_file(&path)?;
-            if path.extension().is_none_or(|e| e != "json") {
-                continue;
-            }
-            if fs::metadata(&path).map_err(error)?.len() > 4 << 20 {
-                return Err("Installation receipt limit exceeded".into());
-            }
-            let record: serde_json::Value =
-                serde_json::from_slice(&fs::read(path).map_err(error)?).map_err(error)?;
-            let id = record["id"].as_str().ok_or("Missing installed identity")?;
-            let version = semver::Version::parse(
-                record["version"]
-                    .as_str()
-                    .ok_or("Missing installed version")?,
-            )
-            .map_err(error)?;
-            for conflict in &manifest.runtime.conflicts {
-                if conflict.id == id
-                    && scmod::VersionRange::parse(&conflict.version)
-                        .map_err(error)?
-                        .matches(&version)
-                {
-                    return Err(format!("declared_conflict: {id}"));
-                }
-            }
-            if let Some(conflicts) = record
-                .pointer("/runtime/conflicts")
-                .and_then(|v| v.as_array())
-            {
-                for conflict in conflicts {
-                    if conflict["id"] == manifest.id
-                        && scmod::VersionRange::parse(
-                            conflict["version"]
-                                .as_str()
-                                .ok_or("Invalid conflict range")?,
-                        )
-                        .map_err(error)?
-                        .matches(&semver::Version::parse(&manifest.version).map_err(error)?)
-                    {
-                        return Err(format!("declared_conflict: {id}"));
-                    }
-                }
             }
         }
     }
@@ -374,13 +328,7 @@ pub fn prepare_archive(
     let capabilities = prepare(&native, &manifest.extensions, &game, staging)?;
     let receipt = installed_receipt(&game, &manifest.id);
     let mut obsolete = Vec::new();
-    if receipt.is_file() {
-        check_file(&receipt)?;
-        let previous: serde_json::Value =
-            serde_json::from_slice(&fs::read(&receipt).map_err(error)?).map_err(error)?;
-        if previous["id"] != manifest.id {
-            return Err("Installed identity changed".into());
-        }
+    if let Some(previous) = &lifecycle.previous {
         for file in previous["files"]
             .as_array()
             .ok_or("Invalid installation receipt")?
@@ -394,7 +342,7 @@ pub fn prepare_archive(
                     .ok_or("Missing installed path")?,
             );
             safe_destination(&game, &path)?;
-            if files.iter().any(|f| f.destination == path) {
+            if files.iter().any(|f| f.destination == path) || lifecycle.shared_native.contains(&path) {
                 continue;
             }
             let bytes = fs::read(&path).map_err(error)?;
@@ -404,7 +352,7 @@ pub fn prepare_archive(
             obsolete.push((path, bytes));
         }
     }
-    let bytes=serde_json::to_vec_pretty(&serde_json::json!({"format":"openscp.installed-scmod/1","id":manifest.id,"version":manifest.version,"runtime":manifest.runtime,"archiveSha256":hash,"files":files})).map_err(error)?;
+    let bytes=serde_json::to_vec_pretty(&serde_json::json!({"format":"openscp.installed-scmod/1","id":manifest.id,"version":manifest.version,"runtime":manifest.runtime,"archiveSha256":hash,"revision":lifecycle.event.current,"files":files})).map_err(error)?;
     let source = staging.join("installation-receipt.json");
     fs::write(&source, &bytes).map_err(error)?;
     safe_destination(game.parent().ok_or("Missing game root")?, &receipt)?;
@@ -424,6 +372,7 @@ pub fn prepare_archive(
         backups,
         update_guards,
         obsolete,
+        lifecycle,
     })
 }
 /// Includes native files, all save members, runtime/UI support and host inventory in one rollback boundary.
@@ -432,6 +381,7 @@ pub fn install_archive<T>(
     staging: &Path,
     commit: impl FnOnce(&[InstalledFile]) -> Result<T, String>,
 ) -> Result<T, String> {
+    plan.lifecycle.revalidate()?;
     for (directory, expected) in &plan.update_guards {
         if save_fingerprint(directory)? != *expected {
             return Err("save_update_baseline_mismatch".into());
@@ -506,6 +456,7 @@ pub fn install_archive<T>(
                 })
                 .collect(),
             receipt: None,
+            game_root: plan.capabilities.game_root.clone(),
         };
         if let Err(restore) = crate::rollback(&files) {
             return Err(format!("{reason}; payload rollback failed: {restore}"));
@@ -524,4 +475,14 @@ pub fn install_archive<T>(
         }
     }
     result
+}
+
+/// The callback receives the shared install/update event inside the existing
+/// rollback boundary. Publish notifications only after this returns Ok.
+pub fn install_archive_with_event<T>(
+    plan: &ArchivePlan,
+    staging: &Path,
+    commit: impl FnOnce(&scmod::update::ModInstallEvent, &[InstalledFile]) -> Result<T, String>,
+) -> Result<T, String> {
+    install_archive(plan, staging, |files| commit(plan.event(), files))
 }

@@ -147,3 +147,20 @@ Classification never determines file routing. A native payload declares either
 are interpreted by every SDK consumer without per-Mod-type code. Legacy map and
 picture-filter naming strings remain supported. Optional unknown extension data
 is preserved, while unsupported required features continue to fail explicitly.
+
+## Mod identity and update events (0.2.1)
+
+`update::ModRevision::from_manifest` fingerprints a validated manifest, including
+declared file hashes and metadata, with the version field normalized away.
+Use it only after archive verification. `update::classify_change` reports
+`Install`, `Unchanged`, or `Update` for one stable Mod ID. Same-version payload
+changes and version-only changes are updates. Different IDs cannot form an
+update. A ZIP-only repack is unchanged when both canonical fingerprints are
+available. Version direction is reported as a change without imposing a
+downgrade policy. Legacy receipts without a canonical fingerprint fall back to
+archive SHA-256 and explicitly report unknown content differences.
+
+`ModInstallEvent` carries the old/new revisions and change reasons. It is a
+host-independent value, not a background event bus. The shared installer exposes
+it during preflight and its transaction callback; hosts publish success only
+after the transaction returns successfully.

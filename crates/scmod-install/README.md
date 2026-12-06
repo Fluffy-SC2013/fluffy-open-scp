@@ -75,3 +75,32 @@ Native file naming and targets are independent of `content_kinds`. Unknown
 classifications and optional extension metadata do not require installer changes.
 The existing map/filter-specific policy names are legacy aliases only; new
 builders declare generic priority rather than adding another policy per Mod type.
+
+## Updating an installed Mod (0.2.1)
+
+Use the same `prepare_archive` entry for both install and update. Its
+`ArchivePlan::event()` exposes the shared `scmod::update::ModInstallEvent`.
+`install_archive_with_event` passes that event and the new file list to the host's
+inventory callback inside the existing rollback boundary. Upsert inventory by
+`event.current.id`; do not uninstall first or create a second identity. The old
+`install_archive` entry remains supported and uses the same replacement path.
+
+Only obsolete native files owned exclusively by this Mod are withdrawn. Files
+still referenced by another Mod remain; shared runtime/UI providers retain their
+existing preparation and validation. Replacements, the SDK receipt and capability
+files roll back if commit fails. Hosts must keep their own inventory callback
+transactional and publish notifications only after success. Stale registry or
+payload preimages stop the operation before writes. Registry admission is bounded
+to 4096 receipts, 4 MiB each and 64 MiB total. Existing dependents and declared
+conflicts are checked against the incoming version.
+
+New receipts add a canonical revision without changing the v1 receipt format.
+Old receipts are accepted; unknown legacy content differences are not invented.
+Save-family policy is independent of Mod revision: `save-update` still requires
+an explicit target and baseline, while an updated `new-save-import` creates a new
+import and leaves the previously played city untouched. An unchanged archive's
+existing import retains the existing destination-exists rejection.
+
+Normal write paths call the common `sc-launch` installation-scoped guard,
+including runtime/UI application. `ensure_game_closed()` remains only a deprecated
+global compatibility entry. Use `ensure_installation_closed(root)` in new hosts.

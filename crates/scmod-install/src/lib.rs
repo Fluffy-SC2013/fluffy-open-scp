@@ -48,6 +48,8 @@ fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> 
     let _ = fs::remove_file(staged);
     result
 }
+/// Legacy global guard. New hosts should use the scoped installation guard.
+#[deprecated(note = "use ensure_installation_closed(root) for installation-scoped SDK protection")]
 pub fn ensure_game_closed() -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -67,6 +69,16 @@ pub fn ensure_game_closed() -> Result<(), String> {
             return Err("mapEditor.runtimeGameRunning".into());
         }
     }
+    Ok(())
+}
+/// Shared SDK write protection for one installation, never all same-name games.
+pub fn ensure_installation_closed(root: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    sc_launch::process::ProcessScanner::for_installation(root)
+        .and_then(|scanner| scanner.ensure_stopped())
+        .map_err(|e| format!("{}: {e}", e.code()))?;
+    #[cfg(not(windows))]
+    let _ = root;
     Ok(())
 }
 pub fn digest(bytes: &[u8]) -> String {
@@ -103,6 +115,7 @@ pub struct InstallPlan {
     pub ui: Value,
     backups: Vec<Backup>,
     receipt: Option<(PathBuf, Vec<u8>)>,
+    game_root: PathBuf,
 }
 fn backup(path: PathBuf, previous: Option<&str>, applied: &str) -> Result<Backup, String> {
     check_file(&path)?;
@@ -198,6 +211,7 @@ pub fn prepare(
         ui,
         backups,
         receipt,
+        game_root: directory.parent().ok_or("Missing game root")?.to_owned(),
     })
 }
 fn rollback(plan: &InstallPlan) -> Result<(), String> {
@@ -233,7 +247,7 @@ pub fn transaction<T>(
     staging: &Path,
     commit: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    ensure_game_closed()?;
+    ensure_installation_closed(&plan.game_root)?;
     let result = (|| {
         for row in &plan.backups {
             check_file(&row.path)?;
@@ -313,6 +327,7 @@ mod tests {
                 applied: digest(b"after"),
             }],
             receipt: None,
+            game_root: root.clone(),
         };
         let result: Result<(), String> = transaction(&plan, &root, || {
             fs::write(&file, b"after").unwrap();

@@ -479,8 +479,8 @@ fn apply_runtime(plan: &Value) -> Result<Value> {
     if plan.is_null() || plan["changed"] != true {
         return Ok(plan.clone());
     }
-    ensure_game_closed()?;
     let target = path(plan, "executable")?;
+    ensure_installation_closed(target.parent().and_then(Path::parent).ok_or(ERROR)?)?;
     check_file(&target)?;
     let current = if target.is_file() {
         Some(fs::read(&target).map_err(error)?)
@@ -539,7 +539,6 @@ fn apply_ui(plans: &Value) -> Result<Value> {
     if plans.is_null() {
         return Ok(Value::Null);
     }
-    ensure_game_closed()?;
     for plan in plans.as_array().ok_or(ERROR)? {
         let name = plan["name"].as_str().ok_or(ERROR)?;
         if ![
@@ -551,6 +550,7 @@ fn apply_ui(plans: &Value) -> Result<Value> {
             return Err("mapEditor.runtimeUiInvalid".into());
         }
         let directory = path(plan, "directory")?;
+        ensure_installation_closed(directory.parent().ok_or(ERROR)?)?;
         let target = directory.join(name);
         check_file(&target)?;
         let previous = if target.is_file() {
