@@ -53,7 +53,7 @@ watch(
   { immediate: true },
 );
 const showCapture = computed(() =>
-  projectKind.value !== undefined && projectKind.value !== "road",
+  projectKind.value !== undefined && !["road", "camera", "picture_filter"].includes(projectKind.value),
 );
 const supportedPowerProject = ref<string>();
 const powerRevision = ref(0);
@@ -237,6 +237,7 @@ watch(
             embedded
             @close="selectTab('code', false)"
             @variant-registered="powerRevision += 1"
+            @settings="selectTab('settings', false)"
           />
         </div>
 
@@ -245,6 +246,8 @@ watch(
             v-if="project.folderPath"
             :project="project.folderPath"
             :road="projectKind === 'road'"
+            :camera="projectKind === 'camera'"
+            :picture-filter="projectKind === 'picture_filter'"
           />
         </section>
 
@@ -252,6 +255,7 @@ watch(
           v-else-if="tab === 'settings'"
           :project="project"
           :groups="store.groups"
+          :picture-filter="projectKind === 'picture_filter'"
           @remove="onRemove"
         />
         <ProjectMapCaptureTab
@@ -401,4 +405,9 @@ watch(
 .actions-host :deep(.actions-panel) {
   gap: 14px;
 }
+/* A filter editor fills the available work area below its project header. */
+.repo-page:has(.filter-workbench) { flex: 1; min-height: 0; overflow: hidden; }
+.repo-body:has(.filter-workbench) { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-top: 8px; }
+.develop-host:has(.filter-workbench) { flex: 1; height: auto; }
+.develop-host :deep(.filter-workbench) { height: auto; }
 </style>

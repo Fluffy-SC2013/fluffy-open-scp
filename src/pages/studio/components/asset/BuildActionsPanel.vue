@@ -24,6 +24,8 @@ import { describeBehaviorConflict } from './behaviorBuildDiagnostics';
 const props = defineProps<{
   project: string;
   road?: boolean;
+  camera?: boolean;
+  pictureFilter?: boolean;
   /** 场景编辑器刚入队的任务；打开面板时自动展开详情。 */
   focusJobId?: string | null;
 }>();
@@ -332,7 +334,7 @@ async function enqueueProject() {
                 ? t("studio.assetWorkbench.actionsBuildProjectSchema", {
                     path: projectSchema,
                   })
-                : t(road ? "roadAsset.actionsHint" : "studio.assetWorkbench.actionsBuildProjectHint")
+                : t(pictureFilter ? "filterStudio.actionsHint" : camera ? "studio.camera.actionsHint" : road ? "roadAsset.actionsHint" : "studio.assetWorkbench.actionsBuildProjectHint")
             }}
           </p>
         </div>
@@ -356,7 +358,7 @@ async function enqueueProject() {
                 : t("studio.assetWorkbench.actionsBuildProject")
             }}</strong>
             <small>{{
-              t(road ? "roadAsset.compileStage" : "studio.assetWorkbench.actionsBuildProjectCaption")
+              t(pictureFilter ? "filterStudio.compileStage" : camera ? "studio.camera.compileStage" : road ? "roadAsset.compileStage" : "studio.assetWorkbench.actionsBuildProjectCaption")
             }}</small>
           </span>
         </button>

@@ -454,8 +454,16 @@ pub async fn mod_project_create(
         }
         fs::create_dir(&folder)?;
         let mod_type=request.mod_type.as_deref().unwrap_or("assets");
-        if !["map","code","assets","gameplay","road","vanilla_variant","map_resources"].contains(&mod_type){let _=fs::remove_dir(&folder);return Err(ModProjectError::InvalidName);}
+        if !["map","code","assets","gameplay","road","vanilla_variant","map_resources","camera","picture_filter"].contains(&mod_type){let _=fs::remove_dir(&folder);return Err(ModProjectError::InvalidName);}
         let mut metadata=serde_json::json!({"format":"openscp.mod","manifest_version":2,"origin":"openscp","name":name,"version":"0.1.0","description":request.description.as_deref().unwrap_or(""),"author":request.author.as_deref().unwrap_or(""),"mod_type":mod_type,"created_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,"engine":{"enabled":false,"version":1},"internal_dependencies":{},"outer_dependencies":[]});
+        if mod_type == "picture_filter" {
+            metadata["engine"]["enabled"] = serde_json::json!(true);
+            metadata["build"] = serde_json::json!({"kind":"picture_filter","schema":crate::picture_filter::SCHEMA_PATH});
+        }
+        if mod_type == "camera" {
+            metadata["engine"]["enabled"] = serde_json::json!(true);
+            metadata["build"] = serde_json::json!({"kind":"camera","schema":crate::city_camera::project::SCHEMA_PATH});
+        }
         if mod_type == "map_resources" {
             metadata["engine"]["enabled"] = serde_json::json!(true);
             metadata["build"] = serde_json::json!({"kind":mod_type,"schema":crate::map_resources::SCHEMA_PATH});
@@ -517,7 +525,15 @@ pub async fn mod_project_create(
             // 建库失败回滚磁盘文件夹，避免留下无记录的孤儿目录
             Err(error) => {
                 let _ = fs::remove_file(folder.join("package.json"));
-                if mod_type == "road" {
+                if mod_type == "picture_filter" {
+                    for relative in ["schemas/picture_filter","schemas","assets/picture_filter","assets","build"] { let _=fs::remove_dir(folder.join(relative)); }
+                    let _=fs::remove_dir(&folder);
+                } else if mod_type == "camera" {
+                    for relative in ["schemas/camera","schemas","assets/camera","assets","build"] {
+                        let _ = fs::remove_dir(folder.join(relative));
+                    }
+                    let _ = fs::remove_dir(&folder);
+                } else if mod_type == "road" {
                     clean_new_road_project(&folder);
                 } else if mod_type == "vanilla_variant" {
                     clean_new_vanilla_variant_project(&folder);

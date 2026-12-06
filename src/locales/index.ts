@@ -1,3 +1,4 @@
+import { filterStudioZh, filterStudioEn } from "./picture-filter";
 import { mapEditorZh, mapEditorEn } from "./map-editor";
 import { distributionZh, distributionEn } from "./distribution";
 import { mapGenerationZh, mapGenerationEn } from "./map-generation";
@@ -22,6 +23,8 @@ import { spawnerPanelZh, spawnerPanelEn } from './spawner-panel';
 
 const messages = {
   "zh-CN": {
+    filterStudio: filterStudioZh,
+    interface: { expand: "展开", collapse: "收起", selectAll: "全选" },
     devtool: devtoolZh,
     mechanisms: mechanismsZh,
     panelEditor: panelEditorZh,
@@ -1025,6 +1028,15 @@ const messages = {
       camera: {
         eyebrow: "摄像机开发",
         title: "摄像机开发",
+        projectSource: "项目源包",
+        projectDescription: "编辑城市镜头曲线、景深和动态模糊，保存到项目后构建镜头 Mod。",
+        saveRequired: "请先在开发页载入源包并保存摄像机草稿。",
+        projectSaved: "摄像机草稿已保存。通过构建生成 package 与 SCMOD。",
+        projectReadFailed: "无法读取摄像机项目，请重试。",
+        projectSaveFailed: "摄像机草稿保存失败，未提交构建。请检查源包和曲线。",
+        projectChanged: "项目已被其他窗口修改，请重新打开后再保存。",
+        actionsHint: "使用已保存的摄像机曲线、景深和动态模糊设置构建镜头包。",
+        compileStage: "打包摄像机资源并回读验证",
         description: "读取 SimCity 的城市镜头资源，查看缩放与构图，编辑曲线后导出 package。",
         open: "打开源包",
         openMod: "打开镜头 Mod",
@@ -2928,6 +2940,8 @@ const messages = {
     },
   },
   "en-US": {
+    filterStudio: filterStudioEn,
+    interface: { expand: "Expand", collapse: "Collapse", selectAll: "Select all" },
     devtool: devtoolEn,
     mechanisms: mechanismsEn,
     panelEditor: panelEditorEn,
@@ -3953,6 +3967,15 @@ const messages = {
       camera: {
         eyebrow: "Camera development",
         title: "Camera development",
+        projectSource: "Project source package",
+        projectDescription: "Edit camera curves, depth of field and motion blur. Save the draft, then build the camera mod.",
+        saveRequired: "Open a source package and save the camera draft in Develop first.",
+        projectSaved: "Camera draft saved. Build the project to generate package and SCMOD files.",
+        projectReadFailed: "Unable to read the camera project. Retry loading it.",
+        projectSaveFailed: "Could not save the camera draft. Build was not submitted. Check the source package and curves.",
+        projectChanged: "Another window changed this project. Reopen it before saving.",
+        actionsHint: "Build the saved camera curves, depth of field and motion blur settings.",
+        compileStage: "Package and verify camera resources",
         description: "Open SimCity city camera resources, preview zoom and framing, and export edited curves as a package.",
         open: "Open source package",
         openMod: "Open camera mod",
