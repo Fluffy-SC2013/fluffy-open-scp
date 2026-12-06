@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import threading
+from collections import defaultdict, deque
 
 from http_plaintext_summary import HttpSummary
 
@@ -21,6 +22,7 @@ class Summaries:
         self.streams = {}
         self.aliases = {}
         self.failures = set()
+        self.requests = defaultdict(deque)
 
     def feed(self, direction, socket, data):
         flow = self.aliases.setdefault(socket, len(self.aliases) + 1)
@@ -31,7 +33,7 @@ class Summaries:
             self.failures.add(key)
             self.emit({'kind': 'limit', 'flow': flow, 'direction': direction})
             return
-        parser = self.streams.setdefault(key, HttpSummary(response=direction == 'read'))
+        parser = self.streams.setdefault(key, HttpSummary(response=direction == 'read', include_small_scalar=True))
         try:
             rows = parser.feed(data)
         except ValueError as error:
@@ -39,6 +41,21 @@ class Summaries:
             self.emit({'kind': 'framing_error', 'flow': flow, 'direction': direction, 'error': str(error)})
             return
         for row in rows:
+            scalar_be = row.pop('scalar_u64_be', None)
+            scalar_le = row.pop('scalar_u64_le', None)
+            if direction == 'write':
+                if len(self.requests[flow]) >= 64:
+                    self.failures.add(key)
+                    self.emit({'kind': 'request_queue_limit', 'flow': flow})
+                    return
+                self.requests[flow].append((row['method'], row['route']))
+            elif row['status'] >= 200 and self.requests[flow]:
+                method, route = self.requests[flow].popleft()
+                if (flow, 'write') not in self.failures:
+                    row.update(request_method=method, request_route=route)
+                    if method == 'PUT' and route == '/simcity/box/<value>/delta/session/<value>' and scalar_be is not None:
+                        row.update(scalar_u64_be=scalar_be, scalar_u64_le=scalar_le)
+                        row['ascii_decimal'] = all(48 <= byte <= 57 for byte in scalar_be.to_bytes(8, 'big'))
             self.emit(dict(row, kind='http', flow=flow, direction=direction))
 
     def finish(self):

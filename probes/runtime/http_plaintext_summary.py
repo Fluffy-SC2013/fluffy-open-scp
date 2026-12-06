@@ -18,7 +18,7 @@ def route_template(target):
 
 
 class HttpSummary:
-    def __init__(self, response=False, max_body=16 << 20):
+    def __init__(self, response=False, max_body=16 << 20, include_small_scalar=False):
         self.response = response
         self.max_body = max_body
         self.buffer = bytearray()
@@ -26,6 +26,7 @@ class HttpSummary:
         self.remaining = 0
         self.mode = 'header'
         self.failed = False
+        self.include_small_scalar = include_small_scalar
 
     def feed(self, data):
         if self.failed:
@@ -164,6 +165,9 @@ class HttpSummary:
         if prefix == b'\x69' * 16:
             kind = 'delta-marker'
         row = dict(self.pending, body_bytes=self.body_size, sha256=self.digest.hexdigest(), body_kind=kind)
+        if self.response and self.include_small_scalar and self.body_size == 8:
+            row['scalar_u64_be'] = int.from_bytes(prefix, 'big')
+            row['scalar_u64_le'] = int.from_bytes(prefix, 'little')
         self.pending = None
         self.mode = 'header'
         return row

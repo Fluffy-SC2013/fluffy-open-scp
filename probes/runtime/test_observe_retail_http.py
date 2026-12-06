@@ -3,6 +3,17 @@ from observe_retail_http import Summaries
 
 
 class AdapterTests(unittest.TestCase):
+    def test_scalar_only_for_matched_session_upload(self):
+        rows = []
+        observer = Summaries(rows.append)
+        for route in ('/simcity/box/42/delta/session/9', '/private/other'):
+            observer.feed('write', 'socket', f'PUT {route} HTTP/1.1\r\nContent-Length: 0\r\n\r\n'.encode())
+            observer.feed('read', 'socket', b'HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n\0\0\0\0\0\0\0\x07')
+        observer.finish()
+        self.assertEqual(rows[1]['scalar_u64_be'], 7)
+        self.assertFalse(rows[1]['ascii_decimal'])
+        self.assertNotIn('scalar_u64_be', rows[3])
+
     def test_fragments_and_incomplete_record(self):
         rows = []
         observer = Summaries(rows.append)
