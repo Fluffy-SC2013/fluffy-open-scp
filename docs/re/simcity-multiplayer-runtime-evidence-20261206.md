@@ -587,6 +587,23 @@ ID 数组及版本数组。`LogFinish.c:55–76` 先结束压缩流，再往原�
 `tmp/retail-http-session-20261206/playlog-marker-check.jsonl`，SHA-256为
 `83fcb9f3d28268aea0b3beb0942e99f1b4f7711617eaea59afd035f27f88cbe5`。
 
+#### 正式版自然上传验证 play-log 外层
+
+在同一 PID 再观测150秒，捕获 `PUT box/<id>/delta/session/<id>` 的完整3,009,681字节
+正文。观察器验证前16字节全为 `A5`、末16字节全为 `5A`，与旧版日志封装证据对应。
+正文 SHA-256 为 `b52d0180b459c0c91ca40d1c5bf16302f65c783c9dcacc4993f033fe4476430e`。
+配对 HTTP 200 和8字节ASCII数字回执，散列仍为 `e6641a4b…bfdef1`。本轮共18条完整HTTP
+消息，无解析错误，两个方向在定时停止时未完成。已卸载，游戏仍正常响应。原始正文未落盘，
+尚未证实标记之间的压缩形式、日志版本、动作字段和stamp宽度。
+
+SDK 新增 `openscp_sdk::protocol::playlog::split_envelope(bytes, max_bytes)`，只校验大小及
+完整外层标记，返回借用的 `encoded_log`。不解压、不扫描或跳过动作、不改写原始负载。
+协议测试覆盖借用、大小、短输入、损坏标记和尾部额外字节，SDK protocol 特性测试也通过。
+SDK测试使用独立构造向量，真实上传只通过观察器验证首尾与长度，不能声称已用SDK解析全部上传。
+
+摘要 `tmp/retail-http-session-20261206/natural-upload-markers.jsonl` 的 SHA-256 为
+`9c5d1697a7eda71a29131fbbb564e88f8de75af81e895c5087e3d8d7b95122aa`。
+
 ### 正式版区域切换与拜访观察窗口
 
 用户计划在区域与自己城市之间切换并拜访另一城市。对既有 PID 32816 被动观察 150 秒，

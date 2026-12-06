@@ -11,6 +11,8 @@ game's lowercase hexadecimal Content-MD5 representation (no hash calculation).
 member of a CityBox state body, borrowing both the original member and the
 remaining bytes. Callers set body and decoded-state size limits. The codec does
 not validate the decoded EcoGame save or interpret subsequent delta bytes.
+`playlog::split_envelope` checks the retail-observed A5/5A outer markers and
+borrows the inner log bytes. It performs no decompression or action validation.
 
 ```rust
 use sc_protocol::websocket::{decode, Direction, Message};

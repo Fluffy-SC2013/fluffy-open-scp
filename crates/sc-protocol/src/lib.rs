@@ -6,6 +6,7 @@
 
 pub mod checksum;
 pub mod citybox;
+pub mod playlog;
 pub mod websocket;
 
 /// Advertised by the inspected client's handshake writer. A transport adapter
