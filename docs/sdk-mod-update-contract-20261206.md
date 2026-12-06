@@ -1,7 +1,12 @@
 # 同一 Mod ID 的更新契约 — 2026-12-06
 
 实现仅位于OpenSCP。Dawn及其他宿主应调用公共SDK，不另写更新判定或撤包算法。
-本轮没有操作Dawn仓库。源码版本为scmod/scmod-install 0.2.1、openscp-sdk 0.3.2，尚未发布。
+本轮没有操作Dawn仓库。scmod/scmod-install 0.2.1、openscp-sdk 0.3.2均已发布到crates.io，
+下载包checksum与源码身份核对通过，见[发布回执](releases/native-sdk-0.3.2.json)。
+
+```toml
+openscp-sdk = { version = "0.3.2", default-features = false, features = ["distribution"] }
+```
 
 ## 判定与事件
 
@@ -48,6 +53,7 @@ fn install_or_update(
 旧`install_archive`签名保留，使用相同底层事务；需要事件时升级调用新入口。
 SDK负责自己的安装文件、回执与能力文件回滚；宿主负责自身数据库/库存回调的原子性，
 SDK不能撤销任意外部副作用。计划过期后应重新prepare，不能复用已成功提交的旧计划。
+Unchanged也可能需要刷新归档SHA对应的回执/库存；不要将其直接当作文件健康检查或无条件跳过提交。
 
 ## 持久化与边界
 
@@ -72,3 +78,7 @@ SDK18组合及正常依赖准入通过；scmod严格Clippy通过。installer仍�
 SCMOD SHA-256 `021112dd70c165132ab0331a1bc6bcfa9e69ab7e3addd3a818b246826cf85054`。
 日志位于`tmp/mod-update-20261206/`。没有启动游戏、修改真实安装包或执行真实Mod更新；
 静态/文件事务通过不代表游戏内渲染、存档恢复或宿主UI接入已验收。
+
+发布后纯crates.io消费者再次运行，x64/i686各7项通过，包含同版本内容更新的完整事务。
+32位测试宿主首轮被Windows安装程序检测拦截（error740，测试未执行），补显式asInvoker清单后通过，
+没有提升权限或修改SDK/游戏授权。SDK首次上传连接重置，经registry确认未接收后重试成功。

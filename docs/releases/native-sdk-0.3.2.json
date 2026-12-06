@@ -1,0 +1,61 @@
+{
+  "sdk_version": "0.3.2",
+  "published_on": "2026-12-06",
+  "timezone": "Asia/Hong_Kong",
+  "registry": "crates.io",
+  "source_commit": "056ce46bd9daf1966fab70c35880e6962621c10a",
+  "packages": [
+    {
+      "name": "scmod",
+      "version": "0.2.1",
+      "sha256": "35df085c9d8410eb183fcb47015ce7548255d3b5deb9742a0add3725938100d5",
+      "source_commit": "056ce46bd9daf1966fab70c35880e6962621c10a"
+    },
+    {
+      "name": "scmod-install",
+      "version": "0.2.1",
+      "sha256": "80b28218e6728374fc2eb9ed007327db9826af7c432a210627591abdb41e27e7",
+      "source_commit": "056ce46bd9daf1966fab70c35880e6962621c10a"
+    },
+    {
+      "name": "openscp-sdk",
+      "version": "0.3.2",
+      "sha256": "2c80874fbca8fd10313ee6c025b9b712c2b80e5667892eace5834ff8a8877c3f",
+      "source_commit": "056ce46bd9daf1966fab70c35880e6962621c10a"
+    }
+  ],
+  "changes": [
+    "Common same-ID Mod revision classification and install/update event",
+    "Same-version content changes and version-only updates",
+    "Transactional event callback, receipt compatibility and rollback",
+    "Shared native ownership, dependent constraints and registry preimages",
+    "Installer write paths use shared installation-scoped process protection"
+  ],
+  "checks": {
+    "scmod_tests": 25,
+    "installer_internal_tests": 5,
+    "unified_installation_tests": 14,
+    "configured_real_map_regression": 1,
+    "sdk_feature_combinations": 18,
+    "sdk_release_script": "passed",
+    "registry_x64_consumer_tests": 7,
+    "registry_i686_consumer_tests": 7,
+    "normal_dependency_packages": 69,
+    "normal_host_dependency_admission": "passed",
+    "registry_archive_checksums_match_lock": true,
+    "clean_archive_vcs_commit": "passed"
+  },
+  "test_host_notes": [
+    "Initial i686 registry smoke host filename triggered Windows installer detection (error 740, no tests executed). Explicit asInvoker application manifest fixed the isolated test host; rerun passed without elevation.",
+    "Initial SDK upload connection was reset. Registry API confirmed version absent; retry published successfully."
+  ],
+  "limitations": [
+    "No game startup, real installation mutation or in-game runtime acceptance.",
+    "No Dawn repository operation in this Mod-update task. Dawn integration belongs to its separate Codex task.",
+    "Linux tests not rerun on this Windows host.",
+    "Installer retains existing dead-code/style warnings; scmod strict Clippy passed.",
+    "Save import/update policies retain their existing explicit identity and baseline boundaries."
+  ],
+  "logs": "tmp/mod-update-20261206",
+  "consumer_lock_sha256": "d57126eaa2a9a790a0be7004d67325ead1c72048055e1fc54c4b1ebdbbc93ee9"
+}
