@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "openscp-sdk"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "dbpf",
  "rw4",
@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "scmod"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "flate2",
  "semver",
@@ -576,11 +576,12 @@ dependencies = [
 
 [[package]]
 name = "scmod-install"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "dbpf",
  "flate2",
+ "sc-launch",
  "sc-properties",
  "sc-save",
  "scmod",

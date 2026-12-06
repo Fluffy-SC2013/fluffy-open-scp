@@ -2523,7 +2523,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openscp-sdk"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "rw4 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -3381,7 +3381,7 @@ dependencies = [
 
 [[package]]
 name = "scmod"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "flate2",
  "semver",
@@ -3396,11 +3396,12 @@ dependencies = [
 
 [[package]]
 name = "scmod-install"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "flate2",
+ "sc-launch",
  "sc-properties 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sc-save 0.2.0",
  "scmod",

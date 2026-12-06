@@ -38,6 +38,9 @@ mod simoder_workload;
 #[cfg(all(test, feature = "extensions"))]
 mod release_031;
 
+#[cfg(all(test, feature = "extensions"))]
+mod release_032;
+
 #[cfg(test)]
 mod tests {
     use openscp_sdk::{ResourceId, format, package, properties, rw4};

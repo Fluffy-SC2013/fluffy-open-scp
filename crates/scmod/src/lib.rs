@@ -11,6 +11,7 @@ pub mod manifest;
 mod path;
 mod presentation;
 mod version;
+pub mod update;
 mod zip_guard;
 
 pub use archive::{

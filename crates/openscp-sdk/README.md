@@ -5,7 +5,7 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-当前 SDK 版本为 0.3.1；发布状态以 crates.io 可解析版本为准。消费者应提交自己的 Cargo.lock。
+当前 SDK 版本为 0.3.2；发布状态以 crates.io 可解析版本为准。消费者应提交自己的 Cargo.lock。
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml
@@ -52,6 +52,12 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 统一提供按安装目录隔离的写入保护，包含改名地图运行程序。运行其它目录的同名游戏不会
 阻止当前目录修改；未知进程身份明确返回错误。`for_executable(exe)` 用于精确程序扫描。
 启动器和第三方消费者应调用此 SDK 能力，不再自行维护 tasklist、CIM 或文件名匹配。
+
+0.3.2 通过 `distribution::update` 提供统一 Mod 修订和安装／更新事件，
+`distribution::install::archive_install::ArchivePlan::event()` 返回安装计划的判定。
+调用 `install_archive_with_event` 在同一事务中更新文件及宿主库存；同一 Mod ID
+按原记录更新，不需要先卸载。具体接入和兼容边界见
+[更新契约](../../docs/sdk-mod-update-contract-20261206.md)。
 distribution 不负责安装或存档语义解析；protocol 不负责联网、登录或生成 server delta。
 save 校验 v17/18/20 状态头与 v3/4 地图；单位、路径与后续模拟数据作为未验证尾部保留。
 `save::metadata::RegionSummary` 可有界读取 `misc/MetaData` 的区域/城市名称、模板、Box ID/UID、坐标、认领状态、人口、资金和更新时间；统计来源是伴随元数据，不是 EGB。

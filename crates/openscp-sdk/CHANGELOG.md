@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 — 2026-12-06
+
+- Add common Mod revision classification and install/update events through scmod 0.2.1, including same-version content changes and version-only updates.
+- Add transactional event callbacks through scmod-install 0.2.1. Preserve one Mod identity, old-receipt compatibility, native withdrawal/rollback and shared-file ownership; recheck registry preimages and installed dependents.
+- Route installer runtime/UI and archive transactions through installation-scoped SDK process protection. Save update identity/baseline requirements remain unchanged.
+
 ## 0.3.1 — 2026-12-06
 
 - Use sc-launch 0.1.3 for native Windows process identities, installation-scoped write protection and explicit renamed-runtime scanning. A running game in another installation no longer blocks writes to the selected installation.
