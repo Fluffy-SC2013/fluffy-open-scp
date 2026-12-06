@@ -1,6 +1,6 @@
 # openscp-extension-host
 
-可选的原生 CLI 执行宿主，独立于 Tauri、SQLite、游戏和网络。新 API 尚未发布。
+可选的原生 CLI 执行宿主，独立于 Tauri、SQLite、游戏和网络。该接口以 openscp-extension-host 0.1.0 发布。
 纯清单调用方仍只需 `openscp-extension`；Rust SDK 宿主启用 `extension-host` feature。
 社区工具继续提交同一份 JSON 清单，无需链接这个库或实现服务。
 

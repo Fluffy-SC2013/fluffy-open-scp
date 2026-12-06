@@ -19,7 +19,7 @@ let plan = plan_exec(&manifest, "inspect", &context, &["core.command@1"])?;
 SDK 调用方启用 `openscp-sdk` 的 `extensions` feature，使用
 `openscp_sdk::extensions::{Manifest, Context, plan_exec}`。Rust 依赖可选，
 其他语言直接使用 `schema/manifest-v1.schema.json` 和 JSON 清单规范。
-不改变原 SDK 默认 feature。新 API 尚未发布到 registry。
+不改变原 SDK 默认 feature。该接口以 openscp-extension 0.1.0 发布。
 
 兼容规则：未知可选元数据保留；未知必需 feature 只禁用相应范围；未知 CLI
 执行字段禁用该命令；重复 JSON key 在任意层级拒绝；多入口命令拒绝。

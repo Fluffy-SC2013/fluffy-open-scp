@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.3 — 2026-12-06
 
 - Add explicit local-edition policy for the user's Razor1911/1911 versus other
   named region creators convention. Missing/conflicting names stay unknown;

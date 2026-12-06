@@ -1,16 +1,16 @@
 # OpenSCP Native Rust SDK
 
-开发中：可选 `extensions` feature 导出 `openscp_sdk::extensions`，提供社区扩展清单、
+可选 `extensions` feature 导出 `openscp_sdk::extensions`，提供社区扩展清单、
 能力兼容判断和无副作用 CLI 执行计划。另启用 `extension-host` 可通过
 `openscp_sdk::extension_host` 授权并监督原生 CLI，验证日志、结果及产物；MCP/RPC 尚未实现。
-此增量尚未发布，使用本地 path 依赖。完整边界见相邻 `openscp-extension/README.md`。
+扩展接口随 0.3.3 提供；完整边界见 openscp-extension 和 openscp-extension-host 的包内 README。
 
 [0.1.0 发布范围与闸门](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-0.1.0-release.md) 定义首发交付与验收。
 
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-当前 SDK 版本为 0.3.2；发布状态以 crates.io 可解析版本为准。消费者应提交自己的 Cargo.lock。
+当前 SDK 版本为 0.3.3；发布状态以 crates.io 可解析版本为准。消费者应提交自己的 Cargo.lock。
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml
@@ -131,10 +131,10 @@ and rollback retain the same semantics for known and future classifications.
 A consumer migration to 0.3 is needed once. Afterwards newly authored Mod types
 using this existing native/save contract do not require recompiling that consumer.
 
-## Identity-scoped local saves (0.3.3, unreleased)
+## Identity-scoped local saves (0.3.3)
 
 Enable `save-context` and use `openscp_sdk::save_context` when multiple game
-instances share a Games root. See [the integration contract](../../docs/sdk-save-identity-context-20261206.md).
+instances share a Games root. See [the integration contract](SAVE_CONTEXT.md).
 `Instance::resolve` returns `Resolved`, `Unknown`, `Ambiguous` or `Conflict`.
 Only a resolved `Context` can scan regions, preview a city, construct its launch
 plan, or prepare a save import/update. No unresolved result merges identities.
