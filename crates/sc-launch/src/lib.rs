@@ -6,7 +6,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
 };
-pub mod process;
 
 pub mod process;
 
