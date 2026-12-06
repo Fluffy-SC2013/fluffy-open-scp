@@ -36,3 +36,54 @@ describe('floating menu viewport bounds', () => {
     vi.restoreAllMocks()
   })
 })
+
+describe('floating menu containing block', () => {
+  it('offsets fixed coordinates by a transformed ancestor', async () => {
+    const open = ref(false)
+    const anchor = ref<HTMLElement | null>(null)
+    const panel = ref<HTMLElement | null>(null)
+    const host = ref<HTMLElement | null>(null)
+    const wrapper = mount(defineComponent({
+      setup() {
+        const { panelStyle } = useFloatingMenu(open, anchor, panel)
+        return () => h('div', { ref: host, style: { transform: 'translateX(10px)' } }, [
+          h('button', { ref: anchor }),
+          h('div', { ref: panel, style: panelStyle.value }),
+        ])
+      },
+    }), { attachTo: document.body })
+    vi.spyOn(host.value!, 'getBoundingClientRect').mockReturnValue({ top: 50, left: 600 } as DOMRect)
+    vi.spyOn(anchor.value!, 'getBoundingClientRect').mockReturnValue({
+      top: 100, bottom: 130, left: 640, right: 700,
+    } as DOMRect)
+    open.value = true
+    await nextTick()
+    await flushPromises()
+    expect(panel.value!.style.top).toBe('88px')
+    expect(panel.value!.style.left).toBe('40px')
+    wrapper.unmount()
+    vi.restoreAllMocks()
+  })
+
+  it('keeps viewport coordinates without a containing-block ancestor', async () => {
+    const open = ref(false)
+    const anchor = ref<HTMLElement | null>(null)
+    const panel = ref<HTMLElement | null>(null)
+    const wrapper = mount(defineComponent({
+      setup() {
+        const { panelStyle } = useFloatingMenu(open, anchor, panel)
+        return () => h('div', [h('button', { ref: anchor }), h('div', { ref: panel, style: panelStyle.value })])
+      },
+    }), { attachTo: document.body })
+    vi.spyOn(anchor.value!, 'getBoundingClientRect').mockReturnValue({
+      top: 100, bottom: 130, left: 640, right: 700,
+    } as DOMRect)
+    open.value = true
+    await nextTick()
+    await flushPromises()
+    expect(panel.value!.style.top).toBe('138px')
+    expect(panel.value!.style.left).toBe('640px')
+    wrapper.unmount()
+    vi.restoreAllMocks()
+  })
+})

@@ -25,6 +25,7 @@ describe('FDropdown', () => {
     await nextTick()
     const panel = document.body.querySelector('.f-dropdown-panel')
     expect(panel).not.toBeNull()
+    expect(panel!.parentElement).toBe(document.body)
     expect(panel!.textContent).toContain('Profile')
 
     await wrapper.find('.trigger').trigger('click')
