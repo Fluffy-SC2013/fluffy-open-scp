@@ -217,15 +217,21 @@ impl Host {
             report.outcome = Outcome::CancelledBeforeStart;
             return report;
         }
-        if self
-            .active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < self.options.max_concurrent).then_some(n + 1)
-            })
-            .is_err()
-        {
-            report.outcome = Outcome::Busy;
-            return report;
+        let mut active = self.active.load(Ordering::Acquire);
+        loop {
+            if active >= self.options.max_concurrent {
+                report.outcome = Outcome::Busy;
+                return report;
+            }
+            match self.active.compare_exchange_weak(
+                active,
+                active + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(current) => active = current,
+            }
         }
         let _slot = Slot(&self.active);
         if !authorize(&prepared.review) {
