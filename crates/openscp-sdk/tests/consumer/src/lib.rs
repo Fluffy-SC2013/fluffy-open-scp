@@ -35,6 +35,9 @@ fn optional_extensions_are_available_to_independent_hosts() {
 #[cfg(test)]
 mod simoder_workload;
 
+#[cfg(all(test, feature = "extensions"))]
+mod release_031;
+
 #[cfg(test)]
 mod tests {
     use openscp_sdk::{ResourceId, format, package, properties, rw4};
@@ -72,8 +75,9 @@ mod tests {
             package::OverlayEntry::new(unknown_id, opaque),
         ])?;
         assert_eq!(format::probe(&bytes).unwrap(), format::Format::Dbpf);
-        // Keep generated fixtures in this consumer's ignored build directory.
-        let fixture_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        // The release runner supplies a project-local scratch directory.
+        let fixture_dir = std::path::PathBuf::from(std::env::var_os("TMP").ok_or_else(||
+            std::io::Error::other("set TMP to the project scratch directory"))?).join("sdk-consumer");
         std::fs::create_dir_all(&fixture_dir)?;
         let path = fixture_dir.join(format!(
             "openscp-sdk-consumer-{}.package",
