@@ -37,10 +37,14 @@ import ModFlowWorkbench from './mod-flow/ModFlowWorkbench.vue';
 import FlowInitializeSheet from './mod-flow/FlowInitializeSheet.vue';
 import { isEngineManifest } from './mod-flow/contracts';
 import StandardModEditorPanel from './StandardModEditorPanel.vue';
+import CameraWorkbench from "./camera/CameraWorkbench.vue";
+import FilterWorkbench from "./filters/FilterWorkbench.vue";
 import RoadAssetWorkbench from "./road/RoadAssetWorkbench.vue";
+import MapProjectWorkbench from "./map-editor/MapProjectWorkbench.vue";
 import MapResourceWorkbench from "./map-resources/MapResourceWorkbench.vue";
 import ModAssetWorkbench from './asset/ModAssetWorkbench.vue';
 import VanillaVariantPicker from "./asset/VanillaVariantPicker.vue";
+import ScmodInstallButton from "./distribution/ScmodInstallButton.vue";
 
 /**
  * Code 工作台（M-CM1 文件浏览 + M-CM2 解析预览）：
@@ -62,7 +66,7 @@ const props = withDefaults(
   }>(),
   { embedded: false },
 );
-const emit = defineEmits<{ close: []; variantRegistered: [] }>();
+const emit = defineEmits<{ close: []; variantRegistered: []; settings: [] }>();
 
 const { t, locale } = useI18n();
 const toast = useToast();
@@ -132,8 +136,12 @@ const standardModKind = computed(() => {
  * Flow 项目仍使用独立的构建/部署按钮。
  */
 const buildBusy = ref(false);
+const filterReady = ref(true);
+const filterWorkbench = ref<InstanceType<typeof FilterWorkbench> | null>(null);
+const cameraWorkbench = ref<InstanceType<typeof CameraWorkbench> | null>(null);
 const roadWorkbench = ref<InstanceType<typeof RoadAssetWorkbench> | null>(null);
 const mapResourceWorkbench = ref<InstanceType<typeof MapResourceWorkbench> | null>(null);
+const mapWorkbench = ref<InstanceType<typeof MapProjectWorkbench> | null>(null);
 const variantWorkbench = ref<InstanceType<typeof ModAssetWorkbench> | null>(null);
 const buildActivity = useBuildActivityStore();
 
@@ -142,6 +150,8 @@ async function buildM1InBackground(): Promise<boolean> {
   if (!root || buildBusy.value) return false;
   buildBusy.value = true;
   try {
+    if (isFilterProject.value && !(await filterWorkbench.value?.save())) return false;
+    if (isCameraProject.value && !(await cameraWorkbench.value?.save())) return false;
     if (isRoadProject.value && !(await roadWorkbench.value?.save())) return false;
     if (isRoadProject.value) {
       const issue = roadWorkbench.value?.buildIssue();
@@ -150,6 +160,7 @@ async function buildM1InBackground(): Promise<boolean> {
         return false;
       }
     }
+    if (isMapEditorProject.value && !(await mapWorkbench.value?.save())) return false;
     if (isMapResourceProject.value && !(await mapResourceWorkbench.value?.save())) return false;
     if (isVanillaVariant.value && !(await variantWorkbench.value?.saveVariantScene())) return false;
     const submitted = await tauriApi.buildQueue.enqueueProject(
@@ -179,13 +190,16 @@ async function buildM1InBackground(): Promise<boolean> {
       projectRoot: root,
       projectLabel: props.project.name,
     });
-    toast.error(t("studio.assetWorkbench.buildEnqueueFailed", { error: message }));
+    const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];
+    toast.error(mapIssue ? t(mapIssue) : t("studio.assetWorkbench.buildEnqueueFailed", { error: message }));
     return false;
   } finally {
     buildBusy.value = false;
   }
 }
 
+const isFilterProject = computed(() => standardModKind.value === "picture_filter");
+const isCameraProject = computed(() => standardModKind.value === "camera");
 const isRoadProject = computed(() => engineEnabled.value && standardModKind.value === "road");
 const isMapResourceProject = computed(() => standardModKind.value === "map_resources");
 const isVanillaVariant = computed(() => standardModKind.value === "vanilla_variant");
@@ -211,9 +225,10 @@ async function initializeVanillaVariant(source: { gameData: string; scripts: str
   return Boolean(variantSource.value);
 }
 
+const isMapEditorProject = computed(() => standardModKind.value === "map" && (!engineEnabled.value || projectManifest.value.workflow === "half-coast" || Boolean(projectManifest.value.map_editor)));
 const projectBuildAvailable = computed(
   () => manifestReady.value
-    && (standardModKind.value === "assets" || isRoadProject.value || isMapResourceProject.value || (isVanillaVariant.value && variantSource.value))
+    && (standardModKind.value === "assets" || isFilterProject.value || isCameraProject.value || isMapEditorProject.value || isRoadProject.value || isMapResourceProject.value || (isVanillaVariant.value && variantSource.value))
     && Boolean(props.project.folderPath),
 );
 
@@ -512,10 +527,9 @@ watch(
 </script>
 
 <template>
-  <section class="code-page" :class="{ embedded }">
+  <section class="code-page" :class="{ embedded, 'filter-editor': isFilterProject }">
     <header class="page-heading" :class="{ compact: embedded }">
       <div v-if="!embedded">
-        <p class="eyebrow">{{ $t("studio.code.sheetTitle") }}</p>
         <FTypography :header="1" spacing="none">{{ project.name }}</FTypography>
         <p v-if="tree" class="root-path">{{ tree.rootPath }}</p>
       </div>
@@ -525,18 +539,19 @@ watch(
           v-if="projectBuildAvailable"
           class="refresh-button"
           type="button"
-          :disabled="deployBusy || buildBusy"
+          :disabled="deployBusy || buildBusy || (isFilterProject && !filterReady)"
           :title="t('studio.assetWorkbench.buildButtonHint')"
           @click="buildM1InBackground"
         >
           <FIcon :name="buildBusy ? 'Loader2' : 'Hammer'" :size="13" aria-label="" />
           {{ t(buildBusy ? 'studio.assetWorkbench.buildEnqueueing' : 'flow.build') }}
         </button>
-        <button v-if="engineEnabled && !isRoadProject && !isVanillaVariant && !isMapResourceProject" class="refresh-button deploy-button" :disabled="!engineReady || deployBusy" :title="t('flow.buildDeployTitle')" @click="buildDeployAndLaunch">
+        <ScmodInstallButton :project="project.relPath" :building="buildBusy || deployBusy" />
+        <button v-if="engineEnabled && !isMapEditorProject && !isRoadProject && !isVanillaVariant && !isMapResourceProject && !isCameraProject && !isFilterProject" class="refresh-button deploy-button" :disabled="!engineReady || deployBusy" :title="t('flow.buildDeployTitle')" @click="buildDeployAndLaunch">
           <FIcon :name="deployBusy ? 'Loader2' : 'Play'" :size="13" aria-label="" />
           {{ t(deployBusy ? 'flow.buildDeploying' : 'flow.buildDeploy') }}
         </button>
-        <button v-else-if="manifestReady && !engineEnabled && !isVanillaVariant" class="refresh-button" :disabled="loading || !tree" @click="initializeOpen = true">{{ t('flow.initialize') }}</button>
+        <button v-else-if="manifestReady && !engineEnabled && !isVanillaVariant && !isCameraProject && !isFilterProject" class="refresh-button" :disabled="loading || !tree" @click="initializeOpen = true">{{ t('flow.initialize') }}</button>
         <span v-if="tree" class="tree-stats">
           {{
             $t("studio.code.stats", {
@@ -599,6 +614,10 @@ watch(
       class="asset-workbench-host"
     />
 
+    <FilterWorkbench v-else-if="isFilterProject" ref="filterWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" @settings="emit('settings')" @ready="filterReady = $event" />
+
+    <CameraWorkbench v-else-if="isCameraProject" ref="cameraWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" />
+
     <RoadAssetWorkbench
       v-else-if="isRoadProject"
       ref="roadWorkbench"
@@ -607,6 +626,8 @@ watch(
       :manifest="projectManifest"
       class="asset-workbench-host"
     />
+
+    <MapProjectWorkbench v-else-if="isMapEditorProject" ref="mapWorkbench" :key="project.relPath" :project="project.relPath" :manifest="projectManifest" class="asset-workbench-host" @saved="loadTree(true)" @ready="loadTree(true)" />
 
     <!-- 资产 Mod：整栏 Blender 式工作台（自带文件树，不套 Code 外壳左右分栏） -->
     <ModAssetWorkbench
@@ -983,17 +1004,19 @@ watch(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .code-page {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-md);
   min-height: 0;
-  padding: 16px 18px;
+  padding: var(--space-xl) var(--space-xl);
 }
+.code-page.filter-editor.embedded { overflow: hidden; padding: 0; }
 .code-page.embedded {
   padding: 0;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .page-heading {
   align-items: flex-start;
@@ -1010,15 +1033,15 @@ watch(
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 8px;
 }
 .root-path {
   color: var(--subtle-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 6px 0 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1027,11 +1050,11 @@ watch(
 .heading-actions {
   align-items: center;
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .tree-stats {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .refresh-button {
@@ -1043,10 +1066,10 @@ watch(
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11.5px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 26px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
 }
 .refresh-button:hover {
   color: var(--foreground);
@@ -1064,12 +1087,12 @@ watch(
 }
 .code-hint {
   color: var(--subtle-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .web-hint {
   color: var(--warning);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .empty-state {
   align-items: center;
@@ -1077,11 +1100,11 @@ watch(
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
 }
 .empty-state p {
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .code-shell {
@@ -1119,20 +1142,20 @@ watch(
   border-radius: var(--radius-md);
   height: 100%;
   overflow: auto;
-  padding: 6px;
+  padding: var(--space-sm);
 }
 .tree-warning {
   background: color-mix(in srgb, var(--warning) 12%, transparent);
   border-radius: var(--radius-sm);
   color: var(--warning);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 2px 2px 6px;
-  padding: 4px 8px;
+  padding: var(--space-xs) var(--space-md);
 }
 .tree-empty {
   color: var(--subtle-foreground);
-  font-size: 11.5px;
-  padding: 8px;
+  font-size: var(--text-caption);
+  padding: var(--space-md);
 }
 .tree-row {
   align-items: center;
@@ -1143,10 +1166,10 @@ watch(
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 26px;
-  padding-right: 8px;
+  padding-right: var(--space-md);
   text-align: start;
   width: 100%;
 }
@@ -1161,7 +1184,7 @@ watch(
   /* 选中态两套主题都必须可读：前景色 + 加粗，背景仅作位置提示。 */
   background: var(--surface-hover);
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 .tree-row.selected .tree-size,
 .tree-row.selected .tree-name {
@@ -1175,7 +1198,7 @@ watch(
 }
 .tree-size {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
 }
 .tree-file-icon {
@@ -1193,18 +1216,18 @@ watch(
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .viewer.empty {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
 }
 .viewer.empty p {
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .viewer-head {
@@ -1212,25 +1235,25 @@ watch(
   border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
   display: flex;
-  gap: 8px;
-  padding-bottom: 8px;
+  gap: var(--space-md);
+  padding-bottom: var(--space-md);
 }
 .viewer-path {
   flex: 1;
   font-family: var(--font-mono, monospace);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .viewer-size {
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
 }
 .viewer-toolbar {
   align-items: center;
   display: flex;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .tool-chip {
   align-items: center;
@@ -1241,10 +1264,10 @@ watch(
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
   min-height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .tool-chip:hover {
   color: var(--foreground);
@@ -1253,38 +1276,38 @@ watch(
   background: color-mix(in srgb, var(--primary) 16%, transparent);
   border-color: var(--primary);
   color: var(--primary);
-  font-weight: 650;
+  font-weight: 600;
 }
 .more-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .more-panel h4 {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
   margin: 0;
   text-transform: uppercase;
 }
 .more-meta {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
   margin: 0;
 }
 .more-meta dt {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
 }
 .more-meta dd {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   margin: 1px 0 0;
   overflow-wrap: anywhere;
 }
 .more-hint {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   margin: 0;
 }
 .mono {
@@ -1292,7 +1315,7 @@ watch(
 }
 .viewer-state {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .viewer-state.error {
   color: var(--warning);
@@ -1313,7 +1336,7 @@ watch(
   margin-top: 10px;
   min-height: 0;
   overflow: auto;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .image-viewer img {
   image-rendering: pixelated;
@@ -1333,18 +1356,18 @@ watch(
   height: 100%;
   min-height: 0;
   overflow: auto;
-  padding: 8px;
+  padding: var(--space-md);
 }
 .entry-filters {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-bottom: 8px;
+  gap: var(--space-sm);
+  padding-bottom: var(--space-md);
 }
 .type-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .chip-count {
   color: var(--subtle-foreground);
@@ -1356,9 +1379,9 @@ watch(
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   width: 100%;
 }
 .entry-search:focus {
@@ -1369,7 +1392,7 @@ watch(
   border-radius: 999px;
   color: var(--primary);
   flex: none;
-  font-size: 10px;
+  font-size: var(--text-micro);
   padding: 0 7px;
   white-space: nowrap;
 }
@@ -1377,11 +1400,11 @@ watch(
   align-items: center;
   color: var(--subtle-foreground);
   display: flex;
-  font-size: 10.5px;
-  font-weight: 700;
-  gap: 6px;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  gap: var(--space-sm);
   letter-spacing: 0.06em;
-  padding: 2px 4px 8px;
+  padding: var(--space-2xs) var(--space-xs) var(--space-md);
   text-transform: uppercase;
 }
 .pane-count {
@@ -1392,8 +1415,8 @@ watch(
 }
 .pane-state {
   color: var(--subtle-foreground);
-  font-size: 11.5px;
-  padding: 8px 4px;
+  font-size: var(--text-caption);
+  padding: var(--space-md) var(--space-xs);
 }
 .pane-state.warn {
   color: var(--warning);
@@ -1406,10 +1429,10 @@ watch(
   color: var(--foreground);
   cursor: pointer;
   display: flex;
-  font-size: 11px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   min-height: 25px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
   text-align: start;
   width: 100%;
 }
@@ -1419,7 +1442,7 @@ watch(
 .entry-row.selected {
   background: var(--surface-hover);
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 .entry-label {
   flex: 1;
@@ -1434,13 +1457,13 @@ watch(
 .entries-pager {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
-  padding-top: 8px;
+  padding-top: var(--space-md);
 }
 .pager-label {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 </style>

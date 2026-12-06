@@ -136,11 +136,13 @@ export const rasterZh = {
   },
   patternAtlas: "16 格地表纹理图集",
   ground: {
+    tint: "启用调色",
+    clear: "清除绘制",
     title: "Lot 地面",
     materials: "绘制材质（{used}/{max}）",
     materialList: "已添加的绘制材质",
     add: "添加材质",
-    empty: "还没有绘制材质。点击“添加材质”，从图集里选一格纹理并绑定颜色，然后在画布上绘制。",
+    empty: "点击“添加材质”，选择纹理即可按原色绘制；需要调整颜色时再启用调色。",
     limit: "一块地最多 4 种绘制材质（游戏引擎限制）。先移除一种，再添加新的。",
     locked: "正在覆盖已有 Lot：颜色、纹理和尺寸沿用原 Lot，只能修改地面布局。",
     color: "颜色",
@@ -382,7 +384,7 @@ export const rasterZh = {
     "已加载包中未找到可解码的 Lot 地表图集。请打开 SimCity_Graphics.package；自定义图集还需打开对应依赖包。",
   nativePackages:
     "浏览器模式无法访问游戏内存资源。请在桌面应用中打开 Package。",
-  noPackages: "尚未加载资源包，请在本页选择游戏数据目录。",
+  noPackages: "尚未加载资源包，请在本页选择SimCityData 文件夹。",
 };
 export const rasterEn = {
   decalLayers: {
@@ -526,10 +528,12 @@ export const rasterEn = {
   patternAtlas: "16-cell ground texture atlas",
   ground: {
     title: "Lot ground",
+    tint: "Enable tint",
+    clear: "Clear drawing",
     materials: "Paint materials ({used}/{max})",
     materialList: "Added paint materials",
     add: "Add material",
-    empty: "No paint materials yet. Click “Add material”, pick an atlas texture and a color, then paint on the canvas.",
+    empty: "Add a material and select a texture to paint with its original colors. Enable tint to adjust its color.",
     limit: "A lot can use at most 4 paint materials (a game engine limit). Remove one before adding another.",
     locked: "Overwriting an existing Lot: colors, textures, and size come from that Lot. Only the ground layout can change.",
     color: "Color",

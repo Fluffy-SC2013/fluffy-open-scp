@@ -3,7 +3,8 @@ import { nextTick } from "vue";
 import { expect, it } from "vitest";
 import { i18n } from "@/locales";
 import LogicNodeCard from "./LogicNodeCard.vue";
-import { addLogicNode, emptyLogicGraph, ensureCoreNode, leafSpec } from "./logicGraph";
+import FSelect from "@/components/ui/FSelect.vue";
+import { addLogicNode, leafSpec, emptyLogicGraph, ensureCoreNode } from "./logicGraph";
 
 it("explains the shared building switch in both languages", async () => {
   const core = ensureCoreNode(emptyLogicGraph(), [0, 0]);
@@ -21,6 +22,20 @@ it("explains the shared building switch in both languages", async () => {
   } finally { wrapper.unmount(); i18n.global.locale.value = previous; }
 });
 
+it("keeps hotel wealth numeric when edited through the shared select", async () => {
+  const hotel = addLogicNode(emptyLogicGraph(), leafSpec("hotel"), [0, 0]);
+  const wrapper = mount(LogicNodeCard, {
+    props: { node: hotel.node, params: hotel.graph.params[hotel.node.id], disabled: false, issues: [] },
+    global: { plugins: [i18n], stubs: { FIcon: true, BlueprintPortRow: true } },
+  });
+  try {
+    wrapper.getComponent(FSelect).vm.$emit("update:modelValue", "3");
+    expect(wrapper.emitted("update-params")?.at(-1)).toEqual([{ wealth: 3 }]);
+    await wrapper.setProps({ disabled: true });
+    expect(wrapper.getComponent(FSelect).props("disabled")).toBe(true);
+  } finally { wrapper.unmount(); }
+});
+
 it("edits hotel wealth through the shared dropdown instead of a native select", async () => {
   const hotel = addLogicNode(emptyLogicGraph(), leafSpec("hotel"), [0, 0]);
   const previous = i18n.global.locale.value;
@@ -34,7 +49,7 @@ it("edits hotel wealth through the shared dropdown instead of a native select", 
     expect(wrapper.find("select").exists()).toBe(false);
     const trigger = wrapper.get<HTMLButtonElement>("button.f-select");
     expect(trigger.text()).toBe("Medium wealth");
-    expect(wrapper.get(`label[for="${trigger.attributes("id")}"]`).text()).toBe("Guest wealth tier");
+    expect(trigger.element.closest("label")?.querySelector("span")?.textContent).toBe("Guest wealth tier");
     await trigger.trigger("click");
     await nextTick();
     const options = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];

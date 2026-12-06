@@ -11,6 +11,14 @@ use crate::activity::{AppState, CommandError};
 
 mod panel_preflight;
 
+/// SCMOD installs keep the same native preflight contracts as existing deployment.
+pub(crate) fn verify_scmod_install(artifact:&Path,directory:&Path)->Result<(),CommandError>{
+    if !processes()?.is_empty(){return Err(CommandError::new("scmod_game_running","Close SimCity before installation"));}
+    panel_preflight::verify(artifact,directory)?;
+    crate::asset_build_m1::behavior_controlnet::verify_target(artifact,directory)?;
+    crate::asset_build_m1::behavior_fusion::verify_target(artifact,directory)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameProcessInfo {
@@ -59,7 +67,7 @@ fn processes() -> Result<Vec<GameProcessInfo>, CommandError> {
                     (fields[1].clone(), fields[0].parse::<u32>().ok())
                 }
             };
-            if name.eq_ignore_ascii_case("SimCity.exe") {
+            if is_simcity_process(&name) {
                 if let Some(pid) = pid {
                     result.push(GameProcessInfo { pid, name });
                 }
@@ -67,6 +75,10 @@ fn processes() -> Result<Vec<GameProcessInfo>, CommandError> {
         }
     }
     Ok(result)
+}
+
+fn is_simcity_process(name:&str)->bool {
+    name.to_ascii_lowercase().starts_with("simcity")
 }
 
 fn safe_filename(name: &str) -> String {
@@ -150,6 +162,11 @@ pub async fn deploy_game_mod(
         panel_preflight::verify(&artifact, &game_data)?;
         crate::asset_build_m1::behavior_controlnet::verify_target(&artifact, &game_data)?;
         crate::asset_build_m1::behavior_fusion::verify_target(&artifact, &game_data)?;
+        if !sc_map::runtime_contract::inspect(&dbpf::Package::open(&artifact).map_err(|e|CommandError::internal(e.to_string()))?)
+            .map_err(|e|CommandError::internal(e))?.is_empty() {
+            if !processes()?.is_empty(){return Err(CommandError::new("map_runtime_game_running","mapEditor.runtimeGameRunning"));}
+            crate::distribution::verify_legacy_map_runtime(&artifact,&game_data)?;
+        }
         let packages = game_data
             .parent()
             .unwrap_or(&game_data)

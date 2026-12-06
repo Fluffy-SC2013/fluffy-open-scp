@@ -261,10 +261,10 @@ defineExpose({
 });
 
 /** 宿主发起的整幅修改（如移除材质）：同样进入撤销栈。 */
-function applyEdit(mutate: (pixels: Uint8ClampedArray, before: Uint8ClampedArray) => Rect | null) {
+function applyEdit(mutate: (pixels: Uint8ClampedArray, before: Uint8ClampedArray) => Rect | null, allChannels = false) {
   cancelDraft();
   const before = props.doc.pixels.slice();
-  pushEdit(mutate(props.doc.pixels, before), before);
+  pushEdit(mutate(props.doc.pixels, before), before, null, allChannels);
 }
 
 function setZoom(value: number, anchor?: { x: number; y: number }) {
@@ -521,7 +521,7 @@ function previewCurveBend(control: { x: number; y: number }) {
 
 function onPointerDown(event: PointerEvent) {
   if ((event.target as HTMLElement).closest("button")) return;
-  if (event.button === 1 || spaceDown) {
+  if (event.button === 1 || event.button === 2 || spaceDown) {
     dragMode = "pan";
     panning.value = true;
     cursor.value = null;
@@ -764,11 +764,11 @@ function commitCurve(control: { x: number; y: number }) {
 }
 
 /** 统一提交：clamp 脏区 → 从拖拽前快照取 before 入历史栈。 */
-function pushEdit(dirty: Rect | null, before: Uint8ClampedArray | null, previous: Rect | null = null) {
+function pushEdit(dirty: Rect | null, before: Uint8ClampedArray | null, previous: Rect | null = null, allChannels = false) {
   const rect = dirty ? clampRect(dirty, props.doc) : null;
   let didChange = !!rect;
   if (rect && before) {
-    restoreOtherChannels(props.doc.pixels, before, props.channel ?? "rgba");
+    if (!allChannels) restoreOtherChannels(props.doc.pixels, before, props.channel ?? "rgba");
     const edit = makeEdit(rect, before);
     didChange = !props.decalLayers || edit.after.some((value, index) => value !== edit.before[index]);
     if (didChange) historyInstance.value.push(edit);
@@ -961,6 +961,7 @@ watch(
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
     @dblclick="onDoubleClick"
+    @contextmenu.prevent
   >
     <div
       class="canvas-plane"
@@ -1066,7 +1067,7 @@ watch(
   z-index: 3;
   bottom: 10px;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   left: 10px;
   position: absolute;
 }
@@ -1096,7 +1097,7 @@ watch(
 }
 .ruler-tick {
   color: var(--muted-foreground);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   position: absolute;
   white-space: nowrap;
@@ -1105,14 +1106,14 @@ watch(
   border-left: 1px solid
     color-mix(in srgb, var(--border-strong, var(--border)) 70%, transparent);
   height: 100%;
-  padding: 2px 0 0 3px;
+  padding: var(--space-2xs) 0 0 3px;
   transform: none;
 }
 .ruler-y .ruler-tick {
   border-top: 1px solid
     color-mix(in srgb, var(--border-strong, var(--border)) 70%, transparent);
   height: 0;
-  padding: 0 2px;
+  padding: 0 var(--space-2xs);
   transform: translateY(-7px);
   width: max-content;
 }
@@ -1121,8 +1122,8 @@ watch(
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
-  font-size: 10px;
-  padding: 2px 8px;
+  font-size: var(--text-micro);
+  padding: var(--space-2xs) var(--space-md);
   position: absolute;
   right: 12px;
   /* 避让顶部 18px 高的 x 轴标尺带并压在其上 */
@@ -1137,11 +1138,11 @@ watch(
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   display: inline-flex;
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   justify-content: center;
   line-height: 1;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   min-height: 20px;
 }
 .hud-button {
@@ -1157,7 +1158,7 @@ watch(
 .space-hint {
   bottom: 10px;
   color: var(--subtle-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   position: absolute;
   right: 12px;
 }

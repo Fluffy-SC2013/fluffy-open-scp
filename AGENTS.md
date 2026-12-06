@@ -11,6 +11,50 @@ Record a reproducible failed approach with `ctx deadend`; do not save routine ch
 Use `ctx import` to preview existing agent memories, and `ctx import --apply` to store candidates.
 <!-- fluffy-context:end -->
 
+## 工作分支（用户约定，2026-12-06）
+
+每次开始工作先核对 `git branch --show-current`，按任务切到正确分支后再修改：
+- 应用、编辑器、构建与渲染等默认主开发任务：`dev/rendering-optimisation`。
+- SDK 开发与发布：`dev/native-sdk`，不在此分支开发应用界面。
+- 网站维护：`dev/website`，不承载 SDK 或桌面应用任务。
+不要用当前碰巧检出的分支代替任务所属分支。有未提交改动时保留改动，使用基于正确分支的隔离工作树；不覆盖其他任务。
+
+## 测试与草稿的唯一路径（user directive, 2026-12-02，死命令）
+
+临时/测试路径只有一个：项目内 `tmp/`（`D:/rust/packages/fluffy-open-scp/tmp/`，已 git 忽略）。
+不要找、不要问、不要选别的目录，不用想就用它。用户已为此纠正几十次。
+
+- 草稿文件、日志、脚本、工具输出一律放 `tmp/<task>-<YYYYMMDD>/`。禁止 `%TEMP%`、`/tmp`
+  和 `std::env::temp_dir()` 的默认值。工作区带 Windows Low 完整性标签，从里面启动的程序
+  写系统临时目录必然 `拒绝访问`。
+- 运行任何内部会调用 `temp_dir()` 的程序（cargo、测试 exe、example、构建工具）时，一律给
+  该进程设 `TMP` 与 `TEMP` 指向项目 `tmp/` 下的子目录（先建好）。
+- Tauri lib 单测固定用一条命令，脚本内写死了全部路径，直接照抄运行，不要手工重找：
+  `python scripts/run_lib_tests.py --source-dir D:/ea-games/simcity_offline/HalfCoast-JointTest-20261129/SimCityData -- <test filter>`
+  （产物与 `TMP`/`TEMP` 重定向都在 `tmp/lib-tests/`；该游戏源目录是本机真实包测试的固定值。
+  默认不要加 `--include-ignored`：6 条默认忽略的验收测试另需本机夹具，没配会 panic。要跑时
+  本机固定值（直接用，不要找）：`OPENSCP_HALF_COAST_SOURCE_DIR` 与 `OPENSCP_MAP_APPEARANCE_SOURCE`
+  = 同一 SimCityData；`OPENSCP_HALF_COAST_REFERENCE` =
+  `D:/ea-games/simcity_offline/HalfCoast-JointTest-20261129/archive/000_OpenSCP_HalfCoast_8192_Claim-b4006bba.package`；
+  `OPENSCP_HALF_COAST_PROJECT`、`OPENSCP_MAP_EDITOR_REPRO` = 项目 `tmp/` 下新建的空目录（必须不存在）；
+  `OPENSCP_NATIVE_HEIGHT_PNG` =
+  `D:/openscp/mods/旧金山地图测试/assets/maps/heightmaps/9e8379b1b7a00678780fcf37.png`。
+  已知 `a_smaller_square_city_packages_and_differs_from_the_material`（4096 m 小城）在本机于合并 #21
+  之前就失败（`Generated bootstrap failed readback`），其余 5 条通过。）
+
+## 速度优先（user directive, 2026-12-02，死命令）
+
+用户要的是快：让做什么就做什么，只做这件事，几分钟内交付。合并 PR、打包、部署验证包这类
+任务的默认路径只有四步：构建 → 核对哈希 → 撤旧换新 → 记台账。
+
+- 没被要求就不做：全量测试、额外核查、旁支调查、根因定位、长篇报告。发现风险用一句话说明，
+  不要停下来问，也不要顺手去查。
+- 回归闸门（2026-11-24）只用于用户点名的“大改动”；小改动、重新部署、合并别人已测过的 PR
+  不跑全量套件，只跑与改动直接相关的检查。
+- 汇报从简：做了什么、哈希、用户接下来验证什么，三五句以内。
+- 自测通过即提交（2026-12-04）：做完且与改动直接相关的检查通过后，直接 `git commit`，不要
+  等用户通知，也不要只汇报“未提交”。按逻辑拆分提交；只提交不推送，推送仍需用户明确要求。
+
 ## SQLite startup stability (user directive, 2026-11-22)
 Database location, startup migration and permissions are a frozen boundary;
 see `scripts/SQLITE-FROZEN.md` before changing them. Rendering and asset work
@@ -223,3 +267,9 @@ This is the cheap acceptance test that avoids save pollution entirely.
 保留 `openscp.property.m1/tourism-casino-1` 的宿主拓扑、原生观光入口、博彩规则挂接、
 写盘回读闸门与每个安装只加载一份共享 Uni Panel 的部署约束。其它配方通过单独的
 构建路径增加。实装哈希与验收范围见 `docs/re/tourism-casino-baseline-20261126.md`。
+
+## 地图图片来源与配置入口（用户约定，2026-12-01，待开发）
+
+只有地区正交透视图由构建器根据地图生成。区域选择页底部的地区卡片封面及其余地图图片均由用户在地图编辑器的 package 项目配置页按用途上传，随项目打包。配置页须提供可见的图片配置入口。构建时不得把正交透视图复制到这些图片槽位或覆盖用户上传的图片。
+
+“选择现有游戏”列表中的存档卡片也应显示地图作者上传的封面，例如作者选用的游戏内风景截图。验收时同时检查新建区域选择页和已有游戏列表中的封面效果。

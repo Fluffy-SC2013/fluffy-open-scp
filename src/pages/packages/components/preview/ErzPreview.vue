@@ -136,17 +136,18 @@ const hiddenConstants = computed(() =>
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .erz-preview {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   min-width: 0;
 }
 .preview-meta {
   color: var(--muted-foreground);
   display: flex;
   flex-wrap: wrap;
-  font-size: 11px;
-  gap: 10px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
 }
 .erz-ok {
   color: var(--success, #3f9d63);
@@ -156,39 +157,39 @@ const hiddenConstants = computed(() =>
 }
 .erz-notice {
   border: 1px solid var(--warning, #b98a2f);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.6;
   margin: 0;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
 }
 .erz-grid {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
 }
 .erz-stat {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   display: grid;
-  gap: 2px;
-  padding: 8px 10px;
+  gap: var(--space-2xs);
+  padding: var(--space-md) var(--space-md);
 }
 .erz-stat-label {
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .erz-stat-value {
-  font-size: 16px;
+  font-size: var(--text-section);
   font-variant-numeric: tabular-nums;
 }
 .erz-stat-hint {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 .erz-h {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   margin: 0 0 6px;
 }
@@ -202,24 +203,24 @@ const hiddenConstants = computed(() =>
 }
 .erz-table {
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--text-caption);
   width: 100%;
 }
 .erz-table th,
 .erz-table td {
   border-bottom: 1px solid var(--border);
-  padding: 3px 8px;
+  padding: 3px var(--space-md);
   text-align: left;
 }
 .erz-more {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 6px 0 0;
 }
 .erz-strings {
-  column-gap: 14px;
+  column-gap: var(--space-lg);
   columns: 3 200px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   list-style: none;
   margin: 0;
   padding: 0;

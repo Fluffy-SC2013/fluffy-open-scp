@@ -218,18 +218,18 @@ function clamp(v: number, min: number, max: number): number {
 .f-cropper {
   background: var(--surface, #16202a);
   border: 1px solid var(--border, #2c3947);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--foreground, #e8eef4);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-md);
   max-width: 92vw;
-  padding: 14px;
+  padding: var(--space-lg);
 }
 .cropper-head {
   align-items: center;
   display: flex;
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
   justify-content: space-between;
 }
@@ -238,11 +238,11 @@ function clamp(v: number, min: number, max: number): number {
   border: none;
   color: inherit;
   cursor: pointer;
-  font-size: 16px;
+  font-size: var(--text-section);
 }
 .cropper-stage {
   background: #0b0f14;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   position: relative;
 }
@@ -253,7 +253,7 @@ function clamp(v: number, min: number, max: number): number {
 }
 .cropper-hint {
   color: #8ea3b5;
-  font-size: 12px;
+  font-size: var(--text-caption);
   inset: 0;
   position: absolute;
   text-align: center;
@@ -261,7 +261,7 @@ function clamp(v: number, min: number, max: number): number {
 .cropper-actions {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .cropper-file {
   display: none;
@@ -272,8 +272,8 @@ function clamp(v: number, min: number, max: number): number {
   border-radius: 6px;
   color: inherit;
   cursor: pointer;
-  font-size: 12px;
-  padding: 6px 12px;
+  font-size: var(--text-caption);
+  padding: var(--space-sm) var(--space-lg);
 }
 .cropper-btn.primary:not(:disabled) {
   background: #0b78fe;
@@ -288,7 +288,7 @@ function clamp(v: number, min: number, max: number): number {
   color: var(--muted-foreground, #8ea3b5);
   display: inline-flex;
   align-items: center;
-  font-size: 12px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
 }
 </style>

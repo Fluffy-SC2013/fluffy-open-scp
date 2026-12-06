@@ -6,7 +6,7 @@ import type { EditorPackageScope } from "@/composables/useEditorPackages";
 import { open } from "@tauri-apps/plugin-dialog";
 import { command } from "@/api/tauri";
 import { i18n } from "@/locales";
-import Camera from "../../panels/camera.vue";
+import Camera from "./CameraWorkbench.vue";
 import CityCameraPreview from "./CityCameraPreview.vue";
 import { cameraFields, cameraFrame, parseSamples } from "./cityCamera";
 import { focusFields, focusPlane } from "./cityCameraFocus";

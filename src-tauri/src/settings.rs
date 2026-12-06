@@ -50,6 +50,8 @@ enum SettingsError {
     Symlink,
     #[error("game data path is not available")]
     NotFound,
+    #[error("directories.invalidData")]
+    WrongDirectory,
     #[error("settings io error: {0}")]
     Io(#[from] io::Error),
     #[error("settings store error: {0}")]
@@ -63,6 +65,7 @@ impl SettingsError {
             Self::NotDirectory => "invalid_type",
             Self::Symlink => "path_forbidden",
             Self::NotFound => "not_found",
+            Self::WrongDirectory => "simcity_data_required",
             Self::Io(_) | Self::Store(_) => "settings_error",
         }
     }
@@ -142,6 +145,9 @@ fn validate_game_directory(path: &str) -> Result<PathBuf, SettingsError> {
     if !metadata.is_dir() {
         return Err(SettingsError::NotDirectory);
     }
+    let path = crate::game_paths::simcity_data(&path).map_err(|_| SettingsError::WrongDirectory)?;
+    let info = fs::symlink_metadata(&path)?;
+    if info.file_type().is_symlink() { return Err(SettingsError::Symlink); }
     Ok(fs::canonicalize(path)?)
 }
 

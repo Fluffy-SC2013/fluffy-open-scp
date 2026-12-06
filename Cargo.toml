@@ -1,14 +1,23 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/openscp-sdk",
+    "crates/sc-save",
+    "crates/sc-launch",
+    "crates/sc-protocol",
+    "crates/scmod-install",
+    "crates/scmod",
+    "crates/sc-map",
     "src-tauri",
     "crates/dbpf",
     "crates/rw4",
     "crates/sc-properties",
     "crates/sc-registry",
     "crates/sc-exporter",
+    "crates/sc-audio",
     "crates/sc-shader",
     "crates/sc-format",
+    "crates/sc-argscript",
     "crates/sc-store",
     "crates/sc-ui",
     "crates/ui-inspect",

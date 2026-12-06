@@ -273,7 +273,7 @@ watch(
           </li>
           <li v-if="summary?.modType">
             <FIcon name="Boxes" :size="12" aria-label="" />
-            {{ summary.modType }}
+            {{ summary.modType === 'picture_filter' ? t('flow.picture_filter') : summary.modType }}
           </li>
         </ul>
       </section>
@@ -307,7 +307,7 @@ watch(
               {{ release.name }}
             </button>
             <small
-              >{{ formatCodeSize(release.size) }} ·
+              >{{ t(release.format === 'scmod' || release.name.toLowerCase().endsWith('.scmod') ? 'distribution.scmodFormat' : release.format === 'egb' ? 'distribution.egbFormat' : release.format === 'save' ? 'distribution.saveFormat' : 'distribution.packageFormat') }} · {{ formatCodeSize(release.size) }} ·
               {{ dateFormatter.format(new Date(release.modifiedMs)) }}</small
             >
             <template v-if="release.panelRuntime">
@@ -443,33 +443,34 @@ watch(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .code-tab {
   align-items: start;
   display: grid;
-  gap: 18px;
+  gap: var(--space-xl);
   grid-template-columns: minmax(0, 1fr) 280px;
 }
 .code-main {
   display: grid;
-  gap: 16px;
+  gap: var(--space-xl);
   min-width: 0;
 }
 .code-side {
   display: grid;
-  gap: 18px;
+  gap: var(--space-xl);
 }
 .side-head {
   align-items: center;
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-md);
   margin-bottom: 8px;
 }
 .side-head h3,
 .side-block > h3 {
   color: var(--foreground);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--text-body);
+  font-weight: 600;
   margin: 0;
 }
 .side-block > h3 {
@@ -483,7 +484,7 @@ watch(
   color: var(--muted-foreground);
   cursor: pointer;
   display: inline-flex;
-  padding: 4px;
+  padding: var(--space-xs);
 }
 .side-gear:hover {
   border-color: var(--border);
@@ -495,7 +496,7 @@ watch(
 .side-note,
 .panel-empty {
   color: var(--muted-foreground);
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   margin: 0;
 }
@@ -503,13 +504,13 @@ watch(
   align-items: center;
   color: var(--foreground);
   display: inline-flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .meta-list,
 .release-list,
 .lang-legend {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   list-style: none;
   margin: 10px 0 0;
   padding: 0;
@@ -517,7 +518,7 @@ watch(
 .meta-list li,
 .author-line {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .meta-list li {
   align-items: center;
@@ -526,7 +527,7 @@ watch(
 }
 .release-list li {
   display: grid;
-  gap: 2px;
+  gap: var(--space-2xs);
 }
 .release-package {
   background: none;
@@ -534,8 +535,8 @@ watch(
   color: inherit;
   cursor: pointer;
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 650;
+  font-size: var(--text-caption);
+  font-weight: 600;
   justify-self: start;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -550,7 +551,7 @@ watch(
 .release-list small,
 .release-list code {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .lang-bar {
   border-radius: 999px;
@@ -568,8 +569,8 @@ watch(
   align-items: center;
   color: var(--muted-foreground);
   display: grid;
-  font-size: 12px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   grid-template-columns: 10px minmax(0, 1fr) auto;
 }
 .lang-legend i {
@@ -594,34 +595,34 @@ watch(
   align-items: center;
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   min-height: 40px;
-  padding: 0 14px;
+  padding: 0 var(--space-lg);
 }
 .readme-head h3 {
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--text-body);
+  font-weight: 600;
   margin: 0;
 }
 .readme-body {
-  padding: 16px 18px 20px;
+  padding: var(--space-xl) var(--space-xl) var(--space-xl);
 }
 .readme-empty {
   align-items: center;
   color: var(--muted-foreground);
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   justify-items: center;
-  padding: 36px 20px;
+  padding: var(--space-2xl) var(--space-xl);
   text-align: center;
 }
 .readme-empty h3 {
   color: var(--foreground);
-  font-size: 16px;
+  font-size: var(--text-section);
   margin: 4px 0 0;
 }
 .readme-empty p {
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   margin: 0 0 8px;
   max-width: 320px;
 }
@@ -632,10 +633,10 @@ watch(
   color: var(--primary-foreground, #fff);
   cursor: pointer;
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   font-weight: 600;
   min-height: 34px;
-  padding: 0 14px;
+  padding: 0 var(--space-lg);
 }
 .readme-add:disabled {
   cursor: not-allowed;
@@ -643,25 +644,25 @@ watch(
 }
 .sheet-body {
   display: grid;
-  gap: 14px;
-  padding: 18px;
+  gap: var(--space-lg);
+  padding: var(--space-xl);
 }
 .sheet-head h2 {
-  font-size: 16px;
+  font-size: var(--text-section);
   margin: 0 0 4px;
 }
 .sheet-head p {
   color: var(--muted-foreground);
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .sheet-field {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .sheet-field > span {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -672,24 +673,24 @@ watch(
   color: var(--foreground);
   font: inherit;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   line-height: 1.45;
-  padding: 10px 12px;
+  padding: var(--space-md) var(--space-lg);
   resize: vertical;
   width: 100%;
 }
 .sheet-field small {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .sheet-error {
   color: var(--destructive, #f87171);
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .sheet-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: flex-end;
 }
 .sheet-actions button {
@@ -699,9 +700,9 @@ watch(
   color: var(--foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 12.5px;
-  min-height: 34px;
-  padding: 0 12px;
+  font-size: var(--text-caption);
+  min-height: var(--control-height);
+  padding: 0 var(--space-lg);
 }
 .sheet-actions .primary {
   background: var(--primary);

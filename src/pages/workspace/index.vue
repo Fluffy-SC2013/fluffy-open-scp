@@ -373,6 +373,7 @@ async function confirmAction() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* 撑满内容容器（配合路由 meta.fullbleed：外层去内边距、隐藏页脚） */
 .workspace-page {
   display: flex;
@@ -388,9 +389,9 @@ async function confirmAction() {
   color: var(--muted-foreground);
   display: flex;
   flex: none;
-  font-size: 12px;
-  gap: 8px;
-  padding: 8px 14px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
 }
 .setup-card {
   align-items: start;
@@ -399,11 +400,11 @@ async function confirmAction() {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   grid-template-columns: auto 1fr;
   margin: auto;
   max-width: 760px;
-  padding: 24px;
+  padding: var(--space-2xl);
 }
 .setup-icon {
   align-items: center;
@@ -442,20 +443,20 @@ async function confirmAction() {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
   margin: auto;
-  padding: 24px;
+  padding: var(--space-2xl);
   text-align: center;
 }
 .editor-preview {
   margin: 0 auto;
-  padding: 18px 18px 40px;
+  padding: var(--space-xl) var(--space-xl) var(--space-2xl);
   width: min(100%, 880px);
 }
 .error-message {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 10px 14px 0;
 }
 /* 页签条右侧动作：编辑/预览切换 + 保存 */
@@ -475,8 +476,8 @@ async function confirmAction() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11.5px;
-  font-weight: 650;
+  font-size: var(--text-caption);
+  font-weight: 600;
   gap: 5px;
   min-height: 24px;
   padding: 0 9px;
@@ -494,11 +495,11 @@ async function confirmAction() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: 600;
   gap: 5px;
   min-height: 26px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
   white-space: nowrap;
 }
 .save-button:disabled {
@@ -515,9 +516,9 @@ async function confirmAction() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 10.5px;
-  font-weight: 650;
-  gap: 4px;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  gap: var(--space-xs);
   min-height: 22px;
   padding: 0 7px;
   white-space: nowrap;
@@ -545,13 +546,13 @@ async function confirmAction() {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
   display: grid;
-  gap: 12px;
-  padding: 20px;
+  gap: var(--space-lg);
+  padding: var(--space-xl);
   width: min(400px, calc(100vw - 32px));
 }
 .dialog-target {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: -6px 0 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -559,7 +560,7 @@ async function confirmAction() {
 }
 .dialog label {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .dialog input,
 .dialog select {
@@ -569,7 +570,7 @@ async function confirmAction() {
   color: var(--foreground);
   font: inherit;
   min-width: 0;
-  padding: 9px 10px;
+  padding: 9px var(--space-md);
   width: 100%;
 }
 .dialog input:focus-visible,
@@ -579,7 +580,7 @@ async function confirmAction() {
 }
 .dialog-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: flex-end;
 }
 .primary-button,
@@ -589,12 +590,12 @@ async function confirmAction() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: 600;
   gap: 7px;
   justify-content: center;
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: var(--control-height);
+  padding: 0 var(--space-lg);
   white-space: nowrap;
 }
 .primary-button {
@@ -616,11 +617,11 @@ async function confirmAction() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12.5px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   justify-content: space-between;
   min-height: 34px;
-  padding: 4px 10px;
+  padding: var(--space-xs) var(--space-md);
   width: 100%;
 }
 .target-text {
@@ -630,7 +631,7 @@ async function confirmAction() {
 }
 .select-label {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 @media (max-width: 780px) {
   .workspace-shell {

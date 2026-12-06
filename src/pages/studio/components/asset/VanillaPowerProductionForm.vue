@@ -49,13 +49,14 @@ function change(group: string, name: string, event: Event) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .power-production { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-md); }
-summary { padding: 10px 12px; cursor: pointer; font-weight: 600; }
+summary { padding: var(--space-md) var(--space-lg); cursor: pointer; font-weight: 600; }
 summary:hover { background: var(--surface-hover); }
-.power-group { padding: 12px; border-top: 1px solid var(--border); }
-h4 { margin-bottom: 8px; font-size: 13px; font-weight: 600; }
-.power-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 10px; }
-label { display: grid; gap: 4px; min-width: 0; color: var(--muted-foreground); font-size: 12px; }
-input { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-elevated); color: var(--foreground); }
-small { font-size: 11px; }
+.power-group { padding: var(--space-lg); border-top: 1px solid var(--border); }
+h4 { margin-bottom: 8px; font-size: var(--text-body); font-weight: 600; }
+.power-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: var(--space-md); }
+label { display: grid; gap: var(--space-xs); min-width: 0; color: var(--muted-foreground); font-size: var(--text-caption); }
+input { width: 100%; padding: var(--space-sm) var(--space-md); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-elevated); color: var(--foreground); }
+small { font-size: var(--text-caption); }
 </style>

@@ -24,19 +24,19 @@ defineProps<{ label?: string }>();
   display: flex;
   flex-direction: column;
   font-family: var(--font-sans);
-  gap: 20px;
+  gap: var(--space-xl);
   height: 100%;
   justify-content: center;
   width: 100%;
 }
 .startup-loading strong {
-  font-size: 20px;
+  font-size: var(--text-title);
   font-weight: 600;
   letter-spacing: -0.03em;
 }
 .startup-label {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .startup-progress {
   background: var(--border);

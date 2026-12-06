@@ -17,5 +17,6 @@ const hex = (value: number | null) => value == null ? "—" : `0x${value.toStrin
   </div>
 </template>
 <style scoped>
-.ecogame-preview{display:grid;gap:12px}.meta{display:flex;gap:12px;color:var(--muted-foreground);font-size:11px}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}.stats div{border:1px solid var(--border);border-radius:8px;padding:8px;display:grid;gap:4px}.stats b{font-size:11px}.stats code{font-size:13px}.notice{color:var(--warning);font-size:12px}.ecogame-preview pre{white-space:pre-wrap;word-break:break-all;background:var(--surface-elevated);padding:12px;border-radius:8px}
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+.ecogame-preview{display:grid;gap: var(--space-lg)}.meta{display:flex;gap: var(--space-lg);color:var(--muted-foreground);font-size: var(--text-caption)}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap: var(--space-md)}.stats div{border:1px solid var(--border);border-radius: var(--radius-md);padding: var(--space-md);display:grid;gap: var(--space-xs)}.stats b{font-size: var(--text-caption)}.stats code{font-size: var(--text-body)}.notice{color:var(--warning);font-size: var(--text-caption)}.ecogame-preview pre{white-space:pre-wrap;word-break:break-all;background:var(--surface-elevated);padding: var(--space-lg);border-radius: var(--radius-md)}
 </style>

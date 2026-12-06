@@ -1,0 +1,19 @@
+[package]
+name = "scmod"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Host-independent SCMOD manifests and bounded, verified distribution archives"
+readme = "README.md"
+repository = "https://github.com/FluffyChi-Xing/fluffy-open-scp"
+
+[dependencies]
+serde.workspace = true
+serde_json = "1"
+thiserror.workspace = true
+sha2 = "0.10"
+semver = "1"
+unicode-normalization = "0.1"
+unicode-casefold = "0.2"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

@@ -1,0 +1,11 @@
+[
+  {
+    "date": "2026-12-05",
+    "scope": "app",
+    "genre": "modern-minimal",
+    "macrostructure": "Workbench / Document",
+    "theme": "OpenSCP blue-gray",
+    "enrichment": "none",
+    "brief": "User-approved compact professional IDE redesign; preserve functionality and main layout"
+  }
+]

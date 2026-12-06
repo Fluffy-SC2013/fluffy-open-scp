@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
+import { Switch } from "@/components/ui/switch";
 import { useI18n } from "vue-i18n";
 import LotPatternGrid from "@/components/raster/LotPatternGrid.vue";
 import {
@@ -35,6 +36,17 @@ const used = computed(() =>
 );
 const full = computed(() => firstFreeSlot(props.slots) < 0);
 const activeMaterial = computed(() => props.slots[props.active] ?? null);
+const tintDraft = ref<Record<number, [number, number, number]>>({});
+const tintModes = ref<Record<number, boolean>>({});
+const tintEnabled = computed(() => tintModes.value[props.active] ?? (activeMaterial.value?.color.some(value => value !== 128) ?? false));
+function toggleTint(enabled: boolean) {
+  const material = activeMaterial.value;
+  if (!material) return;
+  tintModes.value[props.active] = enabled;
+  if (!enabled) tintDraft.value[props.active] = [...material.color];
+  patch(props.active, { ...material, color: enabled
+    ? [...(tintDraft.value[props.active] ?? [140, 140, 140])] : [128, 128, 128] });
+}
 const editable = computed(() => !props.disabled && !props.locked);
 const activePainted = computed(() => props.painted?.(props.active) === true);
 
@@ -63,6 +75,7 @@ function patch(slot: number, next: LotMaterial | null) {
 function add() {
   const slot = firstFreeSlot(props.slots);
   if (slot < 0) return;
+  tintModes.value[slot] = false;
   const pattern = activeMaterial.value?.pattern ?? 0;
   patch(slot, { pattern, color: [...DEFAULT_MATERIAL_COLOR] });
   emit("update:active", slot);
@@ -82,6 +95,7 @@ function setPattern(pattern: number) {
   if (!material || material.pattern === pattern) return;
   const free = firstFreeSlot(props.slots);
   if (props.painted?.(props.active) && free >= 0) {
+    tintModes.value[free] = false;
     patch(free, { pattern, color: [...DEFAULT_MATERIAL_COLOR] });
     emit("update:active", free);
     return;
@@ -138,6 +152,10 @@ function setPattern(pattern: number) {
 
     <div v-if="activeMaterial" class="editor">
       <label>
+        <span>{{ t("rasterEditor.ground.tint") }}</span>
+        <Switch :model-value="tintEnabled" :disabled="!editable" :aria-label="t('rasterEditor.ground.tint')" @update:model-value="toggleTint" />
+      </label>
+      <label v-if="tintEnabled">
         <span>{{ t("rasterEditor.ground.color") }}</span>
         <input
           type="color"
@@ -184,40 +202,40 @@ function setPattern(pattern: number) {
 </template>
 
 <style scoped>
-.lot-palette { display: grid; gap: 8px; }
-header { align-items: center; display: flex; gap: 8px; justify-content: space-between; }
-h3 { font-size: 12px; font-weight: 600; margin: 0; }
-.hint { color: var(--muted-foreground); font-size: 11px; line-height: 1.45; margin: 0; }
-.add, .remove { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 4px; color: var(--foreground); font-size: 11px; padding: 3px 8px; }
+.lot-palette { display: grid; gap: var(--space-md); }
+header { align-items: center; display: flex; gap: var(--space-md); justify-content: space-between; }
+h3 { font-size: var(--text-caption); font-weight: 600; margin: 0; }
+.hint { color: var(--muted-foreground); font-size: var(--text-caption); line-height: 1.45; margin: 0; }
+.add, .remove { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 4px; color: var(--foreground); font-size: var(--text-caption); padding: 3px var(--space-md); }
 .add:disabled, .remove:disabled { opacity: 0.5; }
-.material-list { display: grid; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.material-list button { align-items: center; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 4px; color: var(--muted-foreground); display: flex; flex-direction: column; font-size: 10px; gap: 3px; padding: 4px; }
+.material-list { display: grid; gap: var(--space-sm); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.material-list button { align-items: center; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 4px; color: var(--muted-foreground); display: flex; flex-direction: column; font-size: var(--text-micro); gap: 3px; padding: var(--space-xs); }
 .material-list button[aria-checked="true"] { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); color: var(--foreground); }
 .cell { background-repeat: no-repeat; border-radius: 3px; display: block; height: 40px; image-rendering: pixelated; position: relative; width: 100%; }
 .cell.small { display: inline-block; height: 18px; vertical-align: middle; width: 18px; }
 .cell.fallback { background: repeating-linear-gradient(45deg, #8d8d8d 0 3px, #cfcfcf 3px 6px); }
 .chip { border: 1px solid rgb(255 255 255 / 0.8); border-radius: 50%; bottom: 3px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35); height: 14px; position: absolute; right: 3px; width: 14px; }
 .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.editor { border-top: 1px solid var(--border); display: grid; gap: 6px; padding-top: 8px; }
-.editor label { align-items: center; display: flex; font-size: 11px; justify-content: space-between; }
-.field-label { font-size: 11px; }
+.editor { border-top: 1px solid var(--border); display: grid; gap: var(--space-sm); padding-top: var(--space-md); }
+.editor label { align-items: center; display: flex; font-size: var(--text-caption); justify-content: space-between; }
+.field-label { font-size: var(--text-caption); }
 .base {
   border-top: 1px solid var(--border);
   display: grid;
-  gap: 6px;
-  padding-top: 8px;
+  gap: var(--space-sm);
+  padding-top: var(--space-md);
 }
 .base-head {
   align-items: center;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   min-width: 0;
 }
-.base-head strong { flex: none; font-size: 12px; font-weight: 600; }
+.base-head strong { flex: none; font-size: var(--text-caption); font-weight: 600; }
 .base-name {
   color: var(--muted-foreground);
   flex: 1;
-  font-size: 11px;
+  font-size: var(--text-caption);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

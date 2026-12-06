@@ -8,6 +8,7 @@ import { isTauri } from "@/api";
 import { useModProjectsStore } from "@/stores/modProjects";
 import ProjectDashboard from "./components/dashboard/ProjectDashboard.vue";
 import BuildActionsCard from "./components/BuildActionsCard.vue";
+import ScmodLibraryCard from "./components/distribution/ScmodLibraryCard.vue";
 import ProjectFormSheet from "./components/ProjectFormSheet.vue";
 import GroupManagerSheet from "./components/GroupManagerSheet.vue";
 import type { ModProjectView } from "@/api/tauri";
@@ -101,12 +102,8 @@ function statusLabel(status: string): string {
   <section class="studio-page">
     <header class="page-heading">
       <div>
-        <p class="eyebrow">{{ $t("studio.eyebrow") }}</p>
         <FTypography :header="1" spacing="none">{{
           $t("studio.projects.title")
-        }}</FTypography>
-        <FTypography paragraphy type="secondary">{{
-          $t("studio.projects.description")
         }}</FTypography>
       </div>
     </header>
@@ -162,7 +159,6 @@ function statusLabel(status: string): string {
 
       <ProjectDashboard :stats="store.stats" />
 
-      <BuildActionsCard />
 
       <div v-if="store.devRoot || store.projects.length" class="project-pane ui-glass-card">
         <div class="pane-head">
@@ -245,8 +241,8 @@ function statusLabel(status: string): string {
             role="row"
           >
             <span class="name-cell" role="cell">
-              <strong>{{ project.name }}</strong>
-              <small v-if="project.description">{{
+              <strong :title="project.name">{{ project.name }}</strong>
+              <small v-if="project.description" :title="project.description">{{
                 project.description
               }}</small>
               <small v-if="!project.folderExists" class="missing-flag">
@@ -308,6 +304,9 @@ function statusLabel(status: string): string {
         </nav>
       </div>
 
+      <ScmodLibraryCard />
+      <BuildActionsCard />
+
       <ProjectFormSheet
         v-model:open="formOpen"
         :groups="store.groups"
@@ -330,20 +329,21 @@ function statusLabel(status: string): string {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .studio-page {
   display: grid;
-  gap: 18px;
+  gap: var(--space-xl);
 }
 .page-heading {
   align-items: flex-start;
   display: flex;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-xl);
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
 }
@@ -354,16 +354,16 @@ function statusLabel(status: string): string {
   border-radius: var(--radius-lg);
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
 }
 .root-label {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .root-path {
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -383,10 +383,10 @@ function statusLabel(status: string): string {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 12px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
+  min-height: var(--toolbar-height);
+  padding: 0 var(--space-lg);
 }
 .toolbar-button:hover:not(:disabled) {
   background: var(--surface-hover);
@@ -409,12 +409,14 @@ function statusLabel(status: string): string {
   border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
   border-radius: var(--radius-md);
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
   overflow-wrap: anywhere;
-  padding: 10px 14px;
+  padding: var(--space-md) var(--space-lg);
 }
 .project-pane {
+  min-width: 0;
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -425,33 +427,33 @@ function statusLabel(status: string): string {
   border-top: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: var(--space-md) var(--space-xl);
   justify-content: space-between;
-  padding: 10px 14px;
+  padding: var(--space-md) var(--space-lg);
 }
 .pagination-summary {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .pagination-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .pagination-actions .toolbar-button {
-  min-height: 32px;
+  min-height: var(--toolbar-height);
 }
 .pane-head {
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
   overflow-x: auto;
-  padding: 10px 14px 0;
+  padding: var(--space-md) var(--space-lg) 0;
 }
 .group-tabs {
   display: flex;
-  gap: 2px;
+  gap: var(--space-2xs);
 }
 .group-tab {
   align-items: center;
@@ -462,43 +464,44 @@ function statusLabel(status: string): string {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12.5px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 32px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
 }
 .group-tab.active {
   border-bottom-color: var(--primary);
   color: var(--foreground);
-  font-weight: 700;
+  font-weight: 600;
 }
 .count {
   align-self: center;
   background: var(--surface-elevated);
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   padding: 1px 7px;
 }
 .pane-empty {
   color: var(--subtle-foreground);
-  font-size: 12.5px;
-  padding: 32px 12px;
+  font-size: var(--text-caption);
+  padding: var(--space-2xl) var(--space-lg);
   text-align: center;
 }
 .table {
+  overflow-x: auto;
   display: grid;
 }
 .row {
   border-top: 1px solid var(--border);
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   grid-template-columns:
     minmax(160px, 1.6fr) 92px minmax(80px, 0.8fr)
-    110px minmax(210px, auto);
+    110px 64px;
   align-items: center;
-  padding: 9px 14px;
+  padding: var(--space-sm) var(--space-lg);
 }
 .row:first-child {
   border-top: 0;
@@ -506,25 +509,28 @@ function statusLabel(status: string): string {
 .row-head {
   border-top: 0;
   color: var(--subtle-foreground);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--text-micro);
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 .name-cell {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-md);
   min-width: 0;
 }
 .name-cell strong {
-  font-size: 12.5px;
+  max-width: 60%;
+  flex-shrink: 0;
+  font-size: var(--text-body);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .name-cell small {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -533,13 +539,13 @@ function statusLabel(status: string): string {
   align-items: center;
   color: var(--warning) !important;
   display: inline-flex;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .status-pill {
   border-radius: 999px;
   display: inline-block;
-  font-size: 11px;
-  padding: 2px 9px;
+  font-size: var(--text-caption);
+  padding: var(--space-2xs) 9px;
 }
 .status-pill.active {
   background: color-mix(in srgb, var(--success) 15%, transparent);
@@ -556,12 +562,12 @@ function statusLabel(status: string): string {
 .group-cell,
 .time-cell {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .actions-cell {
   display: flex;
-  gap: 4px;
+  gap: var(--space-xs);
   justify-content: flex-end;
 }
 .row-button {
@@ -573,11 +579,11 @@ function statusLabel(status: string): string {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11.5px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
   min-height: 26px;
   opacity: 0.25;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   text-decoration: none;
 }
 .row:hover .row-button,
@@ -611,8 +617,8 @@ function statusLabel(status: string): string {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   color: var(--muted-foreground);
-  font-size: 12.5px;
-  padding: 26px 12px;
+  font-size: var(--text-caption);
+  padding: 26px var(--space-lg);
   text-align: center;
 }
 @media (max-width: 900px) {

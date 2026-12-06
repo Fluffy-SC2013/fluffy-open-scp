@@ -83,7 +83,8 @@ export async function saveRasterCopy(
   const { width, height, data } = s.image;
   if (kind === "lot" && s.profile !== "lot-mask")
     throw new Error(t("rasterEditor.text038"));
-  if (kind === "lot" && s.sampling.metersPerPixel !== 0.75)
+  if (kind === "lot" && s.sampling.metersPerPixel !== 0.75 &&
+      !lotSizeForImage(s.lot.size, width, height, s.sampling.metersPerPixel))
     throw new Error(t("rasterEditor.text039"));
   const atlas = s.decal.atlas;
   if (
@@ -125,7 +126,7 @@ export async function saveRasterCopy(
       ...common,
       rasterTgi: resource(0x2f4e681c),
       lotTgi: resource(0x00b1b104),
-      lotSize: lotSizeForImage(s.lot.size, s.image?.width ?? 0, s.image?.height ?? 0),
+      lotSize: lotSizeForImage(s.lot.size, width, height, s.sampling.metersPerPixel),
       colors: s.lot.colors,
       baseTile: s.lot.baseTile,
       borderColors: s.lot.borderColors,

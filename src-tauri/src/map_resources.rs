@@ -36,6 +36,8 @@ struct Source {
     package_path: PathBuf,
     group: String,
     save_directory: Option<PathBuf>,
+    #[serde(default)]
+    egb_file: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +82,7 @@ struct City {
     save_file: Option<PathBuf>,
 }
 
+mod egb;
 mod save_copy;
 mod selection_ratings;
 const LAND_POLLUTION: u32 = 0xF69DF1C6;
@@ -102,6 +105,9 @@ fn unpack(input: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn load(source: &Source) -> Result<(Vec<City>, String, Option<save_copy::Snapshot>), String> {
+    if source.egb_file.is_some() {
+        return egb::load(source);
+    }
     let group = u32::from_str_radix(&source.group, 16).map_err(|e| e.to_string())?;
     let path = source
         .package_path
@@ -199,15 +205,22 @@ fn load(source: &Source) -> Result<(Vec<City>, String, Option<save_copy::Snapsho
 pub fn preview(payload: &Value) -> Result<Value, String> {
     let source = serde_json::from_value(payload.clone()).map_err(|e| e.to_string())?;
     let (cities, fingerprint, save) = load(&source)?;
+    let snapshot_region = source
+        .egb_file
+        .as_ref()
+        .map(|_| egb::region(&source, &cities[0]));
+    let is_save = save.is_some() || source.egb_file.is_some();
     let sources = cities.into_iter().map(|city| {
         json!({
             "site": city.site, "environment": format!("{:08X}", city.environment),
             "bounds": city.bounds,
             "windDirection": read_wind_direction(&city.bytes).ok().flatten(),
-            "maps": city.maps.into_iter().filter(|m| editable_layer(m.id, save.is_some())).collect::<Vec<_>>()
+            "maps": city.maps.into_iter().filter(|m| editable_layer(m.id, is_save)).collect::<Vec<_>>()
         })
     }).collect::<Vec<_>>();
-    Ok(json!({ "fingerprint": fingerprint, "cities": sources }))
+    Ok(
+        json!({ "fingerprint": fingerprint, "cities": sources, "snapshotOnly":source.egb_file.is_some(), "region":snapshot_region }),
+    )
 }
 
 fn parse(raw: &str) -> Result<Schema, String> {
@@ -238,8 +251,10 @@ fn edits(
             .iter()
             .find(|city| city.site == stroke.site)
             .ok_or("Unknown city UID")?;
-        if !editable_layer(stroke.layer, schema.source.save_directory.is_some())
-            || (stroke.layer == LAND_POLLUTION && stroke.value != 0)
+        if !editable_layer(
+            stroke.layer,
+            schema.source.save_directory.is_some() || schema.source.egb_file.is_some(),
+        ) || (stroke.layer == LAND_POLLUTION && stroke.value != 0)
             || !(0..=65534).contains(&stroke.value)
             || !(8.0..=512.0).contains(&stroke.radius)
             || (stroke.profile == BrushProfile::Feathered && stroke.value == 0)
@@ -411,6 +426,23 @@ pub fn build(
         stage = "map_resources::patch";
         let patch_started = events::now_ms();
         emit(events::started(stage, Value::Null));
+        if schema.source.egb_file.is_some() {
+            let (path, hash) = egb::export(&root, &schema, &cities[0], &changes, &wind, || {
+                emit(events::finished(
+                    stage,
+                    json!({"resourceCount":1}),
+                    events::now_ms() - patch_started,
+                ));
+                stage = "map_resources::verify";
+                emit(events::started(stage, Value::Null));
+            })?;
+            emit(events::finished(
+                stage,
+                json!({"resourceCount":1}),
+                events::now_ms() - patch_started,
+            ));
+            return Ok((path, hash, fingerprint, 1, "map_resources_egb"));
+        }
         let mut entries = Vec::new();
         let mut patched_saves = 0;
         let mut rating_totals = selection_ratings::Totals::new();

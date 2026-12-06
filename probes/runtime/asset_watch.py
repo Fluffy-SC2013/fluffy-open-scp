@@ -8,6 +8,8 @@ import math
 from pathlib import Path
 import struct
 import time
+from itertools import chain
+from asset_transactions import snapshot as transaction_snapshot, association_changes
 
 from school_resource_watch import Reader, EXE_HASH, vector
 from eawebkit_runtime import MemoryRegion
@@ -18,6 +20,9 @@ GRAPHICS_GAME_VTABLE = 0x91F8A4
 INTERIORS_VTABLE = 0x925070
 DAY_PERIOD = 0x12952639
 INTERIOR_LIGHTS = 0x100000000
+RULE_RESOURCES = {int(key, 16): record for key, record in json.loads(
+    Path(__file__).with_name("asset_rule_resources.json").read_text(encoding="utf-8")
+).items()}
 VEHICLE_RESOURCES = {
     0x0AB4DFE1: ("vehicles", "carW1"),
     0x0AB4DFE2: ("vehicles", "carW2"),
@@ -231,7 +236,7 @@ def read_interiors(reader, graphics, game, base, slot):
                 drivenByActive=bool(raw[0x1D]), allLitWhenActive=bool(raw[0x1C])), checks
 
 
-def sample(reader, game, scripts, graphics, base, iid, resources=RESOURCES, component_entries=()):
+def sample(reader, game, scripts, graphics, base, iid, resources=RESOURCES, component_entries=(), matched_entries=None):
     tick = reader.u32(game + 0x17A0)
     if game_scripts(reader, game, base) != scripts:
         raise ValueError("asset_city_changed")
@@ -261,6 +266,8 @@ def sample(reader, game, scripts, graphics, base, iid, resources=RESOURCES, comp
             slot = (unit - ub) // 0x380
             stamp = reader.u32(sb + slot * 4)
             matches.add((slot, stamp))
+            if matched_entries is not None:
+                matched_entries[(slot, stamp)] = entry
             bin_header = reader.read(unit + 0x210, 8)
             if bin_header == bytes(8):
                 bins = b""
@@ -269,7 +276,7 @@ def sample(reader, game, scripts, graphics, base, iid, resources=RESOURCES, comp
                 bins = reader.read(bb, be - bb)
             for index, _, amount, capacity in struct.iter_unpack("<HHii", bins):
                 resource = by_index.get(index)
-                if resource in resources:
+                if resource is not None:
                     values[(slot, stamp, resource)] = {"amount": amount, "capacity": capacity}
                     if entry != iid:
                         values[(slot, stamp, resource)]["componentEntryId"] = entry
@@ -305,7 +312,12 @@ def changes(previous, current, tick, clock, iid, resources=RESOURCES):
         if before == after:
             continue
         slot, stamp, resource = key
-        metric, name = resources[resource]
+        reference = RULE_RESOURCES.get(resource)
+        metric, name = resources.get(resource, ("localBins", reference["name"] if reference else f"0x{resource:08X}"))
+        # Keep the baseline in memory for deltas without filling the stream
+        # with empty unnamed bins on first observation or instance removal.
+        if metric == "localBins" and not reference and (before is None or after is None) and not (after or before)["amount"]:
+            continue
         source = "graphics-interiors" if resource == INTERIOR_LIGHTS else "unit-local"
         row = dict(channel="asset.resource", semantic="resource_change", source=source,
                    unitEntryId=(after or before).get("componentEntryId", iid),
@@ -314,7 +326,9 @@ def changes(previous, current, tick, clock, iid, resources=RESOURCES):
                    gameClockSeconds=clock, gameClockSource="eco_game.day_period", simTicks=tick,
                    metric=metric, name=name,
                    before=before, after=after)
-        if metric == "vehicles" and before is not None and after is not None:
+        if reference:
+            row["staticRuleExample"] = reference
+        if source == "unit-local" and before is not None and after is not None:
             row["amountDelta"] = after["amount"] - before["amount"]
         yield row
 
@@ -332,12 +346,15 @@ def capture(reader, game, scripts, graphics, base, iid, seconds, directory, stat
     deadline = time.monotonic() + seconds
     stop = directory.with_suffix(".stop")
     previous, last_tick, sequence = {}, None, 0
+    previous_transactions = {}
+    cargo_names = {rid: record["name"] for rid, record in RULE_RESOURCES.items()}
     vehicle_added = vehicle_removed = 0
     max_records = 20_000
     with (directory / "trace.jsonl").open("w", encoding="utf-8") as trace:
         while time.monotonic() < deadline and not stop.exists():
+            matched_entries = {}
             try:
-                result = sample(reader, game, scripts, graphics, base, iid, resources, component_entries)
+                result = sample(reader, game, scripts, graphics, base, iid, resources, component_entries, matched_entries)
             except OSError:
                 result = None
             if result is None:
@@ -354,25 +371,32 @@ def capture(reader, game, scripts, graphics, base, iid, seconds, directory, stat
                 }
                 controller_count = sum(resource == INTERIOR_LIGHTS for _, _, resource in current)
                 readings = prior_readings | current
-                for row in changes(previous, readings, tick, clock, iid, resources):
+                transactions = transaction_snapshot(reader, game, tick, matched_entries, cargo_names)
+                if transactions is None:
+                    state["skippedTransactionSamples"] = state.get("skippedTransactionSamples", 0) + 1
+                transaction_rows = () if transactions is None else association_changes(
+                    previous_transactions, transactions, iid, tick, clock)
+                for row in chain(changes(previous, readings, tick, clock, iid, resources), transaction_rows):
                     if sequence >= max_records:
                         state["stopReason"] = "asset_record_limit"
                         return
                     sequence += 1
                     trace.write(json.dumps(dict(row, sequence=sequence)) + "\n")
-                    delta = row.get("amountDelta", 0)
+                    delta = row.get("amountDelta", 0) if row["metric"] == "vehicles" else 0
                     vehicle_added += max(0, delta)
                     vehicle_removed += max(0, -delta)
                 trace.flush()
                 previous, last_tick = readings, tick
+                if transactions is not None:
+                    previous_transactions = transactions
                 state.update(
                     ready=True, matched=len(matches), tracked=len(current), gameClockSeconds=clock,
                     controllers=controller_count,
                     vehicles=dict(counts=vehicle_inventory(current), added=vehicle_added,
                                   removed=vehicle_removed),
                     metricCounts={
-                        metric: sum(resources[resource][0] == metric for _, _, resource in current)
-                        for metric in {metric for metric, _ in resources.values()}
+                        metric: sum(resources.get(resource, ("localBins", None))[0] == metric for _, _, resource in current)
+                        for metric in {"localBins", *(metric for metric, _ in resources.values())}
                     },
                     samples=state["samples"] + 1,
                 )

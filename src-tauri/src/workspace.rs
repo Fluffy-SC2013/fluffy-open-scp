@@ -1985,13 +1985,15 @@ pub async fn code_flow(
         .ok();
     tauri::async_runtime::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
-        crate::mod_flow::dispatch(
+        let game_data = store.app_settings().map_err(CommandError::from)?
+            .and_then(|settings| settings.game_data_path).map(std::path::PathBuf::from);
+        crate::mod_flow::map_sources::with_installation(game_data.as_deref(), || crate::mod_flow::dispatch(
             &root,
             &request.project,
             &request.action,
             request.payload,
             blend_atlas.as_deref(),
-        )
+        ))
         .map_err(|e| CommandError::new("flow_error", e))
     })
     .await

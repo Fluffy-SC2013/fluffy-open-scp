@@ -330,6 +330,7 @@ function point(e: MouseEvent, choose = false) {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .elements-panel {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -341,14 +342,14 @@ function point(e: MouseEvent, choose = false) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 6px 8px;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
   border-bottom: 1px solid var(--border);
   background: var(--surface-elevated);
 }
 .picker-button {
   width: 30px;
-  height: 30px;
+  height: var(--control-height);
   padding: 0;
   flex: none;
 }
@@ -357,18 +358,18 @@ function point(e: MouseEvent, choose = false) {
   background: var(--sidebar-active);
 }
 .snapshot-button {
-  min-height: 30px;
+  min-height: var(--control-height);
   flex: none;
   white-space: nowrap;
 }
 .element-search {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
   flex: 1 1 180px;
   min-width: 140px;
   height: 30px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--background);
@@ -385,7 +386,7 @@ function point(e: MouseEvent, choose = false) {
   outline: none;
   background: transparent;
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.4;
 }
 @media (max-width: 600px) {
@@ -400,18 +401,18 @@ function point(e: MouseEvent, choose = false) {
 }
 .element-sidebar {
   overflow: auto;
-  padding: 8px;
+  padding: var(--space-md);
   background: var(--sidebar);
 }
 .details {
   overflow: auto;
   border-left: 1px solid var(--border);
-  padding: 12px;
+  padding: var(--space-lg);
   background: var(--surface-elevated);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .details h2 {
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 16px 0 8px;
 }
 .node-editor {
@@ -449,7 +450,7 @@ function point(e: MouseEvent, choose = false) {
 }
 .error {
   color: var(--danger);
-  padding: 8px;
+  padding: var(--space-md);
 }
 @media (max-width: 800px) {
   .elements-split {

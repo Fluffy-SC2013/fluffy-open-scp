@@ -139,14 +139,14 @@ const entry = computed(() =>
 }
 h3 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--text-section);
 }
 h4 {
   margin: 1.3rem 0 0.5rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
 }
 .description {
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   line-height: 1.7;
   margin: 1rem 0;
   white-space: pre-line;
@@ -154,7 +154,7 @@ h4 {
 .subtitle,
 .note {
   color: var(--muted-foreground);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   line-height: 1.6;
 }
 .properties,
@@ -162,7 +162,7 @@ h4 {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 0.75rem;
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   margin: 1rem 0 0;
 }
 dt {

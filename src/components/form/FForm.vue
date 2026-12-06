@@ -51,5 +51,5 @@ function onReset() {
 </template>
 
 <style scoped>
-.f-form{display:grid;gap:20px}.f-form-fields{display:grid;gap:17px;grid-template-columns:repeat(2,minmax(0,1fr))}.wide{grid-column:span 2}.f-form-actions{display:flex;gap:10px;justify-content:flex-end}@media(max-width:620px){.f-form-fields{grid-template-columns:1fr}.wide{grid-column:span 1}.f-form-actions{justify-content:stretch}.f-form-actions>*{flex:1}}
+.f-form{display:grid;gap: var(--space-xl)}.f-form-fields{display:grid;gap: 17px;grid-template-columns:repeat(2,minmax(0,1fr))}.wide{grid-column:span 2}.f-form-actions{display:flex;gap: var(--space-md);justify-content:flex-end}@media(max-width:620px){.f-form-fields{grid-template-columns:1fr}.wide{grid-column:span 1}.f-form-actions{justify-content:stretch}.f-form-actions>*{flex:1}}
 </style>

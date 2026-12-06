@@ -40,9 +40,13 @@ it("pans and zooms a rectangular Lot without re-rasterizing and batches dirty br
     await wrapper.trigger("wheel", { deltaY: -100, clientX: 300, clientY: 325 });
     expect(plane.attributes("style")).not.toBe(transform);
     const zoomed = plane.attributes("style");
-    await wrapper.trigger("pointerdown", { button: 1, pointerId: 1, clientX: 280, clientY: 325 });
+    for (const button of [1, 2]) {
+    const beforePan = plane.attributes("style");
+    await wrapper.trigger("pointerdown", { button, pointerId: 1, clientX: 280, clientY: 325 });
     await wrapper.trigger("pointermove", { pointerId: 1, clientX: 300, clientY: 325 });
     await wrapper.trigger("pointerup", { pointerId: 1, clientX: 300, clientY: 325 });
+    expect(plane.attributes("style")).not.toBe(beforePan);
+    }
     expect(plane.attributes("style")).not.toBe(zoomed);
     expect(paintPreview).not.toHaveBeenCalled();
     expect(context.setTransform).not.toHaveBeenCalled();
@@ -64,6 +68,11 @@ it("pans and zooms a rectangular Lot without re-rasterizing and batches dirty br
     await surface.trigger("pointerup", { pointerId: 1, clientX: 345, clientY: 335 });
     expect(history.canUndo).toBe(true);
     expect(doc.pixels.some((value) => value === 255)).toBe(true);
+    const painted = doc.pixels.slice();
+    wrapper.vm.applyEdit(pixels => { pixels.fill(0); return doc.fullRect(); });
+    expect(doc.pixels.every(value => value === 0)).toBe(true);
+    wrapper.vm.undo();
+    expect(doc.pixels).toEqual(painted);
     wrapper.vm.undo();
     frames.shift()?.(0);
     expect(doc.pixels.every((value) => value === 0)).toBe(true);

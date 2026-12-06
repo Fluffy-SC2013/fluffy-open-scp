@@ -2831,6 +2831,26 @@ mod stage_tests {
     }
 
     #[test]
+    fn authored_ground_precision_survives_native_raster_encoding() {
+        // Match a 128m canvas at 6.25cm/px. A one-texel diagonal and all
+        // intermediate selector values must survive the production encoder.
+        let side = 2048u32;
+        let pixels = image::RgbaImage::from_fn(side, side, |x, y| {
+            image::Rgba([if x == y { 255 } else { 0 }, (x % 251) as u8, (y % 239) as u8, 0])
+        });
+        let normalized = normalize_authored_ground_mask(side, side, pixels.as_raw());
+        assert_eq!(normalized.dimensions(), (side, side));
+        let raster = super::super::materials::encode_rgba_raster(
+            side, side, normalized.as_raw().as_chunks::<4>().0,
+        ).unwrap();
+        let decoded = rw4::RasterImage::parse(&raster).unwrap().decode_top_mip_rgba().unwrap();
+        assert_eq!(decoded, normalized.as_raw().as_slice());
+        for (x, y) in [(0, 0), (200, 200), (900, 901), (2047, 2047)] {
+            assert_eq!(normalized.get_pixel(x, side - 1 - y), pixels.get_pixel(x, y));
+        }
+    }
+
+    #[test]
     fn authored_ground_snapshot_synthesizes_exemplar_and_raster() {
         use crate::asset_build_m1::{
             materials,

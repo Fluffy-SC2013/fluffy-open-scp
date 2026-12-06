@@ -1,4 +1,5 @@
 export const buildStagesZh = {
+  'distribution::package': '封装发布产物',
   'project-preflight': '校验项目配置',
   'load-inputs': '读取构建输入',
   'insert-textures': '编译纹理',
@@ -23,6 +24,7 @@ export const buildStagesZh = {
 };
 
 export const buildStagesEn = {
+  'distribution::package': 'Package distribution artifact',
   'project-preflight': 'Validate project configuration',
   'load-inputs': 'Load build inputs',
   'insert-textures': 'Compile textures',

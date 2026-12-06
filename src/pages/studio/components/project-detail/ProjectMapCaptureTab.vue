@@ -47,7 +47,7 @@ const failure = computed(() => {
       <div class="field">
         <label :for="processId">{{ t("assetCapture.process") }}</label>
         <FSelect
-          :id="processId" v-model="selection" :options="processOptions"
+:id="processId" v-model="selection" :options="processOptions"
           :placeholder="t('assetCapture.noProcess')" :disabled="busy || running || loading || !processes.length" />
       </div>
       <div class="field">
@@ -65,10 +65,11 @@ const failure = computed(() => {
 </template>
 
 <style scoped>
-.map-capture { display: grid; gap: 12px; min-inline-size: 0; padding-block: 16px; }
-.controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
-.field { display: grid; gap: 4px; min-inline-size: 0; inline-size: min(240px, 100%); font-size: 12px; }
-.status, .error { margin: 0; font-size: 12px; }
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+.map-capture { display: grid; gap: var(--space-lg); min-inline-size: 0; padding-block: var(--space-xl); }
+.controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-md); }
+.field { display: grid; gap: var(--space-xs); min-inline-size: 0; inline-size: min(240px, 100%); font-size: var(--text-caption); }
+.status, .error { margin: 0; font-size: var(--text-caption); }
 .status { color: var(--muted-foreground); }
 .error { color: var(--destructive); }
 </style>

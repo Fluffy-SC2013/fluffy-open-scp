@@ -54,6 +54,7 @@ import LotGroundSize from "@/components/lot-ground/LotGroundSize.vue";
 import LotMaterialPalette from "@/components/lot-ground/LotMaterialPalette.vue";
 import { useLotGround } from "@/components/lot-ground/useLotGround";
 import { maskSizeForLot, resampleNearest } from "@/lib/lot-ground/ground";
+import { lotDrawingSampling } from "@/lib/lot-ground/lotDrawing";
 import {
   PROFILE_BEHAVIOR,
   layerPaint,
@@ -111,6 +112,7 @@ const packages = inject(EDITOR_PACKAGES, null) ?? useEditorPackages("assets");
 provide(EDITOR_PACKAGES, packages);
 const canvas = ref<InstanceType<typeof RasterCanvas> | null>(null);
 if (!props.initialSchema && profile.value === "lot-mask" && props.initialLotSize) {
+  sampling.value = { ...sampling.value, metersPerPixel: lotDrawingSampling(props.initialLotSize) };
   const { width, height } = maskSizeForLot(props.initialLotSize, sampling.value.metersPerPixel);
   session.create(width, height);
   lot.value = { ...lot.value, size: props.initialLotSize };
@@ -229,17 +231,26 @@ function addSignLettering(text: string) {
   canvas.value.applyEdit((_pixels, before) =>
     stampDecalLettering(image, before, glyphs, decalLayers.value, layer.value, brushColor.value));
 }
+const pixelVersion = ref(0);
 const ground = useLotGround({
   enabled: isLot,
   lot,
   doc,
-  version,
+  version: pixelVersion,
   packages,
   metersPerPixel: computed(() => sampling.value.metersPerPixel),
   changed,
   applyEdit: (mutate) => canvas.value?.applyEdit(mutate),
   confirm: () => window.confirm(t("rasterEditor.ground.removeConfirm")),
 });
+function clearLotDrawing() {
+  const image = doc.value;
+  if (!image || locked.value) return;
+  canvas.value?.applyEdit((pixels) => {
+    pixels.fill(0);
+    return image.fullRect();
+  }, true);
+}
 const groundSlots = ground.slots;
 const groundActive = ground.activeSlot;
 const groundAtlas = ground.atlas;
@@ -299,10 +310,12 @@ function resetLotLayers() {
   lotLastPixels.value = null;
 }
 function applyLotSize(size: [number, number]) {
-  const next = maskSizeForLot(size, sampling.value.metersPerPixel);
+  const metersPerPixel = lotDrawingSampling(size, sampling.value.metersPerPixel);
+  const next = maskSizeForLot(size, metersPerPixel);
   const image = doc.value;
   if (!image) {
     if (replace(() => session.create(next.width, next.height))) {
+      sampling.value = { ...sampling.value, metersPerPixel };
       lot.value = { ...lot.value, size };
       resetLotLayers();
     }
@@ -314,6 +327,7 @@ function applyLotSize(size: [number, number]) {
     session.install(new RasterDocument(next.width, next.height, pixels), source.value, name.value);
     resetLotLayers();
   }
+  sampling.value = { ...sampling.value, metersPerPixel };
   lot.value = { ...lot.value, size };
   changed();
 }
@@ -381,6 +395,7 @@ function toggleLotBaseVisible() {
   if (!doc.value || !baseLotPixels.value || !lotOverlayPixels.value) return;
   baseLotVisible.value = !baseLotVisible.value;
   composeLotLayers();
+  pixelVersion.value++;
   version.value++;
 }
 function composeLotLayers() {
@@ -396,6 +411,7 @@ function composeLotLayers() {
   lotLastPixels.value = doc.value.pixels.slice();
 }
 function onCanvasChange() {
+  pixelVersion.value++;
   if (isLot.value && tool.value !== "eraser") ground.ensureActiveUsed();
   if (profile.value === "lot-mask" && baseLotPixels.value && lotOverlayPixels.value && lotOverlayTouched.value && doc.value) {
     if (!baseLotLocked.value) {
@@ -606,6 +622,9 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         />
       </div>
       <div class="actions">
+        <button v-if="isLot" :disabled="!doc || locked" @click="clearLotDrawing">
+          {{ t("rasterEditor.ground.clear") }}
+        </button>
         <button :disabled="!ready || locked" @click="exportAsset">
           {{
             profile === "slot0"
@@ -987,7 +1006,7 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
         <RasterPreviewPanel
           v-if="doc && profile !== 'slot0' && !isDecalStudio"
           :doc="doc"
-          :version="version"
+          :version="isLot ? pixelVersion : version"
           :profile="profile"
           :colors="lot.colors"
           :material="lot"
@@ -1016,51 +1035,51 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: var(--space-xl);
   min-height: 54px;
   margin-bottom: 0;
-  padding: 7px 16px;
+  padding: 7px var(--space-xl);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
 .profile-control {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .control-label {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 .profile-select { width: min(260px, 32vw); }
-.profile-select :deep(.f-select) { min-height: 34px; }
+.profile-select :deep(.f-select) { min-height: var(--control-height); }
 .context-label {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 h1 {
-  font-size: 20px;
+  font-size: var(--text-title);
   margin: 5px 0 0;
 }
 h1 span {
-  font-size: 16px;
+  font-size: var(--text-section);
   font-weight: 500;
   margin-left: 6px;
 }
 .actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .actions:has(.sign-properties-toggle) { flex-wrap: wrap; }
 button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 5px;
-  padding: 8px 12px;
+  padding: var(--space-md) var(--space-lg);
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 button.primary {
@@ -1095,9 +1114,9 @@ button:disabled {
 }
 .sign-inspector {
   --sign-inset: 16px;
-  --sign-section-padding: 14px;
-  --sign-group-gap: 16px;
-  --sign-row-gap: 8px;
+  --sign-section-padding: var(--space-lg);
+  --sign-group-gap: var(--space-xl);
+  --sign-row-gap: var(--space-md);
   --sign-control-height: 32px;
   --sign-control-radius: 6px;
   border-inline-start: 1px solid var(--border);
@@ -1114,7 +1133,7 @@ button:disabled {
   background: var(--surface);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .sign-inspector :deep(input.sign-control) { inline-size: 100%; }
 .sign-inspector :deep(.sign-control:focus-visible) {
@@ -1125,7 +1144,7 @@ button:disabled {
 .sign-properties-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .sign-properties-toggle[aria-expanded="true"] { background: var(--accent); }
 .sign-properties-toggle:hover,
@@ -1133,7 +1152,7 @@ button:disabled {
 .lot-projection-toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   margin-block: 8px;
 }
 
@@ -1149,11 +1168,11 @@ button:disabled {
 .sign-name-field {
   display: grid;
   gap: var(--sign-row-gap);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .sign-live { padding: var(--sign-section-padding) var(--sign-inset); }
-.sign-live h2 { margin: 0 0 var(--sign-row-gap); font-size: 12px; font-weight: 600; }
+.sign-live h2 { margin: 0 0 var(--sign-row-gap); font-size: var(--text-caption); font-weight: 600; }
 .sign-sizes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1164,8 +1183,8 @@ button:disabled {
   display: grid;
   grid-template-rows: 24px auto auto;
   place-items: center;
-  gap: 4px;
-  padding: 8px 3px;
+  gap: var(--space-xs);
+  padding: var(--space-md) 3px;
   border-radius: var(--sign-control-radius);
 }
 .sign-size-shape {
@@ -1183,11 +1202,11 @@ button:disabled {
 .sign-disclosure {
   padding: 10px var(--sign-inset);
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   cursor: pointer;
 }
-.sign-disclosure small { float: inline-end; font-size: 11px; font-weight: 400; }
+.sign-disclosure small { float: inline-end; font-size: var(--text-caption); font-weight: 400; }
 .sign-import .sign-disclosure { color: var(--muted-foreground); }
 .sign-inspector :deep(:is(.source-panel, .material-panel)) {
   padding: var(--sign-row-gap) var(--sign-inset) var(--sign-section-padding);
@@ -1197,7 +1216,7 @@ button:disabled {
   margin: 0;
   padding: var(--sign-section-padding) var(--sign-inset);
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .empty-canvas.sign-empty {
   color: #e4e9f4;
@@ -1205,9 +1224,9 @@ button:disabled {
   background-image: radial-gradient(var(--sign-grid) 1px, transparent 1px);
   background-size: 16px 16px;
 }
-.sign-start { display: grid; justify-items: center; gap: 10px; padding: 24px; text-align: center; }
-.sign-start strong { font-size: 17px; }
-.sign-empty .sign-start p { margin: 0; color: #aebbd3; font-size: 12px; }
+.sign-start { display: grid; justify-items: center; gap: var(--space-md); padding: var(--space-2xl); text-align: center; }
+.sign-start strong { font-size: var(--text-section); }
+.sign-empty .sign-start p { margin: 0; color: #aebbd3; font-size: var(--text-caption); }
 .sign-start button { margin-top: 4px; }
 .sign-layout :is(button, summary):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .left-rail {
@@ -1219,20 +1238,20 @@ button:disabled {
 .rail-section + .rail-section {
   border-top: 1px solid var(--border);
 }
-.layer-section { padding: 16px 10px; }
+.layer-section { padding: var(--space-xl) var(--space-md); }
 .layer-section h2 {
   margin: 0 6px 10px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .layer-button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-md);
   width: 100%;
   margin-top: 4px;
-  padding: 7px 8px;
+  padding: 7px var(--space-md);
   text-align: start;
   border-color: transparent;
   background: transparent;
@@ -1253,12 +1272,12 @@ button:disabled {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) 24px 24px;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
   margin-top: 12px;
-  padding: 8px;
+  padding: var(--space-md);
   border-top: 1px solid var(--border);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .base-layer-swatch { background: var(--surface-hover); }
 .overlay-layer-row { border-top: 0; margin-top: 0; }
@@ -1277,7 +1296,7 @@ button:disabled {
 }
 .layer-icon-button:hover { color: var(--foreground); background: var(--surface-hover); }
 .left-rail .source-section :deep(.source-panel) {
-  padding: 14px;
+  padding: var(--space-lg);
 }
 .workspace {
   min-width: 0;
@@ -1289,32 +1308,32 @@ button:disabled {
 }
 .document-heading {
   flex: none;
-  padding: 12px 16px 8px;
+  padding: var(--space-lg) var(--space-xl) var(--space-md);
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
   justify-content: space-between;
 }
 .document-heading strong {
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .document-heading p {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   line-height: 1.6;
   margin: 5px 0 0;
 }
 .dirty-state {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   white-space: nowrap;
 }
 .document-name {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 16px 8px;
+  gap: var(--space-md);
+  padding: 0 var(--space-xl) var(--space-md);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .document-name input {
   min-width: 0;
@@ -1323,15 +1342,15 @@ button:disabled {
   border: 0;
   border-bottom: 1px solid var(--border);
   color: var(--foreground);
-  padding: 6px;
-  font-size: 12px;
+  padding: var(--space-sm);
+  font-size: var(--text-caption);
 }
 .canvas-stage {
   flex: 1;
   min-height: 0;
   position: relative;
   display: flex;
-  padding: 0 10px 10px;
+  padding: 0 var(--space-md) var(--space-md);
 }
 .editor-canvas {
   flex: 1;
@@ -1375,11 +1394,11 @@ button:disabled {
 .sign-layout .document-footer {
   flex: none;
   min-height: 24px;
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .sign-layout .editor-guidance {
   margin: 0;
-  padding: 5px 12px;
+  padding: 5px var(--space-lg);
   border: 0;
   border-radius: 0;
   background: var(--surface);
@@ -1388,12 +1407,12 @@ button:disabled {
 .document-footer {
   display: flex;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: var(--space-md);
   min-height: 0;
   height: 1.2em;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   border-top: 1px solid var(--border);
-  font-size: 9px;
+  font-size: var(--text-micro);
   line-height: 1.2;
   color: var(--muted-foreground);
   align-items: center;
@@ -1405,17 +1424,17 @@ button:disabled {
   min-height: 0;
   display: grid;
   place-content: center;
-  padding: 32px;
+  padding: var(--space-2xl);
   text-align: center;
   background: radial-gradient(circle, var(--border) 1px, transparent 1px) 0/20px
     20px;
 }
 .empty-editor { background: var(--background); }
 .empty-canvas strong {
-  font-size: 18px;
+  font-size: var(--text-title);
 }
 .empty-canvas p {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   line-height: 1.8;
 }
@@ -1427,29 +1446,29 @@ button:disabled {
 }
 .ground-inspector {
   display: grid;
-  gap: 14px;
-  padding: 14px;
+  gap: var(--space-lg);
+  padding: var(--space-lg);
   border-bottom: 1px solid var(--border);
 }
 .editor-controls {
   display: grid;
-  gap: 10px;
-  padding: 14px;
+  gap: var(--space-md);
+  padding: var(--space-lg);
   border-bottom: 1px solid var(--border);
 }
 .editor-controls h2 {
   margin: 0 0 2px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .editor-controls label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-md);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 .editor-controls input {
@@ -1461,8 +1480,8 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
-.editor-controls input[type="color"] { width: 34px; padding: 2px; }
-.editor-controls :deep(.f-select) { min-height: 30px; font-size: 11px; }
+.editor-controls input[type="color"] { width: 34px; padding: var(--space-2xs); }
+.editor-controls :deep(.f-select) { min-height: var(--control-height); font-size: var(--text-caption); }
 .sign-inspector .editor-controls {
   gap: var(--sign-row-gap);
   padding: var(--sign-section-padding) var(--sign-inset);
@@ -1470,25 +1489,25 @@ button:disabled {
 .sign-inspector .editor-controls h2 {
   margin: 0;
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .sign-inspector .editor-controls label {
   gap: var(--sign-row-gap);
-  font-size: 12px;
+  font-size: var(--text-caption);
   white-space: normal;
 }
 .sign-inspector .editor-controls input {
   inline-size: 8ch;
   min-block-size: var(--sign-control-height);
   border-radius: var(--sign-control-radius);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .sign-inspector .editor-controls input:focus-visible { outline-offset: 1px; }
 .editor-guidance {
   flex: none;
   margin: 0 10px 8px;
-  padding: 8px 12px;
+  padding: var(--space-md) var(--space-lg);
   border: 1px solid color-mix(in srgb, var(--warning) 42%, var(--border));
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--warning) 13%, var(--surface));
@@ -1496,34 +1515,34 @@ button:disabled {
 }
 .editor-guidance p {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 .editor-guidance p + p { margin-top: 3px; }
 .material-actions,
 .message {
-  padding: 12px 16px;
-  font-size: 12px;
+  padding: var(--space-lg) var(--space-xl);
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 .error {
   color: var(--destructive);
 }
 .schema-output {
-  padding: 16px;
-  font-size: 12px;
+  padding: var(--space-xl);
+  font-size: var(--text-caption);
 }
 pre {
   overflow: auto;
   max-height: 220px;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 :focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 .embedded {
-  padding: 8px;
+  padding: var(--space-md);
 }
 @media (max-width: 1100px) {
   .editor-layout:not(.sign-layout) {
@@ -1552,7 +1571,7 @@ pre {
 @media (max-width: 700px) {
   .raster-editor {
     height: auto;
-    min-height: calc(100dvh - 56px);
+    min-height: calc(100dvh - var(--shell-header-height, 36px));
   }
   .editor-layout {
     display: block;

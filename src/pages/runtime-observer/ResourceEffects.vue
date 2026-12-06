@@ -89,6 +89,7 @@ function status(value: unknown) {
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .effects-scroll {
   max-width: 100%;
   overflow-x: auto;

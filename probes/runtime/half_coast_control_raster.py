@@ -8,8 +8,11 @@ import struct
 from school_resource_watch import Reader
 
 
-# The two fingerprinted EXEs use the same texture-manager storage and layout.
+# These fingerprinted EXEs share the texture-manager storage and layout.
 EXE_HASHES = {
+    "b0415c9486b284a69b6e108a2c08c2ce3d24d5542b45fefadaa9d0aed7455872",
+    "ba315d31a108ae5daa832812b237ab6e8b2829b1c9f4e6aabcd2603dfdc96288",
+    "c1ff066b5fb64bb288f4c0b1a29a17f9ef163a72ce10a725b1aa2c2089d0018b",
     "a94399a363a4e243eaa7622257595c91cf0d11d840b1fde1722eba222e05b963",
     "3ecf0ffd11ebd4e132d287bb0b330727bf2d9d1fb81af0667b3eb28b5dfc8670",
 }
@@ -32,7 +35,9 @@ def locate_raster(reader, base):
         seen.add(node)
         instance, group, kind, value, next_node = struct.unpack("<5I", reader.read(node, 20))
         if (instance, group, kind) == CONTROL:
-            raster = reader.u32(value)
+            # Hash value is a texture-list entry; +0 is its link, +8 the raster.
+            # Confirmed against the live control targets and retail GetTexture.
+            raster = reader.u32(value + 8)
             width, height = struct.unpack("<HH", reader.read(raster + 0xC, 4))
             if not 1 <= width <= 16384 or not 1 <= height <= 16384:
                 raise ValueError("unexpected raster size")

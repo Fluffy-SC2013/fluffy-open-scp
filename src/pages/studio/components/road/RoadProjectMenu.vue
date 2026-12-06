@@ -154,22 +154,23 @@ function setUnitCost(event: Event) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .menu-grid,
 .card,
 label {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   min-inline-size: 0;
 }
 .card {
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .artwork {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
 }
 h3 {
@@ -187,7 +188,7 @@ button {
   color: var(--foreground);
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 5px 8px;
+  padding: 5px var(--space-md);
 }
 textarea {
   resize: vertical;

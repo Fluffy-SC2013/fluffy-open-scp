@@ -220,13 +220,13 @@ onBeforeUnmount(() => {
   background: var(--surface);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .sign-preview button:focus-visible { outline: 2px solid var(--primary); }
 p {
   margin: 6px 0 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 </style>

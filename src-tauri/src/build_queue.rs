@@ -354,14 +354,49 @@ impl BuildQueueManager {
             });
             let root = Path::new(&job.project_root);
             std::panic::catch_unwind(|| {
-                if crate::map_resources::is_schema(&job.schema) {
+                let progress = tx.clone();
+                let clean_stage = "distribution::clean";
+                let clean_started = crate::asset_build_m1::events::started(clean_stage, Json::Null);
+                let _ = progress.send(clean_started.clone());
+                if let Err(error) = crate::distribution::cleanup::prepare(root) {
+                    let _ = progress.send(crate::asset_build_m1::events::failed(clean_stage, &error, 0));
+                    return Err(error);
+                }
+                let clean_finished = crate::asset_build_m1::events::finished(clean_stage, Json::Null, 0);
+                let _ = progress.send(clean_finished.clone());
+                let mut result = if crate::mod_flow::map_project::is_schema(&job.schema) {
+                    crate::mod_flow::map_sources::with_installation(job.game_data.as_deref(), ||
+                        crate::mod_flow::map_project::build_saved(root, &job.schema, tx))
+                } else if crate::map_resources::is_schema(&job.schema) {
                     crate::map_resources::build(root, &job.schema, tx)
+                } else if crate::picture_filter::is_schema(&job.schema) {
+                    crate::picture_filter::build(root, &job.schema, tx)
+                } else if crate::city_camera::project::is_schema(&job.schema) {
+                    crate::city_camera::project::build(root, &job.schema, tx)
                 } else if crate::road_asset::is_schema(&job.schema) {
                     crate::road_asset::build(root, &job.schema, Some(tx))
                 } else {
                     crate::asset_build_m1::build_from_schema_for_installation(
                         root, &job.schema, Some(tx), job.game_data.as_deref(),
                     )
+                }?;
+                result.events.splice(0..0, [clean_started, clean_finished]);
+                let stage = "distribution::package";
+                let started = crate::asset_build_m1::events::now_ms();
+                let event = crate::asset_build_m1::events::started(stage, Json::Null);
+                let _ = progress.send(event.clone());
+                result.events.push(event);
+                match crate::distribution::finalize(root, &result) {
+                    Ok(release) => {
+                        let event = crate::asset_build_m1::events::finished(stage, serde_json::json!({"release":release}), crate::asset_build_m1::events::now_ms().saturating_sub(started));
+                        let _ = progress.send(event.clone());
+                        result.events.push(event);
+                        Ok(result)
+                    }
+                    Err(error) => {
+                        let _ = progress.send(crate::asset_build_m1::events::failed(stage, &error, crate::asset_build_m1::events::now_ms().saturating_sub(started)));
+                        Err(error)
+                    }
                 }
             })
             .unwrap_or_else(|_| Err(INTERRUPTED_ERROR.into()))
@@ -509,6 +544,9 @@ fn result_summary(result: &crate::asset_build_m1::M1BuildResult) -> Json {
         "durationMs": result.duration_ms,
     });
     if result.requires_panel_runtime { summary["requiresPanelRuntime"] = serde_json::json!(true); }
+    if let Some(event) = result.events.iter().rev().find(|event|event.stage=="distribution::package" && matches!(event.kind, crate::asset_build_m1::events::StageEventKind::Finished)) {
+        summary["distribution"] = event.detail["release"].clone();
+    }
     summary
 }
 
@@ -535,6 +573,124 @@ mod tests {
     impl Drop for TestProject {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn actions_project_entry_routes_existing_filters_before_road_validation() {
+        use crate::picture_filter::tests::Fixture;
+        let fixture = Fixture::new();
+        fixture.saved();
+        let store = sc_store::Store::open(fixture.0.join("entry.sqlite")).unwrap();
+        let manager = BuildQueueManager::new();
+        for explicit_kind in [true, false] {
+            let path = fixture.0.join("package.json");
+            let mut manifest: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            if explicit_kind {
+                manifest["build"] = serde_json::json!({"kind":"picture_filter","schema":crate::picture_filter::SCHEMA_PATH});
+            } else {
+                manifest.as_object_mut().unwrap().remove("build");
+            }
+            std::fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+            // A manager without a desktop worker must reach enqueue, rather than road validation.
+            let error = enqueue_project(&manager, &store, fixture.0.to_str().unwrap(), None).unwrap_err();
+            assert_eq!(error.code, "build_queue_enqueue_failed");
+            assert_eq!(error.message, "build queue worker is not running");
+        }
+        std::fs::write(fixture.0.join(crate::picture_filter::SCHEMA_PATH), b"invalid").unwrap();
+        let error = enqueue_project(&manager, &store, fixture.0.to_str().unwrap(), None).unwrap_err();
+        assert_eq!(error.code, "filter_project_invalid");
+    }
+
+    #[test]
+    fn picture_filter_projects_use_actions_and_keep_build_and_publish_failures() {
+        use crate::picture_filter::{self,tests::Fixture};
+        for mode in ["enabled","disabled","invalid-source","bad-artwork"] {
+            let fixture=Fixture::new();let saved=fixture.saved();
+            let mut manifest:Json=serde_json::from_slice(&std::fs::read(fixture.0.join("package.json")).unwrap()).unwrap();
+            manifest["distribution"]=serde_json::json!({"scmod":if mode=="disabled"{"disabled"}else{"enabled"}});
+            if mode=="bad-artwork"{manifest["avatar"]=serde_json::json!("../missing.png");}
+            std::fs::write(fixture.0.join("package.json"),serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let raw=picture_filter::project_schema(&fixture.0).unwrap().unwrap();assert_eq!(native_stage_count(&raw),1);
+            let manager=BuildQueueManager::new();let root=fixture.0.to_str().unwrap();let job=BuildJob::new(root,raw,None);let id=job.id.clone();manager.jobs.lock().unwrap().push(job);
+            if mode=="invalid-source"{let path=crate::mod_flow::safe_path(&fixture.0,saved["document"]["source"]["bundle"].as_str().unwrap()).unwrap();std::fs::write(path,b"changed").unwrap();}
+            manager.run_job(&id);let jobs=manager.jobs.lock().unwrap();let job=jobs.iter().find(|job|job.id==id).unwrap();let failed=mode=="invalid-source"||mode=="bad-artwork";
+            assert_eq!(job.status,if failed{BuildJobStatus::Failed}else{BuildJobStatus::Finished});
+            if failed {let phase=if mode=="invalid-source"{"filter::package"}else{"distribution::package"};assert!(job.events.iter().any(|e|e.stage==phase&&matches!(e.kind,crate::asset_build_m1::events::StageEventKind::Failed)));assert!(job.error.is_some());}else{assert_eq!(job.result.as_ref().unwrap()["scope"],"picture_filter");}
+            assert_eq!(fixture.0.join(".build/releases/latest.json").exists(),mode=="enabled");
+        }
+    }
+
+    #[test]
+    fn camera_projects_build_in_actions_and_preserve_failure_phase() {
+        use crate::city_camera::project::{self,tests::Fixture};
+        use serde_json::json;
+        for mode in ["enabled","disabled","invalid-source","bad-artwork"] {
+            let fixture=Fixture::new();let saved=project::save(&fixture.0,&fixture.payload()).unwrap();
+            let mut manifest:Json=serde_json::from_slice(&std::fs::read(fixture.0.join("package.json")).unwrap()).unwrap();
+            manifest["distribution"]=json!({"scmod":if mode=="disabled"{"disabled"}else{"enabled"}});
+            if mode=="bad-artwork"{manifest["avatar"]=json!("../missing.png");}
+            std::fs::write(fixture.0.join("package.json"),serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let raw=project::project_schema(&fixture.0).unwrap().unwrap();assert_eq!(native_stage_count(&raw),1);
+            let manager=BuildQueueManager::new();let root=fixture.0.to_str().unwrap();let job=BuildJob::new(root,raw,None);let id=job.id.clone();manager.jobs.lock().unwrap().push(job);
+            if mode=="invalid-source"{std::fs::write(saved["sourcePath"].as_str().unwrap(),b"changed").unwrap();}
+            manager.run_job(&id);
+            let jobs=manager.jobs.lock().unwrap();let job=jobs.iter().find(|job|job.id==id).unwrap();
+            let failed=mode=="invalid-source"||mode=="bad-artwork";
+            assert_eq!(job.status,if failed{BuildJobStatus::Failed}else{BuildJobStatus::Finished});
+            if failed {
+                let phase=if mode=="invalid-source"{"camera::package"}else{"distribution::package"};
+                assert!(job.events.iter().any(|event|event.stage==phase&&matches!(event.kind,crate::asset_build_m1::events::StageEventKind::Failed)));
+                assert!(job.error.is_some());
+            } else {assert_eq!(job.result.as_ref().unwrap()["scope"],"camera");}
+            assert_eq!(fixture.0.join(".build/releases/latest.json").exists(),mode=="enabled");
+        }
+    }
+
+    #[test]
+    fn saved_egb_actions_support_native_and_scmod_and_record_publication_failures() {
+        use crate::mod_flow::{digest, dispatch};
+        use serde_json::json;
+        for mode in ["enabled", "disabled", "bad-artwork"] {
+            let project = TestProject::new();
+            std::fs::create_dir_all(project.0.join("schemas/map_resources")).unwrap();
+            let file = project.0.join("city.egb");
+            let state = sc_properties::region_state::RegionState { version: 20, environment: 7,
+                maps: vec![sc_properties::region_state::StateMap { id: 0xd779c976, size: 128, values: vec![1; 128*128] }], curves: vec![], units: vec![] };
+            let mut bytes = sc_properties::region_state::write_state(&state).unwrap();
+            for word in [0u32, 0, 3, 1, 0x3136055a, 90, 0, 0] { bytes.extend_from_slice(&word.to_be_bytes()); }
+            std::fs::write(&file, &bytes).unwrap();
+            let source = json!({"packagePath":"","group":"","egbFile":file});
+            let preview = dispatch(&project.0, "EGB", "map-resource-preview", source.clone(), None).unwrap();
+            let schema = json!({"$schema":"openscp.map-resources","version":1,"source":source,"fingerprint":preview["fingerprint"],
+                "strokes":[{"site":"snapshot","layer":0xd779c976u32,"center":[0,0],"radius":48,"value":32768}]});
+            dispatch(&project.0, "EGB", "map-resource-save", json!({"revision":null,"schema":schema}), None).unwrap();
+            let mut manifest = json!({"name":"Queue EGB","version":"1.0.0","mod_type":"map_resources","distribution":{"scmod":if mode=="disabled" {"disabled"} else {"enabled"}}});
+            if mode=="bad-artwork" { manifest["avatar"] = json!("../missing.png"); }
+            std::fs::write(project.0.join("package.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let raw = crate::map_resources::project_schema(&project.0).unwrap().unwrap();
+            let old = project.0.join(".build").join("a".repeat(64));
+            std::fs::create_dir_all(&old).unwrap(); std::fs::write(old.join("old.package"), b"old").unwrap();
+            std::fs::create_dir_all(project.0.join(".build/releases")).unwrap();
+            std::fs::write(project.0.join(".build/releases/old.scmod"), b"old").unwrap();
+            let manager = BuildQueueManager::new();
+            let job = BuildJob::new(project.root(), raw, None);
+            manager.jobs.lock().unwrap().push(job.clone());
+            manager.run_job(&job.id);
+            assert!(!old.exists());
+            assert!(!project.0.join(".build/releases/old.scmod").exists());
+            let disk: BuildJob = serde_json::from_slice(&std::fs::read(project.0.join(format!(".build/queue/{}.json",job.id))).unwrap()).unwrap();
+            assert_eq!(digest(&std::fs::read(&file).unwrap()), digest(&bytes));
+            if mode=="bad-artwork" {
+                assert_eq!(disk.status, BuildJobStatus::Failed);
+                assert!(disk.error.is_some());
+                assert!(disk.events.iter().any(|e|e.stage=="distribution::package" && matches!(e.kind, crate::asset_build_m1::events::StageEventKind::Failed)));
+            } else {
+                assert_eq!(disk.status, BuildJobStatus::Finished, "{:?}", disk.error);
+                let result = disk.result.unwrap();
+                assert!(Path::new(result["path"].as_str().unwrap()).is_file());
+                assert_eq!(result["distribution"].is_null(), mode=="disabled");
+            }
         }
     }
 
@@ -615,8 +771,18 @@ mod tests {
 }
 
 fn stage_count(schema: &str) -> usize {
-    if crate::map_resources::is_schema(schema) {
+    native_stage_count(schema) + 2
+}
+
+fn native_stage_count(schema: &str) -> usize {
+    if crate::mod_flow::map_project::is_schema(schema) {
+        1
+    } else if crate::map_resources::is_schema(schema) {
         crate::map_resources::STAGES
+    } else if crate::picture_filter::is_schema(schema) {
+        1
+    } else if crate::city_camera::project::is_schema(schema) {
+        1
     } else if crate::road_asset::is_schema(schema) {
         1
     } else {
@@ -635,7 +801,7 @@ pub async fn build_queue_enqueue_project(
     label: Option<String>,
 ) -> Result<Json, crate::activity::CommandError> {
     let started = now_ms();
-    let result = enqueue_project(&queue, &state, &root, label.clone());
+    let result = enqueue_project(&queue, &state.store, &root, label.clone());
     if let Err(error) = &result
         && Path::new(&root).is_dir()
         && let Err(log_error) = queue.record_project_rejection(&root, label, started, error)
@@ -650,11 +816,32 @@ pub async fn build_queue_enqueue_project(
 
 fn enqueue_project(
     queue: &BuildQueueManager,
-    state: &crate::activity::AppState,
+    store: &sc_store::Store,
     root: &str,
     label: Option<String>,
 ) -> Result<Json, crate::activity::CommandError> {
     let root_path = Path::new(root);
+    crate::mod_project::sync_project_metadata_for_build(store, root_path)?;
+    let map_game_data = store.app_settings().map_err(crate::activity::CommandError::from)?
+        .and_then(|settings| settings.game_data_path).map(PathBuf::from);
+    if let Some(raw) = crate::mod_flow::map_sources::with_installation(map_game_data.as_deref(), ||
+        crate::mod_flow::map_project::project_schema(root_path))
+        .map_err(|e| crate::activity::CommandError::new("map_schema_invalid", e))?
+    {
+        let job = queue.enqueue(root, raw, label, map_game_data)
+            .map_err(|e| crate::activity::CommandError::new("build_queue_enqueue_failed", e))?;
+        return Ok(serde_json::json!({"jobId":job,"schema":"package.json","logic":null}));
+    }
+    if let Some(raw) = crate::picture_filter::project_schema(root_path)
+        .map_err(|error|crate::activity::CommandError::new("filter_project_invalid",error))? {
+        let job=queue.enqueue(root,raw,label,None).map_err(|error|crate::activity::CommandError::new("build_queue_enqueue_failed",error))?;
+        return Ok(serde_json::json!({"jobId":job,"schema":crate::picture_filter::SCHEMA_PATH,"logic":null}));
+    }
+    if let Some(raw) = crate::city_camera::project::project_schema(root_path)
+        .map_err(|error| crate::activity::CommandError::new("camera_project_invalid",error))? {
+        let job=queue.enqueue(root,raw,label,None).map_err(|error|crate::activity::CommandError::new("build_queue_enqueue_failed",error))?;
+        return Ok(serde_json::json!({"jobId":job,"schema":crate::city_camera::project::SCHEMA_PATH,"logic":null}));
+    }
     if let Some(raw) = crate::map_resources::project_schema(root_path)
         .map_err(|e| crate::activity::CommandError::new("map_resources_schema_invalid", e))?
     {
@@ -716,7 +903,7 @@ fn enqueue_project(
         let invalid = |error| crate::activity::CommandError::new("asset_logic_invalid", error);
         let mut plan = crate::asset_build_m1::plan::plan_from_schema(&composed).map_err(invalid)?;
         crate::asset_build_m1::panel::attach(root_path, &mut plan).map_err(invalid)?;
-        let path = state.store.app_settings().map_err(crate::activity::CommandError::from)?
+        let path = store.app_settings().map_err(crate::activity::CommandError::from)?
             .and_then(|settings| settings.game_data_path).map(PathBuf::from)
             .ok_or_else(|| invalid(if fusion.is_some() {
                 "FUSION_EP1: game data directory".into()

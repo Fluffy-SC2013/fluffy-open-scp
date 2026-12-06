@@ -87,20 +87,20 @@ function formatTime(ms: number): string {
   display: flex;
   flex: none;
   justify-content: space-between;
-  padding: 8px 10px 6px;
+  padding: var(--space-md) var(--space-md) var(--space-sm);
 }
 .notifications-header strong {
   color: var(--foreground);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--text-body);
+  font-weight: 600;
 }
 .notifications-action {
   background: transparent;
   border: 0;
   color: var(--primary);
   cursor: pointer;
-  font-size: 12px;
-  padding: 4px 6px;
+  font-size: var(--text-caption);
+  padding: var(--space-xs) var(--space-sm);
 }
 .notifications-action:hover {
   text-decoration: underline;
@@ -114,10 +114,10 @@ function formatTime(ms: number): string {
   align-items: flex-start;
   border-radius: var(--radius-sm);
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
   opacity: 0.72;
-  padding: 9px 10px;
+  padding: 9px var(--space-md);
 }
 .notification-item.unread {
   opacity: 1;
@@ -149,12 +149,12 @@ function formatTime(ms: number): string {
 .notification-heading {
   align-items: flex-start;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   justify-content: space-between;
 }
 .notification-text p {
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.4;
   margin: 0;
   overflow-wrap: anywhere;
@@ -164,8 +164,8 @@ function formatTime(ms: number): string {
   border-radius: 999px;
   color: var(--muted-foreground);
   flex: none;
-  font-size: 10px;
-  padding: 1px 6px;
+  font-size: var(--text-micro);
+  padding: 1px var(--space-sm);
 }
 .notification-status[data-status="running"] {
   background: color-mix(in srgb, var(--primary) 14%, transparent);
@@ -189,7 +189,7 @@ function formatTime(ms: number): string {
 .notification-text small {
   color: var(--subtle-foreground);
   display: block;
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin-top: 2px;
 }
 .notification-detail {
@@ -200,18 +200,18 @@ function formatTime(ms: number): string {
 }
 .notifications-empty {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   padding: 22px;
   text-align: center;
 }
 .notifications-footer {
   border-top: 1px solid var(--border);
   flex: none;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
 }
 .notifications-hint {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.4;
   margin: 0;
   overflow-wrap: anywhere;

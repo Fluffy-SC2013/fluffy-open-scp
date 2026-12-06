@@ -367,6 +367,7 @@ onUnmounted(() => cleanup?.());
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .camera-container {
   position: relative;
 }
@@ -391,7 +392,7 @@ onUnmounted(() => cleanup?.());
   display: grid;
   place-items: center;
   margin: 0;
-  padding: 18px;
+  padding: var(--space-xl);
   text-align: center;
   color: var(--muted-foreground);
   pointer-events: none;
@@ -399,15 +400,15 @@ onUnmounted(() => cleanup?.());
 .viewport-footer {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: var(--space-md) var(--space-xl);
   align-items: center;
   justify-content: space-between;
-  padding: 8px 16px;
+  padding: var(--space-md) var(--space-xl);
   border-bottom: 1px solid var(--border);
 }
 .viewport-footer p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 </style>
