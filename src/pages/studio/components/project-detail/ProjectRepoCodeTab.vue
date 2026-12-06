@@ -273,7 +273,7 @@ watch(
           </li>
           <li v-if="summary?.modType">
             <FIcon name="Boxes" :size="12" aria-label="" />
-            {{ summary.modType }}
+            {{ summary.modType === 'picture_filter' ? t('flow.picture_filter') : summary.modType }}
           </li>
         </ul>
       </section>

@@ -75,6 +75,7 @@ export default {
       component: () => import("@/pages/studio/panels/camera.vue"),
       meta: {
         titleKey: "navigation.studioCamera",
+        hideInMenu: true,
         icon: "image",
         groupKey: "navigation.modding",
         order: 52,

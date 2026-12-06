@@ -138,6 +138,21 @@ describe("SCMOD installation controls", () => {
       global: { plugins: [setup()], stubs },
     });
   }
+  it("loads and validates the version, autosaves edits and switches labels", async () => {
+    mocks.status.mockResolvedValue({ ...baseline, version: "1.2.0" });
+    const i18n = setup();
+    vi.useFakeTimers();
+    const wrapper = mount(ProjectDistributionSettings, {props:{project:"map"},global:{plugins:[i18n],stubs}});
+    await flushPromises();
+    const version = wrapper.get('input[placeholder="1.2.0"]');
+    expect((version.element as HTMLInputElement).value).toBe("1.2.0");
+    await version.setValue("01.2.3"); await settle();
+    expect(version.attributes("aria-invalid")).toBe("true"); expect(mocks.save).not.toHaveBeenCalled();
+    await version.setValue("1.3.0-beta.1+build.2"); await settle();
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ version:"1.3.0-beta.1+build.2" }));
+    i18n.global.locale.value="en-US"; await flushPromises(); expect(wrapper.text()).toContain("Mod version");
+    wrapper.unmount();
+  });
   it("autosaves enabled, directory and artwork together with success feedback and no Save button", async () => {
     const wrapper = settings();
     await flushPromises();
@@ -153,6 +168,7 @@ describe("SCMOD installation controls", () => {
       .vm.$emit("update:modelValue", artwork);
     await settle();
     expect(mocks.save).toHaveBeenCalledWith({
+      version: "0.1.0",
       project: "map",
       revision: "r1",
       enabled: false,
@@ -206,6 +222,7 @@ describe("SCMOD installation controls", () => {
     complete({ ...baseline, revision: "r2", presentation: artwork });
     await flushPromises();
     expect(mocks.save).toHaveBeenNthCalledWith(2, {
+      version: "0.1.0",
       project: "map",
       revision: "r2",
       enabled: true,
@@ -239,6 +256,26 @@ describe("SCMOD installation controls", () => {
         presentation: { avatar: "assets/mod/a.png", gallery: [] },
       }),
     );
+    wrapper.unmount();
+  });
+  it("keeps test paths optional when packaging saves and switches the portable-target copy", async () => {
+    mocks.status.mockResolvedValue({ ...baseline, requiresSaveDirectory: true, saveDirectory: "" });
+    const locale = setup();
+    const wrapper = mount(ProjectDistributionSettings, {
+      props: { project: "map" }, global: { plugins: [locale], stubs },
+    });
+    await flushPromises();
+    expect(wrapper.get("details").attributes("open")).toBeUndefined();
+    expect(wrapper.text()).toContain(distributionZh.portableTargetsHint);
+    expect(wrapper.text()).not.toContain(distributionZh.saveDirectoryRequired);
+    await wrapper.get('input[placeholder="1.2.0"]').setValue("1.2.0");
+    await flushProjectWrites("map");
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ version: "1.2.0" }));
+    expect(mocks.warning).not.toHaveBeenCalled();
+    locale.global.locale.value = "en-US";
+    await flushPromises();
+    expect(wrapper.text()).toContain(distributionEn.portableTargetsHint);
+    expect(wrapper.get("summary").text()).toBe(distributionEn.localInstallTitle);
     wrapper.unmount();
   });
   it("waits for pending settings before a build can proceed", async () => {

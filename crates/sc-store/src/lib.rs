@@ -596,6 +596,17 @@ impl Store {
         })
     }
 
+    /// 一次提交项目元数据，避免改名、分组和状态分步更新。
+    pub fn mod_project_save(&self, id: i64, input: &ModProjectInput) -> Result<ModProject> {
+        Self::mod_project_update(&self.connection, id, |project| {
+            project.name = input.name.clone();
+            project.rel_path = input.rel_path.clone();
+            project.group_id = input.group_id;
+            project.description = input.description.clone();
+            project.status = input.status.clone();
+        })
+    }
+
     /// 项目改名：name 与 rel_path（磁盘文件夹名）同步更新。
     pub fn mod_project_rename(&self, id: i64, name: &str, rel_path: &str) -> Result<ModProject> {
         Self::mod_project_update(&self.connection, id, |project| {
@@ -702,7 +713,7 @@ impl Store {
         connection: &Mutex<Connection>,
         id: i64,
         apply: impl FnOnce(&mut ModProject),
-    ) -> Result<()> {
+    ) -> Result<ModProject> {
         let mut project = {
             let connection = connection.lock().expect("store mutex poisoned");
             connection
@@ -717,6 +728,7 @@ impl Store {
                 .ok_or(StoreError::ModProjectNotFound(id))?
         };
         apply(&mut project);
+        project.updated_at = now_millis();
         let connection = connection.lock().expect("store mutex poisoned");
         let changed = connection.execute(
             "UPDATE mod_projects SET name = ?1, rel_path = ?2, group_id = ?3, description = ?4, status = ?5, updated_at = ?6 WHERE id = ?7",
@@ -726,14 +738,14 @@ impl Store {
                 project.group_id,
                 project.description,
                 project.status,
-                now_millis(),
+                project.updated_at,
                 id
             ],
         )?;
         if changed == 0 {
             return Err(StoreError::ModProjectNotFound(id));
         }
-        Ok(())
+        Ok(project)
     }
 }
 

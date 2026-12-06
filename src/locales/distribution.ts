@@ -1,8 +1,16 @@
 export const distributionZh = {
+  portableTargetsLabel: "安装位置（随目标游戏实例解析）",
+  portableTargetsHint: "资源包安装到所选实例的 SimCityData；存档导入该实例指定的存档根目录。安装器根据包内的目标声明定位，无需沿用作者的磁盘路径。",
+  localInstallTitle: "本机试装目录（可选）",
+  localInstallHint: "仅用于在本机试装，不写入 SCMOD 安装清单。通过启动器安装时，使用启动器所选游戏实例的目录。留空也可以构建和分发。",
+
+  versionLabel: "模组版本号",
+  versionHint: "使用语义版本号，例如 1.2.0。自动保存到 package.json，重新构建后写入 SCMOD；更新版本不会改变模组 ID。",
+  versionInvalid: "请输入有效版本号，例如 1.2.0 或 1.2.0-beta.1。",
   saveDirectoryRequired: "此 SCMOD 包含存档，请先选择存档安装目录。",
-  saveDirectoryLabel: "存档安装目录（包含存档的 SCMOD 必填）",
+  saveDirectoryLabel: "本机试装存档目录",
   saveDirectoryHint:
-    "选择 SimCity/Games 存档根目录。SDK 将新存档导入独立目录，保留所有成员，不会写入 SimCityData。",
+    "本机试装存档时才需选择 Games 存档根目录。分发包只声明存档目标，安装时由目标实例指定目录。",
   chooseSaveDirectory: "选择存档目录",
   saveDirectoryPlaceholder: "选择存档根目录，例如 D:/Documents/SimCity/Games",
   confirmImportSave:
@@ -114,13 +122,13 @@ export const distributionZh = {
   installed: "已将 {count} 个资源包安装到 {path}。请自行启动游戏验证。",
   installFailed: "安装未完成：{detail}",
   settingsTitle: "打包与安装",
-  settingsHint: "设置 .scmod 打包格式与本项目的资源包部署目录。",
+  settingsHint: "配置分发包版本与展示信息；安装位置由目标游戏实例决定。",
   enabledLabel: "打包为 .scmod",
-  directoryLabel: "部署包文件夹",
+  directoryLabel: "本机试装 SimCityData",
   chooseDirectory: "选择部署目录",
   directoryPlaceholder: "留空时使用全局配置的游戏数据目录",
   directoryHint:
-    "安装时解压 .scmod，将其中的 .package 部署到此目录；留空则跟随全局游戏目录。",
+    "仅用于本机试装；留空时使用本机配置的游戏数据目录。此路径不会写入 SCMOD 安装清单。",
   save: "保存安装设置",
   saving: "正在保存…",
   saved: "安装设置已保存。",
@@ -200,11 +208,19 @@ export const distributionZh = {
   },
 };
 export const distributionEn = {
+  portableTargetsLabel: "Install locations (resolved for the selected game instance)",
+  portableTargetsHint: "Resource packages go into the selected instance's SimCityData; saves go into its configured save root. The installer resolves the archive's declared targets without using the author's disk paths.",
+  localInstallTitle: "Local test installation (optional)",
+  localInstallHint: "Used only for local test installs and excluded from the SCMOD install manifest. Launchers supply the selected game instance's directories. Leave these empty to build and distribute an archive.",
+
+  versionLabel: "Mod version",
+  versionHint: "Use a semantic version such as 1.2.0. Saved to package.json automatically and included in the next SCMOD build; the Mod ID stays unchanged.",
+  versionInvalid: "Enter a valid version, such as 1.2.0 or 1.2.0-beta.1.",
   saveDirectoryRequired:
     "This SCMOD contains saves. Choose a save destination first.",
-  saveDirectoryLabel: "Save destination (required for SCMODs containing saves)",
+  saveDirectoryLabel: "Local test save directory",
   saveDirectoryHint:
-    "Choose the SimCity/Games save root. The SDK imports each new save into its own directory, preserving every member outside SimCityData.",
+    "Choose a Games save root only for local save installation. The archive declares a save target; the target instance supplies its directory at install time.",
   chooseSaveDirectory: "Choose save directory",
   saveDirectoryPlaceholder:
     "Choose the save root, e.g. D:/Documents/SimCity/Games",
@@ -327,13 +343,13 @@ export const distributionEn = {
   installFailed: "Installation did not finish: {detail}",
   settingsTitle: "Packaging and installation",
   settingsHint:
-    "Choose .scmod packaging and this project's package deployment folder.",
+    "Configure the archive version and presentation. Install locations are resolved for the target game instance.",
   enabledLabel: "Package as .scmod",
-  directoryLabel: "Package deployment folder",
+  directoryLabel: "Local test SimCityData",
   chooseDirectory: "Choose deployment folder",
   directoryPlaceholder: "Leave empty to use the global game data directory",
   directoryHint:
-    "Installation extracts .scmod and deploys its .package files here. Leave empty to follow the global game directory.",
+    "Used only for local test installs. Leave empty to use the locally configured game data directory. This path is excluded from the SCMOD install manifest.",
   save: "Save installation settings",
   saving: "Saving…",
   saved: "Installation settings saved.",

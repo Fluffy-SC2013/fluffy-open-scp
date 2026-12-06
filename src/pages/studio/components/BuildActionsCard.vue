@@ -6,6 +6,7 @@ import { useModProjectsStore } from "@/stores/modProjects";
 import { useBuildActivityStore } from "@/stores/buildActivity";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FSelect from "@/components/ui/FSelect.vue";
+import { isTauri, tauriApi } from "@/api";
 import BuildActionsPanel from "./asset/BuildActionsPanel.vue";
 
 /**
@@ -26,6 +27,19 @@ const options = computed(() =>
     })),
 );
 const selectedRoot = ref("");
+const selectedKind = ref("");
+watch(selectedRoot, async (root, _, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  selectedKind.value = "";
+  const project = store.projects.find(project => project.folderPath === root);
+  if (!isTauri() || !project) return;
+  try {
+    const document = await tauriApi.workspace.codeReadText(project.relPath, "package.json");
+    const manifest = JSON.parse(document.content);
+    if (current) selectedKind.value = String(manifest.mod_type ?? "");
+  } catch { /* Legacy projects may not have a manifest yet. */ }
+});
 const selectedLabel = computed(
   () =>
     options.value.find((option) => option.value === selectedRoot.value)?.label ??
@@ -83,6 +97,9 @@ watch(lastProjectRoot, pickDefault);
     <BuildActionsPanel
       v-else-if="selectedRoot"
       :project="selectedRoot"
+      :camera="selectedKind === 'camera'"
+      :picture-filter="selectedKind === 'picture_filter'"
+      :road="selectedKind === 'road'"
       :focus-job-id="selectedRoot === lastProjectRoot ? lastJobId : null"
     />
   </section>

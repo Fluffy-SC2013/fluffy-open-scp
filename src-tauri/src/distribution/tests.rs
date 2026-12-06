@@ -1,6 +1,124 @@
 use super::*;
 
 #[test]
+fn portable_archive_ignores_author_paths_and_installs_into_each_selected_instance() {
+    let (root, _, result) = fixture();
+    let author = root.join("unavailable-author-install");
+    let current = status(&root, "").unwrap();
+    let mut request = SaveRequest {
+        project: "fixture".into(), revision: current.revision, version: None,
+        enabled: true, deployment_directory: author.join("SimCityData").to_string_lossy().into(),
+        save_directory: author.join("Games").to_string_lossy().into(), presentation: None,
+    };
+    save(&root, &request, "").unwrap();
+    finalize(&root, &result).unwrap();
+    let first = latest(&root).unwrap().unwrap();
+    let archive_path = root.join(&first.path);
+    let manifest = scmod::read_manifest(fs::File::open(&archive_path).unwrap(), &Default::default()).unwrap().manifest;
+    let serialized = serde_json::to_string(&manifest).unwrap();
+    assert!(!serialized.contains("unavailable-author-install"));
+    assert!(manifest.files.iter().all(|f| f.target == scmod::manifest::Target::GameData));
+    assert!(manifest.files.iter().all(|f| !Path::new(&f.path).is_absolute()));
+    request.revision = status(&root, "").unwrap().revision;
+    request.deployment_directory = root.join("other-author/SimCityData").to_string_lossy().into();
+    request.save_directory.clear();
+    save(&root, &request, "").unwrap();
+    finalize(&root, &result).unwrap();
+    assert_eq!(latest(&root).unwrap().unwrap().sha256, first.sha256);
+    let original = fs::read(&result.path).unwrap();
+    for instance in ["retail", "offline"] {
+        let game_data = root.join(instance).join("SimCityData");
+        fs::create_dir_all(&game_data).unwrap();
+        let installed = standalone::install(&root, &game_data, &archive_path, &first.sha256, None, |_, _| Ok(())).unwrap();
+        let name = installed["installed"][0].as_str().unwrap();
+        let destination = fs::canonicalize(game_data.join(name)).unwrap();
+        assert!(destination.starts_with(fs::canonicalize(&game_data).unwrap()));
+        assert_eq!(fs::read(destination).unwrap(), original);
+    }
+    assert!(!author.exists());
+    assert!(!root.join("other-author").exists());
+    assert_eq!(scmod::Sha256Digest::of(&fs::read(archive_path).unwrap()).to_string(), first.sha256);
+}
+
+#[test]
+fn portable_save_archive_uses_each_instance_save_root_without_an_author_directory() {
+    let (root, _, mut result) = fixture();
+    let bytes = city_snapshot();
+    result.path = root.join("portable-city.egb");
+    fs::write(&result.path, &bytes).unwrap();
+    result.sha256 = crate::mod_flow::digest(&bytes);
+    result.scope = "map_resources_egb";
+    finalize(&root, &result).unwrap();
+    let release = latest(&root).unwrap().unwrap();
+    for instance in ["retail", "offline"] {
+        let game_data = root.join(instance).join("SimCityData");
+        let saves = root.join(instance).join("SimCityUserData/Games");
+        fs::create_dir_all(&game_data).unwrap();
+        fs::create_dir_all(&saves).unwrap();
+        let installed = standalone::install(&root, &game_data, &root.join(&release.path), &release.sha256, Some(saves.to_str().unwrap()), |_, _| Ok(())).unwrap();
+        let saves = fs::canonicalize(saves).unwrap();
+        let mut found_city = false;
+        for path in installed["installed"].as_array().unwrap() {
+            let path = fs::canonicalize(path.as_str().unwrap()).unwrap();
+            assert!(path.starts_with(&saves));
+            if path.extension().is_some_and(|ext| ext == "egb") {
+                found_city = true;
+                assert_eq!(fs::read(path).unwrap(), bytes);
+            }
+        }
+        assert!(found_city);
+        assert_eq!(fs::read_dir(game_data).unwrap().count(), 0);
+    }
+    assert_eq!(fs::read(&result.path).unwrap(), bytes);
+}
+
+#[test]
+fn managed_project_metadata_and_version_are_refreshed_in_new_archive_without_changing_native_bytes() {
+    let(root,target,result)=fixture();
+    finalize(&root,&result).unwrap(); let old=latest(&root).unwrap().unwrap();
+    let native=fs::read(&result.path).unwrap();
+    let store=sc_store::Store::open(root.parent().unwrap().join("metadata.sqlite")).unwrap();
+    store.set_studio_config(Some(root.parent().unwrap().to_str().unwrap()),false).unwrap();
+    store.mod_project_create(&sc_store::ModProjectInput{name:"Renamed filter".into(),rel_path:"project".into(),group_id:None,description:None,status:"active".into()}).unwrap();
+    crate::mod_project::sync_project_metadata_for_build(&store,&root).unwrap();
+    let current=status(&root,target.to_str().unwrap()).unwrap();
+    let request=SaveRequest{project:"project".into(),version:Some("2.3.4-beta.1".into()),revision:current.revision,enabled:true,deployment_directory:target.to_str().unwrap().into(),save_directory:String::new(),presentation:None};
+    let saved=save(&root,&request,target.to_str().unwrap()).unwrap(); assert_eq!(saved.version,"2.3.4-beta.1");
+    finalize(&root,&result).unwrap(); let new=latest(&root).unwrap().unwrap();
+    assert_eq!(old.project_id,new.project_id); assert_ne!(old.sha256,new.sha256);
+    let archive=scmod::verify(fs::File::open(root.join(new.path)).unwrap(),&Default::default(),&Default::default()).unwrap();
+    assert_eq!(archive.manifest().name["zh-CN"],"Renamed filter");
+    assert_eq!(archive.manifest().name["en-US"],"Renamed filter");
+    assert_eq!(archive.manifest().version,"2.3.4-beta.1"); assert_eq!(fs::read(&result.path).unwrap(),native);
+}
+
+#[test]
+fn version_form_migrates_legacy_override_and_rejects_invalid_edits_without_writing() {
+    let(root,target,_)=fixture(); let(mut manifest,_)=read_manifest(&root).unwrap();
+    manifest["distribution"]=json!({"version":"9.0.0"});
+    fs::write(root.join("package.json"),serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let initial=status(&root,target.to_str().unwrap()).unwrap(); assert_eq!(initial.version,"9.0.0");
+    let mut request=SaveRequest{project:"project".into(),version:Some("not-a-version".into()),revision:initial.revision,enabled:true,deployment_directory:String::new(),save_directory:String::new(),presentation:None};
+    let before=fs::read(root.join("package.json")).unwrap();
+    assert!(save(&root,&request,"").unwrap_err().message.contains("invalid_distribution_version"));
+    assert_eq!(fs::read(root.join("package.json")).unwrap(),before);
+    request.version=Some("3.2.1".into()); save(&root,&request,"").unwrap();
+    let(manifest,_)=read_manifest(&root).unwrap(); assert_eq!(manifest["version"],"3.2.1"); assert!(manifest.pointer("/distribution/version").is_none());
+}
+
+#[test]
+fn picture_filter_install_preserves_exact_imported_menu_and_rejects_changed_or_unrelated_overlays(){
+    use crate::picture_filter::{self,tests::Fixture};
+    let fixture=Fixture::new();let saved=fixture.saved();let raw=picture_filter::project_schema(&fixture.0).unwrap().unwrap();let(tx,_)=std::sync::mpsc::channel();let result=picture_filter::build(&fixture.0,&raw,tx).unwrap();finalize(&fixture.0,&result).unwrap();let release=latest(&fixture.0).unwrap().unwrap();
+    let release_archive=scmod::verify(fs::File::open(fixture.0.join(&release.path)).unwrap(),&Default::default(),&Default::default()).unwrap();
+    assert!(release_archive.manifest().files.iter().filter(|f|f.target==scmod::manifest::Target::GameData).all(|f|f.naming_policy.as_deref()==Some("priority:0")));
+    let source=dbpf::Package::open(fixture.0.join(saved["document"]["source"]["bundle"].as_str().unwrap())).unwrap();let menu_id=dbpf::ResourceId{type_id:0x67771F5C,group:0x40464200,instance:0x696447EA};let menu=source.read(source.entry(menu_id).unwrap()).unwrap();
+    let target=fixture.0.join("SimCityData");fs::create_dir(&target).unwrap();let old=target.join("000_LauncherTweak.package");let dummy=dbpf::ResourceId{type_id:0x67771F5C,group:0x40464200,instance:0xABCD};let bytes=dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(menu_id,menu.clone()),dbpf::OverlayEntry::new(dummy,b"unrelated feature".to_vec())]).unwrap();fs::write(&old,&bytes).unwrap();
+    let installed=install::install_archive(&fixture.0,&target,&fixture.0.join(&release.path),&release.sha256,None,|_,_|Ok(())).unwrap();assert_eq!(fs::read(&old).unwrap(),bytes);let paths=installed["installed"].as_array().unwrap();assert_eq!(paths.len(),1);assert!(Path::new(paths[0].as_str().unwrap()).file_name().unwrap().to_string_lossy().starts_with("000_00000_"));
+    let mut changed=menu;changed.extend_from_slice(b"/*another edit*/");fs::write(&old,dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(menu_id,changed)]).unwrap()).unwrap();assert!(install::install_archive(&fixture.0,&target,&fixture.0.join(&release.path),&release.sha256,None,|_,_|Ok(())).unwrap_err().message.contains("unmanaged_package_overlap"));
+}
+
+#[test]
 fn sdk_panel_compiler_preserves_the_frozen_editor_runtime_bytes_for_real_stock(){
     let Some(source)=std::env::var_os("OPENSCP_MAP_SOURCE_DIR").map(PathBuf::from)else{return};
     let package=dbpf::Package::open(source.join("SimCity_Game.package")).unwrap();
@@ -200,7 +318,7 @@ fn disabled_missing_stale_revision_and_tampering_cannot_install() {
     let (root, target, result) = fixture();
     let default = target.to_str().unwrap();
     let initial = status(&root, default).unwrap();
-    let req = SaveRequest {save_directory:String::new(),
+    let req = SaveRequest {version:None,save_directory:String::new(),
         project: "fixture".into(),
         revision: initial.revision.clone(),
         enabled: false,
@@ -214,7 +332,7 @@ fn disabled_missing_stale_revision_and_tampering_cannot_install() {
     let current = status(&root, default).unwrap();
     save(
         &root,
-        &SaveRequest {save_directory:String::new(),
+        &SaveRequest {version:None,save_directory:String::new(),
             revision: current.revision,
             enabled: true,
             ..req
@@ -358,7 +476,7 @@ fn inventory_supports_old_records_and_rejects_path_escape() {
 
 #[test]
 fn all_native_package_scopes_publish_without_mutating_payloads_and_can_disable_archiving() {
-    for (scope,mod_type,expected) in [("property+scene-model","assets","building"),("road","road","road"),("map","map","map"),("map_resources","map_resources","map"),("property+scene-model","vanilla_variant","building"),("property+scene-model","code","runtime"),("property+scene-model","gameplay","mixed")] {
+    for (scope,mod_type,expected) in [("property+scene-model","assets","building"),("road","road","road"),("camera","camera","camera"),("map","map","map"),("map_resources","map_resources","map"),("property+scene-model","vanilla_variant","building"),("property+scene-model","code","runtime"),("property+scene-model","gameplay","mixed")] {
         let (root,_,mut result)=fixture();result.scope=scope;
         fs::write(root.join("package.json"),serde_json::to_vec(&json!({"name":"Native","version":"1.0.0","mod_type":mod_type})).unwrap()).unwrap();
         let artwork = fixture_artwork(&root);
@@ -387,7 +505,7 @@ fn artwork_roundtrips_settings_archive_and_installs_packages_only() {
     project["author"]=json!("Mod Author");project["description"]=json!("Mod Description");project["license"]=json!("MIT");
     fs::write(root.join("package.json"),serde_json::to_vec(&project).unwrap()).unwrap();
     let initial=status(&root,"").unwrap();
-    let request=SaveRequest{save_directory:String::new(),project:"Fixture".into(),revision:initial.revision,enabled:true,deployment_directory:target.to_str().unwrap().into(),
+    let request=SaveRequest{version:None,save_directory:String::new(),project:"Fixture".into(),revision:initial.revision,enabled:true,deployment_directory:target.to_str().unwrap().into(),
         presentation:Some(serde_json::from_value(json!({"avatar":path,"gallery":[{"path":path,"caption":{"en-US":"Landscape","zh-CN":"风景"}}]})).unwrap())};
     let saved=save(&root,&request,"").unwrap();assert_eq!(saved.presentation.avatar.as_deref(),Some(path));
     assert!(save(&root,&request,"").is_err(),"stale settings revision must fail");

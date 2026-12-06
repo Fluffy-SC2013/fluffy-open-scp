@@ -19,8 +19,16 @@ pub(super) fn write_asset(root: &Path, payload: &Value) -> Result<Value, String>
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data.trim())
         .map_err(|e| format!("invalid base64: {e}"))?;
-    if bytes.len() > 8 * 1024 * 1024 {
-        return Err("Asset exceeds 8 MiB".into());
+    // lot_paint.py::export_resolution reaches 2048: RGBA selectors need 16MiB.
+    // Keep the existing limit for all other assets, including alternate paths.
+    let limit_mib = match relative {
+        "assets/lot/authored/mask.rgba" | "assets/lot/mask.rgba" => 16,
+        // Lossless PNG encoder uses stored DEFLATE: allow scanlines/headers.
+        "assets/lot/mask.png" | "assets/lot/albedo.png" => 17,
+        _ => 8,
+    };
+    if bytes.len() > limit_mib * 1024 * 1024 {
+        return Err(format!("Asset exceeds {limit_mib} MiB"));
     }
     let path = super::safe_path(root, relative)?;
     if let Some(parent) = path.parent() {
@@ -423,6 +431,30 @@ pub(super) fn validate_links(
 #[cfg(test)]
 mod raster_draft_tests {
     use super::*;
+
+    #[test]
+    fn authored_ground_precision_storage_is_bounded_and_path_scoped() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent().unwrap().join("tmp/lot-precision-20261205")
+            .join(format!("storage-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let bytes = vec![128u8; 2048 * 2048 * 4];
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let result = write_asset(&root, &json!({
+            "asset": "assets/lot/authored/mask.rgba", "data": data,
+        })).unwrap();
+        assert_eq!(result["bytes"], bytes.len());
+        assert_eq!(fs::read(root.join("assets/lot/authored/mask.rgba")).unwrap(), bytes);
+        for asset in ["assets/lot/mask.rgba", "assets/lot/mask.png", "assets/lot/albedo.png"] {
+            write_asset(&root, &json!({"asset":asset, "data":data})).unwrap();
+        }
+        assert!(write_asset(&root, &json!({"asset":"other.rgba", "data":data}))
+            .unwrap_err().contains("8 MiB"));
+        let oversized = base64::engine::general_purpose::STANDARD.encode(vec![0u8; bytes.len() + 1]);
+        assert!(write_asset(&root, &json!({"asset":"assets/lot/authored/mask.rgba", "data":oversized}))
+            .unwrap_err().contains("16 MiB"));
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn raster_schema_cannot_be_silently_omitted_from_a_build() {

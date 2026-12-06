@@ -54,6 +54,7 @@ import LotGroundSize from "@/components/lot-ground/LotGroundSize.vue";
 import LotMaterialPalette from "@/components/lot-ground/LotMaterialPalette.vue";
 import { useLotGround } from "@/components/lot-ground/useLotGround";
 import { maskSizeForLot, resampleNearest } from "@/lib/lot-ground/ground";
+import { lotDrawingSampling } from "@/lib/lot-ground/lotDrawing";
 import {
   PROFILE_BEHAVIOR,
   layerPaint,
@@ -111,6 +112,7 @@ const packages = inject(EDITOR_PACKAGES, null) ?? useEditorPackages("assets");
 provide(EDITOR_PACKAGES, packages);
 const canvas = ref<InstanceType<typeof RasterCanvas> | null>(null);
 if (!props.initialSchema && profile.value === "lot-mask" && props.initialLotSize) {
+  sampling.value = { ...sampling.value, metersPerPixel: lotDrawingSampling(props.initialLotSize) };
   const { width, height } = maskSizeForLot(props.initialLotSize, sampling.value.metersPerPixel);
   session.create(width, height);
   lot.value = { ...lot.value, size: props.initialLotSize };
@@ -229,17 +231,26 @@ function addSignLettering(text: string) {
   canvas.value.applyEdit((_pixels, before) =>
     stampDecalLettering(image, before, glyphs, decalLayers.value, layer.value, brushColor.value));
 }
+const pixelVersion = ref(0);
 const ground = useLotGround({
   enabled: isLot,
   lot,
   doc,
-  version,
+  version: pixelVersion,
   packages,
   metersPerPixel: computed(() => sampling.value.metersPerPixel),
   changed,
   applyEdit: (mutate) => canvas.value?.applyEdit(mutate),
   confirm: () => window.confirm(t("rasterEditor.ground.removeConfirm")),
 });
+function clearLotDrawing() {
+  const image = doc.value;
+  if (!image || locked.value) return;
+  canvas.value?.applyEdit((pixels) => {
+    pixels.fill(0);
+    return image.fullRect();
+  }, true);
+}
 const groundSlots = ground.slots;
 const groundActive = ground.activeSlot;
 const groundAtlas = ground.atlas;
@@ -299,10 +310,12 @@ function resetLotLayers() {
   lotLastPixels.value = null;
 }
 function applyLotSize(size: [number, number]) {
-  const next = maskSizeForLot(size, sampling.value.metersPerPixel);
+  const metersPerPixel = lotDrawingSampling(size, sampling.value.metersPerPixel);
+  const next = maskSizeForLot(size, metersPerPixel);
   const image = doc.value;
   if (!image) {
     if (replace(() => session.create(next.width, next.height))) {
+      sampling.value = { ...sampling.value, metersPerPixel };
       lot.value = { ...lot.value, size };
       resetLotLayers();
     }
@@ -314,6 +327,7 @@ function applyLotSize(size: [number, number]) {
     session.install(new RasterDocument(next.width, next.height, pixels), source.value, name.value);
     resetLotLayers();
   }
+  sampling.value = { ...sampling.value, metersPerPixel };
   lot.value = { ...lot.value, size };
   changed();
 }
@@ -381,6 +395,7 @@ function toggleLotBaseVisible() {
   if (!doc.value || !baseLotPixels.value || !lotOverlayPixels.value) return;
   baseLotVisible.value = !baseLotVisible.value;
   composeLotLayers();
+  pixelVersion.value++;
   version.value++;
 }
 function composeLotLayers() {
@@ -396,6 +411,7 @@ function composeLotLayers() {
   lotLastPixels.value = doc.value.pixels.slice();
 }
 function onCanvasChange() {
+  pixelVersion.value++;
   if (isLot.value && tool.value !== "eraser") ground.ensureActiveUsed();
   if (profile.value === "lot-mask" && baseLotPixels.value && lotOverlayPixels.value && lotOverlayTouched.value && doc.value) {
     if (!baseLotLocked.value) {
@@ -606,6 +622,9 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         />
       </div>
       <div class="actions">
+        <button v-if="isLot" :disabled="!doc || locked" @click="clearLotDrawing">
+          {{ t("rasterEditor.ground.clear") }}
+        </button>
         <button :disabled="!ready || locked" @click="exportAsset">
           {{
             profile === "slot0"
@@ -987,7 +1006,7 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
         <RasterPreviewPanel
           v-if="doc && profile !== 'slot0' && !isDecalStudio"
           :doc="doc"
-          :version="version"
+          :version="isLot ? pixelVersion : version"
           :profile="profile"
           :colors="lot.colors"
           :material="lot"

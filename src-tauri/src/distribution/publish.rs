@@ -52,12 +52,15 @@ fn publish(
             .push(json!({"id":map_runtime::EXTENSION,"version":map_runtime::VERSION}));
     }
     let mut spec = json!({"format":"openscp.distribution","format_version":1,"id":id,
-        "version":project.pointer("/distribution/version").or_else(||project.get("version")).and_then(Value::as_str).unwrap_or("0.1.0"),
+        "version":publication_version(&project)?,
         "name":{"zh-CN":project["name"].as_str().unwrap_or("OpenSCP"),"en-US":project["name"].as_str().unwrap_or("OpenSCP")},
         "content_kinds":[kind],"runtime":{"game":{"id":"simcity-2013","platforms":["windows-x86"],
             "build_ids":["openscp-local-development"],"required_products":["base"]},"requires":requirements},
         "files":artifacts.files,"save_families":artifacts.families});
     spec["extensions"] = json!({});
+    if result.scope == "picture_filter" {
+        spec["extensions"]["org.openscp.picture-filters"] = crate::picture_filter::publication(root).map_err(error)?;
+    }
     if !map_cities.is_empty() {
         spec["extensions"][map_runtime::EXTENSION] = json!(map_cities);
     }

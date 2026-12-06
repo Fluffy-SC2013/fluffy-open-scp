@@ -17,7 +17,7 @@ import {
   type LotSlots,
 } from "@/lib/lot-ground/ground";
 import { atlasCellDataUrl, atlasCellImageData, useLotAtlas } from "./lotAtlas";
-import { createLotPaintPreview } from "./paintPreview";
+import { createLotPaintPreview, type LotGeometryCache } from "./paintPreview";
 
 const DEFAULT_TILE_PERIOD: [number, number] = [8, 8];
 const ALL_USED = Array.from({ length: LOT_SLOT_COUNT }, () => true);
@@ -44,9 +44,11 @@ export function useLotGround(options: LotGroundOptions) {
   const slots = computed<LotSlots>(() =>
     slotsFromLot(lot.value.colors, lot.value.slots ?? NONE_USED),
   );
+  const coverageWidths = computed(() => (lot.value.borderWidths ?? []).join(","));
   const coverage = computed(() => {
     void options.version.value;
-    return doc.value ? slotCoverage(doc.value.pixels, lot.value.borderWidths) : [];
+    const widths = coverageWidths.value ? coverageWidths.value.split(",").map(Number) : [];
+    return doc.value ? slotCoverage(doc.value.pixels, widths) : [];
   });
 
   // 旧 schema / 读入的游戏 Lot 没有 slots：按遮罩实际覆盖推断已用材质。
@@ -79,11 +81,10 @@ export function useLotGround(options: LotGroundOptions) {
   );
   let patternRequest = 0;
   watch(
-    () =>
-      [
-        atlas.value,
-        slots.value.map((material) => material?.pattern ?? -1).join(","),
-      ] as const,
+    [
+      () => atlas.value,
+      () => slots.value.map((material) => material?.pattern ?? -1).join(","),
+    ],
     async ([png]) => {
       const request = ++patternRequest;
       if (!png) {
@@ -106,6 +107,7 @@ export function useLotGround(options: LotGroundOptions) {
     return [period[0] / mpp, period[1] / mpp];
   });
 
+  const geometry: LotGeometryCache = { revision: () => options.version.value };
   const paintPreview = computed(() => {
     if (!enabled.value) return null;
     return createLotPaintPreview(
@@ -114,13 +116,14 @@ export function useLotGround(options: LotGroundOptions) {
       lot.value.borderColors ?? [],
       tilePx.value,
       patternCells.value,
+      geometry,
     );
   });
 
   const baseCell = ref<string | null>(null);
   let cellRequest = 0;
   watch(
-    () => [atlas.value, lot.value.baseTile ?? 8] as const,
+    [() => atlas.value, () => lot.value.baseTile ?? 8],
     async ([png, tile]) => {
       const request = ++cellRequest;
       const url = png ? await atlasCellDataUrl(png, tile) : null;
@@ -157,7 +160,7 @@ export function useLotGround(options: LotGroundOptions) {
   function ensureActiveUsed() {
     if (slots.value[activeSlot.value]) return;
     const fallback = slotsFromLot(lot.value.colors, ALL_USED)[activeSlot.value];
-    setSlots(slots.value.map((material, slot) => (slot === activeSlot.value ? fallback : material)));
+    setSlots(slots.value.map((material, slot) => (slot === activeSlot.value && fallback ? { ...fallback, color: [128, 128, 128] } : material)));
   }
 
   function remove(slot: number) {

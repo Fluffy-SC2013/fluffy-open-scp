@@ -76,3 +76,8 @@ pub(super) fn entry(
         .map_err(|e| CommandError::new("camera_export_failed", e.to_string()))?;
     Ok(Some(OverlayEntry::new(ON, data)))
 }
+
+/// Preserve the raw option in portable project sources, including its default value.
+pub(super) fn source_entry(package: &Package) -> Result<Option<OverlayEntry>, CommandError> {
+    Ok(read(package)?.map(|option| OverlayEntry::new(ON, option.bytes)))
+}

@@ -9,10 +9,17 @@ import ModPresentationForm from "./ModPresentationForm.vue";
 import { useDistribution } from "./useDistribution";
 import { useDistributionAutosave } from "./useDistributionAutosave";
 import { useToast } from "@/composables/useToast";
-import { deploymentDirectoryError } from "./settingsValidation";
+import {
+  deploymentDirectoryError,
+  modVersionError,
+} from "./settingsValidation";
 const props = defineProps<{ project: string }>();
 const { t } = useI18n();
 const switchId = useId();
+const versionId = useId();
+const versionHintId = useId();
+const version = shallowRef("0.1.0");
+const versionIssue = computed(() => modVersionError(version.value));
 const deploymentId = useId();
 const deploymentHintId = useId();
 const saveId = useId();
@@ -26,6 +33,7 @@ const uploading = shallowRef(false);
 const hydrating = shallowRef(true);
 const toast = useToast();
 const draft = computed(() => ({
+  version: version.value,
   enabled: enabled.value,
   deploymentDirectory: directory.value,
   saveDirectory: saveDirectory.value || undefined,
@@ -48,17 +56,12 @@ const {
 const deploymentIssue = computed(() =>
   deploymentDirectoryError(directory.value),
 );
-const saveIssue = computed(
-  () =>
-    deploymentDirectoryError(saveDirectory.value) ||
-    (state.value?.requiresSaveDirectory && !saveDirectory.value.trim()
-      ? "distribution.saveDirectoryRequired"
-      : ""),
-);
+const saveIssue = computed(() => deploymentDirectoryError(saveDirectory.value));
 watch(state, (next, previous) => {
   if (next && !previous) {
     hydrating.value = true;
     enabled.value = next.enabled;
+    version.value = next.version ?? "0.1.0";
     directory.value = next.deploymentDirectory;
     saveDirectory.value = next.saveDirectory ?? "";
     presentation.value = next.presentation ?? { avatar: null, gallery: [] };
@@ -116,65 +119,96 @@ async function pickDirectory() {
           />
         </div>
 
-        <div class="ui-field ui-span-6">
-          <label class="ui-label" :for="deploymentId">{{
-            t("distribution.directoryLabel")
-          }}</label>
-          <div class="ui-input-group">
-            <input
-              :id="deploymentId"
-              v-model="directory"
-              class="ui-input"
-              type="text"
-              :aria-invalid="!!deploymentIssue"
-              :aria-describedby="deploymentHintId"
-              :disabled="!state"
-              :placeholder="t('distribution.directoryPlaceholder')"
-            />
-            <button
-              type="button"
-              class="ui-btn"
-              :disabled="!state"
-              @click="pickDirectory"
-            >
-              <FIcon name="FolderOpen" :size="14" aria-label="" />
-              {{ t("distribution.chooseDirectory") }}
-            </button>
-          </div>
-          <p
-            :id="deploymentHintId"
-            :class="deploymentIssue ? 'ui-error' : 'ui-hint'"
-          >
-            {{ t(deploymentIssue || "distribution.directoryHint") }}
-          </p>
+        <div class="ui-field portable-targets">
+          <strong class="ui-label">{{
+            t("distribution.portableTargetsLabel")
+          }}</strong>
+          <p class="ui-hint">{{ t("distribution.portableTargetsHint") }}</p>
         </div>
+        <details class="ui-field local-install-settings">
+          <summary>{{ t("distribution.localInstallTitle") }}</summary>
+          <p class="ui-hint">{{ t("distribution.localInstallHint") }}</p>
+          <div class="ui-form-grid">
+            <div class="ui-field ui-span-6">
+              <label class="ui-label" :for="deploymentId">{{
+                t("distribution.directoryLabel")
+              }}</label>
+              <div class="ui-input-group">
+                <input
+                  :id="deploymentId"
+                  v-model="directory"
+                  class="ui-input"
+                  type="text"
+                  :aria-invalid="!!deploymentIssue"
+                  :aria-describedby="deploymentHintId"
+                  :disabled="!state"
+                  :placeholder="t('distribution.directoryPlaceholder')"
+                />
+                <button
+                  type="button"
+                  class="ui-btn"
+                  :disabled="!state"
+                  @click="pickDirectory"
+                >
+                  <FIcon name="FolderOpen" :size="14" aria-label="" />
+                  {{ t("distribution.chooseDirectory") }}
+                </button>
+              </div>
+              <p
+                :id="deploymentHintId"
+                :class="deploymentIssue ? 'ui-error' : 'ui-hint'"
+              >
+                {{ t(deploymentIssue || "distribution.directoryHint") }}
+              </p>
+            </div>
 
-        <div class="ui-field ui-span-6">
-          <label class="ui-label" :for="saveId">{{
-            t("distribution.saveDirectoryLabel")
-          }}</label>
-          <div class="ui-input-group">
-            <input
-              :id="saveId"
-              v-model="saveDirectory"
-              class="ui-input"
-              type="text"
-              :aria-invalid="!!saveIssue"
-              :aria-describedby="saveHintId"
-              :disabled="!state"
-            />
-            <button
-              type="button"
-              class="ui-btn"
-              :disabled="!state"
-              @click="pickSaveDirectory"
-            >
-              <FIcon name="FolderOpen" :size="14" aria-label="" />
-              {{ t("distribution.chooseSaveDirectory") }}
-            </button>
+            <div class="ui-field ui-span-6">
+              <label class="ui-label" :for="saveId">{{
+                t("distribution.saveDirectoryLabel")
+              }}</label>
+              <div class="ui-input-group">
+                <input
+                  :id="saveId"
+                  v-model="saveDirectory"
+                  class="ui-input"
+                  type="text"
+                  :aria-invalid="!!saveIssue"
+                  :aria-describedby="saveHintId"
+                  :disabled="!state"
+                />
+                <button
+                  type="button"
+                  class="ui-btn"
+                  :disabled="!state"
+                  @click="pickSaveDirectory"
+                >
+                  <FIcon name="FolderOpen" :size="14" aria-label="" />
+                  {{ t("distribution.chooseSaveDirectory") }}
+                </button>
+              </div>
+              <p :id="saveHintId" :class="saveIssue ? 'ui-error' : 'ui-hint'">
+                {{ t(saveIssue || "distribution.saveDirectoryHint") }}
+              </p>
+            </div>
           </div>
-          <p :id="saveHintId" :class="saveIssue ? 'ui-error' : 'ui-hint'">
-            {{ t(saveIssue || "distribution.saveDirectoryHint") }}
+        </details>
+        <div class="ui-field ui-span-6">
+          <label class="ui-label" :for="versionId">{{
+            t("distribution.versionLabel")
+          }}</label>
+          <input
+            :id="versionId"
+            v-model="version"
+            class="ui-input"
+            type="text"
+            :disabled="!state"
+            :aria-invalid="!!versionIssue"
+            :aria-describedby="versionHintId"
+            placeholder="1.2.0"
+            autocomplete="off"
+          />
+          <p :id="versionHintId" :class="versionIssue ? 'ui-error' : 'ui-hint'">
+            {{ t(versionIssue || "distribution.versionHint") }}
           </p>
         </div>
       </div>
@@ -218,3 +252,16 @@ async function pickDirectory() {
     </footer>
   </article>
 </template>
+
+<style scoped>
+.local-install-settings > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.local-install-settings[open] > summary {
+  margin-bottom: 8px;
+}
+.local-install-settings > .ui-form-grid {
+  margin-top: 12px;
+}
+</style>
