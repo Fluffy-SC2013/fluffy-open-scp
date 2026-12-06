@@ -32,6 +32,10 @@ name = "citybox_read_milestone"
 path = "runtime/citybox_read_milestone.rs"
 
 [[example]]
+name = "playlog_header_check"
+path = "runtime/playlog_header_check.rs"
+
+[[example]]
 name = "package_reload_prepare"
 path = "runtime/package_reload_prepare.rs"
 
@@ -1316,3 +1320,7 @@ path = "map/map_contract_probe.rs"
 [[example]]
 name = "light_align_probe"
 path = "map/light_align_probe.rs"
+
+[[example]]
+name = "server_delta_check"
+path = "runtime/server_delta_check.rs"

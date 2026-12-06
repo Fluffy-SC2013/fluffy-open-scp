@@ -46,6 +46,18 @@ cargo test -p probes --example building_behavior_diff
 
 ## 新增探针
 
+### Play-log v29 头部核对
+
+`playlog_header_check` 读取本地观察摘要中受限导出的 v29 头，直接交给 Rust SDK，
+检查 add-on 数组边界及所有截断输入。头部只含脚本标识、版本、tick 和 add-on 数组，
+头部导出不含动作数据；观察器另行导出最多64个已知动作及首个未知动作头供前缀核对。
+实际观测先保留不超过4096字节压缩前缀，限量解压到4096字节，只有头部
+完整且版本为29、add-on数量不超过256时才导出。不会据此声称gzip CRC或完整日志重放通过。
+
+```powershell
+cargo run --locked --offline -p probes --example playlog_header_check -- tmp/retail-http-session-20261206/v29-header-check.jsonl
+```
+
 ### Session 上传与落盘模拟端
 
 `runtime/citybox_write_milestone.py` 提供正式版已观察的 session PUT、serverdelta GET
@@ -501,6 +513,9 @@ stamp变化不能自动判为换人或投递失败，返家候选不证明实际
 - [`type_lookup`]（sc-registry）：type/group 查名。仅开发用。
 
 ## runtime —— 游戏运行时注入 / 日志（python）
+
+- `runtime/server_delta_check.rs`：通过公共SDK拆分本地CityBox响应、逐块解码和重编码已观察v4子集，再核对整个HTTP正文逐字节一致。运行 `cargo run -p probes --example server_delta_check -- <本地响应文件>`；不连接游戏，不执行模拟。当前真实夹具覆盖11个块、2860字节尾部。
+- `runtime/playlog_header_check.rs`：核对观察器导出的v29头和有界已知动作前缀，统计实际动作ID及首个交易投递目标。历史未知动作头不当作完整载荷；前缀耗尽不代表完整日志已验证。
 
 - [`package_loader_probe`]（package_loader_probe.py）：复现 SimCity 包加载器的静态证据（只读 PE，--disassemble 需 capstone）。
 - [`rule_logging_probe`]（rule_logging_probe.py）：从零售 PE 复现有界 rule-logging 证据（纯静态读取）。

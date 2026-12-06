@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
-//! Transport-independent codecs based on static client evidence.
+//! Transport-independent codecs based on static client and runtime evidence.
 //! Inputs are application payloads. WebSocket messages must be complete and
 //! unmasked. No networking, authentication, simulation or disk I/O.
 
 pub mod checksum;
 pub mod citybox;
 pub mod playlog;
+pub mod server_delta;
 pub mod websocket;
 
 /// Advertised by the inspected client's handshake writer. A transport adapter

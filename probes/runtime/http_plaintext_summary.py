@@ -159,7 +159,7 @@ class HttpSummary:
         if self.body_size > self.max_body:
             raise ValueError('body limit')
         self.digest.update(data)
-        self.prefix.extend(data[:max(0, 256 - len(self.prefix))])
+        self.prefix.extend(data[:max(0, 4096 - len(self.prefix))])
         self.suffix = (self.suffix + data)[-16:]
 
     def _finish(self):
@@ -174,15 +174,65 @@ class HttpSummary:
             row['playlog_end_marker'] = bytes(self.suffix) == b'\x5a' * 16
             inner = prefix[16:min(len(prefix), max(16, self.body_size - 16))]
             row['inner_compression'] = 'gzip' if inner.startswith(b'\x1f\x8b') else 'raw_candidate'
-            header = inner[:4]
+            header = inner
             if row['inner_compression'] == 'gzip':
                 try:
-                    header = zlib.decompressobj(31).decompress(inner, 4)
+                    header = zlib.decompressobj(31).decompress(inner, 4096)
                 except zlib.error:
                     header = b''
                     row['inner_compression'] = 'invalid_gzip_prefix'
-            if len(header) == 4:
-                row['log_version_candidate'] = int.from_bytes(header, 'big')
+            if len(header) >= 4:
+                row['log_version_candidate'] = int.from_bytes(header[:4], 'big')
+            if row.get('log_version_candidate') == 29 and len(header) >= 20:
+                count = int.from_bytes(header[16:20], 'big')
+                end = 20 + 8 * count
+                if count <= 256 and len(header) >= end:
+                    # Only the statically verified script/tick/add-on header,
+                    # never action data, login fields or account identifiers.
+                    row['v29_header_hex'] = header[:end].hex()
+                    row['v29_addon_count'] = count
+                    first = header[end:end + 4]
+                    if len(first) == 4:
+                        word = int.from_bytes(first, 'big')
+                        action_id = (word >> 24) & 63
+                        if word >> 30 == 3 and action_id < 47:
+                            size = 4 + (4 if word & 65535 == 65534 else 0) + (4 if (word >> 16) & 255 == 254 else 0)
+                            if len(header) >= end + size:
+                                row['v29_first_action_header_hex'] = header[end:end + size].hex()
+                                row['v29_first_action_id'] = action_id
+                    cursor = end
+                    for _ in range(64):
+                        if len(header) < cursor + 4:
+                            break
+                        word = int.from_bytes(header[cursor:cursor + 4], 'big')
+                        action_id = (word >> 24) & 63
+                        if word >> 30 != 3 or action_id >= 47:
+                            break
+                        size = 4 + (4 if word & 65535 == 65534 else 0) + (4 if (word >> 16) & 255 == 254 else 0)
+                        if len(header) < cursor + size:
+                            break
+                        if action_id not in (0, 1, 2, 3, 23, 25, 28, 34):
+                            row['v29_known_prefix_hex'] = header[end:cursor + size].hex()
+                            row['v29_prefix_stop_id'] = action_id
+                            row['v29_prefix_stop_header_bytes'] = size
+                            break
+                        if action_id in (25, 28):
+                            size += 8
+                        if action_id == 3:
+                            size += 4
+                        if action_id == 1:
+                            if len(header) < cursor + size + 16:
+                                break
+                            count = int.from_bytes(header[cursor + size + 12:cursor + size + 16], 'big')
+                            if count > 256:
+                                break
+                            size += 16 + count * 4
+                        if len(header) < cursor + size:
+                            break
+                        cursor += size
+                    if 'v29_known_prefix_hex' not in row and cursor > end:
+                        row['v29_known_prefix_hex'] = header[end:cursor].hex()
+                        row['v29_prefix_stop_reason'] = 'bounded_preview'
             # Prefix probing never validates gzip EOF/CRC or log actions.
             row['inner_validated'] = False
         if self.response and self.include_small_scalar and self.body_size == 8:

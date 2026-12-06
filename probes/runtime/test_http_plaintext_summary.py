@@ -5,6 +5,56 @@ from http_plaintext_summary import HttpSummary
 
 
 class SummaryTests(unittest.TestCase):
+    def test_delivery_target_is_consumed_before_next_action(self):
+        header = b''.join(n.to_bytes(4, 'big') for n in (29, 1, 1, 1, 0))
+        delivery = bytes.fromhex('dc00000b0000303900000007')
+        stop = bytes.fromhex('c4000004')
+        for length in range(4, len(delivery)):
+            body = b'\xa5'*16 + gzip.compress(header + delivery[:length], mtime=0) + b'\x5a'*16
+            p = HttpSummary()
+            rows = p.feed(b'PUT /simcity/box/1/delta/session/2 HTTP/1.1\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
+            self.assertNotIn('v29_known_prefix_hex', rows[0])
+        body = b'\xa5'*16 + gzip.compress(header + delivery + stop + b'PRIVATE', mtime=0) + b'\x5a'*16
+        p = HttpSummary()
+        rows = p.feed(b'PUT /simcity/box/1/delta/session/2 HTTP/1.1\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
+        self.assertEqual(bytes.fromhex(rows[0]['v29_known_prefix_hex']), delivery + stop)
+        self.assertEqual(rows[0]['v29_prefix_stop_id'], 4)
+        self.assertEqual(rows[0]['v29_prefix_stop_header_bytes'], 4)
+
+    def test_complete_known_preview_is_not_reported_as_full_log(self):
+        header = b''.join(n.to_bytes(4, 'big') for n in (29, 1, 1, 1, 0))
+        actions = bytes.fromhex('c2000009c1000002') + bytes(16) + bytes.fromhex('c300000000000002')
+        body = b'\xa5'*16 + gzip.compress(header + actions, mtime=0) + b'\x5a'*16
+        p = HttpSummary()
+        rows = p.feed(b'PUT /simcity/box/1/delta/session/2 HTTP/1.1\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
+        self.assertEqual(bytes.fromhex(rows[0]['v29_known_prefix_hex']), actions)
+        self.assertEqual(rows[0]['v29_prefix_stop_reason'], 'bounded_preview')
+
+    def test_known_prefix_stops_before_unhandled_payload(self):
+        header = b''.join(n.to_bytes(4, 'big') for n in (29, 1, 1, 1, 0))
+        known = bytes.fromhex('d7020007c000000a')
+        unknown_header = bytes.fromhex('c4000004')
+        body = b'\xa5'*16 + gzip.compress(header + known + unknown_header + b'PRIVATE', mtime=0) + b'\x5a'*16
+        p = HttpSummary()
+        rows = p.feed(b'PUT /simcity/box/1/delta/session/2 HTTP/1.1\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
+        self.assertEqual(bytes.fromhex(rows[0]['v29_known_prefix_hex']), known + unknown_header)
+        self.assertEqual(rows[0]['v29_prefix_stop_id'], 4)
+    def test_only_first_action_header_is_exported(self):
+        header = b''.join(n.to_bytes(4, 'big') for n in (29, 123, 456, 789, 0))
+        action = bytes.fromhex('c1fefffeffffff85000003e7')
+        body = b'\xa5' * 16 + gzip.compress(header + action + b'PRIVATE PAYLOAD', mtime=0) + b'\x5a' * 16
+        parser = HttpSummary()
+        rows = parser.feed(b'PUT /simcity/box/1/delta/session/2 HTTP/1.1\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+        self.assertEqual(rows[0]['v29_first_action_header_hex'], action.hex())
+        self.assertEqual(rows[0]['v29_first_action_id'], 1)
+    def test_v29_header_export_stops_before_actions(self):
+        header = b''.join(n.to_bytes(4, 'big') for n in (29, 123, 456, 789, 1, 0x10203040, 7))
+        body = b'\xa5' * 16 + gzip.compress(header + b'PRIVATE ACTIONS', mtime=0) + b'\x5a' * 16
+        parser = HttpSummary()
+        rows = parser.feed(b'PUT /simcity/box/1/delta/session/2 HTTP/1.1\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+        self.assertEqual(bytes.fromhex(rows[0]['v29_header_hex']), header)
+        self.assertEqual(rows[0]['v29_addon_count'], 1)
+        self.assertNotIn(b'PRIVATE'.hex(), rows[0]['v29_header_hex'])
     def test_raw_and_gzip_playlog_version_probe(self):
         decoded = (24).to_bytes(4, 'big') + b'private simulation state' * 10000
         for compressed in (False, True):
@@ -20,7 +70,7 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(rows[0]['inner_compression'], 'gzip' if compressed else 'raw_candidate')
             self.assertFalse(rows[0]['inner_validated'])
             self.assertTrue(rows[0]['playlog_end_marker'])
-            self.assertLessEqual(len(parser.prefix), 256)
+            self.assertLessEqual(len(parser.prefix), 4096)
 
     def test_playlog_marker_and_footer_across_chunks(self):
         body = b'\xa5' * 16 + bytes(range(40)) + b'\x5a' * 16
