@@ -55,6 +55,18 @@ npm run dev     # 开发运行
 
 提交前请确保：`vue-tsc`、`vitest`、`cargo check`、`cargo test` 全部通过。
 
+#### Linux 构建依赖（Ubuntu 22.04+ / Debian 12+）
+
+```bash
+sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+pnpm install && pnpm tauri build --bundles deb,appimage
+```
+
+在 Linux/macOS 上运行 `cargo test` 前请先设置 `TMP`（Windows 默认已设置），部分测试夹具会写入该目录：`export TMP="$PWD/tmp/tests" && mkdir -p "$TMP"`。
+
+音视频预览依赖系统 `PATH` 中的 `ffmpeg` 与 `vgmstream-cli`（AppImage 下同样优先建议安装发行版版本）；游戏本体仍需通过 Proton/Wine 安装，在 **设置 → 游戏目录** 中手动指向 `SimCityData` 即可。
+
 ### 探针（probes）约定
 
 - 对游戏数据的逆向/验证结论请写成 `crates/sc-properties/examples/*.rs` 探针，
@@ -128,6 +140,18 @@ npm run dev     # dev server
 ```
 
 Before committing: `vue-tsc`, `vitest`, `cargo check`, and `cargo test` must all pass.
+
+#### Linux Build Dependencies (Ubuntu 22.04+ / Debian 12+)
+
+```bash
+sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+pnpm install && pnpm tauri build --bundles deb,appimage
+```
+
+Before running `cargo test` on Linux or macOS, set `TMP` (Windows sets it by default), because some test fixtures write there: `export TMP="$PWD/tmp/tests" && mkdir -p "$TMP"`.
+
+Audio/video previews resolve `ffmpeg` and `vgmstream-cli` from `PATH` (recommended for AppImage builds as well). OpenSCP browses and edits `.package` files natively on Linux; point **Settings → Game Directory** at your Proton/Wine `SimCityData` folder.
 
 ### Probe Convention
 
