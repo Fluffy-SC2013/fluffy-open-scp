@@ -46,7 +46,29 @@ cargo test -p probes --example building_behavior_diff
 
 ## 新增探针
 
-### CityBox 只读模拟端
+### Session 上传与落盘模拟端
+
+`runtime/citybox_write_milestone.py` 提供正式版已观察的 session PUT、serverdelta GET
+和 exit PUT 路径，用合成数据验证原样落盘、重试、服务重建、新进程读回、损坏检测、
+未完成暂存文件以及 HTTP 404/413/415。运行需要项目内一个新的 scratch 子目录：
+
+```powershell
+$scratch = Join-Path (Get-Location) ('tmp/citybox-upload-20261206/' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force (Split-Path $scratch) | Out-Null
+$env:TMP = Split-Path $scratch
+$env:TEMP = $env:TMP
+python probes/runtime/citybox_write_milestone.py --scratch $scratch
+```
+
+加 `--serve` 后仅绑定回环地址，并可再次使用同一目录启动。支持
+`PUT /simcity/box/41/delta/session/7`（octet-stream）、
+`GET /simcity/box/41/serverdelta/1`、`PUT /simcity/box/41/exit` 和
+`PUT /simcity/box/42/exit`。正文只保存在 scratch，以 SHA-256 命名；回执 `00000001`
+和 41 成功／42 拒绝的权限条件是夹具。该程序没有认证，也不适合对外开放。
+上传正文作为不透明 blob 保存，不会应用到城市快照。真实 play-log 重放、会话身份、
+多客户端同步和持久化提交顺序尚未实现。协议解码继续通过 Rust SDK 单独验证。
+
+### 明文摘要观察器
 
 `runtime/http_plaintext_summary.py` 为下一轮本机明文观测提供增量 HTTP 摘要。
 每个连接方向用一个解析器，传入每块不超过 64 KiB 的字节，关闭时调用 `end()`。
@@ -72,6 +94,8 @@ python -m unittest discover -s probes/runtime -p test_observe_retail_http.py
 会报错并停用该方向，若 socket 对象被复用，连接别名可能重复，不据此认定事务配对。
 代理内置最长300秒与32MiB正长度流量限额，停止后卸载钩子，脚本退出时分离进程。
 新观察器只完成离线测试，下一次运行仍需用真实客户端核验。
+
+### CityBox 只读模拟端
 
 用合成城市数据重放正式版观察到的 `box/<id>?active=true`、`box/<id>` 与
 `box/<id>/state`。默认启动回环服务并用 Rust SDK 自检，覆盖自己城市、并行拜访下载、
