@@ -1,6 +1,6 @@
 [package]
 name = "sc-protocol"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 description = "Bounded, transport-independent SimCity 2013 application protocol codecs"

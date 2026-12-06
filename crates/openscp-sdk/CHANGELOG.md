@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 — 2026-12-06
+
+- Use sc-launch 0.1.3 for native Windows process identities, installation-scoped write protection and explicit renamed-runtime scanning. A running game in another installation no longer blocks writes to the selected installation.
+- Keep unreadable process identities distinct from both running and stopped states; share the write-protection policy through the SDK.
+- Use sc-protocol 0.1.1 for bounded CityBox gzip/state splitting, retail v29 play-log headers and known action prefixes, and the observed v4 server-delta subset with lossless encoding.
+- Preserve the released 0.3.0 distribution, save and content-classification contracts. Protocol decoding does not claim complete replay or private-server compatibility.
+
 ## 0.3.0 — 2026-12-06
 
 - Forward-compatible Mod classifications retain unknown names instead of rejecting new categories. `ContentKind` is now non-exhaustive, Clone rather than Copy, and exposes `as_str()`.
