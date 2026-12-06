@@ -43,9 +43,10 @@ function changeNumber(key: "amount" | "rate", event: Event): void {
 </template>
 
 <style scoped>
-.utility-consumer { display: grid; gap: 8px; margin: 0; padding: 8px; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.utility-consumer legend { padding: 0 4px; }
-.utility-consumer label { display: grid; gap: 4px; }
-.utility-consumer input { min-width: 0; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: inherit; background: var(--surface-2); }
-.utility-consumer p { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+.utility-consumer { display: grid; gap: var(--space-md); margin: 0; padding: var(--space-md); min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.utility-consumer legend { padding: 0 var(--space-xs); }
+.utility-consumer label { display: grid; gap: var(--space-xs); }
+.utility-consumer input { min-width: 0; padding: 5px var(--space-md); border: 1px solid var(--border); border-radius: var(--radius-sm); color: inherit; background: var(--surface-2); }
+.utility-consumer p { margin: 0; font-size: var(--text-caption); color: var(--muted-foreground); }
 </style>

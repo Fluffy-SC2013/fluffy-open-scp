@@ -35,6 +35,7 @@ const emit = defineEmits<{ open: [file: PackageFile] }>();
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .folder-tree {
   background: var(--surface);
   display: flex;
@@ -51,11 +52,11 @@ const emit = defineEmits<{ open: [file: PackageFile] }>();
   background: var(--surface);
   color: var(--subtle-foreground);
   flex: none;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--text-micro);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0;
-  padding: 10px 12px 6px;
+  padding: var(--space-md) var(--space-lg) var(--space-sm);
   position: sticky;
   text-transform: uppercase;
   top: 0;
@@ -63,26 +64,26 @@ const emit = defineEmits<{ open: [file: PackageFile] }>();
 }
 .tree-loading {
   display: grid;
-  gap: 6px;
-  padding: 8px 12px;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
 }
 .tree-body {
-  padding-bottom: 10px;
+  padding-bottom: var(--space-md);
 }
 .tree-empty {
   color: var(--subtle-foreground);
   display: grid;
-  gap: 4px;
-  padding: 28px 16px;
+  gap: var(--space-xs);
+  padding: var(--space-2xl) var(--space-xl);
   text-align: center;
 }
 .tree-empty p {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .tree-empty small {
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 </style>

@@ -2,7 +2,8 @@
 import { useI18n } from "vue-i18n";
 import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
-import FIcon from "@/components/extensions/FIcon.vue";
+import MapSourceSetup from "./MapSourceSetup.vue";
+import { regionSizes } from "./mapBuildLimits";
 import {
   resizeMap,
   setSeaLevel,
@@ -19,6 +20,7 @@ const city = defineModel<MapCity>("city");
 defineProps<{
   section: "biome" | "size" | "cities" | "entries" | "dependencies";
   disabled?: boolean;
+  project?: string;
 }>();
 const emit = defineEmits<{
   chooseSource: [group: "sources" | "shared_sources", key: string];
@@ -88,18 +90,19 @@ function label(language: string, index: number, event: Event) {
       <p class="mapui-hint mapui-span">{{ t("mapEditor.biomeHint") }}</p>
     </template>
     <template v-else-if="section === 'size'">
+      <p class="mapui-hint mapui-span">{{ t('mapEditor.sizeSupportHint') }}</p>
+      <p class="mapui-hint mapui-span">{{ t('mapEditor.expandedMapNotice') }}</p>
       <label class="mapui-field"
         >{{ t("mapEditor.meters")
-        }}<input
-          type="number"
-          min="2048"
-          max="32768"
-          step="256"
-          :value="draft.sideMeters"
-          @change="
-            (event) => {
+        }}<FSelect
+          :model-value="String(draft.sideMeters)"
+          :options="regionSizes.map(value => ({ value: String(value), label: `${value} × ${value} m` }))"
+          :disabled="disabled"
+          :aria-label="t('mapEditor.meters')"
+          @update:model-value="
+            (value) => {
               const next = clone(draft);
-              resizeMap(next, number(event));
+              resizeMap(next, Number(value));
               draft = next;
             }
           "
@@ -165,6 +168,13 @@ function label(language: string, index: number, event: Event) {
       </p>
     </template>
     <template v-else-if="section === 'cities' && city">
+      <p class="mapui-hint mapui-span">{{ t('mapEditor.citySizeSupportHint') }}</p>
+      <label class="mapui-field">
+        {{ t('mapEditor.citySize') }}
+        <FSelect
+          :model-value="String(city.width ?? city.size)" :options="[{value:'8192', label:'8192 × 8192 m'}]" :disabled="disabled" :aria-label="t('mapEditor.citySize')"
+          @update:model-value="city = {...city!, size:8192, width:8192, height:8192}" />
+      </label>
       <label
         v-for="field in ['nameZh', 'nameEn'] as const"
         :key="field"
@@ -175,19 +185,14 @@ function label(language: string, index: number, event: Event) {
           @input="updateCity(field, ($event.target as HTMLInputElement).value)"
       /></label>
       <label
-        v-for="field in ['x', 'y', 'size'] as const"
+        v-for="field in ['x', 'y'] as const"
         :key="field"
         class="mapui-field"
-        >{{ t(`mapEditor.${field === "size" ? "citySize" : field}`)
+        >{{ t(`mapEditor.${field}`)
         }}<input
           type="number"
-          :min="field === 'size' ? 256 : -(draft.sideMeters - city.size) / 2"
-          :max="
-            field === 'size'
-              ? draft.sideMeters -
-                2 * Math.max(Math.abs(city.x), Math.abs(city.y))
-              : (draft.sideMeters - city.size) / 2
-          "
+          :min="-(draft.sideMeters - city.size) / 2"
+          :max="(draft.sideMeters - city.size) / 2"
           step="16"
           :value="city[field]"
           @change="updateCity(field, number($event))"
@@ -231,43 +236,12 @@ function label(language: string, index: number, event: Event) {
       </section>
     </template>
     <template v-else-if="section === 'dependencies' && recipe">
-      <section
-        v-for="group in ['sources', 'shared_sources'] as const"
-        :key="group"
-        class="mapui-card mapui-span field-group"
-      >
-        <strong class="mapui-card-title">{{
-          t(`mapEditor.${group === "sources" ? "sources" : "sharedSources"}`)
-        }}</strong>
-        <div class="mapui-form">
-          <label
-            v-for="(path, key) in recipe[group]"
-            :key="key"
-            class="mapui-field mapui-span"
-            >{{ t(`mapEditor.sourceFiles.${key}`)
-            }}<span class="mapui-field-row"
-              ><input
-                :value="path"
-                :aria-label="t(`mapEditor.sourceFiles.${key}`)"
-                readonly
-              /><button
-                type="button"
-                class="mapui-button"
-                :title="t('mapEditor.choose')"
-                :aria-label="`${t('mapEditor.choose')} ${key}`"
-                @click="emit('chooseSource', group, String(key))"
-              >
-                <FIcon name="FolderOpen" :size="13" aria-label="" />
-                {{ t("mapEditor.choose") }}
-              </button></span
-            ></label
-          >
-        </div>
-      </section>
+      <MapSourceSetup v-model="recipe" :project="project" :disabled="disabled" @choose-source="(group,key) => emit('chooseSource',group,key)" />
     </template>
   </fieldset>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .mapui-card-title {
   cursor: default;
 }

@@ -23,8 +23,8 @@ import WindowControls from "./WindowControls.vue";
   z-index: 20;
 }
 .window-titlebar span {
-  font-size: 12px;
-  padding-inline: 14px;
+  font-size: var(--text-caption);
+  padding-inline: var(--space-lg);
   display: flex;
   align-items: center;
   flex: 1;

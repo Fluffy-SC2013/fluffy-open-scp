@@ -318,9 +318,10 @@ function addMarker() {
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .diagnostics {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   min-width: 0;
 }
 .diagnostic-controls,
@@ -332,18 +333,18 @@ function addMarker() {
 }
 .import-controls,
 .diagnostic-results {
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .diagnostic-controls {
   overflow: hidden;
 }
 h2 {
-  font-size: 15px;
+  font-size: var(--text-section);
   margin: 0;
 }
 p,
 label {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   line-height: 1.5;
   margin: 4px 0;
@@ -351,7 +352,7 @@ label {
 .toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-md);
   align-items: center;
   margin: 8px 0;
 }
@@ -359,8 +360,8 @@ input {
   color: var(--foreground);
   background: var(--background);
   border: 1px solid var(--border);
-  padding: 6px 8px;
-  font-size: 12px;
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--text-caption);
   box-sizing: border-box;
   border-radius: var(--radius-sm);
   max-width: 100%;
@@ -372,7 +373,7 @@ input[type="search"] {
 .category-filter {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   margin: 8px 0 0;
 }
 .category-filter :deep(.f-select-anchor) {
@@ -380,16 +381,16 @@ input[type="search"] {
 }
 .category-filter :deep(.f-select) {
   min-width: 160px;
-  min-height: 30px;
-  height: 30px;
-  padding: 0 8px;
-  font-size: 12px;
+  min-height: var(--control-height);
+  height: var(--control-height);
+  padding: 0 var(--space-md);
+  font-size: var(--text-caption);
   line-height: 1.2;
 }
 .diagnostics :deep(.f-button) {
   min-height: 28px;
   padding: 0 9px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 500;
 }
 .diagnostic-results {
@@ -417,7 +418,7 @@ input[type="search"] {
 }
 .source-tabs {
   display: flex;
-  gap: 2px;
+  gap: var(--space-2xs);
   overflow-x: auto;
   border-bottom: 1px solid var(--border);
   margin: 8px 0;
@@ -428,8 +429,8 @@ input[type="search"] {
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted-foreground);
-  padding: 7px 12px;
-  font-size: 12px;
+  padding: 7px var(--space-lg);
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .source-tab[data-state="active"] {
@@ -443,7 +444,7 @@ input[type="search"] {
 }
 .quality-disclosure {
   margin: 6px 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 summary {
   cursor: pointer;
@@ -465,11 +466,11 @@ summary {
   justify-content: flex-end;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-md);
   margin-top: 8px;
-  padding-top: 8px;
+  padding-top: var(--space-md);
   border-top: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 400;
   line-height: 1.4;
   color: var(--muted-foreground);
@@ -477,7 +478,7 @@ summary {
 }
 .evidence-list {
   list-style: none;
-  padding: 0 8px 0 0;
+  padding: 0 var(--space-md) 0 0;
   margin: 8px 0 0;
   max-height: min(48vh, 520px);
   min-height: 100px;
@@ -491,13 +492,13 @@ summary {
 }
 li {
   border-top: 1px solid var(--border);
-  padding: 8px 0;
-  font-size: 12px;
+  padding: var(--space-md) 0;
+  font-size: var(--text-caption);
 }
 .evidence-row > strong {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   flex-wrap: wrap;
 }
 .category-badge {
@@ -507,7 +508,7 @@ li {
   padding: 0 7px;
   border: 1px solid currentColor;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-weight: 600;
   line-height: 1;
 }
@@ -539,13 +540,13 @@ li {
 dl {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 4px 16px;
+  gap: var(--space-xs) var(--space-xl);
   margin: 6px 0;
 }
 .field {
   display: grid;
   grid-template-columns: minmax(90px, auto) minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-md);
   align-items: baseline;
 }
 .field.wide {

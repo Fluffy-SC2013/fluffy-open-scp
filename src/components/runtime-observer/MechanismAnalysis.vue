@@ -512,15 +512,15 @@ li {
 .choices > button:focus-visible { outline:2px solid var(--ring); outline-offset:1px }
 @media(prefers-reduced-motion:reduce){ .choices > button:not(:disabled){transition:none} .choices > button:not(:disabled):active{transform:none} }
 
-.analysis { height:34rem; box-sizing:border-box; display:flex; flex-direction:column; gap:.35rem; overflow:auto }
-.analysis input { align-self:flex-start; border:1px solid var(--border); background:var(--surface-elevated); padding:.4rem .75rem; border-radius:var(--radius-sm); color:inherit }
+.analysis { height:34rem; box-sizing:border-box; display:flex; flex-direction:column; gap: .35rem; overflow:auto }
+.analysis input { align-self:flex-start; border:1px solid var(--border); background:var(--surface-elevated); padding: .4rem .75rem; border-radius:var(--radius-sm); color:inherit }
 .columns { flex:1; min-height:0 }
-.columns nav,.columns article { overflow:auto; padding:3px; scrollbar-width:none }
+.columns nav,.columns article { overflow:auto; padding: 3px; scrollbar-width:none }
 .analysis {scrollbar-width:none}
-.choices {display:grid; gap:5px}
-.choices > button {text-align:start; color:inherit; padding:.5rem .7rem; border:1px solid var(--border);border-radius:var(--radius-sm); background:transparent}
-article ol {list-style:none; padding:0;display:grid;gap:.65rem}
-article li {padding:.8rem 1rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-elevated)}
+.choices {display:grid; gap: 5px}
+.choices > button {text-align:start; color:inherit; padding: .5rem .7rem; border:1px solid var(--border);border-radius:var(--radius-sm); background:transparent}
+article ol {list-style:none; padding: 0;display:grid;gap: .65rem}
+article li {padding: .8rem 1rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-elevated)}
 article li > small:first-child {display:block;margin-bottom:.4rem;font-variant-numeric:tabular-nums}
 @media(max-width:740px){.columns{grid-template-rows:minmax(6rem,1fr) minmax(9rem,2fr)}}
 </style>

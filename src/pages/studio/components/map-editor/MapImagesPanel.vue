@@ -120,21 +120,22 @@ function clear(kind: Slot) {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .map-images {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .map-images-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 14px;
+  gap: var(--space-lg);
 }
 .map-image-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: var(--space-md);
+  padding: var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-2, var(--surface));
@@ -143,11 +144,11 @@ function clear(kind: Slot) {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .map-image-card small {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .map-image-preview {
   aspect-ratio: 16 / 10;
@@ -169,14 +170,14 @@ function clear(kind: Slot) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .map-image-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .map-image-actions code {
   flex: 1;
@@ -184,7 +185,7 @@ function clear(kind: Slot) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-size: var(--text-micro);
   color: var(--muted-foreground);
 }
 </style>

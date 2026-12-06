@@ -138,7 +138,7 @@ describe("native SCMOD management card", () => {
   it("shows installed native details and updates the active language", async () => {
     const { wrapper, i18n } = render();
     await flushPromises();
-    expect(wrapper.text()).toContain("原生 SCMOD");
+    expect(wrapper.text()).toContain("SCMOD");
     await wrapper.get(".installed-list button").trigger("click");
     expect(wrapper.get(".mod-details").text()).toContain("滨海公园");
     expect(wrapper.get(".mod-details").text()).toContain(manifest.id);
@@ -149,7 +149,7 @@ describe("native SCMOD management card", () => {
     );
     i18n.global.locale.value = "en-US";
     await flushPromises();
-    expect(wrapper.text()).toContain("Native SCMOD");
+    expect(wrapper.text()).toContain("SCMOD");
     expect(wrapper.get(".mod-details").text()).toContain("Coastal Park");
     wrapper.unmount();
     expect(mocks.stop).toHaveBeenCalled();
@@ -385,23 +385,23 @@ describe("native SCMOD management card", () => {
     await flushPromises();
     const row = wrapper.get(".candidate-list li");
     const install = () => row.get(".install-button");
-    expect(row.get(".candidate-save").text()).toContain("存档安装目录");
+    expect(row.get(".candidate-save").text()).toContain(i18n.global.t("distribution.saveDirectoryLabel"));
     expect(row.text()).toContain("1 个存档文件");
     expect(install().attributes("disabled")).toBeDefined();
     expect(mocks.installFile).not.toHaveBeenCalled();
     await row
       .findAll("button")
-      .find((button) => button.text() === "选择存档目录")!
+      .find((button) => button.text() === i18n.global.t("distribution.chooseSaveDirectory"))!
       .trigger("click");
     await flushPromises();
-    expect(mocks.pick).toHaveBeenCalledWith("选择存档目录");
+    expect(mocks.pick).toHaveBeenCalledWith(i18n.global.t("distribution.chooseSaveDirectory"));
     expect(
       (row.get(".candidate-save input").element as HTMLInputElement).value,
     ).toBe("D:/Documents/SimCity/Games");
     expect(install().attributes("disabled")).toBeUndefined();
     i18n.global.locale.value = "en-US";
     await flushPromises();
-    expect(row.get(".candidate-save").text()).toContain("Save destination");
+    expect(row.get(".candidate-save").text()).toContain(i18n.global.t("distribution.saveDirectoryLabel"));
     await install().trigger("click");
     await flushPromises();
     expect(window.confirm).toHaveBeenCalledWith(

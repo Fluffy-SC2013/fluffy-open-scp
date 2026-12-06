@@ -742,8 +742,8 @@ const number = (value: number) =>
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .camera-page {
   display: grid;
-  gap: var(--space-xl, 16px);
-  padding-block-end: var(--space-2xl, 24px);
+  gap: var(--space-xl);
+  padding-block-end: var(--space-2xl);
 }
 .page-heading,
 .source-bar {
@@ -751,11 +751,11 @@ const number = (value: number) =>
   flex-wrap: wrap;
   align-items: end;
   justify-content: space-between;
-  gap: var(--space-lg, 12px);
+  gap: var(--space-lg);
 }
 .page-heading h1 {
   margin: 0 0 6px;
-  font-size: var(--text-title, 18px);
+  font-size: var(--text-title);
 }
 .page-heading p,
 .card-heading p,
@@ -767,7 +767,7 @@ const number = (value: number) =>
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-md, 8px);
+  gap: var(--space-md);
 }
 .source-bar,
 .notice,
@@ -779,15 +779,15 @@ const number = (value: number) =>
 }
 .source-bar {
   justify-content: start;
-  padding: var(--space-lg, 12px) var(--space-xl, 16px);
+  padding: var(--space-lg) var(--space-xl);
 }
 .source-name,
 .profile,
 .preview-control {
   display: grid;
-  gap: var(--space-sm, 6px);
+  gap: var(--space-sm);
   min-width: 0;
-  font-size: var(--text-body, 13px);
+  font-size: var(--text-body);
 }
 .source-name strong,
 .notice {
@@ -796,7 +796,7 @@ const number = (value: number) =>
 .source-name span,
 .profile span,
 .change-count {
-  font-size: var(--text-caption, 12px);
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 .change-count {
@@ -805,21 +805,21 @@ const number = (value: number) =>
 }
 .notice {
   margin: 0;
-  padding: var(--space-lg, 12px) var(--space-xl, 16px);
+  padding: var(--space-lg) var(--space-xl);
 }
 .empty {
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: var(--space-md, 8px);
+  gap: var(--space-md);
   min-height: 360px;
-  padding: var(--space-2xl, 24px);
+  padding: var(--space-2xl);
   text-align: center;
 }
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 1.65fr) minmax(310px, 1fr);
-  gap: var(--space-lg, 12px);
+  gap: var(--space-lg);
   align-items: start;
 }
 .card {
@@ -828,23 +828,23 @@ const number = (value: number) =>
 }
 .card-heading {
   display: grid;
-  gap: var(--space-xs, 4px);
-  padding: var(--space-lg, 12px) var(--space-xl, 16px);
+  gap: var(--space-xs);
+  padding: var(--space-lg) var(--space-xl);
   border-bottom: 1px solid var(--border);
 }
 .card-heading h2 {
   margin: 0;
-  font-size: var(--text-section, 14px);
+  font-size: var(--text-section);
 }
 .card-heading p,
 .hint {
-  font-size: var(--text-caption, 12px);
+  font-size: var(--text-caption);
 }
 .preview-unavailable {
   min-height: 200px;
   display: grid;
   place-items: center;
-  padding: var(--space-xl, 16px);
+  padding: var(--space-xl);
   text-align: center;
   color: var(--muted-foreground);
 }
@@ -852,8 +852,8 @@ const number = (value: number) =>
 .measurements {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-lg, 12px) var(--space-xl, 16px);
-  padding: var(--space-lg, 12px) var(--space-xl, 16px);
+  gap: var(--space-lg) var(--space-xl);
+  padding: var(--space-lg) var(--space-xl);
 }
 .preview-control {
   flex: 1 1 130px;
@@ -862,7 +862,7 @@ const number = (value: number) =>
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: var(--space-md, 8px);
+  gap: var(--space-md);
 }
 .preview-control input {
   width: 100%;
@@ -875,12 +875,12 @@ const number = (value: number) =>
 }
 .motion-controls {
   display: grid;
-  gap: var(--space-md, 8px);
-  padding: var(--space-lg, 12px) var(--space-xl, 16px);
+  gap: var(--space-md);
+  padding: var(--space-lg) var(--space-xl);
   border-top: 1px solid var(--border);
 }
 .measurements dt {
-  font-size: var(--text-caption, 12px);
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 .measurements dd {
@@ -890,10 +890,10 @@ const number = (value: number) =>
 .inspector-content,
 .editing {
   display: grid;
-  gap: var(--space-lg, 12px);
+  gap: var(--space-lg);
 }
 .inspector-content {
-  padding: var(--space-lg, 12px) var(--space-xl, 16px);
+  padding: var(--space-lg) var(--space-xl);
 }
 .editing {
   min-width: 0;

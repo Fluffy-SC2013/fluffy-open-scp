@@ -78,8 +78,9 @@ const aboveSea = computed(
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .maximum-elevation {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
 }
 </style>

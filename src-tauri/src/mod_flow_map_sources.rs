@@ -22,13 +22,17 @@ pub(crate) fn with_installation<T>(root: Option<&Path>, work: impl FnOnce() -> T
     work()
 }
 
+pub(super) fn installation() -> Option<PathBuf> {
+    HOST.with(|host| host.borrow().clone())
+        .or_else(|| std::env::var_os("OPENSCP_MAP_SOURCE_DIR").map(PathBuf::from))
+        .map(|path| crate::game_paths::simcity_data(&path).unwrap_or(path))
+}
+
 pub(super) fn resolve(explicit: Option<&str>, filename: &str) -> Result<PathBuf, String> {
     if let Some(path) = explicit.filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
     }
-    let root = HOST
-        .with(|host| host.borrow().clone())
-        .or_else(|| std::env::var_os("OPENSCP_MAP_SOURCE_DIR").map(PathBuf::from))
+    let root = installation()
         .ok_or("Map build host has no game source directory")?;
     let path = root.join(filename);
     if !path.is_file() {

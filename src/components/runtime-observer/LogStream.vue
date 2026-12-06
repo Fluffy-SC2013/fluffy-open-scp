@@ -469,11 +469,11 @@ watch([follow, lines], async () => {
 header {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-lg);
   min-height: 38px;
-  padding: 4px 12px;
+  padding: var(--space-xs) var(--space-lg);
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--text-caption);
   background: var(--surface);
 }
 header strong {
@@ -491,7 +491,7 @@ header span {
 .instance-filter {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .instance-filter label {
   white-space: nowrap;
@@ -506,8 +506,8 @@ input[type="search"] {
   color: var(--foreground);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 0 8px;
-  font-size: 12px;
+  padding: 0 var(--space-md);
+  font-size: var(--text-caption);
 }
 
 .export-button {
@@ -517,7 +517,7 @@ input[type="search"] {
   border-color: var(--accent);
   background: transparent;
   color: var(--foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .export-button:hover:not(:disabled) {
@@ -530,13 +530,13 @@ input[type="search"] {
     12px/22px ui-monospace,
     Consolas,
     monospace;
-  padding: 6px 0;
+  padding: var(--space-sm) 0;
 }
 .line {
   position: relative;
   display: flex;
-  gap: 12px;
-  padding: 0 12px;
+  gap: var(--space-lg);
+  padding: 0 var(--space-lg);
   min-width: max-content;
   white-space: pre;
   min-height: 22px;
@@ -653,7 +653,7 @@ input[type="search"] {
   left: 124px;
   display: none;
   width: min(420px, calc(100vw - 32px));
-  padding: 10px 12px;
+  padding: var(--space-md) var(--space-lg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--background);
@@ -674,7 +674,7 @@ input[type="search"] {
 .line-details dl {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 4px 12px;
+  gap: var(--space-xs) var(--space-lg);
   margin: 0;
 }
 .line-details dl > div {
@@ -691,7 +691,7 @@ input[type="search"] {
 }
 .empty {
   color: #9ca8b8;
-  padding: 12px;
+  padding: var(--space-lg);
   margin: 0;
   font-family: var(--font-sans);
 }

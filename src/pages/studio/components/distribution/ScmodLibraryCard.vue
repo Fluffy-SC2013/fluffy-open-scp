@@ -401,11 +401,12 @@ async function installOne(candidate: ScmodCandidate) {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .panel {
   display: grid;
-  gap: 14px;
+  gap: var(--space-lg);
   min-width: 0;
-  padding: 18px;
+  padding: var(--space-xl);
 }
 h4,
 p {
@@ -416,37 +417,37 @@ p {
   color: var(--muted-foreground);
   display: flex;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 7px;
 }
 .target-line code {
   color: var(--foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 .candidate-save {
   display: grid;
   flex-basis: 100%;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .installed-head {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: space-between;
-  padding-top: 4px;
+  padding-top: var(--space-xs);
 }
 .installed-head h4 {
   align-items: center;
   display: flex;
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .installed-head > small {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .installed-layout {
   border: 1px solid var(--border);
@@ -490,18 +491,18 @@ p {
 .installed-list button > span {
   display: grid;
   flex: 1;
-  gap: 4px;
+  gap: var(--space-xs);
   min-width: 0;
 }
 .installed-list strong {
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 .installed-list small,
 .installed-list code {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 .installed-list small.error {
@@ -510,13 +511,13 @@ p {
 .detail-placeholder {
   align-self: center;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   justify-self: center;
   padding: 30px;
 }
 @media (max-width: 760px) {
   .panel {
-    padding: 14px;
+    padding: var(--space-lg);
   }
   .installed-layout {
     grid-template-columns: 1fr;

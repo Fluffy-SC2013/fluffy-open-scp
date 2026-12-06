@@ -36,6 +36,7 @@ mod effect_service;
 mod game_assets;
 mod github_feedback;
 mod game_launch;
+mod game_paths;
 mod internal_dirs;
 mod locale_service;
 mod lot_model_blend;

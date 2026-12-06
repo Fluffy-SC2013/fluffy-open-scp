@@ -153,7 +153,7 @@ export function addCity(draft: MapDraft): MapCity {
     uid: String(id),
     x: 0,
     y: 0,
-    size: Math.min(2048, draft.sideMeters),
+    size: Math.min(8192, draft.sideMeters),
     nameZh: "",
     nameEn: "",
   };

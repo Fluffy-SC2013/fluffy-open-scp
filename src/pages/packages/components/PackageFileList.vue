@@ -51,13 +51,14 @@ const emit = defineEmits<{ select: [file: PackageFile] }>();
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .panel {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   min-width: 0;
-  padding: 16px;
+  padding: var(--space-xl);
 }
 .package-files h4 {
   align-items: center;
@@ -83,7 +84,7 @@ const emit = defineEmits<{ select: [file: PackageFile] }>();
   font: inherit;
   gap: 9px;
   min-height: 52px;
-  padding: 6px 9px;
+  padding: var(--space-sm) 9px;
   text-align: start;
   width: 100%;
 }
@@ -93,7 +94,7 @@ const emit = defineEmits<{ select: [file: PackageFile] }>();
   color: var(--foreground);
 }
 .file-item.active {
-  font-weight: 700;
+  font-weight: 600;
 }
 .file-item > svg {
   color: var(--primary);
@@ -111,18 +112,18 @@ const emit = defineEmits<{ select: [file: PackageFile] }>();
   min-width: 0;
 }
 .file-item strong {
-  font-size: 12px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .file-item small {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .loading-list {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   margin-top: 14px;
 }
 .package-files :deep(.f-empty) {

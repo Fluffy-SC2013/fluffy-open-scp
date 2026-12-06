@@ -27,6 +27,8 @@ mod map_editor_terrain;
 mod map_ground_routes;
 #[path = "mod_flow_map_sources.rs"]
 pub(crate) mod map_sources;
+#[path = "mod_flow_map_discovery.rs"]
+mod map_discovery;
 #[path = "mod_flow_map_route_smoothing.rs"]
 mod map_route_smoothing;
 #[cfg(test)]
@@ -89,6 +91,7 @@ pub fn dispatch(
         "road-project-read" => crate::road_asset::read_project(root),
         "road-project-save" => crate::road_asset::save_project(root, &payload),
         "map-editor-open" => map_editor::open(root),
+        "map-editor-discover-sources" => map_discovery::discover(&payload),
         "map-editor-save" => map_editor::save(root,&payload),
         "map-editor-preview" => map_editor::preview(root,&payload),
         "map-editor-assets" => map_editor_assets::load(&payload),
@@ -1028,6 +1031,9 @@ pub fn save_node(root: &Path, revision: &str, schema: Schema) -> Result<FlowStat
 }
 
 pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String> {
+    if read_json(&root.join("package.json"))?.get("map_editor").is_some() {
+        map_editor::ensure_build_dimensions(&map_editor::draft(root)?)?;
+    }
     let state = inspect(root)?;
     let im = state
         .im

@@ -76,8 +76,8 @@ onBeforeUnmount(() => {
 }
 .f-sheet-overlay {
   background: oklch(0.1 0.01 260 / 0.45);
-  -webkit-backdrop-filter: blur(5px);
-  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   inset: 0;
   opacity: 0;
   pointer-events: none;

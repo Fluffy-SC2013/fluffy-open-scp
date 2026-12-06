@@ -36,31 +36,32 @@ registerIcons({ CalendarDays })`;
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .page {
   display: grid;
-  gap: 24px;
+  gap: var(--space-2xl);
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
   text-transform: uppercase;
 }
 h1 {
-  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-size: var(--text-title);
   letter-spacing: -0.045em;
   margin: 0;
 }
 header p:not(.eyebrow) {
   color: var(--muted-foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 10px 0 0;
 }
 .icon-grid {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
 }
 .icon-card {
@@ -70,13 +71,13 @@ header p:not(.eyebrow) {
   border-radius: var(--radius-lg);
   color: var(--muted-foreground);
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   justify-items: center;
-  padding: 14px;
+  padding: var(--space-lg);
 }
 .icon-card span {
   font-family: ui-monospace, monospace;
-  font-size: 11px;
+  font-size: var(--text-caption);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -88,16 +89,16 @@ header p:not(.eyebrow) {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   display: grid;
-  gap: 14px;
-  padding: 20px;
+  gap: var(--space-lg);
+  padding: var(--space-xl);
 }
 .panel h2 {
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 0;
 }
 .panel p {
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: var(--text-body);
   margin: 0;
 }
 .registered {
@@ -109,11 +110,11 @@ header p:not(.eyebrow) {
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   font-family: ui-monospace, monospace;
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.6;
   margin: 0;
   overflow: auto;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 @media (max-width: 600px) {
   .icon-grid {

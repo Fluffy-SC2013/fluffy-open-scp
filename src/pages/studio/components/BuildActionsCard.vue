@@ -106,6 +106,7 @@ watch(lastProjectRoot, pickDefault);
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .actions-card {
   background:
     linear-gradient(
@@ -114,35 +115,35 @@ watch(lastProjectRoot, pickDefault);
       var(--surface)
     );
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   box-shadow:
     var(--shadow-sm),
     0 0 0 1px color-mix(in srgb, white 3%, transparent) inset;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
   margin-top: 16px;
   overflow: hidden;
-  padding: 16px 18px 14px;
+  padding: var(--space-xl) var(--space-xl) var(--space-lg);
 }
 .card-head {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-lg);
   justify-content: space-between;
 }
 .card-brand {
   align-items: center;
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
   min-width: 0;
 }
 .card-mark {
   align-items: center;
   background: color-mix(in srgb, var(--primary, #2563eb) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--primary, #2563eb) 28%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--primary, #60a5fa);
   display: inline-flex;
   flex-shrink: 0;
@@ -151,22 +152,22 @@ watch(lastProjectRoot, pickDefault);
   width: 34px;
 }
 .card-head-text h3 {
-  font-size: 15px;
+  font-size: var(--text-section);
   font-weight: 600;
   letter-spacing: -0.01em;
   margin: 0 0 2px;
 }
 .card-head-text small {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .project-row {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
   flex-shrink: 0;
-  font-size: 12px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   white-space: nowrap;
 }
 .project-row > span {
@@ -178,7 +179,7 @@ watch(lastProjectRoot, pickDefault);
 }
 .card-note {
   color: var(--subtle-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 </style>

@@ -223,7 +223,12 @@ pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatusRespo
         let config = store.studio_config().map_err(ModProjectError::from)?;
         Ok(SetupStatusResponse {
             workspace: path_status(workspace),
-            game: path_status(game),
+            game: {
+                let mut status = path_status(game);
+                status.is_directory = status.is_directory && status.path.as_deref().is_some_and(|p|
+                    crate::game_paths::simcity_data(std::path::Path::new(p)).is_ok_and(|resolved| resolved == std::path::Path::new(p)));
+                status
+            },
             mod_root: path_status(config.mod_root),
             onboarding_completed: config.onboarding_completed,
         })

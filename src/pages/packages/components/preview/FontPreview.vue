@@ -70,9 +70,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .font-preview {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .font-toolbar {
@@ -82,9 +83,9 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   display: flex;
-  font-size: 12px;
+  font-size: var(--text-caption);
   gap: 7px;
-  min-height: 38px;
+  min-height: var(--control-height);
   padding: 5px 9px;
 }
 .toolbar-spacer {
@@ -92,7 +93,7 @@ onBeforeUnmount(() => {
 }
 .font-meta {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .font-stage {
   background: var(--surface);
@@ -100,30 +101,30 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   display: grid;
-  gap: 14px;
+  gap: var(--space-lg);
   min-height: 220px;
   align-content: center;
-  padding: 28px;
+  padding: var(--space-2xl);
 }
 .font-loading,
 .font-error {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   justify-items: center;
 }
 .font-sample {
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: 15px;
+  font-size: var(--text-section);
   line-height: 1.6;
 }
 .font-sample-xl {
-  font-size: 34px;
+  font-size: var(--text-metric);
   font-weight: 600;
   line-height: 1.25;
 }
 .font-sample-sm {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 .font-fallback-cjk {

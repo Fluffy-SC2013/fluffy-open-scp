@@ -140,12 +140,13 @@ async function upload(kind: "avatar" | "gallery") {
   </p>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* fieldset keeps native group-disabling; the shared subsection owns the chrome. */
 .mod-artwork {
   margin: 0;
   min-inline-size: 0;
   padding-bottom: 0;
   padding-inline: 0;
-  padding-top: 18px;
+  padding-top: var(--space-xl);
 }
 </style>

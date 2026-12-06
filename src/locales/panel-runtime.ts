@@ -1,10 +1,10 @@
 export const panelRuntimeZh = {
   required: '需要共享 Uni Panel 运行库',
   instruction: '每套游戏安装只加载一份 Uni Panel，供所有自定义建筑面板共用。',
-  installation: '先选择游戏的 SimCityData 作为读取来源，再选择游戏安装目录之外的文件夹保存导出包。导出后，关闭游戏并按共享运行库归档流程安装到 SimCityData。',
+  installation: '先选择游戏的 SimCityData 作为读取来源，再选择SimCityData 所在的游戏文件夹之外的文件夹保存导出包。导出后，关闭游戏并按共享运行库归档流程安装到 SimCityData。',
   export: '导出共享 Uni Panel',
   selectGameData: '第 1 步：选择游戏的 SimCityData（读取来源）',
-  selectExportFolder: '第 2 步：选择导出保存位置（游戏安装目录之外）',
+  selectExportFolder: '第 2 步：选择导出保存位置（SimCityData 所在的游戏文件夹之外）',
   exportFailed: '无法导出共享 Uni Panel。{detail}',
 };
 

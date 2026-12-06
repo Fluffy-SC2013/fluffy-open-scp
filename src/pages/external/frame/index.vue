@@ -14,7 +14,6 @@ function openExternal() {
     <template v-if="entry"
       ><header>
         <div>
-          <p class="eyebrow">{{ $t("external.eyebrow") }}</p>
           <h1>{{ $t(entry.titleKey) }}</h1>
           <p>{{ $t("external.description") }}</p>
         </div>
@@ -36,33 +35,34 @@ function openExternal() {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .page {
   display: grid;
-  gap: 20px;
+  gap: var(--space-xl);
   min-height: calc(100vh - 220px);
 }
 header {
   align-items: flex-end;
   display: flex;
-  gap: 20px;
+  gap: var(--space-xl);
   justify-content: space-between;
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
   text-transform: uppercase;
 }
 h1 {
-  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-size: var(--text-title);
   letter-spacing: -0.045em;
   margin: 0;
 }
 header p:not(.eyebrow) {
   color: var(--muted-foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 10px 0 0;
 }
 button,
@@ -72,9 +72,9 @@ button,
   border-radius: var(--radius-md);
   color: var(--primary-foreground);
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 700;
-  padding: 10px 13px;
+  font-size: var(--text-body);
+  font-weight: 600;
+  padding: var(--space-md) 13px;
   text-decoration: none;
 }
 .frame {
@@ -92,7 +92,7 @@ button,
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--space-xl);
   justify-content: center;
 }
 @media (max-width: 620px) {

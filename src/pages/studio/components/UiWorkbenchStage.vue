@@ -333,6 +333,7 @@ function addCatStyle(): Record<string, string> {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .stage-host {
   align-items: center;
   background: var(--background);
@@ -355,7 +356,7 @@ function addCatStyle(): Record<string, string> {
 .stage-inner {
   color: #000;
   font-family: sans-serif;
-  font-size: 16px;
+  font-size: var(--text-game-ui);
   font-style: normal;
   font-variant: normal;
   font-weight: 400;
@@ -379,7 +380,7 @@ function addCatStyle(): Record<string, string> {
   color: #fff;
   cursor: pointer;
   display: flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   height: 15px;
   justify-content: center;
   line-height: 1;
@@ -411,9 +412,9 @@ function addCatStyle(): Record<string, string> {
   background: rgb(70 20 20 / 85%);
   border-radius: 6px;
   color: #ffd9d9;
-  font-size: 12px;
+  font-size: var(--text-caption);
   left: 50%;
-  padding: 6px 12px;
+  padding: var(--space-sm) var(--space-lg);
   position: absolute;
   top: 12px;
   transform: translateX(-50%);

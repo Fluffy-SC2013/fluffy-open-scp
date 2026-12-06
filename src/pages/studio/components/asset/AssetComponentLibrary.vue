@@ -471,19 +471,20 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .library {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   height: 100%;
   min-height: 0;
-  padding: 8px;
+  padding: var(--space-md);
 }
 .library-tabs {
   border-bottom: 1px solid var(--border);
   display: flex;
   flex: none;
-  gap: 2px;
+  gap: var(--space-2xs);
   overflow-x: auto;
 }
 .library-tab {
@@ -495,9 +496,9 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
-  gap: 4px;
-  padding: 6px 7px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
+  padding: var(--space-sm) 7px;
   white-space: nowrap;
 }
 .library-tab:hover {
@@ -510,16 +511,16 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
 }
 .library-locked {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 18px 8px;
+  padding: var(--space-xl) var(--space-md);
   text-align: center;
 }
 .library-note {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 8px;
+  padding: var(--space-md);
   text-align: center;
 }
 .library-search {
@@ -529,7 +530,7 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
   color: var(--foreground);
   flex: none;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   min-height: 27px;
   padding: 0 9px;
 }
@@ -550,19 +551,19 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
-  gap: 6px;
+  gap: var(--space-sm);
   justify-content: space-between;
   min-height: 27px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   width: 100%;
 }
 .library-count {
   background: var(--surface-hover);
   border-radius: 999px;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   padding: 0 7px;
 }
 .library-grid {
@@ -579,8 +580,8 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
   cursor: grab;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 10px;
+  gap: var(--space-xs);
+  font-size: var(--text-micro);
   justify-content: center;
   min-height: 58px;
   overflow: hidden;

@@ -106,7 +106,7 @@ async function action(kind: "minimize" | "toggleMaximize" | "close") {
   display: grid;
   place-items: center;
   width: 46px;
-  min-height: 32px;
+  min-height: var(--control-height);
   padding: 0;
   border: 0;
   border-radius: 0;

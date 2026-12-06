@@ -89,8 +89,9 @@ ref="canvas" width="512" height="512" tabindex="0" :aria-label="t('mapResources.
   </section>
 </template>
 <style scoped>
-.snapshot-grid { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; }
-.snapshot-grid p { color: var(--muted-foreground); font-size: 12px; margin: 0; }
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+.snapshot-grid { flex: 1; display: flex; flex-direction: column; align-items: center; gap: var(--space-lg); padding: var(--space-xl); }
+.snapshot-grid p { color: var(--muted-foreground); font-size: var(--text-caption); margin: 0; }
 canvas { aspect-ratio: 1; width: min(100%, 512px); height: auto; flex-shrink: 0; image-rendering: pixelated; touch-action: none; border: 1px solid var(--border); border-radius: 6px; }
 canvas:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .coordinates { font-variant-numeric: tabular-nums; }

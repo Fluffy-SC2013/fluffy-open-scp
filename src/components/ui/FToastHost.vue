@@ -90,7 +90,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .f-toast-host {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   inset: auto 18px 18px auto;
   list-style: none;
   margin: 0;
@@ -107,9 +107,9 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
   justify-content: space-between;
-  padding: 12px 13px;
+  padding: var(--space-lg) 13px;
 }
 .f-toast-success {
   border-inline-start-color: var(--success);
@@ -121,11 +121,11 @@ onBeforeUnmount(() => {
   border-inline-start-color: var(--danger);
 }
 .f-toast strong {
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .f-toast p {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.45;
   margin: 3px 0 0;
 }
@@ -134,7 +134,7 @@ onBeforeUnmount(() => {
   border: 0;
   color: var(--muted-foreground);
   cursor: pointer;
-  font-size: 19px;
+  font-size: var(--text-title);
   line-height: 1;
   padding: 0;
 }

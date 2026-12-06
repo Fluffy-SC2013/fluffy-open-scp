@@ -191,6 +191,7 @@ defineExpose({
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .workbench-viewport {
   display: flex;
   flex: 1;

@@ -42,13 +42,10 @@ function age(timestamp: number) {
   <section class="overview-page">
     <header class="overview-header">
       <div>
-        <p class="eyebrow">{{ $t("home.eyebrow") }}</p>
         <FTypography :header="1" spacing="none">{{
           $t("home.title")
         }}</FTypography
-        ><FTypography paragraphy type="secondary">{{
-          $t("home.description")
-        }}</FTypography>
+        >
       </div>
       <div class="overview-actions">
         <RouterLink class="secondary-action" to="/workspace"
@@ -200,55 +197,52 @@ function age(timestamp: number) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .overview-skeleton {
   display: grid;
-  gap: 24px;
+  gap: var(--space-lg);
 }
 .overview-page {
   display: grid;
-  gap: 24px;
+  gap: var(--space-lg);
   max-width: 1440px;
   margin-inline: auto;
   min-width: 0;
-  background: radial-gradient(
-    ellipse at 65% 0%,
-    color-mix(in srgb, var(--primary) 4%, transparent),
-    transparent 55%
-  );
+  background: transparent;
 }
 .overview-header {
   align-items: center;
   display: flex;
-  gap: 24px;
+  gap: var(--space-lg);
   justify-content: space-between;
-  padding-bottom: 24px;
+  padding-bottom: var(--space-md);
   border-bottom: 1px solid var(--border);
 }
 .overview-header :deep(h1) {
-  font-size: clamp(26px, 2.4vw, 32px);
+  font-size: var(--text-title);
   font-weight: 600;
   letter-spacing: -0.04em;
   line-height: 1.2;
 }
 .overview-header :deep(p:not(.eyebrow)) {
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.7;
   margin: 10px 0 0;
   max-width: 62ch;
 }
 .overview-page :deep(h3) {
-  font-size: 15px;
+  font-size: var(--text-section);
   font-weight: 600;
   letter-spacing: -0.015em;
   line-height: 1.5;
 }
 .overview-page :deep(.f-typography-secondary) {
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.65;
 }
 .eyebrow {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
@@ -256,17 +250,17 @@ function age(timestamp: number) {
 }
 .overview-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .primary-action,
 .secondary-action {
   align-items: center;
   border-radius: var(--radius-md);
   display: inline-flex;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: 600;
   gap: 7px;
-  min-height: 38px;
+  min-height: var(--control-height);
   padding: 0 13px;
   text-decoration: none;
   transition:
@@ -300,20 +294,20 @@ function age(timestamp: number) {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
-  font-size: 12px;
-  gap: 8px;
-  padding: 12px 14px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
+  padding: var(--space-lg) var(--space-lg);
 }
 .metrics {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .metric-card {
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 18px 10px;
-  padding: 20px 22px;
+  gap: var(--space-xs) var(--space-md);
+  padding: var(--space-md) var(--space-lg);
 }
 .metric-card > svg {
   color: var(--muted-foreground);
@@ -324,11 +318,11 @@ function age(timestamp: number) {
   grid-column: 1;
   grid-row: 1;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .metric-card strong {
   grid-column: 1 / -1;
-  font-size: 32px;
+  font-size: var(--text-metric);
   line-height: 1;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -340,23 +334,23 @@ function age(timestamp: number) {
 }
 .content-grid {
   display: grid;
-  gap: 14px;
+  gap: var(--space-lg);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .panel {
   min-width: 0;
-  padding: 20px;
+  padding: var(--space-xl);
 }
 .panel-header {
   align-items: flex-start;
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
   justify-content: space-between;
 }
 .panel-header > a {
   color: var(--primary);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: 600;
   text-decoration: none;
 }
 .package-list,
@@ -391,17 +385,17 @@ function age(timestamp: number) {
 }
 .package-list strong,
 .event-list strong {
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .package-list p,
 .event-list p {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 4px 0 0;
 }
 .package-list time {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin-inline-start: auto;
 }
 .event-dot {
@@ -421,17 +415,17 @@ function age(timestamp: number) {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
   min-height: 120px;
   text-align: center;
 }
 .loading-state {
-  padding: 20px;
+  padding: var(--space-xl);
 }
 .error-message {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 @media (max-width: 850px) {

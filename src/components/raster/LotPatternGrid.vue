@@ -36,7 +36,7 @@ const patterns = Array.from({ length: 16 }, (_, index) => index);
 
 <style scoped>
 .pattern-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-top: 4px; }
-.pattern-grid button { align-items: center; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 4px; color: var(--muted-foreground); display: flex; flex-direction: column; font-size: 10px; gap: 2px; min-height: 38px; padding: 3px; }
+.pattern-grid button { align-items: center; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 4px; color: var(--muted-foreground); display: flex; flex-direction: column; font-size: var(--text-micro); gap: var(--space-2xs); min-height: var(--control-height); padding: 3px; }
 .pattern-grid button[aria-checked="true"] { border-color: var(--primary); color: var(--foreground); box-shadow: 0 0 0 1px var(--primary); }
 .pattern-grid button:disabled { opacity: 0.55; }
 .pattern-cell { background-size: 400% 400%; background-repeat: no-repeat; border-radius: 2px; display: block; height: 34px; width: 100%; image-rendering: pixelated; }

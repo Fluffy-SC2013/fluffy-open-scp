@@ -1067,7 +1067,7 @@ watch(
   z-index: 3;
   bottom: 10px;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   left: 10px;
   position: absolute;
 }
@@ -1097,7 +1097,7 @@ watch(
 }
 .ruler-tick {
   color: var(--muted-foreground);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   position: absolute;
   white-space: nowrap;
@@ -1106,14 +1106,14 @@ watch(
   border-left: 1px solid
     color-mix(in srgb, var(--border-strong, var(--border)) 70%, transparent);
   height: 100%;
-  padding: 2px 0 0 3px;
+  padding: var(--space-2xs) 0 0 3px;
   transform: none;
 }
 .ruler-y .ruler-tick {
   border-top: 1px solid
     color-mix(in srgb, var(--border-strong, var(--border)) 70%, transparent);
   height: 0;
-  padding: 0 2px;
+  padding: 0 var(--space-2xs);
   transform: translateY(-7px);
   width: max-content;
 }
@@ -1122,8 +1122,8 @@ watch(
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
-  font-size: 10px;
-  padding: 2px 8px;
+  font-size: var(--text-micro);
+  padding: var(--space-2xs) var(--space-md);
   position: absolute;
   right: 12px;
   /* 避让顶部 18px 高的 x 轴标尺带并压在其上 */
@@ -1138,11 +1138,11 @@ watch(
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   display: inline-flex;
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   justify-content: center;
   line-height: 1;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   min-height: 20px;
 }
 .hud-button {
@@ -1158,7 +1158,7 @@ watch(
 .space-hint {
   bottom: 10px;
   color: var(--subtle-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   position: absolute;
   right: 12px;
 }

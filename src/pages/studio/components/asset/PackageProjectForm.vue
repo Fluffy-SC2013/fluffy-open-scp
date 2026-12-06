@@ -821,6 +821,7 @@ const tabHint = computed(() => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .ppf {
   background: var(--surface);
   color: var(--foreground);
@@ -833,22 +834,22 @@ const tabHint = computed(() => {
   align-items: center;
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
   justify-content: space-between;
-  padding: 10px 14px;
+  padding: var(--space-md) var(--space-lg);
 }
 .ppf-title {
   align-items: center;
   display: flex;
   gap: 7px;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .ppf-dirty {
   background: color-mix(in srgb, var(--primary) 18%, transparent);
   border-radius: 999px;
   color: var(--primary);
-  font-size: 10px;
-  padding: 1px 8px;
+  font-size: var(--text-micro);
+  padding: 1px var(--space-md);
 }
 .ppf-actions {
   display: flex;
@@ -867,8 +868,8 @@ const tabHint = computed(() => {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
   min-height: 28px;
   padding: 0 9px;
 }
@@ -891,27 +892,27 @@ const tabHint = computed(() => {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-lg);
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 18px;
+  padding: var(--space-lg) var(--space-xl);
 }
 .ppf-hint {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .ppf-fields {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   grid-template-columns: repeat(2, minmax(0, 1fr));
   max-width: 760px;
 }
 .ppf-field {
   display: flex;
   flex-direction: column;
-  font-size: 11px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
   min-width: 0;
 }
 .ppf-field.wide,
@@ -927,8 +928,8 @@ const tabHint = computed(() => {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
-  min-height: 32px;
+  font-size: var(--text-caption);
+  min-height: var(--control-height);
   min-width: 0;
   padding: 0 9px;
 }
@@ -936,15 +937,15 @@ const tabHint = computed(() => {
   border-top: 1px dashed var(--border);
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: var(--space-xl);
   grid-column: 1 / -1;
-  padding-top: 10px;
+  padding-top: var(--space-md);
 }
 .ppf-readonly div {
   display: flex;
   flex-direction: column;
-  font-size: 10.5px;
-  gap: 2px;
+  font-size: var(--text-micro);
+  gap: var(--space-2xs);
 }
 .ppf-readonly span {
   color: var(--muted-foreground);
@@ -955,19 +956,19 @@ const tabHint = computed(() => {
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   grid-column: 1 / -1;
-  padding: 14px;
+  padding: var(--space-lg);
 }
 .ppf-empty p {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .ppf-behavior {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
   max-width: 760px;
 }
 .ppf-behavior-block {
@@ -975,20 +976,20 @@ const tabHint = computed(() => {
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: var(--space-md);
+  padding: var(--space-md);
 }
 .ppf-behavior-block header {
   align-items: center;
   display: flex;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   justify-content: space-between;
 }
 .ppf-leaf-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-xs);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -999,14 +1000,14 @@ const tabHint = computed(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   display: flex;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   gap: 7px;
-  padding: 5px 8px;
+  padding: 5px var(--space-md);
 }
 .ppf-leaf-list code {
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin-left: auto;
 }
 .ppf-leaf-list button {
@@ -1034,19 +1035,19 @@ const tabHint = computed(() => {
 .ppf-deps {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-lg);
   max-width: 760px;
 }
 .ppf-deps-grid {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .ppf-field-group { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-md); }
-.ppf-field-group summary { padding: 10px 12px; font-weight: 600; cursor: pointer; }
+.ppf-field-group summary { padding: var(--space-md) var(--space-lg); font-weight: 600; cursor: pointer; }
 .ppf-field-group summary:hover { background: var(--surface-hover); }
-.ppf-field-group > .ppf-fields { padding: 0 12px 12px; }
-.ppf-utility-hint { padding: 0 12px 10px; color: var(--muted-foreground); font-size: 12px; }
+.ppf-field-group > .ppf-fields { padding: 0 var(--space-lg) var(--space-lg); }
+.ppf-utility-hint { padding: 0 var(--space-lg) var(--space-md); color: var(--muted-foreground); font-size: var(--text-caption); }
 .ppf-variant-deps { grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); }
 .ppf-variant-deps > div { min-width: 0; }
 .ppf-variant-deps code { white-space: normal; overflow-wrap: anywhere; }
@@ -1056,20 +1057,20 @@ const tabHint = computed(() => {
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
-  font-size: 10.5px;
-  gap: 4px;
+  font-size: var(--text-micro);
+  gap: var(--space-xs);
   padding: 9px;
 }
 .ppf-deps-grid span {
   color: var(--muted-foreground);
 }
 .ppf-deps-grid strong {
-  font-size: 18px;
+  font-size: var(--text-title);
 }
 .ppf-code-list {
   display: flex;
   flex-direction: column;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 3px;
   list-style: none;
   margin: 0;
@@ -1078,23 +1079,23 @@ const tabHint = computed(() => {
 .ppf-code-list li {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .ppf-code-list li span {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .ppf-advanced {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-sm);
   min-height: 0;
 }
 .ppf-advanced-head {
   align-items: center;
   display: flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   justify-content: space-between;
 }
 .ppf-json-host {
@@ -1107,12 +1108,12 @@ const tabHint = computed(() => {
 }
 .ppf-note {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .ppf-error {
   color: var(--danger, #e5484d);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 </style>

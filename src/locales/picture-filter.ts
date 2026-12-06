@@ -1,13 +1,13 @@
 export const filterStudioZh = {
   setup: {
     title: "滤镜项目配置",
-    initialHint: "已配置的游戏目录会自动识别资源，确认后开始开发。",
+    initialHint: "已配置的SimCityData 文件夹会自动识别资源，确认后开始开发。",
     settingsHint: "修改源资源配置时，保留已有滤镜、参数和菜单词条。",
-    directory: "游戏资源目录",
+    directory: "SimCityData 文件夹",
     directoryPlaceholder: "选择 SimCityData 目录",
     detecting: "正在识别游戏资源…",
     detected: "源包已就绪。语言包可选，缺失词条使用内置名称。",
-    missing: "请选择游戏资源目录，或补齐下方文件。",
+    missing: "请选择SimCityData 文件夹，或补齐下方文件。",
     detect: "重新检测",
     snapshotHint: "配置保存到本项目，游戏源文件保持不变。",
     start: "开始开发",
@@ -98,15 +98,15 @@ export const filterStudioEn = {
   setup: {
     title: "Filter project setup",
     initialHint:
-      "Resources are detected from the configured game directory. Confirm to start editing.",
+      "Resources are detected from the configured SimCityData folder. Confirm to start editing.",
     settingsHint:
       "Changing source settings preserves your filters, parameters and menu names.",
-    directory: "Game data directory",
+    directory: "SimCityData folder",
     directoryPlaceholder: "Select the SimCityData directory",
     detecting: "Detecting game resources…",
     detected:
       "Source package is ready. Locale packages are optional; missing labels use built-in names.",
-    missing: "Select the game data directory or complete the files below.",
+    missing: "Select the SimCityData folder or complete the files below.",
     detect: "Detect again",
     snapshotHint:
       "Settings are saved in this project. Game source files stay unchanged.",
