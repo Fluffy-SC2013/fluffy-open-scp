@@ -988,6 +988,7 @@ dependencies = [
  "sc-registry",
  "sc-store",
  "scmod 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

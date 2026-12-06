@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn managed_project_metadata_and_version_are_refreshed_in_new_archive_without_changing_native_bytes() {
+    let(root,target,result)=fixture();
+    finalize(&root,&result).unwrap(); let old=latest(&root).unwrap().unwrap();
+    let native=fs::read(&result.path).unwrap();
+    let store=sc_store::Store::open(root.parent().unwrap().join("metadata.sqlite")).unwrap();
+    store.set_studio_config(Some(root.parent().unwrap().to_str().unwrap()),false).unwrap();
+    store.mod_project_create(&sc_store::ModProjectInput{name:"Renamed filter".into(),rel_path:"project".into(),group_id:None,description:None,status:"active".into()}).unwrap();
+    crate::mod_project::sync_project_metadata_for_build(&store,&root).unwrap();
+    let current=status(&root,target.to_str().unwrap()).unwrap();
+    let request=SaveRequest{project:"project".into(),version:Some("2.3.4-beta.1".into()),revision:current.revision,enabled:true,deployment_directory:target.to_str().unwrap().into(),save_directory:String::new(),presentation:None};
+    let saved=save(&root,&request,target.to_str().unwrap()).unwrap(); assert_eq!(saved.version,"2.3.4-beta.1");
+    finalize(&root,&result).unwrap(); let new=latest(&root).unwrap().unwrap();
+    assert_eq!(old.project_id,new.project_id); assert_ne!(old.sha256,new.sha256);
+    let archive=scmod::verify(fs::File::open(root.join(new.path)).unwrap(),&Default::default(),&Default::default()).unwrap();
+    assert_eq!(archive.manifest().name["zh-CN"],"Renamed filter");
+    assert_eq!(archive.manifest().name["en-US"],"Renamed filter");
+    assert_eq!(archive.manifest().version,"2.3.4-beta.1"); assert_eq!(fs::read(&result.path).unwrap(),native);
+}
+
+#[test]
+fn version_form_migrates_legacy_override_and_rejects_invalid_edits_without_writing() {
+    let(root,target,_)=fixture(); let(mut manifest,_)=read_manifest(&root).unwrap();
+    manifest["distribution"]=json!({"version":"9.0.0"});
+    fs::write(root.join("package.json"),serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let initial=status(&root,target.to_str().unwrap()).unwrap(); assert_eq!(initial.version,"9.0.0");
+    let mut request=SaveRequest{project:"project".into(),version:Some("not-a-version".into()),revision:initial.revision,enabled:true,deployment_directory:String::new(),save_directory:String::new(),presentation:None};
+    let before=fs::read(root.join("package.json")).unwrap();
+    assert!(save(&root,&request,"").unwrap_err().message.contains("invalid_distribution_version"));
+    assert_eq!(fs::read(root.join("package.json")).unwrap(),before);
+    request.version=Some("3.2.1".into()); save(&root,&request,"").unwrap();
+    let(manifest,_)=read_manifest(&root).unwrap(); assert_eq!(manifest["version"],"3.2.1"); assert!(manifest.pointer("/distribution/version").is_none());
+}
+
+#[test]
 fn sdk_panel_compiler_preserves_the_frozen_editor_runtime_bytes_for_real_stock(){
     let Some(source)=std::env::var_os("OPENSCP_MAP_SOURCE_DIR").map(PathBuf::from)else{return};
     let package=dbpf::Package::open(source.join("SimCity_Game.package")).unwrap();
@@ -200,7 +234,7 @@ fn disabled_missing_stale_revision_and_tampering_cannot_install() {
     let (root, target, result) = fixture();
     let default = target.to_str().unwrap();
     let initial = status(&root, default).unwrap();
-    let req = SaveRequest {save_directory:String::new(),
+    let req = SaveRequest {version:None,save_directory:String::new(),
         project: "fixture".into(),
         revision: initial.revision.clone(),
         enabled: false,
@@ -214,7 +248,7 @@ fn disabled_missing_stale_revision_and_tampering_cannot_install() {
     let current = status(&root, default).unwrap();
     save(
         &root,
-        &SaveRequest {save_directory:String::new(),
+        &SaveRequest {version:None,save_directory:String::new(),
             revision: current.revision,
             enabled: true,
             ..req
@@ -387,7 +421,7 @@ fn artwork_roundtrips_settings_archive_and_installs_packages_only() {
     project["author"]=json!("Mod Author");project["description"]=json!("Mod Description");project["license"]=json!("MIT");
     fs::write(root.join("package.json"),serde_json::to_vec(&project).unwrap()).unwrap();
     let initial=status(&root,"").unwrap();
-    let request=SaveRequest{save_directory:String::new(),project:"Fixture".into(),revision:initial.revision,enabled:true,deployment_directory:target.to_str().unwrap().into(),
+    let request=SaveRequest{version:None,save_directory:String::new(),project:"Fixture".into(),revision:initial.revision,enabled:true,deployment_directory:target.to_str().unwrap().into(),
         presentation:Some(serde_json::from_value(json!({"avatar":path,"gallery":[{"path":path,"caption":{"en-US":"Landscape","zh-CN":"风景"}}]})).unwrap())};
     let saved=save(&root,&request,"").unwrap();assert_eq!(saved.presentation.avatar.as_deref(),Some(path));
     assert!(save(&root,&request,"").is_err(),"stale settings revision must fail");

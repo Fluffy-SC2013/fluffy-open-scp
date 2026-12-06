@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::activity::{AppState, CommandError};
+#[path = "mod_project_metadata.rs"]
+mod metadata;
+pub(crate) fn sync_project_metadata_for_build(store: &Store, root: &Path) -> Result<(), CommandError> { metadata::sync_for_build(store, root).map_err(CommandError::from) }
 
 /// 项目名的禁用字符（Windows 文件夹名非法字符 + 路径分隔符）。
 const FORBIDDEN_NAME_CHARS: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
@@ -555,33 +558,15 @@ pub async fn mod_project_update(
                 return Err(ModProjectError::GroupNotFound(group_id));
             }
         }
-        // 改名 → 磁盘文件夹同步改名（rel_path 跟随）
-        if name != project.name {
-            let mod_root = mod_root_or_error(&store)?;
-            let from = mod_root.join(&project.rel_path);
-            let to_rel = name.clone();
-            let to = mod_root.join(&to_rel);
-            if !from.exists() {
-                return Err(ModProjectError::NotFound);
-            }
-            if to.exists() {
-                return Err(ModProjectError::ProjectExists(name));
-            }
-            fs::rename(&from, &to)?;
-            if let Err(error) = store.mod_project_rename(request.id, &name, &to_rel) {
-                let _ = fs::rename(&to, &from);
-                return Err(ModProjectError::from(error));
-            }
-        }
-        store
-            .mod_project_set_group(request.id, request.group_id)
-            .map_err(ModProjectError::from)?;
-        store
-            .mod_project_set_description(request.id, request.description.as_deref())
-            .map_err(ModProjectError::from)?;
-        let updated = store
-            .mod_project_set_status(request.id, &request.status)
-            .map_err(ModProjectError::from)?;
+        let config = store.studio_config().map_err(ModProjectError::from)?;
+        let input = ModProjectInput {
+            name: name.clone(),
+            rel_path: if name != project.name { name } else { project.rel_path.clone() },
+            group_id: request.group_id,
+            description: request.description,
+            status: request.status,
+        };
+        let updated = metadata::save(&store, config.mod_root.as_deref().map(Path::new), &project, &input)?;
         let config = store.studio_config().map_err(ModProjectError::from)?;
         Ok(project_view(
             config.mod_root.as_deref().map(PathBuf::from).as_deref(),

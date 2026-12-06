@@ -36,6 +36,7 @@ export interface ScmodLibrary {
   warnings: string[];
 }
 export interface DistributionStatus {
+  version?: string;
   presentation?: ModPresentation;
   enabled: boolean;
   revision: string;
@@ -114,6 +115,7 @@ export const distributionApi = {
   status: (project: string) =>
     command<DistributionStatus>("distribution_status", { project }),
   save: (request: {
+    version?: string;
     project: string;
     revision: string;
     enabled: boolean;

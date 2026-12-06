@@ -7,9 +7,10 @@ import {
 } from "@/api/distribution";
 import { useToast } from "@/composables/useToast";
 import { distributionChanged } from "./useDistribution";
-import { deploymentDirectoryError } from "./settingsValidation";
+import { deploymentDirectoryError, modVersionError } from "./settingsValidation";
 import { registerProjectWrite } from "@/lib/project-writes";
 export interface DistributionDraft {
+  version: string;
   enabled: boolean;
   deploymentDirectory: string;
   saveDirectory?: string;
@@ -17,6 +18,7 @@ export interface DistributionDraft {
 }
 function fromStatus(value: DistributionStatus): DistributionDraft {
   return {
+    version: value.version ?? "0.1.0",
     enabled: value.enabled,
     deploymentDirectory: value.deploymentDirectory.trim(),
     saveDirectory: value.saveDirectory?.trim() || undefined,
@@ -38,6 +40,7 @@ export function useDistributionAutosave(
     dirty = shallowRef(false);
   const validation = computed(
     () =>
+      modVersionError(draft.value.version) ||
       deploymentDirectoryError(draft.value.deploymentDirectory) ||
       deploymentDirectoryError(draft.value.saveDirectory ?? "") ||
       (state.value?.requiresSaveDirectory && !draft.value.saveDirectory?.trim()
@@ -69,6 +72,7 @@ export function useDistributionAutosave(
     lastWarning = "";
   const snapshot = () => ({
     ...draft.value,
+    version: draft.value.version.trim(),
     deploymentDirectory: draft.value.deploymentDirectory.trim(),
     saveDirectory: draft.value.saveDirectory?.trim() || undefined,
   });

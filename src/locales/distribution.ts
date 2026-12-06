@@ -1,4 +1,7 @@
 export const distributionZh = {
+  versionLabel: "模组版本号",
+  versionHint: "使用语义版本号，例如 1.2.0。自动保存到 package.json，重新构建后写入 SCMOD；更新版本不会改变模组 ID。",
+  versionInvalid: "请输入有效版本号，例如 1.2.0 或 1.2.0-beta.1。",
   saveDirectoryRequired: "此 SCMOD 包含存档，请先选择存档安装目录。",
   saveDirectoryLabel: "存档安装目录（包含存档的 SCMOD 必填）",
   saveDirectoryHint:
@@ -200,6 +203,9 @@ export const distributionZh = {
   },
 };
 export const distributionEn = {
+  versionLabel: "Mod version",
+  versionHint: "Use a semantic version such as 1.2.0. Saved to package.json automatically and included in the next SCMOD build; the Mod ID stays unchanged.",
+  versionInvalid: "Enter a valid version, such as 1.2.0 or 1.2.0-beta.1.",
   saveDirectoryRequired:
     "This SCMOD contains saves. Choose a save destination first.",
   saveDirectoryLabel: "Save destination (required for SCMODs containing saves)",

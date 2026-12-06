@@ -9,10 +9,14 @@ import ModPresentationForm from "./ModPresentationForm.vue";
 import { useDistribution } from "./useDistribution";
 import { useDistributionAutosave } from "./useDistributionAutosave";
 import { useToast } from "@/composables/useToast";
-import { deploymentDirectoryError } from "./settingsValidation";
+import { deploymentDirectoryError, modVersionError } from "./settingsValidation";
 const props = defineProps<{ project: string }>();
 const { t } = useI18n();
 const switchId = useId();
+const versionId = useId();
+const versionHintId = useId();
+const version = shallowRef("0.1.0");
+const versionIssue = computed(() => modVersionError(version.value));
 const deploymentId = useId();
 const deploymentHintId = useId();
 const saveId = useId();
@@ -26,6 +30,7 @@ const uploading = shallowRef(false);
 const hydrating = shallowRef(true);
 const toast = useToast();
 const draft = computed(() => ({
+  version: version.value,
   enabled: enabled.value,
   deploymentDirectory: directory.value,
   saveDirectory: saveDirectory.value || undefined,
@@ -59,6 +64,7 @@ watch(state, (next, previous) => {
   if (next && !previous) {
     hydrating.value = true;
     enabled.value = next.enabled;
+    version.value = next.version ?? "0.1.0";
     directory.value = next.deploymentDirectory;
     saveDirectory.value = next.saveDirectory ?? "";
     presentation.value = next.presentation ?? { avatar: null, gallery: [] };
@@ -175,6 +181,15 @@ async function pickDirectory() {
           </div>
           <p :id="saveHintId" :class="saveIssue ? 'ui-error' : 'ui-hint'">
             {{ t(saveIssue || "distribution.saveDirectoryHint") }}
+          </p>
+        </div>
+        <div class="ui-field ui-span-6">
+          <label class="ui-label" :for="versionId">{{ t("distribution.versionLabel") }}</label>
+          <input :id="versionId" v-model="version" class="ui-input" type="text"
+            :disabled="!state" :aria-invalid="!!versionIssue" :aria-describedby="versionHintId"
+            placeholder="1.2.0" autocomplete="off" />
+          <p :id="versionHintId" :class="versionIssue ? 'ui-error' : 'ui-hint'">
+            {{ t(versionIssue || "distribution.versionHint") }}
           </p>
         </div>
       </div>

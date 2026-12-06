@@ -38,6 +38,7 @@ pub(super) fn read_manifest(root: &Path) -> Result<(Value, String), CommandError
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DistributionStatus {
+    pub version: String,
     pub enabled: bool,
     pub revision: String,
     pub deployment_directory: String,
@@ -47,6 +48,18 @@ pub struct DistributionStatus {
     pub installable: bool,
     pub requires_save_directory:bool,
     pub presentation: presentation::Presentation,
+}
+
+pub(super) fn publication_version(manifest: &Value) -> Result<String, CommandError> {
+    let version = configured_version(manifest);
+    semver::Version::parse(&version).map_err(|_| error("invalid_distribution_version"))?;
+    Ok(version)
+}
+
+fn configured_version(manifest: &Value) -> String {
+    manifest.pointer("/distribution/version").or_else(|| manifest.get("version"))
+        .map(|value| value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
+        .unwrap_or_else(|| "0.1.0".into())
 }
 
 pub(super) fn enabled(manifest: &Value) -> Result<bool, CommandError> {
@@ -150,6 +163,7 @@ pub(super) fn status(
     let requires_save_directory=release.as_ref().and_then(|r|crate::mod_flow::safe_path(root,&r.path).ok()).and_then(|p|fs::File::open(p).ok()).and_then(|file|scmod::read_manifest(file,&scmod::Limits::default()).ok()).is_some_and(|m|m.manifest.files.iter().any(|f|f.target==scmod::manifest::Target::SaveFamily));
     let has_save_directory=manifest.pointer("/distribution/save_directory").and_then(Value::as_str).is_some_and(|s|!s.trim().is_empty());
     Ok(DistributionStatus {
+        version: configured_version(&manifest),
         enabled,
         revision,
         requires_save_directory,
@@ -191,6 +205,8 @@ pub async fn distribution_status(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveRequest {
+    #[serde(default)]
+    pub version: Option<String>,
     pub project: String,
     pub revision: String,
     pub enabled: bool,
@@ -228,6 +244,12 @@ pub(super) fn save(
     } else {
         "disabled"
     });
+    if let Some(version) = &request.version {
+        let version = version.trim();
+        semver::Version::parse(version).map_err(|_| error("invalid_distribution_version"))?;
+        manifest["version"] = json!(version);
+        manifest["distribution"].as_object_mut().unwrap().remove("version");
+    }
     manifest["distribution"]["deployment_directory"] = json!(directory);
     if !request.save_directory.trim().is_empty(){install::validate_directory(Path::new(request.save_directory.trim()))?;}
     manifest["distribution"]["save_directory"]=json!(request.save_directory.trim());

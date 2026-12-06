@@ -742,6 +742,7 @@ fn enqueue_project(
     label: Option<String>,
 ) -> Result<Json, crate::activity::CommandError> {
     let root_path = Path::new(root);
+    crate::mod_project::sync_project_metadata_for_build(&state.store, root_path)?;
     let map_game_data = state.store.app_settings().map_err(crate::activity::CommandError::from)?
         .and_then(|settings| settings.game_data_path).map(PathBuf::from);
     if let Some(raw) = crate::mod_flow::map_sources::with_installation(map_game_data.as_deref(), ||
