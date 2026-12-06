@@ -1,5 +1,6 @@
 import { computed, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
+import { appTabIdentity } from '@/lib/appTabIdentity'
 
 export interface AppTab {
   fullPath: string
@@ -13,7 +14,16 @@ export const useTabStore = defineStore('tabs', () => {
   const activeTab = computed(() => tabs.value.find((tab) => tab.fullPath === activePath.value))
 
   function openTab(tab: AppTab) {
-    if (!tabs.value.some((item) => item.fullPath === tab.fullPath)) tabs.value = [...tabs.value, tab]
+    const identity = appTabIdentity(tab.fullPath)
+    let found = false
+    // Replace at the original position and remove legacy query-specific duplicates.
+    const next: AppTab[] = []
+    for (const item of tabs.value) {
+      if (appTabIdentity(item.fullPath) !== identity) next.push(item)
+      else if (!found) { next.push(tab); found = true }
+    }
+    if (!found) next.push(tab)
+    tabs.value = next
     activePath.value = tab.fullPath
   }
 
@@ -22,33 +32,38 @@ export const useTabStore = defineStore('tabs', () => {
   }
 
   function closeTab(fullPath: string): string | undefined {
-    const index = tabs.value.findIndex((tab) => tab.fullPath === fullPath)
+    const identity = appTabIdentity(fullPath)
+    const index = tabs.value.findIndex((tab) => appTabIdentity(tab.fullPath) === identity)
     if (index < 0 || !tabs.value[index].closable) return undefined
-    const nextTabs = tabs.value.filter((tab) => tab.fullPath !== fullPath)
+    const nextTabs = tabs.value.filter((tab) => appTabIdentity(tab.fullPath) !== identity)
     tabs.value = nextTabs
-    if (activePath.value !== fullPath) return undefined
+    if (appTabIdentity(activePath.value) !== identity) return undefined
     const nextTab = nextTabs[index - 1] ?? nextTabs[index]
     activePath.value = nextTab?.fullPath ?? ''
     return nextTab?.fullPath
   }
 
   function closeLeftTabs(fullPath: string) {
-    const index = tabs.value.findIndex((tab) => tab.fullPath === fullPath)
+    const index = tabs.value.findIndex((tab) => appTabIdentity(tab.fullPath) === appTabIdentity(fullPath))
     if (index < 1) return
+    const target = tabs.value[index].fullPath
     removeTabs((_tab, tabIndex) => tabIndex < index)
-    activePath.value = fullPath
+    activePath.value = target
   }
 
   function closeRightTabs(fullPath: string) {
-    const index = tabs.value.findIndex((tab) => tab.fullPath === fullPath)
+    const index = tabs.value.findIndex((tab) => appTabIdentity(tab.fullPath) === appTabIdentity(fullPath))
     if (index < 0) return
+    const target = tabs.value[index].fullPath
     removeTabs((_tab, tabIndex) => tabIndex > index)
-    activePath.value = fullPath
+    activePath.value = target
   }
 
   function closeOtherTabs(fullPath: string) {
-    removeTabs((tab) => tab.fullPath !== fullPath)
-    activePath.value = fullPath
+    const identity = appTabIdentity(fullPath)
+    const target = tabs.value.find((tab) => appTabIdentity(tab.fullPath) === identity)?.fullPath
+    removeTabs((tab) => appTabIdentity(tab.fullPath) !== identity)
+    activePath.value = target ?? fullPath
   }
 
   function closeAllTabs() {
