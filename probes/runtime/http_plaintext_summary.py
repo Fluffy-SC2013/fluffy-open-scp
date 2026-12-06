@@ -105,6 +105,10 @@ class HttpSummary:
             if not separator or not re.fullmatch(rb'[!#$%&\x27*+.^_`|~0-9A-Za-z-]+', name):
                 raise ValueError('invalid header')
             name = name.lower()
+            # Unused headers can legally repeat. Retain only framing and media
+            # fields, rejecting duplicates whose interpretation would matter.
+            if name not in (b'content-length', b'transfer-encoding', b'content-type'):
+                continue
             if name in fields:
                 raise ValueError('duplicate header')
             fields[name] = value.strip()

@@ -4,6 +4,13 @@ from http_plaintext_summary import HttpSummary
 
 
 class SummaryTests(unittest.TestCase):
+    def test_repeated_unused_headers_are_ignored(self):
+        parser = HttpSummary()
+        rows = parser.feed(b'GET /simcity/box/42 HTTP/1.1\r\nX-Test: one\r\nX-Test: two\r\n\r\n')
+        parser.end()
+        self.assertEqual(len(rows), 1)
+        self.assertNotIn('X-Test', str(rows))
+
     def test_split_upload_and_reply_at_every_boundary(self):
         body = b'\x1f\x8b' + bytes(range(31))
         request = (b'PUT /simcity/box/123/delta/456?sessionid=SECRET HTTP/1.1\r\n'
