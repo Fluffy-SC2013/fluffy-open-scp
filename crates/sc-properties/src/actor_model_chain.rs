@@ -185,9 +185,8 @@ mod tests {
             dbpf::OverlayEntry::new(parent, property(prop(0x00F9EFBB, model))),
             dbpf::OverlayEntry::new(model, vec![]),
         ];
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .join(format!("actor-chain-{}.package", std::process::id()));
+        // temp_dir 而非 <repo>/target：自定义 CARGO_TARGET_DIR 时该目录可能不存在
+        let path = std::env::temp_dir().join(format!("actor-chain-{}.package", std::process::id()));
         std::fs::write(&path, dbpf::write_uncompressed_overlay(&entries).unwrap()).unwrap();
         let packages = vec![(7, Arc::new(Package::open(&path).unwrap()))];
         let found = trace(&packages, vec![dto(id(0, 9, 1))]);
@@ -201,16 +200,25 @@ mod tests {
         drop(packages);
         std::fs::remove_file(path).unwrap();
     }
+    /// 真包回归（env 门控）：设 OPENSCP_GAME_DATA 指向已安装 EP1 的
+    /// SimCityData 目录后以 `--ignored` 运行。
     #[test]
-    #[ignore = "requires local installed EP1 assets"]
+    #[ignore = "requires OPENSCP_GAME_DATA pointing to an installed EP1 SimCityData directory"]
     fn real_ep1_actor_wrapper_and_template() {
-        let root = std::path::Path::new(
-            "D:/ea-games/simcity_offline/SimCity：Cites of Tomorrow/SimCityData",
-        );
+        let Some(root) = std::env::var_os("OPENSCP_GAME_DATA") else {
+            eprintln!("skip：未设置 OPENSCP_GAME_DATA");
+            return;
+        };
+        let root = std::path::PathBuf::from(root);
         let packages: Vec<_> = ["SimCity_Game.package", "SimCity_Graphics.package"]
             .iter()
             .enumerate()
-            .map(|(i, n)| (i as u64, Arc::new(Package::open(root.join(n)).unwrap())))
+            .map(|(i, n)| {
+                let path = root.join(n);
+                let package =
+                    Package::open(&path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
+                (i as u64, Arc::new(package))
+            })
             .collect();
         let found = trace(
             &packages,

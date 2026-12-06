@@ -129,7 +129,7 @@ pub(crate) fn parse_anim(payload: &[u8], base: u64) -> Result<DecodedAnim> {
     if names_rel > payload.len().saturating_sub(names_bytes) {
         return Err(Error::InsufficientPayload {
             check: "AN-names",
-            needed: names_rel + names_bytes,
+            needed: names_rel.saturating_add(names_bytes),
             actual: payload.len(),
         });
     }
@@ -144,7 +144,7 @@ pub(crate) fn parse_anim(payload: &[u8], base: u64) -> Result<DecodedAnim> {
     if info_rel > payload.len().saturating_sub(info_bytes) {
         return Err(Error::InsufficientPayload {
             check: "AN-info",
-            needed: info_rel + info_bytes,
+            needed: info_rel.saturating_add(info_bytes),
             actual: payload.len(),
         });
     }

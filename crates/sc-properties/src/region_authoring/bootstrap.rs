@@ -29,8 +29,9 @@ pub(super) fn decompress(raw: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn word(bytes: &[u8], offset: usize) -> Result<u32, String> {
-    let value = bytes
-        .get(offset..offset + 4)
+    let value = offset
+        .checked_add(4)
+        .and_then(|end| bytes.get(offset..end))
         .ok_or("Truncated Cape Trinity bootstrap")?;
     Ok(u32::from_be_bytes(value.try_into().unwrap()))
 }
@@ -173,9 +174,19 @@ pub(super) fn encode(
     {
         return Err("Unexpected Cape Trinity bootstrap format or highway entry".into());
     }
-    let environment_at = 16 + 8 * word(source, 12)? as usize;
+    // The add-on count comes from the file: checked so a huge count cannot wrap
+    // on 32-bit `usize` and land the environment write inside the header.
+    let environment_at = usize::try_from(word(source, 12)?)
+        .ok()
+        .and_then(|addons| addons.checked_mul(8))
+        .and_then(|addons| addons.checked_add(16))
+        .ok_or("Invalid Cape Trinity bootstrap add-on count")?;
     let mut payload = source[..records.start].to_vec();
-    payload[environment_at..environment_at + 4].copy_from_slice(&state.environment.to_be_bytes());
+    environment_at
+        .checked_add(4)
+        .and_then(|end| payload.get_mut(environment_at..end))
+        .ok_or("Truncated Cape Trinity bootstrap")?
+        .copy_from_slice(&state.environment.to_be_bytes());
     // A city retains a stock unit UID, so preserve its donor's next UID.
     payload[records.start - 12..records.start - 4].copy_from_slice(&[0; 8]);
     if city {
