@@ -55,7 +55,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run workspace unit & integration tests (Linux)
         if: runner.os != 'Windows'
-        run: cargo test --locked --workspace --exclude probes --lib --tests
+        env:
+          # Some app test fixtures require TMP (Windows sets it; Linux does not).
+          # Point it into the project's ignored tmp/ directory.
+          TMP: ${{ github.workspace }}/tmp/ci-tests
+        run: |
+          mkdir -p "$TMP"
+          cargo test --locked --workspace --exclude probes --lib --tests
       - name: Run workspace unit & integration tests (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
