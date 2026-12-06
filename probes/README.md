@@ -48,6 +48,16 @@ cargo test -p probes --example building_behavior_diff
 
 ### CityBox 只读模拟端
 
+`runtime/http_plaintext_summary.py` 为下一轮本机明文观测提供增量 HTTP 摘要。
+每个连接方向用一个解析器，传入每块不超过 64 KiB 的字节，关闭时调用 `end()`。
+它校验消息边界、大小和完整性，输出脱敏路由、正文长度、SHA-256 和格式签名。
+认证头、查询串与正文原值不进入摘要。此模块尚未接入进程观察器。
+遇到升级、EOF 定界正文或不支持的头部布局会报错，调用方应保留失败事件。
+
+```powershell
+python -m unittest discover -s probes/runtime -p test_http_plaintext_summary.py
+```
+
 用合成城市数据重放正式版观察到的 `box/<id>?active=true`、`box/<id>` 与
 `box/<id>/state`。默认启动回环服务并用 Rust SDK 自检，覆盖自己城市、并行拜访下载、
 返回自己城市、404 和只读拒绝写入（405）。两个城市使用不同的状态标识。
