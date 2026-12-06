@@ -5,7 +5,7 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-SDK 独立为 0.3.0，通过 crates.io 提供；消费者应提交自己的 Cargo.lock。
+已发布 SDK 为 0.3.0；当前源码为待发布的 0.3.1。消费者应提交自己的 Cargo.lock。
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml
@@ -47,6 +47,11 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 
 迁移：`CitySummary.population` 为游戏展示人口；原始居民统计改读 `residential_agents`。选城卡片资金读 `displayed_simoleons`，`simoleons` 保留原始模拟资金。
 `save::resource_output` 提供参数、512×512 PNG 或两者；`launch::process` 提供安装路径匹配的进程扫描与单调时钟观测计时。
+
+0.3.1 的 `launch::process::ProcessScanner::for_installation(root)?.ensure_stopped()`
+统一提供按安装目录隔离的写入保护，包含改名地图运行程序。运行其它目录的同名游戏不会
+阻止当前目录修改；未知进程身份明确返回错误。`for_executable(exe)` 用于精确程序扫描。
+启动器和第三方消费者应调用此 SDK 能力，不再自行维护 tasklist、CIM 或文件名匹配。
 distribution 不负责安装或存档语义解析；protocol 不负责联网、登录或生成 server delta。
 save 校验 v17/18/20 状态头与 v3/4 地图；单位、路径与后续模拟数据作为未验证尾部保留。
 `save::metadata::RegionSummary` 可有界读取 `misc/MetaData` 的区域/城市名称、模板、Box ID/UID、坐标、认领状态、人口、资金和更新时间；统计来源是伴随元数据，不是 EGB。

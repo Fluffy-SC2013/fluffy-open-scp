@@ -32,3 +32,78 @@ LoadRegionGame decompilation. `-loadBox` can enter the REST region lookup path;
 offline localization of that request remains unverified. No runtime direct-city
 acceptance has been performed. Arbitrary command-line strings, .gbs scripts and
 experimental EGB cheat loading are not exposed as stable SDK launch targets.
+
+## Read-only Windows process detection and observation time
+
+Use `ProcessScanner::for_installation(absolute_root)?.ensure_stopped()` before
+changing an installation's packages or metadata. Only processes under that
+canonical directory count; a sibling directory with the same name prefix does
+not match. This includes SimCity-prefixed renamed map runtimes. Processes from
+another installation do not block writes. Unknown identities remain Unknown
+and block mutation with `launch.process_identity_unknown`, separately from
+`launch.game_running`. No automatic fallback to a global filename check exists.
+
+`ProcessScanner::for_executable(absolute_exe)` supports exact matching of an
+explicit renamed runtime. All enumeration, path classification, creation-time
+identity and write-protection decisions belong to the SDK; consumers should not
+reimplement them. Native queries resolve EA process paths omitted by CIM.
+
+`process::ProcessScanner::new(absolute_executable)?.scan()` detects the selected
+installation, including an already-running instance and a process started by an
+official client. It does not depend on the Child returned by launch (which may
+exit after forwarding). It enumerates SimCity.exe using native Windows APIs and
+matches executable paths, returning PID and creation timestamp for each match.
+PID plus creation time identifies an instance across PID reuse. Path comparison
+canonicalizes when possible, handles extended-path prefixes, slash variants and
+ASCII case. It does not identify arbitrary hard-link aliases as the same install.
+
+States are Running, NotRunning and Unknown. Unreadable paths/creation times remain
+unresolved candidates; an empty successful enumeration means NotRunning.
+Enumeration and timeout failures return Error, never NotRunning.
+An absent configured executable returns MissingExecutable instead of a false stop.
+The scanner uses query-only Windows handles and has no helper process,
+persistent service, background polling or game-start side effects. Scanner
+errors retain the launch.io code and underlying I/O source. Non-Windows hosts
+return UnsupportedHost.
+
+The default deadline is 30 seconds.
+`scanner.with_timeout(Duration::from_secs(5))?` lets hosts choose a shorter bound;
+allowed deadlines are greater than zero and at most 60 seconds. Run scanning on
+a worker thread/task, with no overlapping scans. A timeout is a scan
+failure, not evidence that the game stopped; pass it to the timer as None.
+
+`GameProcess::runtime_at(epoch_ms)` gives OS lifetime including menus, pause and
+background time. It is not active simulation time or a claim of launcher origin.
+For launcher-owned accounting, explicitly begin a `PlayTimeTracker` session when
+the host starts or attaches to a game. Feed monotonic elapsed times after each
+poll; pass None for scan failures. Choose a poll interval around 2 seconds and a
+maximum gap appropriate for it, e.g. 10 seconds.
+
+```rust
+use sc_launch::process::{ProcessScanner, PlayTimeTracker};
+use std::time::{Duration, Instant};
+fn poll_once(exe: std::path::PathBuf) -> Result<(), sc_launch::Error> {
+    let scanner = ProcessScanner::new(exe)?;
+    let session_start = Instant::now();
+    let mut tracker = PlayTimeTracker::new(Duration::from_secs(10));
+    let scan = scanner.scan();
+    tracker.observe(session_start.elapsed(), scan.as_ref().ok())?;
+    // Retain scanner/tracker/session_start in the host and poll again later.
+    // Persist tracker.observed_running.as_millis() if desired; SDK stores no data.
+    Ok(())
+}
+```
+
+Only intervals with a shared process instance at both endpoints are credited,
+once even if several matching processes overlap. Unknown scans, startup/exit
+boundaries, restart boundaries and gaps beyond max_gap accumulate in `unverified`.
+Stopped-to-stopped short intervals count as neither played nor unverified.
+Clock reversal is rejected without changing the previous observation. Long gaps
+are conservatively unverified, avoiding unsupported credit during host sleep or
+launcher suspension. Very short complete sessions between polls can be missed.
+Polling cannot supply exact exit timestamps; host persistence and attribution to
+the launcher's own sessions remain host responsibilities.
+
+Read-only diagnostic: `cargo run -p sc-launch --example scan_processes -- <SimCity.exe>`.
+Tests launch no game. Native tests enumerate their own test process; actual game
+startup/exit acceptance requires a user-started session.

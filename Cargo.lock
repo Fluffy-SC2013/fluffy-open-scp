@@ -2523,12 +2523,12 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openscp-sdk"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "rw4 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sc-format 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
- "sc-launch 0.1.2",
+ "sc-launch",
  "sc-properties 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sc-protocol",
  "sc-save 0.2.0",
@@ -3198,20 +3198,12 @@ checksum = "70531f02a7685f14b84f771675313c7cb4100f2fc976c5844aa29120fcbd79ad"
 
 [[package]]
 name = "sc-launch"
-version = "0.1.0"
-dependencies = [
- "thiserror 2.0.20",
-]
-
-[[package]]
-name = "sc-launch"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c30caa222cf700e3cc53a156ef260eb291567672eef950d24c68100c2276b4ee"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.20",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
