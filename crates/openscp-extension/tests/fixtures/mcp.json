@@ -1,0 +1,24 @@
+{
+  "manifestVersion": 1,
+  "id": "org.example.simoder-bridge",
+  "name": { "zh-CN": "Simoder 接入示例", "en-US": "Simoder integration example" },
+  "version": "1.0.0",
+  "adapters": {
+    "simoder": {
+      "type": "mcp",
+      "connection": "simoder-local"
+    }
+  },
+  "commands": [
+    {
+      "id": "runtime-state",
+      "title": { "zh-CN": "读取 Simoder 运行状态", "en-US": "Read Simoder runtime state" },
+      "requires": ["core.mcp@1"],
+      "mcp": {
+        "adapter": "simoder",
+        "tool": "simoder_get_runtime_state",
+        "arguments": {}
+      }
+    }
+  ]
+}

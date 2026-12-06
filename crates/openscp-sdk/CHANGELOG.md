@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add optional `extensions` facade: bounded community manifests, locale labels, capability compatibility and explicit CLI execution plans. No process execution or MCP/RPC adapter is provided in this increment.
+
 ## 0.3.2 — 2026-12-06
 
 - Add common Mod revision classification and install/update events through scmod 0.2.1, including same-version content changes and version-only updates.

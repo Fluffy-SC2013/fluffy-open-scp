@@ -2442,10 +2442,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "openscp-extension"
+version = "0.1.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "openscp-sdk"
 version = "0.3.2"
 dependencies = [
  "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "openscp-extension",
  "rw4 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sc-format 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sc-launch",

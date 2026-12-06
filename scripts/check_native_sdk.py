@@ -34,19 +34,20 @@ def main():
                      "package,properties", "package,rw4", "properties,rw4",
                      "distribution", "protocol", "distribution,protocol",
                      "save", "save,distribution,protocol", "save,properties", "save-editor",
-                     "launch", "save,launch", "save,distribution,protocol,launch"):
+                     "launch", "save,launch", "save,distribution,protocol,launch",
+                     "extensions", "extensions,distribution,protocol,save,launch"):
         options = [] if features is None else ["--no-default-features"]
         if features:
             options += ["--features", features]
         cargo("test", "--locked", "-p", "openscp-sdk", *options)
     cargo("test", "--locked", "-p", "dbpf", "-p", "sc-properties", "-p", "rw4", "-p", "sc-format")
-    for package in ("scmod", "sc-protocol", "sc-save", "sc-launch", "scmod-install"):
+    for package in ("scmod", "sc-protocol", "sc-save", "sc-launch", "scmod-install", "openscp-extension"):
         cargo("test", "--locked", "--manifest-path", str(ROOT / "crates" / package / "Cargo.toml"))
     cargo("run", "--manifest-path", str(ROOT / "crates/scmod/tests/consumer/Cargo.toml"))
     cargo("test", "--manifest-path", str(CONSUMER))
-    cargo("test", "--manifest-path", str(CONSUMER), "--features", "extensions")
+    cargo("test", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api")
     # Inspect normal edges only: sc-properties intentionally uses registry in tests.
-    tree = cargo("tree", "--manifest-path", str(CONSUMER), "--features", "extensions", "--edges", "normal", "--prefix", "none", capture=True)
+    tree = cargo("tree", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api", "--edges", "normal", "--prefix", "none", capture=True)
     names = {line.split()[0] for line in tree.splitlines() if line.strip()}
     forbidden = {name for name in names if name.startswith("tauri") or name in {
         "rusqlite", "libsqlite3-sys", "sc-registry", "sc-store", "fluffy-open-scp",

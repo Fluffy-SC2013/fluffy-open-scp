@@ -79,8 +79,11 @@ mod tests {
         ])?;
         assert_eq!(format::probe(&bytes).unwrap(), format::Format::Dbpf);
         // The release runner supplies a project-local scratch directory.
-        let fixture_dir = std::path::PathBuf::from(std::env::var_os("TMP").ok_or_else(||
-            std::io::Error::other("set TMP to the project scratch directory"))?).join("sdk-consumer");
+        let fixture_dir =
+            std::path::PathBuf::from(std::env::var_os("TMP").ok_or_else(|| {
+                std::io::Error::other("set TMP to the project scratch directory")
+            })?)
+            .join("sdk-consumer");
         std::fs::create_dir_all(&fixture_dir)?;
         let path = fixture_dir.join(format!(
             "openscp-sdk-consumer-{}.package",
@@ -115,4 +118,20 @@ mod tests {
         let bytes = rw4::build_file(1, &[], &[]);
         assert!(rw4::Rw4File::parse(&bytes).is_ok());
     }
+}
+
+#[cfg(all(test, feature = "extension-api"))]
+#[test]
+fn community_cli_uses_only_the_sdk_public_extension_contract() {
+    use openscp_sdk::extensions::{Context, Manifest, plan_exec};
+    let manifest = Manifest::parse(br#"{"manifestVersion":1,"id":"community.tool","name":"Tool","version":"1.0.0","commands":[{"id":"inspect","title":"Inspect","exec":{"program":"tool","args":["${taskDir}"]}}]}"#).unwrap();
+    let root = std::env::current_dir().unwrap();
+    let context = Context {
+        extension_dir: root.clone(),
+        project_dir: None,
+        task_dir: root.join("tmp/extension-contract"),
+    };
+    let plan = plan_exec(&manifest, "inspect", &context, &["core.command@1"]).unwrap();
+    assert_eq!(plan.args[0], context.task_dir.into_os_string());
+    assert_eq!(plan.env["TMP"], plan.env["TEMP"]);
 }

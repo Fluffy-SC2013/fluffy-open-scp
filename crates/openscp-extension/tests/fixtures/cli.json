@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1,
+  "id": "org.example.converter",
+  "name": { "zh-CN": "示例转换工具", "en-US": "Example converter" },
+  "version": "1.0.0",
+  "commands": [
+    {
+      "id": "build",
+      "title": { "zh-CN": "构建项目", "en-US": "Build project" },
+      "exec": {
+        "program": "./example-tool.exe",
+        "args": ["build", "${projectDir}", "--output", "${taskDir}"]
+      }
+    }
+  ]
+}

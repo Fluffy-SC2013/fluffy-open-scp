@@ -1,5 +1,9 @@
 # OpenSCP Native Rust SDK
 
+开发中：可选 `extensions` feature 导出 `openscp_sdk::extensions`，提供社区扩展清单、
+能力兼容判断和无副作用 CLI 执行计划；不启动进程，不包含 MCP/RPC 宿主。
+此增量尚未发布，使用本地 path 依赖。完整边界见相邻 `openscp-extension/README.md`。
+
 [0.1.0 发布范围与闸门](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-0.1.0-release.md) 定义首发交付与验收。
 
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
