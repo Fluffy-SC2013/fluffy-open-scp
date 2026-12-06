@@ -13,6 +13,7 @@ import ProjectRepoCodeTab from "../components/project-detail/ProjectRepoCodeTab.
 import ProjectRepoSettingsTab from "../components/project-detail/ProjectRepoSettingsTab.vue";
 import ProjectAssetCaptureTab from "../components/project-detail/ProjectAssetCaptureTab.vue";
 import ProjectMapCaptureTab from "../components/project-detail/ProjectMapCaptureTab.vue";
+import { projectCapabilities, projectCaptureAvailable } from "@/lib/studio/projectCapabilities";
 
 /**
  * 项目详情页（GitHub repo 形态）：
@@ -44,7 +45,7 @@ watch(
     try {
       const document = await tauriApi.workspace.codeReadText(path, "package.json");
       const manifest = JSON.parse(document.content);
-      kind = manifest.build?.kind === "road" ? "road" : String(manifest.mod_type ?? "");
+      kind = projectCapabilities(manifest).captureKind;
     } catch {
       // Older projects can have no manifest until their first Develop session.
     }
@@ -53,7 +54,7 @@ watch(
   { immediate: true },
 );
 const showCapture = computed(() =>
-  projectKind.value !== undefined && !["road", "camera", "picture_filter"].includes(projectKind.value),
+  projectCaptureAvailable(projectKind.value),
 );
 const supportedPowerProject = ref<string>();
 const powerRevision = ref(0);

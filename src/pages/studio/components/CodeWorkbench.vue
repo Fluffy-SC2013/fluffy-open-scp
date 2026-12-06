@@ -35,7 +35,7 @@ import ResourcePreviewView from "@/pages/packages/components/preview/ResourcePre
 import NotesSheet from "./NotesSheet.vue";
 import ModFlowWorkbench from './mod-flow/ModFlowWorkbench.vue';
 import FlowInitializeSheet from './mod-flow/FlowInitializeSheet.vue';
-import { isEngineManifest } from './mod-flow/contracts';
+import { isEngineManifest, projectCapabilities } from '@/lib/studio/projectCapabilities';
 import StandardModEditorPanel from './StandardModEditorPanel.vue';
 import CameraWorkbench from "./camera/CameraWorkbench.vue";
 import FilterWorkbench from "./filters/FilterWorkbench.vue";
@@ -122,12 +122,10 @@ const initializeOpen = ref(false);
 const flowPanel = ref<InstanceType<typeof ModFlowWorkbench> | null>(null);
 const deployBusy = ref(false);
 const editorFocus = ref<"editor" | "flow" | null>(null);
-const standardModKind = computed(() => {
-  const value = projectManifest.value.mod_type ?? projectManifest.value.modType;
-  if (typeof value === "string") return value.toLowerCase();
-  const workflow = projectManifest.value.workflow;
-  return workflow === "map" || workflow === "whole-region" || workflow === "generated" ? "map" : "assets";
-});
+const capabilities = computed(() => projectCapabilities(projectManifest.value, {
+  manifestReady: manifestReady.value, folderPath: props.project.folderPath,
+}));
+const standardModKind = computed(() => capabilities.value.kind);
 
 /**
  * M1 资产打包后台构建：资产项目统一进入 build_queue_enqueue_project，
@@ -198,17 +196,12 @@ async function buildM1InBackground(): Promise<boolean> {
   }
 }
 
-const isFilterProject = computed(() => standardModKind.value === "picture_filter");
-const isCameraProject = computed(() => standardModKind.value === "camera");
-const isRoadProject = computed(() => engineEnabled.value && standardModKind.value === "road");
-const isMapResourceProject = computed(() => standardModKind.value === "map_resources");
-const isVanillaVariant = computed(() => standardModKind.value === "vanilla_variant");
-const variantSource = computed(() => {
-  const source = projectManifest.value.vanillaVariant as { packagePath?: unknown; lot?: unknown } | undefined;
-  return typeof source?.packagePath === "string" && typeof source.lot === "string"
-    ? { packagePath: source.packagePath, lot: source.lot }
-    : undefined;
-});
+const isFilterProject = computed(() => capabilities.value.filter);
+const isCameraProject = computed(() => capabilities.value.camera);
+const isRoadProject = computed(() => capabilities.value.road);
+const isMapResourceProject = computed(() => capabilities.value.mapResources);
+const isVanillaVariant = computed(() => capabilities.value.variant);
+const variantSource = computed(() => capabilities.value.variantSource);
 const variantSchemaPath = computed(() =>
   typeof projectManifest.value.vanillaVariantSchema === "string"
     ? projectManifest.value.vanillaVariantSchema
@@ -225,12 +218,8 @@ async function initializeVanillaVariant(source: { gameData: string; scripts: str
   return Boolean(variantSource.value);
 }
 
-const isMapEditorProject = computed(() => standardModKind.value === "map" && (!engineEnabled.value || projectManifest.value.workflow === "half-coast" || Boolean(projectManifest.value.map_editor)));
-const projectBuildAvailable = computed(
-  () => manifestReady.value
-    && (standardModKind.value === "assets" || isFilterProject.value || isCameraProject.value || isMapEditorProject.value || isRoadProject.value || isMapResourceProject.value || (isVanillaVariant.value && variantSource.value))
-    && Boolean(props.project.folderPath),
-);
+const isMapEditorProject = computed(() => capabilities.value.mapEditor);
+const projectBuildAvailable = computed(() => capabilities.value.buildAvailable);
 
 async function buildDeployAndLaunch() {
   if (!engineReady.value || deployBusy.value) return;
