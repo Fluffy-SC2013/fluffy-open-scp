@@ -7,7 +7,10 @@ import {
 } from "@/api/distribution";
 import { useToast } from "@/composables/useToast";
 import { distributionChanged } from "./useDistribution";
-import { deploymentDirectoryError, modVersionError } from "./settingsValidation";
+import {
+  deploymentDirectoryError,
+  modVersionError,
+} from "./settingsValidation";
 import { registerProjectWrite } from "@/lib/project-writes";
 export interface DistributionDraft {
   version: string;
@@ -42,10 +45,7 @@ export function useDistributionAutosave(
     () =>
       modVersionError(draft.value.version) ||
       deploymentDirectoryError(draft.value.deploymentDirectory) ||
-      deploymentDirectoryError(draft.value.saveDirectory ?? "") ||
-      (state.value?.requiresSaveDirectory && !draft.value.saveDirectory?.trim()
-        ? "distribution.saveDirectoryRequired"
-        : ""),
+      deploymentDirectoryError(draft.value.saveDirectory ?? ""),
   );
   const pending = new Map<
     string,

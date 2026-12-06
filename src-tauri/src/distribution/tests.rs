@@ -1,6 +1,78 @@
 use super::*;
 
 #[test]
+fn portable_archive_ignores_author_paths_and_installs_into_each_selected_instance() {
+    let (root, _, result) = fixture();
+    let author = root.join("unavailable-author-install");
+    let current = status(&root, "").unwrap();
+    let mut request = SaveRequest {
+        project: "fixture".into(), revision: current.revision, version: None,
+        enabled: true, deployment_directory: author.join("SimCityData").to_string_lossy().into(),
+        save_directory: author.join("Games").to_string_lossy().into(), presentation: None,
+    };
+    save(&root, &request, "").unwrap();
+    finalize(&root, &result).unwrap();
+    let first = latest(&root).unwrap().unwrap();
+    let archive_path = root.join(&first.path);
+    let manifest = scmod::read_manifest(fs::File::open(&archive_path).unwrap(), &Default::default()).unwrap().manifest;
+    let serialized = serde_json::to_string(&manifest).unwrap();
+    assert!(!serialized.contains("unavailable-author-install"));
+    assert!(manifest.files.iter().all(|f| f.target == scmod::manifest::Target::GameData));
+    assert!(manifest.files.iter().all(|f| !Path::new(&f.path).is_absolute()));
+    request.revision = status(&root, "").unwrap().revision;
+    request.deployment_directory = root.join("other-author/SimCityData").to_string_lossy().into();
+    request.save_directory.clear();
+    save(&root, &request, "").unwrap();
+    finalize(&root, &result).unwrap();
+    assert_eq!(latest(&root).unwrap().unwrap().sha256, first.sha256);
+    let original = fs::read(&result.path).unwrap();
+    for instance in ["retail", "offline"] {
+        let game_data = root.join(instance).join("SimCityData");
+        fs::create_dir_all(&game_data).unwrap();
+        let installed = standalone::install(&root, &game_data, &archive_path, &first.sha256, None, |_, _| Ok(())).unwrap();
+        let name = installed["installed"][0].as_str().unwrap();
+        let destination = fs::canonicalize(game_data.join(name)).unwrap();
+        assert!(destination.starts_with(fs::canonicalize(&game_data).unwrap()));
+        assert_eq!(fs::read(destination).unwrap(), original);
+    }
+    assert!(!author.exists());
+    assert!(!root.join("other-author").exists());
+    assert_eq!(scmod::Sha256Digest::of(&fs::read(archive_path).unwrap()).to_string(), first.sha256);
+}
+
+#[test]
+fn portable_save_archive_uses_each_instance_save_root_without_an_author_directory() {
+    let (root, _, mut result) = fixture();
+    let bytes = city_snapshot();
+    result.path = root.join("portable-city.egb");
+    fs::write(&result.path, &bytes).unwrap();
+    result.sha256 = crate::mod_flow::digest(&bytes);
+    result.scope = "map_resources_egb";
+    finalize(&root, &result).unwrap();
+    let release = latest(&root).unwrap().unwrap();
+    for instance in ["retail", "offline"] {
+        let game_data = root.join(instance).join("SimCityData");
+        let saves = root.join(instance).join("SimCityUserData/Games");
+        fs::create_dir_all(&game_data).unwrap();
+        fs::create_dir_all(&saves).unwrap();
+        let installed = standalone::install(&root, &game_data, &root.join(&release.path), &release.sha256, Some(saves.to_str().unwrap()), |_, _| Ok(())).unwrap();
+        let saves = fs::canonicalize(saves).unwrap();
+        let mut found_city = false;
+        for path in installed["installed"].as_array().unwrap() {
+            let path = fs::canonicalize(path.as_str().unwrap()).unwrap();
+            assert!(path.starts_with(&saves));
+            if path.extension().is_some_and(|ext| ext == "egb") {
+                found_city = true;
+                assert_eq!(fs::read(path).unwrap(), bytes);
+            }
+        }
+        assert!(found_city);
+        assert_eq!(fs::read_dir(game_data).unwrap().count(), 0);
+    }
+    assert_eq!(fs::read(&result.path).unwrap(), bytes);
+}
+
+#[test]
 fn managed_project_metadata_and_version_are_refreshed_in_new_archive_without_changing_native_bytes() {
     let(root,target,result)=fixture();
     finalize(&root,&result).unwrap(); let old=latest(&root).unwrap().unwrap();

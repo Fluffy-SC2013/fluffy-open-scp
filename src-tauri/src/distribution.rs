@@ -228,7 +228,7 @@ pub(super) fn save(
     }
     let directory = request.deployment_directory.trim();
     if !directory.is_empty() {
-        install::validate_directory(Path::new(directory))?;
+        install::validate_local_directory(Path::new(directory))?;
     }
     if !manifest.is_object() {
         return Err(error("invalid_project_manifest"));
@@ -251,7 +251,7 @@ pub(super) fn save(
         manifest["distribution"].as_object_mut().unwrap().remove("version");
     }
     manifest["distribution"]["deployment_directory"] = json!(directory);
-    if !request.save_directory.trim().is_empty(){install::validate_directory(Path::new(request.save_directory.trim()))?;}
+    if !request.save_directory.trim().is_empty(){install::validate_local_directory(Path::new(request.save_directory.trim()))?;}
     manifest["distribution"]["save_directory"]=json!(request.save_directory.trim());
     if let Some(presentation) = &request.presentation {
         presentation::validate(root, presentation)?;

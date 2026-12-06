@@ -258,6 +258,26 @@ describe("SCMOD installation controls", () => {
     );
     wrapper.unmount();
   });
+  it("keeps test paths optional when packaging saves and switches the portable-target copy", async () => {
+    mocks.status.mockResolvedValue({ ...baseline, requiresSaveDirectory: true, saveDirectory: "" });
+    const locale = setup();
+    const wrapper = mount(ProjectDistributionSettings, {
+      props: { project: "map" }, global: { plugins: [locale], stubs },
+    });
+    await flushPromises();
+    expect(wrapper.get("details").attributes("open")).toBeUndefined();
+    expect(wrapper.text()).toContain(distributionZh.portableTargetsHint);
+    expect(wrapper.text()).not.toContain(distributionZh.saveDirectoryRequired);
+    await wrapper.get('input[placeholder="1.2.0"]').setValue("1.2.0");
+    await flushProjectWrites("map");
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ version: "1.2.0" }));
+    expect(mocks.warning).not.toHaveBeenCalled();
+    locale.global.locale.value = "en-US";
+    await flushPromises();
+    expect(wrapper.text()).toContain(distributionEn.portableTargetsHint);
+    expect(wrapper.get("summary").text()).toBe(distributionEn.localInstallTitle);
+    wrapper.unmount();
+  });
   it("waits for pending settings before a build can proceed", async () => {
     let complete!: (value: object) => void;
     mocks.save.mockImplementationOnce(

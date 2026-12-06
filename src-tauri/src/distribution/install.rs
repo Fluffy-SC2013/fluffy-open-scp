@@ -8,10 +8,16 @@ use std::{
     process::{Command, Stdio},
 };
 
-pub(super) fn validate_directory(path: &Path) -> Result<PathBuf, CommandError> {
+/// Local preferences may name an unavailable installation; access is checked when installing.
+pub(super) fn validate_local_directory(path: &Path) -> Result<(), CommandError> {
     if !path.is_absolute() {
         return Err(error("deployment_directory_absolute"));
     }
+    Ok(())
+}
+
+pub(super) fn validate_directory(path: &Path) -> Result<PathBuf, CommandError> {
+    validate_local_directory(path)?;
     for part in path.ancestors() {
         let meta = fs::symlink_metadata(part).map_err(error)?;
         if meta.file_type().is_symlink() {
