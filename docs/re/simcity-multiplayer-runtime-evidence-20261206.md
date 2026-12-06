@@ -604,6 +604,22 @@ SDK测试使用独立构造向量，真实上传只通过观察器验证首尾�
 摘要 `tmp/retail-http-session-20261206/natural-upload-markers.jsonl` 的 SHA-256 为
 `9c5d1697a7eda71a29131fbbb564e88f8de75af81e895c5087e3d8d7b95122aa`。
 
+#### 正式版 play-log 的内层版本为29
+
+下一轮对同一PID定时观测120秒。完整 session 上传正文2,365,206字节，SHA-256 为
+`ccf22c2071013bb0acb39d577a69b144577458d04c998d3a6b7f5fe22e6aa8b8`。
+首尾A5/5A正确，起始标记后有gzip签名。仅用最多256字节原始前缀，限制解压输出为4字节，
+按大端读取到版本29。本探针没有解压整个日志或验证gzip CRC，摘要明确标记
+`inner_validated=false`。不能将此结果描述为已验证全部日志内容。
+
+此结果直接限制旧源码的使用范围：`ApplyDeltaToStateInternal` 的旧11–24版本校验和动作
+消费只可作对照，不能用来重放正式版29。SDK可以继续保留外层原始字节，内层需要独立的
+v29版本分派和字段证据。下一步应在同构建确认头部消费及与server-delta stamp的关联，
+再扩展SDK的有界读取器。该窗口观察器已卸载，游戏仍正常响应。
+
+离线测试覆盖raw/gzip头探测、跨块输入和限量前缀，现共9项解析器与适配器测试通过。
+实际输出在 `tmp/retail-http-session-20261206/playlog-version-check.jsonl`。
+
 ### 正式版区域切换与拜访观察窗口
 
 用户计划在区域与自己城市之间切换并拜访另一城市。对既有 PID 32816 被动观察 150 秒，

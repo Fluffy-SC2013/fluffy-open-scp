@@ -1,9 +1,27 @@
 import hashlib
 import unittest
+import gzip
 from http_plaintext_summary import HttpSummary
 
 
 class SummaryTests(unittest.TestCase):
+    def test_raw_and_gzip_playlog_version_probe(self):
+        decoded = (24).to_bytes(4, 'big') + b'private simulation state' * 10000
+        for compressed in (False, True):
+            inner = gzip.compress(decoded, mtime=0) if compressed else decoded
+            body = b'\xa5' * 16 + inner + b'\x5a' * 16
+            wire = b'PUT /simcity/box/1/delta/session/2 HTTP/1.1\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body
+            parser = HttpSummary()
+            rows = []
+            for i in range(0, len(wire), 13):
+                rows += parser.feed(wire[i:i + 13])
+            parser.end()
+            self.assertEqual(rows[0]['log_version_candidate'], 24)
+            self.assertEqual(rows[0]['inner_compression'], 'gzip' if compressed else 'raw_candidate')
+            self.assertFalse(rows[0]['inner_validated'])
+            self.assertTrue(rows[0]['playlog_end_marker'])
+            self.assertLessEqual(len(parser.prefix), 256)
+
     def test_playlog_marker_and_footer_across_chunks(self):
         body = b'\xa5' * 16 + bytes(range(40)) + b'\x5a' * 16
         parser = HttpSummary()

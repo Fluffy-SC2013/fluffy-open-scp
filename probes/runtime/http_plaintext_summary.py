@@ -5,6 +5,7 @@ Only summaries leave this parser. Authentication fields and raw bodies are omitt
 """
 import hashlib
 import re
+import zlib
 
 LITERALS = frozenset(('simcity', 'rest', 'box', 'state', 'delta', 'session', 'exit',
                      'serverdelta', 'serverdeltas', 'ids.json', 'region.json',
@@ -158,19 +159,32 @@ class HttpSummary:
         if self.body_size > self.max_body:
             raise ValueError('body limit')
         self.digest.update(data)
-        self.prefix.extend(data[:max(0, 16 - len(self.prefix))])
+        self.prefix.extend(data[:max(0, 256 - len(self.prefix))])
         self.suffix = (self.suffix + data)[-16:]
 
     def _finish(self):
         prefix = bytes(self.prefix)
         kind = 'gzip' if prefix.startswith(b'\x1f\x8b') else 'opaque'
-        if prefix == b'\x69' * 16:
+        if prefix[:16] == b'\x69' * 16:
             kind = 'delta-marker'
-        if prefix == b'\xa5' * 16:
+        if prefix[:16] == b'\xa5' * 16:
             kind = 'playlog-marker'
         row = dict(self.pending, body_bytes=self.body_size, sha256=self.digest.hexdigest(), body_kind=kind)
         if kind == 'playlog-marker':
             row['playlog_end_marker'] = bytes(self.suffix) == b'\x5a' * 16
+            inner = prefix[16:min(len(prefix), max(16, self.body_size - 16))]
+            row['inner_compression'] = 'gzip' if inner.startswith(b'\x1f\x8b') else 'raw_candidate'
+            header = inner[:4]
+            if row['inner_compression'] == 'gzip':
+                try:
+                    header = zlib.decompressobj(31).decompress(inner, 4)
+                except zlib.error:
+                    header = b''
+                    row['inner_compression'] = 'invalid_gzip_prefix'
+            if len(header) == 4:
+                row['log_version_candidate'] = int.from_bytes(header, 'big')
+            # Prefix probing never validates gzip EOF/CRC or log actions.
+            row['inner_validated'] = False
         if self.response and self.include_small_scalar and self.body_size == 8:
             row['scalar_u64_be'] = int.from_bytes(prefix, 'big')
             row['scalar_u64_le'] = int.from_bytes(prefix, 'little')
