@@ -36,6 +36,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "wix": {
+        "version": "1.0.0.1"
+      }
+    },
     "resources": [
       "resources/database_main.s3db",
       "resources/blend-atlas/**/*"
