@@ -122,10 +122,10 @@ const currentLotAlbedoPng = computed(() => {
       height: props.doc.height,
     },
     baseTile: null,
-    lotColors: props.colors,
-    lotBorderColors: props.material?.borderColors ?? null,
-    lotBorderPatternIndices: props.material?.borderPatternIndices ?? null,
-    lotBorderWidths: props.material?.borderWidths ?? null,
+    lotColors: props.colors.map(color => [...color]),
+    lotBorderColors: props.material?.borderColors?.map(color => [...color]) ?? null,
+    lotBorderPatternIndices: props.material?.borderPatternIndices?.slice() ?? null,
+    lotBorderWidths: props.material?.borderWidths?.slice() ?? null,
     normalAtlas: null,
     tilesX: 1,
     tilesY: 1,
@@ -223,7 +223,7 @@ const currentLotAlbedoPng = computed(() => {
 </template>
 <style scoped>
 .preview-panel {
-  padding: 16px;
+  padding: var(--space-xl);
   border-top: 1px solid var(--border);
 }
 img {
@@ -239,9 +239,9 @@ img {
   place-items: center;
   height: 100%;
   margin: 0;
-  padding: 16px;
+  padding: var(--space-xl);
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   text-align: center;
 }
 </style>

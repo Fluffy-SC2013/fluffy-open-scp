@@ -262,19 +262,20 @@ watch(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .lot-library {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   height: 100%;
   min-height: 0;
-  padding: 8px;
+  padding: var(--space-md);
 }
 .library-note {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 8px;
+  padding: var(--space-md);
   text-align: center;
 }
 .library-toolbar {
@@ -289,7 +290,7 @@ watch(
   color: var(--foreground);
   flex: 1;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   min-height: 27px;
   min-width: 0;
   padding: 0 9px;
@@ -312,10 +313,10 @@ watch(
 }
 .library-error {
   color: var(--danger);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
   overflow-wrap: anywhere;
-  padding: 0 4px;
+  padding: 0 var(--space-xs);
 }
 .library-groups {
   flex: 1;
@@ -334,24 +335,24 @@ watch(
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
-  gap: 6px;
+  gap: var(--space-sm);
   justify-content: space-between;
   min-height: 27px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   width: 100%;
 }
 .library-count {
   background: var(--surface-hover);
   border-radius: 999px;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   padding: 0 7px;
 }
 .library-cards {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: 6px;
 }
@@ -373,7 +374,7 @@ watch(
   color: var(--muted-foreground);
   flex: 1;
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: var(--text-micro);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -381,7 +382,7 @@ watch(
 .lot-card-size {
   color: var(--muted-foreground);
   flex: none;
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
 }
 .lot-apply {
@@ -394,10 +395,10 @@ watch(
   display: inline-flex;
   flex: none;
   font: inherit;
-  font-size: 10px;
+  font-size: var(--text-micro);
   gap: 3px;
   min-height: 22px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
   white-space: nowrap;
 }
 .lot-apply:hover:not(:disabled) {

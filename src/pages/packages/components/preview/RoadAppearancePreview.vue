@@ -150,6 +150,7 @@ watch(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .road-appearance {
   position: relative;
   min-block-size: 260px;
@@ -178,7 +179,7 @@ watch(
   inset-block-start: 8px;
   margin: 0;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   pointer-events: none;
 }
 .sample-ground {
@@ -186,12 +187,12 @@ watch(
   inset-inline: 10px;
   inset-block-end: 8px;
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   color: var(--muted-foreground);
   background: var(--surface-elevated);
   border-radius: var(--radius-sm);
-  padding: 3px 6px;
+  padding: 3px var(--space-sm);
   pointer-events: none;
 }
 </style>

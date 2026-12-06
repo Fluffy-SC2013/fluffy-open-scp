@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { directoryError, directoryErrorKey } from "@/lib/directoryError";
 import { computed, onMounted, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
@@ -102,18 +103,13 @@ async function saveGameDirectory() {
     loading.value = false;
   }
 }
-function messageOf(cause: unknown) {
-  if (cause && typeof cause === "object" && "message" in cause)
-    return String(cause.message);
-  return cause instanceof Error ? cause.message : String(cause);
-}
+const messageOf = directoryErrorKey;
 </script>
 
 <template>
   <section class="settings-page">
     <header class="page-heading">
       <div>
-        <p class="eyebrow">{{ $t("settings.eyebrow") }}</p>
         <FTypography :header="1" spacing="none">{{
           $t("settings.title")
         }}</FTypography
@@ -171,21 +167,21 @@ function messageOf(cause: unknown) {
         {{ $t("settings.saved") }}
       </p>
       <p v-if="addressError" class="error-message" role="alert">
-        {{ addressError }}
+        {{ directoryError(addressError) }}
       </p>
     </article>
-    <article class="settings-card">
-      <div class="section-heading">
+    <details class="settings-card">
+      <summary class="section-heading">
         <FIcon name="FolderOpen" :size="18" aria-label="" />
         <div>
           <FTypography :header="3" spacing="none">{{
-            $t("settings.gameDirectoryTitle")
+            $t("settings.manualGameDirectoryTitle")
           }}</FTypography
           ><FTypography paragraphy type="secondary">{{
             $t("settings.gameDirectoryDescription")
           }}</FTypography>
         </div>
-      </div>
+      </summary>
       <form class="settings-form" @submit.prevent="saveGameDirectory">
         <label for="game-directory">{{
           $t("settings.gameDirectoryLabel")
@@ -239,7 +235,7 @@ function messageOf(cause: unknown) {
           }}</small>
         </div>
       </div>
-    </article>
+    </details>
     <article class="settings-card">
       <div class="section-heading">
         <FIcon name="BookOpen" :size="18" aria-label="" />
@@ -263,14 +259,15 @@ function messageOf(cause: unknown) {
         >
       </div>
     </article>
-    <p v-if="error" class="error-message" role="alert">{{ error }}</p>
+    <p v-if="error" class="error-message" role="alert">{{ directoryError(error) }}</p>
   </section>
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .settings-page {
   display: grid;
-  gap: 24px;
+  gap: var(--space-lg);
   max-width: 820px;
 }
 .page-heading {
@@ -280,8 +277,8 @@ function messageOf(cause: unknown) {
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
   text-transform: uppercase;
@@ -297,19 +294,19 @@ function messageOf(cause: unknown) {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
-  font-size: 12px;
-  gap: 8px;
-  padding: 12px 14px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
+  padding: var(--space-lg) var(--space-lg);
 }
 .settings-card {
   display: grid;
-  gap: 20px;
-  padding: 22px;
+  gap: var(--space-xl);
+  padding: var(--space-lg);
 }
 .section-heading {
   align-items: flex-start;
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .section-heading > svg {
   color: var(--primary);
@@ -318,17 +315,17 @@ function messageOf(cause: unknown) {
 }
 .settings-form {
   border-top: 1px solid var(--border);
-  padding-top: 18px;
+  padding-top: var(--space-xl);
 }
 .settings-form label {
   color: var(--muted-foreground);
   display: block;
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin-bottom: 7px;
 }
 .form-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .form-row input {
   background: var(--surface-elevated);
@@ -337,7 +334,7 @@ function messageOf(cause: unknown) {
   color: var(--foreground);
   font: inherit;
   min-width: 0;
-  padding: 10px 11px;
+  padding: var(--space-md) 11px;
   width: 100%;
 }
 .form-row input:focus-visible {
@@ -350,12 +347,12 @@ function messageOf(cause: unknown) {
   border-radius: var(--radius-sm);
   cursor: pointer;
   display: inline-flex;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: 600;
   gap: 7px;
   justify-content: center;
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: var(--control-height);
+  padding: 0 var(--space-lg);
   text-decoration: none;
   white-space: nowrap;
 }
@@ -375,48 +372,48 @@ function messageOf(cause: unknown) {
 }
 .success-message {
   color: var(--success);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 9px 0 0;
 }
 .warning-message,
 .error-message {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 9px 0 0;
 }
 .candidate-list {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .candidate {
   align-items: center;
   background: var(--surface-elevated);
   border-radius: var(--radius-sm);
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: auto 1fr auto;
-  padding: 10px 12px;
+  padding: var(--space-md) var(--space-lg);
 }
 .candidate span {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .candidate small {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .workspace-status {
   align-items: center;
   background: var(--surface-elevated);
   border-radius: var(--radius-sm);
   display: flex;
-  font-size: 12px;
-  gap: 14px;
+  font-size: var(--text-caption);
+  gap: var(--space-lg);
   justify-content: space-between;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .workspace-status > span {
   color: var(--muted-foreground);
@@ -442,7 +439,7 @@ function messageOf(cause: unknown) {
 }
 .address-list {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -453,9 +450,9 @@ function messageOf(cause: unknown) {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   grid-template-columns: 14px minmax(0, 1fr) auto;
-  padding: 10px 12px;
+  padding: var(--space-md) var(--space-lg);
 }
 .status-dot {
   border-radius: 50%;
@@ -469,15 +466,15 @@ function messageOf(cause: unknown) {
 }
 .address-text {
   display: grid;
-  gap: 2px;
+  gap: var(--space-2xs);
   min-width: 0;
 }
 .address-text strong {
-  font-size: 12.5px;
+  font-size: var(--text-caption);
 }
 .address-text code {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -487,6 +484,6 @@ function messageOf(cause: unknown) {
 }
 .address-text small {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 </style>

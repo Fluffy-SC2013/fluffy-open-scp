@@ -95,6 +95,9 @@ export function useEditorPackages(kind: EditorPackageKind): EditorPackageScope {
           return;
         }
         scope.opened = result.packages.map((p) => ({ package: p }));
+        const firstPath = result.packages[0]?.path;
+        const parent = firstPath?.replace(/[\\/][^\\/]+$/, "");
+        if (parent && /[\\/]SimCityData$/i.test(parent)) scope.directory = parent;
         scope.missing = result.missing;
       } catch {
         if (!disposed && token === generation) scope.failed = true;

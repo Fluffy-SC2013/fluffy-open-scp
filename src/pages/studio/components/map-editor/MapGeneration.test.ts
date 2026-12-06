@@ -211,8 +211,8 @@ describe("map generation authoring", () => {
       expect(wrapper.text()).toContain("输出语言");
       await tab("地图图片").trigger("click");
       expect(wrapper.text()).toContain("地区卡片封面");
-      await tab("依赖与资源").trigger("click");
-      expect(wrapper.text()).toContain("原版来源包");
+      await tab("游戏资源准备").trigger("click");
+      expect(wrapper.text()).toContain("只需选择 SimCityData 文件夹");
       i18n.global.locale.value = "en-US";
       await nextTick();
       await tab("Map size").trigger("click");

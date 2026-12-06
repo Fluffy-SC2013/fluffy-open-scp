@@ -71,30 +71,31 @@ variant="secondary" class="open-city" :title="t('mapResources.openCity')"
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .overview { height: 100%; overflow: auto; padding: clamp(16px, 3vw, 36px); background: var(--background); color: var(--foreground); }
 .back { margin-bottom: 16px; }
-.region { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 22px; background: var(--surface); border: 1px solid var(--border); border-inline-start: 3px solid var(--primary); border-radius: var(--radius-md); }
+.region { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xl); padding: 22px; background: var(--surface); border: 1px solid var(--border); border-inline-start: 3px solid var(--primary); border-radius: var(--radius-md); }
 .region-mark { display: grid; place-items: center; width: 48px; height: 48px; color: var(--primary); background: var(--surface-hover); border-radius: var(--radius-md); }
 .region-name { flex: 1; min-width: 130px; }
-.region-name p, .city-name p { margin: 0 0 3px; color: var(--muted-foreground); font-size: 12px; }
-.region-name h2 { font-size: 26px; font-weight: 650; margin: 0; }
-.region-facts { display: grid; gap: 6px; color: var(--muted-foreground); font-size: 12px; }
-.region-facts span, .city-meta span { display: inline-flex; align-items: baseline; gap: 6px; }
-.city-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 315px), 1fr)); gap: 14px; margin-top: 18px; }
-.city-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; min-width: 0; }
-.city-header, .city-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.city-name h3 { margin: 0; font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
+.region-name p, .city-name p { margin: 0 0 3px; color: var(--muted-foreground); font-size: var(--text-caption); }
+.region-name h2 { font-size: var(--text-title); font-weight: 600; margin: 0; }
+.region-facts { display: grid; gap: var(--space-sm); color: var(--muted-foreground); font-size: var(--text-caption); }
+.region-facts span, .city-meta span { display: inline-flex; align-items: baseline; gap: var(--space-sm); }
+.city-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 315px), 1fr)); gap: var(--space-lg); margin-top: 18px; }
+.city-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-xl); min-width: 0; }
+.city-header, .city-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); }
+.city-name h3 { margin: 0; font-size: var(--text-section); font-weight: 600; overflow-wrap: anywhere; }
 .open-city { flex-shrink: 0; width: 38px; padding: 0; }
-.city-meta { margin: 12px 0; flex-wrap: wrap; font-size: 11px; color: var(--muted-foreground); padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.city-meta { margin: 12px 0; flex-wrap: wrap; font-size: var(--text-caption); color: var(--muted-foreground); padding-bottom: var(--space-lg); border-bottom: 1px solid var(--border); }
 .changed { color: var(--success); }
-h4 { margin: 0 0 10px; color: var(--muted-foreground); font-size: 11px; font-weight: 600; }
+h4 { margin: 0 0 10px; color: var(--muted-foreground); font-size: var(--text-caption); font-weight: 600; }
 .resources { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
-.resource { display: grid; grid-template-columns: minmax(0, 9em) minmax(18px, 1fr) minmax(0, 4em); gap: 8px; align-items: center; font-size: 11px; }
-.label { display: flex; align-items: center; gap: 6px; }
+.resource { display: grid; grid-template-columns: minmax(0, 9em) minmax(18px, 1fr) minmax(0, 4em); gap: var(--space-md); align-items: center; font-size: var(--text-caption); }
+.label { display: flex; align-items: center; gap: var(--space-sm); }
 .label i { width: 6px; height: 6px; border-radius: 50%; }
 .track { height: 4px; background: var(--border-strong); border-radius: 2px; overflow: hidden; }
 .track i { display: block; height: 100%; }
 .number { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
-.layer-change { grid-column: 1 / -1; margin-top: -4px; font-size: 10px; }
+.layer-change { grid-column: 1 / -1; margin-top: -4px; font-size: var(--text-micro); }
 .empty { color: var(--muted-foreground); }
 </style>

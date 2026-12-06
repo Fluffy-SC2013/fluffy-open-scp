@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { directoryError, directoryErrorKey } from "@/lib/directoryError";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -27,18 +28,14 @@ onMounted(async () => {
   try {
     const settings = await tauriApi.settings.get();
     gamePath.value = settings.gameDataPath ?? "";
-    gameOk.value = Boolean(settings.gameDataPath);
+    gameOk.value = Boolean(settings.gameDirectory?.hasPackageMarker && settings.gameDirectory.isDirectory);
     void loadCandidates();
   } catch {
     // 首次启动读取失败按未配置处理
   }
 });
 
-function errorMessage(cause: unknown): string {
-  return cause && typeof cause === "object" && "message" in cause
-    ? String(cause.message)
-    : String(cause);
-}
+const errorMessage = directoryErrorKey;
 
 async function chooseGame() {
   const path = await tauriApi.workspace.pickDirectory(
@@ -48,8 +45,8 @@ async function chooseGame() {
   busy.value = true;
   error.value = "";
   try {
-    await tauriApi.settings.setGameDirectory(path);
-    gamePath.value = path;
+    const saved = await tauriApi.settings.setGameDirectory(path);
+    gamePath.value = saved.gameDataPath ?? path;
     gameOk.value = true;
   } catch (cause) {
     error.value = errorMessage(cause);
@@ -62,8 +59,8 @@ async function useCandidate(path: string) {
   busy.value = true;
   error.value = "";
   try {
-    await tauriApi.settings.setGameDirectory(path);
-    gamePath.value = path;
+    const saved = await tauriApi.settings.setGameDirectory(path);
+    gamePath.value = saved.gameDataPath ?? path;
     gameOk.value = true;
   } catch (cause) {
     error.value = errorMessage(cause);
@@ -95,7 +92,6 @@ async function finish() {
   <section class="onboarding">
     <div class="wizard-card">
       <header class="wizard-head">
-        <p class="eyebrow">{{ $t("onboarding.eyebrow") }}</p>
         <FTypography :header="1" spacing="none">{{
           $t("onboarding.title")
         }}</FTypography>
@@ -148,7 +144,7 @@ async function finish() {
         </div>
 
         <p class="skip-hint">{{ $t("onboarding.skipHint") }}</p>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <p v-if="error" class="error" role="alert">{{ directoryError(error) }}</p>
       </article>
 
       <footer class="wizard-foot">
@@ -163,19 +159,14 @@ async function finish() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .onboarding {
   align-items: center;
-  background:
-    radial-gradient(
-      800px 400px at 70% -10%,
-      color-mix(in srgb, var(--primary) 18%, transparent),
-      transparent
-    ),
-    var(--surface);
+  background: var(--background);
   display: flex;
   justify-content: center;
   min-height: 100vh;
-  padding: 24px;
+  padding: var(--space-2xl);
 }
 .wizard-card {
   background: var(--surface-elevated);
@@ -183,27 +174,27 @@ async function finish() {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
   display: grid;
-  gap: 20px;
+  gap: var(--space-xl);
   max-width: 620px;
-  padding: 32px;
+  padding: var(--space-2xl);
   width: 100%;
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 8px;
 }
 .lead {
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: var(--text-body);
   margin: 8px 0 0;
 }
 .step-rail {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .dot {
   background: var(--border);
@@ -223,7 +214,7 @@ async function finish() {
 }
 .step-count {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin-inline-start: auto;
 }
 .step-card {
@@ -231,33 +222,33 @@ async function finish() {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: grid;
-  gap: 10px;
-  padding: 20px;
+  gap: var(--space-md);
+  padding: var(--space-xl);
 }
 .step-card h2 {
-  font-size: 15px;
+  font-size: var(--text-section);
   margin: 0;
 }
 .step-desc {
   color: var(--muted-foreground);
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .path-row {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .path {
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   flex: 1;
-  font-size: 12px;
+  font-size: var(--text-caption);
   min-height: 32px;
   overflow: hidden;
-  padding: 6px 10px;
+  padding: var(--space-sm) var(--space-md);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -268,8 +259,8 @@ async function finish() {
   align-items: center;
   color: var(--success);
   display: inline-flex;
-  font-size: 11.5px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
 }
 .pick {
   align-items: center;
@@ -280,18 +271,18 @@ async function finish() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12.5px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 32px;
-  padding: 0 14px;
+  padding: 0 var(--space-lg);
 }
 .candidates {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .candidates-label {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.08em;
   margin: 4px 0 0;
   text-transform: uppercase;
@@ -305,10 +296,10 @@ async function finish() {
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   min-height: 32px;
-  padding: 4px 10px;
+  padding: var(--space-xs) var(--space-md);
   text-align: start;
 }
 .candidate:hover:not(:disabled) {
@@ -329,19 +320,19 @@ async function finish() {
 }
 .skip-hint {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
   overflow-wrap: anywhere;
 }
 .wizard-foot {
   align-items: center;
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .spacer {
   flex: 1;
@@ -353,10 +344,10 @@ async function finish() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12.5px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 32px;
-  padding: 0 16px;
+  padding: 0 var(--space-xl);
 }
 .ghost {
   background: transparent;

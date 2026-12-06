@@ -27,6 +27,8 @@ mod map_editor_terrain;
 mod map_ground_routes;
 #[path = "mod_flow_map_sources.rs"]
 pub(crate) mod map_sources;
+#[path = "mod_flow_map_discovery.rs"]
+mod map_discovery;
 #[path = "mod_flow_map_route_smoothing.rs"]
 mod map_route_smoothing;
 #[cfg(test)]
@@ -54,6 +56,8 @@ pub fn ensure_project_layout(root: &Path, mod_type: &str) -> Result<Value, Strin
             "assets/audio",
         ],
         "road" => vec!["assets/roads", "assets/images"],
+        "camera" => vec!["assets/camera"],
+        "picture_filter" => vec!["assets/picture_filter"],
         "map_resources" => vec![],
         "vanilla_variant" => vec!["assets/properties", "assets/textures"],
         "gameplay" => vec!["assets/properties", "assets/tuning", "assets/localization"],
@@ -76,9 +80,18 @@ pub fn dispatch(
     let _guard = FLOW_LOCK.lock().map_err(|_| "Workflow lock failed")?;
     let string = |key: &str| payload[key].as_str().unwrap_or("");
     match action {
+        "filter-project-read" => crate::picture_filter::read(root),
+        "filter-project-discover" => crate::picture_filter::discover(root, map_sources::resolve(None, "SimCity_App.package").ok().as_deref(), &payload),
+        "filter-project-configure" => crate::picture_filter::configure(root, &payload),
+        "filter-project-import" => crate::picture_filter::import(root, &payload),
+        "filter-project-save" => crate::picture_filter::save(root, &payload),
+        "filter-preview-import" => crate::picture_filter::import_preview(root, &payload),
+        "camera-project-read" => crate::city_camera::project::read(root),
+        "camera-project-save" => crate::city_camera::project::save(root, &payload),
         "road-project-read" => crate::road_asset::read_project(root),
         "road-project-save" => crate::road_asset::save_project(root, &payload),
         "map-editor-open" => map_editor::open(root),
+        "map-editor-discover-sources" => map_discovery::discover(&payload),
         "map-editor-save" => map_editor::save(root,&payload),
         "map-editor-preview" => map_editor::preview(root,&payload),
         "map-editor-assets" => map_editor_assets::load(&payload),
@@ -1018,6 +1031,9 @@ pub fn save_node(root: &Path, revision: &str, schema: Schema) -> Result<FlowStat
 }
 
 pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String> {
+    if read_json(&root.join("package.json"))?.get("map_editor").is_some() {
+        map_editor::ensure_build_dimensions(&map_editor::draft(root)?)?;
+    }
     let state = inspect(root)?;
     let im = state
         .im

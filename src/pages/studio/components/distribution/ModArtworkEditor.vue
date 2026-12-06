@@ -79,10 +79,11 @@ const { t } = useI18n();
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .artwork-layout {
   align-items: start;
   display: grid;
-  gap: 18px 24px;
+  gap: var(--space-xl) var(--space-2xl);
   grid-template-columns: minmax(0, 1fr);
 }
 /* The enclosing card is the query container: the avatar moves beside the gallery when wide. */
@@ -94,21 +95,21 @@ const { t } = useI18n();
 .avatar-block {
   align-content: start;
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   justify-items: start;
 }
 /* The gallery block is its own container so its two-column view keys off its width. */
 .gallery-block {
   container-type: inline-size;
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .gallery-heading {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: var(--space-md) var(--space-lg);
   justify-content: space-between;
 }
 .gallery-empty {
@@ -117,8 +118,8 @@ const { t } = useI18n();
   border-radius: var(--radius-md);
   color: var(--muted-foreground);
   display: flex;
-  font-size: 12.5px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   justify-content: center;
   margin: 0;
   min-height: 72px;

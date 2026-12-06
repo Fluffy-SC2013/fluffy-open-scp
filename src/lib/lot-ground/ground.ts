@@ -21,7 +21,7 @@ export interface LotMaterial {
 /** 长度恒为 4；下标即通道，null = 未使用。 */
 export type LotSlots = (LotMaterial | null)[];
 
-export const DEFAULT_MATERIAL_COLOR: Rgb = [140, 140, 140];
+export const DEFAULT_MATERIAL_COLOR: Rgb = [128, 128, 128];
 const UNUSED_SLOT_COLOR: Rgb = [128, 128, 128];
 
 export function maskSizeForLot(

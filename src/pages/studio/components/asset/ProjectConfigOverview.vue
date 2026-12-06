@@ -177,13 +177,14 @@ const advanced = computed(
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .config-overview {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .overview-images {
   display: flex;
-  gap: 20px;
+  gap: var(--space-xl);
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
@@ -196,22 +197,22 @@ const advanced = computed(
   object-fit: contain;
 }
 .overview-images figcaption {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   margin-top: 4px;
 }
 details {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 12px;
+  padding: var(--space-lg);
   min-width: 0;
 }
 summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
   color: var(--foreground);
-  padding: 2px 0;
+  padding: var(--space-2xs) 0;
 }
 summary:focus-visible {
   outline: 2px solid var(--primary);
@@ -223,19 +224,19 @@ details[open] > summary {
 .overview-behavior + .overview-behavior {
   border-top: 1px solid var(--border);
   margin-top: 12px;
-  padding-top: 12px;
+  padding-top: var(--space-lg);
 }
 h3 {
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0 0 10px;
 }
 p {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 pre {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-width: 100%;

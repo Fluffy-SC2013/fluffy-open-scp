@@ -279,6 +279,7 @@ function addToScene(add: () => void) {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .map-sidebar {
   height: 100%;
   min-height: 0;
@@ -292,7 +293,7 @@ function addToScene(add: () => void) {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 8px 12px 16px;
+  padding: var(--space-md) var(--space-lg) var(--space-xl);
 }
 .library > .mapui-hint {
   margin-bottom: 12px;
@@ -301,22 +302,22 @@ function addToScene(add: () => void) {
 .tile-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-md);
 }
 .tile {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-md);
   min-height: 72px;
-  padding: 4px;
+  padding: var(--space-xs);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-elevated);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .tile:hover:not(:disabled) {
@@ -336,6 +337,6 @@ function addToScene(add: () => void) {
 }
 .layer {
   min-height: 30px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 </style>

@@ -164,11 +164,12 @@ function setWidth(event: Event, strip: RoadStrip) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .section {
   height: 100%;
   overflow: auto;
-  padding: 10px;
-  font-size: 12px;
+  padding: var(--space-md);
+  font-size: var(--text-caption);
 }
 header,
 .actions,
@@ -176,7 +177,7 @@ label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 header {
   margin-block-end: 8px;
@@ -200,7 +201,7 @@ label span,
 }
 .strip {
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   padding: 5px;
   inline-size: 96px;
   border-block-start: 2px solid var(--border);
@@ -208,7 +209,7 @@ label span,
 }
 .strip strong {
   cursor: grab;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .forward,
 .backward {

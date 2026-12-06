@@ -35,7 +35,8 @@ watch(() => props.preview, async (preview, _, onCleanup) => {
 </template>
 
 <style scoped>
-.building-card { display: grid; grid-template-columns: 54px minmax(0, 1fr) 16px; align-items: center; gap: 10px; min-height: 70px; width: 100%; padding: 7px 10px 7px 7px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-elevated); color: var(--muted-foreground); text-align: start; transition: background-color 140ms ease, border-color 140ms ease, scale 100ms ease; }
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+.building-card { display: grid; grid-template-columns: 54px minmax(0, 1fr) 16px; align-items: center; gap: var(--space-md); min-height: 70px; width: 100%; padding: 7px var(--space-md) 7px 7px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-elevated); color: var(--muted-foreground); text-align: start; transition: background-color 140ms ease, border-color 140ms ease, scale 100ms ease; }
 .building-card:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
 .building-card[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); border-color: var(--primary); }
 .building-card:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
@@ -43,6 +44,6 @@ watch(() => props.preview, async (preview, _, onCleanup) => {
 .building-card:disabled { opacity: .6; }
 .building-image { display: grid; place-items: center; width: 54px; height: 54px; border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
 img { width: 100%; height: 100%; object-fit: contain; }
-.building-name { font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; color: var(--foreground); }
+.building-name { font-size: var(--text-body); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; color: var(--foreground); }
 @media (prefers-reduced-motion: reduce) { .building-card { transition: none; } }
 </style>

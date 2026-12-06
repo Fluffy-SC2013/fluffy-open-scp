@@ -974,7 +974,7 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   display: grid;
   place-items: center;
   padding: 1rem;
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   color: var(--destruct, #b91c1c);
 }
 .scene-toolbar {
@@ -984,7 +984,7 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
   padding: 3px;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius-sm) + 2px);
@@ -1015,15 +1015,15 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   right: 8px;
   z-index: 2;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .hud-item {
-  padding: 2px 8px;
+  padding: var(--space-2xs) var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--surface) 85%, transparent);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 </style>

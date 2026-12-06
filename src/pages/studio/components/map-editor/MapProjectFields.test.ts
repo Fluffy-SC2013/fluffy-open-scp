@@ -39,9 +39,9 @@ it("accepts a sea floor below the old margin and shifts terrain independently", 
   });
   try {
     const inputs = wrapper.findAll("input[type=number]");
-    const sea = inputs[1]!;
-    const offset = inputs[2]!;
-    const relief = inputs[3]!;
+    const sea = inputs[0]!;
+    const offset = inputs[1]!;
+    const relief = inputs[2]!;
     expect(sea.attributes("min")).toBeUndefined();
     expect(sea.attributes("max")).toBeUndefined();
     expect(wrapper.text()).toContain("地形整体升降");

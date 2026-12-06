@@ -365,6 +365,9 @@ pub(crate) fn build_saved(
     emit(events::started(stage, Value::Null));
     let result = (|| {
         let ticket: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        if read_json(&root.join("package.json"))?.get("map_editor").is_some() {
+            super::map_editor::ensure_buildable(&super::map_editor::draft(root)?)?;
+        }
         let state = super::inspect(root)?;
         if !is_schema(raw)
             || state.manifest["mod_type"] != "map"

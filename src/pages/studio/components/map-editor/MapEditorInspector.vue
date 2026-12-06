@@ -235,6 +235,7 @@ function removeVertex(index: number) {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .map-inspector {
   height: 100%;
   display: flex;
@@ -247,21 +248,21 @@ function removeVertex(index: number) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   flex-shrink: 0;
-  padding: 8px 12px;
+  padding: var(--space-md) var(--space-lg);
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .map-inspector-head strong {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--primary);
 }
 .map-inspector-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 14px;
+  padding: var(--space-lg);
 }
 .map-inspector-body .mapui-card-title {
   cursor: default;
@@ -273,16 +274,16 @@ function removeVertex(index: number) {
   display: grid;
   grid-template-columns: 16px repeat(3, minmax(0, 1fr)) auto;
   align-items: end;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .route-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   flex-wrap: wrap;
 }
 .vertex > span {
-  padding-bottom: 8px;
-  font-size: 11px;
+  padding-bottom: var(--space-md);
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 </style>

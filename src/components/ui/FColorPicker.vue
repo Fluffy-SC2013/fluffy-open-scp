@@ -92,37 +92,37 @@ function commit(value: string) {
 }
 .color-panel {
   display: grid;
-  gap: 8px;
-  padding: 4px;
+  gap: var(--space-md);
+  padding: var(--space-xs);
 }
 .color-native {
   cursor: pointer;
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .color-native input[type="color"] {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  height: 34px;
-  padding: 2px;
+  height: var(--control-height);
+  padding: var(--space-2xs);
   width: 100%;
 }
 .color-hint {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   text-align: center;
 }
 .color-hex {
   align-items: center;
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: 28px 1fr;
 }
 .color-hex span {
   color: var(--subtle-foreground);
-  font-size: 10px;
-  font-weight: 650;
+  font-size: var(--text-micro);
+  font-weight: 600;
 }
 .color-hex input {
   background: var(--surface);
@@ -130,10 +130,10 @@ function commit(value: string) {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   text-transform: lowercase;
   width: 100%;
 }

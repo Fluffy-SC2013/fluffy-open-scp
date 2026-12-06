@@ -34,12 +34,15 @@ mod effect_annotations;
 mod effect_resources;
 mod effect_service;
 mod game_assets;
+mod github_feedback;
 mod game_launch;
+mod game_paths;
 mod internal_dirs;
 mod locale_service;
 mod lot_model_blend;
 mod map_panel;
 mod map_resources;
+mod picture_filter;
 mod media_tools;
 mod mod_flow;
 /// Headless maps use the same saved-project ticket and compiler as Actions.
@@ -174,6 +177,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            app.manage(github_feedback::GithubFeedback::new());
             app.manage(devtool::bridge::DevtoolState::default());
             app.manage(devtool::runtime::CaptureState::default());
             let data_root = internal_dirs::persistent_root(app.handle())?;
@@ -203,6 +207,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             greet,
+            github_feedback::feedback_github_status,
+            github_feedback::feedback_github_start,
+            github_feedback::feedback_github_poll,
+            github_feedback::feedback_github_cancel,
+            github_feedback::feedback_github_disconnect,
+            github_feedback::feedback_github_create_issue,
+            github_feedback::feedback_github_open,
             asset_build_m1::commands::asset_build_m1_build,
             asset_build_m1::commands::asset_build_m1_check_behavior_bins,
             asset_dependencies::sync_asset_dependencies,

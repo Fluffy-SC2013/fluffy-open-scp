@@ -186,7 +186,7 @@ footer {
   gap: 0.7rem;
   flex-wrap: wrap;
   color: var(--muted-foreground);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
 }
 .legend span {
   display: inline-flex;
@@ -204,7 +204,7 @@ svg {
 }
 text {
   fill: var(--muted-foreground);
-  font-size: 8px;
+  font-size: var(--text-micro);
 }
 footer {
   justify-content: space-between;

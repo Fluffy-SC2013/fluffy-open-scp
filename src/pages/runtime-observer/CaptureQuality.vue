@@ -78,10 +78,11 @@ const columns = ["hits", "accepted", "filtered", "dropped", "queued"] as const;
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .quality {
   border: 1px solid var(--border);
-  padding: 8px;
-  font-size: 12px;
+  padding: var(--space-md);
+  font-size: var(--text-caption);
   overflow: auto;
 }
 .quality-warning {
@@ -98,14 +99,14 @@ const columns = ["hits", "accepted", "filtered", "dropped", "queued"] as const;
 dl {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 6px 16px;
+  gap: var(--space-sm) var(--space-xl);
 }
 dd {
   margin: 0;
 }
 th,
 td {
-  padding: 6px 12px;
+  padding: var(--space-sm) var(--space-lg);
   text-align: left;
   border-bottom: 1px solid var(--border);
 }

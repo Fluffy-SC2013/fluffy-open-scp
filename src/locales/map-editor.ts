@@ -1,4 +1,12 @@
+import { mapSourceSetupZh, mapSourceSetupEn } from "./map-source-setup";
 export const mapEditorZh = {
+  sourceSetup: mapSourceSetupZh,
+  unsupportedRegionSize: "当前区域尺寸暂不能打包。请选择 8192 × 8192 或 16384 × 16384 米；5000、3500、32000 等自定义尺寸不受支持。现有草稿仍可保留。",
+  unsupportedCitySize: "当前 CityBox 尺寸暂不能打包。每个 CityBox 必须为 8192 × 8192 米；5000、4096 等其他尺寸尚未支持。请在 CityBox 配置中选择支持的尺寸。",
+  sizeSupportHint: "区域尺寸请选择 8192 × 8192 或 16384 × 16384 米。这里表示整张区域的范围，不是单个城市的大小。",
+  citySizeSupportHint: "CityBox 是进入游戏后实际游玩的城市范围。当前构建仅支持 8192 × 8192 米；请选择预设，不必填写数值。",
+  expandedMapNotice: "当前制作的是实验性扩城地图，需要已支持扩城的游戏运行环境；不能直接作为普通 package 在未配置扩城支持的官方游戏中游玩。",
+
   runtimeContractInvalid: "地图城市数据与运行支持声明不一致，已停止安装。",
   runtimeUnsupported: "目标游戏缺少可验证的扩展地图运行支持，已停止安装，避免城市无法载入。",
   runtimeSizeUnsupported: "目标运行补丁尚未验证此城框尺寸，已停止安装。当前自动适配支持 8192 米正方形城市。",
@@ -52,7 +60,7 @@ export const mapEditorZh = {
   cities: "CityBox",
   entries: "词条",
   images: "地图图片",
-  dependencies: "依赖与资源",
+  dependencies: "游戏资源准备",
   advanced: "高级（JSON）",
   tree: "组件树",
   components: "组件库",
@@ -224,6 +232,13 @@ export const mapEditorZh = {
   },
 };
 export const mapEditorEn = {
+  sourceSetup: mapSourceSetupEn,
+  unsupportedRegionSize: "This region size cannot be packaged yet. Choose 8192 × 8192 or 16384 × 16384 metres. Custom sizes such as 5000, 3500 and 32000 are unsupported. Your draft can be kept.",
+  unsupportedCitySize: "This CityBox size cannot be packaged yet. Each CityBox must be 8192 × 8192 metres. Other sizes, including 5000 and 4096, are unsupported. Select the supported preset in CityBox settings.",
+  sizeSupportHint: "Choose 8192 × 8192 or 16384 × 16384 metres for the whole region. This is not the size of an individual playable city.",
+  citySizeSupportHint: "A CityBox is the playable city area. The current builder supports 8192 × 8192 metres only. Choose the preset instead of entering dimensions.",
+  expandedMapNotice: "This workflow creates experimental expanded maps. Playing them requires an expanded-map runtime; installing a package alone into an unmodified official game is not sufficient.",
+
   runtimeContractInvalid: "City data differs from its runtime requirements; installation stopped.",
   runtimeUnsupported: "The target game has no verifiable expanded-map runtime. Installation stopped to prevent an unloadable city.",
   runtimeSizeUnsupported: "This city size has no verified runtime support. Automatic adaptation currently supports square 8192 m cities.",
@@ -277,7 +292,7 @@ export const mapEditorEn = {
   cities: "CityBox",
   entries: "Labels",
   images: "Map images",
-  dependencies: "Dependencies and assets",
+  dependencies: "Game files",
   advanced: "Advanced (JSON)",
   tree: "Components",
   components: "Component library",

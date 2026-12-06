@@ -104,27 +104,28 @@ const installedAt = computed(() => {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .mod-details {
   min-width: 0;
-  padding: 18px;
+  padding: var(--space-xl);
 }
 h4 {
   margin: 0 0 16px;
-  font-size: 16px;
-  font-weight: 650;
+  font-size: var(--text-section);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 h4 span {
   margin-left: 8px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 400;
 }
 dl {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
-  gap: 10px 14px;
-  font-size: 12px;
+  gap: var(--space-md) var(--space-lg);
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 dt {
@@ -135,25 +136,25 @@ dd {
   overflow-wrap: anywhere;
 }
 code {
-  font-size: 11px;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 .file-heading {
   margin: 20px 0 10px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .file-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .file-list li {
-  padding: 10px;
+  padding: var(--space-md);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--background) 40%, transparent);
   display: grid;
   gap: 5px;
@@ -162,7 +163,7 @@ code {
   display: flex;
   align-items: start;
   gap: 7px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .file-line span {
   flex: 1;
@@ -171,7 +172,7 @@ code {
 }
 small {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .file-line small {
   white-space: nowrap;
@@ -183,7 +184,7 @@ small {
 @media (max-width: 640px) {
   dl {
     grid-template-columns: 1fr;
-    gap: 4px;
+    gap: var(--space-xs);
   }
   dd {
     margin-bottom: 8px;

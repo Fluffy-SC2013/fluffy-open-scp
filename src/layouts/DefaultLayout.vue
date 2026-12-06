@@ -46,7 +46,7 @@ const sidebarClass = computed(() => ({
 }));
 const appShellStyle = computed(() => ({
   "--menu-width": `${app.menuWidth}px`,
-  "--shell-header-height": app.showNavbar ? "56px" : desktop ? "32px" : "0px",
+  "--shell-header-height": app.showNavbar ? "36px" : desktop ? "32px" : "0px",
 }));
 
 function routeTab(): AppTab {
@@ -221,11 +221,6 @@ watch(
           @navigate="closeMobileNavigation"
           @open-external="openExternal"
         />
-        <div class="sidebar-footer">
-          <span class="status-dot" aria-hidden="true" />{{
-            $t("shell.allSystemsOperational")
-          }}
-        </div>
       </aside>
       <main class="page-content">
         <div class="page-tools">
@@ -255,8 +250,7 @@ watch(
           </RouterView>
         </div>
         <footer v-if="!isFullbleed" class="footer">
-          <span>{{ appConfig.name }}</span
-          ><span>{{ $t("shell.footerStatus") }}</span>
+          <span>{{ route.path }}</span><span>{{ appConfig.name }}</span>
         </footer>
       </main>
     </div>
@@ -271,17 +265,15 @@ watch(
 }
 .shell-body {
   display: flex;
-  min-height: calc(100vh - var(--shell-header-height, 56px));
-}
-.no-navbar .shell-body {
-  min-height: 100vh;
+  min-height: calc(100vh - var(--shell-header-height, 36px));
 }
 .sidebar {
+  flex-shrink: 0;
   background: var(--sidebar);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  padding: 14px 10px 12px;
+  padding: var(--space-lg) var(--space-md) var(--space-lg);
   transition:
     width 160ms ease,
     padding 160ms ease;
@@ -297,10 +289,10 @@ watch(
   border-top: 1px solid var(--border);
   color: var(--subtle-foreground);
   display: flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 7px;
   margin-top: 12px;
-  padding: 13px 6px 0;
+  padding: 13px var(--space-sm) 0;
 }
 .status-dot {
   background: var(--success);
@@ -319,23 +311,16 @@ watch(
   flex: none;
 }
 .content-frame {
-  background: radial-gradient(
-    ellipse at 85% 0%,
-    color-mix(in srgb, var(--brand) var(--glass-ambient), transparent),
-    transparent 68%
-  );
+  background: var(--background);
   margin-inline: auto;
   max-width: 100%;
-  padding: 36px clamp(20px, 4vw, 56px) 0;
+  padding: var(--space-lg) var(--space-xl) 0;
   width: 100%;
 }
 /* 沉浸式路由：视口高度锁定在 shell-body，页内自管滚动（文档工作区等） */
 .shell-body.shell-fullbleed {
-  height: calc(100vh - var(--shell-header-height, 56px));
+  height: calc(100vh - var(--shell-header-height, 36px));
   min-height: 0;
-}
-.no-navbar .shell-body.shell-fullbleed {
-  height: 100vh;
 }
 .content-frame.content-fullbleed {
   display: flex;
@@ -353,12 +338,12 @@ watch(
 .footer {
   color: var(--subtle-foreground);
   display: flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   justify-content: space-between;
   margin-inline: auto;
   margin-top: auto;
   max-width: 1180px;
-  padding: 40px clamp(20px, 4vw, 56px) 20px;
+  padding: var(--space-lg) var(--space-xl);
   width: 100%;
 }
 .route-page {
@@ -375,7 +360,7 @@ watch(
 }
 .page-enter-from {
   opacity: 0;
-  transform: translateY(12px);
+  transform: none;
 }
 .page-leave-to {
   opacity: 0;
@@ -383,19 +368,16 @@ watch(
 .drawer-overlay {
   background: oklch(0.1 0.01 260 / 0.45);
   border: 0;
-  inset: var(--shell-header-height, 56px) 0 0;
+  inset: var(--shell-header-height, 36px) 0 0;
   padding: 0;
   position: fixed;
   z-index: 29;
 }
-.no-navbar .drawer-overlay {
-  inset: 0;
-}
 @media (max-width: 720px) {
   .sidebar {
     box-shadow: var(--shadow-md);
-    height: calc(100vh - var(--shell-header-height, 56px));
-    inset: var(--shell-header-height, 56px) auto 0 0;
+    height: calc(100vh - var(--shell-header-height, 36px));
+    inset: var(--shell-header-height, 36px) auto 0 0;
     position: fixed;
     transform: translateX(-102%);
     transition: transform 160ms ease;
@@ -403,21 +385,17 @@ watch(
     z-index: 30;
   }
   .sidebar.sidebar-collapsed {
-    padding: 14px 10px 12px;
+    padding: var(--space-lg) var(--space-md) var(--space-lg);
     width: min(288px, 84vw);
   }
   .sidebar.mobile-open {
     transform: translateX(0);
   }
-  .no-navbar .sidebar {
-    height: 100vh;
-    inset: 0 auto 0 0;
-  }
   .content-frame {
-    padding: 24px 16px 0;
+    padding: var(--space-2xl) var(--space-xl) 0;
   }
   .footer {
-    padding: 32px 16px 18px;
+    padding: var(--space-2xl) var(--space-xl) var(--space-xl);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -432,4 +410,10 @@ watch(
     transform: none;
   }
 }
+/* Filter Develop owns its pane scrolling; other routes keep their current layout. */
+.shell-body:has(.filter-workbench) { height: calc(100dvh - var(--shell-header-height, 36px)); min-height: 0; overflow: hidden; }
+.page-content:has(.filter-workbench) { min-height: 0; overflow: hidden; }
+.content-frame:has(.filter-workbench) { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-bottom: 8px; }
+.route-page:has(.filter-workbench) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.page-content:has(.filter-workbench) > .footer { display: none; }
 </style>

@@ -475,6 +475,7 @@ defineExpose({ save, buildIssue });
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .road-workbench {
   display: flex;
   flex-direction: column;
@@ -487,10 +488,10 @@ defineExpose({ save, buildIssue });
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 7px 10px;
+  gap: var(--space-md);
+  padding: 7px var(--space-md);
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .toolbar span {
   color: var(--muted-foreground);
@@ -505,7 +506,7 @@ input {
   border-radius: 4px;
   color: var(--foreground);
   background: var(--surface-elevated);
-  padding: 4px 8px;
+  padding: var(--space-xs) var(--space-md);
 }
 button:disabled {
   opacity: 0.5;
@@ -521,10 +522,10 @@ button:disabled {
 }
 .inputs {
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   flex-wrap: wrap;
-  padding: 8px 10px;
-  font-size: 11px;
+  padding: var(--space-md) var(--space-md);
+  font-size: var(--text-caption);
   border-bottom: 1px solid var(--border);
 }
 .road-library {
@@ -533,33 +534,33 @@ button:disabled {
 }
 .road-options {
   display: grid;
-  gap: 8px;
-  padding: 10px 10px 4px;
-  font-size: 12px;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-md) var(--space-xs);
+  font-size: var(--text-caption);
 }
 .frontage-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-md);
   min-block-size: 28px;
   cursor: pointer;
 }
 .build-note {
   margin: 8px 10px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .base-recipe {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .draft-hint {
   display: grid;
   place-items: center;
   block-size: 100%;
-  padding: 12px;
+  padding: var(--space-lg);
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   text-align: center;
 }
 .build-note {
@@ -567,6 +568,6 @@ button:disabled {
 }
 .start-draft {
   margin: 8px 10px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 </style>

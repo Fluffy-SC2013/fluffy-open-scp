@@ -6,6 +6,7 @@ import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FDropdown from "@/components/ui/FDropdown.vue";
 import FSelect from "@/components/ui/FSelect.vue";
+import FilterSourceConfiguration from "../filters/FilterSourceConfiguration.vue";
 import ProjectDistributionSettings from "../distribution/ProjectDistributionSettings.vue";
 import { useModProjectsStore } from "@/stores/modProjects";
 import { useToast } from "@/composables/useToast";
@@ -18,6 +19,7 @@ import type { ModProjectGroup, ModProjectView } from "@/api/tauri";
 const props = defineProps<{
   project: ModProjectView;
   groups: ModProjectGroup[];
+  pictureFilter?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -166,6 +168,7 @@ function confirmDelete() {
 
 <template>
   <div class="settings-page">
+    <FilterSourceConfiguration v-if="pictureFilter" :project="project.relPath" />
     <article class="ui-card">
       <header class="ui-card-head">
         <div class="ui-card-title">
@@ -176,7 +179,7 @@ function confirmDelete() {
         </div>
       </header>
 
-      <div class="ui-card-body ui-form-grid">
+      <div class="ui-card-body ui-form-grid metadata-fields">
         <label class="ui-field ui-span-6" :for="nameId">
           <span class="ui-label"
             >{{ $t("studio.projects.form.nameLabel")
@@ -333,10 +336,32 @@ function confirmDelete() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .settings-page {
   display: grid;
-  gap: 16px;
+  gap: var(--space-xl);
   min-width: 0;
+}
+/* Keep every field label beside its control, including on narrow cards. */
+.metadata-fields {
+  align-items: start;
+}
+.metadata-fields > .ui-field {
+  align-content: start;
+  align-items: center;
+  column-gap: var(--space-md, 8px);
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+.metadata-fields .ui-label {
+  align-items: center;
+  align-self: start;
+  display: flex;
+  min-height: var(--control-height, 28px);
+  white-space: nowrap;
+}
+.metadata-fields .ui-field > .ui-hint,
+.metadata-fields .ui-field > .ui-error {
+  grid-column: 2;
 }
 /* Dropdown menu items are teleported to <body>; FDropdown styles their chrome. */
 .menu-item {
@@ -347,8 +372,8 @@ function confirmDelete() {
   cursor: pointer;
   display: flex;
   font: inherit;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-md);
   text-align: start;
   width: 100%;
 }

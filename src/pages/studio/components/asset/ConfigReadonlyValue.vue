@@ -63,20 +63,21 @@ function scalar(value: unknown) {
   }}</span>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .readonly-values {
   margin: 0;
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .readonly-row {
   display: grid;
   grid-template-columns: minmax(90px, 160px) minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-lg);
   padding: 5px 0;
 }
 dt {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 dd {
@@ -84,18 +85,18 @@ dd {
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .readonly-array {
   margin: 0;
-  padding-inline-start: 20px;
+  padding-inline-start: var(--space-xl);
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
 }
 @media (max-width: 650px) {
   .readonly-row {
     grid-template-columns: 1fr;
-    gap: 4px;
+    gap: var(--space-xs);
   }
 }
 </style>

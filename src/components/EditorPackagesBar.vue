@@ -54,7 +54,7 @@ async function choose() {
   padding: 0.5rem 0.75rem;
   border-block-end: 1px solid var(--border);
   color: var(--muted-foreground);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
 }
 .editor-packages-controls {
   display: flex;

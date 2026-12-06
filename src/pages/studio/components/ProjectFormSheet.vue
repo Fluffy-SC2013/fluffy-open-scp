@@ -146,7 +146,7 @@ async function submit() {
         ><FDropdownSelect
           v-model="modType"
           :options="
-            ['map', 'map_resources', 'code', 'assets', 'road', 'gameplay', 'vanilla_variant'].map((value) => ({
+            ['map', 'map_resources', 'code', 'assets', 'road', 'gameplay', 'vanilla_variant', 'camera', 'picture_filter'].map((value) => ({
               value,
               label: value === 'road' ? t('roadAsset.title') : t(`flow.${value}`),
             }))
@@ -226,10 +226,11 @@ async function submit() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .project-form {
   display: grid;
-  gap: 16px;
-  padding: 18px 16px;
+  gap: var(--space-xl);
+  padding: var(--space-xl) var(--space-xl);
 }
 .form-header {
   align-items: center;
@@ -237,7 +238,7 @@ async function submit() {
   justify-content: space-between;
 }
 .form-header strong {
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .close {
   background: transparent;
@@ -253,11 +254,11 @@ async function submit() {
 }
 .field {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .field > span {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -270,10 +271,10 @@ async function submit() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   justify-content: space-between;
   min-height: 32px;
-  padding: 6px 10px;
+  padding: var(--space-sm) var(--space-md);
   width: 100%;
 }
 .field input,
@@ -283,18 +284,18 @@ async function submit() {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 12.5px;
-  min-height: 32px;
-  padding: 6px 10px;
+  font-size: var(--text-caption);
+  min-height: var(--control-height);
+  padding: var(--space-sm) var(--space-md);
   width: 100%;
 }
 .field small {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .status-row {
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .status-option {
   background: var(--surface-elevated);
@@ -304,7 +305,7 @@ async function submit() {
   cursor: pointer;
   flex: 1;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   min-height: 30px;
 }
 .status-option.active {
@@ -313,13 +314,13 @@ async function submit() {
 }
 .error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
   overflow-wrap: anywhere;
 }
 .actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: flex-end;
 }
 .ghost,
@@ -329,10 +330,10 @@ async function submit() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12.5px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 30px;
-  padding: 0 12px;
+  padding: 0 var(--space-lg);
 }
 .ghost {
   background: transparent;

@@ -36,11 +36,12 @@ function drag(event: DragEvent, kind: StripKind) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .library {
   display: grid;
   gap: 5px;
-  padding: 10px;
-  font-size: 12px;
+  padding: var(--space-md);
+  font-size: var(--text-caption);
 }
 strong {
   margin-block-end: 3px;
@@ -49,7 +50,7 @@ button {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   padding: 7px 9px;
   border: 1px solid var(--border);
   background: var(--surface-elevated);

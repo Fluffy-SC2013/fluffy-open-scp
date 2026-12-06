@@ -53,7 +53,7 @@ watch(
   { immediate: true },
 );
 const showCapture = computed(() =>
-  projectKind.value !== undefined && projectKind.value !== "road",
+  projectKind.value !== undefined && !["road", "camera", "picture_filter"].includes(projectKind.value),
 );
 const supportedPowerProject = ref<string>();
 const powerRevision = ref(0);
@@ -237,6 +237,7 @@ watch(
             embedded
             @close="selectTab('code', false)"
             @variant-registered="powerRevision += 1"
+            @settings="selectTab('settings', false)"
           />
         </div>
 
@@ -245,6 +246,8 @@ watch(
             v-if="project.folderPath"
             :project="project.folderPath"
             :road="projectKind === 'road'"
+            :camera="projectKind === 'camera'"
+            :picture-filter="projectKind === 'picture_filter'"
           />
         </section>
 
@@ -252,6 +255,7 @@ watch(
           v-else-if="tab === 'settings'"
           :project="project"
           :groups="store.groups"
+          :picture-filter="projectKind === 'picture_filter'"
           @remove="onRemove"
         />
         <ProjectMapCaptureTab
@@ -271,6 +275,7 @@ watch(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .repo-page {
   /* flex 而非默认 stretch 的 grid：否则 min-height 余量会均分拉高
    * tabs 行，导致下划线/底边远离标签（Actions/Settings 像样式错乱）。 */
@@ -281,14 +286,14 @@ watch(
 }
 .web-hint {
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .back-link {
   align-items: center;
   color: var(--muted-foreground);
   display: inline-flex;
-  font-size: 12.5px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   text-decoration: none;
   width: fit-content;
 }
@@ -298,18 +303,18 @@ watch(
 .repo-header {
   display: grid;
   flex: 0 0 auto;
-  gap: 10px;
-  padding-bottom: 4px;
+  gap: var(--space-md);
+  padding-bottom: var(--space-xs);
 }
 .repo-name-row {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .repo-desc {
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: var(--text-body);
   margin: 0;
   max-width: 720px;
 }
@@ -317,8 +322,8 @@ watch(
 .private-pill {
   border: 1px solid var(--border);
   border-radius: 999px;
-  font-size: 11px;
-  padding: 2px 9px;
+  font-size: var(--text-caption);
+  padding: var(--space-2xs) 9px;
 }
 .status-pill.active {
   background: color-mix(in srgb, var(--primary) 18%, transparent);
@@ -336,7 +341,7 @@ watch(
   border-bottom: 1px solid var(--border);
   display: flex;
   flex: 0 0 auto;
-  gap: 2px;
+  gap: var(--space-2xs);
   margin-top: 14px;
   overflow-x: auto;
 }
@@ -350,10 +355,10 @@ watch(
   display: inline-flex;
   flex: 0 0 auto;
   font: inherit;
-  font-size: 13px;
-  gap: 6px;
+  font-size: var(--text-body);
+  gap: var(--space-sm);
   height: 40px;
-  padding: 0 12px;
+  padding: 0 var(--space-lg);
   white-space: nowrap;
 }
 .repo-tab:hover:not(:disabled) {
@@ -371,7 +376,7 @@ watch(
 }
 .repo-body {
   min-height: 0;
-  padding-top: 18px;
+  padding-top: var(--space-xl);
 }
 .develop-host {
   display: flex;
@@ -399,6 +404,11 @@ watch(
   min-width: 0;
 }
 .actions-host :deep(.actions-panel) {
-  gap: 14px;
+  gap: var(--space-lg);
 }
+/* A filter editor fills the available work area below its project header. */
+.repo-page:has(.filter-workbench) { flex: 1; min-height: 0; overflow: hidden; }
+.repo-body:has(.filter-workbench) { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-top: 8px; }
+.develop-host:has(.filter-workbench) { flex: 1; height: auto; }
+.develop-host :deep(.filter-workbench) { height: auto; }
 </style>

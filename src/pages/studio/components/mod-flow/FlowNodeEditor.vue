@@ -29,20 +29,21 @@ const { t } = useI18n();
   /></FSheet>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .editor-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px;
+  padding: var(--space-xl);
 }
 .editor-heading h2 {
-  font-size: 16px;
+  font-size: var(--text-section);
   margin: 0;
 }
 .editor-heading button {
   height: 26px;
-  padding: 0 8px;
-  font-size: 11px;
+  padding: 0 var(--space-md);
+  font-size: var(--text-caption);
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--surface);

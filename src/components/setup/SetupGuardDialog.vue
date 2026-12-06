@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { directoryError, directoryErrorKey } from "@/lib/directoryError";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
@@ -57,11 +58,7 @@ async function check() {
   }
 }
 
-function errorMessage(cause: unknown): string {
-  return cause && typeof cause === "object" && "message" in cause
-    ? String(cause.message)
-    : String(cause);
-}
+const errorMessage = directoryErrorKey;
 
 async function pickAndSave(key: "game") {
   fixing.value = key;
@@ -121,7 +118,7 @@ async function pickAndSave(key: "game") {
             </button>
           </li>
         </ul>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <p v-if="error" class="error" role="alert">{{ directoryError(error) }}</p>
         <footer class="foot">
           <button class="later" type="button" @click="open = false">
             {{ $t("setupDialog.later") }}
@@ -148,14 +145,14 @@ async function pickAndSave(key: "game") {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
   display: grid;
-  gap: 14px;
+  gap: var(--space-lg);
   max-width: 560px;
   padding: 22px;
   width: min(560px, 92vw);
 }
 .head {
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .icon {
   align-items: center;
@@ -169,16 +166,16 @@ async function pickAndSave(key: "game") {
   width: 38px;
 }
 .head strong {
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .head p {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 4px 0 0;
 }
 .missing-list {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -189,16 +186,16 @@ async function pickAndSave(key: "game") {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   grid-template-columns: 96px minmax(0, 1fr) auto;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
 }
 .label {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .path {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -215,14 +212,14 @@ async function pickAndSave(key: "game") {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   gap: 5px;
   min-height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
 }
 .error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -237,8 +234,8 @@ async function pickAndSave(key: "game") {
   color: var(--muted-foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   min-height: 28px;
-  padding: 0 12px;
+  padding: 0 var(--space-lg);
 }
 </style>

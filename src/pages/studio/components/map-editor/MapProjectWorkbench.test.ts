@@ -111,8 +111,9 @@ const tree = defineComponent({
   template:
     "<button data-package @click=\"$emit('select','package.json')\">package.json</button>",
 });
-function start() {
+function start(sideMeters = initial.draft.sideMeters) {
   let current = clone(initial);
+  current.draft.sideMeters = sideMeters;
   let saves = 0;
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     const request = (
@@ -422,26 +423,26 @@ describe("map project workbench", () => {
         ).request.payload.metadata.author,
       ).toBe("New author");
       await button(wrapper, "地图尺寸").trigger("click");
-      const size = wrapper.findAll(".config-content input[type=number]")[0]!;
-      await size.setValue("4096");
-      await size.trigger("change");
+      const size = wrapper.findAllComponents(FSelect).find(select => select.props("options").some(option => option.value === "16384"))!;
+      size.vm.$emit("update:modelValue", "16384");
+      await nextTick();
       expect(
         wrapper
           .getComponent({ name: "MapPackageProjectForm" })
-          .props("modelValue").cities[0].size,
-      ).toBe(4096);
+          .props("modelValue").sideMeters,
+      ).toBe(16384);
       await button(wrapper, "← 返回场景").trigger("click");
       expect(wrapper.find(".map-sidebar").exists()).toBe(true);
       expect(
         wrapper.findComponent({ name: "MapPackageProjectForm" }).exists(),
       ).toBe(false);
-      expect(wrapper.text()).toContain("4.096 km");
+      expect(wrapper.text()).toContain("16.384 km");
     } finally {
       wrapper.unmount();
     }
   });
   it("selects a CityBox in the viewport and edits its position through the shared inspector", async () => {
-    const wrapper = start();
+    const wrapper = start(16384);
     try {
       await vi.waitFor(() =>
         expect(wrapper.find("[data-map-viewer]").exists()).toBe(true),
@@ -454,8 +455,6 @@ describe("map project workbench", () => {
         wrapper.getComponent({ name: "MapViewer3D" }).props("selectedPlotUid"),
       ).toBe("1026");
       const fields = wrapper.findAll(".map-inspector input[type=number]");
-      await fields[2]!.setValue("2048");
-      await fields[2]!.trigger("change");
       await fields[0]!.setValue("512");
       await fields[0]!.trigger("change");
       await wrapper.get(".map-toolbar .save").trigger("click");
@@ -473,7 +472,7 @@ describe("map project workbench", () => {
             request: { payload: { draft: MapProjectState["draft"] } };
           }
         ).request.payload.draft.cities[0],
-      ).toMatchObject({ size: 2048, x: 512 });
+      ).toMatchObject({ size: 8192, x: 512 });
     } finally {
       wrapper.unmount();
     }
@@ -556,7 +555,7 @@ describe("map project workbench", () => {
       await nextTick();
       expect(sidebar().routes[1]!.vertices).toEqual([[100, 200, -863]]);
       await button(wrapper, "地图尺寸").trigger("click");
-      const sea = wrapper.findAll(".sidebar-body input[type=number]")[1]!;
+      const sea = wrapper.findAll(".sidebar-body input[type=number]")[0]!;
       await sea.setValue("-800");
       await sea.trigger("change");
       expect(sidebar().seaLevel).toBe(-800);

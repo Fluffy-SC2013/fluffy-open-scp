@@ -98,22 +98,22 @@ header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-md);
   margin-block-end: 8px;
 }
 h3 {
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 button {
   display: grid;
   place-items: center;
-  padding: 6px;
+  padding: var(--space-sm);
   border: 1px solid var(--border);
   border-radius: 4px;
   color: var(--foreground);
@@ -128,7 +128,7 @@ button:focus-visible {
   min-height: 0;
 }
 .fullscreen {
-  padding: 20px;
+  padding: var(--space-xl);
   height: 100%;
   display: flex;
   flex-direction: column;

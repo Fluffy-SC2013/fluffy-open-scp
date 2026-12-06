@@ -67,6 +67,7 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .doc-tabs {
   align-items: stretch;
   background: var(--surface);
@@ -104,11 +105,11 @@ const emit = defineEmits<{
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 34px;
   min-width: 0;
-  padding: 0 4px 0 12px;
+  padding: 0 var(--space-xs) 0 var(--space-lg);
   text-align: start;
 }
 /* hover 统一落在整条页签上（标题区/关闭钮同色），活动页签 hover 不变色，
@@ -125,7 +126,7 @@ const emit = defineEmits<{
 }
 .doc-tab.active .tab-main {
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 .tab-title {
   overflow: hidden;
@@ -182,7 +183,7 @@ const emit = defineEmits<{
   align-items: center;
   display: flex;
   flex: none;
-  gap: 6px;
-  padding: 0 10px;
+  gap: var(--space-sm);
+  padding: 0 var(--space-md);
 }
 </style>

@@ -1,0 +1,35 @@
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import { i18n } from "@/locales";
+import MapSourceSetup from "./MapSourceSetup.vue";
+import type { MapRecipe } from "./mapProject";
+vi.mock("@/api", () => ({ isTauri: () => true }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+afterEach(() => { vi.resetAllMocks(); i18n.global.locale.value = "zh-CN"; });
+it("detects automatically, keeps paths in closed advanced settings and names the exact directory", async () => {
+  vi.mocked(invoke).mockResolvedValue({ directory:"D:/Game/SimCityData", sources:{app:"D:/Game/SimCityData/SimCity_App.package"}, shared_sources:{}, missing:[], ready:true });
+  const view = mount(MapSourceSetup, { props:{project:"map", modelValue:{language:"zh-CN",sources:{},shared_sources:{}} as MapRecipe}, global:{plugins:[i18n]} });
+  await flushPromises();
+  expect(invoke).toHaveBeenCalledWith("code_flow",expect.objectContaining({request:expect.objectContaining({action:"map-editor-discover-sources"})}));
+  expect(view.get('[role="status"]').text()).toContain("可以继续");
+  expect((view.get("details").element as HTMLDetailsElement).open).toBe(false);
+  expect(view.text()).toContain("SimCityUserData");
+  expect(view.emitted("update:modelValue")![0]![0]).toMatchObject({sources:{app:"D:/Game/SimCityData/SimCity_App.package"}});
+  i18n.global.locale.value="en-US";await flushPromises();
+  expect(view.get('[role="status"]').text()).toContain("continue editing");
+  view.unmount();
+});
+it("explains missing city files and accepts a folder choice without asking for package paths", async () => {
+  vi.mocked(invoke).mockResolvedValue({directory:"",sources:{},shared_sources:{},missing:["ep1"],ready:false});
+  const view=mount(MapSourceSetup,{props:{project:"map",modelValue:{sources:{},shared_sources:{}} as MapRecipe},global:{plugins:[i18n]}});
+  await flushPromises();expect(view.get("li").text()).toContain("创建城市所需文件");
+  expect(view.emitted("update:modelValue")).toBeUndefined();
+  vi.mocked(open).mockResolvedValue("D:/Game");
+  await view.get(".source-actions button").trigger("click");await flushPromises();
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({directory:true,title:"选择 SimCityData 文件夹"}));
+  expect(invoke).toHaveBeenLastCalledWith("code_flow",expect.objectContaining({request:expect.objectContaining({payload:expect.objectContaining({directory:"D:/Game"})})}));
+  view.unmount();
+});

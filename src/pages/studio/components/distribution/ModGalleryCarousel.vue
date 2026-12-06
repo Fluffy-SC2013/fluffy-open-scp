@@ -187,29 +187,30 @@ function caption(language: string, value: string) {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* Stacked by default; the owning gallery block is the query container. */
 .gallery {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 @container (min-width: 820px) {
   .gallery {
-    gap: 8px 18px;
+    gap: var(--space-md) var(--space-xl);
     grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
   }
 }
 .gallery-main {
   align-content: start;
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .gallery-navigation {
   align-items: center;
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
   grid-template-columns: 30px minmax(0, 1fr) 30px;
 }
 .gallery-stage {
@@ -242,7 +243,7 @@ function caption(language: string, value: string) {
   color: var(--muted-foreground);
   cursor: pointer;
   display: grid;
-  height: 34px;
+  height: var(--control-height);
   padding: 0;
   place-items: center;
   width: 30px;
@@ -265,7 +266,7 @@ function caption(language: string, value: string) {
 }
 .gallery-position {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   margin: 0;
   text-align: center;
@@ -276,13 +277,13 @@ function caption(language: string, value: string) {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .gallery-thumbnails {
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   overflow-x: auto;
   padding: 3px;
 }
@@ -293,9 +294,9 @@ function caption(language: string, value: string) {
   color: var(--muted-foreground);
   cursor: pointer;
   flex: 0 0 56px;
-  font-size: 11px;
-  height: 38px;
-  padding: 2px;
+  font-size: var(--text-caption);
+  height: var(--control-height);
+  padding: var(--space-2xs);
 }
 .gallery-thumbnails button[aria-current="true"] {
   border-color: var(--primary);
@@ -310,12 +311,12 @@ function caption(language: string, value: string) {
 }
 .gallery-side label {
   display: grid;
-  font-size: 12px;
+  font-size: var(--text-caption);
   gap: 5px;
 }
 .gallery-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-md);
 }
 </style>
