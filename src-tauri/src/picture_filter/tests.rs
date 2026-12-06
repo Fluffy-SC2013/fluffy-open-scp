@@ -369,6 +369,32 @@ fn picture_filter_revisions_paths_and_schema_validation_fail_closed() {
             .contains("filter_source_changed")
     );
 }
+
+#[test]
+fn picture_filter_legacy_snapshot_upgrades_before_actions_ticket() {
+    let f = Fixture::new();
+    let saved = f.saved();
+    let mut doc: Document = serde_json::from_value(saved["document"].clone()).unwrap();
+    let source = source::open(&f.0, &doc.source).unwrap();
+    let entries = source.entries().iter().filter(|e| e.id != GAME_MENU)
+        .map(|e| OverlayEntry::new(e.id, source.read(e).unwrap())).collect::<Vec<_>>();
+    let bytes = write_uncompressed_overlay(&entries).unwrap();
+    doc.source.revision = digest(&bytes);
+    doc.source.bundle = format!("assets/picture_filter/source-{}.package", doc.source.revision);
+    fs::write(f.0.join(&doc.source.bundle), bytes).unwrap();
+    save(&f.0, &json!({"documentRevision":saved["documentRevision"],"document":doc})).unwrap();
+    let ticket = project_schema(&f.0).unwrap().unwrap();
+    let upgraded: Document = serde_json::from_str(&ticket).unwrap();
+    assert_eq!(serde_json::to_value(&upgraded.entries).unwrap(), serde_json::to_value(&doc.entries).unwrap());
+    assert_eq!(upgraded.original_names, doc.original_names);
+    assert_eq!(upgraded.id, doc.id);
+    let source = source::open(&f.0, &upgraded.source).unwrap();
+    assert!(source.entry(GAME_MENU).is_some());
+    for entry in entries { assert_eq!(resource(&source, entry.id).unwrap(), entry.data); }
+    assert_eq!(project_schema(&f.0).unwrap().unwrap(), ticket);
+    let (tx, _) = std::sync::mpsc::channel();
+    build(&f.0, &ticket, tx).unwrap();
+}
 #[test]
 fn picture_filter_multiple_entries_are_stable_portable_and_preserve_unmodified_luts() {
     let f = Fixture::new();

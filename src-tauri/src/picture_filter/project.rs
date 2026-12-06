@@ -169,8 +169,14 @@ pub fn project_schema(root: &Path) -> Result<Option<String>, String> {
         return Ok(None);
     }
     project(root)?;
-    let raw = raw(root)?.ok_or("filter_save_required")?;
-    let doc = parse(&raw)?;
+    let mut raw = raw(root)?.ok_or("filter_save_required")?;
+    let mut doc = parse(&raw)?;
+    if let Some(upgraded) = source::upgrade(root, &doc.source)? {
+        doc.source = upgraded;
+        save(root, &json!({"documentRevision":digest(&raw),"document":doc}))?;
+        raw = self::raw(root)?.ok_or("filter_save_required")?;
+        doc = parse(&raw)?;
+    }
     source::open(root, &doc.source)?;
     String::from_utf8(raw).map(Some).map_err(|e| e.to_string())
 }

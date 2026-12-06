@@ -214,3 +214,34 @@ pub fn open(root: &Path, source: &Source) -> Result<Package, String> {
     }
     Ok(p)
 }
+
+/// Extend legacy snapshots without reimporting CLUTs or changing authored data.
+pub fn upgrade(root: &Path, source: &Source) -> Result<Option<Source>, String> {
+    let package = open(root, source)?;
+    if package.entry(GAME_MENU).is_some() {
+        return Ok(None);
+    }
+    let paths = source.paths.as_ref().ok_or("filter_source_missing")?;
+    let directory = Path::new(&paths.app_path).parent().ok_or("filter_source_missing")?;
+    let panel = directory.join("openscp-panel-runtime-v1.package");
+    let game = directory.join("SimCity_Game.package");
+    let game = Package::open(if panel.is_file() { &panel } else { &game })
+        .map_err(|_| "filter_source_missing:SimCity_Game.package")?;
+    let menu = resource(&game, GAME_MENU)?;
+    menu_keys(std::str::from_utf8(&menu).map_err(|_| "filter_menu_invalid")?)?;
+    let mut entries = package.entries().iter().map(|entry| {
+        package.read(entry).map(|data| OverlayEntry::new(entry.id, data)).map_err(|e| e.to_string())
+    }).collect::<Result<Vec<_>, _>>()?;
+    entries.push(OverlayEntry::new(GAME_MENU, menu));
+    let bytes = write_uncompressed_overlay(&entries).map_err(|e| e.to_string())?;
+    let mut updated = source.clone();
+    updated.revision = digest(&bytes);
+    updated.bundle = format!("assets/picture_filter/source-{}.package", updated.revision);
+    let path = safe_path(root, &updated.bundle)?;
+    if path.exists() {
+        if fs::read(&path).map_err(|e| e.to_string())? != bytes { return Err("filter_source_changed".into()); }
+    } else {
+        crate::atomic_fs::write_atomic(&path, &bytes, false).map_err(|e| e.to_string())?;
+    }
+    Ok(Some(updated))
+}
