@@ -277,12 +277,22 @@ fn validate(d: &Draft) -> Result<(), String> {
     Ok(())
 }
 pub(super) fn ensure_buildable(draft: &Draft) -> Result<(), String> {
+    ensure_build_dimensions(draft)?;
     validate(draft)?;
     if draft.generation.mode == "empty" { return Err("mapEditor.terrainRequired".into()); }
     if !draft.routes.iter().any(|r| r.kind == "highway" && r.vertices.len() >= 2) {
         return Err("mapEditor.highwayRequired".into());
     }
     if draft.cities.is_empty() { return Err("mapEditor.cityRequired".into()); }
+    Ok(())
+}
+pub(super) fn ensure_build_dimensions(draft: &Draft) -> Result<(), String> {
+    if ![8192., 16384.].contains(&draft.side_meters) {
+        return Err("mapEditor.unsupportedRegionSize".into());
+    }
+    if draft.cities.iter().any(|city| city.extent() != (8192.,8192.)) {
+        return Err("mapEditor.unsupportedCitySize".into());
+    }
     Ok(())
 }
 /// Documents saved before an explicit base centred their relief on the sea level.
@@ -752,6 +762,23 @@ pub(super) fn import_height(root: &Path, payload: &Value) -> Result<Value, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn community_guidance_rejects_unsupported_sizes_before_bootstrap() {
+        let mut draft = defaults(523);
+        for side in [5000.,3500.,32000.] {
+            draft.side_meters = side;
+            assert_eq!(ensure_build_dimensions(&draft).unwrap_err(),"mapEditor.unsupportedRegionSize");
+        }
+        draft.side_meters = 8192.;
+        for side in [5000.,4096.,3500.] {
+            draft.cities[0].size = side;
+            assert_eq!(ensure_build_dimensions(&draft).unwrap_err(),"mapEditor.unsupportedCitySize");
+        }
+        draft.cities[0].size = 8192.;
+        for side in [8192.,16384.] { draft.side_meters=side; ensure_build_dimensions(&draft).unwrap(); }
+        draft.cities[0].width=Some(5000.);
+        assert_eq!(ensure_build_dimensions(&draft).unwrap_err(),"mapEditor.unsupportedCitySize");
+    }
     fn project() -> std::path::PathBuf {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let root = crate::test_scratch::scratch_base().join(format!(

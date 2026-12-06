@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { directoryError, directoryErrorKey } from "@/lib/directoryError";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -27,18 +28,14 @@ onMounted(async () => {
   try {
     const settings = await tauriApi.settings.get();
     gamePath.value = settings.gameDataPath ?? "";
-    gameOk.value = Boolean(settings.gameDataPath);
+    gameOk.value = Boolean(settings.gameDirectory?.hasPackageMarker && settings.gameDirectory.isDirectory);
     void loadCandidates();
   } catch {
     // 首次启动读取失败按未配置处理
   }
 });
 
-function errorMessage(cause: unknown): string {
-  return cause && typeof cause === "object" && "message" in cause
-    ? String(cause.message)
-    : String(cause);
-}
+const errorMessage = directoryErrorKey;
 
 async function chooseGame() {
   const path = await tauriApi.workspace.pickDirectory(
@@ -48,8 +45,8 @@ async function chooseGame() {
   busy.value = true;
   error.value = "";
   try {
-    await tauriApi.settings.setGameDirectory(path);
-    gamePath.value = path;
+    const saved = await tauriApi.settings.setGameDirectory(path);
+    gamePath.value = saved.gameDataPath ?? path;
     gameOk.value = true;
   } catch (cause) {
     error.value = errorMessage(cause);
@@ -62,8 +59,8 @@ async function useCandidate(path: string) {
   busy.value = true;
   error.value = "";
   try {
-    await tauriApi.settings.setGameDirectory(path);
-    gamePath.value = path;
+    const saved = await tauriApi.settings.setGameDirectory(path);
+    gamePath.value = saved.gameDataPath ?? path;
     gameOk.value = true;
   } catch (cause) {
     error.value = errorMessage(cause);
@@ -147,7 +144,7 @@ async function finish() {
         </div>
 
         <p class="skip-hint">{{ $t("onboarding.skipHint") }}</p>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <p v-if="error" class="error" role="alert">{{ directoryError(error) }}</p>
       </article>
 
       <footer class="wizard-foot">

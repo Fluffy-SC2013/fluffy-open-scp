@@ -384,7 +384,7 @@ export const rasterZh = {
     "已加载包中未找到可解码的 Lot 地表图集。请打开 SimCity_Graphics.package；自定义图集还需打开对应依赖包。",
   nativePackages:
     "浏览器模式无法访问游戏内存资源。请在桌面应用中打开 Package。",
-  noPackages: "尚未加载资源包，请在本页选择游戏数据目录。",
+  noPackages: "尚未加载资源包，请在本页选择SimCityData 文件夹。",
 };
 export const rasterEn = {
   decalLayers: {

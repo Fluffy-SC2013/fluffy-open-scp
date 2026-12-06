@@ -71,7 +71,7 @@ export const useGamePackagesStore = defineStore("gamePackages", () => {
     try {
       folders.value = await source.listGameTree(path);
     } catch {
-      toast.error("无法读取游戏目录");
+      toast.error(i18n.global.t("directories.invalidData"));
     } finally {
       loadingFolders.value = false;
     }

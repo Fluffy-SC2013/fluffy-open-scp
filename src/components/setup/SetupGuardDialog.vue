@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { directoryError, directoryErrorKey } from "@/lib/directoryError";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
@@ -57,11 +58,7 @@ async function check() {
   }
 }
 
-function errorMessage(cause: unknown): string {
-  return cause && typeof cause === "object" && "message" in cause
-    ? String(cause.message)
-    : String(cause);
-}
+const errorMessage = directoryErrorKey;
 
 async function pickAndSave(key: "game") {
   fixing.value = key;
@@ -121,7 +118,7 @@ async function pickAndSave(key: "game") {
             </button>
           </li>
         </ul>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <p v-if="error" class="error" role="alert">{{ directoryError(error) }}</p>
         <footer class="foot">
           <button class="later" type="button" @click="open = false">
             {{ $t("setupDialog.later") }}

@@ -391,10 +391,10 @@ describe("native SCMOD management card", () => {
     expect(mocks.installFile).not.toHaveBeenCalled();
     await row
       .findAll("button")
-      .find((button) => button.text() === "选择存档目录")!
+      .find((button) => button.text() === i18n.global.t("distribution.chooseSaveDirectory"))!
       .trigger("click");
     await flushPromises();
-    expect(mocks.pick).toHaveBeenCalledWith("选择存档目录");
+    expect(mocks.pick).toHaveBeenCalledWith(i18n.global.t("distribution.chooseSaveDirectory"));
     expect(
       (row.get(".candidate-save input").element as HTMLInputElement).value,
     ).toBe("D:/Documents/SimCity/Games");

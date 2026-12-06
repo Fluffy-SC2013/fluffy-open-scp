@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { directoryError, directoryErrorKey } from "@/lib/directoryError";
 import { computed, onMounted, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
@@ -102,11 +103,7 @@ async function saveGameDirectory() {
     loading.value = false;
   }
 }
-function messageOf(cause: unknown) {
-  if (cause && typeof cause === "object" && "message" in cause)
-    return String(cause.message);
-  return cause instanceof Error ? cause.message : String(cause);
-}
+const messageOf = directoryErrorKey;
 </script>
 
 <template>
@@ -170,21 +167,21 @@ function messageOf(cause: unknown) {
         {{ $t("settings.saved") }}
       </p>
       <p v-if="addressError" class="error-message" role="alert">
-        {{ addressError }}
+        {{ directoryError(addressError) }}
       </p>
     </article>
-    <article class="settings-card">
-      <div class="section-heading">
+    <details class="settings-card">
+      <summary class="section-heading">
         <FIcon name="FolderOpen" :size="18" aria-label="" />
         <div>
           <FTypography :header="3" spacing="none">{{
-            $t("settings.gameDirectoryTitle")
+            $t("settings.manualGameDirectoryTitle")
           }}</FTypography
           ><FTypography paragraphy type="secondary">{{
             $t("settings.gameDirectoryDescription")
           }}</FTypography>
         </div>
-      </div>
+      </summary>
       <form class="settings-form" @submit.prevent="saveGameDirectory">
         <label for="game-directory">{{
           $t("settings.gameDirectoryLabel")
@@ -238,7 +235,7 @@ function messageOf(cause: unknown) {
           }}</small>
         </div>
       </div>
-    </article>
+    </details>
     <article class="settings-card">
       <div class="section-heading">
         <FIcon name="BookOpen" :size="18" aria-label="" />
@@ -262,7 +259,7 @@ function messageOf(cause: unknown) {
         >
       </div>
     </article>
-    <p v-if="error" class="error-message" role="alert">{{ error }}</p>
+    <p v-if="error" class="error-message" role="alert">{{ directoryError(error) }}</p>
   </section>
 </template>
 

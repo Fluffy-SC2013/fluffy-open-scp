@@ -11,6 +11,7 @@ import type { GenerationPreviews } from "./mapGeneration";
 import MapProjectOverview from "./MapProjectOverview.vue";
 import MapImagesPanel from "./MapImagesPanel.vue";
 import MapProjectFields from "./MapProjectFields.vue";
+import { mapSizeIssue } from "./mapBuildLimits";
 import {
   configTabs,
   type ConfigTab,
@@ -95,6 +96,7 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
         role="tabpanel"
         :aria-label="t(configTabs.find((item) => item.id === tab)!.labelKey)"
       >
+        <p v-if="mapSizeIssue(draft)" role="alert" class="mapui-hint">{{ t(mapSizeIssue(draft)!) }}</p>
         <template v-if="tab === 'overview'"
           ><p class="mapui-hint">{{ t("mapEditor.draftHint") }}</p>
           <MapProjectOverview
@@ -176,6 +178,7 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
               v-model:recipe="recipe"
               v-model:city="city"
               :section="tab"
+              :project="project"
               :disabled="busy"
               @choose-source="(group, key) => emit('chooseSource', group, key)"
             /> </template
