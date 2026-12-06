@@ -11,6 +11,7 @@ publish = false
 extensions = ["openscp-sdk/distribution", "openscp-sdk/protocol", "openscp-sdk/save", "openscp-sdk/save-editor", "openscp-sdk/launch"]
 
 extension-api = ["openscp-sdk/extensions"]
+extension-host = ["extension-api", "openscp-sdk/extension-host"]
 
 [dependencies]
 openscp-sdk = { path = "../.." }

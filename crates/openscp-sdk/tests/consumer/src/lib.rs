@@ -135,3 +135,45 @@ fn community_cli_uses_only_the_sdk_public_extension_contract() {
     assert_eq!(plan.args[0], context.task_dir.into_os_string());
     assert_eq!(plan.env["TMP"], plan.env["TEMP"]);
 }
+
+#[cfg(all(test, feature = "extension-host"))]
+#[test]
+fn sdk_consumer_executes_its_own_native_test_listing_with_host_authorization() {
+    use openscp_sdk::{
+        extension_host::{Host, Outcome},
+        extensions::Context,
+    };
+    use std::sync::atomic::AtomicBool;
+    let program = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let bytes = format!(
+        r#"{{"manifestVersion":1,"id":"consumer.host","name":"Host","version":"1.0.0","commands":[{{"id":"list","title":"List","exec":{{"program":"{program}","args":["--list"]}}}}]}}"#
+    );
+    let root = std::path::PathBuf::from(std::env::var_os("TMP").expect("project TMP"));
+    let task = root.join(format!(
+        "extension-host-consumer-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let context = Context {
+        extension_dir: std::env::current_dir().unwrap(),
+        project_dir: None,
+        task_dir: task,
+    };
+    let host = Host::default();
+    let prepared = host.prepare(bytes.as_bytes(), "list", &context).unwrap();
+    let report = host.execute(
+        prepared,
+        |review| review.command_id == "list",
+        &AtomicBool::new(false),
+    );
+    assert_eq!(report.outcome, Outcome::Succeeded, "{:?}", report.failures);
+    assert_eq!(report.exit_code, Some(0));
+    assert!(report.stdout.complete);
+}

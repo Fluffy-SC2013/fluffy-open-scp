@@ -32,10 +32,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - name: Prepare project-local scratch
+        run: python -c "import os,pathlib; p=pathlib.Path.cwd() / 'tmp' / 'sdk-ci'; p.mkdir(parents=True,exist_ok=True); f=open(os.environ['GITHUB_ENV'],'a',encoding='utf-8'); f.write('TMP='+str(p)+'\nTEMP='+str(p)+'\n'); f.close()"
       - run: python scripts/check_native_sdk.py
       - run: cargo fmt -p openscp-sdk --check
       - run: cargo fmt -p openscp-extension --check
       - run: cargo clippy --locked -p openscp-extension --all-targets -- -D warnings
+      - run: cargo fmt -p openscp-extension-host --check
+      - run: cargo clippy --locked -p openscp-extension-host --all-targets --features test-fixtures -- -D warnings
+      - run: cargo doc --locked -p openscp-extension-host --no-deps
+        env:
+          RUSTDOCFLAGS: '-D warnings'
       - run: cargo doc --locked -p openscp-extension --no-deps
         env:
           RUSTDOCFLAGS: '-D warnings'
@@ -47,4 +54,10 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo test --locked -p sc-launch --target i686-pc-windows-msvc
       - if: runner.os == 'Windows'
-        run: cargo test --manifest-path crates/openscp-sdk/tests/consumer/Cargo.toml --features extensions,extension-api --target i686-pc-windows-msvc
+        run: |
+          New-Item -ItemType Directory -Force tmp/extension-host-ci | Out-Null
+          $env:TMP = (Resolve-Path tmp/extension-host-ci).Path
+          $env:TEMP = $env:TMP
+          cargo test --locked -p openscp-extension-host --features test-fixtures --target i686-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path crates/openscp-sdk/tests/consumer/Cargo.toml --features extensions,extension-api,extension-host --target i686-pc-windows-msvc

@@ -98,7 +98,11 @@ pub fn plan_exec(
         .result_file
         .as_ref()
         .map(|s| context.task_dir.join(s));
-    let mut env = BTreeMap::from([("TMP".into(), temp.clone()), ("TEMP".into(), temp)]);
+    let mut env = BTreeMap::from([
+        ("TMP".into(), temp.clone()),
+        ("TEMP".into(), temp.clone()),
+        ("TMPDIR".into(), temp),
+    ]);
     if let Some(path) = &result_file {
         env.insert("OPENSCP_RESULT_FILE".into(), path.as_os_str().to_owned());
     }

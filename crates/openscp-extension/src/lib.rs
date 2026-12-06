@@ -6,10 +6,12 @@
 
 mod manifest;
 mod plan;
+mod result;
 mod unique;
 
 pub use manifest::{Availability, Command, Entry, Exec, Manifest, Text};
 pub use plan::{Context, ExecPlan, plan_exec};
+pub use result::{Artifact, Diagnostic, MAX_RESULT_BYTES, Severity, TaskResult};
 
 /// Authoring schema shared with non-Rust tools.
 pub const MANIFEST_SCHEMA: &str = include_str!("../schema/manifest-v1.schema.json");
@@ -19,6 +21,9 @@ pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 /// Stable diagnostic codes, with original details retained for inspection.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Invalid tool-produced result document.
+    #[error("extension.invalid_result: {0}")]
+    InvalidResult(String),
     /// Input or collection exceeds the contract's bounds.
     #[error("extension.limit_exceeded")]
     LimitExceeded,
@@ -43,6 +48,7 @@ impl Error {
     /// Stable machine-readable classification, independent of details.
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::InvalidResult(_) => "extension.invalid_result",
             Self::LimitExceeded => "extension.limit_exceeded",
             Self::InvalidManifest(_) => "extension.invalid_manifest",
             Self::UnsupportedManifest(_) => "extension.unsupported_manifest",

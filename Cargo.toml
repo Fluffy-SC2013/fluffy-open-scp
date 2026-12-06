@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/openscp-extension",
+    "crates/openscp-extension-host",
     "crates/scmod-install",
     "crates/sc-launch",
     "crates/sc-save",

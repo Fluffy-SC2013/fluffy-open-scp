@@ -255,3 +255,22 @@ fn schema_is_valid_json_with_versioned_cli_contract() {
         false
     );
 }
+
+#[test]
+fn structured_results_are_bounded_and_never_accept_ambiguous_or_escaping_artifacts() {
+    use openscp_extension::{MAX_RESULT_BYTES, TaskResult};
+    let r=TaskResult::parse(br#"{"artifacts":[{"path":"output/mod.package"}],"diagnostics":[{"severity":"warning","message":"source"}]}"#).unwrap();
+    assert_eq!(r.artifacts[0].path, "output/mod.package");
+    for bytes in [
+        br#"{"summary":"a","summary":"b"}"#.as_slice(),
+        br#"{"artifacts":[{"path":"../escape"}]}"#,
+        br#"{"artifacts":[{"path":"C:/escape"}]}"#,
+        br#"{"diagnostics":[{"severity":"unknown","message":"invalid"}]}"#,
+    ] {
+        assert!(TaskResult::parse(bytes).is_err());
+    }
+    assert!(matches!(
+        TaskResult::parse(&vec![b' '; MAX_RESULT_BYTES + 1]),
+        Err(Error::LimitExceeded)
+    ));
+}

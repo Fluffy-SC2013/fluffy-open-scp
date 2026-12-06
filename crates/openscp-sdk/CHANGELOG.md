@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in `extension-host` facade for authorized CLI execution, process-tree timeout/cancellation, bounded logs and task-local artifact verification. No application UI or MCP/RPC adapter is included.
+
 - Add optional `extensions` facade: bounded community manifests, locale labels, capability compatibility and explicit CLI execution plans. No process execution or MCP/RPC adapter is provided in this increment.
 
 ## 0.3.2 — 2026-12-06

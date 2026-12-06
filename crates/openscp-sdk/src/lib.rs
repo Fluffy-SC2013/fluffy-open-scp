@@ -14,6 +14,8 @@
 mod error;
 #[cfg(feature = "extensions")]
 pub use openscp_extension as extensions;
+#[cfg(feature = "extension-host")]
+pub use openscp_extension_host as extension_host;
 #[cfg(feature = "package")]
 pub mod resource;
 pub use error::{Error, Result};
