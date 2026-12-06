@@ -32,3 +32,17 @@ it("does not save after load failure and retains edits when a concurrent save is
   vi.mocked(command).mockResolvedValueOnce(saved()).mockRejectedValueOnce({message:'camera_project_changed'});
   const view=editor();await flushPromises();view.getComponent(CameraCurveEditor).vm.$emit('update:modelValue','90 100 200');await flushPromises();expect(await view.vm.save()).toBe(false);expect(view.getComponent(CameraCurveEditor).props('modelValue')).toBe('90 100 200');expect(view.text()).toContain(i18n.global.t('studio.camera.projectChanged'));view.unmount();
 });
+it("places project actions, resource controls and camera save in one toolbar without changing save behavior",async()=>{
+  vi.mocked(command).mockResolvedValueOnce(saved()).mockResolvedValueOnce(saved('doc-2'));
+  const view=mount(CameraWorkbench,{props:{project:'Camera'},slots:{'project-actions':'<button class="project-build">Build fixture</button>'},global:{plugins:[i18n,createPinia()],stubs:{CityCameraPreview:true,FSelect:true}}});
+  try {
+    await flushPromises();
+    const toolbar=view.get('.camera-toolbar');
+    expect(toolbar.find('.project-build').exists()).toBe(true);
+    expect(toolbar.find('.editor-packages-compact').exists()).toBe(true);
+    expect(view.get('.page-heading').find('button').exists()).toBe(false);
+    const saveButton=toolbar.findAll('button').find(button=>button.text()===i18n.global.t('common.save'))!;
+    await saveButton.trigger('click');await flushPromises();
+    expect(vi.mocked(command).mock.calls.at(-1)?.[1]).toMatchObject({request:{project:'Camera',action:'camera-project-save'}});
+  } finally {view.unmount();}
+});

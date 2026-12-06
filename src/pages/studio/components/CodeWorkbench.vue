@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { createReusableTemplate } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FTypography from "@/components/extensions/FTypography.vue";
@@ -133,6 +134,7 @@ const standardModKind = computed(() => capabilities.value.kind);
  * 入队后可关闭工作台；进度进消息栏 + OpenSCP Actions。
  * Flow 项目仍使用独立的构建/部署按钮。
  */
+const [DefineProjectActions, ProjectActions] = createReusableTemplate({ name: "ProjectActions" });
 const buildBusy = ref(false);
 const filterReady = ref(true);
 const filterWorkbench = ref<InstanceType<typeof FilterWorkbench> | null>(null);
@@ -517,11 +519,7 @@ watch(
 
 <template>
   <section class="code-page" :class="{ embedded, 'filter-editor': isFilterProject }">
-    <header class="page-heading" :class="{ compact: embedded }">
-      <div v-if="!embedded">
-        <FTypography :header="1" spacing="none">{{ project.name }}</FTypography>
-        <p v-if="tree" class="root-path">{{ tree.rootPath }}</p>
-      </div>
+    <DefineProjectActions>
       <div class="heading-actions">
         <span v-if="projectManifest.origin" class="tree-stats">{{ t(projectManifest.origin === 'openscp' ? 'flow.standard' : 'flow.community') }}</span>
         <button
@@ -569,6 +567,13 @@ watch(
           <FIcon name="X" :size="14" aria-label="" />
         </button>
       </div>
+    </DefineProjectActions>
+    <header v-if="!isCameraProject || !embedded" class="page-heading" :class="{ compact: embedded }">
+      <div v-if="!embedded">
+        <FTypography :header="1" spacing="none">{{ project.name }}</FTypography>
+        <p v-if="tree" class="root-path">{{ tree.rootPath }}</p>
+      </div>
+      <ProjectActions v-if="!isCameraProject" />
     </header>
 
     <p v-if="!embedded" class="code-hint">{{ $t(engineEnabled ? 'flow.fileHint' : 'studio.code.hint') }}</p>
@@ -605,7 +610,9 @@ watch(
 
     <FilterWorkbench v-else-if="isFilterProject" ref="filterWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" @settings="emit('settings')" @ready="filterReady = $event" />
 
-    <CameraWorkbench v-else-if="isCameraProject" ref="cameraWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" />
+    <CameraWorkbench v-else-if="isCameraProject" ref="cameraWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host">
+      <template #project-actions><ProjectActions /></template>
+    </CameraWorkbench>
 
     <RoadAssetWorkbench
       v-else-if="isRoadProject"

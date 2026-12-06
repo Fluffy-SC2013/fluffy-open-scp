@@ -1,15 +1,18 @@
 import { createPinia } from "pinia";
-import { flushPromises, shallowMount } from "@vue/test-utils";
-import { expect, it, vi } from "vitest";
+import { config, flushPromises, shallowMount } from "@vue/test-utils";
+import { afterAll, expect, it, vi } from "vitest";
 import { tauriApi } from "@/api";
 import { i18n } from "@/locales";
 import CodeWorkbench from "./CodeWorkbench.vue";
 import ModAssetWorkbench from "./asset/ModAssetWorkbench.vue";
+const previousStubs = config.global.stubs;
+config.global.stubs = { ...previousStubs, DefineProjectActions: false, ProjectActions: false, "ProjectActions.define": false, "ProjectActions.reuse": false };
+afterAll(() => { config.global.stubs = previousStubs; });
 
 const camera = vi.hoisted(() => ({ save: vi.fn() }));
 const filter = vi.hoisted(() => ({ save: vi.fn() }));
 vi.mock("./filters/FilterWorkbench.vue", async () => { const {defineComponent} = await import("vue"); return {default:defineComponent({name:"FilterWorkbench",props:{project:String},setup(_, {expose}){expose({save:filter.save});return()=>null;}})}; });
-vi.mock("./camera/CameraWorkbench.vue", async () => { const {defineComponent} = await import("vue"); return {default:defineComponent({name:"CameraWorkbench",props:{project:String},setup(_, {expose}){expose({save:camera.save});return()=>null;}})}; });
+vi.mock("./camera/CameraWorkbench.vue", async () => { const {defineComponent} = await import("vue"); return {default:defineComponent({name:"CameraWorkbench",inheritAttrs:false,props:{project:String},setup(_, {expose,slots}){expose({save:camera.save});return()=>slots['project-actions']?.();}})}; });
 
 vi.mock("@/api", async (load) => {
   const api = await load<typeof import("@/api")>();

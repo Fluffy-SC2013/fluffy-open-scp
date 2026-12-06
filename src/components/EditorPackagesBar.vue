@@ -3,7 +3,7 @@ import { useI18n } from "vue-i18n";
 import { open } from "@tauri-apps/plugin-dialog";
 import FButton from "@/components/ui/FButton.vue";
 import type { EditorPackageScope } from "@/composables/useEditorPackages";
-const props = defineProps<{ scope: EditorPackageScope }>();
+const props = defineProps<{ scope: EditorPackageScope; compact?: boolean }>();
 const { t } = useI18n();
 async function choose() {
   const path = await open({
@@ -16,6 +16,7 @@ async function choose() {
 <template>
   <section
     class="editor-packages"
+    :class="{ 'editor-packages-compact': compact }"
     :aria-label="t('editorPackages.title')"
     :aria-busy="scope.loading"
   >
@@ -68,6 +69,24 @@ async function choose() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.editor-packages-compact {
+  padding: 0;
+  border-block-end: 0;
+  min-inline-size: 0;
+}
+.editor-packages-compact .editor-packages-controls {
+  gap: var(--space-md);
+  flex-wrap: nowrap;
+}
+.editor-packages-compact .editor-packages-path {
+  min-inline-size: 0;
+  flex: 1 1 80px;
+}
+.editor-packages-compact button,
+.editor-packages-compact [role="status"] { white-space: nowrap; }
+@media (max-width: 600px) {
+  .editor-packages-compact .editor-packages-controls { flex-wrap: wrap; }
 }
 p {
   margin: 0.4rem 0 0;
