@@ -44,6 +44,7 @@ function setup() {
 }
 it("validates required names, identifies unsaved changes, reports failures and only confirms a successful save", async () => {
   const wrapper = setup();
+  expect(wrapper.get(".settings-page").element.firstElementChild?.tagName.toLowerCase()).toBe("project-distribution-settings-stub");
   const save = () =>
     wrapper.findAll("button").find((b) => b.text() === "保存项目设置")!;
   expect(save().attributes("disabled")).toBeDefined();

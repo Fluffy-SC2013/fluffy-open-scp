@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import FIcon from "@/components/extensions/FIcon.vue";
@@ -14,13 +14,14 @@ import ProjectRepoSettingsTab from "../components/project-detail/ProjectRepoSett
 import ProjectAssetCaptureTab from "../components/project-detail/ProjectAssetCaptureTab.vue";
 import ProjectMapCaptureTab from "../components/project-detail/ProjectMapCaptureTab.vue";
 import { projectCapabilities, projectCaptureAvailable } from "@/lib/studio/projectCapabilities";
+import ProjectWorkflowOverview from "../components/project-detail/ProjectWorkflowOverview.vue";
 
 /**
  * 项目详情页（GitHub repo 形态）：
  * Code / Issues(灰) / Develop / Actions / Settings。
  * Develop = 原全屏 Code 工作台；编辑/删除迁入 Settings。
  */
-type RepoTab = "code" | "issues" | "develop" | "actions" | "settings" | "capture";
+type RepoTab = "overview" | "code" | "issues" | "develop" | "actions" | "settings" | "capture";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -32,7 +33,8 @@ const project = computed(
   () => store.projects.find((entry) => entry.id === projectId.value) ?? null,
 );
 
-const tab = ref<RepoTab>("code");
+const tab = ref<RepoTab>("overview");
+const tabsId = useId();
 const projectKind = ref<string>();
 watch(
   () => project.value?.folderExists ? project.value.relPath : undefined,
@@ -76,6 +78,7 @@ watch(
 );
 
 const tabs = computed(() => [
+  { id: "overview" as const, label: t("studioWorkflow.overview"), icon: "ListChecks", disabled: false },
   { id: "code" as const, label: t("studio.repo.tabCode"), icon: "CodeXml", disabled: false },
   {
     id: "issues" as const,
@@ -85,19 +88,19 @@ const tabs = computed(() => [
   },
   {
     id: "develop" as const,
-    label: t("studio.repo.tabDevelop"),
+    label: t("studioWorkflow.develop"),
     icon: "Hammer",
     disabled: !(project.value?.folderExists ?? false),
   },
   {
     id: "actions" as const,
-    label: t("studio.repo.tabActions"),
+    label: t("studioWorkflow.actions"),
     icon: "Activity",
     disabled: !(project.value?.folderPath ?? false),
   },
   {
     id: "settings" as const,
-    label: t("studio.repo.tabSettings"),
+    label: t("studioWorkflow.settings"),
     icon: "Settings",
     disabled: false,
   },
@@ -108,6 +111,23 @@ const tabs = computed(() => [
     disabled: !(project.value?.folderExists ?? false),
   },
 ].filter((item) => item.id !== "capture" || showCapture.value));
+const primaryTabs = computed(() => tabs.value.filter(item => ["overview", "develop", "actions", "settings"].includes(item.id)));
+const advancedTabs = computed(() => tabs.value.filter(item => !["overview", "develop", "actions", "settings"].includes(item.id)));
+const advancedActive = computed(() => advancedTabs.value.some(item => item.id === tab.value));
+
+function moveTab(event: KeyboardEvent) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const nav = event.currentTarget as HTMLElement;
+  const buttons = [...nav.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')];
+  const current = buttons.indexOf(event.target as HTMLButtonElement);
+  if (current < 0 || !buttons.length) return;
+  event.preventDefault();
+  const index = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+    : (current + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+  const next = buttons[index]!;
+  selectTab(next.dataset.tab as RepoTab, false);
+  next.focus();
+}
 
 function statusLabel(status: string): string {
   const key = `studio.dashboard.status.${status}`;
@@ -119,13 +139,14 @@ function selectTab(next: RepoTab, disabled: boolean) {
   if (disabled) return;
   tab.value = next;
   void router.replace({
-    query: { ...route.query, tab: next === "code" ? undefined : next },
+    query: { ...route.query, tab: next === "overview" ? undefined : next },
   });
 }
 
 function syncTabFromQuery() {
-  const raw = String(route.query.tab ?? "code");
+  const raw = String(route.query.tab ?? "overview");
   const allowed: RepoTab[] = [
+    "overview",
     "code",
     "issues",
     "develop",
@@ -203,13 +224,18 @@ watch(
         class="repo-tabs"
         role="tablist"
         :aria-label="$t('studio.repo.tabsLabel')"
+        @keydown="moveTab"
       >
         <button
-          v-for="item in tabs"
+          v-for="(item, index) in primaryTabs"
           :key="item.id"
           class="repo-tab"
           type="button"
           role="tab"
+          :id="`${tabsId}-${item.id}`"
+          :data-tab="item.id"
+          :aria-controls="`${tabsId}-panel`"
+          :tabindex="tab === item.id || (!primaryTabs.some(entry => entry.id === tab) && index === 0) ? 0 : -1"
           :aria-selected="tab === item.id"
           :aria-disabled="item.disabled || undefined"
           :disabled="item.disabled"
@@ -220,10 +246,31 @@ watch(
           {{ item.label }}
         </button>
       </nav>
+      <details class="advanced-tools" :open="advancedActive">
+        <summary>{{ t('studioWorkflow.advanced') }}</summary>
+        <p>{{ t('studioWorkflow.advancedHint') }}</p>
+        <nav class="repo-tabs advanced-tabs" role="tablist" :aria-label="t('studioWorkflow.advanced')" @keydown="moveTab">
+          <button
+            v-for="(item, index) in advancedTabs" :key="item.id"
+            :id="`${tabsId}-${item.id}`" :data-tab="item.id"
+            type="button" class="repo-tab" role="tab" :aria-selected="tab === item.id"
+            :aria-controls="`${tabsId}-panel`"
+            :tabindex="tab === item.id || (!advancedActive && index === 0) ? 0 : -1"
+            :disabled="item.disabled" :aria-disabled="item.disabled || undefined"
+            :class="{ active: tab === item.id, disabled: item.disabled }"
+            @click="selectTab(item.id, item.disabled)">
+            <FIcon :name="item.icon" :size="13" aria-label="" />{{ item.label }}
+          </button>
+        </nav>
+      </details>
 
-      <div class="repo-body">
+      <div :id="`${tabsId}-panel`" class="repo-body" role="tabpanel" :aria-labelledby="`${tabsId}-${tab}`">
+        <ProjectWorkflowOverview
+          v-if="tab === 'overview'" :project="project" :kind="projectKind"
+          @navigate="selectTab($event, false)"
+        />
         <ProjectRepoCodeTab
-          v-if="tab === 'code'"
+          v-else-if="tab === 'code'"
           :project="project"
           :group-name="store.groupName(project.groupId)"
         />
@@ -236,7 +283,7 @@ watch(
             :key="project.id"
             :project="project"
             embedded
-            @close="selectTab('code', false)"
+            @close="selectTab('overview', false)"
             @variant-registered="powerRevision += 1"
             @settings="selectTab('settings', false)"
           />
@@ -276,13 +323,15 @@ watch(
 </template>
 
 <style scoped>
-/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+/* Hallmark · pre-emit critique: P5 H4 E4 S5 R5 V4
+ * genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .repo-page {
   /* flex 而非默认 stretch 的 grid：否则 min-height 余量会均分拉高
    * tabs 行，导致下划线/底边远离标签（Actions/Settings 像样式错乱）。 */
   display: flex;
   flex-direction: column;
   gap: 0;
+  min-inline-size: 0;
   min-height: calc(100vh - 120px);
 }
 .web-hint {
@@ -313,6 +362,7 @@ watch(
   flex-wrap: wrap;
   gap: var(--space-md);
 }
+.repo-name-row :deep(h1) { min-inline-size: 0; overflow-wrap: anywhere; }
 .repo-desc {
   color: var(--muted-foreground);
   font-size: var(--text-body);
@@ -343,8 +393,8 @@ watch(
   display: flex;
   flex: 0 0 auto;
   gap: var(--space-2xs);
-  margin-top: 14px;
-  overflow-x: auto;
+  margin-top: var(--space-lg);
+  flex-wrap: wrap;
 }
 .repo-tab {
   align-items: center;
@@ -358,13 +408,19 @@ watch(
   font: inherit;
   font-size: var(--text-body);
   gap: var(--space-sm);
-  height: 40px;
+  height: var(--tab-height);
   padding: 0 var(--space-lg);
   white-space: nowrap;
 }
+.advanced-tools { padding-block: var(--space-sm); font-size: var(--text-caption); }
+.advanced-tools summary { cursor: pointer; color: var(--muted-foreground); padding-block: var(--space-xs); }
+.advanced-tools p { margin-block: var(--space-sm); color: var(--muted-foreground); }
+.advanced-tabs { margin-top: 0; }
 .repo-tab:hover:not(:disabled) {
   color: var(--foreground);
 }
+.repo-tab:active:not(:disabled) { background: var(--surface-hover); }
+.advanced-tools summary:active { color: var(--foreground); }
 .repo-tab.active {
   border-bottom-color: var(--primary);
   color: var(--foreground);

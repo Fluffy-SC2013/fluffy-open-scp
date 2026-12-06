@@ -1,3 +1,4 @@
+import { studioWorkflowZh, studioWorkflowEn } from "./studio-workflow";
 import { studioSetupZh, studioSetupEn } from "./studio-setup";
 import { filterStudioZh, filterStudioEn } from "./picture-filter";
 import { directoriesZh, directoriesEn } from "./directories";
@@ -26,6 +27,7 @@ import { spawnerPanelZh, spawnerPanelEn } from './spawner-panel';
 
 const messages = {
   "zh-CN": {
+    studioWorkflow: studioWorkflowZh,
     studioSetup: studioSetupZh,
     filterStudio: filterStudioZh,
     directories: directoriesZh,
@@ -2954,6 +2956,7 @@ const messages = {
     },
   },
   "en-US": {
+    studioWorkflow: studioWorkflowEn,
     studioSetup: studioSetupEn,
     filterStudio: filterStudioEn,
     directories: directoriesEn,
