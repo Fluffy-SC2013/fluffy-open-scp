@@ -1,5 +1,10 @@
 # SDK 安装实例进程隔离 — 2026-12-06
 
+发布更新：sc-launch 0.1.3、sc-protocol 0.1.1、openscp-sdk 0.3.1 已于2026-12-06
+发布到crates.io。纯registry消费者x64/i686各7项及Dawn正式依赖23项测试通过，下载包
+校验和与发布源码已核对，见[发布回执](releases/native-sdk-0.3.1.json)。Dawn锁文件已恢复
+正式registry依赖；当前运行包尚未替换。下文“尚未发布”等为实现阶段的历史状态。
+
 用户场景：正版运行时，不能因此禁止另一个安装目录卸载Mod。
 
 根因有两层：Dawn写入入口使用全局tasklist/SimCity前缀检测；已发布SDK的CIM读取
