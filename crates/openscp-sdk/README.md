@@ -130,3 +130,20 @@ and rollback retain the same semantics for known and future classifications.
 
 A consumer migration to 0.3 is needed once. Afterwards newly authored Mod types
 using this existing native/save contract do not require recompiling that consumer.
+
+## Identity-scoped local saves (0.3.3, unreleased)
+
+Enable `save-context` and use `openscp_sdk::save_context` when multiple game
+instances share a Games root. See [the integration contract](../../docs/sdk-save-identity-context-20261206.md).
+`Instance::resolve` returns `Resolved`, `Unknown`, `Ambiguous` or `Conflict`.
+Only a resolved `Context` can scan regions, preview a city, construct its launch
+plan, or prepare a save import/update. No unresolved result merges identities.
+
+Hosts supply a verified group binding for the selected executable, game-data root,
+Games root and launch user ID. Configuration evidence includes the exact source
+digest; a changed source invalidates existing contexts. The SDK does not yet decode
+native account configuration or infer which account owns a hexadecimal directory.
+An explicit binding scopes local inspection; it is not proof that a running game
+uses that binding. Re-resolve when the host's active-account/session evidence changes.
+An explicit browsing binding alone cannot create a city launch plan; verified
+configuration or observed game-access evidence is required for that operation.

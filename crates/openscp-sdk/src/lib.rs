@@ -12,6 +12,8 @@
 //! ```
 
 mod error;
+#[cfg(feature = "save-context")]
+pub mod save_context;
 #[cfg(feature = "extensions")]
 pub use openscp_extension as extensions;
 #[cfg(feature = "extension-host")]

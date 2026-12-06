@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add opt-in `save-context`: installation/launch-identity-bound local save resolution,
+  explicit unknown/ambiguous/conflict results, scoped catalogs/previews/launch plans,
+  and group-scoped SCMOD import/update plans. Verified configuration hashes are
+  rechecked before access/commit; no executable-name or numeric-user-ID folder guesses.
+
 - Add opt-in `extension-host` facade for authorized CLI execution, process-tree timeout/cancellation, bounded logs and task-local artifact verification. No application UI or MCP/RPC adapter is included.
 
 - Add optional `extensions` facade: bounded community manifests, locale labels, capability compatibility and explicit CLI execution plans. No process execution or MCP/RPC adapter is provided in this increment.
