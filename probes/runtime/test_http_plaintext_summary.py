@@ -4,6 +4,17 @@ from http_plaintext_summary import HttpSummary
 
 
 class SummaryTests(unittest.TestCase):
+    def test_playlog_marker_and_footer_across_chunks(self):
+        body = b'\xa5' * 16 + bytes(range(40)) + b'\x5a' * 16
+        parser = HttpSummary()
+        wire = b'PUT /simcity/box/1/delta/session/2 HTTP/1.1\r\nContent-Length: 72\r\n\r\n' + body
+        rows = []
+        for value in wire:
+            rows += parser.feed(bytes([value]))
+        parser.end()
+        self.assertEqual(rows[0]['body_kind'], 'playlog-marker')
+        self.assertTrue(rows[0]['playlog_end_marker'])
+
     def test_repeated_unused_headers_are_ignored(self):
         parser = HttpSummary()
         rows = parser.feed(b'GET /simcity/box/42 HTTP/1.1\r\nX-Test: one\r\nX-Test: two\r\n\r\n')

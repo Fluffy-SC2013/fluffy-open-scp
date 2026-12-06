@@ -562,6 +562,31 @@ socket 别名收到 HTTP 200 和 8 字节正文，SHA-256 为
 同目录 `visit-return-markers.jsonl`。下一份模拟端夹具应包含 session PUT、文本回执、
 增量下载以及 exit 成功／拒绝，之后用原始负载和身份关联确定生成与权限规则。
 
+#### Play-log 封装与上传确认的静态约束
+
+旧开发版 `GB/cEcoGame/LogStart.c:55–100` 先写 16 字节 `A5`，在该位置之后可选 gzip，
+内部依次写 u32 版本（该构建为24）、脚本 ID、脚本版本、模拟 tick、add-on 数量、
+ID 数组及版本数组。`LogFinish.c:55–76` 先结束压缩流，再往原始流写 16 字节 `5A`。
+因此上传体即使不是以 gzip 开头，也可能带压缩日志，不能整体交给 gzip 解码器。
+`SP/DecompressStream.c` 仅在当前流位置有 gzip 签名时解压，否则按原始流处理。
+
+`ApplyDeltaToStateInternal.c:209–250` 校验起始标记，读版本11–24与头部，版本大于16
+时读取两组 add-on 数组。`DecodeActionHeader.c` 要求最高两位为1，action ID 是高字节
+低6位且小于47，data1/data2各有内联值、-1哨兵及后续大端i32扩展。动作没有统一长度，
+必须按 action 和版本消费字段，不能跳过未知动作后继续猜边界。其 server-delta 动作在
+此构建读32位 stamp，不能套到已观察含64位 stamp 的零售v4增量。
+
+旧上传路径 `cDeltaManager/cDeltaUploadTask/Process.c` 状态8计算MD5、状态9调用
+`AddBoxDelta`，成功通知后写本地chunk状态，`DeltaUploadFinished.c` 还要求 UID、deltaId
+及当前任务状态均匹配。`cUploadDataTransaction/HandleResult__2.c` 没有消费正文。这条
+静态链不能解释正式版 `delta/session` 的数字回执，仍需定位同构建消费者。
+
+观察器已加 play-log 首尾标记识别，5项解析器测试和3项适配器测试通过。正式版40秒短测
+未发生session上传，只读到两条完整HTTP消息，停止时两个方向不完整。已卸载且游戏正常，
+本轮没有获得新的play-log格式实证。输出文件为
+`tmp/retail-http-session-20261206/playlog-marker-check.jsonl`，SHA-256为
+`83fcb9f3d28268aea0b3beb0942e99f1b4f7711617eaea59afd035f27f88cbe5`。
+
 ### 正式版区域切换与拜访观察窗口
 
 用户计划在区域与自己城市之间切换并拜访另一城市。对既有 PID 32816 被动观察 150 秒，

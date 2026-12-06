@@ -151,6 +151,7 @@ class HttpSummary:
         self.digest = hashlib.sha256()
         self.body_size = self.trailer_bytes = 0
         self.prefix = bytearray()
+        self.suffix = bytearray()
 
     def _body(self, data):
         self.body_size += len(data)
@@ -158,13 +159,18 @@ class HttpSummary:
             raise ValueError('body limit')
         self.digest.update(data)
         self.prefix.extend(data[:max(0, 16 - len(self.prefix))])
+        self.suffix = (self.suffix + data)[-16:]
 
     def _finish(self):
         prefix = bytes(self.prefix)
         kind = 'gzip' if prefix.startswith(b'\x1f\x8b') else 'opaque'
         if prefix == b'\x69' * 16:
             kind = 'delta-marker'
+        if prefix == b'\xa5' * 16:
+            kind = 'playlog-marker'
         row = dict(self.pending, body_bytes=self.body_size, sha256=self.digest.hexdigest(), body_kind=kind)
+        if kind == 'playlog-marker':
+            row['playlog_end_marker'] = bytes(self.suffix) == b'\x5a' * 16
         if self.response and self.include_small_scalar and self.body_size == 8:
             row['scalar_u64_be'] = int.from_bytes(prefix, 'big')
             row['scalar_u64_le'] = int.from_bytes(prefix, 'little')
