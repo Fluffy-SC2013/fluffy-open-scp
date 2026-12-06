@@ -1,6 +1,5 @@
 export const studioWorkflowZh = {
   overview: "概览", develop: "编辑", actions: "构建", settings: "发布与安装",
-  advanced: "高级工具", advancedHint: "源文件、运行日志与底层诊断；现有项目的高级配置保持有效。",
   title: "接下来做什么", refresh: "刷新状态", loading: "正在读取项目状态…",
   savedOnly: "这里显示已保存项目的构建与分发状态；编辑器中尚未保存的修改不包含在内。",
   unavailable: "项目文件夹不可用，请在项目设置中检查位置。",
@@ -26,7 +25,6 @@ export const studioWorkflowZh = {
 };
 export const studioWorkflowEn = {
   overview: "Overview", develop: "Edit", actions: "Build", settings: "Publish & install",
-  advanced: "Advanced tools", advancedHint: "Source files, runtime logs and diagnostics. Existing advanced project settings remain effective.",
   title: "What to do next", refresh: "Refresh status", loading: "Reading project status…",
   savedOnly: "These build and distribution states describe the saved project. Unsaved editor changes are not included.",
   unavailable: "The project folder is unavailable. Check its location in project settings.",

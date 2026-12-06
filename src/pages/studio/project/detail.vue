@@ -111,9 +111,6 @@ const tabs = computed(() => [
     disabled: !(project.value?.folderExists ?? false),
   },
 ].filter((item) => item.id !== "capture" || showCapture.value));
-const primaryTabs = computed(() => tabs.value.filter(item => ["overview", "develop", "actions", "settings"].includes(item.id)));
-const advancedTabs = computed(() => tabs.value.filter(item => !["overview", "develop", "actions", "settings"].includes(item.id)));
-const advancedActive = computed(() => advancedTabs.value.some(item => item.id === tab.value));
 
 function moveTab(event: KeyboardEvent) {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -227,7 +224,7 @@ watch(
         @keydown="moveTab"
       >
         <button
-          v-for="(item, index) in primaryTabs"
+          v-for="item in tabs"
           :key="item.id"
           class="repo-tab"
           type="button"
@@ -235,7 +232,7 @@ watch(
           :id="`${tabsId}-${item.id}`"
           :data-tab="item.id"
           :aria-controls="`${tabsId}-panel`"
-          :tabindex="tab === item.id || (!primaryTabs.some(entry => entry.id === tab) && index === 0) ? 0 : -1"
+          :tabindex="tab === item.id ? 0 : -1"
           :aria-selected="tab === item.id"
           :aria-disabled="item.disabled || undefined"
           :disabled="item.disabled"
@@ -246,23 +243,6 @@ watch(
           {{ item.label }}
         </button>
       </nav>
-      <details class="advanced-tools" :open="advancedActive">
-        <summary>{{ t('studioWorkflow.advanced') }}</summary>
-        <p>{{ t('studioWorkflow.advancedHint') }}</p>
-        <nav class="repo-tabs advanced-tabs" role="tablist" :aria-label="t('studioWorkflow.advanced')" @keydown="moveTab">
-          <button
-            v-for="(item, index) in advancedTabs" :key="item.id"
-            :id="`${tabsId}-${item.id}`" :data-tab="item.id"
-            type="button" class="repo-tab" role="tab" :aria-selected="tab === item.id"
-            :aria-controls="`${tabsId}-panel`"
-            :tabindex="tab === item.id || (!advancedActive && index === 0) ? 0 : -1"
-            :disabled="item.disabled" :aria-disabled="item.disabled || undefined"
-            :class="{ active: tab === item.id, disabled: item.disabled }"
-            @click="selectTab(item.id, item.disabled)">
-            <FIcon :name="item.icon" :size="13" aria-label="" />{{ item.label }}
-          </button>
-        </nav>
-      </details>
 
       <div :id="`${tabsId}-panel`" class="repo-body" role="tabpanel" :aria-labelledby="`${tabsId}-${tab}`">
         <ProjectWorkflowOverview
@@ -412,15 +392,10 @@ watch(
   padding: 0 var(--space-lg);
   white-space: nowrap;
 }
-.advanced-tools { padding-block: var(--space-sm); font-size: var(--text-caption); }
-.advanced-tools summary { cursor: pointer; color: var(--muted-foreground); padding-block: var(--space-xs); }
-.advanced-tools p { margin-block: var(--space-sm); color: var(--muted-foreground); }
-.advanced-tabs { margin-top: 0; }
 .repo-tab:hover:not(:disabled) {
   color: var(--foreground);
 }
 .repo-tab:active:not(:disabled) { background: var(--surface-hover); }
-.advanced-tools summary:active { color: var(--foreground); }
 .repo-tab.active {
   border-bottom-color: var(--primary);
   color: var(--foreground);
