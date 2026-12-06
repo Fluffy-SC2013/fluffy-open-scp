@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
+import { Switch } from "@/components/ui/switch";
 import { useI18n } from "vue-i18n";
 import LotPatternGrid from "@/components/raster/LotPatternGrid.vue";
 import {
@@ -35,6 +36,17 @@ const used = computed(() =>
 );
 const full = computed(() => firstFreeSlot(props.slots) < 0);
 const activeMaterial = computed(() => props.slots[props.active] ?? null);
+const tintDraft = ref<Record<number, [number, number, number]>>({});
+const tintModes = ref<Record<number, boolean>>({});
+const tintEnabled = computed(() => tintModes.value[props.active] ?? (activeMaterial.value?.color.some(value => value !== 128) ?? false));
+function toggleTint(enabled: boolean) {
+  const material = activeMaterial.value;
+  if (!material) return;
+  tintModes.value[props.active] = enabled;
+  if (!enabled) tintDraft.value[props.active] = [...material.color];
+  patch(props.active, { ...material, color: enabled
+    ? [...(tintDraft.value[props.active] ?? [140, 140, 140])] : [128, 128, 128] });
+}
 const editable = computed(() => !props.disabled && !props.locked);
 const activePainted = computed(() => props.painted?.(props.active) === true);
 
@@ -63,6 +75,7 @@ function patch(slot: number, next: LotMaterial | null) {
 function add() {
   const slot = firstFreeSlot(props.slots);
   if (slot < 0) return;
+  tintModes.value[slot] = false;
   const pattern = activeMaterial.value?.pattern ?? 0;
   patch(slot, { pattern, color: [...DEFAULT_MATERIAL_COLOR] });
   emit("update:active", slot);
@@ -82,6 +95,7 @@ function setPattern(pattern: number) {
   if (!material || material.pattern === pattern) return;
   const free = firstFreeSlot(props.slots);
   if (props.painted?.(props.active) && free >= 0) {
+    tintModes.value[free] = false;
     patch(free, { pattern, color: [...DEFAULT_MATERIAL_COLOR] });
     emit("update:active", free);
     return;
@@ -138,6 +152,10 @@ function setPattern(pattern: number) {
 
     <div v-if="activeMaterial" class="editor">
       <label>
+        <span>{{ t("rasterEditor.ground.tint") }}</span>
+        <Switch :model-value="tintEnabled" :disabled="!editable" :aria-label="t('rasterEditor.ground.tint')" @update:model-value="toggleTint" />
+      </label>
+      <label v-if="tintEnabled">
         <span>{{ t("rasterEditor.ground.color") }}</span>
         <input
           type="color"

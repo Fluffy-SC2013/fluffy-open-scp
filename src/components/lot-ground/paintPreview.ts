@@ -2,13 +2,25 @@ import type { RasterDocument, Rect } from "@/lib/raster-editor/document";
 import { lotRegion } from "@/lib/raster-editor/lotPaint";
 import type { LotSlots } from "@/lib/lot-ground/ground";
 
+export interface LotGeometryCache {
+  revision: () => number;
+  image?: RasterDocument;
+  key?: string;
+  paths?: Path2D[];
+}
+
 export function createLotPaintPreview(
   slots: LotSlots,
   widths: readonly number[],
   borders: readonly (readonly number[])[],
   tilePx: readonly [number, number],
   cells: readonly (ImageData | null)[],
+  cache?: LotGeometryCache,
 ) {
+  // Pixel loops must not repeatedly traverse Vue's reactive material arrays.
+  slots = slots.map(material => material ? { ...material, color: [...material.color] } : null);
+  widths = [...widths];
+  borders = borders.map(color => [...color]);
   const tiles = cells.map((cell, slot) => {
     const color = slots[slot]?.color;
     if (!cell || !color) return null;
@@ -28,26 +40,37 @@ export function createLotPaintPreview(
     return tile;
   });
 
-  return (ctx: CanvasRenderingContext2D, image: RasterDocument, region: Rect = image.fullRect()) => {
+  return (ctx: CanvasRenderingContext2D, image: RasterDocument, damage?: Rect) => {
+    const region = damage ?? image.fullRect();
     const { width, pixels } = image;
     const { x: left, y: top, w, h } = region;
     const right = left + w;
-    const paths = Array.from({ length: 8 }, () => new Path2D());
-    for (let y = top; y < top + h; y += 1) {
-      let previous = -1;
-      let start = left;
-      for (let x = left; x < right; x += 1) {
-        const at = (y * width + x) * 4;
-        const material = lotRegion(
-          [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]],
-          widths,
-        );
-        if (material === previous) continue;
-        if (previous >= 0) paths[previous].rect(start, y, x - start, 1);
-        previous = material;
-        start = x;
+    const key = `${cache?.revision()}:${widths.join(",")}`;
+    const reused = !damage && cache?.image === image && cache.key === key && cache.paths;
+    if (damage && cache) cache.paths = undefined;
+    const paths = reused || Array.from({ length: 8 }, () => new Path2D());
+    if (!reused) {
+      for (let y = top; y < top + h; y += 1) {
+        let previous = -1;
+        let start = left;
+        for (let x = left; x < right; x += 1) {
+          const at = (y * width + x) * 4;
+          const material = lotRegion(
+            [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]],
+            widths,
+          );
+          if (material === previous) continue;
+          if (previous >= 0) paths[previous].rect(start, y, x - start, 1);
+          previous = material;
+          start = x;
+        }
+        if (previous >= 0) paths[previous].rect(start, y, right - start, 1);
       }
-      if (previous >= 0) paths[previous].rect(start, y, right - start, 1);
+      if (!damage && cache) {
+        cache.image = image;
+        cache.key = key;
+        cache.paths = paths;
+      }
     }
 
     for (const [region, path] of paths.entries()) {

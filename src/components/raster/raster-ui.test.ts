@@ -88,6 +88,12 @@ describe("Raster editor regressions", () => {
       const doc = canvas.props("doc");
       expect(doc.getPixel(144, 143)).toEqual([0, 0, 0, 0]);
       expect(doc.getPixel(147, 143)).toEqual(canvas.props("color"));
+      const beforeClear = doc.pixels.slice();
+      const clear = panel.findAll(".actions button").find(button => button.text() === "清除绘制")!;
+      await clear.trigger("click");
+      expect(doc.pixels.every(value => value === 0)).toBe(true);
+      await toolbar.get('button[aria-label="撤销"]').trigger("click");
+      expect(doc.pixels).toEqual(beforeClear);
       expect(doc.getPixel(148, 143)).toEqual([0, 0, 0, 0]);
 
       i18n.global.locale.value = "en-US";

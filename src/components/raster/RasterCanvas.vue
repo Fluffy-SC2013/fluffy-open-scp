@@ -261,10 +261,10 @@ defineExpose({
 });
 
 /** 宿主发起的整幅修改（如移除材质）：同样进入撤销栈。 */
-function applyEdit(mutate: (pixels: Uint8ClampedArray, before: Uint8ClampedArray) => Rect | null) {
+function applyEdit(mutate: (pixels: Uint8ClampedArray, before: Uint8ClampedArray) => Rect | null, allChannels = false) {
   cancelDraft();
   const before = props.doc.pixels.slice();
-  pushEdit(mutate(props.doc.pixels, before), before);
+  pushEdit(mutate(props.doc.pixels, before), before, null, allChannels);
 }
 
 function setZoom(value: number, anchor?: { x: number; y: number }) {
@@ -521,7 +521,7 @@ function previewCurveBend(control: { x: number; y: number }) {
 
 function onPointerDown(event: PointerEvent) {
   if ((event.target as HTMLElement).closest("button")) return;
-  if (event.button === 1 || spaceDown) {
+  if (event.button === 1 || event.button === 2 || spaceDown) {
     dragMode = "pan";
     panning.value = true;
     cursor.value = null;
@@ -764,11 +764,11 @@ function commitCurve(control: { x: number; y: number }) {
 }
 
 /** 统一提交：clamp 脏区 → 从拖拽前快照取 before 入历史栈。 */
-function pushEdit(dirty: Rect | null, before: Uint8ClampedArray | null, previous: Rect | null = null) {
+function pushEdit(dirty: Rect | null, before: Uint8ClampedArray | null, previous: Rect | null = null, allChannels = false) {
   const rect = dirty ? clampRect(dirty, props.doc) : null;
   let didChange = !!rect;
   if (rect && before) {
-    restoreOtherChannels(props.doc.pixels, before, props.channel ?? "rgba");
+    if (!allChannels) restoreOtherChannels(props.doc.pixels, before, props.channel ?? "rgba");
     const edit = makeEdit(rect, before);
     didChange = !props.decalLayers || edit.after.some((value, index) => value !== edit.before[index]);
     if (didChange) historyInstance.value.push(edit);
@@ -961,6 +961,7 @@ watch(
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
     @dblclick="onDoubleClick"
+    @contextmenu.prevent
   >
     <div
       class="canvas-plane"

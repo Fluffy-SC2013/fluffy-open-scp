@@ -231,17 +231,26 @@ function addSignLettering(text: string) {
   canvas.value.applyEdit((_pixels, before) =>
     stampDecalLettering(image, before, glyphs, decalLayers.value, layer.value, brushColor.value));
 }
+const pixelVersion = ref(0);
 const ground = useLotGround({
   enabled: isLot,
   lot,
   doc,
-  version,
+  version: pixelVersion,
   packages,
   metersPerPixel: computed(() => sampling.value.metersPerPixel),
   changed,
   applyEdit: (mutate) => canvas.value?.applyEdit(mutate),
   confirm: () => window.confirm(t("rasterEditor.ground.removeConfirm")),
 });
+function clearLotDrawing() {
+  const image = doc.value;
+  if (!image || locked.value) return;
+  canvas.value?.applyEdit((pixels) => {
+    pixels.fill(0);
+    return image.fullRect();
+  }, true);
+}
 const groundSlots = ground.slots;
 const groundActive = ground.activeSlot;
 const groundAtlas = ground.atlas;
@@ -386,6 +395,7 @@ function toggleLotBaseVisible() {
   if (!doc.value || !baseLotPixels.value || !lotOverlayPixels.value) return;
   baseLotVisible.value = !baseLotVisible.value;
   composeLotLayers();
+  pixelVersion.value++;
   version.value++;
 }
 function composeLotLayers() {
@@ -401,6 +411,7 @@ function composeLotLayers() {
   lotLastPixels.value = doc.value.pixels.slice();
 }
 function onCanvasChange() {
+  pixelVersion.value++;
   if (isLot.value && tool.value !== "eraser") ground.ensureActiveUsed();
   if (profile.value === "lot-mask" && baseLotPixels.value && lotOverlayPixels.value && lotOverlayTouched.value && doc.value) {
     if (!baseLotLocked.value) {
@@ -611,6 +622,9 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         />
       </div>
       <div class="actions">
+        <button v-if="isLot" :disabled="!doc || locked" @click="clearLotDrawing">
+          {{ t("rasterEditor.ground.clear") }}
+        </button>
         <button :disabled="!ready || locked" @click="exportAsset">
           {{
             profile === "slot0"
@@ -992,7 +1006,7 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
         <RasterPreviewPanel
           v-if="doc && profile !== 'slot0' && !isDecalStudio"
           :doc="doc"
-          :version="version"
+          :version="isLot ? pixelVersion : version"
           :profile="profile"
           :colors="lot.colors"
           :material="lot"
