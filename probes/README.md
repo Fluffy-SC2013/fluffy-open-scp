@@ -58,6 +58,21 @@ cargo test -p probes --example building_behavior_diff
 python -m unittest discover -s probes/runtime -p test_http_plaintext_summary.py
 ```
 
+`runtime/observe_retail_http.py` 将重组器接入已运行客户端的两个 TLS 边界。
+需要本机 Frida 与已验证构建的 profile（映像大小、read/write RVA、各自101字节窗口
+的 SHA-256），安装前重新核验。只能读取现有进程，运行例子如下：
+
+```powershell
+python probes/runtime/observe_retail_http.py --pid <PID> --profile tmp/multiplayer-p0-20261206/retail-http-profile.json --out tmp/multiplayer-p0-20261206/next-run.jsonl --seconds 120
+python -m unittest discover -s probes/runtime -p test_observe_retail_http.py
+```
+
+每次用新的输出文件。原始明文只在进程与观察器内存间处理，落盘是脱敏摘要。
+时间、帧错误和停止时未完成消息均有记录。只适合 HTTP 连接：中途接入正文或 WebSocket
+会报错并停用该方向，若 socket 对象被复用，连接别名可能重复，不据此认定事务配对。
+代理内置最长300秒与32MiB正长度流量限额，停止后卸载钩子，脚本退出时分离进程。
+新观察器只完成离线测试，下一次运行仍需用真实客户端核验。
+
 用合成城市数据重放正式版观察到的 `box/<id>?active=true`、`box/<id>` 与
 `box/<id>/state`。默认启动回环服务并用 Rust SDK 自检，覆盖自己城市、并行拜访下载、
 返回自己城市、404 和只读拒绝写入（405）。两个城市使用不同的状态标识。
