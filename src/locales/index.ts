@@ -1,3 +1,4 @@
+import { studioSetupZh, studioSetupEn } from "./studio-setup";
 import { filterStudioZh, filterStudioEn } from "./picture-filter";
 import { directoriesZh, directoriesEn } from "./directories";
 import { feedbackZh, feedbackEn } from "./feedback";
@@ -25,6 +26,7 @@ import { spawnerPanelZh, spawnerPanelEn } from './spawner-panel';
 
 const messages = {
   "zh-CN": {
+    studioSetup: studioSetupZh,
     filterStudio: filterStudioZh,
     directories: directoriesZh,
     githubFeedback: feedbackZh,
@@ -336,7 +338,7 @@ const messages = {
       eyebrow: "初始化",
       title: "欢迎使用 OpenSCP",
       description:
-        "首次使用前，先确认游戏资源位置。文档与模组目录已由应用在安装目录下自动创建，无需手动配置。",
+        "先找到 SimCityData，之后就可以读取游戏模型、贴图和地图资源。",
       stepGameTitle: "选择 SimCityData 文件夹",
       stepGameDesc:
         "打开游戏所在的文件夹，再选择其中的 SimCityData，例如 D:/Games/SimCity/SimCityData。这里读取游戏资源，不要选择存放存档的 SimCityUserData。",
@@ -347,7 +349,7 @@ const messages = {
       gameCandidates: "检测到的候选目录",
       candidateInvalid: "不可用",
       finish: "完成",
-      skipHint: "可以稍后再配，之后在「设置 → 地址管理」中补配。",
+      skipHint: "可以稍后在「设置」中选择 SimCityData。",
     },
     setupDialog: {
       title: "目录配置缺失",
@@ -2952,6 +2954,7 @@ const messages = {
     },
   },
   "en-US": {
+    studioSetup: studioSetupEn,
     filterStudio: filterStudioEn,
     directories: directoriesEn,
     githubFeedback: feedbackEn,
@@ -3263,7 +3266,7 @@ const messages = {
       eyebrow: "Setup",
       title: "Welcome to OpenSCP",
       description:
-        "Before the first run, confirm the game data location. Docs and mod folders are created automatically next to the app — no manual setup needed.",
+        "Find SimCityData to read the game's models, textures and map resources.",
       stepGameTitle: "SimCityData folder (game resources)",
       stepGameDesc:
         "Select the SimCityData subfolder containing SimCity_App.package and SimCity_Game.package, for example D:/Games/SimCity/SimCityData. Do not select SimCityUserData, which stores saves.",
@@ -3275,7 +3278,7 @@ const messages = {
       candidateInvalid: "Unavailable",
       finish: "Finish",
       skipHint:
-        "You can skip any step and configure it later in Settings → Address management.",
+        "You can choose SimCityData later in Settings.",
     },
     setupDialog: {
       title: "Missing folder configuration",

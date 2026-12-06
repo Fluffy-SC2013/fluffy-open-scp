@@ -12,6 +12,7 @@ import ScmodLibraryCard from "./components/distribution/ScmodLibraryCard.vue";
 import ProjectFormSheet from "./components/ProjectFormSheet.vue";
 import GroupManagerSheet from "./components/GroupManagerSheet.vue";
 import type { ModProjectView } from "@/api/tauri";
+import type { ProjectFormFields } from "./components/project-creation/projectTasks";
 
 /**
  * 开发工作台 = 项目管理面板：统计仪表盘 + 项目列表。
@@ -50,26 +51,15 @@ function openCreate() {
   formOpen.value = true;
 }
 
-async function submitCreate(
-  name: string,
-  groupId?: number,
-  description?: string,
-  author?: string,
-  modType?: string,
-) {
-  await store.createProject(name, groupId, description, author, modType);
-}
-
-async function submitUpdate(
-  id: number,
-  fields: {
-    name: string;
-    groupId?: number;
-    description?: string;
-    status: string;
-  },
-) {
-  await store.updateProject(id, fields);
+async function submitProject(fields: ProjectFormFields) {
+  if (editingProject.value) {
+    await store.updateProject(editingProject.value.id, {
+      name: fields.name, groupId: fields.groupId,
+      description: fields.description, status: fields.status,
+    });
+  } else {
+    await store.createProject(fields.name, fields.groupId, fields.description, fields.author, fields.modType);
+  }
 }
 
 /** 历史目录一次性迁移（2026-10-29 目录治理）：旧 mod_root 的项目
@@ -311,8 +301,7 @@ function statusLabel(status: string): string {
         v-model:open="formOpen"
         :groups="store.groups"
         :project="editingProject"
-        @create="submitCreate"
-        @update="submitUpdate"
+        :submit-project="submitProject"
       />
       <GroupManagerSheet
         v-model:open="groupsOpen"

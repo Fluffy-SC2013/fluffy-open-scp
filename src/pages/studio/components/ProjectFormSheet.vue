@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import FDropdownSelect from "@/components/ui/FSelect.vue";
+import ProjectTaskPicker from "./project-creation/ProjectTaskPicker.vue";
+import { isProjectTask, type ProjectFormFields } from "./project-creation/projectTasks";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
@@ -15,6 +16,8 @@ const props = defineProps<{
   groups: ModProjectGroup[];
   /** "create" | 要编辑的项目 */
   project?: ModProjectView | null;
+  /** Production callers return the actual save promise; events remain for legacy consumers. */
+  submitProject?: (fields: ProjectFormFields) => Promise<void>;
 }>();
 const open = defineModel<boolean>("open", { default: false });
 const emit = defineEmits<{
@@ -44,7 +47,7 @@ const groupId = ref<number | undefined>(undefined);
 const groupMenuOpen = ref(false);
 const description = ref("");
 const author = ref("");
-const modType = ref("map");
+const modType = ref("");
 const status = ref("active");
 const error = ref("");
 const busy = ref(false);
@@ -67,18 +70,26 @@ watch(open, (value) => {
   groupId.value = props.project?.groupId ?? undefined;
   description.value = props.project?.description ?? "";
   author.value = "";
-  modType.value = "map";
+  modType.value = "";
   status.value = props.project?.status ?? "active";
-});
+}, { immediate: true });
 
 const statuses = ["active", "released", "archived"] as const;
 
 async function submit() {
-  if (busy.value) return;
+  if (busy.value || !name.value.trim()) return;
+  if (!isEdit.value && !isProjectTask(modType.value)) return;
   busy.value = true;
   error.value = "";
   try {
-    if (isEdit.value && props.project) {
+    if (props.submitProject) {
+      await props.submitProject({
+        name: name.value, groupId: groupId.value,
+        description: description.value.trim() || undefined,
+        author: author.value.trim(), modType: isEdit.value ? undefined : modType.value,
+        status: status.value,
+      });
+    } else if (isEdit.value && props.project) {
       await emit("update", props.project.id, {
         name: name.value,
         groupId: groupId.value,
@@ -119,6 +130,7 @@ async function submit() {
         <button
           class="close"
           type="button"
+          :disabled="busy"
           :aria-label="$t('common.close')"
           @click="open = false"
         >
@@ -126,37 +138,31 @@ async function submit() {
         </button>
       </header>
 
+      <ProjectTaskPicker v-if="!isEdit" v-model="modType" :disabled="busy" />
+
       <label class="field">
         <span>{{ $t("studio.projects.form.nameLabel") }}</span>
         <input
           v-model="name"
           type="text"
           required
+          :disabled="busy"
           :placeholder="$t('studio.projects.form.namePlaceholder')"
         />
         <small>{{ $t("studio.projects.form.nameHint") }}</small>
       </label>
 
-      <label v-if="!isEdit" class="field"
-        ><span>{{ $t("flow.author") }}</span
-        ><input v-model="author" required
-      /></label>
-      <label v-if="!isEdit" class="field"
-        ><span>{{ $t("flow.modType") }}</span
-        ><FDropdownSelect
-          v-model="modType"
-          :options="
-            ['map', 'map_resources', 'code', 'assets', 'road', 'gameplay', 'vanilla_variant', 'camera', 'picture_filter'].map((value) => ({
-              value,
-              label: value === 'road' ? t('roadAsset.title') : t(`flow.${value}`),
-            }))
-          "
-      /></label>
+      <details :open="isEdit" class="optional-fields">
+      <summary>{{ $t('studioSetup.creation.optional') }}</summary>
+      <label v-if="!isEdit" class="field">
+        <span>{{ $t('studioSetup.creation.author') }}</span>
+        <input v-model="author" :disabled="busy" />
+      </label>
       <div class="field">
         <span>{{ $t("studio.projects.form.groupLabel") }}</span>
         <FDropdown v-model:open="groupMenuOpen" :width="220">
           <template #trigger>
-            <button type="button" class="group-trigger">
+            <button type="button" class="group-trigger" :disabled="busy">
               <span>{{ selectedGroupName }}</span>
               <FIcon name="ChevronDown" :size="12" aria-label="" />
             </button>
@@ -185,13 +191,14 @@ async function submit() {
         </FDropdown>
       </div>
 
-      <label class="field">
+      <label v-if="isEdit" class="field">
         <span>{{ $t("studio.projects.form.statusLabel") }}</span>
         <div class="status-row" role="radiogroup">
           <button
             v-for="entry in statuses"
             :key="entry"
             type="button"
+            :disabled="busy"
             class="status-option"
             :class="{ active: status === entry }"
             @click="status = entry"
@@ -206,19 +213,22 @@ async function submit() {
         <textarea
           v-model="description"
           rows="3"
+          :disabled="busy"
           :placeholder="$t('studio.projects.form.descPlaceholder')"
         ></textarea>
       </label>
+      </details>
 
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-if="error" class="error" role="alert">{{ t(isEdit ? 'studioSetup.creation.saveFailed' : 'studioSetup.creation.createFailed', { detail: error }) }}</p>
+      <p v-if="!isEdit && !modType" class="task-required">{{ t('studioSetup.creation.requiredTask') }}</p>
 
       <div class="actions">
-        <button class="ghost" type="button" @click="open = false">
+        <button class="ghost" type="button" :disabled="busy" @click="open = false">
           {{ $t("studio.projects.form.cancel") }}
         </button>
-        <button class="primary" type="submit" :disabled="busy || !name.trim()">
+        <button class="primary" type="submit" :disabled="busy || !name.trim() || (!isEdit && !isProjectTask(modType))">
           <FIcon :name="busy ? 'Loader2' : 'Check'" :size="14" aria-label="" />
-          {{ $t("studio.projects.form.save") }}
+          {{ busy ? $t('common.loading') : isEdit ? $t("studio.projects.form.save") : $t('studioSetup.creation.create') }}
         </button>
       </div>
     </form>
@@ -232,6 +242,10 @@ async function submit() {
   gap: var(--space-xl);
   padding: var(--space-xl) var(--space-xl);
 }
+.optional-fields { display: grid; gap: var(--space-md); }
+.optional-fields summary { cursor: pointer; padding-block: var(--space-sm); }
+.optional-fields .field { margin-block-start: var(--space-md); }
+.task-required { margin: 0; color: var(--muted-foreground); font-size: var(--text-caption); }
 .form-header {
   align-items: center;
   display: flex;

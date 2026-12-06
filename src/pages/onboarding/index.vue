@@ -1,90 +1,28 @@
 <script setup lang="ts">
-import { directoryError, directoryErrorKey } from "@/lib/directoryError";
-import { onMounted, ref } from "vue";
+import { shallowRef } from "vue";
 import { useRouter } from "vue-router";
-import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FTypography from "@/components/extensions/FTypography.vue";
-import { isTauri, tauriApi } from "@/api";
-import type { GameDirectoryDetection } from "@/api/tauri";
-
-/**
- * 首次安装引导（全屏独立页）：确认游戏安装目录。
- * 文档工作区与模组根自 2026-10-29 起由启动自动落盘（internal_dirs），
- * 引导只保留必须由用户指定的游戏目录。绿色免安装版首次启动自动路由到
- * 本页；完成写入 onboarding 标志。
- */
+import SimCityDataSetup from "@/components/game-setup/SimCityDataSetup.vue";
+import { directoryError, directoryErrorKey } from "@/lib/directoryError";
+import { tauriApi } from "@/api";
 const router = useRouter();
-const { t } = useI18n();
-
-const busy = ref(false);
-const error = ref("");
-const detection = ref<GameDirectoryDetection | null>(null);
-const gamePath = ref("");
-const gameOk = ref(false);
-
-onMounted(async () => {
-  if (!isTauri()) return;
-  try {
-    const settings = await tauriApi.settings.get();
-    gamePath.value = settings.gameDataPath ?? "";
-    gameOk.value = Boolean(settings.gameDirectory?.hasPackageMarker && settings.gameDirectory.isDirectory);
-    void loadCandidates();
-  } catch {
-    // 首次启动读取失败按未配置处理
-  }
-});
-
-const errorMessage = directoryErrorKey;
-
-async function chooseGame() {
-  const path = await tauriApi.workspace.pickDirectory(
-    t("onboarding.pickTitle"),
-  );
-  if (!path) return;
-  busy.value = true;
-  error.value = "";
-  try {
-    const saved = await tauriApi.settings.setGameDirectory(path);
-    gamePath.value = saved.gameDataPath ?? path;
-    gameOk.value = true;
-  } catch (cause) {
-    error.value = errorMessage(cause);
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function useCandidate(path: string) {
-  busy.value = true;
-  error.value = "";
-  try {
-    const saved = await tauriApi.settings.setGameDirectory(path);
-    gamePath.value = saved.gameDataPath ?? path;
-    gameOk.value = true;
-  } catch (cause) {
-    error.value = errorMessage(cause);
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function loadCandidates() {
-  if (detection.value || !isTauri()) return;
-  try {
-    detection.value = await tauriApi.settings.detectGameDirectory();
-  } catch {
-    detection.value = null;
-  }
-}
-
+const busy = shallowRef(false);
+const directoryBusy = shallowRef(false);
+const ready = shallowRef(false);
+const error = shallowRef("");
 async function finish() {
+  if (busy.value || directoryBusy.value) return;
+  busy.value = true;
+  error.value = "";
   try {
     await tauriApi.studio.completeOnboarding();
+    await router.replace("/");
   } catch (cause) {
-    error.value = errorMessage(cause);
+    error.value = directoryErrorKey(cause);
+  } finally {
+    busy.value = false;
   }
-  await router.replace("/");
 }
 </script>
 
@@ -92,66 +30,18 @@ async function finish() {
   <section class="onboarding">
     <div class="wizard-card">
       <header class="wizard-head">
-        <FTypography :header="1" spacing="none">{{
-          $t("onboarding.title")
-        }}</FTypography>
-        <p class="lead">{{ $t("onboarding.description") }}</p>
+        <FTypography :header="1" spacing="none">{{ $t('onboarding.title') }}</FTypography>
+        <p class="lead">{{ $t('onboarding.description') }}</p>
       </header>
-
       <article class="step-card">
-        <h2>{{ $t("onboarding.stepGameTitle") }}</h2>
-        <p class="step-desc">{{ $t("onboarding.stepGameDesc") }}</p>
-
-        <div class="path-row">
-          <code class="path" :class="{ ok: gameOk }">{{
-            gamePath || $t("onboarding.notConfigured")
-          }}</code>
-          <span v-if="gameOk" class="ok-flag"
-            ><FIcon name="CircleCheck" :size="14" aria-label="" />{{
-              $t("onboarding.configured")
-            }}</span
-          >
-          <button
-            class="pick"
-            type="button"
-            :disabled="busy"
-            @click="chooseGame"
-          >
-            <FIcon name="FolderOpen" :size="13" aria-label="" />
-            {{ $t("onboarding.pick") }}
-          </button>
-        </div>
-        <div v-if="detection?.candidates.length" class="candidates">
-          <p class="candidates-label">{{ $t("onboarding.gameCandidates") }}</p>
-          <button
-            v-for="candidate in detection.candidates"
-            :key="candidate.path"
-            class="candidate"
-            type="button"
-            :disabled="!candidate.isDirectory"
-            @click="useCandidate(candidate.path)"
-          >
-            <FIcon
-              :name="candidate.hasPackageMarker ? 'CircleCheck' : 'Folder'"
-              :size="14"
-              aria-label=""
-            />
-            <code>{{ candidate.path }}</code>
-            <small v-if="!candidate.isDirectory">{{
-              $t("onboarding.candidateInvalid")
-            }}</small>
-          </button>
-        </div>
-
-        <p class="skip-hint">{{ $t("onboarding.skipHint") }}</p>
-        <p v-if="error" class="error" role="alert">{{ directoryError(error) }}</p>
+        <SimCityDataSetup @ready="ready = $event" @busy="directoryBusy = $event" />
+        <p class="skip-hint">{{ $t('onboarding.skipHint') }}</p>
       </article>
-
+      <p v-if="error" class="error" role="alert">{{ directoryError(error) }}</p>
       <footer class="wizard-foot">
-        <span class="spacer"></span>
-        <button class="primary" type="button" @click="finish">
+        <button class="primary" type="button" :disabled="busy || directoryBusy" @click="finish">
           <FIcon name="Check" :size="13" aria-label="" />
-          {{ $t("onboarding.finish") }}
+          {{ busy ? $t('common.loading') : $t(ready ? 'studioSetup.data.start' : 'studioSetup.data.skip') }}
         </button>
       </footer>
     </div>
