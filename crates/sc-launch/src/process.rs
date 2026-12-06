@@ -7,8 +7,7 @@ use std::{
     time::Duration,
 };
 
-/// Includes Windows PowerShell and CIM cold-start time. Hosts may opt into a
-/// shorter deadline; a timeout is an error, never evidence that the game exited.
+/// A timeout is an error, never evidence that the game exited.
 pub const DEFAULT_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Deserialize)]
@@ -48,9 +47,22 @@ pub struct ProcessSnapshot {
     pub unresolved_pids: Vec<u32>,
 }
 
+impl ProcessSnapshot {
+    /// Shared policy for every SDK consumer; unknown state never authorizes a
+    /// write to an installation that may still be running.
+    pub fn ensure_stopped(&self) -> Result<(), Error> {
+        match self.state {
+            ProcessState::NotRunning => Ok(()),
+            ProcessState::Running => Err(Error::GameRunning),
+            ProcessState::Unknown => Err(Error::ProcessIdentityUnknown),
+        }
+    }
+}
+
 pub struct ProcessScanner {
     executable: PathBuf,
     timeout: Duration,
+    installation_root: Option<PathBuf>,
 }
 fn path_key(path: &Path) -> String {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
@@ -60,15 +72,52 @@ fn path_key(path: &Path) -> String {
         .trim_start_matches("\\\\?\\")
         .to_ascii_lowercase()
 }
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[path = "process_native.rs"]
+mod native;
+
 impl ProcessScanner {
+    /// Scope write protection to one installation, including renamed SimCity
+    /// map runtimes. Process paths are matched at directory boundaries.
+    pub fn for_installation(root: impl Into<PathBuf>) -> Result<Self, Error> {
+        let root = root.into();
+        if !root.is_absolute() {
+            return Err(Error::InvalidExecutable);
+        }
+        Ok(Self {
+            executable: root.join("SimCity.exe"),
+            timeout: DEFAULT_SCAN_TIMEOUT,
+            installation_root: Some(root),
+        })
+    }
+
+    /// Exact executable identity, including explicitly selected map runtimes.
+    pub fn for_executable(executable: impl Into<PathBuf>) -> Result<Self, Error> {
+        let executable = executable.into();
+        if !executable.is_absolute()
+            || !executable
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+        {
+            return Err(Error::InvalidExecutable);
+        }
+        Ok(Self {
+            executable,
+            timeout: DEFAULT_SCAN_TIMEOUT,
+            installation_root: None,
+        })
+    }
+
     pub fn new(executable: impl Into<PathBuf>) -> Result<Self, Error> {
         let plan = LaunchPlan::direct(executable, Target::MainMenu, Options::default())?;
         Ok(Self {
             executable: plan.executable().to_owned(),
             timeout: DEFAULT_SCAN_TIMEOUT,
+            installation_root: None,
         })
     }
-    /// Bounds one complete enumeration, including helper startup (1 ns..=60 s).
+    /// Bounds one complete enumeration (1 ns..=60 s).
     /// Run scans off the host's UI thread and avoid overlapping polls.
     pub fn with_timeout(mut self, timeout: Duration) -> Result<Self, Error> {
         if timeout.is_zero() || timeout > Duration::from_secs(60) {
@@ -81,8 +130,8 @@ impl ProcessScanner {
         self.timeout = timeout;
         Ok(self)
     }
-    /// Candidates must come from a SimCity.exe-only enumeration. Public for
-    /// host adapters and deterministic tests; scan() supplies the Windows source.
+    /// Candidates must be game processes for this scanner's scope. Public for
+    /// deterministic tests; scan() supplies the native Windows enumeration.
     pub fn classify(&self, candidates: &[ProcessCandidate]) -> ProcessSnapshot {
         let expected = path_key(&self.executable);
         let mut processes = Vec::new();
@@ -93,7 +142,12 @@ impl ProcessScanner {
                     unresolved_pids.push(candidate.pid);
                     continue;
                 }
-                if path_key(path) != expected {
+                let matches = match &self.installation_root {
+                    Some(root) => path_key(path)
+                        .starts_with(&format!("{}\\", path_key(root).trim_end_matches('\\'))),
+                    None => path_key(path) == expected,
+                };
+                if !matches {
                     continue;
                 }
                 if let Some(started_unix_ms) = candidate.started_unix_ms {
@@ -122,124 +176,43 @@ impl ProcessScanner {
             unresolved_pids,
         }
     }
-    /// Windows CIM provides path and creation time, unlike tasklist name/PID
-    /// matching. Fixed script, no interpolated user input; hidden helper window.
+    /// Native Windows query-only handles provide image path and creation time.
     /// Enumeration/permission errors are errors, never an empty stopped result.
     pub fn scan(&self) -> Result<ProcessSnapshot, Error> {
-        if cfg!(windows) && !self.executable.is_file() {
+        if let Some(root) = &self.installation_root
+            && cfg!(windows)
+            && !root.is_dir()
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "installation directory missing",
+            )
+            .into());
+        }
+        if cfg!(windows) && self.installation_root.is_none() && !self.executable.is_file() {
             return Err(Error::MissingExecutable(self.executable.clone()));
         }
-        scan_candidates(self.timeout).map(|c| self.classify(&c))
-    }
-}
-
-#[cfg(not(windows))]
-fn scan_candidates(_timeout: Duration) -> Result<Vec<ProcessCandidate>, Error> {
-    Err(Error::UnsupportedHost)
-}
-
-#[cfg(windows)]
-fn scan_candidates(timeout: Duration) -> Result<Vec<ProcessCandidate>, Error> {
-    scan_named_candidates("SimCity.exe", timeout)
-}
-
-#[cfg(windows)]
-fn scan_named_candidates(name: &str, timeout: Duration) -> Result<Vec<ProcessCandidate>, Error> {
-    use std::{
-        io,
-        os::windows::process::CommandExt,
-        process::{Command, Stdio},
-        time::Instant,
-    };
-    if name.is_empty()
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid process name").into());
-    }
-    const SCRIPT: &str = r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $rows=@(Get-CimInstance Win32_Process -Filter "Name='$env:OPEN_SCP_SCAN_NAME'" | ForEach-Object { @{pid=[uint32]$_.ProcessId; executable=$_.ExecutablePath; started_unix_ms=$(if ($null -ne $_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { $null })} }); ConvertTo-Json -InputObject $rows -Compress"#;
-    let root = std::env::var_os("SystemRoot")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "SystemRoot missing"))?;
-    let root = PathBuf::from(root);
-    // A 32-bit launcher under WOW64 otherwise starts redirected 32-bit
-    // PowerShell/CIM. Sysnative selects the native host when available.
-    let native = root.join("Sysnative/WindowsPowerShell/v1.0/powershell.exe");
-    let executable = if native.is_file() {
-        native
-    } else {
-        root.join("System32/WindowsPowerShell/v1.0/powershell.exe")
-    };
-    let mut child = Command::new(executable)
-        .env("OPEN_SCP_SCAN_NAME", name)
-        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
-        .creation_flags(0x08000000)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let start = Instant::now();
-    while child.try_wait()?.is_none() {
-        if start.elapsed() >= timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(
-                io::Error::new(io::ErrorKind::TimedOut, "process enumeration timed out").into(),
-            );
+        #[cfg(windows)]
+        {
+            let name = if self.installation_root.is_some() {
+                None
+            } else {
+                self.executable.file_name().and_then(|s| s.to_str())
+            };
+            native::candidates(name, self.timeout)
+                .map(|c| self.classify(&c))
+                .map_err(Error::from)
         }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "process enumeration failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ))
-        .into());
-    }
-    if output.stdout.len() > 1_048_576 {
-        return Err(io::Error::other("process enumeration output limit").into());
-    }
-    let candidates: Vec<ProcessCandidate> = serde_json::from_slice(&output.stdout)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    if candidates.len() > 4096 {
-        return Err(io::Error::other("process candidate limit").into());
-    }
-    Ok(candidates)
-}
-
-#[cfg(all(test, windows))]
-mod native_tests {
-    use super::*;
-    #[test]
-    fn cim_reads_real_current_process_identity_without_starting_a_game() {
-        let exe = std::env::current_exe().unwrap();
-        let name = exe.file_name().unwrap().to_str().unwrap();
-        let first = scan_named_candidates(name, DEFAULT_SCAN_TIMEOUT).unwrap();
-        let first = first.iter().find(|p| p.pid == std::process::id()).unwrap();
-        assert_eq!(path_key(first.executable.as_ref().unwrap()), path_key(&exe));
-        assert!(first.started_unix_ms.unwrap() > 0);
-        let second = scan_named_candidates(name, DEFAULT_SCAN_TIMEOUT).unwrap();
-        let second = second.iter().find(|p| p.pid == std::process::id()).unwrap();
-        assert_eq!(first.started_unix_ms, second.started_unix_ms);
-        assert!(
-            scan_named_candidates("OpenSCP-nonexistent-process-2741.exe", DEFAULT_SCAN_TIMEOUT)
-                .unwrap()
-                .is_empty()
-        );
-        assert!(scan_named_candidates("bad'name", DEFAULT_SCAN_TIMEOUT).is_err());
-    }
-    #[test]
-    fn deadline_kills_the_helper_and_preserves_timeout_error() {
-        let error = scan_named_candidates(
-            "OpenSCP-nonexistent-process-2741.exe",
-            Duration::from_nanos(1),
-        )
-        .unwrap_err();
-        match error {
-            Error::Io(source) => assert_eq!(source.kind(), std::io::ErrorKind::TimedOut),
-            other => panic!("expected timeout, got {other}"),
+        #[cfg(not(windows))]
+        {
+            Err(Error::UnsupportedHost)
         }
+    }
+
+    /// Shared write-protection policy: only a verified stopped installation
+    /// permits mutation. Unknown identity and enumeration failure stay visible.
+    pub fn ensure_stopped(&self) -> Result<(), Error> {
+        self.scan()?.ensure_stopped()
     }
 }
 

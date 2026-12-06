@@ -120,3 +120,65 @@ fn windows_paths_match_case_and_slash_variants() {
     };
     assert_eq!(scanner.classify(&[p]).state, ProcessState::Running);
 }
+
+#[test]
+fn distinct_installations_runtime_variants_and_directory_boundaries() {
+    let base = std::env::current_dir().unwrap();
+    let retail = base.join("retail");
+    let offline = base.join("offline");
+    let candidate = |pid, path| ProcessCandidate {
+        pid,
+        executable: Some(path),
+        started_unix_ms: Some(100),
+    };
+    let processes = vec![
+        candidate(1, retail.join("SimCity/SimCity.exe")),
+        candidate(2, offline.join("SimCity/SimCity-Map.exe")),
+    ];
+    let retail_scan = ProcessScanner::for_installation(&retail).unwrap();
+    let offline_scan = ProcessScanner::for_installation(&offline).unwrap();
+    assert_eq!(
+        retail_scan
+            .classify(&processes)
+            .processes
+            .iter()
+            .map(|p| p.pid)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    assert_eq!(
+        offline_scan
+            .classify(&processes)
+            .processes
+            .iter()
+            .map(|p| p.pid)
+            .collect::<Vec<_>>(),
+        [2]
+    );
+    let other_only = offline_scan.classify(&processes[..1]);
+    assert_eq!(other_only.state, ProcessState::NotRunning);
+    assert!(other_only.ensure_stopped().is_ok());
+    assert!(matches!(
+        retail_scan.classify(&processes[..1]).ensure_stopped(),
+        Err(sc_launch::Error::GameRunning)
+    ));
+    let same_prefix = candidate(3, base.join("retail-other/SimCity/SimCity.exe"));
+    assert_eq!(
+        retail_scan.classify(&[same_prefix]).state,
+        ProcessState::NotRunning
+    );
+    let unknown = ProcessCandidate {
+        pid: 4,
+        executable: None,
+        started_unix_ms: None,
+    };
+    assert!(matches!(
+        retail_scan.classify(&[unknown]).ensure_stopped(),
+        Err(sc_launch::Error::ProcessIdentityUnknown)
+    ));
+    let selected = ProcessScanner::for_executable(offline.join("SimCity/SimCity-Map.exe")).unwrap();
+    assert_eq!(selected.classify(&processes).processes[0].pid, 2);
+    assert!(ProcessScanner::for_installation("relative").is_err());
+    assert!(ProcessScanner::for_executable("relative.exe").is_err());
+    assert!(ProcessScanner::for_executable(offline.join("not-a-game.txt")).is_err());
+}

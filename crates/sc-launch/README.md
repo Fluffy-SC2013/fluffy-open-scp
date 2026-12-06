@@ -35,28 +35,41 @@ experimental EGB cheat loading are not exposed as stable SDK launch targets.
 
 ## Read-only Windows process detection and observation time
 
+Use `ProcessScanner::for_installation(absolute_root)?.ensure_stopped()` before
+changing an installation's packages or metadata. Only processes under that
+canonical directory count; a sibling directory with the same name prefix does
+not match. This includes SimCity-prefixed renamed map runtimes. Processes from
+another installation do not block writes. Unknown identities remain Unknown
+and block mutation with `launch.process_identity_unknown`, separately from
+`launch.game_running`. No automatic fallback to a global filename check exists.
+
+`ProcessScanner::for_executable(absolute_exe)` supports exact matching of an
+explicit renamed runtime. All enumeration, path classification, creation-time
+identity and write-protection decisions belong to the SDK; consumers should not
+reimplement them. Native queries resolve EA process paths omitted by CIM.
+
 `process::ProcessScanner::new(absolute_executable)?.scan()` detects the selected
 installation, including an already-running instance and a process started by an
 official client. It does not depend on the Child returned by launch (which may
-exit after forwarding). It enumerates SimCity.exe using local Windows CIM and
+exit after forwarding). It enumerates SimCity.exe using native Windows APIs and
 matches executable paths, returning PID and creation timestamp for each match.
 PID plus creation time identifies an instance across PID reuse. Path comparison
 canonicalizes when possible, handles extended-path prefixes, slash variants and
 ASCII case. It does not identify arbitrary hard-link aliases as the same install.
 
 States are Running, NotRunning and Unknown. Unreadable paths/creation times remain
-unresolved candidates; an empty successful enumeration means NotRunning. CIM,
-permission, parse and timeout failures return Error, never NotRunning.
+unresolved candidates; an empty successful enumeration means NotRunning.
+Enumeration and timeout failures return Error, never NotRunning.
 An absent configured executable returns MissingExecutable instead of a false stop.
-The fixed helper script receives no executable path interpolation, runs hidden,
-and has no persistent service, background polling or game-start side effects.
-PowerShell/CIM must be available; scanner errors retain the launch.io code and
-underlying I/O source. Non-Windows hosts return UnsupportedHost.
+The scanner uses query-only Windows handles and has no helper process,
+persistent service, background polling or game-start side effects. Scanner
+errors retain the launch.io code and underlying I/O source. Non-Windows hosts
+return UnsupportedHost.
 
-The default deadline is 30 seconds, including PowerShell/CIM cold startup.
+The default deadline is 30 seconds.
 `scanner.with_timeout(Duration::from_secs(5))?` lets hosts choose a shorter bound;
 allowed deadlines are greater than zero and at most 60 seconds. Run scanning on
-a worker thread/task, with no overlapping scans. A cold-start timeout is a scan
+a worker thread/task, with no overlapping scans. A timeout is a scan
 failure, not evidence that the game stopped; pass it to the timer as None.
 
 `GameProcess::runtime_at(epoch_ms)` gives OS lifetime including menus, pause and

@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![doc = include_str!("../README.md")]
 use std::{
     ffi::{OsStr, OsString},
@@ -6,6 +6,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
 };
+pub mod process;
+
 pub mod process;
 
 #[derive(Debug, thiserror::Error)]
@@ -21,6 +23,10 @@ pub enum Error {
     MissingExecutable(PathBuf),
     #[error("native SimCity process launch requires Windows")]
     UnsupportedHost,
+    #[error("the selected game installation is running")]
+    GameRunning,
+    #[error("unable to verify the selected game installation's process state")]
+    ProcessIdentityUnknown,
     #[error("process launch: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -32,6 +38,8 @@ impl Error {
             Self::InvalidContentId => "launch.invalid_content_id",
             Self::MissingExecutable(_) => "launch.missing_executable",
             Self::UnsupportedHost => "launch.unsupported_host",
+            Self::GameRunning => "launch.game_running",
+            Self::ProcessIdentityUnknown => "launch.process_identity_unknown",
             Self::Io(_) => "launch.io",
         }
     }
