@@ -9,6 +9,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+openscp-sdk = { path = "../crates/openscp-sdk", default-features = false, features = ["protocol", "save"] }
 dbpf = { path = "../crates/dbpf" }
 rw4 = { path = "../crates/rw4" }
 sc-properties = { path = "../crates/sc-properties" }
@@ -26,6 +27,14 @@ name = "lot_alignment"
 path = "property/lot_alignment.rs"
 
 # runtime —— validate a single Menu2 change before a live experiment
+[[example]]
+name = "citybox_read_milestone"
+path = "runtime/citybox_read_milestone.rs"
+
+[[example]]
+name = "playlog_header_check"
+path = "runtime/playlog_header_check.rs"
+
 [[example]]
 name = "package_reload_prepare"
 path = "runtime/package_reload_prepare.rs"
@@ -203,6 +212,10 @@ path = "property/rci_building_census.rs"
 [[example]]
 name = "behavior_census"
 path = "property/behavior_census.rs"
+
+[[example]]
+name = "building_behavior_diff"
+path = "property/building_behavior_diff.rs"
 
 [[example]]
 name = "prop_fixture"
@@ -766,6 +779,10 @@ name = "edgewater_surface_data"
 path = "region/edgewater_surface_data.rs"
 
 [[example]]
+name = "map_surface_candidate"
+path = "region/map_surface_candidate.rs"
+
+[[example]]
 name = "edgewater_aligned_surface"
 path = "region/edgewater_aligned_surface.rs"
 
@@ -1303,3 +1320,7 @@ path = "map/map_contract_probe.rs"
 [[example]]
 name = "light_align_probe"
 path = "map/light_align_probe.rs"
+
+[[example]]
+name = "server_delta_check"
+path = "runtime/server_delta_check.rs"
