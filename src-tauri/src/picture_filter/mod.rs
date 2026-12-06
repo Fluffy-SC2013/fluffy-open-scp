@@ -36,6 +36,11 @@ const MENU: ResourceId = ResourceId {
     group: 0x40464200,
     instance: 0x696447EA,
 };
+const GAME_MENU: ResourceId = ResourceId {
+    type_id: 0x67771F5C,
+    group: 0x40464200,
+    instance: 0x7CCC548C,
+};
 fn profile(slot: usize) -> ResourceId {
     ResourceId {
         type_id: 0x00B1B104,
@@ -113,8 +118,24 @@ pub(crate) fn publication(root: &Path) -> Result<Json, String> {
     model::validate(&document)?;
     let source = source::open(root, &document.source)?;
     Ok(
-        json!({"version":1,"collection":document.id,"sourceMenuSha256":digest(&resource(&source,MENU)?)}),
+        json!({"version":1,"collection":document.id,"sourceMenuSha256":digest(&resource(&source,MENU)?),"sourceGameMenuSha256":digest(&resource(&source,GAME_MENU)?)}),
     )
+}
+/// Reject a different panel provider instead of silently discarding its hooks.
+pub(crate) fn verify_game_menu(directory: &Path, contract: &Json) -> Result<(), String> {
+    for name in ["openscp-panel-runtime-v1.package", "SimCity_Game.package"] {
+        let path = directory.join(name);
+        if path.is_file() {
+            let package = Package::open(&path).map_err(|e| e.to_string())?;
+            if contract["sourceGameMenuSha256"].as_str()
+                != Some(digest(&resource(&package, GAME_MENU)?).as_str())
+            {
+                return Err("filter_source_changed".into());
+            }
+            break;
+        }
+    }
+    Ok(())
 }
 /// A specific imported menu may remain loaded only when all unrelated script bytes survive.
 pub(crate) fn compatible_menu(

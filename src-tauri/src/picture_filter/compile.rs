@@ -69,16 +69,18 @@ pub fn entries(
         MASTER,
         master.encode_canonical().map_err(|e| e.to_string())?,
     ));
-    let bytes = resource(&source, MENU)?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| "filter_menu_invalid")?;
-    let (span, _) = source::menu_keys(text)?;
     let labels = serde_json::to_string(&label_ids).map_err(|e| e.to_string())?;
     let patch = format!(
         "/* {MARKER} */populateDropdown:function(drop){{var code=String(scrui.gUIManager.mLocaleManager.mLocaleCode||'en-us').toLowerCase();var table=code.indexOf('zh')===0?{zh_table}:{en_table};var ids={labels};drop.SetItemData(ids.map(function(id){{return scrui.TextFromLocaleProperty({{tableID:table,stringID:id}});}}));}},"
     );
-    let mut menu = text.to_owned();
-    menu.replace_range(span, &patch);
-    out.push(OverlayEntry::new(MENU, menu.into_bytes()));
+    for id in [MENU, GAME_MENU] {
+        let bytes = resource(&source, id)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| "filter_menu_invalid")?;
+        let (span, _) = source::menu_keys(text)?;
+        let mut menu = text.to_owned();
+        menu.replace_range(span, &patch);
+        out.push(OverlayEntry::new(id, menu.into_bytes()));
+    }
     for (i, e) in document.entries.iter().enumerate() {
         let instance = unique_id(namespace, &format!("lut/{}", e.id), &mut used)?;
         let raw = resource(&source, texture(document.source.textures[e.base]))?;

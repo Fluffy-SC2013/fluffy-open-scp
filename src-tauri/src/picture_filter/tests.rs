@@ -118,6 +118,19 @@ impl Fixture {
         }
         let app = self.0.join("App.package");
         fs::write(&app, write_uncompressed_overlay(&entries).unwrap()).unwrap();
+        fs::write(
+            self.0.join("SimCity_Game.package"),
+            write_uncompressed_overlay(&[OverlayEntry::new(
+                GAME_MENU,
+                b"var panelHook='preserved';"
+                    .iter()
+                    .copied()
+                    .chain(resource(&Package::open(&app).unwrap(), MENU).unwrap())
+                    .collect::<Vec<u8>>(),
+            )])
+            .unwrap(),
+        )
+        .unwrap();
         let mut paths = json!({"appPath":app});
         for (key, lang) in [("enPath", "en"), ("zhPath", "zh")] {
             let items = (1..=21)
@@ -169,7 +182,7 @@ fn picture_filter_saved_collection_builds_and_reads_back_localized_menu() {
     let (tx, _) = std::sync::mpsc::channel();
     let result = build(&f.0, &raw, tx).unwrap();
     assert_eq!(result.scope, "picture_filter");
-    assert_eq!(result.resource_count, 6);
+    assert_eq!(result.resource_count, 7);
     let output = Package::open(&result.path).unwrap();
     let original = bag(&source, MASTER).unwrap();
     let compiled = bag(&output, MASTER).unwrap();
@@ -190,6 +203,10 @@ fn picture_filter_saved_collection_builds_and_reads_back_localized_menu() {
     assert!(text.starts_with("var preservedHook='keep';"));
     assert!(text.contains(compile::MARKER));
     assert!(text.contains("mLocaleCode"));
+    let city = String::from_utf8(resource(&output, GAME_MENU).unwrap()).unwrap();
+    assert!(city.starts_with("var panelHook='preserved';"));
+    assert!(city.contains(compile::MARKER));
+    assert!(!city.contains("optionStrings:"));
     assert!(!text.contains("optionStrings:"));
     let tables = output
         .entries()
@@ -224,6 +241,86 @@ fn picture_filter_saved_collection_builds_and_reads_back_localized_menu() {
     );
     crate::distribution::finalize(&f.0, &result).unwrap();
     assert!(f.0.join(".build/releases/latest.json").exists());
+}
+#[test]
+fn picture_filter_existing_project_recaptures_both_menus_without_losing_edits() {
+    let Ok(path) = std::env::var("OPENSCP_FILTER_EXISTING_PROJECT") else {
+        return;
+    };
+    let original_root = Path::new(&path);
+    let bytes = fs::read(original_root.join(SCHEMA_PATH)).unwrap();
+    let original: Document = serde_json::from_slice(&bytes).unwrap();
+    let f = Fixture::new();
+    fs::write(
+        f.0.join("package.json"),
+        fs::read(original_root.join("package.json")).unwrap(),
+    )
+    .unwrap();
+    for relative in
+        std::iter::once(original.source.bundle.as_str()).chain(original.preview.as_deref())
+    {
+        let destination = f.0.join(relative);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::copy(original_root.join(relative), destination).unwrap();
+    }
+    fs::create_dir_all(f.0.join("schemas/picture_filter")).unwrap();
+    fs::write(f.0.join(SCHEMA_PATH), &bytes).unwrap();
+    let mut payload = serde_json::to_value(original.source.paths.as_ref().unwrap()).unwrap();
+    payload["documentRevision"] = json!(digest(&bytes));
+    let updated = configure(&f.0, &payload).unwrap();
+    assert_eq!(
+        updated["document"]["entries"],
+        serde_json::to_value(&original.entries).unwrap()
+    );
+    assert_eq!(updated["document"]["id"], original.id);
+    let (tx, _) = std::sync::mpsc::channel();
+    let result = build(&f.0, &project_schema(&f.0).unwrap().unwrap(), tx).unwrap();
+    let contract = publication(&f.0).unwrap();
+    let target = Path::new(&original.source.paths.as_ref().unwrap().app_path)
+        .parent()
+        .unwrap();
+    verify_game_menu(target, &contract).unwrap();
+    assert!(verify_game_menu(target, &json!({"sourceGameMenuSha256":"changed"})).is_err());
+    let output = Package::open(&result.path).unwrap();
+    let source = source::open(
+        &f.0,
+        &serde_json::from_value::<Document>(updated["document"].clone())
+            .unwrap()
+            .source,
+    )
+    .unwrap();
+    for id in [MENU, GAME_MENU] {
+        let before = String::from_utf8(resource(&source, id).unwrap()).unwrap();
+        let (span, _) = source::menu_keys(&before).unwrap();
+        let after = String::from_utf8(resource(&output, id).unwrap()).unwrap();
+        assert!(after.starts_with(&before[..span.start]));
+        assert!(after.ends_with(&before[span.end..]));
+        assert!(after.contains(compile::MARKER));
+    }
+    if let Ok(directory) = std::env::var("OPENSCP_FILTER_VALIDATION_OUTPUT") {
+        let out = Path::new(&directory);
+        assert!(
+            out.starts_with(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .parent()
+                    .unwrap()
+                    .join("tmp")
+            )
+        );
+        fs::create_dir_all(out).unwrap();
+        fs::copy(&result.path, out.join("filter-repaired.package")).unwrap();
+        fs::write(
+            out.join("updated-document.json"),
+            serde_json::to_vec_pretty(&updated["document"]).unwrap(),
+        )
+        .unwrap();
+        let updated: Document = serde_json::from_value(updated["document"].clone()).unwrap();
+        fs::copy(
+            f.0.join(updated.source.bundle),
+            out.join("source-repaired.package"),
+        )
+        .unwrap();
+    }
 }
 #[test]
 fn picture_filter_revisions_paths_and_schema_validation_fail_closed() {
@@ -389,7 +486,7 @@ fn picture_filter_real_source_and_existing_menu_overlay_roundtrip() {
     let raw = project_schema(&f.0).unwrap().unwrap();
     let (tx, _) = std::sync::mpsc::channel();
     let result = build(&f.0, &raw, tx).unwrap();
-    assert_eq!(result.resource_count, 8);
+    assert_eq!(result.resource_count, 9);
     crate::distribution::finalize(&f.0, &result).unwrap();
     if let Ok(output) = std::env::var("OPENSCP_FILTER_VALIDATION_OUTPUT") {
         let out = Path::new(&output);

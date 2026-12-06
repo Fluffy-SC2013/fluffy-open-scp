@@ -145,6 +145,9 @@ pub(super) fn install_archive(
     if plan.is_empty() {
         return Err(error("scmod_no_packages"));
     }
+    if let Some(contract) = archive.manifest().extensions.get("org.openscp.picture-filters") {
+        crate::picture_filter::verify_game_menu(&directory, contract).map_err(error)?;
+    }
     let legacy = legacy_packages_for_filter(root, &directory, &archive.manifest().id, &plan, archive.manifest().extensions.get("org.openscp.picture-filters"))?;
     let targets=openscp_sdk::distribution::install::archive_install::Targets{game_data:directory.clone(),saves:PathBuf::new(),updates:Default::default()};
     let capabilities=openscp_sdk::distribution::install::archive_install::prepare_archive(artifact,&targets,&staging,&Limits::default(),&OperationContext::default()).map_err(error)?;

@@ -122,6 +122,16 @@ pub fn capture(root: &Path, payload: &Json) -> Result<Source, String> {
         OverlayEntry::new(MASTER, resource(&app, MASTER)?),
         OverlayEntry::new(MENU, menu),
     ];
+    // The city loads a separate bundle. Preserve the installed panel provider's
+    // complete script rather than replacing its hooks with the retail version.
+    let directory = app_path.parent().ok_or("filter_source_missing")?;
+    let panel = directory.join("openscp-panel-runtime-v1.package");
+    let game = directory.join("SimCity_Game.package");
+    let game = Package::open(if panel.is_file() { &panel } else { &game })
+        .map_err(|_| "filter_source_missing:SimCity_Game.package")?;
+    let game_menu = resource(&game, GAME_MENU)?;
+    menu_keys(std::str::from_utf8(&game_menu).map_err(|_| "filter_menu_invalid")?)?;
+    entries.push(OverlayEntry::new(GAME_MENU, game_menu));
     let mut textures = Vec::new();
     for slot in 0..21 {
         let id = profile(slot);
