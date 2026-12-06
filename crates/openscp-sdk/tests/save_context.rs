@@ -103,6 +103,92 @@ fn snapshot() -> Vec<u8> {
     .collect()
 }
 
+fn set_creator(f: &Fixture, index: usize, name: &str) {
+    let path = f
+        .root
+        .join("Games")
+        .join(GROUPS[index])
+        .join("1/misc/MetaData");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    value["creatorName"] = serde_json::json!(name);
+    fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+}
+#[test]
+fn local_1911_convention_selects_groups_without_changing_default_identity_resolution() {
+    let f = Fixture::new();
+    set_creator(&f, 1, "Razor1911");
+    fs::create_dir(f.root.join("Games").join(GROUPS[1]).join("empty-staging")).unwrap();
+    set_creator(&f, 2, "cityxxl");
+    let instance = f.instance("retail", None);
+    assert!(matches!(
+        instance.resolve(&[]).unwrap(),
+        Resolution::Ambiguous { .. }
+    ));
+    let result = instance
+        .resolve_local_edition(LocalEdition::Other, Default::default())
+        .unwrap();
+    assert_eq!(result.groups.len(), 3);
+    let context = resolved(result.resolution);
+    assert_eq!(context.group().as_str(), GROUPS[2]);
+    let catalog = context.scan(Default::default()).unwrap();
+    assert!(matches!(
+        context.launch_city(&catalog.regions[0].cities[0], Default::default()),
+        Err(Error::IdentityUnverified)
+    ));
+    assert_eq!(
+        resolved(
+            instance
+                .resolve_local_edition(LocalEdition::Razor1911, Default::default())
+                .unwrap()
+                .resolution
+        )
+        .group()
+        .as_str(),
+        GROUPS[1]
+    );
+    assert_eq!(
+        edition_for_creator("  razor1911 "),
+        Some(LocalEdition::Razor1911)
+    );
+    assert_eq!(edition_for_creator("1911"), Some(LocalEdition::Razor1911));
+    assert_eq!(edition_for_creator("player1911"), Some(LocalEdition::Other));
+    assert_eq!(edition_for_creator(" "), None);
+}
+#[test]
+fn local_edition_never_merges_multiple_other_profiles_or_guesses_missing_names() {
+    let f = Fixture::new();
+    let instance = f.instance("retail", None);
+    assert!(matches!(
+        instance
+            .resolve_local_edition(LocalEdition::Other, Default::default())
+            .unwrap()
+            .resolution,
+        Resolution::Unknown { .. }
+    ));
+    set_creator(&f, 1, "cityxxl");
+    set_creator(&f, 2, "another-account");
+    assert!(
+        matches!(instance.resolve_local_edition(LocalEdition::Other, Default::default()).unwrap().resolution, Resolution::Ambiguous { candidates } if candidates.len()==2)
+    );
+    let path = f.root.join("Games").join(GROUPS[1]).join("1/misc/MetaData");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    value["creator"] = serde_json::json!({"screenName":"Razor1911"});
+    fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let result = instance
+        .resolve_local_edition(LocalEdition::Razor1911, Default::default())
+        .unwrap();
+    assert!(matches!(result.resolution, Resolution::Unknown { .. }));
+    assert!(
+        result
+            .groups
+            .iter()
+            .find(|g| g.candidate.group.as_str() == GROUPS[1])
+            .unwrap()
+            .edition
+            .is_none()
+    );
+}
+
 #[test]
 fn unresolved_shared_root_never_merges_and_numeric_user_id_does_not_guess_a_group() {
     let f = Fixture::new();

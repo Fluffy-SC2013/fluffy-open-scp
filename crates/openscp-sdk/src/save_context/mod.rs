@@ -3,9 +3,11 @@
 //! Hosts supply verified identity evidence; this module does not guess the account-folder
 //! encoding from executable names, city creators, or the numeric `-userID` option.
 mod catalog;
+mod edition;
 mod install;
 mod paths;
 pub use catalog::{Catalog, CatalogIssue, City, Region, ScanLimits};
+pub use edition::{EditionGroup, EditionResolution, LocalEdition, edition_for_creator};
 pub use install::InstallPlan;
 use paths::checked;
 use sc_launch::Options;

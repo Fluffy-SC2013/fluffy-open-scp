@@ -46,6 +46,19 @@ match result {
 返回 `save_context.identity_unverified`；必须补充已验证配置或实际访问证据。
 账号切换、启动参数变化或会话证据变化时，宿主须重新解析上下文。
 
+## 本机的 1911／其他版本策略
+
+用户明确约定本机只按 1911 固定身份和其他命名身份分组时，宿主可以显式调用
+`instance.resolve_local_edition(LocalEdition::Razor1911 | LocalEdition::Other, limits)`。
+区域创建者名称 `Razor1911`（不区分大小写）或 `1911` 属于前者；其他非空名称属于后者，
+界面可按本机约定将 Other 显示为“正版”。它不是通用授权验证，也不自动启用。
+
+策略只读取区域根的 creator.screenName / creatorName，不拿城市名、拜访城市的创建者
+或时间戳分类。空分组、缺少名称、矛盾名称、坏元数据保持未分类；匹配多个同类分组时
+返回 Ambiguous，不合并。同一策略报告同时保留各候选的分类与诊断。
+没有 misc/MetaData 的空目录或暂存目录不参与分类；存在 MetaData 但内容损坏时保留诊断。
+它产生浏览/安装级绑定，仍不单独充当城市启动所需的原生会话身份验证。
+
 ## 下游共同使用同一 Context
 
 | 能力 | 接口及约束 |

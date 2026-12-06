@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add explicit local-edition policy for the user's Razor1911/1911 versus other
+  named region creators convention. Missing/conflicting names stay unknown;
+  multiple matching groups remain ambiguous. This is not license verification.
+
 - Add opt-in `save-context`: installation/launch-identity-bound local save resolution,
   explicit unknown/ambiguous/conflict results, scoped catalogs/previews/launch plans,
   and group-scoped SCMOD import/update plans. Verified configuration hashes are
