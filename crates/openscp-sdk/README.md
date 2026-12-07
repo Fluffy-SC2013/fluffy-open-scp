@@ -31,6 +31,21 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 
 ## 功能与 API 合同
 
+### Related resource identity / 任意关联 Property 身份（源码新增 API）
+
+`building::related::RelatedIndex` 接受宿主按实际覆盖顺序去重的 Property、已核实的模拟 Unit
+和创建锚点。一次建索引后，可批量解析菜单、本体、外观、状态、继承变体和显式装配子单元。
+它沿实际引用工作，不按 Group 白名单或名称猜测；状态表的零 Group 按该 Lot 的 Group 解释。
+返回 `Resolved`（完整本体 TGI、证据链、共享组件标志）、`Ambiguous`、`Unmapped`、
+`Missing` 或 `InvalidInheritance`。读取资源成功不代表有独立模拟对象或已支持修改。
+
+With `package,properties`, `building::related::RelatedIndex` indexes effective Property resources,
+verified simulation Units and creation anchors supplied by the host. The same index resolves
+menus, graphics states, inherited variants and explicitly assembled children without a Group
+allowlist. Symbolic state groups are relative to their Lot, never global instance searches.
+Results distinguish proven ownership (with witnesses), ambiguity, unanchored resources,
+missing resources and invalid inheritance. Resolution does not authorize arbitrary edits.
+
 ### Building identity / 建筑核心身份（源码新增 API）
 
 启用 `package,properties` 后，`building::resolve_core` 沿完整 TGI 的父链查找最近的
