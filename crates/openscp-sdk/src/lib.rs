@@ -18,6 +18,8 @@ pub mod save_context;
 pub use openscp_extension as extensions;
 #[cfg(feature = "extension-host")]
 pub use openscp_extension_host as extension_host;
+#[cfg(all(feature = "package", feature = "properties"))]
+pub mod building;
 #[cfg(feature = "package")]
 pub mod resource;
 pub use error::{Error, Result};
