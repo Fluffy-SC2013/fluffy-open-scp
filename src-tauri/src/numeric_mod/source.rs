@@ -206,7 +206,10 @@ pub(super) fn capture(
     }
     if core.is_none()
         && !simulation.contains(&input)
-        && matches!(input.group, 0x41E1C000 | 0x42E1C000 | 0x43E1C000)
+        && matches!(
+            input.group,
+            0x40E1C000 | 0x41E1C000 | 0x42E1C000 | 0x43E1C000
+        )
     {
         let mut ids: Vec<_> = index.keys().copied().collect();
         ids.sort_by_key(|id| (id.group, id.instance));

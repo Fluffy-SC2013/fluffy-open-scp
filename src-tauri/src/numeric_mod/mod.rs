@@ -349,6 +349,8 @@ pub fn project_schema(root: &Path) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]
+mod municipal_tests;
+#[cfg(test)]
 mod parameter_tests;
 #[cfg(test)]
 pub(crate) mod tests;

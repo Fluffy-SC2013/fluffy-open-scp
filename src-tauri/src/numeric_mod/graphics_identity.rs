@@ -86,6 +86,9 @@ pub(super) fn resolve(
     simulation: &std::collections::HashSet<ResourceId>,
     read: impl Fn(ResourceId) -> Result<Vec<u8>, String>,
 ) -> Result<Option<(ResourceId, Vec<ResourceId>)>, String> {
+    if input.group == 0x40E1C000 {
+        return resolve_menu_graphics(input, ids, simulation, &read);
+    }
     let mut lots = vec![];
     for id in ids
         .iter()
@@ -146,4 +149,60 @@ pub(super) fn resolve(
         return Err("numericStudio.errors.ambiguous".into());
     }
     Ok(matches.into_values().next())
+}
+
+// Municipal appearance resources are not RCI state-table entries. Follow the
+// exact forward graphics reference from a unique menu-anchored simulation Unit.
+// No group rewriting or instance-only fallback is permitted.
+fn resolve_menu_graphics(
+    input: ResourceId,
+    ids: &[ResourceId],
+    simulation: &std::collections::HashSet<ResourceId>,
+    read: impl Fn(ResourceId) -> Result<Vec<u8>, String>,
+) -> Result<Option<(ResourceId, Vec<ResourceId>)>, String> {
+    let mut anchors = BTreeMap::new();
+    for menu in ids
+        .iter()
+        .filter(|id| matches!(id.group & 0xffff, 0x8A01 | 0xC900))
+    {
+        let Ok(bytes) = read(*menu) else { continue };
+        let Ok(file) = PropertyFile::parse(&bytes) else {
+            continue;
+        };
+        let Some(target) = reference(&[(*menu, file)], 0x0975695F).filter(|k| k.type_id == TYPE)
+        else {
+            continue;
+        };
+        let candidates = simulation
+            .iter()
+            .filter(|id| {
+                id.type_id == TYPE
+                    && id.group & 0xffff == 0xC000
+                    && id.instance == target.instance
+                    && (target.group == 0 || id.group == target.group)
+            })
+            .copied()
+            .collect::<Vec<_>>();
+        if candidates.len() == 1 {
+            let unit = candidates[0];
+            anchors
+                .entry((unit.group, unit.instance))
+                .or_insert((unit, *menu));
+        }
+    }
+    let mut found = vec![];
+    for (unit, menu) in anchors.into_values() {
+        // An unrelated tool may have an unavailable prototype. It must not
+        // prevent resolving a complete, independently proven building chain.
+        let Ok(chain) = source::chain(unit, &read) else {
+            continue;
+        };
+        if reference(&chain, 0x08E17ED7) == Some(input) {
+            found.push((unit, vec![input, menu]));
+        }
+    }
+    if found.len() > 1 {
+        return Err("numericStudio.errors.ambiguous".into());
+    }
+    Ok(found.pop())
 }
