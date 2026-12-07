@@ -304,8 +304,17 @@ fn artifact_limit_preserves_source_diagnostics_without_publishing_partial_files(
 
 #[test]
 fn reparse_artifacts_are_rejected_without_publishing_external_files() {
-    let r = run("linked", true);
-    assert_eq!(r.exit_code, Some(0), "{:?}", r.stderr);
+    let host = Host::default();
+    let mut value: Value = serde_json::from_slice(&manifest("linked", true)).unwrap();
+    // This test checks result-path validation, not the one-second deadline.
+    // Creating a Windows junction starts cmd.exe; cold WOW64 startup on a
+    // loaded runner can otherwise time out before any artifact is produced.
+    value["commands"][0]["exec"]["timeoutSeconds"] = json!(10);
+    let prepared = host
+        .prepare(&serde_json::to_vec(&value).unwrap(), "run", &context())
+        .unwrap();
+    let r = host.execute(prepared, |_| true, &AtomicBool::new(false));
+    assert_eq!(r.exit_code, Some(0), "{r:#?}");
     assert_eq!(r.outcome, Outcome::Failed);
     assert_eq!(r.phase, Phase::ResultValidation);
     assert_eq!(r.failures[0].code, "extension.host.invalid_path");
