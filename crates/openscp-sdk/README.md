@@ -31,6 +31,27 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 
 ## 功能与 API 合同
 
+### Building identity / 建筑核心身份（源码新增 API）
+
+启用 `package,properties` 后，`building::resolve_core` 沿完整 TGI 的父链查找最近的
+`CreationAnchor`，返回核心身份、来源证据和已读取链。用 `building::menu_anchor`
+从**已确认是 Menu2 的资源**读取其创建目标（`0x0975695F`），再把锚点和宿主的有效包
+解析器交给 `resolve_core`。解析器负责包覆盖顺序，SDK 不搜索同 instance 的替代资源。
+
+With `package,properties`, `building::resolve_core` follows exact parent TGIs to the nearest
+proven `CreationAnchor`. Hosts supply effective resource lookup and authoritative catalog
+anchors. `building::menu_anchor` extracts the creation target from a resource the host has
+already identified as Menu2. The result includes provenance and the traversed chain.
+
+共享继承根不是建筑本体。没有创建锚点时返回 `Unanchored`；RCI 等没有菜单入口的建筑
+需要宿主提供其注册目录的身份依据，不能凭分组号或最顶层父类猜测。缺包、循环、非法
+父引用、深度上限分别报告，读取错误原样传回。接口只读，不展开或改写继承数据。
+
+A shared root is not a building. Unregistered chains return `Unanchored`; growable RCI and
+other non-menu assets require verified registration anchors from the host. Missing resources,
+cycles, invalid parents and depth limits remain distinct outcomes. Lookup errors propagate;
+the API never flattens or rewrites source properties. This is not an automatic game-wide catalog.
+
 | Feature | 公共入口 | 默认 |
 |---|---|---|
 | 无需 feature | `format::{probe, Format}`、`Error`、`Result` | 是 |

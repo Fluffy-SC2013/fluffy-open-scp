@@ -12,6 +12,8 @@
 //! ```
 
 mod error;
+#[cfg(all(feature = "package", feature = "properties"))]
+pub mod building;
 #[cfg(feature = "package")]
 pub mod resource;
 pub use error::{Error, Result};
