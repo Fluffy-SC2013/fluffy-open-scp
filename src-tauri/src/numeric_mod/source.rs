@@ -214,9 +214,14 @@ pub(super) fn capture(
         edits: BTreeMap::new(),
     };
     let Some(core) = core else { return Ok(asset) };
-    let chain = chain(core, read)?;
-    let entries: Result<Vec<_>, String> = chain
+    let mut inherited = chain(core, |id| read(id))?;
+    if super::labor::active(&inherited) {
+        inherited.extend(chain(super::labor::profile_id(), |id| read(id))?);
+    }
+    let mut included = HashSet::new();
+    let entries: Result<Vec<_>, String> = inherited
         .iter()
+        .filter(|(id, _)| included.insert(*id))
         .map(|(id, _)| {
             let (p, e) = &index[id];
             Ok(OverlayEntry::new(*id, packages[*p].read(e).map_err(error)?))

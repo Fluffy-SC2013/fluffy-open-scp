@@ -263,6 +263,172 @@ fn conflicting_aliases_and_unpreservable_source_bytes_are_rejected() {
     );
 }
 
+fn with_labor(f: &Fixture, doc: &mut Document, excluded: bool, bound: bool) {
+    let pkg = snapshot(&f.0, &doc.assets[0]).unwrap().unwrap();
+    let property = |hash, prop_type, kind| {
+        let array_item_size = matches!(&kind, Kind::Array(_))
+            .then_some(if prop_type == PropType::Key { 12 } else { 4 });
+        Property {
+            hash,
+            prop_type,
+            kind,
+            encoding: PropertyEncoding {
+                array_item_size,
+                ..Default::default()
+            },
+        }
+    };
+    let key = |instance| {
+        PropValue::Key(sc_properties::Key {
+            type_id: TYPE,
+            group: 0x40E0C700,
+            instance,
+        })
+    };
+    let mut entries: Vec<_> = pkg
+        .entries()
+        .iter()
+        .map(|e| {
+            let mut file = PropertyFile::parse(&pkg.read(e).unwrap()).unwrap();
+            if e.id.group == 0x48E0C000 {
+                file.values.push(property(
+                    if excluded { 0x0A0209B2 } else { 0x0A0209A3 },
+                    PropType::Key,
+                    Kind::Array(vec![key(0x30645625)]),
+                ));
+                for (hash, value) in [
+                    (0x0A7917C5, 20.0),
+                    (0x0A7917C6, 5.0),
+                    (0x0A7917C7, 0.0),
+                    (0x0A7917C8, 5.0),
+                ] {
+                    file.values.push(property(
+                        hash,
+                        PropType::Float,
+                        Kind::Scalar(PropValue::Float(value)),
+                    ));
+                }
+                for (i, n) in [0, 0, 2, 9, 3, 0, 4, 0].into_iter().enumerate() {
+                    file.values.push(property(
+                        0x0D00853A + i as u32,
+                        PropType::Int32,
+                        Kind::Scalar(PropValue::Int32(n)),
+                    ));
+                }
+            }
+            OverlayEntry::new(e.id, file.encode_canonical().unwrap())
+        })
+        .collect();
+    let bundle = PropertyFile {
+        claimed_count: 2,
+        values: vec![
+            property(
+                0x0A6FE749,
+                PropType::Key,
+                Kind::Array(vec![
+                    key(if bound { 0x5378D6F9 } else { 1 }),
+                    key(0x54B5A6C6),
+                ]),
+            ),
+            property(
+                0x0A6FE74A,
+                PropType::UInt32,
+                Kind::Array(vec![PropValue::UInt32(0x0A7917C8); 2]),
+            ),
+        ],
+    };
+    entries.push(OverlayEntry::new(
+        labor::profile_id(),
+        bundle.encode_canonical().unwrap(),
+    ));
+    let bytes = write_uncompressed_overlay(&entries).unwrap();
+    let hash = digest(&bytes);
+    let relative = format!("assets/numeric_tuning/{hash}.package");
+    fs::write(f.0.join(&relative), bytes).unwrap();
+    doc.assets[0].source = Some(relative);
+    doc.assets[0].source_hash = Some(hash);
+}
+
+#[test]
+fn labor_recipe_preserves_source_schedule_and_writes_original_types() {
+    let f = Fixture::new();
+    let mut doc = f.document();
+    with_labor(&f, &mut doc, false, true);
+    let found = fields(&f.0, &doc.assets[0]).unwrap();
+    assert_eq!(found.iter().filter(|f| f.group == "labor").count(), 9);
+    assert_eq!(
+        found.iter().find(|f| f.id == "shift0").unwrap().original,
+        0.0
+    );
+    assert_eq!(
+        found.iter().find(|f| f.id == "shift3").unwrap().original,
+        9.0
+    );
+    doc.assets[0].edits.insert("minimumWorkers".into(), 1.0);
+    doc.assets[0].edits.insert("shift0".into(), 2.0);
+    let path = f.0.join("labor.package");
+    fs::write(&path, build::test_overlay(&f.0, &doc).unwrap()).unwrap();
+    let p = Package::open(path).unwrap();
+    let file = PropertyFile::parse(&p.read(&p.entries()[0]).unwrap()).unwrap();
+    assert_eq!(
+        file.get(0x0A7917C8).unwrap().scalar(),
+        Some(&PropValue::Float(1.0))
+    );
+    assert_eq!(
+        file.get(0x0D00853A).unwrap().scalar(),
+        Some(&PropValue::Int32(2))
+    );
+    assert!(file.get(0x0D00853D).is_none()); // unchanged inherited shift stays inherited
+    doc.assets[0].edits.insert("minimumWorkers".into(), 26.0);
+    assert!(build::test_overlay(&f.0, &doc).is_err());
+}
+
+#[test]
+fn excluded_or_unbound_labor_profiles_do_not_offer_dead_numeric_fields() {
+    for (excluded, bound) in [(true, true), (false, false)] {
+        let f = Fixture::new();
+        let mut doc = f.document();
+        with_labor(&f, &mut doc, excluded, bound);
+        assert!(
+            fields(&f.0, &doc.assets[0])
+                .unwrap()
+                .iter()
+                .all(|f| f.group != "labor")
+        );
+        doc.assets[0].edits.insert("minimumWorkers".into(), 1.0);
+        assert!(build::test_overlay(&f.0, &doc).is_err());
+    }
+}
+
+#[test]
+fn cost_only_snapshots_without_labor_proof_remain_readable() {
+    let f = Fixture::new();
+    let mut doc = f.document();
+    with_labor(&f, &mut doc, false, true);
+    let pkg = snapshot(&f.0, &doc.assets[0]).unwrap().unwrap();
+    let entries: Vec<_> = pkg
+        .entries()
+        .iter()
+        .filter(|e| e.id != labor::profile_id())
+        .map(|e| OverlayEntry::new(e.id, pkg.read(e).unwrap()))
+        .collect();
+    let bytes = write_uncompressed_overlay(&entries).unwrap();
+    let hash = digest(&bytes);
+    let relative = format!("assets/numeric_tuning/{hash}.package");
+    fs::write(f.0.join(&relative), bytes).unwrap();
+    doc.assets[0].source = Some(relative);
+    doc.assets[0].source_hash = Some(hash);
+    write(&f.0, &doc, false).unwrap();
+    assert_eq!(
+        read(&f.0).unwrap()["assets"][0]["fields"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(build::test_overlay(&f.0, &doc).is_ok());
+}
+
 #[test]
 fn configured_stock_menu_captures_portable_source_and_preserves_pending_graphics() {
     let game = std::env::var_os("OPENSCP_MAP_SOURCE_DIR")
@@ -292,6 +458,18 @@ fn configured_stock_menu_captures_portable_source_and_preserves_pending_graphics
         assert_eq!(pending["assets"][1]["reason"], "mappingPending");
         let direct=add(&f.0,&json!({"documentRevision":pending["documentRevision"],"tgi":"00B1B104:40E0C000:94C243EB","name":"Direct Unit"})).unwrap();
         assert_eq!(direct["assets"][2]["core"], "00B1B104:40E0C000:94C243EB");
+        let school=add(&f.0,&json!({"documentRevision":direct["documentRevision"],"tgi":"00B1B104:40E0C000:C264A268","name":"Elementary school"})).unwrap();
+        let school = &school["assets"][3];
+        assert_eq!(school["core"], "00B1B104:40E0C000:C264A268");
+        assert!(
+            school["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field["id"] == "minimumWorkers"),
+            "school fields: {}",
+            school["fields"]
+        );
         let raw = project_schema(&f.0).unwrap().unwrap();
         let (tx, _) = std::sync::mpsc::channel();
         let built = build(&f.0, &raw, tx).unwrap();

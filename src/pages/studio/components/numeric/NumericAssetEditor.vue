@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { NumericAsset } from "./numericProject";
 import NumericParameterField from "./NumericParameterField.vue";
+import ShiftScheduleSlider from "../asset/ShiftScheduleSlider.vue";
 const props = defineProps<{ asset: NumericAsset; disabled: boolean }>();
 const emit = defineEmits<{ patch: [field: string, value: number]; reset: []; remove: []; back: [] }>();
 const { t } = useI18n();
@@ -10,6 +11,9 @@ const groups = computed(() => [...new Set(props.asset.fields.map(field => field.
   id: group, fields: props.asset.fields.filter(field => field.group === group),
 })));
 function changed(group: string) { return props.asset.fields.filter(f => f.group === group && props.asset.edits[f.id] !== undefined && props.asset.edits[f.id] !== f.original).length; }
+const scheduleFields = computed(() => props.asset.fields.filter(field => /^shift[0-7]$/.test(field.id)).sort((a, b) => a.id.localeCompare(b.id)));
+const schedule = computed(() => scheduleFields.value.map(field => props.asset.edits[field.id] ?? field.original));
+function updateSchedule(values: number[]) { scheduleFields.value.forEach((field, index) => emit('patch', field.id, values[index]!)); }
 </script>
 
 <template>
@@ -19,7 +23,12 @@ function changed(group: string) { return props.asset.fields.filter(f => f.group 
     <p v-else-if="!asset.fields.length" class="mapping-notice" role="status">{{ t('numericStudio.noFields') }}</p>
     <details v-for="group in groups" :key="group.id" class="parameter-group" open>
       <summary>{{ t(`numericStudio.groups.${group.id}`) }} <span class="numeric-muted">{{ t('numericStudio.modified', { count: changed(group.id) }) }}</span></summary>
-      <NumericParameterField v-for="field in group.fields" :key="field.id" :field="field" :value="asset.edits[field.id]" :disabled="disabled" @change="emit('patch', field.id, $event)" />
+      <NumericParameterField v-for="field in group.fields.filter(field => !/^shift[0-7]$/.test(field.id))" :key="field.id" :field="field" :value="asset.edits[field.id]" :disabled="disabled" @change="emit('patch', field.id, $event)" />
+      <div v-if="group.id === 'labor' && scheduleFields.length === 8" class="schedule-fields">
+        <h3>{{ t('numericStudio.schedule') }}</h3>
+        <ShiftScheduleSlider :schedule="schedule" :disabled="disabled" @update:schedule="updateSchedule" />
+        <details><summary>{{ t('numericStudio.shiftCounts') }}</summary><NumericParameterField v-for="field in scheduleFields" :key="field.id" :field="field" :value="asset.edits[field.id]" :disabled="disabled" @change="emit('patch', field.id, $event)" /></details>
+      </div>
     </details>
     <details class="parameter-group"><summary>{{ t('numericStudio.sourceDetails') }}</summary><dl><dt>{{ t('numericStudio.inputResource') }}</dt><dd class="mono">{{ asset.input }}</dd><template v-if="asset.core"><dt>{{ t('numericStudio.writeTarget') }}</dt><dd class="mono">{{ asset.core }}</dd></template></dl></details>
     <footer><button type="button" :disabled="disabled" @click="emit('remove')">{{ t('numericStudio.remove') }}</button><span class="numeric-muted">{{ t('numericStudio.removeHint') }}</span></footer>
@@ -39,4 +48,7 @@ dl { margin: var(--space-md); display: grid; gap: var(--space-sm); }
 dd { margin: 0 0 var(--space-sm); overflow-wrap: anywhere; }
 .mapping-notice { margin: 0; padding: var(--space-lg); background: var(--surface-elevated); border-inline-start: 2px solid var(--primary); }
 footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-md); }
+.schedule-fields { padding: var(--space-md); border-block-start: 1px solid var(--border); }
+.schedule-fields h3 { font-size: var(--text-body); font-weight: 500; margin: 0 0 var(--space-md); }
+.schedule-fields :deep(.shift-slider) { margin-block-start: var(--space-2xl); }
 </style>

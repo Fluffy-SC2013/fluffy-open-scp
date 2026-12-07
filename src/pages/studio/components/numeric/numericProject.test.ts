@@ -5,6 +5,7 @@ import { i18n } from "@/locales";
 import NumericWorkbench from "./NumericWorkbench.vue";
 import NumericAssetEditor from "./NumericAssetEditor.vue";
 import NumericCreateDialog from "./NumericCreateDialog.vue";
+import ShiftScheduleSlider from "../asset/ShiftScheduleSlider.vue";
 import { canonicalTgi, type NumericDocument } from "./numericProject";
 vi.mock("@/api/tauri", () => ({ command: vi.fn() }));
 const tgi = "00B1B104:40E0C000:00000001";
@@ -57,4 +58,19 @@ it("does not overwrite after load failure and rejects malformed or truncated TGI
   vi.mocked(command).mockRejectedValueOnce(new Error("read failed")); const page = view(); await flushPromises(); expect(await page.vm.save()).toBe(false); expect(command).toHaveBeenCalledTimes(1); page.unmount();
   for (const invalid of ["", "00B1B104:1:1", "00B1B104:00000000:100000000", "FFFFFFFF:00000000:00000001"]) expect(canonicalTgi(invalid)).toBeNull();
   expect(canonicalTgi(` ${tgi.toLowerCase()} `)).toBe(tgi);
+});
+
+it("reuses the existing shift editor with exact source slot sizes and no default writeback", async () => {
+  const source = fixture();
+  source.assets[0]!.fields.push(...[0, 0, 2, 9, 3, 0, 4, 0].map((original, i) => ({ id: `shift${i}`, group: "labor", hash: 0x0d00853a + i, original, owner: tgi, minimum: 0, maximum: 100000, step: 1 })));
+  vi.mocked(command).mockResolvedValueOnce(source);
+  const page = view(); await flushPromises(); await page.get(".numeric-card").trigger("click");
+  const slider = page.getComponent(ShiftScheduleSlider);
+  expect(slider.props("schedule")).toEqual([0, 0, 2, 9, 3, 0, 4, 0]);
+  expect(await page.vm.save()).toBe(true); expect(command).toHaveBeenCalledTimes(1);
+  slider.vm.$emit("update:schedule", [0, 0, 2, 8, 3, 0, 4, 0]); await flushPromises();
+  const saved = structuredClone(source); saved.assets[0]!.edits = { shift3: 8 }; vi.mocked(command).mockResolvedValueOnce(saved);
+  expect(await page.vm.save()).toBe(true);
+  expect(vi.mocked(command).mock.calls.at(-1)![1]).toMatchObject({ request: { action: "numeric-project-save", payload: { assets: [{ edits: { shift3: 8 } }] } } });
+  page.unmount();
 });

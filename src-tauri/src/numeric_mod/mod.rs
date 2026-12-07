@@ -11,6 +11,7 @@ use std::{
     path::Path,
 };
 mod build;
+mod labor;
 mod source;
 pub use build::build;
 pub const SCHEMA_PATH: &str = "schemas/numeric_tuning/assets.json";
@@ -241,8 +242,8 @@ fn fields(root: &Path, asset: &Asset) -> Result<Vec<Field>, String> {
             .ok_or("numericStudio.errors.inheritance")?;
         package.read(entry).map_err(error)
     })?;
-    // Initial recipe is deliberately limited to costs already supported by the
-    // vanilla workbench. Other families need consumer/binding-specific adapters.
+    // Costs reuse existing workbench semantics; labor requires its own active
+    // profile and captured binding proof. Other families stay unavailable.
     let mut result = vec![];
     for (hash, id) in [
         (0x0A8A41DA, "constructionCost"),
@@ -265,6 +266,7 @@ fn fields(root: &Path, asset: &Asset) -> Result<Vec<Field>, String> {
             });
         }
     }
+    result.extend(labor::fields(&chain, &package)?);
     Ok(result)
 }
 fn validate(asset: &Asset, fields: &[Field]) -> Result<(), String> {
