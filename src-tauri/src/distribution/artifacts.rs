@@ -112,6 +112,7 @@ pub(super) fn collect(
             _ => match project["mod_type"].as_str() {
                 Some("code") => "runtime",
                 Some("gameplay") => "mixed",
+                Some("numeric_tuning") => "mixed",
                 Some("asset" | "assets" | "vanilla_variant") | None => "building",
                 Some(kind) => kind,
             },

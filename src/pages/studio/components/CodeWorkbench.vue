@@ -39,6 +39,7 @@ import FlowInitializeSheet from './mod-flow/FlowInitializeSheet.vue';
 import { isEngineManifest, projectCapabilities } from '@/lib/studio/projectCapabilities';
 import StandardModEditorPanel from './StandardModEditorPanel.vue';
 import CameraWorkbench from "./camera/CameraWorkbench.vue";
+import NumericWorkbench from "./numeric/NumericWorkbench.vue";
 import FilterWorkbench from "./filters/FilterWorkbench.vue";
 import RoadAssetWorkbench from "./road/RoadAssetWorkbench.vue";
 import MapProjectWorkbench from "./map-editor/MapProjectWorkbench.vue";
@@ -139,6 +140,7 @@ const buildBusy = ref(false);
 const filterReady = ref(true);
 const filterWorkbench = ref<InstanceType<typeof FilterWorkbench> | null>(null);
 const cameraWorkbench = ref<InstanceType<typeof CameraWorkbench> | null>(null);
+const numericWorkbench = ref<InstanceType<typeof NumericWorkbench> | null>(null);
 const roadWorkbench = ref<InstanceType<typeof RoadAssetWorkbench> | null>(null);
 const mapResourceWorkbench = ref<InstanceType<typeof MapResourceWorkbench> | null>(null);
 const mapWorkbench = ref<InstanceType<typeof MapProjectWorkbench> | null>(null);
@@ -152,6 +154,7 @@ async function buildM1InBackground(): Promise<boolean> {
   try {
     if (isFilterProject.value && !(await filterWorkbench.value?.save())) return false;
     if (isCameraProject.value && !(await cameraWorkbench.value?.save())) return false;
+    if (isNumericProject.value && !(await numericWorkbench.value?.save())) return false;
     if (isRoadProject.value && !(await roadWorkbench.value?.save())) return false;
     if (isRoadProject.value) {
       const issue = roadWorkbench.value?.buildIssue();
@@ -200,6 +203,7 @@ async function buildM1InBackground(): Promise<boolean> {
 
 const isFilterProject = computed(() => capabilities.value.filter);
 const isCameraProject = computed(() => capabilities.value.camera);
+const isNumericProject = computed(() => capabilities.value.numeric);
 const isRoadProject = computed(() => capabilities.value.road);
 const isMapResourceProject = computed(() => capabilities.value.mapResources);
 const isVanillaVariant = computed(() => capabilities.value.variant);
@@ -573,7 +577,7 @@ watch(
         <FTypography :header="1" spacing="none">{{ project.name }}</FTypography>
         <p v-if="tree" class="root-path">{{ tree.rootPath }}</p>
       </div>
-      <ProjectActions v-if="!isCameraProject" />
+      <ProjectActions v-if="!isCameraProject && !isNumericProject" />
     </header>
 
     <p v-if="!embedded" class="code-hint">{{ $t(engineEnabled ? 'flow.fileHint' : 'studio.code.hint') }}</p>
@@ -613,6 +617,10 @@ watch(
     <CameraWorkbench v-else-if="isCameraProject" ref="cameraWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host">
       <template #project-actions><ProjectActions /></template>
     </CameraWorkbench>
+
+    <NumericWorkbench v-else-if="isNumericProject" ref="numericWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host">
+      <template #project-actions><ProjectActions /></template>
+    </NumericWorkbench>
 
     <RoadAssetWorkbench
       v-else-if="isRoadProject"

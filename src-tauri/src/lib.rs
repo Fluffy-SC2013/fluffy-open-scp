@@ -43,6 +43,7 @@ mod lot_model_blend;
 mod map_panel;
 mod map_resources;
 mod picture_filter;
+mod numeric_mod;
 mod media_tools;
 mod mod_flow;
 /// Headless maps use the same saved-project ticket and compiler as Actions.

@@ -24,9 +24,11 @@ import { mapGraphZh, mapGraphEn } from './map-graph';
 import { rasterZh, rasterEn } from "./raster-editor";
 import { diagnosticsZh, diagnosticsEn } from './diagnostics';
 import { spawnerPanelZh, spawnerPanelEn } from './spawner-panel';
+import { numericStudioZh, numericStudioEn } from './numeric-studio';
 
 const messages = {
   "zh-CN": {
+    numericStudio: numericStudioZh,
     studioWorkflow: studioWorkflowZh,
     studioSetup: studioSetupZh,
     filterStudio: filterStudioZh,
@@ -2956,6 +2958,7 @@ const messages = {
     },
   },
   "en-US": {
+    numericStudio: numericStudioEn,
     studioWorkflow: studioWorkflowEn,
     studioSetup: studioSetupEn,
     filterStudio: filterStudioEn,

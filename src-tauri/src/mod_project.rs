@@ -459,7 +459,7 @@ pub async fn mod_project_create(
         }
         fs::create_dir(&folder)?;
         let mod_type=request.mod_type.as_deref().unwrap_or("assets");
-        if !["map","code","assets","gameplay","road","vanilla_variant","map_resources","camera","picture_filter"].contains(&mod_type){let _=fs::remove_dir(&folder);return Err(ModProjectError::InvalidName);}
+        if !["map","code","assets","gameplay","road","vanilla_variant","map_resources","camera","picture_filter","numeric_tuning"].contains(&mod_type){let _=fs::remove_dir(&folder);return Err(ModProjectError::InvalidName);}
         let mut metadata=serde_json::json!({"format":"openscp.mod","manifest_version":2,"origin":"openscp","name":name,"version":"0.1.0","description":request.description.as_deref().unwrap_or(""),"author":request.author.as_deref().unwrap_or(""),"mod_type":mod_type,"created_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,"engine":{"enabled":false,"version":1},"internal_dependencies":{},"outer_dependencies":[]});
         if mod_type == "picture_filter" {
             metadata["engine"]["enabled"] = serde_json::json!(true);
@@ -468,6 +468,10 @@ pub async fn mod_project_create(
         if mod_type == "camera" {
             metadata["engine"]["enabled"] = serde_json::json!(true);
             metadata["build"] = serde_json::json!({"kind":"camera","schema":crate::city_camera::project::SCHEMA_PATH});
+        }
+        if mod_type == "numeric_tuning" {
+            metadata["engine"]["enabled"] = serde_json::json!(true);
+            metadata["build"] = serde_json::json!({"kind":"numeric_tuning","schema":crate::numeric_mod::SCHEMA_PATH});
         }
         if mod_type == "map_resources" {
             metadata["engine"]["enabled"] = serde_json::json!(true);
@@ -533,8 +537,10 @@ pub async fn mod_project_create(
                 if mod_type == "picture_filter" {
                     for relative in ["schemas/picture_filter","schemas","assets/picture_filter","assets","build"] { let _=fs::remove_dir(folder.join(relative)); }
                     let _=fs::remove_dir(&folder);
-                } else if mod_type == "camera" {
-                    for relative in ["schemas/camera","schemas","assets/camera","assets","build"] {
+                } else if mod_type == "camera" || mod_type == "numeric_tuning" {
+                    let source_dir = format!("assets/{mod_type}");
+                    let schema_dir = format!("schemas/{mod_type}");
+                    for relative in [schema_dir.as_str(),"schemas",source_dir.as_str(),"assets","build"] {
                         let _ = fs::remove_dir(folder.join(relative));
                     }
                     let _ = fs::remove_dir(&folder);

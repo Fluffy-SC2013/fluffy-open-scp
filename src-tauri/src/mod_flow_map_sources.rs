@@ -22,7 +22,7 @@ pub(crate) fn with_installation<T>(root: Option<&Path>, work: impl FnOnce() -> T
     work()
 }
 
-pub(super) fn installation() -> Option<PathBuf> {
+pub(crate) fn installation() -> Option<PathBuf> {
     HOST.with(|host| host.borrow().clone())
         .or_else(|| std::env::var_os("OPENSCP_MAP_SOURCE_DIR").map(PathBuf::from))
         .map(|path| crate::game_paths::simcity_data(&path).unwrap_or(path))

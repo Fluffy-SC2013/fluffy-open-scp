@@ -57,6 +57,7 @@ pub fn ensure_project_layout(root: &Path, mod_type: &str) -> Result<Value, Strin
         ],
         "road" => vec!["assets/roads", "assets/images"],
         "camera" => vec!["assets/camera"],
+        "numeric_tuning" => vec!["assets/numeric_tuning"],
         "picture_filter" => vec!["assets/picture_filter"],
         "map_resources" => vec![],
         "vanilla_variant" => vec!["assets/properties", "assets/textures"],
@@ -80,6 +81,9 @@ pub fn dispatch(
     let _guard = FLOW_LOCK.lock().map_err(|_| "Workflow lock failed")?;
     let string = |key: &str| payload[key].as_str().unwrap_or("");
     match action {
+        "numeric-project-read" => crate::numeric_mod::read(root),
+        "numeric-project-save" => crate::numeric_mod::save(root, &payload),
+        "numeric-asset-add" => crate::numeric_mod::add(root, &payload),
         "filter-project-read" => crate::picture_filter::read(root),
         "filter-project-discover" => crate::picture_filter::discover(root, map_sources::resolve(None, "SimCity_App.package").ok().as_deref(), &payload),
         "filter-project-configure" => crate::picture_filter::configure(root, &payload),

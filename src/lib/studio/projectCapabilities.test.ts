@@ -7,6 +7,7 @@ describe("existing saved-project capability contracts", () => {
   it.each([
     ["assets", false, true], ["vanilla_variant", false, false], ["map_resources", false, true],
     ["picture_filter", true, true], ["camera", true, true], ["road", true, true],
+    ["numeric_tuning", true, true],
     ["code", false, false], ["gameplay", false, false],
   ])("keeps capture exclusion and saved-build availability for %s", (kind, excludesCapture, builds) => {
     const result = projectCapabilities({ ...engine, mod_type: kind }, context);

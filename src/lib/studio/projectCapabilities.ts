@@ -1,6 +1,6 @@
 /** Read-only adapter over existing workbench rules; never rewrites a manifest. */
 export function projectCaptureAvailable(kind: string | undefined): boolean {
-  return kind !== undefined && !["road", "camera", "picture_filter"].includes(kind);
+  return kind !== undefined && !["road", "camera", "picture_filter", "numeric_tuning"].includes(kind);
 }
 export function isEngineManifest(value: Record<string, unknown>): boolean {
   const engine = value.engine as { enabled?: boolean; version?: number } | undefined;
@@ -19,6 +19,7 @@ export function projectCapabilities(
   const engine = isEngineManifest(manifest);
   const filter = kind === "picture_filter";
   const camera = kind === "camera";
+  const numeric = kind === "numeric_tuning";
   const road = engine && kind === "road";
   const mapResources = kind === "map_resources";
   const variant = kind === "vanilla_variant";
@@ -30,10 +31,10 @@ export function projectCapabilities(
   const build = manifest.build as { kind?: unknown } | undefined;
   const captureKind = build?.kind === "road" ? "road" : String(manifest.mod_type ?? "");
   return {
-    kind, engine, filter, camera, road, mapResources, variant, variantSource, mapEditor,
+    kind, engine, filter, camera, numeric, road, mapResources, variant, variantSource, mapEditor,
     captureKind,
     capture: projectCaptureAvailable(captureKind),
     buildAvailable: context.manifestReady && Boolean(context.folderPath)
-      && Boolean(kind === "assets" || filter || camera || mapEditor || road || mapResources || (variant && variantSource)),
+      && Boolean(kind === "assets" || filter || camera || numeric || mapEditor || road || mapResources || (variant && variantSource)),
   };
 }
