@@ -19,6 +19,15 @@ pub struct CreationAnchor {
     /// Catalog/menu resource establishing that this Unit is a creation target.
     pub source: ResourceId,
 }
+/// A symbolic menu target is bound only against the host's verified Unit catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuResolution {
+    Resolved(CreationAnchor),
+    MissingTarget,
+    InvalidTarget,
+    MissingUnit(ResourceId),
+    Ambiguous(Vec<ResourceId>),
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreStatus {
     Resolved(CreationAnchor),
@@ -67,8 +76,44 @@ fn key(file: &PropertyFile, hash: u32) -> Result<Option<ResourceId>, ()> {
 /// group and instance remain exact, including a zero group if explicitly present.
 pub fn menu_anchor(menu: ResourceId, file: &PropertyFile) -> Option<CreationAnchor> {
     let unit = key(file, MENU_UNIT).ok()??;
-    (menu.type_id == PROPERTY_TYPE && unit.type_id == PROPERTY_TYPE)
+    (menu.type_id == PROPERTY_TYPE && unit.type_id == PROPERTY_TYPE && unit.group != 0)
         .then_some(CreationAnchor { unit, source: menu })
+}
+/// Retail menuUnit keys can omit type/group. The host supplies *only* verified
+/// simulation Units, with package precedence already applied. An omitted group
+/// may bind only to one distinct candidate; ambiguity never selects a first hit.
+/// Explicit groups must match exactly. Inheritance parent keys remain exact.
+pub fn resolve_menu_anchor(
+    menu: ResourceId,
+    file: &PropertyFile,
+    units: &[ResourceId],
+) -> MenuResolution {
+    let target = match key(file, MENU_UNIT) {
+        Ok(Some(target)) if menu.type_id == PROPERTY_TYPE && target.type_id == PROPERTY_TYPE => {
+            target
+        }
+        Ok(None) => return MenuResolution::MissingTarget,
+        _ => return MenuResolution::InvalidTarget,
+    };
+    let mut candidates: Vec<_> = units
+        .iter()
+        .copied()
+        .filter(|unit| {
+            unit.type_id == target.type_id
+                && unit.instance == target.instance
+                && (target.group == 0 || unit.group == target.group)
+        })
+        .collect();
+    candidates.sort_by_key(|id| (id.type_id, id.group, id.instance));
+    candidates.dedup();
+    match candidates.as_slice() {
+        [] => MenuResolution::MissingUnit(target),
+        [unit] => MenuResolution::Resolved(CreationAnchor {
+            unit: *unit,
+            source: menu,
+        }),
+        _ => MenuResolution::Ambiguous(candidates),
+    }
 }
 /// Find the nearest proven creation identity along a leaf's parent chain.
 /// No anchor means unresolved, even when a generic root has been reached.
@@ -153,6 +198,38 @@ mod tests {
         })
         .unwrap();
         assert_eq!(unanchored.status, CoreStatus::Unanchored);
+    }
+    #[test]
+    fn binds_retail_symbolic_menu_keys_only_when_the_unit_catalog_is_unique() {
+        let (menu, core) = (id(4, 1), id(2, 7));
+        let mut symbolic = id(0, 7);
+        symbolic.type_id = 0;
+        let prop = file(MENU_UNIT, symbolic);
+        assert_eq!(menu_anchor(menu, &prop), None);
+        assert!(
+            matches!(resolve_menu_anchor(menu, &prop, &[core, core]), MenuResolution::Resolved(CreationAnchor { unit, .. }) if unit == core)
+        );
+        assert!(
+            matches!(resolve_menu_anchor(menu, &prop, &[core, id(3, 7)]), MenuResolution::Ambiguous(ids) if ids.len() == 2)
+        );
+        assert!(matches!(
+            resolve_menu_anchor(menu, &prop, &[]),
+            MenuResolution::MissingUnit(_)
+        ));
+        assert!(matches!(
+            resolve_menu_anchor(menu, &file(MENU_UNIT, core), &[id(3, 7)]),
+            MenuResolution::MissingUnit(_)
+        ));
+        assert_eq!(
+            resolve_menu_anchor(menu, &PropertyFile::default(), &[core]),
+            MenuResolution::MissingTarget
+        );
+        let mut malformed = prop;
+        malformed.values[0].kind = Kind::Empty;
+        assert_eq!(
+            resolve_menu_anchor(menu, &malformed, &[core]),
+            MenuResolution::InvalidTarget
+        );
     }
     #[test]
     fn preserves_full_tgis_and_normalizes_only_parent_property_type() {
