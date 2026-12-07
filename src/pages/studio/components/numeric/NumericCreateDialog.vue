@@ -32,7 +32,7 @@ onMounted(() => { dialog.value?.showModal(); input.value?.focus(); });
 
 <style scoped>
 /* Hallmark · pre-emit critique: P4 H4 E4 S5 R5 V4 · design.md */
-.numeric-dialog { inline-size: min(480px, calc(100vw - 24px)); max-block-size: calc(100dvh - 24px); overflow: auto; padding: var(--space-lg); color: var(--foreground); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.numeric-dialog { position: fixed; inset: 0; margin: auto; block-size: fit-content; inline-size: min(480px, calc(100vw - 24px)); max-block-size: calc(100dvh - 24px); overflow: auto; padding: var(--space-lg); color: var(--foreground); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
 .numeric-dialog::backdrop { background: var(--overlay, color-mix(in srgb, var(--background) 70%, transparent)); }
 form { display: grid; gap: var(--space-md); }
 h2 { margin: 0; font-size: var(--text-body); }
