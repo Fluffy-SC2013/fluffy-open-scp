@@ -2480,14 +2480,14 @@ dependencies = [
 name = "openscp-sdk"
 version = "0.3.3"
 dependencies = [
- "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "dbpf 0.12.0",
  "openscp-extension",
  "openscp-extension-host",
  "rw4 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sc-argscript",
  "sc-format 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sc-launch",
- "sc-properties 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sc-properties 0.12.0",
  "sc-protocol",
  "sc-save 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "scmod",
