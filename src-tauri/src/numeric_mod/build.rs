@@ -48,9 +48,17 @@ fn overlay(root: &Path, doc: &Document) -> Result<(Vec<u8>, String, usize), Stri
             return Err("numericStudio.errors.sourceEncoding".into());
         }
         let key = (core.group, core.instance);
-        if let Some(previous) = source_revisions.insert(key, asset.source_hash.clone()) {
-            if previous != asset.source_hash {
-                return Err("numericStudio.errors.conflict".into());
+        // Different Graphics inputs can carry different identity witnesses for
+        // the same Unit. Compare overlapping source payloads, not whole ZIPs.
+        for resource in package.entries() {
+            let revision = digest(&package.read(resource).map_err(error)?);
+            if let Some(previous) = source_revisions.insert(
+                (resource.id.type_id, resource.id.group, resource.id.instance),
+                revision.clone(),
+            ) {
+                if previous != revision {
+                    return Err("numericStudio.errors.conflict".into());
+                }
             }
         }
         let entry = writes.entry(key).or_insert((

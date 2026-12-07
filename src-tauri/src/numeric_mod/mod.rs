@@ -11,6 +11,7 @@ use std::{
     path::Path,
 };
 mod build;
+mod graphics_identity;
 mod labor;
 mod pending;
 mod services;
@@ -345,6 +346,8 @@ pub fn project_schema(root: &Path) -> Result<Option<String>, String> {
     let (doc, _) = load(root)?;
     Ok(Some(serde_json::to_string(&doc).map_err(error)?))
 }
+#[cfg(test)]
+mod identity_tests;
 #[cfg(test)]
 mod parameter_tests;
 #[cfg(test)]

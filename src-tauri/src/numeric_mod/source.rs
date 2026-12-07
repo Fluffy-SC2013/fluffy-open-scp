@@ -150,6 +150,7 @@ pub(super) fn capture(
     };
     let file = PropertyFile::parse(&read(input)?).map_err(error)?;
     let mut core = None;
+    let mut identity_proof = vec![];
     if simulation.contains(&input) && input.group & 0xffff == 0xC000 {
         // A graphics link or a Unit group alone does not prove that this is a
         // created building. Direct Unit entry needs the same creation evidence
@@ -203,6 +204,19 @@ pub(super) fn capture(
             core = candidates.first().copied();
         }
     }
+    if core.is_none()
+        && !simulation.contains(&input)
+        && matches!(input.group, 0x41E1C000 | 0x42E1C000 | 0x43E1C000)
+    {
+        let mut ids: Vec<_> = index.keys().copied().collect();
+        ids.sort_by_key(|id| (id.group, id.instance));
+        if let Some((owner, proof)) =
+            super::graphics_identity::resolve(input, &ids, &simulation, &read)?
+        {
+            core = Some(owner);
+            identity_proof = proof;
+        }
+    }
     let mut asset = Asset {
         id,
         input: input.to_string(),
@@ -223,11 +237,15 @@ pub(super) fn capture(
     let mut inherited = chain(core, |id| read(id))?;
     asset.kind_hint = super::pending::kind(&inherited);
     let service_profiles = super::services::profiles(&inherited);
-    if super::labor::active(&inherited) {
-        inherited.extend(chain(super::labor::profile_id(), |id| read(id))?);
+    let labor_profiles = super::labor::profiles(&inherited);
+    for profile in labor_profiles {
+        inherited.extend(chain(profile, |id| read(id))?);
     }
     for profile in service_profiles {
         inherited.extend(chain(profile, |id| read(id))?);
+    }
+    for witness in identity_proof {
+        inherited.extend(chain(witness, |id| read(id))?);
     }
     let mut included = HashSet::new();
     let entries: Result<Vec<_>, String> = inherited

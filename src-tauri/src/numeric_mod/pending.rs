@@ -37,7 +37,17 @@ pub(super) fn kind(chain: &[(ResourceId, PropertyFile)]) -> Option<String> {
     {
         return Some("omega".into());
     }
-    if chain.iter().any(|(_, f)| f.get(0x0AD7FAC9).is_some()) {
+    // This capacity column is also used by parks. Classify from the effective
+    // education category instead of assigning an educational meaning to a hash.
+    if chain
+        .iter()
+        .find_map(|(_, f)| f.get(0x0AFE27B1))
+        .is_some_and(|p| {
+            p.keys().any(|k| {
+                k.instance == 0x95A9D6FD && k.group == 0 && (k.type_id == 0 || k.type_id == TYPE)
+            })
+        })
+    {
         return Some("education".into());
     }
     if chain.iter().any(|(_, f)| {
@@ -64,7 +74,9 @@ pub(super) fn describe(
     } else {
         vec![]
     };
-    let hint = asset.kind_hint.clone().or_else(|| kind(&chain));
+    // Recompute resolved snapshots so previously cached false education hints
+    // disappear when old projects are reopened, without a manual refresh.
+    let hint = kind(&chain).or_else(|| asset.kind_hint.clone().filter(|hint| hint != "education"));
     let unknown = asset.core.is_none() && hint.is_none();
     let mut specs: Vec<(&str, &'static str, Option<u32>)> = vec![
         ("constructionCost", "costs", Some(0x0A8A41DA)),

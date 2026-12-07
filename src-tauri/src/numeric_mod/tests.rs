@@ -432,7 +432,7 @@ fn cost_only_snapshots_without_labor_proof_remain_readable() {
 }
 
 #[test]
-fn configured_stock_menu_captures_portable_source_and_preserves_pending_graphics() {
+fn configured_stock_menu_and_graphics_capture_portable_sources() {
     let game = std::env::var_os("OPENSCP_MAP_SOURCE_DIR")
         .expect("run with scripts/run_lib_tests.py --source-dir");
     let f = Fixture::new();
@@ -457,7 +457,8 @@ fn configured_stock_menu_captures_portable_source_and_preserves_pending_graphics
             .unwrap();
         let saved=save(&f.0,&json!({"documentRevision":view["documentRevision"],"assets":[{"id":asset["id"],"name":"Coal plant","edits":{"constructionCost":cost+1.0}}]})).unwrap();
         let pending=add(&f.0,&json!({"documentRevision":saved["documentRevision"],"tgi":"00B1B104:41E1C000:72B5FD9C","name":"Residential appearance"})).unwrap();
-        assert_eq!(pending["assets"][1]["reason"], "mappingPending");
+        assert_eq!(pending["assets"][1]["core"], "00B1B104:40E0C000:B41FFC03");
+        assert!(pending["assets"][1]["reason"].is_null());
         let direct=add(&f.0,&json!({"documentRevision":pending["documentRevision"],"tgi":"00B1B104:40E0C000:94C243EB","name":"Direct Unit"})).unwrap();
         assert_eq!(direct["assets"][2]["core"], "00B1B104:40E0C000:94C243EB");
         let school=add(&f.0,&json!({"documentRevision":direct["documentRevision"],"tgi":"00B1B104:40E0C000:C264A268","name":"Elementary school"})).unwrap();

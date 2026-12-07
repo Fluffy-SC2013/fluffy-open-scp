@@ -62,24 +62,37 @@ fn job_tiers_update_total_and_reject_threshold_conflicts() {
         &mut doc,
         |id, file| {
             if id == labor::profile_id() {
-                if let Kind::Array(v) = &mut file
-                    .values
-                    .iter_mut()
-                    .find(|p| p.hash == 0x0A6FE749)
-                    .unwrap()
-                    .kind
-                {
-                    v.extend([key(0x47BEDF8B), key(0x47BEDF88), key(0x47BEDF89)]);
-                }
-                if let Kind::Array(v) = &mut file
-                    .values
-                    .iter_mut()
-                    .find(|p| p.hash == 0x0A6FE74A)
-                    .unwrap()
-                    .kind
-                {
-                    v.extend([0x0A7917C5, 0x0A7917C6, 0x0A7917C7].map(PropValue::UInt32));
-                }
+                file.values.extend([
+                    prop(
+                        0x0A6FE74B,
+                        Kind::Array(
+                            [0xD3A424B9, 0xD3A424BA, 0xD3A424BB]
+                                .map(|instance| {
+                                    PropValue::Key(Key {
+                                        type_id: 0,
+                                        group: 0,
+                                        instance,
+                                    })
+                                })
+                                .to_vec(),
+                        ),
+                        PropType::Key,
+                    ),
+                    prop(
+                        0x0A6FE74C,
+                        Kind::Array(
+                            [0x0A7917C5, 0x0A7917C6, 0x0A7917C7]
+                                .map(PropValue::UInt32)
+                                .to_vec(),
+                        ),
+                        PropType::UInt32,
+                    ),
+                    prop(
+                        0x0A6FE74E,
+                        Kind::Array(vec![PropValue::Float(1.0); 3]),
+                        PropType::Float,
+                    ),
+                ]);
             } else if id.group == 0x48E0C000 {
                 file.values.push(prop(
                     0x0A7917C3,
@@ -110,6 +123,30 @@ fn job_tiers_update_total_and_reject_threshold_conflicts() {
     );
     doc.assets[0].edits.insert("__jobsTotal".into(), 100.0);
     assert!(validate(&doc.assets[0], &found).is_err());
+    rewrite(
+        &f,
+        &mut doc,
+        |id, file| {
+            if id == labor::profile_id() {
+                if let Kind::Array(v) = &mut file
+                    .values
+                    .iter_mut()
+                    .find(|p| p.hash == 0x0A6FE74E)
+                    .unwrap()
+                    .kind
+                {
+                    v[0] = PropValue::Float(2.0);
+                }
+            }
+        },
+        vec![],
+    );
+    assert!(
+        !fields(&f.0, &doc.assets[0])
+            .unwrap()
+            .iter()
+            .any(|f| f.id == "jobsW1")
+    );
 }
 fn service_source(f: &Fixture, doc: &mut Document, proof: bool) {
     let consumer = ResourceId {
