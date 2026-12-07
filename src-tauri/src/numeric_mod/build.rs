@@ -8,12 +8,17 @@ fn overlay(root: &Path, doc: &Document) -> Result<(Vec<u8>, String, usize), Stri
     let mut sources = vec![];
     let mut source_revisions = BTreeMap::new();
     for asset in &doc.assets {
-        let fields = fields(root, asset)?;
+        let mut fields = fields(root, asset)?;
         validate(asset, &fields)?;
         if asset.edits.is_empty() {
             continue;
         }
         let package = snapshot(root, asset)?.ok_or("numericStudio.errors.unresolved")?;
+        let mut planned = asset.edits.clone();
+        if let Some((field, value)) = labor::derived_total(asset, &fields, &package)? {
+            planned.insert(field.id.clone(), value);
+            fields.push(field);
+        }
         let core = source::tgi(
             asset
                 .core
@@ -57,7 +62,7 @@ fn overlay(root: &Path, doc: &Document) -> Result<(Vec<u8>, String, usize), Stri
             return Err("numericStudio.errors.conflict".into());
         }
         for field in fields {
-            let Some(value) = asset.edits.get(&field.id).filter(|v| **v != field.original) else {
+            let Some(value) = planned.get(&field.id).filter(|v| **v != field.original) else {
                 continue;
             };
             if let Some(previous) = entry.2.insert(field.hash, *value) {

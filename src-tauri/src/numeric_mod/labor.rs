@@ -71,11 +71,7 @@ pub(super) fn fields(
     if !bound(0x5378D6F9, 0x0A7917C8) || !bound(0x54B5A6C6, 0x0A7917C8) {
         return Ok(vec![]);
     }
-    let value = |hash| {
-        chain
-            .iter()
-            .find_map(|(id, file)| numeric(file, hash).map(|v| (*id, v)))
-    };
+    let value = |hash| inherited_number(chain, hash);
     let mut result = vec![];
     if let Some((owner, original)) = value(0x0A7917C8) {
         let jobs: Option<Vec<_>> = [0x0A7917C5, 0x0A7917C6, 0x0A7917C7]
@@ -123,5 +119,122 @@ pub(super) fn fields(
     if let Some(schedule) = schedule {
         result.extend(schedule)
     }
+    let jobs = [
+        (0x0A7917C5, "jobsW1"),
+        (0x0A7917C6, "jobsW2"),
+        (0x0A7917C7, "jobsW3"),
+    ];
+    let job_fields: Option<Vec<_>> = jobs
+        .into_iter()
+        .map(|(hash, id)| {
+            let has_binding = keys.iter().zip(hashes).any(|(key, field)| {
+                matches!(key,PropValue::Key(k) if k.instance!=0)
+                    && match field {
+                        PropValue::UInt32(v) => *v == hash,
+                        PropValue::Int32(v) => *v as u32 == hash,
+                        _ => false,
+                    }
+            });
+            let (owner, original) = value(hash)?;
+            (has_binding && original >= 0.0 && original.fract() == 0.0).then(|| Field {
+                id: id.into(),
+                group: "labor",
+                hash,
+                original,
+                owner: owner.to_string(),
+                minimum: 0.0,
+                maximum: 100_000.0,
+                step: 1.0,
+            })
+        })
+        .collect();
+    if let Some(jobs) = job_fields {
+        if let Some(minimum) = result.iter_mut().find(|f| f.id == "minimumWorkers") {
+            minimum.maximum = 100_000.0;
+        }
+        result.extend(jobs);
+    }
     Ok(result)
+}
+
+pub(super) fn validate_edits(asset: &Asset, fields: &[Field]) -> Result<(), String> {
+    let names = ["jobsW1", "jobsW2", "jobsW3"];
+    let jobs: Option<Vec<_>> = names
+        .iter()
+        .map(|id| fields.iter().find(|f| &f.id == id))
+        .collect();
+    if let Some(jobs) = jobs {
+        if !fields.iter().any(|f| {
+            (names.contains(&f.id.as_str()) || f.id == "minimumWorkers")
+                && asset.edits.get(&f.id).is_some_and(|v| *v != f.original)
+        }) {
+            return Ok(());
+        }
+        let total: f64 = jobs
+            .iter()
+            .map(|f| asset.edits.get(&f.id).copied().unwrap_or(f.original))
+            .sum();
+        let minimum = fields
+            .iter()
+            .find(|f| f.id == "minimumWorkers")
+            .map(|f| asset.edits.get(&f.id).copied().unwrap_or(f.original))
+            .unwrap_or(0.0);
+        if total > 100_000.0 || minimum > total {
+            return Err("numericStudio.errors.jobs".into());
+        }
+    }
+    Ok(())
+}
+pub(super) fn derived_total(
+    asset: &Asset,
+    fields: &[Field],
+    package: &Package,
+) -> Result<Option<(Field, f64)>, String> {
+    if !fields.iter().any(|f| {
+        ["jobsW1", "jobsW2", "jobsW3"].contains(&f.id.as_str())
+            && asset.edits.get(&f.id).is_some_and(|v| *v != f.original)
+    }) {
+        return Ok(None);
+    }
+    let total: f64 = fields
+        .iter()
+        .filter(|f| ["jobsW1", "jobsW2", "jobsW3"].contains(&f.id.as_str()))
+        .map(|f| asset.edits.get(&f.id).copied().unwrap_or(f.original))
+        .sum();
+    let core = source::tgi(
+        asset
+            .core
+            .as_deref()
+            .ok_or("numericStudio.errors.unresolved")?,
+    )?;
+    let chain = source::chain(core, |id| {
+        let e = package
+            .entries()
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or("numericStudio.errors.inheritance")?;
+        package.read(e).map_err(error)
+    })?;
+    let Some((owner, file)) = chain
+        .iter()
+        .find(|(_, file)| file.get(0x0A7917C3).is_some())
+    else {
+        return Ok(None);
+    };
+    let original = numeric(file, 0x0A7917C3).ok_or("numericStudio.errors.fieldType")?;
+    Ok(Some({
+        (
+            Field {
+                id: "__jobsTotal".into(),
+                group: "labor",
+                hash: 0x0A7917C3,
+                original,
+                owner: owner.to_string(),
+                minimum: 0.0,
+                maximum: 100_000.0,
+                step: 1.0,
+            },
+            total,
+        )
+    }))
 }

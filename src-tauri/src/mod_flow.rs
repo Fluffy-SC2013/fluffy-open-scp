@@ -84,6 +84,7 @@ pub fn dispatch(
         "numeric-project-read" => crate::numeric_mod::read(root),
         "numeric-project-save" => crate::numeric_mod::save(root, &payload),
         "numeric-asset-add" => crate::numeric_mod::add(root, &payload),
+        "numeric-asset-refresh" => crate::numeric_mod::refresh(root, &payload),
         "filter-project-read" => crate::picture_filter::read(root),
         "filter-project-discover" => crate::picture_filter::discover(root, map_sources::resolve(None, "SimCity_App.package").ok().as_deref(), &payload),
         "filter-project-configure" => crate::picture_filter::configure(root, &payload),

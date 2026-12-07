@@ -6,6 +6,7 @@ import NumericWorkbench from "./NumericWorkbench.vue";
 import NumericAssetEditor from "./NumericAssetEditor.vue";
 import NumericCreateDialog from "./NumericCreateDialog.vue";
 import ShiftScheduleSlider from "../asset/ShiftScheduleSlider.vue";
+import NumericParameterField from "./NumericParameterField.vue";
 import { canonicalTgi, type NumericDocument } from "./numericProject";
 vi.mock("@/api/tauri", () => ({ command: vi.fn() }));
 const tgi = "00B1B104:40E0C000:00000001";
@@ -72,5 +73,39 @@ it("reuses the existing shift editor with exact source slot sizes and no default
   const saved = structuredClone(source); saved.assets[0]!.edits = { shift3: 8 }; vi.mocked(command).mockResolvedValueOnce(saved);
   expect(await page.vm.save()).toBe(true);
   expect(vi.mocked(command).mock.calls.at(-1)![1]).toMatchObject({ request: { action: "numeric-project-save", payload: { assets: [{ edits: { shift3: 8 } }] } } });
+  page.unmount();
+});
+
+it("shows disabled upcoming controls with top-right tags without inventing unknown values or saving them", async () => {
+  const source = fixture(); source.assets[0]!.pendingFields = [
+    { id: 'waterCapacity', group: 'water', original: 40 },
+    { id: 'schoolBusPassengers', group: 'transport', original: null },
+  ];
+  vi.mocked(command).mockResolvedValueOnce(source);
+  const page = view(); await flushPromises(); await page.get('.numeric-card').trigger('click');
+  const upcoming = page.findAllComponents(NumericParameterField).filter(field => field.props('pending'));
+  expect(upcoming).toHaveLength(2);
+  for (const field of upcoming) {
+    expect(field.get('input').attributes('disabled')).toBeDefined(); expect(field.get('.upcoming-tag').text()).toBe('敬请期待');
+    await field.get('input').trigger('input'); expect(field.emitted('change')).toBeUndefined();
+  }
+  expect(upcoming[0]!.get('input').element).toHaveProperty('value', '40');
+  expect(upcoming[1]!.get('input').element).toHaveProperty('value', '');
+  i18n.global.locale.value = 'en-US'; await flushPromises(); expect(upcoming[1]!.get('.upcoming-tag').text()).toBe('Coming soon');
+  expect(upcoming[1]!.get('input').attributes('placeholder')).toBe('Unknown');
+  expect(await page.vm.save()).toBe(true); expect(command).toHaveBeenCalledTimes(1); page.unmount();
+});
+
+it("checks joint workforce edits and refreshes capabilities only after saving a valid draft", async () => {
+  const source = fixture();
+  source.assets[0]!.fields.push(...['jobsW1', 'jobsW2', 'jobsW3', 'minimumWorkers'].map((id, i) => ({ id, group: 'labor', hash: i, original: [20, 5, 0, 5][i]!, owner: tgi, minimum: i === 3 ? 1 : 0, maximum: 100000, step: 1 })));
+  vi.mocked(command).mockResolvedValueOnce(source); const page = view(); await flushPromises(); await page.get('.numeric-card').trigger('click');
+  const editor = page.getComponent(NumericAssetEditor);
+  editor.vm.$emit('patch', 'jobsW1', 0); editor.vm.$emit('patch', 'jobsW2', 0); await flushPromises(); expect(await page.vm.save()).toBe(false); expect(page.text()).toContain(i18n.global.t('numericStudio.errors.jobs'));
+  editor.vm.$emit('patch', 'jobsW1', 10); await flushPromises();
+  vi.mocked(command).mockResolvedValueOnce(structuredClone(source)).mockResolvedValueOnce(structuredClone(source));
+  editor.vm.$emit('refresh'); await flushPromises();
+  expect(vi.mocked(command).mock.calls.at(-2)![1]).toMatchObject({ request: { action: 'numeric-project-save' } });
+  expect(vi.mocked(command).mock.calls.at(-1)![1]).toMatchObject({ request: { action: 'numeric-asset-refresh', payload: { id: 'asset-1' } } });
   page.unmount();
 });

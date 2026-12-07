@@ -12,6 +12,8 @@ use std::{
 };
 mod build;
 mod labor;
+mod pending;
+mod services;
 mod source;
 pub use build::build;
 pub const SCHEMA_PATH: &str = "schemas/numeric_tuning/assets.json";
@@ -28,6 +30,8 @@ pub(super) struct Asset {
     source: Option<String>,
     source_hash: Option<String>,
     reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind_hint: Option<String>,
     edits: BTreeMap<String, f64>,
 }
 #[derive(Serialize, Deserialize)]
@@ -143,6 +147,7 @@ pub fn read(root: &Path) -> Result<Value, String> {
         validate(&asset, &fields)?;
         let mut view = serde_json::to_value(&asset).map_err(error)?;
         view["fields"] = json!(fields);
+        view["pendingFields"] = json!(pending::describe(root, &asset, &fields)?);
         assets.push(view);
     }
     Ok(json!({"documentRevision":revision,"assets":assets}))
@@ -201,6 +206,41 @@ pub fn add(root: &Path, payload: &Value) -> Result<Value, String> {
     write(root, &doc, observed.is_some())?;
     read(root)
 }
+pub fn refresh(root: &Path, payload: &Value) -> Result<Value, String> {
+    let (mut doc, observed) = load(root)?;
+    revision(&observed, payload)?;
+    let index = doc
+        .assets
+        .iter()
+        .position(|a| Some(a.id.as_str()) == payload["id"].as_str())
+        .ok_or("numericStudio.errors.schema")?;
+    let old = &doc.assets[index];
+    let mut next = source::capture(root, source::tgi(&old.input)?, old.id.clone(), &old.name)?;
+    if let Some(old_source) = snapshot(root, old)? {
+        if next.core != old.core {
+            return Err("numericStudio.errors.refreshSourceChanged".into());
+        }
+        let new_source =
+            snapshot(root, &next)?.ok_or("numericStudio.errors.refreshSourceChanged")?;
+        for entry in old_source.entries() {
+            let new_entry = new_source
+                .entries()
+                .iter()
+                .find(|e| e.id == entry.id)
+                .ok_or("numericStudio.errors.refreshSourceChanged")?;
+            if old_source.read(entry).map_err(error)?
+                != new_source.read(new_entry).map_err(error)?
+            {
+                return Err("numericStudio.errors.refreshSourceChanged".into());
+            }
+        }
+    }
+    next.edits = old.edits.clone();
+    validate(&next, &fields(root, &next)?)?;
+    doc.assets[index] = next;
+    write(root, &doc, observed.is_some())?;
+    read(root)
+}
 fn numeric(file: &PropertyFile, hash: u32) -> Option<f64> {
     match file.get(hash)?.scalar()? {
         PropValue::Float(v) if v.is_finite() => Some(f64::from(*v)),
@@ -208,6 +248,10 @@ fn numeric(file: &PropertyFile, hash: u32) -> Option<f64> {
         PropValue::UInt32(v) => Some(f64::from(*v)),
         _ => None,
     }
+}
+fn inherited_number(chain: &[(ResourceId, PropertyFile)], hash: u32) -> Option<(ResourceId, f64)> {
+    let (owner, file) = chain.iter().find(|(_, file)| file.get(hash).is_some())?;
+    numeric(file, hash).map(|value| (*owner, value))
 }
 fn snapshot(root: &Path, asset: &Asset) -> Result<Option<Package>, String> {
     match (
@@ -267,6 +311,7 @@ fn fields(root: &Path, asset: &Asset) -> Result<Vec<Field>, String> {
         }
     }
     result.extend(labor::fields(&chain, &package)?);
+    result.extend(services::fields(&chain, &package)?);
     Ok(result)
 }
 fn validate(asset: &Asset, fields: &[Field]) -> Result<(), String> {
@@ -282,6 +327,8 @@ fn validate(asset: &Asset, fields: &[Field]) -> Result<(), String> {
             return Err("numericStudio.errors.value".into());
         }
     }
+    labor::validate_edits(asset, fields)?;
+    services::validate_edits(asset, fields)?;
     Ok(())
 }
 pub fn is_schema(raw: &str) -> bool {
@@ -298,5 +345,7 @@ pub fn project_schema(root: &Path) -> Result<Option<String>, String> {
     let (doc, _) = load(root)?;
     Ok(Some(serde_json::to_string(&doc).map_err(error)?))
 }
+#[cfg(test)]
+mod parameter_tests;
 #[cfg(test)]
 pub(crate) mod tests;

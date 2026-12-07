@@ -7,7 +7,7 @@ import NumericAssetEditor from "./NumericAssetEditor.vue";
 import { modifiedCount, useNumericProject } from "./numericProject";
 const props = defineProps<{ project: string }>();
 const { t } = useI18n();
-const { document, busy, ready, dirty, failure, invalid, load, save, add, patch, reset, remove } = useNumericProject(() => props.project);
+const { document, busy, ready, dirty, failure, invalid, validationError, load, save, add, refresh, patch, reset, remove } = useNumericProject(() => props.project);
 const creating = ref(false);
 const selected = ref<string | null>(null);
 const search = ref("");
@@ -28,9 +28,9 @@ defineExpose({ save });
     <div v-if="failure && !creating" class="numeric-failure" role="alert"><p>{{ t(failure.key) }}</p><details><summary>{{ t('numericStudio.errorDetails') }}</summary><pre>{{ failure.detail }}</pre></details><button v-if="!ready" type="button" :disabled="busy" @click="load">{{ t('numericStudio.retry') }}</button></div>
     <p v-if="busy && !ready" class="numeric-state" role="status">{{ t('numericStudio.loading') }}</p>
     <template v-else-if="ready">
-      <p v-if="invalid" class="numeric-error" role="alert">{{ t('numericStudio.errors.value') }}</p>
+      <p v-if="validationError" class="numeric-error" role="alert">{{ t(validationError) }}</p>
       <div class="numeric-content">
-        <NumericAssetEditor v-if="active" :asset="active" :disabled="busy" @back="selected = null" @patch="(id, value) => patch(active!.id, id, value)" @reset="reset(active.id)" @remove="remove(active.id); selected = null" />
+        <NumericAssetEditor v-if="active" :asset="active" :disabled="busy" @back="selected = null" @patch="(id, value) => patch(active!.id, id, value)" @reset="reset(active.id)" @refresh="refresh(active.id)" @remove="remove(active.id); selected = null" />
         <div v-else-if="!document.assets.length" class="numeric-empty"><div class="empty-card"><FIcon name="SlidersHorizontal" :size="28" aria-label="" /><h3>{{ t('numericStudio.emptyTitle') }}</h3><p>{{ t('numericStudio.emptyHint') }}</p><button type="button" class="primary" :disabled="busy" @click="creating = true">{{ t('numericStudio.add') }}</button></div></div>
         <template v-else>
           <div class="asset-list-head"><label class="numeric-search"><span>{{ t('numericStudio.search') }}</span><input v-model="search" type="search" /></label><span class="numeric-muted">{{ t('numericStudio.modified', { count: changes }) }}</span></div>

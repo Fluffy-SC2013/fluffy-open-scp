@@ -211,12 +211,23 @@ pub(super) fn capture(
         source: None,
         source_hash: None,
         reason: Some("mappingPending".into()),
+        kind_hint: None,
         edits: BTreeMap::new(),
     };
-    let Some(core) = core else { return Ok(asset) };
+    let Some(core) = core else {
+        if let Ok(input_chain) = chain(input, |id| read(id)) {
+            asset.kind_hint = super::pending::kind(&input_chain);
+        }
+        return Ok(asset);
+    };
     let mut inherited = chain(core, |id| read(id))?;
+    asset.kind_hint = super::pending::kind(&inherited);
+    let service_profiles = super::services::profiles(&inherited);
     if super::labor::active(&inherited) {
         inherited.extend(chain(super::labor::profile_id(), |id| read(id))?);
+    }
+    for profile in service_profiles {
+        inherited.extend(chain(profile, |id| read(id))?);
     }
     let mut included = HashSet::new();
     let entries: Result<Vec<_>, String> = inherited

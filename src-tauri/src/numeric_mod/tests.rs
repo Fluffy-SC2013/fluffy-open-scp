@@ -19,7 +19,7 @@ impl Fixture {
         fs::write(root.join("package.json"),br#"{"format":"openscp.mod","manifest_version":2,"mod_type":"numeric_tuning","name":"Numeric","version":"1.0.0","author":"Test"}"#).unwrap();
         Self(root)
     }
-    fn document(&self) -> Document {
+    pub(super) fn document(&self) -> Document {
         let core = ResourceId {
             type_id: TYPE,
             group: 0x40E0C000,
@@ -89,6 +89,7 @@ impl Fixture {
             source: Some(relative),
             source_hash: Some(hash),
             reason: None,
+            kind_hint: None,
             edits: BTreeMap::from([("constructionCost".into(), 125.0)]),
         };
         Document {
@@ -182,6 +183,7 @@ fn empty_and_pending_assets_can_reopen_but_cannot_invent_parameters() {
             source: None,
             source_hash: None,
             reason: Some("mappingPending".into()),
+            kind_hint: None,
             edits: BTreeMap::new(),
         }],
     };
@@ -263,7 +265,7 @@ fn conflicting_aliases_and_unpreservable_source_bytes_are_rejected() {
     );
 }
 
-fn with_labor(f: &Fixture, doc: &mut Document, excluded: bool, bound: bool) {
+pub(super) fn with_labor(f: &Fixture, doc: &mut Document, excluded: bool, bound: bool) {
     let pkg = snapshot(&f.0, &doc.assets[0]).unwrap().unwrap();
     let property = |hash, prop_type, kind| {
         let array_item_size = matches!(&kind, Kind::Array(_))

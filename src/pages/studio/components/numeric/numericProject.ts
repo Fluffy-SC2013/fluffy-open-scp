@@ -4,9 +4,11 @@ export interface NumericField {
   id: string; group: string; hash: number; original: number; owner: string;
   minimum: number; maximum: number; step: number;
 }
+export interface UpcomingNumericField { id: string; group: string; original: number | null }
 export interface NumericAsset {
   id: string; input: string; name: string; core: string | null;
   reason: string | null; fields: NumericField[]; edits: Record<string, number>;
+  pendingFields?: UpcomingNumericField[];
 }
 export interface NumericDocument { documentRevision: string | null; assets: NumericAsset[] }
 export function canonicalTgi(value: string): string | null {
@@ -27,11 +29,20 @@ export function useNumericProject(project: () => string) {
   const ready = ref(false);
   const dirty = ref(false);
   const failure = ref<ReturnType<typeof numericError> | null>(null);
-  const invalid = computed(() => document.value.assets.some(asset => Object.entries(asset.edits).some(([id, value]) => {
+  const validationError = computed(() => { for (const asset of document.value.assets) {
+    if (Object.entries(asset.edits).some(([id, value]) => {
     const field = asset.fields.find(field => field.id === id);
     return !field || !Number.isFinite(value) || (value !== field.original
       && (value < field.minimum || value > field.maximum || !Number.isInteger(value)));
-  })));
+    })) return 'numericStudio.errors.value';
+    const jobs = ['jobsW1', 'jobsW2', 'jobsW3'].map(id => asset.fields.find(field => field.id === id));
+    if (jobs.every(field => field !== undefined) && [...jobs, asset.fields.find(f => f.id === 'minimumWorkers')].some(field => field && asset.edits[field.id] !== undefined && asset.edits[field.id] !== field.original)) {
+      const total = jobs.reduce((sum, field) => sum + (asset.edits[field!.id] ?? field!.original), 0);
+      const minimum = asset.fields.find(field => field.id === 'minimumWorkers');
+      if (total > 100000 || (minimum ? (asset.edits[minimum.id] ?? minimum.original) > total : false)) return 'numericStudio.errors.jobs';
+    }
+  } return null; });
+  const invalid = computed(() => validationError.value !== null);
   async function request(action: string, payload: unknown = {}) {
     return command<NumericDocument>("code_flow", { request: { project: project(), action, payload } });
   }
@@ -64,6 +75,15 @@ export function useNumericProject(project: () => string) {
     } catch (error) { failure.value = numericError(error); return null; }
     finally { busy.value = false; }
   }
+  async function refresh(id: string): Promise<boolean> {
+    if (!(await save())) return false;
+    busy.value = true; failure.value = null;
+    try {
+      document.value = await request('numeric-asset-refresh', { documentRevision: document.value.documentRevision, id });
+      return true;
+    } catch (error) { failure.value = numericError(error); return false; }
+    finally { busy.value = false; }
+  }
   function patch(assetId: string, fieldId: string, value: number) {
     const asset = document.value.assets.find(asset => asset.id === assetId);
     if (!asset || busy.value) return;
@@ -80,5 +100,5 @@ export function useNumericProject(project: () => string) {
     if (busy.value) return;
     document.value.assets = document.value.assets.filter(asset => asset.id !== assetId); dirty.value = true;
   }
-  return { document, busy, ready, dirty, failure, invalid, load, save, add, patch, reset, remove };
+  return { document, busy, ready, dirty, failure, invalid, validationError, load, save, add, refresh, patch, reset, remove };
 }
