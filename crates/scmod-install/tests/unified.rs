@@ -10,18 +10,37 @@ impl ArtifactSource for Sources {
     }
 }
 fn root() -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tmp/scmod-install-20261204")
-        .join(format!(
-            "uniform-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-    fs::create_dir_all(&path).unwrap();
-    path
+    root_at(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
+}
+fn root_at(timestamp: u128) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // CI and local check runners explicitly select a writable project scratch.
+    let base = std::env::var_os("TMP").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp"))
+        .join("scmod-install-unified");
+    fs::create_dir_all(&base).unwrap();
+    loop {
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = base.join(format!("uniform-{}-{timestamp}-{sequence}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => return path,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("cannot allocate test root {}: {error}", path.display()),
+        }
+    }
+}
+#[test]
+fn identical_clock_ticks_still_allocate_independent_test_roots() {
+    let first = root_at(0);
+    fs::create_dir(first.join("saves")).unwrap();
+    fs::write(first.join("saves/marker"), b"first fixture").unwrap();
+    let second = root_at(0);
+    assert_ne!(first, second);
+    fs::create_dir(second.join("saves")).unwrap();
+    assert!(!second.join("saves/marker").exists());
+    assert_eq!(fs::read(first.join("saves/marker")).unwrap(), b"first fixture");
 }
 fn fixture(kind: &str, native: bool, save: bool) -> (Manifest, Sources) {
     let mut sources = Sources(BTreeMap::new());
