@@ -50,6 +50,7 @@ pub const BUILTINS: &[&str] = &[
 pub struct Config {
     pub globals: HashMap<String, String>,
     pub expression: Environment,
+    pub converters: crate::arguments::ConversionRegistry,
     /// Absent version bounds are never guessed.
     pub versions: Option<(i32, i32)>,
     /// Names visible to commandExists. Block-local commands do not belong here.
@@ -97,6 +98,15 @@ impl Parser {
     }
     pub fn evaluate(&self, text: &str, kind: Type) -> Result<Value, NumericError> {
         self.config.expression.parse(text, kind)
+    }
+    /// Consume a typed command specification through the same configured
+    /// expression environment and caller-owned conversion routes.
+    pub fn convert(
+        &self,
+        spec: &crate::arguments::ArgumentSpec,
+        argv: &[String],
+    ) -> crate::arguments::SpecResult {
+        spec.parse_with_converters(argv, Some(&self.config.expression), &self.config.converters)
     }
     pub fn analyze(
         &self,

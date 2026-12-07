@@ -6,6 +6,30 @@ use openscp_sdk::argscript::{
 };
 
 #[test]
+fn sdk_unified_parser_applies_only_the_callers_explicit_converter() {
+    use openscp_sdk::argscript::{
+        Config, Parser,
+        arguments::{ArgInfo, ArgumentSpec, Value},
+    };
+    let spec = ArgumentSpec {
+        arguments: vec![ArgInfo::new("color", 10)],
+        ..Default::default()
+    };
+    let argv = ["color", "named-color"].map(String::from);
+    assert!(!Parser::default().convert(&spec, &argv).fully_converted());
+    let mut config = Config::default();
+    config.converters.register(
+        "ParseRGB",
+        Some(std::sync::Arc::new(|_| {
+            Ok(Value::Vector(vec![0.25, 0.5, 1.0]))
+        })),
+    );
+    let result = Parser::new(config).convert(&spec, &argv);
+    assert!(result.fully_converted());
+    assert_eq!(result.writes[0].value, Value::Vector(vec![0.25, 0.5, 1.0]));
+}
+
+#[test]
 fn sdk_frontend_links_macro_generated_rules_and_preserves_failure() {
     let mut collector = RuleCollector::default();
     source::parse_source(

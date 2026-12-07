@@ -5,6 +5,7 @@ use crate::{
     numbers::{NumericError, read_integer, read_real},
     split_arguments,
 };
+use std::{collections::HashMap, sync::Arc};
 
 pub const VECTOR: u16 = 0x4000;
 pub const REPEAT: u16 = 0x8000;
@@ -72,11 +73,53 @@ pub enum Value {
         type_id: u16,
     },
 }
+/// Caller-owned conversion functions. Exact route names match the pinned Python
+/// converter map; replacement/removal affects only this registry instance.
+pub type Converter = Arc<dyn Fn(&str) -> Result<Value, NumericError> + Send + Sync>;
+#[derive(Clone, Default)]
+pub struct ConversionRegistry {
+    routes: HashMap<String, Converter>,
+}
+impl ConversionRegistry {
+    pub fn register(&mut self, route: impl Into<String>, converter: Option<Converter>) {
+        let route = route.into();
+        if let Some(converter) = converter {
+            self.routes.insert(route, converter);
+        } else {
+            self.routes.remove(&route);
+        }
+    }
+    pub fn contains(&self, route: &str) -> bool {
+        self.routes.contains_key(route)
+    }
+}
+fn compatible(base: u16, value: &Value) -> bool {
+    match (base, value) {
+        (_, Value::Deferred { .. }) => true,
+        (1, Value::Bool(_)) | (2, Value::Int(_)) | (3, Value::Float(_)) | (4, Value::Double(_)) => {
+            true
+        }
+        (7..=11, Value::Vector(values)) => {
+            values.len()
+                == match base {
+                    7 => 2,
+                    8 | 10 => 3,
+                    _ => 4,
+                }
+        }
+        _ => false,
+    }
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct Write {
     pub destination: String,
     pub value: Value,
     pub append: bool,
+    pub argv_index: usize,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversionContext {
+    pub route: Option<&'static str>,
     pub argv_index: usize,
 }
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -87,6 +130,7 @@ pub struct SpecResult {
     pub writes: Vec<Write>,
     pub cursor: usize,
     pub conversion_failure: Option<NumericError>,
+    pub conversion_context: Option<Box<ConversionContext>>,
 }
 impl SpecResult {
     pub fn fully_converted(&self) -> bool {
@@ -139,6 +183,7 @@ fn is_option(s: &str) -> bool {
 struct Consumer<'a> {
     spec: &'a ArgumentSpec,
     env: Option<&'a Environment>,
+    converters: Option<&'a ConversionRegistry>,
     result: SpecResult,
 }
 impl Consumer<'_> {
@@ -228,6 +273,22 @@ impl Consumer<'_> {
             return Ok(());
         };
         let converted = (|| -> Result<Value, NumericError> {
+            if let Some(route) = route
+                && let Some(convert) = self
+                    .converters
+                    .and_then(|registry| registry.routes.get(route))
+            {
+                let value = convert(text)?;
+                if !compatible(base, &value) {
+                    return Err(crate::numbers::error(
+                        0,
+                        format!(
+                            "converter '{route}' returned a value incompatible with type {base}"
+                        ),
+                    ));
+                }
+                return Ok(value);
+            }
             Ok(match route {
                 Some("ParseBool") => match self.env.unwrap().parse(text, Type::Bool)? {
                     Number::Bool(v) => Value::Bool(v),
@@ -270,6 +331,10 @@ impl Consumer<'_> {
             }
             Err(error) => {
                 self.result.conversion_failure = Some(error.clone());
+                self.result.conversion_context = Some(Box::new(ConversionContext {
+                    route,
+                    argv_index: index,
+                }));
                 Err((4, error.to_string()))
             }
         }
@@ -339,12 +404,42 @@ impl ArgumentSpec {
         }
         Ok(execute(&result.writes, result.flags))
     }
+    pub fn checked_execute_with_converters<T>(
+        &self,
+        argv: &[String],
+        env: Option<&Environment>,
+        converters: &ConversionRegistry,
+        execute: impl FnOnce(&[Write], u32) -> T,
+    ) -> Result<T, SpecResult> {
+        let result = self.parse_with_converters(argv, env, converters);
+        if !result.fully_converted() {
+            return Err(result);
+        }
+        Ok(execute(&result.writes, result.flags))
+    }
     /// argv includes the original command even after Chomp. Native reparsing
     /// classifies options from values; quoted option-looking values retain that quirk.
     pub fn parse(&self, argv: &[String], env: Option<&Environment>) -> SpecResult {
+        self.consume(argv, env, None)
+    }
+    pub fn parse_with_converters(
+        &self,
+        argv: &[String],
+        env: Option<&Environment>,
+        converters: &ConversionRegistry,
+    ) -> SpecResult {
+        self.consume(argv, env, Some(converters))
+    }
+    fn consume(
+        &self,
+        argv: &[String],
+        env: Option<&Environment>,
+        converters: Option<&ConversionRegistry>,
+    ) -> SpecResult {
         let mut c = Consumer {
             spec: self,
             env,
+            converters,
             result: SpecResult::default(),
         };
         let (mut cursor, mut slot) = (1, 0);

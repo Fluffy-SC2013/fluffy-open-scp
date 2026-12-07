@@ -29,10 +29,15 @@ assert_eq!(&bytes[..12], &[0,0,0,5,0,0,0,2,0,0,0,14]);
 - `Parser::compile`: strict preprocessing, IR validation, link validation and
   bounded retail ERZ (5/2/14) encoding. Unsupported instructions fail before
   returning any bytes. Production packaging is not connected to this API.
+- `Parser::convert`: typed specification consumption with the configured expression
+  environment and explicit caller-owned conversion routes. Missing native routes
+  remain deferred; incompatible callback result types or vector shapes fail.
 - `Parser::evaluate`, `expression::Environment`: integer/unsigned/boolean/real
   expressions, vectors/RGBA, exact-case function registration and explicit dialect.
 - `arguments`: typed argument/option/enum specifications, dependency brackets,
-  arrays/repetition, flags, partial writes and checked consumer dispatch.
+  arrays/repetition, flags, partial writes, conversion route/index diagnostics and
+  checked consumer dispatch. `ConversionRegistry` supports exact-case registration,
+  replacement/removal and per-instance configuration; it introduces no global hooks.
 - `variables::Variables`: scoped variables, exact-case global fallback, single-pass
   substitution and setters; no hidden global parser state.
 - `syntax::scan`: original physical text/CRLF, comments and discontinuous byte spans.

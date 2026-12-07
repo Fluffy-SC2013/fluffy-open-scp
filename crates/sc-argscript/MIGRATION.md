@@ -76,8 +76,9 @@ This is not all Python/C++ functionality unified yet. Outstanding work includes:
 1. General host-registered block/meta-command lifecycle, command queues and full
    file hotload/help rendering adapters. The source callback is not advertised as
    a complete replacement for cParser's arbitrary host registration interfaces.
-2. Complete ConstructSpec declaration compiler and host-provided conversion registry;
-   the Rust API currently consumes explicit typed ArgInfo/OptionSpec definitions.
+2. Complete ConstructSpec declaration compiler; the Rust API currently consumes
+   explicit typed ArgInfo/OptionSpec definitions. The caller-owned conversion registry
+   has now been implemented (see the follow-up below).
 3. Original source-column maps across variable/macro substitutions, external-variable
    provider callbacks and all native include-root/path rules. Lexical source mapping
    and file/line/include/macro chains are available separately.
@@ -101,3 +102,17 @@ rustdoc with warnings denied pass. A broader SDK clippy invocation is blocked by
 an existing unused dbpf::erz::fnv1_name_hash warning; that frozen unrelated code
 was not changed. These regression passes do not override the failed full-corpus
 compile gate above.
+
+## Follow-up: explicit host conversions
+
+ConversionRegistry and Parser::convert now expose the Python model's caller-provided
+route map without invoking Python. Routes are exact-case and support replacement,
+removal and isolated configuration. Typed callback results are checked against the
+requested scalar type or vector shape. Raw failure, route, argument index, flags
+and prior writes are retained. Checked consumers never run on failed or deferred
+conversion. A caller can explicitly supply ParseRGB; the default game route remains
+deferred and this does not claim recovered native RGB semantics.
+
+Seven focused regressions cover routing, type/shape rejection, arrays, failure
+state, exact-case registration and checked dispatch. Total sc-argscript regressions:
+47 tests plus 1 doctest. The original real-corpus acceptance status above is unchanged.
