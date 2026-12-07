@@ -1,4 +1,6 @@
 export const numericStudioZh = {
+  resourceRead: "已读取 {propertyCount} 项属性，其中 {numericCount} 项为原始数值。", rawValues: "原始数值（只读）", rawValuesHint: "这些是资源中的原始列；属性编号不代表已确认的用途，也不会写入修改。", rawHash: "属性编号", rawType: "类型", rawValue: "原值",
+  readOnlyResource: "已读取 · 只读资源",
   title: "数值资产", add: "添加数值资产", emptyTitle: "添加第一个数值资产",
   emptyHint: "输入从源文件解析中复制的 TGI，识别对象并查看可调整的数值。",
   tgi: "资源 TGI", tgiHelp: "粘贴完整 TGI。系统会读取当前 SimCityData 和配套模拟脚本，查找可编辑对象。",
@@ -26,12 +28,12 @@ export const numericStudioZh = {
     omegaOre: "原矿用量", omegaOil: "原油用量", omegaProcessors: "处理器用量（用途待确认）", omegaOutput: "Omega 产品产量",
     shift0: "00:00–03:00", shift1: "03:00–06:00", shift2: "06:00–09:00", shift3: "09:00–12:00",
     shift4: "12:00–15:00", shift5: "15:00–18:00", shift6: "18:00–21:00", shift7: "21:00–24:00" },
-  reasons: { mappingPending: "已记录该资源，暂未确认可编辑对象。下方参数以只读表单展示，待支持后即可编辑。" },
+  reasons: { sharedComponent: "已找到共享模拟组件。修改会影响使用该组件的多个对象。", resourceOnly: "已读取此资源，但没有找到唯一的可编辑模拟对象。下方可查看原始属性；这不表示资源读取失败。", mappingPending: "已记录该资源，暂未确认可编辑对象。下方参数以只读表单展示，待支持后即可编辑。" },
   errors: {
     request: "操作失败，请查看错误详情后重试。", projectType: "请在数值修改项目中使用此功能。",
     schema: "数值资产文件格式不正确或超出数量限制。", name: "资产名称须为 1–120 个字符。",
     changed: "项目已在其他位置修改。当前草稿已保留，请重新打开项目核对后再保存。",
-    tgi: "请输入 00B1B104:分组ID:实例ID，三段各为 8 位十六进制数。",
+    tgi: "请输入 Property 资源的完整 TGI（00B1B104:分组ID:实例ID）。图片和动画资源没有此类可编辑数值属性。",
     duplicate: "此资源已在项目中，请打开已有资产。", sourceChanged: "源快照缺失或已改变，已停止写入。",
     fieldType: "源属性类型不适用于当前参数配方。", field: "修改包含尚未支持的参数。",
     value: "请修正无效数值：新值须为参数范围内的整数；原始未改值会保留。",
@@ -50,6 +52,8 @@ export const numericStudioZh = {
   },
 };
 export const numericStudioEn = {
+  resourceRead: "Read {propertyCount} properties, including {numericCount} raw numeric values.", rawValues: "Raw numeric values (read-only)", rawValuesHint: "These are original resource columns. A property ID does not establish its meaning or grant write access.", rawHash: "Property ID", rawType: "Type", rawValue: "Original value",
+  readOnlyResource: "Read · Read-only resource",
   title: "Numeric assets", add: "Add numeric asset", emptyTitle: "Add your first numeric asset",
   emptyHint: "Paste a TGI from the resource inspector to identify an object and see supported values.",
   tgi: "Resource TGI", tgiHelp: "Paste the full TGI. OpenSCP reads the selected SimCityData and matching simulation scripts to find an editable object.",
@@ -77,12 +81,12 @@ export const numericStudioEn = {
     omegaOre: "Raw ore quantity", omegaOil: "Crude oil quantity", omegaProcessors: "Processor quantity (role unconfirmed)", omegaOutput: "Omega product output",
     shift0: "00:00–03:00", shift1: "03:00–06:00", shift2: "06:00–09:00", shift3: "09:00–12:00",
     shift4: "12:00–15:00", shift5: "15:00–18:00", shift6: "18:00–21:00", shift7: "21:00–24:00" },
-  reasons: { mappingPending: "Resource recorded. Its editable object is not confirmed yet. The parameters below are read-only until supported." },
+  reasons: { sharedComponent: "This is a shared simulation component. Changes affect the objects that use it.", resourceOnly: "The resource was read, but no unique editable simulation object was found. Inspect its raw properties below; this is not a resource read failure.", mappingPending: "Resource recorded. Its editable object is not confirmed yet. The parameters below are read-only until supported." },
   errors: {
     request: "The operation failed. Check the error details and retry.", projectType: "Use this feature in a numeric tuning project.",
     schema: "The numeric asset document is invalid or exceeds its asset limit.", name: "Asset names must contain 1–120 characters.",
     changed: "The project changed elsewhere. Your draft is retained; reopen the project to review before saving.",
-    tgi: "Enter 00B1B104:group:instance with exactly eight hexadecimal digits per segment.",
+    tgi: "Enter a full Property TGI (00B1B104:group:instance). Image and animation resources do not have these editable simulation properties.",
     duplicate: "This resource is already in the project. Open the existing asset.", sourceChanged: "The source snapshot is missing or changed. Writing stopped.",
     fieldType: "The source property type is unsupported by this recipe.", field: "The draft contains an unsupported parameter.",
     value: "Correct invalid values. New values must be whole numbers within each parameter's range; unchanged source values are retained.",

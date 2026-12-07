@@ -15,6 +15,16 @@ function fixture(): NumericDocument { return { documentRevision: "revision-1", a
   fields: [{ id: "constructionCost", group: "costs", hash: 0x0a8a41da, original: 100, owner: tgi, minimum: 0, maximum: 16777216, step: 1 }], edits: {},
 }] }; }
 beforeAll(() => { HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); }; });
+
+it("distinguishes decoded read-only resources from failed mappings and translates raw inspection", async () => {
+  const source=fixture();
+  source.assets[0]={...source.assets[0]!,core:null,reason:'resourceOnly',fields:[],resourceInfo:{propertyCount:12,numericCount:1,properties:[{hash:'12345678',type:'float',value:42,owner:tgi}]}};
+  vi.mocked(command).mockResolvedValueOnce(source);
+  const page=view();await flushPromises();expect(page.text()).toContain('已读取 · 只读资源');
+  await page.get('.numeric-card').trigger('click');
+  const editor=page.getComponent(NumericAssetEditor);expect(editor.text()).toContain('已读取 12 项属性');expect(editor.text()).toContain('12345678');expect(editor.text()).toContain('42');expect(editor.find('input').exists()).toBe(false);
+  i18n.global.locale.value='en-US';await flushPromises();expect(editor.text()).toContain('Raw numeric values (read-only)');expect(editor.text()).toContain('Read 12 properties');page.unmount();
+});
 afterEach(() => { vi.resetAllMocks(); i18n.global.locale.value = "zh-CN"; });
 function view() { return mount(NumericWorkbench, { props: { project: "Numeric" }, global: { plugins: [i18n], stubs: { FIcon: true } } }); }
 it("starts empty, opens one focused creation dialog and records pending mappings", async () => {

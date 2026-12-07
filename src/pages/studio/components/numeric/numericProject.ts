@@ -9,6 +9,7 @@ export interface NumericAsset {
   id: string; input: string; name: string; core: string | null;
   reason: string | null; fields: NumericField[]; edits: Record<string, number>;
   pendingFields?: UpcomingNumericField[];
+  resourceInfo?: { propertyCount: number; numericCount: number; properties: {hash:string; type:string; value:number | number[]; owner:string}[] } | null;
 }
 export interface NumericDocument { documentRevision: string | null; assets: NumericAsset[] }
 export function canonicalTgi(value: string): string | null {

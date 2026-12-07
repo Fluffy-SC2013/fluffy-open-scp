@@ -148,78 +148,21 @@ pub(super) fn capture(
         let (p, e) = index.get(&id).ok_or("numericStudio.errors.notFound")?;
         packages[*p].read(e).map_err(error)
     };
-    let file = PropertyFile::parse(&read(input)?).map_err(error)?;
-    let mut core = None;
-    let mut identity_proof = vec![];
-    if simulation.contains(&input) && input.group & 0xffff == 0xC000 {
-        // A graphics link or a Unit group alone does not prove that this is a
-        // created building. Direct Unit entry needs the same creation evidence
-        // as menu entry; derived/unregistered identities remain pending.
-        for menu in index
-            .keys()
-            .filter(|id| matches!(id.group & 0xffff, 0x8A01 | 0xC900))
-        {
-            let Ok(bytes) = read(*menu) else { continue };
-            let Ok(menu_file) = PropertyFile::parse(&bytes) else {
-                continue;
-            };
-            let Ok(Some(target)) = key(&menu_file, 0x0975695F) else {
-                continue;
-            };
-            if target.type_id != TYPE
-                || target.instance != input.instance
-                || (target.group != 0 && target.group != input.group)
-            {
-                continue;
-            }
-            let count = simulation
-                .iter()
-                .filter(|id| {
-                    id.type_id == TYPE
-                        && id.instance == target.instance
-                        && (target.group == 0 || id.group == target.group)
-                        && id.group & 0xffff == 0xC000
-                })
-                .count();
-            if count == 1 {
-                core = Some(input);
-                break;
-            }
+    PropertyFile::parse(&read(input)?).map_err(error)?;
+    let mut ids: Vec<_> = index.keys().copied().collect();
+    ids.sort_by_key(|id| (id.group, id.instance));
+    let status = super::graphics_identity::index(&ids, &simulation, &read).resolve(input);
+    let shared = matches!(
+        &status,
+        openscp_building_sdk::building::related::Resolution::Resolved {
+            shared_component: true,
+            ..
         }
-    } else if matches!(input.group & 0xffff, 0x8A01 | 0xC900) {
-        if let Some(target) = key(&file, 0x0975695F)? {
-            let candidates: Vec<_> = simulation
-                .iter()
-                .filter(|id| {
-                    id.type_id == target.type_id
-                        && id.instance == target.instance
-                        && (target.group == 0 || id.group == target.group)
-                        && id.group & 0xffff == 0xC000
-                })
-                .copied()
-                .collect();
-            if candidates.len() > 1 {
-                return Err("numericStudio.errors.ambiguous".into());
-            }
-            core = candidates.first().copied();
-        }
-    }
-    if core.is_none()
-        && !simulation.contains(&input)
-        && matches!(
-            input.group,
-            0x40E1C000 | 0x41E1C000 | 0x42E1C000 | 0x43E1C000
-        )
-    {
-        let mut ids: Vec<_> = index.keys().copied().collect();
-        ids.sort_by_key(|id| (id.group, id.instance));
-        if let Some((owner, proof)) =
-            super::graphics_identity::resolve(input, &ids, &simulation, &read)?
-        {
-            core = Some(owner);
-            identity_proof = proof;
-        }
-    }
+    );
+    let resolved = super::graphics_identity::owner(status)?;
+    let (core, identity_proof) = resolved
+        .map(|(unit, proof)| (Some(unit), proof))
+        .unwrap_or((None, vec![]));
     let mut asset = Asset {
         id,
         input: input.to_string(),
@@ -231,13 +174,10 @@ pub(super) fn capture(
         kind_hint: None,
         edits: BTreeMap::new(),
     };
-    let Some(core) = core else {
-        if let Ok(input_chain) = chain(input, |id| read(id)) {
-            asset.kind_hint = super::pending::kind(&input_chain);
-        }
-        return Ok(asset);
-    };
-    let mut inherited = chain(core, |id| read(id))?;
+    let mut inherited = chain(core.unwrap_or(input), |id| read(id))?;
+    if core.is_none() {
+        asset.reason = Some("resourceOnly".into());
+    }
     asset.kind_hint = super::pending::kind(&inherited);
     let service_profiles = super::services::profiles(&inherited);
     let labor_profiles = super::labor::profiles(&inherited);
@@ -271,9 +211,11 @@ pub(super) fn capture(
     } else {
         crate::atomic_fs::write_atomic(&path, &bytes, false).map_err(error)?;
     }
-    asset.core = Some(core.to_string());
+    asset.core = core.map(|id| id.to_string());
     asset.source = Some(relative);
     asset.source_hash = Some(hash);
-    asset.reason = None;
+    if core.is_some() {
+        asset.reason = shared.then(|| "sharedComponent".into());
+    }
     Ok(asset)
 }

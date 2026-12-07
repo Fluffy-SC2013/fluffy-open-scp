@@ -62,6 +62,9 @@ pub(super) fn describe(
     asset: &Asset,
     known: &[Field],
 ) -> Result<Vec<Upcoming>, String> {
+    if asset.core.is_none() && asset.source.is_some() {
+        return Ok(vec![]);
+    }
     let chain = if let (Some(package), Some(core)) = (snapshot(root, asset)?, &asset.core) {
         source::chain(source::tgi(core)?, |id| {
             let e = package

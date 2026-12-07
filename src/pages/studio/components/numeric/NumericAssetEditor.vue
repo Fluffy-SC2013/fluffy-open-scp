@@ -21,6 +21,7 @@ const readableSchedule = computed(() => pendingSchedule.value.length === 8 && pe
 <template>
   <section class="asset-editor" :aria-label="asset.name">
     <header class="editor-heading"><button type="button" @click="emit('back')">{{ t('numericStudio.back') }}</button><h2>{{ asset.name }}</h2><button type="button" :disabled="disabled" @click="emit('refresh')">{{ t('numericStudio.refresh') }}</button><button type="button" :disabled="disabled || !Object.keys(asset.edits).length" @click="emit('reset')">{{ t('numericStudio.resetAsset') }}</button></header>
+    <p v-if="asset.resourceInfo" class="numeric-muted">{{ t('numericStudio.resourceRead', asset.resourceInfo) }} <span v-if="asset.core" class="mono">{{ asset.core }}</span></p>
     <p v-if="asset.reason" class="mapping-notice" role="status">{{ t(`numericStudio.reasons.${asset.reason}`) }}</p>
     <p v-else-if="!asset.fields.length" class="mapping-notice" role="status">{{ t('numericStudio.noFields') }}</p>
     <details v-for="group in groups" :key="group.id" class="parameter-group" :open="group.fields.length > 0 || group.id === 'costs'">
@@ -40,6 +41,7 @@ const readableSchedule = computed(() => pendingSchedule.value.length === 8 && pe
       </div>
     </details>
     <details class="parameter-group"><summary>{{ t('numericStudio.sourceDetails') }}</summary><dl><dt>{{ t('numericStudio.inputResource') }}</dt><dd class="mono">{{ asset.input }}</dd><template v-if="asset.core"><dt>{{ t('numericStudio.writeTarget') }}</dt><dd class="mono">{{ asset.core }}</dd></template></dl></details>
+    <details v-if="asset.resourceInfo?.properties.length" class="parameter-group" :open="!asset.core"><summary>{{ t('numericStudio.rawValues') }}</summary><p class="numeric-muted raw-hint">{{ t('numericStudio.rawValuesHint') }}</p><table><thead><tr><th>{{ t('numericStudio.rawHash') }}</th><th>{{ t('numericStudio.rawType') }}</th><th>{{ t('numericStudio.rawValue') }}</th></tr></thead><tbody><tr v-for="field in asset.resourceInfo.properties" :key="field.hash"><td class="mono">{{ field.hash }}</td><td>{{ field.type }}</td><td class="mono">{{ field.value }}</td></tr></tbody></table></details>
     <footer><button type="button" :disabled="disabled" @click="emit('remove')">{{ t('numericStudio.remove') }}</button><span class="numeric-muted">{{ t('numericStudio.removeHint') }}</span></footer>
   </section>
 </template>
@@ -57,6 +59,8 @@ dl { margin: var(--space-md); display: grid; gap: var(--space-sm); }
 dd { margin: 0 0 var(--space-sm); overflow-wrap: anywhere; }
 .mapping-notice { margin: 0; padding: var(--space-lg); background: var(--surface-elevated); border-inline-start: 2px solid var(--primary); }
 footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-md); }
+table { inline-size:100%; border-collapse:collapse; } th, td { text-align:start; padding:var(--space-sm) var(--space-md); border-block-start:1px solid var(--border); } td:last-child { overflow-wrap:anywhere; }
+.raw-hint { padding:var(--space-md); }
 .schedule-fields { padding: var(--space-md); border-block-start: 1px solid var(--border); }
 .schedule-fields h3 { font-size: var(--text-body); font-weight: 500; margin: 0 0 var(--space-md); }
 .schedule-fields :deep(.shift-slider) { margin-block-start: var(--space-2xl); }

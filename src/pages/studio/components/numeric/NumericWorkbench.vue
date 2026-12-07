@@ -34,7 +34,7 @@ defineExpose({ save });
         <div v-else-if="!document.assets.length" class="numeric-empty"><div class="empty-card"><FIcon name="SlidersHorizontal" :size="28" aria-label="" /><h3>{{ t('numericStudio.emptyTitle') }}</h3><p>{{ t('numericStudio.emptyHint') }}</p><button type="button" class="primary" :disabled="busy" @click="creating = true">{{ t('numericStudio.add') }}</button></div></div>
         <template v-else>
           <div class="asset-list-head"><label class="numeric-search"><span>{{ t('numericStudio.search') }}</span><input v-model="search" type="search" /></label><span class="numeric-muted">{{ t('numericStudio.modified', { count: changes }) }}</span></div>
-          <div class="numeric-grid"><button v-for="asset in visible" :key="asset.id" type="button" class="numeric-card" @click="selected = asset.id"><div><FIcon name="Box" :size="18" aria-label="" /><strong>{{ asset.name }}</strong></div><code>{{ asset.input }}</code><span>{{ asset.reason ? t('numericStudio.pending') : t('numericStudio.modified', { count: modifiedCount(asset) }) }}</span></button></div>
+          <div class="numeric-grid"><button v-for="asset in visible" :key="asset.id" type="button" class="numeric-card" @click="selected = asset.id"><div><FIcon name="Box" :size="18" aria-label="" /><strong>{{ asset.name }}</strong></div><code>{{ asset.input }}</code><span>{{ asset.reason === 'resourceOnly' ? t('numericStudio.readOnlyResource') : !asset.core ? t('numericStudio.pending') : t('numericStudio.modified', { count: modifiedCount(asset) }) }}</span></button></div>
           <p v-if="!visible.length" class="numeric-state" role="status">{{ t('numericStudio.noResults') }}</p>
         </template>
       </div>

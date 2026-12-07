@@ -12,6 +12,7 @@ use std::{
 };
 mod build;
 mod graphics_identity;
+mod inspection;
 mod labor;
 mod pending;
 mod services;
@@ -149,6 +150,7 @@ pub fn read(root: &Path) -> Result<Value, String> {
         let mut view = serde_json::to_value(&asset).map_err(error)?;
         view["fields"] = json!(fields);
         view["pendingFields"] = json!(pending::describe(root, &asset, &fields)?);
+        view["resourceInfo"] = inspection::describe(root, &asset)?;
         assets.push(view);
     }
     Ok(json!({"documentRevision":revision,"assets":assets}))
@@ -218,7 +220,7 @@ pub fn refresh(root: &Path, payload: &Value) -> Result<Value, String> {
     let old = &doc.assets[index];
     let mut next = source::capture(root, source::tgi(&old.input)?, old.id.clone(), &old.name)?;
     if let Some(old_source) = snapshot(root, old)? {
-        if next.core != old.core {
+        if old.core.is_some() && next.core != old.core {
             return Err("numericStudio.errors.refreshSourceChanged".into());
         }
         let new_source =
@@ -262,8 +264,11 @@ fn snapshot(root: &Path, asset: &Asset) -> Result<Option<Package>, String> {
         &asset.reason,
     ) {
         (None, None, None, Some(_)) => Ok(None),
-        (Some(path), Some(hash), Some(_), None)
-            if path == &format!("assets/numeric_tuning/{hash}.package") =>
+        (Some(path), Some(hash), core, reason)
+            if path == &format!("assets/numeric_tuning/{hash}.package")
+                && ((core.is_some()
+                    && matches!(reason.as_deref(), None | Some("sharedComponent")))
+                    || (core.is_none() && reason.as_deref() == Some("resourceOnly"))) =>
         {
             let path = safe_path(root, path)?;
             if digest(&fs::read(&path).map_err(error)?) != *hash {
@@ -275,6 +280,9 @@ fn snapshot(root: &Path, asset: &Asset) -> Result<Option<Package>, String> {
     }
 }
 fn fields(root: &Path, asset: &Asset) -> Result<Vec<Field>, String> {
+    if asset.core.is_none() {
+        return Ok(vec![]);
+    }
     let Some(package) = snapshot(root, asset)? else {
         return Ok(vec![]);
     };
@@ -352,5 +360,7 @@ mod identity_tests;
 mod municipal_tests;
 #[cfg(test)]
 mod parameter_tests;
+#[cfg(test)]
+mod related_tests;
 #[cfg(test)]
 pub(crate) mod tests;
