@@ -13,6 +13,7 @@ default = ["package", "properties", "rw4"]
 package = ["dep:dbpf"]
 properties = ["dep:sc-properties"]
 rw4 = ["dep:rw4"]
+argscript = ["dep:sc-argscript"]
 distribution = ["dep:scmod", "dep:scmod-install"]
 protocol = ["dep:sc-protocol"]
 save = ["dep:sc-save"]
@@ -23,6 +24,7 @@ extensions = ["dep:openscp-extension"]
 extension-host = ["extensions", "dep:openscp-extension-host"]
 
 [dependencies]
+sc-argscript = { path = "../sc-argscript", version = "=0.1.0", optional = true }
 openscp-extension = { path = "../openscp-extension", version = "=0.1.0", optional = true }
 openscp-extension-host = { path = "../openscp-extension-host", version = "=0.1.0", optional = true }
 scmod-install = { path = "../scmod-install", version = "=0.2.1", optional = true }

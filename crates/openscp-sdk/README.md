@@ -34,6 +34,12 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 }
 ```
 
+## ArgScript（源码新增，尚未发布）
+
+启用 `argscript` 后使用 `openscp_sdk::argscript`；也可直接依赖独立包 `sc-argscript`。
+提供参数切分、宏/变量/条件子集、include 与 ER2 规则引用链接；不包含 ERZ 编译。
+包内 README 与 DESIGN.md 记录已实现范围和 Python 研究能力的 Rust 迁移设计。
+
 ## 功能与 API 合同
 
 ### Building identity / 建筑核心身份（源码新增 API）

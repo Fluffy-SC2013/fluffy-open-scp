@@ -457,12 +457,13 @@ dependencies = [
 
 [[package]]
 name = "openscp-sdk"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "dbpf",
  "openscp-extension",
  "openscp-extension-host",
  "rw4",
+ "sc-argscript",
  "sc-format",
  "sc-launch",
  "sc-properties",
@@ -554,6 +555,10 @@ checksum = "f52feb897eae8c9fe2c0439937950cdf61b9896633d51eb5ef19e1a3df30a271"
 dependencies = [
  "thiserror",
 ]
+
+[[package]]
+name = "sc-argscript"
+version = "0.1.0"
 
 [[package]]
 name = "sc-format"

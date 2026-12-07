@@ -31,7 +31,7 @@ def main():
     scratch.mkdir(parents=True, exist_ok=True)
     os.environ["TMP"] = os.environ["TEMP"] = str(scratch)
     for features in (None, "", "package", "properties", "rw4",
-                     "package,properties", "package,rw4", "properties,rw4",
+                     "argscript", "argscript,package,properties", "package,properties", "package,rw4", "properties,rw4",
                      "distribution", "protocol", "distribution,protocol",
                      "save", "save,distribution,protocol", "save,properties", "save-editor",
                      "launch", "save,launch", "save,distribution,protocol,launch",
@@ -41,15 +41,16 @@ def main():
         if features:
             options += ["--features", features]
         cargo("test", "--locked", "-p", "openscp-sdk", *options)
-    cargo("test", "--locked", "-p", "dbpf", "-p", "sc-properties", "-p", "rw4", "-p", "sc-format")
+    cargo("test", "--locked", "-p", "dbpf", "-p", "sc-properties", "-p", "rw4", "-p", "sc-format", "-p", "sc-argscript")
     for package in ("scmod", "sc-protocol", "sc-save", "sc-launch", "scmod-install", "openscp-extension"):
         cargo("test", "--locked", "--manifest-path", str(ROOT / "crates" / package / "Cargo.toml"))
     cargo("test", "--locked", "-p", "openscp-extension-host", "--features", "test-fixtures")
     cargo("run", "--manifest-path", str(ROOT / "crates/scmod/tests/consumer/Cargo.toml"))
     cargo("test", "--manifest-path", str(CONSUMER))
     cargo("test", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host")
+    cargo("test", "--manifest-path", str(CONSUMER), "--features", "argscript")
     # Inspect normal edges only: sc-properties intentionally uses registry in tests.
-    tree = cargo("tree", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host", "--edges", "normal", "--prefix", "none", capture=True)
+    tree = cargo("tree", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host,argscript", "--edges", "normal", "--prefix", "none", capture=True)
     names = {line.split()[0] for line in tree.splitlines() if line.strip()}
     forbidden = {name for name in names if name.startswith("tauri") or name in {
         "rusqlite", "libsqlite3-sys", "sc-registry", "sc-store", "fluffy-open-scp",

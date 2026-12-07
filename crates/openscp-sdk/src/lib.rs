@@ -46,3 +46,7 @@ pub mod distribution {
     pub use scmod::*;
     pub use scmod_install as install;
 }
+
+/// ArgScript source parsing and ER2 rule links (no binary compilation).
+#[cfg(feature = "argscript")]
+pub use sc_argscript as argscript;

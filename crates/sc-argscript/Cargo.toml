@@ -1,0 +1,9 @@
+[package]
+name = "sc-argscript"
+description = "Host-independent SimCity ArgScript source parsing and ER2 rule links"
+edition.workspace = true
+version = "0.1.0"
+license.workspace = true
+repository = "https://github.com/Fluffy-SC2013/fluffy-open-scp"
+readme = "README.md"
+exclude = ["research/**"]

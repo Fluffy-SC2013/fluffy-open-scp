@@ -8,6 +8,7 @@ publish = false
 [workspace]
 
 [features]
+argscript = ["openscp-sdk/argscript"]
 extensions = ["openscp-sdk/distribution", "openscp-sdk/protocol", "openscp-sdk/save", "openscp-sdk/save-editor", "openscp-sdk/launch"]
 
 extension-api = ["openscp-sdk/extensions"]

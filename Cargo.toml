@@ -17,6 +17,7 @@ members = [
     "crates/sc-shader",
     "crates/sc-format",
     "crates/openscp-sdk",
+    "crates/sc-argscript",
     "crates/sc-store",
     "crates/sc-ui",
     "crates/ui-inspect",

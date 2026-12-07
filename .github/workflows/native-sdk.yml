@@ -35,6 +35,12 @@ jobs:
       - name: Prepare project-local scratch
         run: python -c "import os,pathlib; p=pathlib.Path.cwd() / 'tmp' / 'sdk-ci'; p.mkdir(parents=True,exist_ok=True); f=open(os.environ['GITHUB_ENV'],'a',encoding='utf-8'); f.write('TMP='+str(p)+'\nTEMP='+str(p)+'\n'); f.close()"
       - run: python scripts/check_native_sdk.py
+      - run: python -B -m unittest discover -s crates/sc-argscript/research/python -p "test_argscript_*.py"
+      - run: cargo fmt -p sc-argscript --check
+      - run: cargo clippy --locked -p sc-argscript --all-targets -- -D warnings
+      - run: cargo doc --locked -p sc-argscript --no-deps
+        env:
+          RUSTDOCFLAGS: '-D warnings'
       - run: cargo fmt -p openscp-sdk --check
       - run: cargo fmt -p openscp-extension --check
       - run: cargo clippy --locked -p openscp-extension --all-targets -- -D warnings

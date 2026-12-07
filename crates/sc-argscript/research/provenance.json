@@ -1,0 +1,156 @@
+{
+  "source_revision": "4d9b34e787d7b7771b19a1d8bd360347a01d1649",
+  "files": [
+    {
+      "source": "probes/runtime/argscript_argument_spec.py",
+      "snapshot": "python/argscript_argument_spec.py",
+      "sha256": "42b1f7a16cbf14cdaa186fb4b67e7b4fe6a4fd27b9c23d395d5f246296f80008"
+    },
+    {
+      "source": "probes/runtime/argscript_corpus_audit.py",
+      "snapshot": "python/argscript_corpus_audit.py",
+      "sha256": "5ce2cc102799c373e4f2a5f4e72d4725f11bf4a7004a11ea7a436bb1482ff8ea"
+    },
+    {
+      "source": "probes/runtime/argscript_expression.py",
+      "snapshot": "python/argscript_expression.py",
+      "sha256": "3d99e0258ef4d01bf8de0149a5f59efb4edc25924214c432504993706c7de973"
+    },
+    {
+      "source": "probes/runtime/argscript_functions.py",
+      "snapshot": "python/argscript_functions.py",
+      "sha256": "7b3965880f0da7e26115c0f535dcc0143ac495d9f25c704be42963ab79bbf9ab"
+    },
+    {
+      "source": "probes/runtime/argscript_native_inventory.py",
+      "snapshot": "python/argscript_native_inventory.py",
+      "sha256": "c8bfdb5ac930c7f861474b16a8be9c278243f449e18ae12b57f09260f9cc7fc6"
+    },
+    {
+      "source": "probes/runtime/argscript_numbers.py",
+      "snapshot": "python/argscript_numbers.py",
+      "sha256": "cfd5472eb48d58e71851b4af3ddcf310eb8ff2470cd1439d57f6d6ac5266e873"
+    },
+    {
+      "source": "probes/runtime/argscript_parser.py",
+      "snapshot": "python/argscript_parser.py",
+      "sha256": "fa74fddaacfb0667d1d2f88144da74887c3e230215db15c96ce5422a5ced21bd"
+    },
+    {
+      "source": "probes/runtime/argscript_preprocessor.py",
+      "snapshot": "python/argscript_preprocessor.py",
+      "sha256": "300eeaee0368186c51f9e4ae715ce5444667db054222475d9e8a9766abf2db02"
+    },
+    {
+      "source": "probes/runtime/argscript_real.py",
+      "snapshot": "python/argscript_real.py",
+      "sha256": "fb2ab5548f2eec5dd7a3be3ccf104ea972abdd5d99a14bb96b883b84faf48f79"
+    },
+    {
+      "source": "probes/runtime/argscript_real_evidence.py",
+      "snapshot": "python/argscript_real_evidence.py",
+      "sha256": "c6059c7705a112e04f674f0eceee8e8374555ac70f96b7d19b60780f8f7954af"
+    },
+    {
+      "source": "probes/runtime/argscript_syntax.py",
+      "snapshot": "python/argscript_syntax.py",
+      "sha256": "20688dd12556b5cf6f6a85379e97c571db304db20c1fb1fa75204c62379b1c88"
+    },
+    {
+      "source": "probes/runtime/argscript_variables.py",
+      "snapshot": "python/argscript_variables.py",
+      "sha256": "31be6e7e1273b5f12b15f06bf4fc6293c70ac1419c9799535d59ad912d202f3c"
+    },
+    {
+      "source": "probes/runtime/hero_villain_expand.py",
+      "snapshot": "python/hero_villain_expand.py",
+      "sha256": "eaf056bd18b52ed3915a1a25eb2a4f370bd75434628940006af0ee41e4780c51"
+    },
+    {
+      "source": "probes/runtime/hero_villain_field_compare.py",
+      "snapshot": "python/hero_villain_field_compare.py",
+      "sha256": "307b49fe91ee420ccf800690968c89fb44dc0f964aecf665ef8125b47c2d858f"
+    },
+    {
+      "source": "probes/runtime/hero_villain_source_audit.py",
+      "snapshot": "python/hero_villain_source_audit.py",
+      "sha256": "b581ae4517833496af76c8d7ae838305f9eaa0749ee0cf45c8a2ce023ae4cf04"
+    },
+    {
+      "source": "probes/runtime/package_loader_probe.py",
+      "snapshot": "python/package_loader_probe.py",
+      "sha256": "7b4947d772100f76bcda82efb4a8a8d0438698848bc809e2564a52d9bc5cc27a"
+    },
+    {
+      "source": "probes/runtime/school_rule_schedule.py",
+      "snapshot": "python/school_rule_schedule.py",
+      "sha256": "fab32b4e05ac0e2bc4c468b343970270334c6720342caacfa0837b028b7d2d10"
+    },
+    {
+      "source": "probes/runtime/test_argscript_argument_spec.py",
+      "snapshot": "python/test_argscript_argument_spec.py",
+      "sha256": "94f3f48272e6d4f3043b039a838009886c44ad78d9732821bd55e9528da026f6"
+    },
+    {
+      "source": "probes/runtime/test_argscript_corpus_audit.py",
+      "snapshot": "python/test_argscript_corpus_audit.py",
+      "sha256": "0f6110a735bff2d7ccf84ae07accc2af7b08bbc7c687070cb9ccdbf23cca2591"
+    },
+    {
+      "source": "probes/runtime/test_argscript_functions.py",
+      "snapshot": "python/test_argscript_functions.py",
+      "sha256": "0a0d795ad92e06a165789d08327389cc1e5c38568e88b9f279b780a99a653ae0"
+    },
+    {
+      "source": "probes/runtime/test_argscript_infrastructure.py",
+      "snapshot": "python/test_argscript_infrastructure.py",
+      "sha256": "c2b835ebe984c09587b9e641983c47391aa2d474a17eceae56c6fc8754649a00"
+    },
+    {
+      "source": "probes/runtime/test_argscript_numbers.py",
+      "snapshot": "python/test_argscript_numbers.py",
+      "sha256": "f99cebf5c0cde43a88ba08c51fae66f516af51398b833990ca231ae466a03e74"
+    },
+    {
+      "source": "probes/runtime/test_argscript_preprocessor.py",
+      "snapshot": "python/test_argscript_preprocessor.py",
+      "sha256": "faf4adaaf6a7003d3d2be2ea0ff9f6e40c8908332fe4abac09ba3b316c4baa47"
+    },
+    {
+      "source": "probes/runtime/test_argscript_real.py",
+      "snapshot": "python/test_argscript_real.py",
+      "sha256": "b12b627888fda1b4f9c9dc109ca85410b95e975b2b33bf2ec926ccb355220b9f"
+    },
+    {
+      "source": "probes/runtime/unit_rule_domain.py",
+      "snapshot": "python/unit_rule_domain.py",
+      "sha256": "a140fd41c7b144e910950e13b1a22e2688cc7e895426d57feb248927b2cdd362"
+    },
+    {
+      "source": "probes/runtime/unit_rule_domain_compare.py",
+      "snapshot": "python/unit_rule_domain_compare.py",
+      "sha256": "3463fa4ff2c7b3e3faa068ad53e8f25ccc55b087c727977e94ac4029e4311b36"
+    },
+    {
+      "source": "probes/runtime/unit_rule_frontend.py",
+      "snapshot": "python/unit_rule_frontend.py",
+      "sha256": "b10f7ba8bffa82fb104528fa19953a25b596e5976586d514b5e93d29e323b94c"
+    },
+    {
+      "source": "probes/runtime/unit_rule_frontend_audit.py",
+      "snapshot": "python/unit_rule_frontend_audit.py",
+      "sha256": "81b3be1a4e3a7a0a77660e10c9c40aa19d1dccccbc4cf6f75eef900e14c08dce"
+    },
+    {
+      "source": "probes/runtime/unit_rule_resource_bridge.py",
+      "snapshot": "python/unit_rule_resource_bridge.py",
+      "sha256": "608966edda7e38339b5d08fae0d83ea31e6a7b34a503c86d2656edbc0e7735b3"
+    },
+    {
+      "source": "tools/dynamic/rule-logs/resolve_ids.py",
+      "snapshot": "python/resolve_ids.py",
+      "sha256": "27939ee399dcf3c389f96dbe14cc34779baaaca5de084db8cacfae788448d2c3",
+      "note": "Local ignored dependency; pinned by content hash, not source revision"
+    }
+  ]
+}
