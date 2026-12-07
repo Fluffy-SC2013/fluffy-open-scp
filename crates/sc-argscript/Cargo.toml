@@ -7,3 +7,6 @@ license.workspace = true
 repository = "https://github.com/Fluffy-SC2013/fluffy-open-scp"
 readme = "README.md"
 exclude = ["research/**"]
+
+[dependencies]
+libm = "0.2"

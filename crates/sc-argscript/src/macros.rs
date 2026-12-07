@@ -35,6 +35,15 @@ pub struct MacroTable {
 }
 
 impl MacroTable {
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.definitions.keys().cloned().collect()
+    }
+    pub fn remove(&mut self, name: &str) -> bool {
+        self.definitions
+            .remove(&name.to_ascii_lowercase())
+            .is_some()
+    }
+
     pub(crate) fn contains(&self, name: &str) -> bool {
         self.definitions.contains_key(&name.to_ascii_lowercase())
     }

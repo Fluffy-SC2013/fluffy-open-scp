@@ -21,8 +21,8 @@ pub struct VariableError {
     pub span: Range<usize>,
 }
 
-#[derive(Default)]
-pub(crate) struct Variables {
+#[derive(Default, Clone)]
+pub struct Variables {
     local: HashMap<String, String>,
     scope: String,
     offsets: Vec<usize>,
@@ -30,25 +30,32 @@ pub(crate) struct Variables {
 }
 
 impl Variables {
-    pub(crate) fn push_namespace(&mut self, name: &str) {
+    pub fn purge(&mut self, scope: &str) {
+        self.local.retain(|key, _| !key.starts_with(scope));
+    }
+
+    pub fn push_namespace(&mut self, name: &str) {
         self.offsets.push(self.scope.len());
         self.scope.push_str(&name.to_ascii_lowercase());
         self.scope.push(':');
     }
 
-    pub(crate) fn pop_namespace(&mut self) {
-        let end = self.offsets.pop().expect("paired namespace block");
+    pub fn pop_namespace(&mut self) -> bool {
+        let Some(end) = self.offsets.pop() else {
+            return false;
+        };
         self.scope.truncate(end);
+        true
     }
 
-    pub(crate) fn set_raw(&mut self, name: &str, value: &str) {
+    pub fn set_raw(&mut self, name: &str, value: &str) {
         self.local.insert(
             format!("{}{}", self.scope, name.to_ascii_lowercase()),
             value.to_owned(),
         );
     }
 
-    fn lookup(&self, name: &str) -> Option<&String> {
+    pub fn lookup(&self, name: &str) -> Option<&String> {
         let local = if let Some(absolute) = name.strip_prefix(':') {
             self.local.get(&absolute.to_ascii_lowercase())
         } else {
@@ -60,7 +67,39 @@ impl Variables {
         local.or_else(|| self.globals.get(name))
     }
 
-    pub(crate) fn substitute<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, VariableError> {
+    pub fn set(&mut self, name: &str, text: &str) -> Result<(), VariableError> {
+        let value = self.substitute_mode(text, false)?.into_owned();
+        self.set_raw(name, &value);
+        Ok(())
+    }
+    pub fn set_global(&mut self, name: &str, value: Option<String>) {
+        if let Some(value) = value {
+            self.globals.insert(name.into(), value);
+        } else {
+            self.globals.remove(name);
+        }
+    }
+    pub fn scope(&self) -> &str {
+        &self.scope
+    }
+    pub(crate) fn entries(&self) -> Vec<(String, String)> {
+        let mut values = self
+            .local
+            .iter()
+            .chain(&self.globals)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect::<Vec<_>>();
+        values.sort();
+        values
+    }
+    pub fn substitute<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, VariableError> {
+        self.substitute_mode(text, true)
+    }
+    pub fn substitute_mode<'a>(
+        &self,
+        text: &'a str,
+        bracket: bool,
+    ) -> Result<Cow<'a, str>, VariableError> {
         let Some(mut dollar) = text.find('$') else {
             return Ok(Cow::Borrowed(text));
         };
@@ -114,11 +153,11 @@ impl Variables {
                 kind: VariableErrorKind::Unknown(name.to_owned()),
                 span: dollar..cursor,
             })?;
-            if !raw {
+            if !raw && bracket {
                 output.push('(');
             }
             output.push_str(value);
-            if !raw {
+            if !raw && bracket {
                 output.push(')');
             }
             match text[cursor..].find('$') {

@@ -1,5 +1,7 @@
 # ArgScript SDK 拆包设计（2026-12-07）
 
+后续开发状态与真实语料验证见 [MIGRATION.md](MIGRATION.md)；本文保留初始拆包基线。
+
 ## 目标与本轮交付
 
 唯一公共实现归属为 `crates/sc-argscript`，独立使用或通过 SDK 的可选

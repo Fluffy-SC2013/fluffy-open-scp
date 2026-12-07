@@ -1,17 +1,27 @@
 #![forbid(unsafe_code)]
-//! Argument splitting for a single preprocessed ArgScript command.
-//! Based on development cArguments::SplitIntoArguments (0x8A4740).
-//! Spans are half-open byte ranges in the supplied line, including delimiters.
+//! Host-independent ArgScript source parsing, numeric conversion and ER2 analysis.
+//! `Parser` is the unified entry point; native ERZ encoding is experimental and
+//! deliberately rejects instructions whose encoding policy is not recovered.
+//! See the package README and migration status for compatibility boundaries.
 
 use std::ops::Range;
 
+pub mod arguments;
+pub mod binary;
 pub mod conditions;
+pub mod er2;
+pub mod expression;
 pub mod macros;
+pub mod numbers;
+pub mod parser;
 pub mod rules;
 pub mod source;
+pub mod syntax;
 pub mod variables;
 
-#[derive(Debug, PartialEq, Eq)]
+pub use parser::{CompileError, Config, Parser};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Word,
     Quoted,
@@ -26,7 +36,7 @@ pub struct Argument<'a> {
     pub span: Range<usize>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorKind {
     UnexpectedClose,
     MissingClose,
@@ -35,7 +45,7 @@ pub enum ErrorKind {
     UnsupportedByte,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
     pub kind: ErrorKind,
     pub offset: usize,
