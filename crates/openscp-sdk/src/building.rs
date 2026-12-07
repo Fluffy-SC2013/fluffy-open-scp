@@ -7,6 +7,10 @@ use crate::{
 };
 use std::collections::HashSet;
 
+pub mod related;
+#[cfg(test)]
+mod related_tests;
+
 pub const PROPERTY_TYPE: u32 = 0x00B1_B104;
 pub const PARENT: u32 = 0x00B2_CCCB;
 /// Menu2 creation target, also consumed by the existing application menu builder.
