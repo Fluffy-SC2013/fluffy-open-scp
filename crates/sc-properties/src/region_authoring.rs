@@ -1,5 +1,6 @@
 //! Deterministic coastal-region authoring, independent of the desktop and saves.
 mod bootstrap;
+mod city_maps;
 mod forest;
 mod forest_authored;
 mod preview;

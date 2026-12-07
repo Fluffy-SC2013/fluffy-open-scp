@@ -112,6 +112,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn non_baseline_city_bootstrap_matches_all_requested_map_dimensions() {
+        let Some(source) = std::env::var_os("OPENSCP_MAP_SOURCE_DIR") else { return; };
+        let ep = Package::open(std::path::PathBuf::from(source).join("SimCityDataEP1.package")).unwrap();
+        let binding = region_bootstrap::catalog(&ep).unwrap().into_iter()
+            .find(|b| b.region == DONOR_REGION).unwrap();
+        let source = binding.sites.iter().find(|(uid, _)| uid == "1026").unwrap().1;
+        let raw = read(&ep, from_key(source)).unwrap();
+        for side in [256, 384, 512, 1024] {
+            let count = side * side;
+            let generated = CoastalRegion {
+                heights: vec![], ground: vec![5000; count], water_depth: vec![0; count],
+                highway: generate_coastal_region(CoastalRegionSpec::default()).highway,
+            };
+            let forest = forest::Forest { city: vec![0; count], tiles: HashMap::new() };
+            let entry = state_entry(&raw, from_key(source), city_group(), true,
+                &generated, &forest, None, side).unwrap();
+            let decoded = decode_state(&entry.data);
+            if side == 1024 {
+                assert_eq!(decoded.unwrap_err(), "Bootstrap exceeds decompression limit");
+                continue;
+            }
+            let state = decoded.unwrap();
+            assert!(!state.maps.is_empty());
+            assert!(state.maps.iter().all(|m| m.size == side && m.values.len() == count));
+            assert!(state.maps.iter().find(|m| m.id == 0x6f9f6ab3).unwrap()
+                .values.iter().all(|v| *v == 5000));
+        }
+    }
+
+    #[test]
     fn city_list_uses_native_group_id_for_both_hash_ranges() {
         assert_eq!(city_list_id(DONOR_REGION_NUMERIC_ID).group, 0xf0e2_e39c);
         assert_eq!(city_list_id(REGION_NUMERIC_ID).group, 0xa53a_3cf6);
@@ -347,9 +377,12 @@ fn state_entry(
     let source = super::bootstrap::decompress(source)?;
     let mut state = read_state(&source)?;
     state.environment = environment;
+    if city && eco != ECO_SIDE {
+        super::city_maps::apply(&mut state, generated, &forest.city, resources, eco)?;
+    }
     let mut expected_resources = HashSet::from(RESOURCE_MAPS);
     for map in &mut state.maps {
-        if city {
+        if city && eco == ECO_SIDE {
             let donor_side = map.size;
             map.size = ECO_SIDE;
             let stock_default = match map.id {
