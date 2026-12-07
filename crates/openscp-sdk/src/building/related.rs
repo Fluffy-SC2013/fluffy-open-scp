@@ -102,6 +102,17 @@ impl RelatedIndex {
         }
         // Zoned growth Units are independent creation identities too.
         for unit in units {
+            // A shared zoning prototype also carries a Zone. Only a concrete
+            // Unit with its own graphics assignment establishes a growth body.
+            if !this
+                .files
+                .get(unit)
+                .and_then(|f| f.get(GRAPHICS))
+                .and_then(single)
+                .is_some_and(|key| key.type_id == PROPERTY_TYPE && key.group != 0)
+            {
+                continue;
+            }
             if let Ok(chain) = this.chain(*unit) {
                 if this
                     .property(&chain, 0x092F9CB4)

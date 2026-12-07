@@ -163,3 +163,30 @@ fn explicit_connected_unit_scalar_anchors_child_without_promoting_parent() {
     assert!(matches!(index.resolve(child),Resolution::Resolved{unit,..}if unit==child));
     assert_eq!(index.resolve(parent), Resolution::Unmapped);
 }
+
+#[test]
+fn zoning_parameters_do_not_promote_shared_prototypes_to_growth_bodies() {
+    let prototype = id(1, 1);
+    let unit = id(2, 2);
+    let graphics = id(3, 3);
+    let index = RelatedIndex::new(
+        vec![
+            (
+                prototype,
+                file(vec![p(0x092F9CB4, Kind::Scalar(key(id(0, 5))))]),
+            ),
+            (
+                unit,
+                file(vec![
+                    p(0x00B2CCCB, Kind::Scalar(key(prototype))),
+                    p(0x08E17ED7, Kind::Scalar(key(graphics))),
+                ]),
+            ),
+            (graphics, file(vec![])),
+        ],
+        &[prototype, unit],
+        &[],
+    );
+    assert_eq!(index.resolve(prototype), Resolution::Unmapped);
+    assert!(matches!(index.resolve(graphics),Resolution::Resolved{unit:owner,..}if owner==unit));
+}
