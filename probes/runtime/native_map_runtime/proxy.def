@@ -1,0 +1,25 @@
+LIBRARY d3d9
+EXPORTS
+    Ordinal16=Proxy16 @16 NONAME
+    Ordinal17=Proxy17 @17 NONAME
+    Ordinal18=Proxy18 @18 NONAME
+    Ordinal19=Proxy19 @19 NONAME
+    Direct3DCreate9On12=Proxy20 @20
+    Direct3DCreate9On12Ex=Proxy21 @21
+    Ordinal22=Proxy22 @22 NONAME
+    Ordinal23=Proxy23 @23 NONAME
+    Direct3DShaderValidatorCreate9=Proxy24 @24
+    PSGPError=Proxy25 @25
+    PSGPSampleTexture=Proxy26 @26
+    D3DPERF_BeginEvent=Proxy27 @27
+    D3DPERF_EndEvent=Proxy28 @28
+    D3DPERF_GetStatus=Proxy29 @29
+    D3DPERF_QueryRepeatFrame=Proxy30 @30
+    D3DPERF_SetMarker=Proxy31 @31
+    D3DPERF_SetOptions=Proxy32 @32
+    D3DPERF_SetRegion=Proxy33 @33
+    DebugSetLevel=Proxy34 @34
+    DebugSetMute=Proxy35 @35
+    Direct3D9EnableMaximizedWindowedModeShim=Proxy36 @36
+    Direct3DCreate9=Proxy37 @37
+    Direct3DCreate9Ex=Proxy38 @38

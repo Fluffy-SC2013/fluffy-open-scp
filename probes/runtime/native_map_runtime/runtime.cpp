@@ -1,0 +1,320 @@
+// Experimental x86 shared map runtime. Disk game executables are never opened for writing.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <tlhelp32.h>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+#include <string>
+#include <stdexcept>
+#include "recipe.h"
+
+using Byte = unsigned char;
+using Bytes = std::vector<Byte>;
+static HMODULE selfModule;
+static wchar_t configuration[MAX_PATH], logPath[MAX_PATH];
+static volatile LONG active;
+static uint32_t environment;
+static void* terrain;
+static void* owner;
+static Byte* grid;
+static Byte* codeMemory;
+static size_t codeUsed;
+static Byte* zoningCode;
+static Byte* constructor;
+static const unsigned gridSize = 34656;
+static void* terrainOriginal;
+static void* endOriginal;
+static void* initOriginal;
+static void* shutdownOriginal;
+static void* destroyOriginal;
+static void* bucketDestroy;
+static void* bucketConstruct;
+
+static void log(const char* text) {
+    if (!logPath[0]) return;
+    HANDLE file=CreateFileW(logPath,FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                            nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(file==INVALID_HANDLE_VALUE)return;
+    DWORD done;
+    WriteFile(file,text,static_cast<DWORD>(strlen(text)),&done,nullptr);
+    WriteFile(file,"\r\n",2,&done,nullptr); CloseHandle(file);
+}
+static uint32_t word(const void* p) { uint32_t value; memcpy(&value,p,4); return value; }
+static void put(Bytes& b,uint32_t value) { for(unsigned i=0;i<4;i++)b.push_back(Byte(value>>(8*i))); }
+static void append(Bytes& b,std::initializer_list<Byte> v) { b.insert(b.end(),v); }
+static void branch(Bytes& b,Byte* start,Byte* target,Byte opcode=0xe9) {
+    b.push_back(opcode);put(b,uint32_t(target-(start+b.size()+4)));
+}
+static Byte* emit(const Bytes& body) {
+    if(codeUsed+body.size()>65536)throw std::runtime_error("runtime code allocation exhausted");
+    Byte* address=codeMemory+codeUsed;memcpy(address,body.data(),body.size());
+    codeUsed=(codeUsed+body.size()+15)&~size_t(15);return address;
+}
+struct Patch { Byte* site; Bytes before,after; DWORD protect=0; };
+static std::vector<Patch> patches;
+static void patch(Byte* site,unsigned length,Byte* target) {
+    Bytes replacement;branch(replacement,site,target);replacement.resize(length,0x90);
+    patches.push_back({site,Bytes(site,site+length),replacement});
+}
+static Byte* trampoline(Byte* site,unsigned length) {
+    // Every entry prefix below is validated and contains no PC-relative instruction.
+    Bytes body(site,site+length);Byte* destination=codeMemory+codeUsed;
+    branch(body,destination,site+length);return emit(body);
+}
+static void expect(Byte* p,std::initializer_list<Byte> data) {
+    if(memcmp(p,data.begin(),data.size()))throw std::runtime_error("entry instruction contract mismatch");
+}
+struct Range { Byte* begin; unsigned size; };
+static std::vector<Range> executable;
+static Byte* image;
+static unsigned imageSize;
+static bool inImage(Byte* p,unsigned n) {
+    uintptr_t a=reinterpret_cast<uintptr_t>(p),base=reinterpret_cast<uintptr_t>(image);
+    return a>=base && n<=imageSize && a-base<=imageSize-n;
+}
+static std::vector<Byte*> matches(const char* text) {
+    std::vector<int> pattern;
+    while(*text) {
+        if(*text==' '){text++;continue;}
+        if(*text=='?'){pattern.push_back(-1);text+=2;continue;}
+        char token[3]={text[0],text[1],0};pattern.push_back(strtoul(token,nullptr,16));text+=2;
+    }
+    std::vector<Byte*> found;
+    for(auto range:executable)for(unsigned i=0;i+pattern.size()<=range.size;i++) {
+        bool equal=true;
+        for(unsigned j=0;j<pattern.size();j++)if(pattern[j]>=0 && range.begin[i+j]!=pattern[j]){equal=false;break;}
+        if(equal)found.push_back(range.begin+i);
+    }
+    return found;
+}
+static Byte* unique(const char* pattern) {
+    auto found=matches(pattern);
+    if(found.size()!=1)throw std::runtime_error("missing or ambiguous runtime signature");
+    return found[0];
+}
+static Byte* target(Byte* call) {return call+5+static_cast<int32_t>(word(call+1));}
+
+static void releaseGrid() {
+    if(!owner)return;
+    // Clear routing before releasing; game calls this only on its city lifecycle thread.
+    owner=nullptr;
+    for(unsigned i=0;i<962;i++)reinterpret_cast<void(__thiscall*)(void*)>(bucketDestroy)(grid+i*36);
+    memset(grid,0,gridSize);log("zoning: released private grid");
+}
+static void __fastcall terrainInit(void* object,void*,void* config,void* envProps,void* game,
+                                   unsigned newSystem,unsigned ecoSize,unsigned env) {
+    InterlockedExchange(&active,0);
+    terrain=object;
+    if(env==environment)InterlockedExchange(&active,1);
+    log(env==environment?"terrain: selected authored map":"terrain: stock map");
+    reinterpret_cast<void(__thiscall*)(void*,void*,void*,void*,unsigned,unsigned,unsigned)>(terrainOriginal)
+        (object,config,envProps,game,newSystem,ecoSize,env);
+}
+static void __fastcall terrainEnd(void* object,void*) {
+    if(reinterpret_cast<void**>(object)[6]==terrain) {
+        InterlockedExchange(&active,0);terrain=nullptr;log("terrain: deactivated");
+    }
+    reinterpret_cast<void(__thiscall*)(void*)>(endOriginal)(object);
+}
+static void __fastcall zoningInit(void* object,void*,float x0,float y0,float x1,float y1,float parcel) {
+    releaseGrid();
+    reinterpret_cast<void(__thiscall*)(void*,float,float,float,float,float)>(initOriginal)(object,x0,y0,x1,y1,parcel);
+    if(active!=1 || x0!=-4096 || y0!=-4096 || x1!=4096 || y1!=4096 || parcel!=256)return;
+    for(unsigned i=0;i<962;i++)reinterpret_cast<void(__thiscall*)(void*)>(bucketConstruct)(grid+i*36);
+    reinterpret_cast<void(__thiscall*)(void*,float,float,float,float,float)>(zoningCode+entry_init+0x3c0)
+        (grid,x0,y0,x1,y1,parcel);
+    owner=object;log("zoning: enabled 31x31 grid");
+}
+static void __fastcall zoningShutdown(void* object,void*) {
+    if(object==owner)releaseGrid();
+    reinterpret_cast<void(__thiscall*)(void*)>(shutdownOriginal)(object);
+}
+static void __fastcall zoningDestroy(void* object,void*) {
+    if(object==owner)releaseGrid();
+    reinterpret_cast<void(__thiscall*)(void*)>(destroyOriginal)(object);
+}
+static bool copied(int relative) {
+    for(auto m:methods)if(relative>=m.offset && relative<m.offset+int(m.size))return true;
+    return false;
+}
+static void relocateZoning() {
+    Bytes payload(8212,0xcc);
+    for(auto method:methods) {
+        Byte* source=constructor+method.offset;
+        if(!inImage(source,method.size))throw std::runtime_error("zoning method out of image");
+        Bytes normalized(source,source+method.size);
+        for(unsigned i=0;i<method.maskCount;i++) {
+            auto mask=masks[method.firstMask+i];
+            memset(normalized.data()+mask.offset-method.offset,0,mask.size);
+        }
+        uint32_t digest=2166136261;
+        for(auto byte:normalized)digest=(digest^byte)*16777619;
+        if(digest!=method.digest)throw std::runtime_error("unsupported zoning instruction layout");
+        memcpy(payload.data()+method.offset+0x3c0,source,method.size);
+    }
+    zoningCode=codeMemory+codeUsed;
+    for(auto operation:operations) {
+        Byte* destination=payload.data()+operation.offset+0x3c0;
+        uint32_t value=0;memcpy(&value,destination,operation.size);
+        if(operation.kind==0)value=operation.value;
+        else if(operation.kind==1)value+=operation.value;
+        else if(operation.kind==3) {
+            int displacement=operation.size==1?int(int8_t(value)):int32_t(value);
+            Byte* originalTarget=constructor+operation.value+displacement;
+            int relative=int(originalTarget-constructor);
+            Byte* newTarget=copied(relative)?zoningCode+relative+0x3c0:originalTarget;
+            auto replacement=newTarget-(zoningCode+operation.value+0x3c0);
+            if(operation.size==1 && (replacement<-128 || replacement>127))throw std::runtime_error("short branch relocation overflow");
+            value=uint32_t(replacement);
+        }
+        memcpy(destination,&value,operation.size);
+    }
+    emit(payload);
+    // Existing temporary parcel early return must release its inserted native handle.
+    Byte* early=zoningCode+0x1892+0x3c0;
+    expect(early,{0x5f,0x5e,0x5d,0x5b,0x83,0xc4,0x70,0xc2,0x0c,0x00});
+    Bytes cleanup={0x80,0x7c,0x24,0x13,0x00,0x74,0x0a,0x50,0x55,0x8b,0xcb};
+    Byte* dest=codeMemory+codeUsed;
+    branch(cleanup,dest,zoningCode+entry_remove+0x3c0,0xe8);
+    cleanup.push_back(0x58);
+    append(cleanup,{0x5f,0x5e,0x5d,0x5b,0x83,0xc4,0x70,0xc2,0x0c,0x00});
+    Byte* stub=emit(cleanup);Bytes replacement;branch(replacement,early,stub);memcpy(early,replacement.data(),5);
+}
+static void route(Byte* site,unsigned length,int relative) {
+    Byte* stock=trampoline(site,length);
+    Byte* dest=codeMemory+codeUsed;
+    Bytes body={0x9c,0x3b,0x0d};put(body,uint32_t(&owner));
+    append(body,{0x75,0x0c,0x9d,0x8b,0x0d});put(body,uint32_t(&grid));
+    branch(body,dest,zoningCode+relative+0x3c0);
+    body.push_back(0x9d);branch(body,dest,stock);
+    patch(site,length,emit(body));
+}
+static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale) {
+    Byte* dest=codeMemory+codeUsed;Bytes body(site,site+length);
+    append(body,{0x9c,0x83,0x3d});put(body,uint32_t(&active));
+    append(body,{0x01,0x75,Byte(scale.size())});body.insert(body.end(),scale);
+    body.push_back(0x9d);branch(body,dest,site+length);patch(site,length,emit(body));
+}
+
+static void prepare(Byte* capturedImage=nullptr) {
+    image=capturedImage?capturedImage:reinterpret_cast<Byte*>(GetModuleHandleW(nullptr));
+    auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(image);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE)throw std::runtime_error("invalid host DOS header");
+    auto nt=reinterpret_cast<IMAGE_NT_HEADERS32*>(image+dos->e_lfanew);
+    if(nt->Signature!=IMAGE_NT_SIGNATURE || nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386)
+        throw std::runtime_error("expected x86 game module");
+    imageSize=nt->OptionalHeader.SizeOfImage;
+    auto sections=IMAGE_FIRST_SECTION(nt);
+    for(unsigned i=0;i<nt->FileHeader.NumberOfSections;i++)if(sections[i].Characteristics&IMAGE_SCN_MEM_EXECUTE) {
+        if(!inImage(image+sections[i].VirtualAddress,sections[i].Misc.VirtualSize))throw std::runtime_error("invalid code section");
+        executable.push_back({image+sections[i].VirtualAddress,sections[i].Misc.VirtualSize});
+    }
+    Byte* projection=unique("D9 05 ?? ?? ?? ?? D9 1C 24 50 51 52 E8 ?? ?? ?? ?? D9 43 04 83 C4 0C");
+    expect(projection+30,{0xd9,0x05});expect(projection+50,{0xe8});
+    Byte* width=reinterpret_cast<Byte*>(word(projection+2));
+    if(!inImage(width,4) || word(width)!=0x45000000 || word(projection+32)!=uint32_t(width)
+       || target(projection+12)!=target(projection+50))throw std::runtime_error("projection semantic mismatch");
+    Byte* stamp=unique("F3 0F 10 3D ?? ?? ?? ?? 0F 28 E0 F3 0F 58 C2 0F 28 D9 F3 0F 5C E2 F3 0F 58 CA F3 0F 5C DA F3 0F 5C F7 0F 28 D6 F3 0F 5C EF");
+    Byte* half=reinterpret_cast<Byte*>(word(stamp+4));
+    if(!inImage(half,4)||word(half)!=0x44800000)throw std::runtime_error("stamp half extent mismatch");
+    expect(stamp+0x4c,{0x0f,0x28,0xc1,0xf3,0x0f,0x5e,0x44,0x24,0x50});
+    for(auto pair: {std::pair<int,int>{0x155,24},{0x18a,12}}) {
+        expect(stamp+pair.first,{0xd9,0x05});expect(stamp+pair.first+pair.second,{0xe8});
+        if(word(stamp+pair.first+2)!=uint32_t(width)||target(stamp+pair.first+pair.second)!=target(projection+12))
+            throw std::runtime_error("stamp alignment mismatch");
+    }
+    constructor=unique("56 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 6A 31 8B F1 6A 24 56 E8 ?? ?? ?? ??");
+    bucketDestroy=reinterpret_cast<void*>(word(constructor+2));bucketConstruct=reinterpret_cast<void*>(word(constructor+7));
+    Byte* terrainEntry=unique("89 86 20 7A 02 00 8B AE 24 7A 02 00 3B FD")-0x84;
+    expect(terrainEntry,{0x6a,0xff,0x64,0xa1,0,0,0,0});
+    Byte* endEntry=unique("53 56 8B F1 33 DB 38 5E 15 74 0F 8B 4E 18 3B CB 74 05");
+    Byte* destroyEntry=unique("56 8B F1 8B 86 F8 06 00 00 85 C0 74 0F");
+    if(word(destroyEntry+0x36)!=uint32_t(bucketDestroy))throw std::runtime_error("zoning destructor mismatch");
+    grid=reinterpret_cast<Byte*>(VirtualAlloc(nullptr,gridSize,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    codeMemory=reinterpret_cast<Byte*>(VirtualAlloc(nullptr,65536,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!grid||!codeMemory)throw std::runtime_error("runtime allocation failed");
+    relocateZoning();
+    terrainOriginal=trampoline(terrainEntry,8);patch(terrainEntry,8,reinterpret_cast<Byte*>(terrainInit));
+    endOriginal=trampoline(endEntry,6);patch(endEntry,6,reinterpret_cast<Byte*>(terrainEnd));
+    expect(constructor-0xb0,{0xf3,0x0f,0x10,0x44,0x24,0x04});
+    initOriginal=trampoline(constructor-0xb0,6);patch(constructor-0xb0,6,reinterpret_cast<Byte*>(zoningInit));
+    expect(constructor-0x30,{0x53,0x56,0x8b,0xd9,0x57});
+    shutdownOriginal=trampoline(constructor-0x30,5);patch(constructor-0x30,5,reinterpret_cast<Byte*>(zoningShutdown));
+    destroyOriginal=trampoline(destroyEntry,9);patch(destroyEntry,9,reinterpret_cast<Byte*>(zoningDestroy));
+    // Prefix lengths were decoded by the recipe generator's snapshot tests.
+    route(constructor+entry_remove,5,entry_remove);
+    route(constructor+entry_point,6,entry_point);
+    route(constructor+entry_polygon,6,entry_polygon);
+    route(constructor+entry_add,6,entry_add);
+    route(constructor+entry_parcel,5,entry_parcel);
+    surface(projection,6,{0xd8,0xc0,0xd8,0xc0});surface(projection+30,6,{0xd8,0xc0,0xd8,0xc0});
+    surface(stamp,8,{0xf3,0x0f,0x58,0xff,0xf3,0x0f,0x58,0xff});
+    surface(stamp+0x4f,6,{0xf3,0x0f,0x58,0xc0,0xf3,0x0f,0x58,0xc0});
+    surface(stamp+0x155,6,{0xd8,0xc0,0xd8,0xc0});surface(stamp+0x18a,6,{0xd8,0xc0,0xd8,0xc0});
+    DWORD old;
+    if(!VirtualProtect(codeMemory,65536,PAGE_EXECUTE_READ,&old))throw std::runtime_error("cannot protect private code");
+    FlushInstructionCache(GetCurrentProcess(),codeMemory,codeUsed);
+}
+
+static bool install() {
+    // Allocate handles and records before suspending. No C++ allocations or logging
+    // while other threads may own allocator/loader locks.
+    std::vector<HANDLE> handles;
+    HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
+    if(snapshot==INVALID_HANDLE_VALUE)return false;
+    THREADENTRY32 row={sizeof(row)};
+    bool enumerated=Thread32First(snapshot,&row)!=FALSE;
+    if(enumerated)do {
+        if(row.th32OwnerProcessID==GetCurrentProcessId() && row.th32ThreadID!=GetCurrentThreadId()) {
+            HANDLE thread=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT|THREAD_QUERY_INFORMATION,FALSE,row.th32ThreadID);
+            if(!thread){for(auto h:handles)CloseHandle(h);CloseHandle(snapshot);return false;}
+            handles.push_back(thread);
+        }
+    }while(Thread32Next(snapshot,&row));
+    CloseHandle(snapshot);if(!enumerated)return false;
+    size_t suspended=0;bool ok=true;
+    for(auto thread:handles) {
+        if(SuspendThread(thread)==DWORD(-1)){ok=false;break;}
+        suspended++;
+        CONTEXT context={};context.ContextFlags=CONTEXT_CONTROL;
+        if(!GetThreadContext(thread,&context)){ok=false;break;}
+        for(auto& p:patches)if(context.Eip>=uint32_t(p.site)&&context.Eip<uint32_t(p.site+p.before.size()))ok=false;
+        if(!ok)break;
+    }
+    size_t writable=0;
+    if(ok)for(auto& p:patches) {
+        if(memcmp(p.site,p.before.data(),p.before.size()) || !VirtualProtect(p.site,p.before.size(),PAGE_EXECUTE_READWRITE,&p.protect)){ok=false;break;}
+        writable++;
+    }
+    if(ok)for(auto& p:patches)memcpy(p.site,p.after.data(),p.after.size());
+    for(size_t i=writable;i>0;i--) {auto& p=patches[i-1];DWORD unused;VirtualProtect(p.site,p.before.size(),p.protect,&unused);}
+    if(ok)FlushInstructionCache(GetCurrentProcess(),nullptr,0);
+    for(size_t i=0;i<suspended;i++)ResumeThread(handles[i]);
+    for(auto h:handles)CloseHandle(h);
+    return ok;
+}
+static void prepareAndInstall() {
+    try {prepare();log(install()?"runtime: installed 16 hooks; disk EXE unchanged":"runtime: installation deferred (thread or memory check failed)");}
+    catch(const std::exception& error){log(error.what());log("runtime: disabled; no hooks installed");}
+}
+static void guardedInstall() {
+    __try {prepareAndInstall();}
+    __except(EXCEPTION_EXECUTE_HANDLER){log("runtime: inaccessible or undecoded code; disabled");}
+}
+extern "C" void bootstrap() {
+    wchar_t path[MAX_PATH];GetModuleFileNameW(nullptr,path,MAX_PATH);
+    const wchar_t* name=wcsrchr(path,L'\\');name=name?name+1:path;
+    if(_wcsicmp(name,L"SimCity.exe"))return;
+    GetModuleFileNameW(selfModule,configuration,MAX_PATH);
+    wchar_t* end=wcsrchr(configuration,L'\\');if(!end)return;
+    wcscpy_s(end+1,MAX_PATH-size_t(end+1-configuration),L"OpenSCP-map-runtime.ini");
+    GetPrivateProfileStringW(L"runtime",L"log",L"",logPath,MAX_PATH,configuration);
+    environment=GetPrivateProfileIntW(L"map",L"environment",0,configuration);
+    if(!environment || GetPrivateProfileIntW(L"map",L"width",0,configuration)!=8192){log("runtime: no enabled 8K descriptor");return;}
+    guardedInstall();
+}
+BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID) {
+    if(reason==DLL_PROCESS_ATTACH){selfModule=module;DisableThreadLibraryCalls(module);}
+    return TRUE;
+}
