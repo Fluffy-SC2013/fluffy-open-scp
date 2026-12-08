@@ -127,3 +127,16 @@ Read-only inspection of the actual retail s2 package and the saved Lanzhou city
 confirms road/rail portals and boundary markers exist; do not attempt to fix
 this by duplicating their units. Evidence and unresolved checks are recorded in
 `docs/re/retail-lanzhou-transport-audit-20261209.md`.
+
+## Vehicle attachment diagnostic candidate
+
+The next candidate adds an eighteenth hook at the signature-resolved retail
+vehicle `AttachSinkToRoad` entry (captured address 0071EA60). It calls the
+original function once, preserving its result and output, and records at most
+128 active-map calls: sink slot, capacity, XYZ, search radius, attachment result
+and segment. Stock-map calls are forwarded without observing their inputs.
+The harness covers successful/failed forwarding in both active and stock modes.
+This is instrumentation, not a traffic fix. It has not been installed while
+the user's game is running. Native tests, D3D9 smoke checks and 46 Python tests
+pass. Candidate SHA-256:
+`31de975adfe087f39a825d88bd5a7756efa453ab94298493a7a6e69e8d134a48`.

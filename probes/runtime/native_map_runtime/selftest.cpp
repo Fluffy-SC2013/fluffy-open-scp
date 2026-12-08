@@ -10,6 +10,10 @@ static void __fastcall destroyBucket(void*,void*) {destructs++;}
 static void __fastcall mockTerrain(void*,void*,void*,void*,void*,unsigned,unsigned,unsigned){terrainCalls++;}
 static void __fastcall mockEnd(void*,void*){endCalls++;}
 static void check(bool value,const char* label) {if(!value)throw std::runtime_error(label);}
+static bool __fastcall mockTraffic(void* self,void*,int sink,int capacity,Byte* info,Byte* pool,int index) {
+    check(self==pool && sink==42 && index==3,"traffic argument forwarding changed");
+    if(capacity>0){info[0]=7;return true;}return false;
+}
 int main(int argc,char** argv) {
     try {
         if(argc!=2)throw std::runtime_error("expected synthetic captured-image path");
@@ -19,7 +23,17 @@ int main(int argc,char** argv) {
         auto length=input.tellg();check(length>0&&length<=0x1000000,"capture fixture unavailable");
         input.seekg(0);input.read(reinterpret_cast<char*>(base),length);check(input.good(),"truncated capture fixture");
         prepare(base);
-        check(patches.size()==17,"expected complete hook transaction");
+        check(patches.size()==18,"expected complete hook transaction");
+        void* realTraffic=trafficOriginal;
+        trafficOriginal=reinterpret_cast<void*>(mockTraffic);
+        Byte sinkInfo[24]={},pool[136]={};
+        for(LONG enabled: {0L,1L})for(int capacity: {0,9}) {
+            active=enabled;memset(sinkInfo,0,sizeof(sinkInfo));
+            check(observeTraffic(pool,nullptr,42,capacity,sinkInfo,pool,3)==(capacity>0),"traffic result changed");
+            check(sinkInfo[0]==(capacity>0?7:0),"traffic output changed");
+        }
+        check(trafficObservations==2,"stock traffic unexpectedly observed");
+        trafficOriginal=realTraffic;active=0;trafficObservations=0;
         for(float value: {-5000.f,-4096.f,0.f,4096.f,5000.f}) {
             float coordinate[2]={value,value};int x,y;
             originalHeightCoordinates(coordinate,&x,&y);

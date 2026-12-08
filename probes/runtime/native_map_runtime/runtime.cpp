@@ -4,6 +4,7 @@
 #include <tlhelp32.h>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 #include <vector>
 #include <string>
 #include <stdexcept>
@@ -198,6 +199,8 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
     body.push_back(0x9d);branch(body,dest,site+length);patch(site,length,emit(body));
 }
 
+#include "traffic_observation.h"
+
 static void prepare(Byte* capturedImage=nullptr) {
     image=capturedImage?capturedImage:reinterpret_cast<Byte*>(GetModuleHandleW(nullptr));
     auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(image);
@@ -254,6 +257,7 @@ static void prepare(Byte* capturedImage=nullptr) {
     surface(stamp+0x4f,6,{0xf3,0x0f,0x58,0xc0,0xf3,0x0f,0x58,0xc0});
     surface(stamp+0x155,6,{0xd8,0xc0,0xd8,0xc0});surface(stamp+0x18a,6,{0xd8,0xc0,0xd8,0xc0});
     prepareHeightSampling();
+    prepareTrafficObservation();
     DWORD old;
     if(!VirtualProtect(codeMemory,65536,PAGE_EXECUTE_READ,&old))throw std::runtime_error("cannot protect private code");
     FlushInstructionCache(GetCurrentProcess(),codeMemory,codeUsed);
