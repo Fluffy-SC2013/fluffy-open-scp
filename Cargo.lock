@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "fluffy-open-scp"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "dbpf 0.12.0",

@@ -2,7 +2,7 @@
 name = "fluffy-open-scp"
 description = "OpenSCP — SimCity (2013) package explorer, Tauri app shell"
 edition.workspace = true
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 license.workspace = true
 autobins = false
 default-run = "fluffy-open-scp"
