@@ -28,10 +28,12 @@ pub(super) fn append(
         .filter(|(p, _)| p.starts_with("payload/packages/"))
         .map(|(_, p)| json!({"source":p}))
         .collect();
-    let extensions = serde_json::from_value(spec["extensions"].clone()).map_err(error)?;
-    let plan = openscp_sdk::distribution::install::prepare(&native, &extensions, game, &staging)
-        .map_err(error)?;
-    let mut bundle = json!({"version":1,"runtime":plan.runtime,"ui":plan.ui});
+    // Native map packaging only needs data/UI compilation. Never inspect the host EXE.
+    let mut ui = openscp_sdk::distribution::install::map_ui::prepare(
+        &native, spec["extensions"].get(super::map_ui::EXTENSION), game, &staging,
+    ).map_err(error)?;
+    openscp_sdk::distribution::install::panel::prepare(&native, game, &staging, &mut ui).map_err(error)?;
+    let mut bundle = json!({"version":1,"runtime":null,"ui":ui});
     for (id, name) in [
         (
             "org.openscp.panel-runtime",
@@ -110,7 +112,7 @@ pub(super) fn append(
     spec["runtime"]["requires"]
         .as_array_mut()
         .unwrap()
-        .push(json!({"id":"org.openscp.bundled-runtime","version":">=1.0.0 <2.0.0"}));
+        .push(json!({"id":"org.openscp.bundled-runtime","version":">=1.1.0 <2.0.0"}));
     spec["extensions"]["org.openscp.bundled-runtime"] = bundle;
     Ok(())
 }

@@ -1,0 +1,76 @@
+//! Explicit local acceptance: saved projects -> SCMOD -> isolated consumer.
+use super::*;
+
+#[test]
+#[ignore = "requires isolated real project snapshots and retail data"]
+fn san_francisco_packages_without_executable_dependency() { sample("sf"); }
+
+#[test]
+#[ignore = "requires isolated real project snapshots and retail data"]
+fn lanzhou_packages_without_executable_dependency() { sample("lz"); }
+
+fn sample(name: &str) {
+    use openscp_sdk::distribution::install::archive_install as consumer;
+    let base = PathBuf::from(std::env::var_os("OPENSCP_MAP_PACKAGING_SAMPLES").expect("snapshot root"));
+    let records: Value = serde_json::from_slice(&fs::read(base.join("samples.json")).unwrap()).unwrap();
+    let record = &records[name];
+    let root = PathBuf::from(record["snapshot"].as_str().unwrap());
+    let original = PathBuf::from(record["original"].as_str().unwrap()).join("package.json");
+    assert_eq!(crate::mod_flow::digest(&fs::read(&original).unwrap()), record["original_manifest_sha256"]);
+    let run = base.join(format!("{name}-{}", crate::asset_build_m1::events::now_ms()));
+    let host = run.join("host/SimCityData");
+    fs::create_dir_all(&host).unwrap();
+    let retail = Path::new("D:/real-ea/SimCity");
+    for file in ["SimCity_App.package", "SimCity_Game.package"] {
+        fs::copy(retail.join("SimCityData").join(file), host.join(file)).unwrap();
+    }
+    let ticket = crate::mod_flow::map_project::project_schema(&root).unwrap().unwrap();
+    let (tx, _) = std::sync::mpsc::channel();
+    let built = crate::mod_flow::map_project::build_saved(&root, &ticket, tx).unwrap();
+    let native = fs::read(&built.path).unwrap();
+    assert_eq!(crate::mod_flow::digest(&native), built.sha256);
+    if let Some(previous) = record["previous_native_sha256"].as_str() {
+        assert_eq!(crate::mod_flow::digest(&fs::read(record["previous_native"].as_str().unwrap()).unwrap()), previous);
+        assert_eq!(built.sha256, previous, "native map bytes must remain unchanged");
+    }
+    let exe = run.join("host/SimCity/SimCity.exe");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    let mut hashes = vec![];
+    for variant in ["absent", "unknown", "retail"] {
+        match variant {
+            "unknown" => fs::write(&exe, b"unknown executable version").unwrap(),
+            "retail" => { fs::copy(retail.join("SimCity/SimCity.exe"), &exe).unwrap(); },
+            _ => assert!(!exe.exists()),
+        }
+        let before = fs::read(&exe).ok();
+        finalize_for_installation(&root, &built, Some(&host)).unwrap();
+        assert_eq!(fs::read(&exe).ok(), before);
+        let release = latest(&root).unwrap().unwrap();
+        let archive_path = root.join(&release.path);
+        let mut archive = scmod::verify(fs::File::open(&archive_path).unwrap(), &Default::default(), &Default::default()).unwrap();
+        let manifest = archive.manifest().clone();
+        assert!(!manifest.runtime.requires.iter().any(|r| r.id == map_runtime::EXTENSION));
+        assert!(manifest.extensions["org.openscp.bundled-runtime"]["runtime"].is_null());
+        assert!(!manifest.files.iter().any(|f| f.path.ends_with(".exe")));
+        let main = manifest.files.iter().find(|f| f.target == scmod::manifest::Target::GameData).unwrap();
+        let mut payload = vec![];
+        archive.copy_file(&main.path, &mut payload, &Default::default()).unwrap();
+        assert_eq!(payload, native);
+        let target = run.join(variant).join("SimCityData");
+        fs::create_dir_all(&target).unwrap();
+        let stage = run.join(format!("{variant}-install"));
+        let targets = consumer::Targets { game_data: target.clone(), saves: PathBuf::new(), updates: Default::default() };
+        let plan = consumer::prepare_archive(&archive_path, &targets, &stage, &Default::default(), &Default::default()).unwrap();
+        assert!(plan.runtime().is_null());
+        consumer::install_archive(&plan, &stage, |_| Ok(())).unwrap();
+        assert!(target.join("000_LauncherTweak.package").is_file());
+        assert!(target.join("openscp-panel-runtime-v1.package").is_file());
+        assert!(!target.parent().unwrap().join("SimCity").exists());
+        hashes.push(release.sha256);
+    }
+    assert!(hashes.iter().all(|h| h == &hashes[0]), "EXE changes cannot affect SCMOD bytes");
+    assert_eq!(crate::mod_flow::digest(&fs::read(original).unwrap()), record["original_manifest_sha256"]);
+    let report = json!({"sample":name,"nativeSha256":built.sha256,"scmodSha256":hashes[0],"variants":["absent","unknown","retail"],"packageAndInstall":"passed","inGame":"not-run"});
+    fs::write(run.join("report.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    println!("{}", report);
+}

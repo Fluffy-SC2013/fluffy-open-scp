@@ -87,7 +87,8 @@ pub fn digest(bytes: &[u8]) -> String {
 }
 pub fn capability_version(id: &str) -> Option<&'static str> {
     match id {
-        map_runtime::EXTENSION | map_ui::EXTENSION | panel::EXTENSION | bundled::EXTENSION => Some("1.0.0"),
+        bundled::EXTENSION => Some("1.1.0"),
+        map_runtime::EXTENSION | map_ui::EXTENSION | panel::EXTENSION => Some("1.0.0"),
         _ => None,
     }
 }

@@ -22,10 +22,9 @@ pub(crate) mod convert;
 pub(crate) mod cleanup;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod native_map_samples;
 pub(crate) use publish::finalize;
-pub(crate) fn verify_legacy_map_runtime(artifact:&Path,directory:&Path)->Result<(),CommandError>{
-    map_runtime::verify_legacy(artifact,directory)
-}
 
 pub(super) fn error(detail: impl ToString) -> CommandError {
     CommandError::new("scmod_error", detail.to_string())

@@ -36,7 +36,7 @@ fn publish(
     let mut artifacts = artifacts::collect(root, &project, result)?;
     let id = identity(root, &project, true)?.ok_or_else(|| error("missing_distribution_id"))?;
     let kind = artifacts.kind;
-    let mut requirements = if result.requires_panel_runtime {
+    let requirements = if result.requires_panel_runtime {
         if crate::asset_build_m1::panel::manifest::RUNTIME_VERSION != "openscp.panel-runtime/1" {
             return Err(error("unknown_panel_runtime"));
         }
@@ -49,12 +49,6 @@ fn publish(
     } else {
         vec![]
     };
-    if !map_cities.is_empty() {
-        requirements
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"id":map_runtime::EXTENSION,"version":map_runtime::VERSION}));
-    }
     let mut spec = json!({"format":"openscp.distribution","format_version":1,"id":id,
         "version":publication_version(&project)?,
         "name":{"zh-CN":project["name"].as_str().unwrap_or("OpenSCP"),"en-US":project["name"].as_str().unwrap_or("OpenSCP")},
@@ -66,7 +60,8 @@ fn publish(
         spec["extensions"]["org.openscp.picture-filters"] = crate::picture_filter::publication(root).map_err(error)?;
     }
     if !map_cities.is_empty() {
-        spec["extensions"][map_runtime::EXTENSION] = json!(map_cities);
+        // Dimensions describe package data; they do not prove an executable patch is required.
+        spec["extensions"]["org.openscp.map-dimensions"] = json!(map_cities);
     }
     if kind == "map" {
         let input = artifacts

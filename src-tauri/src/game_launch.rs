@@ -165,7 +165,7 @@ pub async fn deploy_game_mod(
         if !sc_map::runtime_contract::inspect(&dbpf::Package::open(&artifact).map_err(|e|CommandError::internal(e.to_string()))?)
             .map_err(|e|CommandError::internal(e))?.is_empty() {
             if !processes()?.is_empty(){return Err(CommandError::new("map_runtime_game_running","mapEditor.runtimeGameRunning"));}
-            crate::distribution::verify_legacy_map_runtime(&artifact,&game_data)?;
+            // Native map dimensions do not imply an executable runtime dependency.
         }
         let packages = game_data
             .parent()

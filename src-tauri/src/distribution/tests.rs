@@ -145,7 +145,7 @@ fn map_runtime_preflight_rejects_forged_declarations_and_ignores_non_maps() {
 use crate::asset_build_m1::M1BuildResult;
 
 #[test]
-fn real_map_publication_prepares_runtime_and_merges_cards_without_mutating_game() {
+fn real_map_publication_needs_no_executable_and_merges_cards_without_mutating_game() {
     let Some(source)=std::env::var_os("OPENSCP_MAP_SOURCE_DIR").map(PathBuf::from) else {return};
     let native=source.join("000_OpenSCP_LanZhou_8192_Desert.package");
     if !native.is_file(){return;}
@@ -164,26 +164,24 @@ fn real_map_publication_prepares_runtime_and_merges_cards_without_mutating_game(
     }
     fs::write(root.join("build.json"),serde_json::to_vec(&json!({"shared_ui":rows})).unwrap()).unwrap();
     let game=target.parent().unwrap();fs::create_dir_all(game.join("SimCity")).unwrap();
-    let base=source.parent().unwrap().join("archive/SimCity-HalfCoast-8192-Frontage-ec73512e.exe");
-    fs::copy(&base,game.join("SimCity/SimCity-HalfCoast-8192-Frontage.exe")).unwrap();
     finalize_for_installation(&root,&result,Some(&target)).unwrap();
     let release=latest(&root).unwrap().unwrap();
     let archive=scmod::verify(fs::File::open(root.join(&release.path)).unwrap(),&scmod::Limits::default(),&scmod::OperationContext::default()).unwrap();
     let manifest=archive.manifest();
     assert!(manifest.extensions.contains_key("org.openscp.bundled-runtime"));
-    assert!(manifest.files.iter().any(|f|f.path.ends_with("map-runtime.exe")));
+    assert!(!manifest.files.iter().any(|f|f.path.ends_with(".exe")));
     assert!(manifest.files.iter().any(|f|f.path.ends_with("openscp-panel-runtime-v1.package")));
     assert!(!serde_json::to_string(manifest).unwrap().contains(&target.to_string_lossy().to_string()));
-    assert!(manifest.runtime.requires.iter().any(|r|r.id==map_runtime::EXTENSION));
+    assert!(!manifest.runtime.requires.iter().any(|r|r.id==map_runtime::EXTENSION));
     assert!(manifest.runtime.requires.iter().any(|r|r.id==map_ui::EXTENSION));
     // A fresh consumer has no compiler source packages or executable seed.
     let consumer=root.join("consumer/SimCityData");fs::create_dir_all(&consumer).unwrap();
     let consumer_stage=root.join("consumer-stage");
     let targets=openscp_sdk::distribution::install::archive_install::Targets{game_data:consumer.clone(),saves:PathBuf::new(),updates:Default::default()};
     let packaged=openscp_sdk::distribution::install::archive_install::prepare_archive(&root.join(&release.path),&targets,&consumer_stage,&Default::default(),&Default::default()).unwrap();
-    assert_eq!(packaged.runtime()["sha256"],manifest.extensions["org.openscp.bundled-runtime"]["runtime"]["sha256"]);
+    assert!(packaged.runtime().is_null());
     openscp_sdk::distribution::install::archive_install::install_archive(&packaged,&consumer_stage,|_|Ok(())).unwrap();
-    assert!(consumer.parent().unwrap().join("SimCity/SimCity-HalfCoast-8192-Frontage.exe").is_file());
+    assert!(!consumer.parent().unwrap().join("SimCity/SimCity-HalfCoast-8192-Frontage.exe").exists());
     assert!(consumer.join("openscp-panel-runtime-v1.package").is_file());
     let files=vec![json!({"source":result.path,"name":"OpenSCP_fixture.package","sha256":result.sha256})];
     let stage=root.join("runtime-preparation");fs::create_dir(&stage).unwrap();
