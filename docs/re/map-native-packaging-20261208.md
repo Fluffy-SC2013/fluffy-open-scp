@@ -28,3 +28,5 @@
 复现入口：设置 `OPENSCP_MAP_PACKAGING_SAMPLES` 指向 `tmp/map-native-packaging-20261208`，执行标准 `scripts/run_lib_tests.py`，过滤 `distribution::native_map_samples --ignored --nocapture`。样本记录、产物及报告保存在该 tmp 目录。
 
 Dawn 需升级至 openscp-sdk 0.3.5（scmod-install 0.2.3），保持已有 features，使用统一 archive_install 入口。新包要求 bundled-runtime capability >=1.1.0，防止旧安装器错误解释。Dawn 不构建 EXE，也不根据地图尺寸要求 Frontage。
+
+SDK 0.3.5 / scmod-install 0.2.3 已发布；独立 crates.io-only 消费者对这两个实际 SCMOD 的安装回归通过（无 EXE）。下载包、注册表与消费者锁文件校验和一致；发布源码均为 bd853c71。
