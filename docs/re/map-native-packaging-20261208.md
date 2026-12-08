@@ -45,3 +45,24 @@ SDK 0.3.5 / scmod-install 0.2.3 已发布；独立 crates.io-only 消费者对�
 - 存档 MetaData 的 template.postcard 为 missing_region_template.png；截图中的错误存档卡片另有元数据问题。
 
 本轮没有改游戏文件、EXE 或存档，也未重新部署试探包。后续需闭合独立地图脚本配置与 bootstrap 的加载契约，并检查物理、道路、地形回写的尺寸消费者；不能全局覆盖原版城市脚本。测试证据在 tmp/map-native-packaging-20261208/retail-load-diagnosis.txt、retail-script-config.txt、retail-load-failure.json。
+
+## 私有脚本配置候选 s2（2026-12-08）
+
+新增 `sc-map::native_scripts::isolate`，尚未接入默认发布构建，等待正版运行验收。不改 EXE。依据本地反编译的 `GB::InitGameVersions`（SimCity-dev-ida.c:617974）、`GetCurrentGameScripts`（617790）、`cEcoGameScripts::Init`（662313）：枚举 ecosystem 组 `40800200` 注册脚本 ID/version，再读取该脚本的 SimProperties、NonSimProperties。
+
+候选从 bootstrap 明确引用的正版 SimCity-Scripts_257365692 复制 SimProperties 到新脚本 ID，保留版本与规则引用；CellBounds 改为 512²，PlayArea XY 改为 ±4096，Z 不变。复制其 NonSimProperties 到私有身份，碰撞 XY 半幅改为 4096，Z 不变；复制其 terrain key 所属配置组到私有 group，terrainConfig 的 B8F6B4CF 改为 4096。只改变城市 bootstrap 的 gameID 四个字节，区域 bootstrap 保持原样；原版资源不被同 TGI 覆盖。
+
+未把规则组或游戏机制重写成另一套实现：区域 bootstrap 保留原脚本及版本，城市私有配置保留原版规则引用。是否正确完成该原生加载链必须由实际启动确认；物理分辨率、道路投影、整地回写与保存重载均不能由这次静态检查代替。
+
+真实旧金山、兰州候选各核验 725 个原有资源 payload 不变，新增 13 个私有资源；城市解压状态除 gameID 外逐字节不变；新配置不与原生资源冲突；脚本来源错误、重复应用和空 namespace 拒绝。两个 SCMOD 均通过完整校验及公开 SDK 0.3.5 的隔离安装，无 EXE 依赖。
+
+| 样本 | 原生包 SHA-256 | SCMOD SHA-256 |
+| --- | --- | --- |
+| 旧金山 s2 | `6f1dafbd3e023d5e1b6969cedf293f9d2a0ac467b711463595d925d53f784f79` | `a2d1672f116b04209cf88876b2a07a68d93df67440f83b0448741bfdd7c666a6` |
+| 兰州 s2 | `a1318e4031d595a5383dddb327f886924c19a80fe868fbb48ca8ecb6c3aec4bf` | `3215a1aa5379ee870a16402fe51c969c6fe514fd8fcd30af45f7d69560b97da4` |
+
+复现：设置项目 tmp 下 TMP/TEMP 与 OPENSCP_MAP_PACKAGING_SAMPLES，然后执行 `cargo test -p sc-map --test native_scripts -- --ignored --nocapture`。候选产物和封装回读结果位于 `tmp/map-native-packaging-20261208/native-script-candidates/`。此候选需新建测试区域；s1 存档仍保留旧脚本 ID，不应拿它验证 s2。
+
+### 封面判断纠正
+
+上一节把 missing_region_template 元数据和错误卡片联系起来，证据不成立。实际 Launcher.js 存档列表通过 `kTemplateRegionTileImageNamePrefix + template.name + ".png"` 读取 `BrowseSellSheet_OpenSCPLanZhou.png`，不是 postcard。项目显式上传的 assets/maps/images/browse-sell-sheet.png 就是用户截图中的巨塔图；新建页读取另外的 thumb 图片。保留用户两张不同用途的上传图片，不更改封面。

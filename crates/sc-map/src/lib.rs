@@ -4,6 +4,7 @@ pub mod artwork;
 pub mod authored_environment;
 pub mod authored_artwork;
 pub mod runtime_targets;
+pub mod native_scripts;
 pub mod half_coast;
 mod swarm_bounds;
 pub mod terrain;
