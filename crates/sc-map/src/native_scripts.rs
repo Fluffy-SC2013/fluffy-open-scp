@@ -9,6 +9,17 @@ use std::io::{Read, Write};
 
 const PROP: u32 = 0x00b1b104;
 const SCRIPTS: u32 = 0x40800200;
+const RULES: u32 = 0x08068aeb;
+
+fn compiled_rules(data: Vec<u8>, instance: u32) -> Result<OverlayEntry, String> {
+    // cEcoGameScripts::Init looks up EcoRules using the script identity and
+    // silently creates NullRules when absent. Properties alone cannot simulate.
+    if data.len() < 17 || !matches!((word(&data,0),word(&data,4),word(&data,8)),
+        (4,2,13)|(5,2,14)) || data[12] != 0 || word(&data,13)==0 {
+        return Err("Missing or unsupported native simulation rule library".into());
+    }
+    Ok(OverlayEntry::new(ResourceId {type_id:RULES,group:SCRIPTS,instance},data))
+}
 
 fn read(package: &Package, id: ResourceId) -> Result<Vec<u8>, String> {
     package
@@ -100,6 +111,9 @@ pub fn isolate(
                 instance: new_script,
                 ..old_id
             };
+            additions.push(compiled_rules(read(script_source,ResourceId {
+                type_id:RULES,group:SCRIPTS,instance:old_script,
+            })?,new_script)?);
             let mut sim =
                 PropertyFile::parse(&read(script_source, old_id)?).map_err(|e| e.to_string())?;
             if sim.get(0x09eeb11c).map(|p| &p.kind) != Some(&Kind::Scalar(Value::UInt32(version))) {
@@ -240,5 +254,30 @@ pub fn isolate(
         .map(|r| OverlayEntry::new(r.id, r.data))
         .collect();
     entries.extend(additions);
-    dbpf::write_uncompressed_overlay(&entries).map_err(|e| e.to_string())
+    let output=dbpf::write_uncompressed_overlay(&entries).map_err(|e| e.to_string())?;
+    let check=dbpf::memory::entries(&output).map_err(|e|e.to_string())?;
+    for expected in entries.iter().filter(|e|e.id.type_id==RULES) {
+        if !check.iter().any(|actual|actual.id==expected.id && actual.data==expected.data) {
+            return Err("Native simulation rule library failed writeback".into());
+        }
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+    #[test]
+    fn private_rules_preserve_both_native_layouts_and_reject_empty_libraries() {
+        for (major,layout) in [(4u32,13u32),(5,14)] {
+            let mut bytes=vec![];
+            for n in [major,2,layout] {bytes.extend(n.to_be_bytes());}
+            bytes.push(0);bytes.extend(1u32.to_be_bytes());bytes.extend([11,22,33]);
+            let entry=compiled_rules(bytes.clone(),0x12345678).unwrap();
+            assert_eq!(entry.data,bytes);
+            assert_eq!(entry.id,ResourceId{type_id:RULES,group:SCRIPTS,instance:0x12345678});
+            bytes[13..17].fill(0);assert!(compiled_rules(bytes,1).is_err());
+        }
+        assert!(compiled_rules(vec![],1).is_err());
+    }
 }

@@ -1,5 +1,35 @@
 # Retail Lanzhou transport audit — 2026-12-09
 
+## Follow-up: missing private compiled rules repaired
+
+The diagnostic DLL recorded 128 successful attachment calls, including nonzero
+capacities on highway segments 0 and 73. Attachment failure was therefore not
+established by this run. The user subsequently reported plopped buildings closed
+without a power button and no RCI construction.
+
+`native_scripts::isolate` changed the city's script identity but omitted the
+matching `08068AEB:40800200:<private script ID>` compiled rule resource.
+Community `GB/cEcoGameScripts/Init.cpp` lines 221–250 loads rules using that
+identity and falls back to `CreateNullRules` when the resource is absent.
+`GB/global/RegisterRulesResourceFactory.cpp` maps binary type 08068AEB to the
+requested EcoRules type 08068AE9. The fix copies the original compiled payload
+under the private identity without changing its rules; missing input now fails
+construction, and output readback checks payload equality.
+
+Both San Francisco and Lanzhou real-data isolation tests passed, including
+byte equality of compiled rules and preservation of other existing resources.
+After the user closed the game, Lanzhou candidate
+`408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978`
+replaced the old map. Its only resource addition is
+`08068AEB:40800200:EF35D083`; all 739 previous resource payloads are identical.
+The original compiled source is SimCity-Scripts_257365692.package,
+`08068AEB:40800200:622B9CD7`. All 22 other packages, runtime DLL and disk EXE
+remain unchanged. Receipt: `tmp/map-rules-fix-20261209/deployment.json`.
+Game acceptance of building activation, RCI construction and empty-city traffic
+is pending. Region-view lines, road deformation and resource overlays remain
+separate unresolved issues. Do not treat earlier placement-only acceptance as
+acceptance of building operation or simulation.
+
 ## Scope and identity
 
 Read-only investigation, no game launch and no game-file replacement.

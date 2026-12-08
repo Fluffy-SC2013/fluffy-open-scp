@@ -62,6 +62,12 @@ fn isolates_both_real_cities_without_overwriting_stock_resources() {
                 assert_eq!(&a[8..], &b[8..]);
                 assert_ne!(&a[4..8], &b[4..8]);
                 let script = u32::from_be_bytes(b[4..8].try_into().unwrap());
+                let original_script=u32::from_be_bytes(a[4..8].try_into().unwrap());
+                let rule_id=ResourceId{type_id:0x08068aeb,group:0x40800200,instance:script};
+                let source_rule=ResourceId{instance:original_script,..rule_id};
+                assert_eq!(result.read(result.entry(rule_id).expect("private compiled rules required")).unwrap(),
+                           scripts.read(scripts.entry(source_rule).unwrap()).unwrap(),
+                           "compiled simulation rules must survive identity isolation byte-for-byte");
                 let id = ResourceId {
                     type_id: 0x00b1b104,
                     group: 0x40800200,
