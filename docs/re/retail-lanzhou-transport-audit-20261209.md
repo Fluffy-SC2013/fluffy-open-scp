@@ -1,5 +1,22 @@
 # Retail Lanzhou transport audit — 2026-12-09
 
+## User-confirmed traffic milestone
+
+After the compiled-rule-only repair described below, the user confirmed trains
+spawn immediately, road vehicles appear immediately, and the regional connection
+failure disappears. Screenshots show a passenger train and a road vehicle.
+This validates those three behaviors for the deployed Lanzhou candidate
+`408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978`.
+The earlier pending traffic status below is historical and superseded by this report.
+
+Preserve this transport configuration: no new vehicle spawning rules, portal
+types, controller rewrites or connectivity workarounds are needed for these
+reported failures. The repair restored the original compiled rules unchanged;
+all 739 preceding resource payloads remained unchanged. Freeze this accepted
+path while addressing spatial defects. Building activation, actual RCI growth,
+road height, resource overlays and region-preview lines are not accepted by
+this feedback. No game files were changed while recording this milestone.
+
 ## Follow-up: missing private compiled rules repaired
 
 The diagnostic DLL recorded 128 successful attachment calls, including nonzero
