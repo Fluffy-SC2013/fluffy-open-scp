@@ -1,0 +1,284 @@
+//! Experimental standalone native 8K processor. Deliberately not registered with
+//! Actions/editor/SDK. Inputs are authored native geometry plus explicit stock
+//! sources; simulation/traffic rules are copied, never reconstructed here.
+mod baseline;
+pub mod dataview;
+use dbpf::{OverlayEntry, Package, ResourceId};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::io::Read;
+
+pub const CONTRACT: &str = "openscp.native-8k/2026-12-09-r1";
+pub const ACCEPTED_MAP_SHA256: &str =
+    "408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978";
+pub const ACCEPTED_RUNTIME_SHA256: &str =
+    "31de975adfe087f39a825d88bd5a7756efa453ab94298493a7a6e69e8d134a48";
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Receipt {
+    pub contract: &'static str,
+    pub baseline_map_sha256: &'static str,
+    pub output_game_acceptance: &'static str,
+    pub map_sha256: String,
+    pub runtime_sha256: String,
+    pub cities: Vec<crate::runtime_contract::City>,
+    pub preserved_resource_count: usize,
+    pub contour_variants: usize,
+    pub confirmed_baseline: Vec<&'static str>,
+    pub pending_game_acceptance: Vec<&'static str>,
+}
+pub struct Artifact {
+    pub map: Vec<u8>,
+    pub shared_runtime: Vec<u8>,
+    pub receipt: Receipt,
+}
+fn sha(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+fn read(p: &Package, id: ResourceId) -> Result<Vec<u8>, String> {
+    p.read(
+        p.entry(id)
+            .ok_or(format!("Missing 8K contract resource {id:?}"))?,
+    )
+    .map_err(|e| e.to_string())
+}
+fn unpack(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = vec![];
+    flate2::read::GzDecoder::new(bytes)
+        .take(128 * 1024 * 1024 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| e.to_string())?;
+    if out.len() > 128 * 1024 * 1024 {
+        return Err("8K bootstrap exceeds limit".into());
+    }
+    Ok(out)
+}
+fn properties_unchanged_except(before: &[u8], after: &[u8], allowed: &[u32]) -> Result<(), String> {
+    let strip = |b: &[u8]| -> Result<Vec<u8>, String> {
+        let mut p = sc_properties::PropertyFile::parse(b).map_err(|e| e.to_string())?;
+        p.values.retain(|p| !allowed.contains(&p.hash));
+        p.encode_canonical().map_err(|e| e.to_string())
+    };
+    if strip(before)? != strip(after)? {
+        return Err("Original non-spatial properties changed".into());
+    }
+    Ok(())
+}
+
+/// Builds from the original authored map (before native_scripts::isolate).
+/// No EXE input, game installation mutation, save mutation, or editor dependency.
+pub fn process(
+    source: &Package,
+    scripts: &Package,
+    game: &Package,
+    app: &Package,
+    runtime: &[u8],
+    namespace: &str,
+) -> Result<Artifact, String> {
+    if sha(runtime) != ACCEPTED_RUNTIME_SHA256 {
+        return Err("Unvalidated 8K shared runtime revision".into());
+    }
+    let cities = crate::runtime_contract::inspect(source)?;
+    if cities.len() != 1 || cities.iter().any(|c| c.width != 8192 || c.height != 8192) {
+        return Err("Frozen native 8K recipe requires exactly one 8192-square city".into());
+    }
+    let mut city_ids = Vec::new();
+    for binding in sc_properties::region_bootstrap::catalog(source)? {
+        for (uid, k) in binding.sites.into_iter().filter(|(u, _)| u != "0") {
+            let id = ResourceId {
+                type_id: k.type_id,
+                group: k.group,
+                instance: k.instance,
+            };
+            let raw = unpack(&read(source, id)?)?;
+            let state = sc_properties::region_state::read_state(&raw)?;
+            if state.maps.is_empty()
+                || state
+                    .maps
+                    .iter()
+                    .any(|m| m.size != 512 || m.values.len() != 512 * 512)
+            {
+                return Err("8K simulation fields must retain 16-metre cells (512 square)".into());
+            }
+            let highway = state
+                .curves
+                .iter()
+                .any(|c| crate::transport::is_highway_entry(c.entry_id));
+            let rail = state
+                .curves
+                .iter()
+                .any(|c| crate::transport::is_rail_entry(c.entry_id));
+            for (required, entry) in [
+                (highway, 0xa70fd2ca),
+                (highway, 0x22dd0345),
+                (rail, 0xa30b4f58),
+            ] {
+                if required && !state.units.iter().any(|u| u.id == entry) {
+                    return Err(format!("Missing original transport unit {entry:08x}"));
+                }
+            }
+            city_ids.push((id, uid, raw));
+        }
+    }
+    // Retain the accepted collision/road stamp/height sampling resource family.
+    let surface = crate::runtime_targets::surface_entries(app, 8192)?;
+    for (group, hashes) in baseline::SURFACE {
+        for (quality, expected) in hashes.into_iter().enumerate() {
+            let id = ResourceId {
+                type_id: 0x0469a3f7,
+                group,
+                instance: quality as u32,
+            };
+            if sha(&read(source, id)?) != expected {
+                return Err(format!("8K surface baseline differs: {id:?}"));
+            }
+        }
+    }
+    for expected in &surface {
+        let actual = read(source, expected.id)?;
+        let stock = read(app, expected.id)?;
+        if actual.len() != expected.data.len()
+            || stock.len() != expected.data.len()
+            || stock
+                .iter()
+                .zip(&expected.data)
+                .enumerate()
+                .any(|(i, (a, b))| a != b && actual[i] != *b)
+        {
+            return Err(format!(
+                "Required 8K surface fix missing: {:?}",
+                expected.id
+            ));
+        }
+    }
+    let isolated = crate::native_scripts::isolate(source, scripts, game, namespace)?;
+    let mut rows = dbpf::memory::entries(&isolated).map_err(|e| e.to_string())?;
+    let mut changed = Vec::new();
+    for row in &mut rows {
+        if row.id.type_id == 0x0469a3f7 && row.id.group == 0x40212004 {
+            row.data = dataview::patch(&row.data)?;
+            changed.push(row.id);
+        }
+    }
+    if changed.len() != 4 {
+        return Err("Incomplete four-quality contour library".into());
+    }
+    let map = crate::half_coast::write_overlay(
+        &rows
+            .into_iter()
+            .map(|r| OverlayEntry::new(r.id, r.data))
+            .collect::<Vec<_>>(),
+    )?;
+    let check = dbpf::memory::entries(&map).map_err(|e| e.to_string())?;
+    let get = |id: ResourceId| {
+        check
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.data.as_slice())
+            .ok_or("8K output resource missing".to_string())
+    };
+    let mut preserved = 0;
+    for e in source.entries() {
+        let actual = get(e.id)?;
+        if changed.contains(&e.id) {
+            if actual != dataview::patch(&read(source, e.id)?)? {
+                return Err("Contour readback differs".into());
+            }
+        } else if let Some((_, uid, before)) = city_ids.iter().find(|(id, _, _)| *id == e.id) {
+            let after = unpack(actual)?;
+            // Entire maps, paths, starter units, links and bins remain byte-identical.
+            if before[..4] != after[..4] || before[8..] != after[8..] {
+                return Err("Native city state changed beyond script identity".into());
+            }
+            let script =
+                sc_properties::region_3d::fnv1_lower(&format!("{namespace}_city_{uid}_scripts"));
+            if after[4..8] != script.to_be_bytes() {
+                return Err("Wrong private script binding".into());
+            }
+            let original = u32::from_be_bytes(before[4..8].try_into().unwrap());
+            let rules = ResourceId {
+                type_id: 0x08068aeb,
+                group: 0x40800200,
+                instance: script,
+            };
+            if get(rules)?
+                != read(
+                    scripts,
+                    ResourceId {
+                        instance: original,
+                        ..rules
+                    },
+                )?
+            {
+                return Err("Original compiled simulation rules not preserved".into());
+            }
+            let sim_id = ResourceId {
+                type_id: 0x00b1b104,
+                group: 0x40800200,
+                instance: original,
+            };
+            let old_sim = read(scripts, sim_id)?;
+            properties_unchanged_except(
+                &old_sim,
+                get(ResourceId {
+                    instance: script,
+                    ..sim_id
+                })?,
+                &[0x0d4ae7fe, 0x07e0ac05, 0x0c947abc],
+            )?;
+            let prop = sc_properties::PropertyFile::parse(&old_sim).map_err(|e| e.to_string())?;
+            let Some(sc_properties::Kind::Scalar(sc_properties::Value::Key(k))) =
+                prop.get(0x0c947abc).map(|p| &p.kind)
+            else {
+                return Err("Missing original graphics binding".into());
+            };
+            let graphics = ResourceId {
+                type_id: 0x00b1b104,
+                group: k.group,
+                instance: k.instance,
+            };
+            properties_unchanged_except(
+                &read(game, graphics)?,
+                get(ResourceId {
+                    instance: script,
+                    ..graphics
+                })?,
+                &[0x094c1884, 0x0b105d2c],
+            )?;
+        } else {
+            if actual != read(source, e.id)? {
+                return Err(format!("Unapproved native 8K resource change: {:?}", e.id));
+            }
+            preserved += 1;
+        }
+    }
+    let receipt = Receipt {
+        contract: CONTRACT,
+        baseline_map_sha256: ACCEPTED_MAP_SHA256,
+        output_game_acceptance: "pending",
+        map_sha256: sha(&map),
+        runtime_sha256: sha(runtime),
+        cities,
+        preserved_resource_count: preserved,
+        contour_variants: 16,
+        confirmed_baseline: vec![
+            "central duplicate terrain removed",
+            "building placement and ground rendering",
+            "RCI zone drawing",
+            "train and road vehicle spawning",
+            "regional connection",
+            "wind coverage",
+        ],
+        pending_game_acceptance: vec![
+            "contour UV and clipping candidate",
+            "road heights",
+            "full building operation and RCI growth",
+        ],
+    };
+    Ok(Artifact {
+        map,
+        shared_runtime: runtime.to_vec(),
+        receipt,
+    })
+}
