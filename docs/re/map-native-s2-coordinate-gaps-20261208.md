@@ -123,3 +123,49 @@ EXE SHA-256 仍为 `4e5f136a7bf58a52c4b97ed9c9a615a118d4a696e13aa8caa6a0a51fd451
 包内已有 shader 修改并不能自动扩大 CPU 的 stamp 几何、俯视投影及 zoning 存储。
 后续若采用 shader/material 替换，需要同时证明生产端、消费端和碰撞读回一致；
 若考虑运行时扩展，必须明确其与纯 package 配置方案的区别，不以“不改磁盘 EXE”掩盖运行代码改动。
+
+## 完整快照与离线运行库原型
+
+用户已明确允许 SCMOD 内置共享运行库、运行时适配，但磁盘 EXE 保持不变。
+用户再次运行只读采集，生成 `retail-module-snapshot-latest.json` 指向的完整代码与只读常量快照。
+代码段为 9,355,511 字节；逐段校验长度和 SHA-256 后，三个语义锚点在完整代码中分别唯一命中。
+运行内存常量已确认是 2048 和 1024，补齐前一节只有磁盘常量的证据缺口。
+该快照不包含堆、活动城市对象或存档；唯一命中不能单独证明所有调用场景适用。
+
+新增 `probes/runtime/map_runtime_surface.py` 生成六个受私有开关控制的 trampoline 原型：
+
+- 控制图两轴世界宽度：2048 → 8192。
+- 城市 stamp 半幅：1024 → 4096；归一化覆盖宽度乘 4。
+- stamp 两轴像素对齐输入：2048 → 8192。
+
+区域页自身的 `2048 << mip` 保持不变；不修改共享常量、不放大垂直 near/far，
+也不移动已正确分布的资源模拟数据。采用函数内局部运算，避免全局替换常量的影响。
+原始指令先执行，再保存标志位、检查开关、执行缩放、恢复标志位并返回，
+因此 ESP 相对操作数不会因压栈而错位。关闭或未知开关值走原计算。
+
+`map_runtime_zoning.py` 以已解析构造入口为锚点，验证六个方法的指令边界、对象尾字段数量、
+27 个常量操作与 4 个步长操作，然后生成独立代码副本与 34,656 字节存储布局。
+原型把 7×7 扩为 31×31；保留 256 米分块和 32 米遮罩精度，不把分区网格简单等比拉大。
+方法内部转移及外部调用均重定位，未识别的布局/跳转直接拒绝；不使用 MD5 作为兼容输入。
+这是目前已核验的指令布局，不能声称已支持任意编译布局。
+
+### 检查与未完成范围
+
+46 条针对性检查通过，包含原有分区模型回归、完整快照锚点解析及 Unicorn x86 执行：
+
+- 六个 surface stub 在开、关和未知状态下执行，验证计算结果、栈、通用寄存器及分支标志位。
+- 使用本机捕获的真实六处指令再次执行同样检查。
+- 实际重定位后的 Init 遍历 961 个分块，写入五项边界/尺度参数，保持缓冲区末端哨兵与返回栈正确。
+  清理函数在模拟器中替换为返回桩；该检查不覆盖游戏堆分配器或真实对象销毁。
+- 变更 clamp 指令及重叠代码分配均被拒绝。
+
+复现：为测试进程设置项目 `tmp/` 下的 TMP/TEMP；PYTHONPATH 包含 `probes/runtime`
+以及安装 capstone/unicorn 的目录；`OPENSCP_RUNTIME_SNAPSHOT` 指向本机捕获的 metadata.json。
+运行 `python -B -m unittest test_map_runtime_resolver test_map_runtime_snapshot test_map_runtime_surface
+test_map_runtime_zoning test_zoning_grid_contract test_zoning_grid_routing test_zoning_grid_queries
+test_zoning_polygon_raster test_zoning_raster_evidence`。
+`audit_map_runtime_snapshot.py` 可重新校验快照并输出具体位置与重定位审计报告至项目 tmp。
+
+**尚未完成：** DLL 加载/安装、活动地图身份与生命周期门控、线程安全挂接、分区 owner 路由、
+销毁和临时地块早退清理、SCMOD 捆绑、实机地面/RCI/城市切换验收。
+没有将这些原型注入游戏，没有替换 s2 包或写入游戏 EXE；不能把离线通过报告为游戏修复完成。
