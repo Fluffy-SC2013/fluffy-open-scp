@@ -1,0 +1,32 @@
+{
+  "date": "2026-12-08",
+  "source_commit": "6ebf0789",
+  "crates": [
+    {
+      "name": "sc-argscript",
+      "version": "0.1.0",
+      "sha256": "4e6388c904e3a37b48581644659b7caea60304c9a5eac48d6969d31054a016a7",
+      "registry_checksum": "4e6388c904e3a37b48581644659b7caea60304c9a5eac48d6969d31054a016a7",
+      "download_sha256": "4e6388c904e3a37b48581644659b7caea60304c9a5eac48d6969d31054a016a7"
+    },
+    {
+      "name": "scmod-install",
+      "version": "0.2.2",
+      "sha256": "979b0a930f1427e65eade77fe5aeb0da2ba1e69cf35413a6e3ebf74f0d6b2d72",
+      "registry_checksum": "979b0a930f1427e65eade77fe5aeb0da2ba1e69cf35413a6e3ebf74f0d6b2d72",
+      "download_sha256": "979b0a930f1427e65eade77fe5aeb0da2ba1e69cf35413a6e3ebf74f0d6b2d72"
+    },
+    {
+      "name": "openscp-sdk",
+      "version": "0.3.4",
+      "sha256": "cfb536446878d8c49a6b35b8238d4c09cf52a187c2dfaf10f8ca43894588f4f4",
+      "registry_checksum": "cfb536446878d8c49a6b35b8238d4c09cf52a187c2dfaf10f8ca43894588f4f4",
+      "download_sha256": "cfb536446878d8c49a6b35b8238d4c09cf52a187c2dfaf10f8ca43894588f4f4"
+    }
+  ],
+  "workspace_tests_passed": 112,
+  "consumer_tests_passed": 3,
+  "consumer_dependencies": "crates.io only; no path or patch",
+  "game_runtime_acceptance": "not run",
+  "dawn_workspace_changed": false
+}
