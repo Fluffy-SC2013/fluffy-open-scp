@@ -36,3 +36,19 @@ it("preserves read failures with a retry action and disables actions only while 
   await view.get("header button").trigger("click"); await flushPromises();
   expect(view.findAll('[role="alert"]')).toHaveLength(0); expect(view.text()).toContain("未生成 SCMOD");
 });
+
+it("renders the filter steps with optional publishing, supports keyboard activation, and switches live language", async () => {
+  mock.builds.mockResolvedValue(null);
+  mock.distribution.mockResolvedValue({ enabled: true, hasArtifact: false, installable: false, needsSaveDirectory: false });
+  const view = setup(); await flushPromises();
+  const steps = view.findAll("[data-step]");
+  expect(steps.map(step => step.attributes("data-step"))).toEqual(["addFilter", "filterBase", "filterParameters", "publication"]);
+  expect(steps[3]!.text()).toContain("可选");
+  expect(steps[3]!.text()).toContain("发布与安装");
+  await steps[0]!.get("button").trigger("click");
+  await steps[3]!.get("button").trigger("keydown", { key: "Enter" });
+  expect(view.emitted("navigate")).toEqual([["develop"], ["settings"]]);
+  i18n.global.locale.value = "en-US"; await flushPromises();
+  expect(view.text()).toContain("Choose a base filter");
+  expect(view.text()).toContain("Optional");
+});

@@ -32,3 +32,18 @@ it("keeps failures and their phase visible and withholds readiness when history 
   expect(state.summary.value.rows.map(row => row.state)).toEqual(["editing", "unknown", "unknown"]);
   expect(state.loading.value).toBe(false); view.unmount();
 });
+
+it("uses the absolute root for history and the relative project for workspace and distribution reads", async () => {
+  const port: ProjectWorkflowPort = {
+    readBuild: vi.fn(async () => null),
+    readDistribution: vi.fn(async () => ({ enabled: true, hasArtifact: false, installable: false, needsSaveDirectory: false })),
+    readAuthoring: vi.fn(async () => ({ manifest: { mod_type: "numeric_tuning" } })),
+  };
+  const project = shallowRef({ folderPath: "D:/mods/Numeric", relPath: "Numeric", folderExists: true });
+  const view = mount(defineComponent({ setup() { useProjectWorkflow(project, port); return () => null; } }));
+  await flushPromises();
+  expect(port.readBuild).toHaveBeenCalledWith("D:/mods/Numeric");
+  expect(port.readDistribution).toHaveBeenCalledWith("Numeric");
+  expect(port.readAuthoring).toHaveBeenCalledWith("Numeric");
+  view.unmount();
+});

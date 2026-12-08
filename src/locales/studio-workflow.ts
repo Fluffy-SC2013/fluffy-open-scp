@@ -1,4 +1,6 @@
+import { workflowStepsZh, workflowStepsEn } from "./studio-workflow-steps";
 export const studioWorkflowZh = {
+  steps: workflowStepsZh,
   overview: "概览", develop: "编辑", actions: "构建", settings: "发布与安装",
   title: "接下来做什么", refresh: "刷新状态", loading: "正在读取项目状态…",
   savedOnly: "这里显示已保存项目的构建与分发状态；编辑器中尚未保存的修改不包含在内。",
@@ -24,6 +26,7 @@ export const studioWorkflowZh = {
   buildError: "最近构建的原始错误",
 };
 export const studioWorkflowEn = {
+  steps: workflowStepsEn,
   overview: "Overview", develop: "Edit", actions: "Build", settings: "Publish & install",
   title: "What to do next", refresh: "Refresh status", loading: "Reading project status…",
   savedOnly: "These build and distribution states describe the saved project. Unsaved editor changes are not included.",

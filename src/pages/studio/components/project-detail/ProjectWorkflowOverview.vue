@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ProjectWorkflowSteps from "./ProjectWorkflowSteps.vue";
+import { projectAuthoringSteps } from "@/lib/studio/projectAuthoringSteps";
 import { computed, toRef } from "vue";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
@@ -12,9 +14,10 @@ import { projectWorkflowAdapter } from "./projectWorkflowAdapter";
 const props = defineProps<{ project: ModProjectView; kind?: string }>();
 const emit = defineEmits<{ navigate: [target: WorkflowTarget] }>();
 const { t } = useI18n();
-const { summary, build, loading, issues, refresh } = useProjectWorkflow(toRef(props, "project"), projectWorkflowAdapter);
-const task = computed(() => props.kind && isProjectTask(props.kind)
-  ? t(`studioSetup.creation.tasks.${props.kind}.title`) : t("studioWorkflow.unknownKind"));
+const { authoring, summary, build, loading, issues, refresh } = useProjectWorkflow(toRef(props, "project"), projectWorkflowAdapter);
+const guidance = computed(() => projectAuthoringSteps(authoring.value, props.kind));
+const task = computed(() => isProjectTask(guidance.value.kind)
+  ? t(`studioSetup.creation.tasks.${guidance.value.kind}.title`) : t("studioWorkflow.unknownKind"));
 const visualState = computed(() => loading.value ? "loading" : issues.value.length || build.value?.status === "failed" ? "error" : build.value?.status === "finished" ? "success" : "default");
 </script>
 
@@ -29,6 +32,7 @@ const visualState = computed(() => loading.value ? "loading" : issues.value.leng
         <FIcon name="RefreshCw" :size="14" aria-label="" />{{ t('studioWorkflow.refresh') }}
       </FButton>
     </header>
+    <ProjectWorkflowSteps :steps="guidance.steps" :disabled="loading || summary.disabled" @navigate="emit('navigate', $event)" />
     <p class="workflow-note">{{ t('studioWorkflow.savedOnly') }}</p>
     <p v-if="loading" role="status">{{ t('studioWorkflow.loading') }}</p>
     <p v-if="!project.folderExists || !project.folderPath" class="workflow-error" role="alert">{{ t('studioWorkflow.unavailable') }}</p>

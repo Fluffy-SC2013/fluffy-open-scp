@@ -12,6 +12,7 @@ export interface WorkflowDistribution {
   needsSaveDirectory: boolean;
 }
 export interface ProjectWorkflowPort {
+  readAuthoring?(project: string): Promise<import("./projectAuthoringSteps").AuthoringEvidence>;
   readBuild(projectRoot: string): Promise<WorkflowBuild | null>;
   readDistribution(projectRoot: string): Promise<WorkflowDistribution>;
 }
