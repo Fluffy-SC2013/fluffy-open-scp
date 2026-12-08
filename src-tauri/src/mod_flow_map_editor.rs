@@ -287,7 +287,7 @@ pub(super) fn ensure_buildable(draft: &Draft) -> Result<(), String> {
     Ok(())
 }
 pub(super) fn ensure_build_dimensions(draft: &Draft) -> Result<(), String> {
-    if ![8192., 16384.].contains(&draft.side_meters) {
+    if ![8192.].contains(&draft.side_meters) {
         return Err("mapEditor.unsupportedRegionSize".into());
     }
     if draft.cities.iter().any(|city| city.extent() != (8192.,8192.)) {
@@ -765,7 +765,7 @@ mod tests {
     #[test]
     fn community_guidance_rejects_unsupported_sizes_before_bootstrap() {
         let mut draft = defaults(523);
-        for side in [5000.,3500.,32000.] {
+        for side in [5000.,3500.,16384.,32000.] {
             draft.side_meters = side;
             assert_eq!(ensure_build_dimensions(&draft).unwrap_err(),"mapEditor.unsupportedRegionSize");
         }
@@ -775,7 +775,7 @@ mod tests {
             assert_eq!(ensure_build_dimensions(&draft).unwrap_err(),"mapEditor.unsupportedCitySize");
         }
         draft.cities[0].size = 8192.;
-        for side in [8192.,16384.] { draft.side_meters=side; ensure_build_dimensions(&draft).unwrap(); }
+        for side in [8192.] { draft.side_meters=side; ensure_build_dimensions(&draft).unwrap(); }
         draft.cities[0].width=Some(5000.);
         assert_eq!(ensure_build_dimensions(&draft).unwrap_err(),"mapEditor.unsupportedCitySize");
     }
