@@ -1,0 +1,21 @@
+{
+  "date": "2026-12-08",
+  "crates": [
+    {
+      "name": "scmod-install",
+      "version": "0.2.3",
+      "sha256": "cb175a9e8cdf61e9e9d7283257cd35976e004c22c528c07582fef7168988091d",
+      "sourceCommit": "bd853c71d4ac3ba1c2b03e6a38b65a7199f009d5"
+    },
+    {
+      "name": "openscp-sdk",
+      "version": "0.3.5",
+      "sha256": "38981204bbeacb3bcbbc3efae48c39d46204741e1046512fb46a19e29054fa1c",
+      "sourceCommit": "bd853c71d4ac3ba1c2b03e6a38b65a7199f009d5"
+    }
+  ],
+  "registryConsumer": "passed: both real sf/lz SCMOD archives installed without EXE",
+  "inGame": "not-run",
+  "applicationCommit": "72def75b",
+  "dawnWorkspaceChanged": false
+}
