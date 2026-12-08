@@ -146,6 +146,12 @@ pub fn prepare_archive(
     let mut archive =
         scmod::verify(fs::File::open(archive).map_err(error)?, limits, context).map_err(error)?;
     let manifest = archive.manifest().clone();
+    // Installers never compile runtime dependencies. Old runtime-bearing exports must be rebuilt.
+    if !manifest.extensions.contains_key(crate::bundled::EXTENSION)
+        && manifest.runtime.requires.iter().any(|r| matches!(r.id.as_str(), crate::map_runtime::EXTENSION | crate::map_ui::EXTENSION | crate::panel::EXTENSION)) {
+        return Err("mapEditor.runtimeBundleRequired".into());
+    }
+
     let hash = archive.report().archive_sha256.as_str().to_owned();
     fs::create_dir_all(staging).map_err(error)?;
     let game = targets.game_data.canonicalize().map_err(error)?;
@@ -325,7 +331,26 @@ pub fn prepare_archive(
         });
         staged.push(source);
     }
-    let capabilities = prepare(&native, &manifest.extensions, &game, staging)?;
+    let capabilities = if let Some(bundle)=manifest.extensions.get(crate::bundled::EXTENSION) {
+        let mut cities=vec![];
+        for file in &native {cities.extend(crate::map_runtime::cities(Path::new(file["source"].as_str().ok_or("Missing native source")?))?);}
+        cities.sort();cities.dedup();
+        if !cities.is_empty() && manifest.extensions.get(crate::map_runtime::EXTENSION)!=Some(&serde_json::to_value(&cities).map_err(error)?) {return Err("mapEditor.runtimeContractInvalid".into());}
+        for city in cities {
+            if city.width!=8192 || city.height!=8192 {return Err("mapEditor.runtimeSizeUnsupported".into());}
+            if !bundle["runtime"]["environments"].as_array().is_some_and(|envs|envs.contains(&serde_json::json!(city.environment))) {return Err("mapEditor.runtimeContractInvalid".into());}
+        }
+
+        for file in manifest.files.iter().filter(|f|f.role=="bundled-runtime") {
+            let path=staging.join(&file.path);
+            if !file.path.starts_with("payload/runtime/") {return Err("Invalid bundled runtime path".into());}
+            fs::create_dir_all(path.parent().ok_or("Missing runtime parent")?).map_err(error)?;
+            let mut output=fs::File::create(path).map_err(error)?;
+            archive.copy_file(&file.path,&mut output,context).map_err(error)?;
+            output.sync_all().map_err(error)?;
+        }
+        crate::bundled::prepare(bundle,&game,staging)?
+    } else { prepare(&native, &manifest.extensions, &game, staging)? };
     let receipt = installed_receipt(&game, &manifest.id);
     let mut obsolete = Vec::new();
     if let Some(previous) = &lifecycle.previous {

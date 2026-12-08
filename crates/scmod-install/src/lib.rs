@@ -15,6 +15,7 @@ pub mod map_ui;
 pub mod panel;
 pub mod runtime_contract;
 mod runtime_native;
+pub mod bundled;
 fn error(reason: impl std::fmt::Display) -> String {
     reason.to_string()
 }
@@ -86,7 +87,7 @@ pub fn digest(bytes: &[u8]) -> String {
 }
 pub fn capability_version(id: &str) -> Option<&'static str> {
     match id {
-        map_runtime::EXTENSION | map_ui::EXTENSION | panel::EXTENSION => Some("1.0.0"),
+        map_runtime::EXTENSION | map_ui::EXTENSION | panel::EXTENSION | bundled::EXTENSION => Some("1.0.0"),
         _ => None,
     }
 }
