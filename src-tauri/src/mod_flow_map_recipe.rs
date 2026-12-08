@@ -281,6 +281,9 @@ pub(super) fn build_draft(
         let bytes=std::fs::read(&path).map_err(|e|format!("Missing map image {key}: {e}"))?;
         uploads.insert(slot.to_string(),sc_map::authored_artwork::normalize_png(&bytes)?);
     }
+    let preview=sc_map::authored_artwork::png_for_biome(&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),biome)?;
+    uploads.insert(sc_map::authored_artwork::ISOMETRIC_SLOT.into(),
+        sc_map::artwork_routes::overlay(&preview,&routes,draft.side_meters)?);
     built.map=sc_map::authored_artwork::replace_for_biome(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),&uploads,biome)?;
     shared_ui(built,&paths)
 }

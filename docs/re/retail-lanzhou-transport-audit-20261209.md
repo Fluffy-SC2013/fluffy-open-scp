@@ -1,5 +1,31 @@
 # Retail Lanzhou transport audit — 2026-12-09
 
+## Selection preview image repair (not deployed)
+
+Read-only extraction from the retail install's SimCity_App.package resource
+`67771F5C:40464200:696447EA` confirms the launcher calls
+`IsometricMapController.DrawTerrain -> GetBackground`, selecting
+`Graphics/GameEntry/Map_Images/<template>_IsometricMap.png`.
+The map editor replaced that image using `authored_artwork::png_for_biome`,
+which received heights and biome but no routes. Thus the missing launcher
+road lines are an artwork omission, independently of functioning traffic.
+
+`artwork_routes::overlay` now draws yellow highways and white railways from
+the already compiled routes using the terrain image's projection and the
+same shared Hermite tangents as the path writer. The saved-draft build adds
+this generated image to the IsometricMap slot before identity remapping.
+No traffic rules, bootstrap curves, region paths or uploaded covers change.
+The historical untouched-template build remains unchanged.
+
+Validation: projection/type-filter tests and application `cargo check --lib`
+pass. The real San Francisco and Lanzhou packages were read, their city paths
+used to generate candidate images, and all output resources read back: exactly
+one IsometricMap image differs in each package; the other 739 resource payloads
+are unchanged. Both generated previews were visually inspected. Evidence and
+candidate packages: `tmp/map-preview-20261209/`. These are image-only sample
+checks, not a full saved-project rebuild or in-game display acceptance.
+The game was running, so no installed package or DLL was replaced.
+
 ## User-confirmed traffic milestone
 
 After the compiled-rule-only repair described below, the user confirmed trains
