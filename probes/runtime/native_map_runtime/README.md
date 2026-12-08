@@ -77,3 +77,40 @@ was launched by the agent. The diagnostic DLL has not yet been integrated with
 the production SDK/SCMOD shared-runtime manifest, installer ownership/deduplication
 or author-configured multiple-map descriptors; those follow runtime validation
 on the SDK branch. Dawn must consume built artifacts, not build this DLL.
+
+## First game feedback and height-read correction
+
+The user confirmed that the central duplicate terrain disappeared with the
+first DLL. Resource overlays remained misplaced, some roads did not follow the
+ground, RCI placement still failed, and building snapping was no longer visible.
+The captured first-run log confirms all 16 hooks and the 31x31 grid were active;
+it also records grid release and re-entry. This is partial acceptance only.
+
+The loaded retail `PointSampleOriginalHeight` path calls a coordinate converter
+using 255 as its sample maximum, then flattens the result as `y*256+x`.
+The deployed Lanzhou F0 resource `03E421F0:D818B3A4:8238C400` is 2,097,172 bytes
+(20-byte header plus 1024x1024 unsigned 16-bit samples). The native package
+contract is one sample per eight metres. The previous runtime omitted this
+original-height reader, despite an equivalent adaptation in
+`half_coast_zoning_stage.py`.
+
+`height_sampling.h` adds a seventeenth hook at that exact call site. It validates
+the caller's resource-key stack layout and the old 255-sample conversion. The
+replacement is enabled only with the active authored map, F0 resource type and
+matching environment group. It maps ±4096 to samples 0..1023, clamps boundaries,
+and supplies four times the row index to preserve the caller's 256 stride. It
+does not change other resources or the resource-overlay rendering path.
+
+The native harness, DLL forwarding smoke test and all 46 Python regressions pass
+again. Native tests additionally check height-coordinate endpoints, row stride
+and out-of-range bounds. Full game placement/physics is still pending: a fixed
+height reader is not proof that every RCI or snapping failure has been resolved.
+
+After the user closed the game, the first DLL was archived and replaced with
+SHA-256 `1aa6cfe6ffa8ff0c0cbcf9cbf85a74fff57666bd1adae1addccaf9532b0ab1c9`.
+The EXE and all 22 packages retain their hashes. Receipt:
+`tmp/map-shared-runtime-20261209/height-deployment.json`. First-run evidence:
+`tmp/map-shared-runtime-20261209/runtime-first-run.log`.
+The next run should report `installed 17 hooks` and, when the path is exercised,
+`height: selected F0 sampled with 1024-column stride`. Test newly drawn roads
+and new placements; existing road geometry may retain its saved elevations.

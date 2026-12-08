@@ -19,7 +19,14 @@ int main(int argc,char** argv) {
         auto length=input.tellg();check(length>0&&length<=0x1000000,"capture fixture unavailable");
         input.seekg(0);input.read(reinterpret_cast<char*>(base),length);check(input.good(),"truncated capture fixture");
         prepare(base);
-        check(patches.size()==16,"expected complete hook transaction");
+        check(patches.size()==17,"expected complete hook transaction");
+        for(float value: {-5000.f,-4096.f,0.f,4096.f,5000.f}) {
+            float coordinate[2]={value,value};int x,y;
+            originalHeightCoordinates(coordinate,&x,&y);
+            check(x>=0&&x<1024&&y>=0&&y<=4092,"height sampler exceeded F0 bounds");
+            check(y*256+x==x*1024+x,"height row stride is inconsistent");
+        }
+        check(heightPixel(-4096)==0&&heightPixel(0)==512&&heightPixel(4096)==1023,"height pixel endpoints incorrect");
         // Replace the native bucket clearing target inside the synthetic image only.
         Byte* clearSite=target(constructor-0xb0+0x56);
         Bytes mock;branch(mock,clearSite,reinterpret_cast<Byte*>(clearBucket));memcpy(clearSite,mock.data(),mock.size());

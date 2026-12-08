@@ -31,6 +31,9 @@ if __name__=='__main__':
     ranges += [(ctor,0x5d),(ctor-0x30,0x30),(a['projection']['site'],55),(a['stamp']['site'],0x19b)]
     for start,code in sections:
         ranges += [(start+x,0x46) for x in masked_matches(code,'56 8B F1 8B 86 F8 06 00 00 85 C0 74 0F')]
+        for x in masked_matches(code,'E8 ?? ?? ?? ?? 8B 4C 24 48 F3 0F 10 0D ?? ?? ?? ?? C1 E1 08 03 4C 24 18'):
+            helper=start+x+5+struct.unpack_from('<i',code,x+1)[0]
+            ranges += [(helper,109)]
     decoder=Cs(CS_ARCH_X86,CS_MODE_32);decoder.detail=True
     for address,length in ranges:
         for i in decoder.disasm(read(address,length),address):

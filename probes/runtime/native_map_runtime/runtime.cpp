@@ -94,6 +94,7 @@ static Byte* unique(const char* pattern) {
     return found[0];
 }
 static Byte* target(Byte* call) {return call+5+static_cast<int32_t>(word(call+1));}
+#include "height_sampling.h"
 
 static void releaseGrid() {
     if(!owner)return;
@@ -252,6 +253,7 @@ static void prepare(Byte* capturedImage=nullptr) {
     surface(stamp,8,{0xf3,0x0f,0x58,0xff,0xf3,0x0f,0x58,0xff});
     surface(stamp+0x4f,6,{0xf3,0x0f,0x58,0xc0,0xf3,0x0f,0x58,0xc0});
     surface(stamp+0x155,6,{0xd8,0xc0,0xd8,0xc0});surface(stamp+0x18a,6,{0xd8,0xc0,0xd8,0xc0});
+    prepareHeightSampling();
     DWORD old;
     if(!VirtualProtect(codeMemory,65536,PAGE_EXECUTE_READ,&old))throw std::runtime_error("cannot protect private code");
     FlushInstructionCache(GetCurrentProcess(),codeMemory,codeUsed);
@@ -295,7 +297,7 @@ static bool install() {
     return ok;
 }
 static void prepareAndInstall() {
-    try {prepare();log(install()?"runtime: installed 16 hooks; disk EXE unchanged":"runtime: installation deferred (thread or memory check failed)");}
+    try {prepare();log(install()?"runtime: installed 17 hooks; disk EXE unchanged":"runtime: installation deferred (thread or memory check failed)");}
     catch(const std::exception& error){log(error.what());log("runtime: disabled; no hooks installed");}
 }
 static void guardedInstall() {
