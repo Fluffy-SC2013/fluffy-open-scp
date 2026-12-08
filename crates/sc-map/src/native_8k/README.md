@@ -77,3 +77,25 @@ unchanged. Uploaded card covers were preserved. Deployment replaced the earlier
 contour-only package; EXE, DLL and other packages are unchanged. Both preview and
 contour game acceptance remain pending. Receipts: `tmp/map-combined-final-20261209/`.
 Do not widen acceptance from static tests.
+
+## User acceptance update — 2026-12-09, end of session
+
+For combined package `9fc16b9e89e71d320f6b5ff5d7cff8463740c00ce715735f585e68118adf43f4`:
+
+- **PASS (user confirmed):** map-selection road/rail preview.
+- **FAIL (user confirmed):** statistical ground contour positioning still wrong.
+  The land-value screenshot shows a displaced ground influence patch. The
+  sixteen pixel-shader edits passing static checks did not solve the runtime
+  problem. Do not mark this contour candidate as accepted or assume this proves
+  which runtime shader path or coordinate input is responsible.
+- The previously confirmed native-8K progress remains: the retail game loads the
+  enlarged city without modifying the on-disk EXE, using the shared runtime.
+  This is not an all-EXE-version compatibility claim.
+
+Screenshot preserved at
+`tmp/map-combined-final-20261209/user-contour-still-failing.png`.
+The deployment ledger records this scoped result; the combined package is not
+an entirely working GOLDEN baseline. User requested stopping for today. No
+additional build, runtime replacement, game launch or package deployment was
+performed for this acceptance update. Resume with contour display unresolved;
+retain accepted preview and original simulation/traffic rules.
