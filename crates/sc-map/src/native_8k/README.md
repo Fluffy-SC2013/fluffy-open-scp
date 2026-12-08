@@ -68,5 +68,12 @@ actual user-accepted payload, not a newly regenerated approximation.
 
 User cold-start/game acceptance of ground contour alignment remains pending.
 Road height and full building-operation/RCI-growth acceptance remain open.
-The separately implemented region-preview route artwork is not included in
-this isolated contour test candidate. Do not widen acceptance from static tests.
+At the user's request, the final deployed candidate also includes the separately
+implemented region-preview route artwork. Combined package SHA-256:
+`9fc16b9e89e71d320f6b5ff5d7cff8463740c00ce715735f585e68118adf43f4`.
+Both SF and Lanzhou rebuilt successfully (10 and 2 routes respectively); only
+the isometric PNG changed from each contour candidate, with 739 other payloads
+unchanged. Uploaded card covers were preserved. Deployment replaced the earlier
+contour-only package; EXE, DLL and other packages are unchanged. Both preview and
+contour game acceptance remain pending. Receipts: `tmp/map-combined-final-20261209/`.
+Do not widen acceptance from static tests.
