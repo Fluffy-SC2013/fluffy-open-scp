@@ -10,7 +10,7 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-当前 SDK 版本为 0.3.3；发布状态以 crates.io 可解析版本为准。消费者应提交自己的 Cargo.lock。
+当前 SDK 版本为 0.3.4；发布状态以 crates.io 可解析版本为准。消费者应提交自己的 Cargo.lock。
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml
@@ -200,3 +200,12 @@ An explicit binding scopes local inspection; it is not proof that a running game
 uses that binding. Re-resolve when the host's active-account/session evidence changes.
 An explicit browsing binding alone cannot create a city launch plan; verified
 configuration or observed game-access evidence is required for that operation.
+
+## Prebuilt runtime archives (0.3.4)
+
+The distribution feature uses scmod-install 0.2.2. SCMOD archives declare
+`org.openscp.bundled-runtime` version 1 and carry their precompiled map executable
+and shared UI dependencies. Consumers use the existing archive installer and
+`effective_executable`; installation performs no runtime compilation. Older
+runtime-bearing archives must be rebuilt in OpenSCP. ArgScript APIs are available
+through the optional `argscript` feature and the registry crate sc-argscript 0.1.0.

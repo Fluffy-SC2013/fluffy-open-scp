@@ -11,7 +11,7 @@ and archive tools. Executable recognition, the 16 native gates, existing map
 cards, unrelated package resources, and the archive ledger remain intact.
 
 Hosts verify the archive and declared dependency versions, stage all native
-payloads, then call `prepare` and `transaction`. The commit callback publishes
+payloads, then use `prepare_archive` and `install_archive`. The commit callback publishes
 payloads and inventory together. Any failure restores the prior executable,
 shared UI providers and runtime receipt. Hosts retain ownership of their own
 inventory formats and package-file rollback. Presentation images stay outside
@@ -22,17 +22,18 @@ map-priority and picture-filter-priority payloads. Filters use
 archives declaring `org.openscp.picture-filters` version 1 receive the same
 priority name, allowing reinstall to migrate an old content-addressed file.
 
-The installer capabilities are `org.openscp.map-runtime` and
+The installer capabilities include `org.openscp.bundled-runtime`, `org.openscp.map-runtime` and
 `org.openscp.map-ui` and `org.openscp.panel-runtime`, version 1.0.0. They are adapters, not separately installed
 mods. Other dependencies still require verification by the host. No content
 category is used as an installation allowlist. Save-family targets use the same archive installer and are routed exclusively
 to the supplied save root; they must never be copied into SimCityData.
 
 All installer code is Rust. No Python executable, host-side map adapter or
-editor frontend is required. Native game deployment is tested on Windows. A missing map executable can be initialized from the recognized stock
-image using the embedded binary delta. Both input and reconstructed golden
-output require exact SHA-256 matches; the original SimCity.exe stays untouched.
-Unsupported executable images or dimensions fail before deployment.
+editor frontend is required. Native game deployment is tested on Windows.
+Runtime-bearing SCMOD archives must contain prebuilt dependencies; installation
+never reconstructs or compiles an executable or UI runtime. Old archives without
+these artifacts fail with `mapEditor.runtimeBundleRequired` before target writes.
+The low-level `prepare` API remains available to OpenSCP's build pipeline only.
 `effective_executable` selects the prepared executable from its hash-checked
 receipt; it never launches a game.
 
@@ -104,3 +105,18 @@ existing import retains the existing destination-exists rejection.
 Normal write paths call the common `sc-launch` installation-scoped guard,
 including runtime/UI application. `ensure_game_closed()` remains only a deprecated
 global compatibility entry. Use `ensure_installation_closed(root)` in new hosts.
+
+## Bundled runtime contract (0.2.2)
+
+The extension `org.openscp.bundled-runtime` has version 1. Dependencies are declared
+in `files` as `kind: opaque`, `role: bundled-runtime`, `target: none`, beneath
+`payload/runtime/`. The archive installer extracts and verifies these members,
+rebases the executable, baseline and UI destinations to the selected installation,
+and retains the existing transaction and rollback boundary. Do not skip these
+members as presentation metadata or build replacements in the host.
+
+The executable's sixteen gates and supported environment set are verified before
+deployment. A bundle cannot remove support for already installed environments.
+Shared UI files use one fixed name per provider. Matching bytes are reusable;
+unknown existing bytes fail as a conflict rather than being overwritten. The
+runtime receipt remains the source for `effective_executable`.
