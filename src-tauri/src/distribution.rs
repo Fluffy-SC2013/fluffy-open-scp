@@ -13,6 +13,8 @@ mod library;
 mod map_runtime;
 mod map_ui;
 mod publish;
+mod bundled;
+pub(crate) use publish::finalize_for_installation;
 mod standalone;
 pub(crate) mod presentation;
 mod artifacts;

@@ -15,6 +15,7 @@ pub mod map_ui;
 pub mod panel;
 pub mod runtime_contract;
 mod runtime_native;
+pub mod bundled;
 fn error(reason: impl std::fmt::Display) -> String {
     reason.to_string()
 }
@@ -48,6 +49,8 @@ fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> 
     let _ = fs::remove_file(staged);
     result
 }
+/// Legacy global guard. New hosts should use the scoped installation guard.
+#[deprecated(note = "use ensure_installation_closed(root) for installation-scoped SDK protection")]
 pub fn ensure_game_closed() -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -69,12 +72,22 @@ pub fn ensure_game_closed() -> Result<(), String> {
     }
     Ok(())
 }
+/// Shared SDK write protection for one installation, never all same-name games.
+pub fn ensure_installation_closed(root: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    sc_launch::process::ProcessScanner::for_installation(root)
+        .and_then(|scanner| scanner.ensure_stopped())
+        .map_err(|e| format!("{}: {e}", e.code()))?;
+    #[cfg(not(windows))]
+    let _ = root;
+    Ok(())
+}
 pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 pub fn capability_version(id: &str) -> Option<&'static str> {
     match id {
-        map_runtime::EXTENSION | map_ui::EXTENSION | panel::EXTENSION => Some("1.0.0"),
+        map_runtime::EXTENSION | map_ui::EXTENSION | panel::EXTENSION | bundled::EXTENSION => Some("1.0.0"),
         _ => None,
     }
 }
@@ -82,11 +95,16 @@ pub fn install_name(digest: &str, policy: &str) -> Result<String, String> {
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid payload digest".into());
     }
-    match policy {
-        "content-addressed" => Ok(format!("OpenSCP_{digest}.package")),
-        "openscp.map-resource-priority-v1" => Ok(format!("000_0_Map_OpenSCP_{digest}.package")),
-        _ => Err(format!("Unsupported installation naming policy: {policy}")),
-    }
+    let naming = scmod::PackageNaming::parse(policy).ok_or_else(|| format!("Unsupported installation naming policy: {policy}"))?;
+    let digest = scmod::Sha256Digest::try_from(digest.to_ascii_lowercase())?;
+    Ok(naming.file_name(&digest))
+}
+/// Preserve the load-order contract in every host, including archives authored
+/// before filters declared their own naming policy.
+pub fn native_install_name(file: &scmod::manifest::FileEntry, extensions: &std::collections::BTreeMap<String, Value>) -> Result<String, String> {
+    let policy = file.naming_policy.as_deref().ok_or("Missing naming policy")?;
+    let legacy_filter = policy == "content-addressed" && extensions.get("org.openscp.picture-filters").is_some_and(|v| v["version"] == 1);
+    install_name(file.sha256.as_str(), if legacy_filter { "openscp.picture-filter-priority-v1" } else { policy })
 }
 struct Backup {
     path: PathBuf,
@@ -98,6 +116,7 @@ pub struct InstallPlan {
     pub ui: Value,
     backups: Vec<Backup>,
     receipt: Option<(PathBuf, Vec<u8>)>,
+    game_root: PathBuf,
 }
 fn backup(path: PathBuf, previous: Option<&str>, applied: &str) -> Result<Backup, String> {
     check_file(&path)?;
@@ -193,6 +212,7 @@ pub fn prepare(
         ui,
         backups,
         receipt,
+        game_root: directory.parent().ok_or("Missing game root")?.to_owned(),
     })
 }
 fn rollback(plan: &InstallPlan) -> Result<(), String> {
@@ -228,7 +248,7 @@ pub fn transaction<T>(
     staging: &Path,
     commit: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    ensure_game_closed()?;
+    ensure_installation_closed(&plan.game_root)?;
     let result = (|| {
         for row in &plan.backups {
             check_file(&row.path)?;
@@ -308,6 +328,7 @@ mod tests {
                 applied: digest(b"after"),
             }],
             receipt: None,
+            game_root: root.clone(),
         };
         let result: Result<(), String> = transaction(&plan, &root, || {
             fs::write(&file, b"after").unwrap();

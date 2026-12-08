@@ -215,6 +215,7 @@ function toggleStep(stage: string) {
 }
 
 function buildError(message: string): string {
+  if (message.includes("game_directory_required_to_build_runtime")) return t("distribution.runtimeSourceRequired");
   const numericDiagnostic = message.match(/\bnumericStudio\.errors\.[a-zA-Z]+\b/);
   if (numericDiagnostic && te(numericDiagnostic[0])) return t(numericDiagnostic[0]);
   const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];

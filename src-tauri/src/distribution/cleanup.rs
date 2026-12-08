@@ -52,7 +52,7 @@ pub(crate) fn prepare(root: &Path) -> Result<(), String> {
     for entry in fs::read_dir(build).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == "releases" || (name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())) {
+        if name == "releases" || name == "runtime" || (name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())) {
             targets.push(entry.path());
         }
     }

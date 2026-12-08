@@ -163,15 +163,31 @@ fn real_map_publication_prepares_runtime_and_merges_cards_without_mutating_game(
         fs::copy(source.parent().unwrap().join("archive").join(old),target.join(name)).unwrap();
     }
     fs::write(root.join("build.json"),serde_json::to_vec(&json!({"shared_ui":rows})).unwrap()).unwrap();
-    finalize(&root,&result).unwrap();
+    let game=target.parent().unwrap();fs::create_dir_all(game.join("SimCity")).unwrap();
+    let base=source.parent().unwrap().join("archive/SimCity-HalfCoast-8192-Frontage-ec73512e.exe");
+    fs::copy(&base,game.join("SimCity/SimCity-HalfCoast-8192-Frontage.exe")).unwrap();
+    finalize_for_installation(&root,&result,Some(&target)).unwrap();
     let release=latest(&root).unwrap().unwrap();
     let archive=scmod::verify(fs::File::open(root.join(&release.path)).unwrap(),&scmod::Limits::default(),&scmod::OperationContext::default()).unwrap();
     let manifest=archive.manifest();
+    assert!(manifest.extensions.contains_key("org.openscp.bundled-runtime"));
+    assert!(manifest.files.iter().any(|f|f.path.ends_with("map-runtime.exe")));
+    assert!(manifest.files.iter().any(|f|f.path.ends_with("openscp-panel-runtime-v1.package")));
+    assert!(!serde_json::to_string(manifest).unwrap().contains(&target.to_string_lossy().to_string()));
     assert!(manifest.runtime.requires.iter().any(|r|r.id==map_runtime::EXTENSION));
     assert!(manifest.runtime.requires.iter().any(|r|r.id==map_ui::EXTENSION));
+    // A fresh consumer has no compiler source packages or executable seed.
+    let consumer=root.join("consumer/SimCityData");fs::create_dir_all(&consumer).unwrap();
+    let consumer_stage=root.join("consumer-stage");
+    let targets=openscp_sdk::distribution::install::archive_install::Targets{game_data:consumer.clone(),saves:PathBuf::new(),updates:Default::default()};
+    let packaged=openscp_sdk::distribution::install::archive_install::prepare_archive(&root.join(&release.path),&targets,&consumer_stage,&Default::default(),&Default::default()).unwrap();
+    assert_eq!(packaged.runtime()["sha256"],manifest.extensions["org.openscp.bundled-runtime"]["runtime"]["sha256"]);
+    openscp_sdk::distribution::install::archive_install::install_archive(&packaged,&consumer_stage,|_|Ok(())).unwrap();
+    assert!(consumer.parent().unwrap().join("SimCity/SimCity-HalfCoast-8192-Frontage.exe").is_file());
+    assert!(consumer.join("openscp-panel-runtime-v1.package").is_file());
     let files=vec![json!({"source":result.path,"name":"OpenSCP_fixture.package","sha256":result.sha256})];
     let stage=root.join("runtime-preparation");fs::create_dir(&stage).unwrap();
-    let game=target.parent().unwrap();fs::create_dir(game.join("SimCity")).unwrap();
+    let game=target.parent().unwrap();
     let base=source.parent().unwrap().join("archive/SimCity-HalfCoast-8192-Frontage-ec73512e.exe");
     let exe=game.join("SimCity/SimCity-HalfCoast-8192-Frontage.exe");fs::copy(&base,&exe).unwrap();
     let before=fs::read(&exe).unwrap();

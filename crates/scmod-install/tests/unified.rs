@@ -355,3 +355,17 @@ fn native_update_archives_only_its_owned_previous_version_and_rolls_back_as_one_
     ));
     assert!(targets.game_data.parent().unwrap().join("test-archive").is_dir());
 }
+#[test]
+fn runtime_archives_without_built_dependencies_require_reexport_before_installation() {
+    let root = root();
+    let (mut manifest,mut sources)=fixture("building",true,false);
+    manifest.runtime.requires.push(Dependency{id:"org.openscp.panel-runtime".into(),version:">=1.0.0 <2.0.0".into()});
+    let archive=archive(&root,&manifest,&mut sources);
+    let targets=Targets{game_data:root.join("game"),saves:PathBuf::new(),updates:Default::default()};
+    fs::create_dir_all(&targets.game_data).unwrap();
+    let staging=root.join("must-not-build");
+    let error=prepare_archive(&archive,&targets,&staging,&Default::default(),&Default::default()).err().unwrap();
+    assert_eq!(error,"mapEditor.runtimeBundleRequired");
+    assert!(!staging.exists());
+    assert_eq!(fs::read_dir(targets.game_data).unwrap().count(),0);
+}

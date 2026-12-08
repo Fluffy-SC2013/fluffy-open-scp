@@ -1,12 +1,14 @@
 //! One manifest-driven installation path for native resources and save families.
 use crate::{
-    Backup, InstallPlan, backup, check_file, digest, error, install_name, prepare, transaction,
+    Backup, InstallPlan, backup, check_file, digest, error, native_install_name, prepare, transaction,
 };
 use scmod::{
     Limits, OperationContext,
     manifest::{Manifest, SavePolicy, Target},
 };
 use serde::Serialize;
+#[path = "archive_update.rs"]
+mod lifecycle;
 use std::{
     collections::BTreeMap,
     fs,
@@ -41,8 +43,14 @@ pub struct ArchivePlan {
     backups: Vec<Backup>,
     update_guards: Vec<(PathBuf, String)>,
     obsolete: Vec<(PathBuf, Vec<u8>)>,
+    lifecycle: lifecycle::PreparedUpdate,
 }
 impl ArchivePlan {
+    /// Planned event; dispatch externally only after installation returns Ok.
+    pub fn event(&self) -> &scmod::update::ModInstallEvent {
+        &self.lifecycle.event
+    }
+
     pub fn runtime(&self) -> &serde_json::Value {
         &self.capabilities.runtime
     }
@@ -138,9 +146,16 @@ pub fn prepare_archive(
     let mut archive =
         scmod::verify(fs::File::open(archive).map_err(error)?, limits, context).map_err(error)?;
     let manifest = archive.manifest().clone();
+    // Installers never compile runtime dependencies. Old runtime-bearing exports must be rebuilt.
+    if !manifest.extensions.contains_key(crate::bundled::EXTENSION)
+        && manifest.runtime.requires.iter().any(|r| matches!(r.id.as_str(), crate::map_runtime::EXTENSION | crate::map_ui::EXTENSION | crate::panel::EXTENSION)) {
+        return Err("mapEditor.runtimeBundleRequired".into());
+    }
+
     let hash = archive.report().archive_sha256.as_str().to_owned();
     fs::create_dir_all(staging).map_err(error)?;
     let game = targets.game_data.canonicalize().map_err(error)?;
+    let lifecycle = lifecycle::prepare(&game, &manifest, &hash, limits)?;
     for required in &manifest.runtime.requires {
         let version = if let Some(version) = crate::capability_version(&required.id) {
             version.to_owned()
@@ -201,61 +216,6 @@ pub fn prepare_archive(
             }
         }
     }
-    let registry = game
-        .parent()
-        .ok_or("Missing game root")?
-        .join(".openscp/scmod");
-    if registry.is_dir() {
-        for (index, entry) in fs::read_dir(registry).map_err(error)?.enumerate() {
-            if index > 4096 {
-                return Err("Installation registry limit exceeded".into());
-            }
-            let path = entry.map_err(error)?.path();
-            check_file(&path)?;
-            if path.extension().is_none_or(|e| e != "json") {
-                continue;
-            }
-            if fs::metadata(&path).map_err(error)?.len() > 4 << 20 {
-                return Err("Installation receipt limit exceeded".into());
-            }
-            let record: serde_json::Value =
-                serde_json::from_slice(&fs::read(path).map_err(error)?).map_err(error)?;
-            let id = record["id"].as_str().ok_or("Missing installed identity")?;
-            let version = semver::Version::parse(
-                record["version"]
-                    .as_str()
-                    .ok_or("Missing installed version")?,
-            )
-            .map_err(error)?;
-            for conflict in &manifest.runtime.conflicts {
-                if conflict.id == id
-                    && scmod::VersionRange::parse(&conflict.version)
-                        .map_err(error)?
-                        .matches(&version)
-                {
-                    return Err(format!("declared_conflict: {id}"));
-                }
-            }
-            if let Some(conflicts) = record
-                .pointer("/runtime/conflicts")
-                .and_then(|v| v.as_array())
-            {
-                for conflict in conflicts {
-                    if conflict["id"] == manifest.id
-                        && scmod::VersionRange::parse(
-                            conflict["version"]
-                                .as_str()
-                                .ok_or("Invalid conflict range")?,
-                        )
-                        .map_err(error)?
-                        .matches(&semver::Version::parse(&manifest.version).map_err(error)?)
-                    {
-                        return Err(format!("declared_conflict: {id}"));
-                    }
-                }
-            }
-        }
-    }
     let saves = if manifest.save_families.is_empty() {
         targets.saves.clone()
     } else {
@@ -303,12 +263,7 @@ pub fn prepare_archive(
     let mut native = Vec::new();
     for file in manifest.files.iter().filter(|f| f.target != Target::None) {
         let destination = match file.target {
-            Target::GameData => game.join(install_name(
-                file.sha256.as_str(),
-                file.naming_policy
-                    .as_deref()
-                    .ok_or("Missing naming policy")?,
-            )?),
+            Target::GameData => game.join(native_install_name(file, &manifest.extensions)?),
             Target::SaveFamily => {
                 let family = file.family_id.as_ref().ok_or("Missing save family")?;
                 let prefix = format!("payload/saves/{family}/");
@@ -376,16 +331,29 @@ pub fn prepare_archive(
         });
         staged.push(source);
     }
-    let capabilities = prepare(&native, &manifest.extensions, &game, staging)?;
+    let capabilities = if let Some(bundle)=manifest.extensions.get(crate::bundled::EXTENSION) {
+        let mut cities=vec![];
+        for file in &native {cities.extend(crate::map_runtime::cities(Path::new(file["source"].as_str().ok_or("Missing native source")?))?);}
+        cities.sort();cities.dedup();
+        if !cities.is_empty() && manifest.extensions.get(crate::map_runtime::EXTENSION)!=Some(&serde_json::to_value(&cities).map_err(error)?) {return Err("mapEditor.runtimeContractInvalid".into());}
+        for city in cities {
+            if city.width!=8192 || city.height!=8192 {return Err("mapEditor.runtimeSizeUnsupported".into());}
+            if !bundle["runtime"]["environments"].as_array().is_some_and(|envs|envs.contains(&serde_json::json!(city.environment))) {return Err("mapEditor.runtimeContractInvalid".into());}
+        }
+
+        for file in manifest.files.iter().filter(|f|f.role=="bundled-runtime") {
+            let path=staging.join(&file.path);
+            if !file.path.starts_with("payload/runtime/") {return Err("Invalid bundled runtime path".into());}
+            fs::create_dir_all(path.parent().ok_or("Missing runtime parent")?).map_err(error)?;
+            let mut output=fs::File::create(path).map_err(error)?;
+            archive.copy_file(&file.path,&mut output,context).map_err(error)?;
+            output.sync_all().map_err(error)?;
+        }
+        crate::bundled::prepare(bundle,&game,staging)?
+    } else { prepare(&native, &manifest.extensions, &game, staging)? };
     let receipt = installed_receipt(&game, &manifest.id);
     let mut obsolete = Vec::new();
-    if receipt.is_file() {
-        check_file(&receipt)?;
-        let previous: serde_json::Value =
-            serde_json::from_slice(&fs::read(&receipt).map_err(error)?).map_err(error)?;
-        if previous["id"] != manifest.id {
-            return Err("Installed identity changed".into());
-        }
+    if let Some(previous) = &lifecycle.previous {
         for file in previous["files"]
             .as_array()
             .ok_or("Invalid installation receipt")?
@@ -399,7 +367,7 @@ pub fn prepare_archive(
                     .ok_or("Missing installed path")?,
             );
             safe_destination(&game, &path)?;
-            if files.iter().any(|f| f.destination == path) {
+            if files.iter().any(|f| f.destination == path) || lifecycle.shared_native.contains(&path) {
                 continue;
             }
             let bytes = fs::read(&path).map_err(error)?;
@@ -409,7 +377,7 @@ pub fn prepare_archive(
             obsolete.push((path, bytes));
         }
     }
-    let bytes=serde_json::to_vec_pretty(&serde_json::json!({"format":"openscp.installed-scmod/1","id":manifest.id,"version":manifest.version,"runtime":manifest.runtime,"archiveSha256":hash,"files":files})).map_err(error)?;
+    let bytes=serde_json::to_vec_pretty(&serde_json::json!({"format":"openscp.installed-scmod/1","id":manifest.id,"version":manifest.version,"runtime":manifest.runtime,"archiveSha256":hash,"revision":lifecycle.event.current,"files":files})).map_err(error)?;
     let source = staging.join("installation-receipt.json");
     fs::write(&source, &bytes).map_err(error)?;
     safe_destination(game.parent().ok_or("Missing game root")?, &receipt)?;
@@ -429,6 +397,7 @@ pub fn prepare_archive(
         backups,
         update_guards,
         obsolete,
+        lifecycle,
     })
 }
 /// Includes native files, all save members, runtime/UI support and host inventory in one rollback boundary.
@@ -437,6 +406,7 @@ pub fn install_archive<T>(
     staging: &Path,
     commit: impl FnOnce(&[InstalledFile]) -> Result<T, String>,
 ) -> Result<T, String> {
+    plan.lifecycle.revalidate()?;
     for (directory, expected) in &plan.update_guards {
         if save_fingerprint(directory)? != *expected {
             return Err("save_update_baseline_mismatch".into());
@@ -511,6 +481,7 @@ pub fn install_archive<T>(
                 })
                 .collect(),
             receipt: None,
+            game_root: plan.capabilities.game_root.clone(),
         };
         if let Err(restore) = crate::rollback(&files) {
             return Err(format!("{reason}; payload rollback failed: {restore}"));
@@ -529,4 +500,14 @@ pub fn install_archive<T>(
         }
     }
     result
+}
+
+/// The callback receives the shared install/update event inside the existing
+/// rollback boundary. Publish notifications only after this returns Ok.
+pub fn install_archive_with_event<T>(
+    plan: &ArchivePlan,
+    staging: &Path,
+    commit: impl FnOnce(&scmod::update::ModInstallEvent, &[InstalledFile]) -> Result<T, String>,
+) -> Result<T, String> {
+    install_archive(plan, staging, |files| commit(plan.event(), files))
 }

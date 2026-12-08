@@ -388,7 +388,7 @@ impl BuildQueueManager {
                 let event = crate::asset_build_m1::events::started(stage, Json::Null);
                 let _ = progress.send(event.clone());
                 result.events.push(event);
-                match crate::distribution::finalize(root, &result) {
+                match crate::distribution::finalize_for_installation(root, &result, job.game_data.as_deref()) {
                     Ok(release) => {
                         let event = crate::asset_build_m1::events::finished(stage, serde_json::json!({"release":release}), crate::asset_build_m1::events::now_ms().saturating_sub(started));
                         let _ = progress.send(event.clone());
@@ -951,7 +951,7 @@ fn enqueue_project(
             crate::asset_build_m1::behavior_controlnet::verify_installation(&path).map_err(invalid)?;
         }
         Some(path)
-    } else { None };
+    } else { map_game_data };
     let job = queue
         .enqueue(root, composed, label, game_data)
         .map_err(|e| crate::activity::CommandError::new("build_queue_enqueue_failed", e))?;

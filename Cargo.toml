@@ -62,3 +62,7 @@ debug = false
 [profile.release]
 strip = true
 lto = true
+
+# Use the shared installer source while the bundled-runtime SDK release is pending.
+[patch.crates-io]
+scmod-install = { path = "crates/scmod-install" }
