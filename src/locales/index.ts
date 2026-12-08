@@ -705,7 +705,7 @@ const messages = {
         detailHint: "打开项目详情（源文件 / Develop / Actions / Settings）",
         openHint: "打开 Code 工作台（文件树 + 按类型解析预览）",
         folderMissing: "文件夹缺失",
-        deleteConfirm: "删除这个项目的记录？磁盘上的文件夹会保留。",
+        deleteConfirm: "永久删除这个项目及其文件夹中的全部文件？此操作不可恢复。",
         empty: "还没有项目——点右上角「新建项目」创建第一个。",
         webHint: "项目管理仅桌面端可用。",
         form: {
@@ -3652,7 +3652,7 @@ const messages = {
           "Open the code workbench (file tree + type-aware preview)",
         folderMissing: "Folder missing",
         deleteConfirm:
-          "Remove this project's record? The folder on disk is kept.",
+          "Permanently delete this project and all files in its folder? This cannot be undone.",
         empty: 'No projects yet — create the first one via "New project".',
         webHint: "Project management is available in the desktop app only.",
         form: {

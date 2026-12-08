@@ -1,7 +1,7 @@
 //! Mod 项目管理服务：项目管理目录、项目 CRUD、分组与统计。
 //!
 //! 项目 = 项目管理根目录（studio_config.mod_root）下的一个子文件夹 +
-//! `mod_projects` 表记录。删除项目仅删除记录并保留磁盘文件夹；
+//! `mod_projects` 表记录。删除项目先清理磁盘文件夹，再删除记录；
 //! 改名同步磁盘文件夹（rel_path 跟随 name）。
 //!
 //! `setup_status` 聚合三处关键路径（文档工作区 / 游戏目录 / 项目管理目录）
@@ -612,13 +612,30 @@ pub async fn mod_project_delete(
 ) -> Result<(), CommandError> {
     let store = Arc::clone(&state.store);
     tauri::async_runtime::spawn_blocking(move || {
-        store
-            .mod_project_delete(request.id)
-            .map_err(ModProjectError::from)
+        delete_project_files(&store, request.id)
     })
     .await
     .map_err(|error| CommandError::internal(error.to_string()))?
     .map_err(CommandError::from)
+}
+
+fn delete_project_files(store: &Store, id: i64) -> Result<(), ModProjectError> {
+        let project = store.mod_project_get(id)?;
+        let root = mod_root_or_error(store)?.canonicalize()?;
+        let folder = crate::mod_flow::safe_path(&root, &project.rel_path)
+            .map_err(|_| ModProjectError::InvalidPath)?;
+        // Never delete the project root or a directory outside it, even for stale rows.
+        if folder == root || !folder.starts_with(&root) {
+            return Err(ModProjectError::InvalidPath);
+        }
+        if folder.exists() {
+            let resolved = folder.canonicalize()?;
+            if resolved == root || !resolved.starts_with(&root) {
+                return Err(ModProjectError::InvalidPath);
+            }
+            fs::remove_dir_all(&resolved)?;
+        }
+        store.mod_project_delete(id).map_err(ModProjectError::from)
 }
 
 // ── 命令：分组 ──
@@ -871,4 +888,30 @@ fn now_day_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64 / DAY_MS * DAY_MS)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod deletion_tests {
+    use super::*;
+    #[test]
+    fn deletion_removes_nested_files_and_allows_same_name_and_handles_missing_folder() {
+        let root=crate::test_scratch::scratch_base().join(format!("studio-delete-{}",std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mods=root.join("mods");fs::create_dir_all(mods.join("demo/assets")).unwrap();
+        fs::write(mods.join("demo/assets/model.bin"),b"model").unwrap();
+        let store=Store::open(root.join("store.db")).unwrap();
+        store.set_studio_config(Some(mods.to_str().unwrap()),true).unwrap();
+        let input=ModProjectInput{name:"demo".into(),rel_path:"demo".into(),group_id:None,description:None,status:"active".into()};
+        let project=store.mod_project_create(&input).unwrap();
+        delete_project_files(&store,project.id).unwrap();
+        assert!(!mods.join("demo").exists());assert!(store.mod_project_list().unwrap().is_empty());
+        fs::create_dir(mods.join("demo")).unwrap();
+        let project=store.mod_project_create(&input).unwrap();
+        fs::remove_dir(mods.join("demo")).unwrap();
+        delete_project_files(&store,project.id).unwrap();
+        let mut escaped=input;escaped.rel_path="../outside".into();
+        let project=store.mod_project_create(&escaped).unwrap();
+        assert!(delete_project_files(&store,project.id).is_err());
+        assert!(store.mod_project_get(project.id).is_ok());
+    }
 }
