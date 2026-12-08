@@ -63,3 +63,38 @@ SimCityData 顶层其他包未发现这 12 个 TGI 的第三方覆盖者；此�
 后续无 EXE 修改路径需分别解决 stamp 的生产范围、控制图生产/消费投影、分区索引存储和查询。
 应先检查可配置的 RenderScript/material/native 接口；找不到入口不能假称改一项 package 属性即可解决。
 以上源码是开发版反编译与旧修复的交叉证据，不把其地址当成当前正版地址。
+
+## 社区零售版资料复核与修正
+
+用户提供 `opensc5_map_copy-20261207T114007Z-1-001/opensc5_map_copy`，实际为反编译函数和符号资料，
+不是成品 8K 地图或打包工程。manifest 标记来源为 `SimCity.decrypted.exe`；不能据此宣称与当前正版二进制相同。
+资料留在用户原目录，不把反编译正文复制到仓库。9 个关键文件的 SHA-256 保存于
+`tmp/map-native-packaging-20261208/community-source-audit.json`。
+
+### 地面投影结论收窄
+
+零售版资料 `SC/cGraphicsGame/RenderPathsTopDown.cpp:52` 调用公共
+`SetupOrthoViewForControlMap`，与上文开发版直接传入 1024 的形式不同。
+`SC/global/GetOrthoOffset.cpp:35` 将输入世界宽度的一半作为正交半幅，纹理分辨率则参与像素对齐偏移。
+该资料的 SetupOrthoViewForControlMap 反编译丢失了 GetOrthoOffset 的两项实参；其自身也有 ABI 警告。
+所以目前既不能断定零售版此处固定 2048，也不能反过来宣称存在可直接配置的宽度属性。
+需核验调用指令和真实宽度来源；增大 RenderTarget 分辨率本身不能证明世界范围已经改变。
+
+### RCI 获得零售版交叉证据
+
+`SC/cZoningGame/StartGame.cpp:102` 仍以 256 米初始化索引；`SC/cZoningGrid/Init.cpp` 清理 0x31=49 个分块。
+PointQuery 与 AddOrUpdateParcel 保留 0..6 分块限制和 0.03125（1/32）局部遮罩换算。
+`FindLotContaining.cpp:30` 在索引不活跃时不会全表扫描，而是返回无命中；禁用索引不是可用替代方案。
+这些与之前离线回放一致，支持“扩大 PlayArea 未同步扩大分区查询机制”的判断。
+
+### 中央地形仍有资料缺口
+
+names 表给出 StampTheMaps 符号，但 decompiled_src 没有对应函数正文。
+CopyHeightAndEcoMaps 是另一条复制路径，不能用它代替 stamp 的几何逻辑。
+因此中央地形原因仍以开发版公式、旧实现及用户截图相互印证，尚缺当前正版该路径的运行证据。
+
+### 当前机器核验边界
+
+只读查看当前正版磁盘文件在社区符号地址处未得到可对应的正常函数，不能直接使用社区 VA。
+随后一次只读进程查询失败（WinError 87；之后 SimCity 进程已不存在），没有获得运行中指令或参数。
+未启动游戏、请求远程执行、写入进程、修改 EXE 或替换 s2 包。
