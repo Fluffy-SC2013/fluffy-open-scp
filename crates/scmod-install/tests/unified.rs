@@ -440,3 +440,31 @@ fn runtime_archives_without_built_dependencies_require_reexport_before_installat
     assert!(!staging.exists());
     assert_eq!(fs::read_dir(targets.game_data).unwrap().count(),0);
 }
+
+#[test]
+fn data_only_bundle_never_touches_executable_and_rejects_undeclared_runtime() {
+    let root = root();
+    let (mut manifest, mut sources) = fixture("map", true, false);
+    manifest.runtime.requires.push(Dependency {
+        id: "org.openscp.bundled-runtime".into(), version: ">=1.1.0 <2.0.0".into(),
+    });
+    manifest.extensions.insert("org.openscp.bundled-runtime".into(),
+        serde_json::json!({"version":1,"runtime":null,"ui":null}));
+    let targets = Targets { game_data: root.join("SimCityData"), saves: PathBuf::new(), updates: Default::default() };
+    fs::create_dir_all(&targets.game_data).unwrap();
+    fs::create_dir_all(root.join("SimCity")).unwrap();
+    let exe = root.join("SimCity/SimCity.exe");
+    fs::write(&exe, b"unknown version, intentionally not a PE file").unwrap();
+    let path = archive(&root, &manifest, &mut sources);
+    let stage = root.join("install");
+    let plan = prepare_archive(&path, &targets, &stage, &Default::default(), &Default::default()).unwrap();
+    assert!(plan.runtime().is_null());
+    install_archive(&plan, &stage, |_| Ok(())).unwrap();
+    assert_eq!(fs::read(&exe).unwrap(), b"unknown version, intentionally not a PE file");
+    assert_eq!(fs::read_dir(root.join("SimCity")).unwrap().count(), 1);
+    assert!(!root.join(".openscp-map-runtime.json").exists());
+    manifest.extensions.get_mut("org.openscp.bundled-runtime").unwrap()["runtime"] = serde_json::json!({"environments":[1]});
+    let path = archive(&root, &manifest, &mut sources);
+    let err = prepare_archive(&path, &targets, &root.join("invalid"), &Default::default(), &Default::default()).err().unwrap();
+    assert_eq!(err, "Undeclared executable runtime");
+}

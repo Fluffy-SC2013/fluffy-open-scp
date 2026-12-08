@@ -120,3 +120,7 @@ deployment. A bundle cannot remove support for already installed environments.
 Shared UI files use one fixed name per provider. Matching bytes are reusable;
 unknown existing bytes fail as a conflict rather than being overwritten. The
 runtime receipt remains the source for `effective_executable`.
+
+## Native maps without executable dependencies
+
+OpenSCP SDK 0.3.5 / scmod-install 0.2.3 advertises bundled-runtime capability 1.1.0. Native map dimensions do not imply an EXE requirement. Data-only maps bundle their shared UI with `runtime: null`; installation neither reads nor generates an EXE. Explicit legacy executable-runtime declarations still receive their existing validation. Consumers such as Dawn must upgrade before accepting capability `>=1.1.0 <2.0.0`.

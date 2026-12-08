@@ -335,10 +335,22 @@ pub fn prepare_archive(
         let mut cities=vec![];
         for file in &native {cities.extend(crate::map_runtime::cities(Path::new(file["source"].as_str().ok_or("Missing native source")?))?);}
         cities.sort();cities.dedup();
-        if !cities.is_empty() && manifest.extensions.get(crate::map_runtime::EXTENSION)!=Some(&serde_json::to_value(&cities).map_err(error)?) {return Err("mapEditor.runtimeContractInvalid".into());}
-        for city in cities {
-            if city.width!=8192 || city.height!=8192 {return Err("mapEditor.runtimeSizeUnsupported".into());}
-            if !bundle["runtime"]["environments"].as_array().is_some_and(|envs|envs.contains(&serde_json::json!(city.environment))) {return Err("mapEditor.runtimeContractInvalid".into());}
+        // Geometry alone is not an executable dependency. Validate EXE requirements
+        // only when an archive explicitly declares that optional runtime contract.
+        if let Some(declared) = manifest.extensions.get(crate::map_runtime::EXTENSION) {
+            if declared != &serde_json::to_value(&cities).map_err(error)? {
+                return Err("mapEditor.runtimeContractInvalid".into());
+            }
+            for city in cities {
+                if city.width != 8192 || city.height != 8192 {
+                    return Err("mapEditor.runtimeSizeUnsupported".into());
+                }
+                if !bundle["runtime"]["environments"].as_array().is_some_and(|envs| envs.contains(&serde_json::json!(city.environment))) {
+                    return Err("mapEditor.runtimeContractInvalid".into());
+                }
+            }
+        } else if !bundle["runtime"].is_null() {
+            return Err("Undeclared executable runtime".into());
         }
 
         for file in manifest.files.iter().filter(|f|f.role=="bundled-runtime") {
