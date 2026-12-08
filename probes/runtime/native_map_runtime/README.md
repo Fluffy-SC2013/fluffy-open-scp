@@ -114,3 +114,16 @@ The EXE and all 22 packages retain their hashes. Receipt:
 The next run should report `installed 17 hooks` and, when the path is exercised,
 `height: selected F0 sampled with 1024-column stride`. Test newly drawn roads
 and new placements; existing road geometry may retain its saved elevations.
+
+## Second game feedback: transport and road surface still pending
+
+On 2026-12-09 the user confirmed building placement, RCI zoning and building
+ground rendering work with the height-reader DLL. These are specific runtime
+acceptances, not acceptance of traffic, road heights or resource overlays.
+The user still sees raised roads, no incoming vehicles and no external road
+connection. Preserve the accepted terrain/zoning/placement implementation.
+
+Read-only inspection of the actual retail s2 package and the saved Lanzhou city
+confirms road/rail portals and boundary markers exist; do not attempt to fix
+this by duplicating their units. Evidence and unresolved checks are recorded in
+`docs/re/retail-lanzhou-transport-audit-20261209.md`.
