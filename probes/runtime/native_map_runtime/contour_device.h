@@ -3,6 +3,7 @@
 #include "contour_shader.h"
 
 extern "C" bool authoredMapActive();
+extern "C" void mapDiagnostic(const char*);
 
 namespace contour {
 using CreateShader = HRESULT (WINAPI*)(IDirect3DDevice9*, const DWORD*, IDirect3DPixelShader9**);
@@ -39,8 +40,26 @@ struct Variant {
     DWORD code[896];
 };
 static Variant variants[64];
+// Avoid fetching bytecode on every bind of a known unrelated shader.
+static IDirect3DPixelShader9* unrelated[4096];
+static unsigned bucket(IDirect3DPixelShader9* shader) {
+    return (reinterpret_cast<uintptr_t>(shader) >> 5) % 4096;
+}
 static SRWLOCK variantLock = SRWLOCK_INIT;
 static unsigned nextVariant;
+
+static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate) {
+    AcquireSRWLockExclusive(&variantLock);
+    // A new COM object can reuse an address from a released shader.
+    for (auto& v : variants) if (v.key == shader) v.key = nullptr;
+    unrelated[bucket(shader)] = candidate ? nullptr : shader;
+    if (candidate) {
+        auto& v = variants[nextVariant++ % 64];
+        v.key = shader;
+        memcpy(v.code, candidate, sizeof(v.code));
+    }
+    ReleaseSRWLockExclusive(&variantLock);
+}
 
 static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                                    IDirect3DPixelShader9** result) {
@@ -50,16 +69,38 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
     bool changed = false;
     __try { changed = rewrite(code, candidate); }
     __except(EXCEPTION_EXECUTE_HANDLER) { changed = false; }
-    AcquireSRWLockExclusive(&variantLock);
-    // A new COM object can reuse an address from a released shader.
-    for (auto& v : variants) if (v.key == *result) v.key = nullptr;
-    if (changed) {
-        auto& v = variants[nextVariant++ % 64];
-        v.key = *result;
-        memcpy(v.code, candidate, sizeof(candidate));
-    }
-    ReleaseSRWLockExclusive(&variantLock);
+    remember(*result, changed ? candidate : nullptr);
     return hr;
+}
+
+// GetFunction reports original bytecode, sometimes with debug comments stripped.
+// Query its length first, since the retail and rewritten buffers differ in size.
+static bool recover(IDirect3DPixelShader9* shader, DWORD (&code)[896]) {
+    UINT bytes = 0;
+    if (FAILED(shader->GetFunction(nullptr,&bytes)) || bytes < 2144 ||
+        bytes > 262144 || bytes % sizeof(DWORD)) return false;
+    auto raw = static_cast<DWORD*>(HeapAlloc(GetProcessHeap(),0,bytes));
+    if (!raw) return false;
+    bool matched = false;
+    if (SUCCEEDED(shader->GetFunction(raw,&bytes))) {
+        __try { matched = rewrite(raw,code); }
+        __except(EXCEPTION_EXECUTE_HANDLER) { matched = false; }
+    }
+    HeapFree(GetProcessHeap(),0,raw);
+    if (matched) remember(shader,code);
+    return matched;
+}
+
+static void checkBinding(IDirect3DDevice9* device, IDirect3DPixelShader9* corrected, bool recovered) {
+    static volatile LONG reported;
+    const LONG bit = recovered ? 2 : 1;
+    if (InterlockedOr(&reported, bit) & bit) return;
+    IDirect3DPixelShader9* bound = nullptr;
+    const HRESULT hr = device->GetPixelShader(&bound);
+    if (FAILED(hr) || bound != corrected) mapDiagnostic("contour: binding readback failed");
+    else mapDiagnostic(recovered ? "contour: recovered and bound 8K shader" :
+                                   "contour: cached 8K shader binding verified");
+    if (bound) bound->Release();
 }
 
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
@@ -67,17 +108,25 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     DWORD code[896];
     bool found = false;
     AcquireSRWLockShared(&variantLock);
+    if (unrelated[bucket(shader)] == shader) {
+        ReleaseSRWLockShared(&variantLock);
+        return originalSet(device, shader);
+    }
     for (auto& v : variants) if (v.key == shader) {
         memcpy(code, v.code, sizeof(code));
         found = true;
         break;
     }
     ReleaseSRWLockShared(&variantLock);
-    if (!found) return originalSet(device, shader);
+    if (!found) {
+        memset(code,0,sizeof(code));
+        if (!recover(shader,code)) return originalSet(device,shader);
+    }
     IDirect3DPixelShader9* corrected = nullptr;
     HRESULT hr = originalShader(device, code, &corrected);
     if (FAILED(hr)) return hr;
     hr = originalSet(device, corrected);
+    if (SUCCEEDED(hr)) checkBinding(device,corrected,!found);
     corrected->Release();
     return hr;
 }

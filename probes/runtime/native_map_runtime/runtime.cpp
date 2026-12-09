@@ -42,6 +42,7 @@ static void log(const char* text) {
     WriteFile(file,text,static_cast<DWORD>(strlen(text)),&done,nullptr);
     WriteFile(file,"\r\n",2,&done,nullptr); CloseHandle(file);
 }
+extern "C" void mapDiagnostic(const char* message) { log(message); }
 static uint32_t word(const void* p) { uint32_t value; memcpy(&value,p,4); return value; }
 static void put(Bytes& b,uint32_t value) { for(unsigned i=0;i<4;i++)b.push_back(Byte(value>>(8*i))); }
 static void append(Bytes& b,std::initializer_list<Byte> v) { b.insert(b.end(),v); }

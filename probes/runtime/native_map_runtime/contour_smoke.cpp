@@ -6,6 +6,7 @@
 #include <io.h>
 #include <vector>
 
+extern "C" void mapDiagnostic(const char* message) { puts(message); }
 static bool selected;
 extern "C" bool authoredMapActive() { return selected; }
 
@@ -32,17 +33,22 @@ int main() {
         if (contour::rewrite(after.data(), scratch)) return 5;
         IDirect3DPixelShader9* shader = nullptr;
         if (FAILED(device->CreatePixelShader(before.data(), &shader))) return 6;
-        for (bool enabled : {false, true, false, true, false}) {
-            selected = enabled;
-            if (FAILED(device->SetPixelShader(shader))) return 9;
-            IDirect3DPixelShader9* bound = nullptr;
-            if (FAILED(device->GetPixelShader(&bound)) || !bound) return 10;
-            if (!enabled && bound != shader) return 11;
-            const auto& expected = enabled ? after : before;
-            std::vector<DWORD> actual(expected.size());
-            UINT size = UINT(actual.size()*4);
-            if (FAILED(bound->GetFunction(actual.data(), &size)) || actual != expected) return 7;
-            bound->Release();
+        for (int miss = 0; miss < 2; ++miss) {
+            // Simulate a pre-existing D3D object missing from the creation cache.
+            if (miss) for (auto& v : contour::variants) v.key = nullptr;
+            for (bool enabled : {false, true, false, true, false}) {
+                selected = enabled;
+                if (FAILED(device->SetPixelShader(shader))) return 9;
+                IDirect3DPixelShader9* bound = nullptr;
+                if (FAILED(device->GetPixelShader(&bound)) || !bound) return 10;
+                if (!enabled && bound != shader) return 11;
+                const auto& expected = enabled ? after : before;
+                UINT required = 0; if (FAILED(bound->GetFunction(nullptr, &required)) || required != expected.size()*4) return 12;
+                std::vector<DWORD> actual(expected.size());
+                UINT size = UINT(actual.size()*4);
+                if (FAILED(bound->GetFunction(actual.data(), &size)) || actual != expected) return 7;
+                bound->Release();
+            }
         }
         device->SetPixelShader(nullptr);
         shader->Release();
