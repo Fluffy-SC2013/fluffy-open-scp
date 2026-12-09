@@ -113,6 +113,14 @@ no hidden module state, side effects isolated at the edges. Frozen zones
 (e.g. `src/pages/packages/components/property-editor`, see its `FROZEN.md`)
 must not be modified in place; rework happens in a new parallel directory.
 
+## Runtime capture (user directive, 2026-12-09)
+
+Never use Frida to attach to or instrument SimCity, including retail builds.
+Runtime capture remains available. Prefer external read-only process memory
+reads (ReadProcessMemory), bounded snapshots, agent sampling and existing
+native logs. Resolve process-specific addresses again after each restart.
+See probes/runtime/traffic_tick_watch.md and probes/runtime/map_runtime_snapshot.py.
+
 ## Game-verification rules (user directive, 2026-10-31)
 In-game verification of built assets must NEVER overwrite an existing
 building's resources (same-TGI overlay of a reference lot/model). A building
