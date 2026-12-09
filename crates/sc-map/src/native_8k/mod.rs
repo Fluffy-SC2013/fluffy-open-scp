@@ -8,7 +8,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
-pub const CONTRACT: &str = "openscp.native-8k/2026-12-10-r4";
+pub const CONTRACT: &str = "openscp.native-8k/2026-12-10-r5";
 pub const SCRIPT_VERSION: u32 = 287_520_926;
 pub const ACCEPTED_MAP_SHA256: &str =
     "408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978";
@@ -126,8 +126,13 @@ pub fn process(
                 }
             }
             if highway {
-                use sc_properties::region_state::highway_traffic::{STARTER, placements};
+                use sc_properties::region_state::highway_traffic::{CONNECTION, STARTER, connections, placements};
                 let expected = placements(&state, 4096., 4096.)?;
+                let controllers: Vec<_> = state.units.iter().filter(|u| u.id == CONNECTION)
+                    .map(|u| (u.position, u.rotation)).collect();
+                if controllers != connections(&state, &expected)? {
+                    return Err("Missing or misplaced ambient traffic controller".into());
+                }
                 let actual: Vec<_> = state.units.iter().filter(|u|u.id==STARTER)
                     .map(|u|(u.position,u.rotation)).collect();
                 if actual.is_empty() || actual != expected || actual.iter().any(|(p, r)| {

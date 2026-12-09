@@ -1,6 +1,6 @@
 # Native 8K build processor
 
-Contract `openscp.native-8k/2026-12-10-r4`
+Contract `openscp.native-8k/2026-12-10-r5`
 
 Saved editor projects with one 8192 × 8192 city run through
 `src-tauri/src/mod_flow_native_8k.rs` after map identity isolation. The build
@@ -36,6 +36,14 @@ candidate continues each marked highway by 512 m along its exit direction
 in both path tables. Only the new outer path carries the starter at its tip.
 Reject a build if either spawned unit would lie inside the city. Verify
 immediate ambient traffic in a new empty city before accepting this candidate.
+
+The r4 playtest failed. Lanzhou tick 329 had two pairs and global flags
+`00000000C0060004`. Confluence tick 20 had two pairs and `00000000C0060006`.
+All 14 transport rules in bundle 5A66DD4A require mask and expected value 2.
+The sole setter BFFC7D9E is a periodic rule of 8C232375 on CDC29DB0.
+The r5 builder clones Cape Trinity slot 9 with its eleven empty bins on each
+approach. The game sets its own flags after initialization. Check
+`ambientTrafficEnabled` in a played save alongside actual visible traffic.
 
 Record market deliveries, industrial freight and worker flows separately.
 A pair is evidence of initialization only. A road connection counter does not

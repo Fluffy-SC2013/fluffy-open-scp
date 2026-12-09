@@ -4,6 +4,20 @@
 use super::{RegionState, StateCurve};
 
 pub const STARTER: u32 = 0xe5b99030;
+/// Cape Trinity slot 9 runs bundle 8C232375. Its periodic rule BFFC7D9E
+/// enables global bit 2 required by all 14 through-traffic transport rules.
+pub const CONNECTION: u32 = 0xcdc29db0;
+const CONNECTION_BINS: [u32; 11] = [
+    0xbe8317b6, 0xcc12c743, 0x92fd3b3c, 0x29c74a6a, 0x4e331c8d, 0xb6d1e5d6,
+    0x11c0f620, 0xc6aab64e, 0x7b5637c5, 0xb2611a1e, 0x362c3fa5,
+];
+
+pub(super) fn pristine_connection(data: &[u8]) -> bool {
+    data.len() == 8 * CONNECTION_BINS.len()
+        && data.chunks_exact(8).zip(CONNECTION_BINS).all(|(pair, id)| {
+            pair[..4] == id.to_be_bytes() && pair[4..] == [0; 4]
+        })
+}
 const OFFSET: f32 = 80.0;
 type Point = [f32; 3];
 
@@ -134,20 +148,42 @@ pub fn placements(
     Ok(starts)
 }
 
-/// Only the new-city builder supplies records cloned from Cape Trinity slot 13.
+/// Confluence 1030 slot 11 is 142 m beyond the west border. Resolve against
+/// the same straight exterior segment as the starter, never a nearby road.
+pub fn connections(state: &RegionState, points: &[(Point, [f32; 9])]) -> Result<Vec<(Point, [f32; 9])>, String> {
+    points.iter().map(|&(p, rot)| {
+        let road = state.curves.iter().find(|c| c.entry_id == 0x017a430a && c.controls[3] == p)
+            .ok_or("Missing exterior controller path")?;
+        let len = distance(road.controls[0], p);
+        if !len.is_finite() || len <= 142. {
+            return Err("Short exterior controller path".into());
+        }
+        let (position, _) = sample(road, 142. / len).ok_or("Invalid controller path")?;
+        Ok((position, rot))
+    }).collect()
+}
+
+/// Only the new-city builder supplies records cloned from Cape Trinity slots 9 and 13.
 /// Resolve their transforms against the decoded final paths, before publication.
 pub(super) fn align(bytes: &mut [u8], half: f32, height: f32) -> Result<(), String> {
     let mut offsets = Vec::new();
+    let mut controllers = Vec::new();
     let (state, _) = super::read_state_observing_units(bytes, |id, r| {
         if id == STARTER {
             offsets.push(r.start)
+        } else if id == CONNECTION {
+            controllers.push(r.start)
         }
     })?;
     let points = placements(&state, half, height)?;
     if points.len() != offsets.len() {
         return Err("Highway traffic starter count mismatch".into());
     }
-    for (offset, (p, rot)) in offsets.into_iter().zip(points) {
+    let controls = connections(&state, &points)?;
+    if controllers.len() != controls.len() {
+        return Err("Missing highway connection controller".into());
+    }
+    for (offset, (p, rot)) in offsets.into_iter().zip(points).chain(controllers.into_iter().zip(controls)) {
         if bytes[offset + 28..offset + 30] != 14u16.to_be_bytes() {
             return Err("Unexpected highway traffic transform".into());
         }
@@ -205,6 +241,9 @@ mod tests {
             });
         }
         let p = placements(&state, 4096., 4096.).unwrap();
+        let controls = connections(&state, &p).unwrap();
+        assert_eq!(controls.len(), 2);
+        assert!(controls.iter().all(|(xyz, r)| (xyz[0] * r[3] - 4238.).abs() < 8.));
         assert_eq!(p.len(), 2);
         for ((xyz, r), sign) in p.iter().zip([-1., 1.]) {
             assert_eq!(xyz[0], sign * 4608.);

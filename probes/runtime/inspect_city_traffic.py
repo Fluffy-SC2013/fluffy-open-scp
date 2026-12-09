@@ -31,6 +31,7 @@ GROUPS = {
 def inspect_city(raw):
     state = parse_egb_layout(raw)
     bins = state["globalBins"]
+    flags = state["globalFlags"]
     units = {u["slot"]: u for u in state["units"]}
     sources = [u for u in units.values() if u["propId"] == 0xA9C0518D]
     pairs = [(u["slot"], peer) for u in sources for peer in u["connections"]
@@ -51,6 +52,9 @@ def inspect_city(raw):
         "scriptVersion": int.from_bytes(raw[8:12], "big"),
         "starterCount": sum(u["propId"] == 0xE5B99030 for u in units.values()),
         "trafficPairs": pairs, "roadPortals": portals,
+        "connectionControllers": [u["slot"] for u in units.values() if u["propId"] == 0xCDC29DB0],
+        "globalFlags": None if flags is None else f"{flags:016X}",
+        "ambientTrafficEnabled": None if flags is None else bool(flags & 2),
         **{group: {key: bins.get(i) for key, i in ids.items()} for group, ids in GROUPS.items()},
     }
 

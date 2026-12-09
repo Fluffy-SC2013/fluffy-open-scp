@@ -244,8 +244,9 @@ pub(super) fn build_draft(
         .map(|p| (0xE9708DA6, 0, 0x22DD0345, *p))
         .collect();
     if city.plot_meters == 4096. && city.plot_meters_height == 4096. {
-        use sc_properties::region_state::highway_traffic::STARTER;
+        use sc_properties::region_state::highway_traffic::{CONNECTION, STARTER};
         extra.extend(city.markers.iter().map(|p| (STARTER, 13, STARTER, *p)));
+        extra.extend(city.markers.iter().map(|p| (CONNECTION, 9, CONNECTION, *p)));
     }
     let built = sc_map::half_coast::overlay_with_paths_and_units(
         &sources,
