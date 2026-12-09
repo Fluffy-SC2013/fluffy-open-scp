@@ -8,6 +8,7 @@ use std::io::Write;
 
 pub mod edit;
 pub mod authoring;
+pub mod highway_traffic;
 pub mod wind;
 
 #[derive(Debug, Serialize, serde::Deserialize)]

@@ -235,11 +235,15 @@ pub(super) fn build_draft(
     let route_paths = sc_map::transport::encode_paths_smooth(&routes)?;
     // Region edge markers: cloned from the donor's plain slot-0 unit and written under the
     // stock marker entry, so every border highway end is region-linked on first load.
-    let extra: Vec<(u32, u32, u32, [f32; 3])> = city
+    let mut extra: Vec<(u32, u32, u32, [f32; 3])> = city
         .markers
         .iter()
         .map(|p| (0xE9708DA6, 0, 0x22DD0345, *p))
         .collect();
+    if city.plot_meters == 4096. && city.plot_meters_height == 4096. {
+        use sc_properties::region_state::highway_traffic::STARTER;
+        extra.extend(city.markers.iter().map(|p| (STARTER, 13, STARTER, *p)));
+    }
     let built = sc_map::half_coast::overlay_with_paths_and_units(
         &sources,
         &base,

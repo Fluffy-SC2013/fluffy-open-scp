@@ -23,6 +23,7 @@ pub struct Receipt {
     pub cities: Vec<crate::runtime_contract::City>,
     pub preserved_resource_count: usize,
     pub contour_variants: usize,
+    pub highway_traffic_starters: usize,
     pub confirmed_baseline: Vec<&'static str>,
     pub pending_game_acceptance: Vec<&'static str>,
 }
@@ -82,6 +83,7 @@ pub fn process(
         return Err("Frozen native 8K recipe requires exactly one 8192-square city".into());
     }
     let mut city_ids = Vec::new();
+    let mut highway_traffic_starters = 0;
     for binding in sc_properties::region_bootstrap::catalog(source)? {
         for (uid, k) in binding.sites.into_iter().filter(|(u, _)| u != "0") {
             let id = ResourceId {
@@ -115,6 +117,16 @@ pub fn process(
                 if required && !state.units.iter().any(|u| u.id == entry) {
                     return Err(format!("Missing original transport unit {entry:08x}"));
                 }
+            }
+            if highway {
+                use sc_properties::region_state::highway_traffic::{STARTER, placements};
+                let expected = placements(&state, 4096., 4096.)?;
+                let actual: Vec<_> = state.units.iter().filter(|u|u.id==STARTER)
+                    .map(|u|(u.position,u.rotation)).collect();
+                if actual.is_empty() || actual != expected {
+                    return Err("Missing or misplaced regional highway traffic starter".into());
+                }
+                highway_traffic_starters += actual.len();
             }
             city_ids.push((id, uid, raw));
         }
@@ -260,17 +272,19 @@ pub fn process(
         cities,
         preserved_resource_count: preserved,
         contour_variants: 16,
+        highway_traffic_starters,
         confirmed_baseline: vec![
             "central duplicate terrain removed",
             "building placement and ground rendering",
             "RCI zone drawing",
-            "train and road vehicle spawning",
+            "train spawning",
             "regional connection",
             "wind coverage",
         ],
         pending_game_acceptance: vec![
             "statistical overlays on the new map",
             "road heights",
+            "initial highway traffic, global market deliveries and commuting",
             "full building operation and RCI growth",
         ],
     };

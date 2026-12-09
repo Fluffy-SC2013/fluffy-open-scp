@@ -458,6 +458,9 @@ fn assemble_new_city_impl(
     out[uid_at..uid_at + 4].copy_from_slice(&next_uid.to_be_bytes());
     out.extend_from_slice(paths);
     out.extend_from_slice(&target[end.pos..]);
+    if extra.iter().any(|e| e.2 == super::highway_traffic::STARTER) {
+        super::highway_traffic::align(&mut out, half, half_height)?;
+    }
     let (check, _) = read_state_prefix(&out)
         .map_err(|e| format!("Assembly readback: {e}; uid_at={uid_at}, first={first}"))?;
     if check.units.len() != starters.len() + extra.len() + 1
