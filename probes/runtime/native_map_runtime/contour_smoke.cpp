@@ -1,0 +1,42 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include "contour_device.h"
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
+#include <vector>
+
+int main() {
+    _setmode(_fileno(stdin), _O_BINARY);
+    auto factory = Direct3DCreate9(D3D_SDK_VERSION);
+    if (!factory) return 1;
+    contour::bind(factory, 16, contour::createDevice, contour::originalDevice);
+    D3DPRESENT_PARAMETERS pp{};
+    pp.Windowed = TRUE;
+    pp.BackBufferWidth = pp.BackBufferHeight = 1;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow = GetDesktopWindow();
+    IDirect3DDevice9* device = nullptr;
+    if (FAILED(factory->CreateDevice(0, D3DDEVTYPE_HAL, pp.hDeviceWindow,
+        D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &device))) return 2;
+    for (int i = 0; i < 16; ++i) {
+        DWORD lengths[2];
+        if (fread(lengths, sizeof(DWORD), 2, stdin) != 2) return 3;
+        std::vector<DWORD> before(lengths[0]), after(lengths[1]);
+        for (auto* v : {&before, &after})
+            if (fread(v->data(), sizeof(DWORD), v->size(), stdin) != v->size()) return 4;
+        DWORD scratch[896];
+        if (contour::rewrite(after.data(), scratch)) return 5;
+        IDirect3DPixelShader9* shader = nullptr;
+        if (FAILED(device->CreatePixelShader(before.data(), &shader))) return 6;
+        UINT size = sizeof(scratch);
+        if (FAILED(shader->GetFunction(scratch, &size)) || size != after.size()*4 ||
+            memcmp(scratch, after.data(), size)) return 7;
+        shader->Release();
+        before[before.size()-2] ^= 1;
+        if (contour::rewrite(before.data(), scratch)) return 8;
+    }
+    device->Release();
+    factory->Release();
+    puts("PASS: 16 native D3D9 shader creations match Rust output, altered and repeated inputs rejected");
+}

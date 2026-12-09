@@ -99,3 +99,25 @@ an entirely working GOLDEN baseline. User requested stopping for today. No
 additional build, runtime replacement, game launch or package deployment was
 performed for this acceptance update. Resume with contour display unresolved;
 retain accepted preview and original simulation/traffic rules.
+
+## Native contour runtime trial (2026-12-09)
+
+The installed 9fc16b9e map contained r1, but a live Lanzhou draw bound the stock
+fourth variant (identical executable code in qualities 1–3). c10 was
+(512,512,1/512,1/512) while s6 level zero was 128 square. Do not derive city
+size from the physical texture. The user reported basically normal positioning
+after a temporary exact-code substitution. This does not establish why the
+stock code won or confirm every data layer.
+
+The experimental x86 runtime now intercepts Direct3DCreate9 → CreateDevice →
+CreatePixelShader after successful native hook installation. It recognizes eight
+distinct stock instruction streams, passes r1 and unrelated shaders through,
+and uses the same grid-based projection as r1. Direct3DCreate9Ex remains forwarded.
+Build contour_smoke.cpp with x86 MSVC and d3d9.lib user32.lib. Run
+python probes/runtime/check_native_8k_observer.py <fixture-output> <smoke-exe>
+to compare all 16 actual D3D9 shader creations with the Rust-generated code.
+
+DLL 3e1667b40127fcef7b9651bc17e931fff359cbaa683f4a1475f409fbb95aeaca
+was deployed with EXE and 23 packages unchanged. Cold-start acceptance remains
+pending. Keep the processor's accepted DLL pin frozen until confirmed.
+Evidence is under tmp/stats-20261209/ (live.jsonl, trial.jsonl, deployment.json).

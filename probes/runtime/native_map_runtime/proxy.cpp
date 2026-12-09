@@ -27,4 +27,15 @@ extern "C" void __cdecl ensure(unsigned index) {
 THUNK(16,0) THUNK(17,1) THUNK(18,2) THUNK(19,3) THUNK(20,4) THUNK(21,5)
 THUNK(22,6) THUNK(23,7) THUNK(24,8) THUNK(25,9) THUNK(26,10) THUNK(27,11)
 THUNK(28,12) THUNK(29,13) THUNK(30,14) THUNK(31,15) THUNK(32,16) THUNK(33,17)
-THUNK(34,18) THUNK(35,19) THUNK(36,20) THUNK(37,21) THUNK(38,22)
+THUNK(34,18) THUNK(35,19) THUNK(36,20) THUNK(38,22)
+
+#include "contour_device.h"
+extern "C" bool contourEnabled;
+extern "C" IDirect3D9* WINAPI Proxy37(UINT version) {
+    ensure(21);
+    auto create = reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(forwarders[21]);
+    IDirect3D9* factory = create(version);
+    if (factory && contourEnabled)
+        contour::bind(factory, 16, contour::createDevice, contour::originalDevice);
+    return factory;
+}

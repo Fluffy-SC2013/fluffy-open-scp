@@ -300,8 +300,9 @@ static bool install() {
     for(auto h:handles)CloseHandle(h);
     return ok;
 }
+extern "C" bool contourEnabled = false;
 static void prepareAndInstall() {
-    try {prepare();log(install()?"runtime: installed 17 hooks; disk EXE unchanged":"runtime: installation deferred (thread or memory check failed)");}
+    try {prepare();contourEnabled = install();log(contourEnabled?"runtime: installed 17 hooks; disk EXE unchanged":"runtime: installation deferred (thread or memory check failed)");}
     catch(const std::exception& error){log(error.what());log("runtime: disabled; no hooks installed");}
 }
 static void guardedInstall() {

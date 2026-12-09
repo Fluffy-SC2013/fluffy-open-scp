@@ -21,5 +21,5 @@ EXPORTS
     DebugSetLevel=Proxy34 @34
     DebugSetMute=Proxy35 @35
     Direct3D9EnableMaximizedWindowedModeShim=Proxy36 @36
-    Direct3DCreate9=Proxy37 @37
+    Direct3DCreate9=_Proxy37@4 @37
     Direct3DCreate9Ex=Proxy38 @38
