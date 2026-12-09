@@ -94,6 +94,8 @@ pub struct Draft {
     /// Air travel is a portal unit, not a path. Off means no Air Portal starter.
     #[serde(default = "default_air")]
     pub air: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_shore: Option<bool>,
     /// Regional ecology / biome preset (`temperate`, `coastal`, `tropical`, `desert`, `delta`).
     #[serde(default = "default_biome", skip_serializing_if = "is_default_biome")]
     pub biome: String,
@@ -119,6 +121,7 @@ pub(super) fn defaults(seed: u32) -> Draft {
     Draft {
         version: 1,
         air: true,
+        auto_shore: None,
         biome: default_biome(),
         side_meters: 8192.,
         sea_level: -870.,
@@ -315,6 +318,7 @@ pub(super) fn load(root: &Path, manifest: &Value, seed: u32) -> Result<Draft, St
     } else {
         defaults(seed)
     };
+    let draft = super::map_shore::migrate(draft);
     validate(&draft)?;
     Ok(draft)
 }
@@ -376,6 +380,7 @@ pub(super) fn save(root: &Path, payload: &Value) -> Result<Value, String> {
     }
     let draft: Draft =
         serde_json::from_value(payload["draft"].clone()).map_err(|e| e.to_string())?;
+    let draft = super::map_shore::migrate(draft);
     validate(&draft)?;
     if matches!(draft.generation.mode.as_str(), "grayscale" | "baked") {
         safe_path(root, &draft.generation.asset)?;
@@ -486,6 +491,7 @@ pub(super) fn png(image: image::RgbaImage) -> Result<String, String> {
 }
 pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     let d: Draft = serde_json::from_value(payload["draft"].clone()).map_err(|e| e.to_string())?;
+    let d = super::map_shore::migrate(d);
     validate(&d)?;
     if d.generation.mode == "empty" { return Ok(json!({"empty":true})); }
     let side = 512usize;
@@ -621,10 +627,13 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         sc_map::native_height::clamp_maximum(&mut terrain.heights,maximum)?;
     }
     let generated = matches!(d.generation.mode.as_str(), "noise" | "grayscale");
-    let (resolved_routes, resolved_route_spans) = if generated || d.generation.auto_water_depth || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
+    let (resolved_routes, resolved_route_spans) = if d.auto_shore == Some(true) || generated || d.generation.auto_water_depth || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
         let mut heights=super::map_editor_terrain::height_field(root,&d)?;
+        // Keep the authoring height preview independent of build-only freeboard.
+        let shore_field = (d.auto_shore == Some(true) && d.routes.iter().any(|r| r.kind == "shipping" && r.vertices.len() > 1))
+            .then(|| heights.clone());
         let mut compiled_routes = super::map_ground_routes::compile(&d, &heights)?;
-        let resolved: Vec<Route> = compiled_routes.iter().map(|c| c.route.clone()).collect();
+        let mut resolved: Vec<Route> = compiled_routes.iter().map(|c| c.route.clone()).collect();
         let has_graded_route = resolved
             .iter()
             .any(|r| matches!(r.kind.as_str(), "highway" | "rail") && r.snap_to_ground == Some(true));
@@ -637,7 +646,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
                 *h=heights[(i/side*width/side)*width+i%side*width/side];
             }
         }
-        let spans_json: Vec<Value> = compiled_routes
+        let mut spans_json: Vec<Value> = compiled_routes
             .iter()
             .map(|c| {
                 // Compiled routes may be resampled (smooth lanes, graded roads). Keep the
@@ -664,6 +673,23 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
                 entry
             })
             .collect();
+        if let Some(mut heights) = shore_field {
+            super::map_editor_terrain::apply_coastal_freeboard(&d, &mut heights)?;
+            let mut built = super::map_ground_routes::compile(&d, &heights)?;
+            super::map_ground_routes::roadbed_compiled(&d, &mut built, &mut heights);
+            let mut lanes: Vec<_> = built.iter().flat_map(|c| &c.spans)
+                .filter(|s| s.entry_id == sc_map::transport::SHIPPING_MAIN)
+                .map(|s| sc_map::transport::Route {entry_id:s.entry_id, vertices:s.vertices.clone()}).collect();
+            let start = lanes.len();
+            super::map_shore::append(&d, &heights, &mut lanes)?;
+            for (i, lane) in lanes.into_iter().skip(start).enumerate() {
+                let route = Route {id:format!("auto-shore-{i}"), kind:if lane.entry_id == sc_map::transport::SHIPPING_MAIN {"shipping"} else {"shore"}.into(),
+                    vertices:lane.vertices, smooth:None, snap_to_ground:None};
+                spans_json.push(json!({"id":route.id,"kind":route.kind,"vertices":route.vertices,
+                    "controls":[],"spans":[{"entryId":lane.entry_id,"vertices":route.vertices}]}));
+                resolved.push(route);
+            }
+        }
         (resolved, spans_json)
     } else {
         let spans_json: Vec<Value> = d
@@ -901,8 +927,8 @@ mod tests {
         let mut draft = defaults(523);
         draft.routes.push(Route {
             smooth: Some(true),
-            id: "shore".into(),
-            kind: "shore".into(),
+            id: "shipping".into(),
+            kind: "shipping".into(),
             snap_to_ground: None,
             vertices: vec![
                 [-1000., 1000., -863.],
@@ -911,14 +937,14 @@ mod tests {
             ],
         });
         let rendered = preview(&root, &json!({"draft":draft})).unwrap();
-        let shore = rendered["resolvedRouteSpans"]
+        let shipping = rendered["resolvedRouteSpans"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|route| route["id"] == "shore")
+            .find(|route| route["id"] == "shipping")
             .unwrap();
-        assert_eq!(shore["controls"].as_array().unwrap().len(), 3);
-        assert!(shore["vertices"].as_array().unwrap().len() > 3);
+        assert_eq!(shipping["controls"].as_array().unwrap().len(), 3);
+        assert!(shipping["vertices"].as_array().unwrap().len() > 3);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]

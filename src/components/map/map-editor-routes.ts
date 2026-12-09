@@ -97,7 +97,9 @@ export function createEditorRoutes(
     // The preview resamples smoothed/graded routes. Control paths (water, air,
     // missing appearance) must follow the points the author placed, not every
     // generated sample: a marker per sample overlaps into a solid tube.
-    const controls = route.controls ?? route.vertices;
+    // Derived lanes have a polyline but no editable markers.
+    const derived = route.controls?.length === 0;
+    const controls = derived ? route.vertices : (route.controls ?? route.vertices);
     const points = controls.map(
       ([x, y, z]) => new THREE.Vector3(x, z + 2, y),
     );
@@ -116,7 +118,7 @@ export function createEditorRoutes(
     routeGroup.name = `editor-route-${route.id}`;
     const line = buildPathLine(THREE, points);
     if (line) routeGroup.add(line);
-    for (const [index, point] of points.entries()) {
+    for (const [index, point] of (derived ? [] : points).entries()) {
       const marker = buildUnitObject(THREE, {
         kind: "pathPoint",
         index,

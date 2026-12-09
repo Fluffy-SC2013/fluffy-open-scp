@@ -27,6 +27,8 @@ mod map_editor_assets;
 mod map_editor_terrain;
 #[path = "mod_flow_map_ground_routes.rs"]
 mod map_ground_routes;
+#[path = "mod_flow_map_shore.rs"]
+mod map_shore;
 #[path = "mod_flow_map_sources.rs"]
 pub(crate) mod map_sources;
 #[path = "mod_flow_map_discovery.rs"]

@@ -218,6 +218,7 @@ function newCity() {
   }
 }
 function newRoute(kind: RouteKind) {
+  if (kind === "shore") return;
   if (draft.value) {
     const next = clone(draft.value);
     const route = appendRoute(next, kind);

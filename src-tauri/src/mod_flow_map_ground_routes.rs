@@ -1335,6 +1335,7 @@ mod tests {
     #[test]
     fn saved_setting_and_preview_share_the_packaged_heights() {
         let mut draft = super::super::map_editor::defaults(523);
+        draft.routes.retain(|r| r.kind != "shore");
         draft.generation.mode = "noise".into();
         draft.generation.noise = Some(sc_map::procedural::NoiseSettings::default());
         draft.routes[0].snap_to_ground = Some(true);

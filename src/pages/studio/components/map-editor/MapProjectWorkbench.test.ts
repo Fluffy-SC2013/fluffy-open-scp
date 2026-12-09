@@ -423,20 +423,23 @@ describe("map project workbench", () => {
         ).request.payload.metadata.author,
       ).toBe("New author");
       await button(wrapper, "地图尺寸").trigger("click");
-      const size = wrapper.findAllComponents(FSelect).find(select => select.props("options").some(option => option.value === "16384"))!;
-      size.vm.$emit("update:modelValue", "16384");
+      const size = wrapper.findAllComponents(FSelect).find(select => select.props("options").some(option => option.value === "8192"))!;
+      expect(size.props("modelValue")).toBe("8192");
+      const sea = wrapper.get(".map-fields input[type=number]");
+      await sea.setValue("-865");
+      await sea.trigger("change");
       await nextTick();
       expect(
         wrapper
           .getComponent({ name: "MapPackageProjectForm" })
-          .props("modelValue").sideMeters,
-      ).toBe(16384);
+          .props("modelValue").seaLevel,
+      ).toBe(-865);
       await button(wrapper, "← 返回场景").trigger("click");
       expect(wrapper.find(".map-sidebar").exists()).toBe(true);
       expect(
         wrapper.findComponent({ name: "MapPackageProjectForm" }).exists(),
       ).toBe(false);
-      expect(wrapper.text()).toContain("16.384 km");
+      expect(wrapper.text()).toContain("8.192 km");
     } finally {
       wrapper.unmount();
     }
@@ -614,13 +617,13 @@ describe("map project workbench", () => {
         expect(sidebar().text()).not.toContain(text);
       // The library offers what can be added; adding lands in the tree, selected.
       await button(wrapper, "组件库").trigger("click");
-      expect(sidebar().findAll(".tile")).toHaveLength(6);
+      expect(sidebar().findAll(".tile")).toHaveLength(5);
+      expect(button(wrapper, "近岸水路")).toBeUndefined();
       for (const label of [
         "新增 CityBox",
         "高速公路",
         "铁路",
         "主航道",
-        "近岸水路",
         "添加算法层",
       ])
         expect(button(wrapper, label)).toBeTruthy();
@@ -640,8 +643,15 @@ describe("map project workbench", () => {
       await button(wrapper, "地图尺寸").trigger("click");
       expect(sidebar().text()).toContain("显示图层");
       expect(sidebar().text()).toContain("航空（机场门户）");
-      expect(sidebar().findAll("[role=switch]")).toHaveLength(6);
-      expect(sidebar().findAll("[role=switch]")).toHaveLength(6);
+      expect(sidebar().findAll("[role=switch]")).toHaveLength(7);
+      const auto = sidebar().get('[aria-label="自动近岸航线"]');
+      await auto.trigger("click");
+      expect(auto.attributes("aria-checked")).toBe("true");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(sidebar().text()).toContain("Automatic nearshore lanes");
+      i18n.global.locale.value = "zh-CN";
+      await nextTick();
       expect(sidebar().find("input[type=checkbox]").exists()).toBe(false);
       // Brush tools live in the brush library only.
       await button(wrapper, "笔刷库").trigger("click");

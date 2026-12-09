@@ -6,7 +6,6 @@ import {
   routeVertexHeight,
   setSeaLevel,
   type MapDraft,
-  type RouteKind,
 } from "./mapProject";
 
 /** The native R2.2 half-coast routes: road and rail at +24 m, boat lanes at +7 m. */
@@ -104,11 +103,10 @@ describe("ship lanes follow the water surface", () => {
   it("starts every new lane empty; the author places each point on its own surface", () => {
     const next = draft();
     const lanes = (
-      ["highway", "road", "rail", "shipping", "shore", "air"] as const
-    ).map((kind) => appendRoute(next, kind as RouteKind));
+      ["highway", "road", "rail", "shipping", "air"] as const
+    ).map((kind) => appendRoute(next, kind));
     // No preset points anywhere: where a lane runs is the author's decision.
     expect(lanes.map((lane) => lane.vertices)).toEqual([
-      [],
       [],
       [],
       [],

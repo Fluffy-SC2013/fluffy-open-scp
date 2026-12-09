@@ -191,7 +191,11 @@ pub(super) fn build_draft(
     compiled.highway = super::map_editor_terrain::highway(&draft)?;
     let resources = super::map_editor_terrain::resources(&draft, &compiled)?;
     routes.sort_by_key(|r| !sc_map::transport::is_highway_entry(r.entry_id));
-    sc_map::shore_junction::join_shore(&mut routes);
+    super::map_shore::append(&draft, &compiled.heights, &mut routes)?;
+    if draft.auto_shore == Some(true) {
+        super::map_shore::split_junctions(&mut routes);
+        super::map_shore::guard_curves(&draft, &compiled.heights, &mut routes);
+    }
     let city = super::map_editor_terrain::connected_city(&draft)?;
     sc_map::native_8k::extend_highways(&mut routes, &city.markers)?;
     let maps: std::collections::BTreeMap<u32, Vec<i32>> = resources

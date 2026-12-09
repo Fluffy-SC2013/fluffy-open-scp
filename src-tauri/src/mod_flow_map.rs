@@ -119,6 +119,7 @@ pub(super) fn validate(
             for (key, path) in paths {
                 inputs.insert(format!("map:native8k:{key}"), file_digest(&path)?);
             }
+            inputs.insert("map:automatic-shore".into(), digest(b"water-right-v1"));
             inputs.insert("map:native8k:contract".into(), digest(sc_map::native_8k::CONTRACT.as_bytes()));
             inputs.insert("map:native8k:runtime".into(), sc_map::native_8k::ACCEPTED_RUNTIME_SHA256.into());
             Ok(())

@@ -61,6 +61,7 @@ export interface MapDraft {
   version: 1;
   /** Air Portal switch (default on); air travel is not authored as a path. */
   air?: boolean;
+  autoShore?: boolean;
   /** Regional ecology / biome preset (default `"temperate"`). */
   biome?: MapBiome;
   sideMeters: number;
@@ -127,11 +128,10 @@ export const brushes: readonly BrushKind[] = [
 ];
 // The native transport the map itself carries. Roads and highways are the same
 // road entry (017A430A); air travel is the Air Portal switch, not a path.
-export const routeKinds: readonly RouteKind[] = [
+export const routeKinds: readonly Exclude<RouteKind, "shore">[] = [
   "highway",
   "rail",
   "shipping",
-  "shore",
 ];
 export const configTabs = [
   { id: "overview", icon: "ListChecks", labelKey: "mapEditor.overview" },
@@ -223,7 +223,7 @@ export function normalizeImportedTerrain(
   return next;
 }
 /** A new lane is empty: every control point is placed by the author on their own terrain. */
-export function appendRoute(draft: MapDraft, kind: RouteKind): MapRoute {
+export function appendRoute(draft: MapDraft, kind: Exclude<RouteKind, "shore">): MapRoute {
   let index = 1;
   while (draft.routes.some((route) => route.id === `route-${index}`)) index++;
   const route: MapRoute = {
