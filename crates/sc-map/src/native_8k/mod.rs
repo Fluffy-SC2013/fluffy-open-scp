@@ -1,12 +1,14 @@
 //! Finalize authored single-city 8K maps after identity isolation.
 mod baseline;
+mod approaches;
+pub use approaches::extend_highways;
 pub mod dataview;
 use dbpf::{OverlayEntry, Package, ResourceId};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
-pub const CONTRACT: &str = "openscp.native-8k/2026-12-09-r3";
+pub const CONTRACT: &str = "openscp.native-8k/2026-12-10-r4";
 pub const SCRIPT_VERSION: u32 = 287_520_926;
 pub const ACCEPTED_MAP_SHA256: &str =
     "408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978";
@@ -128,7 +130,11 @@ pub fn process(
                 let expected = placements(&state, 4096., 4096.)?;
                 let actual: Vec<_> = state.units.iter().filter(|u|u.id==STARTER)
                     .map(|u|(u.position,u.rotation)).collect();
-                if actual.is_empty() || actual != expected {
+                if actual.is_empty() || actual != expected || actual.iter().any(|(p, r)| {
+                    [-80., 80.].iter().any(|d| {
+                        (p[0] + d * r[0]).abs() <= 4096. && (p[1] + d * r[1]).abs() <= 4096.
+                    })
+                }) {
                     return Err("Missing or misplaced regional highway traffic starter".into());
                 }
                 highway_traffic_starters += actual.len();

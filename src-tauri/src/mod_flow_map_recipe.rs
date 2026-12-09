@@ -217,6 +217,9 @@ pub(super) fn build_draft(
     routes.sort_by_key(|r| !sc_map::transport::is_highway_entry(r.entry_id));
     sc_map::shore_junction::join_shore(&mut routes);
     let city = super::map_editor_terrain::connected_city(&draft)?;
+    if city.plot_meters == 4096. && city.plot_meters_height == 4096. {
+        sc_map::native_8k::extend_highways(&mut routes, &city.markers)?;
+    }
     let maps: std::collections::BTreeMap<u32, Vec<i32>> = resources
         .into_iter()
         .map(|(kind, values)| (resource_map_id(kind), values))

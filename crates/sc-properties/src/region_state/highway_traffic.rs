@@ -1,6 +1,6 @@
 //! Stock highway traffic starter. The parent lies on the road. On the first ticks
 //! rules 15A83166 / BA84F7FC create A9C0518D and 0BAE5713 at local X = +/-80 m.
-//! Keep both children inside the playable box and the parent clear of the market marker.
+//! Retail through-traffic pairs sit beyond the playable box on connected highway ends.
 use super::{RegionState, StateCurve};
 
 pub const STARTER: u32 = 0xe5b99030;
@@ -55,6 +55,26 @@ pub fn placements(
     }
     let mut starts = Vec::new();
     for marker in &markers {
+        // A separately authored exterior path shares its inner vertex with the
+        // city highway. Match there, not by proximity to another exit's tip.
+        let mut exterior = roads.iter().filter(|road| {
+            let [a, _, _, d] = road.controls;
+            road.entry_id == 0x017a430a && distance(a, *marker) <= OFFSET + 0.01
+                && incidence[&key(a)].len() == 2 && incidence[&key(d)].len() == 1
+                && (d[0].abs() > half || d[1].abs() > height)
+        });
+        if let Some(road) = exterior.next() {
+            let (p, [x, y, _]) = sample(road, 1.).ok_or("Invalid external highway tangent")?;
+            if exterior.next().is_some() || starts.iter().any(|(m, _)| distance(*m, p) < 2. * OFFSET)
+                || [-OFFSET, OFFSET].iter().any(|d| {
+                    (p[0] + d * y).abs() <= half && (p[1] - d * x).abs() <= height
+                })
+            {
+                return Err("Ambiguous or clipped exterior highway traffic pair".into());
+            }
+            starts.push((p, [y, -x, 0., x, y, 0., 0., 0., 1.]));
+            continue;
+        }
         let (mut idx, mut reverse) = incidence
             .values()
             .filter(|v| v.len() == 1)
@@ -173,6 +193,25 @@ mod tests {
                 ],
             }],
         }
+    }
+    #[test]
+    fn highway_traffic_uses_connected_exterior_tips_and_rejects_clipped_pairs() {
+        let mut state = straight();
+        for sign in [-1., 1.] {
+            state.curves.push(StateCurve {
+                entry_id: 0x017a430a,
+                path: 1,
+                controls: [4096., 4256., 4448., 4608.].map(|x| [sign * x, 0., -800.]),
+            });
+        }
+        let p = placements(&state, 4096., 4096.).unwrap();
+        assert_eq!(p.len(), 2);
+        for ((xyz, r), sign) in p.iter().zip([-1., 1.]) {
+            assert_eq!(xyz[0], sign * 4608.);
+            assert_eq!(r[3], sign);
+        }
+        state.curves[1].controls[3] = [-4097., 512., -800.];
+        assert!(placements(&state, 4096., 4096.).is_err());
     }
     #[test]
     fn highway_traffic_faces_both_exits_across_reversed_geometry() {

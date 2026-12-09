@@ -1,6 +1,6 @@
 # Native 8K build processor
 
-Contract `openscp.native-8k/2026-12-09-r3`
+Contract `openscp.native-8k/2026-12-10-r4`
 
 Saved editor projects with one 8192 × 8192 city run through
 `src-tauri/src/mod_flow_native_8k.rs` after map identity isolation. The build
@@ -29,6 +29,13 @@ have none. The editor places one per marked highway exit on the decoded spline.
 Rules 15A83166 and BA84F7FC spawn A9C0518D and 0BAE5713. The generator replaces
 itself during simulation. Inspect the reciprocal pair in a played city with
 `python -B probes/runtime/inspect_city_traffic.py <city.egb>`.
+
+In Confluence site 1030 the west starter lies at x = -1535.05 m with a
+-1024 m city boundary. Both pairs are outside the city at tick 20. The r4
+candidate continues each marked highway by 512 m along its exit direction
+in both path tables. Only the new outer path carries the starter at its tip.
+Reject a build if either spawned unit would lie inside the city. Verify
+immediate ambient traffic in a new empty city before accepting this candidate.
 
 Record market deliveries, industrial freight and worker flows separately.
 A pair is evidence of initialization only. A road connection counter does not
