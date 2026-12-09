@@ -1,9 +1,29 @@
 'use strict';
 
 // Classify executable instructions even if the driver drops CTAB and DBUG.
+// Fingerprints of executable words only, common to all four retail tiers.
+function roadPass(words) {
+    let i = 1;
+    while ((words[i] & 65535) === 65534) i += 1 + (words[i] >>> 16);
+    if (words[words.length - 1] !== 65535) return null;
+    const count = words.length - i;
+    if (![30, 143, 133, 181, 46].includes(count)) return null;
+    let hash = 2166136261;
+    for (; i < words.length; i++) hash = Math.imul(hash ^ words[i], 16777619) >>> 0;
+    switch (hash) {
+        case 0x4b06b3a6: return 'height-copy-stock';
+        case 0x2f8f6e3d: return 'height-copy-4tap';
+        case 0x5d840ef4: case 0xc7ee48f3: case 0x4e2e6ccd: case 0x463ce2b7:
+            return 'road-mask-' + hash.toString(16);
+        default: return null;
+    }
+}
+
 function classify(words) {
     let uv = false, clip = false, patched = false;
     if (words[0] !== 0xffff0300) return null;
+    const road = roadPass(words);
+    if (road) return road;
     for (let i = 1; i < words.length;) {
         const op = words[i];
         if (op === 65535) return uv && clip ? (patched ? 'r1' : 'stock') : null;
@@ -39,13 +59,15 @@ function observe() {
     const active = new Map();
     const reported = new Set();
     function sample(device, variant) {
+        const road = variant.startsWith('road-') || variant.startsWith('height-');
+        const sampler = road ? 14 : 6;
         const constants = Memory.alloc(16);
         const texture = Memory.alloc(Process.pointerSize);
         const desc = Memory.alloc(32);
-        const hr = method(device, 110, 'uint', 'pointer', 'uint')(device, 10, constants, 1);
+        const hr = method(device, 110, 'uint', 'pointer', 'uint')(device, road ? 0 : 10, constants, 1);
         const c10 = hr < 0 ? null : Array.from(new Float32Array(constants.readByteArray(16)));
         let size = null;
-        if (method(device, 64, 'uint', 'pointer')(device, 6, texture) >= 0) {
+        if (method(device, 64, 'uint', 'pointer')(device, sampler, texture) >= 0) {
             const tex = texture.readPointer();
             if (!tex.isNull()) {
                 try {
@@ -56,7 +78,14 @@ function observe() {
                 } finally { method(tex, 2)(tex); }
             }
         }
-        const event = {event: 'draw', variant, c10, size};
+        const event = {event: 'draw', variant, size};
+        if (road) {
+            if (variant.startsWith('road-')) event.c0 = c10;
+            const state = Memory.alloc(4);
+            const getState = method(device, 68, 'uint', 'uint', 'pointer');
+            event.s14Filters = [5, 6, 7].map(key =>
+                getState(device, sampler, key, state) < 0 ? null : state.readU32());
+        } else event.c10 = c10;
         const key = JSON.stringify(event);
         if (!reported.has(key)) {
             reported.add(key);
