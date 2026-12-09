@@ -23,9 +23,10 @@ int main(int argc,char** argv) {
         auto length=input.tellg();check(length>0&&length<=0x1000000,"capture fixture unavailable");
         input.seekg(0);input.read(reinterpret_cast<char*>(base),length);check(input.good(),"truncated capture fixture");
         prepare(base);
+        auto faceSite=faceArguments();
         auto roadSite = roadFallbackSite();
         const auto stockVector = word(roadSite+1);
-        check(patches.size()==19,"expected complete hook transaction");
+        check(patches.size()==21,"expected complete hook transaction");
         void* realTraffic=trafficOriginal;
         trafficOriginal=reinterpret_cast<void*>(mockTraffic);
         Byte sinkInfo[24]={},pool[136]={};
@@ -55,6 +56,32 @@ int main(int argc,char** argv) {
         for(size_t i=0;i+1<patches.size();i++)check(!memcmp(patches[i].site,patches[i].before.data(),patches[i].before.size()),"partial hook installation on failure");
         patches.back().site[0]^=1;
         check(install(),"mock process hook transaction failed");
+        // Execute the patched argument setup, returning the actual first
+        // argument instead of invoking the captured game allocator.
+        Byte mockReturn[]={0x58,0x83,0xc4,0x04,0x5f,0xc3};
+        memcpy(faceSite+7,mockReturn,sizeof(mockReturn));
+        auto entry=base+0xf00100;
+        Bytes enter={0x57,0x8b,0xf9}; // preserve edi, pass ground from ecx
+        branch(enter,entry,faceSite);
+        memcpy(entry,enter.data(),enter.size());
+        auto face=reinterpret_cast<unsigned(__fastcall*)(Byte*)>(entry);
+        Bytes gfx(0x27a24);
+        Byte ground[0x48]={};
+        terrain=gfx.data();
+        environment=0xd818b3a4;
+        memcpy(gfx.data()+0x27a20,&environment,4);
+        memcpy(ground+0x38,&terrain,4);
+        for (LONG enabled : {0L,1L,0L}) {
+            active=enabled;
+            check(face(ground)==(enabled ? 512u : 256u),"wrong terrain face");
+            gfx[0x27a20]^=1;
+            check(face(ground)==256,"foreign environment resized");
+            gfx[0x27a20]^=1;
+            ground[0x38]^=1;
+            check(face(ground)==256,"foreign ground resized");
+            ground[0x38]^=1;
+        }
+        terrain=nullptr;
         // Return directly after the fallback MOV in the synthetic image.
         const Byte saved = roadSite[5];
         roadSite[5] = 0xc3;

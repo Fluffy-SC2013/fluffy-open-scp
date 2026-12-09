@@ -188,3 +188,15 @@ it cannot be substituted directly. The origin of the remaining steps and the
 contour regression still require verification. The observer records the shader
 requested at SetPixelShader entry, not necessarily the one bound after the hook.
 Evidence: tmp/road-steps-20261209/{live.jsonl,crash.txt}.
+
+## Road grid candidate, 2026-12-09
+
+The user confirmed highway pits disappeared on bc25a3ad, with shoreline and
+foothill steps unchanged. All four slot 730 routes logged. Preserve this
+baseline separately from the contour-only baseline.
+The captured ground allocator pushes 256 at 0xBF7BCB. UpdatePhysicsMap divides
+face by eco side and control width by face. The new conditional 512 argument
+matches the prior San Diego allocation and the observed 512 control texture.
+The native log records the actual allocation and the first update ratios.
+The physical grid is distinct from the GPU height target. Visual improvement
+and the live controlMap4Cpu dimensions require in-game verification.
