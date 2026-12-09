@@ -6,7 +6,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
-pub const CONTRACT: &str = "openscp.native-8k/2026-12-09-r2";
+pub const CONTRACT: &str = "openscp.native-8k/2026-12-09-r3";
+pub const SCRIPT_VERSION: u32 = 287_520_926;
 pub const ACCEPTED_MAP_SHA256: &str =
     "408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978";
 pub const ACCEPTED_RUNTIME_SHA256: &str =
@@ -24,6 +25,7 @@ pub struct Receipt {
     pub preserved_resource_count: usize,
     pub contour_variants: usize,
     pub highway_traffic_starters: usize,
+    pub script_version: u32,
     pub confirmed_baseline: Vec<&'static str>,
     pub pending_game_acceptance: Vec<&'static str>,
 }
@@ -92,6 +94,9 @@ pub fn process(
                 instance: k.instance,
             };
             let raw = unpack(&read(source, id)?)?;
+            if raw.get(8..12) != Some(SCRIPT_VERSION.to_be_bytes().as_slice()) {
+                return Err("Expected retail offline city script version 287520926".into());
+            }
             let state = sc_properties::region_state::read_state(&raw)?;
             if state.maps.is_empty()
                 || state
@@ -273,12 +278,13 @@ pub fn process(
         preserved_resource_count: preserved,
         contour_variants: 16,
         highway_traffic_starters,
+        script_version: SCRIPT_VERSION,
         confirmed_baseline: vec![
             "central duplicate terrain removed",
             "building placement and ground rendering",
             "RCI zone drawing",
             "train spawning",
-            "regional connection",
+            "regional connection indicator",
             "wind coverage",
         ],
         pending_game_acceptance: vec![

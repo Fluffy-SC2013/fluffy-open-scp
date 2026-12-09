@@ -265,6 +265,9 @@ pub(super) fn build_draft(
         &labels.try_into().map_err(|_| "Invalid map label count")?,
     )?;
     let mut built = built;
+    if city.plot_meters == 4096. && city.plot_meters_height == 4096. {
+        built.map = sc_map::half_coast::bind_offline_city_rules(&built.map)?;
+    }
     let biome = sc_map::authored_environment::Biome::parse(&draft.biome)?;
     built.map=sc_map::half_coast::authored_region_highways_smooth(&built.map,&routes)?;
     built.map=sc_map::authored_environment::sea_level(&built.map,draft.sea_level as f32)?;

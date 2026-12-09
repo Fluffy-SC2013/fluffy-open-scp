@@ -1,10 +1,10 @@
 # Native 8K build processor
 
-Contract `openscp.native-8k/2026-12-09-r2`
+Contract `openscp.native-8k/2026-12-09-r3`
 
 Saved editor projects with one 8192 × 8192 city run through
 `src-tauri/src/mod_flow_native_8k.rs` after map identity isolation. The build
-tracks the matching stock `SimCity-Scripts_257365692.package` as an input.
+tracks the matching stock `SimCity-Scripts_287520926.package` as an input.
 The processor checks its internal version against the city bootstrap, preserves
 the authored state and records the output and runtime digests in `build.json`.
 
@@ -21,13 +21,32 @@ It requests 1024-square height and normal targets while retaining 512-square
 physics and control grids. Road appearance improved in the Lanzhou playtest.
 Longer gameplay evaluation is ongoing. Earlier trials below are historical.
 
+## Highway and market verification
+
+The new-city recipe restores Cape Trinity starter E5B99030. Of the 120 retail
+city bootstraps with trade controllers, 114 have two, four have four and two
+have none. The editor places one per marked highway exit on the decoded spline.
+Rules 15A83166 and BA84F7FC spawn A9C0518D and 0BAE5713. The generator replaces
+itself during simulation. Inspect the reciprocal pair in a played city with
+`python -B probes/runtime/inspect_city_traffic.py <city.egb>`.
+
+Record market deliveries, industrial freight and worker flows separately.
+A pair is evidence of initialization only. A road connection counter does not
+establish deliveries. A single playable box has no claimed neighbor supplying
+workers or jobs. The donor trade target 1027 is still unresolved in single-city
+projects. Do not redirect it to the local city or manufacture partner balances.
+
+Only new editor builds select offline script revision 287520926 before isolation.
+Test with a disposable new city. Old saves carry a different version and unit
+table. These changes do not migrate them.
+
 ## Frozen boundary
 
 The accepted map is SHA-256
 `408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978`.
 User feedback confirmed removal of central duplicate terrain, building placement
-and ground rendering, RCI zone drawing, natural road/train traffic and regional
-connection. Wind coverage is retained. This does not claim that every road height,
+and ground rendering, RCI zone drawing, train spawning and the regional
+connection indicator. Wind coverage is retained. This does not claim that every road height,
 building operation or RCI growth case has passed.
 
 The processor fails closed unless:

@@ -37,6 +37,21 @@ fn native_8k_builds_both_samples_and_rejects_regressions() {
             sc_map::native_8k::process(&package, &scripts, &game, &app, &runtime, namespace)
                 .unwrap();
         assert_eq!(build.receipt.contour_variants, 16);
+        assert_eq!(build.receipt.script_version, 287520926);
+        assert_eq!(
+            build.receipt.highway_traffic_starters,
+            if name == "lz" { 2 } else { 4 }
+        );
+        let rows = dbpf::memory::entries(&build.map).unwrap();
+        let rules = rows
+            .iter()
+            .find(|r| r.id.type_id == 0x08068aeb && r.id.group == 0x40800200)
+            .unwrap();
+        use sha2::{Digest, Sha256};
+        assert_eq!(
+            format!("{:x}", Sha256::digest(&rules.data)),
+            "a388e3c15080a4721e7d0047da180f6ee9f38292060c67892fa34b952564c381"
+        );
         assert_eq!(build.shared_runtime, runtime);
         fs::write(out.join(format!("{name}.package")), &build.map).unwrap();
         fs::write(

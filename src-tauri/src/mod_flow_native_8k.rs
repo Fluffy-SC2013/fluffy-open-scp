@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) fn scripts_path(config: &Value) -> Result<PathBuf, String> {
     let paths = input_paths(config)?;
-    let relative = "SimCityUserData/EcoGame/SimCity-Scripts_257365692.package";
+    let relative = "SimCityUserData/EcoGame/SimCity-Scripts_287520926.package";
     let data = paths["game"]
         .parent()
         .ok_or("Missing game source directory")?;

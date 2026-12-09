@@ -39,6 +39,7 @@ fn sample(name: &str) {
     assert_eq!(ledger["native8k"]["runtimeSha256"], sc_map::native_8k::ACCEPTED_RUNTIME_SHA256);
     assert_eq!(ledger["native8k"]["contourVariants"], 16);
     assert_eq!(ledger["native8k"]["highwayTrafficStarters"], if name == "lz" {2} else {4});
+    assert_eq!(ledger["native8k"]["scriptVersion"], 287520926);
     let exe = run.join("host/SimCity/SimCity.exe");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     let mut hashes = vec![];
