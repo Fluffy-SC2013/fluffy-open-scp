@@ -121,3 +121,15 @@ DLL 3e1667b40127fcef7b9651bc17e931fff359cbaa683f4a1475f409fbb95aeaca
 was deployed with EXE and 23 packages unchanged. Cold-start acceptance remains
 pending. Keep the processor's accepted DLL pin frozen until confirmed.
 Evidence is under tmp/stats-20261209/ (live.jsonl, trial.jsonl, deployment.json).
+
+## Statistical overlay acceptance — 2026-12-09
+
+The user confirmed the native 8K statistical overlay issue is resolved.
+The installed files matched the delivery artifacts by SHA-256.
+
+- Lanzhou map 9fc16b9e89e71d320f6b5ff5d7cff8463740c00ce715735f585e68118adf43f4
+- Shared runtime 3e1667b40127fcef7b9651bc17e931fff359cbaa683f4a1475f409fbb95aeaca
+
+This supersedes the pending contour status above. The processor now pins this
+runtime. Keep the original terrain and traffic reference unchanged. Road issues
+remain open and are outside this acceptance.

@@ -12,7 +12,7 @@ pub const CONTRACT: &str = "openscp.native-8k/2026-12-09-r1";
 pub const ACCEPTED_MAP_SHA256: &str =
     "408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978";
 pub const ACCEPTED_RUNTIME_SHA256: &str =
-    "31de975adfe087f39a825d88bd5a7756efa453ab94298493a7a6e69e8d134a48";
+    "3e1667b40127fcef7b9651bc17e931fff359cbaa683f4a1475f409fbb95aeaca";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
