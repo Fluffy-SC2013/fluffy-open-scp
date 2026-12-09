@@ -200,3 +200,14 @@ matches the prior San Diego allocation and the observed 512 control texture.
 The native log records the actual allocation and the first update ratios.
 The physical grid is distinct from the GPU height target. Visual improvement
 and the live controlMap4Cpu dimensions require in-game verification.
+
+## GPU height and normal targets — 2026-12-09
+
+783cb65e logged physics=512 eco=512 control=512, both strides 1. The user
+still observed shoreline steps. The captured retail cTerrainHeightMap::Init
+has independent 256 arguments at 0xC08946 and 0xC0899E (development reference
+SC/cTerrainHeightMap/Init.c lines 114 and 136). Both call the same texture
+factory. The candidate requests 1024 for both only on the selected terrain.
+Each request logs separately. This does not raise the shared 512 control
+target, or change the physics face. Effective resolution and shoreline visuals
+remain unverified. Deployment receipt in tmp/road-resolution-20261209/.

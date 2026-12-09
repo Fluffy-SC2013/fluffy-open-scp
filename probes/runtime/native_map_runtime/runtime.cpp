@@ -204,6 +204,7 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 #include "traffic_observation.h"
 #include "road_flattening.h"
 #include "ground_face.h"
+#include "terrain_surface_size.h"
 
 static void prepare(Byte* capturedImage=nullptr) {
     image=capturedImage?capturedImage:reinterpret_cast<Byte*>(GetModuleHandleW(nullptr));
@@ -264,6 +265,7 @@ static void prepare(Byte* capturedImage=nullptr) {
     prepareTrafficObservation();
     prepareRoadFlattening();
     prepareGroundFace();
+    prepareSurfacePair();
     DWORD old;
     if(!VirtualProtect(codeMemory,65536,PAGE_EXECUTE_READ,&old))throw std::runtime_error("cannot protect private code");
     FlushInstructionCache(GetCurrentProcess(),codeMemory,codeUsed);
@@ -308,7 +310,7 @@ static bool install() {
 }
 extern "C" bool contourEnabled = false;
 static void prepareAndInstall() {
-    try {prepare();contourEnabled = install();log(contourEnabled?"runtime: installed 21 hooks; disk EXE unchanged":"runtime: installation deferred (thread or memory check failed)");}
+    try {prepare();contourEnabled = install();log(contourEnabled?"runtime: installed 23 hooks; disk EXE unchanged":"runtime: installation deferred (thread or memory check failed)");}
     catch(const std::exception& error){log(error.what());log("runtime: disabled; no hooks installed");}
 }
 static void guardedInstall() {

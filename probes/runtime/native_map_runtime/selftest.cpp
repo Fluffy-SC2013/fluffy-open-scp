@@ -24,9 +24,10 @@ int main(int argc,char** argv) {
         input.seekg(0);input.read(reinterpret_cast<char*>(base),length);check(input.good(),"truncated capture fixture");
         prepare(base);
         auto faceSite=faceArguments();
+        Byte* paired[]={heightArgument(),normalArgument()};
         auto roadSite = roadFallbackSite();
         const auto stockVector = word(roadSite+1);
-        check(patches.size()==21,"expected complete hook transaction");
+        check(patches.size()==23,"expected complete hook transaction");
         void* realTraffic=trafficOriginal;
         trafficOriginal=reinterpret_cast<void*>(mockTraffic);
         Byte sinkInfo[24]={},pool[136]={};
@@ -80,6 +81,30 @@ int main(int argc,char** argv) {
             ground[0x38]^=1;
             check(face(ground)==256,"foreign ground resized");
             ground[0x38]^=1;
+        }
+        Byte surface[0x70]={};
+        memcpy(surface+0x28,&terrain,4);
+        for (auto site : paired) {
+            // Return the actual size pushed by the patched site instead of
+            // passing a fake texture key into the captured renderer.
+            Byte finish[]={0x58,0x5e,0xc3};
+            memcpy(site+5,finish,sizeof(finish));
+            auto invokeSite=base+(site==paired[0] ? 0xf00200 : 0xf00300);
+            Bytes start={0x56,0x8b,0xf1};
+            branch(start,invokeSite,site);
+            memcpy(invokeSite,start.data(),start.size());
+            FlushInstructionCache(GetCurrentProcess(),nullptr,0);
+            auto side=reinterpret_cast<unsigned(__fastcall*)(Byte*)>(invokeSite);
+            for (LONG enabled : {0L,1L,0L,1L,0L}) {
+                active=enabled;
+                check(side(surface)==(enabled ? 1024u : 256u),"height/normal side mismatch");
+                gfx[0x27a20]^=1;
+                check(side(surface)==256,"foreign environment texture resized");
+                gfx[0x27a20]^=1;
+                surface[0x28]^=1;
+                check(side(surface)==256,"foreign surface texture resized");
+                surface[0x28]^=1;
+            }
         }
         terrain=nullptr;
         // Return directly after the fallback MOV in the synthetic image.
