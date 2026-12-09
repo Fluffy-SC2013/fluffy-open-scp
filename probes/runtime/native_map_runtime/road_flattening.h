@@ -5,9 +5,18 @@ alignas(16) static const float roadVectors[][4] = {
 };
 static const float* __fastcall selectRoadVector(const float* value) {
     if (!authoredMapActive()) return value;
-    if (!value) return roadVectors[0];
+    static volatile LONG seen;
+    if (!value) {
+        if (!(InterlockedOr(&seen,8)&8)) log("road: 8K default slot 730");
+        return roadVectors[0];
+    }
     if (value[1]!=0.f || value[2]!=1.f/2048.f || value[3]!=0.5f) return value;
-    for (const auto& row : roadVectors) if (row[0]==value[0]) return row;
+    for (const auto& row : roadVectors) if (row[0]==value[0]) {
+        const LONG bit = static_cast<LONG>(row[0]);
+        if (!(InterlockedOr(&seen,bit)&bit))
+            log(bit==1 ? "road: 8K explicit x1" : bit==2 ? "road: 8K explicit x2" : "road: 8K explicit x4");
+        return row;
+    }
     return value;
 }
 static Byte* roadFallbackSite() {
