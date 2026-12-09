@@ -6,6 +6,9 @@
 #include <io.h>
 #include <vector>
 
+static bool selected;
+extern "C" bool authoredMapActive() { return selected; }
+
 int main() {
     _setmode(_fileno(stdin), _O_BINARY);
     auto factory = Direct3DCreate9(D3D_SDK_VERSION);
@@ -29,14 +32,24 @@ int main() {
         if (contour::rewrite(after.data(), scratch)) return 5;
         IDirect3DPixelShader9* shader = nullptr;
         if (FAILED(device->CreatePixelShader(before.data(), &shader))) return 6;
-        UINT size = sizeof(scratch);
-        if (FAILED(shader->GetFunction(scratch, &size)) || size != after.size()*4 ||
-            memcmp(scratch, after.data(), size)) return 7;
+        for (bool enabled : {false, true, false, true, false}) {
+            selected = enabled;
+            if (FAILED(device->SetPixelShader(shader))) return 9;
+            IDirect3DPixelShader9* bound = nullptr;
+            if (FAILED(device->GetPixelShader(&bound)) || !bound) return 10;
+            if (!enabled && bound != shader) return 11;
+            const auto& expected = enabled ? after : before;
+            std::vector<DWORD> actual(expected.size());
+            UINT size = UINT(actual.size()*4);
+            if (FAILED(bound->GetFunction(actual.data(), &size)) || actual != expected) return 7;
+            bound->Release();
+        }
+        device->SetPixelShader(nullptr);
         shader->Release();
         before[before.size()-2] ^= 1;
         if (contour::rewrite(before.data(), scratch)) return 8;
     }
     device->Release();
     factory->Release();
-    puts("PASS: 16 native D3D9 shader creations match Rust output, altered and repeated inputs rejected");
+    puts("PASS: 16 D3D9 variants switched stock/8K/stock with exact bytecode, altered and repeated inputs rejected");
 }

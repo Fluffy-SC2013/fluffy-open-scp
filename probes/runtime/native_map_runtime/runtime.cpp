@@ -15,6 +15,7 @@ using Bytes = std::vector<Byte>;
 static HMODULE selfModule;
 static wchar_t configuration[MAX_PATH], logPath[MAX_PATH];
 static volatile LONG active;
+extern "C" bool authoredMapActive() { return InterlockedCompareExchange(&active,0,0)==1; }
 static uint32_t environment;
 static void* terrain;
 static void* owner;

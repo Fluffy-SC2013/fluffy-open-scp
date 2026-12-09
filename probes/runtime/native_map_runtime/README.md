@@ -157,3 +157,13 @@ environment. Renderer overrides still bypass it. No simulation, curve, height
 payload or contour changes. The synthetic-image test executes the fallback
 through stock → 8K → stock. In-game groove and contour checks remain pending.
 Evidence: tmp/road-groove-20261209/slot.txt and hits.txt.
+
+## Map isolation — 2026-12-09
+
+The proxy loads for the process. The INI must select width 8192 and an explicit
+environment. Road slot 730 and contour binding use the same terrain activation
+flag. Shader creation preserves the game-owned object even when the shader is
+created before the first city. On each SetPixelShader, only the active authored
+environment receives the corrected contour. Stock binds use the original object.
+The D3D9 smoke test checks object identity and executable bytes across repeated
+stock/8K switches for all 16 variants. In-game switching still needs confirmation.
