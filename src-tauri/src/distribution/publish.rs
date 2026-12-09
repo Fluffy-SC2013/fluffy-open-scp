@@ -2,9 +2,10 @@ use super::*;
 use scmod::{ArtifactSource, Limits, Manifest, OperationContext, Sha256Digest};
 use std::io::{Read, Write};
 
-struct Source(std::collections::BTreeMap<String, PathBuf>);
+struct Source(std::collections::BTreeMap<String, PathBuf>, std::collections::BTreeMap<String, Vec<u8>>);
 impl ArtifactSource for Source {
     fn open(&mut self, path: &str) -> scmod::Result<Box<dyn Read + '_>> {
+        if let Some(bytes) = self.1.get(path) { return Ok(Box::new(std::io::Cursor::new(bytes))); }
         let input = self
             .0
             .get(path)
@@ -63,7 +64,23 @@ fn publish(
         // Dimensions describe package data; they do not prove an executable patch is required.
         spec["extensions"]["org.openscp.map-dimensions"] = json!(map_cities);
     }
+    let mut embedded = std::collections::BTreeMap::new();
     if kind == "map" {
+        if let Some(ini) = sc_map::native_8k::descriptor(&map_cities).map_err(error)? {
+            let dll = "payload/runtime/d3d9.dll";
+            let config = "payload/runtime/OpenSCP-map-runtime.ini";
+            for (path, bytes) in [(dll, sc_map::native_8k::RUNTIME), (config, ini.as_bytes())] {
+                spec["files"].as_array_mut().unwrap().push(json!({
+                    "path":path, "sha256":Sha256Digest::of(bytes), "size":bytes.len(),
+                    "kind":"opaque", "role":"bundled-runtime", "target":"none"
+                }));
+                embedded.insert(path.to_owned(), bytes.to_vec());
+            }
+            spec["extensions"]["org.openscp.native-8k"] = json!({
+                "contract":sc_map::native_8k::CONTRACT, "environment":map_cities[0].environment,
+                "dll":dll, "config":config, "directory":"SimCity"
+            });
+        }
         let input = artifacts
             .package
             .as_ref()
@@ -94,7 +111,7 @@ fn publish(
         let (mut target, report) = scmod::write(
             target,
             &manifest,
-            &mut Source(artifacts.sources),
+            &mut Source(artifacts.sources, embedded),
             &Limits::default(),
             &OperationContext::default(),
         )

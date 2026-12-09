@@ -15,6 +15,8 @@ mod asset_inputs;
 pub(crate) mod map_project;
 #[path = "mod_flow_map_recipe.rs"]
 mod map_recipe;
+#[path = "mod_flow_native_8k.rs"]
+mod map_8k;
 #[path = "mod_flow_map_editor.rs"]
 mod map_editor;
 #[path = "mod_flow_map_editor_generation.rs"]
@@ -1049,6 +1051,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
     let mut entries = vec![];
     let source = im.schemas.iter().find(|s| s.kind == "map-source");
     let mut recipe_ui = Vec::new();
+    let mut native_8k = None;
     for id in &im.order {
         let s = im
             .schemas
@@ -1062,7 +1065,10 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
                 } else {
                     map_recipe::build(s)?
                 };
-                let built=map_recipe::project_identity(s,&state.manifest,built)?;
+                let mut built=map_recipe::project_identity(s,&state.manifest,built)?;
+                if state.manifest.get("map_editor").is_some() {
+                    native_8k = map_8k::finalize(root, s, &state.manifest, &mut built)?;
+                }
                 entries.extend(dbpf::memory::entries(&built.map).map_err(|e|e.to_string())?);
                 recipe_ui = built.ui;
             }
@@ -1247,7 +1253,13 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
         shared_ui.push(json!({"path":name,"sha256":digest(&resource.data),"tgi":format!("{:08X}:{:08X}:{:08X}",resource.id.type_id,resource.id.group,resource.id.instance)}));
     }
     let map_runtime=sc_map::runtime_contract::inspect(&check)?;
-    let record = json!({"im":im,"map_runtime":map_runtime,"shared_ui":shared_ui,"artifact":relative,"sha256":hash,"resources":entries.iter().map(|e|format!("{:08X}:{:08X}:{:08X}",e.id.type_id,e.id.group,e.id.instance)).collect::<Vec<_>>()});
+    let mut record = json!({"im":im,"map_runtime":map_runtime,"shared_ui":shared_ui,"artifact":relative,"sha256":hash,"resources":entries.iter().map(|e|format!("{:08X}:{:08X}:{:08X}",e.id.type_id,e.id.group,e.id.instance)).collect::<Vec<_>>()});
+    if let Some(receipt) = native_8k {
+        if receipt.map_sha256 != hash || receipt.cities != map_runtime {
+            return Err("Native 8K output differs from processor receipt".into());
+        }
+        record["native8k"] = json!(receipt);
+    }
     save_json(
         root,
         &format!("build/{}/build.json", &hash[..16]),

@@ -58,15 +58,10 @@ fn native_8k_builds_both_samples_and_rejects_regressions() {
                 );
             }
         }
-        assert!(sc_map::native_8k::process(
-            &package,
-            &scripts,
-            &game,
-            &app,
-            b"other DLL",
-            namespace
-        )
-        .is_err());
+        assert!(
+            sc_map::native_8k::process(&package, &scripts, &game, &app, b"other DLL", namespace)
+                .is_err()
+        );
         assert!(
             sc_map::native_8k::process(&package, &game, &game, &app, &runtime, namespace).is_err(),
             "missing original rules rejected"
@@ -82,15 +77,43 @@ fn native_8k_builds_both_samples_and_rejects_regressions() {
             .collect();
         let broken = out.join(format!("{name}-missing-surface.package"));
         fs::write(&broken, sc_map::half_coast::write_overlay(&rows).unwrap()).unwrap();
-        assert!(sc_map::native_8k::process(
-            &Package::open(broken).unwrap(),
-            &scripts,
-            &game,
-            &app,
-            &runtime,
-            namespace
-        )
-        .is_err());
-        println!("{name}: {} resources preserved; compiled rules/state/runtime frozen; 16 contour variants",build.receipt.preserved_resource_count);
+        assert!(
+            sc_map::native_8k::process(
+                &Package::open(broken).unwrap(),
+                &scripts,
+                &game,
+                &app,
+                &runtime,
+                namespace
+            )
+            .is_err()
+        );
+        println!(
+            "{name}: {} resources preserved; compiled rules/state/runtime frozen; 16 contour variants",
+            build.receipt.preserved_resource_count
+        );
     }
+}
+
+#[test]
+fn descriptor_only_targets_one_valid_8k_environment() {
+    use sc_map::{native_8k::descriptor, runtime_contract::City};
+    let city = |environment, width, height| City {
+        environment,
+        width,
+        height,
+    };
+    for size in [2048, 4096, 16384] {
+        assert_eq!(descriptor(&[city(1, size, size)]).unwrap(), None);
+    }
+    assert_eq!(descriptor(&[]).unwrap(), None);
+    assert_eq!(descriptor(&[city(1, 8192, 4096)]).unwrap(), None);
+    assert!(descriptor(&[city(0, 8192, 8192)]).is_err());
+    assert!(descriptor(&[city(1, 8192, 8192), city(2, 8192, 8192)]).is_err());
+    assert_eq!(
+        descriptor(&[city(0xf0123456, 8192, 8192)])
+            .unwrap()
+            .unwrap(),
+        "[map]\r\nenvironment=0xf0123456\r\nwidth=8192\r\n"
+    );
 }

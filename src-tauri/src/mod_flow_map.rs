@@ -110,6 +110,17 @@ pub(super) fn validate(
         diagnostics.push(Diagnostic {node:None,code:"map_registry".into(),detail:"Map package registry differs from saved schema revisions; save the map project again".into()});
         return inputs;
     }
+    if let Some(recipe) = schemas.iter().find(|s| s.kind == "map-recipe") {
+        let scripts = super::map_8k::enabled(root, manifest).and_then(|enabled| {
+            if !enabled { return Ok(None); }
+            file_digest(&super::map_8k::scripts_path(&recipe.config)?).map(Some)
+        });
+        match scripts {
+            Ok(Some(hash)) => { inputs.insert("map:native8k:scripts".into(), hash); }
+            Ok(None) => {}
+            Err(detail) => diagnostics.push(Diagnostic { node: Some(recipe.id.clone()), code: "map_dependency".into(), detail }),
+        }
+    }
     for dep in deps.as_array().unwrap() {
         let node = dep["node"].as_str().unwrap();
         let kind = dep["kind"].as_str().unwrap();

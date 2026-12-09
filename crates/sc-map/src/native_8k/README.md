@@ -1,11 +1,25 @@
-# Native 8K experimental processor
+# Native 8K build processor
 
-Contract: `openscp.native-8k/2026-12-09-r1`.
+Contract `openscp.native-8k/2026-12-09-r2`
 
-`process` is a standalone finalization processor for an authored native package,
-before `native_scripts::isolate`. It is **not registered with the editor, Actions,
-CLI or SDK**, and is not yet a replacement for heightmap/road authoring. Migrate
-the complete authoring pipeline only after the 8K product is accepted.
+Saved editor projects with one 8192 × 8192 city run through
+`src-tauri/src/mod_flow_native_8k.rs` after map identity isolation. The build
+tracks the matching stock `SimCity-Scripts_257365692.package` as an input.
+The processor checks its internal version against the city bootstrap, preserves
+the authored state and records the output and runtime digests in `build.json`.
+
+SCMOD publication embeds `payload/runtime/d3d9.dll` and
+`payload/runtime/OpenSCP-map-runtime.ini` under `org.openscp.native-8k`.
+The descriptor comes from the compiled environment ID. The files are opaque
+archive members with target `none`. Existing installers leave the executable
+directory alone. To activate this runtime the pair belongs beside SimCity.exe.
+The descriptor covers one environment at a time.
+
+The x86 runtime built from `probes/runtime/native_map_runtime` has SHA-256
+`efbb0bd22e2fc1eec9a5d55648b078ba52fd398d40a2f9b43a84310eb763e8c0`.
+It requests 1024-square height and normal targets while retaining 512-square
+physics and control grids. Road appearance improved in the Lanzhou playtest.
+Longer gameplay evaluation is ongoing. Earlier trials below are historical.
 
 ## Frozen boundary
 
@@ -130,6 +144,6 @@ The installed files matched the delivery artifacts by SHA-256.
 - Lanzhou map 9fc16b9e89e71d320f6b5ff5d7cff8463740c00ce715735f585e68118adf43f4
 - Shared runtime 3e1667b40127fcef7b9651bc17e931fff359cbaa683f4a1475f409fbb95aeaca
 
-This supersedes the pending contour status above. The processor now pins this
+This supersedes the pending contour status above. That revision pinned this
 runtime. Keep the original terrain and traffic reference unchanged. Road issues
 remain open and are outside this acceptance.

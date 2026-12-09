@@ -31,8 +31,13 @@ fn sample(name: &str) {
     assert_eq!(crate::mod_flow::digest(&native), built.sha256);
     if let Some(previous) = record["previous_native_sha256"].as_str() {
         assert_eq!(crate::mod_flow::digest(&fs::read(record["previous_native"].as_str().unwrap()).unwrap()), previous);
-        assert_eq!(built.sha256, previous, "native map bytes must remain unchanged");
+        assert_ne!(built.sha256, previous, "8K processor must finalize the authored map");
     }
+    let ledger = built.path.parent().unwrap().join("build.json");
+    let ledger: Value = serde_json::from_slice(&fs::read(ledger).unwrap()).unwrap();
+    assert_eq!(ledger["native8k"]["mapSha256"], built.sha256);
+    assert_eq!(ledger["native8k"]["runtimeSha256"], sc_map::native_8k::ACCEPTED_RUNTIME_SHA256);
+    assert_eq!(ledger["native8k"]["contourVariants"], 16);
     let exe = run.join("host/SimCity/SimCity.exe");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     let mut hashes = vec![];
@@ -52,6 +57,14 @@ fn sample(name: &str) {
         assert!(!manifest.runtime.requires.iter().any(|r| r.id == map_runtime::EXTENSION));
         assert!(manifest.extensions["org.openscp.bundled-runtime"]["runtime"].is_null());
         assert!(!manifest.files.iter().any(|f| f.path.ends_with(".exe")));
+        let cities = map_runtime::cities(Path::new(&built.path)).unwrap();
+        let ini = sc_map::native_8k::descriptor(&cities).unwrap().unwrap();
+        assert_eq!(manifest.extensions["org.openscp.native-8k"]["environment"], cities[0].environment);
+        for (name, expected) in [("d3d9.dll",sc_map::native_8k::RUNTIME), ("OpenSCP-map-runtime.ini",ini.as_bytes())] {
+            let mut data = vec![];
+            archive.copy_file(&format!("payload/runtime/{name}"), &mut data, &Default::default()).unwrap();
+            assert_eq!(data, expected);
+        }
         let main = manifest.files.iter().find(|f| f.target == scmod::manifest::Target::GameData).unwrap();
         let mut payload = vec![];
         archive.copy_file(&main.path, &mut payload, &Default::default()).unwrap();

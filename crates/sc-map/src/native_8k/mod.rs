@@ -1,6 +1,4 @@
-//! Experimental standalone native 8K processor. Deliberately not registered with
-//! Actions/editor/SDK. Inputs are authored native geometry plus explicit stock
-//! sources; simulation/traffic rules are copied, never reconstructed here.
+//! Finalize authored single-city 8K maps after identity isolation.
 mod baseline;
 pub mod dataview;
 use dbpf::{OverlayEntry, Package, ResourceId};
@@ -8,11 +6,11 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
-pub const CONTRACT: &str = "openscp.native-8k/2026-12-09-r1";
+pub const CONTRACT: &str = "openscp.native-8k/2026-12-09-r2";
 pub const ACCEPTED_MAP_SHA256: &str =
     "408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978";
 pub const ACCEPTED_RUNTIME_SHA256: &str =
-    "3e1667b40127fcef7b9651bc17e931fff359cbaa683f4a1475f409fbb95aeaca";
+    "efbb0bd22e2fc1eec9a5d55648b078ba52fd398d40a2f9b43a84310eb763e8c0";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -271,7 +269,7 @@ pub fn process(
             "wind coverage",
         ],
         pending_game_acceptance: vec![
-            "contour UV and clipping candidate",
+            "statistical overlays on the new map",
             "road heights",
             "full building operation and RCI growth",
         ],
@@ -281,4 +279,17 @@ pub fn process(
         shared_runtime: runtime.to_vec(),
         receipt,
     })
+}
+
+pub const RUNTIME: &[u8] = include_bytes!("d3d9.dll");
+
+/// One descriptor per archive. Never export the author's local diagnostic paths.
+pub fn descriptor(cities: &[crate::runtime_contract::City]) -> Result<Option<String>, String> {
+    if !cities.iter().any(|c| c.width == 8192 && c.height == 8192) {
+        return Ok(None);
+    }
+    if cities.len() != 1 || cities[0].environment == 0 || sha(RUNTIME) != ACCEPTED_RUNTIME_SHA256 {
+        return Err("Invalid native 8K runtime contract".into());
+    }
+    Ok(Some(format!("[map]\r\nenvironment=0x{:08x}\r\nwidth=8192\r\n", cities[0].environment)))
 }
