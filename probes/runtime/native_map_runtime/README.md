@@ -167,3 +167,24 @@ created before the first city. On each SetPixelShader, only the active authored
 environment receives the corrected contour. Stock binds use the original object.
 The D3D9 smoke test checks object identity and executable bytes across repeated
 stock/8K switches for all 16 variants. In-game switching still needs confirmation.
+
+## Retail crash and rollback — 2026-12-09
+
+Do not attach Frida to SimCity. The retail Windows Application Error 1000 for
+PID 21232 identifies frida-agent.dll + 0x63ad4, access violation 0xc0000005.
+Use offline fixtures and runtime-owned logging. Earlier crashes on other game
+builds cannot be attributed to their distribution from this evidence.
+
+b9df9a72 regressed contours and left highway pits, severe shoreline steps and
+smaller hillside steps. The installed DLL was rolled back to 3e1667b4 for its
+confirmed contours. That baseline predates per-city contour isolation.
+
+The live road mask used a 256-square height texture. Besides the corrected
+default, explicit (1/2/4, 0, 1/2048, 0.5) values reached draws. The new offline
+candidate routes those three vectors through the same active-city gate without
+changing their expansion width. The actual height copy was stock, with a
+512-square control texture. The four-tap shader in the map assumes 2048, so
+it cannot be substituted directly. The origin of the remaining steps and the
+contour regression still require verification. The observer records the shader
+requested at SetPixelShader entry, not necessarily the one bound after the hook.
+Evidence: tmp/road-steps-20261209/{live.jsonl,crash.txt}.

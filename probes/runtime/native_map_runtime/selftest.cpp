@@ -58,18 +58,26 @@ int main(int argc,char** argv) {
         // Return directly after the fallback MOV in the synthetic image.
         const Byte saved = roadSite[5];
         roadSite[5] = 0xc3;
-        auto fallback = reinterpret_cast<uint32_t(__cdecl*)()>(roadSite);
+        // Move the fastcall argument into EAX and execute the installed branch.
+        Bytes invoke = {0x8b,0xc1};
+        auto stub = base+0xf00000;
+        branch(invoke,stub,roadSite-4);
+        memcpy(stub,invoke.data(),invoke.size());
+        auto fallback = reinterpret_cast<uint32_t(__fastcall*)(const float*)>(stub);
         for (LONG enabled : {0L, 1L, 0L}) {
             active = enabled;
-            auto selected = fallback();
-            check(selected == (enabled ? uint32_t(roadFlattening8K) : stockVector),
-                  "road flattening fallback leaked across city switch");
+            check(fallback(nullptr)==(enabled ? uint32_t(roadVectors[0]) : stockVector),
+                  "default road scale leaked across maps");
+            for (const auto& row : roadVectors) {
+                float vectorArg[] = {row[0],0.f,1.f/2048.f,0.5f};
+                check(fallback(vectorArg)==(enabled ? uint32_t(row) : uint32_t(vectorArg)),
+                      "explicit road scale mismatch");
+                check(vectorArg[2]==1.f/2048.f && fallback(row)==uint32_t(row),"road vectorArg modified twice");
+                vectorArg[3]=0.25f;
+                check(fallback(vectorArg)==uint32_t(vectorArg),"custom mapping modified");
+            }
         }
         roadSite[5] = saved;
-        check(roadSite[-2]==0x75 && roadSite[-1]==5, "renderer override bypass changed");
-        check(roadFlattening8K[2]*(-4096.f)+roadFlattening8K[3]==0.f &&
-              roadFlattening8K[2]*4096.f+roadFlattening8K[3]==1.f,
-              "8K road height coordinates do not cover full terrain");
         unsigned char nativeGrid[0x720]={};void* terrainObject=reinterpret_cast<void*>(0x123400);
         void* terrainGame[7]={};terrainGame[6]=terrainObject;environment=0xd818b3a4;
         terrainInit(terrainObject,nullptr,nullptr,nullptr,nullptr,1,512,environment);

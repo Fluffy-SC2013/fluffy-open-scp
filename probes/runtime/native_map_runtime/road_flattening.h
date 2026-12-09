@@ -1,14 +1,26 @@
-// roadMaskPS samples both the road centre and shoulder via slot 730.
-// Only replace the fallback MOV. The preceding JNE skips it for an explicit
-// renderer binding. surface() replays the original MOV outside the active city.
-alignas(16) static const float roadFlattening8K[4] = {1.f, 0.f, 1.f/8192.f, 0.5f};
+// Slot 730 has both a default and explicit renderer values. Preserve the
+// expansion multiplier and change only the known stock world-to-UV scale.
+alignas(16) static const float roadVectors[][4] = {
+    {1.f,0.f,1.f/8192.f,0.5f}, {2.f,0.f,1.f/8192.f,0.5f}, {4.f,0.f,1.f/8192.f,0.5f}
+};
+static const float* __fastcall selectRoadVector(const float* value) {
+    if (!authoredMapActive()) return value;
+    if (!value) return roadVectors[0];
+    if (value[1]!=0.f || value[2]!=1.f/2048.f || value[3]!=0.5f) return value;
+    for (const auto& row : roadVectors) if (row[0]==value[0]) return row;
+    return value;
+}
 static Byte* roadFallbackSite() {
     return unique("68 DA 02 00 00 E8 ?? ?? ?? ?? 83 C4 04 85 C0 75 05 "
                   "B8 ?? ?? ?? ?? 8B 4C 24 0C 8B 54 24 08 51 8B 4C 24 08 52 51 50") + 17;
 }
 static void prepareRoadFlattening() {
-    Byte* site = roadFallbackSite();
-    const auto address = reinterpret_cast<uint32_t>(roadFlattening8K);
-    surface(site, 5, {0xb8, Byte(address), Byte(address >> 8),
-                      Byte(address >> 16), Byte(address >> 24)});
+    Byte* site = roadFallbackSite()-4;
+    Byte* dest = codeMemory+codeUsed;
+    // EAX is the optional renderer value. The next two MOVs reload ECX/EDX.
+    Bytes body = {0x8b,0xc8};
+    branch(body,dest,reinterpret_cast<Byte*>(selectRoadVector),0xe8);
+    body.insert(body.end(),site,site+9); // original test / jne / fallback MOV
+    branch(body,dest,site+9);
+    patch(site,9,emit(body));
 }
