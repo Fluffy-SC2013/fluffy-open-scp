@@ -17,18 +17,105 @@ pub(super) fn scripts_path(config: &Value) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("Missing native 8K source {relative}"))
 }
 
-pub(super) fn enabled(root: &Path, manifest: &Value) -> Result<bool, String> {
-    let Some(name) = manifest["map_editor"]["schema"].as_str() else {
-        return Ok(false);
+// The previous generator exposed unimplemented topology and brush settings.
+// Never discard user-authored data while adapting its saved graph.
+pub(super) fn validate_import(node: &Schema) -> Result<(), String> {
+    if node.kind == "map-source" {
+        return Ok(());
+    }
+    if !matches!(
+        node.config["action"].as_str(),
+        Some("configure" | "preserve")
+    ) {
+        return Err(format!("Invalid saved map action for {}", node.kind));
+    }
+    for key in ["enabled_city_ids", "enabled_great_work_ids", "brush_asset"] {
+        if node.config[key].as_str().is_some_and(|s| !s.is_empty()) {
+            return Err(format!("Unsupported saved topology or brush: {key}"));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn recipe(node: &Schema, schemas: &[Schema]) -> Schema {
+    if node.kind == "map-recipe" {
+        return node.clone();
+    }
+    let mut recipe = node.clone();
+    recipe.kind = "map-recipe".into();
+    recipe.config = super::map_recipe::default_config();
+    recipe.config["seed"] = node.config["seed"].clone();
+    if let Some(meta) = schemas.iter().find(|s| s.kind == "map-metadata") {
+        for (language, suffix) in [("zh-CN", "zh_cn"), ("en-US", "en_us")] {
+            for (index, field) in ["region_name", "region_description"].iter().enumerate() {
+                let key = format!("{field}_{suffix}");
+                if let Some(value) = meta.config[&key].as_str().filter(|s| !s.trim().is_empty()) {
+                    recipe.config["labels"][language][index] = value.into();
+                }
+            }
+        }
+        for (old, role) in [
+            ("selection_image", "browseSellSheet"),
+            ("loading_image", "loadingBackdrop"),
+            ("thumbnail_image", "thumb"),
+        ] {
+            if let Some(path) = meta.config[old].as_str().filter(|s| !s.is_empty()) {
+                recipe.config["images"][role] = path.into();
+            }
+        }
+    }
+    recipe
+}
+
+/// Import the old fBm/grayscale inputs onto the editor grid. All downstream
+/// terrain, transport, initialization, identity and publication steps are shared.
+pub(super) fn import_height(root: &Path, c: &Value, side: usize) -> Result<Vec<u16>, String> {
+    let gray = if c["input_mode"] == "grayscale" {
+        let path = super::safe_path(
+            root,
+            c["grayscale_asset"]
+                .as_str()
+                .ok_or("Missing grayscale image")?,
+        )?;
+        let image = image::open(path).map_err(|e| e.to_string())?.into_luma16();
+        Some(
+            image::imageops::resize(
+                &image,
+                side as u32,
+                side as u32,
+                image::imageops::FilterType::Triangle,
+            )
+            .into_raw(),
+        )
+    } else {
+        None
     };
-    let draft = super::read_json(&super::safe_path(root, name)?)?;
-    Ok(draft["cities"].as_array().is_some_and(|cities| {
-        cities.iter().any(|c| {
-            ["width", "height"]
-                .iter()
-                .all(|key| c[*key].as_f64().or_else(|| c["size"].as_f64()) == Some(8192.0))
+    let number = |name: &str| c[name].as_f64().ok_or_else(|| format!("Missing {name}"));
+    let (base, amplitude, wavelength) = (
+        number("base_meters")?,
+        number("amplitude_meters")?,
+        number("wavelength_meters")?,
+    );
+    let (seed, octaves) = (number("seed")? as u32, number("octaves")? as u32);
+    let (lacunarity, persistence) = (number("lacunarity")?, number("persistence")?);
+    Ok((0..side * side)
+        .map(|i| {
+            let value = match &gray {
+                Some(pixels) => f64::from(pixels[i]) / 65535. * 2. - 1.,
+                None => super::fbm(
+                    (i % side) as f64 * 8. / wavelength,
+                    (i / side) as f64 * 8. / wavelength,
+                    seed,
+                    octaves,
+                    lacunarity,
+                    persistence,
+                ),
+            };
+            ((base + amplitude * value + 1024.) * 32.)
+                .round()
+                .clamp(0., 65535.) as u16
         })
-    }))
+        .collect())
 }
 
 pub(super) fn finalize(
@@ -36,10 +123,7 @@ pub(super) fn finalize(
     schema: &Schema,
     manifest: &Value,
     built: &mut sc_map::half_coast::Build,
-) -> Result<Option<native_8k::Receipt>, String> {
-    if !enabled(root, manifest)? {
-        return Ok(None);
-    }
+) -> Result<native_8k::Receipt, String> {
     let path = super::safe_path(
         root,
         &format!(".build/{}/native-8k.dbpf", super::digest(&built.map)),
@@ -69,5 +153,52 @@ pub(super) fn finalize(
         namespace,
     )?;
     built.map = output.map;
-    Ok(Some(output.receipt))
+    Ok(output.receipt)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[ignore = "requires installed map data and an isolated output directory"]
+    fn saved_generator_uses_native_processor() {
+        for legacy in [true, false] {
+            build_generator(legacy);
+        }
+    }
+
+    fn build_generator(legacy: bool) {
+        let root = crate::test_scratch::scratch_base()
+            .join(format!("generated-native-{legacy}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = if legacy {
+            super::super::initialize_workflow(
+                &root,
+                "Map",
+                "OpenSCP",
+                "Generation",
+                "map",
+                "generated",
+                None,
+            )
+            .unwrap()
+        } else {
+            let project =
+                super::super::initialize(&root, "Map", "OpenSCP", "Generation", "map", "generated")
+                    .unwrap();
+            assert!(project.manifest["map_editor"]["schema"].is_string());
+            assert!(project.schemas.iter().all(|s| s.kind != "map-source"));
+            project
+        };
+        assert!(state.diagnostics.is_empty(), "{:?}", state.diagnostics);
+        let ticket = super::super::map_project::project_schema(&root)
+            .unwrap()
+            .unwrap();
+        let (tx, _) = std::sync::mpsc::channel();
+        let built = super::super::map_project::build_saved(&root, &ticket, tx).unwrap();
+        let ledger =
+            super::super::read_json(&built.path.parent().unwrap().join("build.json")).unwrap();
+        assert_eq!(ledger["native8k"]["contract"], sc_map::native_8k::CONTRACT);
+        assert_eq!(ledger["native8k"]["highwayConnectionControllers"], 2);
+        assert_eq!(ledger["native8k"]["mapSha256"], built.sha256);
+    }
 }

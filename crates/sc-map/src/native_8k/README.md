@@ -2,11 +2,21 @@
 
 Contract `openscp.native-8k/2026-12-10-r5`
 
-Saved editor projects with one 8192 × 8192 city run through
+Saved editor projects, untouched material drafts and legacy generated
+noise/grayscale graphs with one 8192 × 8192 city run through
 `src-tauri/src/mod_flow_native_8k.rs` after map identity isolation. The build
 tracks the matching stock `SimCity-Scripts_287520926.package` as an input.
 The processor checks its internal version against the city bootstrap, preserves
 the authored state and records the output and runtime digests in `build.json`.
+The old material name is a saved schema identifier. The application no
+longer calls the historical reference builder or emits a height-only package
+for generated projects. Editing an existing region's height remains separate.
+
+The build host supplies its configured game data directory. Empty or stale
+source fields use the same discovery routine as the editor, including locale
+fallback. The installation must contain the stock packages and offline scripts.
+No author-selected EXE or DLL is needed. The two known shader library families
+are checked as complete four-quality sets against their respective digests.
 
 SCMOD publication embeds `payload/runtime/d3d9.dll` and
 `payload/runtime/OpenSCP-map-runtime.ini` under `org.openscp.native-8k`.
@@ -51,7 +61,12 @@ establish deliveries. A single playable box has no claimed neighbor supplying
 workers or jobs. The donor trade target 1027 is still unresolved in single-city
 projects. Do not redirect it to the local city or manufacture partner balances.
 
-Only new editor builds select offline script revision 287520926 before isolation.
+Lanzhou r5 package `4fddafc3ce280080c3220cab3801c03c6d5829f5b561c5b2d3bc5341b9581855`
+passed the user's in-game check for passing regional cars and a highway sign.
+The receipt records both starter and connection controller counts. Other
+builds still require their own playtests.
+
+New native builds select offline script revision 287520926 before isolation.
 Test with a disposable new city. Old saves carry a different version and unit
 table. These changes do not migrate them.
 

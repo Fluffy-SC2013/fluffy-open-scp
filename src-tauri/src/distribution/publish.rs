@@ -94,7 +94,11 @@ fn publish(
                 .push(json!({"id":map_ui::EXTENSION,"version":map_runtime::VERSION}));
         }
     }
-    super::bundled::append(root, game_data, &mut spec, &mut artifacts.sources)?;
+    let map_host = if kind == "map" {
+        game_data.map(crate::game_paths::simcity_data).transpose().map_err(error)?
+            .or_else(crate::mod_flow::map_sources::installation)
+    } else { None };
+    super::bundled::append(root, map_host.as_deref().or(game_data), &mut spec, &mut artifacts.sources)?;
     presentation::append(root, &project, &mut spec, &mut artifacts.sources)?;
     // Local developer exports are not a claim of verified retail build compatibility.
     let manifest: Manifest = serde_json::from_value(spec).map_err(error)?;

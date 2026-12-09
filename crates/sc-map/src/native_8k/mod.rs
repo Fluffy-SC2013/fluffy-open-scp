@@ -27,6 +27,7 @@ pub struct Receipt {
     pub preserved_resource_count: usize,
     pub contour_variants: usize,
     pub highway_traffic_starters: usize,
+    pub highway_connection_controllers: usize,
     pub script_version: u32,
     pub confirmed_baseline: Vec<&'static str>,
     pub pending_game_acceptance: Vec<&'static str>,
@@ -88,6 +89,7 @@ pub fn process(
     }
     let mut city_ids = Vec::new();
     let mut highway_traffic_starters = 0;
+    let mut highway_connection_controllers = 0;
     for binding in sc_properties::region_bootstrap::catalog(source)? {
         for (uid, k) in binding.sites.into_iter().filter(|(u, _)| u != "0") {
             let id = ResourceId {
@@ -143,20 +145,25 @@ pub fn process(
                     return Err("Missing or misplaced regional highway traffic starter".into());
                 }
                 highway_traffic_starters += actual.len();
+                highway_connection_controllers += controllers.len();
             }
             city_ids.push((id, uid, raw));
         }
     }
     // Retain the accepted collision/road stamp/height sampling resource family.
     let surface = crate::runtime_targets::surface_entries(app, 8192)?;
+    let retail_pixel = surface.iter().any(|e| e.id.group == 0x40212004
+        && e.id.instance == 0 && sha(&e.data) == baseline::RETAIL_PIXEL[0]);
     for (group, hashes) in baseline::SURFACE {
+        let hashes = if group == 0x40212004 && retail_pixel { baseline::RETAIL_PIXEL } else { hashes };
         for (quality, expected) in hashes.into_iter().enumerate() {
             let id = ResourceId {
                 type_id: 0x0469a3f7,
                 group,
                 instance: quality as u32,
             };
-            if sha(&read(source, id)?) != expected {
+            if sha(&read(source, id)?) != expected
+                || !surface.iter().any(|e| e.id == id && sha(&e.data) == expected) {
                 return Err(format!("8K surface baseline differs: {id:?}"));
             }
         }
@@ -289,6 +296,7 @@ pub fn process(
         preserved_resource_count: preserved,
         contour_variants: 16,
         highway_traffic_starters,
+        highway_connection_controllers,
         script_version: SCRIPT_VERSION,
         confirmed_baseline: vec![
             "central duplicate terrain removed",

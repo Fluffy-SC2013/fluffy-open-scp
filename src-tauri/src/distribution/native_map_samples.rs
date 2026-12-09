@@ -24,9 +24,16 @@ fn sample(name: &str) {
     for file in ["SimCity_App.package", "SimCity_Game.package"] {
         fs::copy(retail.join("SimCityData").join(file), host.join(file)).unwrap();
     }
+    let saved: Value = serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
+    let config = &saved["map"]["generation"][0]["config"];
+    let automatic = ["sources", "shared_sources"].iter().all(|key|
+        config[*key].as_object().unwrap().values().all(|v| v == ""));
+    if std::env::var_os("OPENSCP_MAP_TEST_AUTO").is_some() { assert!(automatic); }
+    let built = crate::mod_flow::map_sources::with_installation(Some(retail), || {
     let ticket = crate::mod_flow::map_project::project_schema(&root).unwrap().unwrap();
     let (tx, _) = std::sync::mpsc::channel();
-    let built = crate::mod_flow::map_project::build_saved(&root, &ticket, tx).unwrap();
+    crate::mod_flow::map_project::build_saved(&root, &ticket, tx).unwrap()
+    });
     let native = fs::read(&built.path).unwrap();
     assert_eq!(crate::mod_flow::digest(&native), built.sha256);
     if let Some(previous) = record["previous_native_sha256"].as_str() {
@@ -39,6 +46,7 @@ fn sample(name: &str) {
     assert_eq!(ledger["native8k"]["runtimeSha256"], sc_map::native_8k::ACCEPTED_RUNTIME_SHA256);
     assert_eq!(ledger["native8k"]["contourVariants"], 16);
     assert_eq!(ledger["native8k"]["highwayTrafficStarters"], if name == "lz" {2} else {4});
+    assert_eq!(ledger["native8k"]["highwayConnectionControllers"], ledger["native8k"]["highwayTrafficStarters"]);
     assert_eq!(ledger["native8k"]["scriptVersion"], 287520926);
     let exe = run.join("host/SimCity/SimCity.exe");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
@@ -50,7 +58,9 @@ fn sample(name: &str) {
             _ => assert!(!exe.exists()),
         }
         let before = fs::read(&exe).ok();
-        finalize_for_installation(&root, &built, Some(&host)).unwrap();
+        crate::mod_flow::map_sources::with_installation(Some(&host), || {
+            finalize_for_installation(&root, &built, None).unwrap();
+        });
         assert_eq!(fs::read(&exe).ok(), before);
         let release = latest(&root).unwrap().unwrap();
         let archive_path = root.join(&release.path);
@@ -85,7 +95,7 @@ fn sample(name: &str) {
     }
     assert!(hashes.iter().all(|h| h == &hashes[0]), "EXE changes cannot affect SCMOD bytes");
     assert_eq!(crate::mod_flow::digest(&fs::read(original).unwrap()), record["original_manifest_sha256"]);
-    let report = json!({"sample":name,"nativeSha256":built.sha256,"scmodSha256":hashes[0],"variants":["absent","unknown","retail"],"packageAndInstall":"passed","inGame":"not-run"});
+    let report = json!({"automaticSources":automatic,"sample":name,"nativeSha256":built.sha256,"scmodSha256":hashes[0],"variants":["absent","unknown","retail"],"packageAndInstall":"passed","inGame":"not-run"});
     fs::write(run.join("report.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     println!("{}", report);
 }

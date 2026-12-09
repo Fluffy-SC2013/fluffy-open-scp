@@ -1,6 +1,6 @@
-//! Schema adapter for the frozen, fully assembled Half Coast recipe.
+//! All saved map generators compile a native city from the same editor draft.
 use super::Schema;
-use sc_properties::region_authoring::{CoastalRegionSpec, RegionLocale, RetailSources};
+use sc_properties::region_authoring::{RegionLocale, RetailSources};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -8,17 +8,17 @@ pub(super) fn input_paths(config: &Value) -> Result<BTreeMap<String, PathBuf>, S
     if config["recipe"] != sc_map::half_coast::RECIPE {
         return Err("Unknown map recipe version".into());
     }
+    let found = super::map_discovery::discover(config)?;
     let mut paths = BTreeMap::new();
-    for field in ["terrain", "ep1", "app", "game", "locale"] {
-        let filename=match field {
-            "terrain"=>"SimCity_RegionTerrain0.package", "ep1"=>"SimCityDataEP1.package",
-            "app"=>"SimCity_App.package", "game"=>"SimCity_Game.package", _=>"Locale/en-us/Data.package",
-        };
-        paths.insert(field.into(), super::map_sources::resolve(config["sources"][field].as_str(),filename)?);
-    }
-    for field in ["launcher", "panel"] {
-        let filename=if field=="launcher" {"000_LauncherTweak.package"} else {"openscp-panel-runtime-v1.package"};
-        paths.insert(format!("shared_{field}"), super::map_sources::resolve(config["shared_sources"][field].as_str(),filename)?);
+    for (group, fields, prefix) in [
+        ("sources", &["terrain", "ep1", "app", "game", "locale"][..], ""),
+        ("shared_sources", &["launcher", "panel"][..], "shared_"),
+    ] {
+        for field in fields {
+            let value = found[group][*field].as_str().filter(|v| !v.is_empty())
+                .ok_or_else(|| format!("Missing map build dependency {field}"))?;
+            paths.insert(format!("{prefix}{field}"), PathBuf::from(value));
+        }
     }
     Ok(paths)
 }
@@ -93,41 +93,6 @@ pub(super) fn validate(config: &Value) -> Result<(), String> {
     }
     Ok(())
 }
-pub(super) fn build(schema: &Schema) -> Result<sc_map::half_coast::Build, String> {
-    validate(&schema.config)?;
-    let paths = input_paths(&schema.config)?;
-    let open = |key: &str| dbpf::Package::open(&paths[key]).map_err(|e| e.to_string());
-    let terrain = open("terrain")?;
-    let ep1 = open("ep1")?;
-    let app = open("app")?;
-    let game = open("game")?;
-    let locale = open("locale")?;
-    let built = sc_map::half_coast::build(
-        &RetailSources {
-            terrain: &terrain,
-            ep1: &ep1,
-            app: &app,
-            game: &game,
-            locale: &locale,
-            language: language(&schema.config)?,
-        },
-        CoastalRegionSpec {
-            seed: schema.config["seed"].as_u64().unwrap() as u32,
-        },
-    )?;
-    let labels: Vec<String> = schema.config["labels"][schema.config["language"].as_str().unwrap()]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap().to_string())
-        .collect();
-    let built = sc_map::half_coast::with_labels(
-        built,
-        &labels.try_into().map_err(|_| "Invalid map label count")?,
-    )?;
-    shared_ui(built,&paths)
-}
-
 fn shared_ui(built:sc_map::half_coast::Build, paths:&BTreeMap<String,PathBuf>)
     -> Result<sc_map::half_coast::Build,String> {
     let generated:Vec<_>=built.ui.iter().map(|r|(r.id,r.data.clone())).collect();
@@ -180,15 +145,24 @@ pub(super) fn new_identity(manifest:&Value)->Value {
 /// source packages and labels.
 pub(super) fn build_draft(
     schema: &Schema,
+    manifest: &Value,
+    generated: Option<&Value>,
     root: &std::path::Path,
 ) -> Result<sc_map::half_coast::Build, String> {
     validate(&schema.config)?;
-    let draft = super::map_editor::draft(root)?;
-    super::map_editor::ensure_buildable(&draft)?;
-    // An untouched material draft builds exactly as before; only real edits compile.
-    if draft == super::map_editor::defaults(draft.generation.seed) {
-        return build(schema);
+    let mut draft = super::map_editor::load(root, manifest, schema.config["seed"].as_u64().unwrap() as u32)?;
+    if let Some(config) = generated {
+        // The height-only generator had no authored routes. Do not import the
+        // example coastline into an unrelated noise or grayscale terrain.
+        draft.routes.retain(|r| r.kind == "highway");
+        let water = config["water_level_meters"].as_f64().ok_or("Missing water level")?;
+        // Its unused default of zero would submerge the entire legacy preset.
+        if water != 0. || config["base_meters"].as_f64().unwrap_or_default()
+            + config["amplitude_meters"].as_f64().unwrap_or_default() >= 0. {
+            draft.sea_level = water;
+        }
     }
+    super::map_editor::ensure_buildable(&draft)?;
     let paths = input_paths(&schema.config)?;
     let open = |key: &str| dbpf::Package::open(&paths[key]).map_err(|e| e.to_string());
     let terrain = open("terrain")?;
@@ -204,9 +178,11 @@ pub(super) fn build_draft(
         locale: &locale,
         language: language(&schema.config)?,
     };
-    let mut heights = super::map_editor_terrain::height_field(root, &draft)?;
+    let mut heights = match generated {
+        Some(config) => super::map_8k::import_height(root, config, super::map_editor_terrain::dims(&draft)?.0)?,
+        None => super::map_editor_terrain::height_field(root, &draft)?,
+    };
     super::map_editor_terrain::apply_coastal_freeboard(&draft, &mut heights)?;
-    let mut draft = draft;
     let mut compiled_routes = super::map_ground_routes::compile(&draft, &heights)?;
     super::map_ground_routes::roadbed_compiled(&draft, &mut compiled_routes, &mut heights);
     let mut routes = super::map_ground_routes::transport_routes(&draft, &compiled_routes, &heights)?;
@@ -217,9 +193,7 @@ pub(super) fn build_draft(
     routes.sort_by_key(|r| !sc_map::transport::is_highway_entry(r.entry_id));
     sc_map::shore_junction::join_shore(&mut routes);
     let city = super::map_editor_terrain::connected_city(&draft)?;
-    if city.plot_meters == 4096. && city.plot_meters_height == 4096. {
-        sc_map::native_8k::extend_highways(&mut routes, &city.markers)?;
-    }
+    sc_map::native_8k::extend_highways(&mut routes, &city.markers)?;
     let maps: std::collections::BTreeMap<u32, Vec<i32>> = resources
         .into_iter()
         .map(|(kind, values)| (resource_map_id(kind), values))
@@ -243,11 +217,9 @@ pub(super) fn build_draft(
         .iter()
         .map(|p| (0xE9708DA6, 0, 0x22DD0345, *p))
         .collect();
-    if city.plot_meters == 4096. && city.plot_meters_height == 4096. {
-        use sc_properties::region_state::highway_traffic::{CONNECTION, STARTER};
-        extra.extend(city.markers.iter().map(|p| (STARTER, 13, STARTER, *p)));
-        extra.extend(city.markers.iter().map(|p| (CONNECTION, 9, CONNECTION, *p)));
-    }
+    use sc_properties::region_state::highway_traffic::{CONNECTION, STARTER};
+    extra.extend(city.markers.iter().map(|p| (STARTER, 13, STARTER, *p)));
+    extra.extend(city.markers.iter().map(|p| (CONNECTION, 9, CONNECTION, *p)));
     let built = sc_map::half_coast::overlay_with_paths_and_units(
         &sources,
         &base,
@@ -269,18 +241,13 @@ pub(super) fn build_draft(
         &labels.try_into().map_err(|_| "Invalid map label count")?,
     )?;
     let mut built = built;
-    if city.plot_meters == 4096. && city.plot_meters_height == 4096. {
-        built.map = sc_map::half_coast::bind_offline_city_rules(&built.map)?;
-    }
+    built.map = sc_map::half_coast::bind_offline_city_rules(&built.map)?;
     let biome = sc_map::authored_environment::Biome::parse(&draft.biome)?;
     built.map=sc_map::half_coast::authored_region_highways_smooth(&built.map,&routes)?;
     built.map=sc_map::authored_environment::sea_level(&built.map,draft.sea_level as f32)?;
     built.map=sc_map::authored_environment::apply_biome(&built.map,biome)?;
     built.map=sc_map::authored_forest_bounds::apply(&built.map)?;
-    let city_meters = (city.plot_meters.max(city.plot_meters_height) * 2.0).round() as u32;
-    if matches!(city_meters, 4096 | 8192) {
-        built.map = sc_map::runtime_targets::with_surface_targets(&built.map, &app, city_meters)?;
-    }
+    built.map = sc_map::runtime_targets::with_surface_targets(&built.map, &app, 8192)?;
     let mut uploads=std::collections::BTreeMap::new();
     for (key, slot) in [
         ("loadingBackdrop", sc_map::authored_artwork::LOADING_BACKDROP_SLOT),
@@ -339,7 +306,7 @@ mod tests {
     }
     #[test]
     #[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR and OPENSCP_HALF_COAST_REFERENCE; read-only installed data"]
-    fn saved_project_reproduces_latest_half_coast() {
+    fn saved_project_migrates_half_coast_to_native_processor() {
         let source =
             PathBuf::from(std::env::var_os("OPENSCP_HALF_COAST_SOURCE_DIR").expect("source"));
         let reference =
@@ -392,8 +359,11 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let result = crate::mod_flow::map_project::build_saved(&root, &ticket, tx).unwrap();
         let actual = std::fs::read(&result.path).unwrap();
-        assert_eq!(digest(&actual), digest(&reference));
-        assert_eq!(actual, reference);
+        assert_eq!(digest(&actual), result.sha256);
+        assert_ne!(actual, reference);
+        let ledger = super::super::read_json(&result.path.parent().unwrap().join("build.json")).unwrap();
+        assert_eq!(ledger["native8k"]["contract"], sc_map::native_8k::CONTRACT);
+        assert_eq!(ledger["native8k"]["highwayConnectionControllers"], 2);
         for (name, instance) in [
             ("000_LauncherTweak.package", 0x696447ea),
             ("openscp-panel-runtime-v1.package", 0x7ccc548c),
@@ -405,29 +375,26 @@ mod tests {
                 instance,
             };
             let expected = package.read(package.entry(id).unwrap()).unwrap();
-            let sidecar = result.path.parent().unwrap().join(format!(
-                "shared-ui/{instance:08X}-{}.js",
-                &digest(&expected)[..16]
-            ));
-            assert_eq!(
-                std::fs::read(sidecar).unwrap(),
-                expected,
-                "Existing shared runtime must be preserved"
-            );
+            let row = ledger["shared_ui"].as_array().unwrap().iter()
+                .find(|r| r["tgi"].as_str().unwrap().ends_with(&format!(":{instance:08X}"))).unwrap();
+            let sidecar = std::fs::read(root.join(row["path"].as_str().unwrap())).unwrap();
+            assert_eq!(digest(&sidecar), row["sha256"]);
+            // The native processor regenerates the map card. Everything around it is frozen.
+            let surrounding = |bytes: &[u8]| {
+                let text = std::str::from_utf8(bytes).unwrap();
+                let marker = "OpenSCPHalfCoast:{Enabled:1,";
+                assert_eq!(text.matches(marker).count(), 1);
+                let start = text.find(marker).unwrap();
+                let end = text.find("CapeTrinity:{Enabled:1,regionName:").unwrap();
+                assert!(start < end);
+                format!("{}{}", &text[..start], &text[end..])
+            };
+            assert_eq!(surrounding(&sidecar), surrounding(&expected));
         }
-        let expected = dbpf::memory::entries(&reference).unwrap();
         let built = dbpf::memory::entries(&actual).unwrap();
-        assert_eq!(expected, built);
-        assert_eq!(built.len(), 714);
-        assert_eq!(
-            built.iter().filter(|e| e.id.type_id == 0x03e421ed).count(),
-            341
-        );
-        println!(
-            "Actions saved-project SHA256 {}: 714/714 resources and full package bytes equal; artifact {}",
-            result.sha256,
-            result.path.display()
-        );
+        assert_eq!(built.len(), 740);
+        assert_eq!(built.len(), result.resource_count as usize);
+        assert_eq!(built.iter().filter(|e| e.id.type_id == 0x03e421ed).count(), 341);
         // Existing project, language switch, and a different seed use the same recipe.
         schema.config["seed"] = serde_json::json!(524);
         schema.config["language"] = serde_json::json!("en-US");
@@ -454,7 +421,7 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let changed = crate::mod_flow::map_project::build_saved(&root, &ticket, tx).unwrap();
         assert_ne!(changed.sha256, result.sha256);
-        assert_eq!(changed.resource_count, 714);
+        assert_eq!(changed.resource_count, result.resource_count);
         let rows = dbpf::memory::entries(&std::fs::read(changed.path).unwrap()).unwrap();
         let locale = rows
             .iter()

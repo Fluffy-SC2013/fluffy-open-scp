@@ -1229,13 +1229,42 @@ pub(crate) fn transport_routes(
     }
     let side=(heights.len() as f64).sqrt() as usize;
     let mut directed=Vec::new();
-    for lane in out {
+    for lane in &out {
         if lane.entry_id==SHIPPING_SHORE {
-            for vertices in sc_map::coastal_direction::water_right(&lane.vertices, draft.sea_level,
-                |x,y| f64::from(sample_height(draft,heights,side,x,y)))? {
-                directed.push(sc_map::transport::Route {entry_id:SHIPPING_SHORE,vertices});
+            let runs = sc_map::coastal_direction::water_right(&lane.vertices, draft.sea_level,
+                |x,y| f64::from(sample_height(draft,heights,side,x,y)));
+            match runs {
+                Ok(runs) => for vertices in runs {
+                    directed.push(sc_map::transport::Route {entry_id:SHIPPING_SHORE,vertices});
+                },
+                // The material includes a transverse link from the shipping lane
+                // to the shore lane. On a straight coast both sides are equally
+                // wet. Only an actual two-ended junction defines its direction.
+                Err(e) if e == "mapEditor.shoreWaterSideAmbiguous" => {
+                    let touches = |p: &[f32; 3], entry| out.iter().any(|other|
+                        !std::ptr::eq(other, lane) && other.entry_id == entry &&
+                        other.vertices.iter().any(|q| p[..2] == q[..2]));
+                    let a = lane.vertices.first().unwrap();
+                    let b = lane.vertices.last().unwrap();
+                    let mut link = lane.clone();
+                    if touches(a, SHIPPING_MAIN) && touches(b, SHIPPING_SHORE) {
+                        directed.push(link);
+                    } else if touches(b, SHIPPING_MAIN) && touches(a, SHIPPING_SHORE) {
+                        link.vertices.reverse();
+                        directed.push(link);
+                    } else if sc_map::half_coast::routes().iter().any(|stock|
+                        stock.entry_id == SHIPPING_SHORE &&
+                        stock.vertices.first().is_some_and(|v| v[..2] == a[..2]) &&
+                        stock.vertices.last().is_some_and(|v| v[..2] == b[..2]) &&
+                        draft.routes.iter().any(|r| r.kind == "shore" && r.vertices == stock.vertices)
+                    ) {
+                        // A submerged preset retains its supplied direction.
+                        directed.push(link);
+                    } else { return Err(e); }
+                }
+                Err(e) => return Err(e),
             }
-        }else{directed.push(lane);}
+        }else{directed.push(lane.clone());}
     }
     let out=directed;
     if !out

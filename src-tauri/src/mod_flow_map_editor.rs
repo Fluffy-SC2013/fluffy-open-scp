@@ -308,7 +308,7 @@ fn migrate_legacy(mut value: Value) -> Value {
     }
     value
 }
-fn load(root: &Path, manifest: &Value, seed: u32) -> Result<Draft, String> {
+pub(super) fn load(root: &Path, manifest: &Value, seed: u32) -> Result<Draft, String> {
     let draft = if let Some(path) = manifest["map_editor"]["schema"].as_str() {
         serde_json::from_value(migrate_legacy(read_json(&safe_path(root, path)?)?))
             .map_err(|e| e.to_string())?
@@ -460,7 +460,7 @@ pub(super) fn inspect_inputs(
                 .ok_or("mapEditor.invalidDraft")?,
         )?;
         inputs.insert("map-editor:document".into(), super::file_digest(&path)?);
-        if d.generation.mode == "grayscale" {
+        if matches!(d.generation.mode.as_str(), "grayscale" | "baked") {
             inputs.insert(
                 "map-editor:grayscale".into(),
                 super::file_digest(&safe_path(root, &d.generation.asset)?)?,
@@ -1309,7 +1309,7 @@ mod recipe_acceptance {
     }
     #[test]
     #[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR, OPENSCP_HALF_COAST_REFERENCE and a new OPENSCP_MAP_EDITOR_REPRO output directory"]
-    fn saved_editor_baseline_builds_identical_and_blocks_unverified_strokes() {
+    fn saved_editor_baseline_uses_native_processor_and_applies_strokes() {
         let source =
             std::path::PathBuf::from(std::env::var_os("OPENSCP_HALF_COAST_SOURCE_DIR").unwrap());
         let reference =
@@ -1348,7 +1348,10 @@ mod recipe_acceptance {
             .unwrap();
         let (tx, _) = std::sync::mpsc::channel();
         let result = super::super::map_project::build_saved(&root, &ticket, tx).unwrap();
-        assert_eq!(std::fs::read(&result.path).unwrap(), reference);
+        assert_ne!(std::fs::read(&result.path).unwrap(), reference);
+        let ledger = read_json(&result.path.parent().unwrap().join("build.json")).unwrap();
+        assert_eq!(ledger["native8k"]["contract"], sc_map::native_8k::CONTRACT);
+        assert_eq!(ledger["native8k"]["highwayConnectionControllers"], 2);
         println!("Saved map editor baseline SHA256 {}", result.sha256);
         let mut draft: Draft = serde_json::from_value(saved["draft"].clone()).unwrap();
         draft.strokes.push(Stroke {
@@ -1379,7 +1382,7 @@ mod recipe_acceptance {
         let edited = super::super::map_project::build_saved(&root, &ticket, tx).unwrap();
         assert_ne!(
             edited.sha256,
-            sc_map::half_coast::GOLDEN_SHA256,
+            result.sha256,
             "an edited draft must compile its own map"
         );
     }

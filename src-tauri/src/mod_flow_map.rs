@@ -110,15 +110,21 @@ pub(super) fn validate(
         diagnostics.push(Diagnostic {node:None,code:"map_registry".into(),detail:"Map package registry differs from saved schema revisions; save the map project again".into()});
         return inputs;
     }
-    if let Some(recipe) = schemas.iter().find(|s| s.kind == "map-recipe") {
-        let scripts = super::map_8k::enabled(root, manifest).and_then(|enabled| {
-            if !enabled { return Ok(None); }
-            file_digest(&super::map_8k::scripts_path(&recipe.config)?).map(Some)
-        });
-        match scripts {
-            Ok(Some(hash)) => { inputs.insert("map:native8k:scripts".into(), hash); }
-            Ok(None) => {}
-            Err(detail) => diagnostics.push(Diagnostic { node: Some(recipe.id.clone()), code: "map_dependency".into(), detail }),
+    if let Some(node) = schemas.iter().find(|s| s.kind == "map-recipe" ||
+        (s.kind == "noise-height" && manifest["workflow"] == "generated")) {
+        let recipe = super::map_8k::recipe(node, schemas);
+        let resolved = (|| -> Result<(), String> {
+            let mut paths = super::map_recipe::input_paths(&recipe.config)?;
+            paths.insert("scripts".into(), super::map_8k::scripts_path(&recipe.config)?);
+            for (key, path) in paths {
+                inputs.insert(format!("map:native8k:{key}"), file_digest(&path)?);
+            }
+            inputs.insert("map:native8k:contract".into(), digest(sc_map::native_8k::CONTRACT.as_bytes()));
+            inputs.insert("map:native8k:runtime".into(), sc_map::native_8k::ACCEPTED_RUNTIME_SHA256.into());
+            Ok(())
+        })();
+        if let Err(detail) = resolved {
+            diagnostics.push(Diagnostic { node: Some(node.id.clone()), code: "map_dependency".into(), detail });
         }
     }
     for dep in deps.as_array().unwrap() {
@@ -129,17 +135,8 @@ pub(super) fn validate(
         if kind == "source-package" {
             continue;
         }
-        let result = if kind.starts_with("recipe-source-") {
-            schemas.iter().find(|s|s.id==node).ok_or_else(||"Missing map recipe".to_string())
-                .and_then(|s|super::map_recipe::input_paths(&s.config))
-                .and_then(|paths| {
-                    let key=kind.trim_start_matches("recipe-source-").replace("shared-","shared_");
-                    paths.get(&key).ok_or_else(||format!("Missing map source {key}"))
-                        .and_then(|path|file_digest(path))
-                })
-        } else {
-            safe_path(root, relative).and_then(|p| file_digest(&p))
-        };
+        if kind.starts_with("recipe-source-") { continue; }
+        let result = safe_path(root, relative).and_then(|p| file_digest(&p));
         match result {
             Ok(hash) => {
                 inputs.insert(format!("map:{node}:{kind}"), hash);
@@ -289,7 +286,7 @@ mod tests {
     fn initialization_and_atomic_editor_save_roundtrip() {
         let f = Fixture::new();
         let state =
-            super::super::initialize(&f.0, "Map", "Author", "Description", "map", "generated")
+            super::super::initialize_workflow(&f.0, "Map", "Author", "Description", "map", "generated", None)
                 .unwrap();
         assert_eq!(state.manifest["mod_type"], "map");
         assert_eq!(state.manifest["map"]["generation"][0]["config"]["seed"], 1);

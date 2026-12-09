@@ -1,5 +1,13 @@
 //! Decoded surface resources from user-confirmed map 408ea3ff...f23c4978.
 //! These hashes identify build resources, never a supported-game-EXE whitelist.
+// Output of surface_entries for the second stock library revision already
+// pinned by runtime_targets. Select the complete family, never individual slots.
+pub const RETAIL_PIXEL: [&str; 4] = [
+    "395575afb1fd89d78c8b96ccf71651a2d465e7ba1edb5c8e3ce4f910307a98e4",
+    "5b01aa29a6d6d7f401e8e33a90dee59ebbdbbfc36e50506d479a295b3b8ce4bc",
+    "27952c43188192d1bcf488f6bb3115f804b1e65e0742cd58575456b960fe033c",
+    "3a8c6a0a56ac24b5708babb58afc8352067051f1cb6de8e52b46b3d2c767d986",
+];
 pub const SURFACE: [(u32, [&str; 4]); 3] = [
     (
         0x40212004,
