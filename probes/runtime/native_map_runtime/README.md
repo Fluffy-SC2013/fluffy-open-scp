@@ -140,3 +140,20 @@ This is instrumentation, not a traffic fix. It has not been installed while
 the user's game is running. Native tests, D3D9 smoke checks and 46 Python tests
 pass. Candidate SHA-256:
 `31de975adfe087f39a825d88bd5a7756efa453ab94298493a7a6e69e8d134a48`.
+
+## Highway terrain groove — 2026-12-09
+
+Lanzhou 9fc16b9e, runtime 3e1667b4. The retail slot 730 getter returned its
+default path 10 times in 8 seconds. The default at 0xDFCB4C was
+(1, 0, 1/2048, 0.5). Both centre and shoulder lookups in roadMaskPS use zw.
+At (-1671.5, 3277.3) the authored highway and nearest F0 sample are both
+-927.2 m. Stock UV clamps to the north-west corner at -943.5 m, a 16.25 m
+difference that passes the full terrain adjustment threshold. Across the
+decoded highway curves, 65 samples per segment, maximum absolute road/F0
+difference was 1.13 m. These are package measurements, not screen coordinates.
+
+The new hook only replaces the slot's default pointer in the active 8K
+environment. Renderer overrides still bypass it. No simulation, curve, height
+payload or contour changes. The synthetic-image test executes the fallback
+through stock → 8K → stock. In-game groove and contour checks remain pending.
+Evidence: tmp/road-groove-20261209/slot.txt and hits.txt.

@@ -23,7 +23,9 @@ int main(int argc,char** argv) {
         auto length=input.tellg();check(length>0&&length<=0x1000000,"capture fixture unavailable");
         input.seekg(0);input.read(reinterpret_cast<char*>(base),length);check(input.good(),"truncated capture fixture");
         prepare(base);
-        check(patches.size()==18,"expected complete hook transaction");
+        auto roadSite = roadFallbackSite();
+        const auto stockVector = word(roadSite+1);
+        check(patches.size()==19,"expected complete hook transaction");
         void* realTraffic=trafficOriginal;
         trafficOriginal=reinterpret_cast<void*>(mockTraffic);
         Byte sinkInfo[24]={},pool[136]={};
@@ -53,6 +55,21 @@ int main(int argc,char** argv) {
         for(size_t i=0;i+1<patches.size();i++)check(!memcmp(patches[i].site,patches[i].before.data(),patches[i].before.size()),"partial hook installation on failure");
         patches.back().site[0]^=1;
         check(install(),"mock process hook transaction failed");
+        // Return directly after the fallback MOV in the synthetic image.
+        const Byte saved = roadSite[5];
+        roadSite[5] = 0xc3;
+        auto fallback = reinterpret_cast<uint32_t(__cdecl*)()>(roadSite);
+        for (LONG enabled : {0L, 1L, 0L}) {
+            active = enabled;
+            auto selected = fallback();
+            check(selected == (enabled ? uint32_t(roadFlattening8K) : stockVector),
+                  "road flattening fallback leaked across city switch");
+        }
+        roadSite[5] = saved;
+        check(roadSite[-2]==0x75 && roadSite[-1]==5, "renderer override bypass changed");
+        check(roadFlattening8K[2]*(-4096.f)+roadFlattening8K[3]==0.f &&
+              roadFlattening8K[2]*4096.f+roadFlattening8K[3]==1.f,
+              "8K road height coordinates do not cover full terrain");
         unsigned char nativeGrid[0x720]={};void* terrainObject=reinterpret_cast<void*>(0x123400);
         void* terrainGame[7]={};terrainGame[6]=terrainObject;environment=0xd818b3a4;
         terrainInit(terrainObject,nullptr,nullptr,nullptr,nullptr,1,512,environment);
