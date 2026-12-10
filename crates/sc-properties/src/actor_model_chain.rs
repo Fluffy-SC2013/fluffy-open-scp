@@ -185,9 +185,11 @@ mod tests {
             dbpf::OverlayEntry::new(parent, property(prop(0x00F9EFBB, model))),
             dbpf::OverlayEntry::new(model, vec![]),
         ];
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .join(format!("actor-chain-{}.package", std::process::id()));
+        let scratch = std::env::var_os("TMP")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/sdk-checks"));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let path = scratch.join(format!("actor-chain-{}.package", std::process::id()));
         std::fs::write(&path, dbpf::write_uncompressed_overlay(&entries).unwrap()).unwrap();
         let packages = vec![(7, Arc::new(Package::open(&path).unwrap()))];
         let found = trace(&packages, vec![dto(id(0, 9, 1))]);
