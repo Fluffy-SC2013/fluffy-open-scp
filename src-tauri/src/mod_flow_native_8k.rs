@@ -152,6 +152,14 @@ pub(super) fn finalize(
         native_8k::RUNTIME,
         namespace,
     )?;
+    let ratings = native_8k::ratings::ratings(&source)?;
+    let template = manifest["map_identity"]["template"].as_str().unwrap_or("OpenSCPHalfCoast");
+    for row in &mut built.ui {
+        let text = std::str::from_utf8(&row.data).map_err(|e| e.to_string())?;
+        let card = sc_map::identity::template_card(text, template)?;
+        let rated = native_8k::ratings::rated_card(&card, ratings)?;
+        row.data = text.replacen(&card, &rated, 1).into_bytes();
+    }
     built.map = output.map;
     Ok(output.receipt)
 }

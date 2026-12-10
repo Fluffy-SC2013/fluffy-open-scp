@@ -68,6 +68,11 @@ fn publish(
     let mut embedded = std::collections::BTreeMap::new();
     if kind == "map" {
         if let Some(ini) = sc_map::native_8k::descriptor(&map_cities).map_err(error)? {
+            let input = artifacts.package.as_ref().ok_or_else(|| error("missing_map_package"))?;
+            sc_map::native_8k::verify_discovery(&fs::read(input).map_err(error)?, map_cities[0].environment).map_err(error)?;
+            if !artifacts.files.iter().any(|f| f["target"]=="game-data" && f["naming_policy"]=="content-addressed" && f["sha256"]==result.sha256) {
+                return Err(error("mapEditor.runtimeContractInvalid"));
+            }
             let dll = binding::DLL;
             let config = binding::CONFIG;
             for (path, bytes) in [(dll, sc_map::native_8k::RUNTIME), (config, ini.as_bytes())] {
@@ -88,12 +93,22 @@ fn publish(
             .ok_or_else(|| error("missing_map_package"))?;
         let package = dbpf::Package::open(&input).map_err(error)?;
         if let Some(cards) = map_ui::publication(&input, &package, root)? {
+            if spec["extensions"].get(binding::EXTENSION).is_some() {
+                let ratings = sc_map::native_8k::ratings::ratings(&package).map_err(error)?;
+                let body = cards["cards"][0]["body"].as_str().ok_or_else(|| error("mapEditor.runtimeUiInvalid"))?;
+                if cards["cards"].as_array().map(Vec::len)!=Some(1) || sc_map::native_8k::ratings::rated_card(body,ratings).map_err(error)? != body {
+                    return Err(error("mapEditor.runtimeUiInvalid"));
+                }
+            }
             spec["extensions"][map_ui::EXTENSION] = cards;
             spec["runtime"]["requires"]
                 .as_array_mut()
                 .unwrap()
                 .push(json!({"id":map_ui::EXTENSION,"version":map_runtime::VERSION}));
         }
+    }
+    if spec["extensions"].get(binding::EXTENSION).is_some() && spec["extensions"].get(map_ui::EXTENSION).is_none() {
+        return Err(error("mapEditor.runtimeUiRequired"));
     }
     let map_host = if kind == "map" {
         game_data.map(crate::game_paths::simcity_data).transpose().map_err(error)?

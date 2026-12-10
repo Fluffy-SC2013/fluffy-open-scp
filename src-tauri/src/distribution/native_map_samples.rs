@@ -9,6 +9,10 @@ fn san_francisco_packages_without_executable_dependency() { sample("sf"); }
 #[ignore = "requires isolated real project snapshots and retail data"]
 fn lanzhou_packages_without_executable_dependency() { sample("lz"); }
 
+#[test]
+#[ignore = "requires isolated real project snapshots and retail data"]
+fn las_vegas_packages_without_executable_dependency() { sample("lv"); }
+
 fn sample(name: &str) {
     use openscp_sdk::distribution::install::archive_install as consumer;
     let base = PathBuf::from(std::env::var_os("OPENSCP_MAP_PACKAGING_SAMPLES").expect("snapshot root"));
@@ -45,7 +49,7 @@ fn sample(name: &str) {
     assert_eq!(ledger["native8k"]["mapSha256"], built.sha256);
     assert_eq!(ledger["native8k"]["runtimeSha256"], sc_map::native_8k::ACCEPTED_RUNTIME_SHA256);
     assert_eq!(ledger["native8k"]["contourVariants"], 16);
-    assert_eq!(ledger["native8k"]["highwayTrafficStarters"], if name == "lz" {2} else {4});
+    assert_eq!(ledger["native8k"]["highwayTrafficStarters"], if name == "sf" {4} else {2});
     assert_eq!(ledger["native8k"]["highwayConnectionControllers"], ledger["native8k"]["highwayTrafficStarters"]);
     assert_eq!(ledger["native8k"]["scriptVersion"], 287520926);
     let exe = run.join("host/SimCity/SimCity.exe");
@@ -70,6 +74,12 @@ fn sample(name: &str) {
         assert!(manifest.extensions["org.openscp.bundled-runtime"]["runtime"].is_null());
         assert!(!manifest.files.iter().any(|f| f.path.ends_with(".exe")));
         let cities = map_runtime::cities(Path::new(&built.path)).unwrap();
+        sc_map::native_8k::verify_discovery(&native, cities[0].environment).unwrap();
+        let package = dbpf::Package::open(&built.path).unwrap();
+        let ratings = sc_map::native_8k::ratings::ratings(&package).unwrap();
+        let card = manifest.extensions["org.openscp.map-ui"]["cards"][0]["body"].as_str().unwrap();
+        assert_eq!(sc_map::native_8k::ratings::rated_card(card, ratings).unwrap(), card);
+        println!("{name} ratings {ratings:?}");
         let ini = sc_map::native_8k::descriptor(&cities).unwrap().unwrap();
         assert_eq!(manifest.extensions["org.openscp.native-8k"]["environment"], cities[0].environment);
         for (name, expected) in [("d3d9.dll",sc_map::native_8k::RUNTIME), ("OpenSCP-map-runtime.ini",ini.as_bytes())] {
