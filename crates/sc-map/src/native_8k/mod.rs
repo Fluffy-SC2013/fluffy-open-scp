@@ -1,5 +1,8 @@
 //! Finalize authored single-city 8K maps after identity isolation.
 mod baseline;
+pub mod ratings;
+mod discovery;
+pub use discovery::verify_discovery;
 mod approaches;
 pub use approaches::extend_highways;
 pub mod dataview;
@@ -8,12 +11,12 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
-pub const CONTRACT: &str = "openscp.native-8k/2026-12-10-r5";
+pub const CONTRACT: &str = "openscp.native-8k/2026-12-10-r6";
 pub const SCRIPT_VERSION: u32 = 287_520_926;
 pub const ACCEPTED_MAP_SHA256: &str =
     "408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978";
 pub const ACCEPTED_RUNTIME_SHA256: &str =
-    "efbb0bd22e2fc1eec9a5d55648b078ba52fd398d40a2f9b43a84310eb763e8c0";
+    "d86c17de31f0c8db54900eb7721e0e34b52ba7d42ec7e8817182515db6a390af";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -203,6 +206,7 @@ pub fn process(
             .map(|r| OverlayEntry::new(r.id, r.data))
             .collect::<Vec<_>>(),
     )?;
+    verify_discovery(&map, cities[0].environment)?;
     let check = dbpf::memory::entries(&map).map_err(|e| e.to_string())?;
     let get = |id: ResourceId| {
         check

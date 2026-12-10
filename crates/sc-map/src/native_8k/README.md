@@ -1,6 +1,6 @@
 # Native 8K build processor
 
-Contract `openscp.native-8k/2026-12-10-r5`
+Contract `openscp.native-8k/2026-12-10-r6`
 
 Saved editor projects, untouched material drafts and legacy generated
 noise/grayscale graphs with one 8192 × 8192 city run through
@@ -26,10 +26,10 @@ capability 1.0.0 binds the verified pair to `SimCity/d3d9.dll` and
 `SimCity/OpenSCP-map-runtime.ini` relative to the selected installation root.
 The shared SDK validates these bindings at publication and installation.
 Older hosts must upgrade before installing new archives.
-The descriptor covers one environment at a time.
+Each archive declares one environment. At launch the runtime discovers every installed content-addressed OpenSCP package matching the 1024-square city height field contract.
 
 The x86 runtime built from `probes/runtime/native_map_runtime` has SHA-256
-`efbb0bd22e2fc1eec9a5d55648b078ba52fd398d40a2f9b43a84310eb763e8c0`.
+`d86c17de31f0c8db54900eb7721e0e34b52ba7d42ec7e8817182515db6a390af`.
 It requests 1024-square height and normal targets while retaining 512-square
 physics and control grids. Road appearance improved in the Lanzhou playtest.
 Longer gameplay evaluation is ongoing. Earlier trials below are historical.

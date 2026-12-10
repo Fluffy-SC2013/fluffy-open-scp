@@ -2,8 +2,8 @@
 
 This x86 DLL adapts loaded game code without writing `SimCity.exe`. It is an
 experimental local validation candidate, **not a released SCMOD runtime contract**.
-Only the environment explicitly selected in its adjacent INI enables the 8K
-surface adaptations; the private zoning grid additionally requires exact
+The adjacent INI enables discovery. Only matching OpenSCP packages with a
+1024-square city height field and an EcoGame bootstrap enable 8K adaptations; the private zoning grid additionally requires exact
 ±4096 bounds and 256 m parcel chunks. Other maps retain the original route.
 
 The D3D9 proxy forwards 23 exports to the Windows system library. It loads the

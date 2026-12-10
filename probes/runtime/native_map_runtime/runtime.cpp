@@ -16,6 +16,7 @@ static HMODULE selfModule;
 static wchar_t configuration[MAX_PATH], logPath[MAX_PATH];
 static volatile LONG active;
 extern "C" bool authoredMapActive() { return InterlockedCompareExchange(&active,0,0)==1; }
+#include "map_environments.h"
 static uint32_t environment;
 static void* terrain;
 static void* owner;
@@ -110,8 +111,9 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
                                    unsigned newSystem,unsigned ecoSize,unsigned env) {
     InterlockedExchange(&active,0);
     terrain=object;
-    if(env==environment)InterlockedExchange(&active,1);
-    log(env==environment?"terrain: selected authored map":"terrain: stock map");
+    environment=knownMap(env)?env:0;
+    if(environment)InterlockedExchange(&active,1);
+    log(environment?"terrain: selected authored map":"terrain: stock map");
     reinterpret_cast<void(__thiscall*)(void*,void*,void*,void*,unsigned,unsigned,unsigned)>(terrainOriginal)
         (object,config,envProps,game,newSystem,ecoSize,env);
 }
@@ -327,6 +329,10 @@ extern "C" void bootstrap() {
     GetPrivateProfileStringW(L"runtime",L"log",L"",logPath,MAX_PATH,configuration);
     environment=GetPrivateProfileIntW(L"map",L"environment",0,configuration);
     if(!environment || GetPrivateProfileIntW(L"map",L"width",0,configuration)!=8192){log("runtime: no enabled 8K descriptor");return;}
+    try {
+        discoverMaps(std::wstring(configuration,end+1)+L"..\\SimCityData\\");
+        if(mapEnvironments.empty()){log("runtime: no eligible 8K packages");return;}
+    } catch(...) {log("runtime: map discovery failed");return;}
     guardedInstall();
 }
 BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID) {

@@ -132,7 +132,8 @@ int main(int argc,char** argv) {
         roadSite[5] = saved;
         unsigned char nativeGrid[0x720]={};void* terrainObject=reinterpret_cast<void*>(0x123400);
         void* terrainGame[7]={};terrainGame[6]=terrainObject;environment=0xd818b3a4;
-        terrainInit(terrainObject,nullptr,nullptr,nullptr,nullptr,1,512,environment);
+        mapEnvironments={0xd818b3a4,0xe11f2425,0xf3ee9272};
+        terrainInit(terrainObject,nullptr,nullptr,nullptr,nullptr,1,512,0xd818b3a4);
         check(active==1&&terrainCalls==1,"authored map did not activate");
         zoningInit(nativeGrid,nullptr,-4096,-4096,4096,4096,256);
         check(owner==nativeGrid&&clears==1010&&constructs==962,"8K initialization did not cover stock and private buckets");
@@ -158,7 +159,12 @@ int main(int argc,char** argv) {
         check(active==0&&owner==nullptr&&constructs==962,"stock map incorrectly routed");
         point[0]=point[1]=0;
         check(query(nativeGrid,point,4,hits)==0,"stock point query did not use original grid");
-        terrainInit(terrainObject,nullptr,nullptr,nullptr,nullptr,1,512,environment);
+        terrainInit(terrainObject,nullptr,nullptr,nullptr,nullptr,1,512,0x12345678);
+        check(!active,"unregistered 512 grid activated");
+        terrainInit(terrainObject,nullptr,nullptr,nullptr,nullptr,1,512,0xf3ee9272);
+        check(active&&environment==0xf3ee9272,"Las Vegas inactive");
+        terrainInit(terrainObject,nullptr,nullptr,nullptr,nullptr,1,512,0xe11f2425);
+        check(active&&environment==0xe11f2425,"San Francisco inactive");
         zoningInit(nativeGrid,nullptr,-4096,-4096,4096,4096,256);
         check(owner==nativeGrid&&constructs==1924,"second 8K city did not initialize");
         // Use a mock stock destructor: the contract here is private ownership.

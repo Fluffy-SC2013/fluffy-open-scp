@@ -27,7 +27,9 @@ static void prepareHeightSampling() {
     std::vector<size_t> skips;
     auto skip=[&](){body.push_back(0x75);skips.push_back(body.size());body.push_back(0);};
     skip();append(body,{0x81,0x7c,0x24,0x38});put(body,0x03e421f0);skip();
-    append(body,{0x81,0x7c,0x24,0x3c});put(body,environment);skip();
+    // Preserve eax and flags. Pushing eax moves the resource group to esp+0x40.
+    append(body,{0x50,0xa1});put(body,uint32_t(&environment));
+    append(body,{0x39,0x44,0x24,0x40,0x58});skip();
     body.push_back(0x9d);branch(body,destination,reinterpret_cast<Byte*>(originalHeightCoordinates));
     size_t fallback=body.size();body.push_back(0x9d);branch(body,destination,stock);
     for(auto offset:skips)body[offset]=Byte(fallback-offset-1);
