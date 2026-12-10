@@ -132,6 +132,9 @@ Use the archive installer with the selected SimCityData. The native 8K capabilit
 same game root. The DLL is pinned by SHA-256 and the configuration is bound to
 the packaged city. Both join the archive transaction and installation receipt.
 Old R5 declarations without explicit destinations use the same fixed pair.
-The runtime selects one environment at a time. Switching preserves a recognized
-local log setting. Unknown DLLs and unrelated configuration are never replaced.
+R6 discovers installed 8K maps at startup and switches terrain sampling when
+the active city changes. Installation upgrades the pinned R5 DLL to R6 and
+keeps R6 when adding an older map. Unknown DLLs and unrelated configuration
+are never replaced. The installer merges city cards into both UI scripts,
+including installations with the OpenSCP picture filter or legacy launcher.
 Hosts own uninstall and must not delete a shared runtime on removal of one map.
