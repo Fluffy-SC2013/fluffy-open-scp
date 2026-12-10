@@ -72,6 +72,7 @@ pub(super) fn prepare(
     manifest: &Manifest,
     hash: &str,
     limits: &Limits,
+    resolved: bool,
 ) -> Result<PreparedUpdate, String> {
     let registry = game
         .parent()
@@ -122,6 +123,7 @@ pub(super) fn prepare(
         let id = row["id"].as_str().unwrap();
         let installed_version =
             semver::Version::parse(row["version"].as_str().unwrap()).map_err(error)?;
+        if !resolved {
         for conflict in &manifest.runtime.conflicts {
             if conflict.id == id
                 && scmod::VersionRange::parse(&conflict.version)
@@ -174,6 +176,7 @@ pub(super) fn prepare(
                     }
                 }
             }
+        }
         }
         for file in row["files"].as_array().unwrap() {
             if file["target"] == "game-data" {

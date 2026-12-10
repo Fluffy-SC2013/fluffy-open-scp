@@ -1,5 +1,49 @@
 # Shared SCMOD installer capabilities
 
+## Managed installation
+
+New hosts should use `manager::{Catalog, Environment, resolve, install}` through
+`openscp_sdk::distribution::install::manager`. This entry owns dependency and
+compatibility decisions; hosts supply observed game facts, selected instance
+roots, archive files, and one transactional inventory callback.
+
+`Catalog::add` verifies the entire SCMOD and checks its explicit platform, build
+and product requirements. `resolve` reads and hash-checks the SDK's instance
+receipts, resolves required transitive dependencies with bounded backtracking,
+checks present optional dependencies and conflicts in both directions, and
+produces a `Resolution`. Explicit roots prefer the newest matching version;
+other packages prefer their installed version. A dependency can upgrade when
+the final graph requires it. Installed consumers participate in that graph.
+Cycles, missing dependencies and incompatible assignments fail before deployment.
+One version per Mod ID is supported: game resources share a global namespace.
+
+`Resolution::lock()` contains exact versions and archive SHA-256 identities.
+Passing a previous `PackageLock` to `resolve` enables frozen resolution: missing
+or changed archives and any graph change are errors. `install` takes the opaque
+resolution, rechecks archives/receipts, guards the instance against simultaneous
+managed installations, and deploys dependencies before consumers. The existing
+per-archive transactions are nested so any later failure rolls back the whole
+graph, including capabilities, receipts and obsolete package replacements.
+Final-graph checks replace intermediate dependency checks only inside this
+managed transaction; native runtime/rendering/save gates remain active.
+
+The successful transaction writes `.openscp/mod-lock.json` under the instance
+root. The inventory callback receives the lock, all installation events, and all
+deployed file records. Its failure restores the previous lock and graph. Hosts
+must make their own database commit atomic and publish notifications only after
+`install` returns successfully. An abandoned `.openscp-manager.lock` after a
+process crash requires recovery; this release does not claim crash-journal recovery.
+
+The catalog is an explicit local registry. Network transport/authentication,
+remote registry protocols and a download service are not included. Unknown or
+unmanaged native files cannot be adopted as dependency identities. Existing
+precompiled runtime capability gates remain authoritative; bundled artifacts
+do not imply that their parent Mod should be installed. The old single-archive
+APIs remain available for existing hosts and retain their dependency checks.
+
+Dawn migration and verification details:
+[`docs/scmod-package-manager-20261211.md`](../../docs/scmod-package-manager-20261211.md).
+
 `scmod-install` is the SDK installation component shared by OpenSCP and Dawn.
 It applies native map requirements from verified package bytes and SCMOD
 extensions, independently of the manifest's content category.

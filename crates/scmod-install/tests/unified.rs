@@ -3,6 +3,8 @@ use scmod_install::archive_install::*;
 use std::{collections::BTreeMap, fs, io::Cursor, path::PathBuf};
 #[path = "support/update_cases.rs"]
 mod update_cases;
+#[path = "support/manager_cases.rs"]
+mod manager_cases;
 struct Sources(BTreeMap<String, Vec<u8>>);
 impl ArtifactSource for Sources {
     fn open(&mut self, path: &str) -> Result<Box<dyn std::io::Read + '_>> {

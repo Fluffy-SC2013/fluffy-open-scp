@@ -143,6 +143,14 @@ pub fn prepare_archive(
     limits: &Limits,
     context: &OperationContext,
 ) -> Result<ArchivePlan, String> {
+    prepare_archive_graph(archive, targets, staging, limits, context, false)
+}
+
+// Only the manager may substitute a fully verified final dependency graph.
+pub(crate) fn prepare_archive_graph(
+    archive: &Path, targets: &Targets, staging: &Path, limits: &Limits,
+    context: &OperationContext, resolved: bool,
+) -> Result<ArchivePlan, String> {
     let mut archive =
         scmod::verify(fs::File::open(archive).map_err(error)?, limits, context).map_err(error)?;
     let manifest = archive.manifest().clone();
@@ -158,7 +166,8 @@ pub fn prepare_archive(
     let hash = archive.report().archive_sha256.as_str().to_owned();
     fs::create_dir_all(staging).map_err(error)?;
     let game = targets.game_data.canonicalize().map_err(error)?;
-    let lifecycle = lifecycle::prepare(&game, &manifest, &hash, limits)?;
+    let lifecycle = lifecycle::prepare(&game, &manifest, &hash, limits, resolved)?;
+    if !resolved {
     for required in &manifest.runtime.requires {
         let version = if let Some(version) = crate::capability_version(&required.id) {
             version.to_owned()
@@ -218,6 +227,7 @@ pub fn prepare_archive(
                 ));
             }
         }
+    }
     }
     let saves = if manifest.save_families.is_empty() {
         targets.saves.clone()

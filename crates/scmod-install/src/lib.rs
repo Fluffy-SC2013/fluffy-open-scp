@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub mod archive_install;
+pub mod manager;
 mod identity;
 pub mod map_runtime;
 pub mod map_ui;
