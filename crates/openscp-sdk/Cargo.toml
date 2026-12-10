@@ -2,7 +2,7 @@
 name = "openscp-sdk"
 description = "Host-independent Rust SDK for SimCity package and resource formats"
 edition.workspace = true
-version = "0.3.5"
+version = "0.3.6"
 license.workspace = true
 readme = "README.md"
 publish = ["crates-io"]
@@ -27,7 +27,7 @@ extension-host = ["extensions", "dep:openscp-extension-host"]
 sc-argscript = { path = "../sc-argscript", version = "=0.1.0", optional = true }
 openscp-extension = { path = "../openscp-extension", version = "=0.1.0", optional = true }
 openscp-extension-host = { path = "../openscp-extension-host", version = "=0.1.0", optional = true }
-scmod-install = { path = "../scmod-install", version = "=0.2.3", optional = true }
+scmod-install = { path = "../scmod-install", version = "=0.2.4", optional = true }
 sc-format = { version = "=0.12.0" }
 dbpf = { path = "../dbpf", version = "=0.12.0", optional = true }
 sc-properties = { path = "../sc-properties", version = "=0.12.0", optional = true }

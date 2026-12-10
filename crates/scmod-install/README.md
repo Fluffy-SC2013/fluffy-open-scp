@@ -124,3 +124,14 @@ runtime receipt remains the source for `effective_executable`.
 ## Native maps without executable dependencies
 
 OpenSCP SDK 0.3.5 / scmod-install 0.2.3 advertises bundled-runtime capability 1.1.0. Native map dimensions do not imply an EXE requirement. Data-only maps bundle their shared UI with `runtime: null`; installation neither reads nor generates an EXE. Explicit legacy executable-runtime declarations still receive their existing validation. Consumers such as Dawn must upgrade before accepting capability `>=1.1.0 <2.0.0`.
+
+## Native 8K maps
+
+Use the archive installer with the selected SimCityData. The native 8K capability
+1.0.0 resolves only SimCity/d3d9.dll and SimCity/OpenSCP-map-runtime.ini under the
+same game root. The DLL is pinned by SHA-256 and the configuration is bound to
+the packaged city. Both join the archive transaction and installation receipt.
+Old R5 declarations without explicit destinations use the same fixed pair.
+The runtime selects one environment at a time. Switching preserves a recognized
+local log setting. Unknown DLLs and unrelated configuration are never replaced.
+Hosts own uninstall and must not delete a shared runtime on removal of one map.
