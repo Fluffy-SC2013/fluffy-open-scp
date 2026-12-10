@@ -29,7 +29,15 @@ fn shared_map_cards() -> Result<(), String> {
             saves: dir.join("saves"),
             updates: Default::default(),
         };
-        let mut archives = ["MAP_UI_A", "MAP_UI_B"];
+        let mut archives = vec!["MAP_UI_A", "MAP_UI_B"];
+        if std::env::var_os("MAP_UI_C").is_some() {
+            archives.push("MAP_UI_C");
+            fs::copy(
+                std::env::var_os("MAP_UI_PREVIOUS_DLL").unwrap(),
+                dir.join("SimCity/d3d9.dll"),
+            )
+            .unwrap();
+        }
         if reverse {
             archives.reverse();
         }
@@ -55,6 +63,14 @@ fn shared_map_cards() -> Result<(), String> {
                 );
             }
             install_archive(&plan, &stage, |_| Ok(()))?;
+        }
+        if archives.len() == 3 {
+            use sha2::{Digest, Sha256};
+            let dll = fs::read(dir.join("SimCity/d3d9.dll")).unwrap();
+            assert_eq!(
+                format!("{:x}", Sha256::digest(dll)),
+                scmod_install::native_8k::DLL_SHA256
+            );
         }
         for name in [
             "000_LauncherTweak.package",

@@ -386,10 +386,15 @@ pub fn prepare_archive(
                 let old = fs::read(&destination).map_err(error)?;
                 if old != bytes {
                     if member == crate::native_8k::DLL {
-                        return Err("Existing SimCity/d3d9.dll belongs to a different runtime".into());
+                        match (digest(&old).as_str(), digest(&bytes).as_str()) {
+                            (crate::native_8k::SINGLE_MAP_SHA256, crate::native_8k::DLL_SHA256) => (),
+                            (crate::native_8k::DLL_SHA256, crate::native_8k::SINGLE_MAP_SHA256) => bytes = old.clone(),
+                            _ => return Err("Existing SimCity/d3d9.dll belongs to a different runtime".into()),
+                        }
+                    } else {
+                        bytes = crate::native_8k::switch_config(&old, &bytes)?;
                     }
-                    bytes = crate::native_8k::switch_config(&old, &bytes)?;
-                    source = staging.join("native-8k-local.ini");
+                    source = staging.join(if member == crate::native_8k::DLL { "native-8k-local.dll" } else { "native-8k-local.ini" });
                     let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&source).map_err(error)?;
                     std::io::Write::write_all(&mut output, &bytes).map_err(error)?;
                 }

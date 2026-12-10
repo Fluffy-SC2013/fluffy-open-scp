@@ -8,7 +8,8 @@ pub const EXTENSION: &str = "org.openscp.native-8k";
 pub const VERSION: &str = "1.0.0";
 pub const DLL: &str = "payload/runtime/d3d9.dll";
 pub const CONFIG: &str = "payload/runtime/OpenSCP-map-runtime.ini";
-pub const DLL_SHA256: &str = "efbb0bd22e2fc1eec9a5d55648b078ba52fd398d40a2f9b43a84310eb763e8c0";
+pub const DLL_SHA256: &str = "d86c17de31f0c8db54900eb7721e0e34b52ba7d42ec7e8817182515db6a390af";
+pub(crate) const SINGLE_MAP_SHA256: &str = "efbb0bd22e2fc1eec9a5d55648b078ba52fd398d40a2f9b43a84310eb763e8c0";
 pub(crate) const MEMBERS: [(&str, &str); 2] = [
     (DLL, "SimCity/d3d9.dll"),
     (CONFIG, "SimCity/OpenSCP-map-runtime.ini"),
@@ -58,7 +59,12 @@ pub fn validate(m: &Manifest, cities: &[City]) -> Result<(), String> {
         return Err("Missing native 8K installer capability".into());
     }
     let config_hash = digest(ini(env).as_bytes());
-    for (name, hash) in [(DLL, DLL_SHA256), (CONFIG, config_hash.as_str())] {
+    let hash = match ext["contract"].as_str() {
+        Some("openscp.native-8k/2026-12-10-r6") => DLL_SHA256,
+        Some("openscp.native-8k/2026-12-10-r5") => SINGLE_MAP_SHA256,
+        _ => return Err("Unsupported native 8K contract".into()),
+    };
+    for (name, hash) in [(DLL, hash), (CONFIG, config_hash.as_str())] {
         if !m.files.iter().any(|f| {
             f.path == name
                 && f.kind == FileKind::Opaque

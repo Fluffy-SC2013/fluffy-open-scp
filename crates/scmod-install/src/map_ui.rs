@@ -134,8 +134,10 @@ fn build(cards: &[Value], directory: &Path, staging: &Path) -> Result<Value, Str
         let existing = target.is_file();
         let source = Package::open(if existing {
             target.clone()
-        } else {
+        } else if directory.join(fallback).is_file() {
             directory.join(fallback)
+        } else {
+            staging.join("payload/runtime").join(name)
         })
         .map_err(error)?;
         let id = script_id(instance);
