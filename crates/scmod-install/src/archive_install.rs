@@ -365,7 +365,11 @@ pub fn prepare_archive(
             archive.copy_file(&file.path,&mut output,context).map_err(error)?;
             output.sync_all().map_err(error)?;
         }
-        crate::bundled::prepare(bundle,&game,staging)?
+        if let Some(cards) = manifest.extensions.get(crate::map_ui::EXTENSION) {
+            crate::map_ui::install(bundle, &native, cards, &game, staging)?
+        } else {
+            crate::bundled::prepare(bundle,&game,staging)?
+        }
     } else { prepare(&native, &manifest.extensions, &game, staging)? };
     if manifest.extensions.contains_key(crate::native_8k::EXTENSION) {
         let root = game.parent().ok_or("Missing game root")?;
