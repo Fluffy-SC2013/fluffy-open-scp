@@ -1,0 +1,68 @@
+{
+  "sdk_version": "0.3.8",
+  "published_on": "2026-12-11",
+  "timezone": "Asia/Hong_Kong",
+  "registry": "crates.io",
+  "source_commit": "fc653c53cc50324a8d8c455aa7a17f3586359acf",
+  "tag": "sdk-v0.3.8",
+  "release_url": "https://github.com/Fluffy-SC2013/fluffy-open-scp/releases/tag/sdk-v0.3.8",
+  "packages": [
+    {
+      "name": "scmod",
+      "version": "0.2.2",
+      "sha256": "bd14216a6163909723d520e284f0202860afc83e5f0ecdc6bdda16db2b490100",
+      "source_commit": "fc653c53cc50324a8d8c455aa7a17f3586359acf"
+    },
+    {
+      "name": "scmod-install",
+      "version": "0.2.6",
+      "sha256": "e625df7fe9eddfcf8b1ed4d519a837bbf40947add679fd77352e0cb4c60ba745",
+      "source_commit": "fc653c53cc50324a8d8c455aa7a17f3586359acf"
+    },
+    {
+      "name": "openscp-sdk",
+      "version": "0.3.8",
+      "sha256": "8c7ed8b4eba9b5bf1d14cb3307cea6700dce5854efa7171c7605903c84db0db0",
+      "source_commit": "fc653c53cc50324a8d8c455aa7a17f3586359acf"
+    }
+  ],
+  "changes": [
+    "Managed instance dependency graphs, archive locks, joint updates and whole-graph rollback",
+    "Default legacy/managed security policy, private staging, active save payload rejection and plan seals",
+    "Linked ZIP member rejection, receipt identity/path checks and SDK capability identity protection",
+    "Explicit pins for ambiguous same-version content, graph budgets and lock preimage rechecks"
+  ],
+  "checks": {
+    "github_actions": {
+      "run_id": 48602898335,
+      "head_sha": "fc653c53cc50324a8d8c455aa7a17f3586359acf",
+      "url": "https://github.com/Fluffy-SC2013/fluffy-open-scp/actions/runs/48602898335",
+      "windows": "success",
+      "linux": "success",
+      "windows_i686_contracts": "passed"
+    },
+    "local_sdk_contract_script": "passed",
+    "sdk_feature_combinations": 25,
+    "normal_dependency_packages": 84,
+    "scmod_archive_tests": 25,
+    "linked_zip_member_tests": 1,
+    "installer_unit_tests": 8,
+    "windows_unified_install_tests": 27,
+    "actual_map_managed_install_and_rollback": 1,
+    "public_registry_consumer_tests": 2,
+    "uploaded_archive_checksums_match_registry_and_consumer_lock": true,
+    "published_vcs_source_clean": true
+  },
+  "security_model": "docs/scmod-install-security-20261211.md",
+  "limitations": [
+    "Integrity hashes are not publisher authentication or a malware verdict.",
+    "Game-loaded package content is not sandboxed; native package/runtime vulnerabilities remain outside installation policy.",
+    "No signed-registry service or crash recovery journal; host inventory commit must be atomic.",
+    "Dawn application migration and dependency upgrade were not performed in this SDK release.",
+    "Legacy shared_map_cards fixture was not configured; optional map_install default-return is not actual-map evidence.",
+    "No live game deployment or in-game acceptance was performed."
+  ],
+  "build_notes": [
+    "Cargo publish warned that the existing source lock contains yanked serde 1.0.229 family versions. Published manifests retain the existing semver serde dependency; the independent registry consumer resolves its own lock."
+  ]
+}
