@@ -35,7 +35,7 @@ rw4 = { path = "../crates/rw4" }
 sc-properties = { path = "../crates/sc-properties" }
 sc-map = { path = "../crates/sc-map" }
 scmod = { version = "=0.2.1" }
-openscp-sdk = { version = "=0.3.6", default-features = false, features = ["save", "distribution"] }
+openscp-sdk = { version = "=0.3.7", default-features = false, features = ["save", "distribution"] }
 # Share the in-development identity implementation with the SDK source tree.
 # Keep the released save/distribution integration unchanged.
 openscp-building-sdk = { package = "openscp-sdk", path = "../crates/openscp-sdk", default-features = false, features = ["package", "properties"] }

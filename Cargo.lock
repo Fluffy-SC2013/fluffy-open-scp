@@ -1000,7 +1000,7 @@ dependencies = [
  "flate2",
  "image",
  "openscp-sdk 0.1.2",
- "openscp-sdk 0.3.6",
+ "openscp-sdk 0.3.7",
  "reqwest",
  "rw4 0.12.0",
  "sc-audio",
@@ -2541,14 +2541,14 @@ dependencies = [
 
 [[package]]
 name = "openscp-sdk"
-version = "0.3.6"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ed3c567f30daf0095d8ed2f68231d7e105ff8219e621c0b7f85917975c8bc3f"
+checksum = "1a1dcedd1351eac20f9b4177a28c59fcae8c3836a7c17c85e0266eeaad2f6217"
 dependencies = [
  "sc-format 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sc-save 0.2.0",
  "scmod 0.2.1",
- "scmod-install 0.2.4",
+ "scmod-install 0.2.5",
  "thiserror 2.0.20",
 ]
 
@@ -3467,9 +3467,9 @@ dependencies = [
 
 [[package]]
 name = "scmod-install"
-version = "0.2.4"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e107f96d29ca0126fa94b10f4413463881c9dce875f2bea85af8fab1dc7c33c"
+checksum = "df4a170ea6278f0f782fdd6c1751670658cab8920e3e84729210920264efb47b"
 dependencies = [
  "chrono",
  "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
