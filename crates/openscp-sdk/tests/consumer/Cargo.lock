@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "openscp-sdk"
-version = "0.3.3"
+version = "0.3.8"
 dependencies = [
  "dbpf 0.12.0",
  "openscp-extension",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "scmod"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "flate2",
  "semver",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "scmod-install"
-version = "0.2.1"
+version = "0.2.6"
 dependencies = [
  "chrono",
  "dbpf 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
