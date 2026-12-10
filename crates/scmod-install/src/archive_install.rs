@@ -152,9 +152,6 @@ pub fn prepare_archive(
         return Err("mapEditor.runtimeBundleRequired".into());
     }
 
-    if !manifest.extensions.contains_key(crate::bundled::EXTENSION) {
-        crate::native_8k::validate(&manifest, &[])?;
-    }
     let hash = archive.report().archive_sha256.as_str().to_owned();
     fs::create_dir_all(staging).map_err(error)?;
     let game = targets.game_data.canonicalize().map_err(error)?;
@@ -338,7 +335,6 @@ pub fn prepare_archive(
         let mut cities=vec![];
         for file in &native {cities.extend(crate::map_runtime::cities(Path::new(file["source"].as_str().ok_or("Missing native source")?))?);}
         cities.sort();cities.dedup();
-        crate::native_8k::validate(&manifest,&cities)?;
         // Geometry alone is not an executable dependency. Validate EXE requirements
         // only when an archive explicitly declares that optional runtime contract.
         if let Some(declared) = manifest.extensions.get(crate::map_runtime::EXTENSION) {
@@ -367,37 +363,6 @@ pub fn prepare_archive(
         }
         crate::bundled::prepare(bundle,&game,staging)?
     } else { prepare(&native, &manifest.extensions, &game, staging)? };
-    if manifest.extensions.contains_key(crate::native_8k::EXTENSION) {
-        let root = game.parent().ok_or("Missing game root")?;
-        for (member, relative) in crate::native_8k::MEMBERS {
-            let destination = root.join(relative);
-            safe_destination(root, &destination)?;
-            let mut source = staging.join(member);
-            let mut bytes = fs::read(&source).map_err(error)?;
-            let expected = manifest.files.iter().find(|f| f.path == member).ok_or("Missing native 8K member")?;
-            if digest(&bytes) != expected.sha256.as_str() {
-                return Err("Native 8K staging changed".into());
-            }
-            let previous = if destination.exists() {
-                let old = fs::read(&destination).map_err(error)?;
-                if old != bytes {
-                    if member == crate::native_8k::DLL {
-                        return Err("Existing SimCity/d3d9.dll belongs to a different runtime".into());
-                    }
-                    bytes = crate::native_8k::switch_config(&old, &bytes)?;
-                    source = staging.join("native-8k-local.ini");
-                    let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&source).map_err(error)?;
-                    std::io::Write::write_all(&mut output, &bytes).map_err(error)?;
-                }
-                Some(digest(&old))
-            } else { None };
-            let sha256 = digest(&bytes);
-            backups.push(backup(destination.clone(), previous.as_deref(), &sha256)?);
-            staged.push(source);
-            files.push(InstalledFile { archive_path: member.into(), destination, sha256,
-                size: bytes.len() as u64, target: Target::None });
-        }
-    }
     let receipt = installed_receipt(&game, &manifest.id);
     let mut obsolete = Vec::new();
     if let Some(previous) = &lifecycle.previous {
