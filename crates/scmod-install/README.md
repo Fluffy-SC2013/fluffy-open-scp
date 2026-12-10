@@ -1,5 +1,13 @@
 # Shared SCMOD installer capabilities
 
+The default policy applies to both single-archive and managed installation.
+See the [security model](../../docs/scmod-install-security-20261211.md) for enforced
+restrictions and the distinction between integrity, publisher trust and runtime
+code isolation. `ArchivePlan::security()` exposes the current policy report.
+Same-ID/version catalog candidates with different hashes require explicit
+`Catalog::pin(id, sha256)` selection or a frozen lock; no digest-order tie-break
+is used to admit ambiguous content.
+
 ## Managed installation
 
 New hosts should use `manager::{Catalog, Environment, resolve, install}` through

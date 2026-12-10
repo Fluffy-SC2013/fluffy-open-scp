@@ -27,14 +27,14 @@ def cargo(*args, capture=False):
 
 
 def main():
-    scratch = ROOT / "tmp" / f"sdk-checks-{date.today():%Y%m%d}"
+    scratch = (ROOT / "tmp" / f"sdk-checks-{date.today():%Y%m%d}").resolve()
     scratch.mkdir(parents=True, exist_ok=True)
     os.environ["TMP"] = os.environ["TEMP"] = str(scratch)
     for features in (None, "", "package", "properties", "rw4",
                      "argscript", "argscript,package,properties", "package,properties", "package,rw4", "properties,rw4",
                      "distribution", "protocol", "distribution,protocol",
                      "save", "save,distribution,protocol", "save,properties", "save-editor",
-                     "launch", "save,launch", "save,distribution,protocol,launch",
+                     "launch", "save,launch", "save,distribution,protocol,launch", "save-context",
                      "extensions", "extensions,distribution,protocol,save,launch",
                      "extension-host", "extension-host,distribution,protocol,save,launch"):
         options = [] if features is None else ["--no-default-features"]

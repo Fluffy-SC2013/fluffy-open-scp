@@ -34,13 +34,30 @@ struct Candidate {
     hash: String,
     runtime: Runtime,
     archive: Option<PathBuf>,
+    total_bytes: u64,
+    file_count: usize,
 }
 /// Verified local registry. HTTP/authentication/cache fetching can supply files here.
 #[derive(Default)]
 pub struct Catalog {
     candidates: BTreeMap<String, Vec<Candidate>>,
+    pins: BTreeMap<String, String>,
 }
 impl Catalog {
+    /// Select a specific imported archive when multiple bytes claim one identity/version.
+    /// This is an explicit content selection, not publisher authentication.
+    pub fn pin(&mut self, id: &str, sha256: &str) -> Result<(), String> {
+        scmod::Sha256Digest::try_from(sha256.to_owned())?;
+        if !self
+            .candidates
+            .get(id)
+            .is_some_and(|rows| rows.iter().any(|c| c.hash == sha256))
+        {
+            return Err("security_unknown_pin".into());
+        }
+        self.pins.insert(id.into(), sha256.into());
+        Ok(())
+    }
     pub fn add(
         &mut self,
         path: &Path,
@@ -51,6 +68,7 @@ impl Catalog {
         let archive =
             scmod::verify(fs::File::open(path).map_err(error)?, limits, context).map_err(error)?;
         let manifest = archive.manifest();
+        crate::security::inspect(manifest, archive.report().archive_sha256.as_str())?;
         let game = &manifest.runtime.game;
         if !game.platforms.contains(&environment.platform)
             || !game.build_ids.contains(&environment.build_id)
@@ -70,6 +88,8 @@ impl Catalog {
                 hash: archive.report().archive_sha256.as_str().into(),
                 runtime: manifest.runtime.clone(),
                 archive: Some(path.canonicalize().map_err(error)?),
+                total_bytes: manifest.files.iter().map(|f| f.size).sum(),
+                file_count: manifest.files.len(),
             });
         Ok(())
     }
@@ -79,6 +99,41 @@ pub struct Resolution {
     order: Vec<Candidate>,
     registry: Vec<(PathBuf, String)>,
     game: PathBuf,
+    lock_preimage: Option<String>,
+}
+fn lock_bytes(game: &Path) -> Result<Option<Vec<u8>>, String> {
+    let path = game
+        .parent()
+        .ok_or("Missing game root")?
+        .join(".openscp/mod-lock.json");
+    crate::security::no_links(&path)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    if fs::metadata(&path).map_err(error)?.len() > 1 << 20 {
+        return Err("security_lock_limit".into());
+    }
+    Ok(Some(fs::read(path).map_err(error)?))
+}
+/// Read the instance's SDK lock for an explicit frozen installation.
+pub fn read_lock(targets: &Targets) -> Result<Option<PackageLock>, String> {
+    crate::security::no_links(&targets.game_data)?;
+    let game = targets.game_data.canonicalize().map_err(error)?;
+    let Some(bytes) = lock_bytes(&game)? else {
+        return Ok(None);
+    };
+    let lock: PackageLock = serde_json::from_slice(&bytes).map_err(error)?;
+    if lock.format != "openscp.mod-lock/1" || lock.packages.len() > 256 {
+        return Err("invalid_lock".into());
+    }
+    for (id, package) in &lock.packages {
+        if !scmod::manifest::validate_id(id) || crate::capability_version(id).is_some() {
+            return Err("invalid_lock".into());
+        }
+        semver::Version::parse(&package.version).map_err(error)?;
+        scmod::Sha256Digest::try_from(package.archive_sha256.clone())?;
+    }
+    Ok(Some(lock))
 }
 impl Resolution {
     pub fn lock(&self) -> &PackageLock {
@@ -146,6 +201,8 @@ fn installed(
                 hash: archive_hash.into(),
                 runtime: serde_json::from_value(row["runtime"].clone()).map_err(error)?,
                 archive: None,
+                total_bytes: 0,
+                file_count: 0,
             },
         );
     }
@@ -246,11 +303,13 @@ pub fn resolve(
     {
         return Err("resolution_limit".into());
     }
+    crate::security::no_links(&targets.game_data)?;
     let game = targets.game_data.canonicalize().map_err(error)?;
     let registry = registry(&game)?;
     let installed = installed(&game, &registry)?;
     let mut catalog = Catalog {
         candidates: catalog.candidates.clone(),
+        pins: catalog.pins.clone(),
     };
     for candidate in installed.values() {
         catalog
@@ -288,6 +347,23 @@ pub fn resolve(
                     .get(id)
                     .is_some_and(|p| p.version == c.version && p.archive_sha256 == c.hash)
             });
+        }
+    }
+    for (id, choices) in &mut catalog.candidates {
+        if let Some(pin) = catalog.pins.get(id) {
+            choices.retain(|c| &c.hash == pin);
+        }
+        let mut versions = BTreeMap::new();
+        for choice in choices {
+            if versions
+                .insert(&choice.version, &choice.hash)
+                .is_some_and(|old| old != &choice.hash)
+            {
+                return Err(format!(
+                    "security_ambiguous_identity: {id} {}",
+                    choice.version
+                ));
+            }
         }
     }
     let selected = solve(
@@ -354,6 +430,7 @@ pub fn resolve(
         lock,
         order,
         registry,
+        lock_preimage: lock_bytes(&game)?.as_deref().map(digest),
         game,
     })
 }
@@ -389,10 +466,24 @@ pub fn install<T>(
     let _guard = Guard(guard_path, Some(guard_file));
     if targets.game_data.canonicalize().map_err(error)? != resolution.game
         || registry(&resolution.game)? != resolution.registry
+        || lock_bytes(&resolution.game)?.as_deref().map(digest) != resolution.lock_preimage
     {
         return Err("registry_changed".into());
     }
     installed(&resolution.game, &resolution.registry)?;
+    let bytes = resolution
+        .order
+        .iter()
+        .try_fold(0u64, |total, c| total.checked_add(c.total_bytes))
+        .ok_or("security_graph_budget")?;
+    let files = resolution
+        .order
+        .iter()
+        .try_fold(0usize, |total, c| total.checked_add(c.file_count))
+        .ok_or("security_graph_budget")?;
+    if bytes > limits.max_total_bytes || files > limits.max_files {
+        return Err("security_graph_budget".into());
+    }
     // Verify every selected archive again before the first target write.
     for candidate in &resolution.order {
         let archive = scmod::verify(

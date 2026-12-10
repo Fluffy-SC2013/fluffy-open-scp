@@ -5,6 +5,8 @@ use std::{collections::BTreeMap, fs, io::Cursor, path::PathBuf};
 mod update_cases;
 #[path = "support/manager_cases.rs"]
 mod manager_cases;
+#[path = "support/security_cases.rs"]
+mod security_cases;
 struct Sources(BTreeMap<String, Vec<u8>>);
 impl ArtifactSource for Sources {
     fn open(&mut self, path: &str) -> Result<Box<dyn std::io::Read + '_>> {

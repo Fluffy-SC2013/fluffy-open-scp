@@ -54,6 +54,93 @@ fn request(id: &str) -> Vec<Dependency> {
     }]
 }
 #[test]
+fn conflicting_archive_identity_requires_an_explicit_content_pin() {
+    let (root, targets, env) = setup_manager();
+    let mut catalog = Catalog::default();
+    add(&mut catalog, &root, &env, "org.test.app", "1.0.0", &[]);
+    let (mut manifest, mut sources) = fixture("building", true, false);
+    manifest.id = "org.test.app".into();
+    // Different manifest content, same ID and version, without altering native bytes.
+    manifest
+        .name
+        .insert("en-US".into(), "Other publisher content".into());
+    let dir = root.join("other-content");
+    fs::create_dir(&dir).unwrap();
+    let path = archive(&dir, &manifest, &mut sources);
+    catalog
+        .add(&path, &env, &Default::default(), &Default::default())
+        .unwrap();
+    assert!(
+        resolve(&catalog, &request("org.test.app"), &targets, None)
+            .err()
+            .unwrap()
+            .starts_with("security_ambiguous_identity")
+    );
+    let archive = scmod::verify(
+        fs::File::open(&path).unwrap(),
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    let hash = archive.report().archive_sha256.as_str();
+    catalog.pin("org.test.app", hash).unwrap();
+    let plan = resolve(&catalog, &request("org.test.app"), &targets, None).unwrap();
+    assert_eq!(plan.lock().packages["org.test.app"].archive_sha256, hash);
+}
+#[test]
+fn graph_budgets_and_lock_preimages_are_checked_before_any_deployment() {
+    let (root, targets, env) = setup_manager();
+    let mut catalog = Catalog::default();
+    add(
+        &mut catalog,
+        &root,
+        &env,
+        "org.test.app",
+        "1.0.0",
+        &[("org.test.lib", ">=1.0.0")],
+    );
+    add(&mut catalog, &root, &env, "org.test.lib", "1.0.0", &[]);
+    let plan = resolve(&catalog, &request("org.test.app"), &targets, None).unwrap();
+    let limits = scmod::Limits {
+        max_files: 1,
+        ..Default::default()
+    };
+    assert_eq!(
+        install(
+            &plan,
+            &targets,
+            &root.join("budget"),
+            &limits,
+            &Default::default(),
+            |_, _, _| Ok(())
+        )
+        .unwrap_err(),
+        "security_graph_budget"
+    );
+    assert_eq!(fs::read_dir(&targets.game_data).unwrap().count(), 0);
+    let directory = targets.game_data.parent().unwrap().join(".openscp");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join("mod-lock.json"),
+        serde_json::to_vec(plan.lock()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read_lock(&targets).unwrap().as_ref(), Some(plan.lock()));
+    assert_eq!(
+        install(
+            &plan,
+            &targets,
+            &root.join("stale-lock"),
+            &Default::default(),
+            &Default::default(),
+            |_, _, _| Ok(())
+        )
+        .unwrap_err(),
+        "registry_changed"
+    );
+    assert_eq!(fs::read_dir(&targets.game_data).unwrap().count(), 0);
+}
+#[test]
 fn graph_resolves_transitive_versions_freezes_and_rolls_back_all_packages() {
     let (root, targets, env) = setup_manager();
     let mut catalog = Catalog::default();

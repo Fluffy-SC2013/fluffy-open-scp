@@ -56,7 +56,12 @@ fn open<R: Read + Seek>(mut source: R, limits: &Limits) -> Result<ZipArchive<R>>
         let entry = archive.by_index_with_options(i, strict())?;
         let name = std::str::from_utf8(entry.name_raw())
             .map_err(|e| Error::new("unsafe_path", "preflight", e))?;
-        if name != entry.name()?.as_ref() || entry.encrypted() || entry.is_dir() {
+        if name != entry.name()?.as_ref() || entry.encrypted() || entry.is_dir()
+            || entry.unix_mode().is_some_and(|mode| {
+                let kind = mode & 0o170000;
+                kind != 0 && kind != 0o100000
+            })
+        {
             return Err(Error::new(
                 "invalid_zip",
                 "preflight",

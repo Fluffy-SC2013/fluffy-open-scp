@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.8 — 2026-12-11
+
+- Add instance-wide SCMOD dependency resolution, pinned archive locks, compatible
+  joint updates and whole-graph transactional installation via scmod-install 0.2.6.
+- Apply default installation security checks to both legacy and managed entries:
+  private staging, bounded/identity-checked receipts, active save-payload blocking,
+  sealed plans and reserved SDK identities. scmod 0.2.2 rejects linked ZIP members.
+- Reject ambiguous same-ID/version catalog content unless explicitly hash-pinned;
+  enforce aggregate graph budgets alongside existing archive budgets.
+- Preserve SCMOD v1 authoring and normal install APIs. Integrity is not publisher
+  authentication or a runtime sandbox for game-loaded packages.
+- Retain existing native DLL/EXE byte contracts, shared UI and save-update gates.
+
 ## 0.3.3 — 2026-12-06
 
 - Add explicit local-edition policy for the user's Razor1911/1911 versus other
