@@ -1,3 +1,4 @@
+use openscp_sdk::distribution::install::native_8k as binding;
 use super::*;
 use scmod::{ArtifactSource, Limits, Manifest, OperationContext, Sha256Digest};
 use std::io::{Read, Write};
@@ -67,8 +68,8 @@ fn publish(
     let mut embedded = std::collections::BTreeMap::new();
     if kind == "map" {
         if let Some(ini) = sc_map::native_8k::descriptor(&map_cities).map_err(error)? {
-            let dll = "payload/runtime/d3d9.dll";
-            let config = "payload/runtime/OpenSCP-map-runtime.ini";
+            let dll = binding::DLL;
+            let config = binding::CONFIG;
             for (path, bytes) in [(dll, sc_map::native_8k::RUNTIME), (config, ini.as_bytes())] {
                 spec["files"].as_array_mut().unwrap().push(json!({
                     "path":path, "sha256":Sha256Digest::of(bytes), "size":bytes.len(),
@@ -76,10 +77,10 @@ fn publish(
                 }));
                 embedded.insert(path.to_owned(), bytes.to_vec());
             }
-            spec["extensions"]["org.openscp.native-8k"] = json!({
-                "contract":sc_map::native_8k::CONTRACT, "environment":map_cities[0].environment,
-                "dll":dll, "config":config, "directory":"SimCity"
-            });
+            spec["extensions"][binding::EXTENSION] =
+                binding::declaration(sc_map::native_8k::CONTRACT, map_cities[0].environment);
+            spec["runtime"]["requires"].as_array_mut().unwrap()
+                .push(json!({"id":binding::EXTENSION,"version":">=1.0.0 <2.0.0"}));
         }
         let input = artifacts
             .package
@@ -102,6 +103,12 @@ fn publish(
     presentation::append(root, &project, &mut spec, &mut artifacts.sources)?;
     // Local developer exports are not a claim of verified retail build compatibility.
     let manifest: Manifest = serde_json::from_value(spec).map_err(error)?;
+    if manifest.extensions.contains_key(binding::EXTENSION) {
+        let cities = openscp_sdk::distribution::install::map_runtime::cities(
+            artifacts.package.as_deref().ok_or_else(|| error("missing_map_package"))?
+        ).map_err(error)?;
+        binding::validate(&manifest, &cities).map_err(error)?;
+    }
     let folder = crate::mod_flow::safe_path(root, ".build/releases").map_err(error)?;
     fs::create_dir_all(&folder).map_err(error)?;
     let staging = folder.join(format!(".publish-{}.tmp", std::process::id()));

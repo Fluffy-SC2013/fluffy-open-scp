@@ -90,7 +90,11 @@ fn sample(name: &str) {
         consumer::install_archive(&plan, &stage, |_| Ok(())).unwrap();
         assert!(target.join("000_LauncherTweak.package").is_file());
         assert!(target.join("openscp-panel-runtime-v1.package").is_file());
-        assert!(!target.parent().unwrap().join("SimCity").exists());
+        let bin = target.parent().unwrap().join("SimCity");
+        assert_eq!(fs::read(bin.join("d3d9.dll")).unwrap(), sc_map::native_8k::RUNTIME);
+        assert_eq!(fs::read(bin.join("OpenSCP-map-runtime.ini")).unwrap(), ini.as_bytes());
+        assert!(!bin.join("SimCity.exe").exists());
+        assert!(consumer::is_installed(&target, &manifest.id, &release.sha256));
         hashes.push(release.sha256);
     }
     assert!(hashes.iter().all(|h| h == &hashes[0]), "EXE changes cannot affect SCMOD bytes");

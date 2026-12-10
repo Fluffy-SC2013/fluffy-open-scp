@@ -12,7 +12,7 @@ pub(super) fn append(
             matches!(
                 v["id"].as_str(),
                 Some(
-                    "org.openscp.map-runtime" | "org.openscp.panel-runtime" | "org.openscp.map-ui"
+                    "org.openscp.native-8k" | "org.openscp.map-runtime" | "org.openscp.panel-runtime" | "org.openscp.map-ui"
                 )
             )
         })
