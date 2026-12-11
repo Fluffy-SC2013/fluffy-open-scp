@@ -683,8 +683,25 @@ pub(crate) fn resources(
     draft: &Draft,
     built: &CoastalRegion,
 ) -> Result<std::collections::BTreeMap<&'static str, Vec<i32>>, String> {
-    let heights_field = &built.heights;
-    let eco = eco_side(draft)?;
+    resources_with_side(draft, &built.heights, eco_side(draft)?)
+}
+
+/// Region-wide 16 m/cell resource fields (`side_meters / 16` per axis), used by retail
+/// multi-city regions so regional `ED` forest tiles cover the entire landscape and each
+/// `2048 m` CityBox crops its exact `128 × 128` window.
+pub(crate) fn region_resources(
+    draft: &Draft,
+    heights: &[u16],
+) -> Result<std::collections::BTreeMap<&'static str, Vec<i32>>, String> {
+    let eco = (draft.side_meters / 16.).round() as usize;
+    resources_with_side(draft, heights, eco)
+}
+
+fn resources_with_side(
+    draft: &Draft,
+    heights_field: &[u16],
+    eco: usize,
+) -> Result<std::collections::BTreeMap<&'static str, Vec<i32>>, String> {
     const KINDS: [&str; 9] = [
         "forest",
         "waterTable",

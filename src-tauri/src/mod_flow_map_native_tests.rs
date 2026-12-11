@@ -103,3 +103,149 @@ fn maximum_height_persists_and_applies_to_brushes() {
     assert!(map_editor::preview(&root,&json!({"draft":invalid})).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn retail_multi_city_region_builds_and_publishes_scmod_without_8k_runtime() {
+    let Some(source_dir) = std::env::var_os("OPENSCP_MAP_SOURCE_DIR") else {
+        return;
+    };
+    let source = std::path::PathBuf::from(source_dir);
+    if !source.join("SimCity_RegionTerrain0.package").is_file() {
+        return;
+    }
+    let root = crate::test_scratch::scratch_base().join(format!(
+        "retail-multicity-e2e-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    super::initialize(
+        &root,
+        "翡翠三城群岛",
+        "OpenSCP",
+        "Retail 1-region 3-city test",
+        "map",
+        "half-coast",
+    )
+    .unwrap();
+    let initial = map_editor::open(&root).unwrap();
+    let mut recipe = initial["recipe"].clone();
+    let locale_rel = if source.join("Locale/en-us/Data.package").is_file() {
+        "Locale/en-us/Data.package"
+    } else {
+        "Locale/zh-cn/Data.package"
+    };
+    for (key, file) in [
+        ("terrain", "SimCity_RegionTerrain0.package"),
+        ("ep1", "SimCityDataEP1.package"),
+        ("app", "SimCity_App.package"),
+        ("game", "SimCity_Game.package"),
+        ("locale", locale_rel),
+    ] {
+        recipe["sources"][key] = json!(source.join(file));
+    }
+    recipe["shared_sources"]["launcher"] = json!(source.join("SimCity_App.package"));
+    recipe["shared_sources"]["panel"] = json!(source.join("SimCity_Game.package"));
+
+    let mut draft: map_editor::Draft = serde_json::from_value(initial["draft"].clone()).unwrap();
+    draft.side_meters = 16384.0;
+    draft.biome = "tropical".into();
+    draft.generation.mode = "noise".into();
+    draft.generation.native_heights = true;
+    draft.generation.max_elevation = Some(-650.0);
+    draft.generation.noise = Some(sc_map::procedural::NoiseSettings {
+        algorithm: "coastal_eroded".into(),
+        ..sc_map::procedural::NoiseSettings::default()
+    });
+    draft.cities = vec![
+        map_editor::City {
+            uid: "1026".into(),
+            x: -4096.0,
+            y: 0.0,
+            size: 2048.0,
+            width: None,
+            height: None,
+            name_zh: "翡翠西港".into(),
+            name_en: "Jade West".into(),
+        },
+        map_editor::City {
+            uid: "1027".into(),
+            x: 0.0,
+            y: 0.0,
+            size: 2048.0,
+            width: None,
+            height: None,
+            name_zh: "中央河谷".into(),
+            name_en: "Central Valley".into(),
+        },
+        map_editor::City {
+            uid: "1028".into(),
+            x: 4096.0,
+            y: 0.0,
+            size: 2048.0,
+            width: None,
+            height: None,
+            name_zh: "东山矿镇".into(),
+            name_en: "East Ore".into(),
+        },
+    ];
+    draft.routes = vec![
+        map_editor::Route {
+            id: "route-1".into(),
+            kind: "highway".into(),
+            smooth: Some(true),
+            snap_to_ground: Some(true),
+            vertices: vec![[-7000.0, 0.0, -840.0], [0.0, 0.0, -840.0], [7000.0, 0.0, -840.0]],
+        },
+        map_editor::Route {
+            id: "route-2".into(),
+            kind: "rail".into(),
+            smooth: Some(true),
+            snap_to_ground: Some(true),
+            vertices: vec![[-7000.0, 256.0, -840.0], [7000.0, 256.0, -840.0]],
+        },
+    ];
+    draft.resource_layers.push(super::map_editor_generation::ResourceLayer {
+        id: "forest-1".into(),
+        kind: "forest".into(),
+        enabled: true,
+        seed: 77,
+        frequency: 5.0,
+        noise: sc_map::procedural::NoiseSettings::default(),
+        coverage: 0.7,
+        density: 0.85,
+        blend: "max".into(),
+        terrain_mask: "humid_slope".into(),
+    });
+
+    map_editor::save(
+        &root,
+        &json!({"revision":initial["revision"],"draft":draft,"recipe":recipe}),
+    )
+    .unwrap();
+    let ticket = super::map_project::project_schema(&root).unwrap().unwrap();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let built = super::map_project::build_saved(&root, &ticket, tx).unwrap();
+    assert!(std::fs::metadata(&built.path).unwrap().len() > 1024);
+
+    let ledger = super::read_json(&built.path.parent().unwrap().join("build.json")).unwrap();
+    assert!(ledger.get("native8k").is_none());
+    assert_eq!(ledger["map_runtime"], json!([]));
+
+    // Publish `.scmod` and verify it carries `org.openscp.map-ui` for all 3 cities with zero `native-8k` dependency.
+    let published = crate::distribution::finalize(&root, &built).unwrap().unwrap();
+    let scmod_path = root.join(published["path"].as_str().unwrap());
+    let archive = scmod::read_manifest(
+        std::fs::File::open(&scmod_path).unwrap(),
+        &scmod::Limits::default(),
+    )
+    .unwrap();
+    assert!(!archive.manifest.extensions.contains_key("org.openscp.native-8k"));
+    let ui_ext = &archive.manifest.extensions["org.openscp.map-ui"];
+    let card_body = ui_ext["cards"][0]["body"].as_str().unwrap();
+    for uid in ["1026:{", "1027:{", "1028:{"] {
+        assert!(card_body.contains(uid), "missing city {uid} in published UI card");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

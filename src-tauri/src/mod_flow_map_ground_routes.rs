@@ -81,15 +81,33 @@ fn span_entry_id(route_kind: &str, span: SpanKind) -> u32 {
 }
 
 fn border_distance_xy(draft: &Draft, x: f32, y: f32) -> f32 {
-    if let Some(city) = draft.cities.first() {
-        let (w, h) = city.extent();
-        let dx = ((f64::from(x) - city.x).abs() - w / 2.0).abs();
-        let dy = ((f64::from(y) - city.y).abs() - h / 2.0).abs();
-        dx.min(dy) as f32
-    } else {
-        let half = (draft.side_meters / 2.0) as f32;
-        (x.abs() - half).abs().min((y.abs() - half).abs())
+    let half = (draft.side_meters / 2.0) as f32;
+    let region_d = (x.abs() - half).abs().min((y.abs() - half).abs());
+    if draft.cities.is_empty() {
+        return region_d;
     }
+    draft
+        .cities
+        .iter()
+        .map(|city| {
+            let (w, h) = city.extent();
+            let hw = (w / 2.0) as f32;
+            let hh = (h / 2.0) as f32;
+            let lx = (x - city.x as f32).abs();
+            let ly = (y - city.y as f32).abs();
+            let dx = if ly <= hh + 64.0 {
+                (lx - hw).abs()
+            } else {
+                (lx - hw).max(0.0).hypot((ly - hh).max(0.0))
+            };
+            let dy = if lx <= hw + 64.0 {
+                (ly - hh).abs()
+            } else {
+                (lx - hw).max(0.0).hypot((ly - hh).max(0.0))
+            };
+            dx.min(dy)
+        })
+        .fold(region_d, f32::min)
 }
 
 #[derive(Clone, Copy)]

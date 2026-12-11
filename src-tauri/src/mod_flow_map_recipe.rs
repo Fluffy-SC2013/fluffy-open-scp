@@ -187,6 +187,103 @@ pub(super) fn build_draft(
     super::map_ground_routes::roadbed_compiled(&draft, &mut compiled_routes, &mut heights);
     let mut routes = super::map_ground_routes::transport_routes(&draft, &compiled_routes, &heights)?;
     draft.routes = compiled_routes.into_iter().map(|c| c.route).collect();
+    let (width, _height) = super::map_editor_terrain::dims(&draft)?;
+    let labels: [String; 4] = schema.config["labels"][schema.config["language"].as_str().unwrap()]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect::<Vec<_>>()
+        .try_into()
+        .map_err(|_| "Invalid map label count".to_string())?;
+    let biome = sc_map::authored_environment::Biome::parse(&draft.biome)?;
+
+    if !super::map_editor::is_expanded_8k(&draft) {
+        routes.sort_by_key(|r| !sc_map::transport::is_highway_entry(r.entry_id));
+        super::map_shore::append(&draft, &heights, &mut routes)?;
+        if draft.auto_shore == Some(true) {
+            super::map_shore::split_junctions(&mut routes);
+            super::map_shore::guard_curves(&draft, &heights, &mut routes);
+        }
+        let region_maps: std::collections::BTreeMap<u32, Vec<i32>> =
+            super::map_editor_terrain::region_resources(&draft, &heights)?
+                .into_iter()
+                .map(|(kind, values)| (resource_map_id(kind), values))
+                .collect();
+        let mut city_specs = Vec::with_capacity(draft.cities.len());
+        for c in &draft.cities {
+            let uid = c.uid.parse::<u32>().map_err(|_| "mapEditor.invalidCity".to_string())?;
+            let (cw, ch) = c.extent();
+            let wind_angle_deg = draft
+                .strokes
+                .iter()
+                .rev()
+                .find(|s| {
+                    s.kind == "wind"
+                        && (s.x - c.x).abs() <= cw / 2.
+                        && (s.y - c.y).abs() <= ch / 2.
+                })
+                .map(|s| s.strength);
+            city_specs.push(sc_map::multi_city::CitySpec {
+                uid,
+                x: c.x as f32,
+                y: c.y as f32,
+                name_zh: c.name_zh.clone(),
+                name_en: c.name_en.clone(),
+                wind_angle_deg,
+            });
+        }
+        let region_spec = sc_map::multi_city::RegionSpec {
+            side_meters: draft.side_meters.round() as u32,
+            sea_level: draft.sea_level as f32,
+            raw_per_meter: super::map_editor_terrain::raw_per_meter(&draft),
+            air: draft.air,
+            heights: &heights,
+            resources: &region_maps,
+            routes: &routes,
+            region_labels: labels,
+            cities: &city_specs,
+        };
+        let mut built = sc_map::multi_city::build(&sources, &region_spec)?;
+        built.map = sc_map::authored_environment::sea_level(&built.map, draft.sea_level as f32)?;
+        built.map = sc_map::authored_environment::apply_biome(&built.map, biome)?;
+        built.map = sc_map::authored_forest_bounds::apply(&built.map)?;
+        let mut uploads = std::collections::BTreeMap::new();
+        for (key, slot) in [
+            ("loadingBackdrop", sc_map::authored_artwork::LOADING_BACKDROP_SLOT),
+            ("browseSellSheet", sc_map::authored_artwork::BROWSE_SHELL_SLOT),
+            ("thumb", sc_map::authored_artwork::THUMB_SLOT),
+        ] {
+            let Some(relative) = schema.config["images"][key].as_str().filter(|p| !p.is_empty()) else {
+                continue;
+            };
+            let path = super::safe_path(root, relative)?;
+            let bytes = std::fs::read(&path).map_err(|e| format!("Missing map image {key}: {e}"))?;
+            uploads.insert(slot.to_string(), sc_map::authored_artwork::normalize_png(&bytes)?);
+        }
+        let preview = sc_map::authored_artwork::png_for_biome(
+            &heights,
+            width,
+            draft.sea_level,
+            super::map_editor_terrain::raw_per_meter(&draft),
+            biome,
+        )?;
+        uploads.insert(
+            sc_map::authored_artwork::ISOMETRIC_SLOT.into(),
+            sc_map::artwork_routes::overlay(&preview, &routes, draft.side_meters)?,
+        );
+        built.map = sc_map::authored_artwork::replace_for_biome(
+            &built.map,
+            &heights,
+            width,
+            draft.sea_level,
+            super::map_editor_terrain::raw_per_meter(&draft),
+            &uploads,
+            biome,
+        )?;
+        return shared_ui(built, &paths);
+    }
+
     let mut compiled = super::map_editor_terrain::terrain_from_field(&draft, heights)?;
     compiled.highway = super::map_editor_terrain::highway(&draft)?;
     let resources = super::map_editor_terrain::resources(&draft, &compiled)?;
@@ -202,7 +299,6 @@ pub(super) fn build_draft(
         .into_iter()
         .map(|(kind, values)| (resource_map_id(kind), values))
         .collect();
-    let (width, _height) = super::map_editor_terrain::dims(&draft)?;
     let base = sc_properties::region_authoring::build_region_with_resources(
         &sources,
         &compiled,
@@ -234,19 +330,9 @@ pub(super) fn build_draft(
         city.plot_meters as f32,
         city.plot_meters_height as f32,
     )?;
-    let labels: Vec<String> = schema.config["labels"][schema.config["language"].as_str().unwrap()]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap().to_string())
-        .collect();
-    let built = sc_map::half_coast::with_labels(
-        built,
-        &labels.try_into().map_err(|_| "Invalid map label count")?,
-    )?;
+    let built = sc_map::half_coast::with_labels(built, &labels)?;
     let mut built = built;
     built.map = sc_map::half_coast::bind_offline_city_rules(&built.map)?;
-    let biome = sc_map::authored_environment::Biome::parse(&draft.biome)?;
     built.map=sc_map::half_coast::authored_region_highways_smooth(&built.map,&routes)?;
     built.map=sc_map::authored_environment::sea_level(&built.map,draft.sea_level as f32)?;
     built.map=sc_map::authored_environment::apply_biome(&built.map,biome)?;

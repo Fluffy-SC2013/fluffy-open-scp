@@ -3,8 +3,9 @@ import { useI18n } from "vue-i18n";
 import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
 import MapSourceSetup from "./MapSourceSetup.vue";
-import { regionSizes } from "./mapBuildLimits";
+import { isExpanded8kDraft, regionSizes } from "./mapBuildLimits";
 import {
+  arrangeRetailCities,
   resizeMap,
   setSeaLevel,
   setBiome,
@@ -38,6 +39,39 @@ function number(event: Event) {
 }
 function updateCity(key: keyof MapCity, value: number | string) {
   if (city.value) city.value = { ...city.value, [key]: value };
+}
+function citySizeOptions(currentCity: MapCity) {
+  const allow8k =
+    (draft.value.sideMeters === 8192 && draft.value.cities.length <= 1) ||
+    (currentCity.width ?? currentCity.size) === 8192;
+  return allow8k
+    ? [
+        { value: "2048", label: "2048 × 2048 m" },
+        { value: "8192", label: "8192 × 8192 m" },
+      ]
+    : [{ value: "2048", label: "2048 × 2048 m" }];
+}
+function updateCitySize(nextSize: number) {
+  if (!city.value || !Number.isFinite(nextSize)) return;
+  const limit = Math.max(0, (draft.value.sideMeters - nextSize) / 2);
+  const next: MapCity = {
+    ...city.value,
+    size: nextSize,
+    x: Math.max(-limit, Math.min(limit, city.value.x)),
+    y: Math.max(-limit, Math.min(limit, city.value.y)),
+  };
+  delete next.width;
+  delete next.height;
+  city.value = next;
+}
+function applyRetailArrangement() {
+  const next = clone(draft.value);
+  arrangeRetailCities(next);
+  draft.value = next;
+  if (city.value) {
+    const matched = next.cities.find((c) => c.uid === city.value?.uid);
+    if (matched) city.value = clone(matched);
+  }
 }
 function label(language: string, index: number, event: Event) {
   if (!recipe.value) return;
@@ -91,7 +125,9 @@ function label(language: string, index: number, event: Event) {
     </template>
     <template v-else-if="section === 'size'">
       <p class="mapui-hint mapui-span">{{ t('mapEditor.sizeSupportHint') }}</p>
-      <p class="mapui-hint mapui-span">{{ t('mapEditor.expandedMapNotice') }}</p>
+      <p class="mapui-hint mapui-span">
+        {{ t(isExpanded8kDraft(draft) ? 'mapEditor.expandedMapNotice' : 'mapEditor.retailRegionNotice') }}
+      </p>
       <label class="mapui-field"
         >{{ t("mapEditor.meters")
         }}<FSelect
@@ -172,9 +208,22 @@ function label(language: string, index: number, event: Event) {
       <label class="mapui-field">
         {{ t('mapEditor.citySize') }}
         <FSelect
-          :model-value="String(city.width ?? city.size)" :options="[{value:'8192', label:'8192 × 8192 m'}]" :disabled="disabled" :aria-label="t('mapEditor.citySize')"
-          @update:model-value="city = {...city!, size:8192, width:8192, height:8192}" />
+          :model-value="String(city.width ?? city.size)"
+          :options="citySizeOptions(city)"
+          :disabled="disabled"
+          :aria-label="t('mapEditor.citySize')"
+          @update:model-value="(val) => updateCitySize(Number(val))"
+        />
       </label>
+      <button
+        v-if="draft.cities.length > 1 || (city.width ?? city.size) !== 2048"
+        type="button"
+        class="mapui-button mapui-span"
+        :disabled="disabled"
+        @click="applyRetailArrangement"
+      >
+        {{ t("mapEditor.arrangeRetailCities") }}
+      </button>
       <label
         v-for="field in ['nameZh', 'nameEn'] as const"
         :key="field"
