@@ -14,6 +14,7 @@ import {
 import MapViewer3D from "@/components/map/MapViewer3D.vue";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FSelect from "@/components/ui/FSelect.vue";
+import FStartupLoading from "@/components/ui/FStartupLoading.vue";
 import MonacoEditor from "@/components/ui/MonacoEditor.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
 import AssetSourceTree from "../asset/AssetSourceTree.vue";
@@ -479,11 +480,10 @@ useEventListener(window, "beforeunload", (event) => {
           </div>
         </section>
         <section v-else-if="!draft" class="map-viewport" aria-busy="true">
-          <div class="preview-loading" role="status">
-            <span class="preview-status-chip">{{
-              t("mapEditor.loadingProject")
-            }}</span>
-          </div>
+          <FStartupLoading
+            class="preview-loading"
+            :label="t('mapEditor.loadingProject')"
+          />
         </section>
         <section v-else class="map-viewport" :aria-busy="previewBusy || busy">
           <MapViewer3D
@@ -534,14 +534,11 @@ useEventListener(window, "beforeunload", (event) => {
               </div>
             </template>
           </MapViewer3D>
-          <div v-if="!preview && !error" class="preview-loading" role="status">
-            <span class="preview-status-chip">{{
-              t("mapEditor.previewBusy")
-            }}</span>
-          </div>
-          <div v-else-if="previewBusy" class="preview-status" role="status">
-            {{ t("mapEditor.previewBusy") }}
-          </div>
+          <FStartupLoading
+            v-if="!error && (!preview || previewBusy)"
+            class="preview-loading"
+            :label="t('mapEditor.previewBusy')"
+          />
           <footer>
             <span v-if="draft"
               >{{ draft.sideMeters / 1000 }} km · {{ draft.cities.length }}
@@ -757,29 +754,9 @@ useEventListener(window, "beforeunload", (event) => {
 .preview-loading {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
   pointer-events: none;
 }
-.preview-status-chip {
-  padding: var(--space-sm) var(--space-md);
-  font-size: var(--text-caption);
-  color: var(--muted-foreground);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-.preview-status {
-  position: absolute;
-  inset: 12px auto auto 12px;
-  padding: var(--space-sm) var(--space-md);
-  font-size: var(--text-caption);
-  color: var(--muted-foreground);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  pointer-events: none;
-}
+
 footer {
   display: flex;
   align-items: center;
