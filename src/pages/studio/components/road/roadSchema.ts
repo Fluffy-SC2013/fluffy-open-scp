@@ -30,6 +30,7 @@ export interface RoadSchema {
   description: string;
   unitCost?: number | null;
   frontageEnabled?: boolean;
+  ornateBridge?: boolean;
   gamePackage: string;
   scriptsPackage: string;
   streetlights?: Streetlights;

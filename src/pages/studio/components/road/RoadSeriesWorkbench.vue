@@ -1,0 +1,702 @@
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { command } from "@/api/tauri";
+import FButton from "@/components/ui/FButton.vue";
+import { open } from "@tauri-apps/plugin-dialog";
+import { Switch } from "@/components/ui/switch";
+import ModPresentationForm from "../distribution/ModPresentationForm.vue";
+import type { ModPresentation } from "@/api/distribution";
+import RoadProjectMenu from "./RoadProjectMenu.vue";
+import RoadPreview from "./RoadPreview.vue";
+import RoadDraftSection from "./RoadDraftSection.vue";
+import RoadStripLibrary from "./RoadStripLibrary.vue";
+import {
+  insertStrip,
+  stripWidths,
+  type RoadStrip,
+  type StripKind,
+} from "./roadDraft";
+import {
+  draftStreetlightOptions,
+  recipeDraft,
+  type RoadSchema,
+} from "./roadSchema";
+import {
+  createCard,
+  densities,
+  readSeries,
+  type Density,
+  type RoadCard,
+  type RoadSeries,
+} from "./roadSeries";
+
+const props = defineProps<{
+  project: string;
+  manifest: Record<string, unknown>;
+  building: boolean;
+}>();
+const emit = defineEmits<{ build: [] }>();
+const { t } = useI18n();
+type Tab = "assets" | "info" | "pack";
+type View = "ground" | "bridge" | "ornate" | "tunnel";
+interface State {
+  schema: RoadSeries | RoadSchema;
+  manifest: Record<string, unknown>;
+  schemaRevision: string;
+  manifestRevision: string;
+}
+const tab = ref<Tab>("assets");
+const tabs: Tab[] = ["assets", "info", "pack"];
+const views: View[] = ["ground", "bridge", "ornate", "tunnel"];
+const view = ref<View>("ground");
+const series = ref<RoadSeries>();
+const state = ref<State>();
+const meta = ref({ name: "", author: "", version: "", description: "" });
+const artwork = ref<ModPresentation>({ avatar: null, gallery: [] });
+const uploading = ref(false);
+const selected = ref<number>();
+const lastEdited = ref<number>();
+const sourceId = ref<number>();
+const density = ref<Density>("low");
+const title = ref("");
+const creating = ref(false);
+const saving = ref(false);
+const loaded = ref("");
+const error = ref("");
+const legacy = ref(false);
+const active = computed(() =>
+  series.value?.assets.find((a) => a.schema.identity === selected.value),
+);
+const available = computed(() =>
+  densities.filter((d) => !series.value?.assets.some((a) => a.density === d)),
+);
+const signature = computed(() =>
+  JSON.stringify([series.value, meta.value, artwork.value]),
+);
+const scmodEnabled = computed(() => {
+  const mode = (
+    state.value?.manifest.distribution as
+      { scmod?: string | boolean } | undefined
+  )?.scmod;
+  return mode !== false && mode !== "disabled";
+});
+const busy = computed(() => saving.value || uploading.value || props.building);
+const action = (name: string, payload = {}) =>
+  command<State>("code_flow", {
+    request: { project: props.project, action: name, payload },
+  });
+watch(
+  () => props.project,
+  async (_, __, cleanup) => {
+    let current = true;
+    cleanup(() => {
+      current = false;
+    });
+    series.value = undefined;
+    selected.value = undefined;
+    error.value = "";
+    try {
+      const data = await action("road-project-read");
+      if (!current) return;
+      state.value = data;
+      legacy.value = data.schema.format !== "openscp.road-series/2";
+      series.value = readSeries(data.schema);
+      lastEdited.value = series.value.lastEditedIdentity;
+      meta.value = {
+        name: String(data.manifest.name ?? series.value.template.title),
+        author: String(data.manifest.author ?? ""),
+        version: String(
+          (data.manifest.distribution as { version?: string } | undefined)
+            ?.version ??
+            data.manifest.version ??
+            "0.1.0",
+        ),
+        description: String(data.manifest.description ?? ""),
+      };
+      artwork.value = {
+        avatar:
+          typeof data.manifest.avatar === "string"
+            ? data.manifest.avatar
+            : null,
+        gallery: (data.manifest.gallery ?? []) as ModPresentation["gallery"],
+      };
+      loaded.value = signature.value;
+    } catch {
+      if (current) error.value = t("roadAsset.loadFailed");
+    }
+  },
+  { immediate: true },
+);
+async function save() {
+  if (!series.value || !state.value || saving.value) return false;
+  if (signature.value === loaded.value) return true;
+  saving.value = true;
+  error.value = "";
+  const snapshot = signature.value;
+  try {
+    state.value = await action("road-project-save", {
+      schema: legacy.value ? series.value.assets[0].schema : series.value,
+      metadata: meta.value,
+      presentation: artwork.value,
+      manifestRevision: state.value.manifestRevision,
+      schemaRevision: state.value.schemaRevision,
+    });
+    loaded.value = snapshot;
+    return signature.value === snapshot;
+  } catch {
+    error.value = t("roadAsset.saveFailed");
+    return false;
+  } finally {
+    saving.value = false;
+  }
+}
+function issue(card: RoadCard) {
+  const section = card.schema.section;
+  if (!section) return;
+  if (!section.length) return "roadAsset.draft.emptyBuild";
+  const backward = section.filter((p) => p.kind === "backward").length;
+  const forward = section.filter((p) => p.kind === "forward").length;
+  if (!forward && !backward) return "roadAsset.series.pedestrianDraft";
+  if (!forward || (!backward && forward > 4))
+    return "roadAsset.series.directionDraft";
+  if (backward && backward !== forward)
+    return "roadAsset.series.unbalancedDraft";
+}
+function buildIssue() {
+  if (!series.value?.assets.length) return "roadAsset.series.empty";
+  return series.value.assets.map(issue).find(Boolean);
+}
+defineExpose({ save, buildIssue });
+async function chooseSource(field: "gamePackage" | "scriptsPackage") {
+  const project = props.project;
+  try {
+    const path = await open({
+      filters: [{ name: t("roadAsset.packageFile"), extensions: ["package"] }],
+    });
+    if (typeof path === "string" && project === props.project && series.value) {
+      for (const schema of [
+        series.value.template,
+        ...series.value.assets.map((card) => card.schema),
+      ])
+        schema[field] = path;
+    }
+  } catch {
+    error.value = t("roadAsset.loadFailed");
+  }
+}
+function begin() {
+  const first = available.value[0];
+  if (!first) return;
+  density.value = first;
+  sourceId.value =
+    series.value?.assets.find((a) => a.schema.identity === lastEdited.value)
+      ?.schema.identity ?? series.value?.assets.at(-1)?.schema.identity;
+  title.value = series.value?.template.title ?? "";
+  creating.value = true;
+}
+async function create() {
+  if (!series.value || !title.value.trim()) return;
+  const previous = series.value.assets.slice();
+  const wasLegacy = legacy.value;
+  const card = createCard(
+    series.value,
+    density.value,
+    title.value,
+    previous.find((a) => a.schema.identity === sourceId.value),
+  );
+  series.value.assets = [...previous, card].sort(
+    (a, b) => densities.indexOf(a.density) - densities.indexOf(b.density),
+  );
+  legacy.value = false;
+  if (await save()) {
+    creating.value = false;
+  } else {
+    series.value.assets = previous;
+    legacy.value = wasLegacy;
+  }
+}
+async function remove(card: RoadCard) {
+  if (!series.value || series.value.assets.length < 2) return;
+  const previous = series.value.assets;
+  series.value.assets = previous.filter(
+    (a) => a.schema.identity !== card.schema.identity,
+  );
+  if (!(await save())) series.value.assets = previous;
+}
+const section = (card: RoadCard) =>
+  card.schema.section ?? recipeDraft(card.schema.recipe);
+const undo = ref<RoadStrip[][]>([]);
+const redo = ref<RoadStrip[][]>([]);
+function change(strips: RoadStrip[], remember = true) {
+  const a = active.value;
+  if (!a) return;
+  if (remember) {
+    undo.value.push(section(a));
+    redo.value = [];
+  }
+  legacy.value = false;
+  a.schema.section = strips;
+  a.schema.baseRecipe ??=
+    a.schema.recipe === "dirt" ? "lowStreet" : a.schema.recipe;
+  lastEdited.value = a.schema.identity;
+  if (series.value) series.value.lastEditedIdentity = a.schema.identity;
+}
+function step(back: boolean) {
+  const current = active.value;
+  const previous = (back ? undo : redo).value.pop();
+  if (!previous || !current) return;
+  (back ? redo : undo).value.push(section(current));
+  change(previous, false);
+}
+function addStrip(kind: StripKind) {
+  if (active.value) {
+    const parts = section(active.value);
+    change(insertStrip(parts, parts.length, kind, stripWidths[kind]));
+  }
+}
+async function navigate(next: Tab) {
+  if (!(await save())) return;
+  selected.value = undefined;
+  creating.value = false;
+  tab.value = next;
+}
+function edit(card: RoadCard) {
+  undo.value = [];
+  redo.value = [];
+  selected.value = card.schema.identity;
+  lastEdited.value = selected.value;
+  view.value = "ground";
+}
+function width(card: RoadCard) {
+  return Number(
+    section(card)
+      .reduce((sum, p) => sum + p.width, 0)
+      .toFixed(2),
+  );
+}
+function direction(card: RoadCard) {
+  const parts = section(card);
+  const forward = parts.some((p) => p.kind === "forward"),
+    backward = parts.some((p) => p.kind === "backward");
+  if (!forward && !backward)
+    return parts.some((p) => p.kind === "rail") ? "rail" : "walk";
+  return forward && backward ? "twoWay" : forward ? "oneWay" : "reverseWay";
+}
+function lanes(card: RoadCard) {
+  return section(card).filter(
+    (p) => p.kind === "forward" || p.kind === "backward",
+  ).length;
+}
+</script>
+<template>
+  <section class="series">
+    <nav :aria-label="t('roadAsset.title')">
+      <button
+        v-for="item in tabs"
+        :key="item"
+        :aria-current="tab === item ? 'page' : undefined"
+        :disabled="busy"
+        @click="navigate(item)"
+      >
+        {{ t("roadAsset.series." + item) }}
+      </button>
+    </nav>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <main v-if="series">
+      <template v-if="tab === 'assets'">
+        <form v-if="creating" class="create" @submit.prevent="create">
+          <h2>{{ t("roadAsset.series.create") }}</h2>
+          <label
+            >{{ t("roadAsset.name") }}<input v-model="title" required
+          /></label>
+          <label
+            >{{ t("roadAsset.series.density")
+            }}<select v-model="density">
+              <option v-for="d in available" :key="d" :value="d">
+                {{ t("roadAsset.series." + d) }}
+              </option>
+            </select></label
+          >
+          <label v-if="series.assets.length"
+            >{{ t("roadAsset.series.inherit")
+            }}<select v-model="sourceId">
+              <option
+                v-for="a in series.assets"
+                :key="a.schema.identity"
+                :value="a.schema.identity"
+              >
+                {{ a.schema.title }} · {{ t("roadAsset.series." + a.density) }}
+              </option>
+            </select></label
+          >
+          <footer>
+            <FButton type="button" :disabled="busy" @click="creating = false">{{
+              t("roadAsset.series.cancel")
+            }}</FButton
+            ><FButton
+              type="submit"
+              variant="primary"
+              :disabled="busy || !title.trim()"
+              >{{ t("roadAsset.series.create") }}</FButton
+            >
+          </footer>
+        </form>
+        <div v-else-if="!series.assets.length" class="empty">
+          <h2>{{ t("roadAsset.series.empty") }}</h2>
+          <FButton variant="primary" @click="begin">{{
+            t("roadAsset.series.create")
+          }}</FButton>
+        </div>
+        <div v-else-if="active" class="editor">
+          <header>
+            <FButton :disabled="busy" @click="navigate('assets')"
+              >← {{ t("roadAsset.series.assets") }}</FButton
+            ><input
+              v-model="active.schema.title"
+              :aria-label="t('roadAsset.name')"
+            /><FButton :disabled="busy || loaded === signature" @click="save">{{
+              t("roadAsset.save")
+            }}</FButton>
+            <FButton :disabled="!undo.length" @click="step(true)">{{
+              t("roadAsset.series.undo")
+            }}</FButton>
+            <FButton :disabled="!redo.length" @click="step(false)">{{
+              t("roadAsset.series.redo")
+            }}</FButton>
+          </header>
+          <div class="scenes">
+            <button
+              v-for="v in views"
+              :key="v"
+              :aria-pressed="view === v"
+              @click="view = v"
+            >
+              {{ t("roadAsset.series." + v) }}
+            </button>
+          </div>
+          <div
+            v-if="!active.schema.gamePackage || !active.schema.scriptsPackage"
+            class="scenes"
+          >
+            <FButton
+              v-if="!active.schema.gamePackage"
+              @click="chooseSource('gamePackage')"
+              >{{ t("roadAsset.chooseGame") }}</FButton
+            >
+            <FButton
+              v-if="!active.schema.scriptsPackage"
+              @click="chooseSource('scriptsPackage')"
+              >{{ t("roadAsset.chooseScripts") }}</FButton
+            >
+          </div>
+          <RoadPreview
+            class="viewport"
+            :project="project"
+            :game-package="active.schema.gamePackage"
+            :scripts-package="active.schema.scriptsPackage"
+            :recipe="active.schema.baseRecipe ?? active.schema.recipe"
+            :structure="view === 'ground' ? undefined : view"
+            :draft="view === 'ground' ? active.schema.section : undefined"
+            :streetlights="active.schema.streetlights ?? 'original'"
+            :composition="active.schema.composition"
+          />
+          <FButton
+            v-if="view === 'bridge' || view === 'ornate'"
+            :disabled="active.schema.recipe === 'dirt' && view === 'ornate'"
+            @click="
+              active.schema.ornateBridge = view === 'ornate';
+              legacy = false;
+            "
+            >{{ t("roadAsset.series.apply") }}</FButton
+          >
+          <div class="scenes">
+            <label
+              >{{ t("roadAsset.frontage.enabled") }}
+              <Switch
+                :model-value="active.schema.frontageEnabled ?? true"
+                @update:model-value="active.schema.frontageEnabled = $event"
+            /></label>
+            <label
+              v-if="
+                active.schema.baseRecipe &&
+                active.schema.baseRecipe !== 'streetcar'
+              "
+              >{{ t("roadAsset.streetlights") }}
+              <select v-model="active.schema.streetlights">
+                <option
+                  v-for="l in draftStreetlightOptions"
+                  :value="l"
+                  :key="l"
+                >
+                  {{
+                    t(
+                      "roadAsset.lighting." +
+                        (l === "original" ? "default" : l),
+                    )
+                  }}
+                </option>
+              </select></label
+            >
+          </div>
+          <p v-if="issue(active)" role="status">{{ t(issue(active)!) }}</p>
+          <RoadDraftSection
+            class="cross"
+            :strips="section(active)"
+            @update="change"
+          /><RoadStripLibrary class="strip-palette" @add="addStrip" />
+        </div>
+        <div v-else class="grid">
+          <article v-for="a in series.assets" :key="a.schema.identity">
+            <RoadPreview
+              inert
+              class="thumb"
+              :project="project"
+              :game-package="a.schema.gamePackage"
+              :recipe="a.schema.baseRecipe ?? a.schema.recipe"
+              :draft="a.schema.section"
+              :streetlights="a.schema.streetlights ?? 'original'"
+              :composition="a.schema.composition"
+            />
+            <h3>{{ a.schema.title }}</h3>
+            <small>{{ t("roadAsset.series." + a.density) }}</small>
+            <p>
+              {{
+                t("roadAsset.series.summary", {
+                  width: width(a),
+                  lanes: lanes(a),
+                })
+              }}
+            </p>
+            <p>{{ t("roadAsset.series." + direction(a)) }}</p>
+            <footer>
+              <FButton @click="edit(a)">{{
+                t("roadAsset.series.edit")
+              }}</FButton
+              ><FButton
+                v-if="series.assets.length > 1"
+                :disabled="busy"
+                @click="remove(a)"
+                >{{ t("roadAsset.draft.remove") }}</FButton
+              >
+            </footer>
+          </article>
+          <button v-if="available.length" class="add" @click="begin">
+            ＋ {{ t("roadAsset.series.create") }}
+          </button>
+        </div>
+      </template>
+      <section v-else-if="tab === 'info'" class="create">
+        <h2>{{ t("roadAsset.series.info") }}</h2>
+        <label
+          v-for="k in ['name', 'author', 'version', 'description'] as const"
+          :key="k"
+          >{{ t("roadAsset.series." + k) }}<input v-model="meta[k]"
+        /></label>
+        <ModPresentationForm
+          v-model="artwork"
+          :project="project"
+          :disabled="saving"
+          @busy="uploading = $event"
+        />
+        <details v-for="a in series.assets" :key="a.schema.identity">
+          <summary>
+            {{ a.schema.title }} · {{ t("roadAsset.series." + a.density) }}
+          </summary>
+          <RoadProjectMenu
+            :project="project"
+            :schema="a.schema"
+            :saving="busy"
+            @update="Object.assign(a.schema, $event)"
+          />
+        </details>
+        <details
+          :open="
+            !series.template.gamePackage || !series.template.scriptsPackage
+          "
+        >
+          <summary>{{ t("roadAsset.project.tabs.dependencies") }}</summary>
+          <FButton @click="chooseSource('gamePackage')">{{
+            t("roadAsset.chooseGame")
+          }}</FButton
+          ><FButton @click="chooseSource('scriptsPackage')">{{
+            t("roadAsset.chooseScripts")
+          }}</FButton>
+        </details>
+        <FButton @click="save" :disabled="busy || loaded === signature">{{
+          t("roadAsset.save")
+        }}</FButton>
+      </section>
+      <section v-else class="create">
+        <h2>{{ t("roadAsset.series.pack") }}</h2>
+        <p v-if="!scmodEnabled">{{ t("roadAsset.series.disabled") }}</p>
+        <p v-if="!series.assets.length">{{ t("roadAsset.series.empty") }}</p>
+        <p v-for="a in series.assets" :key="a.schema.identity">
+          {{ a.schema.title }} · {{ t("roadAsset.series." + a.density) }} ·
+          {{
+            t("roadAsset.series.summary", { width: width(a), lanes: lanes(a) })
+          }}
+        </p>
+        <FButton
+          variant="primary"
+          :disabled="busy || !series.assets.length || !scmodEnabled"
+          @click="emit('build')"
+          >{{ t("roadAsset.series.build") }}</FButton
+        >
+      </section>
+    </main>
+  </section>
+</template>
+<style scoped>
+/* Hallmark · Workbench · OpenSCP design tokens */
+.series {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--foreground);
+  background: var(--background);
+  font-size: var(--text-body);
+}
+nav,
+header,
+footer,
+.scenes {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+}
+nav,
+header,
+.scenes {
+  padding: var(--space-md) var(--space-lg);
+}
+nav {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+button {
+  cursor: pointer;
+}
+nav button,
+.scenes button,
+.add {
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-sm) var(--space-lg);
+}
+[aria-current="page"],
+button[aria-pressed="true"] {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container-type: inline-size;
+}
+.empty {
+  height: 100%;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-lg);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: var(--space-lg);
+  gap: var(--space-lg);
+}
+article,
+.create {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-lg);
+  min-width: 0;
+}
+.thumb {
+  height: 135px;
+  pointer-events: none;
+}
+.thumb :deep(button) {
+  display: none;
+}
+h2,
+h3,
+p {
+  margin: var(--space-sm) 0;
+}
+small {
+  color: var(--muted-foreground);
+}
+.add {
+  border-style: dashed;
+  min-height: 100px;
+}
+.create {
+  display: grid;
+  gap: var(--space-lg);
+  max-width: 560px;
+  margin: var(--space-lg) auto;
+}
+.create label {
+  display: grid;
+  gap: var(--space-xs);
+}
+input,
+select {
+  padding: var(--space-sm);
+  background: var(--background);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  border-radius: var(--radius-md);
+}
+.editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.strip-palette {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  gap: var(--space-sm);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.strip-palette :deep(strong) {
+  grid-column: 1/-1;
+}
+.strip-palette :deep(button) {
+  align-items: flex-start;
+  flex-direction: column;
+}
+.editor header input {
+  font-weight: 600;
+}
+.viewport {
+  flex: 1;
+  min-height: 250px;
+}
+.cross {
+  height: auto;
+  min-height: 145px;
+}
+:focus-visible {
+  outline: 2px solid var(--ring);
+}
+@container (max-width:760px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width:430px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

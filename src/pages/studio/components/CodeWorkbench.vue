@@ -41,7 +41,7 @@ import StandardModEditorPanel from './StandardModEditorPanel.vue';
 import CameraWorkbench from "./camera/CameraWorkbench.vue";
 import NumericWorkbench from "./numeric/NumericWorkbench.vue";
 import FilterWorkbench from "./filters/FilterWorkbench.vue";
-import RoadAssetWorkbench from "./road/RoadAssetWorkbench.vue";
+import RoadAssetWorkbench from "./road/RoadSeriesWorkbench.vue";
 import MapProjectWorkbench from "./map-editor/MapProjectWorkbench.vue";
 import MapResourceWorkbench from "./map-resources/MapResourceWorkbench.vue";
 import ModAssetWorkbench from './asset/ModAssetWorkbench.vue';
@@ -625,6 +625,8 @@ watch(
     <RoadAssetWorkbench
       v-else-if="isRoadProject"
       ref="roadWorkbench"
+      :building="buildBusy"
+      @build="buildM1InBackground"
       :key="project.relPath"
       :project="project.relPath"
       :manifest="projectManifest"

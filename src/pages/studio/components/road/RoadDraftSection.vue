@@ -20,6 +20,7 @@ const emit = defineEmits<{
   update: [strips: RoadStrip[]];
 }>();
 const { t } = useI18n();
+const selected = shallowRef<string>();
 const activeGap = shallowRef<number>();
 const total = computed(() =>
   Number(props.strips.reduce((sum, strip) => sum + strip.width, 0).toFixed(2)),
@@ -98,11 +99,24 @@ function setWidth(event: Event, strip: RoadStrip) {
         />
         <article
           class="strip"
-          :class="strip.kind"
+          :class="[strip.kind, { selected: selected === strip.id }]"
+          :style="{
+            '--band-width':
+              Math.min(280, Math.max(84, strip.width * 32)) + 'px',
+          }"
+          tabindex="0"
+          @focusin="selected = strip.id"
+          @click="selected = strip.id"
           @dragover="dragOver($event, nearestGap($event, index))"
           @dragleave.self="activeGap = undefined"
           @drop.prevent="drop($event, nearestGap($event, index))"
         >
+          <span
+            v-if="strip.kind === 'forward' || strip.kind === 'backward'"
+            class="arrow"
+            aria-hidden="true"
+            >{{ strip.kind === "forward" ? "↑" : "↓" }}</span
+          >
           <strong draggable="true" @dragstart="drag($event, strip.id)">
             {{ t(`roadAsset.strips.${strip.kind}`) }}
           </strong>
@@ -121,6 +135,38 @@ function setWidth(event: Event, strip: RoadStrip) {
             <span>{{ t("roadAsset.draft.metreUnit") }}</span>
           </label>
           <div class="actions">
+            <button
+              v-if="strip.kind === 'forward' || strip.kind === 'backward'"
+              type="button"
+              :aria-label="t('roadAsset.series.reverse')"
+              @click="
+                emit(
+                  'update',
+                  strips.map((p) =>
+                    p.id === strip.id
+                      ? {
+                          ...p,
+                          kind: p.kind === 'forward' ? 'backward' : 'forward',
+                        }
+                      : p,
+                  ),
+                )
+              "
+            >
+              ⇄
+            </button>
+            <button
+              type="button"
+              :aria-label="t('roadAsset.series.duplicate')"
+              @click="
+                emit(
+                  'update',
+                  insertStrip(strips, index + 1, strip.kind, strip.width),
+                )
+              "
+            >
+              ＋
+            </button>
             <button
               type="button"
               :disabled="index === 0"
@@ -203,9 +249,27 @@ label span,
   display: grid;
   gap: var(--space-xs);
   padding: 5px;
-  inline-size: 96px;
+  inline-size: var(--band-width);
+  align-content: start;
   border-block-start: 2px solid var(--border);
   background: var(--surface-elevated);
+}
+.strip.selected {
+  outline: 1px solid var(--primary);
+  outline-offset: -1px;
+}
+.strip .actions {
+  visibility: hidden;
+  flex-wrap: wrap;
+}
+.strip.selected .actions,
+.strip:focus-within .actions {
+  visibility: visible;
+}
+.arrow {
+  font-size: var(--text-title);
+  line-height: 1;
+  text-align: center;
 }
 .strip strong {
   cursor: grab;
@@ -217,10 +281,10 @@ label span,
 }
 .median,
 .trees {
-  border-color: #7a9e68;
+  border-color: var(--success);
 }
 .rail {
-  border-color: #a78ccc;
+  border-color: var(--accent-foreground);
 }
 .gap {
   flex: 0 0 14px;
