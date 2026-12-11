@@ -83,6 +83,27 @@ pub(super) fn terrain_preview(terrain: &sc_map::terrain::Terrain) -> Result<Valu
         json!({"png":grayscale(&values,terrain.side)?,"minHeight":f64::from(low)/32.-1024.,"maxHeight":f64::from(high)/32.-1024.}),
     )
 }
+// Terrain selection already attenuates the noise before thresholding. Lift
+// surviving deposits without expanding the footprint or exceeding density.
+fn deposit_gain(layer: &ResourceLayer) -> f64 {
+    match (layer.id.as_str(), layer.kind.as_str(), layer.terrain_mask.as_str()) {
+        ("wm-oil", "oil", "sedimentary_basin") => 7.0,
+        ("wm-coal", "coal", "convex_ridge") => 1.25,
+        ("wm-ore", "ore", "convex_ridge") => 1.5,
+        _ => 1.0,
+    }
+}
+
+fn deposit_value(amount: f64, density: f64, gain: f64) -> i32 {
+    let original = (amount * 65534.).round() as i32;
+    if original == 0 || gain == 1.0 {
+        return original;
+    }
+    let fraction = amount / density;
+    let enriched = fraction * gain / (1.0 + (gain - 1.0) * fraction);
+    (enriched * density * 65534.).round() as i32
+}
+
 pub(super) fn apply(
     layers: &[ResourceLayer],
     terrain: &sc_map::terrain::Terrain,
@@ -101,6 +122,7 @@ pub(super) fn apply(
         let values = maps
             .get_mut(layer.kind.as_str())
             .ok_or("mapEditor.invalidGenerator")?;
+        let gain = deposit_gain(layer);
         let mut generated = vec![0.; noise.len()];
         let mut occupied = 0usize;
         for i in 0..noise.len() {
@@ -122,7 +144,7 @@ pub(super) fn apply(
                     * layer.density
                     * mask_w
             };
-            let value = (amount * 65534.).round() as i32;
+            let value = deposit_value(amount, layer.density, gain);
             if value > 0 {
                 occupied += 1;
             }
@@ -142,6 +164,35 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mineral_presets_keep_empty_cells_and_density_limits() {
+        let mut preset = layer();
+        for (kind, mask, gain) in [
+            ("oil", "sedimentary_basin", 7.0),
+            ("coal", "convex_ridge", 1.25),
+            ("ore", "convex_ridge", 1.5),
+        ] {
+            preset.id = format!("wm-{kind}");
+            preset.kind = kind.into();
+            preset.terrain_mask = mask.into();
+            assert_eq!(deposit_gain(&preset), gain);
+            assert_eq!(deposit_value(0., 0., gain), 0);
+            assert_eq!(deposit_value(0.000001, 1., gain), 0);
+            assert_eq!(deposit_value(0.5, 0.5, gain), 32767);
+            let mut previous = 0;
+            for i in 1..=1000 {
+                let x = i as f64 / 1000.;
+                let value = deposit_value(x, 1., gain);
+                assert!((previous..=65534).contains(&value));
+                assert!(value >= deposit_value(x, 1., 1.));
+                previous = value;
+            }
+            preset.id = "generator-1".into();
+            assert_eq!(deposit_gain(&preset), 1.);
+        }
+        assert!((26000..28000).contains(&deposit_value(0.0926, 1., 7.)));
+    }
+
     fn layer() -> ResourceLayer {
         ResourceLayer {
             id: "forest-1".into(),
