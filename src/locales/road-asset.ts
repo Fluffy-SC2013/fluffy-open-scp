@@ -40,6 +40,10 @@ export const roadAssetEn = {
     cancel: "Cancel",
     edit: "Edit",
     summary: "{width} m · {lanes} vehicle lanes",
+    structures: "Bridges and tunnels",
+    bridgeAllowed: "Build bridges",
+    tunnelAllowed: "Build tunnels",
+    bridgeSnap: "Snap to bridges",
     ground: "Straight road",
     bridge: "Bridge",
     ornate: "Decorative bridge",
@@ -54,6 +58,7 @@ export const roadAssetEn = {
   },
   frontage: {
     enabled: "Allow zoning and roadside building placement",
+    compact: "Allow zoning and roadside buildings",
     donorMissing:
       "The base road is missing the properties needed to generate roadside lots.",
   },
@@ -252,6 +257,10 @@ export const roadAssetZh = {
     cancel: "取消",
     edit: "编辑",
     summary: "{width} 米 · {lanes} 条车道",
+    structures: "桥梁与隧道",
+    bridgeAllowed: "可修桥",
+    tunnelAllowed: "可修隧道",
+    bridgeSnap: "桥面吸附",
     ground: "直路",
     bridge: "普通桥",
     ornate: "美化桥",
@@ -266,6 +275,7 @@ export const roadAssetZh = {
   },
   frontage: {
     enabled: "允许划区和建筑贴路",
+    compact: "允许划区和建筑贴路",
     donorMissing: "基础道路缺少生成路边地块所需的属性。",
   },
   project: {

@@ -65,6 +65,12 @@ it("creates a density, returns to cards, edits only on demand, then offers SCMod
       .getComponent({ name: "FSelect" })
       .vm.$emit("update:modelValue", "left");
     const preview = wrapper.getComponent({ name: "RoadPreview" });
+    const switches = wrapper.findAll('.structure-card [role="switch"]');
+    expect(
+      wrapper.get(".scenes button:nth-child(2)").attributes("disabled"),
+    ).toBeDefined();
+    await switches[0].trigger("click");
+    await switches[1].trigger("click");
     await wrapper.get(".scenes button:nth-child(2)").trigger("click");
     expect(preview.props("streetlights")).toBe("left");
     expect(preview.props("structure")).toBe("bridge");

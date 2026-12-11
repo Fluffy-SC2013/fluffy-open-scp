@@ -10,6 +10,7 @@ export interface SelectOption {
 interface Props {
   id?: string;
   placeholder?: string;
+  menuWidth?: number;
   options: SelectOption[];
   disabled?: boolean;
   invalid?: boolean;
@@ -76,7 +77,7 @@ function choose(option: SelectOption) {
 
 <template>
   <div class="f-select-anchor">
-    <FDropdown v-model:open="open" :width="280"
+    <FDropdown v-model:open="open" :width="props.menuWidth ?? 280"
       ><template #trigger
         ><button
           :id="props.id"

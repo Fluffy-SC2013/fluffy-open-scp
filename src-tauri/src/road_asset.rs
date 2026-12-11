@@ -72,6 +72,7 @@ struct RoadSchema {
     unit_cost: Option<f32>,
     #[serde(default)]
     ornate_bridge: bool,
+    structures: Option<series::Structures>,
     frontage_enabled: Option<bool>,
     game_package: String,
     scripts_package: String,

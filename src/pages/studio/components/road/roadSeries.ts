@@ -67,6 +67,12 @@ export function createCard(
   do {
     schema.identity = crypto.getRandomValues(new Uint32Array(1))[0];
   } while (!schema.identity || ids.has(schema.identity));
+  schema.structures ??= {
+    enabled: false,
+    bridge: false,
+    tunnel: false,
+    bridgeSnap: false,
+  };
   schema.title = title.trim();
   schema.recipe = recipe;
   schema.baseRecipe = recipe;

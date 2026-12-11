@@ -266,6 +266,32 @@ async function navigate(next: Tab) {
   nextDensity.value = undefined;
   tab.value = next;
 }
+const structures = computed(() => active.value?.schema.structures);
+function setStructure(
+  key: "enabled" | "bridge" | "tunnel" | "bridgeSnap",
+  value: boolean,
+) {
+  const a = active.value;
+  if (!a) return;
+  const rules = a.schema.structures ?? {
+    enabled: false,
+    bridge: true,
+    tunnel: true,
+    bridgeSnap: false,
+  };
+  a.schema.structures = { ...rules, [key]: value };
+  legacy.value = false;
+  if (!canPreview(view.value)) view.value = "ground";
+}
+function canPreview(v: View) {
+  if (v === "ground") return true;
+  const rules = structures.value;
+  return (
+    !!rules?.enabled &&
+    (v === "tunnel" ? rules.tunnel : rules.bridge) &&
+    !(v === "ornate" && active.value?.schema.recipe === "dirt")
+  );
+}
 function edit(card: RoadCard) {
   undo.value = [];
   redo.value = [];
@@ -313,7 +339,10 @@ function lanes(card: RoadCard) {
       <template v-if="tab === 'assets'">
         <div v-if="active" class="editor">
           <header>
-            <FButton :disabled="busy" @click="navigate('assets')"
+            <FButton
+              variant="secondary"
+              :disabled="busy"
+              @click="navigate('assets')"
               >← {{ t("roadAsset.series.assets") }}</FButton
             ><FInput
               v-model="active.schema.title"
@@ -321,23 +350,73 @@ function lanes(card: RoadCard) {
             /><FButton :disabled="busy || loaded === signature" @click="save">{{
               t("roadAsset.save")
             }}</FButton>
-            <FButton :disabled="!undo.length" @click="step(true)">{{
-              t("roadAsset.series.undo")
-            }}</FButton>
-            <FButton :disabled="!redo.length" @click="step(false)">{{
-              t("roadAsset.series.redo")
-            }}</FButton>
+            <FButton
+              variant="ghost"
+              :disabled="!undo.length"
+              @click="step(true)"
+              >{{ t("roadAsset.series.undo") }}</FButton
+            >
+            <FButton
+              variant="ghost"
+              :disabled="!redo.length"
+              @click="step(false)"
+              >{{ t("roadAsset.series.redo") }}</FButton
+            >
           </header>
+          <section class="structure-card">
+            <div class="structure-heading">
+              <strong>{{ t("roadAsset.series.structures") }}</strong>
+              <Switch
+                :aria-label="t('roadAsset.series.structures')"
+                :model-value="structures?.enabled ?? false"
+                @update:model-value="setStructure('enabled', $event)"
+              />
+            </div>
+            <div class="structure-controls">
+              <label
+                v-for="(label, key) in {
+                  bridge: 'bridgeAllowed',
+                  tunnel: 'tunnelAllowed',
+                  bridgeSnap: 'bridgeSnap',
+                }"
+                :key="key"
+                class="setting"
+              >
+                <Switch
+                  :aria-label="t('roadAsset.series.' + label)"
+                  :disabled="
+                    !structures?.enabled ||
+                    (key === 'bridgeSnap' && !structures.bridge)
+                  "
+                  :model-value="structures?.[key] ?? key !== 'bridgeSnap'"
+                  @update:model-value="setStructure(key, $event)"
+                />
+                {{ t("roadAsset.series." + label) }}
+              </label>
+            </div>
+          </section>
           <div class="scenes">
             <FButton
               variant="secondary"
               v-for="v in views"
               :key="v"
+              :disabled="!canPreview(v)"
               :aria-pressed="view === v"
               @click="view = v"
             >
               {{ t("roadAsset.series." + v) }}
             </FButton>
+            <FButton
+              variant="secondary"
+              size="sm"
+              v-if="view === 'bridge' || view === 'ornate'"
+              :disabled="active.schema.recipe === 'dirt' && view === 'ornate'"
+              @click="
+                active.schema.ornateBridge = view === 'ornate';
+                legacy = false;
+              "
+              >{{ t("roadAsset.series.apply") }}</FButton
+            >
           </div>
           <div
             v-if="!active.schema.gamePackage || !active.schema.scriptsPackage"
@@ -365,23 +444,16 @@ function lanes(card: RoadCard) {
             :streetlights="active.schema.streetlights ?? 'original'"
             :composition="active.schema.composition"
           />
-          <FButton
-            v-if="view === 'bridge' || view === 'ornate'"
-            :disabled="active.schema.recipe === 'dirt' && view === 'ornate'"
-            @click="
-              active.schema.ornateBridge = view === 'ornate';
-              legacy = false;
-            "
-            >{{ t("roadAsset.series.apply") }}</FButton
-          >
-          <div class="scenes">
-            <label
-              >{{ t("roadAsset.frontage.enabled") }}
+          <div class="road-settings">
+            <label class="setting"
+              >{{ t("roadAsset.frontage.compact") }}
               <Switch
+                :aria-label="t('roadAsset.frontage.enabled')"
                 :model-value="active.schema.frontageEnabled ?? true"
                 @update:model-value="active.schema.frontageEnabled = $event"
             /></label>
-            <template
+            <div
+              class="setting"
               v-if="
                 active.schema.baseRecipe &&
                 active.schema.baseRecipe !== 'streetcar'
@@ -389,6 +461,8 @@ function lanes(card: RoadCard) {
             >
               <label :for="lightsId">{{ t("roadAsset.streetlights") }}</label>
               <FSelect
+                class="lighting-select"
+                :menu-width="124"
                 :id="lightsId"
                 :model-value="active.schema.streetlights ?? 'original'"
                 :options="lightingOptions"
@@ -401,7 +475,7 @@ function lanes(card: RoadCard) {
                   }
                 "
               />
-            </template>
+            </div>
           </div>
           <p v-if="issue(active)" role="status">{{ t(issue(active)!) }}</p>
           <RoadDraftSection
@@ -445,6 +519,7 @@ function lanes(card: RoadCard) {
                 t("roadAsset.series.edit")
               }}</FButton
               ><FButton
+                variant="ghost"
                 v-if="series.assets.length > 1"
                 :disabled="busy"
                 @click="remove(a)"
@@ -458,13 +533,13 @@ function lanes(card: RoadCard) {
               class="add"
               :disabled="busy"
               :aria-label="t('roadAsset.series.create')"
-              :title="t('roadAsset.series.create')"
               @click="create"
               ><Plus :size="28" aria-hidden="true"
             /></FButton>
             <FSelect
               v-if="available.length > 1"
               class="density-choice"
+              :menu-width="144"
               :model-value="nextDensity ?? available[0]"
               :disabled="busy"
               :options="
@@ -565,6 +640,23 @@ header,
 .scenes {
   padding: var(--space-md) var(--space-lg);
 }
+.road-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-xl);
+  padding: var(--space-md) var(--space-lg);
+}
+.setting {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  white-space: nowrap;
+  flex: none;
+}
+.setting .lighting-select {
+  width: 7rem;
+}
 nav {
   border-bottom: 1px solid var(--border);
   background: var(--surface);
@@ -634,7 +726,8 @@ small {
   position: relative;
   display: grid;
 }
-.density-choice {
+.add-slot .density-choice {
+  width: min(8rem, calc(100% - 2 * var(--space-lg)));
   position: absolute;
   bottom: var(--space-lg);
   right: var(--space-lg);
@@ -677,7 +770,48 @@ small {
   align-items: flex-start;
   flex-direction: column;
 }
+.editor > p[role="status"] {
+  margin: 0;
+  padding: var(--space-xs) var(--space-lg) var(--space-md);
+  color: var(--muted-foreground);
+}
+.structure-card {
+  margin: var(--space-sm) var(--space-lg);
+  padding: var(--space-md) var(--space-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.structure-heading,
+.structure-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+}
+.structure-heading {
+  justify-content: space-between;
+}
+.structure-controls {
+  flex-wrap: wrap;
+  margin-top: var(--space-md);
+}
+.editor header,
+.scenes,
+footer {
+  flex-wrap: wrap;
+}
+.series button {
+  white-space: nowrap;
+}
+.create > button {
+  justify-self: start;
+}
+article h3,
+.create summary {
+  overflow-wrap: anywhere;
+}
 .editor header input {
+  max-width: 100%;
   width: auto;
   font-weight: 600;
 }

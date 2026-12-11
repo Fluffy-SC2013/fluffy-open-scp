@@ -4,6 +4,15 @@ use sc_properties::{Key, Kind, PropType, Property, PropertyFile, Value};
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashSet};
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Structures {
+    enabled: bool,
+    bridge: bool,
+    tunnel: bool,
+    bridge_snap: bool,
+}
+
 pub(super) const FORMAT: &str = "openscp.road-series/2";
 const DENSITIES: [&str; 3] = ["low", "medium", "high"];
 const UP: u32 = 0x0DA7_C920;
@@ -64,7 +73,7 @@ pub(super) fn sync(
     for (density, s) in members {
         assets.push(json!({
             "density":DENSITIES[density],"identity":s.identity,"title":s.title,
-            "baseRecipe":s.base_recipe.unwrap_or(s.recipe),"unitCost":s.unit_cost,
+            "structures":s.structures, "baseRecipe":s.base_recipe.unwrap_or(s.recipe),"unitCost":s.unit_cost,
             "frontageEnabled":s.frontage_enabled.unwrap_or(true),
             "menu":{"position":s.menu.position,"description":s.description,
                     "iconPng":s.menu.icon_png,"marqueePng":s.menu.marquee_png}
@@ -147,17 +156,55 @@ pub(super) fn wire(
     for (density, s) in members {
         let donor = s.recipe.donor().1;
         let ground = property(scripts, property_id(SIM, donor))?;
-        let bridge = ref_id(&ground, BRIDGE);
+        let allows_bridge = s.structures.as_ref().is_none_or(|v| v.enabled && v.bridge);
+        let allows_tunnel = s.structures.as_ref().is_none_or(|v| v.enabled && v.tunnel);
+        let bridge = ref_id(&ground, BRIDGE).filter(|_| allows_bridge);
+        let tunnel = ref_id(&ground, TUNNEL).filter(|_| allows_tunnel);
+        if s.structures.is_some()
+            && ((allows_bridge && bridge.is_none()) || (allows_tunnel && tunnel.is_none()))
+        {
+            return Err("road_piece_variant_missing".into());
+        }
+        if s.structures
+            .as_ref()
+            .is_some_and(|v| v.enabled && v.bridge && v.bridge_snap)
+        {
+            // The ground tool subtracts the groups in 105BD71C after matching its
+            // inclusion set. Override this tool only; keep tunnels and other exclusions.
+            let gfx = entries
+                .iter_mut()
+                .find(|e| e.id == property_id(GRAPHICS, s.identity))
+                .ok_or("road_series_ground_missing")?;
+            let mut file = PropertyFile::parse(&gfx.data).map_err(|e| e.to_string())?;
+            let flat = sc_properties::flatten_parent_inheritance(file.clone(), |k| {
+                property(
+                    game,
+                    property_id(if k.group == 0 { GRAPHICS } else { k.group }, k.instance),
+                )
+                .ok()
+            });
+            let mut filter = flat
+                .get(0x105B_D71C)
+                .cloned()
+                .ok_or("road_bridge_filter_missing")?;
+            let Kind::Array(groups) = &mut filter.kind else {
+                return Err("road_bridge_filter_invalid".into());
+            };
+            groups.retain(|v| !matches!(v, Value::Key(k) if k.instance == 0x2D65_A776));
+            file.values.retain(|p| p.hash != filter.hash);
+            file.values.push(filter);
+            gfx.data = file.encode_canonical().map_err(|e| e.to_string())?;
+        }
         let beauty = bridge
             .map(|id| property(scripts, property_id(SIM, id)))
             .transpose()?
             .and_then(|p| ref_id(&p, BEAUTIFY));
-        let (bridge, beauty) = if s.ornate_bridge {
+        let (bridge, beauty) = if allows_bridge && s.ornate_bridge {
             (Some(beauty.ok_or("road_bridge_style_missing")?), None)
         } else {
             (bridge, beauty)
         };
-        for (mode, id) in [Some(donor), bridge, ref_id(&ground, TUNNEL), beauty]
+        for (mode, id) in [Some(donor), bridge, tunnel, beauty]
             .into_iter()
             .enumerate()
         {
@@ -191,8 +238,13 @@ pub(super) fn wire(
             false,
         );
         if mode == 0 {
-            link(&mut sim, BRIDGE, target(density, 1), true);
-            link(&mut sim, TUNNEL, target(density, 2), true);
+            let disabled = members
+                .iter()
+                .find(|(d, _)| *d == density)
+                .and_then(|(_, s)| s.structures.as_ref())
+                .map(|_| 0);
+            link(&mut sim, BRIDGE, target(density, 1).or(disabled), true);
+            link(&mut sim, TUNNEL, target(density, 2).or(disabled), true);
         } else if mode == 1 {
             link(&mut sim, BEAUTIFY, target(density, 3), false);
         }
@@ -371,5 +423,38 @@ mod tests {
         )
         .unwrap();
         assert!(release.is_some());
+        for (i, row) in doc["assets"].as_array_mut().unwrap().iter_mut().enumerate() {
+            row["schema"]["structures"] =
+                json!({"enabled":i != 0,"bridge":i == 1,"tunnel":true,"bridgeSnap":true});
+        }
+        let configured = super::super::build(&root, &doc.to_string(), None).unwrap();
+        let configured = Package::open(&configured.path).unwrap();
+        for d in 0..3 {
+            let id = 0xAFDE_0010 + d;
+            let ground = property(&configured, property_id(SIM, id)).unwrap();
+            for (field, mode, enabled) in [(BRIDGE, 1, d == 1), (TUNNEL, 2, d != 0)] {
+                assert_eq!(ref_id(&ground, field), enabled.then(|| variant(id, mode)));
+                assert_eq!(
+                    configured
+                        .entry(property_id(SIM, variant(id, mode)))
+                        .is_some(),
+                    enabled
+                );
+            }
+            if d == 1 {
+                let gfx = property(&configured, property_id(GRAPHICS, id)).unwrap();
+                let excludes = gfx.get(0x105B_D71C).unwrap().array().unwrap();
+                assert!(
+                    !excludes
+                        .iter()
+                        .any(|v| matches!(v,Value::Key(k) if k.instance==0x2D65_A776))
+                );
+                assert!(
+                    excludes
+                        .iter()
+                        .any(|v| matches!(v,Value::Key(k) if k.instance==0x1F12_721F))
+                );
+            }
+        }
     }
 }
