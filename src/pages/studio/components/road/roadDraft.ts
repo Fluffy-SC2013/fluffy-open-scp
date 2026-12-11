@@ -72,3 +72,21 @@ export function moveStrip(
   next.splice(gap > from ? gap - 1 : gap, 0, strips[from]);
   return next;
 }
+
+export function oppositeLane(kind: StripKind): StripKind {
+  if (kind === "forward") return "backward";
+  if (kind === "backward") return "forward";
+  return kind;
+}
+
+export function mirrorHalf(
+  strips: readonly RoadStrip[],
+  from: "left" | "right",
+): RoadStrip[] {
+  const count = Math.floor(strips.length / 2);
+  return strips.map((part, i) => {
+    if (from === "left" ? i < strips.length - count : i >= count) return part;
+    const source = strips[strips.length - 1 - i];
+    return { ...part, width: source.width, kind: oppositeLane(source.kind) };
+  });
+}

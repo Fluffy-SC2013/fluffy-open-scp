@@ -1,4 +1,15 @@
 export const roadAssetEn = {
+  sectionTools: {
+    pairWidths: "Match opposite width",
+    presets: "Cross-section presets",
+    lowStreet: "Two lanes · two-way",
+    mediumStreet: "Four lanes · two-way",
+    oneWay: "Four lanes · one-way",
+    mirror: "Mirror",
+    left: "Copy left half to right",
+    right: "Copy right half to left",
+    width: "Width",
+  },
   series: {
     pedestrianDraft:
       "This cross-section can be saved. Packaging currently requires vehicle lanes.",
@@ -204,6 +215,17 @@ export const roadAssetEn = {
 } as const;
 
 export const roadAssetZh = {
+  sectionTools: {
+    pairWidths: "两侧等宽",
+    presets: "断面预设",
+    lowStreet: "双向两车道",
+    mediumStreet: "双向四车道",
+    oneWay: "单向四车道",
+    mirror: "镜像",
+    left: "将左半侧镜像到右侧",
+    right: "将右半侧镜像到左侧",
+    width: "宽度",
+  },
   series: {
     pedestrianDraft: "可保存此断面。当前打包需要机动车道。",
     directionDraft: "要打包单行道，请将一至四条等宽车道全部设为沿绘制方向。",
