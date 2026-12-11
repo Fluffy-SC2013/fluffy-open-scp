@@ -146,6 +146,44 @@ fn add_ribbon(
     ))
 }
 
+// Native retaining walls are vertical ribbons tagged as shoulders. Copy each
+// depth tier and its material, changing only its lateral anchor.
+fn append_retaining_walls(
+    target: &mut PropertyFile,
+    donor: &PropertyFile,
+    plan: &Layout,
+) -> Result<(), String> {
+    let [left, .., right] = plan.bands.as_slice() else {
+        return Err("road_draft_component_missing".into());
+    };
+    let positions = composition::column(donor, OFFSET)?;
+    let rotations = composition::column(donor, ROTATION)?;
+    let tags = composition::column(donor, TAGS)?;
+    let mut tiers = [0usize; 2];
+    for (index, position) in positions.iter().enumerate() {
+        let (Value::Vector3(point), Some(Value::Vector3(rotation)), Some(Value::Key(tag))) =
+            (position, rotations.get(index), tags.get(index))
+        else {
+            return Err("road_draft_component_missing".into());
+        };
+        if point[2] >= 0.0 {
+            continue;
+        }
+        let (side, x) = match (tag.instance, rotation[1]) {
+            (0xE816_F049, -90.0) => (0, left.position - left.width / 2.0),
+            (0x003E_B432, 90.0) => (1, right.position + right.width / 2.0),
+            _ => continue,
+        };
+        composition::append_component(target, donor, index, None)?;
+        set_last(target, OFFSET, Value::Vector3([x, point[1], point[2]]))?;
+        tiers[side] += 1;
+    }
+    if tiers[0] != tiers[1] {
+        return Err("road_draft_component_missing".into());
+    }
+    Ok(())
+}
+
 pub(super) fn graphics(
     schema: &RoadSchema,
     plan: &Layout,
@@ -353,6 +391,7 @@ pub(super) fn graphics(
             };
             entries.push(junction::append(&mut target, &donor, role, row, table, id)?);
         }
+        append_retaining_walls(&mut target, &donor, plan)?;
         for position in tree_positions {
             for tree in tree_rows {
                 composition::append_component(

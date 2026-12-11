@@ -48,6 +48,7 @@ fn road_junction_roles_and_end_caps_follow_the_saved_cross_section() {
         let models = composition::column(&appearance, MODEL).unwrap();
         let mut bounds_by_role: [Vec<(f32, f32)>; 4] = Default::default();
         let mut cap_rows = [Vec::new(), Vec::new()];
+        let mut walls = Vec::new();
         for (i, tag) in tags.iter().enumerate() {
             let Value::Key(tag) = tag else {
                 panic!("expected tag")
@@ -55,6 +56,27 @@ fn road_junction_roles_and_end_caps_follow_the_saved_cross_section() {
             let Value::Key(model) = &models[i] else {
                 panic!("expected model key")
             };
+            let Value::Vector3(point) = composition::column(&appearance, OFFSET).unwrap()[i] else {
+                panic!("expected position")
+            };
+            if point[2] < -1.0 {
+                let Value::Key(wall) = &composition::column(&appearance, KEYS).unwrap()[i] else {
+                    panic!("expected wall ribbon")
+                };
+                let (edge, angle, side_tag) = match wall.instance {
+                    0x4CAE_DDC1 => (-9.2, -90.0, 0xE816_F049),
+                    0xA83E_46F5 => (8.2, 90.0, 0x003E_B432),
+                    _ => panic!("unexpected below-grade component"),
+                };
+                assert!((point[0] - edge).abs() < 1e-4);
+                assert_eq!(
+                    composition::column(&appearance, ROTATION).unwrap()[i],
+                    Value::Vector3([0.0, angle, 0.0])
+                );
+                assert_eq!(tag.instance, side_tag);
+                walls.push((wall.instance, point[2]));
+                continue;
+            }
             if let Some(role) = [0xE816_F049, 0x4A00_A8C3, 0x9FDD_012C, 0x003E_B432]
                 .iter()
                 .position(|v| *v == tag.instance)
@@ -105,6 +127,19 @@ fn road_junction_roles_and_end_caps_follow_the_saved_cross_section() {
             } else if tag.instance == START_CAP || tag.instance == END_CAP {
                 cap_rows[usize::from(tag.instance == END_CAP)].push(*model);
             }
+        }
+        if matches!(field, 0x0953_2375 | 0x1024_8904) {
+            assert_eq!(
+                walls,
+                [
+                    (0xA83E_46F5, -19.9),
+                    (0x4CAE_DDC1, -19.9),
+                    (0xA83E_46F5, -59.9),
+                    (0x4CAE_DDC1, -59.9)
+                ]
+            );
+        } else {
+            assert!(walls.is_empty());
         }
         // The four-way template intersects pairs of these intervals: each
         // arm must partition its entire matching width, including the axis.
