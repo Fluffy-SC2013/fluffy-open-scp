@@ -10,8 +10,13 @@ use std::{
 const OLD: &str = "OpenSCPHalfCoast";
 const NUMBER: &str = "1840525230";
 
+#[cfg(test)]
 fn groups(template: &str, number: &str) -> BTreeMap<u32, u32> {
-    [
+    groups_with_uids(template, number, &[])
+}
+
+fn groups_with_uids(template: &str, number: &str, uids: &[String]) -> BTreeMap<u32, u32> {
+    let mut map: BTreeMap<u32, u32> = [
         (hash(NUMBER), hash(number)),
         (
             hash("openscp_halfcoast_city_environment"),
@@ -26,7 +31,39 @@ fn groups(template: &str, number: &str) -> BTreeMap<u32, u32> {
             hash(&format!("00000000_citylist_{number}")) | 0x80000000,
         ),
     ]
-    .into()
+    .into();
+    for uid in uids {
+        map.insert(
+            hash(&format!("openscp_halfcoast_city_{uid}_environment")),
+            hash(&format!("{template}_city_{uid}_environment")),
+        );
+    }
+    map
+}
+
+fn discover_city_uids(rows: &[dbpf::OverlayEntry]) -> Vec<String> {
+    let city_list_group = hash(&format!("00000000_citylist_{NUMBER}")) | 0x80000000;
+    let Some(row) = rows.iter().find(|r| {
+        r.id.type_id == 0x00b1b104 && r.id.group == city_list_group && r.id.instance == 0x2b9c480c
+    }) else {
+        return Vec::new();
+    };
+    let Ok(props) = PropertyFile::parse(&row.data) else {
+        return Vec::new();
+    };
+    props
+        .get(0x0543bc96)
+        .and_then(|p| p.array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| match v {
+                    Value::String8(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 fn resource(id: ResourceId, groups: &BTreeMap<u32, u32>, template: &str) -> ResourceId {
     let mut out = id;
@@ -195,8 +232,9 @@ pub fn isolate(
     {
         return Err("mapEditor.invalidMapIdentity".into());
     }
-    let groups = groups(template, number);
     let mut rows = dbpf::memory::entries(&built.map).map_err(|e| e.to_string())?;
+    let uids = discover_city_uids(&rows);
+    let groups = groups_with_uids(template, number, &uids);
     for row in &mut rows {
         let owned = groups.contains_key(&row.id.group);
         if row.id.type_id == 0x00b1b104 {
@@ -268,14 +306,15 @@ pub fn verify(package: &Package, template: &str, number: &str) -> Result<(), Str
         .find(|b| b.region == hash(number))
         .ok_or("mapEditor.invalidMapIdentity")?;
     let templates = sc_properties::region_3d::parse_region_templates(package);
-    if !templates
+    let matched = templates
         .iter()
-        .any(|t| t.name == template && t.region == Some(hash(number)))
-        || binding.sites.len() != 2
-    {
+        .find(|t| t.name == template && t.region == Some(hash(number)))
+        .ok_or("mapEditor.invalidMapIdentity")?;
+    if matched.cities.is_empty() || binding.sites.len() != matched.cities.len() + 1 {
         return Err("mapEditor.invalidMapIdentity".into());
     }
-    let old_groups = groups(template, number);
+    let uids: Vec<String> = matched.cities.iter().map(|(u, _, _, _)| u.clone()).collect();
+    let old_groups = groups_with_uids(template, number, &uids);
     if package
         .entries()
         .iter()

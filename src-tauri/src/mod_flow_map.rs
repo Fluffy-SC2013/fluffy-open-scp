@@ -113,15 +113,32 @@ pub(super) fn validate(
     if let Some(node) = schemas.iter().find(|s| s.kind == "map-recipe" ||
         (s.kind == "noise-height" && manifest["workflow"] == "generated")) {
         let recipe = super::map_8k::recipe(node, schemas);
+        let is_8k = if manifest.get("map_editor").is_some() {
+            let seed = recipe.config["seed"].as_u64().unwrap_or(523) as u32;
+            super::map_editor::load(root, manifest, seed)
+                .map(|d| super::map_editor::is_expanded_8k(&d))
+                .unwrap_or(true)
+        } else {
+            true
+        };
         let resolved = (|| -> Result<(), String> {
             let mut paths = super::map_recipe::input_paths(&recipe.config)?;
-            paths.insert("scripts".into(), super::map_8k::scripts_path(&recipe.config)?);
+            if is_8k {
+                paths.insert("scripts".into(), super::map_8k::scripts_path(&recipe.config)?);
+            }
             for (key, path) in paths {
                 inputs.insert(format!("map:native8k:{key}"), file_digest(&path)?);
             }
             inputs.insert("map:automatic-shore".into(), digest(b"water-right-v1"));
-            inputs.insert("map:native8k:contract".into(), digest(sc_map::native_8k::CONTRACT.as_bytes()));
-            inputs.insert("map:native8k:runtime".into(), sc_map::native_8k::ACCEPTED_RUNTIME_SHA256.into());
+            if is_8k {
+                inputs.insert("map:native8k:contract".into(), digest(sc_map::native_8k::CONTRACT.as_bytes()));
+                inputs.insert("map:native8k:runtime".into(), sc_map::native_8k::ACCEPTED_RUNTIME_SHA256.into());
+            } else {
+                inputs.insert(
+                    "map:retail-region:contract".into(),
+                    digest(sc_map::multi_city::CONTRACT.as_bytes()),
+                );
+            }
             Ok(())
         })();
         if let Err(detail) = resolved {

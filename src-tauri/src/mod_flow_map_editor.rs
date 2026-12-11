@@ -289,12 +289,44 @@ pub(super) fn ensure_buildable(draft: &Draft) -> Result<(), String> {
     if draft.cities.is_empty() { return Err("mapEditor.cityRequired".into()); }
     Ok(())
 }
+pub(crate) const RETAIL_REGION_SIZES: [f64; 5] = [2048., 4096., 8192., 16384., 32768.];
+
+pub(crate) fn is_expanded_8k(draft: &Draft) -> bool {
+    draft.side_meters == 8192.
+        && draft.cities.len() == 1
+        && draft.cities[0].extent() == (8192., 8192.)
+}
+
+pub(crate) fn cities_overlap(cities: &[City]) -> bool {
+    for (i, a) in cities.iter().enumerate() {
+        let (aw, ah) = a.extent();
+        for b in &cities[i + 1..] {
+            let (bw, bh) = b.extent();
+            if (a.x - b.x).abs() + 1e-3 < (aw + bw) / 2.
+                && (a.y - b.y).abs() + 1e-3 < (ah + bh) / 2.
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn ensure_build_dimensions(draft: &Draft) -> Result<(), String> {
-    if ![8192.].contains(&draft.side_meters) {
+    if !RETAIL_REGION_SIZES.contains(&draft.side_meters) {
         return Err("mapEditor.unsupportedRegionSize".into());
     }
-    if draft.cities.iter().any(|city| city.extent() != (8192.,8192.)) {
+    if is_expanded_8k(draft) {
+        return Ok(());
+    }
+    if draft.cities.len() > sc_map::multi_city::MAX_RETAIL_CITIES {
+        return Err("mapEditor.tooManyCities".into());
+    }
+    if draft.cities.iter().any(|city| city.extent() != (2048., 2048.)) {
         return Err("mapEditor.unsupportedCitySize".into());
+    }
+    if cities_overlap(&draft.cities) {
+        return Err("mapEditor.cityOverlap".into());
     }
     Ok(())
 }
@@ -569,7 +601,10 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     for s in &d.strokes {
         if s.kind == "wind" {
             for (i, city) in d.cities.iter().enumerate() {
-                if (s.x-city.x).abs() <= city.size/2. && (s.y-city.y).abs() <= city.size/2. { wind_directions[i] = s.strength; }
+                let (cw, ch) = city.extent();
+                if (s.x - city.x).abs() <= cw / 2. && (s.y - city.y).abs() <= ch / 2. {
+                    wind_directions[i] = s.strength;
+                }
             }
         } else if ["raise", "lower", "level", "flatten"].contains(&s.kind.as_str()) {
             if s.kind == "flatten" {
@@ -791,19 +826,52 @@ mod tests {
     #[test]
     fn community_guidance_rejects_unsupported_sizes_before_bootstrap() {
         let mut draft = defaults(523);
-        for side in [5000.,3500.,16384.,32000.] {
+        for side in [5000., 3500., 12000., 32000.] {
             draft.side_meters = side;
-            assert_eq!(ensure_build_dimensions(&draft).unwrap_err(),"mapEditor.unsupportedRegionSize");
+            assert_eq!(
+                ensure_build_dimensions(&draft).unwrap_err(),
+                "mapEditor.unsupportedRegionSize"
+            );
         }
+        // An 8192 m CityBox cannot live inside a 16384 m region.
+        draft.side_meters = 16384.;
+        assert_eq!(
+            ensure_build_dimensions(&draft).unwrap_err(),
+            "mapEditor.unsupportedCitySize"
+        );
         draft.side_meters = 8192.;
-        for side in [5000.,4096.,3500.] {
+        for side in [5000., 4096., 3500.] {
             draft.cities[0].size = side;
-            assert_eq!(ensure_build_dimensions(&draft).unwrap_err(),"mapEditor.unsupportedCitySize");
+            assert_eq!(
+                ensure_build_dimensions(&draft).unwrap_err(),
+                "mapEditor.unsupportedCitySize"
+            );
         }
         draft.cities[0].size = 8192.;
-        for side in [8192.] { draft.side_meters=side; ensure_build_dimensions(&draft).unwrap(); }
-        draft.cities[0].width=Some(5000.);
-        assert_eq!(ensure_build_dimensions(&draft).unwrap_err(),"mapEditor.unsupportedCitySize");
+        ensure_build_dimensions(&draft).unwrap();
+        draft.cities[0].width = Some(5000.);
+        assert_eq!(
+            ensure_build_dimensions(&draft).unwrap_err(),
+            "mapEditor.unsupportedCitySize"
+        );
+        // Retail 2048 m CityBoxes work across all power-of-two regional sizes, rejecting overlaps.
+        draft.cities[0].width = None;
+        draft.cities[0].size = 2048.;
+        for side in RETAIL_REGION_SIZES {
+            draft.side_meters = side;
+            ensure_build_dimensions(&draft).unwrap();
+        }
+        draft.side_meters = 8192.;
+        let mut second = draft.cities[0].clone();
+        second.uid = "1027".into();
+        second.x = 1024.;
+        draft.cities.push(second);
+        assert_eq!(
+            ensure_build_dimensions(&draft).unwrap_err(),
+            "mapEditor.cityOverlap"
+        );
+        draft.cities[1].x = 2048.;
+        ensure_build_dimensions(&draft).unwrap();
     }
     fn project() -> std::path::PathBuf {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

@@ -1,11 +1,15 @@
 import { mapSourceSetupZh, mapSourceSetupEn } from "./map-source-setup";
 export const mapEditorZh = {
   sourceSetup: mapSourceSetupZh,
-  unsupportedRegionSize: "当前区域尺寸暂不能打包。请选择 8192 × 8192 米；5000、3500、32000 等自定义尺寸不受支持。现有草稿仍可保留。",
-  unsupportedCitySize: "当前 CityBox 尺寸暂不能打包。每个 CityBox 必须为 8192 × 8192 米；5000、4096 等其他尺寸尚未支持。请在 CityBox 配置中选择支持的尺寸。",
-  sizeSupportHint: "区域尺寸请选择 8192 × 8192 米。这里表示整张区域的范围，不是单个城市的大小。",
-  citySizeSupportHint: "CityBox 是进入游戏后实际游玩的城市范围。当前构建仅支持 8192 × 8192 米；请选择预设，不必填写数值。",
-  expandedMapNotice: "当前制作的是实验性扩城地图，需要已支持扩城的游戏运行环境；不能直接作为普通 package 在未配置扩城支持的官方游戏中游玩。",
+  unsupportedRegionSize: "当前区域尺寸暂不能打包。原版引擎的四叉树地形金字塔仅支持 2 的整数次幂尺寸（2048、4096、8192、16384、32768 米）；5000、3500、32000 等非 2 次幂尺寸不受支持。现有草稿仍可保留。",
+  unsupportedCitySize: "当前 CityBox 尺寸暂不能打包。原版多城区域模式下每个 CityBox 须为 2048 × 2048 米；单城扩城模式仅支持在 8192 米区域放置 1 个 8192 × 8192 米 CityBox。",
+  cityOverlap: "存在相互重叠的 CityBox。请调整各城市的 X / Y 位置或点击「一键排布原版多城」，确保各 2048 × 2048 米城市地块互不重叠。",
+  tooManyCities: "单个区域最多支持 16 座可游玩城市（与原版泰坦峡谷上限一致），请删除多余的 CityBox。",
+  arrangeRetailCities: "一键排布原版多城（2048 × 2048 米）",
+  sizeSupportHint: "区域边长支持 2048、4096、8192、16384、32768 米（2 的整数次幂）。区域边长决定整张地区地图的景观范围，可在其中规划 1～16 座原版 2048 米城市，或在 8192 米区域制作单座 8192 米扩城地图。",
+  citySizeSupportHint: "CityBox 是进入游戏后实际建造的城市地块：选择 2048 × 2048 米可构建「一区域 + 多城市（1～16 城）」原版兼容区域；选择 8192 × 8192 米可构建单城 8K 扩城地图。",
+  expandedMapNotice: "当前为实验性 8192 × 8192 米单城扩城模式，需要已支持扩城的游戏运行环境（SCMOD 安装时自动部署）；不能直接作为裸 package 放入未适配的官方游戏中游玩。",
+  retailRegionNotice: "当前为原版兼容的「一区域 + 多城市（2048 × 2048 米）」模式，最多支持 16 座不重叠城市，自动生成城际贸易、通勤与高速门户，无需扩城运行补丁即可在官方原版游戏中直接游玩。",
 
   runtimeContractInvalid: "地图城市数据与运行支持声明不一致，已停止安装。",
   runtimeUnsupported: "目标游戏缺少可验证的扩展地图运行支持，已停止安装，避免城市无法载入。",
@@ -236,11 +240,15 @@ export const mapEditorZh = {
 };
 export const mapEditorEn = {
   sourceSetup: mapSourceSetupEn,
-  unsupportedRegionSize: "This region size cannot be packaged yet. Choose 8192 × 8192 metres. Custom sizes such as 5000, 3500 and 32000 are unsupported. Your draft can be kept.",
-  unsupportedCitySize: "This CityBox size cannot be packaged yet. Each CityBox must be 8192 × 8192 metres. Other sizes, including 5000 and 4096, are unsupported. Select the supported preset in CityBox settings.",
-  sizeSupportHint: "Choose 8192 × 8192 metres for the whole region. This is not the size of an individual playable city.",
-  citySizeSupportHint: "A CityBox is the playable city area. The current builder supports 8192 × 8192 metres only. Choose the preset instead of entering dimensions.",
-  expandedMapNotice: "This workflow creates experimental expanded maps. Playing them requires an expanded-map runtime; installing a package alone into an unmodified official game is not sufficient.",
+  unsupportedRegionSize: "This region size cannot be packaged. The engine's quadtree terrain pyramid requires power-of-two dimensions (2048, 4096, 8192, 16384, or 32768 metres); custom sizes such as 5000, 3500, and 32000 are unsupported. Your draft can be kept.",
+  unsupportedCitySize: "This CityBox size cannot be packaged. Retail multi-city regions require 2048 × 2048 m CityBoxes; single-city expanded mode supports one 8192 × 8192 m CityBox on an 8192 m region.",
+  cityOverlap: "Two or more CityBoxes overlap. Move their X / Y positions or click 'Arrange retail 2048 m cities' so all 2048 × 2048 m plots stay disjoint.",
+  tooManyCities: "A region supports at most 16 playable cities (matching retail Titan Gorge). Remove extra CityBoxes before building.",
+  arrangeRetailCities: "Arrange retail 2048 × 2048 m cities",
+  sizeSupportHint: "Choose 2048, 4096, 8192, 16384, or 32768 metres (powers of two) for the regional canvas. You can place 1–16 retail 2048 m cities across the region, or one expanded 8192 m city on an 8192 m region.",
+  citySizeSupportHint: "A CityBox is a playable city plot: choose 2048 × 2048 m to author a retail-compatible '1 Region + N Cities (1–16)' map, or 8192 × 8192 m for a single-city 8K expanded map.",
+  expandedMapNotice: "Current mode: experimental 8192 × 8192 m expanded single-city map. Playing requires the expanded-map runtime (deployed automatically via SCMOD install).",
+  retailRegionNotice: "Current mode: retail-compatible '1 Region + N × 2048 m Cities' (up to 16 non-overlapping cities) with full inter-city trade, commuting, and highway portals in unmodified SimCity 2013.",
 
   runtimeContractInvalid: "City data differs from its runtime requirements; installation stopped.",
   runtimeUnsupported: "The target game has no verifiable expanded-map runtime. Installation stopped to prevent an unloadable city.",

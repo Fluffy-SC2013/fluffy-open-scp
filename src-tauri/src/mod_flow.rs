@@ -1083,6 +1083,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
     let source = im.schemas.iter().find(|s| s.kind == "map-source");
     let mut recipe_ui = Vec::new();
     let mut native_8k = None;
+    let mut has_map_recipe = false;
     for id in &im.order {
         let s = im
             .schemas
@@ -1093,9 +1094,18 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
             "map-recipe" | "noise-height" => {
                 let recipe = map_8k::recipe(s, &im.schemas);
                 let generated = (s.kind == "noise-height").then_some(&s.config);
+                let is_8k = if state.manifest.get("map_editor").is_some() {
+                    let seed = recipe.config["seed"].as_u64().unwrap_or(523) as u32;
+                    map_editor::is_expanded_8k(&map_editor::load(root, &state.manifest, seed)?)
+                } else {
+                    true
+                };
                 let built = map_recipe::build_draft(&recipe, &state.manifest, generated, root)?;
                 let mut built = map_recipe::project_identity(&recipe, &state.manifest, built)?;
-                native_8k = Some(map_8k::finalize(root, &recipe, &state.manifest, &mut built)?);
+                if is_8k {
+                    native_8k = Some(map_8k::finalize(root, &recipe, &state.manifest, &mut built)?);
+                }
+                has_map_recipe = true;
                 entries.extend(dbpf::memory::entries(&built.map).map_err(|e|e.to_string())?);
                 recipe_ui = built.ui;
             }
@@ -1194,7 +1204,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
     }
     let latest=inspect(root)?;
     if serde_json::to_value(&latest.im).unwrap()!=json!(Some(&im)) {return Err("Project changed during build; validate again".into());}
-    let bytes = if native_8k.is_some() {sc_map::half_coast::write_overlay(&entries)?} else {dbpf::write_uncompressed_overlay(&entries).map_err(|e| e.to_string())?};
+    let bytes = if has_map_recipe {sc_map::half_coast::write_overlay(&entries)?} else {dbpf::write_uncompressed_overlay(&entries).map_err(|e| e.to_string())?};
     let hash = digest(&bytes);
     let dir = safe_path(root, &format!("build/{}", &hash[..16]))?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
