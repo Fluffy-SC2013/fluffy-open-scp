@@ -552,6 +552,14 @@ pub(crate) fn bootstrap_unit_record(bytes: &[u8], wanted: u32) -> Result<&[u8], 
     }
 }
 
+pub fn observe_unit_ranges(
+    bytes: &[u8],
+    observe: impl FnMut(u32, std::ops::Range<usize>),
+) -> Result<(RegionState, usize), String> {
+    let (state, end) = read_state_observing_units(bytes, observe)?;
+    Ok((state, end.pos))
+}
+
 fn read_state_observing_units(
     bytes: &[u8],
     mut observe: impl FnMut(u32, std::ops::Range<usize>),

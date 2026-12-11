@@ -201,14 +201,30 @@ fn connected_mains(
     depth: &impl Fn(P) -> f32,
 ) -> Vec<usize> {
     let border = |p: P| {
-        let (x, y, w, h) = d
-            .cities
-            .first()
-            .map(|c| (c.x, c.y, c.extent().0, c.extent().1))
-            .unwrap_or((0., 0., d.side_meters, d.side_meters));
-        ((p[0] as f64 - x).abs() - w / 2.)
+        let half = d.side_meters / 2.;
+        let region_d = ((p[0] as f64).abs() - half)
             .abs()
-            .min(((p[1] as f64 - y).abs() - h / 2.).abs())
+            .min(((p[1] as f64).abs() - half).abs());
+        d.cities
+            .iter()
+            .map(|c| {
+                let (w, h) = c.extent();
+                let (hw, hh) = (w / 2., h / 2.);
+                let lx = (p[0] as f64 - c.x).abs();
+                let ly = (p[1] as f64 - c.y).abs();
+                let dx = if ly <= hh + 64. {
+                    (lx - hw).abs()
+                } else {
+                    (lx - hw).max(0.).hypot((ly - hh).max(0.))
+                };
+                let dy = if lx <= hw + 64. {
+                    (ly - hh).abs()
+                } else {
+                    (lx - hw).max(0.).hypot((ly - hh).max(0.))
+                };
+                dx.min(dy)
+            })
+            .fold(region_d, f64::min)
     };
     let ends = |r: &Route| [r.vertices[0], *r.vertices.last().unwrap()];
     let &root = mains

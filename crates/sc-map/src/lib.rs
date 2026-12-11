@@ -8,6 +8,7 @@ pub mod runtime_targets;
 pub mod native_scripts;
 pub mod native_8k;
 pub mod half_coast;
+pub mod multi_city;
 mod swarm_bounds;
 pub mod terrain;
 pub mod native_height;

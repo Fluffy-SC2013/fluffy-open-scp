@@ -146,28 +146,97 @@ export const configTabs = [
   { id: "advanced", icon: "Braces", labelKey: "mapEditor.advanced" },
 ] as const;
 export type ConfigTab = (typeof configTabs)[number]["id"];
+function findDisjointCitySlot(
+  draft: Pick<MapDraft, "sideMeters" | "cities">,
+  size: number,
+): [number, number] {
+  const limit = Math.max(0, (draft.sideMeters - size) / 2);
+  if (limit === 0 || draft.cities.length === 0) return [0, 0];
+  const step = Math.max(2048, size);
+  const candidates: [number, number][] = [];
+  for (let y = -limit; y <= limit; y += step / 2) {
+    for (let x = -limit; x <= limit; x += step / 2) {
+      candidates.push([x, y]);
+    }
+  }
+  candidates.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+  for (const [cx, cy] of candidates) {
+    const overlaps = draft.cities.some((other) => {
+      const ow = other.width ?? other.size;
+      const oh = other.height ?? other.size;
+      return (
+        Math.abs(cx - other.x) + 1e-3 < (size + ow) / 2 &&
+        Math.abs(cy - other.y) + 1e-3 < (size + oh) / 2
+      );
+    });
+    if (!overlaps) return [cx, cy];
+  }
+  return [0, 0];
+}
+
 export function addCity(draft: MapDraft): MapCity {
   let id = 1026;
   while (draft.cities.some((city) => city.uid === String(id))) id++;
-  const city = {
+  const size =
+    draft.cities.length === 0 && draft.sideMeters === 8192 ? 8192 : 2048;
+  const [x, y] = findDisjointCitySlot(draft, size);
+  const city: MapCity = {
     uid: String(id),
-    x: 0,
-    y: 0,
-    size: Math.min(8192, draft.sideMeters),
+    x,
+    y,
+    size,
     nameZh: "",
     nameEn: "",
   };
   draft.cities.push(city);
   return city;
 }
+
+/** Convert all CityBoxes to retail 2048 × 2048 m plots and place them on a clean disjoint grid. */
+export function arrangeRetailCities(draft: MapDraft) {
+  const n = draft.cities.length;
+  if (n === 0) return;
+  const size = 2048;
+  const limit = Math.max(0, (draft.sideMeters - size) / 2);
+  const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+  const rows = Math.max(1, Math.ceil(n / cols));
+  const maxStepX = cols > 1 ? (2 * limit) / (cols - 1) : 0;
+  const maxStepY = rows > 1 ? (2 * limit) / (rows - 1) : 0;
+  const stepX = cols > 1 ? Math.min(3072, Math.max(size, Math.floor(maxStepX / 64) * 64 || maxStepX)) : 0;
+  const stepY = rows > 1 ? Math.min(3072, Math.max(size, Math.floor(maxStepY / 64) * 64 || maxStepY)) : 0;
+
+  draft.cities.forEach((city, index) => {
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    const cx = Math.round(((col - (cols - 1) / 2) * stepX) / 16) * 16;
+    const cy = Math.round(((row - (rows - 1) / 2) * stepY) / 16) * 16;
+    city.size = size;
+    delete city.width;
+    delete city.height;
+    city.x = Math.max(-limit, Math.min(limit, cx));
+    city.y = Math.max(-limit, Math.min(limit, cy));
+  });
+}
+
 export function resizeMap(draft: MapDraft, side: number) {
   if (!Number.isFinite(side) || side < 2048 || side > 32768) return;
   draft.sideMeters = side;
   for (const city of draft.cities) {
-    city.size = Math.min(city.size, side);
-    const limit = (side - city.size) / 2;
-    city.x = Math.max(-limit, Math.min(limit, city.x));
-    city.y = Math.max(-limit, Math.min(limit, city.y));
+    if (side !== 8192 && (city.width ?? city.size) > 2048) {
+      city.size = 2048;
+      delete city.width;
+      delete city.height;
+    } else {
+      city.size = Math.min(city.size, side);
+      if (city.width !== undefined) city.width = Math.min(city.width, side);
+      if (city.height !== undefined) city.height = Math.min(city.height, side);
+    }
+    const w = city.width ?? city.size;
+    const h = city.height ?? city.size;
+    const limitX = Math.max(0, (side - w) / 2);
+    const limitY = Math.max(0, (side - h) / 2);
+    city.x = Math.max(-limitX, Math.min(limitX, city.x));
+    city.y = Math.max(-limitY, Math.min(limitY, city.y));
   }
 }
 /** Sets the regional ecology preset, omitting the default key so clean drafts stay canonical. */
