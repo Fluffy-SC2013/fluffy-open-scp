@@ -426,9 +426,10 @@ pub(crate) fn flatten_region(
                 if t <= 0.0 {
                     continue;
                 }
-                // Full flatten inside 50% of the radius, smootherstep feather to the rim.
+                // Full flatten inside 50% of the radius, C2 quintic smootherstep feather to the rim
+                // so second derivatives vanish at both the plateau core and outer terrain join.
                 let u = ((t / 0.5).min(1.0)) as f32;
-                let weight = u * u * (3.0 - 2.0 * u);
+                let weight = u * u * u * (10.0 - 15.0 * u + 6.0 * u * u);
                 let slot = &mut weights[y * side + x];
                 if weight > *slot {
                     *slot = weight;
@@ -468,15 +469,37 @@ pub(crate) fn flatten_region(
     if blend <= 0.0 {
         return Ok(());
     }
-    for (index, value) in heights.iter_mut().enumerate() {
+    let mut work: Vec<f64> = heights.iter().map(|&v| f64::from(v)).collect();
+    for (index, slot) in work.iter_mut().enumerate() {
         let weight = weights[index] as f64;
         if weight <= 0.0 {
             continue;
         }
-        let delta = f64::from(target) - f64::from(*value);
-        *value = (f64::from(*value) + delta * blend * weight)
-            .round()
-            .clamp(0.0, 65535.0) as u16;
+        let delta = f64::from(target) - *slot;
+        *slot += delta * blend * weight;
+    }
+    // Relax high-frequency terrain bumps inside the feathered transition annulus (0 < weight < 1)
+    // while keeping both the flattened core (`weight == 1`) and untouched exterior (`weight == 0`) exact.
+    let mut next = work.clone();
+    for _ in 0..4 {
+        for y in 1..side - 1 {
+            for x in 1..side - 1 {
+                let i = y * side + x;
+                let w = f64::from(weights[i]);
+                if w <= 1e-4 || w >= 0.9999 {
+                    next[i] = work[i];
+                    continue;
+                }
+                let lap = 0.25
+                    * (work[i - 1] + work[i + 1] + work[i - side] + work[i + side]);
+                let relax = 4.0 * w * (1.0 - w) * blend;
+                next[i] = work[i] + 0.5 * relax * (lap - work[i]);
+            }
+        }
+        work.copy_from_slice(&next);
+    }
+    for (dst, val) in heights.iter_mut().zip(work) {
+        *dst = val.round().clamp(0.0, 65535.0) as u16;
     }
     Ok(())
 }
@@ -660,6 +683,8 @@ pub(crate) fn resources(
     draft: &Draft,
     built: &CoastalRegion,
 ) -> Result<std::collections::BTreeMap<&'static str, Vec<i32>>, String> {
+    let heights_field = &built.heights;
+    let eco = eco_side(draft)?;
     const KINDS: [&str; 9] = [
         "forest",
         "waterTable",
@@ -671,8 +696,7 @@ pub(crate) fn resources(
         "radiation",
         "groundPollution",
     ];
-    let side = (built.heights.len() as f64).sqrt().round() as usize;
-    let eco = eco_side(draft)?;
+    let side = (heights_field.len() as f64).sqrt().round() as usize;
     let mut maps: std::collections::BTreeMap<&'static str, Vec<i32>> =
         KINDS.into_iter().map(|key| (key, vec![0; eco * eco])).collect();
     let terrain = Terrain {
@@ -684,16 +708,16 @@ pub(crate) fn resources(
                 side,
                 side_meters: draft.side_meters,
                 sea_level: draft.sea_level,
-                heights: built.heights.clone(),
+                heights: heights_field.to_vec(),
             },
             eco,
             eco,
         ),
     };
-    super::map_editor_generation::apply(&draft.resource_layers, &terrain, &mut maps)?;
+    super::map_editor_generation::apply(&draft.resource_layers, &terrain, raw_per_meter(draft), &mut maps)?;
     let half = draft.side_meters / 2.;
     for stroke in &draft.strokes {
-        if ["raise", "lower", "level", "wind"].contains(&stroke.kind.as_str()) {
+        if ["raise", "lower", "level", "flatten", "wind"].contains(&stroke.kind.as_str()) {
             continue;
         }
         let edits = sc_properties::region_state::edit::round_stamp(
@@ -749,6 +773,7 @@ mod resource_tests {
             coverage: 1.,
             density: 1.,
             blend: "replace".into(),
+            terrain_mask: String::new(),
         });
         let maps = resources(&draft, &terrain_of(&draft)).unwrap();
         assert!(maps["coal"].iter().any(|value| *value > 0));
@@ -1156,12 +1181,27 @@ pub(super) fn native_base(root: &std::path::Path, draft: &Draft) -> Result<Terra
         };
         Terrain {side,side_meters:draft.side_meters,sea_level:draft.sea_level,heights}
     } else {return Err("mapEditor.terrainRequired".into());};
-    // Calibrate the actual 8 m output grid, so downsampling cannot lose the configured peak.
-    let mut heights=resample(&source,width,height);
-    // A baked field already contains the fitted peak and must round-trip unchanged.
-    if draft.generation.mode != "baked" {
-        if let Some(maximum)=draft.generation.max_elevation {sc_map::native_height::fit_maximum(&mut heights,maximum)?;}
-    }
+    // Resample and fit maximum elevation in full f64 precision before u16 quantization
+    // so large 8K / 16K / 32K maps do not suffer double-quantization stair-stepping.
+    let mut heights = if draft.generation.mode != "baked" {
+        let mut field_f64 = sc_map::plains::resample_heights_f64(&source.heights, source.side, width, height);
+        if let Some(maximum) = draft.generation.max_elevation {
+            let target = sc_map::native_height::from_world(maximum)?;
+            let peak = field_f64.iter().copied().fold(0.0f64, f64::max);
+            if peak > 0.0 {
+                let scale = f64::from(target) / peak;
+                for v in &mut field_f64 {
+                    *v = (*v * scale).clamp(0.0, 65535.0);
+                }
+            }
+        }
+        field_f64
+            .into_iter()
+            .map(|v| v.round().clamp(0.0, 65535.0) as u16)
+            .collect()
+    } else {
+        resample(&source, width, height)
+    };
     if matches!(draft.generation.mode.as_str(), "grayscale" | "baked") && draft.generation.flatten_plains {
         if draft.generation.mode == "grayscale" {
             sc_map::plains::smooth_plains(&mut heights, width, raw_per_meter(draft));

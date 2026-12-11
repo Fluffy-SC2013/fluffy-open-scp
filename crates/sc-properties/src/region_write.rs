@@ -94,6 +94,73 @@ fn level_fields(heights: &[u16]) -> Vec<Vec<u16>> {
     finest_first.into_iter().rev().collect()
 }
 
+/// 脊线保持 2×2 降采样（用于新生成/编辑地图的区域 F0 金字塔）：
+/// - 对平地、海面、海岸干舷与任意倾角的均匀平面斜坡，4 轴对称二阶差分恒为 0，
+///   输出与标准 `downsample2` 逐值一致；
+/// - 仅在局部存在显著凸起山脊/山峰（突出度 > 3 m = 96 raw）时平滑过渡到 2×2 块内峰值，
+///   避免 4 级递归均值滤波削矮远景山脊与区域视图山脉轮廓。
+fn downsample2_ridge_preserving(src: &[u16], w: usize) -> Vec<u16> {
+    assert_eq!(w % 2, 0, "field width must be even");
+    let hw = w / 2;
+    let mut out = vec![0u16; hw * hw];
+    const AXES: [(isize, isize); 4] = [(1, 0), (0, 1), (1, 1), (1, -1)];
+    const DEADZONE_RAW: f64 = 96.0; // 3.0 m * 32 raw/m
+    const RAMP_RAW: f64 = 384.0; // 12.0 m * 32 raw/m
+    for cy in 0..hw {
+        for cx in 0..hw {
+            let x0 = 2 * cx;
+            let y0 = 2 * cy;
+            let i = y0 * w + x0;
+            let s00 = src[i];
+            let s10 = src[i + 1];
+            let s01 = src[i + w];
+            let s11 = src[i + w + 1];
+            let box_avg = ((u32::from(s00) + u32::from(s10) + u32::from(s01) + u32::from(s11))
+                / 4) as u16;
+            if x0 < 2 || y0 < 2 || x0 + 3 >= w || y0 + 3 >= w {
+                out[cy * hw + cx] = box_avg;
+                continue;
+            }
+            let hi = s00.max(s10).max(s01).max(s11);
+            if hi.saturating_sub(box_avg) == 0 {
+                out[cy * hw + cx] = box_avg;
+                continue;
+            }
+            let mut ridge = 0.0f64;
+            for py in [y0, y0 + 1] {
+                for px in [x0, x0 + 1] {
+                    let hc = f64::from(src[py * w + px]);
+                    for (dx, dy) in AXES {
+                        let xm = (px as isize - 2 * dx) as usize;
+                        let ym = (py as isize - 2 * dy) as usize;
+                        let xp = (px as isize + 2 * dx) as usize;
+                        let yp = (py as isize + 2 * dy) as usize;
+                        let mid = 0.5 * (f64::from(src[ym * w + xm]) + f64::from(src[yp * w + xp]));
+                        ridge = ridge.max(hc - mid);
+                    }
+                }
+            }
+            if ridge <= DEADZONE_RAW {
+                out[cy * hw + cx] = box_avg;
+            } else {
+                let weight = ((ridge - DEADZONE_RAW) / RAMP_RAW).clamp(0.0, 1.0);
+                let blended = f64::from(box_avg) + (f64::from(hi) - f64::from(box_avg)) * weight;
+                out[cy * hw + cx] = blended.round().clamp(0.0, 65535.0) as u16;
+            }
+        }
+    }
+    out
+}
+
+fn authored_level_fields(heights: &[u16]) -> Vec<Vec<u16>> {
+    let mut finest_first = vec![heights.to_vec()];
+    for k in 1..PYRAMID_LEVELS {
+        let w = REGION_FIELD_PX >> (k - 1);
+        finest_first.push(downsample2_ridge_preserving(&finest_first[k - 1], w));
+    }
+    finest_first.into_iter().rev().collect()
+}
+
 /// 从源包收集某区域组全部 F0 tile（instance → 256² u16 载荷）。
 fn collect_tiles(package: &Package, group: u32) -> Result<HashMap<u32, Vec<u16>>, String> {
     let mut tiles = HashMap::new();
@@ -304,10 +371,82 @@ pub fn build_heightmap_overlay(
     dbpf::write_uncompressed_overlay(&entries).map_err(|e| e.to_string())
 }
 
+/// 粗层级（L0..L3）区域 F0 tile 采样：块内保持脊线高度，1 像素 tile 接缝处按零售
+/// `regionStampHeightFromControlPS` / `SimCity_RegionTerrain0` 同款 `min` 裙边对齐相邻 tile，消除粗 LOD 接缝裂缝；
+/// 最细层 mip0（L4）保持原值不变以确保 `read_region_field` 无损回读。
+fn authored_tile_payload(
+    level_field: &[u16],
+    field_dim: usize,
+    level: usize,
+    x: usize,
+    y: usize,
+) -> Vec<u16> {
+    if level + 1 >= PYRAMID_LEVELS {
+        return tile_payload(level_field, field_dim, x, y);
+    }
+    let mut out = tile_payload(level_field, field_dim, x, y);
+    for r in 0..TILE_PX {
+        let gy = y * TILE_PX + r;
+        let oy: isize = if r == 0 && gy > 0 {
+            -1
+        } else if r + 1 == TILE_PX && gy + 1 < field_dim {
+            1
+        } else {
+            0
+        };
+        for c in 0..TILE_PX {
+            let gx = x * TILE_PX + c;
+            let ox: isize = if c == 0 && gx > 0 {
+                -1
+            } else if c + 1 == TILE_PX && gx + 1 < field_dim {
+                1
+            } else {
+                0
+            };
+            if ox == 0 && oy == 0 {
+                continue;
+            }
+            let mut v = out[r * TILE_PX + c];
+            if ox != 0 {
+                v = v.min(level_field[gy * field_dim + (gx as isize + ox) as usize]);
+            }
+            if oy != 0 {
+                v = v.min(level_field[(gy as isize + oy) as usize * field_dim + gx]);
+            }
+            if ox != 0 && oy != 0 {
+                v = v.min(
+                    level_field
+                        [(gy as isize + oy) as usize * field_dim + (gx as isize + ox) as usize],
+                );
+            }
+            out[r * TILE_PX + c] = v;
+        }
+    }
+    out
+}
+
 pub(crate) fn heightmap_entries(
     package: &Package,
     group: u32,
     heights: &[u16],
+) -> Result<Vec<OverlayEntry>, String> {
+    heightmap_entries_with(package, group, heights, level_fields, false)
+}
+
+pub fn authored_heightmap_entries(
+    package: &Package,
+    group: u32,
+    heights: &[u16],
+) -> Result<Vec<OverlayEntry>, String> {
+    heightmap_entries_with(package, group, heights, authored_level_fields, true)
+}
+
+fn heightmap_entries_with(
+    package: &Package,
+    group: u32,
+    heights: &[u16],
+    build_levels: fn(&[u16]) -> Vec<Vec<u16>>,
+    seam_skirt: bool,
 ) -> Result<Vec<OverlayEntry>, String> {
     if heights.len() != REGION_FIELD_PX * REGION_FIELD_PX {
         return Err(format!(
@@ -332,11 +471,15 @@ pub(crate) fn heightmap_entries(
             }
         }
     }
-    let fields = level_fields(heights);
+    let fields = build_levels(heights);
     let mut entries = Vec::with_capacity(TILES_PER_REGION);
     for (l, x, y, inst) in pyramid.iter_tiles() {
         let field_dim = REGION_FIELD_PX >> (PYRAMID_LEVELS - 1 - l);
-        let payload = tile_payload(&fields[l], field_dim, x, y);
+        let payload = if seam_skirt {
+            authored_tile_payload(&fields[l], field_dim, l, x, y)
+        } else {
+            tile_payload(&fields[l], field_dim, x, y)
+        };
         let data = encode_tile(headers.get(&inst).map(|h| h.as_slice()), &payload);
         entries.push(OverlayEntry::new(
             ResourceId {
@@ -512,6 +655,48 @@ mod tests {
                 (110 + 120 + 7 + 8) / 4
             ]
         );
+    }
+
+    #[test]
+    fn ridge_preserving_downsample_keeps_planar_slopes_exact_and_preserves_narrow_ridges() {
+        let mut w = 64usize;
+        // 1) Uniform steep planar slope: 4-axis second difference is ~0, must match box average.
+        let plane: Vec<u16> = (0..w * w)
+            .map(|i| {
+                let x = (i % w) as u16;
+                let y = (i / w) as u16;
+                4000 + x * 180 + y * 130
+            })
+            .collect();
+        assert_eq!(downsample2_ridge_preserving(&plane, w), downsample2(&plane, w));
+
+        // 2) Off-center narrow +80 m mountain ridge (2560 raw units above 8000 base) across 4 LOD levels.
+        let mut ridge_box = vec![8000u16; w * w];
+        for y in 0..w {
+            for x in 0..w {
+                let dist = (x as f64 - 33.0).abs(); // off-center at x = 33
+                let z = (2560.0 - dist * 420.0).max(0.0).round() as u16;
+                ridge_box[y * w + x] = 8000 + z;
+            }
+        }
+        let mut ridge_preserved = ridge_box.clone();
+        for _ in 0..4 {
+            ridge_box = downsample2(&ridge_box, w);
+            ridge_preserved = downsample2_ridge_preserving(&ridge_preserved, w);
+            w /= 2;
+        }
+        let box_peak = *ridge_box.iter().max().unwrap();
+        let preserved_peak = *ridge_preserved.iter().max().unwrap();
+        assert!(
+            box_peak < 8000 + 1200,
+            "pure box filter should have severely flattened the narrow ridge: {box_peak}"
+        );
+        assert!(
+            preserved_peak >= 8000 + 2400,
+            "ridge-preserving pyramid lost summit elevation: {preserved_peak}"
+        );
+        // Flat valley far from the ridge remains completely untouched at 8000.
+        assert_eq!(ridge_preserved[2 * w], 8000);
     }
 
     #[test]

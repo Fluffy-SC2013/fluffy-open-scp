@@ -77,7 +77,7 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
 // Query its length first, since the retail and rewritten buffers differ in size.
 static bool recover(IDirect3DPixelShader9* shader, DWORD (&code)[896]) {
     UINT bytes = 0;
-    if (FAILED(shader->GetFunction(nullptr,&bytes)) || bytes < 2144 ||
+    if (FAILED(shader->GetFunction(nullptr,&bytes)) || bytes < 64 ||
         bytes > 262144 || bytes % sizeof(DWORD)) return false;
     auto raw = static_cast<DWORD*>(HeapAlloc(GetProcessHeap(),0,bytes));
     if (!raw) return false;

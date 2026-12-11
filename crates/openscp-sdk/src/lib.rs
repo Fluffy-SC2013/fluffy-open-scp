@@ -11,9 +11,9 @@
 //! assert_eq!(probe(b"DBPF").unwrap(), Format::Dbpf);
 //! ```
 
-mod error;
 #[cfg(all(feature = "package", feature = "properties"))]
 pub mod building;
+mod error;
 #[cfg(feature = "package")]
 pub mod resource;
 pub use error::{Error, Result};

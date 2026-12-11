@@ -23,9 +23,10 @@ int main() {
     IDirect3DDevice9* device = nullptr;
     if (FAILED(factory->CreateDevice(0, D3DDEVTYPE_HAL, pp.hDeviceWindow,
         D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &device))) return 2;
-    for (int i = 0; i < 16; ++i) {
-        DWORD lengths[2];
-        if (fread(lengths, sizeof(DWORD), 2, stdin) != 2) return 3;
+    int count = 0;
+    DWORD lengths[2];
+    while (fread(lengths, sizeof(DWORD), 2, stdin) == 2) {
+        ++count;
         std::vector<DWORD> before(lengths[0]), after(lengths[1]);
         for (auto* v : {&before, &after})
             if (fread(v->data(), sizeof(DWORD), v->size(), stdin) != v->size()) return 4;
@@ -55,7 +56,8 @@ int main() {
         before[before.size()-2] ^= 1;
         if (contour::rewrite(before.data(), scratch)) return 8;
     }
+    if (count < 16) return 3;
     device->Release();
     factory->Release();
-    puts("PASS: 16 D3D9 variants switched stock/8K/stock with exact bytecode, altered and repeated inputs rejected");
+    printf("PASS: %d D3D9 variants switched stock/8K/stock with exact bytecode, altered and repeated inputs rejected\n", count);
 }

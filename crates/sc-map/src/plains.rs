@@ -94,7 +94,7 @@ fn transpose_square(src: &[f32], dst: &mut [f32], n: usize) {
     }
 }
 
-fn box_cascade_square(field: &mut [f32], n: usize, radius: usize, passes: usize) {
+pub(crate) fn box_cascade_square(field: &mut [f32], n: usize, radius: usize, passes: usize) {
     if n < 2 || radius == 0 || passes == 0 {
         return;
     }
@@ -207,16 +207,40 @@ pub fn smooth_plains(h: &mut [u16], n: usize, raw_per_meter: f64) {
     let radius = 4.min((n - 1) / 2);
     box_cascade_square(&mut trend, n, radius, 4);
 
+    // Wide-terrace 8-bit de-quantization pass for large maps (8K / 16K / 32K):
+    // 8-bit grayscale imports across gentle plains produce ~8.03 m steps spanning 300..900 m,
+    // wider than the 32 m fine spline. Blend a wide affine-exact cubic B-spline only where
+    // broad regional relief (< 26 m) confirms a gentle plain far from cliffs and shorelines.
+    let wide_r = (n / 64).min(24).min((n - 1) / 4);
+    let wide_win = (wide_r * 4).min(n - 1);
+    let (wide_trend, lo_wide, hi_wide) = if wide_r > radius {
+        let mut wt: Vec<f32> = h.iter().map(|&v| f32::from(v)).collect();
+        box_cascade_square(&mut wt, n, wide_r, 4);
+        let lw = neighbourhood_limit(h, n, wide_win, true);
+        let hw = neighbourhood_limit(h, n, wide_win, false);
+        (Some(wt), lw, hw)
+    } else {
+        (None, Vec::new(), Vec::new())
+    };
+
     let mut work = vec![0.0f64; h.len()];
     for i in 0..h.len() {
         let orig = f64::from(h[i]);
         let relief = f64::from(hi[i] - lo[i]) / raw_per_meter;
         let w = smootherstep((48.0 - relief) / 28.0);
-        work[i] = if w > 0.0 {
+        let mut val = if w > 0.0 {
             orig + (f64::from(trend[i]) - orig) * w
         } else {
             orig
         };
+        if let Some(ref wt) = wide_trend {
+            let wide_relief = f64::from(hi_wide[i] - lo_wide[i]) / raw_per_meter;
+            let ww = w * smootherstep((26.0 - wide_relief) / 14.0);
+            if ww > 0.0 {
+                val += (f64::from(wt[i]) - val) * ww;
+            }
+        }
+        work[i] = val;
     }
 
     // Stage 2: Scale-local mesa & hillside conditioning with strict cliff/mountain protection.
@@ -517,14 +541,14 @@ fn resample_axis_1d(src: &[f64], n_in: usize, n_out: usize, lines: usize) -> Vec
     out
 }
 
-/// Smoothly resample a square `u16` heightfield to `width × height` without
-/// nearest-neighbour washboard shelves or Catmull-Rom cliff overshoot.
-pub fn resample_heights(src: &[u16], src_side: usize, width: usize, height: usize) -> Vec<u16> {
+/// Resample a square `u16` heightfield to `width × height` in full `f64` precision
+/// before quantization, avoiding intermediate `u16` stair-stepping prior to scaling.
+pub fn resample_heights_f64(src: &[u16], src_side: usize, width: usize, height: usize) -> Vec<f64> {
     if src_side == 0 || width == 0 || height == 0 || src.len() != src_side * src_side {
         return Vec::new();
     }
     if src_side == width && width == height {
-        return src.to_vec();
+        return src.iter().map(|&v| f64::from(v)).collect();
     }
     let src_f: Vec<f64> = src.iter().map(|&v| f64::from(v)).collect();
     let row_resampled = resample_axis_1d(&src_f, src_side, width, src_side);
@@ -535,13 +559,25 @@ pub fn resample_heights(src: &[u16], src_side: usize, width: usize, height: usiz
         }
     }
     let col_resampled = resample_axis_1d(&transposed, src_side, height, width);
-    let mut out = vec![0u16; width * height];
+    let mut out = vec![0.0f64; width * height];
     for x in 0..width {
         for y in 0..height {
-            out[y * width + x] = col_resampled[x * height + y].round().clamp(0.0, 65535.0) as u16;
+            out[y * width + x] = col_resampled[x * height + y].clamp(0.0, 65535.0);
         }
     }
     out
+}
+
+/// Smoothly resample a square `u16` heightfield to `width × height` without
+/// nearest-neighbour washboard shelves or Catmull-Rom cliff overshoot.
+pub fn resample_heights(src: &[u16], src_side: usize, width: usize, height: usize) -> Vec<u16> {
+    if src_side == width && width == height && src.len() == src_side.saturating_mul(src_side) {
+        return src.to_vec();
+    }
+    resample_heights_f64(src, src_side, width, height)
+        .into_iter()
+        .map(|v| v.round().clamp(0.0, 65535.0) as u16)
+        .collect()
 }
 
 /// 1D squared Euclidean distance transform (Felzenszwalb & Huttenlocher, O(n)).
@@ -591,7 +627,7 @@ fn edt_1d(f: &[f64], d: &mut [f64], v: &mut [usize], z: &mut [f64]) {
 }
 
 /// Exact 2D Euclidean distance (in cells) to cells where `target[i]` is true.
-fn euclidean_distance_cells(target: &[bool], side: usize) -> Vec<f64> {
+pub(crate) fn euclidean_distance_cells(target: &[bool], side: usize) -> Vec<f64> {
     const INF: f64 = 1.0e18;
     let total = side * side;
     if total == 0 || !target.iter().any(|&b| b) {
@@ -890,5 +926,27 @@ mod tests {
         }
         // Steep canyon wall (x = 90..96) stays sharp and unblurred.
         assert_eq!(&h[64 * n + 90..64 * n + 96], &src[64 * n + 90..64 * n + 96]);
+    }
+
+    #[test]
+    fn wide_eight_bit_terraces_on_large_map_plains_reconstruct_continuous_ramps() {
+        // 1024x1024 (8192 m) gentle plain with 384 m-wide (48-cell) 8-bit grayscale steps of 8.03 m (257 raw).
+        let n = 1024usize;
+        let rpm = 65535.0 / 2048.0;
+        let mut h: Vec<u16> = (0..n * n)
+            .map(|i| {
+                let x = i % n;
+                5000 + ((x / 48) as u16) * 257
+            })
+            .collect();
+        smooth_plains(&mut h, n, rpm);
+        let row = 512 * n;
+        for x in 64..960 {
+            let step_m = (f64::from(h[row + x + 1]) - f64::from(h[row + x])).abs() / rpm;
+            assert!(
+                step_m < 0.75,
+                "wide 8-bit contour cliff remained at x={x}: step={step_m:.3} m"
+            );
+        }
     }
 }

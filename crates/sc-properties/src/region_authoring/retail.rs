@@ -4,7 +4,7 @@ use crate::{
     region_3d::{self, fnv1_lower},
     region_bootstrap,
     region_state::{RegionState, read_state},
-    region_write::{REGION_FIELD_PX, heightmap_entries},
+    region_write::{REGION_FIELD_PX, authored_heightmap_entries},
 };
 use dbpf::{OverlayEntry, Package, ResourceId};
 use serde_json::{Value as Json, json};
@@ -278,7 +278,7 @@ fn terrain_entries(
             field.push(generated.heights[row + x.saturating_sub(start_x).min(width - 1)]);
         }
     }
-    let mut terrain = heightmap_entries(sources.terrain, DONOR_REGION, &field)?;
+    let mut terrain = authored_heightmap_entries(sources.terrain, DONOR_REGION, &field)?;
     let tiles: HashMap<_, _> = terrain.iter().map(|e| (e.id.instance, &e.data)).collect();
     let bounds = water_bounds::from_f0(|instance| {
         tiles

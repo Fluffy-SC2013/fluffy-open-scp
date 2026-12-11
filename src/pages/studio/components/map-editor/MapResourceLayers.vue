@@ -6,8 +6,11 @@ import { Switch } from "@/components/ui/switch";
 import MapNoiseParameters from "./MapNoiseParameters.vue";
 import {
   generatorKinds,
+  geomorphResourcePreset,
   newResourceLayer,
+  terrainMasks,
   type ResourceGeneratorLayer,
+  type TerrainMaskMode,
   type GenerationPreviews,
 } from "./mapGeneration";
 import type { MapDraft } from "./mapProject";
@@ -43,6 +46,27 @@ function add() {
   );
   draft.value = { ...draft.value, resourceLayers: [...layers.value, layer] };
   selected.value = layer.id;
+}
+function applyPreset() {
+  const preset = geomorphResourcePreset(draft.value.generation.seed);
+  draft.value = { ...draft.value, resourceLayers: preset };
+  selected.value = preset[0]?.id ?? "";
+}
+function setTerrainMask(value: string) {
+  if (!active.value) return;
+  const mode = value as TerrainMaskMode;
+  draft.value = {
+    ...draft.value,
+    resourceLayers: layers.value.map((layer) => {
+      if (layer.id !== active.value!.id) return layer;
+      if (mode === "none") {
+        const next = { ...layer };
+        delete next.terrainMask;
+        return next;
+      }
+      return { ...layer, terrainMask: mode };
+    }),
+  };
 }
 function remove() {
   draft.value = {
@@ -86,6 +110,14 @@ function number(event: Event) {
         @click="add"
       >
         {{ t("mapGeneration.addLayer") }}
+      </button>
+      <button
+        type="button"
+        class="mapui-button"
+        :disabled="disabled"
+        @click="applyPreset"
+      >
+        {{ t("mapGeneration.applyGeomorphPreset") }}
       </button>
     </div>
     <p v-if="!layers.length" class="mapui-hint">
@@ -180,6 +212,20 @@ function number(event: Event) {
             @update:model-value="
               patch({ blend: $event as ResourceGeneratorLayer['blend'] })
             "
+        /></label>
+        <label class="mapui-field"
+          >{{ t("mapGeneration.terrainMask")
+          }}<FSelect
+            :model-value="active.terrainMask ?? 'none'"
+            :disabled="disabled"
+            :aria-label="t('mapGeneration.terrainMask')"
+            :options="
+              terrainMasks.map((value) => ({
+                value,
+                label: t(`mapGeneration.terrainMasks.${value}`),
+              }))
+            "
+            @update:model-value="setTerrainMask($event)"
         /></label>
       </fieldset>
       <MapNoiseParameters
