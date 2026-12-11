@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { command } from "@/api/tauri";
+import { Plus } from "lucide-vue-next";
+import FSelect from "@/components/ui/FSelect.vue";
+import FInput from "@/components/ui/FInput.vue";
 import FButton from "@/components/ui/FButton.vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Switch } from "@/components/ui/switch";
@@ -57,10 +60,16 @@ const artwork = ref<ModPresentation>({ avatar: null, gallery: [] });
 const uploading = ref(false);
 const selected = ref<number>();
 const lastEdited = ref<number>();
-const sourceId = ref<number>();
-const density = ref<Density>("low");
-const title = ref("");
-const creating = ref(false);
+const nextDensity = ref<Density>();
+const lightsId = useId();
+const lightingOptions = computed(() =>
+  draftStreetlightOptions.map((value) => ({
+    value,
+    label: t(
+      "roadAsset.lighting." + (value === "original" ? "default" : value),
+    ),
+  })),
+);
 const saving = ref(false);
 const loaded = ref("");
 const error = ref("");
@@ -185,32 +194,27 @@ async function chooseSource(field: "gamePackage" | "scriptsPackage") {
     error.value = t("roadAsset.loadFailed");
   }
 }
-function begin() {
-  const first = available.value[0];
-  if (!first) return;
-  density.value = first;
-  sourceId.value =
-    series.value?.assets.find((a) => a.schema.identity === lastEdited.value)
-      ?.schema.identity ?? series.value?.assets.at(-1)?.schema.identity;
-  title.value = series.value?.template.title ?? "";
-  creating.value = true;
-}
 async function create() {
-  if (!series.value || !title.value.trim()) return;
+  const density =
+    available.value.find((d) => d === nextDensity.value) ?? available.value[0];
+  if (!series.value || !density || busy.value) return;
   const previous = series.value.assets.slice();
   const wasLegacy = legacy.value;
+  const source =
+    previous.find((a) => a.schema.identity === lastEdited.value) ??
+    previous.at(-1);
   const card = createCard(
     series.value,
-    density.value,
-    title.value,
-    previous.find((a) => a.schema.identity === sourceId.value),
+    density,
+    series.value.template.title,
+    source,
   );
   series.value.assets = [...previous, card].sort(
     (a, b) => densities.indexOf(a.density) - densities.indexOf(b.density),
   );
   legacy.value = false;
   if (await save()) {
-    creating.value = false;
+    nextDensity.value = undefined;
   } else {
     series.value.assets = previous;
     legacy.value = wasLegacy;
@@ -258,7 +262,7 @@ function addStrip(kind: StripKind) {
 async function navigate(next: Tab) {
   if (!(await save())) return;
   selected.value = undefined;
-  creating.value = false;
+  nextDensity.value = undefined;
   tab.value = next;
 }
 function edit(card: RoadCard) {
@@ -292,7 +296,8 @@ function lanes(card: RoadCard) {
 <template>
   <section class="series">
     <nav :aria-label="t('roadAsset.title')">
-      <button
+      <FButton
+        variant="secondary"
         v-for="item in tabs"
         :key="item"
         :aria-current="tab === item ? 'page' : undefined"
@@ -300,59 +305,16 @@ function lanes(card: RoadCard) {
         @click="navigate(item)"
       >
         {{ t("roadAsset.series." + item) }}
-      </button>
+      </FButton>
     </nav>
     <p v-if="error" role="alert">{{ error }}</p>
     <main v-if="series">
       <template v-if="tab === 'assets'">
-        <form v-if="creating" class="create" @submit.prevent="create">
-          <h2>{{ t("roadAsset.series.create") }}</h2>
-          <label
-            >{{ t("roadAsset.name") }}<input v-model="title" required
-          /></label>
-          <label
-            >{{ t("roadAsset.series.density")
-            }}<select v-model="density">
-              <option v-for="d in available" :key="d" :value="d">
-                {{ t("roadAsset.series." + d) }}
-              </option>
-            </select></label
-          >
-          <label v-if="series.assets.length"
-            >{{ t("roadAsset.series.inherit")
-            }}<select v-model="sourceId">
-              <option
-                v-for="a in series.assets"
-                :key="a.schema.identity"
-                :value="a.schema.identity"
-              >
-                {{ a.schema.title }} · {{ t("roadAsset.series." + a.density) }}
-              </option>
-            </select></label
-          >
-          <footer>
-            <FButton type="button" :disabled="busy" @click="creating = false">{{
-              t("roadAsset.series.cancel")
-            }}</FButton
-            ><FButton
-              type="submit"
-              variant="primary"
-              :disabled="busy || !title.trim()"
-              >{{ t("roadAsset.series.create") }}</FButton
-            >
-          </footer>
-        </form>
-        <div v-else-if="!series.assets.length" class="empty">
-          <h2>{{ t("roadAsset.series.empty") }}</h2>
-          <FButton variant="primary" @click="begin">{{
-            t("roadAsset.series.create")
-          }}</FButton>
-        </div>
-        <div v-else-if="active" class="editor">
+        <div v-if="active" class="editor">
           <header>
             <FButton :disabled="busy" @click="navigate('assets')"
               >← {{ t("roadAsset.series.assets") }}</FButton
-            ><input
+            ><FInput
               v-model="active.schema.title"
               :aria-label="t('roadAsset.name')"
             /><FButton :disabled="busy || loaded === signature" @click="save">{{
@@ -366,14 +328,15 @@ function lanes(card: RoadCard) {
             }}</FButton>
           </header>
           <div class="scenes">
-            <button
+            <FButton
+              variant="secondary"
               v-for="v in views"
               :key="v"
               :aria-pressed="view === v"
               @click="view = v"
             >
               {{ t("roadAsset.series." + v) }}
-            </button>
+            </FButton>
           </div>
           <div
             v-if="!active.schema.gamePackage || !active.schema.scriptsPackage"
@@ -417,27 +380,27 @@ function lanes(card: RoadCard) {
                 :model-value="active.schema.frontageEnabled ?? true"
                 @update:model-value="active.schema.frontageEnabled = $event"
             /></label>
-            <label
+            <template
               v-if="
                 active.schema.baseRecipe &&
                 active.schema.baseRecipe !== 'streetcar'
               "
-              >{{ t("roadAsset.streetlights") }}
-              <select v-model="active.schema.streetlights">
-                <option
-                  v-for="l in draftStreetlightOptions"
-                  :value="l"
-                  :key="l"
-                >
-                  {{
-                    t(
-                      "roadAsset.lighting." +
-                        (l === "original" ? "default" : l),
-                    )
-                  }}
-                </option>
-              </select></label
             >
+              <label :for="lightsId">{{ t("roadAsset.streetlights") }}</label>
+              <FSelect
+                :id="lightsId"
+                :model-value="active.schema.streetlights ?? 'original'"
+                :options="lightingOptions"
+                @update:model-value="
+                  (value) => {
+                    const option = draftStreetlightOptions.find(
+                      (l) => l === value,
+                    );
+                    if (active && option) active.schema.streetlights = option;
+                  }
+                "
+              />
+            </template>
           </div>
           <p v-if="issue(active)" role="status">{{ t(issue(active)!) }}</p>
           <RoadDraftSection
@@ -481,9 +444,32 @@ function lanes(card: RoadCard) {
               >
             </footer>
           </article>
-          <button v-if="available.length" class="add" @click="begin">
-            ＋ {{ t("roadAsset.series.create") }}
-          </button>
+          <div v-if="available.length" class="add-slot">
+            <FButton
+              variant="ghost"
+              class="add"
+              :disabled="busy"
+              :aria-label="t('roadAsset.series.create')"
+              :title="t('roadAsset.series.create')"
+              @click="create"
+              ><Plus :size="28" aria-hidden="true"
+            /></FButton>
+            <FSelect
+              v-if="available.length > 1"
+              class="density-choice"
+              :model-value="nextDensity ?? available[0]"
+              :disabled="busy"
+              :options="
+                available.map((value) => ({
+                  value,
+                  label: t('roadAsset.series.' + value),
+                }))
+              "
+              @update:model-value="
+                (value) => (nextDensity = available.find((d) => d === value))
+              "
+            />
+          </div>
         </div>
       </template>
       <section v-else-if="tab === 'info'" class="create">
@@ -491,7 +477,7 @@ function lanes(card: RoadCard) {
         <label
           v-for="k in ['name', 'author', 'version', 'description'] as const"
           :key="k"
-          >{{ t("roadAsset.series." + k) }}<input v-model="meta[k]"
+          >{{ t("roadAsset.series." + k) }}<FInput v-model="meta[k]"
         /></label>
         <ModPresentationForm
           v-model="artwork"
@@ -598,14 +584,10 @@ main {
   overflow: auto;
   container-type: inline-size;
 }
-.empty {
-  height: 100%;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: var(--space-lg);
-}
 .grid {
+  height: 100%;
+  box-sizing: border-box;
+  grid-template-rows: repeat(2, minmax(245px, 1fr));
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: var(--space-lg);
@@ -619,8 +601,14 @@ article,
   padding: var(--space-lg);
   min-width: 0;
 }
+article {
+  display: flex;
+  flex-direction: column;
+}
 .thumb {
-  height: 135px;
+  flex: 1;
+  min-height: 90px;
+  height: auto;
   pointer-events: none;
 }
 .thumb :deep(button) {
@@ -633,6 +621,20 @@ p {
 }
 small {
   color: var(--muted-foreground);
+}
+.add-slot {
+  position: relative;
+  display: grid;
+}
+.density-choice {
+  position: absolute;
+  bottom: var(--space-lg);
+  right: var(--space-lg);
+  opacity: 0;
+}
+.add-slot:hover .density-choice,
+.add-slot:focus-within .density-choice {
+  opacity: 1;
 }
 .add {
   border-style: dashed;
@@ -647,14 +649,6 @@ small {
 .create label {
   display: grid;
   gap: var(--space-xs);
-}
-input,
-select {
-  padding: var(--space-sm);
-  background: var(--background);
-  border: 1px solid var(--border);
-  color: var(--foreground);
-  border-radius: var(--radius-md);
 }
 .editor {
   display: flex;
@@ -676,6 +670,7 @@ select {
   flex-direction: column;
 }
 .editor header input {
+  width: auto;
   font-weight: 600;
 }
 .viewport {

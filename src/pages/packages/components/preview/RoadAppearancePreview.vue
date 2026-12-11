@@ -150,7 +150,7 @@ watch(
 </template>
 
 <style scoped>
-/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+/* Hallmark 路 genre: modern-minimal 路 macrostructure: Workbench 路 design-system: design.md 路 designed-as-app */
 .road-appearance {
   position: relative;
   min-block-size: 260px;
@@ -161,8 +161,9 @@ watch(
   background: var(--surface-elevated);
 }
 .embedded {
+  position: absolute;
+  inset: 0;
   min-block-size: 0;
-  height: 100%;
   border: 0;
   border-radius: 0;
 }

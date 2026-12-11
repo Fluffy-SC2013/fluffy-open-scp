@@ -51,26 +51,32 @@ it("creates a density, returns to cards, edits only on demand, then offers SCMod
   });
   try {
     await flushPromises();
-    await wrapper.get(".empty button").trigger("click");
-    await wrapper.get("select").setValue("high");
-    await wrapper.get("form").trigger("submit");
+    wrapper
+      .getComponent({ name: "FSelect" })
+      .vm.$emit("update:modelValue", "high");
+    await wrapper.get(".add").trigger("click");
     await flushPromises();
     expect(schema.assets[0].density).toBe("high");
     expect(wrapper.find(".editor").exists()).toBe(false);
     await wrapper.get("article footer button").trigger("click");
     expect(wrapper.find(".editor").exists()).toBe(true);
+    expect(wrapper.find("select").exists()).toBe(false);
+    wrapper
+      .getComponent({ name: "FSelect" })
+      .vm.$emit("update:modelValue", "left");
     const preview = wrapper.getComponent({ name: "RoadPreview" });
     await wrapper.get(".scenes button:nth-child(2)").trigger("click");
+    expect(preview.props("streetlights")).toBe("left");
     expect(preview.props("structure")).toBe("bridge");
     await wrapper.get("header button").trigger("click");
     await flushPromises();
     await wrapper.get(".add").trigger("click");
-    expect(wrapper.findAll("select")[1].element.value).toBe(
-      String(schema.assets[0].schema.identity),
-    );
-    await wrapper.get("form").trigger("submit");
     await flushPromises();
     expect(wrapper.findAll("article")).toHaveLength(2);
+    await wrapper.get(".add").trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll("article")).toHaveLength(3);
+    expect(wrapper.find(".add").exists()).toBe(false);
     await wrapper.get("nav button:last-child").trigger("click");
     await flushPromises();
     await wrapper.get("main button").trigger("click");
