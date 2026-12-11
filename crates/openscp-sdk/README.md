@@ -218,3 +218,9 @@ OpenSCP SDK 0.3.5 / scmod-install 0.2.3 advertises bundled-runtime capability 1.
 
 Distribution uses scmod-install 0.2.7, accepting the pinned R7 runtime while
 retaining R5/R6 archives. Runtime upgrades never downgrade a newer trusted DLL.
+
+## Native 8K R8 compatibility (0.3.10)
+
+Distribution uses scmod-install 0.2.8, accepting the pinned R8 runtime
+(`openscp.native-8k/2026-12-11-r8`, cached D3D9 pixel shader twins and 9-tap
+branchless terrain stamp shader) while retaining R5/R6/R7 archives.
