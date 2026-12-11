@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import FInput from "@/components/ui/FInput.vue";
+import FTextarea from "@/components/ui/FTextarea.vue";
+import FButton from "@/components/ui/FButton.vue";
+import Input from "@/components/ui/input/Input.vue";
+import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useMenuImages } from "../asset/useMenuImages";
 import type { RoadMenuSettings, RoadSchema } from "./roadSchema";
@@ -10,8 +14,11 @@ const props = defineProps<{
   saving: boolean;
 }>();
 const emit = defineEmits<{
+  busy: [busy: boolean];
   update: [
-    patch: Partial<Pick<RoadSchema, "title" | "description" | "menu" | "unitCost">>,
+    patch: Partial<
+      Pick<RoadSchema, "title" | "description" | "menu" | "unitCost">
+    >,
   ];
 }>();
 const { t } = useI18n();
@@ -32,6 +39,7 @@ const { previews, importingImage, uploadMenuImage } = useMenuImages(
   },
   true,
 );
+watch(importingImage, (value) => emit("busy", value), { flush: "sync" });
 const images = computed(() =>
   (
     [
@@ -76,35 +84,29 @@ function setUnitCost(event: Event) {
       <p>{{ t("roadAsset.project.nativeCategory") }}</p>
       <label
         >{{ t("flow.variant.title") }}
-        <input
-          :value="schema.title"
+        <FInput
+          :model-value="schema.title"
           :disabled="saving"
-          @input="
-            emit('update', { title: ($event.target as HTMLInputElement).value })
-          "
+          @update:model-value="emit('update', { title: $event })"
         />
       </label>
       <label
         >{{ t("flow.description") }}
-        <textarea
-          :value="schema.description"
+        <FTextarea
+          :model-value="schema.description"
           :disabled="saving"
-          rows="3"
-          @input="
-            emit('update', {
-              description: ($event.target as HTMLTextAreaElement).value,
-            })
-          "
+          :rows="3"
+          @update:model-value="emit('update', { description: $event })"
         />
       </label>
       <label
         >{{ t("roadAsset.project.position") }}
-        <input
+        <Input
           type="number"
           min="-2147483648"
           max="2147483647"
           step="1"
-          :value="schema.menu?.position ?? ''"
+          :model-value="schema.menu?.position ?? ''"
           :disabled="saving"
           :placeholder="t('roadAsset.project.donorDefault')"
           @change="setPosition"
@@ -112,11 +114,11 @@ function setUnitCost(event: Event) {
       </label>
       <label>
         {{ t("roadAsset.project.unitCost") }}
-        <input
+        <Input
           type="number"
           min="0"
           step="any"
-          :value="schema.unitCost ?? ''"
+          :model-value="schema.unitCost ?? ''"
           :disabled="saving"
           :placeholder="t('roadAsset.project.donorDefault')"
           aria-describedby="road-unit-cost-hint"
@@ -132,21 +134,23 @@ function setUnitCost(event: Event) {
         <code v-if="image.path">{{ image.path }}</code>
         <p v-else>{{ t("roadAsset.project.donorDefault") }}</p>
         <div class="actions">
-          <button
+          <FButton
+            variant="secondary"
             type="button"
             :disabled="saving || importingImage"
             @click="uploadMenuImage(image.kind)"
           >
             {{ t("flow.variant.replaceArtwork") }}
-          </button>
-          <button
+          </FButton>
+          <FButton
+            variant="secondary"
             v-if="image.path"
             type="button"
             :disabled="saving || importingImage"
             @click="updateMenu({ [image.field]: '' })"
           >
             {{ t("flow.variant.clearArtwork") }}
-          </button>
+          </FButton>
         </div>
       </section>
     </div>
@@ -180,18 +184,6 @@ p,
 code {
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
-}
-input,
-textarea,
-button {
-  background: var(--surface);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 5px var(--space-md);
-}
-textarea {
-  resize: vertical;
 }
 img {
   inline-size: 100%;

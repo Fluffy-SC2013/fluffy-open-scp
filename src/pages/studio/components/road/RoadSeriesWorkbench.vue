@@ -59,6 +59,7 @@ const state = ref<State>();
 const meta = ref({ name: "", author: "", version: "", description: "" });
 const artwork = ref<ModPresentation>({ avatar: null, gallery: [] });
 const uploading = ref(false);
+const menuOpen = ref(false);
 const selected = ref<number>();
 const lastEdited = ref<number>();
 const nextDensity = ref<Density>();
@@ -139,7 +140,8 @@ watch(
   { immediate: true },
 );
 async function save() {
-  if (!series.value || !state.value || saving.value) return false;
+  if (!series.value || !state.value || saving.value || uploading.value)
+    return false;
   if (signature.value === loaded.value) return true;
   saving.value = true;
   error.value = "";
@@ -292,7 +294,8 @@ function canPreview(v: View) {
     !(v === "ornate" && active.value?.schema.recipe === "dirt")
   );
 }
-function edit(card: RoadCard) {
+function edit(card: RoadCard, menu = false) {
+  menuOpen.value = menu;
   undo.value = [];
   redo.value = [];
   selected.value = card.schema.identity;
@@ -345,151 +348,183 @@ function lanes(card: RoadCard) {
               @click="navigate('assets')"
               >← {{ t("roadAsset.series.assets") }}</FButton
             ><FInput
+              v-if="!menuOpen"
               v-model="active.schema.title"
               :aria-label="t('roadAsset.name')"
             /><FButton :disabled="busy || loaded === signature" @click="save">{{
               t("roadAsset.save")
             }}</FButton>
             <FButton
+              v-if="!menuOpen"
               variant="ghost"
               :disabled="!undo.length"
               @click="step(true)"
               >{{ t("roadAsset.series.undo") }}</FButton
             >
             <FButton
+              v-if="!menuOpen"
               variant="ghost"
               :disabled="!redo.length"
               @click="step(false)"
               >{{ t("roadAsset.series.redo") }}</FButton
             >
-          </header>
-          <section class="structure-card">
-            <div class="structure-heading">
-              <strong>{{ t("roadAsset.series.structures") }}</strong>
-              <Switch
-                :aria-label="t('roadAsset.series.structures')"
-                :model-value="structures?.enabled ?? false"
-                @update:model-value="setStructure('enabled', $event)"
-              />
-            </div>
-            <div class="structure-controls">
-              <label
-                v-for="(label, key) in {
-                  bridge: 'bridgeAllowed',
-                  tunnel: 'tunnelAllowed',
-                  bridgeSnap: 'bridgeSnap',
-                }"
-                :key="key"
-                class="setting"
-              >
-                <Switch
-                  :aria-label="t('roadAsset.series.' + label)"
-                  :disabled="
-                    !structures?.enabled ||
-                    (key === 'bridgeSnap' && !structures.bridge)
-                  "
-                  :model-value="structures?.[key] ?? key !== 'bridgeSnap'"
-                  @update:model-value="setStructure(key, $event)"
-                />
-                {{ t("roadAsset.series." + label) }}
-              </label>
-            </div>
-          </section>
-          <div class="scenes">
             <FButton
               variant="secondary"
-              v-for="v in views"
-              :key="v"
-              :disabled="!canPreview(v)"
-              :aria-pressed="view === v"
-              @click="view = v"
+              :disabled="busy"
+              @click="menuOpen = !menuOpen"
             >
-              {{ t("roadAsset.series." + v) }}
+              {{
+                t(
+                  menuOpen
+                    ? "roadAsset.crossSection"
+                    : "roadAsset.series.menuSettings",
+                )
+              }}
             </FButton>
-            <FButton
-              variant="secondary"
-              size="sm"
-              v-if="view === 'bridge' || view === 'ornate'"
-              :disabled="active.schema.recipe === 'dirt' && view === 'ornate'"
-              @click="
-                active.schema.ornateBridge = view === 'ornate';
-                legacy = false;
-              "
-              >{{ t("roadAsset.series.apply") }}</FButton
-            >
-          </div>
-          <div
-            v-if="!active.schema.gamePackage || !active.schema.scriptsPackage"
-            class="scenes"
-          >
-            <FButton
-              v-if="!active.schema.gamePackage"
-              @click="chooseSource('gamePackage')"
-              >{{ t("roadAsset.chooseGame") }}</FButton
-            >
-            <FButton
-              v-if="!active.schema.scriptsPackage"
-              @click="chooseSource('scriptsPackage')"
-              >{{ t("roadAsset.chooseScripts") }}</FButton
-            >
-          </div>
-          <RoadPreview
-            class="viewport"
-            :project="project"
-            :game-package="active.schema.gamePackage"
-            :scripts-package="active.schema.scriptsPackage"
-            :recipe="active.schema.baseRecipe ?? active.schema.recipe"
-            :structure="view === 'ground' ? undefined : view"
-            :draft="view === 'ground' ? active.schema.section : undefined"
-            :streetlights="active.schema.streetlights ?? 'original'"
-            :composition="active.schema.composition"
-          />
-          <div class="road-settings">
-            <label class="setting"
-              >{{ t("roadAsset.frontage.compact") }}
-              <Switch
-                :aria-label="t('roadAsset.frontage.enabled')"
-                :model-value="active.schema.frontageEnabled ?? true"
-                @update:model-value="active.schema.frontageEnabled = $event"
-            /></label>
-            <div
-              class="setting"
-              v-if="
-                active.schema.baseRecipe &&
-                active.schema.baseRecipe !== 'streetcar'
-              "
-            >
-              <label :for="lightsId">{{ t("roadAsset.streetlights") }}</label>
-              <FSelect
-                class="lighting-select"
-                :menu-width="124"
-                :id="lightsId"
-                :model-value="active.schema.streetlights ?? 'original'"
-                :options="lightingOptions"
-                @update:model-value="
-                  (value) => {
-                    const option = draftStreetlightOptions.find(
-                      (l) => l === value,
-                    );
-                    if (active && option) active.schema.streetlights = option;
-                  }
+          </header>
+          <section v-if="menuOpen" class="asset-menu">
+            <h2>
+              {{ active.schema.title }} ·
+              {{ t("roadAsset.series." + active.density) }}
+            </h2>
+            <RoadProjectMenu
+              :key="active.schema.identity"
+              :project="project"
+              :schema="active.schema"
+              :saving="busy"
+              @busy="uploading = $event"
+              @update="Object.assign(active.schema, $event)"
+            />
+          </section>
+          <template v-else>
+            <section class="structure-card">
+              <div class="structure-heading">
+                <strong>{{ t("roadAsset.series.structures") }}</strong>
+                <Switch
+                  :aria-label="t('roadAsset.series.structures')"
+                  :model-value="structures?.enabled ?? false"
+                  @update:model-value="setStructure('enabled', $event)"
+                />
+              </div>
+              <div class="structure-controls">
+                <label
+                  v-for="(label, key) in {
+                    bridge: 'bridgeAllowed',
+                    tunnel: 'tunnelAllowed',
+                    bridgeSnap: 'bridgeSnap',
+                  }"
+                  :key="key"
+                  class="setting"
+                >
+                  <Switch
+                    :aria-label="t('roadAsset.series.' + label)"
+                    :disabled="
+                      !structures?.enabled ||
+                      (key === 'bridgeSnap' && !structures.bridge)
+                    "
+                    :model-value="structures?.[key] ?? key !== 'bridgeSnap'"
+                    @update:model-value="setStructure(key, $event)"
+                  />
+                  {{ t("roadAsset.series." + label) }}
+                </label>
+              </div>
+            </section>
+            <div class="scenes">
+              <FButton
+                variant="secondary"
+                v-for="v in views"
+                :key="v"
+                :disabled="!canPreview(v)"
+                :aria-pressed="view === v"
+                @click="view = v"
+              >
+                {{ t("roadAsset.series." + v) }}
+              </FButton>
+              <FButton
+                variant="secondary"
+                size="sm"
+                v-if="view === 'bridge' || view === 'ornate'"
+                :disabled="active.schema.recipe === 'dirt' && view === 'ornate'"
+                @click="
+                  active.schema.ornateBridge = view === 'ornate';
+                  legacy = false;
                 "
-              />
+                >{{ t("roadAsset.series.apply") }}</FButton
+              >
             </div>
-          </div>
-          <p v-if="issue(active)" role="status">{{ t(issue(active)!) }}</p>
-          <RoadDraftSection
-            ref="crossSection"
-            class="cross"
-            :strips="section(active)"
-            @update="change"
-          /><RoadStripLibrary
-            class="strip-palette"
-            @add="addStrip"
-            @drag-strip="
-              (event, kind) => crossSection?.startDrag(event, { kind })
-            "
-          />
+            <div
+              v-if="!active.schema.gamePackage || !active.schema.scriptsPackage"
+              class="scenes"
+            >
+              <FButton
+                v-if="!active.schema.gamePackage"
+                @click="chooseSource('gamePackage')"
+                >{{ t("roadAsset.chooseGame") }}</FButton
+              >
+              <FButton
+                v-if="!active.schema.scriptsPackage"
+                @click="chooseSource('scriptsPackage')"
+                >{{ t("roadAsset.chooseScripts") }}</FButton
+              >
+            </div>
+            <RoadPreview
+              class="viewport"
+              :project="project"
+              :game-package="active.schema.gamePackage"
+              :scripts-package="active.schema.scriptsPackage"
+              :recipe="active.schema.baseRecipe ?? active.schema.recipe"
+              :structure="view === 'ground' ? undefined : view"
+              :draft="view === 'ground' ? active.schema.section : undefined"
+              :streetlights="active.schema.streetlights ?? 'original'"
+              :composition="active.schema.composition"
+            />
+            <div class="road-settings">
+              <label class="setting"
+                >{{ t("roadAsset.frontage.compact") }}
+                <Switch
+                  :aria-label="t('roadAsset.frontage.enabled')"
+                  :model-value="active.schema.frontageEnabled ?? true"
+                  @update:model-value="active.schema.frontageEnabled = $event"
+              /></label>
+              <div
+                class="setting"
+                v-if="
+                  active.schema.baseRecipe &&
+                  active.schema.baseRecipe !== 'streetcar'
+                "
+              >
+                <label :for="lightsId">{{ t("roadAsset.streetlights") }}</label>
+                <FSelect
+                  class="lighting-select"
+                  :menu-width="124"
+                  :id="lightsId"
+                  :model-value="active.schema.streetlights ?? 'original'"
+                  :options="lightingOptions"
+                  @update:model-value="
+                    (value) => {
+                      const option = draftStreetlightOptions.find(
+                        (l) => l === value,
+                      );
+                      if (active && option) active.schema.streetlights = option;
+                    }
+                  "
+                />
+              </div>
+            </div>
+            <p v-if="issue(active)" role="status">{{ t(issue(active)!) }}</p>
+            <RoadDraftSection
+              ref="crossSection"
+              class="cross"
+              :strips="section(active)"
+              @update="change"
+            /><RoadStripLibrary
+              class="strip-palette"
+              @add="addStrip"
+              @drag-strip="
+                (event, kind) => crossSection?.startDrag(event, { kind })
+              "
+            />
+          </template>
         </div>
         <div v-else class="grid">
           <article v-for="a in series.assets" :key="a.schema.identity">
@@ -518,6 +553,11 @@ function lanes(card: RoadCard) {
               <FButton @click="edit(a)">{{
                 t("roadAsset.series.edit")
               }}</FButton
+              ><FButton
+                variant="secondary"
+                :disabled="busy"
+                @click="edit(a, true)"
+                >{{ t("roadAsset.series.menuSettings") }}</FButton
               ><FButton
                 variant="ghost"
                 v-if="series.assets.length > 1"
@@ -568,17 +608,6 @@ function lanes(card: RoadCard) {
           :disabled="saving"
           @busy="uploading = $event"
         />
-        <details v-for="a in series.assets" :key="a.schema.identity">
-          <summary>
-            {{ a.schema.title }} · {{ t("roadAsset.series." + a.density) }}
-          </summary>
-          <RoadProjectMenu
-            :project="project"
-            :schema="a.schema"
-            :saving="busy"
-            @update="Object.assign(a.schema, $event)"
-          />
-        </details>
         <details
           :open="
             !series.template.gamePackage || !series.template.scriptsPackage
@@ -774,6 +803,15 @@ small {
   margin: 0;
   padding: var(--space-xs) var(--space-lg) var(--space-md);
   color: var(--muted-foreground);
+}
+.asset-menu {
+  width: min(100%, 52rem);
+  box-sizing: border-box;
+  padding: var(--space-lg);
+  margin-inline: auto;
+}
+.asset-menu h2 {
+  overflow-wrap: anywhere;
 }
 .structure-card {
   margin: var(--space-sm) var(--space-lg);

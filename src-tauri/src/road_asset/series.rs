@@ -360,6 +360,16 @@ mod tests {
                 .unwrap()
                 .push(json!({"density":DENSITIES[d],"schema":s}));
         }
+        for (index, row) in doc["assets"].as_array_mut().unwrap().iter_mut().enumerate() {
+            let icon = format!("icon-{index}.png");
+            let background = format!("menu-{index}.jpg");
+            let image = image::RgbImage::from_pixel(16, 16, image::Rgb([index as u8 * 64, 20, 80]));
+            image.save(root.join(&icon)).unwrap();
+            image.save(root.join(&background)).unwrap();
+            row["schema"]["menu"] = json!({"iconPng":icon,"marqueePng":background});
+            row["schema"]["description"] = json!(format!("Description {index}"));
+            row["schema"]["unitCost"] = json!(index * 4);
+        }
         let mut bad = doc.clone();
         bad["assets"][1]["density"] = json!("low");
         assert!(read(&bad).is_err());
@@ -367,6 +377,60 @@ mod tests {
         let (_, raw) = super::super::project_schema(&root).unwrap().unwrap();
         let result = super::super::build(&root, &raw, None).unwrap();
         let pkg = Package::open(&result.path).unwrap();
+        // Follow the exported menu references, including the per-road locale and price.
+        for d in 0..3 {
+            let id = 0xAFDE_0010 + d;
+            let menu = property(&pkg, property_id(super::super::MENU, id)).unwrap();
+            for (field, kind) in [(0x0977_AA8F, 0x2F7D_0004), (0x0DDE_EE56, 0x3F86_62EA)] {
+                let Some(Value::Key(key)) = menu.get(field).and_then(|p| p.scalar()) else {
+                    panic!("missing road artwork")
+                };
+                assert_eq!((key.type_id, key.instance), (kind, id));
+                let bytes = pkg
+                    .read(
+                        pkg.entry(dbpf::ResourceId {
+                            type_id: kind,
+                            group: key.group,
+                            instance: id,
+                        })
+                        .unwrap(),
+                    )
+                    .unwrap();
+                let img = image::load_from_memory(&bytes).unwrap().to_rgb8();
+                assert!(img.get_pixel(0, 0)[0].abs_diff(d as u8 * 64) <= 3);
+            }
+            let Some([Value::Text(description)]) =
+                menu.get(super::super::DESCRIPTION).and_then(|p| p.array())
+            else {
+                panic!("missing description")
+            };
+            assert_eq!(description.table_id, id);
+            let bytes = pkg
+                .read(
+                    pkg.entry(dbpf::ResourceId {
+                        type_id: 0x0A98_EAF0,
+                        group: 0x02FA_BF01,
+                        instance: id,
+                    })
+                    .unwrap(),
+                )
+                .unwrap();
+            let locale: Json = serde_json::from_str(
+                std::str::from_utf8(&bytes)
+                    .unwrap()
+                    .trim_start_matches('\u{feff}'),
+            )
+            .unwrap();
+            assert_eq!(
+                locale[format!("0x{:08X}", description.instance_id)],
+                format!("Description {d}")
+            );
+            let sim = property(&pkg, property_id(SIM, id)).unwrap();
+            assert_eq!(
+                sim.get(0x0E76_A7E2).and_then(|p| p.scalar()),
+                Some(&Value::Float((d * 4) as f32))
+            );
+        }
         for mode in 0..4 {
             for d in 0..3 {
                 let id = variant(0xAFDE_0010 + d, mode);

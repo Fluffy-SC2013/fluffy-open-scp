@@ -1,5 +1,5 @@
 import { mount } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { nextTick, ref } from "vue";
 import { expect, it, vi } from "vitest";
 import { i18n } from "@/locales";
 import RoadProjectPanel from "./RoadProjectPanel.vue";
@@ -11,7 +11,7 @@ vi.mock("@/components/ui/MonacoEditor.vue", () => ({
 vi.mock("../asset/useMenuImages", () => ({
   useMenuImages: () => ({
     previews: { icon: "", marquee: "" },
-    importingImage: false,
+    importingImage: ref(false),
     uploadMenuImage: vi.fn(),
   }),
 }));

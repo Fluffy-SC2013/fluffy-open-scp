@@ -1,9 +1,13 @@
 import { mount, flushPromises } from "@vue/test-utils";
 import { expect, it, vi } from "vitest";
+import { tauriApi } from "@/api";
 import { command } from "@/api/tauri";
 import { i18n } from "@/locales";
 import Workbench from "./RoadSeriesWorkbench.vue";
 import type { RoadSeries } from "./roadSeries";
+vi.mock("@/api", () => ({
+  tauriApi: { workspace: { pickImageFile: vi.fn() } },
+}));
 vi.mock("@/api/tauri", async (orig) => ({
   ...(await orig<typeof import("@/api/tauri")>()),
   command: vi.fn(),
@@ -25,8 +29,16 @@ it("creates a density, returns to cards, edits only on demand, then offers SCMod
   };
   vi.mocked(command).mockImplementation(async (_, args) => {
     const request = (
-      args as { request: { action: string; payload?: { schema: RoadSeries } } }
+      args as {
+        request: {
+          action: string;
+          payload?: { schema: RoadSeries; path?: string };
+        };
+      }
     ).request;
+    if (request.action === "read-menu-image") return { data: null };
+    if (request.action === "import-menu-image")
+      return { asset: request.payload!.path };
     if (request.action === "road-project-save")
       schema = request.payload!.schema;
     return {
@@ -45,7 +57,6 @@ it("creates a density, returns to cards, edits only on demand, then offers SCMod
         RoadDraftSection: true,
         RoadStripLibrary: true,
         ModPresentationForm: true,
-        RoadProjectMenu: true,
       },
     },
   });
@@ -83,6 +94,38 @@ it("creates a density, returns to cards, edits only on demand, then offers SCMod
     await flushPromises();
     expect(wrapper.findAll("article")).toHaveLength(3);
     expect(wrapper.find(".add").exists()).toBe(false);
+    for (let i = 0; i < 3; i++) {
+      const card = wrapper.findAll("article")[i];
+      await card.get("footer button:nth-child(2)").trigger("click");
+      const menu = wrapper.getComponent({ name: "RoadProjectMenu" });
+      expect(menu.props("schema").identity).toBe(
+        schema.assets[i].schema.identity,
+      );
+      await menu.get("textarea").setValue("Menu " + i);
+      await menu
+        .get('input[aria-describedby="road-unit-cost-hint"]')
+        .setValue(String(i * 2));
+      const images = menu.findAll(".artwork section");
+      for (const [index, ext] of ["png", "jpg"].entries()) {
+        vi.mocked(tauriApi.workspace.pickImageFile).mockResolvedValueOnce(
+          i + "." + ext,
+        );
+        await images[index].get("button").trigger("click");
+        await flushPromises();
+      }
+      await wrapper.get("header button").trigger("click");
+      await flushPromises();
+    }
+    expect(
+      schema.assets.map((a) => [
+        a.schema.description,
+        a.schema.unitCost,
+        a.schema.menu?.iconPng,
+        a.schema.menu?.marqueePng,
+      ]),
+    ).toEqual(
+      [0, 1, 2].map((i) => ["Menu " + i, i * 2, i + ".png", i + ".jpg"]),
+    );
     await wrapper.get("nav button:last-child").trigger("click");
     await flushPromises();
     await wrapper.get("main button").trigger("click");
