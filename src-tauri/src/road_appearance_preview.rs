@@ -46,6 +46,8 @@ pub(crate) async fn read_road_recipe_appearance(
     streetlights: crate::road_asset::Streetlights,
     composition: Option<crate::road_asset::composition::Composition>,
     draft_assets: Option<bool>,
+    structure: Option<String>,
+    scripts_package: Option<String>,
 ) -> Result<(u32, RoadAssets), CommandError> {
     use crate::road_asset::{Recipe, Streetlights};
     use dbpf::{Package, ResourceId};
@@ -59,6 +61,15 @@ pub(crate) async fn read_road_recipe_appearance(
             crate::road_asset::open_source(&root, &game_package).map_err(CommandError::internal)?;
         let missing = || CommandError::internal("road_recipe_appearance_missing");
         let (_, instance) = recipe.donor();
+        let instance = if let Some(view) = structure.as_deref() {
+            let scripts =
+                crate::road_asset::open_source(&root, scripts_package.as_deref().unwrap_or(""))
+                    .map_err(CommandError::internal)?;
+            crate::road_asset::series::preview_piece(&scripts, instance, view)
+                .map_err(CommandError::internal)?
+        } else {
+            instance
+        };
         let path_id = ResourceId {
             type_id: PROP,
             group: 0x40E1_C400,
@@ -89,6 +100,11 @@ pub(crate) async fn read_road_recipe_appearance(
         .filter_map(|name| Package::open(game.path().with_file_name(name)).ok())
         .collect::<Vec<_>>();
         let dependencies = siblings.iter().collect::<Vec<_>>();
+        if structure.is_some() {
+            return road_appearance(&game, key.group, key.instance, &dependencies)
+                .map(|assets| (key.instance, assets))
+                .ok_or_else(missing);
+        }
         let composition = composition.unwrap_or_default();
         let mut assets = if composition.active() {
             let appearance = crate::road_asset::property(

@@ -53,7 +53,7 @@ fn candidates(owner: ResourceId, field: u32, key: Key) -> Vec<ResourceId> {
 }
 
 pub(super) fn report(
-    schema: &RoadSchema,
+    members: &[(usize, RoadSchema)],
     game: &Package,
     scripts: &Package,
     entries: &[OverlayEntry],
@@ -123,15 +123,18 @@ pub(super) fn report(
         .iter()
         .map(|entry| (entry.id, entry.data.as_slice()))
         .collect();
-    let (donor_menu, donor_path) = schema.recipe.donor();
-    let mut queue = [
-        property_id(MENU, donor_menu),
-        property_id(GRAPHICS, donor_path),
-        property_id(SIM, donor_path),
-    ]
-    .into_iter()
-    .chain(emitted.keys().copied())
-    .collect::<Vec<_>>();
+    let mut queue = members
+        .iter()
+        .flat_map(|(_, member)| {
+            let (donor_menu, donor_path) = member.recipe.donor();
+            [
+                property_id(MENU, donor_menu),
+                property_id(GRAPHICS, donor_path),
+                property_id(SIM, donor_path),
+            ]
+        })
+        .chain(emitted.keys().copied())
+        .collect::<Vec<_>>();
     let mut visited = HashSet::new();
     let mut resources = BTreeMap::new();
     let mut unresolved = BTreeMap::new();

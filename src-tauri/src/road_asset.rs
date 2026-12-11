@@ -20,6 +20,7 @@ mod frontage;
 mod manifest;
 mod menu;
 mod piece_variants;
+pub(crate) mod series;
 mod streetlight;
 
 pub(crate) use manifest::{read as read_project, save as save_project};
@@ -69,6 +70,8 @@ struct RoadSchema {
     title: String,
     description: String,
     unit_cost: Option<f32>,
+    #[serde(default)]
+    ornate_bridge: bool,
     frontage_enabled: Option<bool>,
     game_package: String,
     scripts_package: String,
@@ -224,18 +227,25 @@ pub(crate) fn initialize_project(
     manifest: &mut Json,
 ) -> Result<(), String> {
     crate::mod_flow::ensure_project_layout(root, "road")?;
-    let raw = serde_json::to_string_pretty(&default_schema(name, game_data))
-        .map_err(|e| e.to_string())?;
-    let schema = parse(&raw)?;
+    let raw = serde_json::to_string_pretty(
+        &json!({"format":series::FORMAT,"template":default_schema(name, game_data),"assets":[]}),
+    )
+    .map_err(|e| e.to_string())?;
     let path = crate::mod_flow::safe_path(root, SCHEMA_PATH)?;
     crate::atomic_fs::write_atomic(&path, raw.as_bytes(), false).map_err(|e| e.to_string())?;
     manifest["engine"]["enabled"] = json!(true);
     manifest["build"] = json!({ "kind": "road", "schema": SCHEMA_PATH });
-    manifest::sync(manifest, SCHEMA_PATH, SCHEMA_PATH, &schema)
+    series::sync(
+        manifest,
+        SCHEMA_PATH,
+        SCHEMA_PATH,
+        &serde_json::from_str(&raw).map_err(|e| e.to_string())?,
+    )
 }
 
 pub fn is_schema(raw: &str) -> bool {
-    serde_json::from_str::<Json>(raw).is_ok_and(|value| value["format"] == FORMAT)
+    serde_json::from_str::<Json>(raw)
+        .is_ok_and(|value| value["format"] == FORMAT || value["format"] == series::FORMAT)
 }
 pub fn project_schema(root: &Path) -> Result<Option<(String, String)>, String> {
     let manifest = crate::mod_flow::safe_path(root, "package.json")?;
@@ -263,7 +273,7 @@ pub fn project_schema(root: &Path) -> Result<Option<(String, String)>, String> {
         .ok_or("road_schema_missing")?;
     let raw = fs::read_to_string(crate::mod_flow::safe_path(root, schema)?)
         .map_err(|e| format!("{schema}: {e}"))?;
-    parse(&raw)?;
+    series::read(&serde_json::from_str(&raw).map_err(|e| e.to_string())?)?;
     Ok(Some((schema.into(), raw)))
 }
 
@@ -457,6 +467,9 @@ fn lower(
     } else if !frontage_enabled {
         simulation = frontage::encode(&simulation, scripts, false)?;
     }
+    if authored.is_some_and(|plan| plan.one_way) {
+        series::one_way(&mut graphics);
+    }
     let appearance = graphics.encode_canonical().map_err(|e| e.to_string())?;
     let title = serde_json::to_string(schema.title.trim()).map_err(|e| e.to_string())?;
     let description =
@@ -478,6 +491,34 @@ fn lower(
     Ok(entries)
 }
 
+fn lower_member(
+    root: &Path,
+    mut schema: RoadSchema,
+    game: &Package,
+    scripts: &Package,
+) -> Result<(RoadSchema, Vec<OverlayEntry>), String> {
+    let mut authored = None;
+    if let Some(section) = &schema.section {
+        let original = draft::resolve(section);
+        match (schema.base_recipe, original) {
+            (None, result) => schema.recipe = result?,
+            (Some(base), Ok(recipe))
+                if base == recipe && matches!(schema.streetlights, Streetlights::Original) =>
+            {
+                schema.recipe = recipe
+            }
+            (Some(_), Err(error)) if section.is_empty() => return Err(error),
+            (Some(base), _) => {
+                schema.recipe = base;
+                authored = Some(authored::plan(section, base)?);
+            }
+        }
+        schema.composition = composition::Composition::default();
+    }
+    let entries = lower(root, &schema, game, scripts, authored.as_ref())?;
+    Ok((schema, entries))
+}
+
 pub fn build(
     root: &Path,
     raw: &str,
@@ -495,28 +536,23 @@ pub fn build(
     };
     emit(events::started(stage, Json::Null));
     let outcome = (|| -> Result<_, String> {
-        let mut schema = parse(raw)?;
-        let mut authored = None;
-        if let Some(section) = &schema.section {
-            let original = draft::resolve(section);
-            match (schema.base_recipe, original) {
-                (None, result) => schema.recipe = result?,
-                (Some(base), Ok(recipe))
-                    if base == recipe && matches!(schema.streetlights, Streetlights::Original) =>
-                {
-                    schema.recipe = recipe
-                }
-                (Some(_), Err(error)) if section.is_empty() => return Err(error),
-                (Some(base), _) => {
-                    schema.recipe = base;
-                    authored = Some(authored::plan(section, base)?);
-                }
-            }
-            schema.composition = composition::Composition::default();
+        let document: Json = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        let (source, members) = series::read(&document)?;
+        if members.is_empty() {
+            return Err("road_assets_empty".into());
         }
-        let game = open_source(&root, &schema.game_package)?;
-        let scripts = open_source(&root, &schema.scripts_package)?;
-        let entries = lower(&root, &schema, &game, &scripts, authored.as_ref())?;
+        let game = open_source(&root, &source.game_package)?;
+        let scripts = open_source(&root, &source.scripts_package)?;
+        let mut entries = Vec::new();
+        let mut built = Vec::new();
+        for (density, schema) in members {
+            let (schema, mut resources) = lower_member(&root, schema, &game, &scripts)?;
+            built.push((density, schema));
+            entries.append(&mut resources);
+        }
+        if document["format"] == series::FORMAT {
+            series::wire(&built, &mut entries, &game, &scripts)?;
+        }
         let bytes = dbpf::write_uncompressed_overlay(&entries).map_err(|e| e.to_string())?;
         let sha256 = crate::mod_flow::digest(&bytes);
         let folder = format!(".build/{sha256}");
@@ -530,8 +566,8 @@ pub fn build(
                 return Err("road_readback_mismatch".into());
             }
         }
-        manifest::record_build(&root, raw, &schema, &game, &scripts, &entries, &sha256)?;
-        Ok((schema, path, sha256, entries.len()))
+        manifest::record_build(&root, raw, &built, &game, &scripts, &entries, &sha256)?;
+        Ok((built.remove(0).1, path, sha256, entries.len()))
     })();
     let finished = events::now_ms();
     let duration = finished.saturating_sub(started);

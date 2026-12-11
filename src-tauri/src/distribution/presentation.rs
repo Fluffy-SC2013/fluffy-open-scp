@@ -40,7 +40,7 @@ fn image(root: &Path, relative: &str) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
-pub(super) fn validate(root: &Path, p: &Presentation) -> Result<(), CommandError> {
+pub(crate) fn validate(root: &Path, p: &Presentation) -> Result<(), CommandError> {
     if p.gallery.len() > 32 {
         return Err(error("mod_gallery_limit"));
     }
