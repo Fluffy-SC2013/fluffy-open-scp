@@ -1,0 +1,44 @@
+{
+  "sdk_version": "0.3.10",
+  "published_on": "2026-12-12",
+  "timezone": "Asia/Hong_Kong",
+  "registry": "crates.io",
+  "source_commit": "d48029adf5ae01e6fa81d19c0ccbd08c735b6c08",
+  "tag": "sdk-v0.3.10",
+  "release_url": "https://github.com/Fluffy-SC2013/fluffy-open-scp/releases/tag/sdk-v0.3.10",
+  "packages": [
+    {
+      "name": "scmod-install",
+      "version": "0.2.8",
+      "sha256": "f10c2a3316a70de6ee130adbf58cb905c00d512b0975ea52c1a583e1a75b41a9",
+      "source_commit": "d48029adf5ae01e6fa81d19c0ccbd08c735b6c08"
+    },
+    {
+      "name": "openscp-sdk",
+      "version": "0.3.10",
+      "sha256": "d585e5eb3b83e2a04cb7f4424ca0ca8a00ed08b927c52cfa3d27bf258fc8557c",
+      "source_commit": "d48029adf5ae01e6fa81d19c0ccbd08c735b6c08"
+    }
+  ],
+  "changes": [
+    "Pin the r8 runtime SHA-256 for native 8K maps",
+    "Preserve r5 through r7 compatibility and prevent shared DLL downgrades"
+  ],
+  "checks": {
+    "local_sdk_and_installer_passed": 58,
+    "local_ignored": 2,
+    "consumer_tests": 9,
+    "github_actions": {
+      "run_id": 48818855376,
+      "head_sha": "d48029adf5ae01e6fa81d19c0ccbd08c735b6c08",
+      "url": "https://github.com/Fluffy-SC2013/fluffy-open-scp/actions/runs/48818855376",
+      "windows": "success",
+      "linux": "success",
+      "i686": "passed"
+    },
+    "registry_archive_checksums_and_vcs_source": "verified"
+  },
+  "limitations": [
+    "Road placement latency requires in-game measurement."
+  ]
+}
