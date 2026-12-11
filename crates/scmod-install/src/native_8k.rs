@@ -10,6 +10,7 @@ pub const DLL: &str = "payload/runtime/d3d9.dll";
 pub const CONFIG: &str = "payload/runtime/OpenSCP-map-runtime.ini";
 pub const DLL_SHA256: &str = "d86c17de31f0c8db54900eb7721e0e34b52ba7d42ec7e8817182515db6a390af";
 pub const R7_DLL_SHA256: &str = "7a2ae9ba8bf00904e1f0827b915114887aba535afd55cf75be02ee067e3bdc9a";
+pub const R8_DLL_SHA256: &str = "2702b0ff88bbb8ea88f93a1404cf71a459ecbb6d1d4692686291c31c818fc0a8";
 pub(crate) const SINGLE_MAP_SHA256: &str =
     "efbb0bd22e2fc1eec9a5d55648b078ba52fd398d40a2f9b43a84310eb763e8c0";
 pub(crate) const MEMBERS: [(&str, &str); 2] = [
@@ -62,6 +63,7 @@ pub fn validate(m: &Manifest, cities: &[City]) -> Result<(), String> {
     }
     let config_hash = digest(ini(env).as_bytes());
     let hash = match ext["contract"].as_str() {
+        Some("openscp.native-8k/2026-12-11-r8") => R8_DLL_SHA256,
         Some("openscp.native-8k/2026-12-11-r7") => R7_DLL_SHA256,
         Some("openscp.native-8k/2026-12-10-r6") => DLL_SHA256,
         Some("openscp.native-8k/2026-12-10-r5") => SINGLE_MAP_SHA256,
@@ -89,6 +91,7 @@ pub(crate) fn keep_existing_runtime(old: &str, incoming: &str) -> Result<bool, S
         SINGLE_MAP_SHA256 => Some(5),
         DLL_SHA256 => Some(6),
         R7_DLL_SHA256 => Some(7),
+        R8_DLL_SHA256 => Some(8),
         _ => None,
     };
     match (rank(old), rank(incoming)) {
@@ -165,7 +168,7 @@ mod contract_tests {
 
     #[test]
     fn runtime_upgrades_never_downgrade_and_unknown_dlls_fail() {
-        let hashes = [SINGLE_MAP_SHA256, DLL_SHA256, R7_DLL_SHA256];
+        let hashes = [SINGLE_MAP_SHA256, DLL_SHA256, R7_DLL_SHA256, R8_DLL_SHA256];
         for (old, a) in hashes.iter().enumerate() {
             for (new, b) in hashes.iter().enumerate() {
                 assert_eq!(keep_existing_runtime(a, b).unwrap(), old >= new);
@@ -186,6 +189,7 @@ mod contract_tests {
             ("openscp.native-8k/2026-12-10-r5", SINGLE_MAP_SHA256),
             ("openscp.native-8k/2026-12-10-r6", DLL_SHA256),
             ("openscp.native-8k/2026-12-11-r7", R7_DLL_SHA256),
+            ("openscp.native-8k/2026-12-11-r8", R8_DLL_SHA256),
         ] {
             let mut manifest: Manifest = serde_json::from_value(json!({
                 "format":"openscp.distribution", "format_version":1,
@@ -207,6 +211,7 @@ mod contract_tests {
                 DLL_SHA256,
                 SINGLE_MAP_SHA256,
                 R7_DLL_SHA256,
+                R8_DLL_SHA256,
                 &"0".repeat(64),
             ] {
                 if wrong == hash {

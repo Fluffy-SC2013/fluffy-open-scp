@@ -197,3 +197,10 @@ scmod-install 0.2.7 accepts `openscp.native-8k/2026-12-11-r7` only with
 DLL SHA-256 `7a2ae9ba8bf00904e1f0827b915114887aba535afd55cf75be02ee067e3bdc9a`.
 R5/R6 archives remain supported. Installing R7 upgrades trusted older runtimes;
 installing older maps preserves R7. Unknown runtimes remain conflicts.
+
+## Native 8K R8 compatibility (SDK 0.3.10)
+
+scmod-install 0.2.8 accepts `openscp.native-8k/2026-12-11-r8` only with
+DLL SHA-256 `2702b0ff88bbb8ea88f93a1404cf71a459ecbb6d1d4692686291c31c818fc0a8`.
+R5/R6/R7 archives remain supported; installing R8 upgrades trusted older runtimes
+and never downgrades R8 when older maps are installed.
