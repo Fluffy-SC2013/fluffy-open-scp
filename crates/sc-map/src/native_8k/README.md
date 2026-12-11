@@ -1,6 +1,6 @@
 # Native 8K build processor
 
-Contract `openscp.native-8k/2026-12-11-r7`
+Contract `openscp.native-8k/2026-12-11-r8`
 
 Saved editor projects, untouched material drafts and legacy generated
 noise/grayscale graphs with one 8192 × 8192 city run through
@@ -29,7 +29,7 @@ Older hosts must upgrade before installing new archives.
 Each archive declares one environment. At launch the runtime discovers every installed content-addressed OpenSCP package matching the 1024-square city height field contract.
 
 The x86 runtime built from `probes/runtime/native_map_runtime` has SHA-256
-`7a2ae9ba8bf00904e1f0827b915114887aba535afd55cf75be02ee067e3bdc9a`.
+`2702b0ff88bbb8ea88f93a1404cf71a459ecbb6d1d4692686291c31c818fc0a8`.
 It requests 1024-square height and normal targets while retaining 512-square
 physics and control grids. Road appearance improved in the Lanzhou playtest.
 Longer gameplay evaluation is ongoing. Earlier trials below are historical.

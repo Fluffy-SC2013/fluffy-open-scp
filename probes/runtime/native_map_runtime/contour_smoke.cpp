@@ -30,19 +30,24 @@ int main() {
         std::vector<DWORD> before(lengths[0]), after(lengths[1]);
         for (auto* v : {&before, &after})
             if (fread(v->data(), sizeof(DWORD), v->size(), stdin) != v->size()) return 4;
-        DWORD scratch[896];
+        DWORD scratch[256];
         if (contour::rewrite(after.data(), scratch)) return 5;
         IDirect3DPixelShader9* shader = nullptr;
         if (FAILED(device->CreatePixelShader(before.data(), &shader))) return 6;
         for (int miss = 0; miss < 2; ++miss) {
             // Simulate a pre-existing D3D object missing from the creation cache.
-            if (miss) for (auto& v : contour::variants) v.key = nullptr;
+            if (miss) contour::evictCreationCache();
+            IDirect3DPixelShader9* cachedTwin = nullptr;
             for (bool enabled : {false, true, false, true, false}) {
                 selected = enabled;
                 if (FAILED(device->SetPixelShader(shader))) return 9;
                 IDirect3DPixelShader9* bound = nullptr;
                 if (FAILED(device->GetPixelShader(&bound)) || !bound) return 10;
                 if (!enabled && bound != shader) return 11;
+                if (enabled) {
+                    if (!cachedTwin) cachedTwin = bound;
+                    else if (bound != cachedTwin) return 13;
+                }
                 const auto& expected = enabled ? after : before;
                 UINT required = 0; if (FAILED(bound->GetFunction(nullptr, &required)) || required != expected.size()*4) return 12;
                 std::vector<DWORD> actual(expected.size());
@@ -59,5 +64,5 @@ int main() {
     if (count < 16) return 3;
     device->Release();
     factory->Release();
-    printf("PASS: %d D3D9 variants switched stock/8K/stock with exact bytecode, altered and repeated inputs rejected\n", count);
+    printf("PASS: %d D3D9 variants switched stock/8K/stock with cached twin reuse and exact bytecode, altered and repeated inputs rejected\n", count);
 }
