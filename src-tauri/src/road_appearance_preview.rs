@@ -87,6 +87,11 @@ pub(crate) async fn read_road_recipe_appearance(
         } else {
             0x0953_2375
         };
+        let path = if structure.is_some() {
+            structure_path(&game, path, path_id.group, column)
+        } else {
+            path
+        };
         let Some(Value::Key(key)) = path.get(column).and_then(|property| property.scalar()) else {
             return Err(missing());
         };
@@ -154,4 +159,69 @@ pub(crate) async fn read_road_recipe_appearance(
     })
     .await
     .map_err(|error| CommandError::internal(error.to_string()))?
+}
+
+fn structure_path(
+    game: &dbpf::Package,
+    path: sc_properties::PropertyFile,
+    group: u32,
+    column: u32,
+) -> sc_properties::PropertyFile {
+    if path.get(column).is_some() {
+        return path;
+    }
+    // Retail tunnel PathEntries can inherit the futuristic appearance; a zero
+    // parent group references the current PathEntry group.
+    sc_properties::flatten_parent_inheritance(path, |key| {
+        crate::road_asset::property(
+            game,
+            crate::road_asset::property_id(
+                if key.group == 0 { group } else { key.group },
+                key.instance,
+            ),
+        )
+        .ok()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tunnel_preview_resolves_normal_and_inherited_future_models() {
+        let Some(root) = std::env::var_os("OPENSCP_MAP_SOURCE_DIR") else {
+            return;
+        };
+        let root = std::path::Path::new(&root);
+        let game = dbpf::Package::open(root.join("SimCity_Game.package")).unwrap();
+        let packages = [
+            "SimCity_Graphics.package",
+            "SimCity_App.package",
+            "SimCityDataEP1.package",
+            "SimCity_DLC0.package",
+        ]
+        .map(|name| dbpf::Package::open(root.join(name)).unwrap());
+        for (column, expected) in [(0x0953_2375, 0x1F04_AFA4), (0x107E_2B61, 0xA93C_1579)] {
+            let group = 0x40E1_C400;
+            let file = crate::road_asset::property(
+                &game,
+                crate::road_asset::property_id(group, 0x1F04_AFA4),
+            )
+            .unwrap();
+            let file = structure_path(&game, file, group, column);
+            let Some(sc_properties::Value::Key(key)) = file.get(column).and_then(|p| p.scalar())
+            else {
+                panic!("missing tunnel appearance")
+            };
+            assert_eq!(key.instance, expected);
+            let assets = road_appearance(
+                &game,
+                key.group,
+                key.instance,
+                &packages.iter().collect::<Vec<_>>(),
+            )
+            .unwrap();
+            assert!(!assets.models.is_empty() && !assets.sweeps[&key.instance].is_empty());
+        }
+    }
 }
