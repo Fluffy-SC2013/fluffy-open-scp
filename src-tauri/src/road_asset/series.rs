@@ -324,6 +324,23 @@ mod tests {
                     gfx.get(0x0F9B_2E0F).and_then(|p| p.scalar()),
                     Some(Value::Bool(true))
                 ));
+                if mode == 0 {
+                    let mut path = gfx.clone();
+                    for field in [0x0953_2375, 0x1024_8904, 0x107E_2B61, 0x1048_5F9D] {
+                        let key = super::super::composition::key_mut(&mut path, field).unwrap();
+                        let appearance =
+                            property(&pkg, property_id(key.group, key.instance)).unwrap();
+                        let tags = appearance.get(0x0A49_AEA4).unwrap().array().unwrap();
+                        let count = |id| {
+                            tags.iter()
+                                .filter(|v| matches!(v,Value::Key(k) if k.instance==id))
+                                .count()
+                        };
+                        let transition = field == 0x1048_5F9D;
+                        assert_eq!(count(0x4A00_A8C3), if transition { 1 } else { 2 });
+                        assert_eq!(count(0x9FDD_012C), usize::from(transition));
+                    }
+                }
                 assert_eq!(
                     ref_id(&sim, UP),
                     (d < 2).then(|| variant(0xAFDE_0011 + d, mode))

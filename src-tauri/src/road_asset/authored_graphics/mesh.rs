@@ -53,6 +53,7 @@ pub(super) struct SurfaceMesh {
 }
 
 pub(super) enum SweepBounds {
+    Geometry,
     EndCapDepth(f32),
     ShoulderEdge(f32),
 }
@@ -98,6 +99,7 @@ impl SurfaceMesh {
             }
         }
         match sweep_bounds {
+            SweepBounds::Geometry => {}
             SweepBounds::EndCapDepth(depth) => {
                 min[1] = 0.0;
                 max[1] = depth;

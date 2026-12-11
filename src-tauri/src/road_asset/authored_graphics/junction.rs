@@ -162,17 +162,8 @@ impl Bands {
         )]
     }
 
-    pub(super) fn mesh_shoulders(&self, surfaces: &[mesh::Surface]) -> [bool; 4] {
-        let compatible = |side: &[mesh::Surface]| {
-            side.first()
-                .is_some_and(|first| side.iter().all(|s| s.shares_material(first)))
-        };
-        [
-            compatible(&surfaces[..self.first_lane]),
-            false,
-            false,
-            compatible(&surfaces[self.last_lane + 1..]),
-        ]
+    pub(super) fn shoulder_ranges(&self, count: usize) -> [std::ops::Range<usize>; 2] {
+        [0..self.first_lane, self.last_lane + 1..count]
     }
 
     pub(super) fn table(&mut self, index: usize, position: f32) -> &mut PropertyFile {
@@ -197,22 +188,38 @@ impl Bands {
     }
 }
 
+// Keep adjacent pieces with identical texture bindings in one sweep. A tee
+// applies its lateral offset to the selected top-level component, not to
+// the children of an extrusion group.
+pub(super) fn material_runs(
+    range: std::ops::Range<usize>,
+    surfaces: &[mesh::Surface],
+) -> Vec<std::ops::Range<usize>> {
+    let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+    for i in range {
+        if let Some(run) = runs.last_mut() {
+            if surfaces[run.start].shares_material(&surfaces[i]) {
+                run.end = i + 1;
+                continue;
+            }
+        }
+        runs.push(i..i + 1);
+    }
+    runs
+}
+
 pub(super) fn append_shoulder(
     target: &mut PropertyFile,
     donor: &PropertyFile,
     row: usize,
     group: usize,
+    range: std::ops::Range<usize>,
     plan: &Layout,
     surfaces: &[mesh::Surface],
     model: ResourceId,
     reserve: &mut impl FnMut(ResourceId) -> Result<(), &'static str>,
 ) -> Result<[OverlayEntry; 2], String> {
-    let is_lane = |band: &Band| matches!(band.kind, StripKind::Forward | StripKind::Backward);
-    let range = if group == 0 {
-        0..plan.bands.iter().position(is_lane).ok_or(ERROR)?
-    } else {
-        plan.bands.iter().rposition(is_lane).ok_or(ERROR)? + 1..plan.bands.len()
-    };
+    let outer = range.start == 0 || range.end == plan.bands.len();
     let material = surfaces.get(range.start).ok_or(ERROR)?;
     let period = material.period;
     let mut geometry = mesh::SurfaceMesh::new();
@@ -255,7 +262,11 @@ pub(super) fn append_shoulder(
     geometry.encode(
         model,
         material,
-        mesh::SweepBounds::ShoulderEdge(edge),
+        if outer {
+            mesh::SweepBounds::ShoulderEdge(edge)
+        } else {
+            mesh::SweepBounds::Geometry
+        },
         reserve,
     )
 }
@@ -263,7 +274,7 @@ pub(super) fn append_shoulder(
 pub(super) fn append(
     target: &mut PropertyFile,
     donor: &PropertyFile,
-    group: usize,
+    role: usize,
     row: usize,
     children: PropertyFile,
     id: ResourceId,
@@ -281,7 +292,7 @@ pub(super) fn append(
         Value::Key(Key {
             type_id: 0,
             group: 0,
-            instance: ROLES[group],
+            instance: ROLES[role],
         }),
     )?;
     set_last(

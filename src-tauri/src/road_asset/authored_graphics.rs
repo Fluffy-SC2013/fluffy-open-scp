@@ -10,6 +10,8 @@ use sc_properties::{Key, Kind, PropertyFile, Value, flatten_parent_inheritance};
 
 mod end_cap;
 mod junction;
+#[cfg(test)]
+mod junction_tests;
 mod mesh;
 
 const APPEARANCE: u32 = 0x0955_8B7E;
@@ -253,11 +255,11 @@ pub(super) fn graphics(
                 tree_positions.push(band.position);
             }
         }
-        let mesh_shoulders = junction_bands.mesh_shoulders(&surfaces);
+        let shoulders = junction_bands.shoulder_ranges(surfaces.len());
         for (index, (source, source_index, ribbon, slice)) in ribbons.into_iter().enumerate() {
             let band = &plan.bands[index];
             let group = junction_bands.group(index, band.position);
-            if mesh_shoulders[group] {
+            if matches!(group, 0 | 3) {
                 continue;
             }
             let digest = crate::mod_flow::digest(
@@ -308,29 +310,48 @@ pub(super) fn graphics(
                 template.offset + template.lanes as f64 * template.width / 2.0
             };
             let row = source_row(&donor, (side * x) as f32)?;
-            if mesh_shoulders[group] {
-                let model = mesh::id(instance, "shoulder", group);
-                entries.extend(junction::append_shoulder(
-                    &mut target,
-                    &donor,
-                    row,
-                    group,
-                    plan,
-                    &surfaces,
-                    model,
-                    &mut reserve,
-                )?);
+            if matches!(group, 0 | 3) {
+                let range = shoulders[usize::from(group == 3)].clone();
+                for (part, run) in junction::material_runs(range, &surfaces)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let model = if part == 0 {
+                        mesh::id(instance, "shoulder", group)
+                    } else {
+                        mesh::id(
+                            instance,
+                            if group == 0 {
+                                "left-shoulder-part"
+                            } else {
+                                "right-shoulder-part"
+                            },
+                            part,
+                        )
+                    };
+                    entries.extend(junction::append_shoulder(
+                        &mut target,
+                        &donor,
+                        row,
+                        group,
+                        run,
+                        plan,
+                        &surfaces,
+                        model,
+                        &mut reserve,
+                    )?);
+                }
                 continue;
             }
             reserve(id)?;
-            entries.push(junction::append(
-                &mut target,
-                &donor,
-                group,
-                row,
-                table,
-                id,
-            )?);
+            // UDoN's B6D16984 uses the same carriageway tag at -3 m and +3 m.
+            // Its transition overlay (10485F9D) keeps the native side tags.
+            let role = if plan.one_way && group == 2 && field != 0x1048_5F9D {
+                1
+            } else {
+                group
+            };
+            entries.push(junction::append(&mut target, &donor, role, row, table, id)?);
         }
         for position in tree_positions {
             for tree in tree_rows {
