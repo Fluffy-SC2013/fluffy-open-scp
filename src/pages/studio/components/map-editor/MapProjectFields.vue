@@ -215,15 +215,6 @@ function label(language: string, index: number, event: Event) {
           @update:model-value="(val) => updateCitySize(Number(val))"
         />
       </label>
-      <button
-        v-if="draft.cities.length > 1 || (city.width ?? city.size) !== 2048"
-        type="button"
-        class="mapui-button mapui-span"
-        :disabled="disabled"
-        @click="applyRetailArrangement"
-      >
-        {{ t("mapEditor.arrangeRetailCities") }}
-      </button>
       <label
         v-for="field in ['nameZh', 'nameEn'] as const"
         :key="field"
@@ -246,6 +237,15 @@ function label(language: string, index: number, event: Event) {
           :value="city[field]"
           @change="updateCity(field, number($event))"
       /></label>
+      <button
+        v-if="draft.cities.length > 1 || (city.width ?? city.size) !== 2048"
+        type="button"
+        class="mapui-button city-arrange"
+        :disabled="disabled"
+        @click="applyRetailArrangement"
+      >
+        {{ t("mapEditor.arrangeRetailCities") }}
+      </button>
     </template>
     <template v-else-if="section === 'entries' && recipe">
       <label class="mapui-field"
@@ -293,6 +293,10 @@ function label(language: string, index: number, event: Event) {
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .mapui-card-title {
   cursor: default;
+}
+.city-arrange {
+  grid-column: 1;
+  width: 100%;
 }
 .field-group > .mapui-form {
   margin-top: 10px;
