@@ -89,6 +89,7 @@ export interface MapDraft {
   strokes: MapStroke[];
   routes: MapRoute[];
   resourceLayers?: ResourceGeneratorLayer[];
+  highwayExits?: import("./highwayExits").HighwayExit[];
 }
 export interface MapRecipe {
   recipe: string;

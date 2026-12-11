@@ -106,6 +106,15 @@ fn maximum_height_persists_and_applies_to_brushes() {
 
 #[test]
 fn retail_multi_city_region_builds_and_publishes_scmod_without_8k_runtime() {
+    retail_multi_city(false);
+}
+
+#[test]
+fn retail_multi_city_with_opposite_highway_exits() {
+    retail_multi_city(true);
+}
+
+fn retail_multi_city(with_exits: bool) {
     let Some(source_dir) = std::env::var_os("OPENSCP_MAP_SOURCE_DIR") else {
         return;
     };
@@ -113,8 +122,8 @@ fn retail_multi_city_region_builds_and_publishes_scmod_without_8k_runtime() {
     if !source.join("SimCity_RegionTerrain0.package").is_file() {
         return;
     }
-    let root = crate::test_scratch::scratch_base().join(format!(
-        "retail-multicity-e2e-{}",
+    let root = std::env::temp_dir().join(format!(
+        "retail-multicity-e2e-{with_exits}-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&root);
@@ -206,6 +215,15 @@ fn retail_multi_city_region_builds_and_publishes_scmod_without_8k_runtime() {
             vertices: vec![[-7000.0, 256.0, -840.0], [7000.0, 256.0, -840.0]],
         },
     ];
+    if with_exits {
+        draft.cities[0].y = 1280.;
+        draft.cities[2].y = -1280.;
+        draft.routes[0].snap_to_ground = Some(false);
+        draft.highway_exits = serde_json::from_value(json!([
+            {"routeId":"route-1","cityUid":"1026","fraction":0.21,"side":"left"},
+            {"routeId":"route-1","cityUid":"1028","fraction":0.79,"side":"right"}
+        ])).unwrap();
+    }
     draft.resource_layers.push(super::map_editor_generation::ResourceLayer {
         id: "forest-1".into(),
         kind: "forest".into(),

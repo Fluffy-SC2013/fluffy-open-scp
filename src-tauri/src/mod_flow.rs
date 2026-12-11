@@ -21,6 +21,8 @@ mod map_8k;
 mod map_editor;
 #[path = "mod_flow_map_editor_generation.rs"]
 mod map_editor_generation;
+#[path = "mod_flow_map_exits.rs"]
+mod map_exits;
 #[path = "mod_flow_map_editor_assets.rs"]
 mod map_editor_assets;
 #[path = "mod_flow_map_editor_terrain.rs"]

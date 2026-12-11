@@ -186,6 +186,13 @@ pub(super) fn build_draft(
     let mut compiled_routes = super::map_ground_routes::compile(&draft, &heights)?;
     super::map_ground_routes::roadbed_compiled(&draft, &mut compiled_routes, &mut heights);
     let mut routes = super::map_ground_routes::transport_routes(&draft, &compiled_routes, &heights)?;
+    let exits = super::map_exits::build(&draft, &compiled_routes, &heights, &mut routes)?;
+    let add_exits = |built: &mut sc_map::half_coast::Build| -> Result<(), String> {
+        if exits.is_empty() {return Ok(())}
+        let cities = draft.cities.iter().map(|c| Ok((c.uid.parse::<u32>().map_err(|_|"mapEditor.invalidCity")?, [c.x as f32,c.y as f32],c.extent().0 as f32))).collect::<Result<Vec<_>,String>>()?;
+        built.map = sc_map::interchange::install(&built.map,&ep1,&exits,&cities,draft.side_meters as f32)?;
+        Ok(())
+    };
     draft.routes = compiled_routes.into_iter().map(|c| c.route).collect();
     let (width, _height) = super::map_editor_terrain::dims(&draft)?;
     let labels: [String; 4] = schema.config["labels"][schema.config["language"].as_str().unwrap()]
@@ -281,6 +288,7 @@ pub(super) fn build_draft(
             &uploads,
             biome,
         )?;
+        add_exits(&mut built)?;
         return shared_ui(built, &paths);
     }
 
@@ -353,6 +361,7 @@ pub(super) fn build_draft(
     uploads.insert(sc_map::authored_artwork::ISOMETRIC_SLOT.into(),
         sc_map::artwork_routes::overlay(&preview,&routes,draft.side_meters)?);
     built.map=sc_map::authored_artwork::replace_for_biome(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),&uploads,biome)?;
+    add_exits(&mut built)?;
     shared_ui(built,&paths)
 }
 

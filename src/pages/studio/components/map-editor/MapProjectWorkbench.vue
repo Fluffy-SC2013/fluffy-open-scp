@@ -20,6 +20,8 @@ import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
 import AssetSourceTree from "../asset/AssetSourceTree.vue";
 import MapEditorSidebar from "./MapEditorSidebar.vue";
 import MapEditorInspector from "./MapEditorInspector.vue";
+import MapHighwayExits from "./MapHighwayExits.vue";
+import { exitArrows, nearestFraction } from "./highwayExits";
 import MapPackageProjectForm from "./MapPackageProjectForm.vue";
 import { useMapProject } from "./useMapProject";
 import { useMapAppearance } from "./useMapAppearance";
@@ -88,6 +90,15 @@ const brush = computed(() =>
 const route = computed(() =>
   draft.value?.routes.find((item) => `route:${item.id}` === selected.value),
 );
+const pickingExits = shallowRef(false);
+watch([selected, () => (route.value?.vertices.length ?? 0) >= 2], () => {
+  pickingExits.value = false;
+});
+const previewRoutes = computed(() => preview.value?.resolvedRouteSpans ?? preview.value?.resolvedRoutes ?? draft.value?.routes ?? []);
+const editorRoutes = computed(() => [
+  ...previewRoutes.value,
+  ...exitArrows(previewRoutes.value, draft.value?.highwayExits ?? [], draft.value?.cities ?? []),
+]);
 const selectedCity = computed(() =>
   selected.value.startsWith("city:") ? selected.value.slice(5) : null,
 );
@@ -231,6 +242,7 @@ function removeSelection() {
   if (!draft.value) return;
   draft.value = {
     ...draft.value,
+    highwayExits: draft.value.highwayExits?.filter(e => `route:${e.routeId}`!==selected.value && `city:${e.cityUid}`!==selected.value),
     cities: draft.value.cities.filter(
       (city) => `city:${city.uid}` !== selected.value,
     ),
@@ -262,6 +274,24 @@ function stamp(x: number, y: number) {
   )
     return;
   if (route.value) {
+    if (pickingExits.value && route.value.kind === "highway") {
+      const highway = route.value;
+      const vertices = previewRoutes.value.find(r => r.id === highway.id)?.vertices ?? highway.vertices;
+      const fraction = nearestFraction(vertices, x, y);
+      const city = [...draft.value.cities].sort((a, b) =>
+        Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y)
+      )[0];
+      if (fraction !== undefined && city) {
+        draft.value = {
+          ...draft.value,
+          highwayExits: [
+            ...(draft.value.highwayExits ?? []),
+            { routeId: highway.id, cityUid: city.uid, fraction, side: "left" },
+          ],
+        };
+      }
+      return;
+    }
     const z = routeVertexHeight(route.value.kind, draft.value.seaLevel);
     const next = {
       ...route.value,
@@ -495,7 +525,7 @@ useEventListener(window, "beforeunload", (event) => {
             :show-water="layers.water"
             :show-roads="layers.roads"
             :show-vegetation="layers.vegetation"
-            :editor-routes="preview?.resolvedRouteSpans ?? preview?.resolvedRoutes ?? draft?.routes"
+            :editor-routes="editorRoutes"
             :active-resource="activeResource"
             :resource-data="preview"
             :resource-brush-drag="!!brush && brush !== 'wind'"
@@ -578,7 +608,18 @@ useEventListener(window, "beforeunload", (event) => {
           @remove="removeSelection"
           @finish="selected = ''"
           @flatten-area="startFlattenArea"
-      /></template>
+        >
+          <template #exits>
+            <MapHighwayExits
+              v-if="route?.kind === 'highway' && route.vertices.length >= 2"
+              v-model="draft"
+              v-model:picking="pickingExits"
+              :route-id="route.id"
+              :disabled="busy || !draft.cities.length"
+            />
+          </template>
+        </MapEditorInspector>
+      </template>
     </SceneWorkbenchLayout>
   </section>
 </template>

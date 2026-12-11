@@ -104,6 +104,8 @@ pub struct Draft {
     pub generation: Generation,
     pub cities: Vec<City>,
     pub strokes: Vec<Stroke>,
+    #[serde(default, skip_serializing_if="Vec::is_empty")]
+    pub highway_exits: Vec<super::map_exits::Exit>,
     pub routes: Vec<Route>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resource_layers: Vec<super::map_editor_generation::ResourceLayer>,
@@ -152,6 +154,7 @@ pub(super) fn defaults(seed: u32) -> Draft {
         }],
         strokes: vec![],
         resource_layers: vec![],
+        highway_exits: vec![],
         // The recipe's own network is part of the verified map, not an editor preset.
         routes: recipe_routes(),
     }
@@ -185,6 +188,7 @@ fn validate(d: &Draft) -> Result<(), String> {
     sc_map::authored_environment::Biome::parse(&d.biome)?;
     if let Some(settings) = &d.generation.noise {settings.validate()?;}
     super::map_editor_generation::validate(&d.resource_layers)?;
+    super::map_exits::validate(d)?;
     if let Some(maximum)=d.generation.max_elevation {
         sc_map::native_height::from_world(maximum)?;
         if !d.generation.native_heights || !["grayscale","noise","empty","baked"].contains(&d.generation.mode.as_str()) {

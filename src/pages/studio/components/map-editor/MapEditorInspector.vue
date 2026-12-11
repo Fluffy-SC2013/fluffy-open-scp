@@ -87,6 +87,9 @@ function removeVertex(index: number) {
   if (!route.value || props.disabled) return;
   draft.value = {
     ...draft.value,
+    highwayExits: route.value.vertices.length <= 2
+      ? draft.value.highwayExits?.filter(exit => exit.routeId !== route.value?.id)
+      : draft.value.highwayExits,
     routes: draft.value.routes.map((item) =>
       item.id === route.value?.id
         ? { ...item, vertices: item.vertices.filter((_, i) => i !== index) }
@@ -183,6 +186,7 @@ function removeVertex(index: number) {
         }}</strong>
         <p class="mapui-hint">{{ t("mapEditor.routeHint") }}</p>
         <p class="mapui-hint">{{ t("mapEditor.routeHeightHint") }}</p>
+        <slot name="exits" />
         <div class="route-actions">
           <button
             type="button"

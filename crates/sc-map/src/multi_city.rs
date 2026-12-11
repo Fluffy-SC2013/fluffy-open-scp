@@ -157,7 +157,7 @@ pub fn city_env_group(uid: u32) -> u32 {
     }
 }
 
-fn city_boot_instance(index: usize, uid: u32) -> u32 {
+pub(crate) fn city_boot_instance(index: usize, uid: u32) -> u32 {
     if index == 0 && uid == 1026 {
         0x031b_db87
     } else {
@@ -225,7 +225,7 @@ fn remap_property_keys(props: &mut PropertyFile, groups: &[(u32, u32)]) {
     }
 }
 
-fn unpack_gz(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn unpack_gz(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     flate2::read::GzDecoder::new(bytes)
         .take(128 * 1024 * 1024 + 1)
@@ -237,7 +237,7 @@ fn unpack_gz(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn gzip_deterministic(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn gzip_deterministic(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut buffer = vec![0u8; zlib_rs::compress_bound(bytes.len())];
     let (compressed, status) = zlib_rs::compress_slice(
         &mut buffer,
@@ -637,7 +637,7 @@ fn extend_open_border_highways(routes: &mut Vec<Route>, cities: &[CitySpec]) {
             // Skip if another highway segment already continues outward from `end_pt`.
             let shared = routes
                 .iter()
-                .filter(|r| is_highway_entry(r.entry_id))
+                .filter(|r| crate::interchange::regional(r.entry_id))
                 .flat_map(|r| r.vertices.iter())
                 .filter(|&&v| (v[0] - end_pt[0]).hypot(v[1] - end_pt[1]) < 1.0)
                 .count();
@@ -698,6 +698,12 @@ fn solve_city_portals(
         }
     }
 
+    if road_portal.is_none() {
+        road_portal = routes.iter()
+            .filter(|route| route.entry_id == crate::interchange::CITY_ROAD)
+            .filter_map(|route| route.vertices.last().copied())
+            .find(|point| inside_box(city.x, city.y, CITY_HALF, *point));
+    }
     // Fallback if a highway passes near/inside the box without crossing the perimeter.
     let road_portal = road_portal.unwrap_or_else(|| {
         routes
@@ -1276,7 +1282,7 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
         .collect();
     let reg_highways: Vec<Route> = routes
         .iter()
-        .filter(|r| is_highway_entry(r.entry_id))
+        .filter(|r| crate::interchange::regional(r.entry_id))
         .cloned()
         .collect();
     let reg_paths = encode_paths_smooth(&reg_highways)?;

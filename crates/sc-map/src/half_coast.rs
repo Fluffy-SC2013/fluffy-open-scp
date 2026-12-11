@@ -262,7 +262,7 @@ pub fn authored_region_highways_smooth(map:&[u8], routes:&[Route])->Result<Vec<u
 }
 
 fn highway_routes(routes:&[Route])->Vec<Route>{
-    routes.iter().filter(|r|crate::transport::is_highway_entry(r.entry_id)).map(|r|Route{entry_id:r.entry_id,vertices:r.vertices.clone()}).collect()
+    routes.iter().filter(|r|crate::interchange::regional(r.entry_id)).cloned().collect()
 }
 
 fn authored_region_highways_with_paths(map:&[u8], encoded:&[u8], expected:usize)->Result<Vec<u8>,String>{

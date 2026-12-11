@@ -14,6 +14,7 @@ pub mod terrain;
 pub mod native_height;
 pub mod procedural;
 pub mod transport;
+pub mod interchange;
 
 use sc_properties::region_state::{
     StateMap,
