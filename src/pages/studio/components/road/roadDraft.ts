@@ -16,8 +16,6 @@ export interface RoadStrip {
   width: number;
 }
 
-export const stripDragType = "application/x-openscp-road-strip";
-export const moveStripDragType = "application/x-openscp-move-road-strip";
 
 export function isStripKind(value: unknown): value is StripKind {
   return typeof value === "string" && Object.hasOwn(stripWidths, value);

@@ -4,12 +4,7 @@ import { expect, it } from "vitest";
 import { i18n } from "@/locales";
 import RoadDraftSection from "./RoadDraftSection.vue";
 import RoadStripLibrary from "./RoadStripLibrary.vue";
-import {
-  mirrorHalf,
-  moveStripDragType,
-  stripDragType,
-  type RoadStrip,
-} from "./roadDraft";
+import { mirrorHalf, type RoadStrip } from "./roadDraft";
 import {
   matchingRecipe,
   parseRoadSchema,
@@ -24,22 +19,40 @@ it("builds from empty with repeated dividers, width edits, and drag reordering",
     props: { strips: [] },
     global: { plugins },
   });
-  const library = mount(RoadStripLibrary, { global: { plugins } });
-  const writes = new Map<string, string>();
-  const dataTransfer = {
-    setData: (type: string, value: string) => writes.set(type, value),
-    getData: (type: string) => writes.get(type) ?? "",
-  };
+  const library = mount(RoadStripLibrary, {
+    global: { plugins },
+    props: {
+      onDragStrip: (event: PointerEvent, kind: RoadStrip["kind"]) =>
+        editor.vm.startDrag(event, { kind }),
+    },
+  });
   const latest = () => editor.emitted("update")?.at(-1)?.[0] as RoadStrip[];
-  const insert = async (data: string, gap: number) => {
-    writes.clear();
+  const originalHit = document.elementFromPoint;
+  const point = {
+    isPrimary: true,
+    pointerId: 1,
+    button: 0,
+    clientX: 0,
+    clientY: 0,
+  };
+  function release(x: number) {
+    document.elementFromPoint = () => editor.get(".strips,.empty").element;
+    window.dispatchEvent(
+      Object.assign(new Event("pointerup"), {
+        ...point,
+        clientX: x,
+        clientY: 20,
+      }),
+    );
+  }
+  const insert = async (data: string) => {
     const card = library
       .findAll("button")
-      .find((button) => button.text().includes(data));
-    expect(card).toBeDefined();
-    await card?.trigger("dragstart", { dataTransfer });
-    const target = editor.findAll(".gap")[gap] ?? editor.get(".empty");
-    await target.trigger("drop", { dataTransfer });
+      .find((button) => button.text().includes(data))!;
+    await card.trigger("click");
+    expect(library.emitted("add")).toBeUndefined();
+    await card.trigger("pointerdown", point);
+    release(10);
     await editor.setProps({ strips: latest() });
   };
   try {
@@ -47,10 +60,9 @@ it("builds from empty with repeated dividers, width edits, and drag reordering",
     await nextTick();
     expect(editor.findAll(".strip")).toHaveLength(0);
     expect(editor.get(".empty").text()).toContain("将第一个组件拖到这里");
-    await insert("分隔带", 0);
-    expect(writes.get(stripDragType)).toBe("median");
-    await insert("正向汽车道", 1);
-    await insert("分隔带", 2);
+    await insert("分隔带");
+    await insert("正向汽车道");
+    await insert("分隔带");
     expect(latest().map((strip) => strip.kind)).toEqual([
       "median",
       "forward",
@@ -61,10 +73,8 @@ it("builds from empty with repeated dividers, width edits, and drag reordering",
     await editor.get("input").setValue("4.25");
     await editor.setProps({ strips: latest() });
     expect(latest()[2].width).toBe(4.25);
-    writes.clear();
-    await editor.findAll(".strip")[2].trigger("dragstart", { dataTransfer });
-    expect(writes.get(moveStripDragType)).toBe(latest()[2].id);
-    await editor.get(".gap").trigger("drop", { dataTransfer });
+    await editor.findAll(".strip")[2].trigger("pointerdown", point);
+    release(-10);
     expect(latest().map((strip) => strip.width)).toEqual([4.25, 2, 3.2]);
     await editor.setProps({ strips: latest() });
     i18n.global.locale.value = "en-US";
@@ -72,6 +82,7 @@ it("builds from empty with repeated dividers, width edits, and drag reordering",
     expect(editor.text()).toContain("Forward vehicle lane");
     expect(library.text()).toContain("Street trees");
   } finally {
+    document.elementFromPoint = originalHit;
     editor.unmount();
     library.unmount();
     i18n.global.locale.value = originalLocale;

@@ -34,6 +34,7 @@ import {
   type RoadSeries,
 } from "./roadSeries";
 
+const crossSection = ref<InstanceType<typeof RoadDraftSection>>();
 const props = defineProps<{
   project: string;
   manifest: Record<string, unknown>;
@@ -404,10 +405,17 @@ function lanes(card: RoadCard) {
           </div>
           <p v-if="issue(active)" role="status">{{ t(issue(active)!) }}</p>
           <RoadDraftSection
+            ref="crossSection"
             class="cross"
             :strips="section(active)"
             @update="change"
-          /><RoadStripLibrary class="strip-palette" @add="addStrip" />
+          /><RoadStripLibrary
+            class="strip-palette"
+            @add="addStrip"
+            @drag-strip="
+              (event, kind) => crossSection?.startDrag(event, { kind })
+            "
+          />
         </div>
         <div v-else class="grid">
           <article v-for="a in series.assets" :key="a.schema.identity">
@@ -653,7 +661,7 @@ small {
 .editor {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
+  height: 100%;
 }
 .strip-palette {
   display: grid;
@@ -674,7 +682,8 @@ small {
   font-weight: 600;
 }
 .viewport {
-  flex: 1;
+  height: auto;
+  flex: 1 0 250px;
   min-height: 250px;
 }
 .cross {

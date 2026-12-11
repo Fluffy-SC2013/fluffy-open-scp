@@ -35,6 +35,7 @@ import {
   type StripKind,
 } from "./roadDraft";
 
+const crossSection = ref<InstanceType<typeof RoadDraftSection>>();
 const props = defineProps<{
   project: string;
   manifest: Record<string, unknown>;
@@ -355,6 +356,7 @@ defineExpose({ save, buildIssue });
       </template>
       <template #lower>
         <RoadDraftSection
+            ref="crossSection"
           v-if="draft && baseRecipe"
           :strips="draft"
           :widths="widths"
@@ -439,7 +441,7 @@ defineExpose({ save, buildIssue });
               <RoadStripLibrary
                 v-if="baseRecipe"
                 :widths="widths"
-                @add="addStrip"
+                @add="addStrip" @drag-strip="(event, kind) => crossSection?.startDrag(event, { kind })"
               />
               <p
                 v-if="baseRecipe && draft.length && !nativeRecipe"

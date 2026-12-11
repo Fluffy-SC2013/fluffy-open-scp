@@ -93,13 +93,14 @@ watch(
       controls.target.copy(center);
       controls.maxDistance = span * 4;
       const draw = () => renderer.render(scene, camera);
-      const observer = new ResizeObserver(() => {
+      const resize = () => {
         if (!element.clientWidth || !element.clientHeight) return;
-        renderer.setSize(element.clientWidth, element.clientHeight);
+        renderer.setSize(element.clientWidth, element.clientHeight, false);
         camera.aspect = element.clientWidth / element.clientHeight;
         camera.updateProjectionMatrix();
         draw();
-      });
+      };
+      const observer = new ResizeObserver(resize);
       release = () => {
         observer.disconnect();
         controls.dispose();
@@ -113,6 +114,7 @@ watch(
         .copy(center)
         .addScaledVector(new THREE.Vector3(0.6, 0.9, 1), span);
       controls.update();
+      resize();
       controls.addEventListener("change", draw);
       unresolved.value = new Set(assets.unsupportedComponents).size;
       status.value = "ready";
@@ -172,6 +174,8 @@ watch(
   inset: 0;
 }
 .viewport :deep(canvas) {
+  width: 100%;
+  height: 100%;
   display: block;
 }
 .status {

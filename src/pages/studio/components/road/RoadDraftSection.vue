@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+import { computed, onBeforeUnmount, shallowRef } from "vue";
 import {
   ArrowUp,
   ArrowDown,
@@ -20,11 +20,8 @@ import { useI18n } from "vue-i18n";
 import {
   oppositeLane,
   insertStrip,
-  isStripKind,
   isValidStripWidth,
   moveStrip,
-  moveStripDragType,
-  stripDragType,
   type RoadStrip,
   type StripKind,
 } from "./roadDraft";
@@ -81,35 +78,74 @@ const total = computed(() =>
   Number(props.strips.reduce((sum, strip) => sum + strip.width, 0).toFixed(2)),
 );
 
-function dragOver(event: DragEvent, gap: number) {
-  const transfer = event.dataTransfer;
-  if (!transfer) return;
-  const moving = transfer.types.includes(moveStripDragType);
-  if (!moving && !transfer.types.includes(stripDragType)) return;
-  event.preventDefault();
-  transfer.dropEffect = moving ? "move" : "copy";
-  activeGap.value = gap;
-}
-
-function drop(event: DragEvent, gap: number) {
+const row = shallowRef<HTMLElement>();
+let listeners: AbortController | undefined;
+function finishDrag() {
+  listeners?.abort();
   activeGap.value = undefined;
-  const transfer = event.dataTransfer;
-  if (!transfer) return;
-  const id = transfer.getData(moveStripDragType);
-  const kind = transfer.getData(stripDragType);
-  if (id) emit("update", moveStrip(props.strips, id, gap));
-  else if (isStripKind(kind))
-    emit("update", insertStrip(props.strips, gap, kind, props.widths?.[kind]));
 }
-
-function drag(event: DragEvent, id: string) {
-  event.dataTransfer?.setData(moveStripDragType, id);
+onBeforeUnmount(finishDrag);
+function dropGap(x: number, y: number) {
+  const area = row.value;
+  if (!area || !area.contains(document.elementFromPoint(x, y))) return;
+  const cells = Array.from(area.querySelectorAll(".strip"));
+  const before = cells.findIndex((cell) => {
+    const rect = cell.getBoundingClientRect();
+    return x < rect.left + rect.width / 2;
+  });
+  return before < 0 ? cells.length : before;
 }
-
-function nearestGap(event: DragEvent, index: number) {
-  const frame = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  return event.clientX < frame.left + frame.width / 2 ? index : index + 1;
+function startDrag(
+  start: PointerEvent,
+  item: { kind: StripKind } | { id: string },
+) {
+  if (start.button !== 0 || !start.isPrimary) return;
+  finishDrag();
+  listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  let moved = false;
+  const update = (event: PointerEvent) => {
+    if (event.pointerId !== start.pointerId) return;
+    moved ||=
+      Math.hypot(
+        event.clientX - start.clientX,
+        event.clientY - start.clientY,
+      ) >= 4;
+    if (moved) activeGap.value = dropGap(event.clientX, event.clientY);
+  };
+  window.addEventListener("pointermove", update, options);
+  window.addEventListener(
+    "pointerup",
+    (event) => {
+      if (event.pointerId !== start.pointerId) return;
+      update(event);
+      const gap = activeGap.value;
+      finishDrag();
+      if (gap === undefined) return;
+      if ("kind" in item) {
+        emit(
+          "update",
+          insertStrip(props.strips, gap, item.kind, props.widths?.[item.kind]),
+        );
+      } else {
+        const index = props.strips.findIndex((strip) => strip.id === item.id);
+        if (index >= 0 && gap !== index && gap !== index + 1)
+          emit("update", moveStrip(props.strips, item.id, gap));
+      }
+    },
+    options,
+  );
+  window.addEventListener("pointercancel", finishDrag, options);
+  window.addEventListener("blur", finishDrag, options);
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape") finishDrag();
+    },
+    options,
+  );
 }
+defineExpose({ startDrag });
 
 function setWidth(event: Event, strip: RoadStrip) {
   const input = event.currentTarget as HTMLInputElement;
@@ -141,35 +177,23 @@ function setWidth(event: Event, strip: RoadStrip) {
     </header>
     <div
       v-if="!strips.length"
+      ref="row"
       class="empty"
       :class="{ active: activeGap === 0 }"
-      @dragover="dragOver($event, 0)"
-      @dragleave.self="activeGap = undefined"
-      @drop.prevent="drop($event, 0)"
     >
       {{ t("roadAsset.draft.empty") }}
     </div>
-    <div v-else class="strips" @dragend="activeGap = undefined">
+    <div v-else ref="row" class="strips">
       <template v-for="(strip, index) in strips" :key="strip.id">
-        <div
-          class="gap"
-          :class="{ active: activeGap === index }"
-          @dragover="dragOver($event, index)"
-          @dragleave="activeGap = undefined"
-          @drop.prevent="drop($event, index)"
-        />
+        <div class="gap" :class="{ active: activeGap === index }" />
         <button
           type="button"
           class="strip"
           :class="strip.kind"
           :aria-pressed="selected === strip.id"
           :style="{ '--weight': strip.width }"
-          draggable="true"
-          @dragstart="drag($event, strip.id)"
+          @pointerdown="startDrag($event, { id: strip.id })"
           @click="selected = strip.id"
-          @dragover="dragOver($event, nearestGap($event, index))"
-          @dragleave.self="activeGap = undefined"
-          @drop.prevent="drop($event, nearestGap($event, index))"
         >
           <span class="sample"
             ><component :is="icons[strip.kind]" aria-hidden="true"
@@ -180,13 +204,7 @@ function setWidth(event: Event, strip: RoadStrip) {
           }}</span>
         </button>
       </template>
-      <div
-        class="gap"
-        :class="{ active: activeGap === strips.length }"
-        @dragover="dragOver($event, strips.length)"
-        @dragleave="activeGap = undefined"
-        @drop.prevent="drop($event, strips.length)"
-      />
+      <div class="gap" :class="{ active: activeGap === strips.length }" />
     </div>
     <div
       v-if="current"
@@ -314,6 +332,8 @@ header > strong {
   padding: 0 0 var(--space-sm);
   background: var(--surface);
   color: var(--foreground);
+  touch-action: none;
+  user-select: none;
   cursor: grab;
   border: 1px solid var(--border);
   border-inline-end: 0;
