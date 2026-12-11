@@ -360,10 +360,8 @@ pub(crate) fn prepare_archive_graph(
                 let old = fs::read(&destination).map_err(error)?;
                 if old != bytes {
                     if member == crate::native_8k::DLL {
-                        match (digest(&old).as_str(), digest(&bytes).as_str()) {
-                            (crate::native_8k::SINGLE_MAP_SHA256, crate::native_8k::DLL_SHA256) => (),
-                            (crate::native_8k::DLL_SHA256, crate::native_8k::SINGLE_MAP_SHA256) => bytes = old.clone(),
-                            _ => return Err("Existing SimCity/d3d9.dll belongs to a different runtime".into()),
+                        if crate::native_8k::keep_existing_runtime(&digest(&old), &digest(&bytes))? {
+                            bytes = old.clone();
                         }
                     } else {
                         bytes = crate::native_8k::switch_config(&old, &bytes)?;

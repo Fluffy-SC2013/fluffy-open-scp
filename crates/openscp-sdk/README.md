@@ -213,3 +213,8 @@ through the optional `argscript` feature and the registry crate sc-argscript 0.1
 ## Native maps without executable dependencies
 
 OpenSCP SDK 0.3.5 / scmod-install 0.2.3 advertises bundled-runtime capability 1.1.0. Native map dimensions do not imply an EXE requirement. Data-only maps bundle their shared UI with `runtime: null`; installation neither reads nor generates an EXE. Explicit legacy executable-runtime declarations still receive their existing validation. Consumers such as Dawn must upgrade before accepting capability `>=1.1.0 <2.0.0`.
+
+## Native 8K R7 compatibility (0.3.9)
+
+Distribution uses scmod-install 0.2.7, accepting the pinned R7 runtime while
+retaining R5/R6 archives. Runtime upgrades never downgrade a newer trusted DLL.

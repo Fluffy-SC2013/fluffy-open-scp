@@ -190,3 +190,10 @@ keeps R6 when adding an older map. Unknown DLLs and unrelated configuration
 are never replaced. The installer merges city cards into both UI scripts,
 including installations with the OpenSCP picture filter or legacy launcher.
 Hosts own uninstall and must not delete a shared runtime on removal of one map.
+
+## Native 8K R7 compatibility (SDK 0.3.9)
+
+scmod-install 0.2.7 accepts `openscp.native-8k/2026-12-11-r7` only with
+DLL SHA-256 `7a2ae9ba8bf00904e1f0827b915114887aba535afd55cf75be02ee067e3bdc9a`.
+R5/R6 archives remain supported. Installing R7 upgrades trusted older runtimes;
+installing older maps preserves R7. Unknown runtimes remain conflicts.
