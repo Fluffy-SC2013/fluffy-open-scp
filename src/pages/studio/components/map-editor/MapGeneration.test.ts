@@ -229,23 +229,67 @@ describe("map generation authoring", () => {
       i18n.global.locale.value = "zh-CN";
     }
   });
-});
+  it("preserves old documents until native conversion is requested and updates translations", async () => {
+    const draft = baseline();
+    draft.generation.mode = "grayscale";
+    draft.generation.asset = "height.png";
+    const wrapper = mount(MapGenerationPanel,{props:{modelValue:draft,
+      "onUpdate:modelValue": (value:MapDraft) => {void wrapper.setProps({modelValue:value});}},
+      global:{plugins:[i18n]}});
+    try {
+      expect(wrapper.props("modelValue").generation.nativeHeights).toBeUndefined();
+      expect(wrapper.findAll("input").some(node=>node.attributes("aria-label")?.includes("黑色"))).toBe(false);
+      const convert=wrapper.findAll("button").find(node=>node.text()==="按游戏规则重新计算高程")!;
+      await convert.trigger("click");
+      expect(wrapper.props("modelValue").generation.nativeHeights).toBe(true);
+      expect(wrapper.props("modelValue").generation.amplitude).toBe(24);
+      i18n.global.locale.value="en-US"; await nextTick();
+      expect(wrapper.text()).toContain("Elevation follows the native game rule");
+    } finally {wrapper.unmount();i18n.global.locale.value="zh-CN";}
+  });
 
-it("preserves old documents until native conversion is requested and updates translations", async () => {
-  const draft = baseline();
-  draft.generation.mode = "grayscale";
-  draft.generation.asset = "height.png";
-  const wrapper = mount(MapGenerationPanel,{props:{modelValue:draft,
-    "onUpdate:modelValue": (value:MapDraft) => {void wrapper.setProps({modelValue:value});}},
-    global:{plugins:[i18n]}});
-  try {
-    expect(wrapper.props("modelValue").generation.nativeHeights).toBeUndefined();
-    expect(wrapper.findAll("input").some(node=>node.attributes("aria-label")?.includes("黑色"))).toBe(false);
-    const convert=wrapper.findAll("button").find(node=>node.text()==="按游戏规则重新计算高程")!;
-    await convert.trigger("click");
-    expect(wrapper.props("modelValue").generation.nativeHeights).toBe(true);
-    expect(wrapper.props("modelValue").generation.amplitude).toBe(24);
-    i18n.global.locale.value="en-US"; await nextTick();
-    expect(wrapper.text()).toContain("Elevation follows the native game rule");
-  } finally {wrapper.unmount();i18n.global.locale.value="zh-CN";}
+  it("supports World Machine erosion terrain modes and geomorphology resource presets", async () => {
+    const draft = ref(baseline());
+    const terrainWrapper = mount(
+      defineComponent({
+        components: { MapGenerationPanel },
+        setup: () => ({ draft }),
+        template: '<MapGenerationPanel v-model="draft" />',
+      }),
+      { global: { plugins: [i18n] } },
+    );
+    const resourceWrapper = mount(
+      defineComponent({
+        components: { MapResourceLayers },
+        setup: () => ({ draft }),
+        template: '<MapResourceLayers v-model="draft" />',
+      }),
+      { global: { plugins: [i18n] } },
+    );
+    try {
+      terrainWrapper
+        .findAllComponents(FSelect)[1]!
+        .vm.$emit("update:modelValue", "coastal_eroded");
+      await flushPromises();
+      expect(draft.value.generation.mode).toBe("noise");
+      expect(draft.value.generation.noise?.algorithm).toBe("coastal_eroded");
+      expect(terrainWrapper.findAll(".noise-parameters input").length).toBe(5);
+
+      await resourceWrapper
+        .findAll(".add-layer button")
+        .find((button) => button.text() === "应用地貌联动预设")!
+        .trigger("click");
+      expect(draft.value.resourceLayers?.map((l) => [l.kind, l.terrainMask])).toEqual([
+        ["waterTable", "alluvial"],
+        ["soil", "alluvial"],
+        ["forest", "humid_slope"],
+        ["coal", "convex_ridge"],
+        ["ore", "convex_ridge"],
+        ["oil", "sedimentary_basin"],
+      ]);
+    } finally {
+      terrainWrapper.unmount();
+      resourceWrapper.unmount();
+    }
+  });
 });

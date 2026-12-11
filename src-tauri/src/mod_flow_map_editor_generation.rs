@@ -1,8 +1,12 @@
 //! Generator layers run on the final terrain, before local resource strokes.
-use sc_map::procedural::{NoiseSettings, field};
+use sc_map::procedural::{NoiseSettings, TERRAIN_MASKS, TerrainMasks, field};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+fn is_unrestricted_mask(mask: &str) -> bool {
+    mask.is_empty() || mask == "none"
+}
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -16,6 +20,8 @@ pub struct ResourceLayer {
     pub coverage: f64,
     pub density: f64,
     pub blend: String,
+    #[serde(default, skip_serializing_if = "is_unrestricted_mask")]
+    pub terrain_mask: String,
 }
 pub(super) fn validate(layers: &[ResourceLayer]) -> Result<(), String> {
     if layers.len() > 16 {
@@ -26,6 +32,8 @@ pub(super) fn validate(layers: &[ResourceLayer]) -> Result<(), String> {
         layer.noise.validate()?;
         if layer.id.is_empty()
             || !ids.insert(&layer.id)
+            || (!layer.terrain_mask.is_empty()
+                && !TERRAIN_MASKS.contains(&layer.terrain_mask.as_str()))
             || ![
                 "forest",
                 "soil",
@@ -78,23 +86,41 @@ pub(super) fn terrain_preview(terrain: &sc_map::terrain::Terrain) -> Result<Valu
 pub(super) fn apply(
     layers: &[ResourceLayer],
     terrain: &sc_map::terrain::Terrain,
+    raw_per_meter: f64,
     maps: &mut BTreeMap<&str, Vec<i32>>,
 ) -> Result<Vec<Value>, String> {
     validate(layers)?;
+    let masks = layers
+        .iter()
+        .any(|l| l.enabled && !is_unrestricted_mask(&l.terrain_mask))
+        .then(|| TerrainMasks::analyze(terrain, raw_per_meter));
     let mut previews = vec![];
     for layer in layers.iter().filter(|l| l.enabled) {
-        let noise = field(&layer.noise, layer.seed, layer.frequency, terrain.side)?;
+        let mut noise = field(&layer.noise, layer.seed, layer.frequency, terrain.side)?;
+        let coupled = !is_unrestricted_mask(&layer.terrain_mask);
         let values = maps
             .get_mut(layer.kind.as_str())
             .ok_or("mapEditor.invalidGenerator")?;
         let mut generated = vec![0.; noise.len()];
         let mut occupied = 0usize;
         for i in 0..noise.len() {
-            // Terrain and water never decide where a resource may exist.
-            let amount = if layer.coverage <= 0. {
+            let mask_w = if coupled {
+                let w = masks
+                    .as_ref()
+                    .map_or(1.0, |m| m.weight(&layer.terrain_mask, i));
+                noise[i] = (noise[i] * (0.30 + 0.70 * w) * (w > 0.01) as u8 as f64).clamp(0., 1.);
+                w
+            } else {
+                1.0
+            };
+            // Unrestricted layers ignore terrain and water; terrain-masked layers follow
+            // World Machine height/slope/convexity selectors.
+            let amount = if layer.coverage <= 0. || mask_w <= 0. {
                 0.
             } else {
-                ((noise[i] - (1. - layer.coverage)) / layer.coverage).clamp(0., 1.) * layer.density
+                ((noise[i] - (1. - layer.coverage)) / layer.coverage).clamp(0., 1.)
+                    * layer.density
+                    * mask_w
             };
             let value = (amount * 65534.).round() as i32;
             if value > 0 {
@@ -127,6 +153,7 @@ mod tests {
             coverage: 1.,
             density: 1.,
             blend: "replace".into(),
+            terrain_mask: String::new(),
         }
     }
     #[test]
@@ -147,22 +174,24 @@ mod tests {
         let mut wet_maps = BTreeMap::from([("forest", vec![0; 4])]);
         let mut dry_maps = BTreeMap::from([("forest", vec![0; 4])]);
         let first = layer();
-        let wet = apply(&[first.clone()], &drowned, &mut wet_maps).unwrap();
-        let dry_run = apply(&[first.clone()], &dry, &mut dry_maps).unwrap();
+        let wet = apply(&[first.clone()], &drowned, 32., &mut wet_maps).unwrap();
+        let dry_run = apply(&[first.clone()], &dry, 32., &mut dry_maps).unwrap();
         assert_eq!(wet_maps, dry_maps);
         assert_eq!(wet[0]["resultPng"], dry_run[0]["resultPng"]);
         assert!(!wet[0]["noisePng"].as_str().unwrap().is_empty());
+        // Default unrestricted layers omit `terrainMask` in saved JSON.
+        assert!(serde_json::to_value(&first).unwrap().get("terrainMask").is_none());
         // Blending still follows the layer order.
         let before = wet_maps["forest"].clone();
         let mut second = layer();
         second.id = "forest-2".into();
         second.blend = "add".into();
-        apply(&[second.clone()], &drowned, &mut wet_maps).unwrap();
+        apply(&[second.clone()], &drowned, 32., &mut wet_maps).unwrap();
         assert!(wet_maps["forest"][2] > before[2]);
         second.enabled = false;
         let before = wet_maps.clone();
         assert!(
-            apply(&[second.clone()], &drowned, &mut wet_maps)
+            apply(&[second.clone()], &drowned, 32., &mut wet_maps)
                 .unwrap()
                 .is_empty()
         );
@@ -170,6 +199,49 @@ mod tests {
         second.kind = "windSpeed".into();
         assert!(validate(&[second]).is_err());
         assert!(validate(&[first.clone(), first]).is_err());
+    }
+
+    #[test]
+    fn terrain_masked_layers_couple_to_convex_ridges_valleys_and_shoreline() {
+        let side = 32usize;
+        let mut heights = vec![0u16; side * side];
+        for y in 0..side {
+            for x in 0..side {
+                let z = if x < 8 {
+                    -890.0 // underwater
+                } else if (15..=17).contains(&x) {
+                    -790.0 - (x as f64 - 16.0).abs() * 20.0 // sharp convex ridge
+                } else {
+                    -850.0 // flat lowland valley
+                };
+                heights[y * side + x] = ((z + 1024.0) * 32.0).round() as u16;
+            }
+        }
+        let terrain = sc_map::terrain::Terrain {
+            side,
+            side_meters: 2048.0,
+            sea_level: -870.0,
+            heights,
+        };
+        let mut ore_layer = layer();
+        ore_layer.id = "ore-ridge".into();
+        ore_layer.kind = "ore".into();
+        ore_layer.terrain_mask = "convex_ridge".into();
+        let mut water_layer = layer();
+        water_layer.id = "water-valley".into();
+        water_layer.kind = "waterTable".into();
+        water_layer.terrain_mask = "alluvial".into();
+        let mut maps = BTreeMap::from([
+            ("ore", vec![0; side * side]),
+            ("waterTable", vec![0; side * side]),
+        ]);
+        apply(&[ore_layer, water_layer], &terrain, 32.0, &mut maps).unwrap();
+        // Underwater gets neither terrestrial ridge ore nor alluvial groundwater.
+        assert_eq!(maps["ore"][16 * side + 2], 0);
+        assert_eq!(maps["waterTable"][16 * side + 2], 0);
+        // Convex ridge gets rich ore while lowland plain gets groundwater.
+        assert!(maps["ore"][16 * side + 16] > maps["ore"][16 * side + 26] + 15000);
+        assert!(maps["waterTable"][16 * side + 26] > maps["waterTable"][16 * side + 16] + 10000);
     }
 }
 

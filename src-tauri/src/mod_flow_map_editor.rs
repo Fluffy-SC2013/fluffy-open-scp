@@ -705,7 +705,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
             .collect();
         (d.routes.clone(), spans_json)
     };
-    let resource_previews=super::map_editor_generation::apply(&d.resource_layers,&terrain,&mut maps)?;
+    let resource_previews=super::map_editor_generation::apply(&d.resource_layers,&terrain,super::map_editor_terrain::raw_per_meter(&d),&mut maps)?;
     for s in d.strokes.iter().filter(|s| !["raise","lower","level","wind","flatten"].contains(&s.kind.as_str())) {
             let half = d.side_meters / 2.;
             let edits = sc_properties::region_state::edit::round_stamp(
@@ -1006,7 +1006,7 @@ mod tests {
         let root=project();let initial=open(&root).unwrap();let mut draft=defaults(523);
         draft.generation.mode="noise".into();draft.generation.noise=Some(sc_map::procedural::NoiseSettings::default());
         draft.resource_layers.push(super::super::map_editor_generation::ResourceLayer {
-            id:"coal-1".into(),kind:"coal".into(),enabled:true,seed:54,frequency:6.,noise:sc_map::procedural::NoiseSettings::default(),coverage:1.,density:0.2,blend:"replace".into()
+            id:"coal-1".into(),kind:"coal".into(),enabled:true,seed:54,frequency:6.,noise:sc_map::procedural::NoiseSettings::default(),coverage:1.,density:0.2,blend:"replace".into(),terrain_mask:String::new()
         });
         draft.strokes.push(Stroke{kind:"coal".into(),x:0.,y:0.,radius:256.,strength:54321.,points:None});
         let saved=save(&root,&json!({"revision":initial["revision"],"draft":draft,"recipe":initial["recipe"]})).unwrap();
