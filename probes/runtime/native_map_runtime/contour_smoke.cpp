@@ -30,7 +30,10 @@ int main() {
         std::vector<DWORD> before(lengths[0]), after(lengths[1]);
         for (auto* v : {&before, &after})
             if (fread(v->data(), sizeof(DWORD), v->size(), stdin) != v->size()) return 4;
-        DWORD scratch[256];
+        DWORD scratch[contour::SHADER_WORDS];
+        if (after.size() > contour::SHADER_WORDS ||
+            !contour::rewrite(before.data(), scratch) ||
+            memcmp(scratch, after.data(), after.size() * sizeof(DWORD)) != 0) return 14;
         if (contour::rewrite(after.data(), scratch)) return 5;
         IDirect3DPixelShader9* shader = nullptr;
         if (FAILED(device->CreatePixelShader(before.data(), &shader))) return 6;

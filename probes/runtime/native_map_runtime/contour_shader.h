@@ -46,9 +46,14 @@ static constexpr Word STAMP_PS[] = {
     0x80550000, 0x80ff0000, 0x04000004, 0x80010800, 0x80000001, 0xa0000001, 0xa0550001, 0x02000001,
     0x800e0800, 0xa0ff0003, 0x0000ffff,
 };
-static_assert(sizeof(STAMP_PS) / sizeof(Word) == 228 && sizeof(STAMP_PS) / sizeof(Word) < 256);
+// The longest retail contour body is 850 words including END. Its rewrite
+// adds the version, six constant words and 12 extra UV/clip words.
+inline constexpr unsigned MAX_CONTOUR_WORDS = 850;
+inline constexpr unsigned SHADER_WORDS = 896;
+static_assert(SHADER_WORDS >= MAX_CONTOUR_WORDS + 19);
+static_assert(sizeof(STAMP_PS) / sizeof(Word) == 228 && sizeof(STAMP_PS) / sizeof(Word) < SHADER_WORDS);
 
-inline bool rewrite(const Word* code, Word (&out)[256]) {
+inline bool rewrite(const Word* code, Word (&out)[SHADER_WORDS]) {
     if (!code || *code != 0xffff0300) return false;
     const Word* start = code + 1;
     while ((*start & 65535) == 65534) {
@@ -61,7 +66,7 @@ inline bool rewrite(const Word* code, Word (&out)[256]) {
         const auto length = (*end >> 24) & 15;
         const bool zeroOperand = opcode == 0 || opcode == 0x1c || opcode == 0x1d ||
                                  opcode == 0x27 || opcode == 0x2a || opcode == 0x2b || opcode == 0x2c;
-        if ((!length && !zeroOperand) || end - start + length >= 850) return false;
+        if ((!length && !zeroOperand) || end - start + length >= MAX_CONTOUR_WORDS) return false;
         end += length + 1;
     }
     ++end;
@@ -73,7 +78,6 @@ inline bool rewrite(const Word* code, Word (&out)[256]) {
         memcpy(out, STAMP_PS, sizeof(STAMP_PS));
         return true;
     }
-    if (end - start >= 210) return false;
     switch (hash) {
     case 0xf18fc733fef75a01ull: case 0xde50c47467dea56aull:
     case 0xad0fe062c26033f9ull: case 0xd1ad186445868b6aull:

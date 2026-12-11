@@ -43,7 +43,7 @@ struct Variant {
     IDirect3DPixelShader9* key;
     IDirect3DDevice9* device;
     IDirect3DPixelShader9* compiled;
-    DWORD code[256];
+    DWORD code[SHADER_WORDS];
 };
 static Variant variants[64];
 
@@ -144,7 +144,7 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
     const HRESULT hr = originalShader(device, code, result);
     if (FAILED(hr) || !result || !*result) return hr;
     bind(*result, 2, releaseShader, originalShaderRelease);
-    DWORD candidate[256] = {};
+    DWORD candidate[SHADER_WORDS] = {};
     bool changed = false;
     __try { changed = rewrite(code, candidate); }
     __except(EXCEPTION_EXECUTE_HANDLER) { changed = false; }
@@ -154,7 +154,7 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
 
 // GetFunction reports original bytecode, sometimes with debug comments stripped.
 // Query its length first, since the retail and rewritten buffers differ in size.
-static bool recover(IDirect3DPixelShader9* shader, DWORD (&code)[256]) {
+static bool recover(IDirect3DPixelShader9* shader, DWORD (&code)[SHADER_WORDS]) {
     bind(shader, 2, releaseShader, originalShaderRelease);
     UINT bytes = 0;
     if (FAILED(shader->GetFunction(nullptr, &bytes)) || bytes == 0 ||
@@ -190,7 +190,7 @@ static void checkBinding(IDirect3DDevice9* device, IDirect3DPixelShader9* correc
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
     if (!shader || !authoredMapActive()) return originalSet(device, shader);
     IDirect3DPixelShader9* cached = nullptr;
-    DWORD code[256];
+    DWORD code[SHADER_WORDS];
     bool found = false;
     AcquireSRWLockShared(&variantLock);
     const auto& set = unrelated[bucket(shader)];
