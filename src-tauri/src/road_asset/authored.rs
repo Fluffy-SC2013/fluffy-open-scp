@@ -67,16 +67,34 @@ pub(super) fn plan(section: &[Strip], recipe: Recipe) -> Result<Layout, String> 
         .iter()
         .take_while(|s| s.kind == section[right].kind)
         .count();
-    let lane_width = section[first].width;
+    let lanes = &section[first..first + left_count];
+    // The native vehicle handler stores one pitch per lane group. The mesh
+    // keeps each authored band's width independently.
+    let lane_width = if one_way {
+        lanes.iter().map(|s| s.width).sum::<f64>() / left_count as f64
+    } else {
+        section[first].width
+    };
+    if one_way {
+        let mut left = 0.0;
+        for (i, strip) in lanes.iter().enumerate() {
+            let center = (i as f64 + 0.5) * lane_width;
+            if center <= left || center >= left + strip.width {
+                return Err(unsupported.into());
+            }
+            left += strip.width;
+        }
+    }
     if (!one_way && (left_count != right_count || left_count > 3))
         || (one_way && left_count > 4)
         || section[right + right_count..]
             .iter()
             .any(|strip| lane(strip.kind))
-        || section
-            .iter()
-            .filter(|strip| lane(strip.kind))
-            .any(|strip| (strip.width - lane_width).abs() > 1e-8)
+        || (!one_way
+            && section
+                .iter()
+                .filter(|strip| lane(strip.kind))
+                .any(|strip| (strip.width - lane_width).abs() > 1e-8))
     {
         return Err(unsupported.into());
     }

@@ -14,7 +14,7 @@ export const roadAssetEn = {
     pedestrianDraft:
       "This cross-section can be saved. Packaging currently requires vehicle lanes.",
     directionDraft:
-      "For a one-way build, use one to four equal-width lanes pointing along the drawing direction.",
+      "For a one-way build, use one to four contiguous lanes pointing along the drawing direction.",
     unbalancedDraft:
       "For a two-way build, use the same number of vehicle lanes in each direction.",
     name: "Mod name",
@@ -171,9 +171,9 @@ export const roadAssetEn = {
     remove: "Remove component",
     emptyBuild: "Add road components before building a package.",
     unsupported:
-      "This layout cannot be packed. Custom ground roads need one sidewalk on each outer edge and two contiguous, opposing sets of one to three equal-width car lanes. Custom tram layouts are not supported yet.",
+      "This layout cannot be packed. Custom ground roads need one sidewalk on each outer edge and contiguous car lanes. Use one to four forward lanes with each evenly spaced traffic center inside its lane, or two equal, opposing groups of one to three equal-width lanes. Custom tram layouts are not supported yet.",
     authoredBuildHint:
-      "You can build custom ground roads with two opposing groups of equal-width car lanes and sidewalks on both edges.",
+      "Place sidewalks on both edges and use contiguous one-way lanes or two matching groups of opposing lanes.",
   },
   dropRecipe: "Choose or drop a recipe",
   components: {
@@ -233,7 +233,7 @@ export const roadAssetZh = {
   },
   series: {
     pedestrianDraft: "可保存此断面。当前打包需要机动车道。",
-    directionDraft: "要打包单行道，请将一至四条等宽车道全部设为沿绘制方向。",
+    directionDraft: "要打包单行道，请将一至四条连续车道全部设为沿绘制方向。",
     unbalancedDraft: "要打包双向道路，请让两个方向的车道数量相等。",
     name: "模组名称",
     disabled: "请在项目发布设置中启用 SCMod 后打包。",
@@ -377,9 +377,9 @@ export const roadAssetZh = {
     remove: "移除组件",
     emptyBuild: "请先添加道路组件，再构建资源包。",
     unsupported:
-      "此断面无法打包。自定义地面道路需在两侧最外缘各放一条人行道，车道分为两组连续的反向车流，每组 1 至 3 条且全部等宽。自定义电车断面暂未支持。",
+      "此断面无法打包。自定义地面道路需在两侧最外缘各放一条人行道，单向可放 1 至 4 条连续正向车道，均匀间隔的行车中心须落在各自车道内；双向需两组反向车流，每组 1 至 3 条，数量相同且等宽。自定义电车断面暂未支持。",
     authoredBuildHint:
-      "支持构建两侧有人行道、车道分为两组等宽反向车流的自定义地面道路。",
+      "两侧外缘放置人行道，中间可配置连续的单向车道或两组等宽的双向车道。",
   },
   dropRecipe: "选择配方或将配方拖到此处",
   components: {

@@ -424,6 +424,7 @@ mod tests {
         .unwrap();
         assert!(release.is_some());
         for (i, row) in doc["assets"].as_array_mut().unwrap().iter_mut().enumerate() {
+            row["schema"]["section"][3]["width"] = json!(4.5);
             row["schema"]["structures"] =
                 json!({"enabled":i != 0,"bridge":i == 1,"tunnel":true,"bridgeSnap":true});
         }
@@ -432,6 +433,23 @@ mod tests {
         for d in 0..3 {
             let id = 0xAFDE_0010 + d;
             let ground = property(&configured, property_id(SIM, id)).unwrap();
+            let layout = property(&configured, property_id(0x48E0_C400, id)).unwrap();
+            assert!(
+                layout
+                    .get(0x0BD8_1A2F)
+                    .unwrap()
+                    .array()
+                    .unwrap()
+                    .contains(&Value::Float(3.525))
+            );
+            assert!(
+                layout
+                    .get(0x0BD8_1A31)
+                    .unwrap()
+                    .array()
+                    .unwrap()
+                    .contains(&Value::Float(-7.05))
+            );
             for (field, mode, enabled) in [(BRIDGE, 1, d == 1), (TUNNEL, 2, d != 0)] {
                 assert_eq!(ref_id(&ground, field), enabled.then(|| variant(id, mode)));
                 assert_eq!(
