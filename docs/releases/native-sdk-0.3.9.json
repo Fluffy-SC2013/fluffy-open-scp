@@ -1,0 +1,44 @@
+{
+  "sdk_version": "0.3.9",
+  "published_on": "2026-12-11",
+  "timezone": "Asia/Hong_Kong",
+  "registry": "crates.io",
+  "source_commit": "e98825f5235ec37d8c0bcced495cabd8fec7de56",
+  "tag": "sdk-v0.3.9",
+  "release_url": "https://github.com/Fluffy-SC2013/fluffy-open-scp/releases/tag/sdk-v0.3.9",
+  "packages": [
+    {
+      "name": "scmod-install",
+      "version": "0.2.7",
+      "sha256": "2c808ec2ccf0f6eee3ad2ade211002da44ada1a98813091b43d53e476c449984",
+      "source_commit": "e98825f5235ec37d8c0bcced495cabd8fec7de56"
+    },
+    {
+      "name": "openscp-sdk",
+      "version": "0.3.9",
+      "sha256": "075b288ba080396dcef1f9fa533af223288672beba3a3c281be1566b5c61c625",
+      "source_commit": "e98825f5235ec37d8c0bcced495cabd8fec7de56"
+    }
+  ],
+  "changes": [
+    "Accept native 8K r7 contract only with its pinned runtime SHA-256",
+    "Retain r5/r6 validation and preserve the newest trusted shared runtime when installing maps in any order",
+    "Reject unknown contracts, cross-version hashes and unknown runtime replacements"
+  ],
+  "checks": {
+    "local_sdk_contract_script": "passed",
+    "installer_unit_tests": 10,
+    "github_actions": {
+      "run_id": 48791381297,
+      "head_sha": "e98825f5235ec37d8c0bcced495cabd8fec7de56",
+      "url": "https://github.com/Fluffy-SC2013/fluffy-open-scp/actions/runs/48791381297",
+      "windows": "success",
+      "linux": "success",
+      "i686": "passed"
+    },
+    "registry_archive_checksums_and_vcs_source": "verified"
+  },
+  "limitations": [
+    "No live game deployment or in-game acceptance performed."
+  ]
+}
