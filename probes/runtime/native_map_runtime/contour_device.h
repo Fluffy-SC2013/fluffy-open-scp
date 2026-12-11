@@ -9,8 +9,13 @@ namespace contour {
 using CreateShader = HRESULT (WINAPI*)(IDirect3DDevice9*, const DWORD*, IDirect3DPixelShader9**);
 using CreateDevice = HRESULT (WINAPI*)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD,
                                       D3DPRESENT_PARAMETERS*, IDirect3DDevice9**);
+using SetShader = HRESULT (WINAPI*)(IDirect3DDevice9*, IDirect3DPixelShader9*);
+using ReleaseShader = ULONG (WINAPI*)(IDirect3DPixelShader9*);
+
 static CreateShader originalShader;
 static CreateDevice originalDevice;
+static SetShader originalSet;
+static ReleaseShader originalShaderRelease;
 
 // Only install once for a shared system vtable. Leave foreign implementations alone.
 template<class Fn>
@@ -30,42 +35,116 @@ void bind(void* object, unsigned index, Fn replacement, Fn& original) {
     ReleaseSRWLockExclusive(&lock);
 }
 
-using SetShader = HRESULT (WINAPI*)(IDirect3DDevice9*, IDirect3DPixelShader9*);
-static SetShader originalSet;
-
 // D3D caches shaders across cities. Always return the unmodified shader to the
-// game. Remember executable code only, never retain a COM reference to a device.
+// game, cache the compiled 8K twin lazily per (device, shader) so TileCache
+// terrain updates during road dragging never re-run CreatePixelShader, and
+// release the twin immediately when the game's pixel shader reaches refcount 0.
 struct Variant {
     IDirect3DPixelShader9* key;
-    DWORD code[896];
+    IDirect3DDevice9* device;
+    IDirect3DPixelShader9* compiled;
+    DWORD code[256];
 };
 static Variant variants[64];
-// Avoid fetching bytecode on every bind of a known unrelated shader.
-static IDirect3DPixelShader9* unrelated[4096];
+
+// 4-way set-associative negative cache (16,384 slots) prevents hash-collision
+// GetFunction/HeapAlloc thrashing across the ~1,500 shaders in 0x40212004.
+static constexpr unsigned UNRELATED_SETS = 4096;
+static constexpr unsigned UNRELATED_WAYS = 4;
+static IDirect3DPixelShader9* unrelated[UNRELATED_SETS][UNRELATED_WAYS];
+static unsigned char unrelatedHand[UNRELATED_SETS];
 static unsigned bucket(IDirect3DPixelShader9* shader) {
-    return (reinterpret_cast<uintptr_t>(shader) >> 5) % 4096;
+    uintptr_t v = reinterpret_cast<uintptr_t>(shader);
+    v ^= v >> 16;
+    return static_cast<unsigned>((v >> 4) & (UNRELATED_SETS - 1));
 }
 static SRWLOCK variantLock = SRWLOCK_INIT;
 static unsigned nextVariant;
 
-static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate) {
+static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
+    const ULONG remaining = originalShaderRelease(shader);
+    if (remaining != 0 || !shader) return remaining;
+    IDirect3DPixelShader9* toRelease[64] = {};
+    unsigned relCount = 0;
     AcquireSRWLockExclusive(&variantLock);
-    // A new COM object can reuse an address from a released shader.
-    for (auto& v : variants) if (v.key == shader) v.key = nullptr;
-    unrelated[bucket(shader)] = candidate ? nullptr : shader;
-    if (candidate) {
-        auto& v = variants[nextVariant++ % 64];
-        v.key = shader;
-        memcpy(v.code, candidate, sizeof(v.code));
+    for (auto& slot : unrelated[bucket(shader)]) if (slot == shader) slot = nullptr;
+    for (auto& v : variants) if (v.key == shader) {
+        v.key = nullptr;
+        v.device = nullptr;
+        if (v.compiled) {
+            toRelease[relCount++] = v.compiled;
+            v.compiled = nullptr;
+        }
     }
     ReleaseSRWLockExclusive(&variantLock);
+    for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
+    return 0;
+}
+
+static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate) {
+    IDirect3DPixelShader9* toRelease[65] = {};
+    unsigned relCount = 0;
+    AcquireSRWLockExclusive(&variantLock);
+    // A new COM object can reuse an address from a released shader.
+    for (auto& v : variants) if (v.key == shader) {
+        v.key = nullptr;
+        v.device = nullptr;
+        if (v.compiled) {
+            toRelease[relCount++] = v.compiled;
+            v.compiled = nullptr;
+        }
+    }
+    const unsigned b = bucket(shader);
+    auto& set = unrelated[b];
+    for (auto& slot : set) if (slot == shader) slot = nullptr;
+    if (candidate) {
+        auto& v = variants[nextVariant++ % 64];
+        if (v.compiled) {
+            toRelease[relCount++] = v.compiled;
+            v.compiled = nullptr;
+        }
+        v.key = shader;
+        v.device = nullptr;
+        memcpy(v.code, candidate, sizeof(v.code));
+    } else {
+        bool placed = false;
+        for (auto& slot : set) if (!slot) {
+            slot = shader;
+            placed = true;
+            break;
+        }
+        if (!placed) {
+            const unsigned way = unrelatedHand[b]++ & (UNRELATED_WAYS - 1);
+            set[way] = shader;
+        }
+    }
+    ReleaseSRWLockExclusive(&variantLock);
+    for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
+}
+
+inline void evictCreationCache() {
+    IDirect3DPixelShader9* toRelease[64] = {};
+    unsigned relCount = 0;
+    AcquireSRWLockExclusive(&variantLock);
+    for (auto& v : variants) {
+        v.key = nullptr;
+        v.device = nullptr;
+        if (v.compiled) {
+            toRelease[relCount++] = v.compiled;
+            v.compiled = nullptr;
+        }
+    }
+    memset(unrelated, 0, sizeof(unrelated));
+    ReleaseSRWLockExclusive(&variantLock);
+    for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
 }
 
 static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                                    IDirect3DPixelShader9** result) {
     const HRESULT hr = originalShader(device, code, result);
     if (FAILED(hr) || !result || !*result) return hr;
-    DWORD candidate[896] = {};
+    bind(*result, 2, releaseShader, originalShaderRelease);
+    DWORD candidate[256] = {};
     bool changed = false;
     __try { changed = rewrite(code, candidate); }
     __except(EXCEPTION_EXECUTE_HANDLER) { changed = false; }
@@ -75,26 +154,31 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
 
 // GetFunction reports original bytecode, sometimes with debug comments stripped.
 // Query its length first, since the retail and rewritten buffers differ in size.
-static bool recover(IDirect3DPixelShader9* shader, DWORD (&code)[896]) {
+static bool recover(IDirect3DPixelShader9* shader, DWORD (&code)[256]) {
+    bind(shader, 2, releaseShader, originalShaderRelease);
     UINT bytes = 0;
-    if (FAILED(shader->GetFunction(nullptr,&bytes)) || bytes < 64 ||
+    if (FAILED(shader->GetFunction(nullptr, &bytes)) || bytes == 0 ||
         bytes > 262144 || bytes % sizeof(DWORD)) return false;
-    auto raw = static_cast<DWORD*>(HeapAlloc(GetProcessHeap(),0,bytes));
+    if (bytes < 64) {
+        remember(shader, nullptr);
+        return false;
+    }
+    auto raw = static_cast<DWORD*>(HeapAlloc(GetProcessHeap(), 0, bytes));
     if (!raw) return false;
     bool matched = false;
-    if (SUCCEEDED(shader->GetFunction(raw,&bytes))) {
-        __try { matched = rewrite(raw,code); }
+    if (SUCCEEDED(shader->GetFunction(raw, &bytes))) {
+        __try { matched = rewrite(raw, code); }
         __except(EXCEPTION_EXECUTE_HANDLER) { matched = false; }
     }
-    HeapFree(GetProcessHeap(),0,raw);
-    if (matched) remember(shader,code);
+    HeapFree(GetProcessHeap(), 0, raw);
+    remember(shader, matched ? code : nullptr);
     return matched;
 }
 
 static void checkBinding(IDirect3DDevice9* device, IDirect3DPixelShader9* corrected, bool recovered) {
     static volatile LONG reported;
     const LONG bit = recovered ? 2 : 1;
-    if (InterlockedOr(&reported, bit) & bit) return;
+    if ((reported & bit) || (InterlockedOr(&reported, bit) & bit)) return;
     IDirect3DPixelShader9* bound = nullptr;
     const HRESULT hr = device->GetPixelShader(&bound);
     if (FAILED(hr) || bound != corrected) mapDiagnostic("contour: binding readback failed");
@@ -105,28 +189,52 @@ static void checkBinding(IDirect3DDevice9* device, IDirect3DPixelShader9* correc
 
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
     if (!shader || !authoredMapActive()) return originalSet(device, shader);
-    DWORD code[896];
+    IDirect3DPixelShader9* cached = nullptr;
+    DWORD code[256];
     bool found = false;
     AcquireSRWLockShared(&variantLock);
-    if (unrelated[bucket(shader)] == shader) {
+    const auto& set = unrelated[bucket(shader)];
+    if (set[0] == shader || set[1] == shader || set[2] == shader || set[3] == shader) {
         ReleaseSRWLockShared(&variantLock);
         return originalSet(device, shader);
     }
     for (auto& v : variants) if (v.key == shader) {
-        memcpy(code, v.code, sizeof(code));
+        if (v.device == device && v.compiled) {
+            cached = v.compiled;
+            cached->AddRef();
+        } else {
+            memcpy(code, v.code, sizeof(code));
+        }
         found = true;
         break;
     }
     ReleaseSRWLockShared(&variantLock);
+    if (cached) {
+        const HRESULT hr = originalSet(device, cached);
+        if (SUCCEEDED(hr)) checkBinding(device, cached, false);
+        cached->Release();
+        return hr;
+    }
     if (!found) {
-        memset(code,0,sizeof(code));
-        if (!recover(shader,code)) return originalSet(device,shader);
+        memset(code, 0, sizeof(code));
+        if (!recover(shader, code)) return originalSet(device, shader);
     }
     IDirect3DPixelShader9* corrected = nullptr;
     HRESULT hr = originalShader(device, code, &corrected);
-    if (FAILED(hr)) return hr;
+    if (FAILED(hr) || !corrected) return FAILED(hr) ? hr : E_FAIL;
+    IDirect3DPixelShader9* displaced = nullptr;
+    AcquireSRWLockExclusive(&variantLock);
+    for (auto& v : variants) if (v.key == shader) {
+        displaced = v.compiled;
+        v.device = device;
+        v.compiled = corrected;
+        corrected->AddRef();
+        break;
+    }
+    ReleaseSRWLockExclusive(&variantLock);
+    if (displaced) displaced->Release();
     hr = originalSet(device, corrected);
-    if (SUCCEEDED(hr)) checkBinding(device,corrected,!found);
+    if (SUCCEEDED(hr)) checkBinding(device, corrected, !found);
     corrected->Release();
     return hr;
 }
