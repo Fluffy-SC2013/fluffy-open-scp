@@ -359,7 +359,24 @@ sc-properties::region_state::read_state_with_identity，发布前需要同步发
 cargo run --locked --features city --example city_draw -- CITY.egb MAP.package NEW.html
 ```
 
-示例在离线 HTML 中嵌入数值数据，使用 WebGL2 绘制降采样的地形、路径曲线和单位位置。
-单个存档只提供一个时间点。标记使用本地示意图元，不表示已解析原版模型或真实建筑数量。
-路径与点位覆盖在地形之上，便于检查空间分布。浏览器按系统语言选择简体中文或英文，
-拖动平移、滚轮缩放，可切换俯视和斜视。仅交互时重绘。
+### 独立还原模块 restoration
+
+启用 `openscp-sdk/restoration` 后，使用 `restoration::City::read` 解析存档，
+调用 `restoration::overview(&city, &map, &packages, budget)` 获取后端无关的几何数据。
+地图须匹配存档环境。返回值包括 257 × 257 地形网格、每条曲线的 16 对线段端点、
+单位位置、按模型分组的实例和按单位键记录的未解析原因。budget 限制保留的不同模型
+的顶点与三角形数量之和，不限制源文件解码时的峰值内存。
+
+```sh
+cargo run --locked --features city --example city_draw -- CITY.egb MAP.package NEW.html SimCityDataEP1.package SimCity_Game.package SimCity_Graphics.package SimCity_App.package
+```
+
+- 资源包由调用方按优先级排列，同一完整 TGI 取首包。省略资源包时保留点位模式。
+- 图形组为零时采用地块组 40E1C000 的约定。非零状态按 0CA5CF4B 与 0CA5CF4A
+  两列唯一对应，缺失或重复时保留诊断。状态为零时直接读取根属性。
+  从 LOD4 向 LOD1 查找首个存在的 RW4，解码失败时记录 Geometry。
+- 每个 Batch 保留来源包下标、共享网格和实例。每个实例包含单位键、绑定链、
+  列主序矩阵和世界空间包围盒。宿主可对 Bounds::visible 传入六个朝内的世界空间平面。
+- 示例将几何嵌入本地 HTML，使用 WebGL2 实例绘制和正交视锥裁剪。请将含游戏资源的
+  文件保留在本机。浏览器按系统语言选择简体中文或英文，支持拖动、缩放、俯视和斜视。
+  这是单时点静态几何预览，不含材质贴图、动态效果或模拟。单位记录数不等于建筑数。

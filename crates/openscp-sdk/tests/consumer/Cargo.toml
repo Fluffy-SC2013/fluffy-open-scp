@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [features]
-city = ["visual", "openscp-sdk/save"]
+city = ["visual", "openscp-sdk/restoration"]
 hdpack = ["openscp-sdk/hdpack"]
 visual = ["openscp-sdk/visual"]
 protocol = ["openscp-sdk/protocol"]

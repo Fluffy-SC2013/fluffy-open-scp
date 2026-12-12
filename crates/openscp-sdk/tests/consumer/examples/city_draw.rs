@@ -1,22 +1,18 @@
-//! Offline WebGL2 inspection. Markers are intentionally schematic.
+//! Offline WebGL2 inspection.
 use openscp_sdk::{
-    ResourceId,
     package::Package,
+    restoration,
     save::{Limits, Save},
-    visual::{
-        city::City,
-        playback::{Camera, Pose, channel},
-    },
 };
 use std::{
+    fmt::Write as _,
     fs::File,
     io::{Read, Write},
-    time::Duration,
 };
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [egb, package, out] = args.as_slice() else {
-        return Err("city_draw CITY.egb MAP.package NEW.html".into());
+    let [egb, package, out, resources @ ..] = args.as_slice() else {
+        return Err("city_draw CITY.egb MAP.package NEW.html [RESOURCES.package ...]".into());
     };
     let limits = Limits::default();
     let mut input = Vec::new();
@@ -24,48 +20,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .take(limits.max_input_bytes as u64 + 1)
         .read_to_end(&mut input)?;
     let save = Save::parse(&input, limits)?;
-    let city = City::read(&save, 100_000, 200_000)?;
-    let terrain = city.terrain_8k(&Package::open(package)?)?;
-    let camera = Camera {
-        cut: 0,
-        pose: Pose::new([0., 0., 0.], [0., 0., 0., 1.])?,
-    };
-    // The viewer owns this local marker key. It is never looked up in DBPF.
-    let marker = ResourceId {
-        type_id: 0,
-        group: 0,
-        instance: 1,
-    };
-    let prepared = city.prepare(Duration::ZERO, camera, |_| Some((marker, 0)))?;
-    let (_, player) = channel(prepared.snapshot);
-    let frame = player.frame(Duration::ZERO, Duration::ZERO);
-    let mut points = Vec::new();
-    frame.visit(|e| points.push(e.pose.position()));
-    let mut curves = Vec::new();
-    for segment in &city.curves {
-        curves.extend(segment.controls);
-    }
-    let mut heights = Vec::new();
-    for y in 0..=256 {
-        for x in 0..=256 {
-            heights.push(
-                terrain
-                    .vertex((x * 4).min(1023), (y * 4).min(1023))
-                    .unwrap()[2],
-            );
-        }
-    }
-    let env = city.header.environment;
-    let tick = city.header.ticks;
-    println!(
-        "env={env:08X} tick={tick} units={} paths={} terrain={} uid_zero={}",
-        points.len(),
-        curves.len() / 4,
-        heights.len(),
-        city.units.iter().filter(|u| u.identity.uid == 0).count()
+    let city = restoration::City::read(&save, 100_000, 200_000)?;
+    let map = Package::open(package)?;
+    let packs = resources
+        .iter()
+        .map(Package::open)
+        .collect::<Result<Vec<_>, _>>()?;
+    let view = restoration::overview(&city, &map, &packs, 2_000_000)?;
+    let mut data = format!(
+        "const points={:?},lines={:?},vertices={:?},indices={:?},segments={},tick={},env='{:08X}',models=[",
+        view.points,
+        view.lines,
+        view.terrain,
+        view.indices,
+        city.curves.len(),
+        city.header.ticks,
+        city.header.environment
     );
-    let html=include_str!("city_draw.html").replace("/*DATA*/",&format!(
-        "const points={points:?},curves={curves:?},heights={heights:?},tick={tick},env='{env:08X}';"));
+    let mut count = 0;
+    for batch in &view.batches {
+        write!(data, "[{:?},{:?},[", batch.vertices, batch.indices)?;
+        for i in &batch.instances {
+            write!(
+                data,
+                "[{:?},{:?},{:?}],",
+                i.matrix, i.bounds.center, i.bounds.extent
+            )?;
+            count += 1;
+        }
+        data.push_str("]],");
+    }
+    data.push_str("];");
+    println!(
+        "units={} models={} instances={} unresolved={} paths={}",
+        city.units.len(),
+        view.batches.len(),
+        count,
+        view.unresolved.len(),
+        city.curves.len()
+    );
+    for (key, reason) in view.unresolved.iter().take(2) {
+        println!("{key}: {reason:?}");
+    }
+    let html = include_str!("city_draw.html").replace("/*DATA*/", &data);
     let mut output = File::create_new(out)?;
     output.write_all(html.as_bytes())?;
     Ok(())
