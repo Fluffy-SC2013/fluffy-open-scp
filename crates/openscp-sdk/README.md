@@ -313,3 +313,25 @@ pair(at) 提供最近两个样本的只读引用和限制在 0 到 1 的插值�
 通过现有只读探针重新定位当前渲染城市。默认采集 30 秒，每行是经过的纳秒和模拟 tick。
 在独立消费者目录执行 cargo run --locked --features visual --example tick_rate，
 将 CSV 接到标准输入。模拟速率与 DXVK 显示的呈现帧率应分别记录。
+
+### visual::playback
+
+每个城市会话用首个 `Snapshot<World>` 创建一对 `Publisher` 和 `Player`。
+发布端用单调时间标记快照，同一 tick 可以重复。换城、读档或计数器重置时重建通道。
+通道只保存最近三份不可变快照，读取端可克隆。互斥锁只保护历史队列，
+插值和绘制回调在锁外执行。仍被 Frame 引用的历史数据会延迟释放。
+
+每次绘制用 `player.frame(now.saturating_sub(delay), max_gap)` 选择相邻快照。
+延迟一个模拟周期可在匀速输入时取得插值所需的后一帧。输入 10 Hz 时这意味着
+约 100 ms 延迟，交互镜头可用 `frame.camera(Some(live_pose))` 单独更新。
+没有新样本时保持最近姿态，时间跨度超过 max_gap 时保持前一帧直到新样本时间。
+调用方可以统计 Exact、Interpolated、Gap、Held 和 BeforeHistory，区分真实样本与补间。
+
+`frame.visit` 按稳定 ID 遍历。实体位置线性插值，旋转沿最短弧插值。
+模型切换或实体重生在新快照时间生效。传送或复用 ID 时递增 generation，
+镜头切换时递增 cut。通过模型 TGI 找到缓存的静态 Scene，再应用 Pose::matrix()
+得到的列主序变换。此接口仅处理刚体位姿，不改游戏帧率、录制设置或 GPU 后端。
+
+在 tests/consumer 下运行 `cargo run --locked --features visual --example visual_playback`。
+示例用虚拟时钟将 10、20、30 Hz 合成输入分别采样到 60 Hz，校验 32,768 个实体的位移。
+耗时仅含选帧、遍历、变换矩阵及校验和，不含快照生成、实际绘制或上屏。

@@ -1,5 +1,6 @@
 //! Owned, backend-independent draw inputs for a single RW4 model.
 //! No global package order, filesystem access or device state.
+pub mod playback;
 pub mod timeline;
 use crate::{
     ResourceId,

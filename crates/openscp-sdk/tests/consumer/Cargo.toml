@@ -35,3 +35,7 @@ required-features = ["hdpack"]
 [[example]]
 name = "tick_rate"
 required-features = ["visual"]
+
+[[example]]
+name = "visual_playback"
+required-features = ["visual"]
