@@ -1,4 +1,6 @@
 //! Offline WebGL2 inspection.
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use openscp_sdk::restoration::facade::{self, Pixels};
 use openscp_sdk::{
     package::Package,
     restoration,
@@ -32,7 +34,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|p| Package::open(p).map_err(|e| format!("{}: {e}", p.display())))
         .collect::<Result<Vec<_>, _>>()?;
-    let view = restoration::inspection(&city, &map, &packs, 2_000_000)?;
+    let (view, atlas) = facade::inspection(&city, &map, &packs, 2_000_000, 128 << 20)?;
+    let mut textured = 0;
     let mut data = format!(
         "const points={:?},lines={:?},vertices={:?},indices={:?},segments={},tick={},env='{:08X}',models=[",
         view.points,
@@ -78,9 +81,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .or_insert(0usize) += 1;
             count += 1;
         }
+        let model = &atlas.models[&batch.model];
+        assert_eq!(model.attributes.len(), batch.vertices.len());
+        assert_eq!(
+            model.surfaces.iter().map(|r| r.index_count).sum::<usize>(),
+            batch.indices.len()
+        );
+        let bytes = model
+            .attributes
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>();
+        write!(data, "],\"{}\",[", STANDARD.encode(bytes))?;
+        for r in &model.surfaces {
+            write!(data, "[{},{}", r.first_index, r.index_count)?;
+            if let Some(ids) = r.maps {
+                write!(data, ",{:?}", ids)?;
+            }
+            data.push_str("],");
+        }
+        if model.surfaces.iter().all(|r| r.maps.is_some()) {
+            textured += batch.instances.len();
+        }
         data.push_str("]],");
     }
+    data.push_str("],images=[");
+    for t in &atlas.textures {
+        write!(data, "[{},{},", t.width, t.height)?;
+        match &t.pixels {
+            Pixels::Params(v) => write!(data, "{:?}", v)?,
+            Pixels::Rgba(v) => write!(data, "\"{}\"", STANDARD.encode(v))?,
+        }
+        data.push_str("],");
+    }
     data.push_str("];");
+    println!("textured={textured} textures={}", atlas.textures.len());
     println!(
         "units={} models={} instances={} unresolved={} paths={}",
         city.units.len(),

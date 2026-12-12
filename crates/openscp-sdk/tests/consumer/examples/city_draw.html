@@ -24,7 +24,7 @@ button[aria-checked=true]:before{content:"";display:inline-block;background:var(
 <nav><button role="switch" aria-checked="true" style="--fg:#ffd180"></button>
 <button role="switch" aria-checked="true" style="--fg:#73ffef"></button>
 <button role="switch" aria-checked="true" style="--fg:#d3e5f6"></button>
-<button></button><button></button></nav>
+<button role="switch" aria-checked="true" style="--fg:#f2b47c"></button><button></button><button></button></nav>
 <footer></footer>
 <script>
 "use strict";
@@ -42,6 +42,7 @@ canvas.setAttribute("aria-label",title+" · "+hint);
 document.querySelector("footer").textContent=hint;
 buttons[0].textContent=t("路径段 ","Segments ")+segments;
 buttons[1].textContent=t("单位位置 ","Unit markers ")+points.length;
+buttons[3].textContent=t("日间材质","Day materials");
 const total=models.reduce((sum,m)=>sum+m[2].length,0);
 if(total)buttons[1].setAttribute("aria-checked","false");
 else buttons[2].hidden=true;
@@ -64,8 +65,13 @@ layout(location=1) in mat4 model;
 uniform highp int layer;
 uniform vec2 scaleXY,offsetXY;
 uniform float tilt,pointSize,datum;
+layout(location=5) in vec4 uv;
+layout(location=6) in float column;
+out vec4 coords;
+out float materialColumn;
 out vec3 world;
 void main(){
+ coords=uv;materialColumn=column;
  world=layer==3?(model*vec4(pos,1.)).xyz:pos;
  float h=world.z-datum;
  vec2 xy=vec2(world.x,cos(tilt)*world.y+sin(tilt)*h);
@@ -77,6 +83,36 @@ precision highp float;
 uniform highp int layer;
 uniform vec2 rangeZ;
 in vec3 world;
+in vec4 coords;
+in highp float materialColumn;
+uniform bool textured;
+uniform highp sampler2D controls,tintMap,palette;
+vec4 sampleTile(vec2 uv,vec4 region,vec2 dx,vec2 dy){
+ vec2 a=region.zw,b=a+region.xy;
+ vec2 inset=min(abs(region.xy),1./vec2(textureSize(tintMap,0)))*.5;
+ vec2 p=clamp(a+uv*region.xy,min(a,b)+inset,max(a,b)-inset);
+ return textureGrad(tintMap,p,dx*region.xy,dy*region.xy);
+}
+vec3 pigment(float u,vec4 sampleValue){
+ // First palette variation. The save's per-instance variation is unknown.
+ vec2 sub=(sampleValue.rg+.5)/vec2(512.,16.);
+ return textureLod(palette,vec2(u,0.)+sub,0.).rgb;
+}
+vec3 facade(){
+ int c=int(floor(materialColumn+.5));
+ vec4 pal=texelFetch(controls,ivec2(c,0),0);
+ vec4 base=texelFetch(controls,ivec2(c,1),0);
+ vec4 top=texelFetch(controls,ivec2(c,2),0);
+ vec2 pad=texelFetch(controls,ivec2(c,3),0).xy;
+ vec4 dx=dFdx(coords),dy=dFdy(coords);
+ vec4 wall=sampleTile(fract(coords.xy),base,dx.xy,dy.xy);
+ if(wall.a<.5)discard;
+ vec2 local=fract(coords.zw)*(1.+pad)-.5*pad;
+ vec4 overlay=vec4(0.);
+ if(all(greaterThan(abs(top.xy),vec2(1e-6)))&&all(lessThanEqual(abs(local-.5),vec2(.5))))
+  overlay=sampleTile(local,top,dx.zw*(1.+pad),dy.zw*(1.+pad));
+ return mix(pigment(pal.x,wall),pigment(pal.y,overlay),overlay.a)*mix(wall.b,overlay.b,overlay.a)*2.;
+}
 out vec4 color;
 void main(){
  if(layer==2){
@@ -89,7 +125,10 @@ void main(){
    vec3 n=normalize(cross(dFdx(world),dFdy(world)));
    if(layer==3){
      float diffuse=max(0.,dot(n,normalize(vec3(-.5,.4,.7))));
-     color=vec4(vec3(.78,.86,.94)*(.42+.67*diffuse),1.);
+     vec3 albedo=textured?facade():vec3(.78,.86,.94);
+     vec3 lit=albedo*(.42+.67*diffuse);
+     if(textured)lit=mix(12.92*lit,1.055*pow(lit,vec3(1./2.4))-.055,greaterThan(lit,vec3(.0031308)));
+     color=vec4(lit,1.);
      return;
    }
    float hill=clamp((world.z-rangeZ.x)/rangeZ.y,0.,1.);
@@ -120,8 +159,33 @@ const datum=sorted[Math.floor(sorted.length/2)];
 gl.uniform1f(loc("datum"),datum);
 gl.uniform2f(loc("rangeZ"),sorted[0],Math.max(1,sorted.at(-1)-sorted[0]));
 const land=buffer(vertices.flat(),indices),roads=buffer(lines.flat()),markers=buffer(points.flat());
-const batches=models.map(([v,i,instances])=>{
+function bytes(s){
+ return Uint8Array.fromBase64?Uint8Array.fromBase64(s):Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+}
+const palettes=new Set();
+for(const m of models)for(const r of m[4])if(r[2])palettes.add(r[2][2]);
+const textures=images.map(([w,h,p],index)=>{
+ const srgb=palettes.has(index),nearest=srgb||Array.isArray(p);
+ const t=gl.createTexture(),params=Array.isArray(p),target=gl.TEXTURE_2D;
+ gl.bindTexture(target,t);
+ gl.texImage2D(target,0,params?gl.RGBA32F:srgb?gl.SRGB8_ALPHA8:gl.RGBA8,w,h,0,gl.RGBA,
+  params?gl.FLOAT:gl.UNSIGNED_BYTE,params?new Float32Array(p.flat()):bytes(p));
+ gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,nearest?gl.NEAREST:gl.LINEAR);
+ gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,nearest?gl.NEAREST:gl.LINEAR_MIPMAP_LINEAR);
+ gl.texParameteri(target,gl.TEXTURE_WRAP_S,srgb?gl.REPEAT:gl.CLAMP_TO_EDGE);
+ gl.texParameteri(target,gl.TEXTURE_WRAP_T,srgb?gl.REPEAT:gl.CLAMP_TO_EDGE);
+ if(!nearest)gl.generateMipmap(target);
+ return t;
+});
+images.length=0;
+["controls","tintMap","palette"].forEach((name,i)=>gl.uniform1i(loc(name),i));
+const useTexture=loc("textured");
+const batches=models.map(([v,i,instances,attributes,surfaces])=>{
  const vao=buffer(v.flat(),i),stream=gl.createBuffer();
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+ gl.bufferData(gl.ARRAY_BUFFER,bytes(attributes),gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(5);gl.vertexAttribPointer(5,4,gl.FLOAT,false,20,0);
+ gl.enableVertexAttribArray(6);gl.vertexAttribPointer(6,1,gl.FLOAT,false,20,16);
  const data=new Float32Array(instances.length*16);
  gl.bindBuffer(gl.ARRAY_BUFFER,stream);
  gl.bufferData(gl.ARRAY_BUFFER,data.byteLength,gl.DYNAMIC_DRAW);
@@ -130,12 +194,13 @@ const batches=models.map(([v,i,instances])=>{
   gl.vertexAttribPointer(1+col,4,gl.FLOAT,false,64,col*16);
   gl.vertexAttribDivisor(1+col,1);
  }
- return {vao,stream,data,instances,count:i.length};
+ return {vao,stream,data,instances,surfaces};
 });
 function drawModels(span,w,h){
  let visible=0;
  const c=Math.cos(tilt),s=Math.sin(tilt),scale=span/4096;
  gl.uniform1i(loc("layer"),3);
+ const materials=on(3);
  for(const b of batches){
   let n=0;
   for(const [matrix,[x,y,z],[ex,ey,ez]] of b.instances){
@@ -148,7 +213,14 @@ function drawModels(span,w,h){
   gl.bindVertexArray(b.vao);
   gl.bindBuffer(gl.ARRAY_BUFFER,b.stream);
   gl.bufferSubData(gl.ARRAY_BUFFER,0,b.data,0,16*n);
-  gl.drawElementsInstanced(gl.TRIANGLES,b.count,gl.UNSIGNED_INT,0,n);
+  for(const [first,count,maps] of b.surfaces){
+   gl.uniform1i(useTexture,materials&&maps?1:0);
+   if(materials&&maps)maps.forEach((id,i)=>{
+    gl.activeTexture(gl.TEXTURE0+i);
+    gl.bindTexture(gl.TEXTURE_2D,textures[id]);
+   });
+   gl.drawElementsInstanced(gl.TRIANGLES,count,gl.UNSIGNED_INT,first*4,n);
+  }
   visible+=n;
  }
  return visible;
@@ -174,13 +246,13 @@ function draw(){
  if(on(0)){gl.uniform1i(loc("layer"),1);gl.bindVertexArray(roads);gl.drawArrays(gl.LINES,0,lines.length);}
  if(on(1)){gl.uniform1i(loc("layer"),2);gl.bindVertexArray(markers);gl.drawArrays(gl.POINTS,0,points.length);}
  gl.disable(gl.BLEND);
- buttons[3].textContent=tilt?t("俯视","Top view"):t("斜视","Oblique");
+ buttons[4].textContent=tilt?t("俯视","Top view"):t("斜视","Oblique");
 }
 function update(){if(!queued){queued=true;requestAnimationFrame(draw);}}
 function reset(){dx=dy=0;zoom=1;tilt=.72;update();}
 buttons.forEach((b,i)=>b.onclick=()=>{
- if(i<3)b.setAttribute("aria-checked",String(!on(i)));
- else if(i===3)tilt=tilt?0:.72;
+ if(i<4)b.setAttribute("aria-checked",String(!on(i)));
+ else if(i===4)tilt=tilt?0:.72;
  else reset();
  update();
 });
@@ -189,7 +261,7 @@ canvas.onpointermove=e=>{if(drag){dx=e.clientX-drag[0];dy=e.clientY-drag[1];upda
 canvas.onlostpointercapture=()=>drag=null;
 canvas.onwheel=e=>{
  e.preventDefault();
- const z=Math.max(.5,Math.min(32,zoom*Math.exp(-e.deltaY*.0015)));
+ const z=Math.max(.5,Math.min(80,zoom*Math.exp(-e.deltaY*.0015)));
  const q=z/zoom;
  dx=dx*q+(e.clientX-innerWidth/2)*(1-q);
  dy=dy*q+(e.clientY-innerHeight/2)*(1-q);

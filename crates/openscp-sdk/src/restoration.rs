@@ -1,4 +1,5 @@
-//! Offline, geometry-only reconstruction. Package order is supplied by the host.
+//! Offline reconstruction. Package order is supplied by the host.
+pub mod facade;
 pub use crate::visual::city::City;
 use crate::{
     ResourceId,
@@ -320,7 +321,12 @@ impl Packages<'_> {
             Ok(choices)
         }
     }
-    fn decode(&self, model: ResourceId, remaining: &mut usize) -> Result<Batch, Missing> {
+    fn decode(
+        &self,
+        model: ResourceId,
+        remaining: &mut usize,
+        atlas: Option<&mut facade::Atlas>,
+    ) -> Result<Batch, Missing> {
         if *remaining == 0 {
             return Err(Missing::Budget);
         }
@@ -331,13 +337,13 @@ impl Packages<'_> {
         let mut lo = [f32::INFINITY; 3];
         let mut hi = [f32::NEG_INFINITY; 3];
         let mut budget = *remaining;
-        for mesh in scene.meshes {
+        for mesh in &scene.meshes {
             budget = budget
                 .checked_sub(mesh.vertices.len())
                 .and_then(|n| n.checked_sub(mesh.triangles.len()))
                 .ok_or(Missing::Budget)?;
             let offset = vertices.len() as u32;
-            for v in mesh.vertices {
+            for v in &mesh.vertices {
                 let p = v.position().ok_or(err)?;
                 for i in 0..3 {
                     lo[i] = lo[i].min(p[i]);
@@ -345,10 +351,13 @@ impl Packages<'_> {
                 }
                 vertices.push(p);
             }
-            indices.extend(mesh.triangles.into_iter().flatten().map(|v| v + offset));
+            indices.extend(mesh.triangles.iter().flatten().map(|v| v + offset));
         }
         if indices.is_empty() {
             return Err(err);
+        }
+        if let Some(a) = atlas {
+            a.add(self, &scene);
         }
         *remaining = budget;
         let local = Bounds {
@@ -374,7 +383,7 @@ pub fn overview(
     list: &[Package],
     budget: u32,
 ) -> Result<Overview, visual::city::Error> {
-    build(city, map, list, budget, false)
+    build(city, map, list, budget, false, None)
 }
 
 /// Inspect individual facilities with finer lot geometry and a terrain cutaway.
@@ -385,7 +394,7 @@ pub fn inspection(
     list: &[Package],
     budget: u32,
 ) -> Result<Overview, visual::city::Error> {
-    build(city, map, list, budget, true)
+    build(city, map, list, budget, true, None)
 }
 fn build(
     city: &City,
@@ -393,6 +402,7 @@ fn build(
     list: &[Package],
     budget: u32,
     detail: bool,
+    mut atlas: Option<&mut facade::Atlas>,
 ) -> Result<Overview, visual::city::Error> {
     let terrain = city.terrain_8k(map)?;
     let mut host = Packages {
@@ -401,7 +411,9 @@ fn build(
     };
     for (i, p) in list.iter().enumerate() {
         for e in p.entries() {
-            if matches!(e.id.type_id, PROP | visual::RW4) {
+            if matches!(e.id.type_id, PROP | visual::RW4)
+                || (atlas.is_some() && e.id.type_id == visual::RASTER)
+            {
                 host.index.entry(e.id).or_insert(i);
             }
         }
@@ -436,7 +448,7 @@ fn build(
                 for binding in choices {
                     let model = binding.model;
                     match *decoded.entry(model).or_insert_with(|| {
-                        let batch = host.decode(model, &mut remaining)?;
+                        let batch = host.decode(model, &mut remaining, atlas.as_deref_mut())?;
                         out.batches.push(batch);
                         Ok(out.batches.len() - 1)
                     }) {

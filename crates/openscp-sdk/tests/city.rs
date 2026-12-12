@@ -139,6 +139,45 @@ fn las_vegas_static_model_coverage() {
         .map(|p| Package::open(p).unwrap())
         .collect();
     let map=packs.iter().find(|p|p.path().file_name().unwrap()=="OpenSCP_eca45db1554ab80f26069d18548281bed4ef7a44fca6aa3e02b9f6c3e21d69ac.package").unwrap();
+    let (colored, atlas) =
+        restoration::facade::inspection(&city, map, &packs, 2_000_000, 128 << 20).unwrap();
+    let (gray, empty) = restoration::facade::inspection(&city, map, &packs, 2_000_000, 0).unwrap();
+    assert!(empty.textures.is_empty());
+    assert!(
+        empty
+            .models
+            .values()
+            .flat_map(|m| &m.surfaces)
+            .all(|s| s.maps.is_none())
+    );
+    assert_eq!(colored.batches.len(), gray.batches.len());
+    let mut textured = 0;
+    for (batch, plain) in colored.batches.iter().zip(&gray.batches) {
+        assert_eq!(batch.model, plain.model);
+        assert_eq!(batch.vertices, plain.vertices);
+        assert_eq!(batch.indices, plain.indices);
+        let m = &atlas.models[&batch.model];
+        assert_eq!(m.attributes.len(), batch.vertices.len());
+        let mut end = 0;
+        for s in &m.surfaces {
+            assert_eq!(s.first_index, end);
+            end += s.index_count;
+            if let Some([params, tint, palette]) = s.maps {
+                use restoration::facade::Pixels;
+                assert!(matches!(atlas.textures[params].pixels, Pixels::Params(_)));
+                for id in [tint, palette] {
+                    let t = &atlas.textures[id];
+                    assert!(matches!(&t.pixels,Pixels::Rgba(v) if v.len()==4*t.width*t.height));
+                }
+            }
+        }
+        assert_eq!(end, batch.indices.len());
+        if m.surfaces.iter().all(|r| r.maps.is_some()) {
+            textured += batch.instances.len();
+        }
+    }
+    assert!(textured >= 2093, "fully textured instances: {textured}");
+    drop((colored, gray, atlas, empty));
     for detail in [false, true] {
         let view = if detail {
             restoration::inspection(&city, map, &packs, 2_000_000)

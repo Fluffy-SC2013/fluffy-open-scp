@@ -494,6 +494,7 @@ dependencies = [
 name = "openscp-sdk-consumer-smoke"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "openscp-sdk",
 ]
 
