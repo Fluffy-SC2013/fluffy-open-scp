@@ -151,7 +151,7 @@ watch(brush, (value) => {
         ? 90
         : ["raise", "lower", "level"].includes(value)
           ? 64
-          : 32767;
+          : value === "flatten" ? 512 : 32767;
 });
 watch(
   () => props.project,
@@ -257,6 +257,22 @@ function removeSelection() {
   selected.value = "";
 }
 const STROKE_LIMIT = 16384;
+const terrainBrush = computed(() => {
+  const kind = brush.value;
+  if (
+    !draft.value ||
+    busy.value ||
+    draft.value.strokes.length >= STROKE_LIMIT ||
+    !(kind === "raise" || kind === "lower" || kind === "level" || kind === "flatten")
+  )
+    return;
+  return {
+    kind,
+    radius: radius.value,
+    strength: strength.value,
+    maximum: draft.value.generation.maxElevation,
+  };
+});
 /** The toast fires once per limit hit; saving commits the strokes and clears it. */
 let limitNoticeShown = false;
 /** One flatten operation per drag; a new area starts after a brush change or the reset action. */
@@ -321,40 +337,7 @@ function stamp(x: number, y: number) {
     return;
   }
   if (brush.value === "flatten") {
-    const last = draft.value.strokes.at(-1);
-    const previous = flattenArea?.at(-1);
-    // Keep the drag path compact; the builder unions overlapping stamps, so sub-metre
-    // sampling would only grow the document.
-    const spawned =
-      !previous ||
-      Math.hypot(x - previous[0], y - previous[1]) >=
-        Math.max(8, radius.value * 0.05);
-    if (flattenArea && last?.kind === "flatten" && spawned) {
-      flattenArea = [...flattenArea, [x, y]].slice(-4096) as [number, number][];
-      draft.value = {
-        ...draft.value,
-        strokes: [
-          ...draft.value.strokes.slice(0, -1),
-          { ...last, points: flattenArea },
-        ],
-      };
-    } else if (!flattenArea) {
-      flattenArea = [[x, y]];
-      draft.value = {
-        ...draft.value,
-        strokes: [
-          ...draft.value.strokes,
-          {
-            kind: "flatten",
-            x,
-            y,
-            radius: radius.value,
-            strength: strength.value,
-            points: flattenArea,
-          },
-        ],
-      };
-    }
+    stampMany([[x, y]]);
     return;
   }
   draft.value = {
@@ -372,7 +355,46 @@ function stamp(x: number, y: number) {
   };
 }
 function stampMany(points: [number, number][]) {
-  for (const [x, y] of points) stamp(x, y);
+  const d = draft.value,
+    kind = brush.value;
+  if (!d || !kind || busy.value || !points.length) return;
+  if (kind === "wind" || route.value) {
+    for (const [x, y] of points) stamp(x, y);
+    return;
+  }
+  if (kind === "flatten") {
+    if (d.strokes.length >= STROKE_LIMIT) {
+      if (!limitNoticeShown) toast.warning(t("mapEditor.brushLimit"));
+      limitNoticeShown = true;
+      return;
+    }
+    const last = d.strokes.at(-1);
+    const continuing = flattenArea && last?.kind === "flatten";
+    const area = continuing ? [...flattenArea!] : [];
+    for (const point of points) {
+      const previous = area.at(-1);
+      if (!previous || Math.hypot(point[0] - previous[0], point[1] - previous[1]) >= Math.max(8, radius.value * 0.05))
+        area.push(point);
+    }
+    flattenArea = area.slice(-4096);
+    const [x, y] = points[0]!;
+    const stroke = continuing ? last : { kind, x, y, radius: radius.value, strength: strength.value };
+    const strokes = continuing ? d.strokes.slice(0, -1) : d.strokes;
+    draft.value = { ...d, strokes: [...strokes, { ...stroke, points: flattenArea }] };
+    return;
+  }
+  const additions = points.slice(0, Math.max(0, STROKE_LIMIT - d.strokes.length)).map(([x, y]) => ({
+    kind,
+    x,
+    y,
+    radius: radius.value,
+    strength: strength.value,
+  }));
+  if (additions.length) draft.value = { ...d, strokes: [...d.strokes, ...additions] };
+  if (additions.length < points.length && !limitNoticeShown) {
+    limitNoticeShown = true;
+    toast.warning(t("mapEditor.brushLimit"));
+  }
 }
 function undo() {
   flattenArea = null;
@@ -536,6 +558,7 @@ useEventListener(window, "beforeunload", (event) => {
             :editor-routes="editorRoutes"
             :active-resource="activeResource"
             :resource-data="preview"
+            :terrain-brush="terrainBrush"
             :resource-brush-drag="!!brush && brush !== 'wind'"
             :terrain-editing="!!brush || !!route"
             :route-editing="!!route"

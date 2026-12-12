@@ -11,6 +11,7 @@ import {
 import { createEditedResourceTexture } from "./map-resource-texture";
 
 export type TerrainMaterial = THREE.MeshLambertMaterial & {
+  refreshNormals: (left: number, top: number, right: number, bottom: number) => void;
   setResource: (kind: string | null, opacity: number, edited?: Region3DData) => void;
 };
 
@@ -31,26 +32,27 @@ export function createTerrainMaterial(
   const normals = new Uint8Array(size * size * 4);
   // Use the source height field, not the decimated mesh: cliff masks must not
   // change when zooming or crossing a chunk/LOD boundary.
-  for (let y = 0; y < size; y++) {
-    const y0 = Math.max(0, y - 1);
-    const y1 = Math.min(size - 1, y + 1);
-    for (let x = 0; x < size; x++) {
-      const x0 = Math.max(0, x - 1);
-      const x1 = Math.min(size - 1, x + 1);
-      const dx =
-        (raw[y * size + x1] - raw[y * size + x0]) /
-        (data.heightDiv * spacing * Math.max(1, x1 - x0));
-      const dy =
-        (raw[y1 * size + x] - raw[y0 * size + x]) /
-        (data.heightDiv * spacing * Math.max(1, y1 - y0));
-      const inv = 1 / Math.hypot(dx, 1, dy);
-      const k = (y * size + x) * 4;
-      normals[k] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
-      normals[k + 1] = Math.round((inv * 0.5 + 0.5) * 255);
-      normals[k + 2] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
-      normals[k + 3] = 255;
+  function updateNormals(left: number, top: number, right: number, bottom: number) {
+    for (let y = Math.max(0, top - 1); y <= Math.min(size - 1, bottom + 1); y++) {
+      const y0 = Math.max(0, y - 1);
+      const y1 = Math.min(size - 1, y + 1);
+      for (let x = Math.max(0, left - 1); x <= Math.min(size - 1, right + 1); x++) {
+        const x0 = Math.max(0, x - 1);
+        const x1 = Math.min(size - 1, x + 1);
+        const dx =
+          (raw[y * size + x1] - raw[y * size + x0]) / (data.heightDiv * spacing * Math.max(1, x1 - x0));
+        const dy =
+          (raw[y1 * size + x] - raw[y0 * size + x]) / (data.heightDiv * spacing * Math.max(1, y1 - y0));
+        const inv = 1 / Math.hypot(dx, 1, dy);
+        const k = (y * size + x) * 4;
+        normals[k] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+        normals[k + 1] = Math.round((inv * 0.5 + 0.5) * 255);
+        normals[k + 2] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
+        normals[k + 3] = 255;
+      }
     }
   }
+  updateNormals(0, 0, size - 1, size - 1);
   const field = (pixels: Uint8Array) => {
     const tex = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
     tex.colorSpace = THREE.NoColorSpace;
@@ -161,6 +163,10 @@ export function createTerrainMaterial(
     sandMap: detail("sand", fallbackPalette.sand),
   };
   const mat = new THREE.MeshLambertMaterial() as TerrainMaterial;
+  mat.refreshNormals = (left, top, right, bottom) => {
+    updateNormals(left, top, right, bottom);
+    normal.needsUpdate = true;
+  };
   const overlay = {
     resourceChannel: { value: -1 },
     resourceOpacity: { value: 0.75 },

@@ -91,6 +91,7 @@ const viewer = defineComponent({
     editorRoutes: Array,
     selectedPlotUid: String,
     terrainEditing: Boolean,
+    terrainBrush: Object,
     routeEditing: Boolean,
     brushRadius: Number,
     activeResource: String,
@@ -315,9 +316,8 @@ describe("map project workbench", () => {
       const sidebar = wrapper.getComponent({ name: "MapEditorSidebar" });
       await sidebar.vm.$emit("update:selected", "brush:flatten");
       await nextTick();
-      map.vm.$emit("terrainPoint", 0, 0);
-      map.vm.$emit("terrainPoint", 30, 0);
-      map.vm.$emit("terrainPoint", 60, 0);
+      expect(map.props("terrainBrush")).toMatchObject({kind:"flatten", strength:512});
+      map.vm.$emit("resourceStroke", [[0,0], [30,0], [60,0]]);
       await nextTick();
       const strokes = () =>
         (sidebar.props("modelValue") as MapDraft).strokes.filter(
@@ -407,6 +407,7 @@ describe("map project workbench", () => {
       const map = wrapper.getComponent({ name: "MapViewer3D" });
       expect(map.props("terrainEditing")).toBe(true);
       expect(map.props("activeResource")).toBe("forest");
+      expect(map.props("terrainBrush")).toBeUndefined();
       map.vm.$emit("resourceStroke", [
         [1000, 0],
         [1100, 0],
