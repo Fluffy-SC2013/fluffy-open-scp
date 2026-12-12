@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|p| Package::open(p).map_err(|e| format!("{}: {e}", p.display())))
         .collect::<Result<Vec<_>, _>>()?;
-    let view = restoration::overview(&city, &map, &packs, 2_000_000)?;
+    let view = restoration::inspection(&city, &map, &packs, 2_000_000)?;
     let mut data = format!(
         "const points={:?},lines={:?},vertices={:?},indices={:?},segments={},tick={},env='{:08X}',models=[",
         view.points,
@@ -61,7 +61,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     i.key as u32, b.root.instance, b.model.instance
                 );
             }
-            used.extend([b.root, b.graphics, b.model]);
+            if b.graphics != b.lod_source {
+                println!(
+                    "inherited slot={} graphics={:08X}:{:08X} source={:08X}:{:08X} model={:08X}",
+                    i.key as u32,
+                    b.graphics.group,
+                    b.graphics.instance,
+                    b.lod_source.group,
+                    b.lod_source.instance,
+                    b.model.instance
+                );
+            }
+            used.extend([b.root, b.graphics, b.lod_source, b.model]);
             *sources
                 .entry([b.root_package, b.graphics_package, batch.package_index])
                 .or_insert(0usize) += 1;

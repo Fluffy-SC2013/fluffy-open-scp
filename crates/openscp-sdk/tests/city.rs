@@ -119,3 +119,90 @@ fn saved_axes_move_off_center_geometry_without_moving_the_anchor() {
     assert_eq!(world(5., 0., 1.), [108., -206., -748.]);
     assert_eq!(world(0., 5., 0.), [106., -192., -750.]);
 }
+
+#[cfg(feature = "restoration")]
+#[test]
+#[ignore = "requires local Las Vegas tick 22276 and retail package set"]
+fn las_vegas_static_model_coverage() {
+    use openscp_sdk::{package::Package, restoration};
+    let path = std::path::PathBuf::from(std::env::var_os("OPENSCP_MAP_SOURCE_DIR").unwrap());
+    let input = std::fs::read(std::env::var_os("OPENSCP_CITY_EGB").unwrap()).unwrap();
+    let save = Save::parse(&input, Limits::default()).unwrap();
+    let city = City::read(&save, 100_000, 200_000).unwrap();
+    assert_eq!(
+        (city.header.environment, city.header.ticks, city.units.len()),
+        (0xf3ee9272, 22276, 2141)
+    );
+    let packs: Vec<_> = restoration::package_paths(&path)
+        .unwrap()
+        .iter()
+        .map(|p| Package::open(p).unwrap())
+        .collect();
+    let map=packs.iter().find(|p|p.path().file_name().unwrap()=="OpenSCP_eca45db1554ab80f26069d18548281bed4ef7a44fca6aa3e02b9f6c3e21d69ac.package").unwrap();
+    for detail in [false, true] {
+        let view = if detail {
+            restoration::inspection(&city, map, &packs, 2_000_000)
+        } else {
+            restoration::overview(&city, map, &packs, 2_000_000)
+        }
+        .unwrap();
+        let mut covered = std::collections::HashSet::new();
+        let mut slots = std::collections::HashMap::new();
+        for batch in &view.batches {
+            assert!(!batch.indices.is_empty());
+            for i in &batch.instances {
+                assert!(covered.insert(i.key));
+                assert_eq!(i.binding.model, batch.model);
+                slots.insert(i.key as u32, i);
+            }
+        }
+        for &(key, reason) in &view.unresolved {
+            assert!(covered.insert(key));
+            assert!(
+                matches!(
+                    reason,
+                    restoration::Missing::Property(_) | restoration::Missing::Lod(_)
+                ),
+                "slot {}: {reason:?}",
+                key as u32
+            );
+        }
+        for unit in &city.units {
+            assert!(covered.contains(&unit.key()));
+            if let Some(i) = slots.get(&unit.identity.slot) {
+                assert_eq!(i.matrix, unit.matrix())
+            }
+        }
+        assert!(slots.len() >= 2097);
+        for (slot, variant, source) in [
+            (179, 0x938678be, 0x85a5e95c),
+            (2307, 0x938678be, 0x85a5e95c),
+            (739, 0xa8b3f49c, 0xe619095a),
+        ] {
+            let b = slots[&slot].binding;
+            assert_eq!(
+                (b.graphics.instance, b.lod_source.instance),
+                (variant, source)
+            );
+            assert_ne!(b.lod_package, b.graphics_package);
+        }
+        for (slot, id) in [
+            (32, 0x94c243eb),
+            (33, 0x2efe7959),
+            (469, 0x9ac06c93),
+            (221, 0x4dc31f9b),
+        ] {
+            let b = slots[&slot].binding;
+            assert_eq!(b.root.instance, id);
+            if detail {
+                assert_eq!(b.model.instance, id);
+            }
+        }
+        assert!(slots[&2223].binding.normal_preview);
+        assert!(
+            view.indices
+                .iter()
+                .all(|&i| (i as usize) < view.terrain.len())
+        );
+    }
+}

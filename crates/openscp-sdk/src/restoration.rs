@@ -51,6 +51,7 @@ type Point = [f32; 3];
 pub enum Missing {
     Property(ResourceId),
     AmbiguousLot(u32),
+    Inheritance(ResourceId),
     State(ResourceId, u32),
     Lod(ResourceId),
     Geometry(ResourceId),
@@ -59,11 +60,14 @@ pub enum Missing {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Binding {
-    /// Unlisted saved state shown with the explicitly self-bound normal model.
+    /// Unlisted saved state shown with static or self-bound normal geometry.
     pub normal_preview: bool,
     /// Indices in the supplied list, independent of the RW4 batch source.
     pub root_package: usize,
     pub graphics_package: usize,
+    /// Property that actually supplies this LOD, possibly an ancestor of graphics.
+    pub lod_source: ResourceId,
+    pub lod_package: usize,
     pub root: ResourceId,
     pub graphics: ResourceId,
     pub model: ResourceId,
@@ -156,9 +160,66 @@ fn state_target(f: &PropertyFile, root: ResourceId, state: u32) -> Option<Resour
         instance: k.instance,
     })
 }
+// The state selection edge and the parent edge are different. A state
+// may point to a variant whose parent is the original lot.
+struct Effective {
+    props: PropertyFile,
+    owners: [Option<ResourceId>; 4],
+}
+fn effective(
+    root: ResourceId,
+    mut read: impl FnMut(ResourceId) -> Result<PropertyFile, Missing>,
+) -> Result<Effective, Missing> {
+    let mut props = PropertyFile::default();
+    let mut owners = [None; 4];
+    let mut id = root;
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        if seen.len() >= 64 || !seen.insert(id) {
+            return Err(Missing::Inheritance(id));
+        }
+        let file = read(id)?;
+        for hash in [0x0ca5cf4a, 0x0ca5cf4b].into_iter().chain(LOD_MODEL_HASHES) {
+            if props.get(hash).is_none()
+                && let Some(p) = file.get(hash)
+            {
+                if let Some(i) = LOD_MODEL_HASHES.iter().position(|&h| h == hash) {
+                    owners[i] = Some(id);
+                }
+                props.values.push(p.clone());
+            }
+        }
+        let Some(p) = file.get(crate::properties::PARENT_HASH) else {
+            break;
+        };
+        let Some(Value::Key(k)) = p.scalar().or_else(|| match p.array()? {
+            [only] => Some(only),
+            _ => None,
+        }) else {
+            return Err(Missing::Inheritance(id));
+        };
+        if k.instance == 0 {
+            break;
+        }
+        if !matches!(k.type_id, 0 | PROP) {
+            return Err(Missing::Inheritance(id));
+        }
+        id = ResourceId {
+            type_id: PROP,
+            group: if k.group == 0 { id.group } else { k.group },
+            instance: k.instance,
+        };
+    }
+    props.claimed_count = props.values.len() as u32;
+    Ok(Effective { props, owners })
+}
+
 fn preview_target(f: &PropertyFile, root: ResourceId, state: u32) -> Option<(ResourceId, bool)> {
     if let Some(id) = state_target(f, root, state) {
         return Some((id, false));
+    }
+    if f.get(0x0ca5cf4b).is_none() && f.get(0x0ca5cf4a).is_none() {
+        return Some((root, state != 0x4527c498));
     }
     // Never mask duplicate labels, malformed tables or a broken explicit target.
     let labels = f.get(0x0ca5cf4b)?.array()?;
@@ -203,9 +264,14 @@ impl Packages<'_> {
         }
         Ok(lot)
     }
-    fn resolve(&self, (instance, group, state): (u32, u32, u32)) -> Result<Binding, Missing> {
+    fn resolve(
+        &self,
+        (instance, group, state): (u32, u32, u32),
+        detail: bool,
+    ) -> Result<Vec<Binding>, Missing> {
         let root = self.root(instance, group)?;
-        let f = self.prop(root)?;
+        let base = effective(root, |id| self.prop(id))?;
+        let f = &base.props;
         if group == 0
             && root.group != 0x40e1c000
             && !matches!(f.get(LOD_MODEL_HASHES[0]).and_then(|p|p.scalar()),Some(Value::Key(k)) if k.instance==instance && k.type_id==visual::RW4)
@@ -213,21 +279,30 @@ impl Packages<'_> {
             return Err(Missing::Lod(root));
         }
         let (graphics, normal_preview) =
-            preview_target(&f, root, state).ok_or(Missing::State(root, state))?;
+            preview_target(f, root, state).ok_or(Missing::State(root, state))?;
         let g = if graphics == root {
-            f
+            base
         } else {
-            self.prop(graphics)?
+            effective(graphics, |id| self.prop(id))?
         };
-        for (i, h) in LOD_MODEL_HASHES.into_iter().enumerate().rev() {
-            if let Some(Value::Key(k)) = g.get(h).and_then(|v| v.scalar()) {
+        let mut choices = Vec::new();
+        for i in if detail && group == 0 {
+            [0, 1, 2, 3]
+        } else {
+            [3, 2, 1, 0]
+        } {
+            let h = LOD_MODEL_HASHES[i];
+            if let Some(Value::Key(k)) = g.props.get(h).and_then(|v| v.scalar()) {
                 let model = ResourceId {
                     type_id: k.type_id,
                     group: k.group,
                     instance: k.instance,
                 };
                 if model.type_id == visual::RW4 && self.index.contains_key(&model) {
-                    return Ok(Binding {
+                    let lod_source = g.owners[i].ok_or(Missing::Lod(graphics))?;
+                    choices.push(Binding {
+                        lod_source,
+                        lod_package: self.index[&lod_source],
                         normal_preview,
                         root_package: self.index[&root],
                         graphics_package: self.index[&graphics],
@@ -239,7 +314,11 @@ impl Packages<'_> {
                 }
             }
         }
-        Err(Missing::Lod(graphics))
+        if choices.is_empty() {
+            Err(Missing::Lod(graphics))
+        } else {
+            Ok(choices)
+        }
     }
     fn decode(&self, model: ResourceId, remaining: &mut usize) -> Result<Batch, Missing> {
         if *remaining == 0 {
@@ -295,6 +374,26 @@ pub fn overview(
     list: &[Package],
     budget: u32,
 ) -> Result<Overview, visual::city::Error> {
+    build(city, map, list, budget, false)
+}
+
+/// Inspect individual facilities with finer lot geometry and a terrain cutaway.
+/// The cutaway is a visualization only. It does not change any saved transform.
+pub fn inspection(
+    city: &City,
+    map: &Package,
+    list: &[Package],
+    budget: u32,
+) -> Result<Overview, visual::city::Error> {
+    build(city, map, list, budget, true)
+}
+fn build(
+    city: &City,
+    map: &Package,
+    list: &[Package],
+    budget: u32,
+    detail: bool,
+) -> Result<Overview, visual::city::Error> {
     let terrain = city.terrain_8k(map)?;
     let mut host = Packages {
         list,
@@ -331,12 +430,21 @@ pub fn overview(
                 return Err(Missing::Transform);
             }
             let id = (s.id, s.graphics_group, s.graphics_state);
-            let binding = (*bindings.entry(id).or_insert_with(|| host.resolve(id)))?;
-            let model = binding.model;
-            let i = (*decoded.entry(model).or_insert_with(|| {
-                let batch = host.decode(model, &mut remaining)?;
-                out.batches.push(batch);
-                Ok(out.batches.len() - 1)
+            let (binding, i) = (*bindings.entry(id).or_insert_with(|| {
+                let choices = host.resolve(id, detail)?;
+                let mut failure = Missing::Lod(choices[0].graphics);
+                for binding in choices {
+                    let model = binding.model;
+                    match *decoded.entry(model).or_insert_with(|| {
+                        let batch = host.decode(model, &mut remaining)?;
+                        out.batches.push(batch);
+                        Ok(out.batches.len() - 1)
+                    }) {
+                        Ok(i) => return Ok((binding, i)),
+                        Err(err) => failure = err,
+                    }
+                }
+                Err(failure)
             }))?;
             let batch = &mut out.batches[i];
             let bounds = batch.local.transformed(&matrix);
@@ -360,17 +468,39 @@ pub fn overview(
             out.unresolved.push((key, e))
         }
     }
-    for y in 0..=256u32 {
-        for x in 0..=256u32 {
+    let cells = if detail && !out.batches.is_empty() {
+        512u32
+    } else {
+        256
+    };
+    let stride = 1024 / cells;
+    let row = cells + 1;
+    for y in 0..=cells {
+        for x in 0..=cells {
             out.terrain.push(
                 terrain
-                    .vertex((x * 4).min(1023) as usize, (y * 4).min(1023) as usize)
+                    .vertex(
+                        (x * stride).min(1023) as usize,
+                        (y * stride).min(1023) as usize,
+                    )
                     .ok_or(visual::city::Error::Terrain)?,
             );
-            let i = y * 257 + x;
-            if x < 256 && y < 256 {
+            let i = y * row + x;
+            if x < cells && y < cells {
                 out.indices
-                    .extend([i, i + 1, i + 257, i + 1, i + 258, i + 257]);
+                    .extend([i, i + 1, i + row, i + 1, i + row + 1, i + row]);
+            }
+        }
+    }
+    if detail {
+        for batch in &out.batches {
+            for instance in &batch.instances {
+                cutaway(
+                    &mut out.terrain,
+                    batch.local,
+                    instance.bounds,
+                    &instance.matrix,
+                );
             }
         }
     }
@@ -389,9 +519,115 @@ pub fn overview(
     }
     Ok(out)
 }
+// The map is a pre-construction height field. For the inspection mesh only,
+// lower intersecting samples to the saved foundation plane. Project a grid
+// cell onto each local axis to include its corners at oblique lots.
+fn cutaway(grid: &mut [Point], local: Bounds, world: Bounds, m: &Mat4) {
+    const STEP: f32 = 16.;
+    const ROW: usize = 513;
+    if m[2] != 0. || m[6] != 0. || m[10] <= 0. || local.center[2] + local.extent[2] <= 0. {
+        return;
+    }
+    let range = |i: usize| {
+        let center = (world.center[i] + 4096.) / STEP;
+        let half = world.extent[i] / STEP;
+        ((center - half).floor() as usize).min(512)..=((center + half).ceil() as usize).min(512)
+    };
+    let axes = [(m[0], m[1], local.extent[0]), (m[4], m[5], local.extent[1])];
+    for y in range(1) {
+        for x in range(0) {
+            let p = &mut grid[y * ROW + x];
+            if p[2] <= m[14] {
+                continue;
+            }
+            let dx = p[0] - world.center[0];
+            let dy = p[1] - world.center[1];
+            if axes.iter().all(|&(a, b, e)| {
+                (dx * a + dy * b).abs() <= e * (a * a + b * b) + STEP * (a.abs() + b.abs())
+            }) {
+                p[2] = m[14];
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn variant_inherits_lods_by_column_without_reselecting_the_state() {
+        let root = ResourceId {
+            type_id: PROP,
+            group: 1,
+            instance: 12,
+        };
+        let child = ResourceId { group: 2, ..root };
+        let key = |hash, group, instance| Property {
+            hash,
+            prop_type: PropType::Key,
+            encoding: Default::default(),
+            kind: Kind::Scalar(Value::Key(Key {
+                type_id: 0,
+                group,
+                instance,
+            })),
+        };
+        let file = |values: Vec<Property>| PropertyFile {
+            claimed_count: values.len() as u32,
+            values,
+        };
+        let inherited = effective(child, |id| {
+            if id == child {
+                Ok(file(vec![
+                    key(crate::properties::PARENT_HASH, 1, 12),
+                    key(LOD_MODEL_HASHES[1], 0, 222),
+                ]))
+            } else {
+                assert_eq!(id, root);
+                Ok(file(vec![
+                    key(LOD_MODEL_HASHES[0], 0, 111),
+                    key(LOD_MODEL_HASHES[1], 0, 999),
+                ]))
+            }
+        })
+        .unwrap();
+        assert_eq!(inherited.owners, [Some(root), Some(child), None, None]);
+        assert!(
+            matches!(inherited.props.get(LOD_MODEL_HASHES[1]).unwrap().scalar(),Some(Value::Key(k)) if k.instance==222)
+        );
+        assert_eq!(
+            preview_target(&inherited.props, child, 0x4527c498),
+            Some((child, false))
+        );
+        assert!(matches!(
+            effective(root, |_| Ok(file(vec![key(
+                crate::properties::PARENT_HASH,
+                0,
+                12
+            )]))),
+            Err(Missing::Inheritance(_))
+        ));
+    }
+
+    #[test]
+    fn cutaway_only_lowers_samples_touching_the_rotated_footprint() {
+        let mut grid = vec![[0., 0., 7.]; 513 * 513];
+        let center = 256 * 513 + 256;
+        grid[center - 1] = [-16., 0., -5.];
+        let local = Bounds {
+            center: [0., 0., 10.],
+            extent: [32., 4., 10.],
+        };
+        let m = [
+            0., 1., 0., 0., -1., 0., 0., 0., 0., 0., 1., 0., 0., 0., 2., 1.,
+        ];
+        cutaway(&mut grid, local, local.transformed(&m), &m);
+        assert_eq!(grid[center][2], 2.);
+        assert_eq!(grid[center - 1][2], -5.);
+        assert_eq!(grid[center + 2][2], 7.);
+        assert_eq!(grid[center + 2 * 513][2], 2.);
+    }
+
     #[test]
     fn dlc_requires_missing_default_and_unique_lot() {
         let mut host = Packages {
@@ -458,6 +694,10 @@ mod tests {
             group: 31,
             instance: 42,
         };
+        assert_eq!(
+            preview_target(&PropertyFile::default(), root, 123),
+            Some((root, true))
+        );
         let keys = |hash, ids: &[u32]| Property {
             hash,
             prop_type: PropType::Key,
