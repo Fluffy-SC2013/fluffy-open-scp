@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FSelect from "@/components/ui/FSelect.vue";
+import FSlider from "@/components/ui/FSlider.vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { MapDraft } from "./mapProject";
@@ -20,9 +22,16 @@ function update(index: number, patch: Partial<HighwayExit> | null) {
     ),
   };
 }
-function value(event: Event) {
-  return (event.target as HTMLInputElement).value;
-}
+const cityOptions = computed(() =>
+  draft.value.cities.map((city) => ({
+    value: city.uid,
+    label: city.nameZh + " / " + city.nameEn,
+  })),
+);
+const sideOptions = computed(() => [
+  { value: "left", label: t("mapEditor.exitLeft") },
+  { value: "right", label: t("mapEditor.exitRight") },
+]);
 </script>
 <template>
   <fieldset class="mapui-form" :disabled="disabled">
@@ -46,41 +55,35 @@ function value(event: Event) {
       <legend>{{ t("mapEditor.numberedExit", { n: i + 1 }) }}</legend>
       <label class="mapui-field mapui-span"
         >{{ t("mapEditor.exitPosition") }}
-        <input
-          type="range"
-          :value="exit.fraction"
-          min="0"
-          max="1"
-          step="0.001"
-          @input="update(index, { fraction: Number(value($event)) })"
+        <FSlider
+          :label="t('mapEditor.exitPosition')"
+          :disabled="disabled"
+          :model-value="exit.fraction"
+          :min="0"
+          :max="1"
+          :step="0.001"
+          @update:model-value="update(index, { fraction: $event })"
         />
       </label>
       <label class="mapui-field"
         >{{ t("mapEditor.exitCity") }}
-        <select
-          :value="exit.cityUid"
-          @change="update(index, { cityUid: value($event) })"
-        >
-          <option
-            v-for="city in draft.cities"
-            :key="city.uid"
-            :value="city.uid"
-          >
-            {{ city.nameZh }} / {{ city.nameEn }}
-          </option>
-        </select>
+        <FSelect
+          :disabled="disabled"
+          :model-value="exit.cityUid"
+          :options="cityOptions"
+          @update:model-value="update(index, { cityUid: $event })"
+        />
       </label>
       <label class="mapui-field"
         >{{ t("mapEditor.exitSide") }}
-        <select
-          :value="exit.side"
-          @change="
-            update(index, { side: value($event) === 'left' ? 'left' : 'right' })
+        <FSelect
+          :disabled="disabled"
+          :model-value="exit.side"
+          :options="sideOptions"
+          @update:model-value="
+            update(index, { side: $event === 'left' ? 'left' : 'right' })
           "
-        >
-          <option value="left">{{ t("mapEditor.exitLeft") }}</option>
-          <option value="right">{{ t("mapEditor.exitRight") }}</option>
-        </select>
+        />
       </label>
       <button
         type="button"

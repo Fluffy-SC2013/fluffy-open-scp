@@ -58,10 +58,11 @@ pub(super) fn load(payload: &Value) -> Result<Value, String> {
     let app = dbpf::Package::open(path("app", "SimCity_App.package")).ok();
     let ep1 = dbpf::Package::open(path("ep1", "SimCityDataEP1.package")).ok();
     let textures: Vec<_> = [graphics.as_ref(), app.as_ref(), ep1.as_ref()].into_iter().flatten().collect();
-    let roads = sc_properties::map_assets::road_assets(
+    let mut roads = sc_properties::map_assets::road_assets(
         &game,
         &textures,
         &[
+            sc_map::interchange::CITY_ROAD,
             0x017a_430a,
             0x4cb8_f48e,
             0xf77c_acd0,
@@ -71,6 +72,13 @@ pub(super) fn load(payload: &Value) -> Result<Value, String> {
             0xc24e_2ff4,
         ],
     );
+    sc_properties::map_assets::append_road_instances(&mut roads, &game, &textures, &[
+        sc_properties::region_state::StateUnit {
+            id: sc_map::interchange::UNIT, graphics_group: 0, graphics_state: 0,
+            scale: 1., rotation: [1.,0.,0.,0.,1.,0.,0.,0.,1.], position: [0.;3],
+        }
+    ]);
+    let interchange = roads.instances.pop();
     let terrain = match (app.as_ref(), biome) {
         (Some(app_pkg), sc_map::authored_environment::Biome::Temperate) => {
             sc_properties::region_3d::terrain_detail_pngs(app_pkg)
@@ -86,7 +94,9 @@ pub(super) fn load(payload: &Value) -> Result<Value, String> {
         .map(|gfx| sc_properties::map_assets::forest_models_for_ids(gfx, &biome.tree_model_ids()))
         .unwrap_or_default();
     let foam = app.as_ref().and_then(crate::map_panel::water_foam_png);
-    appearance(roads, terrain, forest, foam)
+    let mut result = appearance(roads, terrain, forest, foam)?;
+    result["roadAssets"]["interchange"] = json!(interchange);
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -130,7 +140,10 @@ mod tests {
         let directory = std::env::var("OPENSCP_MAP_APPEARANCE_SOURCE").unwrap();
         let result = load(&json!({"directory":directory})).unwrap();
         let assets = &result["roadAssets"];
+        assert_eq!(assets["interchange"]["property"], sc_map::interchange::UNIT);
+        assert!(assets["instances"].as_array().unwrap().is_empty());
         for id in [
+            sc_map::interchange::CITY_ROAD,
             0x017a430au32,
             0x4cb8f48e,
             0xf77cacd0,

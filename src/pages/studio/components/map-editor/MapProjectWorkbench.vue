@@ -21,7 +21,7 @@ import AssetSourceTree from "../asset/AssetSourceTree.vue";
 import MapEditorSidebar from "./MapEditorSidebar.vue";
 import MapEditorInspector from "./MapEditorInspector.vue";
 import MapHighwayExits from "./MapHighwayExits.vue";
-import { exitArrows, nearestFraction } from "./highwayExits";
+import { exitPreviews, nearestFraction } from "./highwayExits";
 import MapPackageProjectForm from "./MapPackageProjectForm.vue";
 import { useMapProject } from "./useMapProject";
 import { useMapAppearance } from "./useMapAppearance";
@@ -97,7 +97,7 @@ watch([selected, () => (route.value?.vertices.length ?? 0) >= 2], () => {
 const previewRoutes = computed(() => preview.value?.resolvedRouteSpans ?? preview.value?.resolvedRoutes ?? draft.value?.routes ?? []);
 const editorRoutes = computed(() => [
   ...previewRoutes.value,
-  ...exitArrows(previewRoutes.value, draft.value?.highwayExits ?? [], draft.value?.cities ?? []),
+  ...exitPreviews(previewRoutes.value, draft.value?.highwayExits ?? [], draft.value?.cities ?? []),
 ]);
 const selectedCity = computed(() =>
   selected.value.startsWith("city:") ? selected.value.slice(5) : null,

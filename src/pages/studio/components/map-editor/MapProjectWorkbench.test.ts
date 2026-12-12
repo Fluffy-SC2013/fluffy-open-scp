@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { i18n } from "@/locales";
 import MapProjectWorkbench from "./MapProjectWorkbench.vue";
+import FSlider from "@/components/ui/FSlider.vue";
 import FSelect from "@/components/ui/FSelect.vue";
 import { clone, type MapDraft, type MapProjectState } from "./mapProject";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -180,11 +181,13 @@ describe("map project workbench", () => {
       viewer.vm.$emit("terrainPoint", 2060, 2048);
       await nextTick();
       const panel = wrapper.getComponent({ name: "MapHighwayExits" });
-      const sliders = panel.findAll('input[type="range"]');
+      const sliders = panel.findAllComponents(FSlider);
       expect(sliders).toHaveLength(2);
-      expect((sliders[0]!.element as HTMLInputElement).value).toBe("0.25");
-      await sliders[1]!.setValue("0.65");
-      await panel.findAll("select")[3]!.setValue("right");
+      expect(sliders[0]!.props("modelValue")).toBe(0.25);
+      sliders[1]!.vm.$emit("update:modelValue", 0.65);
+      await nextTick();
+      panel.findAllComponents(FSelect)[3]!.vm.$emit("update:modelValue", "right");
+      await nextTick();
       const draft = panel.props("modelValue");
       expect(draft.highwayExits).toEqual([
         { routeId:"route-0", cityUid:"1026", fraction:0.25, side:"left" },
@@ -330,8 +333,8 @@ describe("map project workbench", () => {
       await button(wrapper, "风向").trigger("click");
       expect(wrapper.text()).toContain("风向（度）");
       expect(
-        wrapper.find(".map-inspector input[type=range]").attributes("max"),
-      ).toBe("359");
+        wrapper.get(".map-inspector").getComponent(FSlider).props("max"),
+      ).toBe(359);
       await wrapper.get(".map-inspector input[type=number]").setValue("270");
       wrapper
         .getComponent({ name: "MapViewer3D" })

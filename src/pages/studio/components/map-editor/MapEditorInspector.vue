@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FSlider from "@/components/ui/FSlider.vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import MapProjectFields from "./MapProjectFields.vue";
@@ -119,13 +120,13 @@ function removeVertex(index: number) {
         <label v-if="brush !== 'wind'" class="mapui-field mapui-span"
           >{{ t("mapEditor.radius") }}
           <div class="mapui-slider">
-            <input
-              v-model.number="radius"
-              type="range"
-              min="8"
-              max="4096"
-              step="8"
-              :aria-label="t('mapEditor.radius')"
+            <FSlider
+              v-model="radius"
+              :disabled="disabled"
+              :min="8"
+              :max="4096"
+              :step="8"
+              :label="t('mapEditor.radius')"
             />
             <input
               v-model.number="radius"
@@ -139,12 +140,12 @@ function removeVertex(index: number) {
         <label v-if="brush !== 'erase'" class="mapui-field mapui-span"
           >{{ amountLabel }}
           <div class="mapui-slider">
-            <input
-              v-model.number="amount"
-              type="range"
+            <FSlider
+              v-model="amount"
+              :disabled="disabled"
               :min="brush === 'wind' ? 0 : 1"
               :max="amountMax"
-              :aria-label="amountLabel"
+              :label="amountLabel"
             />
             <input
               v-model.number="amount"

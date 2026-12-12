@@ -8,7 +8,19 @@ export interface EditorRouteSpan {
   vertices: [number, number, number][];
 }
 
+type Point = [number, number, number];
+interface Junction {
+  routeId: string;
+  center: Point;
+  axis: [number, number];
+  position: Point;
+  rotation: number[];
+  mouth: Point;
+  end: Point;
+}
+
 export interface EditorRoute {
+  junction?: Junction;
   id: string;
   kind: string;
   vertices: [number, number, number][];
@@ -39,26 +51,101 @@ function hasNativeAppearance(
     data.roadAssets?.ribbons[entryId]?.some(
       (ribbon) => pixels[ribbon.texture],
     ) ||
-      data.roadAssets?.sweeps[entryId]?.some(
-        (sweep) => pixels[`model:${sweep.model}`],
-      ),
+    data.roadAssets?.sweeps[entryId]?.some(
+      (sweep) => pixels[`model:${sweep.model}`],
+    ),
   );
+}
+
+const cityRoad = 0x6f3f4505;
+
+// The stock model owns 128 m of carriageway on either side of the exit.
+// Split only the corresponding ground span, keeping independent paths separate.
+function splitForJunction(
+  span: EditorRouteSpan,
+  j: Junction,
+): EditorRouteSpan[] {
+  if (span.entryId !== routeEntries.highway) return [span];
+  const [x, y] = j.center;
+  const [dx, dy] = j.axis;
+  const along = (p: Point) => (p[0] - x) * dx + (p[1] - y) * dy;
+  const before: Point[] = [],
+    after: Point[] = [];
+  let found = false;
+  for (let i = 1; i < span.vertices.length; i++) {
+    const a = span.vertices[i - 1]!,
+      b = span.vertices[i]!;
+    if (along(a) <= 0 && along(b) >= 0 && along(b) > along(a)) {
+      const t = -along(a) / (along(b) - along(a));
+      if (
+        Math.hypot(a[0] + t * (b[0] - a[0]) - x, a[1] + t * (b[1] - a[1]) - y) <
+        1
+      ) {
+        let start = i - 1,
+          end = i;
+        while (start >= 0 && along(span.vertices[start]!) >= -128) start--;
+        while (end < span.vertices.length && along(span.vertices[end]!) <= 128)
+          end++;
+        if (start < 0 || end === span.vertices.length) break;
+        before.push(...span.vertices.slice(0, start + 1), [
+          x - 128 * dx,
+          y - 128 * dy,
+          j.center[2],
+        ]);
+        after.push(
+          [x + 128 * dx, y + 128 * dy, j.center[2]],
+          ...span.vertices.slice(end),
+        );
+        found = true;
+        break;
+      }
+    }
+  }
+  return found
+    ? [before, after].map((vertices) => ({ entryId: span.entryId, vertices }))
+    : [span];
 }
 
 export function editorRoadData(
   data: Region3DData,
   routes: EditorRoute[],
+  height?: (x: number, y: number) => number,
 ): Region3DData {
+  const template = data.roadAssets?.interchange;
+  const junctions = template
+    ? routes.flatMap((r) => (r.junction ? [r.junction] : []))
+    : [];
+  const instances = template
+    ? junctions.map(({ position, rotation }) => ({
+        ...template,
+        position,
+        rotation,
+      }))
+    : [];
   const curves: StateSource["curves"] = [];
-  for (const [path, route] of routes.entries()) {
-    if (!NATIVE_SPAN_KINDS.has(route.kind)) continue;
-    const spans =
-      route.spans && route.spans.length > 0
+  let path = 0;
+  for (const route of routes) {
+    let spans: EditorRouteSpan[];
+    if (route.junction && template) {
+      const { mouth, end } = route.junction;
+      if (mouth[0] === end[0] && mouth[1] === end[1]) continue;
+      const tip: Point = [end[0], end[1], height?.(end[0], end[1]) ?? end[2]];
+      spans = [{ entryId: cityRoad, vertices: [mouth, tip] }];
+    } else {
+      if (!NATIVE_SPAN_KINDS.has(route.kind)) continue;
+      const entryId = routeEntries[route.kind];
+      spans = route.spans?.length
         ? route.spans
-        : routeEntries[route.kind]
-          ? [{ entryId: routeEntries[route.kind]!, vertices: route.vertices }]
+        : entryId
+          ? [{ entryId, vertices: route.vertices }]
           : [];
+    }
+    for (const j of junctions) {
+      if (route.id === j.routeId)
+        spans = spans.flatMap((s) => splitForJunction(s, j));
+    }
     for (const span of spans) {
+      path++;
       for (let i = 1; i < span.vertices.length; i++) {
         const a = span.vertices[i - 1]!,
           b = span.vertices[i]!;
@@ -77,6 +164,10 @@ export function editorRoadData(
   }
   return {
     ...data,
+    roadAssets:
+      data.roadAssets && instances.length
+        ? { ...data.roadAssets, instances }
+        : data.roadAssets,
     staticLayers: {
       sources: [{ site: "0", origin: [0, 0], bounds: null, maps: [], curves }],
     },
@@ -92,17 +183,28 @@ export function createEditorRoutes(
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = "editor-route-network";
-  group.add(createNativeRoads(editorRoadData(data, routes), pixels, height));
+  const assets = data.roadAssets;
+  const model = assets?.interchange?.model;
+  const native =
+    model !== undefined && assets?.models[model] && pixels[`model:${model}`];
+  const scene =
+    !native && assets?.interchange
+      ? { ...data, roadAssets: { ...assets, interchange: null } }
+      : data;
+  group.add(
+    createNativeRoads(editorRoadData(scene, routes, height), pixels, height),
+  );
   for (const route of routes) {
+    if (route.junction && native) continue;
     // The preview resamples smoothed/graded routes. Control paths (water, air,
     // missing appearance) must follow the points the author placed, not every
     // generated sample: a marker per sample overlaps into a solid tube.
     // Derived lanes have a polyline but no editable markers.
     const derived = route.controls?.length === 0;
-    const controls = derived ? route.vertices : (route.controls ?? route.vertices);
-    const points = controls.map(
-      ([x, y, z]) => new THREE.Vector3(x, z + 2, y),
-    );
+    const controls = derived
+      ? route.vertices
+      : (route.controls ?? route.vertices);
+    const points = controls.map(([x, y, z]) => new THREE.Vector3(x, z + 2, y));
     // Loaded road appearances use native geometry; water/air/unresolved types
     // remain explicit control paths rather than painted roads.
     const entryIds =

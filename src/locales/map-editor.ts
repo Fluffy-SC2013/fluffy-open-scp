@@ -98,7 +98,7 @@ export const mapEditorZh = {
   brushLimit: "已达到笔刷次数上限，请保存以重置笔刷次数",
   undo: "撤销上一笔",
   clearTool: "取消工具",
-  exits: "高速出口", placeExits: "沿线放置出口", finishExits: "结束放置", exitHint: "点击高速上的位置添加出口。箭头指向城市接入侧。",
+  exits: "高速出口", placeExits: "沿线放置出口", finishExits: "结束放置", exitHint: "点击高速上的位置添加出口。引出侧决定匝道朝向。",
   numberedExit: "出口 {n}", exitPosition: "沿线位置", exitCity: "目标 CityBox", exitSide: "引出侧", exitLeft: "沿绘制方向向左", exitRight: "沿绘制方向向右", removeExit: "删除出口",
   invalidExit: "请为出口选择有效的高速和目标城市。", exitNeedsGround: "请选择高速的地面路段。", exitClearance: "立交两端各需约 128 米较直的主线，请避开端点、急弯和其他出口。", exitFacesAway: "接入方向无法通往目标 CityBox，请切换方向或移动出口。",
   previewBusy: "更新地图预览…",
@@ -118,7 +118,7 @@ export const mapEditorZh = {
   flattenPlainsHint: "将缓坡区域内高差不超过 8 米的连片地面归并为同高平台，边缘平滑过渡，保留陡坡与水岸。",
   biome: "生态地貌",
   biomeHint:
-    "切换原版地区地表材质、光照明暗与自然植被（含棕榈树、沙漠仙人掌等），不改变地下水与土壤资源分布。",
+    "切换原版地区地表材质、光照明暗与自然植被（含棕榈树、沙漠仙人掌等），并调整自动生成的地下水分布。",
   shoreWaterSideAmbiguous: "近岸航线两侧未能辨认水陆，请将航线移近实际海岸。",
   invalidBiome: "生态地貌参数无效",
   biomes: {
@@ -342,7 +342,7 @@ export const mapEditorEn = {
   brushLimit: "Brush stroke limit reached. Save to reset the stroke count.",
   undo: "Undo stroke",
   clearTool: "Clear tool",
-  exits: "Highway exits", placeExits: "Place exits along highway", finishExits: "Finish placing exits", exitHint: "Click the highway to add an exit. The arrow points toward the city approach.",
+  exits: "Highway exits", placeExits: "Place exits along highway", finishExits: "Finish placing exits", exitHint: "Click the highway to add an exit. The exit side sets the ramp direction.",
   numberedExit: "Exit {n}", exitPosition: "Position along highway", exitCity: "Target CityBox", exitSide: "Exit side", exitLeft: "Left along route", exitRight: "Right along route", removeExit: "Remove exit",
   invalidExit: "Select a valid highway and target city.", exitNeedsGround: "Choose a ground highway segment.", exitClearance: "Allow 128 m of straight highway on each side, clear of ends, sharp bends and other exits.", exitFacesAway: "The approach cannot reach the target CityBox. Flip or move the exit.",
   previewBusy: "Updating map preview…",
@@ -362,7 +362,7 @@ export const mapEditorEn = {
   flattenPlainsHint: "Merge connected gentle terrain within an 8 m height band into level platforms, blending edges while preserving steep terrain and shorelines.",
   biome: "Biome",
   biomeHint:
-    "Switches the native ground textures, regional lighting and flora (including tropical palms and desert cacti) without altering groundwater or soil resources.",
+    "Switches the native ground textures, regional lighting and flora (including tropical palms and desert cacti) and adjusts generated groundwater.",
   shoreWaterSideAmbiguous: "Cannot identify the water side of the docking lane. Move it closer to the coastline.",
   invalidBiome: "Invalid map biome",
   biomes: {

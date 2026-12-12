@@ -45,7 +45,7 @@ export function nearestFraction(vertices: Point[], x: number, y: number) {
   return fraction;
 }
 
-export function exitArrows(
+export function exitPreviews(
   routes: EditorRoute[],
   exits: HighwayExit[],
   cities: MapCity[],
@@ -57,16 +57,26 @@ export function exitArrows(
     const at = total * exit.fraction;
     const p = pieces.find((s) => s.offset + s.length >= at);
     if (!p) return [];
-    const t = (at - p.offset) / p.length,
-      sign = exit.side === "left" ? 1 : -1;
+    const sample = (d: number): Point => {
+      const segment =
+        pieces.find((s) => s.offset + s.length >= d) ??
+        pieces[pieces.length - 1]!;
+      const t = Math.min(1, Math.max(0, (d - segment.offset) / segment.length));
+      return segment.start.map(
+        (v, i) => v + t * (segment.end[i]! - v),
+      ) as Point;
+    };
+    const center = sample(at),
+      a = sample(at - 128),
+      b = sample(at + 128);
+    const width = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const dx = width ? (b[0] - a[0]) / width : p.dx / p.length;
+    const dy = width ? (b[1] - a[1]) / width : p.dy / p.length;
+    const sign = exit.side === "left" ? 1 : -1;
     const point = (forward: number, lateral: number): Point => [
-      p.start[0] +
-        p.dx * t +
-        (p.dx * forward - p.dy * lateral * sign) / p.length,
-      p.start[1] +
-        p.dy * t +
-        (p.dy * forward + p.dx * lateral * sign) / p.length,
-      p.start[2] + t * (p.end[2] - p.start[2]),
+      center[0] + dx * forward - dy * lateral * sign,
+      center[1] + dy * forward + dx * lateral * sign,
+      center[2],
     ];
     const city = cities.find((c) => c.uid === exit.cityUid);
     const mouth = point(0, 128);
@@ -74,16 +84,8 @@ export function exitArrows(
       far = Infinity;
     if (city) {
       for (const [offset, half, dir] of [
-        [
-          city.x - mouth[0],
-          (city.width ?? city.size) / 2,
-          (-p.dy * sign) / p.length,
-        ],
-        [
-          city.y - mouth[1],
-          (city.height ?? city.size) / 2,
-          (p.dx * sign) / p.length,
-        ],
+        [city.x - mouth[0], (city.width ?? city.size) / 2, -dy * sign],
+        [city.y - mouth[1], (city.height ?? city.size) / 2, dx * sign],
       ] as const) {
         if (Math.abs(dir) < 1e-6) {
           if (Math.abs(offset) > half) far = -Infinity;
@@ -102,6 +104,25 @@ export function exitArrows(
         id: `exit-${index}`,
         kind: "exit",
         controls: [],
+        junction: {
+          routeId: route.id,
+          center,
+          axis: [dx, dy] as [number, number],
+          position: point(0, 88),
+          rotation: [
+            -dx * sign,
+            -dy * sign,
+            0,
+            dy * sign,
+            -dx * sign,
+            0,
+            0,
+            0,
+            1,
+          ],
+          mouth,
+          end: point(0, tip),
+        },
         vertices: [
           point(-128, 0),
           point(128, 0),

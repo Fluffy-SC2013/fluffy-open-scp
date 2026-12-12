@@ -5,7 +5,7 @@ use sc_properties::region_state::{observe_unit_ranges, read_state};
 
 pub const INTERNAL: u32 = 0x7bca0112;
 pub const CITY_ROAD: u32 = 0x6f3f4505;
-const UNIT: u32 = 0x30360939;
+pub const UNIT: u32 = 0x30360939;
 pub struct Placement {
     pub city: u32,
     pub position: [f32; 3],
