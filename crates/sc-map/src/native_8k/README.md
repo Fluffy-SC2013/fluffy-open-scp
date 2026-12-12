@@ -22,10 +22,10 @@ SCMOD publication embeds `payload/runtime/d3d9.dll` and
 `payload/runtime/OpenSCP-map-runtime.ini` under `org.openscp.native-8k`.
 The descriptor comes from the compiled environment ID. The files are opaque
 archive members with target `none` for generic routing. The native 8K installer
-capability 1.1.0 binds the verified pair to `SimCity/d3d9.dll` and
+capability >=1.0.0 and <2.0.0 binds the verified pair to `SimCity/d3d9.dll` and
 `SimCity/OpenSCP-map-runtime.ini` relative to the selected installation root.
 The shared SDK validates these bindings at publication and installation.
-Older hosts must upgrade before installing new archives.
+Dawn can review new contract and digest pairs with capability 1.0.0. Hosts without review support need a built-in R9 pin.
 Each archive declares one environment. At launch the runtime discovers every installed content-addressed OpenSCP package matching the 1024-square city height field contract.
 
 The x86 runtime built from `probes/runtime/native_map_runtime` has SHA-256
