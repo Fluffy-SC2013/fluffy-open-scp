@@ -24,7 +24,17 @@ it.each(["left", "right"] as const)(
       [{ uid: "1", x: 0, y: 0, size: 2048, nameZh: "", nameEn: "" }],
     );
     const routes = [road, ...exits];
-    const data = {
+    const data: Region3DData = {
+      heightPngBase64: "",
+      groundPngBase64: "",
+      waterZ: -870,
+      heightDiv: 32,
+      heightBias: -1024,
+      desert: false,
+      displayName: null,
+      displayNameEn: null,
+      plots: [],
+      brushes: [],
       size: 128,
       metersPerPixel: 16,
       originWorld: [-1024, -1024],
@@ -46,7 +56,7 @@ it.each(["left", "right"] as const)(
           },
         },
       },
-    } as Region3DData;
+    };
     const scene = editorRoadData(data, routes, () => 24);
     const sign = side === "left" ? 1 : -1;
     expect(scene.roadAssets!.instances[0]!.position).toEqual([
