@@ -211,3 +211,31 @@ factory. The candidate requests 1024 for both only on the selected terrain.
 Each request logs separately. This does not raise the shared 512 control
 target, or change the physics face. Effective resolution and shoreline visuals
 remain unverified. Deployment receipt in tmp/road-resolution-20261209/.
+
+## Retail Vulkan pilot (2026-12-13)
+
+This build targets D:/real-ea/SimCity only. Compile the existing x86 runtime
+with /DOPENSCP_GRAPHICS_TEST added to the cl invocation. Use the same recipe
+as the contour fix. Normal builds keep the system path. The pilot uses only
+the named Direct3DCreate9 factory of the sibling OpenSCP-dxvk-x86.dll.
+The other exports, including Direct3DCreate9Ex, retain system forwarding.
+The 8K discovery, terrain logic and shader cache are unchanged. Absence of
+the sibling or failure to create the factory selects system D3D9. There is
+no automatic retry after device creation or game startup fails.
+
+Local validation used the x32/d3d9.dll from the upstream DXVK 3.2.1 release
+(SHA-256 a55b3977be2d0772acdecab9c8dd77737ca796482cc9153ebd98e4a915bcfa99).
+Keep the sibling and test proxy out of SCMOD and the pinned SDK installer.
+Do not overwrite the proxy with the upstream DLL. Check the retail archive
+ledger for original and pilot hashes. Local switch and restore scripts are
+in tmp/graphics-20261213 and require the game to be closed.
+
+The 32-bit test device completed 240 Present calls on the RTX 5060 Laptop.
+Both backends passed 24 shader variants, stock to 8K and back. Map discovery
+found E11F2425, D818B3A4 and F3EE9272. The synthetic native host passed.
+In-game acceptance is separate. Check cold start, DXVK HUD, resource overlays,
+road dragging, terrain, day/night materials and camera motion. Repeat a fixed
+view paused and at high simulation speed after shader compilation settles.
+The HUD measures rendering, not simulation ticks. Check runtime.log for the
+selected factory and SimCity_d3d9.log for Vulkan device diagnostics in the
+configured log directory.

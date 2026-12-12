@@ -30,11 +30,18 @@ THUNK(28,12) THUNK(29,13) THUNK(30,14) THUNK(31,15) THUNK(32,16) THUNK(33,17)
 THUNK(34,18) THUNK(35,19) THUNK(36,20) THUNK(38,22)
 
 #include "contour_device.h"
+#ifdef OPENSCP_GRAPHICS_TEST
+#include "graphics_test.h"
+#endif
 extern "C" bool contourEnabled;
 extern "C" IDirect3D9* WINAPI Proxy37(UINT version) {
     ensure(21);
     auto create = reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(forwarders[21]);
+#ifdef OPENSCP_GRAPHICS_TEST
+    IDirect3D9* factory = graphics_test::create(version, create);
+#else
     IDirect3D9* factory = create(version);
+#endif
     if (factory && contourEnabled)
         contour::bind(factory, 16, contour::createDevice, contour::originalDevice);
     return factory;
