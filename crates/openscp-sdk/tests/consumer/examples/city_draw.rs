@@ -12,7 +12,9 @@ use std::{
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [egb, package, out, resources @ ..] = args.as_slice() else {
-        return Err("city_draw CITY.egb MAP.package NEW.html [RESOURCES.package ...]".into());
+        return Err(
+            "city_draw CITY.egb MAP.package NEW.html [SimCityData | RESOURCES.package ...]".into(),
+        );
     };
     let limits = Limits::default();
     let mut input = Vec::new();
@@ -22,9 +24,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let save = Save::parse(&input, limits)?;
     let city = restoration::City::read(&save, 100_000, 200_000)?;
     let map = Package::open(package)?;
-    let packs = resources
+    let paths = match resources {
+        [dir] if std::path::Path::new(dir).is_dir() => restoration::package_paths(dir.as_ref())?,
+        _ => resources.iter().map(std::path::PathBuf::from).collect(),
+    };
+    let packs = paths
         .iter()
-        .map(Package::open)
+        .map(|p| Package::open(p).map_err(|e| format!("{}: {e}", p.display())))
         .collect::<Result<Vec<_>, _>>()?;
     let view = restoration::overview(&city, &map, &packs, 2_000_000)?;
     let mut data = format!(
@@ -38,6 +44,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         city.header.environment
     );
     let mut count = 0;
+    let mut sources = std::collections::BTreeMap::new();
+    let mut used = std::collections::HashSet::new();
     for batch in &view.batches {
         write!(data, "[{:?},{:?},[", batch.vertices, batch.indices)?;
         for i in &batch.instances {
@@ -46,6 +54,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "[{:?},{:?},{:?}],",
                 i.matrix, i.bounds.center, i.bounds.extent
             )?;
+            let b = i.binding;
+            used.extend([b.root, b.graphics, b.model]);
+            *sources
+                .entry([b.root_package, b.graphics_package, batch.package_index])
+                .or_insert(0usize) += 1;
             count += 1;
         }
         data.push_str("]],");
@@ -59,7 +72,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         view.unresolved.len(),
         city.curves.len()
     );
-    for (key, reason) in view.unresolved.iter().take(2) {
+    let name = |i: usize| {
+        packs[i]
+            .path()
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+    };
+    for ([root, graphics, model], n) in sources {
+        println!(
+            "{n} {} -> {} -> {}",
+            name(root),
+            name(graphics),
+            name(model)
+        );
+    }
+    let mut seen = std::collections::HashMap::new();
+    for (i, p) in packs.iter().enumerate() {
+        for e in p.entries().iter().filter(|e| used.contains(&e.id)) {
+            let first = *seen.entry(e.id).or_insert(i);
+            if first != i {
+                println!("overlap {:?} {} > {}", e.id, name(first), name(i));
+            }
+        }
+    }
+    for (key, reason) in &view.unresolved {
         println!("{key}: {reason:?}");
     }
     let html = include_str!("city_draw.html").replace("/*DATA*/", &data);

@@ -368,11 +368,19 @@ cargo run --locked --features city --example city_draw -- CITY.egb MAP.package N
 的顶点与三角形数量之和，不限制源文件解码时的峰值内存。
 
 ```sh
-cargo run --locked --features city --example city_draw -- CITY.egb MAP.package NEW.html SimCityDataEP1.package SimCity_Game.package SimCity_Graphics.package SimCity_App.package
+cargo run --locked --features city --example city_draw -- CITY.egb MAP.package NEW.html SimCityData
+cargo run --locked --features city --example city_draw -- CITY.egb MAP.package OTHER.html SimCityDataEP1.package SimCity_Game.package SimCity_Graphics.package SimCity_App.package
 ```
 
 - 资源包由调用方按优先级排列，同一完整 TGI 取首包。省略资源包时保留点位模式。
-- 图形组为零时采用地块组 40E1C000 的约定。非零状态按 0CA5CF4B 与 0CA5CF4A
+- 传入单个目录时，`restoration::package_paths` 仅列出目录直属的普通 .package 文件。
+  离线优先级依次为自定义包、EP1、DLC、Game、Graphics、App、其余 SimCity_ 包，
+  同层按文件名忽略 ASCII 大小写排序。此顺序不代表游戏实际加载顺序，可传显式列表覆盖。
+  Binding 的 root_package、graphics_package 与 Batch 的 package_index 分别定位根属性、
+  图形属性与模型来源。示例输出来源统计、已用 TGI 冲突和未解析记录。
+- 图形组为零时优先查找 40E1C000。仅当该资源缺失时，在已核对的 DLC0 和 EP1 组
+  43F0C000、46F0C000、55F0C000、61F0C000 中要求唯一候选，且首档 RW4 引用
+  须与单位实例号一致。非零状态按 0CA5CF4B 与 0CA5CF4A
   两列唯一对应，缺失或重复时保留诊断。状态为零时直接读取根属性。
   从 LOD4 向 LOD1 查找首个存在的 RW4，解码失败时记录 Geometry。
 - 每个 Batch 保留来源包下标、共享网格和实例。每个实例包含单位键、绑定链、

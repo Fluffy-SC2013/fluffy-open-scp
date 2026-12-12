@@ -7,13 +7,50 @@ use crate::{
     rw4::Mat4,
     visual::{self, Catalog, Source},
 };
-use std::{collections::HashMap, io};
+use std::{
+    collections::HashMap,
+    io,
+    path::{Path, PathBuf},
+};
+
+/// Offline search order, not a claim about live game precedence. Only direct
+/// regular files in the selected directory participate. No archive traversal.
+pub fn package_paths(data: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(data)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            let path = entry.path();
+            if let Some(key) = package_order(&entry.file_name().to_string_lossy()) {
+                files.push((key, path));
+            }
+        }
+    }
+    files.sort();
+    Ok(files.into_iter().map(|(_, p)| p).collect())
+}
+
+fn package_order(name: &str) -> Option<(u8, String)> {
+    let name = name.to_ascii_lowercase();
+    let stem = name.strip_suffix(".package")?;
+    let tier = match stem {
+        "simcitydataep1" => 1,
+        s if s.starts_with("simcity_dlc") => 2,
+        "simcity_game" => 3,
+        "simcity_graphics" => 4,
+        "simcity_app" => 5,
+        s if s.starts_with("simcity_") => 6,
+        _ => 0,
+    };
+    Some((tier, name))
+}
 const PROP: u32 = 0x00b1b104;
 type Point = [f32; 3];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing {
     Property(ResourceId),
+    AmbiguousLot(u32),
     State(ResourceId, u32),
     Lod(ResourceId),
     Geometry(ResourceId),
@@ -22,6 +59,9 @@ pub enum Missing {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Binding {
+    /// Indices in the supplied list, independent of the RW4 batch source.
+    pub root_package: usize,
+    pub graphics_package: usize,
     pub root: ResourceId,
     pub graphics: ResourceId,
     pub model: ResourceId,
@@ -127,13 +167,35 @@ impl Packages<'_> {
             .and_then(|b| PropertyFile::parse(&b).ok())
             .ok_or(Missing::Property(id))
     }
-    fn resolve(&self, (instance, group, state): (u32, u32, u32)) -> Result<Binding, Missing> {
+    fn root(&self, instance: u32, group: u32) -> Result<ResourceId, Missing> {
         let root = ResourceId {
             type_id: PROP,
             group: if group == 0 { 0x40e1c000 } else { group },
             instance,
         };
+        if group != 0 || self.index.contains_key(&root) {
+            return Ok(root);
+        }
+        // Observed retail DLC0 and EP1 lot groups. Never select by IID alone.
+        let mut candidates = [0x43f0c000, 0x46f0c000, 0x55f0c000, 0x61f0c000]
+            .into_iter()
+            .map(|group| ResourceId { group, ..root })
+            .filter(|id| self.index.contains_key(id));
+        let lot = candidates.next().ok_or(Missing::Property(root))?;
+        if candidates.next().is_some() {
+            return Err(Missing::AmbiguousLot(instance));
+        }
+        Ok(lot)
+    }
+    fn resolve(&self, (instance, group, state): (u32, u32, u32)) -> Result<Binding, Missing> {
+        let root = self.root(instance, group)?;
         let f = self.prop(root)?;
+        if group == 0
+            && root.group != 0x40e1c000
+            && !matches!(f.get(LOD_MODEL_HASHES[0]).and_then(|p|p.scalar()),Some(Value::Key(k)) if k.instance==instance && k.type_id==visual::RW4)
+        {
+            return Err(Missing::Lod(root));
+        }
         let graphics = state_target(&f, root, state).ok_or(Missing::State(root, state))?;
         let g = if graphics == root {
             f
@@ -149,6 +211,8 @@ impl Packages<'_> {
                 };
                 if model.type_id == visual::RW4 && self.index.contains_key(&model) {
                     return Ok(Binding {
+                        root_package: self.index[&root],
+                        graphics_package: self.index[&graphics],
                         root,
                         graphics,
                         model,
@@ -220,7 +284,9 @@ pub fn overview(
     };
     for (i, p) in list.iter().enumerate() {
         for e in p.entries() {
-            host.index.entry(e.id).or_insert(i);
+            if matches!(e.id.type_id, PROP | visual::RW4) {
+                host.index.entry(e.id).or_insert(i);
+            }
         }
     }
     let mut out = Overview {
@@ -308,6 +374,64 @@ pub fn overview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dlc_requires_missing_default_and_unique_lot() {
+        let mut host = Packages {
+            list: &[],
+            index: HashMap::new(),
+        };
+        let id = ResourceId {
+            type_id: PROP,
+            group: 0x55f0c000,
+            instance: 42,
+        };
+        host.index.insert(id, 0);
+        assert_eq!(host.root(42, 0), Ok(id));
+        assert_eq!(host.root(42, 17).unwrap().group, 17);
+        host.index.insert(
+            ResourceId {
+                group: 0x61f0c000,
+                ..id
+            },
+            1,
+        );
+        assert_eq!(host.root(42, 0), Err(Missing::AmbiguousLot(42)));
+        let default = ResourceId {
+            group: 0x40e1c000,
+            ..id
+        };
+        host.index.insert(default, 2);
+        assert_eq!(host.root(42, 0), Ok(default));
+    }
+    #[test]
+    fn installed_sources_have_stable_order() {
+        let mut names = [
+            "SimCity_Game.package",
+            "SimCity_DLC0.package",
+            "OpenSCP_z.package",
+            "SimCityDataEP1.package",
+            "000_OpenSCP.PACKAGE",
+            "extra.package.bak",
+            "SimCity_DLC1.package",
+            "SC5_Asset.package",
+        ]
+        .into_iter()
+        .filter_map(package_order)
+        .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(
+            names.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(),
+            [
+                "000_openscp.package",
+                "openscp_z.package",
+                "sc5_asset.package",
+                "simcitydataep1.package",
+                "simcity_dlc0.package",
+                "simcity_dlc1.package",
+                "simcity_game.package"
+            ]
+        );
+    }
     use crate::properties::{Key, Kind, PropType, Property};
     #[test]
     fn parallel_state_keys_require_one_exact_match() {
