@@ -1,6 +1,12 @@
 use scmod::{manifest::*, *};
 use scmod_install::archive_install::*;
 use std::{collections::BTreeMap, fs, io::Cursor, path::PathBuf};
+#[path = "support/update_cases.rs"]
+mod update_cases;
+#[path = "support/manager_cases.rs"]
+mod manager_cases;
+#[path = "support/security_cases.rs"]
+mod security_cases;
 struct Sources(BTreeMap<String, Vec<u8>>);
 impl ArtifactSource for Sources {
     fn open(&mut self, path: &str) -> Result<Box<dyn std::io::Read + '_>> {
@@ -8,18 +14,37 @@ impl ArtifactSource for Sources {
     }
 }
 fn root() -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tmp/scmod-install-20261204")
-        .join(format!(
-            "uniform-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-    fs::create_dir_all(&path).unwrap();
-    path
+    root_at(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
+}
+fn root_at(timestamp: u128) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // CI and local check runners explicitly select a writable project scratch.
+    let base = std::env::var_os("TMP").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp"))
+        .join("scmod-install-unified");
+    fs::create_dir_all(&base).unwrap();
+    loop {
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = base.join(format!("uniform-{}-{timestamp}-{sequence}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => return path,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("cannot allocate test root {}: {error}", path.display()),
+        }
+    }
+}
+#[test]
+fn identical_clock_ticks_still_allocate_independent_test_roots() {
+    let first = root_at(0);
+    fs::create_dir(first.join("saves")).unwrap();
+    fs::write(first.join("saves/marker"), b"first fixture").unwrap();
+    let second = root_at(0);
+    assert_ne!(first, second);
+    fs::create_dir(second.join("saves")).unwrap();
+    assert!(!second.join("saves/marker").exists());
+    assert_eq!(fs::read(first.join("saves/marker")).unwrap(), b"first fixture");
 }
 fn fixture(kind: &str, native: bool, save: bool) -> (Manifest, Sources) {
     let mut sources = Sources(BTreeMap::new());
@@ -355,6 +380,56 @@ fn native_update_archives_only_its_owned_previous_version_and_rolls_back_as_one_
     ));
     assert!(targets.game_data.parent().unwrap().join("test-archive").is_dir());
 }
+#[test]
+fn filter_priority_survives_archive_install_and_migrates_legacy_name_with_rollback() {
+    let root = root();
+    let targets = Targets { game_data: root.join("game/SimCityData"), saves: root.join("saves"), updates: BTreeMap::new() };
+    fs::create_dir_all(&targets.game_data).unwrap();fs::create_dir(&targets.saves).unwrap();
+    let (mut manifest, mut sources) = fixture("mixed", true, false);
+    let staging = root.join("staging");
+    let path = archive(&root, &manifest, &mut sources);
+    let old = prepare_archive(&path, &targets, &staging, &Default::default(), &Default::default()).unwrap();
+    install_archive(&old, &staging, |_| Ok(())).unwrap();
+    let previous = old.files[0].destination.clone();
+    assert!(previous.file_name().unwrap().to_string_lossy().starts_with("OpenSCP_"));
+    manifest.extensions.insert("org.openscp.picture-filters".into(), serde_json::json!({"version":1}));
+    for policy in ["content-addressed", "openscp.picture-filter-priority-v1"] {
+        manifest.files[0].naming_policy = Some(policy.into());
+        let path = archive(&root, &manifest, &mut sources);
+        let plan = prepare_archive(&path, &targets, &staging, &Default::default(), &Default::default()).unwrap();
+        assert!(plan.files[0].destination.file_name().unwrap().to_string_lossy().starts_with("000_0_PictureFilters_"));
+        let failed: std::result::Result<(), String> = install_archive(&plan, &staging, |_| Err("inventory failure".into()));
+        assert!(failed.is_err());assert!(previous.is_file());assert!(!plan.files[0].destination.exists());
+    }
+    let path = archive(&root, &manifest, &mut sources);
+    let plan = prepare_archive(&path, &targets, &staging, &Default::default(), &Default::default()).unwrap();
+    install_archive(&plan, &staging, |_| Ok(())).unwrap();
+    assert!(!previous.exists());
+    assert_eq!(fs::read(&plan.files[0].destination).unwrap(), sources.0[&plan.files[0].archive_path]);
+}
+#[test]
+fn unknown_future_mods_use_generic_file_routing_priority_and_rollback() {
+    for kind in ["camera", "picture-filter", "org.future.weather-controller"] {
+        for rank in [0u16,17,65535] {
+            let root=root();let targets=Targets{game_data:root.join("game/SimCityData"),saves:root.join("saves"),updates:BTreeMap::new()};
+            fs::create_dir_all(&targets.game_data).unwrap();fs::create_dir(&targets.saves).unwrap();
+            let (mut manifest,mut sources)=fixture(kind,true,true);
+            manifest.extensions.insert("org.future.optional".into(),serde_json::json!({"version":9,"authoring":"unrecognized metadata"}));
+            for file in manifest.files.iter_mut().filter(|f|f.target==Target::GameData){file.naming_policy=Some(format!("priority:{rank}"));}
+            let path=archive(&root,&manifest,&mut sources);let staging=root.join("staging");
+            let plan=prepare_archive(&path,&targets,&staging,&Default::default(),&Default::default()).unwrap();
+            let failed:std::result::Result<(),String>=install_archive(&plan,&staging,|_|Err("inventory failure".into()));assert!(failed.is_err());assert!(plan.files.iter().all(|f|!f.destination.exists()));
+            let plan=prepare_archive(&path,&targets,&staging,&Default::default(),&Default::default()).unwrap();
+            install_archive(&plan,&staging,|_|Ok(())).unwrap();
+            for file in &plan.files {
+                assert_eq!(fs::read(&file.destination).unwrap(),sources.0[&file.archive_path]);
+                if file.target==Target::GameData {assert!(file.destination.file_name().unwrap().to_string_lossy().starts_with(&format!("000_{rank:05}_")));}
+                else {assert!(file.destination.starts_with(targets.saves.canonicalize().unwrap()));}
+            }
+        }
+    }
+}
+
 #[test]
 fn runtime_archives_without_built_dependencies_require_reexport_before_installation() {
     let root = root();

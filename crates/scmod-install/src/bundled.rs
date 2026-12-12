@@ -90,6 +90,7 @@ pub fn prepare(bundle: &Value, directory: &Path, staging: &Path) -> Result<Insta
         game_root: directory.parent().ok_or("Missing game root")?.to_owned(),
     })
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
