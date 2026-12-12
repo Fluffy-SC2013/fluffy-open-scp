@@ -1,6 +1,6 @@
 # Native 8K build processor
 
-Contract `openscp.native-8k/2026-12-11-r8`
+Contract `openscp.native-8k/2026-12-13-r9`
 
 Saved editor projects, untouched material drafts and legacy generated
 noise/grayscale graphs with one 8192 × 8192 city run through
@@ -22,17 +22,32 @@ SCMOD publication embeds `payload/runtime/d3d9.dll` and
 `payload/runtime/OpenSCP-map-runtime.ini` under `org.openscp.native-8k`.
 The descriptor comes from the compiled environment ID. The files are opaque
 archive members with target `none` for generic routing. The native 8K installer
-capability 1.0.0 binds the verified pair to `SimCity/d3d9.dll` and
+capability 1.1.0 binds the verified pair to `SimCity/d3d9.dll` and
 `SimCity/OpenSCP-map-runtime.ini` relative to the selected installation root.
 The shared SDK validates these bindings at publication and installation.
 Older hosts must upgrade before installing new archives.
 Each archive declares one environment. At launch the runtime discovers every installed content-addressed OpenSCP package matching the 1024-square city height field contract.
 
 The x86 runtime built from `probes/runtime/native_map_runtime` has SHA-256
-`2702b0ff88bbb8ea88f93a1404cf71a459ecbb6d1d4692686291c31c818fc0a8`.
+`8dca26382af0464756856a870f719d545830143a95cb2e2c5ba49d477d429ead`.
 It requests 1024-square height and normal targets while retaining 512-square
 physics and control grids. Road appearance improved in the Lanzhou playtest.
 Longer gameplay evaluation is ongoing. Earlier trials below are historical.
+
+## R9 distribution and contour verification
+
+R8 used 256 words of scratch space for shaders whose source bodies can reach
+850 words. The R9 build of the standard x86 proxy includes 4ac21619 and uses
+896 words. Keep the dependency pin in sync with scmod-install. Older shared
+runtimes can upgrade to R9, and installing older maps must keep the newer DLL.
+Do not bundle the experimental graphics proxy. The map payload alone cannot
+activate the correction when the game selects a cached stock shader.
+
+The Las Vegas 0.4.1 snapshot built the same archive with absent, unknown and
+retail host executables. Its native map stayed byte-identical to 0.4.0.
+Fresh and R8 upgrade installs passed in isolated directories. The D3D9 fixture
+passed 24 variants across stock/8K/stock switches. In-game community validation
+of resource overlays beyond the central 2 km remains pending.
 
 ## Highway and market verification
 

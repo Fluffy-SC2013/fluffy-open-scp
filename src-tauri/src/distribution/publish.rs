@@ -85,7 +85,7 @@ fn publish(
             spec["extensions"][binding::EXTENSION] =
                 binding::declaration(sc_map::native_8k::CONTRACT, map_cities[0].environment);
             spec["runtime"]["requires"].as_array_mut().unwrap()
-                .push(json!({"id":binding::EXTENSION,"version":">=1.0.0 <2.0.0"}));
+                .push(json!({"id":binding::EXTENSION,"version":">=1.1.0 <2.0.0"}));
         }
         let input = artifacts
             .package
@@ -145,6 +145,22 @@ fn publish(
         target.flush().map_err(error)?;
         target.sync_all().map_err(error)?;
         drop(target);
+        // A correct native DBPF can still ship with an obsolete shared DLL.
+        // Check the actual release before replacing latest.json.
+        if manifest.extensions.contains_key(binding::EXTENSION) {
+            let mut archive = scmod::verify(
+                fs::File::open(&staging).map_err(error)?,
+                &Limits::default(),
+                &OperationContext::default(),
+            ).map_err(error)?;
+            let mut dll = Vec::new();
+            archive.copy_file(binding::DLL, &mut dll, &OperationContext::default()).map_err(error)?;
+            if dll != sc_map::native_8k::RUNTIME
+                || crate::mod_flow::digest(&dll) != binding::R9_DLL_SHA256
+            {
+                return Err(error("mapEditor.runtimeContractInvalid"));
+            }
+        }
         let name = report.archive_sha256.archive_name();
         let path = folder.join(&name);
         if path.exists() {
