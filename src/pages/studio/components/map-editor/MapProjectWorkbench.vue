@@ -27,6 +27,7 @@ import { useMapProject } from "./useMapProject";
 import { useMapAppearance } from "./useMapAppearance";
 import {
   addCity,
+  landscapeDraft,
   appendRoute,
   clone,
   routeVertexHeight,
@@ -64,9 +65,11 @@ const appearance = useMapAppearance(
 );
 const selected = shallowRef("");
 const tab = shallowRef("tree");
-const configStart = shallowRef<"overview" | "generation">("overview");
+function startLandscape() {
+  if (draft.value) draft.value = landscapeDraft(draft.value);
+  openGeneration();
+}
 function openGeneration() {
-  configStart.value = "generation";
   file.value = "package.json";
 }
 const file = shallowRef<string | null>(null),
@@ -206,6 +209,7 @@ async function importHeight() {
   });
   if (typeof path === "string") {
     await editor.importHeight(path);
+    if (draft.value?.generation.mode === "grayscale") openGeneration();
     void tree.value?.refresh();
   }
 }
@@ -412,6 +416,7 @@ useEventListener(window, "beforeunload", (event) => {
           type="button"
           class="mapui-button"
           :disabled="busy || !draft"
+          v-if="file !== 'package.json' && draft?.generation.mode !== 'empty'"
           @click="importHeight"
         >
           {{ t("mapEditor.importHeight") }}</button
@@ -455,7 +460,6 @@ useEventListener(window, "beforeunload", (event) => {
           v-model="draft"
           v-model:recipe="recipe"
           v-model:metadata="metadata"
-          :initial-tab="configStart"
           :project="project"
           :manifest="state?.manifest ?? manifest"
           :busy="busy"
@@ -497,15 +501,19 @@ useEventListener(window, "beforeunload", (event) => {
               ><FIcon name="Map" :size="22" aria-label=""
             /></span>
             <h2>{{ t("mapEditor.emptyTitle") }}</h2>
-            <p class="mapui-hint">{{ t("mapEditor.emptyHint") }}</p>
+            <p class="mapui-hint">{{ t("mapGeneration.sourceHint") }}</p>
             <button
               type="button"
               class="mapui-button mapui-button-primary map-empty-action"
-              @click="openGeneration"
+              :disabled="busy"
+              @click="startLandscape"
             >
               <FIcon name="SlidersHorizontal" :size="14" aria-label="" />{{
-                t("mapEditor.openGeneration")
+                t("mapGeneration.landscape")
               }}
+            </button>
+            <button type="button" class="mapui-button" :disabled="busy" @click="importHeight">
+              {{ t("mapEditor.importHeight") }}
             </button>
           </div>
         </section>

@@ -1,4 +1,11 @@
 export const mapGenerationZh = {
+  landscape: "真实地形",
+  treatment: "自动地形处理",
+  erosion: "水力侵蚀",
+  offHint: "拖到 0% 可关闭单项处理。手绘笔刷最后生效。",
+  advancedTerrain: "高级参数与旧版算法",
+  sourceHint: "选择真实地形生成连片平原与山地，或导入灰度图。",
+  bakedHint: "当前高程已包含手绘和自动处理。调节强度会在此基础上继续处理。",
   resources: "资源生成",
   algorithm: "噪声算法",
   workflow:
@@ -48,6 +55,13 @@ export const mapGenerationZh = {
   moveDown: "下移",
 };
 export const mapGenerationEn = {
+  landscape: "Natural terrain",
+  treatment: "Terrain processing",
+  erosion: "Hydraulic erosion",
+  offHint: "Set a slider to 0% to disable that step. Brush edits apply last.",
+  advancedTerrain: "Advanced settings and legacy algorithms",
+  sourceHint: "Generate connected plains and uplands or import a heightmap.",
+  bakedHint: "This heightmap includes previous processing and brush edits. Adjustments apply on top.",
   resources: "Resource generation",
   algorithm: "Noise algorithm",
   workflow:

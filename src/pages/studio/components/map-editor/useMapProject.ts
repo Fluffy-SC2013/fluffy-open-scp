@@ -11,6 +11,7 @@ import type { Region3DData } from "@/lib/region-map";
 import {
   clone,
   normalizeImportedTerrain,
+  defaultProcessing,
   type MapDraft,
   type MapProjectState,
   type MapRecipe,
@@ -151,11 +152,17 @@ export function useMapProject(project: Ref<string>) {
         next.generation.asset = result.asset;
         next.generation.mode = "grayscale";
         next.generation.nativeHeights = true;
-        next.generation.flattenPlains = true;
-        draft.value =
+        next.generation.realistic = undefined;
+        next.generation.noise = undefined;
+        next.generation.processing ??= defaultProcessing();
+        const imported =
           result.peakMeters == null
             ? next
             : normalizeImportedTerrain(next, result.peakMeters);
+        // The legacy importer multiplied depth by six. A disabled coast step
+        // must leave the new source untouched unless manually scaled.
+        imported.generation.reliefScale = 1;
+        draft.value = imported;
       }
     } catch (cause) {
       if (token === generation) error.value = flowErrorMessage(cause);

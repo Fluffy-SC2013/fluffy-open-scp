@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { i18n } from "@/locales";
 import MapProjectWorkbench from "./MapProjectWorkbench.vue";
+import { open } from "@tauri-apps/plugin-dialog";
 import FSlider from "@/components/ui/FSlider.vue";
 import FSelect from "@/components/ui/FSelect.vue";
 import { clone, type MapDraft, type MapProjectState } from "./mapProject";
@@ -122,6 +123,7 @@ function start(sideMeters = initial.draft.sideMeters) {
     ).request;
     if (name !== "code_flow") return null;
     if (request.action === "map-editor-open") return clone(current);
+    if (request.action === "map-editor-import") return {asset:"assets/maps/heightmaps/new.png",peakMeters:50};
     if (request.action === "map-editor-preview")
       return {
         size: 2,
@@ -167,6 +169,25 @@ function button(wrapper: ReturnType<typeof start>, label: string) {
   return wrapper.findAll("button").find((node) => node.text() === label)!;
 }
 describe("map project workbench", () => {
+  it("imports a grayscale source with the same default processing and retains explicit zeroes", async () => {
+    const wrapper=start();
+    try {
+      await flushPromises();
+      vi.mocked(open).mockResolvedValue("input.png");
+      await button(wrapper,"导入灰度图").trigger("click");
+      await flushPromises();
+      const panel=wrapper.getComponent({name:"MapGenerationPanel"});
+      const generation=()=>panel.props("modelValue").generation;
+      expect(generation().mode).toBe("grayscale");
+      expect(generation().processing).toEqual({coast:100,leveling:85,erosion:40});
+      panel.findAllComponents(FSlider)[0]!.vm.$emit("update:modelValue",0);
+      await nextTick();
+      await panel.findAll(".source-choices button")[1]!.trigger("click");
+      await flushPromises();
+      expect(generation().processing.coast).toBe(0);
+      expect(generation().reliefScale).toBe(1);
+    } finally {wrapper.unmount();}
+  });
   it("places two exits on one highway, moves and flips them independently and saves the draft", async () => {
     const wrapper = start();
     try {
@@ -431,7 +452,8 @@ describe("map project workbench", () => {
       const tabs = wrapper
         .findAll(".project-tabs button")
         .map((item) => item.text());
-      expect(tabs).toContain("地形生成");
+      expect(tabs.slice(0, 4)).toEqual(["地形生成","地图尺寸","CityBox","资源生成"]);
+      expect(wrapper.get(".project-tabs button[aria-selected=true]").text()).toBe("地形生成");
       expect(tabs).toContain("CityBox");
       expect(tabs).not.toContain("建筑面板");
       await button(wrapper, "基础配置").trigger("click");
@@ -440,7 +462,7 @@ describe("map project workbench", () => {
         .trigger("keydown", { key: "ArrowDown" });
       expect(
         wrapper.get(".project-tabs button[aria-selected=true]").text(),
-      ).toBe("地形生成");
+      ).toBe("词条");
       await wrapper.get(".project-tabs").trigger("keydown", { key: "ArrowUp" });
       const inputs = wrapper.findAll("fieldset input");
       await inputs[2]!.setValue("New author");
@@ -681,7 +703,8 @@ describe("map project workbench", () => {
       await button(wrapper, "地图尺寸").trigger("click");
       expect(sidebar().text()).toContain("显示图层");
       expect(sidebar().text()).toContain("航空（机场门户）");
-      expect(sidebar().findAll("[role=switch]")).toHaveLength(7);
+      expect(sidebar().findAll("[role=switch]")).toHaveLength(6);
+      expect(sidebar().text()).not.toContain("自动海岸高程");
       const auto = sidebar().get('[aria-label="自动近岸航线"]');
       await auto.trigger("click");
       expect(auto.attributes("aria-checked")).toBe("true");
@@ -726,7 +749,7 @@ it("shows a blank-map setup card and opens terrain settings without retry reload
     await vi.waitFor(() => expect(wrapper.text()).toContain("创建地图地形"));
     expect(wrapper.findComponent({name:"MapViewer3D"}).exists()).toBe(false);
     expect(wrapper.findAll("button").some(b=>b.text()==="重新加载")).toBe(false);
-    await button(wrapper,"打开地形配置").trigger("click");
+    await button(wrapper,"真实地形").trigger("click");
     expect(wrapper.findComponent({name:"MapGenerationPanel"}).exists()).toBe(true);
   } finally {wrapper.unmount();}
 });

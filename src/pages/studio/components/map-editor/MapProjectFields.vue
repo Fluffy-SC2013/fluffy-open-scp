@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
 import MapSourceSetup from "./MapSourceSetup.vue";
 import { isExpanded8kDraft, regionSizes } from "./mapBuildLimits";
@@ -124,10 +123,6 @@ function label(language: string, index: number, event: Event) {
       <p class="mapui-hint mapui-span">{{ t("mapEditor.biomeHint") }}</p>
     </template>
     <template v-else-if="section === 'size'">
-      <p class="mapui-hint mapui-span">{{ t('mapEditor.sizeSupportHint') }}</p>
-      <p class="mapui-hint mapui-span">
-        {{ t(isExpanded8kDraft(draft) ? 'mapEditor.expandedMapNotice' : 'mapEditor.retailRegionNotice') }}
-      </p>
       <label class="mapui-field"
         >{{ t("mapEditor.meters")
         }}<FSelect
@@ -170,41 +165,16 @@ function label(language: string, index: number, event: Event) {
             }
           "
       /></label>
-      <label class="mapui-field mapui-span">
-        {{ t("mapEditor.autoWaterDepth") }}
-        <Switch
-          :model-value="draft.generation.autoWaterDepth ?? true"
-          :disabled="disabled"
-          :aria-label="t('mapEditor.autoWaterDepth')"
-          @update:model-value="(value) => draft = { ...draft, generation: { ...draft.generation, autoWaterDepth: value } }"
-        />
-        <span class="mapui-hint">{{ t("mapEditor.autoWaterDepthHint") }}</span>
-      </label>
-      <label class="mapui-field"
-        >{{ t("mapEditor.reliefScale")
-        }}<input
-          type="number"
-          step="0.1"
-          :disabled="draft.generation.autoWaterDepth ?? true"
-          :value="draft.generation.reliefScale ?? 1"
-          @change="
-            (event) => {
-              const next = clone(draft);
-              next.generation.reliefScale = number(event);
-              draft = next;
-            }
-          "
-      /></label>
-      <p class="mapui-hint mapui-span">{{ t("mapEditor.seaLevelHint") }}</p>
+      <p class="mapui-hint mapui-span">{{ t('mapEditor.sizeSupportHint') }}</p>
       <p class="mapui-hint mapui-span">
-        {{ t("mapEditor.reliefScaleHint") }}
+        {{ t(isExpanded8kDraft(draft) ? 'mapEditor.expandedMapNotice' : 'mapEditor.retailRegionNotice') }}
       </p>
+      <p class="mapui-hint mapui-span">{{ t("mapEditor.seaLevelHint") }}</p>
       <p class="mapui-hint mapui-span">
         {{ t("mapEditor.terrainOffsetHint") }}
       </p>
     </template>
     <template v-else-if="section === 'cities' && city">
-      <p class="mapui-hint mapui-span">{{ t('mapEditor.citySizeSupportHint') }}</p>
       <label class="mapui-field">
         {{ t('mapEditor.citySize') }}
         <FSelect
@@ -246,6 +216,7 @@ function label(language: string, index: number, event: Event) {
       >
         {{ t("mapEditor.arrangeRetailCities") }}
       </button>
+      <p class="mapui-hint mapui-span">{{ t('mapEditor.citySizeSupportHint') }}</p>
     </template>
     <template v-else-if="section === 'entries' && recipe">
       <label class="mapui-field"

@@ -28,7 +28,7 @@ const basic = computed(() => [
 const relief = computed(
   () =>
     props.draft.generation.mode !== "coastal" &&
-    !props.draft.generation.nativeHeights,
+    (!props.draft.generation.nativeHeights || !!props.draft.generation.realistic),
 );
 const fields = [
   "regionName",
@@ -40,21 +40,12 @@ const fields = [
 <template>
   <div class="map-overview">
     <details open class="mapui-card">
-      <summary class="mapui-card-title">{{ t("mapEditor.basic") }}</summary>
-      <dl class="mapui-kv">
-        <template v-for="row in basic" :key="row.label"
-          ><dt>{{ row.label }}</dt>
-          <dd>{{ row.value || t("mapEditor.noFile") }}</dd></template
-        >
-      </dl>
-    </details>
-    <details open class="mapui-card">
       <summary class="mapui-card-title">
         {{ t("mapEditor.generation") }}
       </summary>
       <dl class="mapui-kv">
         <dt>{{ t("mapEditor.sourceMode") }}</dt>
-        <dd>{{ t(`mapEditor.${draft.generation.mode}`) }}</dd>
+        <dd>{{ draft.generation.realistic ? t("mapGeneration.landscape") : t(`mapEditor.${draft.generation.mode}`) }}</dd>
         <dt>{{ t("mapEditor.biome") }}</dt>
         <dd>{{ t(`mapEditor.biomes.${draft.biome ?? "temperate"}`) }}</dd>
         <template
@@ -87,6 +78,15 @@ const fields = [
           <dd>
             {{ draft.generation.asset || t("mapEditor.noFile") }}
           </dd></template
+        >
+      </dl>
+    </details>
+    <details open class="mapui-card">
+      <summary class="mapui-card-title">{{ t("mapEditor.basic") }}</summary>
+      <dl class="mapui-kv">
+        <template v-for="row in basic" :key="row.label"
+          ><dt>{{ row.label }}</dt>
+          <dd>{{ row.value || t("mapEditor.noFile") }}</dd></template
         >
       </dl>
     </details>

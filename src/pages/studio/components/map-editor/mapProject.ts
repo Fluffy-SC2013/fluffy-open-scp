@@ -68,6 +68,8 @@ export interface MapDraft {
   seaLevel: number;
   generation: {
     nativeHeights?: boolean;
+    realistic?: boolean;
+    processing?: { coast: number; leveling: number; erosion: number };
     flattenPlains?: boolean;
     autoWaterDepth?: boolean;
     /** Absolute game-world ceiling; water level never changes its value. */
@@ -91,6 +93,20 @@ export interface MapDraft {
   resourceLayers?: ResourceGeneratorLayer[];
   highwayExits?: import("./highwayExits").HighwayExit[];
 }
+export const defaultProcessing = () => ({ coast: 100, leveling: 85, erosion: 40 });
+
+export function landscapeDraft(draft: MapDraft): MapDraft {
+  const g = draft.generation;
+  return {
+    ...draft,
+    generation: {
+      ...g, mode: "noise", nativeHeights: true, realistic: true, noise: undefined,
+      amplitude: g.realistic ? g.amplitude : 140,
+      processing: g.processing ?? defaultProcessing(),
+    },
+  };
+}
+
 export interface MapRecipe {
   recipe: string;
   seed: number;
@@ -135,15 +151,15 @@ export const routeKinds: readonly Exclude<RouteKind, "shore">[] = [
   "shipping",
 ];
 export const configTabs = [
-  { id: "overview", icon: "ListChecks", labelKey: "mapEditor.overview" },
-  { id: "basic", icon: "FileText", labelKey: "mapEditor.basic" },
   { id: "generation", icon: "Mountain", labelKey: "mapEditor.generation" },
-  { id: "resources", icon: "Layers", labelKey: "mapGeneration.resources" },
-  { id: "images", icon: "Image", labelKey: "mapEditor.images" },
   { id: "size", icon: "Ruler", labelKey: "mapEditor.size" },
   { id: "cities", icon: "MapPin", labelKey: "mapEditor.cities" },
+  { id: "resources", icon: "Layers", labelKey: "mapGeneration.resources" },
+  { id: "images", icon: "Image", labelKey: "mapEditor.images" },
+  { id: "basic", icon: "FileText", labelKey: "mapEditor.basic" },
   { id: "entries", icon: "Globe", labelKey: "mapEditor.entries" },
   { id: "dependencies", icon: "Network", labelKey: "mapEditor.dependencies" },
+  { id: "overview", icon: "ListChecks", labelKey: "mapEditor.overview" },
   { id: "advanced", icon: "Braces", labelKey: "mapEditor.advanced" },
 ] as const;
 export type ConfigTab = (typeof configTabs)[number]["id"];

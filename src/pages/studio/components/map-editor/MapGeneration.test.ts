@@ -5,7 +5,7 @@ import { i18n } from "@/locales";
 import MapGenerationPanel from "./MapGenerationPanel.vue";
 import MapResourceLayers from "./MapResourceLayers.vue";
 import MapPackageProjectForm from "./MapPackageProjectForm.vue";
-import { Switch } from "@/components/ui/switch";
+import FSlider from "@/components/ui/FSlider.vue";
 import FSelect from "@/components/ui/FSelect.vue";
 import type { MapDraft, MapRecipe } from "./mapProject";
 const baseline = (): MapDraft => ({
@@ -48,22 +48,21 @@ describe("map generation authoring", () => {
       await octaves.setValue("7");
       await octaves.trigger("change");
       expect(draft.value.generation.noise?.octaves).toBe(7);
-      wrapper
-        .findAllComponents(FSelect)[0]!
-        .vm.$emit("update:modelValue", "grayscale");
+      await wrapper.findAll(".source-choices button")[1]!.trigger("click");
       await flushPromises();
       expect(draft.value.generation.asset).toBe("assets/maps/heightmaps/a.png");
       expect(wrapper.text()).toContain("导入灰度图");
       expect(wrapper.text()).not.toContain("黑色对应高度（米）");
       expect(draft.value.generation.nativeHeights).toBe(true);
-      const flatten = wrapper.findComponent(Switch);
-      expect(flatten.exists()).toBe(true);
-      flatten.vm.$emit("update:modelValue", true);
+      const sliders=wrapper.findAllComponents(FSlider);
+      expect(sliders.map(s=>s.props("modelValue"))).toEqual([100,85,40]);
+      sliders[1]!.vm.$emit("update:modelValue",0);
       await nextTick();
-      expect(draft.value.generation.flattenPlains).toBe(true);
-      wrapper
-        .findAllComponents(FSelect)[0]!
-        .vm.$emit("update:modelValue", "coastal");
+      expect(draft.value.generation.processing?.leveling).toBe(0);
+      await wrapper.findAll(".source-choices button")[0]!.trigger("click");
+      expect(draft.value.generation.realistic).toBe(true);
+      expect(draft.value.generation.processing?.leveling).toBe(0);
+      wrapper.findAllComponents(FSelect)[1]!.vm.$emit("update:modelValue","coastal");
       await flushPromises();
       expect(draft.value.generation.noise).toBeUndefined();
       expect(wrapper.text()).not.toContain("基准高度（米）");
@@ -223,6 +222,9 @@ describe("map generation authoring", () => {
       await tab("Terrain generation").trigger("click");
       // The coast recipe fixes its own terrain, so it has no base height.
       expect(wrapper.text()).toContain("Generation mode");
+      expect(wrapper.text()).toContain("Hydraulic erosion");
+      expect(wrapper.text()).toContain("Automatic coastal elevation");
+      expect(wrapper.text()).toContain("Level near-flat land");
       expect(wrapper.text()).not.toContain("Base height (m)");
     } finally {
       wrapper.unmount();

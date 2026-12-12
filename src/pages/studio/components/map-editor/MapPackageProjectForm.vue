@@ -40,7 +40,7 @@ const emit = defineEmits<{
   chooseSource: [group: "sources" | "shared_sources", key: string];
 }>();
 const { t, locale } = useI18n();
-const tab = shallowRef<ConfigTab>(props.initialTab ?? "overview");
+const tab = shallowRef<ConfigTab>(props.initialTab ?? "generation");
 const cityId = shallowRef(draft.value.cities[0]?.uid ?? "");
 const city = computed({
   get: () => draft.value.cities.find((item) => item.uid === cityId.value),
@@ -96,20 +96,30 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
         role="tabpanel"
         :aria-label="t(configTabs.find((item) => item.id === tab)!.labelKey)"
       >
-        <p v-if="mapSizeIssue(draft)" role="alert" class="mapui-hint">{{ t(mapSizeIssue(draft)!) }}</p>
+        <p v-if="mapSizeIssue(draft)" role="alert" class="mapui-hint">
+          {{ t(mapSizeIssue(draft)!) }}
+        </p>
+        <div v-if="tab !== 'advanced'" class="config-context">
+          <strong>{{
+            t(configTabs.find((item) => item.id === tab)!.labelKey)
+          }}</strong>
+          <span
+            >{{ draft.sideMeters / 1000 }} km · {{ t("mapEditor.seaLevel") }}
+            {{ draft.seaLevel }} · {{ t("mapEditor.cities") }}
+            {{ draft.cities.length }}</span
+          >
+        </div>
         <template v-if="tab === 'overview'"
-          ><p class="mapui-hint">{{ t("mapEditor.draftHint") }}</p>
-          <MapProjectOverview
+          ><MapProjectOverview
             :draft="draft"
             :recipe="recipe"
             :metadata="metadata"
             :manifest="manifest"
-        /></template>
+          />
+          <p class="mapui-hint">{{ t("mapEditor.draftHint") }}</p></template
+        >
         <template v-else-if="tab === 'basic'"
-          ><p class="mapui-hint">
-            {{ t("mapEditor.basicHint", { path: "package.json" }) }}
-          </p>
-          <fieldset class="mapui-form" :disabled="busy">
+          ><fieldset class="mapui-form" :disabled="busy">
             <label
               v-for="key in basicFields"
               :key="key"
@@ -122,9 +132,16 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
               }}<input :value="basicValue(key)" @input="setBasic(key, $event)"
             /></label>
             <div class="mapui-span">
-              <MapProjectFields v-model="draft" section="biome" :disabled="busy" />
+              <MapProjectFields
+                v-model="draft"
+                section="biome"
+                :disabled="busy"
+              />
             </div>
           </fieldset>
+          <p class="mapui-hint">
+            {{ t("mapEditor.basicHint", { path: "package.json" }) }}
+          </p>
         </template>
         <MonacoEditor
           v-else-if="tab === 'advanced'"
@@ -228,6 +245,22 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
   min-width: 0;
   overflow: auto;
   padding: var(--space-lg) var(--space-xl);
+}
+.config-context {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--space-md);
+}
+.config-context strong {
+  font-size: var(--text-body);
+}
+.config-context span {
+  font-size: var(--text-caption);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
 }
 .config-content-json {
   padding: 0;

@@ -91,7 +91,6 @@ function number(event: Event) {
 </script>
 <template>
   <section class="mapui-panel resource-generators">
-    <p class="mapui-hint">{{ t("mapGeneration.resourceWorkflow") }}</p>
     <div class="mapui-field-row add-layer">
       <FSelect
         v-model="kind"
@@ -120,6 +119,7 @@ function number(event: Event) {
         {{ t("mapGeneration.applyGeomorphPreset") }}
       </button>
     </div>
+    <p class="mapui-hint">{{ t("mapGeneration.resourceWorkflow") }}</p>
     <p v-if="!layers.length" class="mapui-hint">
       {{ t("mapGeneration.emptyLayers") }}
     </p>
