@@ -83,11 +83,8 @@ export const mapEditorZh = {
   mapImages: {
     hint: "区域选择卡片、进入城市背景和区域浏览大图由作者上传，随项目打包；地区正交透视图仍由构建器根据地形生成，不会复制到这些槽位。",
     thumb: "地区卡片封面",
-    thumbSize: "建议 640×400",
     loadingBackdrop: "进入城市背景",
-    loadingBackdropSize: "建议 1280×720",
     browseSellSheet: "区域浏览大图",
-    browseSellSheetSize: "建议 1280×720",
     upload: "上传图片",
     clear: "恢复构建默认",
     builderDefault: "使用构建默认图",
@@ -327,11 +324,8 @@ export const mapEditorEn = {
   mapImages: {
     hint: "The region card cover, city entry backdrop and region browse image are uploaded by the author and packaged with the project; the isometric region view stays generated from the terrain and is never copied into these slots.",
     thumb: "Region card cover",
-    thumbSize: "640×400 suggested",
     loadingBackdrop: "City entry backdrop",
-    loadingBackdropSize: "1280×720 suggested",
     browseSellSheet: "Region browse image",
-    browseSellSheetSize: "1280×720 suggested",
     upload: "Upload image",
     clear: "Use builder default",
     builderDefault: "Builder default image",

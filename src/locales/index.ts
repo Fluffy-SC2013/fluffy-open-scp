@@ -62,6 +62,11 @@ const messages = {
     roadAsset: roadAssetZh,
     mapResources: mapResourcesZh,
     distribution: distributionZh,
+    imageCrop: {
+      title: "裁切图片", guide: "拖动图片或用方向键调整取景，滚轮或滑杆控制缩放。仅保留白框内的部分。",
+      zoom: "缩放", reset: "重置", pick: "选择图片", replace: "重新选择", cancel: "取消", apply: "确认裁切",
+      error: "无法处理图片，请重新选择不超过 32 MiB 的 PNG、JPEG 或 WebP 图片。",
+    },
     mapEditor: mapEditorZh,
     mapGeneration: mapGenerationZh,
     mapGraph: mapGraphZh,
@@ -2992,6 +2997,11 @@ const messages = {
     roadAsset: roadAssetEn,
     mapResources: mapResourcesEn,
     distribution: distributionEn,
+    imageCrop: {
+      title: "Crop image", guide: "Drag or use the arrow keys to frame your image. Zoom with the wheel or slider. Only the area inside the white frame is saved.",
+      zoom: "Zoom", reset: "Reset", pick: "Choose image", replace: "Choose another", cancel: "Cancel", apply: "Apply crop",
+      error: "Could not process this image. Choose a PNG, JPEG or WebP file up to 32 MiB.",
+    },
     mapEditor: mapEditorEn,
     mapGeneration: mapGenerationEn,
     mapGraph: mapGraphEn,

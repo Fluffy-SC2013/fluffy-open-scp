@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from "vue";
+import { reactive, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { command } from "@/api/tauri";
-import { tauriApi } from "@/api";
+import FImageCropper from "@/components/extensions/FImageCropper.vue";
 import { useToast } from "@/composables/useToast";
 import FIcon from "@/components/extensions/FIcon.vue";
 import type { MapRecipe } from "./mapProject";
@@ -15,6 +15,33 @@ const uploading = ref(false);
 const previews = reactive<Record<string, string>>({});
 const slots = ["thumb", "loadingBackdrop", "browseSellSheet"] as const;
 type Slot = (typeof slots)[number];
+const sizes = {
+  thumb: [640, 400],
+  loadingBackdrop: [1280, 720],
+  browseSellSheet: [1280, 720],
+} as const;
+const picker = ref<HTMLInputElement>();
+const pending = shallowRef<{ kind: Slot; file: File }>();
+let selected: Slot | undefined;
+watch(
+  () => props.project,
+  () => {
+    pending.value = undefined;
+    selected = undefined;
+  },
+);
+
+function choose(kind: Slot) {
+  if (!props.project || uploading.value || props.busy) return;
+  selected = kind;
+  picker.value?.click();
+}
+function openCrop(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file && selected) pending.value = { kind: selected, file };
+}
 
 function asset(kind: Slot): string | undefined {
   return recipe.value.images?.[kind];
@@ -27,6 +54,7 @@ function setImage(kind: Slot, path: string | undefined) {
 }
 async function preview(kind: Slot) {
   const relative = asset(kind);
+  const project = props.project;
   if (!props.project || !relative) {
     previews[kind] = "";
     return;
@@ -39,9 +67,11 @@ async function preview(kind: Slot) {
         payload: { asset: relative },
       },
     });
-    previews[kind] = result.data ?? "";
+    if (project === props.project && relative === asset(kind))
+      previews[kind] = result.data ?? "";
   } catch {
-    previews[kind] = "";
+    if (project === props.project && relative === asset(kind))
+      previews[kind] = "";
   }
 }
 for (const kind of slots) {
@@ -51,22 +81,20 @@ for (const kind of slots) {
     { immediate: true },
   );
 }
-async function upload(kind: Slot) {
-  if (!props.project || uploading.value) return;
+async function upload(dataUrl: string) {
+  const project = props.project;
+  const kind = pending.value?.kind;
+  if (!kind || !project || props.busy || uploading.value) return;
   uploading.value = true;
   try {
-    const path = await tauriApi.workspace.pickImageFile(
-      t(`mapEditor.mapImages.${kind}`),
-    );
-    if (typeof path !== "string") return;
     const imported = await command<{ asset: string }>("code_flow", {
       request: {
         project: props.project,
         action: "import-map-image",
-        payload: { path, kind },
+        payload: { kind, croppedPng: dataUrl.split(",")[1] },
       },
     });
-    setImage(kind, imported.asset);
+    if (project === props.project) setImage(kind, imported.asset);
   } catch {
     toast.error(t("mapEditor.mapImages.uploadFailed"));
   } finally {
@@ -80,19 +108,43 @@ function clear(kind: Slot) {
 <template>
   <section class="map-images">
     <p class="mapui-hint">{{ t("mapEditor.mapImages.hint") }}</p>
+    <input
+      ref="picker"
+      hidden
+      type="file"
+      accept="image/png,image/jpeg,image/webp"
+      @change="openCrop"
+    />
+    <FImageCropper
+      v-if="pending"
+      open
+      :file="pending.file"
+      :title="
+        t('imageCrop.title') + ' · ' + t('mapEditor.mapImages.' + pending.kind)
+      "
+      :width="sizes[pending.kind][0]"
+      :height="sizes[pending.kind][1]"
+      @cropped="upload"
+      @update:open="!$event && (pending = undefined)"
+    />
     <div class="map-images-grid">
       <article v-for="kind in slots" :key="kind" class="map-image-card">
         <header>
           <strong>{{ t(`mapEditor.mapImages.${kind}`) }}</strong>
-          <small>{{ t(`mapEditor.mapImages.${kind}Size`) }}</small>
+          <small>{{ sizes[kind].join(" × ") }} px</small>
         </header>
         <button
           type="button"
           class="map-image-preview"
           :disabled="busy || uploading"
           :title="t('mapEditor.mapImages.upload')"
-          :aria-label="t('mapEditor.mapImages.upload')"
-          @click="upload(kind)"
+          :aria-label="
+            t('mapEditor.mapImages.upload') +
+            ' · ' +
+            t('mapEditor.mapImages.' + kind)
+          "
+          :style="{ aspectRatio: sizes[kind].join('/') }"
+          @click="choose(kind)"
         >
           <img
             v-if="previews[kind]"
@@ -105,7 +157,9 @@ function clear(kind: Slot) {
           </span>
         </button>
         <div class="map-image-actions">
-          <code>{{ asset(kind) || t("mapEditor.mapImages.builderDefault") }}</code>
+          <code>{{
+            asset(kind) || t("mapEditor.mapImages.builderDefault")
+          }}</code>
           <button
             type="button"
             class="mapui-button"
@@ -151,7 +205,9 @@ function clear(kind: Slot) {
   font-size: var(--text-micro);
 }
 .map-image-preview {
-  aspect-ratio: 16 / 10;
+  width: 100%;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -164,7 +220,7 @@ function clear(kind: Slot) {
 .map-image-preview img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 .map-image-empty {
   display: flex;
@@ -175,6 +231,7 @@ function clear(kind: Slot) {
   font-size: var(--text-caption);
 }
 .map-image-actions {
+  margin-top: auto;
   display: flex;
   align-items: center;
   gap: var(--space-md);

@@ -76,8 +76,58 @@ pub(super) fn read_menu_image(root: &Path, payload: &Value) -> Result<Value, Str
     }))
 }
 
-/// Map UI slot images: normalized to PNG in the project, one fixed path per purpose.
+// Use separate assets for new crops so an unsaved replacement cannot change
+// the image referenced by the saved recipe. Keep legacy path imports readable.
+fn cropped_map_image(kind: &str, encoded: &str) -> Result<(String, Vec<u8>), String> {
+    let (stem, size) = match kind {
+        "thumb" => ("region-thumb", (640, 400)),
+        "loadingBackdrop" => ("loading-backdrop", (1280, 720)),
+        "browseSellSheet" => ("browse-sell-sheet", (1280, 720)),
+        _ => return Err("Unknown map image kind".into()),
+    };
+    if encoded.len() > 8 * 1024 * 1024 {
+        return Err("Cropped map image too large".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded).map_err(|e| e.to_string())?;
+    let dimensions = image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png)
+        .into_dimensions().map_err(|e| e.to_string())?;
+    if dimensions != size {
+        return Err(format!("Expected {}x{} map image", size.0, size.1));
+    }
+    let png = sc_map::authored_artwork::normalize_png(&bytes)?;
+    let hash = digest(&png);
+    Ok((format!("assets/maps/images/{stem}-{}.png", &hash[..24]), png))
+}
+
+#[cfg(test)]
+#[test]
+fn cropped_map_image_checks_dimensions_before_import() {
+    let sample = |w, h| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(w, h).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        base64::engine::general_purpose::STANDARD.encode(out.into_inner())
+    };
+    let card = sample(640, 400);
+    let wide = sample(1280, 720);
+    assert!(cropped_map_image("thumb", &wide).is_err());
+    assert!(cropped_map_image("thumb", "invalid").is_err());
+    assert!(cropped_map_image("loadingBackdrop", &card).is_err());
+    assert!(cropped_map_image("thumb", &card).unwrap().0.starts_with("assets/maps/images/region-thumb-"));
+    for kind in ["loadingBackdrop", "browseSellSheet"] {
+        let (_, png) = cropped_map_image(kind, &wide).unwrap();
+        assert_eq!(image::load_from_memory(&png).unwrap().width(), 1280);
+    }
+}
+
 pub(super) fn import_map_image(root: &Path, payload: &Value) -> Result<Value, String> {
+    if let Some(data) = payload["croppedPng"].as_str() {
+        let (relative, png) = cropped_map_image(payload["kind"].as_str().unwrap_or(""), data)?;
+        let target = safe_path(root, &relative)?;
+        fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
+        crate::atomic_fs::write_atomic(&target, &png, true).map_err(|e| e.to_string())?;
+        return Ok(json!({ "asset": relative }));
+    }
     let source = PathBuf::from(payload["path"].as_str().ok_or("Missing source path")?);
     if fs::metadata(&source).map_err(|e| e.to_string())?.len() > 32 * 1024 * 1024 {
         return Err("Map image exceeds 32 MiB".into());
