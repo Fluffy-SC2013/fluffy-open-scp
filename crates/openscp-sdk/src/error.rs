@@ -6,6 +6,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    #[cfg(all(feature = "visual", feature = "save", feature = "properties"))]
+    #[error(transparent)]
+    City(#[from] crate::visual::city::Error),
     #[cfg(feature = "hdpack")]
     #[error(transparent)]
     HdPack(#[from] crate::hdpack::Error),
@@ -59,6 +62,8 @@ impl Error {
     /// Machine-readable category; callers translate presentation text.
     pub fn code(&self) -> &'static str {
         match self {
+            #[cfg(all(feature = "visual", feature = "save", feature = "properties"))]
+            Self::City(error) => error.code(),
             #[cfg(feature = "hdpack")]
             Self::HdPack(error) => error.code(),
             #[cfg(feature = "visual")]

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenSCP</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#081321;color:#edf4f9;font:14px system-ui,sans-serif}
+canvas{display:block;width:100vw;height:100dvh;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+header,footer,nav{position:absolute;left:24px}
+header{top:22px;pointer-events:none;text-shadow:0 1px 4px #081321}
+h1{margin:5px 0;font-size:24px;font-weight:600}
+small{color:#99bdce;letter-spacing:.1em;font:12px monospace}
+footer{bottom:20px;color:#c6dae4;font-size:13px;pointer-events:none}
+nav{top:22px;left:auto;right:24px;display:flex;gap:6px}
+button{font:inherit;border:1px solid #385467;background:#0a1d2df2;color:#edf4f9;padding:8px 13px;border-radius:5px;cursor:pointer}
+button:hover{background:#24475c}
+button[aria-checked=false]{color:#8296a6}
+button[aria-checked=true]:before{content:"";display:inline-block;background:var(--fg);height:8px;width:8px;border-radius:50%;margin-right:7px}
+@media(max-width:780px){header,nav,footer{left:12px}nav{top:108px;right:auto}button{font-size:12px;padding:7px}footer{font-size:11px}}
+</style>
+<canvas></canvas>
+<header><small>OPENSCP　 /　 8192 m</small><h1></h1><small id="session"></small></header>
+<nav><button role="switch" aria-checked="true" style="--fg:#ffd180"></button>
+<button role="switch" aria-checked="true" style="--fg:#73ffef"></button>
+<button></button><button></button></nav>
+<footer></footer>
+<script>
+"use strict";
+/*DATA*/
+const zh=navigator.language.startsWith("zh");
+document.documentElement.lang=zh?"zh-CN":"en-US";
+const t=(a,b)=>zh?a:b;
+const canvas=document.querySelector("canvas"),buttons=document.querySelectorAll("button");
+const title=t("存档空间视图","Saved city view");
+document.title="OpenSCP · "+title;
+document.querySelector("h1").textContent=title;
+document.querySelector("#session").textContent=env+"   /   TICK "+tick;
+const hint=t("拖动平移 · 滚轮缩放 · 双击复位","Drag to pan · Scroll to zoom · Double-click to reset");
+canvas.setAttribute("aria-label",title+" · "+hint);
+document.querySelector("footer").textContent=hint;
+buttons[0].textContent=t("路径段 ","Segments ")+curves.length/4;
+buttons[1].textContent=t("单位位置 ","Unit markers ")+points.length;
+buttons[2].textContent=t("俯视","Top view");
+buttons[3].textContent=t("复位","Reset");
+const gl=canvas.getContext("webgl2",{antialias:true});
+if(!gl){
+ document.querySelector("h1").textContent=t("需要 WebGL 2 支持","WebGL 2 required");
+ throw Error("WebGL2");
+}
+const program=gl.createProgram();
+function shader(type,source){
+ const obj=gl.createShader(type);
+ gl.shaderSource(obj,source);gl.compileShader(obj);
+ if(!gl.getShaderParameter(obj,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(obj));
+ gl.attachShader(program,obj);
+}
+shader(gl.VERTEX_SHADER,`#version 300 es
+layout(location=0) in vec3 pos;
+uniform vec2 scaleXY,offsetXY;
+uniform float tilt,pointSize,datum;
+out vec3 world;
+void main(){
+ world=pos;
+ float h=pos.z-datum;
+ vec2 xy=vec2(pos.x,cos(tilt)*pos.y+sin(tilt)*h);
+ gl_Position=vec4(xy*scaleXY+offsetXY,(pos.y*sin(tilt)-h*cos(tilt))/10000.,1.);
+ gl_PointSize=pointSize;
+}`);
+shader(gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;
+uniform int layer;
+uniform vec2 rangeZ;
+in vec3 world;
+out vec4 color;
+void main(){
+ if(layer==2){
+   float d=length(gl_PointCoord-0.5);
+   if(d>.5)discard;
+   color=vec4(.42,1.,.93,1.-smoothstep(.34,.50,d));
+ }else if(layer==1){
+   color=vec4(1.,.77,.42,.91);
+ }else{
+   vec3 n=normalize(cross(dFdx(world),dFdy(world)));
+   float hill=clamp((world.z-rangeZ.x)/rangeZ.y,0.,1.);
+   float light=clamp(dot(n,normalize(vec3(-.6,.5,.52))),0.,1.);
+   vec3 base=mix(vec3(.07,.17,.23),vec3(.42,.57,.60),hill);
+   float contour=abs(fract((world.z+1024.)/32.+.5)-.5);
+   float line=1.-smoothstep(.0,max(.002,fwidth(world.z)/32.),contour);
+   color=vec4(base*(.45+1.12*light)+vec3(.04,.06,.07)*line,1.);
+ }
+}`);
+gl.linkProgram(program);
+if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+const loc=k=>gl.getUniformLocation(program,k);
+function buffer(coords,indices){
+ const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+ gl.bufferData(gl.ARRAY_BUFFER,coords instanceof Float32Array?coords:new Float32Array(coords),gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+ if(indices){
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(indices),gl.STATIC_DRAW);
+ }
+ return vao;
+}
+const sorted=heights.slice().sort((a,b)=>a-b);
+const datum=sorted[Math.floor(sorted.length/2)];
+gl.uniform1f(loc("datum"),datum);
+gl.uniform2f(loc("rangeZ"),sorted[0],Math.max(1,sorted.at(-1)-sorted[0]));
+const vertices=[],indices=[],lines=new Float32Array(curves.length*24);
+let cursor=0;
+for(let i=0;i<heights.length;i++){
+ const x=i%257,y=Math.floor(i/257);
+ vertices.push(Math.min(x*32,8184)-4096,Math.min(y*32,8184)-4096,heights[i]);
+ if(x<256&&y<256)indices.push(i,i+1,i+257,i+1,i+258,i+257);
+}
+for(let i=0;i<curves.length;i+=4){
+ const [a,b,c,d]=curves.slice(i,i+4);
+ let prev=a;
+ for(let j=1;j<=16;j++){
+  const v=j/16,u=1-v;
+  const p=a.map((n,k)=>n*u*u*u+3*b[k]*u*u*v+3*c[k]*u*v*v+d[k]*v*v*v);
+  lines.set(prev,cursor);lines.set(p,cursor+3);cursor+=6;prev=p;
+ }
+}
+const land=buffer(vertices,indices),roads=buffer(lines),markers=buffer(points.flat());
+const on=i=>buttons[i].getAttribute("aria-checked")==="true";
+let tilt=.72,zoom=1,dx=0,dy=0,drag,queued=false;
+function draw(){
+ queued=false;
+ const ratio=Math.min(2,devicePixelRatio),w=canvas.clientWidth,h=canvas.clientHeight;
+ if(canvas.width!==Math.round(w*ratio))canvas.width=Math.round(w*ratio);
+ if(canvas.height!==Math.round(h*ratio))canvas.height=Math.round(h*ratio);
+ gl.viewport(0,0,canvas.width,canvas.height);
+ gl.clearColor(.031,.074,.125,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ const span=Math.min(.91*w,.83*h/Math.cos(tilt))*zoom;
+ gl.uniform2f(loc("scaleXY"),span/4096/w,span/4096/h);
+ gl.uniform2f(loc("offsetXY"),2*dx/w,-2*dy/h);
+ gl.uniform1f(loc("tilt"),tilt);gl.uniform1f(loc("pointSize"),ratio*Math.min(9,2.8*Math.sqrt(zoom)));
+ gl.enable(gl.DEPTH_TEST);gl.uniform1i(loc("layer"),0);gl.bindVertexArray(land);
+ gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_INT,0);
+ gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+ if(on(0)){gl.uniform1i(loc("layer"),1);gl.bindVertexArray(roads);gl.drawArrays(gl.LINES,0,lines.length/3);}
+ if(on(1)){gl.uniform1i(loc("layer"),2);gl.bindVertexArray(markers);gl.drawArrays(gl.POINTS,0,points.length);}
+ gl.disable(gl.BLEND);
+ buttons[2].textContent=tilt?t("俯视","Top view"):t("斜视","Oblique");
+}
+function update(){if(!queued){queued=true;requestAnimationFrame(draw);}}
+function reset(){dx=dy=0;zoom=1;tilt=.72;update();}
+buttons.forEach((b,i)=>b.onclick=()=>{
+ if(i<2)b.setAttribute("aria-checked",String(!on(i)));
+ else if(i===2)tilt=tilt?0:.72;
+ else reset();
+ update();
+});
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX-dx,e.clientY-dy];};
+canvas.onpointermove=e=>{if(drag){dx=e.clientX-drag[0];dy=e.clientY-drag[1];update();}};
+canvas.onlostpointercapture=()=>drag=null;
+canvas.onwheel=e=>{
+ e.preventDefault();
+ const z=Math.max(.5,Math.min(32,zoom*Math.exp(-e.deltaY*.0015)));
+ const q=z/zoom;
+ dx=dx*q+(e.clientX-innerWidth/2)*(1-q);
+ dy=dy*q+(e.clientY-innerHeight/2)*(1-q);
+ zoom=z;update();
+};
+canvas.ondblclick=reset;
+window.onresize=update;
+draw();
+</script></html>

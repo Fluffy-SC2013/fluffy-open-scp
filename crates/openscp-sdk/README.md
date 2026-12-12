@@ -335,3 +335,31 @@ pair(at) 提供最近两个样本的只读引用和限制在 0 到 1 的插值�
 在 tests/consumer 下运行 `cargo run --locked --features visual --example visual_playback`。
 示例用虚拟时钟将 10、20、30 Hz 合成输入分别采样到 60 Hz，校验 32,768 个实体的位移。
 耗时仅含选帧、遍历、变换矩阵及校验和，不含快照生成、实际绘制或上屏。
+
+### visual::city（源码预览）
+
+同时开启 visual、properties 和 save。此版本依赖同一源码树中的
+sc-properties::region_state::read_state_with_identity，发布前需要同步发布依赖并更新版本约束。
+原有 RegionState 序列化结构不变。请勿用子集写入器回写游戏存档。
+
+1. 用有大小限制的 Save::parse 读取城市 EGB，调用 City::read 指定单位和曲线数量上限。
+   返回存档时钟、环境、单位槽号、UID、图形组及状态、原始变换和三次贝塞尔路径。
+2. 用 City::prepare 提供单调时间、镜头和宿主的模型解析器。返回的 snapshot 可传入
+   playback::channel。按单位键从 scales 取得原始缩放，作用于姿态矩阵的前三列。
+   绑定无法确认时返回 None，查看 unresolved。换城或重新加载时重建通道。
+   同一类单位可以出现多次。实体键取 UID 高 32 位和槽号低 32 位，不能用单位类型代替。
+   切换缩放、瞬移或重用身份时，宿主需切换 generation。
+3. 用 City::terrain_8k 从同环境的地图包读取未压缩 F0 资源。限定 TGI
+   03E421F0:环境号:8238C400，1024 × 1024，间距 8 米。源于地图包的初始高度场
+   不含游玩后的地形编辑。
+
+在独立消费者 tests/consumer 下执行以下命令，输出路径须为新文件。
+
+```sh
+cargo run --locked --features city --example city_draw -- CITY.egb MAP.package NEW.html
+```
+
+示例在离线 HTML 中嵌入数值数据，使用 WebGL2 绘制降采样的地形、路径曲线和单位位置。
+单个存档只提供一个时间点。标记使用本地示意图元，不表示已解析原版模型或真实建筑数量。
+路径与点位覆盖在地形之上，便于检查空间分布。浏览器按系统语言选择简体中文或英文，
+拖动平移、滚轮缩放，可切换俯视和斜视。仅交互时重绘。
