@@ -300,3 +300,16 @@ cargo run --locked --features protocol --example replay
 ```sh
 cargo run --locked --features hdpack --example hdpack -- INPUT.package 2F4E681B:00000000:7F15533F 5 2F4E681C:00000000:9ABBD7C4 OUTPUT.oscp-hd
 ```
+
+### visual::timeline
+
+每次进城创建新的 Timeline<T>，用同一单调时钟发布带有 tick 的 Snapshot<T>。
+pair(at) 提供最近两个样本的只读引用和限制在 0 到 1 的插值系数。
+消费方自行选择呈现延迟，超出区间时保持端点。暂停可重复 tick，计数回退或
+时间不递增时拒绝样本。ticks_per_second 表示整个观察窗口的平均模拟速率。
+该接口不提供跨进程共享内存或 GBV1 兼容性。
+
+在正版城市已加载时，probes/runtime/retail_tick_sample.py PID OUTPUT.csv
+通过现有只读探针重新定位当前渲染城市。默认采集 30 秒，每行是经过的纳秒和模拟 tick。
+在独立消费者目录执行 cargo run --locked --features visual --example tick_rate，
+将 CSV 接到标准输入。模拟速率与 DXVK 显示的呈现帧率应分别记录。

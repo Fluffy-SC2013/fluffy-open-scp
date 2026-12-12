@@ -1,5 +1,6 @@
 //! Owned, backend-independent draw inputs for a single RW4 model.
 //! No global package order, filesystem access or device state.
+pub mod timeline;
 use crate::{
     ResourceId,
     rw4::{self, MaterialSection, Rw4File, SectionType as S},

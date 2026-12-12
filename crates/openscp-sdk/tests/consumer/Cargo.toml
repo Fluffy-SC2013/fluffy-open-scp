@@ -31,3 +31,7 @@ required-features = ["protocol"]
 [[example]]
 name = "hdpack"
 required-features = ["hdpack"]
+
+[[example]]
+name = "tick_rate"
+required-features = ["visual"]
