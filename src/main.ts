@@ -48,6 +48,9 @@ void router.isReady().then(async () => {
   await nextTick();
   const splash = document.getElementById("app-startup");
   if (!splash) return;
+  // A fast route can finish before the final letter appears.
+  const letters = splash.getAnimations({ subtree: true });
+  await Promise.allSettled(letters.map((animation) => animation.finished));
   requestAnimationFrame(() => requestAnimationFrame(() => {
     splash.classList.add("is-ready");
     splash.addEventListener("transitionend", () => splash.remove(), {

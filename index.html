@@ -5,106 +5,60 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0878FE" />
     <style>
-      html { background: var(--background, #070919); }
+      html { background: var(--background, #0c152a); }
       #app-startup {
-        position:fixed; inset:0; z-index:2147483646; overflow:hidden;
-        display:flex; align-items:center; padding-left:12vw;
-        background:radial-gradient(ellipse at 73% 48%,#211552 0%,#0b1030 32%,#060919 62%,#040612);
-        color:#f4f7ff; font:14px/1.5 "Segoe UI",system-ui,sans-serif;
-        transition:opacity 260ms ease;
-        isolation:isolate;
+        position: fixed;
+        inset: 0;
+        z-index: 2147483646;
+        display: grid;
+        place-items: center;
+        background: #0c152a;
+        color: #f4f6fb;
+        transition: opacity 200ms ease-out;
       }
-      #app-startup.is-ready {opacity:0;pointer-events:none}
-      #app-startup .sky {position:absolute;inset:0;width:100%;height:100%;z-index:-2}
-      #app-startup .orbit {
-        position:absolute;left:73%;top:50%;width:min(71vw,116vh);aspect-ratio:1;
-        transform:translate(-50%,-50%) rotate(-21deg);z-index:-1;
+      #app-startup .wordmark {
+        display: flex;
+        gap: 0.025em;
+        font: 700 clamp(48px, 8.4vw, 180px)/1 "Segoe UI", system-ui, sans-serif;
       }
-      #app-startup .orbit::before, #app-startup .orbit::after {
-        content:"";position:absolute;inset:0;border-radius:50%;
-        background:conic-gradient(from 15deg,transparent,#733aff99 18%,#259fff55 26%,transparent 48%,#3821a6 60%,#8055ff 66%,#304ed566 73%,transparent 90%);
-        mask-image:radial-gradient(closest-side,transparent 34%,#000 44%,#0005 65%,transparent 100%);
-        animation:scp-orbit 19s linear infinite;
+      #app-startup .wordmark span {
+        animation: letter-rise 460ms cubic-bezier(.22, .68, .34, 1) both;
+        animation-delay: calc(var(--i) * 72ms - 50ms);
       }
-      #app-startup .orbit::after {
-        inset:12%;animation-duration:11s;animation-direction:reverse;
-        mask-image:radial-gradient(closest-side,transparent 50%,#0008 55%,transparent 62%,#0007 68%,transparent 78%);
+      @keyframes letter-rise {
+        from { opacity: 0; transform: translateY(.24em); }
+        to { opacity: 1; transform: translateY(0); }
       }
-      #app-startup .orbit svg {position:absolute;width:100%;height:100%;overflow:visible}
-      #app-startup .core {
-        position:absolute;inset:31%;border-radius:50%;background:#020310;
-        box-shadow:0 0 2px 1px #e9faff,0 0 10px 2px #65a5ff,0 0 38px 9px #663afe,0 0 90px #3715dc,inset 0 0 26px #211675;
-        z-index:1;
-      }
-      #app-startup .copy {display:grid;justify-items:start;gap:20px}
-      #app-startup .brand {display:flex;align-items:center;gap:14px}
-      #app-startup img {width:clamp(52px,5vw,92px);height:auto}
-      #app-startup strong {font:650 clamp(40px,4.7vw,96px)/1 "Segoe UI",system-ui,sans-serif;letter-spacing:-.055em}
-      #app-startup .line {width:100%;height:2px;background:#7c95f333;overflow:hidden}
-      #app-startup .line::after {content:"";display:block;height:100%;width:66%;background:linear-gradient(90deg,transparent,#866bff,#71eaff,transparent);animation:scp-flow 1.6s ease-in-out infinite}
-      #app-startup .message {color:#becbec;letter-spacing:.06em;font-size:clamp(13px,1.1vw,18px)}
+      #app-startup.is-ready { opacity: 0; pointer-events: none; }
+      #app-startup .failure { font: 16px system-ui, sans-serif; }
+      #app-startup:not(.is-failed) .failure,
+      #app-startup.is-failed .wordmark,
       html:not([lang="en-US"]) #app-startup [lang="en-US"],
-      html[lang="en-US"] #app-startup [lang="zh-CN"],
-      #app-startup:not(.is-failed) .failure, #app-startup.is-failed .loading, #app-startup.is-failed .line {display:none}
-      @keyframes scp-flow {from{transform:translateX(-100%)}to{transform:translateX(155%)}}
-      @keyframes scp-orbit {to{transform:rotate(360deg)}}
-      @media(prefers-reduced-motion:reduce){
-        #app-startup {transition:none}
-        #app-startup .line::after,#app-startup .orbit::before,#app-startup .orbit::after {animation:none}
+      html[lang="en-US"] #app-startup [lang="zh-CN"] { display: none; }
+      @media (prefers-reduced-motion: reduce) {
+        #app-startup { transition: none; }
+        #app-startup .wordmark span { animation: none; }
       }
     </style>
     <title>OpenSCP</title>
   </head>
   <body>
     <div id="app-startup" role="status" aria-live="polite">
-      <svg class="sky" aria-hidden="true"></svg>
-      <div class="orbit" aria-hidden="true">
-        <svg viewBox="-500 -500 1000 1000">
-          <defs>
-            <linearGradient id="scp-spectrum">
-              <stop stop-color="#2e48eb" stop-opacity="0"/>
-              <stop offset=".23" stop-color="#51b4ff"/>
-              <stop offset=".41" stop-color="#4333ff" stop-opacity=".1"/>
-              <stop offset=".74" stop-color="#9050ff"/>
-              <stop offset="1" stop-color="#5628fc" stop-opacity="0"/>
-            </linearGradient>
-          </defs>
-          <g fill="none" stroke="url(#scp-spectrum)"></g>
-        </svg>
-        <div class="core"></div>
+      <div class="wordmark" role="img" aria-label="OPENSCP">
+        <span style="--i: 0">O</span>
+        <span style="--i: 1">P</span>
+        <span style="--i: 2">E</span>
+        <span style="--i: 3">N</span>
+        <span style="--i: 4">S</span>
+        <span style="--i: 5">C</span>
+        <span style="--i: 6">P</span>
       </div>
-      <div class="copy">
-        <div class="brand"><img src="/src-tauri/icons/icon-128.png" width="64" height="64" alt=""/><strong>OpenSCP</strong></div>
-        <div class="line" aria-hidden="true"></div>
-        <div class="message loading"><span lang="zh-CN">正在加载工作台…</span><span lang="en-US">Loading workspace…</span></div>
-        <div class="message failure"><span lang="zh-CN">启动失败，请重新打开应用。</span><span lang="en-US">Startup failed. Please reopen the app.</span></div>
+      <div class="failure">
+        <span lang="zh-CN">启动失败，请重新打开应用。</span>
+        <span lang="en-US">Startup failed. Please reopen the app.</span>
       </div>
     </div>
     <div id="app"></div>
-    <script>
-      // Static filaments and stars stay visible even with motion disabled.
-      (() => {
-        const add = (parent, tag, attrs) => {
-          const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-          for (const [name,value] of Object.entries(attrs)) node.setAttribute(name,value);
-          parent.appendChild(node);
-        };
-        const sky = document.querySelector("#app-startup .sky");
-        const rings = document.querySelector("#app-startup .orbit g");
-        for(let i=0;i<280;i++) add(sky,"circle",{
-          cx:Math.random()*100+"%",cy:Math.random()*100+"%",r:.3+Math.random()**4,
-          fill:"#b8d8ff",opacity:.12+Math.random()*.55
-        });
-        for(let i=0;i<96;i++){
-          const t=i/96;
-          add(rings,"ellipse",{
-            rx:196+265*t*t,ry:192+190*t*t,cx:35*t,cy:-30*t,
-            transform:"rotate("+ (t*170-65) +")",opacity:.55*(1-t),
-            "stroke-width":i%7===0?4:.6+1.8*(1-t)
-          });
-        }
-      })();
-    </script>
     <script type="module" src="/src/startup.ts"></script>
   </body>
 </html>
