@@ -4,7 +4,7 @@ pub mod ratings;
 mod discovery;
 pub use discovery::verify_discovery;
 mod approaches;
-pub use approaches::extend_highways;
+pub use approaches::validate_highway_ends;
 pub mod dataview;
 use dbpf::{OverlayEntry, Package, ResourceId};
 use serde::Serialize;
@@ -135,16 +135,14 @@ pub fn process(
                 let expected = placements(&state, 4096., 4096.)?;
                 let controllers: Vec<_> = state.units.iter().filter(|u| u.id == CONNECTION)
                     .map(|u| (u.position, u.rotation)).collect();
-                if controllers != connections(&state, &expected)? {
+                if controllers != connections(&state, &expected,4096.,4096.)? {
                     return Err("Missing or misplaced ambient traffic controller".into());
                 }
                 let actual: Vec<_> = state.units.iter().filter(|u|u.id==STARTER)
                     .map(|u|(u.position,u.rotation)).collect();
-                if actual.is_empty() || actual != expected || actual.iter().any(|(p, r)| {
-                    [-80., 80.].iter().any(|d| {
-                        (p[0] + d * r[0]).abs() <= 4096. && (p[1] + d * r[1]).abs() <= 4096.
-                    })
-                }) {
+                // placements validates both lateral spawn points on the same side
+                // of the border as their starter (including old exterior paths).
+                if actual.is_empty() || actual != expected {
                     return Err("Missing or misplaced regional highway traffic starter".into());
                 }
                 highway_traffic_starters += actual.len();

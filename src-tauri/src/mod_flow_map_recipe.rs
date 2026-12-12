@@ -302,7 +302,7 @@ pub(super) fn build_draft(
         super::map_shore::guard_curves(&draft, &compiled.heights, &mut routes);
     }
     let city = super::map_editor_terrain::connected_city(&draft)?;
-    sc_map::native_8k::extend_highways(&mut routes, &city.markers)?;
+    sc_map::native_8k::validate_highway_ends(&routes, &city.markers)?;
     let maps: std::collections::BTreeMap<u32, Vec<i32>> = resources
         .into_iter()
         .map(|(kind, values)| (resource_map_id(kind), values))

@@ -148,10 +148,16 @@ pub fn placements(
     Ok(starts)
 }
 
-/// Confluence 1030 slot 11 is 142 m beyond the west border. Resolve against
-/// the same straight exterior segment as the starter, never a nearby road.
-pub fn connections(state: &RegionState, points: &[(Point, [f32; 9])]) -> Result<Vec<(Point, [f32; 9])>, String> {
-    points.iter().map(|&(p, rot)| {
+/// CONNECTION activates the global through-traffic bit independently of the
+/// starter. Anchor it at the matching 80 m edge marker for an interior start.
+/// Preserve the stock 142 m placement for explicitly authored exterior paths.
+pub fn connections(state: &RegionState, points: &[(Point, [f32; 9])], half:f32, height:f32) -> Result<Vec<(Point, [f32; 9])>, String> {
+    let markers: Vec<_> = state.units.iter().filter(|u|u.id == 0x22dd0345).collect();
+    if markers.len()!=points.len() {return Err("Highway marker count mismatch".into());}
+    points.iter().zip(markers).map(|(&(p, rot), marker)| {
+        if p[0].abs() < half && p[1].abs() < height {
+            return Ok((marker.position, rot));
+        }
         let road = state.curves.iter().find(|c| c.entry_id == 0x017a430a && c.controls[3] == p)
             .ok_or("Missing exterior controller path")?;
         let len = distance(road.controls[0], p);
@@ -179,7 +185,7 @@ pub(super) fn align(bytes: &mut [u8], half: f32, height: f32) -> Result<(), Stri
     if points.len() != offsets.len() {
         return Err("Highway traffic starter count mismatch".into());
     }
-    let controls = connections(&state, &points)?;
+    let controls = connections(&state, &points,half,height)?;
     if controllers.len() != controls.len() {
         return Err("Missing highway connection controller".into());
     }
@@ -241,7 +247,7 @@ mod tests {
             });
         }
         let p = placements(&state, 4096., 4096.).unwrap();
-        let controls = connections(&state, &p).unwrap();
+        let controls = connections(&state, &p,4096.,4096.).unwrap();
         assert_eq!(controls.len(), 2);
         assert!(controls.iter().all(|(xyz, r)| (xyz[0] * r[3] - 4238.).abs() < 8.));
         assert_eq!(p.len(), 2);
@@ -258,6 +264,9 @@ mod tests {
         for _ in 0..2 {
             let p = placements(&s, 4096., 4096.).unwrap();
             assert_eq!(p.len(), 2);
+            let controls = connections(&s,&p,4096.,4096.).unwrap();
+            assert_eq!(controls[0].0, s.units[0].position);
+            assert_eq!(controls[1].0, s.units[1].position);
             for ((xyz, r), sign) in p.iter().zip([-1., 1.]) {
                 assert!(xyz[0] * sign > 0. && xyz[0].abs() <= 3936.);
                 assert_eq!(r[3], sign);

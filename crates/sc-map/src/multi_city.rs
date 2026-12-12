@@ -121,7 +121,7 @@ struct CityPortalGeometry {
     road_portal: [f32; 3],
     rail_portal: Option<[f32; 3]>,
     boat_portal: Option<[f32; 3]>,
-    /// `(marker_in_reg, connection_out_reg, starter_out_reg, outward_tangent_xy)`
+    /// `(marker_in_reg, connection_reg, starter_reg, outward_tangent_xy)`
     highway_crossings: Vec<([f32; 3], [f32; 3], [f32; 3], [f32; 2])>,
 }
 
@@ -491,15 +491,13 @@ fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 }
 
 /// Walk `dist` metres along `verts` starting from `(seg_idx, t_on_seg)` either forward (`dir = +1`)
-/// or backward (`dir = -1`). If the polyline ends early and `extrapolate` is true, continue along
-/// the terminal tangent so exterior highway traffic controllers always clear the CityBox border.
+/// or backward (`dir = -1`), stopping at the authored endpoint.
 fn walk_polyline(
     verts: &[[f32; 3]],
     seg_idx: usize,
     t_on_seg: f32,
     dir: i32,
     mut remaining: f32,
-    extrapolate: bool,
 ) -> ([f32; 3], [f32; 2]) {
     let mut cur = lerp3(verts[seg_idx], verts[seg_idx + 1], t_on_seg);
     let mut last_dir = [1.0f32, 0.0];
@@ -536,10 +534,6 @@ fn walk_polyline(
             remaining -= d;
             cur = end;
         }
-    }
-    if extrapolate && remaining > 0.0 {
-        cur[0] += last_dir[0] * remaining;
-        cur[1] += last_dir[1] * remaining;
     }
     (cur, last_dir)
 }
@@ -613,54 +607,16 @@ fn find_box_crossings(cx: f32, cy: f32, half: f32, verts: &[[f32; 3]]) -> Vec<(u
     hits.into_iter().map(|(s, t, d, _)| (s, t, d)).collect()
 }
 
-/// Extend any open highway endpoint that terminates near a CityBox border without an exterior
-/// continuation so `CONNECTION` (+142 m) and `STARTER` (+256 m) sit on an actual `0x017A430A` road.
-fn extend_open_border_highways(routes: &mut Vec<Route>, cities: &[CitySpec]) {
-    let mut stubs = Vec::new();
-    for route in routes.iter() {
-        if route.entry_id != HIGHWAY_GROUND || route.vertices.len() < 2 {
-            continue;
-        }
-        for &(end_idx, adj_idx) in &[
-            (0usize, 1usize),
-            (route.vertices.len() - 1, route.vertices.len() - 2),
-        ] {
-            let end_pt = route.vertices[end_idx];
-            let adj_pt = route.vertices[adj_idx];
-            let near_city = cities.iter().find(|c| {
-                box_border_dist(c.x, c.y, CITY_HALF, end_pt) <= 64.0
-                    && inside_box(c.x, c.y, CITY_HALF + 16.0, adj_pt)
-            });
-            if near_city.is_none() {
-                continue;
-            }
-            // Skip if another highway segment already continues outward from `end_pt`.
-            let shared = routes
-                .iter()
-                .filter(|r| crate::interchange::regional(r.entry_id))
-                .flat_map(|r| r.vertices.iter())
-                .filter(|&&v| (v[0] - end_pt[0]).hypot(v[1] - end_pt[1]) < 1.0)
-                .count();
-            if shared > 1 {
-                continue;
-            }
-            let (dx, dy) = (end_pt[0] - adj_pt[0], end_pt[1] - adj_pt[1]);
-            let norm = dx.hypot(dy);
-            if norm <= 1e-4 {
-                continue;
-            }
-            let tip = [
-                end_pt[0] + dx / norm * 288.0,
-                end_pt[1] + dy / norm * 288.0,
-                end_pt[2],
-            ];
-            stubs.push(Route {
-                entry_id: HIGHWAY_GROUND,
-                vertices: vec![end_pt, tip],
-            });
-        }
+/// Use a real crossing when the highway continues outside a city. At an
+/// authored terminal, walk back along the existing road and face outwards.
+fn highway_controls(verts:&[[f32;3]], seg:usize,t:f32,inward:i32) -> ([f32;3],[f32;3],[f32;2]) {
+    let (outside,tangent)=walk_polyline(verts,seg,t,-inward,272.);
+    let border=lerp3(verts[seg],verts[seg+1],t);
+    if (outside[0]-border[0]).hypot(outside[1]-border[1])>=160. {
+        return (walk_polyline(verts,seg,t,-inward,142.).0,outside,tangent);
     }
-    routes.extend(stubs);
+    let (start,dir)=walk_polyline(verts,seg,t,inward,272.);
+    (walk_polyline(verts,seg,t,inward,142.).0,start,[-dir[0],-dir[1]])
 }
 
 fn solve_city_portals(
@@ -680,11 +636,10 @@ fn solve_city_portals(
         for (seg_idx, t, inward_dir) in
             find_box_crossings(city.x, city.y, CITY_HALF, &route.vertices)
         {
-            let (p64, _) = walk_polyline(&route.vertices, seg_idx, t, inward_dir, 64.0, false);
-            let (p80, _) = walk_polyline(&route.vertices, seg_idx, t, inward_dir, 80.0, false);
-            let (p_conn, out_tan) =
-                walk_polyline(&route.vertices, seg_idx, t, -inward_dir, 142.0, true);
-            let (p_start, _) = walk_polyline(&route.vertices, seg_idx, t, -inward_dir, 272.0, true);
+            let (p64, _) = walk_polyline(&route.vertices, seg_idx, t, inward_dir, 64.0);
+            let (p80, _) = walk_polyline(&route.vertices, seg_idx, t, inward_dir, 80.0);
+            let (p_conn, p_start, out_tan) =
+                highway_controls(&route.vertices,seg_idx,t,inward_dir);
             if road_portal.is_none() {
                 road_portal = Some(p64);
             }
@@ -731,7 +686,7 @@ fn solve_city_portals(
         let crossings = find_box_crossings(city.x, city.y, CITY_HALF, &route.vertices);
         if let Some(&(seg_idx, t, inward_dir)) = crossings.first() {
             rail_portal =
-                Some(walk_polyline(&route.vertices, seg_idx, t, inward_dir, 64.0, false).0);
+                Some(walk_polyline(&route.vertices, seg_idx, t, inward_dir, 64.0).0);
             break;
         }
         if let Some(&inside) = route
@@ -752,7 +707,7 @@ fn solve_city_portals(
         let crossings = find_box_crossings(city.x, city.y, CITY_HALF, &route.vertices);
         if let Some(&(seg_idx, t, inward_dir)) = crossings.first() {
             boat_portal =
-                Some(walk_polyline(&route.vertices, seg_idx, t, inward_dir, 0.0, false).0);
+                Some(walk_polyline(&route.vertices, seg_idx, t, inward_dir, 0.0).0);
             break;
         }
         if let Some(&near) = route
@@ -1014,8 +969,7 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
         return Err("Highway PathEntry missing".into());
     }
 
-    let mut routes = spec.routes.to_vec();
-    extend_open_border_highways(&mut routes, spec.cities);
+    let routes = spec.routes;
 
     let mut entries = Vec::new();
 
@@ -1219,7 +1173,7 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
     let portals: Vec<CityPortalGeometry> = spec
         .cities
         .iter()
-        .map(|c| solve_city_portals(spec, width, &routes, c))
+        .map(|c| solve_city_portals(spec, width, routes, c))
         .collect();
     let trade_edges = build_trade_graph(spec.cities);
 
@@ -2122,6 +2076,17 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_highway_keeps_controllers_on_the_drawn_road() {
+        let road=[[-1024.,0.,10.],[1024.,0.,10.]];
+        for (t,dir) in [(0.,1),(1.,-1)] {
+            let (connection,start,out)=super::highway_controls(&road,0,t,dir);
+            assert_eq!(connection[0], -882.*dir as f32);
+            assert_eq!(start[0], -752.*dir as f32);
+            assert_eq!(out[0], -(dir as f32));
+        }
+    }
 
     #[test]
     fn nine_channel_trade_coloring_is_conflict_free_and_connected_for_2_through_16_cities() {
