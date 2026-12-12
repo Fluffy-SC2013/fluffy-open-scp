@@ -146,6 +146,7 @@ export function useMapProject(project: Ref<string>) {
         asset: string;
         peakMeters?: number;
         blackCoast?: boolean;
+        lakeCutoff?: number | null;
       }>("map-editor-import", {
         path,
       });
@@ -161,8 +162,8 @@ export function useMapProject(project: Ref<string>) {
         // This export suffix is a vertical range hint, never a ground distance.
         const relief = Number(/heightmaps_.*_(\d+(?:\.\d+)?)m\.png$/i.exec(path)?.[1]);
         const imported =
-          result.blackCoast && relief >= 1 && relief <= 10000
-            ? calibrateGray(next, relief)
+          (result.blackCoast || result.lakeCutoff != null) && relief >= 1 && relief <= 10000
+            ? calibrateGray(next, relief, result.lakeCutoff)
             : result.peakMeters == null
             ? next
             : normalizeImportedTerrain(next, result.peakMeters);

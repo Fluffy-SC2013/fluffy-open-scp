@@ -114,7 +114,7 @@ const tree = defineComponent({
   template:
     "<button data-package @click=\"$emit('select','package.json')\">package.json</button>",
 });
-function start(sideMeters = initial.draft.sideMeters) {
+function start(sideMeters = initial.draft.sideMeters, lakeCutoff?: number) {
   let current = clone(initial);
   current.draft.sideMeters = sideMeters;
   let saves = 0;
@@ -124,7 +124,7 @@ function start(sideMeters = initial.draft.sideMeters) {
     ).request;
     if (name !== "code_flow") return null;
     if (request.action === "map-editor-open") return clone(current);
-    if (request.action === "map-editor-import") return {asset:"assets/maps/heightmaps/new.png",peakMeters:50};
+    if (request.action === "map-editor-import") return {asset:"assets/maps/heightmaps/new.png",peakMeters:50,lakeCutoff};
     if (request.action === "map-editor-preview")
       return {
         size: 2,
@@ -170,6 +170,31 @@ function button(wrapper: ReturnType<typeof start>, label: string) {
   return wrapper.findAll("button").find((node) => node.text() === label)!;
 }
 describe("map project workbench", () => {
+  it("imports a non-black lake, edits and restores the estimated shoreline", async () => {
+    const wrapper = start(8192, 20.5 / 128);
+    try {
+      await flushPromises();
+      vi.mocked(open).mockResolvedValue("heightmaps_20261212_235546_462m.png");
+      await button(wrapper, "导入灰度图").trigger("click");
+      await flushPromises();
+      const panel = wrapper.getComponent({ name: "MapGenerationPanel" });
+      const view = () => panel.props("modelValue").generation.grayView;
+      expect(view().coast).toMatchObject({ relief: 462, threshold: 74, relative: true });
+      const cutoff = panel.findAll(".gray-view input[type=number]")[3]!;
+      await cutoff.setValue("65");
+      await cutoff.trigger("change");
+      expect(view().coast.threshold).toBe(65);
+      await panel.get(".lake-hint button").trigger("click");
+      expect(view().coast.threshold).toBe(74);
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(panel.text()).toContain("Estimated lake level");
+      expect(panel.text()).toContain("Restore estimate");
+    } finally {
+      wrapper.unmount();
+      i18n.global.locale.value = "zh-CN";
+    }
+  });
   it("imports a grayscale source with the same default processing and retains explicit zeroes", async () => {
     const wrapper=start();
     try {

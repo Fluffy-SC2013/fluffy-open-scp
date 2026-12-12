@@ -850,9 +850,11 @@ pub(super) fn import_height(root: &Path, payload: &Value) -> Result<Value, Strin
     } else {
         crate::atomic_fs::write_atomic(&target, &bytes, false).map_err(|e| e.to_string())?;
     }
+    let black = terrain.heights.iter().filter(|&&v| v == 0).count() >= terrain.heights.len().div_ceil(100) && peak > 0;
     Ok(json!({
         "asset":asset,
-        "blackCoast": terrain.heights.iter().filter(|&&v| v == 0).count() >= terrain.heights.len().div_ceil(100) && peak > 0,
+        "blackCoast": black,
+        "lakeCutoff": if black { None } else { super::map_gray::lake_cutoff(&terrain) },
         "peakMeters": sc_map::native_height::world(peak),
         "minimumMeters": sc_map::native_height::world(minimum),
     }))

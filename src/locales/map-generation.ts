@@ -7,7 +7,9 @@ export const mapGenerationZh = {
   protect: "保护沿海低地",
   reliefMeters: "原图高差（米）",
   cutoff: "水陆分界（米）",
-  protectHint: "适合水域为黑色的灰度图。开启时重置整体升降和最高高程限制。高于分界的陆地至少高出初始海面 2 米。",
+  lakeHint: "估算湖面在原图高程 {level} 米。调高分界会扩大水域，调低会露出更多陆地。",
+  restoreLake: "恢复估算值",
+  protectHint: "开启时重置整体升降和最高高程限制。高于分界的陆地至少高出初始海面 2 米。",
 
   landscape: "真实地形",
   treatment: "自动地形处理",
@@ -73,7 +75,9 @@ export const mapGenerationEn = {
   protect: "Protect coastal lowlands",
   reliefMeters: "Source relief (m)",
   cutoff: "Water cutoff (m)",
-  protectHint: "For images with black water. Enabling resets the vertical offset and height cap. Land above the cutoff starts at least 2 m above the initial sea level.",
+  lakeHint: "Estimated lake level is {level} m on the source image. Raise the cutoff for more water or lower it for more land.",
+  restoreLake: "Restore estimate",
+  protectHint: "Enabling resets the vertical offset and height cap. Land above the cutoff starts at least 2 m above the initial sea level.",
 
   landscape: "Natural terrain",
   treatment: "Terrain processing",

@@ -20,7 +20,10 @@ function patch(values: Partial<View>) {
     ...draft.value,
     generation: {
       ...g,
-      grayView: grayView.zoom === 1 && !grayView.coast ? undefined : grayView,
+      grayView:
+        grayView.zoom === 1 && !grayView.coast && !grayView.lake
+          ? undefined
+          : grayView,
     },
   };
 }
@@ -56,7 +59,18 @@ function change(
       ),
     });
   } else if (view.value.coast) {
-    patch({ coast: { ...view.value.coast, [key]: value } });
+    const coast = view.value.coast;
+    if (key === "relief" && coast.relative) {
+      patch({
+        coast: {
+          ...coast,
+          relief: value,
+          threshold: +((coast.threshold * value) / coast.relief).toFixed(4),
+        },
+      });
+    } else {
+      patch({ coast: { ...coast, [key]: value } });
+    }
   }
 }
 </script>
@@ -113,11 +127,25 @@ function change(
     </label>
     <p class="mapui-hint mapui-span">{{ t("mapGeneration.protectHint") }}</p>
     <template v-if="view.coast">
+      <div v-if="view.lake" class="mapui-span lake-hint">
+        <span class="mapui-hint">{{
+          t("mapGeneration.lakeHint", { level: view.lake.threshold })
+        }}</span>
+        <button
+          type="button"
+          :disabled="disabled"
+          @click="patch({ coast: { ...view.coast, ...view.lake } })"
+        >
+          {{ t("mapGeneration.restoreLake") }}
+        </button>
+      </div>
       <label class="mapui-field"
         >{{ t("mapGeneration.reliefMeters") }}
         <input
           type="number"
-          :min="Math.max(1, view.coast.threshold + 0.001)"
+          :min="
+            view.coast.relative ? 1 : Math.max(1, view.coast.threshold + 0.001)
+          "
           max="10000"
           step="any"
           :value="view.coast.relief"
@@ -141,6 +169,15 @@ function change(
   </section>
 </template>
 <style scoped>
+.lake-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.lake-hint button {
+  flex-shrink: 0;
+}
 .gray-view {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

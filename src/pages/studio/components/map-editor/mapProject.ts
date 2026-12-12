@@ -72,7 +72,8 @@ export interface MapDraft {
       zoom: number;
       x: number;
       y: number;
-      coast?: { datum: number; relief: number; threshold: number };
+      lake?: { relief: number; threshold: number };
+      coast?: { datum: number; relief: number; threshold: number; relative?: boolean };
     };
     realistic?: boolean;
     processing?: { coast: number; leveling: number; erosion: number };
@@ -99,7 +100,11 @@ export interface MapDraft {
   resourceLayers?: ResourceGeneratorLayer[];
   highwayExits?: import("./highwayExits").HighwayExit[];
 }
-export function calibrateGray(d: MapDraft, relief: number): MapDraft {
+export function calibrateGray(d: MapDraft, relief: number, lakeCutoff?: number | null): MapDraft {
+  const view = d.generation.grayView ?? { zoom: 1, x: 50, y: 50 };
+  const lake = lakeCutoff != null && lakeCutoff > 0 && lakeCutoff < 1
+    ? { relief, threshold: Math.round(lakeCutoff * relief * 10) / 10 }
+    : view.lake;
   return {
     ...d,
     generation: {
@@ -108,8 +113,11 @@ export function calibrateGray(d: MapDraft, relief: number): MapDraft {
       maxElevation: undefined,
       processing: d.generation.processing ?? defaultProcessing(),
       grayView: {
-        ...(d.generation.grayView ?? { zoom: 1, x: 50, y: 50 }),
-        coast: { datum: d.seaLevel, relief, threshold: Math.min(1, relief / 10) },
+        ...view,
+        lake,
+        coast: lake
+          ? { datum: d.seaLevel, ...lake, relative: true }
+          : { datum: d.seaLevel, relief, threshold: Math.min(1, relief / 10) },
       },
     },
   };
