@@ -693,7 +693,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         }
     }
     let generated = prepared.is_some() || matches!(d.generation.mode.as_str(), "noise" | "grayscale");
-    let (resolved_routes, resolved_route_spans) = if d.auto_shore == Some(true) || generated || d.generation.coast() > 0 || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
+    let (resolved_routes, resolved_route_spans) = if !d.highway_exits.is_empty() || d.auto_shore == Some(true) || generated || d.generation.coast() > 0 || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
         let mut heights=match prepared {Some(h)=>h,None=>super::map_editor_terrain::height_field(root,&d)?};
         // Keep the authoring height preview independent of build-only freeboard.
         let shore_field = (d.auto_shore == Some(true) && d.routes.iter().any(|r| r.kind == "shipping" && r.vertices.len() > 1))
@@ -728,9 +728,9 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
                     "id": c.route.id,
                     "kind": c.route.kind,
                     "vertices": c.route.vertices,
-                    "spans": c.spans.iter().map(|s| json!({
+                    "spans": c.spans.iter().enumerate().map(|(i, s)| json!({
                         "entryId": s.entry_id,
-                        "vertices": s.vertices,
+                        "vertices": super::map_exits::fitted_span(&d, c, i).as_deref().unwrap_or(&s.vertices),
                     })).collect::<Vec<_>>(),
                 });
                 if let Some(controls) = controls {

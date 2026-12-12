@@ -1046,15 +1046,16 @@ pub(crate) fn roadbed_compiled(
                 .then(|| item.spans[s_idx + 1].kind)
                 .filter(|&k| k != SpanKind::Ground);
 
-            let n_segs = span.vertices.len() - 1;
+            let fitted = super::map_exits::fitted_span(draft, item, s_idx);
+            let line = fitted.as_deref().unwrap_or(&span.vertices);
+            let n_segs = line.len() - 1;
             let mut seg_s0 = 0.0f32;
-            let total_span_len: f32 = span
-                .vertices
+            let total_span_len: f32 = line
                 .windows(2)
                 .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
                 .sum();
 
-            for (seg_idx, pair) in span.vertices.windows(2).enumerate() {
+            for (seg_idx, pair) in line.windows(2).enumerate() {
                 let (a, b) = (pair[0], pair[1]);
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 let len2 = (dx * dx + dy * dy).max(1e-4);

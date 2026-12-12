@@ -83,8 +83,10 @@ function splitForJunction(
       ) {
         let start = i - 1,
           end = i;
-        while (start >= 0 && along(span.vertices[start]!) >= -128) start--;
-        while (end < span.vertices.length && along(span.vertices[end]!) <= 128)
+        // Rust already fitted the approaches. Ignore sub-centimetre differences
+        // between its f32 socket and the JS fraction calculation.
+        while (start >= 0 && along(span.vertices[start]!) >= -128.01) start--;
+        while (end < span.vertices.length && along(span.vertices[end]!) <= 128.01)
           end++;
         if (start < 0 || end === span.vertices.length) break;
         before.push(...span.vertices.slice(0, start + 1), [

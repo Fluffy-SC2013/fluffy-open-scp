@@ -70,6 +70,24 @@ it.each(["left", "right"] as const)(
     expect(curves[1]!.controls[0]).toEqual([128, 0, 20]);
     expect(curves[2]!.entryId).toBe(0x6f3f4505);
     expect(curves[2]!.controls[3]).toEqual([0, 282 * sign, 24]);
+    // A compiled curved highway already includes the rigid sockets. Slight f32
+    // drift must not leave a tiny extra chord between each socket and the model.
+    const fitted: EditorRoute = {
+      ...road,
+      spans: [{
+        entryId: 0x017a430a,
+        vertices: [
+          [-512, 40, 28], [-160, 0, 20], [-128.001, 0, 20],
+          [128.001, 0, 20], [160, 0, 20], [512, 40, 28],
+        ],
+      }],
+    };
+    const joined = editorRoadData(data, [fitted, ...exits]).staticLayers!.sources[0]!.curves;
+    expect(joined).toHaveLength(5);
+    expect(joined[1]!.controls[0]).toEqual([-160, 0, 20]);
+    expect(joined[1]!.controls[3]).toEqual([-128, 0, 20]);
+    expect(joined[2]!.controls[0]).toEqual([128, 0, 20]);
+    expect(joined[2]!.controls[3]).toEqual([160, 0, 20]);
     const pixel = {
       width: 1,
       height: 1,
