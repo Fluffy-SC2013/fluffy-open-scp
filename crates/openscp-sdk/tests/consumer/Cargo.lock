@@ -486,6 +486,7 @@ dependencies = [
  "sc-save",
  "scmod",
  "scmod-install",
+ "sha2",
  "thiserror",
 ]
 

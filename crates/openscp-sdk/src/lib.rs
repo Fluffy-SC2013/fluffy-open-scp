@@ -50,3 +50,8 @@ pub mod distribution {
 /// ArgScript source parsing and ER2 rule links (no binary compilation).
 #[cfg(feature = "argscript")]
 pub use sc_argscript as argscript;
+
+#[cfg(feature = "visual")]
+pub mod visual;
+#[cfg(feature = "protocol")]
+pub mod replay;

@@ -224,3 +224,44 @@ retaining R5/R6 archives. Runtime upgrades never downgrade a newer trusted DLL.
 Distribution uses scmod-install 0.2.8, accepting the pinned R8 runtime
 (`openscp.native-8k/2026-12-11-r8`, cached D3D9 pixel shader twins and 9-tap
 branchless terrain stamp shader) while retaining R5/R6/R7 archives.
+
+## 静态绘制输入和离线回放（开发分支）
+
+以下接口以当前源码为准，尚未发布。默认功能保持不变。独立消费者位于
+`crates/openscp-sdk/tests/consumer`，在该目录中运行以下命令。
+
+```sh
+cargo run --locked --features visual --example draw_list -- model.package textures.package
+cargo run --locked --features protocol --example replay
+```
+
+### visual
+
+实现 `visual::Catalog` 提供生效资源目录。由宿主决定包优先级，按完整 TGI 和
+`Source.origin` 读取解压后的字节。示例取首包中的模型，相同 TGI 由靠前的包提供，
+可设置环境变量 `MODEL_TGI` 按十六进制 `TTTTTTTT:GGGGGGGG:IIIIIIII` 筛选。
+生产宿主应在目录中建立 instance 到候选 TGI 的索引，并限制每次读取的资源大小。
+
+`visual::scene(model, &catalog)` 解析一个静态 RW4，按 mesh section 排序。
+`scene.manifest.iter().zip(&scene.meshes)` 逐项对应。稳定键为模型 TGI 和 mesh section。
+顶点保留模型原始单位、Z 向上，默认变换为列主序单位矩阵。每三个局部索引组成一个三角形。
+场景拥有几何和绑定数据。纹理按完整来源延迟回读，`Asset::bytes` 校验解压载荷 SHA-256。
+`Format.pixel` 分别采用 RW4 texture type 或 Raster pixel format。宿主需保持来源可读。
+
+未绑定、缺失、多义、损坏和可读纹理分别报告。无法识别的材质保留 Raw。
+网格损坏或绑定不完整时整体返回错误。调用 `Error::code()` 获取稳定错误码。
+`Catalog::role` 默认返回 Unknown。仅在已验证模型和着色器用途时使用
+`building40(slot)`。相同 shader ID 也可能用于其他资产。
+
+`scene.replacement(&catalog, mesh, slot, candidate)` 为单个绑定生成只读替换记录。
+要求来源仍然唯一且哈希匹配，候选保持相同语义、容器、像素格式和宽高比，分辨率更高。
+仅允许明确识别的漫反射、法线和内景，Raster 替换限原始 BGRA。清单记录模型、原图和
+候选哈希。调用方可在打包前用 `candidate.bytes(&catalog)` 再验哈希。
+此接口不写包、不约定 GPU 布局，也未声明 GBV1 或 SC13HDP1 二进制兼容性。
+
+### protocol
+
+`replay::play` 依次借用完整、已去掩码的应用消息。每条记录带相对时间和方向。
+时间允许相等。回调按输入顺序同步执行，无等待。限制条数、单条及累计字节数，
+字节数包含消息 ID。首个错误终止回放，返回从零开始的序号和错误码，保留已执行的回调。
+未知消息原样透传。示例验证双向消息的编码回读，不建立网络连接。

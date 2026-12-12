@@ -8,6 +8,8 @@ publish = false
 [workspace]
 
 [features]
+visual = ["openscp-sdk/visual"]
+protocol = ["openscp-sdk/protocol"]
 argscript = ["openscp-sdk/argscript"]
 extensions = ["openscp-sdk/distribution", "openscp-sdk/protocol", "openscp-sdk/save", "openscp-sdk/save-editor", "openscp-sdk/launch"]
 
@@ -16,3 +18,11 @@ extension-host = ["extension-api", "openscp-sdk/extension-host"]
 
 [dependencies]
 openscp-sdk = { path = "../.." }
+
+[[example]]
+name = "draw_list"
+required-features = ["visual"]
+
+[[example]]
+name = "replay"
+required-features = ["protocol"]
