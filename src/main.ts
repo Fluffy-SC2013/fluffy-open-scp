@@ -48,12 +48,12 @@ void router.isReady().then(async () => {
   await nextTick();
   const splash = document.getElementById("app-startup");
   if (!splash) return;
-  requestAnimationFrame(() => {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
     splash.classList.add("is-ready");
     splash.addEventListener("transitionend", () => splash.remove(), {
       once: true,
     });
     // Reduced-motion has no transitionend event.
-    window.setTimeout(() => splash.remove(), 250);
-  });
+    window.setTimeout(() => splash.remove(), 350);
+  }));
 });

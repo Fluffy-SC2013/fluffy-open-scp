@@ -142,6 +142,20 @@ fn detect_media_tools() -> MediaTools {
         .unwrap_or_else(|| resolve_tools(std::path::Path::new("."), None))
 }
 
+#[derive(Default)]
+struct StartupWindow(std::sync::atomic::AtomicBool);
+
+#[tauri::command]
+fn reveal_startup(window: tauri::Window) {
+    let shown = &window.state::<StartupWindow>().0;
+    if window.label() == "main" && !shown.swap(true, std::sync::atomic::Ordering::AcqRel)
+        && let Err(error) = window.show()
+    {
+        shown.store(false, std::sync::atomic::Ordering::Release);
+        eprintln!("Failed to show the OpenSCP window: {error}");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Keep the development WebView2 profile beside target/debug.  The
@@ -160,19 +174,18 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .on_page_load({
-            // The initial document contains the loading screen. Its Vue import
-            // runs independently, so a slow route cannot delay window reveal.
-            let reveal_main = std::sync::Once::new();
-            move |webview, payload| {
-                if webview.label() == "main"
-                    && payload.event() == tauri::webview::PageLoadEvent::Finished
-                    && payload.url().as_str() != "about:blank"
-                {
-                    reveal_main.call_once(|| {
-                        if let Err(error) = webview.window().show() {
-                            eprintln!("Failed to show the OpenSCP window: {error}");
-                        }
+        .manage(StartupWindow::default())
+        .on_page_load(|webview, payload| {
+            // Recovery only. Normally the small HTML shell signals after its first paint.
+            if webview.label() == "main"
+                && payload.event() == tauri::webview::PageLoadEvent::Finished
+                && payload.url().as_str() != "about:blank"
+            {
+                let window = webview.window();
+                if !window.state::<StartupWindow>().0.load(std::sync::atomic::Ordering::Acquire) {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                        reveal_startup(window);
                     });
                 }
             }
@@ -208,6 +221,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             greet,
+            reveal_startup,
             github_feedback::feedback_github_status,
             github_feedback::feedback_github_start,
             github_feedback::feedback_github_poll,
