@@ -57,13 +57,14 @@ impl Unit {
     pub fn key(&self) -> u64 {
         (u64::from(self.identity.uid) << 32) | u64::from(self.identity.slot)
     }
-    /// Preserve the saved uniform scale. EcoGame stores rotation by row.
+    /// Preserve the saved uniform scale. The saved triples are world-space
+    /// basis axes. Copy each directly into a column of the draw matrix.
     pub fn matrix(&self) -> rw4::Mat4 {
         let u = &self.state;
         let mut m = [0.; 16];
         for col in 0..3 {
             for row in 0..3 {
-                m[col * 4 + row] = u.rotation[row * 3 + col] * u.scale;
+                m[col * 4 + row] = u.rotation[col * 3 + row] * u.scale;
             }
         }
         m[12..15].copy_from_slice(&u.position);

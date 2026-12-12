@@ -75,7 +75,7 @@ fn preserves_uid_slot_scale_rotation_and_missing_bindings() {
         }
         assert_eq!(e.model, model());
         assert_eq!(e.generation, 12);
-        assert!((m[1] - 2.).abs() < 1e-5);
+        assert!((m[1] + 2.).abs() < 1e-5);
         for (a, b) in m.iter().zip(c.units[0].matrix()) {
             assert!((a - b).abs() < 1e-5);
         }
@@ -101,4 +101,21 @@ fn rejects_limits_bad_transform_and_truncation() {
     d.pop();
     let s = Save::parse(&d, Limits::default()).unwrap();
     assert!(City::read(&s, 2, 1).is_err());
+}
+
+#[test]
+fn saved_axes_move_off_center_geometry_without_moving_the_anchor() {
+    let bytes = data();
+    let save = Save::parse(&bytes, Limits::default()).unwrap();
+    let mut city = City::read(&save, 2, 1).unwrap();
+    let unit = &mut city.units[0];
+    // Non-cardinal clockwise basis. A transpose flips the road-facing side.
+    unit.state.rotation = [0.8, -0.6, 0., 0.6, 0.8, 0., 0., 0., 1.];
+    let m = unit.matrix();
+    let world = |x: f32, y: f32, z: f32| -> [f32; 3] {
+        std::array::from_fn(|i| m[i] * x + m[i + 4] * y + m[i + 8] * z + m[12 + i])
+    };
+    assert_eq!(world(0., 0., 0.), [100., -200., -750.]);
+    assert_eq!(world(5., 0., 1.), [108., -206., -748.]);
+    assert_eq!(world(0., 5., 0.), [106., -192., -750.]);
 }
