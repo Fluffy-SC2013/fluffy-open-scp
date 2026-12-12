@@ -8,6 +8,7 @@ publish = false
 [workspace]
 
 [features]
+hdpack = ["openscp-sdk/hdpack"]
 visual = ["openscp-sdk/visual"]
 protocol = ["openscp-sdk/protocol"]
 argscript = ["openscp-sdk/argscript"]
@@ -26,3 +27,7 @@ required-features = ["visual"]
 [[example]]
 name = "replay"
 required-features = ["protocol"]
+
+[[example]]
+name = "hdpack"
+required-features = ["hdpack"]

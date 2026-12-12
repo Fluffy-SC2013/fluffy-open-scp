@@ -55,3 +55,5 @@ pub use sc_argscript as argscript;
 pub mod visual;
 #[cfg(feature = "protocol")]
 pub mod replay;
+#[cfg(feature = "hdpack")]
+pub mod hdpack;

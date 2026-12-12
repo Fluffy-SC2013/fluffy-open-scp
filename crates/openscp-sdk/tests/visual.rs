@@ -163,3 +163,164 @@ fn unknown_layout_preserved_and_corruption_rejected() {
     data[32..36].fill(255);
     assert!(scene(source(0, 0), &Host(data, 0)).is_err());
 }
+
+#[cfg(feature = "hdpack")]
+mod archive {
+    use super::*;
+    use openscp_sdk::hdpack::{Archive, Error as PackError, Limits, write};
+    use std::io::{Cursor, Read, Seek, SeekFrom};
+    const LIMITS: Limits = Limits {
+        entries: 4,
+        texture_bytes: 512,
+        archive_bytes: 4096,
+    };
+
+    fn fixture() -> (Host, Scene, Vec<Replacement>) {
+        let h = Host(model(0x400), 1);
+        let scene = scene(source(0, 0), &h).unwrap();
+        let proposals = [5, 2].map(|slot| scene.replacement(&h, 5, slot, source(6, 1)).unwrap());
+        (h, scene, proposals.into())
+    }
+
+    fn pack(h: &Host, p: &[Replacement]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let size = write(&mut out, source(0, 0), h, p, LIMITS).unwrap();
+        assert_eq!(size, out.len() as u64);
+        out
+    }
+
+    #[test]
+    fn deterministic_random_access_with_pinned_bindings() {
+        let (h, s, mut p) = fixture();
+        let bytes = pack(&h, &p);
+        p.reverse();
+        assert_eq!(bytes, pack(&h, &p));
+        let mut a = Archive::open(Cursor::new(bytes), LIMITS).unwrap();
+        assert_eq!(a.model(), (s.model.id, s.sha256));
+        assert_eq!(a.entries()[0].slot, 2);
+        assert_eq!(a.texture(&s, 5, 1).unwrap(), None);
+        for slot in [5, 2] {
+            assert_eq!(
+                a.texture(&s, 5, slot).unwrap().unwrap(),
+                h.read(&source(6, 1)).unwrap()
+            );
+        }
+        let changed = scene(source(0, 0), &Host(model(0x400), 2)).unwrap();
+        assert_eq!(
+            a.texture(&changed, 5, 2).unwrap_err().code(),
+            "visual.source_changed"
+        );
+    }
+
+    #[test]
+    fn rejects_forged_and_duplicate_records_and_caps_sizes() {
+        let (h, _, mut p) = fixture();
+        let bytes = pack(&h, &p);
+        for limits in [
+            Limits {
+                entries: 1,
+                ..LIMITS
+            },
+            Limits {
+                texture_bytes: 2,
+                ..LIMITS
+            },
+            Limits {
+                archive_bytes: bytes.len() as u64 - 1,
+                ..LIMITS
+            },
+        ] {
+            assert!(matches!(
+                Archive::open(Cursor::new(&bytes), limits),
+                Err(PackError::Limit)
+            ));
+            assert!(matches!(
+                write(io::sink(), source(0, 0), &h, &p, limits),
+                Err(PackError::Limit)
+            ));
+        }
+        p.push(p[0].clone());
+        assert!(matches!(
+            write(io::sink(), source(0, 0), &h, &p, LIMITS),
+            Err(PackError::Duplicate)
+        ));
+        p.pop();
+        p[0].candidate.sha256[0] ^= 1;
+        assert_eq!(
+            write(io::sink(), source(0, 0), &h, &p, LIMITS)
+                .unwrap_err()
+                .code(),
+            "visual.source_changed"
+        );
+    }
+
+    #[test]
+    fn verifies_metadata_eagerly_and_payloads_lazily() {
+        let (h, s, p) = fixture();
+        let mut bytes = pack(&h, &p);
+        for end in [0, 56, bytes.len() - 1] {
+            assert!(Archive::open(Cursor::new(&bytes[..end]), LIMITS).is_err());
+        }
+        bytes[20] ^= 1;
+        assert!(matches!(
+            Archive::open(Cursor::new(&bytes), LIMITS),
+            Err(PackError::Digest)
+        ));
+        bytes[20] ^= 1;
+        bytes[56] ^= 1;
+        let mut a = Archive::open(Cursor::new(bytes), LIMITS).unwrap();
+        assert!(a.texture(&s, 5, 5).unwrap().is_some());
+        assert!(matches!(a.texture(&s, 5, 2), Err(PackError::Digest)));
+    }
+
+    // Represent a 4 GiB hole after the first payload without allocating it.
+    struct Sparse(Cursor<Vec<u8>>, u64);
+    const GAP: u64 = 1 << 32;
+    impl Read for Sparse {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            self.0.read(b)
+        }
+    }
+    impl Seek for Sparse {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            match pos {
+                SeekFrom::End(0) => Ok(self.0.seek(pos)? + GAP),
+                SeekFrom::Start(n) if n >= self.1 + GAP => {
+                    Ok(self.0.seek(SeekFrom::Start(n - GAP))? + GAP)
+                }
+                SeekFrom::Start(0) => self.0.seek(pos),
+                _ => Err(io::ErrorKind::InvalidInput.into()),
+            }
+        }
+    }
+
+    #[test]
+    fn reads_second_texture_above_four_gib() {
+        use sha2::{Digest, Sha256};
+        let (h, s, p) = fixture();
+        let mut bytes = pack(&h, &p);
+        let cut = Archive::open(Cursor::new(&bytes), LIMITS)
+            .unwrap()
+            .entries()[1]
+            .offset;
+        let end = bytes.len() - 32;
+        let start = end - 2 * 106;
+        bytes[start + 98..start + 106].copy_from_slice(&(cut - 56 + GAP).to_le_bytes());
+        let hash = Sha256::new()
+            .chain_update(&bytes[..56])
+            .chain_update(&bytes[start..end])
+            .finalize();
+        bytes[end..].copy_from_slice(&hash);
+        let limits = Limits {
+            texture_bytes: GAP + 512,
+            archive_bytes: GAP + 4096,
+            ..LIMITS
+        };
+        let mut a = Archive::open(Sparse(Cursor::new(bytes), cut), limits).unwrap();
+        assert_eq!(a.entries()[1].offset, GAP + cut);
+        assert_eq!(
+            a.texture(&s, 5, 5).unwrap().unwrap(),
+            h.read(&source(6, 1)).unwrap()
+        );
+    }
+}

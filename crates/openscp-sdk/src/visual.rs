@@ -420,6 +420,17 @@ impl Scene {
         slot: u8,
         candidate: Source,
     ) -> Result<Replacement, Error> {
+        self.checked_replacement(host, mesh, slot, candidate)
+            .map(|(proposal, _)| proposal)
+    }
+
+    pub(crate) fn checked_replacement(
+        &self,
+        host: &impl Catalog,
+        mesh: u32,
+        slot: u8,
+        candidate: Source,
+    ) -> Result<(Replacement, Vec<u8>), Error> {
         let entry = self
             .manifest
             .iter()
@@ -444,31 +455,43 @@ impl Scene {
             return Err(Error::Changed);
         }
         let bytes = host.read(&candidate)?;
-        let fmt = format(candidate.id, &bytes)?;
-        let old = original.format;
-        if (fmt.container == RASTER && fmt.pixel != rw4::RASTER_PIXEL_FORMAT_A8R8G8B8)
-            || fmt.pixel == rw4::TEXTURE_TYPE_PALETTE_F32
-            || old.container != fmt.container
-            || old.pixel != fmt.pixel
-            || fmt.width <= old.width
-            || u64::from(fmt.width) * u64::from(old.height)
-                != u64::from(fmt.height) * u64::from(old.width)
-        {
-            return Err(Error::Denied);
-        }
-        Ok(Replacement {
-            model: self.model.id,
-            model_sha256: self.sha256,
-            mesh,
-            material: entry.material,
-            slot,
-            original: original.clone(),
-            candidate: Asset {
-                source: candidate,
-                sha256: Sha256::digest(&bytes).into(),
-                format: fmt,
-                role: original.role,
+        let fmt = replacement_format(original.format, candidate.id, &bytes)?;
+        Ok((
+            Replacement {
+                model: self.model.id,
+                model_sha256: self.sha256,
+                mesh,
+                material: entry.material,
+                slot,
+                original: original.clone(),
+                candidate: Asset {
+                    source: candidate,
+                    sha256: Sha256::digest(&bytes).into(),
+                    format: fmt,
+                    role: original.role,
+                },
             },
-        })
+            bytes,
+        ))
     }
+}
+
+pub(crate) fn replacement_format(
+    old: Format,
+    candidate: ResourceId,
+    bytes: &[u8],
+) -> Result<Format, Error> {
+    let fmt = format(candidate, bytes)?;
+
+    if (fmt.container == RASTER && fmt.pixel != rw4::RASTER_PIXEL_FORMAT_A8R8G8B8)
+        || fmt.pixel == rw4::TEXTURE_TYPE_PALETTE_F32
+        || old.container != fmt.container
+        || old.pixel != fmt.pixel
+        || fmt.width <= old.width
+        || u64::from(fmt.width) * u64::from(old.height)
+            != u64::from(fmt.height) * u64::from(old.width)
+    {
+        return Err(Error::Denied);
+    }
+    Ok(fmt)
 }
