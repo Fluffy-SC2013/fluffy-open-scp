@@ -6,9 +6,29 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io::Cursor, path::Path};
 
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Processing {
+    pub coast: u8,
+    pub leveling: u8,
+    pub erosion: u8,
+}
+impl Default for Processing {
+    fn default() -> Self { Self { coast: 100, leveling: 85, erosion: 40 } }
+}
+impl Generation {
+    pub fn coast(&self) -> u8 {
+        self.processing.map_or(if self.auto_water_depth {100} else {0}, |p| p.coast)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Generation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub processing: Option<Processing>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub realistic: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub native_heights: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -128,6 +148,7 @@ pub(super) fn defaults(seed: u32) -> Draft {
         side_meters: 8192.,
         sea_level: -870.,
         generation: Generation {
+            processing: None, realistic: false,
             native_heights: false,
             max_elevation: None,
             mode: "coastal".into(),
@@ -195,7 +216,9 @@ fn validate(d: &Draft) -> Result<(), String> {
             return Err("mapEditor.invalidMaximumElevation".into());
         }
     }
-    if d.version != 1
+    if d.generation.processing.is_some_and(|p| p.coast > 100 || p.erosion > 100 || p.leveling > 100)
+        || (d.generation.realistic && (d.generation.mode != "noise" || !d.generation.native_heights))
+        || d.version != 1
         || !d.side_meters.is_finite()
         || !(2048.0..=32768.).contains(&d.side_meters)
         || !d.sea_level.is_finite()
@@ -392,6 +415,7 @@ pub(super) fn open(root: &Path) -> Result<Value, String> {
         let mut blank = defaults(seed);
         blank.generation.mode = "empty".into();
         blank.generation.native_heights = true;
+        blank.generation.processing = Some(Processing::default());
         blank.cities.clear();
         blank.routes.clear();
         blank.air = false;
@@ -533,7 +557,11 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     let side = 512usize;
     // Terrain is absolute world height; only Terrain.sea_level and waterZ follow the draft.
     let center = d.generation.base;
-    let mut terrain = if d.generation.native_heights && d.generation.mode != "coastal" {
+    // Process the authored source once. Reuse the same field for route grading below.
+    let prepared = d.generation.processing.is_some().then(|| super::map_editor_terrain::height_field(root,&d)).transpose()?;
+    let mut terrain = if prepared.is_some() {
+        sc_map::terrain::Terrain { side, side_meters:d.side_meters, sea_level:d.sea_level, heights:vec![0;side*side] }
+    } else if d.generation.native_heights && d.generation.mode != "coastal" {
         let full = super::map_editor_terrain::native_base(root, &d)?;
         sc_map::terrain::Terrain {side,side_meters:d.side_meters,sea_level:d.sea_level,
           heights:(0..side*side).map(|i| full.heights[(i/side*full.side/side)*full.side+i%side*full.side/side]).collect()}
@@ -599,9 +627,6 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     // Half Coast, grayscale and noise all define terrain only. Every resource comes
     // from a generator layer or a brush; no generation mode presets one.
     let mut wind_directions = vec![90.; d.cities.len()];
-    let terrain_preview = if d.generation.native_heights && d.generation.mode != "coastal" {
-        super::map_editor_generation::native_terrain_preview(&terrain)?
-    } else {super::map_editor_generation::terrain_preview(&terrain)?};
     for s in &d.strokes {
         if s.kind == "wind" {
             for (i, city) in d.cities.iter().enumerate() {
@@ -610,7 +635,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
                     wind_directions[i] = s.strength;
                 }
             }
-        } else if ["raise", "lower", "level", "flatten"].contains(&s.kind.as_str()) {
+        } else if prepared.is_none() && ["raise", "lower", "level", "flatten"].contains(&s.kind.as_str()) {
             if s.kind == "flatten" {
                 let points = s
                     .points
@@ -660,14 +685,16 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
             }
         }
     }
-    super::map_editor_terrain::apply_offset(&mut terrain.heights, &d);
-    super::map_editor_terrain::apply_relief_scale(&mut terrain.heights, &d);
-    if let Some(maximum)=d.generation.max_elevation {
-        sc_map::native_height::clamp_maximum(&mut terrain.heights,maximum)?;
+    if prepared.is_none() {
+        super::map_editor_terrain::apply_offset(&mut terrain.heights, &d);
+        super::map_editor_terrain::apply_relief_scale(&mut terrain.heights, &d);
+        if let Some(maximum)=d.generation.max_elevation {
+            sc_map::native_height::clamp_maximum(&mut terrain.heights,maximum)?;
+        }
     }
-    let generated = matches!(d.generation.mode.as_str(), "noise" | "grayscale");
-    let (resolved_routes, resolved_route_spans) = if d.auto_shore == Some(true) || generated || d.generation.auto_water_depth || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
-        let mut heights=super::map_editor_terrain::height_field(root,&d)?;
+    let generated = prepared.is_some() || matches!(d.generation.mode.as_str(), "noise" | "grayscale");
+    let (resolved_routes, resolved_route_spans) = if d.auto_shore == Some(true) || generated || d.generation.coast() > 0 || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
+        let mut heights=match prepared {Some(h)=>h,None=>super::map_editor_terrain::height_field(root,&d)?};
         // Keep the authoring height preview independent of build-only freeboard.
         let shore_field = (d.auto_shore == Some(true) && d.routes.iter().any(|r| r.kind == "shipping" && r.vertices.len() > 1))
             .then(|| heights.clone());
@@ -679,7 +706,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         if has_graded_route {
             super::map_ground_routes::roadbed_compiled(&d, &mut compiled_routes, &mut heights);
         }
-        if generated || has_graded_route || d.generation.auto_water_depth {
+        if generated || has_graded_route || d.generation.coast() > 0 {
             let width=(heights.len() as f64).sqrt() as usize;
             for (i,h) in terrain.heights.iter_mut().enumerate() {
                 *h=heights[(i/side*width/side)*width+i%side*width/side];
@@ -744,6 +771,9 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
             .collect();
         (d.routes.clone(), spans_json)
     };
+    let terrain_preview = if d.generation.native_heights && d.generation.mode != "coastal" {
+        super::map_editor_generation::native_terrain_preview(&terrain)?
+    } else {super::map_editor_generation::terrain_preview(&terrain)?};
     let resource_previews=super::map_editor_generation::apply(&d.resource_layers,&terrain,super::map_editor_terrain::raw_per_meter(&d),&d.biome,&mut maps)?;
     for s in d.strokes.iter().filter(|s| !["raise","lower","level","wind","flatten"].contains(&s.kind.as_str())) {
             let half = d.side_meters / 2.;
@@ -895,6 +925,7 @@ mod tests {
         save_json(&root,"package.json",&json!({"format":"openscp.mod","mod_type":"map","name":"Blank map"}),true).unwrap();
         let initial = open(&root).unwrap();
         assert_eq!(initial["draft"]["generation"]["mode"],"empty");
+        assert_eq!(initial["draft"]["generation"]["processing"],json!({"coast":100,"leveling":85,"erosion":40}));
         assert_eq!(initial["draft"]["routes"],json!([]));
         assert_eq!(initial["draft"]["cities"],json!([]));
         assert_eq!(preview(&root,&json!({"draft":initial["draft"]})).unwrap()["empty"],true);
@@ -1100,6 +1131,63 @@ mod tests {
             .pixels()
             .map(|p| (u16::from(p[0]) << 8) | u16::from(p[1]))
             .collect()
+    }
+    #[test]
+    fn landscape_processing_zero_strength_preview_and_bake() {
+        use super::super::map_editor_terrain::{height_field,bake_height_strokes};
+        let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmp/lib-tests")
+            .join(format!("landscape-{}",std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut d=defaults(523);
+        d.side_meters=2048.;
+        d.cities.clear();
+        d.routes.clear();
+        d.generation.mode="noise".into();
+        d.generation.realistic=true;
+        d.generation.native_heights=true;
+        d.generation.amplitude=140.;
+        let off=Processing{coast:0,leveling:0,erosion:0};
+        d.generation.processing=Some(off);
+        let original=height_field(&root,&d).unwrap();
+        assert_eq!(original,sc_map::procedural::landscape(523,256,d.generation.base,140.));
+        let dry=original.iter().filter(|&&z|z>4928).count();
+        assert!(dry>original.len()/3 && dry<original.len()*19/20);
+        for p in [Processing{erosion:40,..off},Processing{leveling:85,..off},Processing{coast:100,..off}] {
+            d.generation.processing=Some(p);
+            assert_ne!(original,height_field(&root,&d).unwrap());
+        }
+        d.generation.processing=Some(Processing{coast:101,..off});
+        assert!(validate(&d).is_err());
+        d.generation.processing=Some(Processing::default());
+        let field=height_field(&root,&d).unwrap();
+        // Flood-fill gentle dry ground to catch fragmentation hidden by total land area.
+        let mut gentle:Vec<_>=field.iter().enumerate().map(|(i,&h)| {
+            h>4928 && i%256>0 && i>=256 && h.abs_diff(field[i-1])<26 && h.abs_diff(field[i-256])<26
+        }).collect();
+        let mut largest=0;
+        for start in 0..field.len() {
+            if !std::mem::take(&mut gentle[start]) {continue;}
+            let mut pending=vec![start];
+            let mut count=0;
+            while let Some(i)=pending.pop() {
+                count+=1;
+                for j in [i-1,i+1,i-256,i+256] {
+                    if j<gentle.len() && std::mem::take(&mut gentle[j]) {pending.push(j);}
+                }
+            }
+            largest=largest.max(count);
+        }
+        println!("seed 523, 2048 m, largest gentle land patch {largest}/{}",field.len());
+        assert!(largest>field.len()/5);
+        let rendered=preview(&root,&json!({"draft":d})).unwrap();
+        let samples=decode_heights(&rendered);
+        assert!(samples.iter().enumerate().all(|(i,&v)|v==field[(i/512/2)*256+(i%512)/2]));
+        d.strokes.push(Stroke{kind:"raise".into(),x:0.,y:0.,radius:128.,strength:3.,points:None});
+        let edited=height_field(&root,&d).unwrap();
+        bake_height_strokes(&root,&mut d).unwrap();
+        assert!(d.generation.processing.is_none() && !d.generation.realistic);
+        assert_eq!(edited,height_field(&root,&d).unwrap());
+        std::fs::remove_dir_all(root).unwrap();
     }
     fn land_cells(rendered: &Value) -> usize {
         let sea = ((rendered["waterZ"].as_f64().unwrap() + 1024.) * 32.).round() as u16;

@@ -241,38 +241,48 @@ fn upsample_monotone(grid: &[f64], src: usize, dst: usize) -> Vec<f64> {
     out
 }
 
-/// World-scale deterministic hydraulic + thermal + coastal erosion (`Erosion` & `Coast Erosion`).
-/// Executes on a canonical world-normalized grid (up to 256²) so 256² previews and
-/// 1024²/2048² builds share identical river channels, alluvial fans, and coastal benches.
-fn eroded_field(
-    settings: &NoiseSettings,
-    seed: u32,
-    frequency: f64,
-    side: usize,
-    coastal: bool,
-) -> Vec<f64> {
-    let sim = side.clamp(32, 256);
-    let macro_octaves = settings.octaves.min(5);
-    let mut initial = vec![0.0f64; sim * sim];
-    for y in 0..sim {
-        let v = (y as f64 + 0.5) / sim as f64;
-        for x in 0..sim {
-            let u = (x as f64 + 0.5) / sim as f64;
-            let mut wx = u * frequency;
-            let mut wy = v * frequency;
-            let warp = if settings.warp > 0. { settings.warp } else { 0.35 };
-            wx += (value(seed ^ 0x5ad42a1, wx + 13.2, wy - 9.7) - 0.5) * warp;
-            wy += (value(seed ^ 0x7e35b13, wx - 5.4, wy + 17.8) - 0.5) * warp;
-            let base = heterogeneous_ridged(settings, seed, wx, wy, macro_octaves);
-            initial[y * sim + x] = if coastal {
-                merge_water_and_terrain(seed, u, v, base)
-            } else {
-                base
-            };
-        }
-    }
+// Low-frequency warped coastline, a broad floodplain and a separate highland
+// envelope. Only the uplands receive fine ridge detail. Absolute heights are
+// independent of the water plane, including when the user changes sea level.
+pub fn landscape(seed: u32, side: usize, base: f64, relief: f64) -> Vec<u16> {
+    let angle = hash(seed, 17, 31) * std::f64::consts::TAU;
+    let (sin, cos) = angle.sin_cos();
+    let settings = NoiseSettings::default();
+    (0..side*side).map(|i| {
+        let x = (i%side) as f64 / side as f64 - 0.5;
+        let y = (i/side) as f64 / side as f64 - 0.5;
+        let u = x*cos - y*sin;
+        let v = x*sin + y*cos;
+        let wx = u + 0.22*(value(seed^71,u*2.8,v*2.8)-0.5);
+        let wy = v + 0.22*(value(seed^83,u*2.8,v*2.8)-0.5);
+        let inland = wx + 0.24 + 0.29*(value(seed^11,wx*2.,wy*3.)-0.5);
+        let shore = smoothstep(-0.13,0.07,inland);
+        let hills = smoothstep(0.27,0.72,inland+0.28*(value(seed^43,wx*3.,wy*2.)-0.5));
+        let ridge = heterogeneous_ridged(&settings,seed,wx*3.,wy*3.,4);
+        let plain = 0.12 + 0.08*value(seed^53,wx*3.,wy*3.);
+        let z = base + relief * mix(-0.55, plain + hills*(0.35+ridge), shore);
+        crate::native_height::encode((z+1024.)/2048.)
+    }).collect()
+}
 
-    let mut h = initial.clone();
+/// Transfer erosion deltas instead of replacing fine imported height samples.
+pub fn erode_heights(heights: &mut [u16], side: usize, strength: u8) {
+    if strength == 0 {return;}
+    let sim=side.min(256);
+    let mut initial=crate::plains::resample_heights_f64(heights,side,sim,sim);
+    let low=initial.iter().copied().fold(f64::INFINITY,f64::min);
+    let span=initial.iter().copied().fold(0.,f64::max)-low;
+    if span < 1. {return;}
+    for v in &mut initial {*v=(*v-low)/span;}
+    let mut delta=hydraulic(&initial,sim,false);
+    for (d,v) in delta.iter_mut().zip(initial) {*d=(*d-v)*span*f64::from(strength)/100.;}
+    for (v,d) in heights.iter_mut().zip(upsample_monotone(&delta,sim,side)) {
+        *v=(f64::from(*v)+d).round().clamp(0.,65535.) as u16;
+    }
+}
+
+fn hydraulic(initial:&[f64],sim:usize,coastal:bool)->Vec<f64>{
+    let mut h = initial.to_vec();
     let mut water = vec![0.0f64; sim * sim];
     let mut sediment = vec![0.0f64; sim * sim];
     let mut next_h = vec![0.0f64; sim * sim];
@@ -395,6 +405,42 @@ fn eroded_field(
         }
     }
 
+    h
+}
+
+/// World-scale deterministic hydraulic + thermal + coastal erosion (`Erosion` & `Coast Erosion`).
+/// Executes on a canonical world-normalized grid (up to 256²) so 256² previews and
+/// 1024²/2048² builds share identical river channels, alluvial fans, and coastal benches.
+fn eroded_field(
+    settings: &NoiseSettings,
+    seed: u32,
+    frequency: f64,
+    side: usize,
+    coastal: bool,
+    erode: bool,
+) -> Vec<f64> {
+    let sim = side.clamp(32, 256);
+    let macro_octaves = settings.octaves.min(5);
+    let mut initial = vec![0.0f64; sim * sim];
+    for y in 0..sim {
+        let v = (y as f64 + 0.5) / sim as f64;
+        for x in 0..sim {
+            let u = (x as f64 + 0.5) / sim as f64;
+            let mut wx = u * frequency;
+            let mut wy = v * frequency;
+            let warp = if settings.warp > 0. { settings.warp } else { 0.35 };
+            wx += (value(seed ^ 0x5ad42a1, wx + 13.2, wy - 9.7) - 0.5) * warp;
+            wy += (value(seed ^ 0x7e35b13, wx - 5.4, wy + 17.8) - 0.5) * warp;
+            let base = heterogeneous_ridged(settings, seed, wx, wy, macro_octaves);
+            initial[y * sim + x] = if coastal {
+                merge_water_and_terrain(seed, u, v, base)
+            } else {
+                base
+            };
+        }
+    }
+
+    let h = if erode { hydraulic(&initial, sim, coastal) } else { initial.clone() };
     let mut upsampled = upsample_monotone(&h, sim, side);
     if side > sim && settings.octaves > 5 {
         // Modulate fine rock crags by bedrock exposure (eroded ridges keep crisp crags;
@@ -443,16 +489,27 @@ pub fn field(
     frequency: f64,
     side: usize,
 ) -> Result<Vec<f64>, String> {
+    source_field(settings,seed,frequency,side,true)
+}
+
+/// Turn off embedded erosion when the shared terrain pipeline owns that step.
+pub fn source_field(
+    settings: &NoiseSettings,
+    seed: u32,
+    frequency: f64,
+    side: usize,
+    embedded_erosion: bool,
+) -> Result<Vec<f64>, String> {
     settings.validate()?;
     if !(2..=2048).contains(&side) || !frequency.is_finite() || !(0.001..=128.).contains(&frequency)
     {
         return Err("mapEditor.invalidGenerator".into());
     }
     if settings.algorithm == "eroded" {
-        return Ok(eroded_field(settings, seed, frequency, side, false));
+        return Ok(eroded_field(settings, seed, frequency, side, false, embedded_erosion));
     }
     if settings.algorithm == "coastal_eroded" {
-        return Ok(eroded_field(settings, seed, frequency, side, true));
+        return Ok(eroded_field(settings, seed, frequency, side, true, embedded_erosion));
     }
     Ok((0..side * side)
         .map(|i| {

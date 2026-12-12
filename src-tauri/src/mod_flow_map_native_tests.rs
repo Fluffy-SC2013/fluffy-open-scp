@@ -44,8 +44,18 @@ fn native_gray_and_noise_preview_sample_the_packaged_field_and_keep_sea_independ
 #[test]
 #[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR and OPENSCP_NATIVE_HEIGHT_PNG"]
 fn native_gray_and_noise_build_through_saved_actions_ticket() {
+    build_sources(false);
+}
+
+#[test]
+#[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR and OPENSCP_NATIVE_HEIGHT_PNG"]
+fn processed_sources_build_through_saved_actions_ticket() {
+    build_sources(true);
+}
+
+fn build_sources(processed:bool) {
     let source=std::path::PathBuf::from(std::env::var_os("OPENSCP_HALF_COAST_SOURCE_DIR").unwrap());
-    let root=crate::test_scratch::scratch_base().join(format!("native-map-build-{}-{}",std::process::id(),super::digest(&std::fs::read(std::env::var_os("OPENSCP_NATIVE_HEIGHT_PNG").unwrap()).unwrap())[..8].to_string()));
+    let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmp/lib-tests").join(format!("native-map-build-{processed}-{}-{}",std::process::id(),super::digest(&std::fs::read(std::env::var_os("OPENSCP_NATIVE_HEIGHT_PNG").unwrap()).unwrap())[..8].to_string()));
     std::fs::create_dir(&root).unwrap();
     super::initialize(&root,"Native map checks","OpenSCP","Offline native heights","map","half-coast").unwrap();
     let initial=map_editor::open(&root).unwrap();
@@ -59,7 +69,14 @@ fn native_gray_and_noise_build_through_saved_actions_ticket() {
     draft.generation.native_heights=true;
     draft.generation.noise=Some(sc_map::procedural::NoiseSettings::default());
     draft.generation.asset=map_editor::import_height(&root,&json!({"path":std::path::PathBuf::from(std::env::var_os("OPENSCP_NATIVE_HEIGHT_PNG").unwrap())})).unwrap()["asset"].as_str().unwrap().into();
-    for (mode,maximum) in [("grayscale",None),("noise",None),("grayscale",Some(-500.)),("noise",Some(-500.)),("grayscale",Some(-950.))] {
+    let cases = [("grayscale",None),("noise",None),("grayscale",Some(-500.)),("noise",Some(-500.)),("grayscale",Some(-950.))];
+    for &(mode,maximum) in &cases[..if processed {2} else {cases.len()}] {
+        if processed {
+            draft.generation.processing=Some(map_editor::Processing::default());
+            draft.generation.realistic=mode=="noise";
+            draft.generation.amplitude=140.;
+            draft.generation.noise=None;
+        }
         draft.generation.mode=mode.into();
         draft.generation.max_elevation=maximum;
         let current=map_editor::open(&root).unwrap();
