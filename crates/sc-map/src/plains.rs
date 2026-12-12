@@ -627,7 +627,7 @@ fn edt_1d(f: &[f64], d: &mut [f64], v: &mut [usize], z: &mut [f64]) {
 }
 
 /// Exact 2D Euclidean distance (in cells) to cells where `target[i]` is true.
-pub(crate) fn euclidean_distance_cells(target: &[bool], side: usize) -> Vec<f64> {
+pub fn euclidean_distance_cells(target: &[bool], side: usize) -> Vec<f64> {
     const INF: f64 = 1.0e18;
     let total = side * side;
     if total == 0 || !target.iter().any(|&b| b) {

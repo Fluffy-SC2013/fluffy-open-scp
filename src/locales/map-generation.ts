@@ -4,7 +4,7 @@ export const mapGenerationZh = {
   workflow:
     "先用算法或灰度图建立地形，再返回三维场景用笔刷局部精修。相同种子与参数会得到相同结果。",
   resourceWorkflow:
-    "每层独立生成一种资源，覆盖整张地图，地形与水面不限制资源分布。各层按列表顺序叠加，最后应用局部资源笔刷。风向与风力使用独立工具。",
+    "每层独立生成一种资源，仅在陆地生成。地下水受生态、水岸距离和地形影响，矿产优先分布在平缓地带。各层按列表顺序叠加，最后应用局部资源笔刷。风向与风力使用独立工具。",
   algorithms: {
     coastal: "半水湾已验证配方",
     legacy: "旧版值噪声（兼容）",
@@ -34,7 +34,7 @@ export const mapGenerationZh = {
   blends: { replace: "替换", max: "取较大值", add: "累加" },
   terrainMask: "地貌耦合遮罩",
   terrainMasks: {
-    none: "无地形限制（全图）",
+    none: "仅基础地形规则",
     alluvial: "河谷冲积与低地（地下水/土壤）",
     convex_ridge: "山脊凸度与岩层（金属矿/煤矿）",
     humid_slope: "陆地缓坡与林线（森林）",
@@ -53,7 +53,7 @@ export const mapGenerationEn = {
   workflow:
     "Generate the terrain with an algorithm or grayscale image, then refine local areas with brushes in the 3D scene. The same seed and parameters produce the same result.",
   resourceWorkflow:
-    "Each layer generates one resource across the whole map; terrain and water never restrict it. Layers blend in list order, followed by local resource brushes. Wind direction and strength use separate tools.",
+    "Each layer generates one resource on land. Groundwater follows biome, shoreline distance and terrain. Deposits favour gentle slopes. Layers blend in list order, followed by local resource brushes. Wind direction and strength use separate tools.",
   algorithms: {
     coastal: "Verified Half Coast recipe",
     legacy: "Legacy value noise",
@@ -84,7 +84,7 @@ export const mapGenerationEn = {
   blends: { replace: "Replace", max: "Maximum", add: "Add" },
   terrainMask: "Geomorphology mask",
   terrainMasks: {
-    none: "Unrestricted (whole map)",
+    none: "Base terrain rules only",
     alluvial: "Alluvial valleys & lowlands (water/soil)",
     convex_ridge: "Convex ridges & outcrops (ore/coal)",
     humid_slope: "Terrestrial slopes & tree line (forest)",

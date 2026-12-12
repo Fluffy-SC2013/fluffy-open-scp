@@ -744,7 +744,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
             .collect();
         (d.routes.clone(), spans_json)
     };
-    let resource_previews=super::map_editor_generation::apply(&d.resource_layers,&terrain,super::map_editor_terrain::raw_per_meter(&d),&mut maps)?;
+    let resource_previews=super::map_editor_generation::apply(&d.resource_layers,&terrain,super::map_editor_terrain::raw_per_meter(&d),&d.biome,&mut maps)?;
     for s in d.strokes.iter().filter(|s| !["raise","lower","level","wind","flatten"].contains(&s.kind.as_str())) {
             let half = d.side_meters / 2.;
             let edits = sc_properties::region_state::edit::round_stamp(

@@ -720,18 +720,15 @@ fn resources_with_side(
         side: eco,
         side_meters: draft.side_meters,
         sea_level: draft.sea_level,
-        heights: resample(
-            &Terrain {
-                side,
-                side_meters: draft.side_meters,
-                sea_level: draft.sea_level,
-                heights: heights_field.to_vec(),
-            },
-            eco,
-            eco,
-        ),
+        // Match the game's 2x2 ground average and one-unit bias at the coast.
+        heights: if side == eco * 2 {
+            ground_box(heights_field, side, 0, 0, eco)
+                .into_iter().map(|raw| raw as u16).collect()
+        } else {
+            sc_map::plains::resample_heights(heights_field, side, eco, eco)
+        },
     };
-    super::map_editor_generation::apply(&draft.resource_layers, &terrain, raw_per_meter(draft), &mut maps)?;
+    super::map_editor_generation::apply(&draft.resource_layers, &terrain, raw_per_meter(draft), &draft.biome, &mut maps)?;
     let half = draft.side_meters / 2.;
     for stroke in &draft.strokes {
         if ["raise", "lower", "level", "flatten", "wind"].contains(&stroke.kind.as_str()) {
