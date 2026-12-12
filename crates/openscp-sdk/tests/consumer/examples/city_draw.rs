@@ -55,6 +55,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 i.matrix, i.bounds.center, i.bounds.extent
             )?;
             let b = i.binding;
+            if b.normal_preview {
+                println!(
+                    "normal preview slot={} root={:08X} model={:08X}",
+                    i.key as u32, b.root.instance, b.model.instance
+                );
+            }
             used.extend([b.root, b.graphics, b.model]);
             *sources
                 .entry([b.root_package, b.graphics_package, batch.package_index])

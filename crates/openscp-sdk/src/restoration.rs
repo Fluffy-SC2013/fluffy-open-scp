@@ -59,6 +59,8 @@ pub enum Missing {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Binding {
+    /// Unlisted saved state shown with the explicitly self-bound normal model.
+    pub normal_preview: bool,
     /// Indices in the supplied list, independent of the RW4 batch source.
     pub root_package: usize,
     pub graphics_package: usize,
@@ -154,6 +156,20 @@ fn state_target(f: &PropertyFile, root: ResourceId, state: u32) -> Option<Resour
         instance: k.instance,
     })
 }
+fn preview_target(f: &PropertyFile, root: ResourceId, state: u32) -> Option<(ResourceId, bool)> {
+    if let Some(id) = state_target(f, root, state) {
+        return Some((id, false));
+    }
+    // Never mask duplicate labels, malformed tables or a broken explicit target.
+    let labels = f.get(0x0ca5cf4b)?.array()?;
+    if labels
+        .iter()
+        .any(|v| !matches!(v, Value::Key(k) if k.instance!=state))
+    {
+        return None;
+    }
+    (state_target(f, root, 0x4527c498) == Some(root)).then_some((root, true))
+}
 impl Packages<'_> {
     fn source(&self, id: ResourceId) -> Option<Source> {
         Some(Source {
@@ -196,7 +212,8 @@ impl Packages<'_> {
         {
             return Err(Missing::Lod(root));
         }
-        let graphics = state_target(&f, root, state).ok_or(Missing::State(root, state))?;
+        let (graphics, normal_preview) =
+            preview_target(&f, root, state).ok_or(Missing::State(root, state))?;
         let g = if graphics == root {
             f
         } else {
@@ -211,6 +228,7 @@ impl Packages<'_> {
                 };
                 if model.type_id == visual::RW4 && self.index.contains_key(&model) {
                     return Ok(Binding {
+                        normal_preview,
                         root_package: self.index[&root],
                         graphics_package: self.index[&graphics],
                         root,
@@ -461,6 +479,16 @@ mod tests {
             values: vec![keys(0x0ca5cf4a, &[8, 9]), keys(0x0ca5cf4b, labels)],
         };
         assert_eq!(state_target(&file(&[]), root, 0), Some(root));
+        let normal = 0x4527c498;
+        let own = ResourceId {
+            instance: 9,
+            ..root
+        };
+        let f = file(&[5, normal]);
+        assert_eq!(preview_target(&f, own, 77), Some((own, true)));
+        assert_eq!(preview_target(&f, root, 77), None);
+        assert_eq!(preview_target(&f, own, normal), Some((own, false)));
+        assert_eq!(preview_target(&file(&[normal, normal]), own, 77), None);
         assert_eq!(
             state_target(&file(&[5, 6]), root, 6),
             Some(ResourceId {
