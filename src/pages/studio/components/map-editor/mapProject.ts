@@ -68,6 +68,12 @@ export interface MapDraft {
   seaLevel: number;
   generation: {
     nativeHeights?: boolean;
+    grayView?: {
+      zoom: number;
+      x: number;
+      y: number;
+      coast?: { datum: number; relief: number; threshold: number };
+    };
     realistic?: boolean;
     processing?: { coast: number; leveling: number; erosion: number };
     flattenPlains?: boolean;
@@ -93,6 +99,22 @@ export interface MapDraft {
   resourceLayers?: ResourceGeneratorLayer[];
   highwayExits?: import("./highwayExits").HighwayExit[];
 }
+export function calibrateGray(d: MapDraft, relief: number): MapDraft {
+  return {
+    ...d,
+    generation: {
+      ...d.generation,
+      offset: 0,
+      maxElevation: undefined,
+      processing: d.generation.processing ?? defaultProcessing(),
+      grayView: {
+        ...(d.generation.grayView ?? { zoom: 1, x: 50, y: 50 }),
+        coast: { datum: d.seaLevel, relief, threshold: Math.min(1, relief / 10) },
+      },
+    },
+  };
+}
+
 export const defaultProcessing = () => ({ coast: 100, leveling: 85, erosion: 40 });
 
 export function landscapeDraft(draft: MapDraft): MapDraft {
@@ -237,6 +259,11 @@ export function arrangeRetailCities(draft: MapDraft) {
 
 export function resizeMap(draft: MapDraft, side: number) {
   if (!Number.isFinite(side) || side < 2048 || side > 32768) return;
+  const view = draft.generation.grayView;
+  if (view && view.zoom > 1) {
+    // Keep the calibrated ground distance when changing the playable bounds.
+    view.zoom = Math.max(1, Math.min(64, view.zoom * draft.sideMeters / side));
+  }
   draft.sideMeters = side;
   for (const city of draft.cities) {
     if (side !== 8192 && (city.width ?? city.size) > 2048) {

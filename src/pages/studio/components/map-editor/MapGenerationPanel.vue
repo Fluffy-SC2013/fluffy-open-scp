@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import FSlider from "@/components/ui/FSlider.vue";
 import FSelect from "@/components/ui/FSelect.vue";
 import MapNoiseParameters from "./MapNoiseParameters.vue";
+import MapGrayView from "./MapGrayView.vue";
 import MapMaximumElevation from "./MapMaximumElevation.vue";
 import {
   algorithms,
@@ -167,6 +168,11 @@ function number(event: Event) {
           >
             {{ t("mapGeneration.bakedHint") }}
           </p>
+          <MapGrayView
+            v-if="draft.generation.mode === 'grayscale' && draft.generation.nativeHeights"
+            v-model="draft"
+            :disabled="disabled"
+          />
           <div
             v-if="['grayscale', 'baked'].includes(draft.generation.mode)"
             class="mapui-field mapui-span"
@@ -296,13 +302,14 @@ function number(event: Event) {
             <MapMaximumElevation
               v-if="
                 draft.generation.nativeHeights &&
+                !(draft.generation.mode === 'grayscale' && draft.generation.grayView?.coast) &&
                 ['empty', 'grayscale', 'noise'].includes(draft.generation.mode)
               "
               v-model="draft"
               :disabled="disabled"
               :actual-maximum="preview?.terrain.maxHeight"
             />
-            <p v-if="relief" class="mapui-hint mapui-span">
+            <p v-if="relief && !(draft.generation.mode === 'grayscale' && draft.generation.grayView?.coast)" class="mapui-hint mapui-span">
               {{
                 t(
                   draft.generation.nativeHeights

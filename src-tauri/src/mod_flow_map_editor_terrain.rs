@@ -83,6 +83,8 @@ pub(crate) fn height_field(
     }};
     // One uniform 8 m grid across the whole map, whatever its side.
     let mut heights = resample(&field, width, height);
+    let coast = super::map_gray::coast(draft);
+    let shoreline = coast.map(|c| c.mask(&heights));
     if let Some(p) = draft.generation.processing {
         sc_map::procedural::erode_heights(&mut heights, width, p.erosion);
         if p.leveling > 0 {
@@ -95,11 +97,14 @@ pub(crate) fn height_field(
     } else if matches!(draft.generation.mode.as_str(), "noise" | "grayscale")
         && !(draft.generation.native_heights && draft.generation.mode == "grayscale" && draft.generation.flatten_plains) {
         sc_map::plains::smooth_plains(&mut heights,width,raw_per_meter(draft));
-        if draft.generation.native_heights {
+        if draft.generation.native_heights && !(draft.generation.mode == "grayscale" && draft.generation.gray_view.is_some()) {
             if let Some(maximum) = draft.generation.max_elevation {
                 sc_map::native_height::fit_maximum(&mut heights, maximum)?;
             }
         }
+    }
+    if let (Some(c), Some(mask)) = (coast, shoreline) {
+        c.restore(&mut heights, &mask);
     }
     if draft.generation.coast() > 0 {
         condition_coast(&mut heights,draft,draft.sea_level-draft.generation.offset);
@@ -377,6 +382,7 @@ pub(crate) fn bake_height_strokes(root: &std::path::Path, draft: &mut Draft) -> 
     draft.generation.realistic = false;
     draft.generation.flatten_plains = false;
     draft.generation.auto_water_depth = false;
+    draft.generation.gray_view = None;
     draft.generation.mode = "baked".into();
     draft.generation.asset = relative;
     draft.generation.native_heights = true;
@@ -1215,13 +1221,22 @@ pub(super) fn native_base(root: &std::path::Path, draft: &Draft) -> Result<Terra
         };
         Terrain {side,side_meters:draft.side_meters,sea_level:draft.sea_level,heights}
     } else {return Err("mapEditor.terrainRequired".into());};
+    let mut source = source;
+    let view = draft.generation.gray_view.filter(|_| draft.generation.mode == "grayscale");
+    let full_peak = view.filter(|v| v.coast.is_none() && draft.generation.max_elevation.is_some())
+        .and_then(|_| source.heights.iter().copied().max());
+    if let Some(view) = view {
+        view.crop(&mut source);
+    }
     // Resample and fit maximum elevation in full f64 precision before u16 quantization
     // so large 8K / 16K / 32K maps do not suffer double-quantization stair-stepping.
     let mut heights = if draft.generation.mode != "baked" {
         let mut field_f64 = sc_map::plains::resample_heights_f64(&source.heights, source.side, width, height);
-        if let Some(maximum) = draft.generation.max_elevation {
+        if let Some(c) = super::map_gray::coast(draft) {
+            for v in &mut field_f64 { *v = c.map(*v); }
+        } else if let Some(maximum) = draft.generation.max_elevation {
             let target = sc_map::native_height::from_world(maximum)?;
-            let peak = field_f64.iter().copied().fold(0.0f64, f64::max);
+            let peak = full_peak.map(f64::from).unwrap_or_else(|| field_f64.iter().copied().fold(0.0f64, f64::max));
             if peak > 0.0 {
                 let scale = f64::from(target) / peak;
                 for v in &mut field_f64 {

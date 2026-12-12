@@ -1,4 +1,14 @@
 export const mapGenerationZh = {
+  zoom: "水平放大倍数",
+  sourceWidth: "原图覆盖宽度（公里）",
+  panX: "左右取景",
+  panY: "上下取景",
+  scaleHint: "填入原图实际宽度可按比例取景。1 倍显示全图，放大后只截取局部。道路、笔刷和地图边界保持原位。",
+  protect: "保护沿海低地",
+  reliefMeters: "原图高差（米）",
+  cutoff: "水陆分界（米）",
+  protectHint: "适合水域为黑色的灰度图。开启时重置整体升降和最高高程限制。高于分界的陆地至少高出初始海面 2 米。",
+
   landscape: "真实地形",
   treatment: "自动地形处理",
   erosion: "水力侵蚀",
@@ -55,6 +65,16 @@ export const mapGenerationZh = {
   moveDown: "下移",
 };
 export const mapGenerationEn = {
+  zoom: "Horizontal zoom",
+  sourceWidth: "Source width (km)",
+  panX: "Left to right",
+  panY: "Top to bottom",
+  scaleHint: "Enter the actual source width to set the scale. 1× fits the entire image. Zoom crops the terrain. Roads, strokes and map bounds stay fixed.",
+  protect: "Protect coastal lowlands",
+  reliefMeters: "Source relief (m)",
+  cutoff: "Water cutoff (m)",
+  protectHint: "For images with black water. Enabling resets the vertical offset and height cap. Land above the cutoff starts at least 2 m above the initial sea level.",
+
   landscape: "Natural terrain",
   treatment: "Terrain processing",
   erosion: "Hydraulic erosion",

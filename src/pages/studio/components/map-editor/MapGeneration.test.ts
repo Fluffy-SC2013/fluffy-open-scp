@@ -2,6 +2,9 @@ import { defineComponent, nextTick, ref } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 import { i18n } from "@/locales";
+import { resizeMap } from "./mapProject";
+import { Switch } from "@/components/ui/switch";
+import MapGrayView from "./MapGrayView.vue";
 import MapGenerationPanel from "./MapGenerationPanel.vue";
 import MapResourceLayers from "./MapResourceLayers.vue";
 import MapPackageProjectForm from "./MapPackageProjectForm.vue";
@@ -25,6 +28,43 @@ const baseline = (): MapDraft => ({
   strokes: [],
 });
 describe("map generation authoring", () => {
+  it("frames a coastal image without stretching height or moving roads", async () => {
+    const draft = ref(baseline());
+    Object.assign(draft.value.generation, {
+      mode: "grayscale", nativeHeights: true, maxElevation: -450, offset: 142,
+    });
+    const wrapper = mount(defineComponent({
+      components: { MapGrayView },
+      setup: () => ({ draft }),
+      template: '<MapGrayView v-model="draft" />',
+    }), { global: { plugins: [i18n] } });
+    try {
+      expect(wrapper.text()).toContain("水平放大倍数");
+      const width = wrapper.findAll("input[type=number]")[1]!;
+      await width.setValue("49.152");
+      await width.trigger("change");
+      expect(draft.value.generation.grayView?.zoom).toBe(6);
+      expect(draft.value.generation.offset).toBe(142);
+      wrapper.findAllComponents(FSlider)[0]!.vm.$emit("update:modelValue", 54);
+      await nextTick();
+      wrapper.getComponent(Switch).vm.$emit("update:modelValue", true);
+      await nextTick();
+      expect(draft.value.generation.grayView).toMatchObject({
+        zoom: 6, x: 54, coast: { datum: -870, relief: 420, threshold: 1 },
+      });
+      expect(draft.value.generation.maxElevation).toBeUndefined();
+      expect(draft.value.generation.offset).toBe(0);
+      resizeMap(draft.value, 16384);
+      expect(draft.value.generation.grayView?.zoom).toBe(3);
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(wrapper.text()).toContain("Source width (km)");
+      expect(wrapper.text()).toContain("Water cutoff (m)");
+    } finally {
+      wrapper.unmount();
+      i18n.global.locale.value = "zh-CN";
+    }
+  });
   it("switches algorithms, edits parameters, and retains the imported grayscale source", async () => {
     const draft = ref(baseline());
     draft.value.generation.asset = "assets/maps/heightmaps/a.png";

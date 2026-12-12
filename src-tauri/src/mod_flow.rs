@@ -27,6 +27,8 @@ mod map_exits;
 mod map_editor_assets;
 #[path = "mod_flow_map_editor_terrain.rs"]
 mod map_editor_terrain;
+#[path = "mod_flow_map_gray.rs"]
+mod map_gray;
 #[path = "mod_flow_map_ground_routes.rs"]
 mod map_ground_routes;
 #[path = "mod_flow_map_shore.rs"]

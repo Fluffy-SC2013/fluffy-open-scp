@@ -26,6 +26,8 @@ impl Generation {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Generation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gray_view: Option<super::map_gray::View>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub processing: Option<Processing>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub realistic: bool,
@@ -148,7 +150,7 @@ pub(super) fn defaults(seed: u32) -> Draft {
         side_meters: 8192.,
         sea_level: -870.,
         generation: Generation {
-            processing: None, realistic: false,
+            gray_view: None, processing: None, realistic: false,
             native_heights: false,
             max_elevation: None,
             mode: "coastal".into(),
@@ -216,7 +218,8 @@ fn validate(d: &Draft) -> Result<(), String> {
             return Err("mapEditor.invalidMaximumElevation".into());
         }
     }
-    if d.generation.processing.is_some_and(|p| p.coast > 100 || p.erosion > 100 || p.leveling > 100)
+    if d.generation.gray_view.is_some_and(|v| !v.valid())
+        || d.generation.processing.is_some_and(|p| p.coast > 100 || p.erosion > 100 || p.leveling > 100)
         || (d.generation.realistic && (d.generation.mode != "noise" || !d.generation.native_heights))
         || d.version != 1
         || !d.side_meters.is_finite()
@@ -558,7 +561,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     // Terrain is absolute world height; only Terrain.sea_level and waterZ follow the draft.
     let center = d.generation.base;
     // Process the authored source once. Reuse the same field for route grading below.
-    let prepared = d.generation.processing.is_some().then(|| super::map_editor_terrain::height_field(root,&d)).transpose()?;
+    let prepared = (d.generation.processing.is_some() || (d.generation.mode == "grayscale" && d.generation.gray_view.is_some())).then(|| super::map_editor_terrain::height_field(root,&d)).transpose()?;
     let mut terrain = if prepared.is_some() {
         sc_map::terrain::Terrain { side, side_meters:d.side_meters, sea_level:d.sea_level, heights:vec![0;side*side] }
     } else if d.generation.native_heights && d.generation.mode != "coastal" {
@@ -849,6 +852,7 @@ pub(super) fn import_height(root: &Path, payload: &Value) -> Result<Value, Strin
     }
     Ok(json!({
         "asset":asset,
+        "blackCoast": terrain.heights.iter().filter(|&&v| v == 0).count() >= terrain.heights.len().div_ceil(100) && peak > 0,
         "peakMeters": sc_map::native_height::world(peak),
         "minimumMeters": sc_map::native_height::world(minimum),
     }))
