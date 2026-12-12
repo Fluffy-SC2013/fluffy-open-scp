@@ -524,7 +524,35 @@ pub(crate) fn read_bootstrap_layout(
     Ok((state, maps.pos - 8..end.pos))
 }
 
+/// Slot and runtime UID in unit table order. UID may be zero in bootstrap files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitIdentity {
+    pub slot: u32,
+    pub uid: u32,
+}
+
+/// Read identity alongside the existing transform records without changing
+/// the serialized RegionState schema or its bootstrap writer.
+pub fn read_state_with_identity(
+    bytes: &[u8],
+    max_units: usize,
+    max_curves: usize,
+) -> Result<(RegionState, Vec<UnitIdentity>), String> {
+    let mut identities = Vec::new();
+    let (state, _) = read_state_collect(bytes, max_units, max_curves, |id| identities.push(id))?;
+    Ok((state, identities))
+}
+
 fn read_state_prefix(bytes: &[u8]) -> Result<(RegionState, Reader<'_>), String> {
+    read_state_collect(bytes, usize::MAX, usize::MAX, |_| {})
+}
+
+fn read_state_collect(
+    bytes: &[u8],
+    max_units: usize,
+    max_curves: usize,
+    mut record: impl FnMut(UnitIdentity),
+) -> Result<(RegionState, Reader<'_>), String> {
     let (mut r, version, environment, n, map_version) = map_reader(bytes)?;
     let mut maps = Vec::new();
     for _ in 0..n {
@@ -548,7 +576,7 @@ fn read_state_prefix(bytes: &[u8]) -> Result<(RegionState, Reader<'_>), String> 
         }
         maps.push(StateMap { id, size, values });
     }
-    let units = r.count(1_000_000)?;
+    let units = r.count(max_units.min(1_000_000))?;
     let max_slots = r.count(1_000_000)?;
     if units > max_slots || r.u()? != 13 {
         return Err("unsupported unit table".into());
@@ -561,7 +589,8 @@ fn read_state_prefix(bytes: &[u8]) -> Result<(RegionState, Reader<'_>), String> 
             return Err("invalid unit slot".into());
         }
         let id = r.u()?;
-        r.u()?; // UID
+        let uid = r.u()?;
+        record(UnitIdentity { slot: slot as u32, uid });
         let graphics_group = r.u()?;
         let graphics_state = r.u()?;
         r.take(8)?; // map XY
@@ -612,6 +641,9 @@ fn read_state_prefix(bytes: &[u8]) -> Result<(RegionState, Reader<'_>), String> 
         tangents.push(r.vec3()?);
     }
     let (n, free) = r.slots()?;
+    if n - free.len() > max_curves {
+        return Err("state path segment limit".into());
+    }
     let mut segments = Vec::new();
     for i in 0..n {
         if free.contains(&i) {
