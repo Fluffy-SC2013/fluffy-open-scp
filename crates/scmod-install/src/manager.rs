@@ -70,8 +70,11 @@ impl Catalog {
         let manifest = archive.manifest();
         crate::security::inspect(manifest, archive.report().archive_sha256.as_str())?;
         let game = &manifest.runtime.game;
+        // OpenSCP exports label the packaging environment, not a game build.
+        // Only the singleton placeholder has this meaning. Real pins remain exact.
+        let portable = game.build_ids == ["openscp-local-development"];
         if !game.platforms.contains(&environment.platform)
-            || !game.build_ids.contains(&environment.build_id)
+            || (!portable && !game.build_ids.contains(&environment.build_id))
             || game
                 .required_products
                 .iter()

@@ -353,3 +353,34 @@ fn optional_and_reverse_conflicts_constrain_the_whole_instance() {
         assert!(resolve(&catalog, &request("org.test.other"), &targets, None).is_ok());
     }
 }
+
+#[test]
+fn portable_export_preserves_platform_products_and_explicit_pins() {
+    let (root, _, mut env) = setup_manager();
+    let (mut manifest, mut sources) = fixture("building", true, false);
+    let label = "openscp-local-development";
+    manifest.runtime.game.build_ids = vec![label.into()];
+    let dir = root.join("Community maps 地图");
+    fs::create_dir_all(&dir).unwrap();
+    let path = archive(&dir, &manifest, &mut sources);
+    let check = |env: &Environment| {
+        Catalog::default().add(&path, env, &Default::default(), &Default::default())
+    };
+    for build in ["", "arbitrary-build", label] {
+        env.build_id = build.into();
+        check(&env).unwrap();
+    }
+    env.build_id = "another-build".into();
+    let platform = std::mem::replace(&mut env.platform, "other".into());
+    assert!(check(&env).unwrap_err().starts_with("game_incompatible"));
+    env.platform = platform;
+    let products = std::mem::take(&mut env.products);
+    assert!(check(&env).unwrap_err().starts_with("game_incompatible"));
+    env.products = products;
+    manifest.runtime.game.build_ids.push("specific-build".into());
+    let (_, mut other) = fixture("building", true, false);
+    let pinned = archive(&root, &manifest, &mut other);
+    assert!(Catalog::default()
+        .add(&pinned, &env, &Default::default(), &Default::default())
+        .unwrap_err().starts_with("game_incompatible"));
+}
