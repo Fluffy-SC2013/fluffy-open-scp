@@ -59,3 +59,6 @@ pub mod restoration;
 pub mod replay;
 #[cfg(feature = "hdpack")]
 pub mod hdpack;
+
+#[cfg(feature = "native-render")]
+pub mod native_render;
