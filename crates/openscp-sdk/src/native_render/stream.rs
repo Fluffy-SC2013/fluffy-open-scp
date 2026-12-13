@@ -145,6 +145,9 @@ impl Receiver {
     ) -> Result<u64, &'static str> {
         self.check(p)?;
         let mut bytes = city.resident.patch(queue, p)?;
+        if bytes != 0 {
+            city.invalidate();
+        }
         if let Some(m) = p.camera.filter(|m| Some(*m) != self.camera) {
             city.set_camera(queue, &m);
             self.camera = Some(m);

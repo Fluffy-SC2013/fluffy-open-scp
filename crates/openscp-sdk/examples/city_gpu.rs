@@ -229,6 +229,62 @@ fn main() -> Result<()> {
             .flat_map(|b| b.instances.iter().map(move |i| (b, i)))
             .max_by(|(_, a), (_, b)| a.bounds.extent[2].total_cmp(&b.bounds.extent[2]))
             .ok_or("no instances")?;
+        let [x, y, _] = inst.bounds.center;
+        let sx = 1. / 640.;
+        let sy = 1. / 360.;
+        renderer.set_camera(
+            &queue,
+            &[
+                sx,
+                0.,
+                0.,
+                0.,
+                0.,
+                sy,
+                0.,
+                0.,
+                0.,
+                0.,
+                -1. / 20000.,
+                0.,
+                -sx * x,
+                -sy * y,
+                0.5,
+                1.,
+            ],
+        );
+        let mut reference = None;
+        let mut times = [Vec::new(), Vec::new()];
+        for i in 0..22 {
+            for enabled in [i % 2 == 0, i % 2 != 0] {
+                renderer.set_culling(enabled);
+                let (a, b, _) = render(&renderer)?;
+                if i == 0 {
+                    let image = pixels_from_target()?;
+                    if let Some(other) = &reference {
+                        assert!(&image == other, "culling changed pixels");
+                    } else {
+                        reference = Some(image);
+                    }
+                    println!("closeup culling={enabled} {:?}", renderer.submission());
+                }
+                if i >= 2 && b > a {
+                    times[enabled as usize]
+                        .push((b - a) as f64 * queue.get_timestamp_period() as f64 / 1e6);
+                }
+            }
+        }
+        for (enabled, mut samples) in times.into_iter().enumerate() {
+            samples.sort_by(f64::total_cmp);
+            if samples.len() == 20 {
+                println!(
+                    "closeup culling={enabled} identical=true gpu_p50_ms={:.3}",
+                    (samples[9] + samples[10]) / 2.
+                );
+            }
+        }
+        renderer.set_culling(true);
+        scene::fit(&view, &renderer, &queue, [1920, 1080]);
         let pose = Pose::new([0., 0., 0.], [0., 0., 0., 1.])?;
         let id = inst.key;
         let world = World::new(

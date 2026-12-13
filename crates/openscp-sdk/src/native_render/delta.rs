@@ -1,4 +1,5 @@
 //! Persistent geometry and sparse instance writes. One resident scene per city.
+use super::visibility::{Box3, Planes, Submission, View};
 use super::{CityPass, check_mesh};
 use crate::{ResourceId, restoration::Overview, rw4::Mat4, visual::playback::Frame};
 use sha2::{Digest, Sha256};
@@ -19,6 +20,7 @@ pub struct Changes {
     pub transform_bytes: u64,
 }
 struct Mesh {
+    bounds: Option<Box3>,
     vertices: Buffer,
     indices: Buffer,
     count: u32,
@@ -72,6 +74,7 @@ fn mesh(
     if let Some(old) = previous.filter(|p| p.fingerprint == fingerprint) {
         changes.reused_meshes += 1;
         return Ok(Mesh {
+            bounds: old.bounds,
             vertices: old.vertices.clone(),
             indices: old.indices.clone(),
             count,
@@ -87,6 +90,7 @@ fn mesh(
     let indices = buffer(device, bytemuck::cast_slice(i), BufferUsages::INDEX)?;
     changes.geometry_bytes += vertices.size() + indices.size();
     Ok(Mesh {
+        bounds: (!terrain).then(|| Box3::new(v)),
         vertices,
         indices,
         count,
@@ -143,6 +147,7 @@ impl Resident {
                         changes.reused_meshes += 1;
                     }
                     Mesh {
+                        bounds: old.bounds,
                         vertices: old.vertices.clone(),
                         indices: old.indices.clone(),
                         count: old.count,
@@ -226,12 +231,48 @@ impl Resident {
     pub(super) fn len(&self) -> usize {
         self.draws.len()
     }
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn plan<'a>(
+        &self,
+        view: &'a mut View,
+    ) -> &'a (Vec<(usize, Range<u32>)>, Submission) {
+        view.plan.get_or_insert_with(|| {
+            let planes = view
+                .camera
+                .as_ref()
+                .filter(|_| !view.disabled)
+                .map(Planes::new);
+            let mut runs = Vec::with_capacity(self.draws.len());
+            let mut stats = Submission::default();
+            for (id, d) in self.draws.iter().enumerate() {
+                let mut range = d.range.clone();
+                if let (Some(p), Some(b)) = (&planes, d.mesh.bounds) {
+                    // Trim both ends only. Fragmented batches never cost extra draws.
+                    let visible = |i: u32| p.visible(b, &self.state.matrices[i as usize]);
+                    let Some(first) = range.clone().find(|&i| visible(i)) else {
+                        continue;
+                    };
+                    range.start = first;
+                    while range.end > first + 1 && !visible(range.end - 1) {
+                        range.end -= 1;
+                    }
+                }
+                stats.draws += 1;
+                if id != 0 {
+                    stats.instances += range.len();
+                }
+                stats.triangles += range.len() as u64 * u64::from(d.mesh.count / 3);
+                runs.push((id, range));
+            }
+            (runs, stats)
+        })
+    }
+    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &mut View) {
         pass.set_vertex_buffer(1, self.transforms.slice(..));
-        for draw in &self.draws {
+        for (id, range) in &self.plan(view).0 {
+            let draw = &self.draws[*id];
             pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
             pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..draw.mesh.count, 0, draw.range.clone());
+            pass.draw_indexed(0..draw.mesh.count, 0, range.clone());
         }
     }
 }
@@ -288,6 +329,7 @@ impl CityPass {
     ) -> Result<Changes, &'static str> {
         let (next, changes) = Resident::prepare(device, scene, Some((&self.resident, queue)))?;
         self.resident = next;
+        self.invalidate();
         Ok(changes)
     }
     /// Apply a pose-only frame from the current city's playback channel.
@@ -311,6 +353,9 @@ impl CityPass {
             )
         });
         r.state.matrices = next;
+        if bytes != 0 {
+            self.invalidate();
+        }
         Ok(bytes)
     }
 }

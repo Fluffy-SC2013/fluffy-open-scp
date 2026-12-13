@@ -2,7 +2,9 @@
 //! queue, render targets, presentation and profiling. No game hooks.
 use crate::restoration::Overview;
 mod delta;
+mod visibility;
 pub use delta::Changes;
+pub use visibility::Submission;
 pub use wgpu;
 use wgpu::{util::DeviceExt, *};
 
@@ -12,6 +14,7 @@ pub struct CityPass {
     camera: Buffer,
     group: BindGroup,
     resident: delta::Resident,
+    view: std::sync::Mutex<visibility::View>,
 }
 
 fn check_mesh(vertices: &[[f32; 3]], indices: &[u32]) -> Result<(), &'static str> {
@@ -64,19 +67,38 @@ impl CityPass {
             camera,
             group,
             resident,
+            view: Default::default(),
         })
     }
     /// Column-major world-to-clip transform. Write before submitting the frame.
     pub fn set_camera(&self, queue: &Queue, matrix: &[f32; 16]) {
+        let mut view = self.view.lock().unwrap();
+        if view.camera != Some(*matrix) {
+            view.camera = Some(*matrix);
+            view.plan = None;
+        }
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(matrix));
     }
+    fn invalidate(&mut self) {
+        self.view.get_mut().unwrap().plan = None;
+    }
+    /// Enabled by default. Disable for reference renders.
+    pub fn set_culling(&mut self, enabled: bool) {
+        self.view.get_mut().unwrap().disabled = !enabled;
+        self.invalidate();
+    }
+    /// Actual submitted work, including conservative overlaps.
+    pub fn submission(&self) -> Submission {
+        self.resident.plan(&mut self.view.lock().unwrap()).1
+    }
+    /// Total resident draw batches, independent of visibility.
     pub fn draw_count(&self) -> usize {
         self.resident.len()
     }
     pub fn draw(&self, pass: &mut RenderPass<'_>) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
-        self.resident.draw(pass);
+        self.resident.draw(pass, &mut self.view.lock().unwrap());
     }
 }
 
