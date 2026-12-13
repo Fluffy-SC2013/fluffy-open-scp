@@ -13,6 +13,7 @@ export const mapEditorZh = {
   autoClearAbandonedRci: "自动拆除废弃的 RCI 建筑（实验性）",
   rciCleanupHint: "仅针对划区后自然生长的住宅、商业和工业建筑。保留巨塔楼层和手动放置的建筑。拆除不可撤销，请仅在测试城市启用。",
   rciCleanupUnsupported: "游戏的分区或废弃规则与自动拆除不兼容。请关闭该选项后重新构建。",
+  tooManyBranches: "同一点最多连接四条线段，请将多余的路口或航线接点分开。",
   expandedMapNotice: "当前为实验性 8192 × 8192 米单城扩城模式，需要已支持扩城的游戏运行环境（SCMOD 安装时自动部署）；不能直接作为裸 package 放入未适配的官方游戏中游玩。",
   retailRegionNotice: "当前为原版兼容的「一区域 + 多城市（2048 × 2048 米）」模式，最多支持 16 座不重叠城市，自动生成城际贸易、通勤与高速门户，无需扩城运行补丁即可在官方原版游戏中直接游玩。",
 
@@ -260,6 +261,7 @@ export const mapEditorEn = {
   autoClearAbandonedRci: "Automatically clear abandoned RCI buildings (experimental)",
   rciCleanupHint: "Targets homes, shops and factories that grow in zones. Excludes tower floors and manually placed buildings. Demolition is irreversible. Use only in test cities.",
   rciCleanupUnsupported: "The zoning or abandonment rules are incompatible with automatic cleanup. Turn it off and rebuild.",
+  tooManyBranches: "At most four segments can meet at one point. Separate the road or shipping junctions.",
   expandedMapNotice: "Current mode: experimental 8192 × 8192 m expanded single-city map. Playing requires the expanded-map runtime (deployed automatically via SCMOD install).",
   retailRegionNotice: "Current mode: retail-compatible '1 Region + N × 2048 m Cities' (up to 16 non-overlapping cities) with full inter-city trade, commuting, and highway portals in unmodified SimCity 2013.",
 

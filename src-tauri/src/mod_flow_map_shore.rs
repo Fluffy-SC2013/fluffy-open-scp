@@ -158,6 +158,18 @@ fn nearest(
 ) -> Option<(usize, usize, usize, P)> {
     // Only accept a wet line of sight to a main lane. Never attach across
     // an island or create an isolated docking lane on an inland lake.
+    // A shore line can contribute two ends at a direct junction. Reserve
+    // both, including for near-coincident points snapped by attach().
+    let key = |v: P| v.map(|x| if x == 0. { 0 } else { x.to_bits() });
+    let mut degree = BTreeMap::new();
+    for route in routes {
+        for segment in route.vertices.windows(2) {
+            for &v in segment {
+                *degree.entry(key(v)).or_insert(0usize) += 1;
+            }
+        }
+    }
+    let crowded = |v| degree.get(&key(v)).copied().unwrap_or(0) > 2;
     let mut best = limit;
     let mut chosen = None;
     for &index in mains {
@@ -168,8 +180,16 @@ fn nearest(
             if len2 < 0.01 {
                 continue;
             }
+            // Move subsequent branches along the main by one fine terrain
+            // cell instead of repeatedly joining the same endpoint.
+            let margin = 8. / len2.sqrt();
+            let lo = if crowded(a) { margin } else { 0. };
+            let hi = if crowded(b) { 1. - margin } else { 1. };
+            if lo > hi {
+                continue;
+            }
             for (k, &v) in p.iter().enumerate() {
-                let t = (((v[0] - a[0]) * x + (v[1] - a[1]) * y) / len2).clamp(0., 1.);
+                let t = (((v[0] - a[0]) * x + (v[1] - a[1]) * y) / len2).clamp(lo, hi);
                 let q = if t == 0. {
                     a
                 } else if t == 1. {
@@ -178,7 +198,7 @@ fn nearest(
                     lerp(a, b, t)
                 };
                 let d = distance(v, q);
-                if d > best || (v[2] - q[2]).abs() > 1. {
+                if d > best || (v[2] - q[2]).abs() > 1. || crowded(q) {
                     continue;
                 }
                 let steps = (d / 4.).ceil().max(1.) as usize;
@@ -424,6 +444,35 @@ pub(super) fn split_junctions(routes: &mut Vec<Route>) {
 mod tests {
     use super::*;
     use crate::mod_flow::map_editor::defaults;
+    #[test]
+    fn many_shores_near_one_endpoint_keep_all_connections() {
+        let mut routes = vec![Route {
+            entry_id: SHIPPING_MAIN,
+            vertices: vec![[0., 0., 0.], [512., 0., 0.]],
+        }];
+        for i in 1..=14 {
+            let shore = (0..9).map(|k| [-(k as f32) - 1., (i * 16) as f32, 0.]).collect();
+            attach(shore, &mut routes, &[0], &|_| 10.);
+        }
+        assert_eq!(routes.len(), 29);
+        split_junctions(&mut routes);
+        sc_map::transport::encode_paths_smooth(&routes).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a disposable copy of a saved auto-shore project"]
+    fn build_saved_shore_project() {
+        let root = std::path::PathBuf::from(std::env::var_os("OPENSCP_SHORE_PROJECT").unwrap());
+        assert!(root.canonicalize().unwrap().starts_with(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmp").canonicalize().unwrap()
+        ));
+        let ticket = crate::mod_flow::map_project::project_schema(&root).unwrap().unwrap();
+        let (tx, _) = std::sync::mpsc::channel();
+        let built = crate::mod_flow::map_project::build_saved(&root, &ticket, tx).unwrap();
+        assert_eq!(crate::mod_flow::digest(&std::fs::read(&built.path).unwrap()), built.sha256);
+        crate::distribution::finalize(&root, &built).unwrap().expect("SCMOD enabled");
+    }
+
     #[test]
     fn joins_one_cell_gaps_but_rejects_disconnected_or_dry_links() {
         let d = defaults(523);
