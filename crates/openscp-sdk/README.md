@@ -406,3 +406,24 @@ cargo run --locked --features city --example city_draw -- CITY.egb MAP.package O
 - 示例将几何和贴图嵌入本地 HTML，使用 WebGL2 实例绘制和正交视锥裁剪。请将含游戏资源的
   文件保留在本机。浏览器按系统语言选择简体中文或英文，支持拖动、缩放、俯视和斜视。
   使用首行配色和近似光照。单位记录数不等于建筑数。
+
+### 原生几何后端（可选 native-render）
+
+`native_render::CityPass::upload` 将 restoration::inspection 的地形、模型与实例矩阵上传一次。
+宿主持有 wgpu 29 设备、队列和目标。在提交前用 set_camera 写入列主序世界到裁剪矩阵，
+在单采样 RenderPass 内调用 draw，深度格式 Depth32Float，清除值 1。首版绘制全部批次，
+只计算几何光照，未接入 WebGL 示例的材质、道路、模拟和实时游戏画面。
+
+```sh
+cargo run --locked -p openscp-sdk --features native-render --example city_gpu -- dx12 CITY.egb MAP.package SimCityData NEW.png
+cargo run --locked -p openscp-sdk --features native-render --example city_gpu -- vulkan CITY.egb MAP.package SimCityData OTHER.png
+```
+
+示例要求硬件时间戳。1920×1080 离屏绘制预热 5 帧后统计 60 帧。
+gpu_pass 只覆盖图形通道，submit_and_readback 包括编码、提交、等待和时间戳回读。
+PNG 在采样结束后生成。两项都不能推算游戏 FPS。
+
+游戏基线使用独立脚本，对已打开的游戏 PID 运行
+`python -B probes/runtime/retail_present.py PID NEW.csv --capture PATH/PresentMon.exe`。
+需具备 ETW 采集权限。延时 5 秒后记录 20 秒，按交换链统计 Present 间隔，包含被丢弃帧。
+省略 --capture 可以重新分析已有的 PresentMon v1 CSV。结果不代表显示器实际显示帧率。
