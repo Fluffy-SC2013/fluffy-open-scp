@@ -4,17 +4,36 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub(super) fn scripts_path(config: &Value) -> Result<PathBuf, String> {
-    let paths = input_paths(config)?;
-    let relative = "SimCityUserData/EcoGame/SimCity-Scripts_287520926.package";
-    let data = paths["game"]
-        .parent()
-        .ok_or("Missing game source directory")?;
-    [Some(data.to_path_buf()), super::map_sources::installation()]
-        .into_iter()
-        .flatten()
-        .filter_map(|dir| Some(dir.parent()?.join(relative)))
-        .find(|file| file.is_file())
-        .ok_or_else(|| format!("Missing native 8K source {relative}"))
+    Ok(city_scripts(&input_paths(config)?["game"])?.0)
+}
+
+/// Stock installations may contain many historical revisions. Only consider
+/// complete city scripts from the installation supplying the game resources.
+pub(super) fn city_scripts(game: &Path) -> Result<(PathBuf, u32), String> {
+    let dir = game.parent().and_then(Path::parent)
+        .ok_or("mapEditor.missingCityScripts")?.join("SimCityUserData/EcoGame");
+    let mut candidates = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|_| "mapEditor.missingCityScripts")?.flatten() {
+        let path = entry.path();
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("package"))
+            || !entry.file_type().is_ok_and(|ty| ty.is_file()) {
+            continue;
+        }
+        let Ok(package) = dbpf::Package::open(&path) else { continue };
+        if let Ok(version) = sc_map::native_scripts::city_revision(
+            &package, sc_map::half_coast::CITY_SCRIPT,
+        ) {
+            candidates.push((version, path));
+        }
+    }
+    candidates.sort();
+    let (version, path) = candidates.pop().ok_or("mapEditor.missingCityScripts")?;
+    for (_, other) in candidates.iter().rev().take_while(|(v, _)| *v == version) {
+        if super::file_digest(other)? != super::file_digest(&path)? {
+            return Err("mapEditor.ambiguousCityScripts".into());
+        }
+    }
+    Ok((path, version))
 }
 
 // The previous generator exposed unimplemented topology and brush settings.
@@ -208,5 +227,27 @@ mod tests {
         assert_eq!(ledger["native8k"]["contract"], sc_map::native_8k::CONTRACT);
         assert_eq!(ledger["native8k"]["highwayConnectionControllers"], 2);
         assert_eq!(ledger["native8k"]["mapSha256"], built.sha256);
+    }
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR"]
+    fn portable_city_scripts_follow_content_in_relocated_installations() {
+        let source = PathBuf::from(std::env::var_os("OPENSCP_HALF_COAST_SOURCE_DIR").unwrap());
+        let (original, version) = city_scripts(&source.join("SimCity_Game.package")).unwrap();
+        let root = crate::test_scratch::scratch_base()
+            .join(format!("Community 游戏 {}-{}", std::process::id(), crate::asset_build_m1::events::now_ms()));
+        let dir = root.join("SimCityUserData/EcoGame");
+        let game = root.join("SimCityData/SimCity_Game.package");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SimCity-Scripts_999999999.package"), b"invalid").unwrap();
+        assert_eq!(city_scripts(&game).unwrap_err(), "mapEditor.missingCityScripts");
+        let renamed = dir.join("地图 offline rules.PACKAGE");
+        std::fs::copy(&original, &renamed).unwrap();
+        assert_eq!(city_scripts(&game).unwrap(), (renamed, version));
     }
 }

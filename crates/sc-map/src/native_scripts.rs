@@ -30,6 +30,22 @@ fn read(package: &Package, id: ResourceId) -> Result<Vec<u8>, String> {
         )
         .map_err(|e| e.to_string())
 }
+/// Inspect the city simulation resources, independent of the package filename.
+pub fn city_revision(package: &Package, instance: u32) -> Result<u32, String> {
+    let id = ResourceId { type_id: PROP, group: SCRIPTS, instance };
+    let sim = PropertyFile::parse(&read(package, id)?).map_err(|e| e.to_string())?;
+    let revision = match sim.get(0x09eeb11c).map(|p| &p.kind) {
+        Some(Kind::Scalar(Value::UInt32(n))) if *n > 0 => *n,
+        _ => return Err("Missing city script revision".into()),
+    };
+    key(&sim, 0x0c947abc)?;
+    if sim.get(0x0d4ae7fe).is_none() || sim.get(0x07e0ac05).is_none() {
+        return Err("Missing city grid or play area".into());
+    }
+    compiled_rules(read(package, ResourceId { type_id: RULES, ..id })?, instance)?;
+    Ok(revision)
+}
+
 fn set(props: &mut PropertyFile, hash: u32, value: Kind) -> Result<(), String> {
     let p = props
         .values

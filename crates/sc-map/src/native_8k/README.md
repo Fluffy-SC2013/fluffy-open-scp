@@ -5,7 +5,7 @@ Contract `openscp.native-8k/2026-12-13-r10`
 Saved editor projects, untouched material drafts and legacy generated
 noise/grayscale graphs with one 8192 × 8192 city run through
 `src-tauri/src/mod_flow_native_8k.rs` after map identity isolation. The build
-tracks the matching stock `SimCity-Scripts_287520926.package` as an input.
+tracks the selected city simulation package from the game installation as an input.
 The processor checks its internal version against the city bootstrap, preserves
 the authored state and records the output and runtime digests in `build.json`.
 The old material name is a saved schema identifier. The application no
@@ -92,7 +92,11 @@ passed the user's in-game check for passing regional cars and a highway sign.
 The receipt records both starter and connection controller counts. Other
 builds still require their own playtests.
 
-New native builds select offline script revision 287520926 before isolation.
+The editor scans EcoGame packages beside the selected game data. It chooses
+the highest internal city revision with simulation properties and compiled
+rules. Conflicting files for the same selected revision stop the build.
+The city bootstrap and receipt use that revision. The processor checks
+the binding again before isolating the rules.
 Test with a disposable new city. Old saves carry a different version and unit
 table. These changes do not migrate them.
 

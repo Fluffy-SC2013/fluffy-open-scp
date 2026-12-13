@@ -340,7 +340,8 @@ pub(super) fn build_draft(
     )?;
     let built = sc_map::half_coast::with_labels(built, &labels)?;
     let mut built = built;
-    built.map = sc_map::half_coast::bind_offline_city_rules(&built.map)?;
+    let (_, revision) = super::map_8k::city_scripts(&paths["game"])?;
+    built.map = sc_map::half_coast::bind_city_revision(&built.map, revision)?;
     built.map=sc_map::half_coast::authored_region_highways_smooth(&built.map,&routes)?;
     built.map=sc_map::authored_environment::sea_level(&built.map,draft.sea_level as f32)?;
     built.map=sc_map::authored_environment::apply_biome(&built.map,biome)?;

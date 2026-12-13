@@ -90,6 +90,7 @@ pub fn process(
     if cities.len() != 1 || cities.iter().any(|c| c.width != 8192 || c.height != 8192) {
         return Err("Frozen native 8K recipe requires exactly one 8192-square city".into());
     }
+    let script_version = crate::native_scripts::city_revision(scripts, crate::half_coast::CITY_SCRIPT)?;
     let mut city_ids = Vec::new();
     let mut highway_traffic_starters = 0;
     let mut highway_connection_controllers = 0;
@@ -101,8 +102,8 @@ pub fn process(
                 instance: k.instance,
             };
             let raw = unpack(&read(source, id)?)?;
-            if raw.get(8..12) != Some(SCRIPT_VERSION.to_be_bytes().as_slice()) {
-                return Err("Expected retail offline city script version 287520926".into());
+            if raw.get(8..12) != Some(script_version.to_be_bytes().as_slice()) {
+                return Err("City bootstrap and supplied simulation script revisions differ".into());
             }
             let state = sc_properties::region_state::read_state(&raw)?;
             if state.maps.is_empty()
@@ -299,7 +300,7 @@ pub fn process(
         contour_variants: 16,
         highway_traffic_starters,
         highway_connection_controllers,
-        script_version: SCRIPT_VERSION,
+        script_version,
         confirmed_baseline: vec![
             "central duplicate terrain removed",
             "building placement and ground rendering",
