@@ -898,7 +898,9 @@ fn enqueue_project(
             .map_err(|error| crate::activity::CommandError::new("build_queue_enqueue_failed", error))?;
         return Ok(serde_json::json!({ "jobId": job, "schema": path, "logic": null }));
     }
-    let candidate = crate::asset_build_m1::schema_discovery::discover_or_adapt(root_path)
+    let candidate = crate::mod_flow::map_sources::with_installation(map_game_data.as_deref(), || {
+        crate::asset_build_m1::schema_discovery::discover_or_adapt(root_path)
+    })
         .map_err(|e| crate::activity::CommandError::new("asset_schema_missing", e))?;
     // 工作台逻辑图 → schema 语义覆盖（菜单/建筑信息/行为）。文档是权威输入：
     // 编译诊断在入队前 fail-closed，错误点名节点 id，不进入构建队列。
