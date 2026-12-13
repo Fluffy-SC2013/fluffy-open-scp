@@ -25,6 +25,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     use std::time::{Duration, Instant};
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [mode, egb, map, data] = args.as_slice() {
+        if mode == "bindings" {
+            let (view, env, tick) = scene::load(egb, map, data)?;
+            let mut rows: Vec<_> = view
+                .batches
+                .iter()
+                .flat_map(|b| b.instances.iter())
+                .filter(|i| i.key >> 32 != 0)
+                .collect();
+            rows.sort_unstable_by_key(|i| i.key as u32);
+            let units: Vec<_> = rows
+                .into_iter()
+                .take(128)
+                .map(|i| {
+                    let m = i.binding.model;
+                    serde_json::json!([
+                        i.key,
+                        i.binding.root.instance,
+                        m.type_id,
+                        m.group,
+                        m.instance,
+                        i.matrix
+                    ])
+                })
+                .collect();
+            println!(
+                "{}",
+                serde_json::json!({"environment":env,"tick":tick,"units":units})
+            );
+            return Ok(());
+        }
+    }
     let exercise = args.last().is_some_and(|s| s == "--exercise");
     let follow = args.last().is_some_and(|s| s == "--follow");
     let stream = args.last().is_some_and(|s| s == "--stream");
