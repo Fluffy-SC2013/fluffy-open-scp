@@ -34,7 +34,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|p| Package::open(p).map_err(|e| format!("{}: {e}", p.display())))
         .collect::<Result<Vec<_>, _>>()?;
-    let (view, atlas) = facade::inspection(&city, &map, &packs, 2_000_000, 128 << 20)?;
+    let (view, atlas) =
+        facade::inspection_with_normals(&city, &map, &packs, 2_000_000, 128 << 20, 128 << 20)?;
+    let mut normals = 0;
     let mut textured = 0;
     let mut data = format!(
         "const points={:?},lines={:?},vertices={:?},indices={:?},segments={},tick={},env='{:08X}',models=[",
@@ -98,13 +100,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             write!(data, "[{},{}", r.first_index, r.index_count)?;
             if let Some(ids) = r.maps {
                 write!(data, ",{:?}", ids)?;
+                if let Some(ix) = r.normal_map {
+                    write!(data, ",{}", ix)?;
+                }
             }
             data.push_str("],");
         }
         if model.surfaces.iter().all(|r| r.maps.is_some()) {
             textured += batch.instances.len();
         }
-        data.push_str("]],");
+        if model.surfaces.iter().all(|r| r.normal_map.is_some()) {
+            normals += batch.instances.len();
+        }
+        let frames = model
+            .frames
+            .iter()
+            .flatten()
+            .flatten()
+            .map(|x| (x.clamp(-1., 1.) * 127.).round() as i8 as u8)
+            .collect::<Vec<_>>();
+        write!(data, "],\"{}\"],", STANDARD.encode(frames))?;
     }
     data.push_str("],images=[");
     for t in &atlas.textures {
@@ -116,7 +131,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         data.push_str("],");
     }
     data.push_str("];");
-    println!("textured={textured} textures={}", atlas.textures.len());
+    println!(
+        "textured={textured} normals={normals} textures={}",
+        atlas.textures.len()
+    );
     println!(
         "units={} models={} instances={} unresolved={} paths={}",
         city.units.len(),

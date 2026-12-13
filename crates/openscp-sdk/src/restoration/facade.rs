@@ -18,6 +18,8 @@ pub struct Texture {
 pub struct Surface {
     pub first_index: usize,
     pub index_count: usize,
+    /// Optional linear RGB tangent-space normal atlas (slot 2).
+    pub normal_map: Option<usize>,
     /// Atlas indices for parameter, tint and palette maps, or geometry only.
     pub maps: Option<[usize; 3]>,
 }
@@ -26,13 +28,17 @@ pub struct Model {
     /// Parallel to Batch::vertices. Base UV, facade UV and interpolated
     /// zero-based material column (round to nearest in the fragment shader).
     pub attributes: Vec<[f32; 5]>,
+    /// Local normal and tangent pairs, parallel to attributes when requested.
+    pub frames: Vec<[[f32; 3]; 2]>,
     pub surfaces: Vec<Surface>,
 }
 #[derive(Default)]
 pub struct Atlas {
     pub models: HashMap<ResourceId, Model>,
     pub textures: Vec<Texture>,
-    cache: HashMap<(ResourceId, bool), Option<usize>>,
+    frames_enabled: bool,
+    normal_bytes: usize,
+    cache: HashMap<(ResourceId, u8), Option<usize>>,
     remaining: usize,
 }
 
@@ -45,7 +51,20 @@ pub fn inspection(
     budget: u32,
     texture_bytes: usize,
 ) -> Result<(Overview, Atlas), visual::city::Error> {
+    inspection_with_normals(city, map, list, budget, texture_bytes, 0)
+}
+/// Reserve an independent budget for slot 2. Zero preserves color-only decoding.
+pub fn inspection_with_normals(
+    city: &City,
+    map: &Package,
+    list: &[Package],
+    budget: u32,
+    texture_bytes: usize,
+    normal_bytes: usize,
+) -> Result<(Overview, Atlas), visual::city::Error> {
     let mut atlas = Atlas {
+        normal_bytes,
+        frames_enabled: normal_bytes != 0,
         remaining: texture_bytes,
         ..Default::default()
     };
@@ -73,7 +92,13 @@ fn size(w: usize, h: usize, params: bool, remaining: usize) -> Option<usize> {
     (n <= remaining).then_some(n)
 }
 impl Atlas {
-    fn load(&mut self, host: &Packages, id: ResourceId, params: bool) -> Option<usize> {
+    fn load(&mut self, host: &Packages, id: ResourceId, slot: u8) -> Option<usize> {
+        let params = slot == 0;
+        let remaining = if slot == 2 {
+            &mut self.normal_bytes
+        } else {
+            &mut self.remaining
+        };
         let raw = host.read(&host.source(id)?).ok()?;
         let (width, height, pixels, n) = if id.type_id == visual::RASTER {
             if params {
@@ -81,7 +106,7 @@ impl Atlas {
             }
             let r = RasterImage::parse(&raw).ok()?;
             let (w, h) = (r.width as usize, r.height as usize);
-            let n = size(w, h, false, self.remaining)?;
+            let n = size(w, h, false, *remaining)?;
             (w, h, Pixels::Rgba(r.decode_top_mip_rgba().ok()?), n)
         } else {
             let f = Rw4File::parse(&raw).ok()?;
@@ -92,7 +117,7 @@ impl Atlas {
             }
             let t = f.decode_texture(&raw, section).ok()?;
             let (w, h) = (t.width as usize, t.height as usize);
-            let n = size(w, h, params, self.remaining)?;
+            let n = size(w, h, params, *remaining)?;
             let pixels = if params {
                 let values = t.decode_palette_f32().ok()?;
                 if !values.iter().flatten().all(|x| x.is_finite()) {
@@ -104,7 +129,7 @@ impl Atlas {
             };
             (w, h, pixels, n)
         };
-        self.remaining -= n;
+        *remaining -= n;
         self.textures.push(Texture {
             id,
             package_index: host.index[&id],
@@ -113,6 +138,31 @@ impl Atlas {
             pixels,
         });
         Some(self.textures.len() - 1)
+    }
+    fn texture(&mut self, host: &Packages, instance: u32, slot: u8) -> Option<usize> {
+        let mut ids = [visual::RW4, visual::RASTER]
+            .into_iter()
+            .map(|type_id| ResourceId {
+                type_id,
+                group: 0,
+                instance,
+            })
+            .filter(|id| host.index.contains_key(id));
+        let id = ids.next()?;
+        if ids.next().is_some() {
+            return None;
+        }
+
+        let key = (id, slot);
+        let ix = if let Some(hit) = self.cache.get(&key) {
+            (*hit)?
+        } else {
+            let hit = self.load(host, id, slot);
+            self.cache.insert(key, hit);
+            hit?
+        };
+
+        Some(ix)
     }
     fn resolve(
         &mut self,
@@ -139,28 +189,8 @@ impl Atlas {
         let mut maps = [0; 3];
         for (i, slot) in [0, 1, 4].into_iter().enumerate() {
             let instance = keys[slot]?;
-            let mut ids = [visual::RW4, visual::RASTER]
-                .into_iter()
-                .map(|type_id| ResourceId {
-                    type_id,
-                    group: 0,
-                    instance,
-                })
-                .filter(|id| host.index.contains_key(id));
-            let id = ids.next()?;
-            if ids.next().is_some() {
-                return None;
-            }
-            let params = slot == 0;
-            let key = (id, params);
-            let ix = if let Some(hit) = self.cache.get(&key) {
-                (*hit)?
-            } else {
-                let hit = self.load(host, id, params);
-                self.cache.insert(key, hit);
-                hit?
-            };
-            if params && max_column >= self.textures[ix].width {
+            let ix = self.texture(host, instance, slot as u8)?;
+            if slot == 0 && max_column >= self.textures[ix].width {
                 return None;
             }
             maps[i] = ix;
@@ -171,9 +201,19 @@ impl Atlas {
         let mut model = Model::default();
         let mut first_index = 0;
         for (entry, mesh) in scene.manifest.iter().zip(&scene.meshes) {
+            let mut frame_valid = self.frames_enabled;
             let mut valid = true;
             let mut max_column = 0;
             for v in &mesh.vertices {
+                if self.frames_enabled {
+                    let frame = v
+                        .normal()
+                        .zip(v.tangent())
+                        .map(|(n, t)| [n, t])
+                        .filter(|f| f.iter().flatten().all(|x| x.is_finite()));
+                    frame_valid &= frame.is_some();
+                    model.frames.push(frame.unwrap_or_default());
+                }
                 let a = attribute(v).unwrap_or_else(|| {
                     valid = false;
                     [0.; 5]
@@ -186,8 +226,16 @@ impl Atlas {
             } else {
                 None
             };
+            let normal_map = match &entry.data {
+                visual::Material::Known { slots, .. } if frame_valid && maps.is_some() => slots
+                    .iter()
+                    .find(|s| s.slot == 2)
+                    .and_then(|s| self.texture(host, s.instance, 2)),
+                _ => None,
+            };
             let index_count = mesh.triangles.len() * 3;
             model.surfaces.push(Surface {
+                normal_map,
                 first_index,
                 index_count,
                 maps,

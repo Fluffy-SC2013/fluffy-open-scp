@@ -139,8 +139,15 @@ fn las_vegas_static_model_coverage() {
         .map(|p| Package::open(p).unwrap())
         .collect();
     let map=packs.iter().find(|p|p.path().file_name().unwrap()=="OpenSCP_eca45db1554ab80f26069d18548281bed4ef7a44fca6aa3e02b9f6c3e21d69ac.package").unwrap();
-    let (colored, atlas) =
-        restoration::facade::inspection(&city, map, &packs, 2_000_000, 128 << 20).unwrap();
+    let (colored, atlas) = restoration::facade::inspection_with_normals(
+        &city,
+        map,
+        &packs,
+        2_000_000,
+        128 << 20,
+        128 << 20,
+    )
+    .unwrap();
     let (gray, empty) = restoration::facade::inspection(&city, map, &packs, 2_000_000, 0).unwrap();
     assert!(empty.textures.is_empty());
     assert!(
@@ -151,12 +158,27 @@ fn las_vegas_static_model_coverage() {
             .all(|s| s.maps.is_none())
     );
     assert_eq!(colored.batches.len(), gray.batches.len());
+    assert!(empty.models.values().all(|m| m.frames.is_empty()));
+    let mut normals = 0;
     let mut textured = 0;
     for (batch, plain) in colored.batches.iter().zip(&gray.batches) {
         assert_eq!(batch.model, plain.model);
         assert_eq!(batch.vertices, plain.vertices);
         assert_eq!(batch.indices, plain.indices);
         let m = &atlas.models[&batch.model];
+        assert_eq!(m.frames.len(), batch.vertices.len());
+        if m.surfaces.iter().all(|s| s.normal_map.is_some()) {
+            normals += batch.instances.len();
+        }
+        for s in &m.surfaces {
+            if let Some(id) = s.normal_map {
+                assert!(s.maps.is_some());
+                let t = &atlas.textures[id];
+                assert!(
+                    matches!(&t.pixels,restoration::facade::Pixels::Rgba(p) if p.len()==t.width*t.height*4)
+                );
+            }
+        }
         assert_eq!(m.attributes.len(), batch.vertices.len());
         let mut end = 0;
         for s in &m.surfaces {
@@ -176,6 +198,7 @@ fn las_vegas_static_model_coverage() {
             textured += batch.instances.len();
         }
     }
+    assert!(normals >= 2093, "normal-mapped instances: {normals}");
     assert!(textured >= 2093, "fully textured instances: {textured}");
     drop((colored, gray, atlas, empty));
     for detail in [false, true] {
