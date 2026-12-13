@@ -20,6 +20,8 @@ pub struct Surface {
     pub index_count: usize,
     /// Optional linear RGB tangent-space normal atlas (slot 2).
     pub normal_map: Option<usize>,
+    /// Slot 3 linear window mask and slot 5 sRGB rooms with linear emission alpha.
+    pub interiors: Option<[usize; 2]>,
     /// Atlas indices for parameter, tint and palette maps, or geometry only.
     pub maps: Option<[usize; 3]>,
 }
@@ -28,6 +30,8 @@ pub struct Model {
     /// Parallel to Batch::vertices. Base UV, facade UV and interpolated
     /// zero-based material column (round to nearest in the fragment shader).
     pub attributes: Vec<[f32; 5]>,
+    /// D3DCOLOR blue, parallel to attributes when interiors are requested.
+    pub seeds: Vec<u8>,
     /// Local normal and tangent pairs, parallel to attributes when requested.
     pub frames: Vec<[[f32; 3]; 2]>,
     pub surfaces: Vec<Surface>,
@@ -36,6 +40,8 @@ pub struct Model {
 pub struct Atlas {
     pub models: HashMap<ResourceId, Model>,
     pub textures: Vec<Texture>,
+    rooms_enabled: bool,
+    room_bytes: usize,
     frames_enabled: bool,
     normal_bytes: usize,
     cache: HashMap<(ResourceId, u8), Option<usize>>,
@@ -62,7 +68,22 @@ pub fn inspection_with_normals(
     texture_bytes: usize,
     normal_bytes: usize,
 ) -> Result<(Overview, Atlas), visual::city::Error> {
+    inspection_with_interiors(city, map, list, budget, texture_bytes, normal_bytes, 0)
+}
+/// Separate budget for window masks and room atlases. Missing pairs preserve
+/// the facade. Room light and power state are controlled by the renderer.
+pub fn inspection_with_interiors(
+    city: &City,
+    map: &Package,
+    list: &[Package],
+    budget: u32,
+    texture_bytes: usize,
+    normal_bytes: usize,
+    room_bytes: usize,
+) -> Result<(Overview, Atlas), visual::city::Error> {
     let mut atlas = Atlas {
+        rooms_enabled: room_bytes != 0,
+        room_bytes,
         normal_bytes,
         frames_enabled: normal_bytes != 0,
         remaining: texture_bytes,
@@ -94,7 +115,9 @@ fn size(w: usize, h: usize, params: bool, remaining: usize) -> Option<usize> {
 impl Atlas {
     fn load(&mut self, host: &Packages, id: ResourceId, slot: u8) -> Option<usize> {
         let params = slot == 0;
-        let remaining = if slot == 2 {
+        let remaining = if matches!(slot, 3 | 5) {
+            &mut self.room_bytes
+        } else if slot == 2 {
             &mut self.normal_bytes
         } else {
             &mut self.remaining
@@ -205,6 +228,17 @@ impl Atlas {
             let mut valid = true;
             let mut max_column = 0;
             for v in &mesh.vertices {
+                if self.rooms_enabled {
+                    model.seeds.push(
+                        v.components
+                            .iter()
+                            .find_map(|(_, c)| match c {
+                                ComponentValue::D3DColor { b, .. } => Some(*b),
+                                _ => None,
+                            })
+                            .unwrap_or_default(),
+                    );
+                }
                 if self.frames_enabled {
                     let frame = v
                         .normal()
@@ -233,8 +267,18 @@ impl Atlas {
                     .and_then(|s| self.texture(host, s.instance, 2)),
                 _ => None,
             };
+            let interiors = match &entry.data {
+                visual::Material::Known { slots, .. } if self.rooms_enabled && maps.is_some() => {
+                    let mut lookup = |slot| {
+                        self.texture(host, slots.iter().find(|s| s.slot == slot)?.instance, slot)
+                    };
+                    lookup(3).and_then(|mask| Some([mask, lookup(5)?]))
+                }
+                _ => None,
+            };
             let index_count = mesh.triangles.len() * 3;
             model.surfaces.push(Surface {
+                interiors,
                 normal_map,
                 first_index,
                 index_count,

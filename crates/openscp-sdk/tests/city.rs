@@ -139,13 +139,14 @@ fn las_vegas_static_model_coverage() {
         .map(|p| Package::open(p).unwrap())
         .collect();
     let map=packs.iter().find(|p|p.path().file_name().unwrap()=="OpenSCP_eca45db1554ab80f26069d18548281bed4ef7a44fca6aa3e02b9f6c3e21d69ac.package").unwrap();
-    let (colored, atlas) = restoration::facade::inspection_with_normals(
+    let (colored, atlas) = restoration::facade::inspection_with_interiors(
         &city,
         map,
         &packs,
         2_000_000,
         128 << 20,
         128 << 20,
+        192 << 20,
     )
     .unwrap();
     let (gray, empty) = restoration::facade::inspection(&city, map, &packs, 2_000_000, 0).unwrap();
@@ -159,6 +160,13 @@ fn las_vegas_static_model_coverage() {
     );
     assert_eq!(colored.batches.len(), gray.batches.len());
     assert!(empty.models.values().all(|m| m.frames.is_empty()));
+    assert!(
+        empty
+            .models
+            .values()
+            .all(|m| m.seeds.is_empty() && m.surfaces.iter().all(|s| s.interiors.is_none()))
+    );
+    let mut rooms = 0;
     let mut normals = 0;
     let mut textured = 0;
     for (batch, plain) in colored.batches.iter().zip(&gray.batches) {
@@ -166,6 +174,21 @@ fn las_vegas_static_model_coverage() {
         assert_eq!(batch.vertices, plain.vertices);
         assert_eq!(batch.indices, plain.indices);
         let m = &atlas.models[&batch.model];
+        assert_eq!(m.seeds.len(), batch.vertices.len());
+        if m.surfaces.iter().all(|s| s.interiors.is_some()) {
+            rooms += batch.instances.len();
+        }
+        for s in &m.surfaces {
+            if let Some(pair) = s.interiors {
+                assert!(s.maps.is_some());
+                for id in pair {
+                    let t = &atlas.textures[id];
+                    assert!(
+                        matches!(&t.pixels,restoration::facade::Pixels::Rgba(p) if p.len()==t.width*t.height*4)
+                    );
+                }
+            }
+        }
         assert_eq!(m.frames.len(), batch.vertices.len());
         if m.surfaces.iter().all(|s| s.normal_map.is_some()) {
             normals += batch.instances.len();
@@ -198,6 +221,7 @@ fn las_vegas_static_model_coverage() {
             textured += batch.instances.len();
         }
     }
+    assert!(rooms >= 2093, "interior bindings: {rooms}");
     assert!(normals >= 2093, "normal-mapped instances: {normals}");
     assert!(textured >= 2093, "fully textured instances: {textured}");
     drop((colored, gray, atlas, empty));

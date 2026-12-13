@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [features]
-city = ["dep:base64", "visual", "openscp-sdk/restoration"]
+city = ["dep:flate2", "dep:base64", "visual", "openscp-sdk/restoration"]
 hdpack = ["openscp-sdk/hdpack"]
 visual = ["openscp-sdk/visual"]
 protocol = ["openscp-sdk/protocol"]
@@ -19,6 +19,7 @@ extension-api = ["openscp-sdk/extensions"]
 extension-host = ["extension-api", "openscp-sdk/extension-host"]
 
 [dependencies]
+flate2 = {version="1",optional=true}
 base64 = { version = "0.22", optional = true }
 openscp-sdk = { path = "../.." }
 

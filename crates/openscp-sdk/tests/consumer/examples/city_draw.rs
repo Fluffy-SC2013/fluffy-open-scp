@@ -34,8 +34,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|p| Package::open(p).map_err(|e| format!("{}: {e}", p.display())))
         .collect::<Result<Vec<_>, _>>()?;
-    let (view, atlas) =
-        facade::inspection_with_normals(&city, &map, &packs, 2_000_000, 128 << 20, 128 << 20)?;
+    let (view, atlas) = facade::inspection_with_interiors(
+        &city,
+        &map,
+        &packs,
+        2_000_000,
+        128 << 20,
+        128 << 20,
+        192 << 20,
+    )?;
+    let mut rooms = 0;
     let mut normals = 0;
     let mut textured = 0;
     let mut data = format!(
@@ -102,6 +110,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 write!(data, ",{:?}", ids)?;
                 if let Some(ix) = r.normal_map {
                     write!(data, ",{}", ix)?;
+                } else {
+                    data.push_str(",null");
+                }
+                if let Some(pair) = r.interiors {
+                    write!(data, ",{:?}", pair)?;
                 }
             }
             data.push_str("],");
@@ -112,6 +125,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if model.surfaces.iter().all(|r| r.normal_map.is_some()) {
             normals += batch.instances.len();
         }
+        if model.surfaces.iter().all(|r| r.interiors.is_some()) {
+            rooms += batch.instances.len();
+        }
         let frames = model
             .frames
             .iter()
@@ -119,20 +135,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .flatten()
             .map(|x| (x.clamp(-1., 1.) * 127.).round() as i8 as u8)
             .collect::<Vec<_>>();
-        write!(data, "],\"{}\"],", STANDARD.encode(frames))?;
+        write!(
+            data,
+            "],\"{}\",\"{}\"],",
+            STANDARD.encode(frames),
+            STANDARD.encode(&model.seeds)
+        )?;
     }
     data.push_str("],images=[");
     for t in &atlas.textures {
         write!(data, "[{},{},", t.width, t.height)?;
         match &t.pixels {
             Pixels::Params(v) => write!(data, "{:?}", v)?,
-            Pixels::Rgba(v) => write!(data, "\"{}\"", STANDARD.encode(v))?,
+            Pixels::Rgba(v) => {
+                let mut z =
+                    flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+                z.write_all(v)?;
+                write!(data, "\"{}\"", STANDARD.encode(z.finish()?))?;
+            }
         }
         data.push_str("],");
     }
     data.push_str("];");
     println!(
-        "textured={textured} normals={normals} textures={}",
+        "textured={textured} normals={normals} rooms={rooms} textures={}",
         atlas.textures.len()
     );
     println!(

@@ -17,14 +17,16 @@ button{font:inherit;border:1px solid #385467;background:#0a1d2df2;color:#edf4f9;
 button:hover{background:#24475c}
 button[aria-checked=false]{color:#8296a6}
 button[aria-checked=true]:before{content:"";display:inline-block;background:var(--fg);height:8px;width:8px;border-radius:50%;margin-right:7px}
-@media(max-width:1140px){header,nav,footer{left:12px}nav{top:108px;right:12px;flex-wrap:wrap}button{font-size:12px;padding:7px}footer{font-size:11px}}
+@media(max-width:1450px){header,nav,footer{left:12px}nav{top:108px;right:12px;flex-wrap:wrap}button{font-size:12px;padding:7px}footer{font-size:11px}}
 </style>
 <canvas></canvas>
 <header><small>OPENSCP　 /　 8192 m</small><h1></h1><small id="session"></small></header>
 <nav><button role="switch" aria-checked="true" style="--fg:#ffd180"></button>
 <button role="switch" aria-checked="true" style="--fg:#73ffef"></button>
 <button role="switch" aria-checked="true" style="--fg:#d3e5f6"></button>
-<button role="switch" aria-checked="true" style="--fg:#f2b47c"></button><button role="switch" aria-checked="true" style="--fg:#85bbff"></button><button></button><button></button></nav>
+<button role="switch" aria-checked="true" style="--fg:#f2b47c"></button><button role="switch" aria-checked="true" style="--fg:#85bbff"></button><button></button><button></button><button role="switch" aria-checked="true" style="--fg:#90e6cc"></button>
+<button role="switch" aria-checked="false" style="--fg:#a9a4ff"></button>
+<button role="switch" aria-checked="true" style="--fg:#ffda83"></button></nav>
 <footer></footer>
 <script>
 "use strict";
@@ -42,12 +44,15 @@ canvas.setAttribute("aria-label",title+" · "+hint);
 document.querySelector("footer").textContent=hint;
 buttons[0].textContent=t("路径段 ","Segments ")+segments;
 buttons[1].textContent=t("单位位置 ","Unit markers ")+points.length;
-buttons[3].textContent=t("日间材质","Day materials");
+buttons[3].textContent=t("材质","Materials");
 const total=models.reduce((sum,m)=>sum+m[2].length,0);
 if(total)buttons[1].setAttribute("aria-checked","false");
 else buttons[2].hidden=true;
 buttons[4].textContent=t("法线","Normals");
 buttons[6].textContent=t("复位","Reset");
+buttons[7].textContent=t("假内景","Interiors");
+buttons[8].textContent=t("夜景","Night");
+buttons[9].textContent=t("模拟供电","Power preview");
 const gl=canvas.getContext("webgl2",{antialias:true});
 if(!gl){
  document.querySelector("h1").textContent=t("需要 WebGL 2 支持","WebGL 2 required");
@@ -71,6 +76,9 @@ layout(location=6) in float column;
 layout(location=7) in vec3 localNormal;
 layout(location=8) in vec3 localTangent;
 out vec3 vertexNormal,vertexTangent;
+layout(location=9) in float seed;
+out float roomSeed;
+flat out vec3 modelOrigin;
 out vec4 coords;
 out float materialColumn;
 out vec3 world;
@@ -81,6 +89,7 @@ void main(){
   vertexNormal=transpose(inverse(basis))*localNormal;
   vertexTangent=basis*localTangent;
  }
+ modelOrigin=model[3].xyz;roomSeed=seed;
  coords=uv;materialColumn=column;
  world=layer==3?(model*vec4(pos,1.)).xyz:pos;
  float h=world.z-datum;
@@ -93,6 +102,11 @@ precision highp float;
 uniform highp int layer;
 uniform vec2 rangeZ;
 in vec3 world;
+flat in vec3 modelOrigin;
+in float roomSeed;
+uniform float tilt;
+uniform bool useRooms,night,powered;
+uniform highp sampler2D maskMap,roomMap;
 in vec4 coords;
 in highp float materialColumn;
 in vec3 vertexNormal,vertexTangent;
@@ -109,7 +123,35 @@ vec3 pigment(float u,vec4 sampleValue){
  vec2 sub=(sampleValue.rg+.5)/vec2(512.,16.);
  return textureLod(palette,vec2(u,0.)+sub,0.).rgb;
 }
-vec3 facade(inout vec3 n){
+// building4 room projection, adapted to the orthographic camera.
+float noiseRoom(vec3 seed){
+ vec3 k=vec3(78.233,12.9898,43758.5453);
+ seed=seed*k+.819*k;
+ return fract(seed.z*fract(seed.x*fract(seed.y)));
+}
+vec4 roomColor(vec2 grid,vec2 invSize,vec2 origin,vec3 eye,vec2 gx,vec2 gy){
+ float seed=round(roomSeed*255.)/255.;
+ if(seed<.5)seed=noiseRoom(vec3(floor(modelOrigin.xy*2.)+floor(modelOrigin.zz*2.),seed));
+ float pick=noiseRoom(vec3(floor(grid),seed))*4.;
+ float column=floor(pick)*4.+floor(fract(pick)*4.);
+ vec3 ray=eye*invSize.xyx;
+ ray.z=max(abs(ray.z)*.5,1e-6);
+ vec3 pos=vec3(1.-2.*fract(grid),0.);
+ vec3 dist=(1.-sign(ray)*pos)/max(abs(ray),vec3(1e-8));
+ vec3 hit=pos+ray*min(dist.x,min(dist.y,dist.z));
+ vec2 tc=.5-.5*hit.xy*mix(.9,.5,hit.z);
+ // Compute the footprint before room selection so neighboring atlas cells
+ // cannot influence mip selection. Keep filtering inside the chosen room.
+ vec2 pixels=vec2(textureSize(roomMap,0))*origin.x;
+ float footprint=max(length(gx*pixels),length(gy*pixels));
+ float lod=clamp(log2(max(1.,footprint)),0.,max(0.,floor(log2(min(pixels.x,pixels.y)))));
+ vec2 inset=min(vec2(.5),.5*exp2(ceil(lod))/pixels);
+ tc=clamp(tc,inset,1.-inset);
+ return textureLod(roomMap,(tc+vec2(column,0.))*origin.x+vec2(0.,origin.y),lod);
+}
+vec3 facade(inout vec3 n,out vec3 glow){
+ glow=vec3(0.);
+ vec3 px=dFdx(world),py=dFdy(world),geom=n;
  int c=int(floor(materialColumn+.5));
  vec4 pal=texelFetch(controls,ivec2(c,0),0);
  vec4 base=texelFetch(controls,ivec2(c,1),0);
@@ -134,7 +176,21 @@ vec3 facade(inout vec3 n){
    if(dot(mapped,mapped)>1e-8)n=normalize(mapped)*(dot(n,z)<0.?-1.:1.);
   }
  }
- return mix(pigment(pal.x,wall),pigment(pal.y,overlay),overlay.a)*mix(wall.b,overlay.b,overlay.a)*2.;
+ vec3 wallColor=mix(pigment(pal.x,wall),pigment(pal.y,overlay),overlay.a)*mix(wall.b,overlay.b,overlay.a)*2.;
+ if(!useRooms||pal.z<=0.)return wallColor;
+ float opacity=sampleTile(maskMap,fract(coords.xy),base,dx.xy,dy.xy).a;
+ if(overlay.a>.001)opacity=mix(opacity,sampleTile(maskMap,local,top,dx.zw*(1.+pad),dy.zw*(1.+pad)).a,overlay.a);
+ float det=dx.x*dy.y-dy.x*dx.y;
+ if(opacity>=.999||abs(det)<1e-10)return wallColor;
+ vec3 u=normalize((px*dy.y-py*dx.y)/det);
+ vec3 v=normalize((py*dx.x-px*dy.x)/det);
+ vec3 view=vec3(0.,-sin(tilt),cos(tilt));
+ vec3 eye=vec3(dot(view,u),dot(view,v),dot(view,geom));
+ vec2 invSize=texelFetch(controls,ivec2(c,3),0).zw;
+ if(any(lessThan(abs(invSize),vec2(1e-6))))return wallColor;
+ vec4 room=roomColor(coords.xy*base.xy*invSize,invSize,pal.zw,eye,dx.xy*base.xy*invSize,dy.xy*base.xy*invSize);
+ if(powered)glow=room.rgb*(room.a*16.*(1.-opacity));
+ return mix(room.rgb,wallColor,opacity);
 }
 out vec4 color;
 void main(){
@@ -143,14 +199,15 @@ void main(){
    if(d>.5)discard;
    color=vec4(.42,1.,.93,1.-smoothstep(.34,.50,d));
  }else if(layer==1){
-   color=vec4(1.,.77,.42,.91);
+   color=vec4(1.,.77,.42,night?.48:.91);
  }else{
    vec3 n=normalize(cross(dFdx(world),dFdy(world)));
    if(layer==3){
      vec3 albedo=vec3(.78,.86,.94);
-     if(textured)albedo=facade(n);
+     vec3 glow=vec3(0.);
+     if(textured)albedo=facade(n,glow);
      float diffuse=max(0.,dot(n,normalize(vec3(-.5,.4,.7))));
-     vec3 lit=albedo*(.42+.67*diffuse);
+     vec3 lit=albedo*(.42+.67*diffuse)*(night?vec3(.15,.19,.28):vec3(1.))+glow;
      if(textured)lit=mix(12.92*lit,1.055*pow(lit,vec3(1./2.4))-.055,greaterThan(lit,vec3(.0031308)));
      color=vec4(lit,1.);
      return;
@@ -160,6 +217,7 @@ void main(){
    vec3 base=mix(vec3(.07,.17,.23),vec3(.42,.57,.60),hill);
    float contour=abs(fract((world.z+1024.)/32.+.5)-.5);
    float line=1.-smoothstep(.0,max(.002,fwidth(world.z)/32.),contour);
+   if(night)base*=vec3(.26,.32,.46);
    color=vec4(base*(.45+1.12*light)+vec3(.04,.06,.07)*line,1.);
  }
 }`);
@@ -186,26 +244,33 @@ const land=buffer(vertices.flat(),indices),roads=buffer(lines.flat()),markers=bu
 function bytes(s){
  return Uint8Array.fromBase64?Uint8Array.fromBase64(s):Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 }
+const roomIds=new Set();
+for(const m of models)for(const r of m[4])if(r[4])roomIds.add(r[4][1]);
 const palettes=new Set();
 for(const m of models)for(const r of m[4])if(r[2])palettes.add(r[2][2]);
-const textures=images.map(([w,h,p],index)=>{
- const srgb=palettes.has(index),nearest=srgb||Array.isArray(p);
+const textures=[];
+async function upload([w,h,p],index){
+ const srgb=palettes.has(index)||roomIds.has(index),nearest=palettes.has(index)||Array.isArray(p);
+ if(!Array.isArray(p)){
+  const stream=new Blob([bytes(p)]).stream().pipeThrough(new DecompressionStream("deflate"));
+  p=new Uint8Array(await new Response(stream).arrayBuffer());
+  if(p.length!==4*w*h)throw Error(t("贴图大小异常","Invalid texture size"));
+ }
  const t=gl.createTexture(),params=Array.isArray(p),target=gl.TEXTURE_2D;
  gl.bindTexture(target,t);
  gl.texImage2D(target,0,params?gl.RGBA32F:srgb?gl.SRGB8_ALPHA8:gl.RGBA8,w,h,0,gl.RGBA,
-  params?gl.FLOAT:gl.UNSIGNED_BYTE,params?new Float32Array(p.flat()):bytes(p));
+  params?gl.FLOAT:gl.UNSIGNED_BYTE,params?new Float32Array(p.flat()):p);
  gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,nearest?gl.NEAREST:gl.LINEAR);
  gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,nearest?gl.NEAREST:gl.LINEAR_MIPMAP_LINEAR);
  gl.texParameteri(target,gl.TEXTURE_WRAP_S,srgb?gl.REPEAT:gl.CLAMP_TO_EDGE);
  gl.texParameteri(target,gl.TEXTURE_WRAP_T,srgb?gl.REPEAT:gl.CLAMP_TO_EDGE);
  if(!nearest)gl.generateMipmap(target);
- return t;
-});
-images.length=0;
-["controls","tintMap","palette","normalMap"].forEach((name,i)=>gl.uniform1i(loc(name),i));
+ textures.push(t);
+}
+["controls","tintMap","palette","normalMap","maskMap","roomMap"].forEach((name,i)=>gl.uniform1i(loc(name),i));
 const normalUniform=loc("useNormals");
 const useTexture=loc("textured");
-const batches=models.map(([v,i,instances,attributes,surfaces,frames])=>{
+const batches=models.map(([v,i,instances,attributes,surfaces,frames,seeds])=>{
  const vao=buffer(v.flat(),i),stream=gl.createBuffer();
  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
  gl.bufferData(gl.ARRAY_BUFFER,bytes(attributes),gl.STATIC_DRAW);
@@ -215,6 +280,9 @@ const batches=models.map(([v,i,instances,attributes,surfaces,frames])=>{
  gl.bufferData(gl.ARRAY_BUFFER,bytes(frames),gl.STATIC_DRAW);
  gl.enableVertexAttribArray(7);gl.vertexAttribPointer(7,3,gl.BYTE,true,6,0);
  gl.enableVertexAttribArray(8);gl.vertexAttribPointer(8,3,gl.BYTE,true,6,3);
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+ gl.bufferData(gl.ARRAY_BUFFER,bytes(seeds),gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(9);gl.vertexAttribPointer(9,1,gl.UNSIGNED_BYTE,true,1,0);
  const data=new Float32Array(instances.length*16);
  gl.bindBuffer(gl.ARRAY_BUFFER,stream);
  gl.bufferData(gl.ARRAY_BUFFER,data.byteLength,gl.DYNAMIC_DRAW);
@@ -230,7 +298,11 @@ function drawModels(span,w,h){
  const c=Math.cos(tilt),s=Math.sin(tilt),scale=span/4096;
  gl.uniform1i(loc("layer"),3);
  const materials=on(3),normals=materials&&on(4);
- buttons[4].disabled=!materials;
+ buttons[4].disabled=buttons[7].disabled=!materials;
+ const rooms=materials&&on(7);
+ buttons[9].disabled=!rooms;
+ gl.uniform1i(loc("powered"),on(9)?1:0);
+ const roomLoc=loc("useRooms");
  for(const b of batches){
   let n=0;
   for(const [matrix,[x,y,z],[ex,ey,ez]] of b.instances){
@@ -243,8 +315,13 @@ function drawModels(span,w,h){
   gl.bindVertexArray(b.vao);
   gl.bindBuffer(gl.ARRAY_BUFFER,b.stream);
   gl.bufferSubData(gl.ARRAY_BUFFER,0,b.data,0,16*n);
-  for(const [first,count,maps,normal] of b.surfaces){
-   const bump=normals&&normal!==undefined;
+  for(const [first,count,maps,normal,pair] of b.surfaces){
+   const bump=normals&&normal!=null;
+   gl.uniform1i(roomLoc,rooms&&pair?1:0);
+   if(rooms&&pair)pair.forEach((id,i)=>{
+    gl.activeTexture(gl.TEXTURE4+i);
+    gl.bindTexture(gl.TEXTURE_2D,textures[id]);
+   });
    gl.uniform1i(normalUniform,bump?1:0);
    if(bump){
     gl.activeTexture(gl.TEXTURE3);
@@ -263,7 +340,10 @@ function drawModels(span,w,h){
 }
 const on=i=>buttons[i].getAttribute("aria-checked")==="true";
 let tilt=.72,zoom=1,dx=0,dy=0,drag,queued=false;
+let ready=false;
 function draw(){
+ if(!ready){queued=false;return;}
+ gl.uniform1i(loc("night"),on(8)?1:0);
  queued=false;
  const ratio=Math.min(2,devicePixelRatio),w=canvas.clientWidth,h=canvas.clientHeight;
  if(canvas.width!==Math.round(w*ratio))canvas.width=Math.round(w*ratio);
@@ -287,7 +367,7 @@ function draw(){
 function update(){if(!queued){queued=true;requestAnimationFrame(draw);}}
 function reset(){dx=dy=0;zoom=1;tilt=.72;update();}
 buttons.forEach((b,i)=>b.onclick=()=>{
- if(i<5)b.setAttribute("aria-checked",String(!on(i)));
+ if(i<5||i>=7)b.setAttribute("aria-checked",String(!on(i)));
  else if(i===5)tilt=tilt?0:.72;
  else reset();
  update();
@@ -305,5 +385,16 @@ canvas.onwheel=e=>{
 };
 canvas.ondblclick=reset;
 window.onresize=update;
-draw();
+async function start(){
+ const label=document.querySelector("footer");
+ for(let i=0;i<images.length;i++){
+  label.textContent=t("加载贴图 ","Loading textures ")+(i+1)+"/"+images.length;
+  await upload(images[i],i);
+  images[i]=null;
+ }
+ label.textContent=hint;
+ ready=true;
+ draw();
+}
+start().catch(e=>{document.querySelector("footer").textContent=String(e);throw e;});
 </script></html>

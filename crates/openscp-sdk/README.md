@@ -396,9 +396,13 @@ cargo run --locked --features city --example city_draw -- CITY.egb MAP.package O
   maps 按顺序引用参数表、染色图、调色板。只解析 259E950F 六槽材质和组 0 下唯一的
   RW4 或 Raster 资源。缺图、格式不支持或超预算时该段保留灰模。示例为解码后的共享
   贴图与参数表分配 128 MiB 上限，顶点、文件和 GPU 占用另计。
-- 示例调用同模块的 `inspection_with_normals`，末尾追加独立的法线图预算（128 MiB）。
+- 同模块的 `inspection_with_normals`，末尾追加独立的法线图预算（128 MiB）。
   传 0 可关闭法线加载。frames 按顶点存储局部法线与切线，normal_map 引用槽 2 的
   线性 RGB 贴图。缺少切线或法线图时保留日间颜色。
+- 示例使用 `inspection_with_interiors`，在法线预算后追加 192 MiB 内景预算。传 0 可关闭。
+  Surface.interiors 对应槽 3 的窗户遮罩和槽 5 的 sRGB 房间图集。Model.seeds 保存顶点蓝通道。
+  夜景和模拟供电为全局预览开关，不读取实际供电或游戏时钟。房间灯光阈值按四等分近似。
+  内嵌贴图使用 zlib 压缩，浏览器需要支持 DecompressionStream。
 - 示例将几何和贴图嵌入本地 HTML，使用 WebGL2 实例绘制和正交视锥裁剪。请将含游戏资源的
   文件保留在本机。浏览器按系统语言选择简体中文或英文，支持拖动、缩放、俯视和斜视。
-  日间材质可切换，使用首行配色和近似光照，未模拟假内景、夜景或动态效果。单位记录数不等于建筑数。
+  使用首行配色和近似光照。单位记录数不等于建筑数。
