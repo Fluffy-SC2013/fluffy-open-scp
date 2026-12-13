@@ -221,14 +221,14 @@ fn retail_multi_city(with_exits: bool) {
             id: "route-1".into(),
             kind: "highway".into(),
             smooth: Some(true),
-            snap_to_ground: Some(true),
+            manual_elevation: None, snap_to_ground: Some(true),
             vertices: vec![[-7000.0, 0.0, -840.0], [0.0, 0.0, -840.0], [7000.0, 0.0, -840.0]],
         },
         map_editor::Route {
             id: "route-2".into(),
             kind: "rail".into(),
             smooth: Some(true),
-            snap_to_ground: Some(true),
+            manual_elevation: None, snap_to_ground: Some(true),
             vertices: vec![[-7000.0, 256.0, -840.0], [7000.0, 256.0, -840.0]],
         },
     ];

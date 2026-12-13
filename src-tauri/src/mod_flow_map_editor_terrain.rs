@@ -877,7 +877,7 @@ mod route_tests {
         let mut draft = defaults(523);
         draft.routes.push(crate::mod_flow::map_editor::Route {
             smooth: None,
-            snap_to_ground: None,
+            manual_elevation: None, snap_to_ground: None,
             id: "route-99".into(),
             kind: "shipping".into(),
             vertices: vec![],

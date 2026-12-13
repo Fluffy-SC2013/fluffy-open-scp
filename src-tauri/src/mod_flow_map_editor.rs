@@ -105,6 +105,9 @@ pub struct Route {
     pub smooth: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snap_to_ground: Option<bool>,
+    /// When enabled, vertex Z is lift in metres, zero follows terrain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_elevation: Option<bool>,
     pub id: String,
     pub kind: String,
     pub vertices: Vec<[f32; 3]>,
@@ -189,7 +192,7 @@ fn recipe_routes() -> Vec<Route> {
         .enumerate()
         .map(|(i, r)| Route {
             smooth: None,
-            snap_to_ground: None,
+            manual_elevation: None, snap_to_ground: None,
             id: format!("route-{i}"),
             kind: match r.entry_id {
                 0x017a430a => "highway",
@@ -300,6 +303,11 @@ fn validate(d: &Draft) -> Result<(), String> {
         // A lane may still be waiting for its first control point.
         if !route_ids.insert(&route.id)
             || route.vertices.len() > 1024
+            || (route.manual_elevation == Some(true)
+                && (route.snap_to_ground != Some(true)
+                    || !matches!(route.kind.as_str(), "highway" | "road" | "rail")
+                    || route.vertices.iter().any(|p| !(0.0..=120.0).contains(&p[2]))
+                    || route.vertices.windows(2).any(|w| w[0][..2] == w[1][..2])))
             || !["highway", "road", "rail", "shipping", "shore", "air"]
                 .contains(&route.kind.as_str())
             || route.vertices.iter().flatten().any(|v| !v.is_finite())
@@ -753,7 +761,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
             super::map_shore::append(&d, &heights, &mut lanes)?;
             for (i, lane) in lanes.into_iter().skip(start).enumerate() {
                 let route = Route {id:format!("auto-shore-{i}"), kind:if lane.entry_id == sc_map::transport::SHIPPING_MAIN {"shipping"} else {"shore"}.into(),
-                    vertices:lane.vertices, smooth:None, snap_to_ground:None};
+                    vertices:lane.vertices, smooth:None, manual_elevation: None, snap_to_ground:None};
                 spans_json.push(json!({"id":route.id,"kind":route.kind,"vertices":route.vertices,
                     "controls":[],"spans":[{"entryId":lane.entry_id,"vertices":route.vertices}]}));
                 resolved.push(route);
@@ -944,7 +952,7 @@ mod tests {
         draft.generation.mode = "grayscale".into();
         draft.generation.asset = import_height(&root,&json!({"path":input})).unwrap()["asset"].as_str().unwrap().into();
         // A remaining snapped rail must also preview without a highway or CityBox.
-        draft.routes.push(Route {smooth: None,id:"rail".into(),kind:"rail".into(),snap_to_ground:Some(true),vertices:vec![[0.,0.,0.],[64.,64.,0.]]});
+        draft.routes.push(Route {smooth: None,id:"rail".into(),kind:"rail".into(),manual_elevation: None, snap_to_ground:Some(true),vertices:vec![[0.,0.,0.],[64.,64.,0.]]});
         for sea in [-870.,-1000.,-800.] {
             draft.sea_level = sea;
             let state = open(&root).unwrap();
@@ -1038,7 +1046,7 @@ mod tests {
             smooth: Some(true),
             id: "shipping".into(),
             kind: "shipping".into(),
-            snap_to_ground: None,
+            manual_elevation: None, snap_to_ground: None,
             vertices: vec![
                 [-1000., 1000., -863.],
                 [-500., 1500., -863.],
@@ -1303,7 +1311,7 @@ mod tests {
         // Water and resources are the author's business and are never required.
         draft.sea_level = -1000.;
         draft.resource_layers.clear();
-        draft.routes.push(Route { smooth: None, snap_to_ground: None, id: "route-99".into(), kind: "highway".into(), vertices: vec![] });
+        draft.routes.push(Route { smooth: None, manual_elevation: None, snap_to_ground: None, id: "route-99".into(), kind: "highway".into(), vertices: vec![] });
         assert!(validate(&draft).is_ok());
     }
     #[test]
