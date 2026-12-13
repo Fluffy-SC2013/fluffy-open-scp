@@ -84,3 +84,60 @@ mod tests {
         }
     }
 }
+
+/// Optional per-window attribution. CPU samples use kernel + user time in
+/// 100 ns units. Compare aggregates only, since thread accounting is coarse.
+#[derive(Clone, Copy, Default, Debug)]
+#[repr(C)]
+pub struct Breakdown {
+    pub before_scene: u64,
+    pub after_scene: u64,
+    pub outside_cpu_100ns: u64,
+    pub cpu_wall_ticks: u64,
+    pub scene_samples: u32,
+    pub cpu_samples: u32,
+}
+
+impl Breakdown {
+    /// Only use adjacent successful Presents on the same thread and device.
+    /// Missing scene markers and CPU counters are independent.
+    pub fn record(
+        &mut self,
+        previous: u64,
+        begin: u64,
+        scene: Option<u64>,
+        cpu: Option<(u64, u64)>,
+    ) {
+        if previous > begin {
+            return;
+        }
+        if let Some(at) = scene.filter(|v| (previous..=begin).contains(v)) {
+            self.before_scene = self.before_scene.saturating_add(at - previous);
+            self.after_scene = self.after_scene.saturating_add(begin - at);
+            self.scene_samples = self.scene_samples.saturating_add(1);
+        }
+        if let Some((a, b)) = cpu.filter(|(a, b)| b >= a) {
+            self.outside_cpu_100ns = self.outside_cpu_100ns.saturating_add(b - a);
+            self.cpu_wall_ticks = self.cpu_wall_ticks.saturating_add(begin - previous);
+            self.cpu_samples = self.cpu_samples.saturating_add(1);
+        }
+    }
+}
+
+#[test]
+fn independent_coverage_and_counter_reset() {
+    let mut w = Breakdown::default();
+    w.record(10, 40, Some(19), Some((50, 60)));
+    w.record(40, 50, None, Some((60, 60)));
+    w.record(50, 80, Some(70), Some((60, 10)));
+    w.record(80, 90, Some(10), None);
+    w.record(90, 85, Some(90), Some((10, 30)));
+    assert_eq!(
+        (w.scene_samples, w.before_scene, w.after_scene),
+        (2, 29, 31)
+    );
+    assert_eq!(
+        (w.cpu_samples, w.outside_cpu_100ns, w.cpu_wall_ticks),
+        (2, 10, 40)
+    );
+}

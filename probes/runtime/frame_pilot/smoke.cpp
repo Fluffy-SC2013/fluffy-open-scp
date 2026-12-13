@@ -21,9 +21,18 @@ int wmain(int argc,wchar_t** argv) {
     pp.BackBufferHeight=240;
     IDirect3DDevice9* device=nullptr;
     if(FAILED(factory->CreateDevice(0,D3DDEVTYPE_HAL,w,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&device)))return 6;
+    LARGE_INTEGER freq{};
+    QueryPerformanceFrequency(&freq);
     for(int i=0;i<242;i++){
-        if(FAILED(device->Clear(0,nullptr,D3DCLEAR_TARGET,0xff334455+i,1.f,0)))return 7;
         if(i==65)Sleep(65);
+        if(FAILED(device->BeginScene()))return 9;
+        if(i>=121){
+            LARGE_INTEGER start{},now{};
+            QueryPerformanceCounter(&start);
+            do { QueryPerformanceCounter(&now); } while(now.QuadPart-start.QuadPart < freq.QuadPart/250);
+        }
+        if(FAILED(device->Clear(0,nullptr,D3DCLEAR_TARGET,0xff334455+i,1.f,0)))return 7;
+        if(FAILED(device->EndScene()))return 10;
         if(FAILED(device->Present(nullptr,nullptr,nullptr,nullptr)))return 8;
     }
     device->Release();

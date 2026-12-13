@@ -36,9 +36,16 @@ def stage(src, recipe, backend):
     log = sp.check_output(['smoke.exe', str(Path.cwd() / 'probe.dll')], timeout=25)
     Path('smoke.log').write_bytes(log)
     print(log.decode('ascii', errors='replace'))
-    rows = [line.split() for line in log.splitlines() if line.startswith(b'sdk-present-v1 pid=')]
+    rows = [line.split() for line in log.splitlines() if line.startswith(b'sdk-present-v2 pid=')]
     if len(rows) != 2 or any(b'frames=120' not in r for r in rows) or b'slow_outside=0' in rows[0]:
         raise ValueError('missing intervals or missed injected delay')
+    a, b = [dict(field.split(b'=') for field in row[1:]) for row in rows]
+    if any(r[b'scenes'] != b'120' or r[b'cpu_samples'] != b'120' for r in (a,b)):
+        raise ValueError('incomplete thread or scene coverage')
+    if (int(a[b'before_scene']) * 20 < int(a[b'hz']) or
+            int(b[b'after_scene']) * 10 < 4 * int(b[b'hz']) or
+            int(b[b'outside_cpu_100ns']) < int(a[b'outside_cpu_100ns']) + 1_000_000):
+        raise ValueError('sleep or CPU work incorrectly attributed')
     if b'DXVK D3D9 factory created' not in log:
         raise ValueError('DXVK unavailable')
     run(*common, '/LD', '/I.', src / 'runtime.cpp', 'proxy.obj', 'bridge.obj',
