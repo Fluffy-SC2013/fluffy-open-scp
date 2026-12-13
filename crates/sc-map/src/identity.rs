@@ -198,19 +198,31 @@ pub fn merge_template_card(text:&str,template:&str,body:&str)->Result<String,Str
         return Err("mapEditor.runtimeUiInvalid".into());
     }
     let base=without_card(text,template)?;
-    let anchor="CapeTrinity:{Enabled:1,regionName:";
+    let primary="CapeTrinity:{Enabled:1,regionName:";
+    let anchor=if base.contains(primary){primary}else{"CapeTrinity:{Enabled:!0,regionName:"};
     if base.matches(anchor).count()!=1 {return Err("mapEditor.runtimeUiInvalid".into());}
     Ok(base.replacen(anchor,&format!("{body}{anchor}"),1))
 }
 
 pub fn template_trade_scope(text:&str,template:&str)->Result<String,String>{
-    let new=format!("b.mRegionData.mRegionTypeName===\"{template}\"");
-    if text.contains(&new) {return Ok(text.into());}
-    let anchor="&&Object.keys(b.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,1026)";
-    if let Some(end)=text.find(anchor) {
-        let prefix="b.mRegionData.mRegionTypeName===\"";
-        let start=text[..end].rfind(prefix).ok_or("mapEditor.runtimeUiInvalid")?;
-        let quote=start+prefix.len()+text[start+prefix.len()..end].find('"').ok_or("mapEditor.runtimeUiInvalid")?;
+    if !template.bytes().all(|b|b.is_ascii_alphanumeric()) {return Err("mapEditor.runtimeUiInvalid".into());}
+    let mid=".mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(";
+    let keys="&&Object.keys(";
+    let mut offset=0usize;
+    while let Some(rel)=text[offset..].find(mid) {
+        let mid_pos=offset+rel;
+        offset=mid_pos+mid.len();
+        let Some(keys_pos)=text[..mid_pos].rfind(keys) else {continue;};
+        let ctx=&text[keys_pos+keys.len()..mid_pos];
+        let mut chars=ctx.bytes();
+        let valid=chars.next().is_some_and(|f|f.is_ascii_alphabetic()||matches!(f,b'_'|b'$'))
+            && chars.all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'$'));
+        if !valid || !text[offset..].starts_with(&format!("{ctx}.mRegionData.mBoxes,1026)")) {continue;}
+        let new=format!("{ctx}.mRegionData.mRegionTypeName===\"{template}\"");
+        if text.contains(&new) {return Ok(text.into());}
+        let prefix=format!("{ctx}.mRegionData.mRegionTypeName===\"");
+        let start=text[..keys_pos].rfind(&prefix).ok_or("mapEditor.runtimeUiInvalid")?;
+        let quote=start+prefix.len()+text[start+prefix.len()..keys_pos].find('"').ok_or("mapEditor.runtimeUiInvalid")?;
         let scope=&text[start..quote+1];
         return Ok(text.replace(scope,&format!("({scope}||{new})")));
     }

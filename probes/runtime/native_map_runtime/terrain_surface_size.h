@@ -9,10 +9,10 @@ static unsigned __fastcall surfaceSide(const Byte* surface, unsigned normal) {
 }
 
 static Byte* heightArgument() {
-    return unique("53 53 6A 01 6A 01 E8 ?? ?? ?? ?? 50 68 00 01 00 00 57 E8 ?? ?? ?? ?? 8B 4E 38 83 C4 1C")+12;
+    return unique("53 53 6A 01 6A 01 E8 ?? ?? ?? ?? 50 68 00 01 00 00 57 E8 ?? ?? ?? ?? 8B 4E 38 83 C4 1C","surface.height")+12;
 }
 static Byte* normalArgument() {
-    return unique("53 53 6A 01 6A 01 E8 ?? ?? ?? ?? 50 68 00 01 00 00 55 E8 ?? ?? ?? ?? 8B 4E 44 83 C4 1C")+12;
+    return unique("53 53 6A 01 6A 01 E8 ?? ?? ?? ?? 50 68 00 01 00 00 55 E8 ?? ?? ?? ?? 8B 4E 44 83 C4 1C","surface.normal")+12;
 }
 static void prepareSurfacePair() {
     Byte* height=heightArgument();

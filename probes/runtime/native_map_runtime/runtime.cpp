@@ -12,12 +12,17 @@
 
 using Byte = unsigned char;
 using Bytes = std::vector<Byte>;
+static constexpr const char* kRuntimeContract = "openscp.native-8k/2026-12-13-r11";
 static HMODULE selfModule;
-static wchar_t configuration[MAX_PATH], logPath[MAX_PATH];
+static wchar_t configuration[MAX_PATH], logPath[MAX_PATH], statusPath[MAX_PATH], hostExeName[MAX_PATH];
+static uint32_t hostPeTimestamp, hostImageSize;
+static SRWLOCK bootLock = SRWLOCK_INIT;
+// 0 = uninitialized, 1 = prepared (deferred install retry), 2 = installed, -1 = permanently disabled
+static volatile LONG bootState;
 static volatile LONG active;
 extern "C" bool authoredMapActive() { return InterlockedCompareExchange(&active,0,0)==1; }
 #include "map_environments.h"
-static uint32_t environment;
+static uint32_t environment, configuredEnvironment;
 static void* terrain;
 static void* owner;
 static Byte* grid;
@@ -44,6 +49,26 @@ static void log(const char* text) {
     WriteFile(file,"\r\n",2,&done,nullptr); CloseHandle(file);
 }
 extern "C" void mapDiagnostic(const char* message) { log(message); }
+
+static std::string jsonEscape(const char* text) {
+    std::string out;
+    if (!text) return out;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(text); *p; ++p) {
+        if (*p == '"' || *p == '\\') { out.push_back('\\'); out.push_back(static_cast<char>(*p)); }
+        else if (*p >= 0x20) { out.push_back(static_cast<char>(*p)); }
+    }
+    return out;
+}
+
+static std::string wideBasenameUtf8(const wchar_t* wide) {
+    if (!wide || !wide[0]) return "";
+    int needed = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
+    if (needed <= 1) return "";
+    std::string utf8(static_cast<size_t>(needed - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8.data(), needed, nullptr, nullptr);
+    return jsonEscape(utf8.c_str());
+}
+
 static uint32_t word(const void* p) { uint32_t value; memcpy(&value,p,4); return value; }
 static void put(Bytes& b,uint32_t value) { for(unsigned i=0;i<4;i++)b.push_back(Byte(value>>(8*i))); }
 static void append(Bytes& b,std::initializer_list<Byte> v) { b.insert(b.end(),v); }
@@ -92,12 +117,99 @@ static std::vector<Byte*> matches(const char* text) {
     }
     return found;
 }
-static Byte* unique(const char* pattern) {
+static Byte* unique(const char* pattern, const char* label="signature") {
     auto found=matches(pattern);
-    if(found.size()!=1)throw std::runtime_error("missing or ambiguous runtime signature");
+    if(found.size()!=1) {
+        throw std::runtime_error(std::string(found.empty()?"missing runtime signature: ":"ambiguous runtime signature: ")+label);
+    }
     return found[0];
 }
 static Byte* target(Byte* call) {return call+5+static_cast<int32_t>(word(call+1));}
+
+// Recognize both stock SimCity.exe and renamed game binaries (e.g. SimCity_CN.exe)
+// while ignoring small helper launchers or non-game tools in the same directory.
+static bool probeSimCityImageRaw(const Byte* base, unsigned mappedLimit=0) {
+    if (!base) return false;
+    auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return false;
+    auto nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386) return false;
+    unsigned total = nt->OptionalHeader.SizeOfImage;
+    if (total < 0x800000) return false;
+    if (mappedLimit && mappedLimit < total) total = mappedLimit;
+    static const wchar_t kMarker[] = L"SimCity_App.package";
+    const size_t markerBytes = sizeof(kMarker) - sizeof(wchar_t);
+    auto sections = IMAGE_FIRST_SECTION(nt);
+    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+        if (!(sections[i].Characteristics & IMAGE_SCN_MEM_READ)
+            || (sections[i].Characteristics & IMAGE_SCN_MEM_DISCARDABLE)) continue;
+        unsigned rva = sections[i].VirtualAddress;
+        unsigned span = sections[i].Misc.VirtualSize ? sections[i].Misc.VirtualSize : sections[i].SizeOfRawData;
+        if (rva >= total) continue;
+        if (span > total - rva) span = total - rva;
+        if (span < markerBytes) continue;
+        const Byte* start = base + rva;
+        for (unsigned off = 0; off + markerBytes <= span; off += 2) {
+            if (start[off] == 'S' && !memcmp(start + off, kMarker, markerBytes)) return true;
+        }
+    }
+    return false;
+}
+static bool probeSimCityImage(const Byte* base, unsigned mappedLimit=0) {
+    __try { return probeSimCityImageRaw(base, mappedLimit); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+static void recordHostPeFacts(const Byte* base) {
+    __try {
+        if (!base) return;
+        auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return;
+        auto nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+        hostPeTimestamp = nt->FileHeader.TimeDateStamp;
+        hostImageSize = nt->OptionalHeader.SizeOfImage;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+extern "C" bool contourEnabled = false;
+static void writeStatus(const char* state, const char* detail) {
+    if (!statusPath[0]) return;
+    char header[512];
+    sprintf_s(
+        header,
+        "{\r\n"
+        "  \"contract\": \"%s\",\r\n"
+        "  \"executable\": \"%s\",\r\n"
+        "  \"peTimestamp\": \"0x%08x\",\r\n"
+        "  \"imageSize\": \"0x%08x\",\r\n"
+        "  \"configuredEnvironment\": \"0x%08x\",\r\n"
+        "  \"discoveredMaps\": %u,\r\n"
+        "  \"hooksPrepared\": %u,\r\n"
+        "  \"hooksInstalled\": %s,\r\n"
+        "  \"contourEnabled\": %s,\r\n"
+        "  \"state\": \"%s\",\r\n"
+        "  \"detail\": \"%s\"\r\n"
+        "}\r\n",
+        kRuntimeContract,
+        wideBasenameUtf8(hostExeName).c_str(),
+        hostPeTimestamp,
+        hostImageSize,
+        configuredEnvironment,
+        static_cast<unsigned>(mapEnvironments.size()),
+        static_cast<unsigned>(patches.size()),
+        contourEnabled ? "true" : "false",
+        contourEnabled ? "true" : "false",
+        jsonEscape(state).c_str(),
+        jsonEscape(detail).c_str()
+    );
+    HANDLE file = CreateFileW(statusPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD done = 0;
+    WriteFile(file, header, static_cast<DWORD>(strlen(header)), &done, nullptr);
+    CloseHandle(file);
+}
+
 #include "height_sampling.h"
 
 static void releaseGrid() {
@@ -156,7 +268,11 @@ static void relocateZoning() {
         }
         uint32_t digest=2166136261;
         for(auto byte:normalized)digest=(digest^byte)*16777619;
-        if(digest!=method.digest)throw std::runtime_error("unsupported zoning instruction layout");
+        if(digest!=method.digest) {
+            char detail[96];
+            sprintf_s(detail,"unsupported zoning instruction layout at %+d (0x%08x)",method.offset,digest);
+            throw std::runtime_error(detail);
+        }
         memcpy(payload.data()+method.offset+0x3c0,source,method.size);
     }
     zoningCode=codeMemory+codeUsed;
@@ -209,6 +325,9 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 #include "terrain_surface_size.h"
 
 static void prepare(Byte* capturedImage=nullptr) {
+    patches.clear();
+    executable.clear();
+    codeUsed=0;
     image=capturedImage?capturedImage:reinterpret_cast<Byte*>(GetModuleHandleW(nullptr));
     auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(image);
     if(dos->e_magic!=IMAGE_DOS_SIGNATURE)throw std::runtime_error("invalid host DOS header");
@@ -221,12 +340,12 @@ static void prepare(Byte* capturedImage=nullptr) {
         if(!inImage(image+sections[i].VirtualAddress,sections[i].Misc.VirtualSize))throw std::runtime_error("invalid code section");
         executable.push_back({image+sections[i].VirtualAddress,sections[i].Misc.VirtualSize});
     }
-    Byte* projection=unique("D9 05 ?? ?? ?? ?? D9 1C 24 50 51 52 E8 ?? ?? ?? ?? D9 43 04 83 C4 0C");
+    Byte* projection=unique("D9 05 ?? ?? ?? ?? D9 1C 24 50 51 52 E8 ?? ?? ?? ?? D9 43 04 83 C4 0C","projection");
     expect(projection+30,{0xd9,0x05});expect(projection+50,{0xe8});
     Byte* width=reinterpret_cast<Byte*>(word(projection+2));
     if(!inImage(width,4) || word(width)!=0x45000000 || word(projection+32)!=uint32_t(width)
        || target(projection+12)!=target(projection+50))throw std::runtime_error("projection semantic mismatch");
-    Byte* stamp=unique("F3 0F 10 3D ?? ?? ?? ?? 0F 28 E0 F3 0F 58 C2 0F 28 D9 F3 0F 5C E2 F3 0F 58 CA F3 0F 5C DA F3 0F 5C F7 0F 28 D6 F3 0F 5C EF");
+    Byte* stamp=unique("F3 0F 10 3D ?? ?? ?? ?? 0F 28 E0 F3 0F 58 C2 0F 28 D9 F3 0F 5C E2 F3 0F 58 CA F3 0F 5C DA F3 0F 5C F7 0F 28 D6 F3 0F 5C EF","stamp");
     Byte* half=reinterpret_cast<Byte*>(word(stamp+4));
     if(!inImage(half,4)||word(half)!=0x44800000)throw std::runtime_error("stamp half extent mismatch");
     expect(stamp+0x4c,{0x0f,0x28,0xc1,0xf3,0x0f,0x5e,0x44,0x24,0x50});
@@ -235,15 +354,15 @@ static void prepare(Byte* capturedImage=nullptr) {
         if(word(stamp+pair.first+2)!=uint32_t(width)||target(stamp+pair.first+pair.second)!=target(projection+12))
             throw std::runtime_error("stamp alignment mismatch");
     }
-    constructor=unique("56 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 6A 31 8B F1 6A 24 56 E8 ?? ?? ?? ??");
+    constructor=unique("56 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 6A 31 8B F1 6A 24 56 E8 ?? ?? ?? ??","zoning.ctor");
     bucketDestroy=reinterpret_cast<void*>(word(constructor+2));bucketConstruct=reinterpret_cast<void*>(word(constructor+7));
-    Byte* terrainEntry=unique("89 86 20 7A 02 00 8B AE 24 7A 02 00 3B FD")-0x84;
+    Byte* terrainEntry=unique("89 86 20 7A 02 00 8B AE 24 7A 02 00 3B FD","terrain.init")-0x84;
     expect(terrainEntry,{0x6a,0xff,0x64,0xa1,0,0,0,0});
-    Byte* endEntry=unique("53 56 8B F1 33 DB 38 5E 15 74 0F 8B 4E 18 3B CB 74 05");
-    Byte* destroyEntry=unique("56 8B F1 8B 86 F8 06 00 00 85 C0 74 0F");
+    Byte* endEntry=unique("53 56 8B F1 33 DB 38 5E 15 74 0F 8B 4E 18 3B CB 74 05","terrain.end");
+    Byte* destroyEntry=unique("56 8B F1 8B 86 F8 06 00 00 85 C0 74 0F","zoning.dtor");
     if(word(destroyEntry+0x36)!=uint32_t(bucketDestroy))throw std::runtime_error("zoning destructor mismatch");
-    grid=reinterpret_cast<Byte*>(VirtualAlloc(nullptr,gridSize,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
-    codeMemory=reinterpret_cast<Byte*>(VirtualAlloc(nullptr,65536,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!grid)grid=reinterpret_cast<Byte*>(VirtualAlloc(nullptr,gridSize,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!codeMemory)codeMemory=reinterpret_cast<Byte*>(VirtualAlloc(nullptr,65536,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
     if(!grid||!codeMemory)throw std::runtime_error("runtime allocation failed");
     relocateZoning();
     terrainOriginal=trampoline(terrainEntry,8);patch(terrainEntry,8,reinterpret_cast<Byte*>(terrainInit));
@@ -283,15 +402,26 @@ static bool install() {
     bool enumerated=Thread32First(snapshot,&row)!=FALSE;
     if(enumerated)do {
         if(row.th32OwnerProcessID==GetCurrentProcessId() && row.th32ThreadID!=GetCurrentThreadId()) {
-            HANDLE thread=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT|THREAD_QUERY_INFORMATION,FALSE,row.th32ThreadID);
-            if(!thread){for(auto h:handles)CloseHandle(h);CloseHandle(snapshot);return false;}
+            HANDLE thread=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT,FALSE,row.th32ThreadID);
+            if(!thread) {
+                // Threads exiting between snapshot and OpenThread report ERROR_INVALID_PARAMETER.
+                if(GetLastError()==ERROR_INVALID_PARAMETER)continue;
+                for(auto h:handles)CloseHandle(h);
+                CloseHandle(snapshot);
+                return false;
+            }
             handles.push_back(thread);
         }
     }while(Thread32Next(snapshot,&row));
     CloseHandle(snapshot);if(!enumerated)return false;
     size_t suspended=0;bool ok=true;
     for(auto thread:handles) {
-        if(SuspendThread(thread)==DWORD(-1)){ok=false;break;}
+        if(SuspendThread(thread)==DWORD(-1)){
+            // A thread that terminated just before SuspendThread cannot execute patch sites.
+            DWORD exitCode=0;
+            if(GetExitCodeThread(thread,&exitCode) && exitCode!=STILL_ACTIVE)continue;
+            ok=false;break;
+        }
         suspended++;
         CONTEXT context={};context.ContextFlags=CONTEXT_CONTROL;
         if(!GetThreadContext(thread,&context)){ok=false;break;}
@@ -310,30 +440,119 @@ static bool install() {
     for(auto h:handles)CloseHandle(h);
     return ok;
 }
-extern "C" bool contourEnabled = false;
+
+static bool tryInstallWithRetry() {
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (install()) return true;
+        if (attempt + 1 < 3) { SwitchToThread(); Sleep(1); }
+    }
+    return false;
+}
+
 static void prepareAndInstall() {
-    try {prepare();contourEnabled = install();log(contourEnabled?"runtime: installed 23 hooks; disk EXE unchanged":"runtime: installation deferred (thread or memory check failed)");}
-    catch(const std::exception& error){log(error.what());log("runtime: disabled; no hooks installed");}
+    try {
+        prepare();
+        contourEnabled = tryInstallWithRetry();
+        if (contourEnabled) {
+            InterlockedExchange(&bootState, 2);
+            log("runtime: installed 23 hooks; disk EXE unchanged");
+            writeStatus("active", "installed 23 hooks; disk EXE unchanged");
+        } else {
+            InterlockedExchange(&bootState, 1);
+            log("runtime: installation deferred (thread or memory check failed)");
+            writeStatus("deferred", "installation deferred (thread or memory check failed)");
+        }
+    } catch(const std::exception& error) {
+        InterlockedExchange(&bootState, -1);
+        log(error.what());
+        log("runtime: disabled; no hooks installed");
+        writeStatus("disabled", error.what());
+    }
 }
 static void guardedInstall() {
     __try {prepareAndInstall();}
-    __except(EXCEPTION_EXECUTE_HANDLER){log("runtime: inaccessible or undecoded code; disabled");}
+    __except(EXCEPTION_EXECUTE_HANDLER){
+        InterlockedExchange(&bootState, -1);
+        log("runtime: inaccessible or undecoded code; disabled");
+        writeStatus("disabled", "inaccessible or undecoded code");
+    }
 }
+
 extern "C" void bootstrap() {
-    wchar_t path[MAX_PATH];GetModuleFileNameW(nullptr,path,MAX_PATH);
-    const wchar_t* name=wcsrchr(path,L'\\');name=name?name+1:path;
-    if(_wcsicmp(name,L"SimCity.exe"))return;
+    LONG state = InterlockedCompareExchange(&bootState, 0, 0);
+    if (state == 2 || state == -1) return;
+    AcquireSRWLockExclusive(&bootLock);
+    state = InterlockedCompareExchange(&bootState, 0, 0);
+    if (state == 1) {
+        contourEnabled = tryInstallWithRetry();
+        if (contourEnabled) {
+            InterlockedExchange(&bootState, 2);
+            log("runtime: installed 23 hooks after deferred retry; disk EXE unchanged");
+            writeStatus("active", "installed 23 hooks after deferred retry; disk EXE unchanged");
+        }
+        ReleaseSRWLockExclusive(&bootLock);
+        return;
+    }
+    if (state != 0) {
+        ReleaseSRWLockExclusive(&bootLock);
+        return;
+    }
+
     GetModuleFileNameW(selfModule,configuration,MAX_PATH);
-    wchar_t* end=wcsrchr(configuration,L'\\');if(!end)return;
+    wchar_t* end=wcsrchr(configuration,L'\\');
+    if(!end){InterlockedExchange(&bootState,-1);ReleaseSRWLockExclusive(&bootLock);return;}
     wcscpy_s(end+1,MAX_PATH-size_t(end+1-configuration),L"OpenSCP-map-runtime.ini");
+    if(GetFileAttributesW(configuration)==INVALID_FILE_ATTRIBUTES) {
+        InterlockedExchange(&bootState,-1);
+        ReleaseSRWLockExclusive(&bootLock);
+        return;
+    }
+
+    wchar_t path[MAX_PATH]={};GetModuleFileNameW(nullptr,path,MAX_PATH);
+    const wchar_t* name=wcsrchr(path,L'\\');name=name?name+1:path;
+    const Byte* hostBase = reinterpret_cast<const Byte*>(GetModuleHandleW(nullptr));
+    if(_wcsicmp(name,L"SimCity.exe") && !probeSimCityImage(hostBase)) {
+        // Leave non-game helper executables in the folder untouched.
+        InterlockedExchange(&bootState,-1);
+        ReleaseSRWLockExclusive(&bootLock);
+        return;
+    }
+
+    wcscpy_s(hostExeName,MAX_PATH,name);
+    recordHostPeFacts(hostBase);
+    wcscpy_s(statusPath,MAX_PATH,configuration);
+    wchar_t* statusEnd=wcsrchr(statusPath,L'\\');
+    if(statusEnd)wcscpy_s(statusEnd+1,MAX_PATH-size_t(statusEnd+1-statusPath),L"OpenSCP-map-runtime.status.json");
+
     GetPrivateProfileStringW(L"runtime",L"log",L"",logPath,MAX_PATH,configuration);
     environment=GetPrivateProfileIntW(L"map",L"environment",0,configuration);
-    if(!environment || GetPrivateProfileIntW(L"map",L"width",0,configuration)!=8192){log("runtime: no enabled 8K descriptor");return;}
+    configuredEnvironment=environment;
+    if(!environment || GetPrivateProfileIntW(L"map",L"width",0,configuration)!=8192) {
+        InterlockedExchange(&bootState,-1);
+        log("runtime: no enabled 8K descriptor");
+        writeStatus("disabled","no enabled 8K descriptor in OpenSCP-map-runtime.ini");
+        ReleaseSRWLockExclusive(&bootLock);
+        return;
+    }
     try {
+        mapEnvironments.clear();
         discoverMaps(std::wstring(configuration,end+1)+L"..\\SimCityData\\");
-        if(mapEnvironments.empty()){log("runtime: no eligible 8K packages");return;}
-    } catch(...) {log("runtime: map discovery failed");return;}
+        if(mapEnvironments.empty()) {
+            InterlockedExchange(&bootState,-1);
+            log("runtime: no eligible 8K packages");
+            writeStatus("disabled","no eligible 8K packages discovered in SimCityData");
+            ReleaseSRWLockExclusive(&bootLock);
+            return;
+        }
+    } catch(...) {
+        InterlockedExchange(&bootState,-1);
+        log("runtime: map discovery failed");
+        writeStatus("disabled","map discovery failed");
+        ReleaseSRWLockExclusive(&bootLock);
+        return;
+    }
     guardedInstall();
+    ReleaseSRWLockExclusive(&bootLock);
 }
 BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID) {
     if(reason==DLL_PROCESS_ATTACH){selfModule=module;DisableThreadLibraryCalls(module);}

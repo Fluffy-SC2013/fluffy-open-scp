@@ -178,6 +178,54 @@ pub fn apply(plan: &Value, staging: &Path) -> Result<Value, String> {
     super::map_runtime::invoke(json!({"action":"apply-ui","plan":plan}), staging)
 }
 
+fn is_hex_64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_content_addressed_openscp(name: &str) -> bool {
+    name.strip_prefix("OpenSCP_")
+        .and_then(|v| v.strip_suffix(".package"))
+        .is_some_and(is_hex_64)
+}
+
+fn collect_cards(text: &str, union: &mut std::collections::BTreeMap<String, Value>) -> Result<(), String> {
+    for (pos, _) in text.match_indices(":{Enabled:1,regionName:") {
+        let name = text[..pos]
+            .rsplit(|c: char| !c.is_ascii_alphanumeric())
+            .next()
+            .unwrap_or("");
+        if name.starts_with("OpenSCP") {
+            union.insert(
+                name.to_owned(),
+                json!({"template":name,"body":crate::identity::template_card(text,name)?}),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn compose_overlay_script(
+    base_script: &[u8],
+    cards: &[Value],
+    game: bool,
+    panel_bundled: bool,
+) -> Result<Vec<u8>, String> {
+    let merged = merge(base_script, cards, game)?;
+    if game && panel_bundled && crate::panel::runtime_bundle::inspect(&merged).is_err() {
+        crate::panel::runtime_bundle::compose(&merged)
+    } else {
+        Ok(merged)
+    }
+}
+
+fn valid_locale_tag(tag: &str) -> bool {
+    !tag.is_empty()
+        && tag.len() <= 32
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 // A map owns its card, never the other maps or building bindings in the author's UI.
 pub(crate) fn install(
     bundle: &Value,
@@ -223,10 +271,19 @@ pub(crate) fn install(
 
     // Older launchers registered maps on only one side. Recover their cards before
     // composing either script. The new archive wins for the same identity.
+    // Also detect third-party localization / UI packages in SimCityData (priority -1000)
+    // and SimCityData/Locale/<lang> (priority 0 > -1000) that would otherwise shadow
+    // 000_LauncherTweak.package or openscp-panel-runtime-v1.package at runtime.
     let mut union = std::collections::BTreeMap::new();
     let mut filter = None;
     let mut shadow = false;
     let mut paths = vec![];
+    let mut external_launcher: Vec<(String, PathBuf)> = Vec::new();
+    let mut external_panel: Vec<(String, PathBuf)> = Vec::new();
+    let priority_lower = PRIORITY.to_ascii_lowercase();
+    let launcher_lower = LAUNCHER.to_ascii_lowercase();
+    let panel_lower = PANEL.to_ascii_lowercase();
+
     for entry in fs::read_dir(directory).map_err(error)? {
         let path = entry.map_err(error)?.path();
         let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
@@ -242,7 +299,7 @@ pub(crate) fn install(
             .strip_prefix("000_00000_OpenSCP_")
             .and_then(|v| v.strip_suffix(".package"))
         {
-            if hash.len() != 64 {
+            if !is_hex_64(hash) {
                 continue;
             }
             check_file(&path)?;
@@ -260,8 +317,86 @@ pub(crate) fn install(
                 filter = Some(package);
                 shadow = true;
             }
+        } else {
+            let lower = name.to_ascii_lowercase();
+            if !lower.ends_with(".package")
+                || lower == priority_lower
+                || lower == launcher_lower
+                || lower == panel_lower
+                || lower == "simcity_app.package"
+                || lower == "simcity_game.package"
+                || is_content_addressed_openscp(name)
+                || lower >= panel_lower
+            {
+                continue;
+            }
+            check_file(&path)?;
+            if !path.is_file() {
+                continue;
+            }
+            let Ok(package) = Package::open(&path) else {
+                continue;
+            };
+            if lower < launcher_lower && package.entry(script_id(0x696447ea)).is_some() {
+                if lower < priority_lower {
+                    return Err(format!("shadowed_map_ui_provider: {name}"));
+                }
+                shadow = true;
+                external_launcher.push((lower.clone(), path.clone()));
+                paths.push((path.clone(), 0x696447ea));
+            }
+            if lower < panel_lower && package.entry(script_id(0x7ccc548c)).is_some() {
+                if lower < priority_lower {
+                    return Err(format!("shadowed_map_ui_provider: {name}"));
+                }
+                shadow = true;
+                external_panel.push((lower, path.clone()));
+                paths.push((path, 0x7ccc548c));
+            }
         }
     }
+    external_launcher.sort_by(|a, b| a.0.cmp(&b.0));
+    external_panel.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let existing_priority = directory.join(PRIORITY);
+    if existing_priority.is_file() {
+        check_file(&existing_priority)?;
+        let pkg = Package::open(&existing_priority).map_err(error)?;
+        for instance in [0x7ccc548c, 0x696447ea] {
+            if pkg.entry(script_id(instance)).is_some() {
+                paths.push((existing_priority.clone(), instance));
+            }
+        }
+    }
+
+    let mut locale_dirs = Vec::new();
+    let locale_root = directory.join("Locale");
+    check_file(&locale_root)?;
+    if locale_root.is_dir() {
+        for entry in fs::read_dir(&locale_root).map_err(error)? {
+            let entry = entry.map_err(error)?;
+            let path = entry.path();
+            check_file(&path)?;
+            let Some(tag) = path.file_name().and_then(|v| v.to_str()) else {
+                continue;
+            };
+            if path.is_dir() && valid_locale_tag(tag) {
+                let locale_priority = path.join(PRIORITY);
+                if locale_priority.is_file() {
+                    check_file(&locale_priority)?;
+                    let pkg = Package::open(&locale_priority).map_err(error)?;
+                    for instance in [0x7ccc548c, 0x696447ea] {
+                        if pkg.entry(script_id(instance)).is_some() {
+                            paths.push((locale_priority.clone(), instance));
+                        }
+                    }
+                }
+                locale_dirs.push((tag.to_owned(), path));
+            }
+        }
+        locale_dirs.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    }
+
     paths.sort();
     for (name, instance) in [(PANEL, 0x7ccc548c), (LAUNCHER, 0x696447ea)] {
         let path = directory.join(name);
@@ -272,18 +407,8 @@ pub(crate) fn install(
     for (path, instance) in paths {
         check_file(&path)?;
         let bytes = read_script(&Package::open(path).map_err(error)?, script_id(instance))?;
-        let text = std::str::from_utf8(&bytes).map_err(error)?;
-        for (pos, _) in text.match_indices(":{Enabled:1,regionName:") {
-            let name = text[..pos]
-                .rsplit(|c: char| !c.is_ascii_alphanumeric())
-                .next()
-                .unwrap_or("");
-            if name.starts_with("OpenSCP") {
-                union.insert(
-                    name.to_owned(),
-                    json!({"template":name,"body":crate::identity::template_card(text,name)?}),
-                );
-            }
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            let _ = collect_cards(text, &mut union);
         }
     }
     for card in incoming {
@@ -299,22 +424,38 @@ pub(crate) fn install(
     let mut ui = build(&cards, directory, staging)?;
     crate::panel::prepare(files, directory, staging, &mut ui)?;
     let rows = ui.as_array_mut().ok_or("Invalid map UI plan")?;
+
+    let resolved_script = |rows: &[Value], name: &str, instance: u32| -> Result<Vec<u8>, String> {
+        let path = rows
+            .iter()
+            .find(|r| r["name"] == name)
+            .and_then(|r| r["candidate"].as_str())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| directory.join(name));
+        read_script(&Package::open(path).map_err(error)?, script_id(instance))
+    };
+    let panel_bundled = resolved_script(rows, PANEL, 0x7ccc548c)
+        .is_ok_and(|bytes| crate::panel::runtime_bundle::inspect(&bytes).is_ok());
+
     let target = directory.join(PRIORITY);
     if shadow || target.is_file() {
         check_file(&target)?;
         let mut output = vec![];
-        for (name, instance) in [(LAUNCHER, 0x696447ea), (PANEL, 0x7ccc548c)] {
+        for (name, instance, external) in [
+            (LAUNCHER, 0x696447ea, external_launcher.first()),
+            (PANEL, 0x7ccc548c, external_panel.first()),
+        ] {
             let id = script_id(instance);
-            let path = rows
-                .iter()
-                .find(|r| r["name"] == name)
-                .and_then(|r| r["candidate"].as_str())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| directory.join(name));
+            let default_bytes = resolved_script(rows, name, instance)?;
             let bytes = if let Some(pkg) = filter.as_ref().filter(|pkg| pkg.entry(id).is_some()) {
-                merge(&read_script(pkg, id)?, &cards, name == PANEL)?
+                compose_overlay_script(&read_script(pkg, id)?, &cards, name == PANEL, panel_bundled)?
+            } else if let Some((_, ext_path)) = external {
+                let ext_pkg = Package::open(ext_path).map_err(error)?;
+                let ext_raw = read_script(&ext_pkg, id)?;
+                compose_overlay_script(&ext_raw, &cards, name == PANEL, panel_bundled)
+                    .unwrap_or(default_bytes)
             } else {
-                read_script(&Package::open(path).map_err(error)?, id)?
+                default_bytes
             };
             output.push(OverlayEntry::new(id, bytes));
         }
@@ -331,9 +472,101 @@ pub(crate) fn install(
             rows.push(json!({"name":PRIORITY,"candidate":candidate,"directory":directory,"sha256":hash,"previousSha256":previous}));
         }
     }
+
+    // SimCityData/Locale/<lang>/*.package registers at priority 0 (> -1000 for SimCityData).
+    // When a localization pack in Locale/<lang> overrides 0x696447ea or 0x7ccc548c, emit a
+    // matching priority-0 overlay inside that locale directory preserving localized strings.
+    for (tag, locale_dir) in locale_dirs {
+        let mut locale_packages = Vec::new();
+        for entry in fs::read_dir(&locale_dir).map_err(error)? {
+            let path = entry.map_err(error)?.path();
+            let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if !lower.ends_with(".package")
+                || lower == priority_lower
+                || lower == "preload.package"
+            {
+                continue;
+            }
+            check_file(&path)?;
+            if path.is_file() {
+                locale_packages.push((lower, name.to_owned(), path));
+            }
+        }
+        locale_packages.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut loc_launcher: Option<Vec<u8>> = None;
+        let mut loc_panel: Option<Vec<u8>> = None;
+        for (lower, orig_name, path) in &locale_packages {
+            let Ok(pkg) = Package::open(path) else {
+                continue;
+            };
+            if loc_launcher.is_none() && pkg.entry(script_id(0x696447ea)).is_some() {
+                if *lower < priority_lower {
+                    return Err(format!("shadowed_map_ui_provider: Locale/{tag}/{orig_name}"));
+                }
+                loc_launcher = Some(read_script(&pkg, script_id(0x696447ea))?);
+            }
+            if loc_panel.is_none() && pkg.entry(script_id(0x7ccc548c)).is_some() {
+                if *lower < priority_lower {
+                    return Err(format!("shadowed_map_ui_provider: Locale/{tag}/{orig_name}"));
+                }
+                loc_panel = Some(read_script(&pkg, script_id(0x7ccc548c))?);
+            }
+        }
+        let locale_target = locale_dir.join(PRIORITY);
+        check_file(&locale_target)?;
+        let existing_locale_pkg = if locale_target.is_file() {
+            Some(Package::open(&locale_target).map_err(error)?)
+        } else {
+            None
+        };
+        if loc_launcher.is_none() && loc_panel.is_none() && existing_locale_pkg.is_none() {
+            continue;
+        }
+        let mut locale_output = Vec::new();
+        for (name, instance, winner) in [
+            (LAUNCHER, 0x696447ea, loc_launcher),
+            (PANEL, 0x7ccc548c, loc_panel),
+        ] {
+            let id = script_id(instance);
+            if let Some(raw) = winner {
+                let fallback = resolved_script(rows, name, instance)?;
+                let bytes = compose_overlay_script(&raw, &cards, name == PANEL, panel_bundled)
+                    .unwrap_or(fallback);
+                locale_output.push(OverlayEntry::new(id, bytes));
+            } else if existing_locale_pkg
+                .as_ref()
+                .is_some_and(|pkg| pkg.entry(id).is_some())
+            {
+                locale_output.push(OverlayEntry::new(id, resolved_script(rows, name, instance)?));
+            }
+        }
+        if locale_output.is_empty() {
+            continue;
+        }
+        let bytes = dbpf::write_uncompressed_overlay(&locale_output).map_err(error)?;
+        let previous = if locale_target.is_file() {
+            Some(digest(&fs::read(&locale_target).map_err(error)?))
+        } else {
+            None
+        };
+        let hash = digest(&bytes);
+        if previous.as_ref() != Some(&hash) {
+            let candidate = staging.join(format!("locale-{tag}-{PRIORITY}"));
+            fs::write(&candidate, bytes).map_err(error)?;
+            rows.push(json!({"name":PRIORITY,"candidate":candidate,"directory":locale_dir,"sha256":hash,"previousSha256":previous}));
+        }
+    }
+
     for row in rows {
+        let row_dir = row["directory"]
+            .as_str()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| directory.to_path_buf());
         plan.backups.push(backup(
-            directory.join(row["name"].as_str().ok_or("Missing UI name")?),
+            row_dir.join(row["name"].as_str().ok_or("Missing UI name")?),
             row["previousSha256"].as_str(),
             row["sha256"].as_str().ok_or("Missing UI hash")?,
         )?);

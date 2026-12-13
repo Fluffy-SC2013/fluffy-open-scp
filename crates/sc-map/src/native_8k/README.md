@@ -1,6 +1,6 @@
 # Native 8K build processor
 
-Contract `openscp.native-8k/2026-12-13-r10`
+Contract `openscp.native-8k/2026-12-13-r11`
 
 Saved editor projects, untouched material drafts and legacy generated
 noise/grayscale graphs with one 8192 × 8192 city run through
@@ -25,14 +25,25 @@ archive members with target `none` for generic routing. The native 8K installer
 capability >=1.0.0 and <2.0.0 binds the verified pair to `SimCity/d3d9.dll` and
 `SimCity/OpenSCP-map-runtime.ini` relative to the selected installation root.
 The shared SDK validates these bindings at publication and installation.
-Dawn can review new contract and digest pairs with capability 1.0.0. Hosts without review support need a built-in R10 pin.
+Dawn can review new contract and digest pairs with capability 1.0.0. Hosts without review support need a built-in R11 pin.
 Each archive declares one environment. At launch the runtime discovers every installed content-addressed OpenSCP package matching the 1024-square city height field contract.
 
 The x86 runtime built from `probes/runtime/native_map_runtime` has SHA-256
-`ea090f31941a04239deb98ce36c38e0233de0082a0107ad361d375e8676508d5`.
+`266b7278565a0f46116baecd7647e2b163034d37b8863e86c056aa0b25d46880`.
 It requests 1024-square height and normal targets while retaining 512-square
 physics and control grids. Road appearance improved in the Lanzhou playtest.
 Longer gameplay evaluation is ongoing. Earlier trials below are historical.
+
+## R11 startup diagnostics and offline installation resilience
+
+When `OpenSCP-map-runtime.ini` is present alongside `d3d9.dll` and the host
+module is `SimCity.exe` or a renamed x86 SimCity game executable containing
+the `SimCity_App.package` module marker, the runtime writes a bounded startup
+status receipt `SimCity/OpenSCP-map-runtime.status.json` recording the PE
+timestamp, image size, named anchor or zoning-method failure reason, and hook
+transaction verdict without exposing host filesystem paths. Thread suspension
+skips short-lived threads that exit during snapshot enumeration and retries
+deferred hook installation across subsequent factory calls.
 
 ## R10 Direct3D compatibility
 
