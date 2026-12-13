@@ -9,6 +9,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+sc-map = { path = "../crates/sc-map" }
+scmod = "=0.2.2"
 dbpf = { path = "../crates/dbpf" }
 rw4 = { path = "../crates/rw4" }
 sc-properties = { path = "../crates/sc-properties" }
@@ -1311,3 +1313,7 @@ path = "map/map_contract_probe.rs"
 [[example]]
 name = "light_align_probe"
 path = "map/light_align_probe.rs"
+
+[[example]]
+name = "scmod-map-check"
+path = "runtime/scmod_map_check.rs"
