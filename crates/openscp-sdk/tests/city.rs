@@ -292,3 +292,62 @@ fn las_vegas_static_model_coverage() {
         );
     }
 }
+
+#[cfg(feature = "restoration")]
+#[test]
+#[ignore = "requires OPENSCP_FEED_TEST_DIR pointing at a fresh scratch directory"]
+fn saved_city_feed_retries_partial_files_and_rotations() {
+    use openscp_sdk::restoration::{Overview, feed::SavedCityFeed};
+    use std::fs;
+    let dir = std::path::PathBuf::from(std::env::var_os("OPENSCP_FEED_TEST_DIR").unwrap());
+    fs::create_dir(&dir).unwrap();
+    let mut feed = SavedCityFeed::new(&dir).unwrap();
+    let render = |city: &City| {
+        Ok(Overview {
+            batches: vec![],
+            unresolved: vec![],
+            points: city.units.iter().map(|u| u.state.position).collect(),
+            lines: vec![],
+            terrain: vec![],
+            indices: vec![],
+        })
+    };
+    assert!(feed.poll(render).unwrap().is_none());
+    let initial = dir.join("state_file_1234_100.egb");
+    fs::write(&initial, data()).unwrap();
+    assert_eq!(feed.poll(render).unwrap().unwrap().header.ticks, 1234);
+    assert!(
+        feed.poll(|_| panic!("unchanged snapshot rebuilt"))
+            .unwrap()
+            .is_none()
+    );
+    let next = dir.join("state_file_1235_110.egb");
+    fs::write(&next, b"partial").unwrap();
+    assert!(feed.poll(render).is_err());
+    let mut bytes = data();
+    bytes[24..28].copy_from_slice(&1235u32.to_be_bytes());
+    fs::write(&next, &bytes).unwrap();
+    assert!(
+        feed.poll(|_| Err(openscp_sdk::visual::city::Error::Terrain))
+            .is_err()
+    );
+    assert_eq!(feed.poll(render).unwrap().unwrap().header.ticks, 1235);
+    let third = dir.join("state_file_1236_120.egb");
+    bytes[24..28].copy_from_slice(&1236u32.to_be_bytes());
+    fs::write(&third, &bytes).unwrap();
+    let fourth = dir.join("state_file_1237_130.egb");
+    assert!(
+        feed.poll(|city| {
+            bytes[24..28].copy_from_slice(&1237u32.to_be_bytes());
+            fs::write(&fourth, &bytes).unwrap();
+            render(city)
+        })
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(feed.poll(render).unwrap().unwrap().header.ticks, 1237);
+    for file in [initial, next, third, fourth] {
+        fs::remove_file(file).unwrap()
+    }
+    fs::remove_dir(dir).unwrap();
+}

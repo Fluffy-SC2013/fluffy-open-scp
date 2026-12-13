@@ -1,5 +1,6 @@
 //! Offline reconstruction. Package order is supplied by the host.
 pub mod facade;
+pub mod feed;
 pub use crate::visual::city::City;
 use crate::{
     ResourceId,

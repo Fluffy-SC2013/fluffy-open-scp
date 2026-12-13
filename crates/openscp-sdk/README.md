@@ -465,3 +465,23 @@ cargo run --locked -p openscp-sdk --features native-render --example city_presen
 acquire_us、encode_submit_us 和 present_us 是 CPU 端调用耗时，不含重配置，也不代表
 画面实际显示时刻。按段分析，排除每段首帧和 configure=true 的样本。窗口默认不抢焦点。
 此示例不修改 SimCity 的渲染路径。
+
+### 自动保存跟随（Windows 原生预览）
+
+给 city_present 传入一个城市的存档目录，末尾加 --follow。目录只包含同一槽位的
+state_file_<ticks>_<epoch-ms>.egb 快照。以日志中的 environment、tick 核对目标城市。
+不要把多个城市的快照混放。
+
+```powershell
+cargo run --locked -p openscp-sdk --features native-render --example city_present -- vulkan SLOT_DIR MAP.package SimCityData 120 --follow
+```
+
+- `restoration::feed::SavedCityFeed` 按文件名中的保存时间和模拟 tick 选择最新快照，
+  校验文件大小、修改时间、存档结构和文件名 tick。首个有效快照确定 game_id 和
+  environment。不同身份或 tick 回退会被拒绝，主动回档后应重新启动跟随。
+- 示例复用启动时打开的 package 集合，每秒在后台检查一次。文件未写完或重建失败时保留
+  已显示的场景。完成重建后在渲染线程上传新网格，切换时更新 CSV 的 segment 和 tick。
+  上传失败时继续绘制旧场景，等待下一份新快照。超出几何预算的单位仍计入 unresolved。
+- 此模式只在游戏写出 EGB 后更新，不读取进程、不强制保存、不写回游戏目录。未同步
+  两次保存之间的车辆、游戏镜头或模拟步骤。后台预览每帧主动等待 100 ms 以降低负载，
+  跟随模式的帧间隔不应用作游戏帧率基准。--exercise 与 --follow 分开使用。

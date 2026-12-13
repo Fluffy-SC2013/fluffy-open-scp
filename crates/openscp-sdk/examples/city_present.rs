@@ -1,5 +1,8 @@
 //! Bounded native presentation benchmark. Never attaches to the game.
 #[cfg(windows)]
+#[path = "support/follow.rs"]
+mod follow;
+#[cfg(windows)]
 #[path = "support/display_windows.rs"]
 mod host;
 #[cfg(windows)]
@@ -23,12 +26,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::{Duration, Instant};
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let exercise = args.last().is_some_and(|s| s == "--exercise");
-    if exercise {
+    let follow = args.last().is_some_and(|s| s == "--follow");
+    if exercise || follow {
         args.pop();
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present dx12|vulkan CITY.egb MAP.package SimCityData SECONDS [--exercise]".into(),
+            "city_present dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -44,7 +48,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("vulkan") => Backends::VULKAN,
         _ => return Err("unknown API".into()),
     };
-    let (view, env, tick) = scene::load(egb, map, data)?;
+    let (mut view, env, mut tick, updates) = if follow {
+        let (initial, updates) = follow::start(egb, map, data)?;
+        (
+            initial.scene,
+            initial.header.environment,
+            u64::from(initial.header.ticks),
+            Some(updates),
+        )
+    } else {
+        let (view, env, tick) = scene::load(egb, map, data)?;
+        (view, env, tick, None)
+    };
     let window = window::Window::new()?;
     let gpu = Instance::new(desc);
     let surface = window.surface(&gpu)?;
@@ -79,7 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut resized = false;
     let mut resumed = false;
     println!(
-        "segment,elapsed_us,width,height,foreground,acquire_us,encode_submit_us,present_us,configure"
+        "segment,elapsed_us,width,height,foreground,acquire_us,encode_submit_us,present_us,configure,tick"
     );
     while start.elapsed() < Duration::from_secs(seconds) {
         if exercise && step < 3 && start.elapsed().as_secs() > u64::from(step) {
@@ -95,10 +110,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             snapshot = current;
             next = Instant::now() + Duration::from_millis(500);
         }
+        let mut replaced = false;
+        if let Some(rx) = &updates {
+            match rx.frames.try_recv() {
+                Ok(update) => {
+                    let next_tick = update.header.ticks;
+                    if update.scene.batches.is_empty() {
+                        eprintln!("tick={next_tick} rejected: no model batches");
+                    } else {
+                        match CityPass::upload(&device, presenter.format(), &update.scene) {
+                            Ok(upload) => {
+                                city = upload;
+                                view = update.scene;
+                                tick = u64::from(next_tick);
+                                replaced = true;
+                                change = true;
+                                eprintln!(
+                                    "snapshot tick={tick} saved_ms={} draws={} unresolved={}",
+                                    update.file.saved_unix_ms,
+                                    city.draw_count(),
+                                    view.unresolved.len()
+                                );
+                            }
+                            Err(e) => eprintln!("tick={next_tick} upload rejected: {e}"),
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Err("snapshot worker stopped".into());
+                }
+            }
+        }
         if change {
             segment += 1;
             eprintln!("segment={segment} size={client:?} route={snapshot:?}");
-            if client != size {
+            if client != size || replaced {
                 scene::fit(&view, &city, &queue, client);
             }
             size = client;
@@ -109,7 +156,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 resized |= step == 1 && t.reconfigured;
                 resumed |= step == 3 && suspended && t.reconfigured;
                 println!(
-                    "{segment},{},{},{},{},{},{},{},{}",
+                    "{segment},{},{},{},{},{},{},{},{},{tick}",
                     start.elapsed().as_micros(),
                     size[0],
                     size[1],
@@ -119,6 +166,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     t.present.as_micros(),
                     t.reconfigured
                 );
+                if follow && !snapshot.foreground {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
             }
             Ok(Frame::Skipped(reason)) => {
                 suspended |= step == 2
