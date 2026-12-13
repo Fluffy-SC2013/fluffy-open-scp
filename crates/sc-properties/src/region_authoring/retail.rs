@@ -642,43 +642,125 @@ fn ui_entries(
     Ok(entries)
 }
 
-fn single_city_trade_ui(mut source: String) -> Result<String, String> {
-    // Same failure points as the retail EdgeWaterBay r3 replay. The new
-    // template has no external trade routes and one city to initialize.
-    let scoped = format!(
-        "b.mRegionData.mRegionTypeName===\"{TEMPLATE}\"&&Object.keys(b.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,{SITE})"
-    );
-    let init = "if(0===b.mRegionData.mTotals.tradeUnits){for(var g in this.mRegionData.mBoxes)";
-    let edge = "var q=f[o];b.mRegionData.mCityTradeData[g].connections[q.toCity]=";
-    for (marker, replacement) in [
-        (
-            init,
-            format!(
-                "if({scoped}&&!b.mRegionData.mCityTradeData[{SITE}])b.mRegionData.mCityTradeData[{SITE}]={{connections:{{}}}};{init}"
-            ),
-        ),
-        (
-            edge,
-            format!(
-                "var q=f[o];if({scoped}&&!Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,q.toCity))continue;b.mRegionData.mCityTradeData[g].connections[q.toCity]="
-            ),
-        ),
-    ] {
-        if source.matches(marker).count() != 1 {
-            return Err("Retail single-city trade callback anchor is ambiguous".into());
-        }
-        source = source.replacen(marker, &replacement, 1);
-    }
-    Ok(source)
+fn is_js_ident(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || matches!(first, b'_' | b'$'))
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+}
+
+fn single_city_trade_ui(source: String) -> Result<String, String> {
+    single_city_trade_ui_for_template(source, TEMPLATE)
 }
 
 /// Reuse the proven single-city trade callbacks for an independent template.
-/// The existing recipe's byte output and original path remain unchanged.
-pub fn single_city_trade_ui_for_template(source:String,template:&str)->Result<String,String>{
-    if !template.bytes().all(|b|b.is_ascii_alphanumeric()) {return Err("mapEditor.runtimeUiInvalid".into());}
-    let patched=single_city_trade_ui(source)?;
-    Ok(patched.replace(&format!("b.mRegionData.mRegionTypeName===\"{TEMPLATE}\""),
-        &format!("b.mRegionData.mRegionTypeName===\"{template}\"")))
+/// The existing recipe's byte output on stock 10.3 remains unchanged while
+/// Closure-reminified offline/localized scripts bind their local variable names.
+pub fn single_city_trade_ui_for_template(
+    mut source: String,
+    template: &str,
+) -> Result<String, String> {
+    if !template.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("mapEditor.runtimeUiInvalid".into());
+    }
+    let mid_init = ".mRegionData.mTotals.tradeUnits){for(var ";
+    let pre_init = "if(0===";
+    let suf_init = " in this.mRegionData.mBoxes)";
+    let mut init_hits = Vec::new();
+    let mut search = 0usize;
+    while let Some(rel) = source[search..].find(mid_init) {
+        let mid_pos = search + rel;
+        search = mid_pos + mid_init.len();
+        let Some(if_pos) = source[..mid_pos].rfind(pre_init) else {
+            continue;
+        };
+        let ctx = &source[if_pos + pre_init.len()..mid_pos];
+        if !is_js_ident(ctx) {
+            continue;
+        }
+        let Some(in_rel) = source[search..].find(suf_init) else {
+            continue;
+        } ;
+        let box_var = &source[search..search + in_rel];
+        if !is_js_ident(box_var) {
+            continue;
+        }
+        init_hits.push((if_pos..search + in_rel + suf_init.len(), ctx.to_owned()));
+    }
+    if init_hits.len() != 1 {
+        return Err("Retail single-city trade callback anchor is ambiguous".into());
+    }
+    let (init_range, ctx) = init_hits.pop().unwrap();
+    let scoped = format!(
+        "{ctx}.mRegionData.mRegionTypeName===\"{template}\"&&Object.keys({ctx}.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call({ctx}.mRegionData.mBoxes,{SITE})"
+    );
+    let init_orig = source[init_range.clone()].to_owned();
+    source.replace_range(
+        init_range,
+        &format!(
+            "if({scoped}&&!{ctx}.mRegionData.mCityTradeData[{SITE}]){ctx}.mRegionData.mCityTradeData[{SITE}]={{connections:{{}}}};{init_orig}"
+        ),
+    );
+
+    let mid_edge = format!(";{ctx}.mRegionData.mCityTradeData[");
+    let conn = "].connections[";
+    let suf_edge = ".toCity]=";
+    let mut edge_hits = Vec::new();
+    search = 0;
+    while let Some(rel) = source[search..].find(&mid_edge) {
+        let mid_pos = search + rel;
+        let after_mid = mid_pos + mid_edge.len();
+        search = after_mid;
+        let Some(conn_rel) = source[after_mid..].find(conn) else {
+            continue;
+        };
+        let box_var = &source[after_mid..after_mid + conn_rel];
+        if !is_js_ident(box_var) {
+            continue;
+        }
+        let after_conn = after_mid + conn_rel + conn.len();
+        let Some(suf_rel) = source[after_conn..].find(suf_edge) else {
+            continue;
+        };
+        let item = &source[after_conn..after_conn + suf_rel];
+        if !is_js_ident(item) {
+            continue;
+        }
+        let decl_prefix = format!("var {item}=");
+        let Some(var_pos) = source[..mid_pos].rfind(&decl_prefix) else {
+            continue;
+        };
+        let rhs = &source[var_pos + decl_prefix.len()..mid_pos];
+        let Some((arr, idx_bracket)) = rhs.split_once('[') else {
+            continue;
+        };
+        let Some(idx) = idx_bracket.strip_suffix(']') else {
+            continue;
+        };
+        if !is_js_ident(arr) || !is_js_ident(idx) {
+            continue;
+        }
+        edge_hits.push((
+            var_pos..after_conn + suf_rel + suf_edge.len(),
+            item.to_owned(),
+            arr.to_owned(),
+            idx.to_owned(),
+            box_var.to_owned(),
+        ));
+    }
+    if edge_hits.len() != 1 {
+        return Err("Retail single-city trade callback anchor is ambiguous".into());
+    }
+    let (edge_range, item, arr, idx, box_var) = edge_hits.pop().unwrap();
+    source.replace_range(
+        edge_range,
+        &format!(
+            "var {item}={arr}[{idx}];if({scoped}&&!Object.prototype.hasOwnProperty.call({ctx}.mRegionData.mBoxes,{item}.toCity))continue;{ctx}.mRegionData.mCityTradeData[{box_var}].connections[{item}.toCity]="
+        ),
+    );
+    Ok(source)
 }
 
 /// Build an offline candidate. Requires an 8192 m-capable city runtime for first claim.
