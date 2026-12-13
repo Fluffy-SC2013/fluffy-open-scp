@@ -27,6 +27,7 @@ it("lists and reveals SCMOD releases using their actual artifact paths", async (
         modifiedMs: Date.now(),
         format: "scmod",
       },
+      { name: "map-runtime.exe", relativePath: ".build/runtime/map-runtime.exe", buildHash: "runtime", size: 5678, modifiedMs: Date.now(), format: "exe" },
     ],
   });
   vi.spyOn(tauriApi.workspace, "codeReadText").mockRejectedValue(
@@ -55,6 +56,10 @@ it("lists and reveals SCMOD releases using their actual artifact paths", async (
   try {
     await flushPromises();
     expect(wrapper.get(".release-list").text()).toContain("SCMOD archive");
+    expect(wrapper.get(".release-list").text()).toContain("Game executable");
+    i18n.global.locale.value = "zh-CN";
+    await flushPromises();
+    expect(wrapper.get(".release-list").text()).toContain("游戏运行程序");
     await wrapper.get("button.release-package").trigger("click");
     expect(tauriApi.workspace.codeOpenInExplorer).toHaveBeenCalledWith(
       "map-test",

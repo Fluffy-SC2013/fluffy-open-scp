@@ -23,16 +23,21 @@ pub fn level_near_flat(h: &mut [u16], side: usize, side_meters: f64, sea: f64, r
         let mut gentle = true;
         for distance in [radius, radius.saturating_mul(2)] {
             for (dx, dy) in [(1isize,0isize),(0,1),(1,1),(1,-1)] {
+                let step = if dx != 0 && dy != 0 {
+                    ((distance as f64) * std::f64::consts::FRAC_1_SQRT_2).round().max(1.0) as isize
+                } else {
+                    distance as isize
+                };
                 let sample = |sign: isize| {
-                    let xx = (x as isize + dx * distance as isize * sign).clamp(0,side as isize-1) as usize;
-                    let yy = (y as isize + dy * distance as isize * sign).clamp(0,side as isize-1) as usize;
+                    let xx = (x as isize + dx * step * sign).clamp(0,side as isize-1) as usize;
+                    let yy = (y as isize + dy * step * sign).clamp(0,side as isize-1) as usize;
                     (f64::from(original[yy*side+xx]), xx, yy)
                 };
                 let (a, ax, ay) = sample(-1); let (b, bx, by) = sample(1);
                 let span = (((bx as f64-ax as f64).powi(2)+(by as f64-ay as f64).powi(2)).sqrt()*cell).max(cell);
                 if (b-a).abs()/raw_per_meter/span > 0.03 { gentle=false; break; }
                 // Also reject symmetric peaks/valleys hidden by a zero net grade.
-                let reach = distance as f64*cell*(if dx!=0 && dy!=0 {2f64.sqrt()} else {1.});
+                let reach = (step as f64*cell*(if dx!=0 && dy!=0 {2f64.sqrt()} else {1.})).max(cell);
                 if (a-z).abs().max((b-z).abs())/raw_per_meter/reach > 0.06 { gentle=false; break; }
             }
             if !gentle { break; }
@@ -45,15 +50,37 @@ pub fn level_near_flat(h: &mut [u16], side: usize, side_meters: f64, sea: f64, r
     let mut core=vec![false;h.len()];
     let mut visited=vec![false;h.len()];
     let mut member=vec![false;h.len()];
-    let mut depth=vec![u16::MAX;h.len()];
     let mut queue=VecDeque::new();
     let minimum_area = (4096. / (cell*cell)).ceil().max(16.) as usize;
-    for seed in 0..h.len() {
-        if !eligible[seed] || visited[seed] {continue;}
+
+    // Order eligible seed candidates from flattest local interior outward so platforms
+    // nucleate at true terrace/basin cores rather than arbitrary southern scan-order rims.
+    let mut seeds: Vec<(u16, usize)> = (0..h.len())
+        .filter(|&i| eligible[i])
+        .map(|i| {
+            let c = original[i];
+            let spread = neighbors(i, side)
+                .into_iter()
+                .flatten()
+                .map(|n| original[n].abs_diff(c))
+                .max()
+                .unwrap_or(0);
+            (spread, i)
+        })
+        .collect();
+    seeds.sort_unstable();
+
+    let feather_f = f64::from(feather);
+    for &(_, seed) in &seeds {
+        if visited[seed] {continue;}
         visited[seed]=true; queue.push_back(seed);
         let mut region=Vec::new();
+        let (mut x0, mut x1, mut y0, mut y1) = (seed % side, seed % side, seed / side, seed / side);
         while let Some(i)=queue.pop_front() {
             region.push(i);member[i]=true;
+            let (rx, ry) = (i % side, i / side);
+            x0 = x0.min(rx); x1 = x1.max(rx);
+            y0 = y0.min(ry); y1 = y1.max(ry);
             for n in neighbors(i,side).into_iter().flatten() {
                 if !visited[n] && eligible[n] && (i32::from(original[n])-i32::from(original[seed])).abs()<=band {
                     visited[n]=true;queue.push_back(n);
@@ -63,29 +90,66 @@ pub fn level_near_flat(h: &mut [u16], side: usize, side_meters: f64, sea: f64, r
         if region.len() >= minimum_area {
             let mut values:Vec<_>=region.iter().map(|&i|original[i]).collect();
             let mid=values.len()/2;values.select_nth_unstable(mid);let target=f64::from(values[mid]);
-            for &i in &region {
-                if neighbors(i,side).into_iter().flatten().any(|n|!member[n]) {
-                    depth[i]=0;queue.push_back(i);
+            // Local padded bounding-box Euclidean distance transform from `!member` cells
+            // eliminates 45-degree Manhattan BFS diamond rims while staying O(|bbox|).
+            let pad = (feather as usize) + 2;
+            let bx0 = x0.saturating_sub(pad);
+            let by0 = y0.saturating_sub(pad);
+            let bx1 = (x1 + pad).min(side - 1);
+            let by1 = (y1 + pad).min(side - 1);
+            let bw = bx1 - bx0 + 1;
+            let bh = by1 - by0 + 1;
+            let sub_side = bw.max(bh);
+            let mut outside = vec![true; sub_side * sub_side];
+            for sy in 0..bh {
+                let gy = by0 + sy;
+                if gy == 0 || gy + 1 == side {
+                    // Treat map outer frame inside the region as deep interior unless non-member borders it.
+                }
+                for sx in 0..bw {
+                    let gx = bx0 + sx;
+                    if member[gy * side + gx] {
+                        outside[sy * sub_side + sx] = false;
+                    }
                 }
             }
-            while let Some(i)=queue.pop_front() {
-                if depth[i]>=feather {continue;}
-                for n in neighbors(i,side).into_iter().flatten() {
-                    if member[n] && depth[n]>depth[i]+1 {depth[n]=depth[i]+1;queue.push_back(n);}
+            // Mirror member status across map borders so plateaus touching the map edge stay flat to the edge.
+            for sy in 0..sub_side {
+                let gy = (by0 + sy).min(side - 1);
+                for sx in 0..sub_side {
+                    let gx = (bx0 + sx).min(side - 1);
+                    outside[sy * sub_side + sx] = !member[gy * side + gx];
                 }
             }
+            let dist = if outside.iter().any(|&b| b) {
+                crate::plains::euclidean_distance_cells(&outside, sub_side)
+            } else {
+                vec![feather_f + 1.0; sub_side * sub_side]
+            };
             for &i in &region {
-                let t=(f64::from(depth[i])/f64::from(feather)).min(1.);
-                let weight=t*t*t*(t*(t*6.-15.)+10.);
-                core[i]=depth[i]>=feather;
-                h[i]=(f64::from(original[i])+(target-f64::from(original[i]))*weight).round() as u16;
+                let (gx, gy) = (i % side, i / side);
+                let d = (dist[(gy - by0) * sub_side + (gx - bx0)] - 1.0).max(0.0);
+                let t = (d / feather_f).min(1.0);
+                let weight = t * t * t * (t * (t * 6. - 15.) + 10.);
+                core[i] = d >= feather_f;
+                h[i] = (f64::from(original[i]) + (target - f64::from(original[i])) * weight).round() as u16;
             }
         }
-        for i in region {member[i]=false;depth[i]=u16::MAX;}
+        for i in region {member[i]=false;}
     }
-    // Relax plateau rims over neighboring gentle land. Hard masks and water
-    // remain Dirichlet boundaries; a constant platform interior stays constant.
-    let mut work:Vec<f64>=h.iter().map(|&v|f64::from(v)).collect();
+    // Pre-smooth transition bands via wide separable B-spline before fine Jacobi + slope projection
+    // so large 16K/32K transition aprons relax smoothly without crease rings.
+    let mut smooth_apron: Vec<f32> = h.iter().map(|&v| f32::from(v)).collect();
+    crate::plains::box_cascade_square(&mut smooth_apron, side, (radius / 2).clamp(2, 12), 3);
+    let mut work: Vec<f64> = (0..h.len())
+        .map(|i| {
+            if eligible[i] && !core[i] {
+                0.5 * f64::from(h[i]) + 0.5 * f64::from(smooth_apron[i])
+            } else {
+                f64::from(h[i])
+            }
+        })
+        .collect();
     let mut next=work.clone();
     for _ in 0..48 {
         for y in 1..side-1 {for x in 1..side-1 {
@@ -145,5 +209,26 @@ mod tests {
         let mut sea=vec![encode(-871.);n*n];let original=sea.clone();
         super::level_near_flat(&mut sea,n,1024.,-870.,raw);assert_eq!(sea,original);
         let mut invalid=vec![42;9];super::level_near_flat(&mut invalid,3,f64::NAN,-870.,raw);assert_eq!(invalid,vec![42;9]);
+    }
+
+    #[test]
+    fn circular_basin_levels_with_isotropic_euclidean_rim_instead_of_manhattan_diamond() {
+        let n = 128usize;
+        let raw = 65535.0 / 2048.0;
+        let encode = |z: f64| ((z + 1024.0) * raw).round() as u16;
+        let mut h = vec![0u16; n * n];
+        for y in 0..n {
+            for x in 0..n {
+                let r = ((x as f64 - 64.0).hypot(y as f64 - 64.0) * 8.0 - 360.0).max(0.0);
+                let ripple = ((x as f64 * 0.35).sin() + (y as f64 * 0.31).cos()) * 0.4;
+                let z = if r == 0.0 { -800.0 + ripple } else { -800.0 + r * 0.35 };
+                h[y * n + x] = encode(z);
+            }
+        }
+        super::level_near_flat(&mut h, n, 1024.0, -870.0, raw);
+        let center = h[64 * n + 64];
+        // Both axis and 45-degree diagonal points at equal Euclidean radius (144 m = 18 cells) sit inside the flat core.
+        assert_eq!(h[64 * n + (64 + 18)], center);
+        assert_eq!(h[(64 + 13) * n + (64 + 13)], center);
     }
 }

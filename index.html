@@ -6,91 +6,59 @@
     <meta name="theme-color" content="#0878FE" />
     <style>
       html { background: var(--background, #0c152a); }
-      /* First paint matches the native window and default dark theme. */
       #app-startup {
         position: fixed;
         inset: 0;
-        z-index: 200;
+        z-index: 2147483646;
+        display: grid;
+        place-items: center;
+        background: #0c152a;
+        color: #f4f6fb;
+        transition: opacity 200ms ease-out;
+      }
+      #app-startup .wordmark {
         display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 20px;
-        background: var(--background, #0c152a);
-        color: var(--foreground, #edf3f7);
-        font-family: var(--font-sans, Inter, system-ui, sans-serif);
-        transition:
-          opacity 200ms ease-out,
-          visibility 200ms;
+        gap: 0.025em;
+        font: 700 clamp(48px, 8.4vw, 180px)/1 "Segoe UI", system-ui, sans-serif;
       }
-      #app-startup strong {
-        font-size: 20px;
-        font-weight: 600;
-        letter-spacing: -0.03em;
+      #app-startup .wordmark span {
+        animation: letter-rise 460ms cubic-bezier(.22, .68, .34, 1) both;
+        animation-delay: calc(var(--i) * 72ms - 50ms);
       }
-      #startup-label {
-        color: var(--muted-foreground, #9caabc);
-        font-size: 12px;
+      @keyframes letter-rise {
+        from { opacity: 0; transform: translateY(.24em); }
+        to { opacity: 1; transform: translateY(0); }
       }
-      html:not([lang="en-US"]) #startup-label [lang="en-US"],
-      html[lang="en-US"] #startup-label [lang="zh-CN"] {
-        display: none;
-      }
-      .startup-progress {
-        width: 144px;
-        height: 3px;
-        border-radius: 999px;
-        background: var(--border, #223349);
-        overflow: hidden;
-      }
-      .startup-progress span {
-        display: block;
-        width: 40%;
-        height: 100%;
-        border-radius: inherit;
-        background: var(--primary, #0878fe);
-        animation: startup-progress 1.3s ease-in-out infinite;
-      }
-      #app-startup.is-ready {
-        opacity: 0;
-        visibility: hidden;
-        pointer-events: none;
-      }
-      @keyframes startup-progress {
-        from {
-          transform: translateX(-100%);
-        }
-        to {
-          transform: translateX(350%);
-        }
-      }
+      #app-startup.is-ready { opacity: 0; pointer-events: none; }
+      #app-startup .failure { font: 16px system-ui, sans-serif; }
+      #app-startup:not(.is-failed) .failure,
+      #app-startup.is-failed .wordmark,
+      html:not([lang="en-US"]) #app-startup [lang="en-US"],
+      html[lang="en-US"] #app-startup [lang="zh-CN"] { display: none; }
       @media (prefers-reduced-motion: reduce) {
-        #app-startup {
-          transition: none;
-        }
-        .startup-progress span {
-          animation: none;
-          width: 100%;
-        }
+        #app-startup { transition: none; }
+        #app-startup .wordmark span { animation: none; }
       }
     </style>
     <title>OpenSCP</title>
   </head>
   <body>
-    <!-- Visible before the application module and lazy routes download. -->
     <div id="app-startup" role="status" aria-live="polite">
-      <img src="/src-tauri/icons/icon-128.png" width="64" height="64" alt="" />
-      <strong>OpenSCP</strong>
-      <div class="startup-progress" aria-hidden="true"><span></span></div>
-      <span id="startup-label"
-        ><span lang="zh-CN">正在加载…</span
-        ><span lang="en-US">Loading…</span></span
-      >
+      <div class="wordmark" role="img" aria-label="OPENSCP">
+        <span style="--i: 0">O</span>
+        <span style="--i: 1">P</span>
+        <span style="--i: 2">E</span>
+        <span style="--i: 3">N</span>
+        <span style="--i: 4">S</span>
+        <span style="--i: 5">C</span>
+        <span style="--i: 6">P</span>
+      </div>
+      <div class="failure">
+        <span lang="zh-CN">启动失败，请重新打开应用。</span>
+        <span lang="en-US">Startup failed. Please reopen the app.</span>
+      </div>
     </div>
     <div id="app"></div>
-    <script type="module">
-      // Keep the document load independent of the Vue module graph.
-      void import("/src/main.ts");
-    </script>
+    <script type="module" src="/src/startup.ts"></script>
   </body>
 </html>

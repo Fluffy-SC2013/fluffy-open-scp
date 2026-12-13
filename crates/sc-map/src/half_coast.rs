@@ -262,7 +262,7 @@ pub fn authored_region_highways_smooth(map:&[u8], routes:&[Route])->Result<Vec<u
 }
 
 fn highway_routes(routes:&[Route])->Vec<Route>{
-    routes.iter().filter(|r|crate::transport::is_highway_entry(r.entry_id)).map(|r|Route{entry_id:r.entry_id,vertices:r.vertices.clone()}).collect()
+    routes.iter().filter(|r|crate::interchange::regional(r.entry_id)).cloned().collect()
 }
 
 fn authored_region_highways_with_paths(map:&[u8], encoded:&[u8], expected:usize)->Result<Vec<u8>,String>{
@@ -386,4 +386,28 @@ pub fn with_shared_ui(
         resource.data = format!("{}{}{}", &text[..at], card, &text[stop..]).into_bytes();
     }
     Ok(built)
+}
+
+
+/// Only the saved 8K editor recipe calls this, before namespacing. The v17
+/// template predates offline play. Stock cities select the current script
+/// revision on creation, but an isolated script ID has no stock upgrade chain.
+pub fn bind_offline_city_rules(map: &[u8]) -> Result<Vec<u8>, String> {
+    bind_city_revision(map, crate::native_8k::SCRIPT_VERSION)
+}
+
+pub const CITY_SCRIPT: u32 = 0x622b9cd7;
+
+pub fn bind_city_revision(map: &[u8], revision: u32) -> Result<Vec<u8>, String> {
+    let mut rows = dbpf::memory::entries(map).map_err(|e|e.to_string())?;
+    let city = rows.iter_mut().find(|r|r.id==id(0x08068aed,0x77fa899e,0x031bdb87))
+        .ok_or("Missing authored city before script selection")?;
+    let mut state = unpack(&city.data)?;
+    let expected = [17u32,CITY_SCRIPT,257365692].map(u32::to_be_bytes).concat();
+    if !state.starts_with(&expected) {
+        return Err("Unrecognized new-city script binding".into());
+    }
+    state[8..12].copy_from_slice(&revision.to_be_bytes());
+    city.data = gzip(&state)?;
+    write_overlay(&rows)
 }

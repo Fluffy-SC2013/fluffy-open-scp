@@ -168,7 +168,7 @@ function confirmDelete() {
 
 <template>
   <div class="settings-page">
-    <FilterSourceConfiguration v-if="pictureFilter" :project="project.relPath" />
+    <ProjectDistributionSettings :project="project.relPath" />
     <article class="ui-card">
       <header class="ui-card-head">
         <div class="ui-card-title">
@@ -331,7 +331,7 @@ function confirmDelete() {
       </footer>
     </article>
 
-    <ProjectDistributionSettings :project="project.relPath" />
+    <FilterSourceConfiguration v-if="pictureFilter" :project="project.relPath" />
   </div>
 </template>
 

@@ -371,6 +371,8 @@ impl BuildQueueManager {
                     crate::map_resources::build(root, &job.schema, tx)
                 } else if crate::picture_filter::is_schema(&job.schema) {
                     crate::picture_filter::build(root, &job.schema, tx)
+                } else if crate::numeric_mod::is_schema(&job.schema) {
+                    crate::numeric_mod::build(root, &job.schema, tx)
                 } else if crate::city_camera::project::is_schema(&job.schema) {
                     crate::city_camera::project::build(root, &job.schema, tx)
                 } else if crate::road_asset::is_schema(&job.schema) {
@@ -386,7 +388,7 @@ impl BuildQueueManager {
                 let event = crate::asset_build_m1::events::started(stage, Json::Null);
                 let _ = progress.send(event.clone());
                 result.events.push(event);
-                match crate::distribution::finalize(root, &result) {
+                match crate::distribution::finalize_for_installation(root, &result, job.game_data.as_deref()) {
                     Ok(release) => {
                         let event = crate::asset_build_m1::events::finished(stage, serde_json::json!({"release":release}), crate::asset_build_m1::events::now_ms().saturating_sub(started));
                         let _ = progress.send(event.clone());
@@ -648,6 +650,32 @@ mod tests {
     }
 
     #[test]
+    fn numeric_projects_use_saved_assets_and_publish_or_preserve_failure_phase() {
+        use crate::numeric_mod::{self,tests::Fixture};
+        for mode in ["enabled","disabled","source-drift","bad-artwork"] {
+            let fixture=Fixture::new();fixture.saved_project();
+            let mut manifest:Json=serde_json::from_slice(&std::fs::read(fixture.0.join("package.json")).unwrap()).unwrap();
+            manifest["distribution"]=serde_json::json!({"scmod":if mode=="disabled"{"disabled"}else{"enabled"}});
+            if mode=="bad-artwork"{manifest["avatar"]=serde_json::json!("../missing.png");}
+            std::fs::write(fixture.0.join("package.json"),serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let raw=numeric_mod::project_schema(&fixture.0).unwrap().unwrap();assert_eq!(native_stage_count(&raw),1);
+            let manager=BuildQueueManager::new();let job=BuildJob::new(fixture.0.to_str().unwrap(),raw,None);let id=job.id.clone();manager.jobs.lock().unwrap().push(job);
+            if mode=="source-drift" {
+                let view=numeric_mod::read(&fixture.0).unwrap();
+                std::fs::write(fixture.0.join(view["assets"][0]["source"].as_str().unwrap()),b"changed").unwrap();
+            }
+            manager.run_job(&id);let jobs=manager.jobs.lock().unwrap();let job=jobs.iter().find(|job|job.id==id).unwrap();
+            let failed=mode=="source-drift"||mode=="bad-artwork";
+            assert_eq!(job.status,if failed{BuildJobStatus::Failed}else{BuildJobStatus::Finished});
+            if failed {
+                let phase=if mode=="source-drift"{"numeric::package"}else{"distribution::package"};
+                assert!(job.events.iter().any(|e|e.stage==phase&&matches!(e.kind,crate::asset_build_m1::events::StageEventKind::Failed)));assert!(job.error.is_some());
+            } else {assert_eq!(job.result.as_ref().unwrap()["scope"],"numeric_tuning");}
+            assert_eq!(fixture.0.join(".build/releases/latest.json").exists(),mode=="enabled");
+        }
+    }
+
+    #[test]
     fn saved_egb_actions_support_native_and_scmod_and_record_publication_failures() {
         use crate::mod_flow::{digest, dispatch};
         use serde_json::json;
@@ -781,6 +809,8 @@ fn native_stage_count(schema: &str) -> usize {
         crate::map_resources::STAGES
     } else if crate::picture_filter::is_schema(schema) {
         1
+    } else if crate::numeric_mod::is_schema(schema) {
+        1
     } else if crate::city_camera::project::is_schema(schema) {
         1
     } else if crate::road_asset::is_schema(schema) {
@@ -832,6 +862,11 @@ fn enqueue_project(
             .map_err(|e| crate::activity::CommandError::new("build_queue_enqueue_failed", e))?;
         return Ok(serde_json::json!({"jobId":job,"schema":"package.json","logic":null}));
     }
+    if let Some(raw) = crate::numeric_mod::project_schema(root_path)
+        .map_err(|error|crate::activity::CommandError::new("numeric_project_invalid",error))? {
+        let job=queue.enqueue(root,raw,label,None).map_err(|error|crate::activity::CommandError::new("build_queue_enqueue_failed",error))?;
+        return Ok(serde_json::json!({"jobId":job,"schema":crate::numeric_mod::SCHEMA_PATH,"logic":null}));
+    }
     if let Some(raw) = crate::picture_filter::project_schema(root_path)
         .map_err(|error|crate::activity::CommandError::new("filter_project_invalid",error))? {
         let job=queue.enqueue(root,raw,label,None).map_err(|error|crate::activity::CommandError::new("build_queue_enqueue_failed",error))?;
@@ -863,7 +898,9 @@ fn enqueue_project(
             .map_err(|error| crate::activity::CommandError::new("build_queue_enqueue_failed", error))?;
         return Ok(serde_json::json!({ "jobId": job, "schema": path, "logic": null }));
     }
-    let candidate = crate::asset_build_m1::schema_discovery::discover_or_adapt(root_path)
+    let candidate = crate::mod_flow::map_sources::with_installation(map_game_data.as_deref(), || {
+        crate::asset_build_m1::schema_discovery::discover_or_adapt(root_path)
+    })
         .map_err(|e| crate::activity::CommandError::new("asset_schema_missing", e))?;
     // 工作台逻辑图 → schema 语义覆盖（菜单/建筑信息/行为）。文档是权威输入：
     // 编译诊断在入队前 fail-closed，错误点名节点 id，不进入构建队列。
@@ -916,7 +953,7 @@ fn enqueue_project(
             crate::asset_build_m1::behavior_controlnet::verify_installation(&path).map_err(invalid)?;
         }
         Some(path)
-    } else { None };
+    } else { map_game_data };
     let job = queue
         .enqueue(root, composed, label, game_data)
         .map_err(|e| crate::activity::CommandError::new("build_queue_enqueue_failed", e))?;

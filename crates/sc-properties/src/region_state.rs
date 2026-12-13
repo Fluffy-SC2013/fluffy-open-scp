@@ -8,6 +8,7 @@ use std::io::Write;
 
 pub mod edit;
 pub mod authoring;
+pub mod highway_traffic;
 pub mod wind;
 
 #[derive(Debug, Serialize, serde::Deserialize)]
@@ -549,6 +550,14 @@ pub(crate) fn bootstrap_unit_record(bytes: &[u8], wanted: u32) -> Result<&[u8], 
         [range] => Ok(&bytes[range.clone()]),
         _ => Err(format!("Expected exactly one bootstrap unit {wanted:08X}")),
     }
+}
+
+pub fn observe_unit_ranges(
+    bytes: &[u8],
+    observe: impl FnMut(u32, std::ops::Range<usize>),
+) -> Result<(RegionState, usize), String> {
+    let (state, end) = read_state_observing_units(bytes, observe)?;
+    Ok((state, end.pos))
 }
 
 fn read_state_observing_units(

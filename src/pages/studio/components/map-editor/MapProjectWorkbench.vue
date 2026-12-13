@@ -14,16 +14,20 @@ import {
 import MapViewer3D from "@/components/map/MapViewer3D.vue";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FSelect from "@/components/ui/FSelect.vue";
+import FStartupLoading from "@/components/ui/FStartupLoading.vue";
 import MonacoEditor from "@/components/ui/MonacoEditor.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
 import AssetSourceTree from "../asset/AssetSourceTree.vue";
 import MapEditorSidebar from "./MapEditorSidebar.vue";
 import MapEditorInspector from "./MapEditorInspector.vue";
+import MapHighwayExits from "./MapHighwayExits.vue";
+import { exitPreviews, nearestFraction } from "./highwayExits";
 import MapPackageProjectForm from "./MapPackageProjectForm.vue";
 import { useMapProject } from "./useMapProject";
 import { useMapAppearance } from "./useMapAppearance";
 import {
   addCity,
+  landscapeDraft,
   appendRoute,
   clone,
   routeVertexHeight,
@@ -61,9 +65,11 @@ const appearance = useMapAppearance(
 );
 const selected = shallowRef("");
 const tab = shallowRef("tree");
-const configStart = shallowRef<"overview" | "generation">("overview");
+function startLandscape() {
+  if (draft.value) draft.value = landscapeDraft(draft.value);
+  openGeneration();
+}
 function openGeneration() {
-  configStart.value = "generation";
   file.value = "package.json";
 }
 const file = shallowRef<string | null>(null),
@@ -87,6 +93,34 @@ const brush = computed(() =>
 const route = computed(() =>
   draft.value?.routes.find((item) => `route:${item.id}` === selected.value),
 );
+const pickingExits = shallowRef(false);
+const lift = shallowRef(0);
+const drawingRoad = computed(() => route.value?.manualElevation && !pickingExits.value && !busy.value);
+watch([selected, () => route.value?.vertices.at(-1)], ([,last]) => {
+  lift.value = route.value?.manualElevation ? last?.[2] ?? 0 : 0;
+});
+function adjustLift(delta: number) {
+  lift.value = Math.min(120, Math.max(0, lift.value + delta));
+}
+function layRoad(start: [number, number, number], end: [number, number, number]) {
+  const current = route.value;
+  if (!current || !draft.value || !drawingRoad.value) return;
+  const vertices = [...current.vertices];
+  if (!vertices.length) vertices.push(start);
+  const last = vertices.at(-1)!;
+  if (Math.hypot(end[0]-last[0], end[1]-last[1]) >= 1) vertices.push(end);
+  if (vertices.length > 1024) return toast.warning(t("mapEditor.invalidRoute"));
+  draft.value = { ...draft.value, routes: draft.value.routes.map(r =>
+    r.id === current.id ? { ...r, vertices } : r) };
+}
+watch([selected, () => (route.value?.vertices.length ?? 0) >= 2], () => {
+  pickingExits.value = false;
+});
+const previewRoutes = computed(() => preview.value?.resolvedRouteSpans ?? preview.value?.resolvedRoutes ?? draft.value?.routes ?? []);
+const editorRoutes = computed(() => [
+  ...previewRoutes.value,
+  ...exitPreviews(previewRoutes.value, draft.value?.highwayExits ?? [], draft.value?.cities ?? []),
+]);
 const selectedCity = computed(() =>
   selected.value.startsWith("city:") ? selected.value.slice(5) : null,
 );
@@ -136,7 +170,7 @@ watch(brush, (value) => {
         ? 90
         : ["raise", "lower", "level"].includes(value)
           ? 64
-          : 32767;
+          : value === "flatten" ? 512 : 32767;
 });
 watch(
   () => props.project,
@@ -194,6 +228,7 @@ async function importHeight() {
   });
   if (typeof path === "string") {
     await editor.importHeight(path);
+    if (draft.value?.generation.mode === "grayscale") openGeneration();
     void tree.value?.refresh();
   }
 }
@@ -218,6 +253,7 @@ function newCity() {
   }
 }
 function newRoute(kind: RouteKind) {
+  if (kind === "shore") return;
   if (draft.value) {
     const next = clone(draft.value);
     const route = appendRoute(next, kind);
@@ -229,6 +265,7 @@ function removeSelection() {
   if (!draft.value) return;
   draft.value = {
     ...draft.value,
+    highwayExits: draft.value.highwayExits?.filter(e => `route:${e.routeId}`!==selected.value && `city:${e.cityUid}`!==selected.value),
     cities: draft.value.cities.filter(
       (city) => `city:${city.uid}` !== selected.value,
     ),
@@ -239,6 +276,22 @@ function removeSelection() {
   selected.value = "";
 }
 const STROKE_LIMIT = 16384;
+const terrainBrush = computed(() => {
+  const kind = brush.value;
+  if (
+    !draft.value ||
+    busy.value ||
+    draft.value.strokes.length >= STROKE_LIMIT ||
+    !(kind === "raise" || kind === "lower" || kind === "level" || kind === "flatten")
+  )
+    return;
+  return {
+    kind,
+    radius: radius.value,
+    strength: strength.value,
+    maximum: draft.value.generation.maxElevation,
+  };
+});
 /** The toast fires once per limit hit; saving commits the strokes and clears it. */
 let limitNoticeShown = false;
 /** One flatten operation per drag; a new area starts after a brush change or the reset action. */
@@ -260,6 +313,28 @@ function stamp(x: number, y: number) {
   )
     return;
   if (route.value) {
+    if (pickingExits.value && route.value.kind === "highway") {
+      const highway = route.value;
+      const vertices = previewRoutes.value.find(r => r.id === highway.id)?.vertices ?? highway.vertices;
+      const fraction = nearestFraction(vertices, x, y);
+      const city = [...draft.value.cities].sort((a, b) =>
+        Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y)
+      )[0];
+      if (fraction !== undefined && city) {
+        draft.value = {
+          ...draft.value,
+          highwayExits: [
+            ...(draft.value.highwayExits ?? []),
+            { routeId: highway.id, cityUid: city.uid, fraction, side: "left" },
+          ],
+        };
+      }
+      return;
+    }
+    if (route.value.manualElevation) {
+      if (drawingRoad.value) layRoad([x,y,lift.value], [x,y,lift.value]);
+      return;
+    }
     const z = routeVertexHeight(route.value.kind, draft.value.seaLevel);
     const next = {
       ...route.value,
@@ -285,40 +360,7 @@ function stamp(x: number, y: number) {
     return;
   }
   if (brush.value === "flatten") {
-    const last = draft.value.strokes.at(-1);
-    const previous = flattenArea?.at(-1);
-    // Keep the drag path compact; the builder unions overlapping stamps, so sub-metre
-    // sampling would only grow the document.
-    const spawned =
-      !previous ||
-      Math.hypot(x - previous[0], y - previous[1]) >=
-        Math.max(8, radius.value * 0.05);
-    if (flattenArea && last?.kind === "flatten" && spawned) {
-      flattenArea = [...flattenArea, [x, y]].slice(-4096) as [number, number][];
-      draft.value = {
-        ...draft.value,
-        strokes: [
-          ...draft.value.strokes.slice(0, -1),
-          { ...last, points: flattenArea },
-        ],
-      };
-    } else if (!flattenArea) {
-      flattenArea = [[x, y]];
-      draft.value = {
-        ...draft.value,
-        strokes: [
-          ...draft.value.strokes,
-          {
-            kind: "flatten",
-            x,
-            y,
-            radius: radius.value,
-            strength: strength.value,
-            points: flattenArea,
-          },
-        ],
-      };
-    }
+    stampMany([[x, y]]);
     return;
   }
   draft.value = {
@@ -336,7 +378,46 @@ function stamp(x: number, y: number) {
   };
 }
 function stampMany(points: [number, number][]) {
-  for (const [x, y] of points) stamp(x, y);
+  const d = draft.value,
+    kind = brush.value;
+  if (!d || !kind || busy.value || !points.length) return;
+  if (kind === "wind" || route.value) {
+    for (const [x, y] of points) stamp(x, y);
+    return;
+  }
+  if (kind === "flatten") {
+    if (d.strokes.length >= STROKE_LIMIT) {
+      if (!limitNoticeShown) toast.warning(t("mapEditor.brushLimit"));
+      limitNoticeShown = true;
+      return;
+    }
+    const last = d.strokes.at(-1);
+    const continuing = flattenArea && last?.kind === "flatten";
+    const area = continuing ? [...flattenArea!] : [];
+    for (const point of points) {
+      const previous = area.at(-1);
+      if (!previous || Math.hypot(point[0] - previous[0], point[1] - previous[1]) >= Math.max(8, radius.value * 0.05))
+        area.push(point);
+    }
+    flattenArea = area.slice(-4096);
+    const [x, y] = points[0]!;
+    const stroke = continuing ? last : { kind, x, y, radius: radius.value, strength: strength.value };
+    const strokes = continuing ? d.strokes.slice(0, -1) : d.strokes;
+    draft.value = { ...d, strokes: [...strokes, { ...stroke, points: flattenArea }] };
+    return;
+  }
+  const additions = points.slice(0, Math.max(0, STROKE_LIMIT - d.strokes.length)).map(([x, y]) => ({
+    kind,
+    x,
+    y,
+    radius: radius.value,
+    strength: strength.value,
+  }));
+  if (additions.length) draft.value = { ...d, strokes: [...d.strokes, ...additions] };
+  if (additions.length < points.length && !limitNoticeShown) {
+    limitNoticeShown = true;
+    toast.warning(t("mapEditor.brushLimit"));
+  }
 }
 function undo() {
   flattenArea = null;
@@ -344,6 +425,16 @@ function undo() {
     draft.value = { ...draft.value, strokes: draft.value.strokes.slice(0, -1) };
 }
 useEventListener(window, "keydown", (event) => {
+  if (drawingRoad.value && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      !(event.target instanceof Element && event.target.closest("input,textarea,select,[contenteditable]"))) {
+    const key = event.key.toLowerCase();
+    if (key === "m" || key === "n") {
+      event.preventDefault();
+      if (!event.repeat) adjustLift(key === "m" ? 6 : -6);
+      return;
+    }
+    if (key === "escape") selected.value = "";
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
     event.preventDefault();
     void save();
@@ -380,6 +471,7 @@ useEventListener(window, "beforeunload", (event) => {
           type="button"
           class="mapui-button"
           :disabled="busy || !draft"
+          v-if="file !== 'package.json' && draft?.generation.mode !== 'empty'"
           @click="importHeight"
         >
           {{ t("mapEditor.importHeight") }}</button
@@ -423,7 +515,6 @@ useEventListener(window, "beforeunload", (event) => {
           v-model="draft"
           v-model:recipe="recipe"
           v-model:metadata="metadata"
-          :initial-tab="configStart"
           :project="project"
           :manifest="state?.manifest ?? manifest"
           :busy="busy"
@@ -465,24 +556,27 @@ useEventListener(window, "beforeunload", (event) => {
               ><FIcon name="Map" :size="22" aria-label=""
             /></span>
             <h2>{{ t("mapEditor.emptyTitle") }}</h2>
-            <p class="mapui-hint">{{ t("mapEditor.emptyHint") }}</p>
+            <p class="mapui-hint">{{ t("mapGeneration.sourceHint") }}</p>
             <button
               type="button"
               class="mapui-button mapui-button-primary map-empty-action"
-              @click="openGeneration"
+              :disabled="busy"
+              @click="startLandscape"
             >
               <FIcon name="SlidersHorizontal" :size="14" aria-label="" />{{
-                t("mapEditor.openGeneration")
+                t("mapGeneration.landscape")
               }}
+            </button>
+            <button type="button" class="mapui-button" :disabled="busy" @click="importHeight">
+              {{ t("mapEditor.importHeight") }}
             </button>
           </div>
         </section>
         <section v-else-if="!draft" class="map-viewport" aria-busy="true">
-          <div class="preview-loading" role="status">
-            <span class="preview-status-chip">{{
-              t("mapEditor.loadingProject")
-            }}</span>
-          </div>
+          <FStartupLoading
+            class="preview-loading"
+            :label="t('mapEditor.loadingProject')"
+          />
         </section>
         <section v-else class="map-viewport" :aria-busy="previewBusy || busy">
           <MapViewer3D
@@ -494,12 +588,15 @@ useEventListener(window, "beforeunload", (event) => {
             :show-water="layers.water"
             :show-roads="layers.roads"
             :show-vegetation="layers.vegetation"
-            :editor-routes="preview?.resolvedRouteSpans ?? preview?.resolvedRoutes ?? draft?.routes"
+            :editor-routes="editorRoutes"
             :active-resource="activeResource"
             :resource-data="preview"
+            :terrain-brush="terrainBrush"
             :resource-brush-drag="!!brush && brush !== 'wind'"
             :terrain-editing="!!brush || !!route"
             :route-editing="!!route"
+            :road-tool="drawingRoad && route ? { id: route.id, last: route.vertices.at(-1), rail: route.kind === 'rail', lift } : undefined"
+            @lay-road="layRoad"
             :brush-radius="brush && brush !== 'wind' ? radius : 0"
             @select-plot="selected = `city:${$event}`"
             @terrain-point="stamp"
@@ -507,6 +604,11 @@ useEventListener(window, "beforeunload", (event) => {
           >
             <template #toolbar>
               <div class="preview-tools" role="group">
+                <template v-if="drawingRoad">
+                  <button type="button" class="preview-tools-action" :disabled="lift <= 0" @click="adjustLift(-6)">N −</button>
+                  <strong>{{ t("mapEditor.lift") }} +{{ lift }}</strong>
+                  <button type="button" class="preview-tools-action" :disabled="lift >= 120" @click="adjustLift(6)">M +</button>
+                </template>
                 <span class="preview-tools-label">{{
                   t("mapEditor.resourcePreview")
                 }}</span>
@@ -533,14 +635,11 @@ useEventListener(window, "beforeunload", (event) => {
               </div>
             </template>
           </MapViewer3D>
-          <div v-if="!preview && !error" class="preview-loading" role="status">
-            <span class="preview-status-chip">{{
-              t("mapEditor.previewBusy")
-            }}</span>
-          </div>
-          <div v-else-if="previewBusy" class="preview-status" role="status">
-            {{ t("mapEditor.previewBusy") }}
-          </div>
+          <FStartupLoading
+            v-if="!error && (!preview || previewBusy)"
+            class="preview-loading"
+            :label="t('mapEditor.previewBusy')"
+          />
           <footer>
             <span v-if="draft"
               >{{ draft.sideMeters / 1000 }} km · {{ draft.cities.length }}
@@ -580,7 +679,18 @@ useEventListener(window, "beforeunload", (event) => {
           @remove="removeSelection"
           @finish="selected = ''"
           @flatten-area="startFlattenArea"
-      /></template>
+        >
+          <template #exits>
+            <MapHighwayExits
+              v-if="route?.kind === 'highway' && route.vertices.length >= 2"
+              v-model="draft"
+              v-model:picking="pickingExits"
+              :route-id="route.id"
+              :disabled="busy || !draft.cities.length"
+            />
+          </template>
+        </MapEditorInspector>
+      </template>
     </SceneWorkbenchLayout>
   </section>
 </template>
@@ -756,29 +866,9 @@ useEventListener(window, "beforeunload", (event) => {
 .preview-loading {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
   pointer-events: none;
 }
-.preview-status-chip {
-  padding: var(--space-sm) var(--space-md);
-  font-size: var(--text-caption);
-  color: var(--muted-foreground);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-.preview-status {
-  position: absolute;
-  inset: 12px auto auto 12px;
-  padding: var(--space-sm) var(--space-md);
-  font-size: var(--text-caption);
-  color: var(--muted-foreground);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  pointer-events: none;
-}
+
 footer {
   display: flex;
   align-items: center;

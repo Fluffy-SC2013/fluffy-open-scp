@@ -1,0 +1,168 @@
+{
+  "date": "2026-12-07",
+  "mode": "read-only static candidate-field census",
+  "selection": "Official top-level SimCity_*/SimCityData* packages excluding audio and region terrain; highest numeric filename suffix per EcoGame script family. Community packages and Locale excluded. This is an explicit analysis set, not a reconstruction of game load order.",
+  "duplicateTgiPolicy": "last supplied package wins; package list preserves supplied order",
+  "propertyTgis": 25625,
+  "parsedPropertyTgis": 25625,
+  "candidateHashes": 45,
+  "countsAre": "direct property occurrences in selected resource payloads, not buildings or inherited effective values",
+  "observedRangesAre": "observations, not legal input ranges or verified runtime safety",
+  "files": [
+    {
+      "path": "SimCityData/SimCity_App.package",
+      "bytes": 318147426,
+      "sha256": "a290bc0d81faf75c8a04e852ce39c859ad8651b64b10b03d6d8186393c2b4066"
+    },
+    {
+      "path": "SimCityData/SimCity_DLC0.package",
+      "bytes": 93377937,
+      "sha256": "7bae9222763752a6cbd8a9c240eb72cf8bc17c2cc86821ca60cb6759c0ef36a1"
+    },
+    {
+      "path": "SimCityData/SimCity_Game.package",
+      "bytes": 297989039,
+      "sha256": "79a804494912d06b565b1ede1ce183586d5c2e3d1ac9668e3d176518341c59e2"
+    },
+    {
+      "path": "SimCityData/SimCity_Graphics.package",
+      "bytes": 246020633,
+      "sha256": "eab5bbbe08b8ef7d5f7e4b0538523a2364c2cd28ca73e9c77a4ce03768e84555"
+    },
+    {
+      "path": "SimCityData/SimCityDataEP1.package",
+      "bytes": 410113173,
+      "sha256": "1a556f499cc643e6d96a2cce8ff8492bc202e7e141c6b362ada7accd27ae758d"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/HeroesAndVillains-Scripts_277156632.package",
+      "bytes": 33978,
+      "sha256": "543974c588ac8860e927d4b7034188a4fba8365c222cccf898de344fb4432e2d"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/Sandbox-Scripts_287520926.package",
+      "bytes": 5676,
+      "sha256": "e8662abe6d2002e371c3029a0b78b9ddbaba329dfb876acb88027d90072e2573"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCity-Scripts_287520926.package",
+      "bytes": 2313451,
+      "sha256": "77ddced4a23a818673e44c19649732390d8771bc5a1434583032e5841baedd04"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCAirships-Scripts_277156632.package",
+      "bytes": 73129,
+      "sha256": "b2cb696f30922778b0486395d8070fe72d341d93be8f6d040b85d860344d89b5"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCAmusementClassic-Scripts_276985846.package",
+      "bytes": 1977,
+      "sha256": "d4c8fab5a94663a44e5ba31cb87c53aa7ae57a7aa98f29c8d351c090b861c1a0"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCAmusementThrill-Scripts_276985846.package",
+      "bytes": 1976,
+      "sha256": "d8ce5dab2b76261d943119f39949068a06d4bbb2d5b65c17ffb6e00eaa398d4c"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCAmusementWheels-Scripts_276985846.package",
+      "bytes": 2170,
+      "sha256": "80983d5c38f107454275587d256a93624458126adcacf30576945d9e9d08ee40"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCBerlin-Scripts_276985846.package",
+      "bytes": 4888,
+      "sha256": "051a157d4714e37fed746b0861b5391e7e82e879a42a2e12fbc3f185342aba71"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCCrest-Scripts_276985846.package",
+      "bytes": 3415,
+      "sha256": "d28e89eeaef61265f2e6764e583e448c08a4fecfca21791187015ed8d5be7f63"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCEP1-Scripts_287520926.package",
+      "bytes": 409297,
+      "sha256": "0a3f66804d9a99a626509b42c76d3c308a53f9fb2d84529f621a88bf85043ff9"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCLaunchArcology-Scripts_281459438.package",
+      "bytes": 16350,
+      "sha256": "640ec50f56f190859e3b78cb5c487fada3437d97befe6a3846cdb4473b98c027"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCLaunchMemorialPark-Scripts_276985846.package",
+      "bytes": 2075,
+      "sha256": "be98ec009fbb7c870f8f2ddf549003ed617ac5dddea9522a64ef1c06c3171cbf"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCLondon-Scripts_276985846.package",
+      "bytes": 6490,
+      "sha256": "5f6fb061fce3ee246bf7811c968d7a8a1699ab6a96096c288e80ae872b5295a9"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCMediaMarkt-Scripts_276985846.package",
+      "bytes": 2017,
+      "sha256": "ffbafdfbe260ac3497519582e94111157a355c35ac0177ecaf3ed22155b5080b"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCMetro-Scripts_276985846.package",
+      "bytes": 2013,
+      "sha256": "2f4f0c7e2184035883b9bc8935837790f5cbe86b84d348c6b4d96ffd99ec12bc"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCMicroMania-Scripts_276985846.package",
+      "bytes": 2021,
+      "sha256": "dd82f7559b7bec8ff7d9c3c328fe66dbbb41b0f09b0980faffe5d3f546a03721"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCNissan-Scripts_276985846.package",
+      "bytes": 7364,
+      "sha256": "1067b166430909f830dec53260c43b66494f6537845682036540d62618ab9b2b"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCParis-Scripts_276985846.package",
+      "bytes": 6108,
+      "sha256": "c9382187792f86602c26f517937c8d2b0f841badd4d57e4cad86d3742ae4b886"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCPlay-Scripts_276985846.package",
+      "bytes": 2033,
+      "sha256": "f882ec6591b33f4f638dfc217d1ee61e24adb94b65102f10e24c6f8c34c7e98a"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCProgressive-Scripts_277330354.package",
+      "bytes": 11123,
+      "sha256": "9b817e8804802f437673cd970f0e80456bbf90a2b02687e2239378a1ee875d47"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCRedCross-Scripts_276985846.package",
+      "bytes": 6909,
+      "sha256": "41e349123d6e4b9f22e3371cdd736c22d853e47515012b9259f5c2d23b6f84bf"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCRollerCoasterCrown-Scripts_277156632.package",
+      "bytes": 1628,
+      "sha256": "159940b9104a2872d8b56108aa7979748fa090216399ae6129db881fb5c7f166"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCRomanCasino-Scripts_276985846.package",
+      "bytes": 4633,
+      "sha256": "9833b5908a17ce740ac90014e048305e241a7ca6b03315b91edf0c9536290a7f"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCSimsPark-Scripts_276985846.package",
+      "bytes": 798,
+      "sha256": "5dde746119454d787678e8e935ebdfade97508176d9d368a077e30d1e40661b0"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCTelia-Scripts_276985846.package",
+      "bytes": 2018,
+      "sha256": "594d73eface3ad5c88c1f04d33bac59e276cca6a4bc132fa4e3a38f5e167e54a"
+    },
+    {
+      "path": "SimCityUserData/EcoGame/SimCityDLCWorship-Scripts_276985846.package",
+      "bytes": 16250,
+      "sha256": "a2616925747eca26134b1554aee2690e285d1fe9640f7e6465ad49195eb69a3d"
+    }
+  ]
+}

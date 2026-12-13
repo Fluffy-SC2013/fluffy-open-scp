@@ -479,8 +479,8 @@ fn apply_runtime(plan: &Value) -> Result<Value> {
     if plan.is_null() || plan["changed"] != true {
         return Ok(plan.clone());
     }
-    ensure_game_closed()?;
     let target = path(plan, "executable")?;
+    ensure_installation_closed(target.parent().and_then(Path::parent).ok_or(ERROR)?)?;
     check_file(&target)?;
     let current = if target.is_file() {
         Some(fs::read(&target).map_err(error)?)
@@ -535,14 +535,39 @@ fn apply_runtime(plan: &Value) -> Result<Value> {
     )?;
     Ok(plan.clone())
 }
+fn ui_game_root<'a>(directory: &'a Path, name: &str) -> Result<(&'a Path, Option<String>)> {
+    crate::security::no_links(directory)?;
+    if name == crate::map_ui::PRIORITY
+        && directory
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|n| n.eq_ignore_ascii_case("Locale"))
+    {
+        let lang = directory
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 32
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
+            .ok_or(ERROR)?;
+        let simcity_data = directory.parent().and_then(|p| p.parent()).ok_or(ERROR)?;
+        Ok((simcity_data.parent().ok_or(ERROR)?, Some(lang.to_owned())))
+    } else {
+        Ok((directory.parent().ok_or(ERROR)?, None))
+    }
+}
+
 fn apply_ui(plans: &Value) -> Result<Value> {
     if plans.is_null() {
         return Ok(Value::Null);
     }
-    ensure_game_closed()?;
     for plan in plans.as_array().ok_or(ERROR)? {
         let name = plan["name"].as_str().ok_or(ERROR)?;
         if ![
+            crate::map_ui::PRIORITY,
             "000_LauncherTweak.package",
             "openscp-panel-runtime-v1.package",
         ]
@@ -551,6 +576,8 @@ fn apply_ui(plans: &Value) -> Result<Value> {
             return Err("mapEditor.runtimeUiInvalid".into());
         }
         let directory = path(plan, "directory")?;
+        let (root, locale_tag) = ui_game_root(&directory, name)?;
+        ensure_installation_closed(root)?;
         let target = directory.join(name);
         check_file(&target)?;
         let previous = if target.is_file() {
@@ -565,16 +592,15 @@ fn apply_ui(plans: &Value) -> Result<Value> {
         if plan["sha256"] != digest(&candidate) {
             return Err("mapEditor.runtimeChanged".into());
         }
-        let root = directory.parent().ok_or(ERROR)?;
         let archive = root.join("archive");
         check_file(&archive)?;
         fs::create_dir_all(&archive).map_err(error)?;
         if let Some(previous) = previous {
-            let old = archive.join(format!(
-                "{}-{}.package",
-                Path::new(name).file_stem().ok_or(ERROR)?.to_string_lossy(),
-                &digest(&previous)[..8]
-            ));
+            let stem = Path::new(name).file_stem().ok_or(ERROR)?.to_string_lossy();
+            let old = archive.join(match &locale_tag {
+                Some(lang) => format!("{stem}-{lang}-{}.package", &digest(&previous)[..8]),
+                None => format!("{stem}-{}.package", &digest(&previous)[..8]),
+            });
             archive_bytes(&old, &previous)?;
             ledger(
                 root,
@@ -646,4 +672,26 @@ mod tests {
             assert!(supported(&base, &corrupted).is_err());
         }
     }
+}
+
+/// Verify bundled bytes and retain every environment already installed. No compilation.
+pub(crate) fn bundled_plan(plan:&Value,candidate:&Path,baseline:&Path,directory:&Path)->Result<Value>{
+    let base=fs::read(baseline).map_err(error)?;
+    let bytes=fs::read(candidate).map_err(error)?;
+    if digest(&base)!=BASE || plan["sha256"]!=digest(&bytes){return Err(ERROR.into());}
+    let environments=supported(&base,&bytes)?;
+    if plan["environments"]!=json!(environments){return Err(ERROR.into());}
+    let root=directory.parent().ok_or(ERROR)?;
+    let target=root.join("SimCity/SimCity-HalfCoast-8192-Frontage.exe");
+    check_file(&target)?;
+    let current=if target.is_file(){Some(fs::read(&target).map_err(error)?)}else{None};
+    if let Some(current)=&current {
+        if !supported(&base,current)?.is_subset(&environments){return Err("map_runtime_conflict_rebuild_bundle".into());}
+    }
+    let mut plan=plan.clone();
+    plan["candidate"]=json!(candidate);plan["baselineCandidate"]=json!(baseline);
+    plan["executable"]=json!(target);plan["baseline"]=json!(root.join("archive/SimCity-HalfCoast-8192-Frontage-ec73512e.exe"));
+    plan["sourceSha256"]=json!(current.as_ref().map(|v|digest(v)));
+    plan["changed"]=json!(current.as_deref()!=Some(bytes.as_slice()));
+    Ok(plan)
 }

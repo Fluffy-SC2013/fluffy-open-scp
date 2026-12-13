@@ -30,14 +30,4 @@ export interface FlowState {
   diagnostics: FlowDiagnostic[];
   im: FlowIM | null;
 }
-export function isEngineManifest(value: Record<string, unknown>): boolean {
-  const engine = value.engine as
-    { enabled?: boolean; version?: number } | undefined;
-  return (
-    value.format === "openscp.mod" &&
-    value.manifest_version === 2 &&
-    value.origin === "openscp" &&
-    engine?.enabled === true &&
-    engine.version === 1
-  );
-}
+export { isEngineManifest } from "@/lib/studio/projectCapabilities";

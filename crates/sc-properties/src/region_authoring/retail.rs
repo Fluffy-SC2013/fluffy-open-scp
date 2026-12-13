@@ -4,7 +4,7 @@ use crate::{
     region_3d::{self, fnv1_lower},
     region_bootstrap,
     region_state::{RegionState, read_state},
-    region_write::{REGION_FIELD_PX, heightmap_entries},
+    region_write::{REGION_FIELD_PX, authored_heightmap_entries},
 };
 use dbpf::{OverlayEntry, Package, ResourceId};
 use serde_json::{Value as Json, json};
@@ -110,6 +110,36 @@ fn city_list_id(region_name: &str) -> ResourceId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_baseline_city_bootstrap_matches_all_requested_map_dimensions() {
+        let Some(source) = std::env::var_os("OPENSCP_MAP_SOURCE_DIR") else { return; };
+        let ep = Package::open(std::path::PathBuf::from(source).join("SimCityDataEP1.package")).unwrap();
+        let binding = region_bootstrap::catalog(&ep).unwrap().into_iter()
+            .find(|b| b.region == DONOR_REGION).unwrap();
+        let source = binding.sites.iter().find(|(uid, _)| uid == "1026").unwrap().1;
+        let raw = read(&ep, from_key(source)).unwrap();
+        for side in [256, 384, 512, 1024] {
+            let count = side * side;
+            let generated = CoastalRegion {
+                heights: vec![], ground: vec![5000; count], water_depth: vec![0; count],
+                highway: generate_coastal_region(CoastalRegionSpec::default()).highway,
+            };
+            let forest = forest::Forest { city: vec![0; count], tiles: HashMap::new() };
+            let entry = state_entry(&raw, from_key(source), city_group(), true,
+                &generated, &forest, None, side).unwrap();
+            let decoded = decode_state(&entry.data);
+            if side == 1024 {
+                assert_eq!(decoded.unwrap_err(), "Bootstrap exceeds decompression limit");
+                continue;
+            }
+            let state = decoded.unwrap();
+            assert!(!state.maps.is_empty());
+            assert!(state.maps.iter().all(|m| m.size == side && m.values.len() == count));
+            assert!(state.maps.iter().find(|m| m.id == 0x6f9f6ab3).unwrap()
+                .values.iter().all(|v| *v == 5000));
+        }
+    }
 
     #[test]
     fn city_list_uses_native_group_id_for_both_hash_ranges() {
@@ -248,7 +278,7 @@ fn terrain_entries(
             field.push(generated.heights[row + x.saturating_sub(start_x).min(width - 1)]);
         }
     }
-    let mut terrain = heightmap_entries(sources.terrain, DONOR_REGION, &field)?;
+    let mut terrain = authored_heightmap_entries(sources.terrain, DONOR_REGION, &field)?;
     let tiles: HashMap<_, _> = terrain.iter().map(|e| (e.id.instance, &e.data)).collect();
     let bounds = water_bounds::from_f0(|instance| {
         tiles
@@ -347,9 +377,12 @@ fn state_entry(
     let source = super::bootstrap::decompress(source)?;
     let mut state = read_state(&source)?;
     state.environment = environment;
+    if city && eco != ECO_SIDE {
+        super::city_maps::apply(&mut state, generated, &forest.city, resources, eco)?;
+    }
     let mut expected_resources = HashSet::from(RESOURCE_MAPS);
     for map in &mut state.maps {
-        if city {
+        if city && eco == ECO_SIDE {
             let donor_side = map.size;
             map.size = ECO_SIDE;
             let stock_default = match map.id {
@@ -609,43 +642,125 @@ fn ui_entries(
     Ok(entries)
 }
 
-fn single_city_trade_ui(mut source: String) -> Result<String, String> {
-    // Same failure points as the retail EdgeWaterBay r3 replay. The new
-    // template has no external trade routes and one city to initialize.
-    let scoped = format!(
-        "b.mRegionData.mRegionTypeName===\"{TEMPLATE}\"&&Object.keys(b.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,{SITE})"
-    );
-    let init = "if(0===b.mRegionData.mTotals.tradeUnits){for(var g in this.mRegionData.mBoxes)";
-    let edge = "var q=f[o];b.mRegionData.mCityTradeData[g].connections[q.toCity]=";
-    for (marker, replacement) in [
-        (
-            init,
-            format!(
-                "if({scoped}&&!b.mRegionData.mCityTradeData[{SITE}])b.mRegionData.mCityTradeData[{SITE}]={{connections:{{}}}};{init}"
-            ),
-        ),
-        (
-            edge,
-            format!(
-                "var q=f[o];if({scoped}&&!Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,q.toCity))continue;b.mRegionData.mCityTradeData[g].connections[q.toCity]="
-            ),
-        ),
-    ] {
-        if source.matches(marker).count() != 1 {
-            return Err("Retail single-city trade callback anchor is ambiguous".into());
-        }
-        source = source.replacen(marker, &replacement, 1);
-    }
-    Ok(source)
+fn is_js_ident(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || matches!(first, b'_' | b'$'))
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+}
+
+fn single_city_trade_ui(source: String) -> Result<String, String> {
+    single_city_trade_ui_for_template(source, TEMPLATE)
 }
 
 /// Reuse the proven single-city trade callbacks for an independent template.
-/// The existing recipe's byte output and original path remain unchanged.
-pub fn single_city_trade_ui_for_template(source:String,template:&str)->Result<String,String>{
-    if !template.bytes().all(|b|b.is_ascii_alphanumeric()) {return Err("mapEditor.runtimeUiInvalid".into());}
-    let patched=single_city_trade_ui(source)?;
-    Ok(patched.replace(&format!("b.mRegionData.mRegionTypeName===\"{TEMPLATE}\""),
-        &format!("b.mRegionData.mRegionTypeName===\"{template}\"")))
+/// The existing recipe's byte output on stock 10.3 remains unchanged while
+/// Closure-reminified offline/localized scripts bind their local variable names.
+pub fn single_city_trade_ui_for_template(
+    mut source: String,
+    template: &str,
+) -> Result<String, String> {
+    if !template.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("mapEditor.runtimeUiInvalid".into());
+    }
+    let mid_init = ".mRegionData.mTotals.tradeUnits){for(var ";
+    let pre_init = "if(0===";
+    let suf_init = " in this.mRegionData.mBoxes)";
+    let mut init_hits = Vec::new();
+    let mut search = 0usize;
+    while let Some(rel) = source[search..].find(mid_init) {
+        let mid_pos = search + rel;
+        search = mid_pos + mid_init.len();
+        let Some(if_pos) = source[..mid_pos].rfind(pre_init) else {
+            continue;
+        };
+        let ctx = &source[if_pos + pre_init.len()..mid_pos];
+        if !is_js_ident(ctx) {
+            continue;
+        }
+        let Some(in_rel) = source[search..].find(suf_init) else {
+            continue;
+        } ;
+        let box_var = &source[search..search + in_rel];
+        if !is_js_ident(box_var) {
+            continue;
+        }
+        init_hits.push((if_pos..search + in_rel + suf_init.len(), ctx.to_owned()));
+    }
+    if init_hits.len() != 1 {
+        return Err("Retail single-city trade callback anchor is ambiguous".into());
+    }
+    let (init_range, ctx) = init_hits.pop().unwrap();
+    let scoped = format!(
+        "{ctx}.mRegionData.mRegionTypeName===\"{template}\"&&Object.keys({ctx}.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call({ctx}.mRegionData.mBoxes,{SITE})"
+    );
+    let init_orig = source[init_range.clone()].to_owned();
+    source.replace_range(
+        init_range,
+        &format!(
+            "if({scoped}&&!{ctx}.mRegionData.mCityTradeData[{SITE}]){ctx}.mRegionData.mCityTradeData[{SITE}]={{connections:{{}}}};{init_orig}"
+        ),
+    );
+
+    let mid_edge = format!(";{ctx}.mRegionData.mCityTradeData[");
+    let conn = "].connections[";
+    let suf_edge = ".toCity]=";
+    let mut edge_hits = Vec::new();
+    search = 0;
+    while let Some(rel) = source[search..].find(&mid_edge) {
+        let mid_pos = search + rel;
+        let after_mid = mid_pos + mid_edge.len();
+        search = after_mid;
+        let Some(conn_rel) = source[after_mid..].find(conn) else {
+            continue;
+        };
+        let box_var = &source[after_mid..after_mid + conn_rel];
+        if !is_js_ident(box_var) {
+            continue;
+        }
+        let after_conn = after_mid + conn_rel + conn.len();
+        let Some(suf_rel) = source[after_conn..].find(suf_edge) else {
+            continue;
+        };
+        let item = &source[after_conn..after_conn + suf_rel];
+        if !is_js_ident(item) {
+            continue;
+        }
+        let decl_prefix = format!("var {item}=");
+        let Some(var_pos) = source[..mid_pos].rfind(&decl_prefix) else {
+            continue;
+        };
+        let rhs = &source[var_pos + decl_prefix.len()..mid_pos];
+        let Some((arr, idx_bracket)) = rhs.split_once('[') else {
+            continue;
+        };
+        let Some(idx) = idx_bracket.strip_suffix(']') else {
+            continue;
+        };
+        if !is_js_ident(arr) || !is_js_ident(idx) {
+            continue;
+        }
+        edge_hits.push((
+            var_pos..after_conn + suf_rel + suf_edge.len(),
+            item.to_owned(),
+            arr.to_owned(),
+            idx.to_owned(),
+            box_var.to_owned(),
+        ));
+    }
+    if edge_hits.len() != 1 {
+        return Err("Retail single-city trade callback anchor is ambiguous".into());
+    }
+    let (edge_range, item, arr, idx, box_var) = edge_hits.pop().unwrap();
+    source.replace_range(
+        edge_range,
+        &format!(
+            "var {item}={arr}[{idx}];if({scoped}&&!Object.prototype.hasOwnProperty.call({ctx}.mRegionData.mBoxes,{item}.toCity))continue;{ctx}.mRegionData.mCityTradeData[{box_var}].connections[{item}.toCity]="
+        ),
+    );
+    Ok(source)
 }
 
 /// Build an offline candidate. Requires an 8192 m-capable city runtime for first claim.

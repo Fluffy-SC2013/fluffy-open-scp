@@ -471,38 +471,43 @@ const number = (value: number) =>
 
 <template>
   <section class="camera-page">
-    <EditorPackagesBar :scope="packages" />
+    <header class="camera-toolbar">
+      <EditorPackagesBar :scope="packages" compact />
+      <div class="toolbar-action-groups">
+        <slot name="project-actions" />
+        <div class="actions">
+          <FButton
+            v-if="cachedApp && path !== cachedApp.path && source"
+            variant="ghost"
+            :disabled="busy !== null"
+            @click="loadCachedApp"
+            >{{ t("studio.camera.useCachedApp") }}</FButton
+          >
+          <FButton
+            variant="secondary"
+            :loading="busy === 'open'"
+            :disabled="busy !== null || !projectReady"
+            @click="openSource"
+            >{{
+              t(source ? "studio.camera.openMod" : "studio.camera.open")
+            }}</FButton
+          >
+          <FButton v-if="project && !projectReady && busy === null" @click="loadProject">{{ t('common.retry') }}</FButton>
+          <FButton v-if="project" :disabled="!projectReady || !source || invalidDraft || busy !== null" :loading="busy === 'save'" @click="save">{{ t('common.save') }}</FButton>
+          <FButton
+            v-else
+            :disabled="!source || invalidDraft || busy !== null"
+            :loading="busy === 'export'"
+            @click="exportPackage"
+            >{{ t("studio.camera.export") }}</FButton
+          >
+        </div>
+      </div>
+    </header>
     <header class="page-heading">
       <div>
         <h1>{{ t("studio.camera.title") }}</h1>
         <p>{{ t(project ? "studio.camera.projectDescription" : "studio.camera.description") }}</p>
-      </div>
-      <div class="actions">
-        <FButton
-          v-if="cachedApp && path !== cachedApp.path && source"
-          variant="ghost"
-          :disabled="busy !== null"
-          @click="loadCachedApp"
-          >{{ t("studio.camera.useCachedApp") }}</FButton
-        >
-        <FButton
-          variant="secondary"
-          :loading="busy === 'open'"
-          :disabled="busy !== null || !projectReady"
-          @click="openSource"
-          >{{
-            t(source ? "studio.camera.openMod" : "studio.camera.open")
-          }}</FButton
-        >
-        <FButton v-if="project && !projectReady && busy === null" @click="loadProject">{{ t('common.retry') }}</FButton>
-        <FButton v-if="project" :disabled="!projectReady || !source || invalidDraft || busy !== null" :loading="busy === 'save'" @click="save">{{ t('common.save') }}</FButton>
-        <FButton
-          v-else
-          :disabled="!source || invalidDraft || busy !== null"
-          :loading="busy === 'export'"
-          @click="exportPackage"
-          >{{ t("studio.camera.export") }}</FButton
-        >
       </div>
     </header>
 
@@ -739,12 +744,30 @@ const number = (value: number) =>
 </template>
 
 <style scoped>
-/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+/* Hallmark · pre-emit critique: P5 H4 E4 S5 R5 V4
+ * genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .camera-page {
   display: grid;
   gap: var(--space-xl);
   padding-block-end: var(--space-2xl);
 }
+.camera-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
+  border-block-end: 1px solid var(--border);
+  padding-block-end: var(--space-md);
+  min-inline-size: 0;
+}
+.camera-toolbar :deep(.editor-packages) { flex: 1 1 320px; }
+.toolbar-action-groups, .camera-toolbar :deep(.heading-actions) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+}
+.camera-toolbar :deep(button) { white-space: nowrap; }
 .page-heading,
 .source-bar {
   display: flex;

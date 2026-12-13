@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  addCity,
   appendRoute,
+  arrangeRetailCities,
   clone,
   normalizeImportedTerrain,
+  resizeMap,
   routeVertexHeight,
   setSeaLevel,
   type MapDraft,
-  type RouteKind,
 } from "./mapProject";
+import { citiesOverlap, mapSizeIssue } from "./mapBuildLimits";
 
 /** The native R2.2 half-coast routes: road and rail at +24 m, boat lanes at +7 m. */
 function draft(): MapDraft {
@@ -104,11 +107,10 @@ describe("ship lanes follow the water surface", () => {
   it("starts every new lane empty; the author places each point on its own surface", () => {
     const next = draft();
     const lanes = (
-      ["highway", "road", "rail", "shipping", "shore", "air"] as const
-    ).map((kind) => appendRoute(next, kind as RouteKind));
+      ["highway", "road", "rail", "shipping", "air"] as const
+    ).map((kind) => appendRoute(next, kind));
     // No preset points anywhere: where a lane runs is the author's decision.
     expect(lanes.map((lane) => lane.vertices)).toEqual([
-      [],
       [],
       [],
       [],
@@ -155,5 +157,28 @@ describe("fresh grayscale imports get a stock-like vertical envelope", () => {
     expect(next.generation.offset).toBe(0);
     expect(next.generation.reliefScale).toBeUndefined();
     expect(next.seaLevel).toBe(-870);
+  });
+});
+
+describe("retail multi-city placement and region resizing", () => {
+  it("places multiple 2048 m CityBoxes without overlap and auto-converts 8K boxes on non-8K regions", () => {
+    const doc = draft();
+    resizeMap(doc, 16384);
+    for (let k = 0; k < 6; k++) addCity(doc);
+    expect(doc.cities).toHaveLength(6);
+    expect(doc.cities.every((c) => c.size === 2048)).toBe(true);
+    expect(citiesOverlap(doc.cities)).toBe(false);
+    expect(mapSizeIssue(doc)).toBeNull();
+
+    // Converting an 8192 m map with 1 expanded box + 3 added boxes via arrangeRetailCities makes all 4 disjoint 2048 m cities.
+    const multi8k = draft();
+    addCity(multi8k); // first city on 8K defaults to 8192
+    addCity(multi8k);
+    addCity(multi8k);
+    addCity(multi8k);
+    arrangeRetailCities(multi8k);
+    expect(multi8k.cities.every((c) => c.size === 2048)).toBe(true);
+    expect(citiesOverlap(multi8k.cities)).toBe(false);
+    expect(mapSizeIssue(multi8k)).toBeNull();
   });
 });

@@ -13,6 +13,6 @@ it.each(['camera','picture_filter','road','assets','map_resources'])("applies ca
   expect(labels.includes(i18n.global.t('assetCapture.title'))).toBe(!hidden);
   expect(view.findComponent({name:'ProjectAssetCaptureTab'}).exists()).toBe(kind==='assets');
   if(hidden)expect(view.findComponent({name:'ProjectRepoCodeTab'}).exists()).toBe(true);
-  const actions=view.findAll('[role="tab"]').find(tab=>tab.text()===i18n.global.t('studio.repo.tabActions'))!;
+  const actions=view.findAll('[role="tab"]').find(tab=>tab.text()===i18n.global.t('studioWorkflow.actions'))!;
   await actions.trigger('click');await flushPromises();expect(view.getComponent({name:'BuildActionsPanel'}).props('camera')).toBe(kind==='camera');view.unmount();
 });

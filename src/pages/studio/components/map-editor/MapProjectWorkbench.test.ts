@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { i18n } from "@/locales";
 import MapProjectWorkbench from "./MapProjectWorkbench.vue";
+import { open } from "@tauri-apps/plugin-dialog";
+import FSlider from "@/components/ui/FSlider.vue";
 import FSelect from "@/components/ui/FSelect.vue";
 import { clone, type MapDraft, type MapProjectState } from "./mapProject";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -89,12 +91,14 @@ const viewer = defineComponent({
     editorRoutes: Array,
     selectedPlotUid: String,
     terrainEditing: Boolean,
+    terrainBrush: Object,
     routeEditing: Boolean,
+    roadTool: Object,
     brushRadius: Number,
     activeResource: String,
     showRoads: Boolean,
   },
-  emits: ["terrainPoint", "resourceStroke", "selectPlot"],
+  emits: ["layRoad", "terrainPoint", "resourceStroke", "selectPlot"],
   template: '<div data-map-viewer><div data-toolbar><slot name="toolbar" /></div></div>',
 });
 const layout = defineComponent({
@@ -111,7 +115,7 @@ const tree = defineComponent({
   template:
     "<button data-package @click=\"$emit('select','package.json')\">package.json</button>",
 });
-function start(sideMeters = initial.draft.sideMeters) {
+function start(sideMeters = initial.draft.sideMeters, lakeCutoff?: number) {
   let current = clone(initial);
   current.draft.sideMeters = sideMeters;
   let saves = 0;
@@ -121,6 +125,7 @@ function start(sideMeters = initial.draft.sideMeters) {
     ).request;
     if (name !== "code_flow") return null;
     if (request.action === "map-editor-open") return clone(current);
+    if (request.action === "map-editor-import") return {asset:"assets/maps/heightmaps/new.png",peakMeters:50,lakeCutoff};
     if (request.action === "map-editor-preview")
       return {
         size: 2,
@@ -166,6 +171,123 @@ function button(wrapper: ReturnType<typeof start>, label: string) {
   return wrapper.findAll("button").find((node) => node.text() === label)!;
 }
 describe("map project workbench", () => {
+  it("imports a non-black lake, edits and restores the estimated shoreline", async () => {
+    const wrapper = start(8192, 20.5 / 128);
+    try {
+      await flushPromises();
+      vi.mocked(open).mockResolvedValue("heightmaps_20261212_235546_462m.png");
+      await button(wrapper, "导入灰度图").trigger("click");
+      await flushPromises();
+      const panel = wrapper.getComponent({ name: "MapGenerationPanel" });
+      const view = () => panel.props("modelValue").generation.grayView;
+      expect(view().coast).toMatchObject({ relief: 462, threshold: 74, relative: true });
+      const cutoff = panel.findAll(".gray-view input[type=number]")[3]!;
+      await cutoff.setValue("65");
+      await cutoff.trigger("change");
+      expect(view().coast.threshold).toBe(65);
+      await panel.get(".lake-hint button").trigger("click");
+      expect(view().coast.threshold).toBe(74);
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(panel.text()).toContain("Estimated lake level");
+      expect(panel.text()).toContain("Restore estimate");
+    } finally {
+      wrapper.unmount();
+      i18n.global.locale.value = "zh-CN";
+    }
+  });
+  it("imports a grayscale source with the same default processing and retains explicit zeroes", async () => {
+    const wrapper=start();
+    try {
+      await flushPromises();
+      vi.mocked(open).mockResolvedValue("input.png");
+      await button(wrapper,"导入灰度图").trigger("click");
+      await flushPromises();
+      const panel=wrapper.getComponent({name:"MapGenerationPanel"});
+      const generation=()=>panel.props("modelValue").generation;
+      expect(generation().mode).toBe("grayscale");
+      expect(generation().processing).toEqual({coast:100,leveling:85,erosion:40});
+      panel.findAllComponents(FSlider)[0]!.vm.$emit("update:modelValue",0);
+      await nextTick();
+      await panel.findAll(".source-choices button")[1]!.trigger("click");
+      await flushPromises();
+      expect(generation().processing.coast).toBe(0);
+      expect(generation().reliefScale).toBe(1);
+    } finally {wrapper.unmount();}
+  });
+  it("extends a manual rail crossing with M/N and saves the authored lift", async () => {
+    const wrapper = start();
+    try {
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      wrapper.getComponent({ name: "MapEditorSidebar" }).vm.$emit("addRoute", "rail");
+      await nextTick();
+      const map = wrapper.getComponent({ name: "MapViewer3D" });
+      expect(map.props("roadTool").lift).toBe(0);
+      const press = async (key: string) => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+        await nextTick();
+      };
+      await press("m");
+      expect(map.props("roadTool").lift).toBe(6);
+      map.vm.$emit("layRoad", [0,-200,0], [0,-40,6]);
+      await nextTick();
+      map.vm.$emit("layRoad", [0,-40,6], [0,40,6]);
+      await nextTick();
+      await press("n");
+      expect(map.props("roadTool").lift).toBe(0);
+      map.vm.$emit("layRoad", [0,40,6], [0,200,0]);
+      await nextTick();
+      expect(wrapper.findAll(".vertex")).toHaveLength(4);
+      expect(wrapper.text()).toContain("拖动铺路");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(wrapper.text()).toContain("Drag and release");
+      await wrapper.get(".map-toolbar .save").trigger("click");
+      await flushPromises();
+      const saved = vi.mocked(invoke).mock.calls.find(([,args]) =>
+        (args as {request:{action:string}}).request?.action === "map-editor-save");
+      const draft = (saved?.[1] as {request:{payload:{draft:MapProjectState["draft"]}}}).request.payload.draft;
+      expect(draft.routes.at(-1)).toMatchObject({manualElevation:true,
+        vertices:[[0,-200,0],[0,-40,6],[0,40,6],[0,200,0]]});
+    } finally { wrapper.unmount(); }
+  });
+  it("places two exits on one highway, moves and flips them independently and saves the draft", async () => {
+    const wrapper = start();
+    try {
+      await flushPromises();
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      await wrapper.getComponent({ name: "MapEditorSidebar" }).vm.$emit("update:selected", "route:route-0");
+      await nextTick();
+      await button(wrapper, "沿线放置出口").trigger("click");
+      const viewer = wrapper.getComponent({ name: "MapViewer3D" });
+      viewer.vm.$emit("terrainPoint", 2040, -2048);
+      await nextTick();
+      viewer.vm.$emit("terrainPoint", 2060, 2048);
+      await nextTick();
+      const panel = wrapper.getComponent({ name: "MapHighwayExits" });
+      const sliders = panel.findAllComponents(FSlider);
+      expect(sliders).toHaveLength(2);
+      expect(sliders[0]!.props("modelValue")).toBe(0.25);
+      sliders[1]!.vm.$emit("update:modelValue", 0.65);
+      await nextTick();
+      panel.findAllComponents(FSelect)[3]!.vm.$emit("update:modelValue", "right");
+      await nextTick();
+      const draft = panel.props("modelValue");
+      expect(draft.highwayExits).toEqual([
+        { routeId:"route-0", cityUid:"1026", fraction:0.25, side:"left" },
+        { routeId:"route-0", cityUid:"1026", fraction:0.65, side:"right" },
+      ]);
+      expect(draft.routes[0].vertices).toHaveLength(2);
+      expect(viewer.props("editorRoutes").filter((r: { kind: string })=>r.kind==="exit")).toHaveLength(2);
+      await button(wrapper, "结束放置").trigger("click");
+      const save = wrapper.findAll("button").find(b=>b.text().includes("保存") && !b.attributes("disabled"));
+      expect(save).toBeDefined();
+      await save!.trigger("click");
+      await flushPromises();
+      const requests = vi.mocked(invoke).mock.calls.map(([,args])=>(args as {request?:{action:string;payload?:{draft?:MapDraft}}})?.request);
+      expect(requests.find(r=>r?.action==="map-editor-save")?.payload?.draft?.highwayExits).toEqual(draft.highwayExits);
+    } finally { wrapper.unmount(); }
+  });
   it("offers every resource even without generator layers and places biome in basic config", async () => {
     const wrapper = start();
     try {
@@ -256,9 +378,8 @@ describe("map project workbench", () => {
       const sidebar = wrapper.getComponent({ name: "MapEditorSidebar" });
       await sidebar.vm.$emit("update:selected", "brush:flatten");
       await nextTick();
-      map.vm.$emit("terrainPoint", 0, 0);
-      map.vm.$emit("terrainPoint", 30, 0);
-      map.vm.$emit("terrainPoint", 60, 0);
+      expect(map.props("terrainBrush")).toMatchObject({kind:"flatten", strength:512});
+      map.vm.$emit("resourceStroke", [[0,0], [30,0], [60,0]]);
       await nextTick();
       const strokes = () =>
         (sidebar.props("modelValue") as MapDraft).strokes.filter(
@@ -295,8 +416,8 @@ describe("map project workbench", () => {
       await button(wrapper, "风向").trigger("click");
       expect(wrapper.text()).toContain("风向（度）");
       expect(
-        wrapper.find(".map-inspector input[type=range]").attributes("max"),
-      ).toBe("359");
+        wrapper.get(".map-inspector").getComponent(FSlider).props("max"),
+      ).toBe(359);
       await wrapper.get(".map-inspector input[type=number]").setValue("270");
       wrapper
         .getComponent({ name: "MapViewer3D" })
@@ -348,6 +469,7 @@ describe("map project workbench", () => {
       const map = wrapper.getComponent({ name: "MapViewer3D" });
       expect(map.props("terrainEditing")).toBe(true);
       expect(map.props("activeResource")).toBe("forest");
+      expect(map.props("terrainBrush")).toBeUndefined();
       map.vm.$emit("resourceStroke", [
         [1000, 0],
         [1100, 0],
@@ -393,7 +515,8 @@ describe("map project workbench", () => {
       const tabs = wrapper
         .findAll(".project-tabs button")
         .map((item) => item.text());
-      expect(tabs).toContain("地形生成");
+      expect(tabs.slice(0, 4)).toEqual(["地形生成","地图尺寸","CityBox","资源生成"]);
+      expect(wrapper.get(".project-tabs button[aria-selected=true]").text()).toBe("地形生成");
       expect(tabs).toContain("CityBox");
       expect(tabs).not.toContain("建筑面板");
       await button(wrapper, "基础配置").trigger("click");
@@ -402,7 +525,7 @@ describe("map project workbench", () => {
         .trigger("keydown", { key: "ArrowDown" });
       expect(
         wrapper.get(".project-tabs button[aria-selected=true]").text(),
-      ).toBe("地形生成");
+      ).toBe("词条");
       await wrapper.get(".project-tabs").trigger("keydown", { key: "ArrowUp" });
       const inputs = wrapper.findAll("fieldset input");
       await inputs[2]!.setValue("New author");
@@ -423,20 +546,23 @@ describe("map project workbench", () => {
         ).request.payload.metadata.author,
       ).toBe("New author");
       await button(wrapper, "地图尺寸").trigger("click");
-      const size = wrapper.findAllComponents(FSelect).find(select => select.props("options").some(option => option.value === "16384"))!;
-      size.vm.$emit("update:modelValue", "16384");
+      const size = wrapper.findAllComponents(FSelect).find(select => select.props("options").some(option => option.value === "8192"))!;
+      expect(size.props("modelValue")).toBe("8192");
+      const sea = wrapper.get(".map-fields input[type=number]");
+      await sea.setValue("-865");
+      await sea.trigger("change");
       await nextTick();
       expect(
         wrapper
           .getComponent({ name: "MapPackageProjectForm" })
-          .props("modelValue").sideMeters,
-      ).toBe(16384);
+          .props("modelValue").seaLevel,
+      ).toBe(-865);
       await button(wrapper, "← 返回场景").trigger("click");
       expect(wrapper.find(".map-sidebar").exists()).toBe(true);
       expect(
         wrapper.findComponent({ name: "MapPackageProjectForm" }).exists(),
       ).toBe(false);
-      expect(wrapper.text()).toContain("16.384 km");
+      expect(wrapper.text()).toContain("8.192 km");
     } finally {
       wrapper.unmount();
     }
@@ -614,13 +740,13 @@ describe("map project workbench", () => {
         expect(sidebar().text()).not.toContain(text);
       // The library offers what can be added; adding lands in the tree, selected.
       await button(wrapper, "组件库").trigger("click");
-      expect(sidebar().findAll(".tile")).toHaveLength(6);
+      expect(sidebar().findAll(".tile")).toHaveLength(5);
+      expect(button(wrapper, "近岸水路")).toBeUndefined();
       for (const label of [
         "新增 CityBox",
         "高速公路",
         "铁路",
         "主航道",
-        "近岸水路",
         "添加算法层",
       ])
         expect(button(wrapper, label)).toBeTruthy();
@@ -641,7 +767,15 @@ describe("map project workbench", () => {
       expect(sidebar().text()).toContain("显示图层");
       expect(sidebar().text()).toContain("航空（机场门户）");
       expect(sidebar().findAll("[role=switch]")).toHaveLength(6);
-      expect(sidebar().findAll("[role=switch]")).toHaveLength(6);
+      expect(sidebar().text()).not.toContain("自动海岸高程");
+      const auto = sidebar().get('[aria-label="自动近岸航线"]');
+      await auto.trigger("click");
+      expect(auto.attributes("aria-checked")).toBe("true");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(sidebar().text()).toContain("Automatic nearshore lanes");
+      i18n.global.locale.value = "zh-CN";
+      await nextTick();
       expect(sidebar().find("input[type=checkbox]").exists()).toBe(false);
       // Brush tools live in the brush library only.
       await button(wrapper, "笔刷库").trigger("click");
@@ -678,7 +812,7 @@ it("shows a blank-map setup card and opens terrain settings without retry reload
     await vi.waitFor(() => expect(wrapper.text()).toContain("创建地图地形"));
     expect(wrapper.findComponent({name:"MapViewer3D"}).exists()).toBe(false);
     expect(wrapper.findAll("button").some(b=>b.text()==="重新加载")).toBe(false);
-    await button(wrapper,"打开地形配置").trigger("click");
+    await button(wrapper,"真实地形").trigger("click");
     expect(wrapper.findComponent({name:"MapGenerationPanel"}).exists()).toBe(true);
   } finally {wrapper.unmount();}
 });

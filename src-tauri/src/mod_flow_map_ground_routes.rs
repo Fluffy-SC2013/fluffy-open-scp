@@ -81,15 +81,33 @@ fn span_entry_id(route_kind: &str, span: SpanKind) -> u32 {
 }
 
 fn border_distance_xy(draft: &Draft, x: f32, y: f32) -> f32 {
-    if let Some(city) = draft.cities.first() {
-        let (w, h) = city.extent();
-        let dx = ((f64::from(x) - city.x).abs() - w / 2.0).abs();
-        let dy = ((f64::from(y) - city.y).abs() - h / 2.0).abs();
-        dx.min(dy) as f32
-    } else {
-        let half = (draft.side_meters / 2.0) as f32;
-        (x.abs() - half).abs().min((y.abs() - half).abs())
+    let half = (draft.side_meters / 2.0) as f32;
+    let region_d = (x.abs() - half).abs().min((y.abs() - half).abs());
+    if draft.cities.is_empty() {
+        return region_d;
     }
+    draft
+        .cities
+        .iter()
+        .map(|city| {
+            let (w, h) = city.extent();
+            let hw = (w / 2.0) as f32;
+            let hh = (h / 2.0) as f32;
+            let lx = (x - city.x as f32).abs();
+            let ly = (y - city.y as f32).abs();
+            let dx = if ly <= hh + 64.0 {
+                (lx - hw).abs()
+            } else {
+                (lx - hw).max(0.0).hypot((ly - hh).max(0.0))
+            };
+            let dy = if lx <= hw + 64.0 {
+                (ly - hh).abs()
+            } else {
+                (lx - hw).max(0.0).hypot((ly - hh).max(0.0))
+            };
+            dx.min(dy)
+        })
+        .fold(region_d, f32::min)
 }
 
 #[derive(Clone, Copy)]
@@ -852,6 +870,84 @@ fn project_shore_vertices_to_wet_coast(
     decimate_polyline_3d(&nudged, 128.0, 48.0, 8.0, 1.0)
 }
 
+// Resolve each raised chord from its two anchors, never from intermediate
+// riverbed samples. Adjacent chords share a native path and a single deck.
+fn manual_spans(
+    draft: &Draft,
+    heights: &[u16],
+    side: usize,
+    orig: &Route,
+    samples: &[[f32; 3]],
+) -> Result<Vec<CompiledSpan>, String> {
+    let ground = |p: [f32; 3]| sample_height(draft, heights, side, p[0], p[1]);
+    let anchor = |p: [f32; 3]| {
+        if p[2] > 0.0 {
+            ground(p).max(draft.sea_level as f32) + p[2]
+        } else {
+            ground(p)
+        }
+    };
+    let mut spans: Vec<CompiledSpan> = Vec::new();
+    let mut start = 0;
+    let mut count = 0;
+    for pair in orig.vertices.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let end = start
+            + 1
+            + samples
+                .get(start + 1..)
+                .and_then(|tail| tail.iter().position(|p| *p == b))
+                .ok_or("mapEditor.invalidRoute")?;
+        let raised = a[2] > 0.0 || b[2] > 0.0;
+        let kind = if raised {
+            SpanKind::Bridge
+        } else {
+            SpanKind::Ground
+        };
+        let (za, zb) = (anchor(a), anchor(b));
+        let mut line = Vec::new();
+        for i in start..end {
+            let (p, q) = (samples[i], samples[i + 1]);
+            let steps = ((q[0] - p[0]).hypot(q[1] - p[1]) / 8.).ceil().max(1.) as usize;
+            if steps > 65535 || count + steps > 65535 {
+                return Err("map.routes.limitExceeded".into());
+            }
+            count += steps;
+            for j in 0..steps {
+                let u = j as f32 / steps as f32;
+                let t = (i - start) as f32 / (end - start) as f32 + u / (end - start) as f32;
+                let mut v = [p[0] + u * (q[0] - p[0]), p[1] + u * (q[1] - p[1]), 0.];
+                v[2] = if raised {
+                    za + t * (zb - za)
+                } else {
+                    ground(v)
+                };
+                line.push(clean_pt(v));
+            }
+        }
+        line.push(clean_pt([b[0], b[1], zb]));
+        start = end;
+        let line = decimate_polyline_3d(&line, 96., 16., 1., 0.25);
+        if let Some(last) = spans.last_mut().filter(|s| s.kind == kind) {
+            last.vertices.extend_from_slice(&line[1..]);
+        } else {
+            spans.push(CompiledSpan {
+                kind,
+                entry_id: span_entry_id(&orig.kind, kind),
+                vertices: line,
+            });
+        }
+    }
+    if orig.kind == "rail" {
+        for span in &mut spans {
+            if span.kind == SpanKind::Bridge {
+                span.entry_id = sc_map::transport::RAIL_BRIDGE;
+            }
+        }
+    }
+    Ok(spans)
+}
+
 pub(crate) fn compile(draft: &Draft, heights: &[u16]) -> Result<Vec<CompiledRoute>, String> {
     let side = (heights.len() as f64).sqrt() as usize;
     if side == 0 || side * side != heights.len() {
@@ -890,15 +986,17 @@ pub(crate) fn compile(draft: &Draft, heights: &[u16]) -> Result<Vec<CompiledRout
                 .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
                 .sum();
 
-            if matches!(route.kind.as_str(), "highway" | "rail") && total_len >= 48.0 {
-                let spans = solve_highway_or_rail(
+            if route.manual_elevation == Some(true) || (matches!(route.kind.as_str(), "highway" | "rail") && total_len >= 48.0) {
+                let spans = if route.manual_elevation == Some(true) {
+                    manual_spans(draft, heights, side, orig, &route.vertices)?
+                } else { solve_highway_or_rail(
                     draft,
                     heights,
                     side,
                     &route.kind,
                     &route.vertices,
                     total,
-                )?;
+                )? };
                 let mut combined = Vec::new();
                 for span in &spans {
                     for &v in &span.vertices {
@@ -1028,15 +1126,16 @@ pub(crate) fn roadbed_compiled(
                 .then(|| item.spans[s_idx + 1].kind)
                 .filter(|&k| k != SpanKind::Ground);
 
-            let n_segs = span.vertices.len() - 1;
+            let fitted = super::map_exits::fitted_span(draft, item, s_idx);
+            let line = fitted.as_deref().unwrap_or(&span.vertices);
+            let n_segs = line.len() - 1;
             let mut seg_s0 = 0.0f32;
-            let total_span_len: f32 = span
-                .vertices
+            let total_span_len: f32 = line
                 .windows(2)
                 .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
                 .sum();
 
-            for (seg_idx, pair) in span.vertices.windows(2).enumerate() {
+            for (seg_idx, pair) in line.windows(2).enumerate() {
                 let (a, b) = (pair[0], pair[1]);
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 let len2 = (dx * dx + dy * dy).max(1e-4);
@@ -1229,13 +1328,42 @@ pub(crate) fn transport_routes(
     }
     let side=(heights.len() as f64).sqrt() as usize;
     let mut directed=Vec::new();
-    for lane in out {
+    for lane in &out {
         if lane.entry_id==SHIPPING_SHORE {
-            for vertices in sc_map::coastal_direction::water_right(&lane.vertices, draft.sea_level,
-                |x,y| f64::from(sample_height(draft,heights,side,x,y)))? {
-                directed.push(sc_map::transport::Route {entry_id:SHIPPING_SHORE,vertices});
+            let runs = sc_map::coastal_direction::water_right(&lane.vertices, draft.sea_level,
+                |x,y| f64::from(sample_height(draft,heights,side,x,y)));
+            match runs {
+                Ok(runs) => for vertices in runs {
+                    directed.push(sc_map::transport::Route {entry_id:SHIPPING_SHORE,vertices});
+                },
+                // The material includes a transverse link from the shipping lane
+                // to the shore lane. On a straight coast both sides are equally
+                // wet. Only an actual two-ended junction defines its direction.
+                Err(e) if e == "mapEditor.shoreWaterSideAmbiguous" => {
+                    let touches = |p: &[f32; 3], entry| out.iter().any(|other|
+                        !std::ptr::eq(other, lane) && other.entry_id == entry &&
+                        other.vertices.iter().any(|q| p[..2] == q[..2]));
+                    let a = lane.vertices.first().unwrap();
+                    let b = lane.vertices.last().unwrap();
+                    let mut link = lane.clone();
+                    if touches(a, SHIPPING_MAIN) && touches(b, SHIPPING_SHORE) {
+                        directed.push(link);
+                    } else if touches(b, SHIPPING_MAIN) && touches(a, SHIPPING_SHORE) {
+                        link.vertices.reverse();
+                        directed.push(link);
+                    } else if sc_map::half_coast::routes().iter().any(|stock|
+                        stock.entry_id == SHIPPING_SHORE &&
+                        stock.vertices.first().is_some_and(|v| v[..2] == a[..2]) &&
+                        stock.vertices.last().is_some_and(|v| v[..2] == b[..2]) &&
+                        draft.routes.iter().any(|r| r.kind == "shore" && r.vertices == stock.vertices)
+                    ) {
+                        // A submerged preset retains its supplied direction.
+                        directed.push(link);
+                    } else { return Err(e); }
+                }
+                Err(e) => return Err(e),
             }
-        }else{directed.push(lane);}
+        }else{directed.push(lane.clone());}
     }
     let out=directed;
     if !out
@@ -1250,6 +1378,75 @@ pub(crate) fn transport_routes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_crossing_roundtrip_and_transport() {
+        let mut d = super::super::map_editor::defaults(523);
+        d.routes.truncate(2);
+        for r in &mut d.routes {
+            r.manual_elevation = Some(true);
+            r.snap_to_ground = Some(true);
+        }
+        d.routes[0].kind = "highway".into();
+        d.routes[0].vertices = vec![[-500., 0., 0.], [500., 0., 0.]];
+        d.routes[1].kind = "rail".into();
+        d.routes[1].vertices = vec![
+            [0., -500., 0.],
+            [0., -250., 0.],
+            [0., -50., 12.],
+            [0., 50., 12.],
+            [0., 250., 0.],
+            [0., 500., 0.],
+        ];
+        let d: Draft = serde_json::from_slice(&serde_json::to_vec(&d).unwrap()).unwrap();
+        let mut h = vec![50000; 512 * 512];
+        let mut c = compile(&d, &h).unwrap();
+        roadbed_compiled(&d, &mut c, &mut h);
+        let paths = transport_routes(&d, &c, &h).unwrap();
+        sc_map::transport::encode_paths_smooth(&paths).unwrap();
+        assert_eq!(
+            paths.iter().map(|p| p.entry_id).collect::<Vec<_>>(),
+            vec![
+                HIGHWAY_GROUND,
+                RAIL_GROUND,
+                sc_map::transport::RAIL_BRIDGE,
+                RAIL_GROUND
+            ]
+        );
+        assert_eq!(paths[1].vertices.last(), paths[2].vertices.first());
+        assert_eq!(paths[2].vertices.last(), paths[3].vertices.first());
+        assert!(paths[2]
+            .vertices
+            .iter()
+            .any(|p| p[2] >= paths[0].vertices[0][2] + 11.9));
+    }
+
+    #[test]
+    fn manual_water_crossing_requires_explicit_lift() {
+        let mut d = super::super::map_editor::defaults(523);
+        d.routes.truncate(1);
+        d.routes[0].manual_elevation = Some(true);
+        d.routes[0].snap_to_ground = Some(true);
+        d.routes[0].vertices = vec![
+            [-500., 0., 0.],
+            [-200., 0., 0.],
+            [200., 0., 0.],
+            [500., 0., 0.],
+        ];
+        let h = vec![0; 512 * 512];
+        let ground = compile(&d, &h).unwrap();
+        assert!(ground[0].spans.iter().all(|s| s.entry_id == HIGHWAY_GROUND));
+        d.routes[0].vertices[1][2] = 12.;
+        d.routes[0].vertices[2][2] = 12.;
+        let raised = compile(&d, &h).unwrap();
+        assert_eq!(raised[0].spans[0].entry_id, HIGHWAY_BRIDGE);
+        assert!(raised[0]
+            .route
+            .vertices
+            .iter()
+            .filter(|v| v[0].abs() <= 200.)
+            .all(|v| (v[2] - d.sea_level as f32 - 12.).abs() < 0.01));
+    }
+
     #[test]
     fn smooth_control_points_roundtrip_and_share_preview_build_samples() {
         let mut draft = super::super::map_editor::defaults(523);
@@ -1306,6 +1503,7 @@ mod tests {
     #[test]
     fn saved_setting_and_preview_share_the_packaged_heights() {
         let mut draft = super::super::map_editor::defaults(523);
+        draft.routes.retain(|r| r.kind != "shore");
         draft.generation.mode = "noise".into();
         draft.generation.noise = Some(sc_map::procedural::NoiseSettings::default());
         draft.routes[0].snap_to_ground = Some(true);
@@ -1737,7 +1935,7 @@ mod coastal_contract_tests {
         draft.routes.truncate(1);
         draft.routes[0].smooth=Some(false);draft.routes[0].snap_to_ground=Some(false);
         draft.routes[0].vertices=vec![[-900.,0.,-190.],[-500.,0.,-190.]];
-        draft.routes.push(Route{id:"shore-auto".into(),kind:"shore".into(),smooth:Some(false),snap_to_ground:Some(false),vertices:vec![[24.,-500.,-193.],[24.,0.,-193.],[24.,500.,-193.]]});
+        draft.routes.push(Route{id:"shore-auto".into(),kind:"shore".into(),smooth:Some(false),manual_elevation: None, snap_to_ground:Some(false),vertices:vec![[24.,-500.,-193.],[24.,0.,-193.],[24.,500.,-193.]]});
         let side=256;let rpm=super::super::map_editor_terrain::raw_per_meter(&draft);
         let heights:Vec<_>=(0..side*side).map(|i|(((if i%side<128 {-190.}else{-230.})+1024.)*rpm).round() as u16).collect();
         let build=|d:&Draft| {

@@ -1,4 +1,4 @@
-use super::{RoadSchema, parse};
+use super::RoadSchema;
 use crate::mod_flow::{digest, safe_path};
 use dbpf::{OverlayEntry, Package};
 use serde_json::{Value as Json, json};
@@ -120,21 +120,36 @@ pub(crate) fn save(root: &Path, request: &Json) -> Result<Json, String> {
         return Err("road_manifest_revision_conflict".into());
     }
     let raw = serde_json::to_string_pretty(&request["schema"]).map_err(|e| e.to_string())? + "\n";
-    let schema = parse(&raw)?;
-    for (path, relative_only) in [
-        (&schema.game_package, false),
-        (&schema.scripts_package, false),
-        (&schema.menu.icon_png, true),
-        (&schema.menu.marquee_png, true),
-    ] {
-        if !path.is_empty() && (relative_only || !Path::new(path).is_absolute()) {
-            safe_path(root, path)?;
+    let (template, members) = super::series::read(&request["schema"])?;
+    for schema in std::iter::once(&template).chain(members.iter().map(|(_, s)| s)) {
+        for (path, relative_only) in [
+            (&schema.game_package, false),
+            (&schema.scripts_package, false),
+            (&schema.menu.icon_png, true),
+            (&schema.menu.marquee_png, true),
+        ] {
+            if !path.is_empty() && (relative_only || !Path::new(path).is_absolute()) {
+                safe_path(root, path)?;
+            }
         }
     }
-    for key in ["author", "version", "description"] {
+    for key in ["name", "author", "version", "description"] {
         if let Some(value) = request["metadata"][key].as_str() {
+            if key == "version" && manifest.pointer("/distribution/version").is_some() {
+                manifest["distribution"]["version"] = json!(value);
+            }
             manifest[key] = json!(value);
         }
+    }
+    if let Some(value) = request.get("presentation") {
+        let presentation =
+            serde_json::from_value::<crate::distribution::presentation::Presentation>(
+                value.clone(),
+            )
+            .map_err(|e| e.to_string())?;
+        crate::distribution::presentation::validate(root, &presentation).map_err(|e| e.message)?;
+        manifest["avatar"] = json!(presentation.avatar);
+        manifest["gallery"] = json!(presentation.gallery);
     }
     let same_schema =
         serde_json::from_str::<Json>(&stored).is_ok_and(|value| value == request["schema"]);
@@ -154,7 +169,7 @@ pub(crate) fn save(root: &Path, request: &Json) -> Result<Json, String> {
         (file, raw)
     };
     let resolved = same_schema.then(|| manifest["dependencies"]["road"]["resolved"].clone());
-    sync(&mut manifest, &previous, &path, &schema)?;
+    super::series::sync(&mut manifest, &previous, &path, &request["schema"])?;
     if let Some(report) = resolved.filter(|value| !value.is_null()) {
         manifest["dependencies"]["road"]["resolved"] = report;
     }
@@ -171,7 +186,7 @@ fn write(root: &Path, manifest: &Json) -> Result<(), String> {
 pub(super) fn record_build(
     root: &Path,
     raw: &str,
-    schema: &RoadSchema,
+    members: &[(usize, RoadSchema)],
     game: &Package,
     scripts: &Package,
     entries: &[OverlayEntry],
@@ -188,7 +203,7 @@ pub(super) fn record_build(
             return Ok(());
         }
     }
-    let report = super::dependencies::report(schema, game, scripts, entries, sha256)?;
+    let report = super::dependencies::report(members, game, scripts, entries, sha256)?;
     let _lock = crate::mod_flow::FLOW_LOCK
         .lock()
         .map_err(|_| "Workflow lock failed")?;
@@ -196,7 +211,12 @@ pub(super) fn record_build(
     if current != raw {
         return Ok(());
     }
-    sync(&mut manifest, &path, &path, &parse(raw)?)?;
+    super::series::sync(
+        &mut manifest,
+        &path,
+        &path,
+        &serde_json::from_str(raw).map_err(|e| e.to_string())?,
+    )?;
     manifest["dependencies"]["road"]["resolved"] = report;
     write(root, &manifest)
 }
@@ -220,7 +240,7 @@ mod tests {
         write(&root, &manifest).unwrap();
         let state = read(&root).unwrap();
         assert_eq!(state["manifest"]["build"]["frontageEnabled"], true);
-        let mut schema = state["schema"].clone();
+        let mut schema = state["schema"]["template"].clone();
         schema["title"] = json!("Tree boulevard");
         schema["unitCost"] = json!(12.5);
         schema["frontageEnabled"] = json!(false);

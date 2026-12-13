@@ -1,4 +1,5 @@
 export const buildStagesZh = {
+  'numeric::package': '编译数值资产并校验回读',
   'distribution::package': '封装发布产物',
   'project-preflight': '校验项目配置',
   'load-inputs': '读取构建输入',
@@ -24,6 +25,7 @@ export const buildStagesZh = {
 };
 
 export const buildStagesEn = {
+  'numeric::package': 'Compile numeric assets and verify readback',
   'distribution::package': 'Package distribution artifact',
   'project-preflight': 'Validate project configuration',
   'load-inputs': 'Load build inputs',

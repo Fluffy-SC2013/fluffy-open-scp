@@ -10,8 +10,13 @@ use std::{
 const OLD: &str = "OpenSCPHalfCoast";
 const NUMBER: &str = "1840525230";
 
+#[cfg(test)]
 fn groups(template: &str, number: &str) -> BTreeMap<u32, u32> {
-    [
+    groups_with_uids(template, number, &[])
+}
+
+fn groups_with_uids(template: &str, number: &str, uids: &[String]) -> BTreeMap<u32, u32> {
+    let mut map: BTreeMap<u32, u32> = [
         (hash(NUMBER), hash(number)),
         (
             hash("openscp_halfcoast_city_environment"),
@@ -26,7 +31,39 @@ fn groups(template: &str, number: &str) -> BTreeMap<u32, u32> {
             hash(&format!("00000000_citylist_{number}")) | 0x80000000,
         ),
     ]
-    .into()
+    .into();
+    for uid in uids {
+        map.insert(
+            hash(&format!("openscp_halfcoast_city_{uid}_environment")),
+            hash(&format!("{template}_city_{uid}_environment")),
+        );
+    }
+    map
+}
+
+fn discover_city_uids(rows: &[dbpf::OverlayEntry]) -> Vec<String> {
+    let city_list_group = hash(&format!("00000000_citylist_{NUMBER}")) | 0x80000000;
+    let Some(row) = rows.iter().find(|r| {
+        r.id.type_id == 0x00b1b104 && r.id.group == city_list_group && r.id.instance == 0x2b9c480c
+    }) else {
+        return Vec::new();
+    };
+    let Ok(props) = PropertyFile::parse(&row.data) else {
+        return Vec::new();
+    };
+    props
+        .get(0x0543bc96)
+        .and_then(|p| p.array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| match v {
+                    Value::String8(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 fn resource(id: ResourceId, groups: &BTreeMap<u32, u32>, template: &str) -> ResourceId {
     let mut out = id;
@@ -161,19 +198,31 @@ pub fn merge_template_card(text:&str,template:&str,body:&str)->Result<String,Str
         return Err("mapEditor.runtimeUiInvalid".into());
     }
     let base=without_card(text,template)?;
-    let anchor="CapeTrinity:{Enabled:1,regionName:";
+    let primary="CapeTrinity:{Enabled:1,regionName:";
+    let anchor=if base.contains(primary){primary}else{"CapeTrinity:{Enabled:!0,regionName:"};
     if base.matches(anchor).count()!=1 {return Err("mapEditor.runtimeUiInvalid".into());}
     Ok(base.replacen(anchor,&format!("{body}{anchor}"),1))
 }
 
 pub fn template_trade_scope(text:&str,template:&str)->Result<String,String>{
-    let new=format!("b.mRegionData.mRegionTypeName===\"{template}\"");
-    if text.contains(&new) {return Ok(text.into());}
-    let anchor="&&Object.keys(b.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,1026)";
-    if let Some(end)=text.find(anchor) {
-        let prefix="b.mRegionData.mRegionTypeName===\"";
-        let start=text[..end].rfind(prefix).ok_or("mapEditor.runtimeUiInvalid")?;
-        let quote=start+prefix.len()+text[start+prefix.len()..end].find('"').ok_or("mapEditor.runtimeUiInvalid")?;
+    if !template.bytes().all(|b|b.is_ascii_alphanumeric()) {return Err("mapEditor.runtimeUiInvalid".into());}
+    let mid=".mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(";
+    let keys="&&Object.keys(";
+    let mut offset=0usize;
+    while let Some(rel)=text[offset..].find(mid) {
+        let mid_pos=offset+rel;
+        offset=mid_pos+mid.len();
+        let Some(keys_pos)=text[..mid_pos].rfind(keys) else {continue;};
+        let ctx=&text[keys_pos+keys.len()..mid_pos];
+        let mut chars=ctx.bytes();
+        let valid=chars.next().is_some_and(|f|f.is_ascii_alphabetic()||matches!(f,b'_'|b'$'))
+            && chars.all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'$'));
+        if !valid || !text[offset..].starts_with(&format!("{ctx}.mRegionData.mBoxes,1026)")) {continue;}
+        let new=format!("{ctx}.mRegionData.mRegionTypeName===\"{template}\"");
+        if text.contains(&new) {return Ok(text.into());}
+        let prefix=format!("{ctx}.mRegionData.mRegionTypeName===\"");
+        let start=text[..keys_pos].rfind(&prefix).ok_or("mapEditor.runtimeUiInvalid")?;
+        let quote=start+prefix.len()+text[start+prefix.len()..keys_pos].find('"').ok_or("mapEditor.runtimeUiInvalid")?;
         let scope=&text[start..quote+1];
         return Ok(text.replace(scope,&format!("({scope}||{new})")));
     }
@@ -195,8 +244,9 @@ pub fn isolate(
     {
         return Err("mapEditor.invalidMapIdentity".into());
     }
-    let groups = groups(template, number);
     let mut rows = dbpf::memory::entries(&built.map).map_err(|e| e.to_string())?;
+    let uids = discover_city_uids(&rows);
+    let groups = groups_with_uids(template, number, &uids);
     for row in &mut rows {
         let owned = groups.contains_key(&row.id.group);
         if row.id.type_id == 0x00b1b104 {
@@ -268,14 +318,15 @@ pub fn verify(package: &Package, template: &str, number: &str) -> Result<(), Str
         .find(|b| b.region == hash(number))
         .ok_or("mapEditor.invalidMapIdentity")?;
     let templates = sc_properties::region_3d::parse_region_templates(package);
-    if !templates
+    let matched = templates
         .iter()
-        .any(|t| t.name == template && t.region == Some(hash(number)))
-        || binding.sites.len() != 2
-    {
+        .find(|t| t.name == template && t.region == Some(hash(number)))
+        .ok_or("mapEditor.invalidMapIdentity")?;
+    if matched.cities.is_empty() || binding.sites.len() != matched.cities.len() + 1 {
         return Err("mapEditor.invalidMapIdentity".into());
     }
-    let old_groups = groups(template, number);
+    let uids: Vec<String> = matched.cities.iter().map(|(u, _, _, _)| u.clone()).collect();
+    let old_groups = groups_with_uids(template, number, &uids);
     if package
         .entries()
         .iter()

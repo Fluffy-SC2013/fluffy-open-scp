@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 启动页同款加载效果（index.html #app-startup 的组件化版本）：
+ * 页面内加载占位（独立于冷启动画面）：
  * logo + 流动进度条 + 状态文案。铺满父容器，用于页面级重建占位。
  */
 defineProps<{ label?: string }>();

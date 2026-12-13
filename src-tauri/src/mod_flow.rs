@@ -15,16 +15,24 @@ mod asset_inputs;
 pub(crate) mod map_project;
 #[path = "mod_flow_map_recipe.rs"]
 mod map_recipe;
+#[path = "mod_flow_native_8k.rs"]
+mod map_8k;
 #[path = "mod_flow_map_editor.rs"]
 mod map_editor;
 #[path = "mod_flow_map_editor_generation.rs"]
 mod map_editor_generation;
+#[path = "mod_flow_map_exits.rs"]
+mod map_exits;
 #[path = "mod_flow_map_editor_assets.rs"]
 mod map_editor_assets;
 #[path = "mod_flow_map_editor_terrain.rs"]
 mod map_editor_terrain;
+#[path = "mod_flow_map_gray.rs"]
+mod map_gray;
 #[path = "mod_flow_map_ground_routes.rs"]
 mod map_ground_routes;
+#[path = "mod_flow_map_shore.rs"]
+mod map_shore;
 #[path = "mod_flow_map_sources.rs"]
 pub(crate) mod map_sources;
 #[path = "mod_flow_map_discovery.rs"]
@@ -57,6 +65,7 @@ pub fn ensure_project_layout(root: &Path, mod_type: &str) -> Result<Value, Strin
         ],
         "road" => vec!["assets/roads", "assets/images"],
         "camera" => vec!["assets/camera"],
+        "numeric_tuning" => vec!["assets/numeric_tuning"],
         "picture_filter" => vec!["assets/picture_filter"],
         "map_resources" => vec![],
         "vanilla_variant" => vec!["assets/properties", "assets/textures"],
@@ -80,6 +89,10 @@ pub fn dispatch(
     let _guard = FLOW_LOCK.lock().map_err(|_| "Workflow lock failed")?;
     let string = |key: &str| payload[key].as_str().unwrap_or("");
     match action {
+        "numeric-project-read" => crate::numeric_mod::read(root),
+        "numeric-project-save" => crate::numeric_mod::save(root, &payload),
+        "numeric-asset-add" => crate::numeric_mod::add(root, &payload),
+        "numeric-asset-refresh" => crate::numeric_mod::refresh(root, &payload),
         "filter-project-read" => crate::picture_filter::read(root),
         "filter-project-discover" => crate::picture_filter::discover(root, map_sources::resolve(None, "SimCity_App.package").ok().as_deref(), &payload),
         "filter-project-configure" => crate::picture_filter::configure(root, &payload),
@@ -394,6 +407,22 @@ pub fn initialize(
     if engine_manifest(&previous) {
         return Err("Project already has an engine workflow".into());
     }
+    // Old callers may still request "generated". New projects always open the
+    // current editor. Only existing saved graphs need the noise-height importer.
+    if mod_type == "map" && mode == "generated" {
+        let state = initialize_workflow(root, name, author, description, mod_type, "half-coast", Some(previous))?;
+        let mut manifest = state.manifest;
+        manifest["map_identity"] = map_recipe::new_identity(&manifest);
+        save_json(root, "package.json", &manifest, true)?;
+        let state = inspect(root)?;
+        let mut draft = map_editor::defaults(1);
+        draft.generation.mode = "noise".into();
+        draft.generation.base = -850.;
+        draft.generation.amplitude = 80.;
+        draft.routes.retain(|r| r.kind == "highway");
+        map_editor::save(root, &json!({"revision":state.revision,"draft":draft}))?;
+        return inspect(root);
+    }
     initialize_workflow(root, name, author, description, mod_type, mode, Some(previous))
 }
 
@@ -435,6 +464,7 @@ fn initialize_workflow(
             "map-metadata",
             "output",
         ],
+        #[cfg(test)] // Reproduce a pre-migration saved graph.
         "generated" => vec![
             "map-source",
             "noise-height",
@@ -473,6 +503,7 @@ fn initialize_workflow(
             "map-recipe" => map_recipe::default_config(),
             "map-source" => json!({"package":"","group":""}),
             "height-edit" => json!({"delta_meters":0}),
+            #[cfg(test)]
             "noise-height" => {
                 json!({"seed":1,"algorithm":"fbm-v1","input_mode":"noise","grayscale_asset":"","amplitude_meters":80,"wavelength_meters":2048,"octaves":5,"lacunarity":2.0,"persistence":0.5,"base_meters":-850,"water_level_meters":0})
             }
@@ -634,7 +665,14 @@ pub fn inspect(root: &Path) -> Result<FlowState, String> {
                         "Schema identity/version mismatch",
                     );
                 }
-                validate_schema(root, &s, &mut diagnostics);
+                if manifest["mod_type"] == "map" && manifest["workflow"] == "generated"
+                    && matches!(s.kind.as_str(), "map-source" | "city-slots" | "resources" | "roads" | "map-metadata") {
+                    if let Err(detail) = map_8k::validate_import(&s) {
+                        diagnostic(&mut diagnostics, Some(&s.id), "map_recipe", detail);
+                    }
+                } else {
+                    validate_schema(root, &s, &mut diagnostics);
+                }
                 schemas.push(s);
             }
             Err(e) => diagnostic(&mut diagnostics, Some(&n.id), "schema", e),
@@ -799,12 +837,16 @@ pub fn inspect(root: &Path) -> Result<FlowState, String> {
             "No resource-producing node",
         );
     }
+    let generated = manifest["mod_type"] == "map" && manifest["workflow"] == "generated";
+    if generated && !schemas.iter().any(|s| s.kind == "noise-height") {
+        diagnostic(&mut diagnostics, None, "map_recipe", "Missing saved generation settings");
+    }
     let mut inputs = map_project::validate(root, &manifest, &schemas, &mut diagnostics);
     inputs.extend(map_editor::inspect_inputs(root,&manifest,&schemas,&mut diagnostics));
     if diagnostics.is_empty() {
         for s in &schemas {
             let path = match s.kind.as_str() {
-                "map-source" => Some(PathBuf::from(s.config["package"].as_str().unwrap())),
+                "map-source" if !generated => Some(PathBuf::from(s.config["package"].as_str().unwrap())),
                 "static-resource" | "building-asset" => {
                     Some(safe_path(root, s.config["asset"].as_str().unwrap())?)
                 }
@@ -1044,6 +1086,8 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
     let mut entries = vec![];
     let source = im.schemas.iter().find(|s| s.kind == "map-source");
     let mut recipe_ui = Vec::new();
+    let mut native_8k = None;
+    let mut has_map_recipe = false;
     for id in &im.order {
         let s = im
             .schemas
@@ -1051,13 +1095,21 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
             .find(|s| &s.id == id)
             .ok_or("Missing schema")?;
         match s.kind.as_str() {
-            "map-recipe" => {
-                let built = if state.manifest.get("map_editor").is_some() {
-                    map_recipe::build_draft(s, root)?
+            "map-recipe" | "noise-height" => {
+                let recipe = map_8k::recipe(s, &im.schemas);
+                let generated = (s.kind == "noise-height").then_some(&s.config);
+                let is_8k = if state.manifest.get("map_editor").is_some() {
+                    let seed = recipe.config["seed"].as_u64().unwrap_or(523) as u32;
+                    map_editor::is_expanded_8k(&map_editor::load(root, &state.manifest, seed)?)
                 } else {
-                    map_recipe::build(s)?
+                    true
                 };
-                let built=map_recipe::project_identity(s,&state.manifest,built)?;
+                let built = map_recipe::build_draft(&recipe, &state.manifest, generated, root)?;
+                let mut built = map_recipe::project_identity(&recipe, &state.manifest, built)?;
+                if is_8k {
+                    native_8k = Some(map_8k::finalize(root, &recipe, &state.manifest, &mut built)?);
+                }
+                has_map_recipe = true;
                 entries.extend(dbpf::memory::entries(&built.map).map_err(|e|e.to_string())?);
                 recipe_ui = built.ui;
             }
@@ -1084,7 +1136,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
                     fs::read(p).map_err(|e| e.to_string())?,
                 ));
             }
-            "height-edit" | "noise-height" => {
+            "height-edit" => {
                 let src = source.ok_or("Missing map source")?;
                 let pkg = dbpf::Package::open(src.config["package"].as_str().unwrap())
                     .map_err(|e| e.to_string())?;
@@ -1097,44 +1149,8 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
                 )
                 .map_err(|e| e.to_string())?;
                 let mut heights = sc_properties::region_write::read_region_field(&pkg, group)?;
-                let grayscale = if s.kind == "noise-height" && s.config["input_mode"] == "grayscale"
-                {
-                    let asset = safe_path(root, s.config["grayscale_asset"].as_str().unwrap())?;
-                    let image = image::open(asset)
-                        .map_err(|e| format!("Failed to read grayscale height image: {e}"))?
-                        .into_luma16();
-                    if image.width() != 4096 || image.height() != 4096 {
-                        return Err(format!(
-                            "Grayscale height image must be 4096x4096, got {}x{}",
-                            image.width(),
-                            image.height()
-                        ));
-                    }
-                    Some(image.into_raw())
-                } else {
-                    None
-                };
-                for (i, h) in heights.iter_mut().enumerate() {
-                    let z = if s.kind == "height-edit" {
-                        *h as f64 / 32. - 1024. + s.config["delta_meters"].as_f64().unwrap()
-                    } else if let Some(gray) = grayscale.as_ref() {
-                        s.config["base_meters"].as_f64().unwrap()
-                            + s.config["amplitude_meters"].as_f64().unwrap()
-                                * (gray[i] as f64 / 65535.0 * 2.0 - 1.0)
-                    } else {
-                        s.config["base_meters"].as_f64().unwrap()
-                            + s.config["amplitude_meters"].as_f64().unwrap()
-                                * fbm(
-                                    (i % 4096) as f64 * 8.
-                                        / s.config["wavelength_meters"].as_f64().unwrap(),
-                                    (i / 4096) as f64 * 8.
-                                        / s.config["wavelength_meters"].as_f64().unwrap(),
-                                    s.config["seed"].as_u64().unwrap() as u32,
-                                    s.config["octaves"].as_u64().unwrap() as u32,
-                                    s.config["lacunarity"].as_f64().unwrap(),
-                                    s.config["persistence"].as_f64().unwrap(),
-                                )
-                    };
+                for h in &mut heights {
+                    let z = *h as f64 / 32. - 1024. + s.config["delta_meters"].as_f64().unwrap();
                     *h = ((z + 1024.) * 32.).round().clamp(0., 65535.) as u16;
                 }
                 let bytes =
@@ -1171,7 +1187,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
     }
     for s in &im.schemas {
         let path = match s.kind.as_str() {
-            "map-source" => Some(PathBuf::from(s.config["package"].as_str().unwrap())),
+            "map-source" if state.manifest["workflow"] != "generated" => Some(PathBuf::from(s.config["package"].as_str().unwrap())),
             "static-resource" | "building-asset" => {
                 Some(safe_path(root, s.config["asset"].as_str().unwrap())?)
             }
@@ -1192,7 +1208,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
     }
     let latest=inspect(root)?;
     if serde_json::to_value(&latest.im).unwrap()!=json!(Some(&im)) {return Err("Project changed during build; validate again".into());}
-    let bytes = if im.schemas.iter().any(|s|s.kind=="map-recipe") {sc_map::half_coast::write_overlay(&entries)?} else {dbpf::write_uncompressed_overlay(&entries).map_err(|e| e.to_string())?};
+    let bytes = if has_map_recipe {sc_map::half_coast::write_overlay(&entries)?} else {dbpf::write_uncompressed_overlay(&entries).map_err(|e| e.to_string())?};
     let hash = digest(&bytes);
     let dir = safe_path(root, &format!("build/{}", &hash[..16]))?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1242,7 +1258,13 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
         shared_ui.push(json!({"path":name,"sha256":digest(&resource.data),"tgi":format!("{:08X}:{:08X}:{:08X}",resource.id.type_id,resource.id.group,resource.id.instance)}));
     }
     let map_runtime=sc_map::runtime_contract::inspect(&check)?;
-    let record = json!({"im":im,"map_runtime":map_runtime,"shared_ui":shared_ui,"artifact":relative,"sha256":hash,"resources":entries.iter().map(|e|format!("{:08X}:{:08X}:{:08X}",e.id.type_id,e.id.group,e.id.instance)).collect::<Vec<_>>()});
+    let mut record = json!({"im":im,"map_runtime":map_runtime,"shared_ui":shared_ui,"artifact":relative,"sha256":hash,"resources":entries.iter().map(|e|format!("{:08X}:{:08X}:{:08X}",e.id.type_id,e.id.group,e.id.instance)).collect::<Vec<_>>()});
+    if let Some(receipt) = native_8k {
+        if receipt.map_sha256 != hash || receipt.cities != map_runtime {
+            return Err("Native 8K output differs from processor receipt".into());
+        }
+        record["native8k"] = json!(receipt);
+    }
     save_json(
         root,
         &format!("build/{}/build.json", &hash[..16]),

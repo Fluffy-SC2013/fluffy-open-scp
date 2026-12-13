@@ -189,6 +189,18 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
         return Vec::new();
     };
     let mut releases = scan_scmod_releases(root);
+    if let Ok(runtime)=crate::mod_flow::safe_path(root,".build/runtime") {
+        if let Ok(entries)=fs::read_dir(runtime) {
+            for entry in entries.flatten() {
+                let path=entry.path();let name=entry.file_name().to_string_lossy().into_owned();
+                let format=match extension_of(&name).as_str(){"exe"=>"exe","package"=>"package",_=>continue};
+                if let Ok(meta)=fs::symlink_metadata(&path) {
+                    if meta.is_file() && !meta.file_type().is_symlink() {releases.push(ModProjectRelease{format,name:name.clone(),relative_path:format!(".build/runtime/{name}"),build_hash:"runtime".into(),size:meta.len(),modified_ms:modified_ms(&path),panel_runtime:None});}
+                }
+            }
+        }
+    }
+
     for hash_entry in hashes.flatten() {
         let Ok(meta) = fs::symlink_metadata(hash_entry.path()) else {
             continue;
@@ -200,7 +212,7 @@ fn scan_releases(root: &Path) -> Vec<ModProjectRelease> {
         // 跳过非构建哈希目录（queue / ledger / 配置文件旁路）
         if matches!(
             build_hash.as_str(),
-            "queue" | "ledger" | "pool-last.json" | "material-baseline.json"
+            "queue" | "ledger" | "runtime" | "pool-last.json" | "material-baseline.json"
         ) || build_hash.ends_with(".json")
         {
             continue;

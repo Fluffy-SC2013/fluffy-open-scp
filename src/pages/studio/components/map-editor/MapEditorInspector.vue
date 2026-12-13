@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FSlider from "@/components/ui/FSlider.vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import MapProjectFields from "./MapProjectFields.vue";
@@ -67,6 +68,17 @@ const city = computed({
 const route = computed(() =>
   draft.value.routes.find((item) => `route:${item.id}` === props.selected),
 );
+function useManualRoad() {
+  const current = route.value;
+  if (!current || props.disabled) return;
+  draft.value = {
+    ...draft.value,
+    routes: draft.value.routes.map((r) => r.id !== current.id ? r : {
+      ...r, manualElevation: true, snapToGround: true,
+      vertices: r.vertices.map(([x,y]): [number,number,number] => [x,y,0]),
+    }),
+  };
+}
 function vertex(index: number, axis: number, event: Event) {
   if (!route.value) return;
   const next: MapRoute = {
@@ -76,6 +88,7 @@ function vertex(index: number, axis: number, event: Event) {
   next.vertices[index]![axis] = Number(
     (event.target as HTMLInputElement).value,
   );
+  if (axis === 2) next.vertices[index]![2] = Math.max(0, Math.min(120, next.vertices[index]![2]));
   draft.value = {
     ...draft.value,
     routes: draft.value.routes.map((item) =>
@@ -87,6 +100,9 @@ function removeVertex(index: number) {
   if (!route.value || props.disabled) return;
   draft.value = {
     ...draft.value,
+    highwayExits: route.value.vertices.length <= 2
+      ? draft.value.highwayExits?.filter(exit => exit.routeId !== route.value?.id)
+      : draft.value.highwayExits,
     routes: draft.value.routes.map((item) =>
       item.id === route.value?.id
         ? { ...item, vertices: item.vertices.filter((_, i) => i !== index) }
@@ -116,13 +132,13 @@ function removeVertex(index: number) {
         <label v-if="brush !== 'wind'" class="mapui-field mapui-span"
           >{{ t("mapEditor.radius") }}
           <div class="mapui-slider">
-            <input
-              v-model.number="radius"
-              type="range"
-              min="8"
-              max="4096"
-              step="8"
-              :aria-label="t('mapEditor.radius')"
+            <FSlider
+              v-model="radius"
+              :disabled="disabled"
+              :min="8"
+              :max="4096"
+              :step="8"
+              :label="t('mapEditor.radius')"
             />
             <input
               v-model.number="radius"
@@ -136,12 +152,12 @@ function removeVertex(index: number) {
         <label v-if="brush !== 'erase'" class="mapui-field mapui-span"
           >{{ amountLabel }}
           <div class="mapui-slider">
-            <input
-              v-model.number="amount"
-              type="range"
+            <FSlider
+              v-model="amount"
+              :disabled="disabled"
               :min="brush === 'wind' ? 0 : 1"
               :max="amountMax"
-              :aria-label="amountLabel"
+              :label="amountLabel"
             />
             <input
               v-model.number="amount"
@@ -181,8 +197,15 @@ function removeVertex(index: number) {
         <strong class="mapui-card-title">{{
           t(`mapEditor.routeKinds.${route.kind}`)
         }}</strong>
-        <p class="mapui-hint">{{ t("mapEditor.routeHint") }}</p>
-        <p class="mapui-hint">{{ t("mapEditor.routeHeightHint") }}</p>
+        <p v-if="route.manualElevation" class="mapui-hint">{{ t("mapEditor.manualRoad") }}</p>
+        <template v-else>
+          <p class="mapui-hint">{{ t("mapEditor.routeHint") }}</p>
+          <template v-if="route.snapToGround">
+            <p class="mapui-hint">{{ t("mapEditor.routeHeightHint") }}</p>
+            <button class="mapui-button" type="button" :disabled="disabled" @click="useManualRoad">{{ t("mapEditor.convertRoad") }}</button>
+          </template>
+        </template>
+        <slot name="exits" />
         <div class="route-actions">
           <button
             type="button"
@@ -208,12 +231,14 @@ function removeVertex(index: number) {
           >
             <span>{{ index + 1 }}</span>
             <label
-              v-for="(axis, key) in ['X', 'Y']"
+              v-for="(axis, key) in (route.manualElevation ? ['X', 'Y', t('mapEditor.lift')] : ['X', 'Y'])"
               :key="axis"
               class="mapui-field"
               >{{ axis
               }}<input
                 type="number"
+                :min="key === 2 ? 0 : undefined"
+                :max="key === 2 ? 120 : undefined"
                 :value="point[key]"
                 :disabled="disabled"
                 :aria-label="`${t('mapEditor.vertices')} ${index + 1} ${axis}`"

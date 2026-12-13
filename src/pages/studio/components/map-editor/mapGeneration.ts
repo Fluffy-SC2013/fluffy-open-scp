@@ -4,8 +4,18 @@ export const algorithms = [
   "fbm",
   "ridged",
   "cellular",
+  "eroded",
+  "coastal_eroded",
 ] as const;
 export type NoiseAlgorithm = (typeof algorithms)[number];
+export const terrainMasks = [
+  "none",
+  "alluvial",
+  "convex_ridge",
+  "humid_slope",
+  "sedimentary_basin",
+] as const;
+export type TerrainMaskMode = (typeof terrainMasks)[number];
 export interface NoiseSettings {
   algorithm: NoiseAlgorithm;
   octaves: number;
@@ -24,6 +34,7 @@ export interface ResourceGeneratorLayer {
   coverage: number;
   density: number;
   blend: "replace" | "max" | "add";
+  terrainMask?: TerrainMaskMode;
 }
 export type { GenerationPreviews } from "@/lib/region-map";
 export const generatorKinds = [
@@ -62,4 +73,81 @@ export function newResourceLayer(
     density: 1,
     blend: "replace",
   };
+}
+export function geomorphResourcePreset(seed: number): ResourceGeneratorLayer[] {
+  const base = seed >>> 0;
+  return [
+    {
+      id: "wm-water",
+      kind: "waterTable",
+      enabled: true,
+      seed: (base + 11) >>> 0,
+      frequency: 3.5,
+      noise: { ...defaultNoise(), warp: 0.35 },
+      coverage: 0.85,
+      density: 1,
+      blend: "replace",
+      terrainMask: "alluvial",
+    },
+    {
+      id: "wm-soil",
+      kind: "soil",
+      enabled: true,
+      seed: (base + 23) >>> 0,
+      frequency: 4.0,
+      noise: { ...defaultNoise(), warp: 0.3 },
+      coverage: 0.8,
+      density: 0.9,
+      blend: "replace",
+      terrainMask: "alluvial",
+    },
+    {
+      id: "wm-forest",
+      kind: "forest",
+      enabled: true,
+      seed: (base + 37) >>> 0,
+      frequency: 6.5,
+      noise: { ...defaultNoise(), octaves: 6, warp: 0.45 },
+      coverage: 0.72,
+      density: 0.95,
+      blend: "replace",
+      terrainMask: "humid_slope",
+    },
+    {
+      id: "wm-coal",
+      kind: "coal",
+      enabled: true,
+      seed: (base + 53) >>> 0,
+      frequency: 5.5,
+      noise: { ...defaultNoise(), algorithm: "ridged", octaves: 5, warp: 0.4 },
+      coverage: 0.55,
+      density: 1,
+      blend: "replace",
+      terrainMask: "convex_ridge",
+    },
+    {
+      id: "wm-ore",
+      kind: "ore",
+      enabled: true,
+      seed: (base + 71) >>> 0,
+      frequency: 6.0,
+      noise: { ...defaultNoise(), algorithm: "ridged", octaves: 6, warp: 0.45 },
+      coverage: 0.5,
+      density: 1,
+      blend: "replace",
+      terrainMask: "convex_ridge",
+    },
+    {
+      id: "wm-oil",
+      kind: "oil",
+      enabled: true,
+      seed: (base + 89) >>> 0,
+      frequency: 3.2,
+      noise: { ...defaultNoise(), algorithm: "cellular", warp: 0.25 },
+      coverage: 0.45,
+      density: 1,
+      blend: "replace",
+      terrainMask: "sedimentary_basin",
+    },
+  ];
 }

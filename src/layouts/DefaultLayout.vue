@@ -21,6 +21,7 @@ import {
 import type { NavigationItem } from "@/router/types";
 import { useAppStore } from "@/stores/app";
 import { useTabStore, type AppTab } from "@/stores/tabs";
+import { appTabIdentity } from "@/lib/appTabIdentity";
 
 const app = useAppStore();
 const desktop = isTauri();
@@ -241,7 +242,7 @@ watch(
           <RouterView v-slot="{ Component }">
             <Transition name="page" mode="out-in">
               <div
-                :key="`${route.fullPath}:${viewRevision}`"
+                :key="`${appTabIdentity(route.fullPath)}:${viewRevision}`"
                 class="route-page"
               >
                 <component :is="Component" />

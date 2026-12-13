@@ -1,294 +1,362 @@
 <script setup lang="ts">
-/**
- * FImageCropper：把用户上传的图片裁切到游戏 UI 的固定尺寸。
- *
- * 用法：v-model:open 控制显隐，width/height 指定输出像素与宽高比
- * （槽位 icon 128×128、hover 大图 454×263），format 指定导出 MIME。
- * 交互：上传 → 拖动平移 / 滚轮或滑杆缩放 → 确认；裁切框固定居中，
- * 框外压暗。确认后在离屏 canvas 上按输出尺寸重采样，emit dataURL。
- */
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import {
+  DialogContent,
+  DialogDescription,
+  DialogOverlay,
+  DialogPortal,
+  DialogRoot,
+  DialogTitle,
+} from "reka-ui";
+import FButton from "@/components/ui/FButton.vue";
+import FSlider from "@/components/ui/FSlider.vue";
+import { cropRect } from "./image-crop";
 
 const props = withDefaults(
   defineProps<{
     open: boolean;
     width: number;
     height: number;
+    file?: File;
     format?: "image/png" | "image/jpeg";
     title?: string;
   }>(),
-  { format: "image/png", title: "裁切图片" },
+  { format: "image/png" },
 );
 const emit = defineEmits<{
-  (e: "update:open", value: boolean): void;
-  (e: "cropped", dataUrl: string): void;
+  "update:open": [value: boolean];
+  cropped: [dataUrl: string];
 }>();
-
-const FRAME_MAX = 360; // 裁切框在屏幕上的最长边（css px）
-const frameW = computed(() =>
-  props.width >= props.height ? FRAME_MAX : Math.round(FRAME_MAX * (props.width / props.height)),
-);
-const frameH = computed(() =>
-  props.height > props.width ? FRAME_MAX : Math.round(FRAME_MAX * (props.height / props.width)),
-);
-
-const fileInput = ref<HTMLInputElement>();
-const stage = ref<HTMLCanvasElement>();
-const source = ref<HTMLImageElement | null>(null);
+const { t } = useI18n();
+const input = ref<HTMLInputElement>();
+const picked = shallowRef<File>();
+const source = shallowRef<HTMLImageElement>();
+const failed = ref(false);
 const zoom = ref(1);
-const offset = ref({ x: 0, y: 0 });
-const fileName = ref("");
-let dragStart: { x: number; y: number; ox: number; oy: number } | null = null;
-
-/** 源图 → 画布的适配缩放（contain），zoom 在其上叠加。 */
-const baseScale = computed(() => {
+const center = ref({ x: 0, y: 0 });
+const ratio = computed(() => props.width / props.height);
+const rect = computed(() => {
   const img = source.value;
-  if (!img) return 1;
-  const cw = frameW.value;
-  const ch = frameH.value;
-  return Math.max(cw / img.naturalWidth, ch / img.naturalHeight) * 1.05;
+  return (
+    img &&
+    cropRect(
+      img.naturalWidth,
+      img.naturalHeight,
+      ratio.value,
+      zoom.value,
+      center.value.x,
+      center.value.y,
+    )
+  );
 });
-const scale = computed(() => baseScale.value * zoom.value);
-
-function reset(): void {
-  zoom.value = 1;
-  offset.value = { x: 0, y: 0 };
-}
-
-function onPick(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
-  fileName.value = file.name;
-  const url = URL.createObjectURL(file);
-  const img = new Image();
-  img.onload = () => {
-    source.value = img;
-    reset();
-    draw();
-    URL.revokeObjectURL(url);
+const imageStyle = computed(() => {
+  const r = rect.value,
+    img = source.value;
+  if (!r || !img) return;
+  return {
+    width: (100 * img.naturalWidth) / r.w + "%",
+    height: (100 * img.naturalHeight) / r.h + "%",
+    left: (-100 * r.x) / r.w + "%",
+    top: (-100 * r.y) / r.h + "%",
   };
-  img.src = url;
+});
+function reset() {
+  zoom.value = 1;
+  if (source.value)
+    center.value = {
+      x: source.value.naturalWidth / 2,
+      y: source.value.naturalHeight / 2,
+    };
 }
-
-function draw(): void {
-  const canvas = stage.value;
-  const img = source.value;
-  if (!canvas || !img) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  const cw = frameW.value;
-  const ch = frameH.value;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  // 画布比裁切框大一圈（PAD），平移时框外也有内容
-  const pad = 60;
-  const w = img.naturalWidth * scale.value;
-  const h = img.naturalHeight * scale.value;
-  const dx = cw / 2 - w / 2 + offset.value.x;
-  const dy = ch / 2 - h / 2 + offset.value.y;
-  ctx.fillStyle = "#0b0f14";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, dx - pad, dy - pad, w, h);
-  // 框外压暗：四块半透明矩形
-  ctx.fillStyle = "rgb(0 0 0 / 55%)";
-  ctx.fillRect(0, 0, canvas.width, (canvas.height - ch) / 2);
-  ctx.fillRect(0, (canvas.height + ch) / 2, canvas.width, (canvas.height - ch) / 2);
-  ctx.fillRect(0, (canvas.height - ch) / 2, (canvas.width - cw) / 2, ch);
-  ctx.fillRect((canvas.width + cw) / 2, (canvas.height - ch) / 2, (canvas.width - cw) / 2, ch);
-  // 裁切框描边
-  ctx.strokeStyle = "#4aa3ff";
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect((canvas.width - cw) / 2, (canvas.height - ch) / 2, cw, ch);
+function select(event: Event) {
+  const el = event.target as HTMLInputElement;
+  if (el.files?.[0]) picked.value = el.files[0];
+  el.value = "";
 }
-
-function onPointerDown(event: PointerEvent): void {
-  dragStart = { x: event.clientX, y: event.clientY, ox: offset.value.x, oy: offset.value.y };
-  (event.target as HTMLElement).setPointerCapture(event.pointerId);
-}
-function onPointerMove(event: PointerEvent): void {
-  if (!dragStart) return;
-  offset.value = { x: dragStart.ox + (event.clientX - dragStart.x), y: dragStart.oy + (event.clientY - dragStart.y) };
-  draw();
-}
-function onPointerUp(): void {
-  dragStart = null;
-}
-function onWheel(event: WheelEvent): void {
-  event.preventDefault();
-  zoom.value = clamp(zoom.value * (event.deltaY < 0 ? 1.1 : 0.9), 0.2, 8);
-  draw();
-}
-function onZoomInput(event: Event): void {
-  zoom.value = Number((event.target as HTMLInputElement).value);
-  draw();
-}
-
-function confirm(): void {
-  const img = source.value;
-  if (!img) return;
-  const out = document.createElement("canvas");
-  out.width = props.width;
-  out.height = props.height;
-  const ctx = out.getContext("2d");
-  if (!ctx) return;
-  ctx.imageSmoothingQuality = "high";
-  // 画布中心坐标系下的源图左上角 → 输出框取源图对应区域
-  const w = img.naturalWidth * scale.value;
-  const h = img.naturalHeight * scale.value;
-  const fw = frameW.value;
-  const fh = frameH.value;
-  const dx = fw / 2 - w / 2 + offset.value.x;
-  const dy = fh / 2 - h / 2 + offset.value.y;
-  ctx.drawImage(img, dx, dy, w, h, 0, 0, props.width, props.height);
-  emit("cropped", out.toDataURL(props.format, 0.92));
-  emit("update:open", false);
-}
-
+let drag:
+  | { id: number; x: number; y: number; cx: number; cy: number; scale: number }
+  | undefined;
 watch(
   () => props.open,
   (open) => {
-    if (open) {
-      source.value = null;
-      fileName.value = "";
-      reset();
-    }
+    if (!open) picked.value = undefined;
   },
 );
-
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(v, max));
+watch(
+  () => props.open && (picked.value ?? props.file),
+  (file, _, cleanup) => {
+    source.value = undefined;
+    drag = undefined;
+    failed.value = false;
+    if (!file) return;
+    if (file.size > 32 * 1024 * 1024) {
+      failed.value = true;
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    cleanup(() => {
+      img.onload = img.onerror = null;
+      URL.revokeObjectURL(url);
+    });
+    img.onload = () => {
+      source.value = img;
+      reset();
+    };
+    img.onerror = () => {
+      failed.value = true;
+    };
+    img.src = url;
+  },
+  { immediate: true },
+);
+function move(x: number, y: number) {
+  center.value = { x, y };
+  const r = rect.value;
+  if (r) center.value = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+}
+function changeZoom(value: number) {
+  zoom.value = Math.min(8, Math.max(1, value));
+  move(center.value.x, center.value.y);
+}
+function start(event: PointerEvent) {
+  const r = rect.value;
+  if (!r || event.button !== 0 || !event.isPrimary) return;
+  const frame = event.currentTarget as HTMLElement;
+  frame.setPointerCapture(event.pointerId);
+  drag = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    cx: r.x + r.w / 2,
+    cy: r.y + r.h / 2,
+    scale: r.w / frame.getBoundingClientRect().width,
+  };
+}
+function pan(event: PointerEvent) {
+  if (!drag || drag.id !== event.pointerId) return;
+  move(
+    drag.cx - (event.clientX - drag.x) * drag.scale,
+    drag.cy - (event.clientY - drag.y) * drag.scale,
+  );
+}
+function nudge(dx: number, dy: number) {
+  const r = rect.value;
+  if (r)
+    move(center.value.x + (dx * r.w) / 50, center.value.y + (dy * r.h) / 50);
+}
+function confirm() {
+  const r = rect.value,
+    img = source.value;
+  if (!img || !r) return;
+  try {
+    const out = document.createElement("canvas");
+    out.width = props.width;
+    out.height = props.height;
+    const ctx = out.getContext("2d");
+    if (!ctx) throw new Error();
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, r.x, r.y, r.w, r.h, 0, 0, out.width, out.height);
+    emit("cropped", out.toDataURL(props.format, 0.92));
+    emit("update:open", false);
+  } catch {
+    failed.value = true;
+  }
 }
 </script>
-
 <template>
-  <Teleport to="body">
-    <div v-if="open" class="f-cropper-mask" @click.self="emit('update:open', false)">
-      <div class="f-cropper">
-        <header class="cropper-head">
-          <span>{{ title }}（{{ width }}×{{ height }}）</span>
-          <button type="button" class="cropper-close" @click="emit('update:open', false)">×</button>
+  <DialogRoot :open="open" @update:open="emit('update:open', $event)">
+    <DialogPortal>
+      <DialogOverlay class="crop-backdrop" />
+      <DialogContent class="crop-dialog">
+        <header>
+          <DialogTitle>{{ title || t("imageCrop.title") }}</DialogTitle
+          ><strong>{{ width }} × {{ height }} px</strong>
         </header>
-        <div
-          class="cropper-stage"
-          @pointerdown="onPointerDown"
-          @pointermove="onPointerMove"
-          @pointerup="onPointerUp"
-          @pointercancel="onPointerUp"
-          @wheel="onWheel"
-        >
-          <canvas ref="stage" class="cropper-canvas" :width="frameW + 120" :height="frameH + 120" />
-          <p v-if="!source" class="cropper-hint">选择图片后拖动平移、滚轮缩放</p>
-        </div>
-        <div class="cropper-actions">
-          <input ref="fileInput" type="file" accept="image/*" class="cropper-file" @change="onPick" />
-          <button type="button" class="cropper-btn" @click="fileInput?.click()">
-            {{ source ? "重新选择" : "选择图片" }}
-          </button>
-          <label class="cropper-zoom">
-            缩放
-            <input
-              type="range"
-              min="0.2"
-              max="8"
-              step="0.01"
-              :value="zoom"
-              @input="onZoomInput"
+        <DialogDescription>{{ t("imageCrop.guide") }}</DialogDescription>
+        <div class="stage">
+          <div
+            class="frame"
+            :style="{
+              aspectRatio: String(ratio),
+              width: 'min(100%, ' + ratio * 48 + 'vh)',
+            }"
+            :tabindex="source ? 0 : -1"
+            role="group"
+            :aria-label="t('imageCrop.title')"
+            @pointerdown="start"
+            @pointermove="pan"
+            @lostpointercapture="drag = undefined"
+            @wheel.prevent="
+              changeZoom(zoom * ($event.deltaY < 0 ? 1.1 : 1 / 1.1))
+            "
+            @keydown.left.prevent="nudge(-1, 0)"
+            @keydown.right.prevent="nudge(1, 0)"
+            @keydown.up.prevent="nudge(0, -1)"
+            @keydown.down.prevent="nudge(0, 1)"
+          >
+            <img
+              v-if="source"
+              :src="source.src"
+              :style="imageStyle"
+              alt=""
+              draggable="false"
             />
-          </label>
-          <button type="button" class="cropper-btn" :disabled="!source" @click="reset">重置</button>
-          <button type="button" class="cropper-btn primary" :disabled="!source" @click="confirm">
-            确认裁切
-          </button>
+            <div v-if="source" class="grid-lines" />
+          </div>
         </div>
-      </div>
-    </div>
-  </Teleport>
+        <p v-if="failed" role="alert">{{ t("imageCrop.error") }}</p>
+        <div class="zoom">
+          <span>{{ t("imageCrop.zoom") }}</span>
+          <FSlider
+            :model-value="zoom"
+            :label="t('imageCrop.zoom')"
+            :min="1"
+            :max="8"
+            :step="0.01"
+            :disabled="!source"
+            @update:model-value="changeZoom"
+          />
+          <output>{{ Math.round(zoom * 100) }}%</output>
+          <FButton variant="ghost" :disabled="!source" @click="reset">{{
+            t("imageCrop.reset")
+          }}</FButton>
+        </div>
+        <footer>
+          <input
+            ref="input"
+            hidden
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            @change="select"
+          />
+          <FButton variant="secondary" @click="input?.click()">{{
+            t(source ? "imageCrop.replace" : "imageCrop.pick")
+          }}</FButton>
+          <FButton variant="ghost" @click="emit('update:open', false)">{{
+            t("imageCrop.cancel")
+          }}</FButton>
+          <FButton :disabled="!source" @click="confirm">{{
+            t("imageCrop.apply")
+          }}</FButton>
+        </footer>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
 </template>
-
 <style scoped>
-.f-cropper-mask {
-  align-items: center;
-  background: rgb(0 0 0 / 60%);
-  display: flex;
-  inset: 0;
-  justify-content: center;
+.crop-backdrop {
   position: fixed;
-  z-index: 80;
+  inset: 0;
+  background: rgb(0 0 0 / 60%);
+  z-index: 1200;
 }
-.f-cropper {
-  background: var(--surface, #16202a);
-  border: 1px solid var(--border, #2c3947);
-  border-radius: var(--radius-md);
-  color: var(--foreground, #e8eef4);
-  display: flex;
-  flex-direction: column;
+.crop-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1201;
+  box-sizing: border-box;
+  width: min(760px, 94vw);
+  max-height: 94vh;
+  overflow: auto;
+  display: grid;
   gap: var(--space-md);
-  max-width: 92vw;
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   padding: var(--space-lg);
 }
-.cropper-head {
-  align-items: center;
+header,
+footer,
+.zoom {
   display: flex;
-  font-size: var(--text-body);
-  font-weight: 600;
+  align-items: center;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+}
+header {
   justify-content: space-between;
 }
-.cropper-close {
-  background: transparent;
-  border: none;
-  color: inherit;
-  cursor: pointer;
-  font-size: var(--text-section);
+h2,
+p {
+  margin: 0;
 }
-.cropper-stage {
-  background: #0b0f14;
-  border-radius: var(--radius-md);
+h2 {
+  font-size: var(--text-body);
+}
+p,
+strong,
+output,
+.zoom {
+  font-size: var(--text-caption);
+  color: var(--muted-foreground);
+}
+strong,
+output {
+  font-variant-numeric: tabular-nums;
+}
+output {
+  min-width: 4ch;
+}
+.stage {
+  display: grid;
+  place-items: center;
   overflow: hidden;
+  background: #10141b;
+  padding: 28px;
+  border-radius: var(--radius-md);
+}
+.frame {
   position: relative;
-}
-.cropper-canvas {
   cursor: grab;
-  display: block;
   touch-action: none;
+  user-select: none;
 }
-.cropper-hint {
-  color: #8ea3b5;
-  font-size: var(--text-caption);
-  inset: 0;
+.frame:active {
+  cursor: grabbing;
+}
+.frame:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+.frame img {
   position: absolute;
-  text-align: center;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
 }
-.cropper-actions {
-  align-items: center;
-  display: flex;
-  gap: var(--space-md);
+.frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow:
+    0 0 0 1px white,
+    0 0 0 100vmax rgb(0 0 0 / 65%);
+  pointer-events: none;
 }
-.cropper-file {
-  display: none;
+.grid-lines {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, transparent calc(100% - 1px), #ffffff55 0) 0
+      0/33.3333% 100%,
+    linear-gradient(to bottom, transparent calc(100% - 1px), #ffffff55 0) 0
+      0/100% 33.3333%;
+  pointer-events: none;
 }
-.cropper-btn {
-  background: var(--surface, #1d2833);
-  border: 1px solid var(--border, #2c3947);
-  border-radius: 6px;
-  color: inherit;
-  cursor: pointer;
-  font-size: var(--text-caption);
-  padding: var(--space-sm) var(--space-lg);
+.zoom :deep(.f-slider) {
+  flex: 1;
+  min-width: 80px;
 }
-.cropper-btn.primary:not(:disabled) {
-  background: #0b78fe;
-  border-color: #0b78fe;
-  color: #fff;
+footer {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-md);
 }
-.cropper-btn:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-.cropper-zoom {
-  color: var(--muted-foreground, #8ea3b5);
-  display: inline-flex;
-  align-items: center;
-  font-size: var(--text-caption);
-  gap: var(--space-sm);
+footer button:first-of-type {
+  margin-right: auto;
 }
 </style>

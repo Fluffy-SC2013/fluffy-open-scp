@@ -53,6 +53,7 @@ export interface MapStroke {
 export interface MapRoute {
   smooth?: boolean;
   snapToGround?: boolean;
+  manualElevation?: boolean;
   id: string;
   kind: RouteKind;
   vertices: [number, number, number][];
@@ -61,12 +62,22 @@ export interface MapDraft {
   version: 1;
   /** Air Portal switch (default on); air travel is not authored as a path. */
   air?: boolean;
+  autoShore?: boolean;
   /** Regional ecology / biome preset (default `"temperate"`). */
   biome?: MapBiome;
   sideMeters: number;
   seaLevel: number;
   generation: {
     nativeHeights?: boolean;
+    grayView?: {
+      zoom: number;
+      x: number;
+      y: number;
+      lake?: { relief: number; threshold: number };
+      coast?: { datum: number; relief: number; threshold: number; relative?: boolean };
+    };
+    realistic?: boolean;
+    processing?: { coast: number; leveling: number; erosion: number };
     flattenPlains?: boolean;
     autoWaterDepth?: boolean;
     /** Absolute game-world ceiling; water level never changes its value. */
@@ -88,7 +99,45 @@ export interface MapDraft {
   strokes: MapStroke[];
   routes: MapRoute[];
   resourceLayers?: ResourceGeneratorLayer[];
+  highwayExits?: import("./highwayExits").HighwayExit[];
 }
+export function calibrateGray(d: MapDraft, relief: number, lakeCutoff?: number | null): MapDraft {
+  const view = d.generation.grayView ?? { zoom: 1, x: 50, y: 50 };
+  const lake = lakeCutoff != null && lakeCutoff > 0 && lakeCutoff < 1
+    ? { relief, threshold: Math.round(lakeCutoff * relief * 10) / 10 }
+    : view.lake;
+  return {
+    ...d,
+    generation: {
+      ...d.generation,
+      offset: 0,
+      maxElevation: undefined,
+      processing: d.generation.processing ?? defaultProcessing(),
+      grayView: {
+        ...view,
+        lake,
+        coast: lake
+          ? { datum: d.seaLevel, ...lake, relative: true }
+          : { datum: d.seaLevel, relief, threshold: Math.min(1, relief / 10) },
+      },
+    },
+  };
+}
+
+export const defaultProcessing = () => ({ coast: 100, leveling: 85, erosion: 40 });
+
+export function landscapeDraft(draft: MapDraft): MapDraft {
+  const g = draft.generation;
+  return {
+    ...draft,
+    generation: {
+      ...g, mode: "noise", nativeHeights: true, realistic: true, noise: undefined,
+      amplitude: g.realistic ? g.amplitude : 140,
+      processing: g.processing ?? defaultProcessing(),
+    },
+  };
+}
+
 export interface MapRecipe {
   recipe: string;
   seed: number;
@@ -127,47 +176,120 @@ export const brushes: readonly BrushKind[] = [
 ];
 // The native transport the map itself carries. Roads and highways are the same
 // road entry (017A430A); air travel is the Air Portal switch, not a path.
-export const routeKinds: readonly RouteKind[] = [
+export const routeKinds: readonly Exclude<RouteKind, "shore">[] = [
   "highway",
   "rail",
   "shipping",
-  "shore",
 ];
 export const configTabs = [
-  { id: "overview", icon: "ListChecks", labelKey: "mapEditor.overview" },
-  { id: "basic", icon: "FileText", labelKey: "mapEditor.basic" },
   { id: "generation", icon: "Mountain", labelKey: "mapEditor.generation" },
-  { id: "resources", icon: "Layers", labelKey: "mapGeneration.resources" },
-  { id: "images", icon: "Image", labelKey: "mapEditor.images" },
   { id: "size", icon: "Ruler", labelKey: "mapEditor.size" },
   { id: "cities", icon: "MapPin", labelKey: "mapEditor.cities" },
+  { id: "resources", icon: "Layers", labelKey: "mapGeneration.resources" },
+  { id: "images", icon: "Image", labelKey: "mapEditor.images" },
+  { id: "basic", icon: "FileText", labelKey: "mapEditor.basic" },
   { id: "entries", icon: "Globe", labelKey: "mapEditor.entries" },
   { id: "dependencies", icon: "Network", labelKey: "mapEditor.dependencies" },
+  { id: "overview", icon: "ListChecks", labelKey: "mapEditor.overview" },
   { id: "advanced", icon: "Braces", labelKey: "mapEditor.advanced" },
 ] as const;
 export type ConfigTab = (typeof configTabs)[number]["id"];
+function findDisjointCitySlot(
+  draft: Pick<MapDraft, "sideMeters" | "cities">,
+  size: number,
+): [number, number] {
+  const limit = Math.max(0, (draft.sideMeters - size) / 2);
+  if (limit === 0 || draft.cities.length === 0) return [0, 0];
+  const step = Math.max(2048, size);
+  const candidates: [number, number][] = [];
+  for (let y = -limit; y <= limit; y += step / 2) {
+    for (let x = -limit; x <= limit; x += step / 2) {
+      candidates.push([x, y]);
+    }
+  }
+  candidates.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+  for (const [cx, cy] of candidates) {
+    const overlaps = draft.cities.some((other) => {
+      const ow = other.width ?? other.size;
+      const oh = other.height ?? other.size;
+      return (
+        Math.abs(cx - other.x) + 1e-3 < (size + ow) / 2 &&
+        Math.abs(cy - other.y) + 1e-3 < (size + oh) / 2
+      );
+    });
+    if (!overlaps) return [cx, cy];
+  }
+  return [0, 0];
+}
+
 export function addCity(draft: MapDraft): MapCity {
   let id = 1026;
   while (draft.cities.some((city) => city.uid === String(id))) id++;
-  const city = {
+  const size =
+    draft.cities.length === 0 && draft.sideMeters === 8192 ? 8192 : 2048;
+  const [x, y] = findDisjointCitySlot(draft, size);
+  const city: MapCity = {
     uid: String(id),
-    x: 0,
-    y: 0,
-    size: Math.min(8192, draft.sideMeters),
+    x,
+    y,
+    size,
     nameZh: "",
     nameEn: "",
   };
   draft.cities.push(city);
   return city;
 }
+
+/** Convert all CityBoxes to retail 2048 × 2048 m plots and place them on a clean disjoint grid. */
+export function arrangeRetailCities(draft: MapDraft) {
+  const n = draft.cities.length;
+  if (n === 0) return;
+  const size = 2048;
+  const limit = Math.max(0, (draft.sideMeters - size) / 2);
+  const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+  const rows = Math.max(1, Math.ceil(n / cols));
+  const maxStepX = cols > 1 ? (2 * limit) / (cols - 1) : 0;
+  const maxStepY = rows > 1 ? (2 * limit) / (rows - 1) : 0;
+  const stepX = cols > 1 ? Math.min(3072, Math.max(size, Math.floor(maxStepX / 64) * 64 || maxStepX)) : 0;
+  const stepY = rows > 1 ? Math.min(3072, Math.max(size, Math.floor(maxStepY / 64) * 64 || maxStepY)) : 0;
+
+  draft.cities.forEach((city, index) => {
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    const cx = Math.round(((col - (cols - 1) / 2) * stepX) / 16) * 16;
+    const cy = Math.round(((row - (rows - 1) / 2) * stepY) / 16) * 16;
+    city.size = size;
+    delete city.width;
+    delete city.height;
+    city.x = Math.max(-limit, Math.min(limit, cx));
+    city.y = Math.max(-limit, Math.min(limit, cy));
+  });
+}
+
 export function resizeMap(draft: MapDraft, side: number) {
   if (!Number.isFinite(side) || side < 2048 || side > 32768) return;
+  const view = draft.generation.grayView;
+  if (view && view.zoom > 1) {
+    // Keep the calibrated ground distance when changing the playable bounds.
+    view.zoom = Math.max(1, Math.min(64, view.zoom * draft.sideMeters / side));
+  }
   draft.sideMeters = side;
   for (const city of draft.cities) {
-    city.size = Math.min(city.size, side);
-    const limit = (side - city.size) / 2;
-    city.x = Math.max(-limit, Math.min(limit, city.x));
-    city.y = Math.max(-limit, Math.min(limit, city.y));
+    if (side !== 8192 && (city.width ?? city.size) > 2048) {
+      city.size = 2048;
+      delete city.width;
+      delete city.height;
+    } else {
+      city.size = Math.min(city.size, side);
+      if (city.width !== undefined) city.width = Math.min(city.width, side);
+      if (city.height !== undefined) city.height = Math.min(city.height, side);
+    }
+    const w = city.width ?? city.size;
+    const h = city.height ?? city.size;
+    const limitX = Math.max(0, (side - w) / 2);
+    const limitY = Math.max(0, (side - h) / 2);
+    city.x = Math.max(-limitX, Math.min(limitX, city.x));
+    city.y = Math.max(-limitY, Math.min(limitY, city.y));
   }
 }
 /** Sets the regional ecology preset, omitting the default key so clean drafts stay canonical. */
@@ -223,7 +345,7 @@ export function normalizeImportedTerrain(
   return next;
 }
 /** A new lane is empty: every control point is placed by the author on their own terrain. */
-export function appendRoute(draft: MapDraft, kind: RouteKind): MapRoute {
+export function appendRoute(draft: MapDraft, kind: Exclude<RouteKind, "shore">): MapRoute {
   let index = 1;
   while (draft.routes.some((route) => route.id === `route-${index}`)) index++;
   const route: MapRoute = {
@@ -232,6 +354,7 @@ export function appendRoute(draft: MapDraft, kind: RouteKind): MapRoute {
     vertices: [],
     smooth: true,
     snapToGround: ["highway", "road", "rail"].includes(kind),
+    manualElevation: ["highway", "road", "rail"].includes(kind) || undefined,
   };
   draft.routes.push(route);
   return route;

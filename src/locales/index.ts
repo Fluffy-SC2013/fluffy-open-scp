@@ -1,3 +1,5 @@
+import { studioWorkflowZh, studioWorkflowEn } from "./studio-workflow";
+import { studioSetupZh, studioSetupEn } from "./studio-setup";
 import { filterStudioZh, filterStudioEn } from "./picture-filter";
 import { directoriesZh, directoriesEn } from "./directories";
 import { feedbackZh, feedbackEn } from "./feedback";
@@ -22,9 +24,13 @@ import { mapGraphZh, mapGraphEn } from './map-graph';
 import { rasterZh, rasterEn } from "./raster-editor";
 import { diagnosticsZh, diagnosticsEn } from './diagnostics';
 import { spawnerPanelZh, spawnerPanelEn } from './spawner-panel';
+import { numericStudioZh, numericStudioEn } from './numeric-studio';
 
 const messages = {
   "zh-CN": {
+    numericStudio: numericStudioZh,
+    studioWorkflow: studioWorkflowZh,
+    studioSetup: studioSetupZh,
     filterStudio: filterStudioZh,
     directories: directoriesZh,
     githubFeedback: feedbackZh,
@@ -56,6 +62,11 @@ const messages = {
     roadAsset: roadAssetZh,
     mapResources: mapResourcesZh,
     distribution: distributionZh,
+    imageCrop: {
+      title: "裁切图片", guide: "拖动图片或用方向键调整取景，滚轮或滑杆控制缩放。仅保留白框内的部分。",
+      zoom: "缩放", reset: "重置", pick: "选择图片", replace: "重新选择", cancel: "取消", apply: "确认裁切",
+      error: "无法处理图片，请重新选择不超过 32 MiB 的 PNG、JPEG 或 WebP 图片。",
+    },
     mapEditor: mapEditorZh,
     mapGeneration: mapGenerationZh,
     mapGraph: mapGraphZh,
@@ -336,7 +347,7 @@ const messages = {
       eyebrow: "初始化",
       title: "欢迎使用 OpenSCP",
       description:
-        "首次使用前，先确认游戏资源位置。文档与模组目录已由应用在安装目录下自动创建，无需手动配置。",
+        "先找到 SimCityData，之后就可以读取游戏模型、贴图和地图资源。",
       stepGameTitle: "选择 SimCityData 文件夹",
       stepGameDesc:
         "打开游戏所在的文件夹，再选择其中的 SimCityData，例如 D:/Games/SimCity/SimCityData。这里读取游戏资源，不要选择存放存档的 SimCityUserData。",
@@ -347,7 +358,7 @@ const messages = {
       gameCandidates: "检测到的候选目录",
       candidateInvalid: "不可用",
       finish: "完成",
-      skipHint: "可以稍后再配，之后在「设置 → 地址管理」中补配。",
+      skipHint: "可以稍后在「设置」中选择 SimCityData。",
     },
     setupDialog: {
       title: "目录配置缺失",
@@ -699,7 +710,7 @@ const messages = {
         detailHint: "打开项目详情（源文件 / Develop / Actions / Settings）",
         openHint: "打开 Code 工作台（文件树 + 按类型解析预览）",
         folderMissing: "文件夹缺失",
-        deleteConfirm: "删除这个项目的记录？磁盘上的文件夹会保留。",
+        deleteConfirm: "永久删除这个项目及其文件夹中的全部文件？此操作不可恢复。",
         empty: "还没有项目——点右上角「新建项目」创建第一个。",
         webHint: "项目管理仅桌面端可用。",
         form: {
@@ -2952,6 +2963,9 @@ const messages = {
     },
   },
   "en-US": {
+    numericStudio: numericStudioEn,
+    studioWorkflow: studioWorkflowEn,
+    studioSetup: studioSetupEn,
     filterStudio: filterStudioEn,
     directories: directoriesEn,
     githubFeedback: feedbackEn,
@@ -2983,6 +2997,11 @@ const messages = {
     roadAsset: roadAssetEn,
     mapResources: mapResourcesEn,
     distribution: distributionEn,
+    imageCrop: {
+      title: "Crop image", guide: "Drag or use the arrow keys to frame your image. Zoom with the wheel or slider. Only the area inside the white frame is saved.",
+      zoom: "Zoom", reset: "Reset", pick: "Choose image", replace: "Choose another", cancel: "Cancel", apply: "Apply crop",
+      error: "Could not process this image. Choose a PNG, JPEG or WebP file up to 32 MiB.",
+    },
     mapEditor: mapEditorEn,
     mapGeneration: mapGenerationEn,
     mapGraph: mapGraphEn,
@@ -3263,7 +3282,7 @@ const messages = {
       eyebrow: "Setup",
       title: "Welcome to OpenSCP",
       description:
-        "Before the first run, confirm the game data location. Docs and mod folders are created automatically next to the app — no manual setup needed.",
+        "Find SimCityData to read the game's models, textures and map resources.",
       stepGameTitle: "SimCityData folder (game resources)",
       stepGameDesc:
         "Select the SimCityData subfolder containing SimCity_App.package and SimCity_Game.package, for example D:/Games/SimCity/SimCityData. Do not select SimCityUserData, which stores saves.",
@@ -3275,7 +3294,7 @@ const messages = {
       candidateInvalid: "Unavailable",
       finish: "Finish",
       skipHint:
-        "You can skip any step and configure it later in Settings → Address management.",
+        "You can choose SimCityData later in Settings.",
     },
     setupDialog: {
       title: "Missing folder configuration",
@@ -3643,7 +3662,7 @@ const messages = {
           "Open the code workbench (file tree + type-aware preview)",
         folderMissing: "Folder missing",
         deleteConfirm:
-          "Remove this project's record? The folder on disk is kept.",
+          "Permanently delete this project and all files in its folder? This cannot be undone.",
         empty: 'No projects yet — create the first one via "New project".',
         webHint: "Project management is available in the desktop app only.",
         form: {

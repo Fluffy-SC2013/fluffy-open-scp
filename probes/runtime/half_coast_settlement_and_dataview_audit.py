@@ -425,6 +425,7 @@ def parse_egb_layout(raw: bytes) -> dict[str, Any]:
 
     # Optional ZoneTable + GlobalBins when present (write_state v20 test stubs may stop after paths)
     global_bins: dict[int, int] = {}
+    global_flags = None
     if r.pos < len(raw):
         z_count = r.u32()
         z_max = r.u32()
@@ -453,6 +454,7 @@ def parse_egb_layout(raw: bytes) -> dict[str, Any]:
                 bid = r.u32()
                 bval = r.i32()
                 global_bins[bid] = bval
+            global_flags = int.from_bytes(raw[r.pos:r.pos + 8], 'big')
             r.take(8)  # global control flags
 
     return {
@@ -473,6 +475,7 @@ def parse_egb_layout(raw: bytes) -> dict[str, Any]:
         'pathEntries': path_entries,
         'pathsEnd': paths_end,
         'globalBins': global_bins,
+        'globalFlags': global_flags,
         'tailRemainingBytes': len(raw) - r.pos,
     }
 

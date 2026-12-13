@@ -153,8 +153,7 @@ pub(super) fn fill_missing_stock_inputs(resources: &mut connector::Resources) ->
         if missing.is_empty() {
             continue;
         }
-        let dlc = super::schema_discovery::resolve_source_package("")?;
-        let path = dlc.with_file_name(name);
+        let path = super::schema_discovery::resolve_source_package(name)?;
         let package = dbpf::Package::open(&path)
             .map_err(|error| format!("stock build input {}: {error}", path.display()))?;
         for id in missing {

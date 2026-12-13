@@ -10,6 +10,15 @@ const data = {
   originWorld: [-4096, -4096],
 } as Region3DData;
 describe("authored map routes", () => {
+  it("shows derived nearshore lines without editable control handles", () => {
+    const group = createEditorRoutes(data, [{
+      id: "auto-shore-0", kind: "shore", controls: [],
+      vertices: [[-32, 100, -863], [-32, 0, -863]],
+    }], {}, () => -870);
+    const lane = group.getObjectByName("editor-route-auto-shore-0")!;
+    expect(lane.children).toHaveLength(1);
+    expect(lane.children[0]).toBeInstanceOf(THREE.Line);
+  });
   it("uses Property Viewer path points without connecting independent waterways", () => {
     const routes = [0, 1].map((id) => ({
       id: String(id),

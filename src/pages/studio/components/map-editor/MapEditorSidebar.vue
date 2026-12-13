@@ -140,7 +140,7 @@ function addToScene(add: () => void) {
             t("mapEditor.roadLayers")
           }}</strong>
           <button
-            v-for="route in draft.routes"
+            v-for="route in draft.routes.filter((r) => r.kind !== 'shore')"
             :key="route.id"
             class="mapui-row"
             :class="{ selected: selected === `route:${route.id}` }"
@@ -242,6 +242,18 @@ function addToScene(add: () => void) {
                 draft = { ...draft, air: $event as boolean }
               "
           /></label>
+        </section>
+        <section class="mapui-section">
+          <label class="mapui-field mapui-switch layer">
+            {{ t("mapEditor.autoShore") }}
+            <Switch
+              :disabled="disabled"
+              :model-value="draft.autoShore === true"
+              :aria-label="t('mapEditor.autoShore')"
+              @update:model-value="draft = { ...draft, autoShore: $event as boolean }"
+            />
+          </label>
+          <small>{{ t("mapEditor.autoShoreHint") }}</small>
         </section>
         <section class="mapui-section display-layers">
           <strong class="mapui-section-title">{{

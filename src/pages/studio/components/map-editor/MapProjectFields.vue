@@ -3,8 +3,9 @@ import { useI18n } from "vue-i18n";
 import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
 import MapSourceSetup from "./MapSourceSetup.vue";
-import { regionSizes } from "./mapBuildLimits";
+import { isExpanded8kDraft, regionSizes } from "./mapBuildLimits";
 import {
+  arrangeRetailCities,
   resizeMap,
   setSeaLevel,
   setBiome,
@@ -38,6 +39,39 @@ function number(event: Event) {
 }
 function updateCity(key: keyof MapCity, value: number | string) {
   if (city.value) city.value = { ...city.value, [key]: value };
+}
+function citySizeOptions(currentCity: MapCity) {
+  const allow8k =
+    (draft.value.sideMeters === 8192 && draft.value.cities.length <= 1) ||
+    (currentCity.width ?? currentCity.size) === 8192;
+  return allow8k
+    ? [
+        { value: "2048", label: "2048 × 2048 m" },
+        { value: "8192", label: "8192 × 8192 m" },
+      ]
+    : [{ value: "2048", label: "2048 × 2048 m" }];
+}
+function updateCitySize(nextSize: number) {
+  if (!city.value || !Number.isFinite(nextSize)) return;
+  const limit = Math.max(0, (draft.value.sideMeters - nextSize) / 2);
+  const next: MapCity = {
+    ...city.value,
+    size: nextSize,
+    x: Math.max(-limit, Math.min(limit, city.value.x)),
+    y: Math.max(-limit, Math.min(limit, city.value.y)),
+  };
+  delete next.width;
+  delete next.height;
+  city.value = next;
+}
+function applyRetailArrangement() {
+  const next = clone(draft.value);
+  arrangeRetailCities(next);
+  draft.value = next;
+  if (city.value) {
+    const matched = next.cities.find((c) => c.uid === city.value?.uid);
+    if (matched) city.value = clone(matched);
+  }
 }
 function label(language: string, index: number, event: Event) {
   if (!recipe.value) return;
@@ -90,8 +124,6 @@ function label(language: string, index: number, event: Event) {
       <p class="mapui-hint mapui-span">{{ t("mapEditor.biomeHint") }}</p>
     </template>
     <template v-else-if="section === 'size'">
-      <p class="mapui-hint mapui-span">{{ t('mapEditor.sizeSupportHint') }}</p>
-      <p class="mapui-hint mapui-span">{{ t('mapEditor.expandedMapNotice') }}</p>
       <label class="mapui-field"
         >{{ t("mapEditor.meters")
         }}<FSelect
@@ -134,46 +166,36 @@ function label(language: string, index: number, event: Event) {
             }
           "
       /></label>
-      <label class="mapui-field mapui-span">
-        {{ t("mapEditor.autoWaterDepth") }}
-        <Switch
-          :model-value="draft.generation.autoWaterDepth ?? true"
-          :disabled="disabled"
-          :aria-label="t('mapEditor.autoWaterDepth')"
-          @update:model-value="(value) => draft = { ...draft, generation: { ...draft.generation, autoWaterDepth: value } }"
-        />
-        <span class="mapui-hint">{{ t("mapEditor.autoWaterDepthHint") }}</span>
-      </label>
-      <label class="mapui-field"
-        >{{ t("mapEditor.reliefScale")
-        }}<input
-          type="number"
-          step="0.1"
-          :disabled="draft.generation.autoWaterDepth ?? true"
-          :value="draft.generation.reliefScale ?? 1"
-          @change="
-            (event) => {
-              const next = clone(draft);
-              next.generation.reliefScale = number(event);
-              draft = next;
-            }
-          "
-      /></label>
-      <p class="mapui-hint mapui-span">{{ t("mapEditor.seaLevelHint") }}</p>
+      <p class="mapui-hint mapui-span">{{ t('mapEditor.sizeSupportHint') }}</p>
       <p class="mapui-hint mapui-span">
-        {{ t("mapEditor.reliefScaleHint") }}
+        {{ t(isExpanded8kDraft(draft) ? 'mapEditor.expandedMapNotice' : 'mapEditor.retailRegionNotice') }}
       </p>
+      <template v-if="isExpanded8kDraft(draft)">
+        <label class="mapui-field mapui-switch mapui-span">
+          {{ t("mapEditor.autoClearAbandonedRci") }}
+          <Switch
+            :model-value="false"
+            disabled
+            :aria-label="t('mapEditor.autoClearAbandonedRci')"
+          />
+        </label>
+        <p class="mapui-hint mapui-span">{{ t("mapEditor.rciCleanupHint") }}</p>
+      </template>
+      <p class="mapui-hint mapui-span">{{ t("mapEditor.seaLevelHint") }}</p>
       <p class="mapui-hint mapui-span">
         {{ t("mapEditor.terrainOffsetHint") }}
       </p>
     </template>
     <template v-else-if="section === 'cities' && city">
-      <p class="mapui-hint mapui-span">{{ t('mapEditor.citySizeSupportHint') }}</p>
       <label class="mapui-field">
         {{ t('mapEditor.citySize') }}
         <FSelect
-          :model-value="String(city.width ?? city.size)" :options="[{value:'8192', label:'8192 × 8192 m'}]" :disabled="disabled" :aria-label="t('mapEditor.citySize')"
-          @update:model-value="city = {...city!, size:8192, width:8192, height:8192}" />
+          :model-value="String(city.width ?? city.size)"
+          :options="citySizeOptions(city)"
+          :disabled="disabled"
+          :aria-label="t('mapEditor.citySize')"
+          @update:model-value="(val) => updateCitySize(Number(val))"
+        />
       </label>
       <label
         v-for="field in ['nameZh', 'nameEn'] as const"
@@ -197,6 +219,16 @@ function label(language: string, index: number, event: Event) {
           :value="city[field]"
           @change="updateCity(field, number($event))"
       /></label>
+      <button
+        v-if="draft.cities.length > 1 || (city.width ?? city.size) !== 2048"
+        type="button"
+        class="mapui-button city-arrange"
+        :disabled="disabled"
+        @click="applyRetailArrangement"
+      >
+        {{ t("mapEditor.arrangeRetailCities") }}
+      </button>
+      <p class="mapui-hint mapui-span">{{ t('mapEditor.citySizeSupportHint') }}</p>
     </template>
     <template v-else-if="section === 'entries' && recipe">
       <label class="mapui-field"
@@ -244,6 +276,10 @@ function label(language: string, index: number, event: Event) {
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .mapui-card-title {
   cursor: default;
+}
+.city-arrange {
+  grid-column: 1;
+  width: 100%;
 }
 .field-group > .mapui-form {
   margin-top: 10px;

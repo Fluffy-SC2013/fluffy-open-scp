@@ -2,10 +2,13 @@ import { defineComponent, nextTick, ref } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 import { i18n } from "@/locales";
+import { resizeMap } from "./mapProject";
+import { Switch } from "@/components/ui/switch";
+import MapGrayView from "./MapGrayView.vue";
 import MapGenerationPanel from "./MapGenerationPanel.vue";
 import MapResourceLayers from "./MapResourceLayers.vue";
 import MapPackageProjectForm from "./MapPackageProjectForm.vue";
-import { Switch } from "@/components/ui/switch";
+import FSlider from "@/components/ui/FSlider.vue";
 import FSelect from "@/components/ui/FSelect.vue";
 import type { MapDraft, MapRecipe } from "./mapProject";
 const baseline = (): MapDraft => ({
@@ -25,6 +28,43 @@ const baseline = (): MapDraft => ({
   strokes: [],
 });
 describe("map generation authoring", () => {
+  it("frames a coastal image without stretching height or moving roads", async () => {
+    const draft = ref(baseline());
+    Object.assign(draft.value.generation, {
+      mode: "grayscale", nativeHeights: true, maxElevation: -450, offset: 142,
+    });
+    const wrapper = mount(defineComponent({
+      components: { MapGrayView },
+      setup: () => ({ draft }),
+      template: '<MapGrayView v-model="draft" />',
+    }), { global: { plugins: [i18n] } });
+    try {
+      expect(wrapper.text()).toContain("水平放大倍数");
+      const width = wrapper.findAll("input[type=number]")[1]!;
+      await width.setValue("49.152");
+      await width.trigger("change");
+      expect(draft.value.generation.grayView?.zoom).toBe(6);
+      expect(draft.value.generation.offset).toBe(142);
+      wrapper.findAllComponents(FSlider)[0]!.vm.$emit("update:modelValue", 54);
+      await nextTick();
+      wrapper.getComponent(Switch).vm.$emit("update:modelValue", true);
+      await nextTick();
+      expect(draft.value.generation.grayView).toMatchObject({
+        zoom: 6, x: 54, coast: { datum: -870, relief: 420, threshold: 1 },
+      });
+      expect(draft.value.generation.maxElevation).toBeUndefined();
+      expect(draft.value.generation.offset).toBe(0);
+      resizeMap(draft.value, 16384);
+      expect(draft.value.generation.grayView?.zoom).toBe(3);
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(wrapper.text()).toContain("Source width (km)");
+      expect(wrapper.text()).toContain("Water cutoff (m)");
+    } finally {
+      wrapper.unmount();
+      i18n.global.locale.value = "zh-CN";
+    }
+  });
   it("switches algorithms, edits parameters, and retains the imported grayscale source", async () => {
     const draft = ref(baseline());
     draft.value.generation.asset = "assets/maps/heightmaps/a.png";
@@ -48,22 +88,21 @@ describe("map generation authoring", () => {
       await octaves.setValue("7");
       await octaves.trigger("change");
       expect(draft.value.generation.noise?.octaves).toBe(7);
-      wrapper
-        .findAllComponents(FSelect)[0]!
-        .vm.$emit("update:modelValue", "grayscale");
+      await wrapper.findAll(".source-choices button")[1]!.trigger("click");
       await flushPromises();
       expect(draft.value.generation.asset).toBe("assets/maps/heightmaps/a.png");
       expect(wrapper.text()).toContain("导入灰度图");
       expect(wrapper.text()).not.toContain("黑色对应高度（米）");
       expect(draft.value.generation.nativeHeights).toBe(true);
-      const flatten = wrapper.findComponent(Switch);
-      expect(flatten.exists()).toBe(true);
-      flatten.vm.$emit("update:modelValue", true);
+      const sliders=wrapper.findAllComponents(FSlider);
+      expect(sliders.map(s=>s.props("modelValue"))).toEqual([100,85,40]);
+      sliders[1]!.vm.$emit("update:modelValue",0);
       await nextTick();
-      expect(draft.value.generation.flattenPlains).toBe(true);
-      wrapper
-        .findAllComponents(FSelect)[0]!
-        .vm.$emit("update:modelValue", "coastal");
+      expect(draft.value.generation.processing?.leveling).toBe(0);
+      await wrapper.findAll(".source-choices button")[0]!.trigger("click");
+      expect(draft.value.generation.realistic).toBe(true);
+      expect(draft.value.generation.processing?.leveling).toBe(0);
+      wrapper.findAllComponents(FSelect)[1]!.vm.$emit("update:modelValue","coastal");
       await flushPromises();
       expect(draft.value.generation.noise).toBeUndefined();
       expect(wrapper.text()).not.toContain("基准高度（米）");
@@ -223,29 +262,76 @@ describe("map generation authoring", () => {
       await tab("Terrain generation").trigger("click");
       // The coast recipe fixes its own terrain, so it has no base height.
       expect(wrapper.text()).toContain("Generation mode");
+      expect(wrapper.text()).toContain("Hydraulic erosion");
+      expect(wrapper.text()).toContain("Automatic coastal elevation");
+      expect(wrapper.text()).toContain("Level near-flat land");
       expect(wrapper.text()).not.toContain("Base height (m)");
     } finally {
       wrapper.unmount();
       i18n.global.locale.value = "zh-CN";
     }
   });
-});
+  it("preserves old documents until native conversion is requested and updates translations", async () => {
+    const draft = baseline();
+    draft.generation.mode = "grayscale";
+    draft.generation.asset = "height.png";
+    const wrapper = mount(MapGenerationPanel,{props:{modelValue:draft,
+      "onUpdate:modelValue": (value:MapDraft) => {void wrapper.setProps({modelValue:value});}},
+      global:{plugins:[i18n]}});
+    try {
+      expect(wrapper.props("modelValue").generation.nativeHeights).toBeUndefined();
+      expect(wrapper.findAll("input").some(node=>node.attributes("aria-label")?.includes("黑色"))).toBe(false);
+      const convert=wrapper.findAll("button").find(node=>node.text()==="按游戏规则重新计算高程")!;
+      await convert.trigger("click");
+      expect(wrapper.props("modelValue").generation.nativeHeights).toBe(true);
+      expect(wrapper.props("modelValue").generation.amplitude).toBe(24);
+      i18n.global.locale.value="en-US"; await nextTick();
+      expect(wrapper.text()).toContain("Elevation follows the native game rule");
+    } finally {wrapper.unmount();i18n.global.locale.value="zh-CN";}
+  });
 
-it("preserves old documents until native conversion is requested and updates translations", async () => {
-  const draft = baseline();
-  draft.generation.mode = "grayscale";
-  draft.generation.asset = "height.png";
-  const wrapper = mount(MapGenerationPanel,{props:{modelValue:draft,
-    "onUpdate:modelValue": (value:MapDraft) => {void wrapper.setProps({modelValue:value});}},
-    global:{plugins:[i18n]}});
-  try {
-    expect(wrapper.props("modelValue").generation.nativeHeights).toBeUndefined();
-    expect(wrapper.findAll("input").some(node=>node.attributes("aria-label")?.includes("黑色"))).toBe(false);
-    const convert=wrapper.findAll("button").find(node=>node.text()==="按游戏规则重新计算高程")!;
-    await convert.trigger("click");
-    expect(wrapper.props("modelValue").generation.nativeHeights).toBe(true);
-    expect(wrapper.props("modelValue").generation.amplitude).toBe(24);
-    i18n.global.locale.value="en-US"; await nextTick();
-    expect(wrapper.text()).toContain("Elevation follows the native game rule");
-  } finally {wrapper.unmount();i18n.global.locale.value="zh-CN";}
+  it("supports World Machine erosion terrain modes and geomorphology resource presets", async () => {
+    const draft = ref(baseline());
+    const terrainWrapper = mount(
+      defineComponent({
+        components: { MapGenerationPanel },
+        setup: () => ({ draft }),
+        template: '<MapGenerationPanel v-model="draft" />',
+      }),
+      { global: { plugins: [i18n] } },
+    );
+    const resourceWrapper = mount(
+      defineComponent({
+        components: { MapResourceLayers },
+        setup: () => ({ draft }),
+        template: '<MapResourceLayers v-model="draft" />',
+      }),
+      { global: { plugins: [i18n] } },
+    );
+    try {
+      terrainWrapper
+        .findAllComponents(FSelect)[1]!
+        .vm.$emit("update:modelValue", "coastal_eroded");
+      await flushPromises();
+      expect(draft.value.generation.mode).toBe("noise");
+      expect(draft.value.generation.noise?.algorithm).toBe("coastal_eroded");
+      expect(terrainWrapper.findAll(".noise-parameters input").length).toBe(5);
+
+      await resourceWrapper
+        .findAll(".add-layer button")
+        .find((button) => button.text() === "应用地貌联动预设")!
+        .trigger("click");
+      expect(draft.value.resourceLayers?.map((l) => [l.kind, l.terrainMask])).toEqual([
+        ["waterTable", "alluvial"],
+        ["soil", "alluvial"],
+        ["forest", "humid_slope"],
+        ["coal", "convex_ridge"],
+        ["ore", "convex_ridge"],
+        ["oil", "sedimentary_basin"],
+      ]);
+    } finally {
+      terrainWrapper.unmount();
+      resourceWrapper.unmount();
+    }
+  });
 });

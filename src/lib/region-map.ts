@@ -130,6 +130,7 @@ export interface Region3DData {
     cities?: { site: string; environment: string; version: number }[];
   } | null;
   roadAssets?: {
+    interchange?: { property: number; model: number; scale: number } | null;
     instances: {
       property: number;
       model: number;

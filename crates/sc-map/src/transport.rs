@@ -109,6 +109,11 @@ fn encode(routes: &[Route], smooth_tangents: bool) -> Result<Vec<u8>, String> {
                     rings.push(Vec::new());
                     i
                 });
+                // The game enumerates at most four incident half-edges at a point.
+                // Count both ends, including repeated visits within one path.
+                if rings[index].len() >= 4 {
+                    return Err("mapEditor.tooManyBranches".into());
+                }
                 rings[index].push(2 * segments.len() as u32 + direction as u32);
                 ends[direction] = index as u32;
             }
@@ -192,6 +197,18 @@ fn encode(routes: &[Route], smooth_tangents: bool) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn four_incident_edges_are_valid_but_five_are_not() {
+        let routes: Vec<_> = (1..=5).map(|i| Route {
+            entry_id: SHIPPING_MAIN,
+            vertices: vec![[0.; 3], [i as f32, 2., 0.]],
+        }).collect();
+        for encode in [encode_paths, encode_paths_smooth] {
+            assert!(encode(&routes[..4]).is_ok());
+            assert_eq!(encode(&routes).unwrap_err(), "mapEditor.tooManyBranches");
+        }
+    }
 
     fn parse(bytes: &[u8]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[u32; 7]>) {
         let word = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());

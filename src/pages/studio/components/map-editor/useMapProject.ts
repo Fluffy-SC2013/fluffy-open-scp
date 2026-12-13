@@ -10,7 +10,9 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Region3DData } from "@/lib/region-map";
 import {
   clone,
+  calibrateGray,
   normalizeImportedTerrain,
+  defaultProcessing,
   type MapDraft,
   type MapProjectState,
   type MapRecipe,
@@ -143,6 +145,8 @@ export function useMapProject(project: Ref<string>) {
       const result = await action<{
         asset: string;
         peakMeters?: number;
+        blackCoast?: boolean;
+        lakeCutoff?: number | null;
       }>("map-editor-import", {
         path,
       });
@@ -151,11 +155,22 @@ export function useMapProject(project: Ref<string>) {
         next.generation.asset = result.asset;
         next.generation.mode = "grayscale";
         next.generation.nativeHeights = true;
-        next.generation.flattenPlains = true;
-        draft.value =
-          result.peakMeters == null
+        next.generation.realistic = undefined;
+        next.generation.noise = undefined;
+        next.generation.processing ??= defaultProcessing();
+        next.generation.grayView = undefined;
+        // This export suffix is a vertical range hint, never a ground distance.
+        const relief = Number(/heightmaps_.*_(\d+(?:\.\d+)?)m\.png$/i.exec(path)?.[1]);
+        const imported =
+          (result.blackCoast || result.lakeCutoff != null) && relief >= 1 && relief <= 10000
+            ? calibrateGray(next, relief, result.lakeCutoff)
+            : result.peakMeters == null
             ? next
             : normalizeImportedTerrain(next, result.peakMeters);
+        // The legacy importer multiplied depth by six. A disabled coast step
+        // must leave the new source untouched unless manually scaled.
+        imported.generation.reliefScale = 1;
+        draft.value = imported;
       }
     } catch (cause) {
       if (token === generation) error.value = flowErrorMessage(cause);

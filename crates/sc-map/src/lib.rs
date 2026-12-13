@@ -3,13 +3,18 @@
 pub mod artwork;
 pub mod authored_environment;
 pub mod authored_artwork;
+pub mod artwork_routes;
 pub mod runtime_targets;
+pub mod native_scripts;
+pub mod native_8k;
 pub mod half_coast;
+pub mod multi_city;
 mod swarm_bounds;
 pub mod terrain;
 pub mod native_height;
 pub mod procedural;
 pub mod transport;
+pub mod interchange;
 
 use sc_properties::region_state::{
     StateMap,
@@ -190,6 +195,7 @@ pub mod ocean_depth;
 pub mod authored_forest_bounds;
 
 pub mod coastal_land;
+pub mod gray_coast;
 
 pub mod coastal_balance;
 pub mod identity;

@@ -67,6 +67,8 @@ export const distributionZh = {
   artworkFailed: "无法导入或读取图片，请检查格式、文件大小及图库数量。",
   scmodFormat: "SCMOD 分发包",
   packageFormat: "原生 package",
+  exeFormat: "游戏运行程序",
+  runtimeSourceRequired: "构建运行依赖需要游戏源文件，请先在设置中配置 SimCityData 目录，再重新打包。",
   libraryTitle: "SCMOD",
   libraryHint: "安装 .scmod，或把社区现存的 .package / .egb 打包为 SCMOD。",
   refreshLibrary: "刷新",
@@ -284,6 +286,8 @@ export const distributionEn = {
     "Unable to import or read images. Check their format, size and gallery count.",
   scmodFormat: "SCMOD archive",
   packageFormat: "Native package",
+  exeFormat: "Game executable",
+  runtimeSourceRequired: "Building runtime dependencies requires game source files. Configure the SimCityData directory in settings, then rebuild the archive.",
   libraryTitle: "SCMOD",
   libraryHint:
     "Install .scmod archives, or package existing community .package / .egb files as SCMOD.",

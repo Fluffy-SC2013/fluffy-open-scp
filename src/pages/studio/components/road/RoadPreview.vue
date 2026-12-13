@@ -18,6 +18,8 @@ const props = defineProps<{
   project: string;
   gamePackage: string;
   recipe: RecipeId;
+  structure?: "bridge" | "ornate" | "tunnel";
+  scriptsPackage?: string;
   streetlights: Streetlights;
   composition?: RoadComposition;
   draft?: readonly RoadStrip[];
@@ -39,6 +41,9 @@ const nativeLoader = computed(() => {
     streetlights: props.streetlights,
     composition: props.composition,
     draftAssets: isDraft.value,
+    ...(props.structure
+      ? { structure: props.structure, scriptsPackage: props.scriptsPackage }
+      : {}),
   };
   let pending: Promise<[number, RoadAppearance]> | undefined;
   return () =>
@@ -55,7 +60,12 @@ const loadRecipe = computed(() => {
   const load = nativeLoader.value;
   const draft = props.draft;
   const recipe = props.recipe;
-  if (!draft || !pavedRecipes.includes(recipe as PavedRecipe)) return load;
+  if (
+    props.structure ||
+    !draft ||
+    !pavedRecipes.includes(recipe as PavedRecipe)
+  )
+    return load;
   return async (): Promise<[number, RoadAppearance]> => {
     const [instance, assets] = await load();
     return [

@@ -400,7 +400,9 @@ pub(crate) fn build_from_schema_for_installation(
     progress: Option<std::sync::mpsc::Sender<super::events::StageEvent>>,
     game_data: Option<&Path>,
 ) -> Result<M1BuildResult, String> {
-    build_from_schema_inner(root, raw_schema, progress, game_data)
+    crate::mod_flow::map_sources::with_installation(game_data, || {
+        build_from_schema_inner(root, raw_schema, progress, game_data)
+    })
 }
 
 pub(crate) fn package_relative_name(plan: &super::plan::PropertyBuildPlan) -> String {

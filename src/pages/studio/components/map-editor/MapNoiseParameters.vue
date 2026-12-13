@@ -35,7 +35,7 @@ const fields = [
       <label
         v-if="
           !['octaves', 'persistence', 'lacunarity'].includes(field.key) ||
-          ['fbm', 'ridged'].includes(model.algorithm)
+          ['fbm', 'ridged', 'eroded', 'coastal_eroded'].includes(model.algorithm)
         "
         class="mapui-field"
       >

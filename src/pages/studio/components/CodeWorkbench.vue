@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { createReusableTemplate } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FTypography from "@/components/extensions/FTypography.vue";
@@ -35,11 +36,12 @@ import ResourcePreviewView from "@/pages/packages/components/preview/ResourcePre
 import NotesSheet from "./NotesSheet.vue";
 import ModFlowWorkbench from './mod-flow/ModFlowWorkbench.vue';
 import FlowInitializeSheet from './mod-flow/FlowInitializeSheet.vue';
-import { isEngineManifest } from './mod-flow/contracts';
+import { isEngineManifest, projectCapabilities } from '@/lib/studio/projectCapabilities';
 import StandardModEditorPanel from './StandardModEditorPanel.vue';
 import CameraWorkbench from "./camera/CameraWorkbench.vue";
+import NumericWorkbench from "./numeric/NumericWorkbench.vue";
 import FilterWorkbench from "./filters/FilterWorkbench.vue";
-import RoadAssetWorkbench from "./road/RoadAssetWorkbench.vue";
+import RoadAssetWorkbench from "./road/RoadSeriesWorkbench.vue";
 import MapProjectWorkbench from "./map-editor/MapProjectWorkbench.vue";
 import MapResourceWorkbench from "./map-resources/MapResourceWorkbench.vue";
 import ModAssetWorkbench from './asset/ModAssetWorkbench.vue';
@@ -122,12 +124,10 @@ const initializeOpen = ref(false);
 const flowPanel = ref<InstanceType<typeof ModFlowWorkbench> | null>(null);
 const deployBusy = ref(false);
 const editorFocus = ref<"editor" | "flow" | null>(null);
-const standardModKind = computed(() => {
-  const value = projectManifest.value.mod_type ?? projectManifest.value.modType;
-  if (typeof value === "string") return value.toLowerCase();
-  const workflow = projectManifest.value.workflow;
-  return workflow === "map" || workflow === "whole-region" || workflow === "generated" ? "map" : "assets";
-});
+const capabilities = computed(() => projectCapabilities(projectManifest.value, {
+  manifestReady: manifestReady.value, folderPath: props.project.folderPath,
+}));
+const standardModKind = computed(() => capabilities.value.kind);
 
 /**
  * M1 资产打包后台构建：资产项目统一进入 build_queue_enqueue_project，
@@ -135,10 +135,12 @@ const standardModKind = computed(() => {
  * 入队后可关闭工作台；进度进消息栏 + OpenSCP Actions。
  * Flow 项目仍使用独立的构建/部署按钮。
  */
+const [DefineProjectActions, ProjectActions] = createReusableTemplate({ name: "ProjectActions" });
 const buildBusy = ref(false);
 const filterReady = ref(true);
 const filterWorkbench = ref<InstanceType<typeof FilterWorkbench> | null>(null);
 const cameraWorkbench = ref<InstanceType<typeof CameraWorkbench> | null>(null);
+const numericWorkbench = ref<InstanceType<typeof NumericWorkbench> | null>(null);
 const roadWorkbench = ref<InstanceType<typeof RoadAssetWorkbench> | null>(null);
 const mapResourceWorkbench = ref<InstanceType<typeof MapResourceWorkbench> | null>(null);
 const mapWorkbench = ref<InstanceType<typeof MapProjectWorkbench> | null>(null);
@@ -152,6 +154,7 @@ async function buildM1InBackground(): Promise<boolean> {
   try {
     if (isFilterProject.value && !(await filterWorkbench.value?.save())) return false;
     if (isCameraProject.value && !(await cameraWorkbench.value?.save())) return false;
+    if (isNumericProject.value && !(await numericWorkbench.value?.save())) return false;
     if (isRoadProject.value && !(await roadWorkbench.value?.save())) return false;
     if (isRoadProject.value) {
       const issue = roadWorkbench.value?.buildIssue();
@@ -198,17 +201,13 @@ async function buildM1InBackground(): Promise<boolean> {
   }
 }
 
-const isFilterProject = computed(() => standardModKind.value === "picture_filter");
-const isCameraProject = computed(() => standardModKind.value === "camera");
-const isRoadProject = computed(() => engineEnabled.value && standardModKind.value === "road");
-const isMapResourceProject = computed(() => standardModKind.value === "map_resources");
-const isVanillaVariant = computed(() => standardModKind.value === "vanilla_variant");
-const variantSource = computed(() => {
-  const source = projectManifest.value.vanillaVariant as { packagePath?: unknown; lot?: unknown } | undefined;
-  return typeof source?.packagePath === "string" && typeof source.lot === "string"
-    ? { packagePath: source.packagePath, lot: source.lot }
-    : undefined;
-});
+const isFilterProject = computed(() => capabilities.value.filter);
+const isCameraProject = computed(() => capabilities.value.camera);
+const isNumericProject = computed(() => capabilities.value.numeric);
+const isRoadProject = computed(() => capabilities.value.road);
+const isMapResourceProject = computed(() => capabilities.value.mapResources);
+const isVanillaVariant = computed(() => capabilities.value.variant);
+const variantSource = computed(() => capabilities.value.variantSource);
 const variantSchemaPath = computed(() =>
   typeof projectManifest.value.vanillaVariantSchema === "string"
     ? projectManifest.value.vanillaVariantSchema
@@ -225,12 +224,8 @@ async function initializeVanillaVariant(source: { gameData: string; scripts: str
   return Boolean(variantSource.value);
 }
 
-const isMapEditorProject = computed(() => standardModKind.value === "map" && (!engineEnabled.value || projectManifest.value.workflow === "half-coast" || Boolean(projectManifest.value.map_editor)));
-const projectBuildAvailable = computed(
-  () => manifestReady.value
-    && (standardModKind.value === "assets" || isFilterProject.value || isCameraProject.value || isMapEditorProject.value || isRoadProject.value || isMapResourceProject.value || (isVanillaVariant.value && variantSource.value))
-    && Boolean(props.project.folderPath),
-);
+const isMapEditorProject = computed(() => capabilities.value.mapEditor);
+const projectBuildAvailable = computed(() => capabilities.value.buildAvailable);
 
 async function buildDeployAndLaunch() {
   if (!engineReady.value || deployBusy.value) return;
@@ -528,11 +523,7 @@ watch(
 
 <template>
   <section class="code-page" :class="{ embedded, 'filter-editor': isFilterProject }">
-    <header class="page-heading" :class="{ compact: embedded }">
-      <div v-if="!embedded">
-        <FTypography :header="1" spacing="none">{{ project.name }}</FTypography>
-        <p v-if="tree" class="root-path">{{ tree.rootPath }}</p>
-      </div>
+    <DefineProjectActions>
       <div class="heading-actions">
         <span v-if="projectManifest.origin" class="tree-stats">{{ t(projectManifest.origin === 'openscp' ? 'flow.standard' : 'flow.community') }}</span>
         <button
@@ -580,6 +571,13 @@ watch(
           <FIcon name="X" :size="14" aria-label="" />
         </button>
       </div>
+    </DefineProjectActions>
+    <header v-if="!isCameraProject || !embedded" class="page-heading" :class="{ compact: embedded }">
+      <div v-if="!embedded">
+        <FTypography :header="1" spacing="none">{{ project.name }}</FTypography>
+        <p v-if="tree" class="root-path">{{ tree.rootPath }}</p>
+      </div>
+      <ProjectActions v-if="!isCameraProject && !isNumericProject" />
     </header>
 
     <p v-if="!embedded" class="code-hint">{{ $t(engineEnabled ? 'flow.fileHint' : 'studio.code.hint') }}</p>
@@ -616,11 +614,19 @@ watch(
 
     <FilterWorkbench v-else-if="isFilterProject" ref="filterWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" @settings="emit('settings')" @ready="filterReady = $event" />
 
-    <CameraWorkbench v-else-if="isCameraProject" ref="cameraWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host" />
+    <CameraWorkbench v-else-if="isCameraProject" ref="cameraWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host">
+      <template #project-actions><ProjectActions /></template>
+    </CameraWorkbench>
+
+    <NumericWorkbench v-else-if="isNumericProject" ref="numericWorkbench" :key="project.relPath" :project="project.relPath" class="asset-workbench-host">
+      <template #project-actions><ProjectActions /></template>
+    </NumericWorkbench>
 
     <RoadAssetWorkbench
       v-else-if="isRoadProject"
       ref="roadWorkbench"
+      :building="buildBusy"
+      @build="buildM1InBackground"
       :key="project.relPath"
       :project="project.relPath"
       :manifest="projectManifest"

@@ -31,6 +31,53 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 
 ## 功能与 API 合同
 
+### Related resource identity / 任意关联 Property 身份（源码新增 API）
+
+`building::related::RelatedIndex` 接受宿主按实际覆盖顺序去重的 Property、已核实的模拟 Unit
+和创建锚点。一次建索引后，可批量解析菜单、本体、外观、状态、继承变体和显式装配子单元。
+它沿实际引用工作，不按 Group 白名单或名称猜测；状态表的零 Group 按该 Lot 的 Group 解释。
+返回 `Resolved`（完整本体 TGI、证据链、共享组件标志）、`Ambiguous`、`Unmapped`、
+`Missing` 或 `InvalidInheritance`。读取资源成功不代表有独立模拟对象或已支持修改。
+
+With `package,properties`, `building::related::RelatedIndex` indexes effective Property resources,
+verified simulation Units and creation anchors supplied by the host. The same index resolves
+menus, graphics states, inherited variants and explicitly assembled children without a Group
+allowlist. Symbolic state groups are relative to their Lot, never global instance searches.
+Results distinguish proven ownership (with witnesses), ambiguity, unanchored resources,
+missing resources and invalid inheritance. Resolution does not authorize arbitrary edits.
+
+### Building identity / 建筑核心身份（源码新增 API）
+
+启用 `package,properties` 后，`building::resolve_core` 沿完整 TGI 的父链查找最近的
+`CreationAnchor`，返回核心身份、来源证据和已读取链。用 `building::menu_anchor`
+从**已确认是放置菜单的资源**读取其完整创建目标（`0x0975695F`），再把锚点和宿主的有效包
+解析器交给 `resolve_core`。解析器负责包覆盖顺序，SDK 不搜索同 instance 的替代资源。
+
+With `package,properties`, `building::resolve_core` follows exact parent TGIs to the nearest
+proven `CreationAnchor`. Hosts supply effective resource lookup and authoritative catalog
+anchors. `building::menu_anchor` extracts the creation target from a resource the host has
+already identified as a placement menu. The result includes provenance and the traversed chain.
+
+原版菜单可省略目标 Key 的 type/group。对此使用 `resolve_menu_anchor(menu, file, units)`，
+`units` 必须是宿主已识别的模拟 Unit 目录，不是全体 PROP。省略 group 时只接受唯一候选；
+多个不同 TGI 返回 `MenuResolution::Ambiguous`，不会挑第一个。显式 group 必须完全匹配。
+简单 `menu_anchor` 不绑定省略 group 的键；父继承引用始终保留完整 TGI。
+
+Retail menus may omit type/group in their creation key. Use `resolve_menu_anchor` with a verified
+simulation Unit catalog. An omitted group binds only to one distinct candidate; conflicting TGIs
+return `MenuResolution::Ambiguous`. Explicit groups match exactly. Parent references never fall
+back to instance lookup. The read-only `building_identity` example accepts packages in explicit
+low-to-high priority and reports resolved and unresolved counts; it does not infer game load order.
+
+共享继承根不是建筑本体。没有创建锚点时返回 `Unanchored`；RCI 等没有菜单入口的建筑
+需要宿主提供其注册目录的身份依据，不能凭分组号或最顶层父类猜测。缺包、循环、非法
+父引用、深度上限分别报告，读取错误原样传回。接口只读，不展开或改写继承数据。
+
+A shared root is not a building. Unregistered chains return `Unanchored`; growable RCI and
+other non-menu assets require verified registration anchors from the host. Missing resources,
+cycles, invalid parents and depth limits remain distinct outcomes. Lookup errors propagate;
+the API never flattens or rewrites source properties. This is not an automatic game-wide catalog.
+
 | Feature | 公共入口 | 默认 |
 |---|---|---|
 | 无需 feature | `format::{probe, Format}`、`Error`、`Result` | 是 |

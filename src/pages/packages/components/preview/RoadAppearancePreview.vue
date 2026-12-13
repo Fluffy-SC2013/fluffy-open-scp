@@ -93,13 +93,14 @@ watch(
       controls.target.copy(center);
       controls.maxDistance = span * 4;
       const draw = () => renderer.render(scene, camera);
-      const observer = new ResizeObserver(() => {
+      const resize = () => {
         if (!element.clientWidth || !element.clientHeight) return;
-        renderer.setSize(element.clientWidth, element.clientHeight);
+        renderer.setSize(element.clientWidth, element.clientHeight, false);
         camera.aspect = element.clientWidth / element.clientHeight;
         camera.updateProjectionMatrix();
         draw();
-      });
+      };
+      const observer = new ResizeObserver(resize);
       release = () => {
         observer.disconnect();
         controls.dispose();
@@ -113,6 +114,7 @@ watch(
         .copy(center)
         .addScaledVector(new THREE.Vector3(0.6, 0.9, 1), span);
       controls.update();
+      resize();
       controls.addEventListener("change", draw);
       unresolved.value = new Set(assets.unsupportedComponents).size;
       status.value = "ready";
@@ -150,7 +152,7 @@ watch(
 </template>
 
 <style scoped>
-/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+/* Hallmark 路 genre: modern-minimal 路 macrostructure: Workbench 路 design-system: design.md 路 designed-as-app */
 .road-appearance {
   position: relative;
   min-block-size: 260px;
@@ -161,8 +163,9 @@ watch(
   background: var(--surface-elevated);
 }
 .embedded {
+  position: absolute;
+  inset: 0;
   min-block-size: 0;
-  height: 100%;
   border: 0;
   border-radius: 0;
 }
@@ -171,6 +174,8 @@ watch(
   inset: 0;
 }
 .viewport :deep(canvas) {
+  width: 100%;
+  height: 100%;
   display: block;
 }
 .status {

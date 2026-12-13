@@ -1,109 +1,19 @@
 <script setup lang="ts">
-import { directoryError, directoryErrorKey } from "@/lib/directoryError";
-import { computed, onMounted, shallowRef } from "vue";
-import { useI18n } from "vue-i18n";
+import { onMounted, shallowRef } from "vue";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FTypography from "@/components/extensions/FTypography.vue";
-import {
-  isTauri,
-  tauriApi,
-  type GameDirectoryDetection,
-  type SettingsStatus,
-  type WorkspaceStatus,
-} from "@/api";
+import SimCityDataSetup from "@/components/game-setup/SimCityDataSetup.vue";
+import { directoryError, directoryErrorKey } from "@/lib/directoryError";
+import { isTauri, tauriApi, type WorkspaceStatus } from "@/api";
 import { useModProjectsStore } from "@/stores/modProjects";
-
 const modStore = useModProjectsStore();
-const { t } = useI18n();
-
-type AddressKey = "game";
-const addressBusy = shallowRef<AddressKey | null>(null);
-const addressError = shallowRef("");
-const addressSaved = shallowRef(false);
-
-// 地址管理（2026-10-29 目录治理）：文档工作区与模组根已自动落在安装
-// 目录下（internal_dirs），不再支持手动指定，仅保留游戏数据目录。
-const addresses = computed(() => {
-  const status = modStore.setupStatus;
-  return [
-    {
-      key: "game" as AddressKey,
-      label: t("settings.addressGame"),
-      hint: t("settings.addressGameHint"),
-      path: status?.game.path ?? "",
-      ok: Boolean(status?.game.path && status?.game.isDirectory),
-    },
-  ];
-});
-
-async function pickAddress(key: AddressKey) {
-  addressBusy.value = key;
-  addressError.value = "";
-  addressSaved.value = false;
-  try {
-    const path = await tauriApi.workspace.pickDirectory(
-      t("settings.addressPickTitle"),
-    );
-    if (!path) return;
-    await tauriApi.settings.setGameDirectory(path);
-    await modStore.loadSetupStatus();
-    await load();
-    addressSaved.value = true;
-  } catch (cause) {
-    addressError.value = messageOf(cause);
-  } finally {
-    addressBusy.value = null;
-  }
-}
-
-const gamePath = shallowRef("");
-const status = shallowRef<SettingsStatus | null>(null);
 const workspace = shallowRef<WorkspaceStatus | null>(null);
-const detection = shallowRef<GameDirectoryDetection | null>(null);
-const loading = shallowRef(false);
-const saved = shallowRef(false);
 const error = shallowRef("");
-
-onMounted(() => {
-  if (isTauri()) {
-    load();
-    void modStore.loadSetupStatus();
-  }
+onMounted(async () => {
+  if (!isTauri()) return;
+  try { workspace.value = await tauriApi.workspace.get(); }
+  catch (cause) { error.value = directoryErrorKey(cause); }
 });
-async function load() {
-  loading.value = true;
-  error.value = "";
-  try {
-    [status.value, workspace.value, detection.value] = await Promise.all([
-      tauriApi.settings.get(),
-      tauriApi.workspace.get(),
-      tauriApi.settings.detectGameDirectory(),
-    ]);
-    gamePath.value = status.value.gameDataPath ?? "";
-  } catch (cause) {
-    error.value = messageOf(cause);
-  } finally {
-    loading.value = false;
-  }
-}
-async function saveGameDirectory() {
-  if (!gamePath.value.trim()) return;
-  loading.value = true;
-  error.value = "";
-  saved.value = false;
-  try {
-    status.value = await tauriApi.settings.setGameDirectory(
-      gamePath.value.trim(),
-    );
-    saved.value = true;
-    detection.value = await tauriApi.settings.detectGameDirectory();
-  } catch (cause) {
-    error.value = messageOf(cause);
-  } finally {
-    loading.value = false;
-  }
-}
-const messageOf = directoryErrorKey;
 </script>
 
 <template>
@@ -124,118 +34,8 @@ const messageOf = directoryErrorKey;
       }}
     </p>
     <article class="settings-card">
-      <div class="section-heading">
-        <FIcon name="MapPin" :size="18" aria-label="" />
-        <div>
-          <FTypography :header="3" spacing="none">{{
-            $t("settings.addressTitle")
-          }}</FTypography
-          ><FTypography paragraphy type="secondary">{{
-            $t("settings.addressDescription")
-          }}</FTypography>
-        </div>
-      </div>
-      <ul class="address-list">
-        <li v-for="entry in addresses" :key="entry.key" class="address-row">
-          <span
-            class="status-dot"
-            :class="{ ok: entry.ok }"
-            aria-hidden="true"
-          ></span>
-          <div class="address-text">
-            <strong>{{ entry.label }}</strong>
-            <code :class="{ missing: !entry.ok }">{{
-              entry.path || $t("settings.addressUnset")
-            }}</code>
-            <small>{{ entry.hint }}</small>
-          </div>
-          <button
-            class="secondary-button"
-            type="button"
-            :disabled="addressBusy !== null"
-            @click="pickAddress(entry.key)"
-          >
-            <FIcon
-              :name="addressBusy === entry.key ? 'Loader2' : 'FolderOpen'"
-              :size="15"
-              aria-label=""
-            />{{ $t("settings.addressPick") }}
-          </button>
-        </li>
-      </ul>
-      <p v-if="addressSaved" class="success-message" role="status">
-        {{ $t("settings.saved") }}
-      </p>
-      <p v-if="addressError" class="error-message" role="alert">
-        {{ directoryError(addressError) }}
-      </p>
+      <SimCityDataSetup @saved="modStore.loadSetupStatus()" />
     </article>
-    <details class="settings-card">
-      <summary class="section-heading">
-        <FIcon name="FolderOpen" :size="18" aria-label="" />
-        <div>
-          <FTypography :header="3" spacing="none">{{
-            $t("settings.manualGameDirectoryTitle")
-          }}</FTypography
-          ><FTypography paragraphy type="secondary">{{
-            $t("settings.gameDirectoryDescription")
-          }}</FTypography>
-        </div>
-      </summary>
-      <form class="settings-form" @submit.prevent="saveGameDirectory">
-        <label for="game-directory">{{
-          $t("settings.gameDirectoryLabel")
-        }}</label>
-        <div class="form-row">
-          <input
-            id="game-directory"
-            v-model="gamePath"
-            autocomplete="off"
-            :placeholder="$t('settings.gameDirectoryPlaceholder')"
-          /><button class="primary-button" type="submit" :disabled="loading">
-            <FIcon name="Save" :size="16" aria-label="" />{{
-              loading ? $t("common.loading") : $t("settings.save")
-            }}
-          </button>
-        </div>
-        <p v-if="saved" class="success-message" role="status">
-          {{ $t("settings.saved") }}
-        </p>
-        <p
-          v-if="status?.gameDirectory && !status.gameDirectory.accessible"
-          class="warning-message"
-          role="alert"
-        >
-          {{ $t("settings.gameDirectoryUnavailable") }}
-        </p>
-      </form>
-      <div v-if="detection" class="candidate-list">
-        <FTypography :header="4" spacing="none">{{
-          $t("settings.detectedCandidates")
-        }}</FTypography>
-        <div
-          v-for="candidate in detection.candidates"
-          :key="candidate.path"
-          class="candidate"
-        >
-          <FIcon
-            :name="candidate.hasPackageMarker ? 'CircleCheck' : 'CircleAlert'"
-            :color="
-              candidate.hasPackageMarker
-                ? 'var(--success)'
-                : 'var(--muted-foreground)'
-            "
-            :size="16"
-            aria-label=""
-          /><span>{{ candidate.path }}</span
-          ><small>{{
-            candidate.hasPackageMarker
-              ? $t("settings.packageMarkerFound")
-              : $t("settings.noPackageMarker")
-          }}</small>
-        </div>
-      </div>
-    </details>
     <article class="settings-card">
       <div class="section-heading">
         <FIcon name="BookOpen" :size="18" aria-label="" />

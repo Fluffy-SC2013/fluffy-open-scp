@@ -18,7 +18,11 @@ export const streetlightOptions = [
   "none",
 ] as const;
 export const draftStreetlightOptions = [
-  "original", "both", "left", "right", "none",
+  "original",
+  "both",
+  "left",
+  "right",
+  "none",
 ] as const;
 export type Streetlights = (typeof draftStreetlightOptions)[number];
 
@@ -30,6 +34,13 @@ export interface RoadSchema {
   description: string;
   unitCost?: number | null;
   frontageEnabled?: boolean;
+  structures?: {
+    enabled: boolean;
+    bridge: boolean;
+    tunnel: boolean;
+    bridgeSnap: boolean;
+  };
+  ornateBridge?: boolean;
   gamePackage: string;
   scriptsPackage: string;
   streetlights?: Streetlights;
@@ -51,6 +62,11 @@ export function parseRoadSchema(content: string): RoadSchema {
     !value ||
     value.format !== "openscp.road-asset/1" ||
     !Object.hasOwn(recipes, value.recipe) ||
+    (value.structures !== undefined &&
+      (!value.structures ||
+        ["enabled", "bridge", "tunnel", "bridgeSnap"].some(
+          (k) => typeof value.structures[k] !== "boolean",
+        ))) ||
     (value.frontageEnabled !== undefined &&
       typeof value.frontageEnabled !== "boolean") ||
     (value.unitCost != null &&

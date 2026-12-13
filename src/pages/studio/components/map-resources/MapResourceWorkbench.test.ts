@@ -11,7 +11,8 @@ import MapResourceWorkbench from "./MapResourceWorkbench.vue";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("@/api", () => ({
-  tauriApi: { workspace: { codeReadText: vi.fn().mockResolvedValue({
+  isTauri: () => true,
+  tauriApi: { settings: { get: vi.fn().mockResolvedValue({}) }, workspace: { codeReadText: vi.fn().mockResolvedValue({
     revision: "revision",
     content: JSON.stringify({
       $schema: "openscp.map-resources", version: 1, fingerprint: "terrain",

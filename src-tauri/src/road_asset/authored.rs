@@ -14,6 +14,7 @@ pub(super) struct Band {
 pub(super) struct Layout {
     pub bands: Vec<Band>,
     pub lanes: i32,
+    pub one_way: bool,
     pub lane_width: f32,
     pub lane_offset: f32,
     pub walk_width: f32,
@@ -57,23 +58,43 @@ pub(super) fn plan(section: &[Strip], recipe: Recipe) -> Result<Layout, String> 
             .iter()
             .take_while(|strip| !lane(strip.kind))
             .count();
-    if right >= section.len() || section[right].kind == section[first].kind {
+    let one_way = !section[first + left_count..].iter().any(|s| lane(s.kind))
+        && section[first].kind == StripKind::Forward;
+    if !one_way && (right >= section.len() || section[right].kind == section[first].kind) {
         return Err(unsupported.into());
     }
     let right_count = section[right..]
         .iter()
-        .take_while(|strip| strip.kind == section[right].kind)
+        .take_while(|s| s.kind == section[right].kind)
         .count();
-    let lane_width = section[first].width;
-    if left_count != right_count
-        || left_count > 3
+    let lanes = &section[first..first + left_count];
+    // The native vehicle handler stores one pitch per lane group. The mesh
+    // keeps each authored band's width independently.
+    let lane_width = if one_way {
+        lanes.iter().map(|s| s.width).sum::<f64>() / left_count as f64
+    } else {
+        section[first].width
+    };
+    if one_way {
+        let mut left = 0.0;
+        for (i, strip) in lanes.iter().enumerate() {
+            let center = (i as f64 + 0.5) * lane_width;
+            if center <= left || center >= left + strip.width {
+                return Err(unsupported.into());
+            }
+            left += strip.width;
+        }
+    }
+    if (!one_way && (left_count != right_count || left_count > 3))
+        || (one_way && left_count > 4)
         || section[right + right_count..]
             .iter()
             .any(|strip| lane(strip.kind))
-        || section
-            .iter()
-            .filter(|strip| lane(strip.kind))
-            .any(|strip| (strip.width - lane_width).abs() > 1e-8)
+        || (!one_way
+            && section
+                .iter()
+                .filter(|strip| lane(strip.kind))
+                .any(|strip| (strip.width - lane_width).abs() > 1e-8))
     {
         return Err(unsupported.into());
     }
@@ -86,8 +107,16 @@ pub(super) fn plan(section: &[Strip], recipe: Recipe) -> Result<Layout, String> 
             start
         })
         .collect();
-    let lane_offset = (edges[right] - edges[first + left_count]) / 2.0;
-    let axis = edges[right] - lane_offset;
+    let lane_offset = if one_way {
+        -(left_count as f64) * lane_width / 2.0
+    } else {
+        (edges[right] - edges[first + left_count]) / 2.0
+    };
+    let axis = if one_way {
+        edges[first] - lane_offset
+    } else {
+        edges[right] - lane_offset
+    };
     let right_walk_start = *edges.last().ok_or(unsupported)? - axis;
     let walk_offset = (axis - section[0].width).max(right_walk_start);
     let walk_width = axis.min(length - axis) - walk_offset;
@@ -105,6 +134,7 @@ pub(super) fn plan(section: &[Strip], recipe: Recipe) -> Result<Layout, String> 
                 width: strip.width as f32,
             })
             .collect(),
+        one_way,
         lanes: left_count as i32,
         lane_width: lane_width as f32,
         lane_offset: lane_offset as f32,
