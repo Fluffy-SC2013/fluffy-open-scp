@@ -1,0 +1,224 @@
+//! Ordered, sparse updates for one fixed city. See SDK README for SCP1 framing.
+use crate::{ResourceId, rw4::Mat4};
+use std::io::{self, Read, Write};
+
+pub const MAX_EDITS: usize = 8192;
+#[derive(Clone, Debug, PartialEq)]
+pub struct Packet {
+    pub environment: u32,
+    pub base_tick: u64,
+    pub sequence: u64,
+    pub tick: u64,
+    pub camera: Option<Mat4>,
+    pub edits: Vec<(u64, ResourceId, Mat4)>,
+}
+fn bytes<const N: usize>(r: &mut impl Read) -> io::Result<[u8; N]> {
+    let mut buf = [0; N];
+    r.read_exact(&mut buf)?;
+    Ok(buf)
+}
+fn matrix(r: &mut impl Read) -> io::Result<Mat4> {
+    let mut m = [0.; 16];
+    for x in &mut m {
+        *x = f32::from_le_bytes(bytes(r)?);
+    }
+    Ok(m)
+}
+impl Packet {
+    /// Clean EOF is allowed only between packets. Stop the stream on I/O errors.
+    pub fn read(r: &mut impl Read) -> io::Result<Option<Self>> {
+        let mut magic = [0; 4];
+        match r.read_exact(&mut magic[..1]) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+            result => result?,
+        }
+        r.read_exact(&mut magic[1..])?;
+        if &magic != b"SCP1" {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let environment = u32::from_le_bytes(bytes(r)?);
+        let base_tick = u64::from_le_bytes(bytes(r)?);
+        let sequence = u64::from_le_bytes(bytes(r)?);
+        let tick = u64::from_le_bytes(bytes(r)?);
+        let count = u32::from_le_bytes(bytes(r)?) as usize;
+        if count > MAX_EDITS {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let camera = match bytes(r)? {
+            [0] => None,
+            [1] => Some(matrix(r)?),
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        };
+        let mut edits = Vec::with_capacity(count);
+        for _ in 0..count {
+            let key = u64::from_le_bytes(bytes(r)?);
+            let model = ResourceId {
+                type_id: u32::from_le_bytes(bytes(r)?),
+                group: u32::from_le_bytes(bytes(r)?),
+                instance: u32::from_le_bytes(bytes(r)?),
+            };
+            edits.push((key, model, matrix(r)?));
+        }
+        Ok(Some(Self {
+            environment,
+            base_tick,
+            sequence,
+            tick,
+            camera,
+            edits,
+        }))
+    }
+    /// Send over a buffered pipe. Flush once per frame.
+    pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
+        if self.edits.len() > MAX_EDITS {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        w.write_all(b"SCP1")?;
+        w.write_all(&self.environment.to_le_bytes())?;
+        for x in [self.base_tick, self.sequence, self.tick] {
+            w.write_all(&x.to_le_bytes())?;
+        }
+        w.write_all(&(self.edits.len() as u32).to_le_bytes())?;
+        w.write_all(&[self.camera.is_some() as u8])?;
+        if let Some(m) = self.camera {
+            for x in m {
+                w.write_all(&x.to_le_bytes())?;
+            }
+        }
+        for (key, model, m) in &self.edits {
+            w.write_all(&key.to_le_bytes())?;
+            for x in [model.type_id, model.group, model.instance] {
+                w.write_all(&x.to_le_bytes())?;
+            }
+            for x in m {
+                w.write_all(&x.to_le_bytes())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Create a new receiver whenever the host replaces the scene.
+pub struct Receiver {
+    environment: u32,
+    base_tick: u64,
+    sequence: Option<u64>,
+    tick: u64,
+    camera: Option<Mat4>,
+}
+impl Receiver {
+    pub fn new(environment: u32, base_tick: u64) -> Self {
+        Self {
+            environment,
+            base_tick,
+            sequence: None,
+            tick: base_tick,
+            camera: None,
+        }
+    }
+    pub fn has_camera(&self) -> bool {
+        self.camera.is_some()
+    }
+    fn check(&self, p: &Packet) -> Result<(), &'static str> {
+        if (p.environment, p.base_tick) != (self.environment, self.base_tick) {
+            return Err("wrong scene");
+        }
+        if self.sequence.is_some_and(|s| s >= p.sequence) || p.tick < self.tick {
+            return Err("stale packet");
+        }
+        if p.edits.len() > MAX_EDITS {
+            return Err("too many edits");
+        }
+        if p.camera.is_some_and(|m| {
+            !m.iter().all(|x| x.is_finite()) || [m[3], m[7], m[11], m[15]] == [0.; 4]
+        }) {
+            return Err("invalid camera");
+        }
+        Ok(())
+    }
+    /// Call between render submissions. Returns bytes written, including camera.
+    pub fn apply(
+        &mut self,
+        city: &mut super::CityPass,
+        queue: &wgpu::Queue,
+        p: &Packet,
+    ) -> Result<u64, &'static str> {
+        self.check(p)?;
+        let mut bytes = city.resident.patch(queue, p)?;
+        if let Some(m) = p.camera.filter(|m| Some(*m) != self.camera) {
+            city.set_camera(queue, &m);
+            self.camera = Some(m);
+            bytes += 64;
+        }
+        self.tick = p.tick;
+        self.sequence = Some(p.sequence);
+        Ok(bytes)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample() -> Packet {
+        let m = [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 1., 2., 3., 1.,
+        ];
+        Packet {
+            environment: 2,
+            base_tick: 10,
+            sequence: 4,
+            tick: 10,
+            camera: Some(m),
+            edits: vec![(
+                7,
+                ResourceId {
+                    type_id: 1,
+                    group: 2,
+                    instance: 3,
+                },
+                m,
+            )],
+        }
+    }
+    #[test]
+    fn framing() {
+        let mut buf = vec![];
+        let mut p = sample();
+        p.write(&mut buf).unwrap();
+        assert_eq!(buf.len(), 37 + 64 + 84);
+        for n in 1..buf.len() {
+            assert!(Packet::read(&mut &buf[..n]).is_err());
+        }
+        p.camera = None;
+        p.write(&mut buf).unwrap();
+        let mut r = buf.as_slice();
+        assert_eq!(Packet::read(&mut r).unwrap(), Some(sample()));
+        assert_eq!(Packet::read(&mut r).unwrap(), Some(p));
+        assert_eq!(Packet::read(&mut r).unwrap(), None);
+        buf[32..36].fill(255);
+        assert_eq!(
+            Packet::read(&mut buf.as_slice()).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+    #[test]
+    fn paused_tick_allows_new_camera_but_no_replay() {
+        let mut r = Receiver::new(2, 10);
+        let mut p = sample();
+        r.sequence = Some(3);
+        assert!(r.check(&p).is_ok());
+        p.sequence = 3;
+        assert!(r.check(&p).is_err());
+        p = sample();
+        p.tick = 9;
+        assert!(r.check(&p).is_err());
+        p = sample();
+        p.environment = 1;
+        assert!(r.check(&p).is_err());
+        p = sample();
+        p.base_tick = 9;
+        assert!(r.check(&p).is_err());
+        p = sample();
+        p.camera.as_mut().unwrap()[3] = f32::NAN;
+        assert!(r.check(&p).is_err());
+    }
+}

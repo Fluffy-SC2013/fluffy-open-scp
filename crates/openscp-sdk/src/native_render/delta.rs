@@ -383,3 +383,50 @@ mod tests {
         assert_eq!(dirty(&state.matrices, &next, |i, _| assert_eq!(i, 1)), 64);
     }
 }
+impl State {
+    fn plan(&self, p: &super::stream::Packet) -> Result<Vec<(usize, Mat4)>, &'static str> {
+        let mut edits = Vec::with_capacity(p.edits.len());
+        for &(key, model, m) in &p.edits {
+            let &(expected, i) = self.slots.get(&key).ok_or("unknown instance")?;
+            if model != expected {
+                return Err("model changed");
+            }
+            if !m.iter().all(|x| x.is_finite()) || [m[3], m[7], m[11], m[15]] != [0., 0., 0., 1.] {
+                return Err("invalid affine transform");
+            }
+            edits.push((i, m));
+        }
+        edits.sort_unstable_by_key(|e| e.0);
+        if edits.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err("duplicate instance");
+        }
+        edits.retain(|(i, m)| self.matrices[*i] != *m);
+        Ok(edits)
+    }
+}
+impl Resident {
+    pub(super) fn patch(
+        &mut self,
+        queue: &Queue,
+        p: &super::stream::Packet,
+    ) -> Result<u64, &'static str> {
+        let edits = self.state.plan(p)?;
+        let matrices = &mut self.state.matrices;
+        let mut start = 0;
+        while start < edits.len() {
+            let first = edits[start].0;
+            let mut end = first;
+            while start < edits.len() && edits[start].0 == end {
+                matrices[end] = edits[start].1;
+                start += 1;
+                end += 1;
+            }
+            queue.write_buffer(
+                &self.transforms,
+                first as u64 * 64,
+                bytemuck::cast_slice(&matrices[first..end]),
+            );
+        }
+        Ok(edits.len() as u64 * 64)
+    }
+}

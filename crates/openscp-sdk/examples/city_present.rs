@@ -27,12 +27,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let exercise = args.last().is_some_and(|s| s == "--exercise");
     let follow = args.last().is_some_and(|s| s == "--follow");
-    if exercise || follow {
+    let stream = args.last().is_some_and(|s| s == "--stream");
+    if exercise || follow || stream {
         args.pop();
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow]".into(),
+            "city_present dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -80,6 +81,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let make = |surface| Presenter::new(surface, &adapter).map_err(|e| format!("{e:?}"));
     let mut presenter = make(surface)?;
     let mut city = CityPass::upload(&device, presenter.format(), &view)?;
+    use openscp_sdk::native_render::stream::{Packet, Receiver};
+    let mut receiver = Receiver::new(env, tick);
+    let mut accepted = 0u64;
+    let mut rejected = 0u64;
+    let mut written = 0u64;
+    let mut input = stream.then(|| {
+        if let Some((model, i)) = view
+            .batches
+            .iter()
+            .flat_map(|b| b.instances.iter().map(move |i| (b.model, i)))
+            .next()
+        {
+            eprintln!(
+                "binding key={} tgi={},{},{} matrix={:?}",
+                i.key, model.type_id, model.group, model.instance, i.matrix
+            );
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let mut r = std::io::stdin().lock();
+            loop {
+                let result = Packet::read(&mut r);
+                let done = !matches!(result, Ok(Some(_)));
+                if tx.send(result).is_err() || done {
+                    break;
+                }
+            }
+        });
+        rx
+    });
     window.show();
     let sample = || host::sample(std::process::id(), window.handle()).map(|v| v.0);
     let mut snapshot = sample()?;
@@ -147,10 +178,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        if let Some(rx) = &input {
+            use std::sync::mpsc::TryRecvError;
+            match rx.try_recv() {
+                Ok(Ok(Some(p))) => match receiver.apply(&mut city, &queue, &p) {
+                    Ok(bytes) => {
+                        tick = p.tick;
+                        accepted += 1;
+                        written += bytes;
+                    }
+                    Err(e) => {
+                        rejected += 1;
+                        if rejected <= 5 {
+                            eprintln!("rejected seq={} {e}", p.sequence)
+                        }
+                    }
+                },
+                Ok(Ok(None)) => input = None,
+                Ok(Err(e)) => return Err(e.into()),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => return Err("stream worker stopped".into()),
+            }
+        }
         if change {
             segment += 1;
             eprintln!("segment={segment} size={client:?} route={snapshot:?}");
-            if client != size || replaced {
+            if (client != size || replaced) && !receiver.has_camera() {
                 scene::fit(&view, &city, &queue, client);
             }
             size = client;
@@ -186,6 +239,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 drop(presenter);
                 presenter = make(window.surface(&gpu)?)?;
                 if old != presenter.format() {
+                    if stream {
+                        return Err("surface format changed, restart stream".into());
+                    }
                     city = CityPass::upload(&device, presenter.format(), &view)?;
                 }
                 size = [0; 2];
@@ -194,6 +250,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     eprintln!("presented={shown} surface_losses={lost} segments={segment}");
+    if stream {
+        eprintln!("accepted={accepted} rejected={rejected} gpu_bytes={written} tick={tick}");
+        if accepted == 0 {
+            return Err("no valid stream packets".into());
+        }
+    }
     if exercise && !(resized && suspended && resumed) {
         return Err("missing resize, suspend or restore transition".into());
     }

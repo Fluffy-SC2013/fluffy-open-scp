@@ -94,3 +94,4 @@ mod tests {
 }
 
 pub mod presentation;
+pub mod stream;
