@@ -11,12 +11,12 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
-pub const CONTRACT: &str = "openscp.native-8k/2026-12-13-r9";
+pub const CONTRACT: &str = "openscp.native-8k/2026-12-13-r10";
 pub const SCRIPT_VERSION: u32 = 287_520_926;
 pub const ACCEPTED_MAP_SHA256: &str =
     "408ea3ff6ba535fa6c3240aa1675922d35baccf8f7a92e899e11f4daf23c4978";
 pub const ACCEPTED_RUNTIME_SHA256: &str =
-    "8dca26382af0464756856a870f719d545830143a95cb2e2c5ba49d477d429ead";
+    "ea090f31941a04239deb98ce36c38e0233de0082a0107ad361d375e8676508d5";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

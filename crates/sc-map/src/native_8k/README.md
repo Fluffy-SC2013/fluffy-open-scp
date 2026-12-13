@@ -1,6 +1,6 @@
 # Native 8K build processor
 
-Contract `openscp.native-8k/2026-12-13-r9`
+Contract `openscp.native-8k/2026-12-13-r10`
 
 Saved editor projects, untouched material drafts and legacy generated
 noise/grayscale graphs with one 8192 × 8192 city run through
@@ -25,14 +25,22 @@ archive members with target `none` for generic routing. The native 8K installer
 capability >=1.0.0 and <2.0.0 binds the verified pair to `SimCity/d3d9.dll` and
 `SimCity/OpenSCP-map-runtime.ini` relative to the selected installation root.
 The shared SDK validates these bindings at publication and installation.
-Dawn can review new contract and digest pairs with capability 1.0.0. Hosts without review support need a built-in R9 pin.
+Dawn can review new contract and digest pairs with capability 1.0.0. Hosts without review support need a built-in R10 pin.
 Each archive declares one environment. At launch the runtime discovers every installed content-addressed OpenSCP package matching the 1024-square city height field contract.
 
 The x86 runtime built from `probes/runtime/native_map_runtime` has SHA-256
-`8dca26382af0464756856a870f719d545830143a95cb2e2c5ba49d477d429ead`.
+`ea090f31941a04239deb98ce36c38e0233de0082a0107ad361d375e8676508d5`.
 It requests 1024-square height and normal targets while retaining 512-square
 physics and control grids. Road appearance improved in the Lanzhou playtest.
 Longer gameplay evaluation is ongoing. Earlier trials below are historical.
+
+## R10 Direct3D compatibility
+
+The proxy resolves named system exports by name. Basic Direct3D 9 works
+without the Ex factory or profiling exports. Missing Ex returns
+`D3DERR_NOTAVAILABLE`. The DLL digest identifies the distributed artifact.
+No host EXE digest selects the runtime. The existing instruction layout
+checks still apply. Offline tests do not establish in-game startup.
 
 ## R9 distribution and contour verification
 
