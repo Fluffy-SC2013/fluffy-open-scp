@@ -554,3 +554,19 @@ CityPass 默认按当前世界到裁剪空间矩阵和实际网格包围盒裁�
 `city_gpu --verify-deltas` 在原有验证中加入最高建筑附近 1280 × 720 世界单位的俯视镜头。
 在同一后端对比三种模式的 1920 × 1080 颜色缓冲，轮流采集各 20 次 GPU pass 时间。模式 0 关闭全部裁剪，模式 1 仅裁剪建筑（调用 `set_terrain_culling(false)`），模式 2 同时裁剪建筑和地形（默认）。
 此数值不包含 CPU 裁剪、模拟、交换链或显示等待，不能换算为游戏帧率。
+
+### 正版游戏帧基线（已有 PresentMon 服务）
+
+在游戏已运行且本机有兼容服务时，用 64 位 Python 调用签名可信、与服务构建匹配的
+PresentMonAPI2.dll（API 3.3）。不随 SDK 分发 DLL，不启动新 ETW 会话。
+参考 [Intel PresentMon v2.5.1 接口](https://github.com/GameTechDev/PresentMon/blob/v2.5.1/IntelPresentMon/PresentMonAPI2/PresentMonAPI.h)。
+
+`python -B probes/runtime/retail_frames.py NEW.csv --pid PID --api PATH/PresentMonAPI2.dll --seconds 15`
+使用默认服务。Intel Graphics Software 可按本机服务配置追加 `--pipe \\.\pipe\pm2_igs`。
+输出放在项目 tmp 的任务目录，重复分析已有 CSV 时省略所有选项。会话返回 20 表示客户端与服务不匹配。
+每次测试前后用 display_trace 记录窗口输出，避免在测试期间切屏或改变焦点。
+
+按 PID、交换链和 QPC 频率分组。interval_fps 来自 CPU 帧起始间隔，displayed_fps 为有效正显示时长
+均值的倒数，p95_ms 和 over_50ms 来自起始间隔。timing_mismatches 统计与该帧 CPU 时长相差超过
+0.1 ms 的间隔。核对有效区间 span_s 和样本数，启动延迟与服务批量投递可能缩短覆盖时间。
+foreground_at_poll 仅表示读取批次时的焦点。此工具无法识别城市、镜头或模拟速度，需独立记录。
