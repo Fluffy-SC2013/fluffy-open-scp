@@ -1,13 +1,9 @@
 //! Offscreen geometry only. No Present, simulation, material or UI cost.
-use openscp_sdk::{
-    native_render::{CityPass, wgpu::*},
-    package::Package,
-    restoration,
-    save::{Limits, Save},
-};
+#[path = "support/scene.rs"]
+mod scene;
+use openscp_sdk::native_render::{CityPass, wgpu::*};
 use std::{
     fs::File,
-    io::Read,
     time::{Duration, Instant},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -58,21 +54,7 @@ fn main() -> Result<()> {
         required_features: Features::TIMESTAMP_QUERY,
         ..Default::default()
     }))?;
-    let limits = Limits::default();
-    let mut input = Vec::new();
-    File::open(egb)?
-        .take(limits.max_input_bytes as u64 + 1)
-        .read_to_end(&mut input)?;
-    let save = Save::parse(&input, limits)?;
-    let city = restoration::City::read(&save, 100000, 200000)?;
-    let packs = restoration::package_paths(data.as_ref())?
-        .iter()
-        .map(Package::open)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let view = restoration::inspection(&city, &Package::open(map)?, &packs, 2_000_000)?;
-    if view.batches.is_empty() {
-        return Err("no model batches".into());
-    }
+    let (view, environment, tick) = scene::load(egb, map, data)?;
     let format = TextureFormat::Rgba8UnormSrgb;
     let renderer = CityPass::upload(&device, format, &view)?;
     let instances = view
@@ -88,51 +70,15 @@ fn main() -> Result<()> {
             .sum::<usize>();
     println!(
         "env={:08X} tick={} models={} instances={} unresolved={} draws={} triangles={}",
-        city.header.environment,
-        city.header.ticks,
+        environment,
+        tick,
         view.batches.len(),
         instances,
         view.unresolved.len(),
         renderer.draw_count(),
         triangles
     );
-    let (s, c) = 0.72f32.sin_cos();
-    let datum = view.terrain.iter().map(|p| p[2]).sum::<f32>() / view.terrain.len() as f32;
-    // Fit the projected terrain and all instance bounds, including tall plops.
-    let mut radius = 0f32;
-    let mut include = |[px, py, pz]: [f32; 3], [ex, ey, ez]: [f32; 3]| {
-        let vertical = (py * c + (pz - datum) * s).abs() + ey * c + ez * s;
-        radius = radius.max(px.abs() + ex).max(vertical * 1920. / 1080.);
-    };
-    for &p in &view.terrain {
-        include(p, [0.; 3]);
-    }
-    for i in view.batches.iter().flat_map(|b| &b.instances) {
-        include(i.bounds.center, i.bounds.extent);
-    }
-    let x = 0.96 / radius;
-    let y = x * 1920. / 1080.;
-    renderer.set_camera(
-        &queue,
-        &[
-            x,
-            0.,
-            0.,
-            0.,
-            0.,
-            c * y,
-            s / 20000.,
-            0.,
-            0.,
-            s * y,
-            -c / 20000.,
-            0.,
-            0.,
-            -datum * s * y,
-            0.5 + datum * c / 20000.,
-            1.,
-        ],
-    );
+    scene::fit(&view, &renderer, &queue, [1920, 1080]);
     let size = Extent3d {
         width: 1920,
         height: 1080,

@@ -444,3 +444,24 @@ cargo run --locked -p openscp-sdk --no-default-features --example display_trace 
 - 原生宿主可在显示状态变化时更新 `display::Snapshot`，对每条交换链分别使用
   `display::FrameTracker::present` 传入同一单调时钟上的时间戳。只统计返回 Some 的间隔，
   按 Snapshot 分组，避免将焦点或显示路径切换前后的性能混算。示例自身不采集 Present。
+
+### Windows 原生窗口呈现
+
+`native_render::presentation::Presenter` 持有 wgpu Surface 和深度目标。用与窗口兼容的
+适配器创建 Presenter，再按其 format 上传 CityPass。宿主在渲染线程调用 render，
+传入客户区物理尺寸和最新 display::Snapshot。使用 FIFO，最大帧延迟提示为 2。
+尺寸或输出路径变化后重新配置，最小化或零尺寸跳过绘制。超时和遮挡时宿主应退避。
+收到 RecreateSurface 时先释放旧 Presenter，再通过原窗口创建新 Surface。格式变化时
+重新上传场景。设备丢失需要宿主重建设备。
+
+```powershell
+cargo run --locked -p openscp-sdk --features native-render --example city_present -- dx12 CITY.egb MAP.package SimCityData 10
+cargo run --locked -p openscp-sdk --features native-render --example city_present -- vulkan CITY.egb MAP.package SimCityData 5 --exercise
+```
+
+示例在独立窗口呈现静态几何 1 至 120 秒。可选 --exercise 需要至少 5 秒，依次缩放、
+最小化和恢复测试窗口，检查三次状态变化。显示路径约每 500 ms 更新，短暂变化可能漏采。
+标准错误输出存档标识、渲染设备及分段信息，标准输出是每次 Present 返回后的 CSV。
+acquire_us、encode_submit_us 和 present_us 是 CPU 端调用耗时，不含重配置，也不代表
+画面实际显示时刻。按段分析，排除每段首帧和 configure=true 的样本。窗口默认不抢焦点。
+此示例不修改 SimCity 的渲染路径。
