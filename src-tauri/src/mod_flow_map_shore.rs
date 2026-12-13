@@ -470,7 +470,9 @@ mod tests {
         let (tx, _) = std::sync::mpsc::channel();
         let built = crate::mod_flow::map_project::build_saved(&root, &ticket, tx).unwrap();
         assert_eq!(crate::mod_flow::digest(&std::fs::read(&built.path).unwrap()), built.sha256);
-        crate::distribution::finalize(&root, &built).unwrap().expect("SCMOD enabled");
+        let release = crate::distribution::finalize(&root, &built).unwrap().expect("SCMOD enabled");
+        assert_eq!(release["expandedChecks"], sc_map::native_8k::release::CONTRACT);
+        crate::distribution::assert_expanded_cache_guard(&root);
     }
 
     #[test]

@@ -182,9 +182,17 @@ pub(super) fn build_draft(
         Some(config) => super::map_8k::import_height(root, config, super::map_editor_terrain::dims(&draft)?.0)?,
         None => super::map_editor_terrain::height_field(root, &draft)?,
     };
+    let expanded = super::map_editor::is_expanded_8k(&draft);
+    if expanded && generated.is_some_and(|c| c["input_mode"] == "grayscale") {
+        let side = super::map_editor_terrain::dims(&draft)?.0;
+        sc_map::gray_coast::condition(&mut heights, side, draft.side_meters, draft.sea_level, 32., 100);
+    }
     super::map_editor_terrain::apply_coastal_freeboard(&draft, &mut heights)?;
     let mut compiled_routes = super::map_ground_routes::compile(&draft, &heights)?;
     super::map_ground_routes::roadbed_compiled(&draft, &mut compiled_routes, &mut heights);
+    if expanded {
+        sc_map::native_8k::release::finish_water(&mut heights, draft.sea_level)?;
+    }
     let mut routes = super::map_ground_routes::transport_routes(&draft, &compiled_routes, &heights)?;
     let exits = super::map_exits::build(&draft, &compiled_routes, &heights, &mut routes)?;
     let add_exits = |built: &mut sc_map::half_coast::Build| -> Result<(), String> {

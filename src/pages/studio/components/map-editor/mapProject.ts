@@ -62,7 +62,6 @@ export interface MapDraft {
   version: 1;
   /** Air Portal switch (default on); air travel is not authored as a path. */
   air?: boolean;
-  autoClearAbandonedRci?: boolean;
   autoShore?: boolean;
   /** Regional ecology / biome preset (default `"temperate"`). */
   biome?: MapBiome;

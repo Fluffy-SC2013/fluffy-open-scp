@@ -69,7 +69,17 @@ fn publish(
     if kind == "map" {
         if let Some(ini) = sc_map::native_8k::descriptor(&map_cities).map_err(error)? {
             let input = artifacts.package.as_ref().ok_or_else(|| error("missing_map_package"))?;
-            sc_map::native_8k::verify_discovery(&fs::read(input).map_err(error)?, map_cities[0].environment).map_err(error)?;
+            let ledger = result.path.with_file_name("build.json");
+            let record: Value = serde_json::from_slice(&fs::read(ledger).map_err(error)?).map_err(error)?;
+            let receipt = &record["native8k"];
+            if receipt["releaseChecks"] != sc_map::native_8k::release::CONTRACT
+                || receipt["mapSha256"] != result.sha256
+                || receipt["runtimeSha256"] != sc_map::native_8k::ACCEPTED_RUNTIME_SHA256
+                || receipt["contourVariants"] != 16
+            {
+                return Err(error("mapEditor.invalidExpandedOutput"));
+            }
+            sc_map::native_8k::release::verify(&fs::read(input).map_err(error)?, map_cities[0].environment).map_err(error)?;
             if !artifacts.files.iter().any(|f| f["target"]=="game-data" && f["naming_policy"]=="content-addressed" && f["sha256"]==result.sha256) {
                 return Err(error("mapEditor.runtimeContractInvalid"));
             }
@@ -112,6 +122,8 @@ fn publish(
     if spec["extensions"].get(binding::EXTENSION).is_some() && spec["extensions"].get(map_ui::EXTENSION).is_none() {
         return Err(error("mapEditor.runtimeUiRequired"));
     }
+    let expanded_checks = spec["extensions"].get(binding::EXTENSION)
+        .map(|_| sc_map::native_8k::release::CONTRACT.to_owned());
     let map_host = if kind == "map" {
         game_data.map(crate::game_paths::simcity_data).transpose().map_err(error)?
             .or_else(crate::mod_flow::map_sources::installation)
@@ -177,6 +189,7 @@ fn publish(
             path: format!(".build/releases/{name}"),
             sha256: report.archive_sha256.to_string(),
             native_sha256: result.sha256.clone(),
+            expanded_checks,
             project_id: id,
         };
         crate::atomic_fs::write_atomic(

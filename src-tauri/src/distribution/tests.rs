@@ -145,7 +145,7 @@ fn map_runtime_preflight_rejects_forged_declarations_and_ignores_non_maps() {
 use crate::asset_build_m1::M1BuildResult;
 
 #[test]
-fn real_map_publication_needs_no_executable_and_merges_cards_without_mutating_game() {
+fn old_expanded_map_requires_rebuild_and_legacy_cards_still_merge_without_mutating_game() {
     let Some(source)=std::env::var_os("OPENSCP_MAP_SOURCE_DIR").map(PathBuf::from) else {return};
     let native=source.join("000_OpenSCP_LanZhou_8192_Desert.package");
     if !native.is_file(){return;}
@@ -164,35 +164,21 @@ fn real_map_publication_needs_no_executable_and_merges_cards_without_mutating_ga
     }
     fs::write(root.join("build.json"),serde_json::to_vec(&json!({"shared_ui":rows})).unwrap()).unwrap();
     let game=target.parent().unwrap();fs::create_dir_all(game.join("SimCity")).unwrap();
-    finalize_for_installation(&root,&result,Some(&target)).unwrap();
-    let release=latest(&root).unwrap().unwrap();
-    let archive=scmod::verify(fs::File::open(root.join(&release.path)).unwrap(),&scmod::Limits::default(),&scmod::OperationContext::default()).unwrap();
-    let manifest=archive.manifest();
-    assert!(manifest.extensions.contains_key("org.openscp.bundled-runtime"));
-    assert!(!manifest.files.iter().any(|f|f.path.ends_with(".exe")));
-    assert!(manifest.files.iter().any(|f|f.path.ends_with("openscp-panel-runtime-v1.package")));
-    assert!(!serde_json::to_string(manifest).unwrap().contains(&target.to_string_lossy().to_string()));
-    assert!(!manifest.runtime.requires.iter().any(|r|r.id==map_runtime::EXTENSION));
-    assert!(manifest.runtime.requires.iter().any(|r|r.id==map_ui::EXTENSION));
-    // A fresh consumer has no compiler source packages or executable seed.
-    let consumer=root.join("consumer/SimCityData");fs::create_dir_all(&consumer).unwrap();
-    let consumer_stage=root.join("consumer-stage");
-    let targets=openscp_sdk::distribution::install::archive_install::Targets{game_data:consumer.clone(),saves:PathBuf::new(),updates:Default::default()};
-    let packaged=openscp_sdk::distribution::install::archive_install::prepare_archive(&root.join(&release.path),&targets,&consumer_stage,&Default::default(),&Default::default()).unwrap();
-    assert!(packaged.runtime().is_null());
-    openscp_sdk::distribution::install::archive_install::install_archive(&packaged,&consumer_stage,|_|Ok(())).unwrap();
-    assert!(!consumer.parent().unwrap().join("SimCity/SimCity-HalfCoast-8192-Frontage.exe").exists());
-    assert!(consumer.join("openscp-panel-runtime-v1.package").is_file());
+    assert_eq!(finalize_for_installation(&root,&result,Some(&target)).unwrap_err(),"mapEditor.invalidExpandedOutput");
+    assert!(latest(&root).unwrap().is_none());
+    let package = dbpf::Package::open(&result.path).unwrap();
+    let cards = map_ui::publication(&result.path, &package, &root).unwrap().unwrap();
+    let project_id = identity(&root, &read_manifest(&root).unwrap().0, true).unwrap().unwrap();
     let files=vec![json!({"source":result.path,"name":"OpenSCP_fixture.package","sha256":result.sha256})];
     let stage=root.join("runtime-preparation");fs::create_dir(&stage).unwrap();
     let game=target.parent().unwrap();
     let base=source.parent().unwrap().join("archive/SimCity-HalfCoast-8192-Frontage-ec73512e.exe");
     let exe=game.join("SimCity/SimCity-HalfCoast-8192-Frontage.exe");fs::copy(&base,&exe).unwrap();
     let before=fs::read(&exe).unwrap();
-    let runtime=map_runtime::prepare(&files,manifest.extensions.get(map_runtime::EXTENSION),&target,&stage).unwrap();
+    let runtime=map_runtime::prepare(&files,None,&target,&stage).unwrap();
     assert_eq!(runtime["sha256"],"e65cc90ed14fc7d3bad13b5293149ceb3f08129b6fbdfd28eb06cc60078eda0f");
     assert_eq!(fs::read(&exe).unwrap(),before,"preparation cannot modify the game");
-    let ui=map_ui::prepare(&files,manifest.extensions.get(map_ui::EXTENSION),&target,&stage).unwrap();
+    let ui=map_ui::prepare(&files,Some(&cards),&target,&stage).unwrap();
     assert_eq!(ui.as_array().unwrap().len(),2);
     for entry in ui.as_array().unwrap(){
         let package=dbpf::Package::open(entry["candidate"].as_str().unwrap()).unwrap();
@@ -207,12 +193,12 @@ fn real_map_publication_needs_no_executable_and_merges_cards_without_mutating_ga
     }
     let sf=target.join("000_OpenSCP_HalfCoast_8192_Claim.package");
     fs::copy(source.join(sf.file_name().unwrap()),&sf).unwrap();
-    assert!(install::legacy_packages(&root,&target,&manifest.id,&files).unwrap().is_empty(),"identical shared map resources must coexist");
+    assert!(install::legacy_packages(&root,&target,&project_id,&files).unwrap().is_empty(),"identical shared map resources must coexist");
     let package=dbpf::Package::open(&sf).unwrap();
     let mut entries=dbpf::memory::entries(&fs::read(&sf).unwrap()).unwrap();
     let row=entries.iter_mut().find(|r|sc_map::runtime_contract::shared_resource(r.id)).unwrap();row.data[0]^=1;
     drop(package);fs::write(&sf,dbpf::write_uncompressed_overlay(&entries).unwrap()).unwrap();
-    assert!(install::legacy_packages(&root,&target,&manifest.id,&files).unwrap_err().message.contains("unmanaged_package_overlap"));
+    assert!(install::legacy_packages(&root,&target,&project_id,&files).unwrap_err().message.contains("unmanaged_package_overlap"));
 }
 
 fn fixture() -> (PathBuf, PathBuf, M1BuildResult) {

@@ -174,10 +174,9 @@ function label(language: string, index: number, event: Event) {
         <label class="mapui-field mapui-switch mapui-span">
           {{ t("mapEditor.autoClearAbandonedRci") }}
           <Switch
-            :model-value="draft.autoClearAbandonedRci === true"
-            :disabled="disabled"
+            :model-value="false"
+            disabled
             :aria-label="t('mapEditor.autoClearAbandonedRci')"
-            @update:model-value="draft = { ...draft, autoClearAbandonedRci: $event === true }"
           />
         </label>
         <p class="mapui-hint mapui-span">{{ t("mapEditor.rciCleanupHint") }}</p>

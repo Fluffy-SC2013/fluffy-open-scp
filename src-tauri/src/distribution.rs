@@ -128,6 +128,8 @@ pub(super) struct Release {
     pub path: String,
     pub sha256: String,
     pub native_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expanded_checks: Option<String>,
     pub project_id: String,
 }
 
@@ -143,7 +145,18 @@ pub(super) fn latest(root: &Path) -> Result<Option<Release>, CommandError> {
     if artifact.file_name().and_then(|s| s.to_str()) != Some(digest.archive_name().as_str()) {
         return Err(error("invalid_scmod_artifact_name"));
     }
-    Ok(artifact.is_file().then_some(release))
+    if !artifact.is_file() {
+        return Ok(None);
+    }
+    // Project installs may bypass publication and reuse yesterday's latest.json.
+    if release.expanded_checks.as_deref() != Some(sc_map::native_8k::release::CONTRACT) {
+        if let Ok(preview) = scmod::read_manifest(fs::File::open(artifact).map_err(error)?, &scmod::Limits::default()) {
+            if preview.manifest.extensions.contains_key(openscp_sdk::distribution::install::native_8k::EXTENSION) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(release))
 }
 
 pub(super) fn status(
@@ -350,4 +363,37 @@ pub async fn distribution_install_file(
     })
     .await
     .map_err(error)?
+}
+
+#[cfg(test)]
+pub(crate) fn assert_expanded_cache_guard(root: &Path) {
+    let path = root.join(".build/releases/latest.json");
+    let original = fs::read(&path).unwrap();
+    let target = root;
+    let release=latest(root).unwrap().unwrap();
+    let archive=scmod::verify(fs::File::open(root.join(&release.path)).unwrap(),&scmod::Limits::default(),&scmod::OperationContext::default()).unwrap();
+    let manifest=archive.manifest();
+    assert!(manifest.extensions.contains_key("org.openscp.bundled-runtime"));
+    assert!(!manifest.files.iter().any(|f|f.path.ends_with(".exe")));
+    assert!(manifest.files.iter().any(|f|f.path.ends_with("openscp-panel-runtime-v1.package")));
+    assert!(!serde_json::to_string(manifest).unwrap().contains(&target.to_string_lossy().to_string()));
+    assert!(!manifest.runtime.requires.iter().any(|r|r.id==map_runtime::EXTENSION));
+    assert!(manifest.runtime.requires.iter().any(|r|r.id==map_ui::EXTENSION));
+    // A fresh consumer has no compiler source packages or executable seed.
+    let consumer=root.join(format!("consumer-{}/SimCityData", std::process::id()));fs::create_dir_all(&consumer).unwrap();
+    let consumer_stage=root.join(format!("consumer-stage-{}", std::process::id()));
+    let targets=openscp_sdk::distribution::install::archive_install::Targets{game_data:consumer.clone(),saves:PathBuf::new(),updates:Default::default()};
+    let packaged=openscp_sdk::distribution::install::archive_install::prepare_archive(&root.join(&release.path),&targets,&consumer_stage,&Default::default(),&Default::default()).unwrap();
+    assert!(packaged.runtime().is_null());
+    openscp_sdk::distribution::install::archive_install::install_archive(&packaged,&consumer_stage,|_|Ok(())).unwrap();
+    assert!(!consumer.parent().unwrap().join("SimCity/SimCity-HalfCoast-8192-Frontage.exe").exists());
+    assert!(consumer.join("openscp-panel-runtime-v1.package").is_file());
+    assert_eq!(fs::read(consumer.parent().unwrap().join("SimCity/d3d9.dll")).unwrap(), sc_map::native_8k::RUNTIME);
+    let mut old = release;
+    old.expanded_checks = None;
+    fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    let stale = latest(root);
+    fs::write(&path, original).unwrap();
+    assert!(stale.unwrap().is_none());
+    assert!(latest(root).unwrap().is_some());
 }

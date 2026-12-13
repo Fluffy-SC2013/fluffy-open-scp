@@ -116,13 +116,7 @@ pub(super) fn validate(
         let is_8k = if manifest.get("map_editor").is_some() {
             let seed = recipe.config["seed"].as_u64().unwrap_or(523) as u32;
             super::map_editor::load(root, manifest, seed)
-                .map(|d| {
-                    let expanded=super::map_editor::is_expanded_8k(&d);
-                    if expanded && d.auto_clear_abandoned_rci {
-                        inputs.insert("map:native8k:rci-cleanup".into(),digest(b"private-zones-retry-v2"));
-                    }
-                    expanded
-                })
+                .map(|d| super::map_editor::is_expanded_8k(&d))
                 .unwrap_or(true)
         } else {
             true
@@ -135,8 +129,9 @@ pub(super) fn validate(
             for (key, path) in paths {
                 inputs.insert(format!("map:native8k:{key}"), file_digest(&path)?);
             }
-            inputs.insert("map:automatic-shore".into(), digest(b"water-right-v1"));
+            inputs.insert("map:automatic-shore".into(), digest(b"water-right-degree4-v2"));
             if is_8k {
+                inputs.insert("map:native8k:release".into(), digest(sc_map::native_8k::release::CONTRACT.as_bytes()));
                 inputs.insert("map:native8k:contract".into(), digest(sc_map::native_8k::CONTRACT.as_bytes()));
                 inputs.insert("map:native8k:runtime".into(), sc_map::native_8k::ACCEPTED_RUNTIME_SHA256.into());
             } else {

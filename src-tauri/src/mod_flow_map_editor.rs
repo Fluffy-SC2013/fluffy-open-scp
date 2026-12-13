@@ -112,6 +112,10 @@ pub struct Route {
     pub kind: String,
     pub vertices: Vec<[f32; 3]>,
 }
+fn discard_cleanup<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    bool::deserialize(d).map(|_| ())
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Draft {
@@ -119,8 +123,9 @@ pub struct Draft {
     /// Air travel is a portal unit, not a path. Off means no Air Portal starter.
     #[serde(default = "default_air")]
     pub air: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub auto_clear_abandoned_rci: bool,
+    // Accept the retired switch in strict legacy drafts, but never persist it.
+    #[serde(default, skip_serializing, rename = "autoClearAbandonedRci", deserialize_with = "discard_cleanup")]
+    legacy_cleanup: (),
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_shore: Option<bool>,
     /// Regional ecology / biome preset (`temperate`, `coastal`, `tropical`, `desert`, `delta`).
@@ -151,7 +156,7 @@ pub(super) fn defaults(seed: u32) -> Draft {
         version: 1,
         air: true,
         auto_shore: None,
-        auto_clear_abandoned_rci: false,
+        legacy_cleanup: (),
         biome: default_biome(),
         side_meters: 8192.,
         sea_level: -870.,
@@ -1594,37 +1599,11 @@ mod recipe_acceptance {
         let enabled = save(&root, &json!({
             "revision":saved["revision"],"draft":opted_in,"recipe":recipe
         })).unwrap();
-        assert_eq!(enabled["draft"]["autoClearAbandonedRci"], true);
+        assert!(enabled["draft"].get("autoClearAbandonedRci").is_none());
         let ticket = super::super::map_project::project_schema(&root).unwrap().unwrap();
         let (tx, _) = std::sync::mpsc::channel();
-        let cleanup = super::super::map_project::build_saved(&root, &ticket, tx).unwrap();
-        let updated = read_json(&cleanup.path.parent().unwrap().join("build.json")).unwrap();
-        assert!(updated["native8k"]["pendingGameAcceptance"].to_string().contains("abandoned RCI"));
-        assert_eq!(updated["native8k"]["mapSha256"], cleanup.sha256);
-        assert_ne!(edited.sha256, cleanup.sha256);
-        let rows = dbpf::memory::entries(&std::fs::read(&cleanup.path).unwrap()).unwrap();
-        let previous = dbpf::memory::entries(&std::fs::read(&edited.path).unwrap()).unwrap();
-        let extra: Vec<_> = rows.iter().filter(|r| !previous.iter().any(|e|e.id==r.id)).collect();
-        assert!(extra.len() >= 3);
-        let private = extra[0].id.group;
-        assert_ne!(private, 0x40e0c300);
-        assert!(extra.iter().all(|r|r.id.group==private));
-        let mut bound=false;
-        for original in previous {
-            let current = rows.iter().find(|r| r.id == original.id).unwrap();
-            if original.id.type_id == 0x08068aeb {
-                assert_eq!(current.data.len(), original.data.len()+144+100);
-            } else if original.id.group==0x40800200 && original.id.type_id==0x00b1b104 {
-                let sim=sc_properties::PropertyFile::parse(&current.data).unwrap();
-                assert!(sim.get(0x09138113).unwrap().array().unwrap().iter().any(
-                    |v| matches!(v, sc_properties::Value::Key(k) if k.group==private)
-                ));
-                bound=true;
-            } else {
-                assert_eq!(current.data, original.data, "{:?}", original.id);
-            }
-        }
-        assert!(bound);
+        let migrated = super::super::map_project::build_saved(&root, &ticket, tx).unwrap();
+        assert_eq!(edited.sha256, migrated.sha256);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Finalize authored single-city 8K maps after identity isolation.
 mod baseline;
-pub mod rci_cleanup;
+pub mod release;
 pub mod ratings;
 mod discovery;
 pub use discovery::verify_discovery;
@@ -22,6 +22,7 @@ pub const ACCEPTED_RUNTIME_SHA256: &str =
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Receipt {
+    pub release_checks: &'static str,
     pub contract: &'static str,
     pub baseline_map_sha256: &'static str,
     pub output_game_acceptance: &'static str,
@@ -206,7 +207,7 @@ pub fn process(
             .map(|r| OverlayEntry::new(r.id, r.data))
             .collect::<Vec<_>>(),
     )?;
-    verify_discovery(&map, cities[0].environment)?;
+    release::verify(&map, cities[0].environment)?;
     let check = dbpf::memory::entries(&map).map_err(|e| e.to_string())?;
     let get = |id: ResourceId| {
         check
@@ -291,6 +292,7 @@ pub fn process(
         }
     }
     let receipt = Receipt {
+        release_checks: release::CONTRACT,
         contract: CONTRACT,
         baseline_map_sha256: ACCEPTED_MAP_SHA256,
         output_game_acceptance: "pending",

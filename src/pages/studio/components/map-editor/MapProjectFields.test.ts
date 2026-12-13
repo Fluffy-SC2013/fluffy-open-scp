@@ -75,11 +75,12 @@ it("accepts a sea floor below the old margin and shifts terrain independently", 
   }
 });
 
-it("offers irreversible cleanup only for expanded cities and switches language", async () => {
+it("keeps cleanup disabled even for old opted-in projects in both languages", async () => {
   const city = { uid: "1", x: 0, y: 0, size: 8192, nameZh: "", nameEn: "" };
+  const legacy = { ...draft, cities: [city], autoClearAbandonedRci: true };
   const wrapper = mount(MapProjectFields, {
     props: {
-      modelValue: { ...draft, cities: [city] },
+      modelValue: legacy,
       section: "size",
       "onUpdate:modelValue": (value: MapDraft) => void wrapper.setProps({ modelValue: value }),
     },
@@ -90,10 +91,14 @@ it("offers irreversible cleanup only for expanded cities and switches language",
     expect(toggle.attributes("aria-checked")).toBe("false");
     expect(toggle.attributes("aria-label")).toContain("自动拆除");
     await toggle.trigger("click");
-    expect(wrapper.props("modelValue").autoClearAbandonedRci).toBe(true);
+    expect(toggle.attributes("disabled")).toBeDefined();
+    expect(toggle.attributes("aria-checked")).toBe("false");
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    expect(wrapper.text()).toContain("暂不可用");
     i18n.global.locale.value = "en-US";
     await nextTick();
     expect(toggle.attributes("aria-label")).toContain("abandoned RCI");
+    expect(wrapper.text()).toContain("unavailable");
     await wrapper.setProps({ modelValue: { ...draft, cities: [{ ...city, size: 2048 }] } });
     expect(wrapper.find('[role="switch"]').exists()).toBe(false);
   } finally {

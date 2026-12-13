@@ -247,6 +247,14 @@ pub fn patch(library: &[u8]) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
+pub(super) fn verified(library: &[u8]) -> bool {
+    let count = |ops: &[u32]| {
+        let pattern = bytes(ops);
+        library.windows(pattern.len()).filter(|s| *s == pattern).count()
+    };
+    count(&UV) == 4 && count(&CLIP) == 4 && count(&STAMP_BODY) == 1
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -289,6 +297,8 @@ mod tests {
                 .unwrap();
             let raw = app.read(entry).unwrap();
             let patched = super::patch(&raw).unwrap();
+            assert!(!super::verified(&raw));
+            assert!(super::verified(&patched));
             assert_eq!(patched.len(), raw.len());
             assert_ne!(patched, raw);
             assert!(super::patch(&patched).is_err(), "double patch must fail");
