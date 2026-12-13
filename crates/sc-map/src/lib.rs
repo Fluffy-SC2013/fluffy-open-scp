@@ -195,6 +195,7 @@ pub mod ocean_depth;
 pub mod authored_forest_bounds;
 
 pub mod coastal_land;
+pub mod gray_coast;
 
 pub mod coastal_balance;
 pub mod identity;

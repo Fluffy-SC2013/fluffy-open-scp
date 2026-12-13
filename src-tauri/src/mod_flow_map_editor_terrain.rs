@@ -1195,7 +1195,13 @@ fn blend_strength(after:&mut [u16], before:&[u16], strength:u8) {
 fn condition_coast(heights:&mut[u16],draft:&Draft,sea:f64) {
     if *draft==super::map_editor::defaults(draft.generation.seed) {return;}
     let side=(heights.len() as f64).sqrt() as usize;
-    let before=heights.to_vec();let rpm=raw_per_meter(draft);
+    let rpm=raw_per_meter(draft);
+    if draft.generation.native_heights && (draft.generation.mode == "grayscale"
+        || (draft.generation.mode == "baked" && draft.generation.processing.is_some())) {
+        sc_map::gray_coast::condition(heights,side,draft.side_meters,sea,rpm,draft.generation.coast());
+        return;
+    }
+    let before=heights.to_vec();
     sc_map::ocean_depth::condition(heights,side,draft.side_meters,sea,rpm);
     let ceiling=draft.generation.max_elevation.and_then(|z|sc_map::native_height::from_world(z-(draft.sea_level-sea)).ok());
     sc_map::coastal_land::condition(heights,side,draft.side_meters,sea,rpm,ceiling);

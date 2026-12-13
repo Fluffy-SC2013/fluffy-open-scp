@@ -10,7 +10,7 @@ pub const PROFILE: [(f64, f64); 7] = [
     (384., 23.72),
     (512., 23.72),
 ];
-fn target(d: f64) -> f64 {
+pub(crate) fn target(d: f64) -> f64 {
     for pair in PROFILE.windows(2) {
         let [(x0, y0), (x1, y1)] = [pair[0], pair[1]];
         if d <= x1 {

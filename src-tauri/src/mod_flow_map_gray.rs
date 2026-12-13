@@ -279,6 +279,10 @@ mod tests {
         let dry = |z| sc_map::native_height::world(z) > d.sea_level;
         let count = h.iter().filter(|&&v| dry(v)).count();
         println!("Toronto dry {count} of {}", h.len());
+        let max_wet = h.iter().copied().filter(|&v| !dry(v)).max().unwrap();
+        let depth = d.sea_level - sc_map::native_height::world(max_wet);
+        println!("Shallowest Toronto water sample {depth} m");
+        assert!(depth >= 10.);
         assert!((350000..620000).contains(&count));
         assert!(dry(h[900 * 1024 + 512]));
         assert!(!dry(h[100 * 1024 + 512]));
