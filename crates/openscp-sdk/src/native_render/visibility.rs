@@ -1,4 +1,4 @@
-//! Conservative WebGPU clip-space rejection. Keep all terrain and preserve
+//! Conservative WebGPU clip-space rejection. Preserve
 //! original instance IDs and draw order (including equal-depth ties).
 use crate::rw4::Mat4;
 use std::ops::Range;
@@ -12,11 +12,18 @@ pub struct Submission {
     pub triangles: u64,
 }
 
+pub(super) struct Run {
+    pub id: usize,
+    pub indices: Range<u32>,
+    pub instances: Range<u32>,
+}
+pub(super) type Plan = (Vec<Run>, Submission);
 #[derive(Default)]
 pub(super) struct View {
+    pub terrain_disabled: bool,
     pub camera: Option<Mat4>,
     pub disabled: bool,
-    pub plan: Option<(Vec<(usize, Range<u32>)>, Submission)>,
+    pub plan: Option<Plan>,
 }
 
 #[derive(Clone, Copy)]
@@ -26,6 +33,9 @@ pub(super) struct Box3 {
 }
 impl Box3 {
     pub fn new(vertices: &[[f32; 3]]) -> Self {
+        Self::from_points(vertices.iter())
+    }
+    pub fn from_points<'a>(vertices: impl Iterator<Item = &'a [f32; 3]>) -> Self {
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
         for p in vertices {

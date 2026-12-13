@@ -2,6 +2,7 @@
 //! queue, render targets, presentation and profiling. No game hooks.
 use crate::restoration::Overview;
 mod delta;
+mod terrain;
 mod visibility;
 pub use delta::Changes;
 pub use visibility::Submission;
@@ -85,6 +86,11 @@ impl CityPass {
     /// Enabled by default. Disable for reference renders.
     pub fn set_culling(&mut self, enabled: bool) {
         self.view.get_mut().unwrap().disabled = !enabled;
+        self.invalidate();
+    }
+    /// Independently opt out of terrain trimming while building culling is active.
+    pub fn set_terrain_culling(&mut self, enabled: bool) {
+        self.view.get_mut().unwrap().terrain_disabled = !enabled;
         self.invalidate();
     }
     /// Actual submitted work, including conservative overlaps.

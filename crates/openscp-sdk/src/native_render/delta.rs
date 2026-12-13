@@ -1,5 +1,6 @@
 //! Persistent geometry and sparse instance writes. One resident scene per city.
-use super::visibility::{Box3, Planes, Submission, View};
+use super::terrain::Strips;
+use super::visibility::{Box3, Plan, Planes, Run, Submission, View};
 use super::{CityPass, check_mesh};
 use crate::{ResourceId, restoration::Overview, rw4::Mat4, visual::playback::Frame};
 use sha2::{Digest, Sha256};
@@ -41,6 +42,7 @@ pub(super) struct Resident {
     state: State,
     terrain: Vec<[f32; 3]>,
     terrain_indices: [u8; 32],
+    strips: Strips,
 }
 fn buffer(device: &Device, data: &[u8], usage: BufferUsages) -> Result<Buffer, &'static str> {
     if data.len() as u64 > device.limits().max_buffer_size {
@@ -186,6 +188,10 @@ impl Resident {
                 start..end,
             )?;
         }
+        let strips = match patch {
+            Some((old, _)) if old.terrain == scene.terrain => old.strips.clone(),
+            _ => Strips::new(&scene.terrain, &scene.indices),
+        };
         // All fallible validation finishes before touching a shared buffer.
         let transforms = if let Some((old, q)) =
             previous.filter(|(r, _)| r.transforms.size() >= matrices.len() as u64 * 64)
@@ -220,6 +226,7 @@ impl Resident {
             Self {
                 terrain: scene.terrain.clone(),
                 terrain_indices,
+                strips,
                 draws,
                 lookup,
                 transforms,
@@ -231,10 +238,7 @@ impl Resident {
     pub(super) fn len(&self) -> usize {
         self.draws.len()
     }
-    pub(super) fn plan<'a>(
-        &self,
-        view: &'a mut View,
-    ) -> &'a (Vec<(usize, Range<u32>)>, Submission) {
+    pub(super) fn plan<'a>(&self, view: &'a mut View) -> &'a Plan {
         view.plan.get_or_insert_with(|| {
             let planes = view
                 .camera
@@ -256,23 +260,36 @@ impl Resident {
                         range.end -= 1;
                     }
                 }
+                let mut indices = 0..d.mesh.count;
+                if id == 0 && !view.terrain_disabled {
+                    if let Some(p) = &planes {
+                        indices = self.strips.range(p);
+                        if indices.is_empty() {
+                            continue;
+                        }
+                    }
+                }
                 stats.draws += 1;
                 if id != 0 {
                     stats.instances += range.len();
                 }
-                stats.triangles += range.len() as u64 * u64::from(d.mesh.count / 3);
-                runs.push((id, range));
+                stats.triangles += range.len() as u64 * (indices.len() / 3) as u64;
+                runs.push(Run {
+                    id,
+                    indices,
+                    instances: range,
+                });
             }
             (runs, stats)
         })
     }
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &mut View) {
         pass.set_vertex_buffer(1, self.transforms.slice(..));
-        for (id, range) in &self.plan(view).0 {
-            let draw = &self.draws[*id];
+        for run in &self.plan(view).0 {
+            let draw = &self.draws[run.id];
             pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
             pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..draw.mesh.count, 0, range.clone());
+            pass.draw_indexed(run.indices.clone(), 0, run.instances.clone());
         }
     }
 }

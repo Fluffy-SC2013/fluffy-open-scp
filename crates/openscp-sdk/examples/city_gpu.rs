@@ -254,10 +254,12 @@ fn main() -> Result<()> {
             ],
         );
         let mut reference = None;
-        let mut times = [Vec::new(), Vec::new()];
+        let mut times = [Vec::new(), Vec::new(), Vec::new()];
         for i in 0..22 {
-            for enabled in [i % 2 == 0, i % 2 != 0] {
-                renderer.set_culling(enabled);
+            for j in 0..3 {
+                let mode = (i + j) % 3;
+                renderer.set_culling(mode != 0);
+                renderer.set_terrain_culling(mode == 2);
                 let (a, b, _) = render(&renderer)?;
                 if i == 0 {
                     let image = pixels_from_target()?;
@@ -266,11 +268,10 @@ fn main() -> Result<()> {
                     } else {
                         reference = Some(image);
                     }
-                    println!("closeup culling={enabled} {:?}", renderer.submission());
+                    println!("closeup culling={mode} {:?}", renderer.submission());
                 }
                 if i >= 2 && b > a {
-                    times[enabled as usize]
-                        .push((b - a) as f64 * queue.get_timestamp_period() as f64 / 1e6);
+                    times[mode].push((b - a) as f64 * queue.get_timestamp_period() as f64 / 1e6);
                 }
             }
         }
@@ -284,6 +285,7 @@ fn main() -> Result<()> {
             }
         }
         renderer.set_culling(true);
+        renderer.set_terrain_culling(true);
         scene::fit(&view, &renderer, &queue, [1920, 1080]);
         let pose = Pose::new([0., 0., 0.], [0., 0., 0., 1.])?;
         let id = inst.key;
