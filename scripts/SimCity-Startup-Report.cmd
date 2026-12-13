@@ -7,8 +7,9 @@ powershell.exe -NoProfile -NonInteractive -Command ^
   "foreach($name in 'SimCity.exe','d3d9.dll','OpenSCP-map-runtime.ini') {" ^
   " $file=Join-Path $root $name; if(!(Test-Path -LiteralPath $file -PathType Leaf)){Write-Output ($name+' missing');continue};" ^
   " try{$sha=[Security.Cryptography.SHA256]::Create();$stream=[IO.File]::OpenRead($file);try{$hash=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')}finally{$stream.Dispose();$sha.Dispose()}; Write-Output ($name+' '+(Get-Item -LiteralPath $file).Length+' bytes');Write-Output $hash;" ^
-  " if($name -eq 'd3d9.dll'){switch($hash){'8DCA26382AF0464756856A870F719D545830143A95CB2E2C5BA49D477D429EAD'{'OpenSCP R9'} 'EA090F31941A04239DEB98CE36C38E0233DE0082A0107AD361D375E8676508D5'{'OpenSCP R10'} default{'Other DLL'}}}}" ^
+  " if($name -eq 'd3d9.dll'){switch($hash){'8DCA26382AF0464756856A870F719D545830143A95CB2E2C5BA49D477D429EAD'{'OpenSCP R9'} 'EA090F31941A04239DEB98CE36C38E0233DE0082A0107AD361D375E8676508D5'{'OpenSCP R10'} '266B7278565A0F46116BAECD7647E2B163034D37B8863E86C056AA0B25D46880'{'OpenSCP R11'} default{'Other DLL'}}}}" ^
   " catch{Write-Output ($name+' unreadable')} };" ^
+  "$status=Join-Path $root 'OpenSCP-map-runtime.status.json'; if(Test-Path -LiteralPath $status -PathType Leaf){Write-Output '--- OpenSCP-map-runtime.status.json'; Get-Content -LiteralPath $status -Raw};" ^
   "try{$events=Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error';Id=1000;StartTime=(Get-Date).AddDays(-14)} -ErrorAction Stop}" ^
   "catch{Write-Output 'Application Error log unavailable or empty';exit 1};" ^
   "$groups=@{};foreach($e in $events){$v=$e.Properties.Value;if($v.Count -lt 12 -or $v[0] -ne 'SimCity.exe' -or $v[10] -ne $exe){continue};" ^

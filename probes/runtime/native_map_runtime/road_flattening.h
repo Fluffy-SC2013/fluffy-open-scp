@@ -21,7 +21,7 @@ static const float* __fastcall selectRoadVector(const float* value) {
 }
 static Byte* roadFallbackSite() {
     return unique("68 DA 02 00 00 E8 ?? ?? ?? ?? 83 C4 04 85 C0 75 05 "
-                  "B8 ?? ?? ?? ?? 8B 4C 24 0C 8B 54 24 08 51 8B 4C 24 08 52 51 50") + 17;
+                  "B8 ?? ?? ?? ?? 8B 4C 24 0C 8B 54 24 08 51 8B 4C 24 08 52 51 50","road.slot730") + 17;
 }
 static void prepareRoadFlattening() {
     Byte* site = roadFallbackSite()-4;

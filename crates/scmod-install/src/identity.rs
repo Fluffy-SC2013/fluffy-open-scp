@@ -1,6 +1,15 @@
 //! Exact shared-card merge helpers migrated from sc-map::identity and region_authoring::retail.
-const TEMPLATE: &str = "OpenSCPHalfCoast";
 const SITE: i32 = 1026;
+
+fn is_js_ident(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || matches!(first, b'_' | b'$'))
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+}
+
 fn without_card(text: &str, template: &str) -> Result<String, String> {
     let marker = format!("{template}:{{Enabled:1,");
     let Some(start) = text.find(&marker) else {
@@ -51,23 +60,52 @@ pub fn merge_template_card(text: &str, template: &str, body: &str) -> Result<Str
         return Err("mapEditor.runtimeUiInvalid".into());
     }
     let base = without_card(text, template)?;
-    let anchor = "CapeTrinity:{Enabled:1,regionName:";
+    let primary = "CapeTrinity:{Enabled:1,regionName:";
+    let anchor = if base.contains(primary) {
+        primary
+    } else {
+        "CapeTrinity:{Enabled:!0,regionName:"
+    };
     if base.matches(anchor).count() != 1 {
         return Err("mapEditor.runtimeUiInvalid".into());
     }
     Ok(base.replacen(anchor, &format!("{body}{anchor}"), 1))
 }
 
-pub fn template_trade_scope(text: &str, template: &str) -> Result<String, String> {
-    let new = format!("b.mRegionData.mRegionTypeName===\"{template}\"");
-    if text.contains(&new) {
-        return Ok(text.into());
+fn existing_trade_scope_ctx(text: &str) -> Option<(usize, &str)> {
+    let mid = ".mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(";
+    let keys = "&&Object.keys(";
+    let mut offset = 0usize;
+    while let Some(rel) = text[offset..].find(mid) {
+        let mid_pos = offset + rel;
+        offset = mid_pos + mid.len();
+        let Some(keys_pos) = text[..mid_pos].rfind(keys) else {
+            continue;
+        };
+        let ctx = &text[keys_pos + keys.len()..mid_pos];
+        if !is_js_ident(ctx) {
+            continue;
+        }
+        let tail = format!("{ctx}.mRegionData.mBoxes,{SITE})");
+        if text[offset..].starts_with(&tail) {
+            return Some((keys_pos, ctx));
+        }
     }
-    let anchor = "&&Object.keys(b.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,1026)";
-    if let Some(end) = text.find(anchor) {
-        let prefix = "b.mRegionData.mRegionTypeName===\"";
+    None
+}
+
+pub fn template_trade_scope(text: &str, template: &str) -> Result<String, String> {
+    if !template.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("mapEditor.runtimeUiInvalid".into());
+    }
+    if let Some((end, ctx)) = existing_trade_scope_ctx(text) {
+        let new = format!("{ctx}.mRegionData.mRegionTypeName===\"{template}\"");
+        if text.contains(&new) {
+            return Ok(text.into());
+        }
+        let prefix = format!("{ctx}.mRegionData.mRegionTypeName===\"");
         let start = text[..end]
-            .rfind(prefix)
+            .rfind(&prefix)
             .ok_or("mapEditor.runtimeUiInvalid")?;
         let quote = start
             + prefix.len()
@@ -80,45 +118,153 @@ pub fn template_trade_scope(text: &str, template: &str) -> Result<String, String
     single_city_trade_ui_for_template(text.into(), template)
 }
 
-fn single_city_trade_ui(mut source: String) -> Result<String, String> {
-    // Same failure points as the retail EdgeWaterBay r3 replay. The new
-    // template has no external trade routes and one city to initialize.
-    let scoped = format!(
-        "b.mRegionData.mRegionTypeName===\"{TEMPLATE}\"&&Object.keys(b.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,{SITE})"
-    );
-    let init = "if(0===b.mRegionData.mTotals.tradeUnits){for(var g in this.mRegionData.mBoxes)";
-    let edge = "var q=f[o];b.mRegionData.mCityTradeData[g].connections[q.toCity]=";
-    for (marker, replacement) in [
-        (
-            init,
-            format!(
-                "if({scoped}&&!b.mRegionData.mCityTradeData[{SITE}])b.mRegionData.mCityTradeData[{SITE}]={{connections:{{}}}};{init}"
-            ),
-        ),
-        (
-            edge,
-            format!(
-                "var q=f[o];if({scoped}&&!Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,q.toCity))continue;b.mRegionData.mCityTradeData[g].connections[q.toCity]="
-            ),
-        ),
-    ] {
-        if source.matches(marker).count() != 1 {
-            return Err("Retail single-city trade callback anchor is ambiguous".into());
+fn find_trade_init_anchor(source: &str) -> Result<(std::ops::Range<usize>, String), String> {
+    let mid = ".mRegionData.mTotals.tradeUnits){for(var ";
+    let prefix = "if(0===";
+    let suffix = " in this.mRegionData.mBoxes)";
+    let mut hits = Vec::new();
+    let mut search = 0usize;
+    while let Some(rel) = source[search..].find(mid) {
+        let mid_pos = search + rel;
+        search = mid_pos + mid.len();
+        let Some(if_pos) = source[..mid_pos].rfind(prefix) else {
+            continue;
+        };
+        let ctx = &source[if_pos + prefix.len()..mid_pos];
+        if !is_js_ident(ctx) {
+            continue;
         }
-        source = source.replacen(marker, &replacement, 1);
+        let Some(in_rel) = source[search..].find(suffix) else {
+            continue;
+        };
+        let box_var = &source[search..search + in_rel];
+        if !is_js_ident(box_var) {
+            continue;
+        }
+        hits.push((if_pos..search + in_rel + suffix.len(), ctx.to_owned()));
     }
-    Ok(source)
+    if hits.len() != 1 {
+        return Err("Retail single-city trade callback anchor is ambiguous".into());
+    }
+    Ok(hits.pop().unwrap())
+}
+
+fn find_trade_edge_anchor(
+    source: &str,
+    expected_ctx: &str,
+) -> Result<(std::ops::Range<usize>, String, String, String, String), String> {
+    let mid = format!(";{expected_ctx}.mRegionData.mCityTradeData[");
+    let conn = "].connections[";
+    let suffix = ".toCity]=";
+    let mut hits = Vec::new();
+    let mut search = 0usize;
+    while let Some(rel) = source[search..].find(&mid) {
+        let mid_pos = search + rel;
+        let after_mid = mid_pos + mid.len();
+        search = after_mid;
+        let Some(conn_rel) = source[after_mid..].find(conn) else {
+            continue;
+        };
+        let box_var = &source[after_mid..after_mid + conn_rel];
+        if !is_js_ident(box_var) {
+            continue;
+        }
+        let after_conn = after_mid + conn_rel + conn.len();
+        let Some(suf_rel) = source[after_conn..].find(suffix) else {
+            continue;
+        };
+        let item = &source[after_conn..after_conn + suf_rel];
+        if !is_js_ident(item) {
+            continue;
+        }
+        let decl_prefix = format!("var {item}=");
+        let Some(var_pos) = source[..mid_pos].rfind(&decl_prefix) else {
+            continue;
+        };
+        let rhs = &source[var_pos + decl_prefix.len()..mid_pos];
+        let Some((arr, idx_bracket)) = rhs.split_once('[') else {
+            continue;
+        };
+        let Some(idx) = idx_bracket.strip_suffix(']') else {
+            continue;
+        };
+        if !is_js_ident(arr) || !is_js_ident(idx) {
+            continue;
+        }
+        let end = after_conn + suf_rel + suffix.len();
+        hits.push((
+            var_pos..end,
+            item.to_owned(),
+            arr.to_owned(),
+            idx.to_owned(),
+            box_var.to_owned(),
+        ));
+    }
+    if hits.len() != 1 {
+        return Err("Retail single-city trade callback anchor is ambiguous".into());
+    }
+    Ok(hits.pop().unwrap())
 }
 
 /// Reuse the proven single-city trade callbacks for an independent template.
-/// The existing recipe's byte output and original path remain unchanged.
-pub fn single_city_trade_ui_for_template(source: String, template: &str) -> Result<String, String> {
+/// Matches Closure Compiler local register names structurally while keeping
+/// stock 10.3 (`b`, `g`, `f`, `o`, `q`) byte output 100% unchanged.
+pub fn single_city_trade_ui_for_template(
+    mut source: String,
+    template: &str,
+) -> Result<String, String> {
     if !template.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err("mapEditor.runtimeUiInvalid".into());
     }
-    let patched = single_city_trade_ui(source)?;
-    Ok(patched.replace(
-        &format!("b.mRegionData.mRegionTypeName===\"{TEMPLATE}\""),
-        &format!("b.mRegionData.mRegionTypeName===\"{template}\""),
-    ))
+    let (init_range, ctx) = find_trade_init_anchor(&source)?;
+    let scoped = format!(
+        "{ctx}.mRegionData.mRegionTypeName===\"{template}\"&&Object.keys({ctx}.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call({ctx}.mRegionData.mBoxes,{SITE})"
+    );
+    let init_orig = source[init_range.clone()].to_owned();
+    let init_repl = format!(
+        "if({scoped}&&!{ctx}.mRegionData.mCityTradeData[{SITE}]){ctx}.mRegionData.mCityTradeData[{SITE}]={{connections:{{}}}};{init_orig}"
+    );
+    source.replace_range(init_range, &init_repl);
+
+    let (edge_range, item, arr, idx, box_var) = find_trade_edge_anchor(&source, &ctx)?;
+    let edge_repl = format!(
+        "var {item}={arr}[{idx}];if({scoped}&&!Object.prototype.hasOwnProperty.call({ctx}.mRegionData.mBoxes,{item}.toCity))continue;{ctx}.mRegionData.mCityTradeData[{box_var}].connections[{item}.toCity]="
+    );
+    source.replace_range(edge_range, &edge_repl);
+    Ok(source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stock_and_reminified_closure_trade_callbacks_patch_and_accumulate_cleanly() {
+        let stock = concat!(
+            "function t(b,f){",
+            "if(0===b.mRegionData.mTotals.tradeUnits){for(var g in this.mRegionData.mBoxes){",
+            "for(var o=0;o<f.length;++o){var q=f[o];b.mRegionData.mCityTradeData[g].connections[q.toCity]=1}",
+            "}}}"
+        );
+        let one = template_trade_scope(stock, "OpenSCPMapA").unwrap();
+        assert!(one.contains("if(b.mRegionData.mRegionTypeName===\"OpenSCPMapA\"&&Object.keys(b.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,1026)&&!b.mRegionData.mCityTradeData[1026])b.mRegionData.mCityTradeData[1026]={connections:{}};if(0===b.mRegionData.mTotals.tradeUnits){for(var g in this.mRegionData.mBoxes)"));
+        assert!(one.contains("var q=f[o];if(b.mRegionData.mRegionTypeName===\"OpenSCPMapA\"&&Object.keys(b.mRegionData.mBoxes).length===1&&Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,1026)&&!Object.prototype.hasOwnProperty.call(b.mRegionData.mBoxes,q.toCity))continue;b.mRegionData.mCityTradeData[g].connections[q.toCity]="));
+
+        // Re-minified offline/localized build where Closure shifted b,g,f,o,q -> a,h,e,n,r
+        let reminified = concat!(
+            "var R={CapeTrinity:{Enabled:!0,regionName:\"Cape\"}};",
+            "function t(a,e){",
+            "if(0===a.mRegionData.mTotals.tradeUnits){for(var h in this.mRegionData.mBoxes){",
+            "for(var n=0;n<e.length;++n){var r=e[n];a.mRegionData.mCityTradeData[h].connections[r.toCity]=1}",
+            "}}}"
+        );
+        let card_a = "OpenSCPMapA:{Enabled:1,regionName:\"A\"},";
+        let merged = merge_template_card(reminified, "OpenSCPMapA", card_a).unwrap();
+        let merged = template_trade_scope(&merged, "OpenSCPMapA").unwrap();
+        let merged = template_trade_scope(&merged, "OpenSCPMapB").unwrap();
+        assert!(merged.contains("(a.mRegionData.mRegionTypeName===\"OpenSCPMapA\"||a.mRegionData.mRegionTypeName===\"OpenSCPMapB\")"));
+        assert!(!merged.contains("b.mRegionData"), "must not leak unbound stock identifier b");
+        assert!(merged.contains("a.mRegionData.mCityTradeData[h].connections[r.toCity]="));
+        assert_eq!(template_card(&merged, "OpenSCPMapA").unwrap(), card_a);
+    }
 }

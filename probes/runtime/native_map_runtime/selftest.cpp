@@ -22,6 +22,10 @@ int main(int argc,char** argv) {
         std::ifstream input(argv[1],std::ios::binary|std::ios::ate);
         auto length=input.tellg();check(length>0&&length<=0x1000000,"capture fixture unavailable");
         input.seekg(0);input.read(reinterpret_cast<char*>(base),length);check(input.good(),"truncated capture fixture");
+        Byte nonGame[4096]={};
+        check(!probeSimCityImage(nonGame,sizeof(nonGame)),"non-PE buffer misclassified as SimCity");
+        check(probeSimCityImage(base,static_cast<unsigned>(length))==probeSimCityImageRaw(base,static_cast<unsigned>(length)),
+              "SEH SimCity probe diverged");
         prepare(base);
         auto faceSite=faceArguments();
         Byte* paired[]={heightArgument(),normalArgument()};

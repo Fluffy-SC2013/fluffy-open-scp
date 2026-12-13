@@ -84,7 +84,7 @@ fn publish(
             }
             spec["extensions"][binding::EXTENSION] =
                 binding::declaration(sc_map::native_8k::CONTRACT, map_cities[0].environment);
-            // R10 changes the DLL, not the installer ABI. Dawn 1.0 capability
+            // R11 changes the DLL, not the installer ABI. Dawn 1.0 capability
             // checks this range before offering review of the exact new pin.
             spec["runtime"]["requires"].as_array_mut().unwrap()
                 .push(json!({"id":binding::EXTENSION,"version":">=1.0.0 <2.0.0"}));
@@ -158,7 +158,7 @@ fn publish(
             let mut dll = Vec::new();
             archive.copy_file(binding::DLL, &mut dll, &OperationContext::default()).map_err(error)?;
             if dll != sc_map::native_8k::RUNTIME
-                || crate::mod_flow::digest(&dll) != binding::R10_DLL_SHA256
+                || crate::mod_flow::digest(&dll) != binding::R11_DLL_SHA256
             {
                 return Err(error("mapEditor.runtimeContractInvalid"));
             }

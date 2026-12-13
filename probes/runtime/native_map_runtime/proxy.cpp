@@ -5,7 +5,7 @@
 #include "system_d3d9.h"
 extern "C" void bootstrap();
 extern "C" FARPROC forwarders[23]={};
-static INIT_ONCE loaded=INIT_ONCE_STATIC_INIT, booted=INIT_ONCE_STATIC_INIT;
+static INIT_ONCE loaded=INIT_ONCE_STATIC_INIT;
 static BOOL CALLBACK load(PINIT_ONCE,PVOID,PVOID*) {
     wchar_t path[MAX_PATH];UINT length=GetSystemDirectoryW(path,MAX_PATH);
     if(!length||length+10>=MAX_PATH)return FALSE;
@@ -16,12 +16,10 @@ static BOOL CALLBACK load(PINIT_ONCE,PVOID,PVOID*) {
         return GetProcAddress(module, name);
     });
 }
-static BOOL CALLBACK start(PINIT_ONCE,PVOID,PVOID*) {bootstrap();return TRUE;}
 extern "C" void __cdecl ensure(unsigned index) {
     if(!InitOnceExecuteOnce(&loaded,load,nullptr,nullptr)||!forwarders[index]) {
         RaiseException(ERROR_PROC_NOT_FOUND,EXCEPTION_NONCONTINUABLE,0,nullptr);return;
     }
-
 }
 #define THUNK(N,I) extern "C" __declspec(naked) void Proxy##N() { \
     __asm { pushfd } __asm { pushad } __asm { push I } __asm { call ensure } \
@@ -38,7 +36,7 @@ THUNK(34,18) THUNK(35,19) THUNK(36,20)
 extern "C" bool contourEnabled;
 extern "C" IDirect3D9* WINAPI Proxy37(UINT version) {
     if (!InitOnceExecuteOnce(&loaded,load,nullptr,nullptr) || !forwarders[21]) return nullptr;
-    InitOnceExecuteOnce(&booted,start,nullptr,nullptr);
+    bootstrap();
     auto create = reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(forwarders[21]);
 #ifdef OPENSCP_GRAPHICS_TEST
     IDirect3D9* factory = graphics_test::create(version, create);
@@ -53,6 +51,6 @@ extern "C" IDirect3D9* WINAPI Proxy37(UINT version) {
 extern "C" HRESULT WINAPI Proxy38(UINT version, IDirect3D9Ex** out) {
     if (!InitOnceExecuteOnce(&loaded,load,nullptr,nullptr) || !forwarders[22])
         return system_d3d9::unavailable(version, out);
-    InitOnceExecuteOnce(&booted,start,nullptr,nullptr);
+    bootstrap();
     return reinterpret_cast<decltype(&Direct3DCreate9Ex)>(forwarders[22])(version, out);
 }
