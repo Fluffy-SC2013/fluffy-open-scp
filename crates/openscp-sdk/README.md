@@ -427,3 +427,20 @@ PNG 在采样结束后生成。两项都不能推算游戏 FPS。
 `python -B probes/runtime/retail_present.py PID NEW.csv --capture PATH/PresentMon.exe`。
 需具备 ETW 采集权限。延时 5 秒后记录 20 秒，按交换链统计 Present 间隔，包含被丢弃帧。
 省略 --capture 可以重新分析已有的 PresentMon v1 CSV。结果不代表显示器实际显示帧率。
+
+### 显示路径和帧间隔
+
+Windows 下用正在运行的游戏 PID 和十进制窗口句柄采集显示路径。示例只查询窗口和显示设备，
+不启动游戏，也不需要 PresentMon 权限。每秒输出一行 JSON，采样次数允许 1 至 120。
+
+```powershell
+$game = Get-Process SimCity -ErrorAction Stop
+cargo run --locked -p openscp-sdk --no-default-features --example display_trace -- $game.Id $game.MainWindowHandle 20
+```
+
+- paths 分别记录桌面分辨率、信号分辨率、刷新率分数和输出适配器。输出设备不能用来推断渲染 GPU。
+- segment 在观察到显示路径、窗口所在屏幕、前台或最小化状态变化时递增。秒级采样可能漏掉短暂切换。
+- window_hz 是窗口所在输出的配置刷新率，不代表游戏 FPS。镜像输出、窗口最小化或信息不足时返回 null。
+- 原生宿主可在显示状态变化时更新 `display::Snapshot`，对每条交换链分别使用
+  `display::FrameTracker::present` 传入同一单调时钟上的时间戳。只统计返回 Some 的间隔，
+  按 Snapshot 分组，避免将焦点或显示路径切换前后的性能混算。示例自身不采集 Present。

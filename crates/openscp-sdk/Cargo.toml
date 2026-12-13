@@ -63,3 +63,6 @@ required-features = ["argscript", "package"]
 [[example]]
 name = "city_gpu"
 required-features = ["native-render"]
+
+[target."cfg(windows)".dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Devices_Display", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
