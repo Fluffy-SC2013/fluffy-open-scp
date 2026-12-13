@@ -50,6 +50,13 @@ it("plans route alignment in plan view and leaves heights to the builder", async
   i18n.global.locale.value = "en-US";
   await nextTick();
   expect(wrapper.text()).toContain("solved from the terrain by the builder");
+  await wrapper.get(".route-properties > button").trigger("click");
+  await nextTick();
+  expect(wrapper.props("modelValue").routes[0]).toMatchObject({
+    manualElevation: true, vertices: [[100, 200, 0]],
+  });
+  await wrapper.findAll('input[type="number"]')[2]!.setValue("12");
+  expect(wrapper.props("modelValue").routes[0].vertices[0][2]).toBe(12);
   wrapper.unmount();
   i18n.global.locale.value = "zh-CN";
 });

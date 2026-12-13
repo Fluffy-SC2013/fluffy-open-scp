@@ -94,6 +94,25 @@ const route = computed(() =>
   draft.value?.routes.find((item) => `route:${item.id}` === selected.value),
 );
 const pickingExits = shallowRef(false);
+const lift = shallowRef(0);
+const drawingRoad = computed(() => route.value?.manualElevation && !pickingExits.value && !busy.value);
+watch([selected, () => route.value?.vertices.at(-1)], ([,last]) => {
+  lift.value = route.value?.manualElevation ? last?.[2] ?? 0 : 0;
+});
+function adjustLift(delta: number) {
+  lift.value = Math.min(120, Math.max(0, lift.value + delta));
+}
+function layRoad(start: [number, number, number], end: [number, number, number]) {
+  const current = route.value;
+  if (!current || !draft.value || !drawingRoad.value) return;
+  const vertices = [...current.vertices];
+  if (!vertices.length) vertices.push(start);
+  const last = vertices.at(-1)!;
+  if (Math.hypot(end[0]-last[0], end[1]-last[1]) >= 1) vertices.push(end);
+  if (vertices.length > 1024) return toast.warning(t("mapEditor.invalidRoute"));
+  draft.value = { ...draft.value, routes: draft.value.routes.map(r =>
+    r.id === current.id ? { ...r, vertices } : r) };
+}
 watch([selected, () => (route.value?.vertices.length ?? 0) >= 2], () => {
   pickingExits.value = false;
 });
@@ -312,6 +331,10 @@ function stamp(x: number, y: number) {
       }
       return;
     }
+    if (route.value.manualElevation) {
+      if (drawingRoad.value) layRoad([x,y,lift.value], [x,y,lift.value]);
+      return;
+    }
     const z = routeVertexHeight(route.value.kind, draft.value.seaLevel);
     const next = {
       ...route.value,
@@ -402,6 +425,16 @@ function undo() {
     draft.value = { ...draft.value, strokes: draft.value.strokes.slice(0, -1) };
 }
 useEventListener(window, "keydown", (event) => {
+  if (drawingRoad.value && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      !(event.target instanceof Element && event.target.closest("input,textarea,select,[contenteditable]"))) {
+    const key = event.key.toLowerCase();
+    if (key === "m" || key === "n") {
+      event.preventDefault();
+      if (!event.repeat) adjustLift(key === "m" ? 6 : -6);
+      return;
+    }
+    if (key === "escape") selected.value = "";
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
     event.preventDefault();
     void save();
@@ -562,6 +595,8 @@ useEventListener(window, "beforeunload", (event) => {
             :resource-brush-drag="!!brush && brush !== 'wind'"
             :terrain-editing="!!brush || !!route"
             :route-editing="!!route"
+            :road-tool="drawingRoad && route ? { id: route.id, last: route.vertices.at(-1), rail: route.kind === 'rail', lift } : undefined"
+            @lay-road="layRoad"
             :brush-radius="brush && brush !== 'wind' ? radius : 0"
             @select-plot="selected = `city:${$event}`"
             @terrain-point="stamp"
@@ -569,6 +604,11 @@ useEventListener(window, "beforeunload", (event) => {
           >
             <template #toolbar>
               <div class="preview-tools" role="group">
+                <template v-if="drawingRoad">
+                  <button type="button" class="preview-tools-action" :disabled="lift <= 0" @click="adjustLift(-6)">N −</button>
+                  <strong>{{ t("mapEditor.lift") }} +{{ lift }}</strong>
+                  <button type="button" class="preview-tools-action" :disabled="lift >= 120" @click="adjustLift(6)">M +</button>
+                </template>
                 <span class="preview-tools-label">{{
                   t("mapEditor.resourcePreview")
                 }}</span>

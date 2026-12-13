@@ -37,6 +37,7 @@ const props = defineProps<{
     spans?: { entryId: number; vertices: [number, number, number][] }[];
   }[];
   routeEditing?: boolean;
+  roadTool?: { id: string; last?: [number,number,number]; lift: number; rail: boolean };
   /** 地块框层开关（默认开）。 */
   showPlots?: boolean;
   selectedPlotUid?: string | null;
@@ -55,6 +56,7 @@ const props = defineProps<{
 const { t, locale } = useI18n();
 const emit = defineEmits<{
   selectPlot: [uid: string];
+  layRoad: [start: [number,number,number], end: [number,number,number]];
   terrainPoint: [x: number, y: number];
   resourceStroke: [points: [number, number][]];
 }>();
@@ -546,12 +548,36 @@ async function build(data: Region3DData, preserveView = false) {
       appendPoint(last[0] + ((point.x - last[0]) * i) / count, last[1] + ((point.y - last[1]) * i) / count);
     }
   }
+  type RoadPoint = [number, number, number];
+  let roadDrag: { id: string; start: RoadPoint } | undefined;
+  function roadPoint(x: number, y: number, lift: number): RoadPoint | undefined {
+    if (!aimAt(x,y)) return;
+    const hit = terrainHit();
+    if (hit) {
+      const p = sceneToMap(hit.point);
+      return [p.x,p.y,lift];
+    }
+    const edge = routeBoundaryPoint(ray.ray, ORG, SPAN, data.waterZ);
+    if (edge) return [edge[0],edge[1],lift];
+  }
   el.addEventListener("pointerdown", (e) => {
     if (activePointer !== undefined) return;
     if (e.button === 0) pointerStart = [e.clientX, e.clientY];
     if (e.button === 1 || e.button === 2) e.preventDefault();
     if (e.button === 0 && props.terrainEditing) {
       e.stopImmediatePropagation();
+      if (props.roadTool) {
+        const { id, last, lift } = props.roadTool;
+        const start = last ?? roadPoint(e.clientX,e.clientY,lift);
+        if (!start) { pointerStart = null; return; }
+        drawing = true;
+        roadDrag = { id, start };
+        activePointer = e.pointerId;
+        el.setPointerCapture(e.pointerId);
+        hover = [e.clientX,e.clientY];
+        hoverDirty = true;
+        return;
+      }
       if (props.resourceBrushDrag) {
         resourceStroke = [];
         if (props.terrainBrush) {
@@ -588,6 +614,13 @@ async function build(data: Region3DData, preserveView = false) {
     resumeBuild = undefined;
   }
   function clearBrushPointer() {
+    if (roadDrag) {
+      drawing = false;
+      resumeBuild?.();
+      resumeBuild = undefined;
+      roadDrag = undefined;
+      activePointer = undefined;
+    }
     finishLive(true);
     pointerStart = null;
     resourceStroke = null;
@@ -595,7 +628,7 @@ async function build(data: Region3DData, preserveView = false) {
     hoverDirty = true;
   }
   el.addEventListener("pointerleave", () => {
-    if (!live) clearBrushPointer();
+    if (!live && !roadDrag) clearBrushPointer();
   });
   el.addEventListener("lostpointercapture", (e) => {
     if (activePointer === e.pointerId) clearBrushPointer();
@@ -603,6 +636,15 @@ async function build(data: Region3DData, preserveView = false) {
   el.addEventListener("pointercancel", clearBrushPointer);
   el.addEventListener("pointerup", (e) => {
     if (e.button !== 0 || (activePointer !== undefined && activePointer !== e.pointerId)) return;
+    if (roadDrag) {
+      const { id, start } = roadDrag;
+      clearBrushPointer();
+      if (props.roadTool?.id === id) {
+        const end = roadPoint(e.clientX,e.clientY,props.roadTool.lift);
+        if (end) emit("layRoad",start,end);
+      }
+      return;
+    }
     const start = pointerStart;
     pointerStart = null;
     if (resourceStroke) {
@@ -688,6 +730,44 @@ async function build(data: Region3DData, preserveView = false) {
   ring.renderOrder = 100;
   ring.visible = false;
   root.add(ring);
+  const strip = new THREE.BufferGeometry();
+  const edges = new THREE.BufferAttribute(new Float32Array(65 * 6), 3);
+  strip.setAttribute("position", edges);
+  const faces: number[] = [];
+  for (let i=0; i<128; i+=2) faces.push(i,i+1,i+2,i+1,i+3,i+2);
+  strip.setIndex(faces);
+  const guide = new THREE.Mesh(strip,new THREE.MeshBasicMaterial({
+    transparent:true, opacity:0.8, side:THREE.DoubleSide, depthWrite:false, depthTest:false,
+  }));
+  guide.visible = guide.frustumCulled = false;
+  guide.renderOrder = 20;
+  root.add(guide);
+  let lastLift: number | undefined;
+  function updateRoadGuide() {
+    const tool = props.roadTool;
+    lastLift = tool?.lift;
+    if (guide.visible) needsRenderFlag = true;
+    guide.visible = false;
+    if (!tool || !roadDrag || tool.id !== roadDrag.id || !hover) return;
+    const a = roadDrag.start;
+    const b = roadPoint(...hover,tool.lift);
+    if (!b) return;
+    const dx = b[0]-a[0], dy = b[1]-a[1], length = Math.hypot(dx,dy);
+    if (length < 1) return;
+    const width = (tool.rail ? 5 : 16) / length;
+    const raised = a[2] > 0 || b[2] > 0;
+    const height = ([x,y,h]: RoadPoint) => h ? Math.max(data.waterZ,terrain.heightWorld(x,y))+h : terrain.heightWorld(x,y);
+    const za = height(a), zb = height(b);
+    for (let i=0; i<=64; i++) {
+      const t = i/64, x = a[0]+dx*t, y = a[1]+dy*t;
+      const z = 1 + (raised ? za+(zb-za)*t : terrain.heightWorld(x,y));
+      edges.setXYZ(i*2,x-dy*width,z,y+dx*width);
+      edges.setXYZ(i*2+1,x+dy*width,z,y-dx*width);
+    }
+    edges.needsUpdate = true;
+    guide.material.color.setHex(raised ? 0xffb547 : 0x35dcff);
+    guide.visible = needsRenderFlag = true;
+  }
 
   function updateBrushRing(radius: number) {
     const wasVisible = ring.visible;
@@ -910,6 +990,7 @@ async function build(data: Region3DData, preserveView = false) {
     }
     refreshLive();
     const brushRadius = props.terrainEditing ? props.brushRadius ?? 0 : 0;
+    if (hoverDirty || lastLift !== props.roadTool?.lift) updateRoadGuide();
     if (hoverDirty || brushRadius !== lastBrushRadius || (brushRadius > 0 && moved)) {
       updateBrushRing(brushRadius);
       hoverDirty = false;

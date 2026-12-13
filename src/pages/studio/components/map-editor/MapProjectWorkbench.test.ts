@@ -93,11 +93,12 @@ const viewer = defineComponent({
     terrainEditing: Boolean,
     terrainBrush: Object,
     routeEditing: Boolean,
+    roadTool: Object,
     brushRadius: Number,
     activeResource: String,
     showRoads: Boolean,
   },
-  emits: ["terrainPoint", "resourceStroke", "selectPlot"],
+  emits: ["layRoad", "terrainPoint", "resourceStroke", "selectPlot"],
   template: '<div data-map-viewer><div data-toolbar><slot name="toolbar" /></div></div>',
 });
 const layout = defineComponent({
@@ -213,6 +214,42 @@ describe("map project workbench", () => {
       expect(generation().processing.coast).toBe(0);
       expect(generation().reliefScale).toBe(1);
     } finally {wrapper.unmount();}
+  });
+  it("extends a manual rail crossing with M/N and saves the authored lift", async () => {
+    const wrapper = start();
+    try {
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      wrapper.getComponent({ name: "MapEditorSidebar" }).vm.$emit("addRoute", "rail");
+      await nextTick();
+      const map = wrapper.getComponent({ name: "MapViewer3D" });
+      expect(map.props("roadTool").lift).toBe(0);
+      const press = async (key: string) => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+        await nextTick();
+      };
+      await press("m");
+      expect(map.props("roadTool").lift).toBe(6);
+      map.vm.$emit("layRoad", [0,-200,0], [0,-40,6]);
+      await nextTick();
+      map.vm.$emit("layRoad", [0,-40,6], [0,40,6]);
+      await nextTick();
+      await press("n");
+      expect(map.props("roadTool").lift).toBe(0);
+      map.vm.$emit("layRoad", [0,40,6], [0,200,0]);
+      await nextTick();
+      expect(wrapper.findAll(".vertex")).toHaveLength(4);
+      expect(wrapper.text()).toContain("拖动铺路");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(wrapper.text()).toContain("Drag and release");
+      await wrapper.get(".map-toolbar .save").trigger("click");
+      await flushPromises();
+      const saved = vi.mocked(invoke).mock.calls.find(([,args]) =>
+        (args as {request:{action:string}}).request?.action === "map-editor-save");
+      const draft = (saved?.[1] as {request:{payload:{draft:MapProjectState["draft"]}}}).request.payload.draft;
+      expect(draft.routes.at(-1)).toMatchObject({manualElevation:true,
+        vertices:[[0,-200,0],[0,-40,6],[0,40,6],[0,200,0]]});
+    } finally { wrapper.unmount(); }
   });
   it("places two exits on one highway, moves and flips them independently and saves the draft", async () => {
     const wrapper = start();

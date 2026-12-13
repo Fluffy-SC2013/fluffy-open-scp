@@ -53,6 +53,7 @@ export interface MapStroke {
 export interface MapRoute {
   smooth?: boolean;
   snapToGround?: boolean;
+  manualElevation?: boolean;
   id: string;
   kind: RouteKind;
   vertices: [number, number, number][];
@@ -353,6 +354,7 @@ export function appendRoute(draft: MapDraft, kind: Exclude<RouteKind, "shore">):
     vertices: [],
     smooth: true,
     snapToGround: ["highway", "road", "rail"].includes(kind),
+    manualElevation: ["highway", "road", "rail"].includes(kind) || undefined,
   };
   draft.routes.push(route);
   return route;
