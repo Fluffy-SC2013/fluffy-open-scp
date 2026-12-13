@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
+import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
 import MapSourceSetup from "./MapSourceSetup.vue";
 import { isExpanded8kDraft, regionSizes } from "./mapBuildLimits";
@@ -169,6 +170,18 @@ function label(language: string, index: number, event: Event) {
       <p class="mapui-hint mapui-span">
         {{ t(isExpanded8kDraft(draft) ? 'mapEditor.expandedMapNotice' : 'mapEditor.retailRegionNotice') }}
       </p>
+      <template v-if="isExpanded8kDraft(draft)">
+        <label class="mapui-field mapui-switch mapui-span">
+          {{ t("mapEditor.autoClearAbandonedRci") }}
+          <Switch
+            :model-value="draft.autoClearAbandonedRci === true"
+            :disabled="disabled"
+            :aria-label="t('mapEditor.autoClearAbandonedRci')"
+            @update:model-value="draft = { ...draft, autoClearAbandonedRci: $event === true }"
+          />
+        </label>
+        <p class="mapui-hint mapui-span">{{ t("mapEditor.rciCleanupHint") }}</p>
+      </template>
       <p class="mapui-hint mapui-span">{{ t("mapEditor.seaLevelHint") }}</p>
       <p class="mapui-hint mapui-span">
         {{ t("mapEditor.terrainOffsetHint") }}

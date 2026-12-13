@@ -1,5 +1,6 @@
 //! Finalize authored single-city 8K maps after identity isolation.
 mod baseline;
+pub mod rci_cleanup;
 pub mod ratings;
 mod discovery;
 pub use discovery::verify_discovery;

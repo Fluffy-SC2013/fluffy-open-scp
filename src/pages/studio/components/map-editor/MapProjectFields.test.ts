@@ -74,3 +74,30 @@ it("accepts a sea floor below the old margin and shifts terrain independently", 
     i18n.global.locale.value = "zh-CN";
   }
 });
+
+it("offers irreversible cleanup only for expanded cities and switches language", async () => {
+  const city = { uid: "1", x: 0, y: 0, size: 8192, nameZh: "", nameEn: "" };
+  const wrapper = mount(MapProjectFields, {
+    props: {
+      modelValue: { ...draft, cities: [city] },
+      section: "size",
+      "onUpdate:modelValue": (value: MapDraft) => void wrapper.setProps({ modelValue: value }),
+    },
+    global: { plugins: [i18n] },
+  });
+  try {
+    const toggle = wrapper.get('[role="switch"]');
+    expect(toggle.attributes("aria-checked")).toBe("false");
+    expect(toggle.attributes("aria-label")).toContain("自动拆除");
+    await toggle.trigger("click");
+    expect(wrapper.props("modelValue").autoClearAbandonedRci).toBe(true);
+    i18n.global.locale.value = "en-US";
+    await nextTick();
+    expect(toggle.attributes("aria-label")).toContain("abandoned RCI");
+    await wrapper.setProps({ modelValue: { ...draft, cities: [{ ...city, size: 2048 }] } });
+    expect(wrapper.find('[role="switch"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+    i18n.global.locale.value = "zh-CN";
+  }
+});

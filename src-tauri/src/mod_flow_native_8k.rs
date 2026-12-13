@@ -163,14 +163,20 @@ pub(super) fn finalize(
         .as_str()
         .unwrap_or(&fallback);
     let paths = input_paths(&schema.config)?;
-    let output = native_8k::process(
+    let scripts = open(&scripts_path(&schema.config)?)?;
+    let mut output = native_8k::process(
         &source,
-        &open(&scripts_path(&schema.config)?)?,
+        &scripts,
         &open(&paths["game"])?,
         &open(&paths["app"])?,
         native_8k::RUNTIME,
         namespace,
     )?;
+    if manifest.get("map_editor").is_some()
+        && super::map_editor::load(root, manifest, schema.config["seed"].as_u64().unwrap_or(523) as u32)?.auto_clear_abandoned_rci
+    {
+        native_8k::rci_cleanup::enable(&mut output, &scripts)?;
+    }
     let ratings = native_8k::ratings::ratings(&source)?;
     let template = manifest["map_identity"]["template"].as_str().unwrap_or("OpenSCPHalfCoast");
     for row in &mut built.ui {

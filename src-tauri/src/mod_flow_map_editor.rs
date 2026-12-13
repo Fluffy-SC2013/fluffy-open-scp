@@ -119,6 +119,8 @@ pub struct Draft {
     /// Air travel is a portal unit, not a path. Off means no Air Portal starter.
     #[serde(default = "default_air")]
     pub air: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_clear_abandoned_rci: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_shore: Option<bool>,
     /// Regional ecology / biome preset (`temperate`, `coastal`, `tropical`, `desert`, `delta`).
@@ -149,6 +151,7 @@ pub(super) fn defaults(seed: u32) -> Draft {
         version: 1,
         air: true,
         auto_shore: None,
+        auto_clear_abandoned_rci: false,
         biome: default_biome(),
         side_meters: 8192.,
         sea_level: -870.,
@@ -1552,6 +1555,7 @@ mod recipe_acceptance {
         let ledger = read_json(&result.path.parent().unwrap().join("build.json")).unwrap();
         assert_eq!(ledger["native8k"]["contract"], sc_map::native_8k::CONTRACT);
         assert_eq!(ledger["native8k"]["highwayConnectionControllers"], 2);
+        assert!(!ledger["native8k"]["pendingGameAcceptance"].to_string().contains("abandoned RCI"));
         println!("Saved map editor baseline SHA256 {}", result.sha256);
         let mut draft: Draft = serde_json::from_value(saved["draft"].clone()).unwrap();
         draft.strokes.push(Stroke {
@@ -1585,6 +1589,30 @@ mod recipe_acceptance {
             result.sha256,
             "an edited draft must compile its own map"
         );
+        let mut opted_in = saved["draft"].clone();
+        opted_in["autoClearAbandonedRci"] = json!(true);
+        let enabled = save(&root, &json!({
+            "revision":saved["revision"],"draft":opted_in,"recipe":recipe
+        })).unwrap();
+        assert_eq!(enabled["draft"]["autoClearAbandonedRci"], true);
+        let ticket = super::super::map_project::project_schema(&root).unwrap().unwrap();
+        let (tx, _) = std::sync::mpsc::channel();
+        let cleanup = super::super::map_project::build_saved(&root, &ticket, tx).unwrap();
+        let updated = read_json(&cleanup.path.parent().unwrap().join("build.json")).unwrap();
+        assert!(updated["native8k"]["pendingGameAcceptance"].to_string().contains("abandoned RCI"));
+        assert_eq!(updated["native8k"]["mapSha256"], cleanup.sha256);
+        assert_ne!(edited.sha256, cleanup.sha256);
+        let rows = dbpf::memory::entries(&std::fs::read(&cleanup.path).unwrap()).unwrap();
+        let previous = dbpf::memory::entries(&std::fs::read(&edited.path).unwrap()).unwrap();
+        assert_eq!(rows.len(), previous.len()+3);
+        for original in previous {
+            let current = rows.iter().find(|r| r.id == original.id).unwrap();
+            if original.id.type_id == 0x08068aeb {
+                assert_eq!(current.data.len(), original.data.len()+144+100);
+            } else {
+                assert_eq!(current.data, original.data, "{:?}", original.id);
+            }
+        }
     }
 
     #[test]
