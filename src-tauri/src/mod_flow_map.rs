@@ -116,7 +116,13 @@ pub(super) fn validate(
         let is_8k = if manifest.get("map_editor").is_some() {
             let seed = recipe.config["seed"].as_u64().unwrap_or(523) as u32;
             super::map_editor::load(root, manifest, seed)
-                .map(|d| super::map_editor::is_expanded_8k(&d))
+                .map(|d| {
+                    let expanded=super::map_editor::is_expanded_8k(&d);
+                    if expanded && d.auto_clear_abandoned_rci {
+                        inputs.insert("map:native8k:rci-cleanup".into(),digest(b"private-zones-retry-v2"));
+                    }
+                    expanded
+                })
                 .unwrap_or(true)
         } else {
             true

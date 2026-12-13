@@ -1604,15 +1604,27 @@ mod recipe_acceptance {
         assert_ne!(edited.sha256, cleanup.sha256);
         let rows = dbpf::memory::entries(&std::fs::read(&cleanup.path).unwrap()).unwrap();
         let previous = dbpf::memory::entries(&std::fs::read(&edited.path).unwrap()).unwrap();
-        assert_eq!(rows.len(), previous.len()+3);
+        let extra: Vec<_> = rows.iter().filter(|r| !previous.iter().any(|e|e.id==r.id)).collect();
+        assert!(extra.len() >= 3);
+        let private = extra[0].id.group;
+        assert_ne!(private, 0x40e0c300);
+        assert!(extra.iter().all(|r|r.id.group==private));
+        let mut bound=false;
         for original in previous {
             let current = rows.iter().find(|r| r.id == original.id).unwrap();
             if original.id.type_id == 0x08068aeb {
                 assert_eq!(current.data.len(), original.data.len()+144+100);
+            } else if original.id.group==0x40800200 && original.id.type_id==0x00b1b104 {
+                let sim=sc_properties::PropertyFile::parse(&current.data).unwrap();
+                assert!(sim.get(0x09138113).unwrap().array().unwrap().iter().any(
+                    |v| matches!(v, sc_properties::Value::Key(k) if k.group==private)
+                ));
+                bound=true;
             } else {
                 assert_eq!(current.data, original.data, "{:?}", original.id);
             }
         }
+        assert!(bound);
     }
 
     #[test]

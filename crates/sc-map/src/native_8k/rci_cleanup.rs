@@ -58,6 +58,8 @@ fn extend(src: &[u8]) -> Result<Vec<u8>> {
     let count = c.word()?;
     let id = fnv1_lower("openscp_abandoned_growth_cleanup");
     let mut follower = None;
+    let mut retry = None;
+    let mut periodic = None;
     for _ in 0..count {
         let start = c.1;
         let mut w = [0u32; 34];
@@ -66,6 +68,22 @@ fn extend(src: &[u8]) -> Result<Vec<u8>> {
         }
         if w[0] == id {
             return Err(BAD);
+        }
+        // The normal-state periodic check already branches to 4026E288
+        // on failure. That rule rejects abandoned lots. Its unused failure
+        // edge lets existing abandoned units retry without scanning the city.
+        if w[0] == 0x68615ea7 {
+            if periodic.is_some() || w[22] != 1 || w[23] != 0x4026e288 || w[2] == NONE {
+                return Err(BAD);
+            }
+            periodic = Some(w[13]);
+        }
+        if w[0] == 0x4026e288 {
+            if retry.is_some() || w[1] != 0 || w[22] != 0 || w[23] != 0 || w[19] == 0 || w[33] != 0
+            {
+                return Err(BAD);
+            }
+            retry = Some((start, w[13]));
         }
         // Native OnStateChange follower. Require its existing failure path and
         // preserve the original success event list and all accounting operations.
@@ -119,6 +137,13 @@ fn extend(src: &[u8]) -> Result<Vec<u8>> {
         return Err(BAD);
     }
     let slice = |off: u32, n: usize| pool.get(off as usize..).and_then(|p| p.get(..n)).ok_or(BAD);
+    let (retry_start, retry_flags) = retry.ok_or(BAD)?;
+    let expected = |mask: u64, value: u64| [mask.to_le_bytes(), value.to_le_bytes()].concat();
+    if slice(periodic.ok_or(BAD)?, 16)? != expected(0x4000, 0x4000)
+        || slice(retry_flags, 16)? != expected(0x9a800, 0x80000)
+    {
+        return Err(BAD);
+    }
     let flags = slice(w[13], 16)?;
     let local = slice(w[3], w[4] as usize * 12)?;
     if flags != [FLAG.to_le_bytes(), FLAG.to_le_bytes()].concat()
@@ -183,6 +208,8 @@ fn extend(src: &[u8]) -> Result<Vec<u8>> {
         0,
     ];
     let mut out = src[..end].to_vec();
+    out[retry_start + 88..retry_start + 92].copy_from_slice(&1u32.to_be_bytes());
+    out[retry_start + 92..retry_start + 96].copy_from_slice(&id.to_be_bytes());
     out[13..17].copy_from_slice(&(count + 1).to_be_bytes());
     out[start + 72..start + 76].copy_from_slice(&1u32.to_be_bytes());
     out[start + 76..start + 80].copy_from_slice(&id.to_be_bytes());
@@ -239,6 +266,92 @@ fn marked_zone(data: &[u8]) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+// The game enumerates each simulation zone group by ID. Overlays with
+// stock TGIs can lose precedence to the installed simulation package.
+// Keep every zone instance (also non-RCI), changing only the group reference.
+fn bind_zone_group(
+    entries: &mut Vec<OverlayEntry>,
+    scripts: &Package,
+    sim_id: ResourceId,
+) -> Result<()> {
+    const GROUPS: u32 = 0x09138113;
+    let sim = entries.iter().position(|r| r.id == sim_id).ok_or(BAD)?;
+    let original = &entries[sim].data;
+    let mut props = PropertyFile::parse(original).map_err(|_| BAD)?;
+    let Kind::Array(keys) = &mut props
+        .values
+        .iter_mut()
+        .find(|v| v.hash == GROUPS)
+        .ok_or(BAD)?
+        .kind
+    else {
+        return Err(BAD);
+    };
+    let private = fnv1_lower(&format!("openscp_rci_zones_{:08x}", sim_id.instance));
+    if private == 0
+        || private == NONE
+        || entries.iter().any(|r| r.id.group == private)
+        || scripts.entries().iter().any(|r| r.id.group == private)
+    {
+        return Err(BAD);
+    }
+    let mut copies = Vec::new();
+    let mut matched = false;
+    for key in keys {
+        let Value::Key(k) = key else { return Err(BAD) };
+        let group = k.group;
+        let sources: Vec<_> = scripts
+            .entries()
+            .iter()
+            .filter(|e| e.id.type_id == sim_id.type_id && e.id.group == group)
+            .collect();
+        if !sources.iter().any(|e| ZONES.contains(&e.id.instance)) {
+            continue;
+        }
+        if matched
+            || k.instance != NONE
+            || !ZONES
+                .iter()
+                .all(|id| sources.iter().filter(|e| e.id.instance == *id).count() == 1)
+        {
+            return Err(BAD);
+        }
+        matched = true;
+        for src in sources {
+            let data = read(scripts, src.id).map_err(|_| BAD)?;
+            let bytes = if ZONES.contains(&src.id.instance) {
+                marked_zone(&data)?
+            } else {
+                data
+            };
+            copies.push(OverlayEntry::new(
+                ResourceId {
+                    group: private,
+                    ..src.id
+                },
+                bytes,
+            ));
+        }
+        k.group = private;
+    }
+    if !matched {
+        return Err(BAD);
+    }
+    let bytes = props.encode_canonical().map_err(|_| BAD)?;
+    super::properties_unchanged_except(original, &bytes, &[GROUPS]).map_err(|_| BAD)?;
+    if PropertyFile::parse(&bytes)
+        .map_err(|_| BAD)?
+        .get(GROUPS)
+        .map(|v| &v.kind)
+        != props.get(GROUPS).map(|v| &v.kind)
+    {
+        return Err(BAD);
+    }
+    entries[sim].data = bytes;
+    entries.extend(copies);
+    Ok(())
+}
+
 pub fn enable(output: &mut Artifact, scripts: &Package) -> Result<()> {
     if scripts
         .entry(ResourceId {
@@ -263,20 +376,11 @@ pub fn enable(output: &mut Artifact, scripts: &Package) -> Result<()> {
         return Err(BAD);
     }
     row.data = extend(&row.data)?;
-    for instance in ZONES {
-        let id = ResourceId {
-            type_id: 0x00b1b104,
-            group: 0x40e0c300,
-            instance,
-        };
-        if entries.iter().any(|r| r.id == id) {
-            return Err(BAD);
-        }
-        entries.push(OverlayEntry::new(
-            id,
-            marked_zone(&read(scripts, id).map_err(|_| BAD)?)?,
-        ));
-    }
+    let sim_id = ResourceId {
+        type_id: 0x00b1b104,
+        ..row.id
+    };
+    bind_zone_group(&mut entries, scripts, sim_id)?;
     let map = crate::half_coast::write_overlay(&entries).map_err(|_| BAD)?;
     let check = dbpf::memory::entries(&map).map_err(|_| BAD)?;
     if check.len() != entries.len()
@@ -305,13 +409,27 @@ mod tests {
             data.extend(v.to_be_bytes());
         }
         data.push(0);
-        data.extend(1u32.to_be_bytes());
+        data.extend(3u32.to_be_bytes());
         let mut follower = [0u32; 36];
         follower[0] = 0x7b8c1ff3;
         follower[3] = 64;
         follower[4] = 1;
         follower[23] = 0xd2e2d8c6;
-        for v in follower.into_iter().chain([5, 0, 8, 0, 2, 0, 0, 0, 0, 76]) {
+        let mut periodic = [0u32; 36];
+        periodic[0] = 0x68615ea7;
+        periodic[13] = 76;
+        periodic[22] = 1;
+        periodic[23] = 0x4026e288;
+        let mut retry = [0u32; 36];
+        retry[0] = periodic[23];
+        retry[13] = 92;
+        retry[19] = 0xbd01c8e8;
+        for v in follower
+            .into_iter()
+            .chain(periodic)
+            .chain(retry)
+            .chain([5, 0, 8, 0, 2, 0, 0, 0, 0, 108])
+        {
             data.extend(v.to_be_bytes());
         }
         for v in [FLAG, FLAG, 0, 0, 0, 0, 0, 0] {
@@ -320,6 +438,9 @@ mod tests {
         for v in [ABANDONED, 0, 1] {
             data.extend(v.to_le_bytes())
         }
+        for v in [0x4000u64, 0x4000, 0x9a800, 0x80000] {
+            data.extend(v.to_le_bytes());
+        }
         data
     }
 
@@ -327,9 +448,11 @@ mod tests {
     fn appends_only_a_guarded_success_rule() {
         let input = library();
         let out = extend(&input).unwrap();
-        let guard = 17 + 144;
+        let guard = 17 + 3 * 144;
         let word = |offset| u32::from_be_bytes(out[offset..offset + 4].try_into().unwrap());
-        assert_eq!(word(13), 2);
+        assert_eq!(word(13), 4);
+        assert_eq!(word(17 + 2 * 144 + 23 * 4), word(guard));
+        assert_eq!(word(17 + 2 * 144 + 19 * 4), 0xbd01c8e8);
         assert_eq!(word(17 + 19 * 4), word(guard));
         assert_eq!(word(17 + 23 * 4), 0xd2e2d8c6);
         assert_eq!(word(guard + 4), USE_ZONE | DESTROY_ON_SUCCESS);
@@ -354,7 +477,7 @@ mod tests {
         input[17 + 19 * 4 + 3] = 1;
         assert_eq!(extend(&input), Err(BAD));
         input[17 + 19 * 4 + 3] = 0;
-        let last = input.len() - 4;
+        let last = input.len() - 36;
         input[last] = 0;
         assert_eq!(extend(&input), Err(BAD));
     }
