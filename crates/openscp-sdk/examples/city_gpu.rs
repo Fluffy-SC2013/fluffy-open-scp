@@ -27,9 +27,16 @@ fn read(device: &Device, buffer: &Buffer) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let verify = args.last().is_some_and(|x| x == "--verify-deltas");
+    if verify {
+        args.pop();
+    }
     let [api, egb, map, data, out] = args.as_slice() else {
-        return Err("city_gpu dx12|vulkan CITY.egb MAP.package SimCityData NEW.png".into());
+        return Err(
+            "city_gpu dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas]"
+                .into(),
+        );
     };
     let mut desc = InstanceDescriptor::new_without_display_handle();
     desc.backends = match api.to_str() {
@@ -54,9 +61,9 @@ fn main() -> Result<()> {
         required_features: Features::TIMESTAMP_QUERY,
         ..Default::default()
     }))?;
-    let (view, environment, tick) = scene::load(egb, map, data)?;
+    let (mut view, environment, tick) = scene::load(egb, map, data)?;
     let format = TextureFormat::Rgba8UnormSrgb;
-    let renderer = CityPass::upload(&device, format, &view)?;
+    let mut renderer = CityPass::upload(&device, format, &view)?;
     let instances = view
         .batches
         .iter()
@@ -123,7 +130,7 @@ fn main() -> Result<()> {
     let staging = buffer(16, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
     let mut gpu_ms = Vec::new();
     let mut wall_ms = Vec::new();
-    for i in 0..65 {
+    let render = |renderer: &CityPass| -> Result<(u64, u64, f64)> {
         let start = Instant::now();
         let mut enc = device.create_command_encoder(&Default::default());
         {
@@ -162,6 +169,10 @@ fn main() -> Result<()> {
         let elapsed = start.elapsed().as_secs_f64() * 1e3;
         let a = u64::from_le_bytes(bytes[..8].try_into()?);
         let b = u64::from_le_bytes(bytes[8..].try_into()?);
+        Ok((a, b, elapsed))
+    };
+    for i in 0..65 {
+        let (a, b, elapsed) = render(&renderer)?;
         if i >= 5 {
             if b <= a {
                 return Err("invalid GPU timestamps".into());
@@ -183,21 +194,97 @@ fn main() -> Result<()> {
         1920 * 1080 * 4,
         BufferUsages::COPY_DST | BufferUsages::MAP_READ,
     );
-    let mut enc = device.create_command_encoder(&Default::default());
-    enc.copy_texture_to_buffer(
-        color.as_image_copy(),
-        TexelCopyBufferInfo {
-            buffer: &image,
-            layout: TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(1920 * 4),
-                rows_per_image: Some(1080),
+    let pixels_from_target = || -> Result<Vec<u8>> {
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            color.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &image,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(1920 * 4),
+                    rows_per_image: Some(1080),
+                },
             },
-        },
-        size,
-    );
-    queue.submit([enc.finish()]);
-    let pixels = read(&device, &image)?;
+            size,
+        );
+        queue.submit([enc.finish()]);
+        read(&device, &image)
+    };
+    let pixels = pixels_from_target()?;
+    if verify {
+        use openscp_sdk::visual::{
+            playback::{Camera, Instance as Entity, Pose, World, channel},
+            timeline::Snapshot,
+        };
+        let unchanged = renderer.update(&device, &queue, &view)?;
+        assert_eq!(unchanged.reused_meshes, renderer.draw_count());
+        assert_eq!(
+            (unchanged.geometry_bytes, unchanged.transform_bytes),
+            (0, 0)
+        );
+        let (batch, inst) = view
+            .batches
+            .iter()
+            .flat_map(|b| b.instances.iter().map(move |i| (b, i)))
+            .max_by(|(_, a), (_, b)| a.bounds.extent[2].total_cmp(&b.bounds.extent[2]))
+            .ok_or("no instances")?;
+        let pose = Pose::new([0., 0., 0.], [0., 0., 0., 1.])?;
+        let id = inst.key;
+        let world = World::new(
+            Camera { cut: 0, pose },
+            vec![Entity {
+                id,
+                generation: tick,
+                model: batch.model,
+                pose,
+            }],
+            1,
+        )?;
+        let (_, player) = channel(Snapshot {
+            at: Duration::ZERO,
+            tick,
+            value: world,
+        });
+        let frame = player.frame(Duration::ZERO, Duration::ZERO);
+        let scales = std::collections::BTreeMap::from([(id, 1.)]);
+        let written = renderer.apply_frame(&queue, &frame, tick, &scales)?;
+        assert_eq!(written, 64);
+        render(&renderer)?;
+        let moved = pixels_from_target()?;
+        let changed = pixels
+            .chunks_exact(4)
+            .zip(moved.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(changed > 0, "no visible movement");
+        view.batches[0].indices.push(u32::MAX);
+        assert!(renderer.update(&device, &queue, &view).is_err());
+        view.batches[0].indices.pop();
+        render(&renderer)?;
+        assert!(
+            pixels_from_target()? == moved,
+            "failed update changed image"
+        );
+        let restored = renderer.update(&device, &queue, &view)?;
+        assert_eq!((restored.geometry_bytes, restored.transform_bytes), (0, 64));
+        render(&renderer)?;
+        assert!(pixels_from_target()? == pixels, "restored image differs");
+        let center = view.terrain.len() / 2;
+        let height = view.terrain[center][2];
+        view.terrain[center][2] += 50.;
+        let terrain = renderer.update(&device, &queue, &view)?;
+        assert_eq!((terrain.geometry_bytes, terrain.transform_bytes), (12, 0));
+        render(&renderer)?;
+        view.terrain[center][2] = height;
+        renderer.update(&device, &queue, &view)?;
+        render(&renderer)?;
+        assert!(pixels_from_target()? == pixels, "restored terrain differs");
+        println!(
+            "reused={} pose_bytes={written} terrain_bytes=12 changed_pixels={changed} rollback_ok=true restored_identical=true",
+            restored.reused_meshes
+        );
+    }
     if !pixels.chunks_exact(4).any(|p| p[0] > 120) {
         return Err("no building pixels".into());
     }

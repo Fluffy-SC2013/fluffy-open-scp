@@ -118,9 +118,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if update.scene.batches.is_empty() {
                         eprintln!("tick={next_tick} rejected: no model batches");
                     } else {
-                        match CityPass::upload(&device, presenter.format(), &update.scene) {
-                            Ok(upload) => {
-                                city = upload;
+                        match city.update(&device, &queue, &update.scene) {
+                            Ok(changes) => {
+                                eprintln!(
+                                    "delta tick={next_tick} reused={} geometry_bytes={} transform_bytes={}",
+                                    changes.reused_meshes,
+                                    changes.geometry_bytes,
+                                    changes.transform_bytes
+                                );
                                 view = update.scene;
                                 tick = u64::from(next_tick);
                                 replaced = true;

@@ -1,25 +1,17 @@
 //! GPU-resident geometry pass for restored cities. The host owns the device,
 //! queue, render targets, presentation and profiling. No game hooks.
 use crate::restoration::Overview;
-use std::ops::Range;
+mod delta;
+pub use delta::Changes;
 pub use wgpu;
 use wgpu::{util::DeviceExt, *};
-
-struct Draw {
-    indices: Range<u32>,
-    vertex: i32,
-    instances: Range<u32>,
-}
 
 /// One draw per distinct mesh batch plus the terrain. Reuse across frames.
 pub struct CityPass {
     pipeline: RenderPipeline,
     camera: Buffer,
     group: BindGroup,
-    vertices: Buffer,
-    indices: Buffer,
-    transforms: Buffer,
-    draws: Vec<Draw>,
+    resident: delta::Resident,
 }
 
 fn check_mesh(vertices: &[[f32; 3]], indices: &[u32]) -> Result<(), &'static str> {
@@ -40,53 +32,12 @@ impl CityPass {
         format: TextureFormat,
         scene: &Overview,
     ) -> Result<Self, &'static str> {
-        check_mesh(&scene.terrain, &scene.indices)?;
-        let mut vertices = scene.terrain.clone();
-        let mut indices = scene.indices.clone();
-        let mut transforms = vec![[
-            1f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
-        ]];
-        let mut draws = vec![Draw {
-            indices: 0..u32::try_from(indices.len()).map_err(|_| "terrain too large")?,
-            vertex: 0,
-            instances: 0..1,
-        }];
-        for batch in &scene.batches {
-            if batch.instances.is_empty() {
-                continue;
-            }
-            check_mesh(&batch.vertices, &batch.indices)?;
-            let vertex = i32::try_from(vertices.len()).map_err(|_| "vertex limit")?;
-            let first = indices.len() as u32;
-            let start = transforms.len() as u32;
-            vertices.extend_from_slice(&batch.vertices);
-            indices.extend_from_slice(&batch.indices);
-            for item in &batch.instances {
-                if !item.matrix.iter().all(|v| v.is_finite()) {
-                    return Err("invalid city transform");
-                }
-                transforms.push(item.matrix);
-            }
-            draws.push(Draw {
-                indices: first..u32::try_from(indices.len()).map_err(|_| "index limit")?,
-                vertex,
-                instances: start..u32::try_from(transforms.len()).map_err(|_| "instance limit")?,
-            });
-        }
-        let buffer = |contents: &[u8], usage| {
-            if contents.len() as u64 > device.limits().max_buffer_size {
-                return Err("city exceeds GPU buffer limit");
-            }
-            Ok(device.create_buffer_init(&util::BufferInitDescriptor {
-                label: Some("OpenSCP city"),
-                contents,
-                usage,
-            }))
-        };
-        let vertices = buffer(bytemuck::cast_slice(&vertices), BufferUsages::VERTEX)?;
-        let indices = buffer(bytemuck::cast_slice(&indices), BufferUsages::INDEX)?;
-        let transforms = buffer(bytemuck::cast_slice(&transforms), BufferUsages::VERTEX)?;
-        let camera = buffer(&[0; 64], BufferUsages::UNIFORM | BufferUsages::COPY_DST)?;
+        let (resident, _) = delta::Resident::prepare(device, scene, None)?;
+        let camera = device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("OpenSCP camera"),
+            contents: &[0; 64],
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        });
         let shader = device.create_shader_module(include_wgsl!("city.wgsl"));
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("OpenSCP geometry"),layout:None,
@@ -112,10 +63,7 @@ impl CityPass {
             pipeline,
             camera,
             group,
-            vertices,
-            indices,
-            transforms,
-            draws,
+            resident,
         })
     }
     /// Column-major world-to-clip transform. Write before submitting the frame.
@@ -123,17 +71,12 @@ impl CityPass {
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(matrix));
     }
     pub fn draw_count(&self) -> usize {
-        self.draws.len()
+        self.resident.len()
     }
     pub fn draw(&self, pass: &mut RenderPass<'_>) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
-        pass.set_vertex_buffer(0, self.vertices.slice(..));
-        pass.set_vertex_buffer(1, self.transforms.slice(..));
-        pass.set_index_buffer(self.indices.slice(..), IndexFormat::Uint32);
-        for d in &self.draws {
-            pass.draw_indexed(d.indices.clone(), d.vertex, d.instances.clone());
-        }
+        self.resident.draw(pass);
     }
 }
 
