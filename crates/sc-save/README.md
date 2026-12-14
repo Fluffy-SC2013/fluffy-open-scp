@@ -1,9 +1,32 @@
 # sc-save
 
-Read-only, bounded EcoGame snapshot inspection, independent of the editor and
+Bounded EcoGame snapshot inspection, independent of the editor and
 game installation. Raw decompressed states and single-member gzip EGB files are
 supported. Original bytes, exact decoded bytes, header identities, ticks and
-borrowed map cell views are available. No implicit paths, temporary files or I/O.
+borrowed map cell views are available. The default features do not access the filesystem.
+
+## Share a region (feature `share`)
+
+Call `share::RegionArchive::read(region_dir)` on one closed region, not a profile
+or an individual city. Inspect `summary()`, `entries()`, `initial_tick_offsets()`
+and `native_environments()` before calling `write(empty_seekable_target, id,
+version, name, game)`. The game descriptor is `share::scmod::manifest::Game`.
+Publish the target only after successful verification. Never share a save without
+the owner's consent. Original metadata and snapshots can include account identifiers,
+creator names and private region content. Nothing is uploaded by this API.
+
+The snapshot keeps region and city EGBs, metadata, hexadecimal slot companions
+and SLDelta files. Links, unknown members, missing region or simulated-city states,
+changed inventories and invalid maps fail capture. Limits are 4096 entries, 128 MiB
+per file and 512 MiB total source bytes. Initial city files whose filename and
+metadata both say tick zero may contain an advanced bootstrap state. These are
+reported unchanged. Normal snapshot binding remains strict.
+
+Only CITY slots with 512 by 512 simulation grids declare the native 8 km
+capability. The archive records environment IDs and the region template under
+`org.openscp.save-map`. It contains no DLLs, game packages or mod collection.
+Recipients need the corresponding map and other mods. Use scmod-install 0.2.9
+or a compatible consumer for capability-only saves.
 
 ```rust
 fn inspect(bytes: &[u8]) -> Result<(), sc_save::Error> {

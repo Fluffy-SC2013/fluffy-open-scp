@@ -1,13 +1,17 @@
 [package]
 name = "sc-save"
-version = "0.2.0"
+version = "0.2.1"
 edition.workspace = true
 license.workspace = true
-description = "Bounded read-only EcoGame save header and map inspection"
+description = "Bounded EcoGame save inspection and optional SCMOD region sharing"
 repository = "https://github.com/Fluffy-SC2013/fluffy-open-scp"
 readme = "README.md"
 
+[features]
+share = ["dep:scmod"]
+
 [dependencies]
+scmod = { path = "../scmod", version = "=0.2.2", optional = true }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 thiserror.workspace = true
 serde.workspace = true

@@ -6,6 +6,8 @@ pub mod edit;
 pub mod inspection;
 pub mod metadata;
 pub mod resource_output;
+#[cfg(feature = "share")]
+pub mod share;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
