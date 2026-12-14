@@ -80,3 +80,26 @@ class DiagnosticTests(unittest.TestCase):
             s.add(dict(event(i*20+1), cpu_busy_ms=18, cpu_wait_ms=2), i/50)
         self.assertEqual(s.stats(0.1)['cpu_wait_ms'], 2)
         self.assertEqual(s.stats(0.1)['cpu_busy_ms'], 18)
+
+    def test_window_thread_matches_clock_pid_and_whole_interval(self):
+        diag = Diagnostic()
+        def observe(begin, end, user, pid=42, hz=1000, tid=7):
+            diag.counter(dict(start=1, pid=pid, tid=tid, window=dict(
+                tid=7, hz=hz, begin=begin, end=end, user=user, kernel=2)))
+        observe(1, 1000, 90)
+        observe(1100, 2000, 94, tid=8)
+        observe(0, 10, 20)
+        observe(9000, 10002, 30)
+        observe(2000, 3000, 20, pid=2)
+        observe(2100, 2300, 25, hz=2000)
+        diag.observe(self.sample(1))
+        self.assertEqual(diag.windows[0]['window_thread'],
+                         dict(tid=7, samples=2, hottest=1, user=92, kernel=2))
+
+    def test_mixed_window_owners_are_not_combined(self):
+        diag = Diagnostic()
+        for tid in (7, 8):
+            diag.counter(dict(start=1, pid=42, tid=tid, window=dict(
+                tid=tid, hz=1000, begin=100*tid, end=100*tid+90, user=90)))
+        diag.observe(self.sample(1))
+        self.assertIsNone(diag.windows[0]['window_thread'])

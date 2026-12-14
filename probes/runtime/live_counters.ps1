@@ -1,5 +1,13 @@
 # Emit one JSON observation per second. Keep the monitor separate from the game.
 $ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class WindowOwner {
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+}
+"@
 while ($true) {
     $games = @(Get-Process -Name SimCity -ErrorAction SilentlyContinue)
     if ($games.Count -ne 1) {
@@ -11,13 +19,18 @@ while ($true) {
     $id = $game.Id
     $paths = @(
         '\Thread(SimCity*)\% Processor Time'
+        '\Thread(SimCity*)\% User Time'
+        '\Thread(SimCity*)\% Privileged Time'
+        '\Thread(SimCity*)\Context Switches/sec'
         '\Thread(SimCity*)\ID Thread'
         '\Thread(SimCity*)\ID Process'
         "\GPU Engine(pid_${id}_*engtype_3D)\Utilization Percentage"
         "\GPU Process Memory(pid_${id}_*)\Dedicated Usage"
     )
     try {
+        $begin = [Diagnostics.Stopwatch]::GetTimestamp()
         $sample = Get-Counter -Counter $paths -SampleInterval 1 -MaxSamples 1 -ErrorAction SilentlyContinue
+        $end = [Diagnostics.Stopwatch]::GetTimestamp()
         $threads = @{}
         $gpu = $null
         $memory = $null
@@ -34,10 +47,22 @@ while ($true) {
                 $threads[$key][$counter.Path.Split('\')[-1]] = $value
             }
         }
+        $game.Refresh()
+        if ($game.HasExited) { continue }
+        [uint32]$owner = 0
+        $windowTid = [WindowOwner]::GetWindowThreadProcessId($game.MainWindowHandle, [ref]$owner)
+        $window = $null
+        $others = 0
         $best = $null
         $tid = $null
         foreach ($t in $threads.Values) {
-            if ($t['id process'] -eq $id -and $t.ContainsKey('% processor time') -and
+            if ($t['id process'] -ne $id -or !$t['id thread']) { continue }
+            if ($owner -eq $id -and $windowTid -eq $t['id thread']) {
+                $window = $t
+            } elseif ($t.ContainsKey('% processor time')) {
+                $others += $t['% processor time']
+            }
+            if ($t.ContainsKey('% processor time') -and
                 ($null -eq $best -or $t['% processor time'] -gt $best)) {
                 $best = $t['% processor time']
                 $tid = $t['id thread']
@@ -47,6 +72,11 @@ while ($true) {
         if ($game.HasExited) { continue }
         $row = @{pid=$id; start=$game.StartTime.Ticks; cpu=$best; tid=$tid; gpu=$gpu
                  ram=$game.WorkingSet64; vram=$memory; count=1}
+        if ($window) {
+            $row.window = @{tid=$windowTid; cpu=$window['% processor time']; user=$window['% user time']
+                            kernel=$window['% privileged time']; switches=$window['context switches/sec']
+                            other_threads=$others; begin=$begin; end=$end; hz=[Diagnostics.Stopwatch]::Frequency}
+        }
         [Console]::WriteLine(($row | ConvertTo-Json -Compress))
         if (!$sample) { Start-Sleep -Seconds 1 }
     } catch {

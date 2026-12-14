@@ -101,8 +101,29 @@ class Diagnostic:
     limit = 120
 
     def __init__(self):
+        self.samples = deque(maxlen=32)
         self.windows = []
         self.key = None
+
+    def counter(self, row):
+        if row.get('window'):
+            self.samples.append(row)
+
+    def thread_summary(self, frames, current):
+        rows = [r for r in self.samples
+                if (r['pid'], r['start']) == (current['pid'], current['start'])
+                and r['window']['hz'] == frames['qpc_hz']
+                and frames['begin_qpc'] <= r['window']['begin'] < r['window']['end'] <= frames['end_qpc']]
+        tids = {r['window']['tid'] for r in rows}
+        if len(tids) != 1:
+            return None
+        tid = tids.pop()
+        summary = dict(tid=tid, samples=len(rows), hottest=sum(r['tid'] == tid for r in rows))
+        for field in ('cpu', 'user', 'kernel', 'switches', 'other_threads'):
+            values = [r['window'].get(field) for r in rows]
+            if all(v is not None and math.isfinite(v) for v in values):
+                summary[field] = round(statistics.median(values), 2)
+        return summary
 
     def observe(self, entry):
         f, c = entry['frames'], entry['counters']
@@ -117,7 +138,7 @@ class Diagnostic:
                 or c.get('cpu') is None or c.get('gpu') is None
                 or (self.windows and f['begin_qpc'] < self.windows[-1]['frames']['end_qpc'])):
             return
-        self.windows.append(entry)
+        self.windows.append(dict(entry, window_thread=self.thread_summary(f, c)))
 
     def remaining(self, f):
         partial = 0
@@ -212,6 +233,8 @@ class Monitor:
                     if data.get('pid') and self.args.api:
                         threading.Thread(target=frames, daemon=True,
                                          args=(self.args, data['pid'], self.bus, self.stop)).start()
+                if self.diag:
+                    self.diag.counter(data)
                 self.row, self.last = data, now
             elif src is self.stop:
                 if isinstance(data, str):
