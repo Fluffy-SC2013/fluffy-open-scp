@@ -2,6 +2,7 @@
 import argparse
 from collections import deque
 import ctypes as c
+import hashlib
 import json
 import math
 import os
@@ -48,6 +49,7 @@ class Series:
             result = next(retail_frames.report(self.events))
         except (ValueError, StopIteration):
             return {}
+        result['window_displayed_fps'] = result['displayed_fps']
         result['displayed_fps'] = round(1000*len(shown)/sum(shown), 1) if len(shown) >= 2 else None
         result['foreground'] = self.key[-1]
         result['begin_qpc'] = self.events[0]['cpu_start_qpc']
@@ -94,6 +96,112 @@ BG, FG, MUTED, GREEN, BLUE, GOLD = '#101820', '#eef4fa', '#acbdcb', '#6de3bc', '
 
 def fmt(value, suffix='', divisor=1):
     return '—' if value is None else f'{value/divisor:.1f}{suffix}'
+
+
+TICK_LABELS = {
+    'zh-CN': dict(search='正在定位城市', missing='未确认当前城市', denied='无法读取进程',
+                  unsupported='版本不支持', sampling='正在采样', stalled='未推进', moving='推进中',
+                  gap='采样中断'),
+    'en-US': dict(search='Locating city', missing='No confirmed city', denied='Read denied',
+                  unsupported='Unsupported build', sampling='Sampling', stalled='No advance',
+                  moving='Advancing', gap='Sample gap')
+}
+
+
+def clock_value(query):
+    value = c.c_int64()
+    if not query(c.byref(value)):
+        raise OSError('QPC unavailable')
+    return value.value
+
+
+def offline_ticks(pid, bus, stop):
+    # discover_game expects a cancellation token with a Path-like exists method.
+    class Cancel:
+        exists = stop.is_set
+
+    def send(value):
+        bus.put(('tick', (stop, value)))
+
+    try:
+        from map_resource_watch import Reader, EXE_HASH, TICK_OFFSET, discover_game, assert_city
+        reader = Reader(pid)
+        try:
+            module = next(m for m in reader.modules if m['name'].lower() == 'simcity.exe')
+            if hashlib.sha256(Path(module['path']).read_bytes()).hexdigest() != EXE_HASH:
+                send('unsupported')
+                return
+            hz = clock_value(c.windll.kernel32.QueryPerformanceFrequency)
+            base = module['base']
+            while not stop.is_set():
+                send('search')
+                try:
+                    binding = discover_game(reader, base, Cancel())
+                    if not binding or not binding[2]:
+                        raise ValueError('no rendered city')
+                    game, scripts, graphics = binding
+                    env = reader.u32(game + 0x3D4)
+                    while not stop.is_set():
+                        assert_city(reader, base, game, scripts, graphics, env)
+                        tick = reader.u32(game + TICK_OFFSET)
+                        at = clock_value(c.windll.kernel32.QueryPerformanceCounter)
+                        assert_city(reader, base, game, scripts, graphics, env)
+                        send((env, hz, at, tick))
+                        stop.wait(.1)
+                except PermissionError:
+                    raise
+                except (OSError, ValueError):
+                    send('missing')
+                    stop.wait(15)
+        finally:
+            reader.close()
+    except PermissionError:
+        send('denied')
+    except (OSError, ValueError, StopIteration, ImportError):
+        send('unsupported')
+
+
+class TickSeries:
+    def __init__(self):
+        self.points = deque(maxlen=160)
+        self.status = 'search'
+        self.last = 0
+
+    def append(self, value, now):
+        if isinstance(value, str):
+            self.points.clear()
+            self.status = value
+            return
+        city, hz, at, tick = value
+        if self.points:
+            prev = self.points[-1]
+            if (prev[:2] != (city, hz) or not 0 < at-prev[2] <= hz/2 or tick < prev[3]):
+                self.points.clear()
+        self.points.append(value)
+        self.last, self.status = now, 'sampling'
+
+    def summary(self, now, frame=None):
+        if not self.points:
+            return dict(status=self.status)
+        if now-self.last > .5:
+            return dict(status='gap')
+        city, hz, end, _ = self.points[-1]
+        begin = end-2*hz
+        if frame:
+            if frame['qpc_hz'] != hz:
+                return dict(status='gap')
+            begin, end = frame['begin_qpc'], frame['end_qpc']
+        selected = [v for v in self.points if begin <= v[2] <= end]
+        if (len(selected) < 2 or selected[0][2]-begin > .25*hz
+                or end-selected[-1][2] > .25*hz):
+            return dict(status='sampling')
+        first, last = selected[0], selected[-1]
+        span = (last[2]-first[2])/hz
+        delta = last[3]-first[3]
+        return dict(status='moving' if delta else 'stalled', environment=city,
+                    begin_qpc=first[2], end_qpc=last[2], qpc_hz=hz, samples=len(selected),
+                    first_tick=first[3], last_tick=last[3], delta=delta,
+                    ticks_per_second=round(delta/span, 2), seconds=round(span, 3))
 
 
 class Diagnostic:
@@ -166,6 +274,7 @@ class Monitor:
         self.root, self.args = root, args
         self.lang = args.lang
         self.diag = Diagnostic() if args.api else None
+        self.ticks = TickSeries() if getattr(args, 'ticks', False) else None
         self.started = time.monotonic()
         self.finished = None
         self.report_path = args.output.with_suffix(args.output.suffix+'.report.json')
@@ -230,12 +339,21 @@ class Monitor:
                         self.diag = Diagnostic()
                     self.stop.set()
                     self.series, self.stop, self.error = Series(), threading.Event(), None
+                    if self.ticks:
+                        self.ticks = TickSeries()
+                        if data.get('pid'):
+                            threading.Thread(target=offline_ticks, daemon=True,
+                                             args=(data['pid'], self.bus, self.stop)).start()
                     if data.get('pid') and self.args.api:
                         threading.Thread(target=frames, daemon=True,
                                          args=(self.args, data['pid'], self.bus, self.stop)).start()
                 if self.diag:
                     self.diag.counter(data)
                 self.row, self.last = data, now
+            elif src == 'tick':
+                token, value = data
+                if token is self.stop:
+                    self.ticks.append(value, now)
             elif src is self.stop:
                 if isinstance(data, str):
                     self.error = data
@@ -251,9 +369,14 @@ class Monitor:
             self.stamp = now
             try:
                 entry = dict(utc_ms=time.time_ns()//1000000, counters=row, frames=stat, error=self.error)
+                if self.ticks:
+                    entry['tick_live'] = self.ticks.summary(now)
+                    entry['tick_window'] = self.ticks.summary(now, stat) if stat else None
                 self.log.write(json.dumps(entry, allow_nan=False)+'\n')
                 if self.diag:
-                    self.diag.observe(entry)
+                    tick = entry.get('tick_window')
+                    if not tick or tick['status'] in ('moving', 'stalled', 'denied', 'unsupported'):
+                        self.diag.observe(entry)
                 self.logged += 1
             except (OSError, ValueError):
                 self.write_error = True
@@ -328,7 +451,12 @@ class Monitor:
             label(x+148, y, fmt(row.get(key), '%') if i < 2 else fmt(row.get(key), ' GiB', 2**30),
                   BLUE if i%2 else FG, 13, True, 'e')
         canvas.create_line(16, 252, 330, 252, fill='#31414e')
-        label(16, 272, t[13], MUTED, 12)
+        if self.ticks and row.get('pid'):
+            tick = self.ticks.summary(time.monotonic())
+            label(16, 272, TICK_LABELS[self.lang][tick['status']], MUTED, 12)
+            label(330, 272, fmt(tick.get('ticks_per_second'), ' Tick/s'), GREEN, 14, True, 'e')
+        else:
+            label(16, 272, t[13], MUTED, 12)
         label(16, 303, t[16] if self.write_error else f'{t[17]} {self.logged} {t[18]}',
               GOLD if self.write_error else GREEN, 12)
         label(330, 303, 'PID '+str(row.get('pid', '—')), MUTED, 12, anchor='e')
@@ -341,15 +469,20 @@ class Monitor:
         label(330, 18, 'EN' if self.lang == 'zh-CN' else '中文', BLUE, 13, True, 'e')
         report = self.diag.report(self.finished)
         label(16, 63, f"{p[0]} {report['accepted']}/3      {p[7]} {report['slow_windows']}", FG, 14)
-        label(45, 107, '帧间隔 ms' if self.lang == 'zh-CN' else 'Frame ms', MUTED)
-        label(155, 107, '1% Low', MUTED)
+        label(45, 107, 'Tick/s' if self.ticks else ('帧间隔 ms' if self.lang == 'zh-CN' else 'Frame ms'), MUTED)
+        label(155, 107, ('显示 FPS' if self.lang == 'zh-CN' else 'Display FPS') if self.ticks else '1% Low', MUTED)
         label(250, 107, 'P95 ms', MUTED)
         for i, entry in enumerate(self.diag.windows):
             f = entry['frames']
             y = 143+i*39
             label(16, y, str(i+1), MUTED)
             for x, k in zip((50, 155, 250), ('median_ms', 'one_percent_low_fps', 'p95_ms')):
-                label(x, y, fmt(f[k]), FG, 16, True)
+                v = f[k]
+                if self.ticks and k == 'median_ms':
+                    v = (entry.get('tick_window') or {}).get('ticks_per_second')
+                if self.ticks and k == 'one_percent_low_fps':
+                    v = f.get('window_displayed_fps')
+                label(x, y, fmt(v), FG, 16, True)
         if not self.write_error:
             label(16, 281, p[6], GREEN)
             label(16, 307, self.report_path.name, MUTED, 11)
@@ -362,6 +495,7 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--api', type=Path, help='trusted Intel PresentMon API 3.3 DLL')
     parser.add_argument('--pipe')
+    parser.add_argument('--ticks', action='store_true', help='Read simulation ticks on verified offline build')
     parser.add_argument('--lang', choices=TEXT, default='zh-CN')
     options = parser.parse_args()
     if options.pipe and not options.pipe.startswith('\\\\.\\pipe\\'):

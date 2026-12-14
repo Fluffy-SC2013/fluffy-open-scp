@@ -1,6 +1,6 @@
 import unittest
 
-from live_monitor import Diagnostic, Series
+from live_monitor import Diagnostic, Series, TickSeries
 
 
 def event(t, focus=1, chain=3):
@@ -14,6 +14,7 @@ class LiveTests(unittest.TestCase):
         for i in range(101):
             series.add(event(1+20*i), 1)
         self.assertEqual(series.stats(1)['displayed_fps'], 40)
+        self.assertEqual(series.stats(1)['window_displayed_fps'], 40)
         self.assertEqual(series.stats(1)['one_percent_low_fps'], 50)
         self.assertFalse(series.stats(4))
         series.add(event(2021, 0), 1.1)
@@ -103,3 +104,38 @@ class DiagnosticTests(unittest.TestCase):
                 tid=tid, hz=1000, begin=100*tid, end=100*tid+90, user=90)))
         diag.observe(self.sample(1))
         self.assertIsNone(diag.windows[0]['window_thread'])
+
+class TickTests(unittest.TestCase):
+    def test_moving_then_stalled(self):
+        series = TickSeries()
+        for i in range(61):
+            series.append((21, 1000, 100*i, min(i, 30)), i/10)
+        self.assertEqual(series.summary(6)['status'], 'stalled')
+        frame = dict(begin_qpc=500, end_qpc=2500, qpc_hz=1000)
+        result = series.summary(6, frame)
+        self.assertEqual(result['ticks_per_second'], 10)
+        self.assertEqual(result['samples'], 21)
+        self.assertEqual(result['status'], 'moving')
+        self.assertEqual(series.summary(7)['status'], 'gap')
+
+    def test_resets(self):
+        for point in ((1, 1000, 3000, 31), (2, 1000, 2100, 22),
+                      (1, 1000, 2100, 0), (1, 1000, 2000, 21),
+                      (1, 2000, 2100, 21)):
+            series = TickSeries()
+            for i in range(21):
+                series.append((1, 1000, 100*i, i), i/10)
+            series.append(point, 2.1)
+            self.assertEqual(series.summary(2.1)['status'], 'sampling')
+
+    def test_no_false_pause(self):
+        series = TickSeries()
+        for i in range(21):
+            series.append((1, 1000, 100*i+500, 0), i/10)
+        frame = dict(begin_qpc=0, end_qpc=2500, qpc_hz=1000)
+        self.assertEqual(series.summary(2, frame)['status'], 'sampling')
+        frame['qpc_hz'] = 2000
+        self.assertEqual(series.summary(2, frame)['status'], 'gap')
+        for status in ('denied', 'missing', 'unsupported', 'search'):
+            series.append(status, 2)
+            self.assertEqual(series.summary(2), dict(status=status))
