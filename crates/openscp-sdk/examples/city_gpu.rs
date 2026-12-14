@@ -284,27 +284,25 @@ fn main() -> Result<()> {
         let [x, y, _] = inst.bounds.center;
         let sx = 1. / 640.;
         let sy = 1. / 360.;
-        renderer.set_camera(
-            &queue,
-            &[
-                sx,
-                0.,
-                0.,
-                0.,
-                0.,
-                sy,
-                0.,
-                0.,
-                0.,
-                0.,
-                -1. / 20000.,
-                0.,
-                -sx * x,
-                -sy * y,
-                0.5,
-                1.,
-            ],
-        );
+        let closeup = [
+            sx,
+            0.,
+            0.,
+            0.,
+            0.,
+            sy,
+            0.,
+            0.,
+            0.,
+            0.,
+            -1. / 20000.,
+            0.,
+            -sx * x,
+            -sy * y,
+            0.5,
+            1.,
+        ];
+        renderer.set_camera(&queue, &closeup);
         let mut reference = None;
         let mut times = [Vec::new(), Vec::new(), Vec::new()];
         for i in 0..22 {
@@ -548,7 +546,95 @@ fn main() -> Result<()> {
             64
         );
         idle.sequence += 1;
-        assert_eq!(smooth.apply(&mut renderer, &queue, idle, ms(702))?, 0);
+        assert_eq!(
+            smooth.apply(&mut renderer, &queue, idle.clone(), ms(702))?,
+            0
+        );
+        // Keep simulation time frozen. Move the camera by exactly 240 physical
+        // pixels and verify the foremost visible object follows the color image.
+        let ids = target(
+            TextureFormat::R32Uint,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        );
+        let id_view = ids.create_view(&Default::default());
+        let pick = |city: &CityPass| -> Result<_> {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let frame = {
+                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &id_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::TRANSPARENT),
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &dv,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.),
+                            store: StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                city.draw_pick(&device, &mut pass)
+            };
+            queue.submit([encoder.finish()]);
+            let data = read_color(&ids)?;
+            let indices: Vec<u32> = data
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .collect();
+            Ok((frame, indices))
+        };
+        idle.sequence += 1;
+        idle.camera = Some(closeup);
+        smooth.apply(&mut renderer, &queue, idle.clone(), ms(703))?;
+        render(&renderer)?;
+        let original = pixels_from_target()?;
+        let (first, indices) = pick(&renderer)?;
+        assert_eq!(first.resolve(&renderer, 0)?, None);
+        assert!(first.resolve(&renderer, u32::MAX).is_err());
+        let pixel = (1920..indices.len() - 1920)
+            .find(|&i| {
+                let col = i % 1920;
+                col > 240
+                    && col < 1679
+                    && indices[i] != 0
+                    && indices[i] != indices[i - 240]
+                    && [i - 1, i + 1, i - 1920, i + 1920]
+                        .iter()
+                        .all(|&n| indices[n] == indices[i])
+            })
+            .ok_or("no stable visible pick target")?;
+        let key = first
+            .resolve(&renderer, indices[pixel])?
+            .ok_or("missing pick key")?;
+        let mut shifted = closeup;
+        shifted[12] += 0.25;
+        idle.sequence += 1;
+        idle.camera = Some(shifted);
+        assert_eq!(idle.tick, tick + 2);
+        assert!(idle.edits.is_empty());
+        assert_eq!(smooth.apply(&mut renderer, &queue, idle, ms(720))?, 64);
+        assert_eq!(first.resolve(&renderer, 0), Err("stale pick frame"));
+        render(&renderer)?;
+        let translated = pixels_from_target()?;
+        assert!(original != translated);
+        let (second, after) = pick(&renderer)?;
+        assert_eq!(
+            &original[pixel * 4..pixel * 4 + 4],
+            &translated[(pixel + 240) * 4..(pixel + 241) * 4]
+        );
+        assert_eq!(second.resolve(&renderer, after[pixel + 240])?, Some(key));
+        assert_ne!(second.resolve(&renderer, after[pixel])?, Some(key));
+        println!(
+            "paused_tick={} shift_px=240 key={key} pick_follows_camera=true stale_rejected=true",
+            tick + 2
+        );
         scene::fit(&view, &renderer, &queue, [1920, 1080]);
         let pose = Pose::new([0., 0., 0.], [0., 0., 0., 1.])?;
         let id = inst.key;

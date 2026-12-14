@@ -12,6 +12,7 @@ use wgpu::{util::DeviceExt, *};
 /// One draw per distinct mesh batch plus the terrain. Reuse across frames.
 pub struct CityPass {
     revision: std::sync::atomic::AtomicU64,
+    pick: std::sync::OnceLock<(RenderPipeline, BindGroup)>,
     replay: Option<Device>,
     format: TextureFormat,
     pipeline: RenderPipeline,
@@ -19,6 +20,30 @@ pub struct CityPass {
     group: BindGroup,
     resident: delta::Resident,
     view: std::sync::Mutex<visibility::View>,
+}
+
+/// Pair an asynchronous ID readback with its originating scene and view.
+pub struct PickFrame {
+    camera: Buffer,
+    revision: u64,
+}
+impl PickFrame {
+    /// Returns the resident draw key, or None for terrain/background. Discard
+    /// late results after a camera, scene, or instance change.
+    pub fn resolve(&self, city: &CityPass, index: u32) -> Result<Option<u64>, &'static str> {
+        if self.camera != city.camera
+            || self.revision != city.revision.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err("stale pick frame");
+        }
+        if index == 0 {
+            return Ok(None);
+        }
+        city.resident
+            .key_for_index(index)
+            .map(Some)
+            .ok_or("unknown pick index")
+    }
 }
 
 fn check_mesh(vertices: &[[f32; 3]], indices: &[u32]) -> Result<(), &'static str> {
@@ -45,6 +70,25 @@ impl CityPass {
             contents: &[0; 64],
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         });
+        let (pipeline, group) = Self::geometry_pipeline(device, &camera, format, "fs");
+        Ok(Self {
+            revision: Default::default(),
+            pick: Default::default(),
+            replay: None,
+            format,
+            pipeline,
+            camera,
+            group,
+            resident,
+            view: Default::default(),
+        })
+    }
+    fn geometry_pipeline(
+        device: &Device,
+        camera: &Buffer,
+        format: TextureFormat,
+        fragment: &str,
+    ) -> (RenderPipeline, BindGroup) {
         let shader = device.create_shader_module(include_wgsl!("city.wgsl"));
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("OpenSCP geometry"),layout:None,
@@ -53,7 +97,7 @@ impl CityPass {
  VertexBufferLayout{array_stride:12,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3]},
  VertexBufferLayout{array_stride:64,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4]}
  ]},
- fragment:Some(FragmentState{module:&shader,entry_point:Some("fs"),compilation_options:Default::default(),targets:&[Some(format.into())]}),
+ fragment:Some(FragmentState{module:&shader,entry_point:Some(fragment),compilation_options:Default::default(),targets:&[Some(format.into())]}),
  primitive:Default::default(),multisample:Default::default(),
  depth_stencil:Some(DepthStencilState{format:TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(CompareFunction::Less),stencil:Default::default(),bias:Default::default()}),
  multiview_mask:None,cache:None
@@ -66,16 +110,24 @@ impl CityPass {
                 resource: camera.as_entire_binding(),
             }],
         });
-        Ok(Self {
-            revision: Default::default(),
-            replay: None,
-            format,
-            pipeline,
-            camera,
-            group,
-            resident,
-            view: Default::default(),
-        })
+        (pipeline, group)
+    }
+
+    /// Optional ID pass, with the same viewport and transforms as the color
+    /// pass. Supply R32Uint cleared to zero and Depth32Float cleared to one.
+    /// A one-pixel scissor is valid. Submit before writing new camera data.
+    pub fn draw_pick(&self, device: &Device, pass: &mut RenderPass<'_>) -> PickFrame {
+        let (pipeline, group) = self.pick.get_or_init(|| {
+            Self::geometry_pipeline(device, &self.camera, TextureFormat::R32Uint, "pick")
+        });
+        let mut view = self.view.lock().unwrap();
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, group, &[]);
+        self.resident.draw(pass, &mut view);
+        PickFrame {
+            camera: self.camera.clone(),
+            revision: self.revision.load(std::sync::atomic::Ordering::Relaxed),
+        }
     }
     /// Column-major world-to-clip transform. Write before submitting the frame.
     pub fn set_camera(&self, queue: &Queue, matrix: &[f32; 16]) {

@@ -477,6 +477,12 @@ impl State {
     }
 }
 impl Resident {
+    pub(super) fn key_for_index(&self, index: u32) -> Option<u64> {
+        self.state
+            .slots
+            .iter()
+            .find_map(|(&key, &(_, slot))| (slot == index as usize).then_some(key))
+    }
     pub(super) fn validate_packet(&self, p: &super::stream::Packet) -> Result<(), &'static str> {
         self.state.plan(p).map(drop)
     }

@@ -16,3 +16,9 @@ struct Vertex {
  let base=select(vec3f(.62,.73,.83),vec3f(.046,.125,.16),v.instance==0u);
  return vec4f(base*(.28+.72*sun),1.);
 }
+
+// Same transformed vertices and depth test as the color pass. Zero denotes
+// terrain or background. The host maps nonzero indices to resident keys.
+@fragment fn pick(v:Vertex)->@location(0) u32 {
+    return v.instance;
+}
