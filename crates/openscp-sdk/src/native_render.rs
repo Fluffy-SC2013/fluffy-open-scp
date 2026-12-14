@@ -11,6 +11,8 @@ use wgpu::{util::DeviceExt, *};
 
 /// One draw per distinct mesh batch plus the terrain. Reuse across frames.
 pub struct CityPass {
+    replay: Option<Device>,
+    format: TextureFormat,
     pipeline: RenderPipeline,
     camera: Buffer,
     group: BindGroup,
@@ -64,6 +66,8 @@ impl CityPass {
             }],
         });
         Ok(Self {
+            replay: None,
+            format,
             pipeline,
             camera,
             group,
@@ -77,11 +81,14 @@ impl CityPass {
         if view.camera != Some(*matrix) {
             view.camera = Some(*matrix);
             view.plan = None;
+            view.bundle = None;
         }
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(matrix));
     }
     fn invalidate(&mut self) {
-        self.view.get_mut().unwrap().plan = None;
+        let view = self.view.get_mut().unwrap();
+        view.plan = None;
+        view.bundle = None;
     }
     /// Enabled by default. Disable for reference renders.
     pub fn set_culling(&mut self, enabled: bool) {
@@ -101,10 +108,43 @@ impl CityPass {
     pub fn draw_count(&self) -> usize {
         self.resident.len()
     }
+    /// Opt into reusing recorded commands from the second draw of a stable view.
+    /// Supply the upload device. Pass None to restore direct encoding.
+    /// Bundle execution clears render pass bindings, so rebind before other draws.
+    pub fn set_command_replay(&mut self, device: Option<&Device>) {
+        self.replay = device.cloned();
+        self.view.get_mut().unwrap().bundle = None;
+    }
+
     pub fn draw(&self, pass: &mut RenderPass<'_>) {
+        let mut view = self.view.lock().unwrap();
+        if let Some(device) = &self.replay
+            && let Some((runs, _)) = &view.plan
+        {
+            if view.bundle.is_none() {
+                let mut encoder =
+                    device.create_render_bundle_encoder(&RenderBundleEncoderDescriptor {
+                        label: Some("OpenSCP city draws"),
+                        color_formats: &[Some(self.format)],
+                        depth_stencil: Some(RenderBundleDepthStencil {
+                            format: TextureFormat::Depth32Float,
+                            depth_read_only: false,
+                            stencil_read_only: true,
+                        }),
+                        sample_count: 1,
+                        multiview: None,
+                    });
+                encoder.set_pipeline(&self.pipeline);
+                encoder.set_bind_group(0, &self.group, &[]);
+                self.resident.record(&mut encoder, runs);
+                view.bundle = Some(encoder.finish(&Default::default()));
+            }
+            pass.execute_bundles(view.bundle.iter());
+            return;
+        }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
-        self.resident.draw(pass, &mut self.view.lock().unwrap());
+        self.resident.draw(pass, &mut view);
     }
 }
 

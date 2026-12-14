@@ -28,13 +28,17 @@ fn read(device: &Device, buffer: &Buffer) -> Result<Vec<u8>> {
 }
 fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let replay = args.last().is_some_and(|x| x == "--replay");
+    if replay {
+        args.pop();
+    }
     let verify = args.last().is_some_and(|x| x == "--verify-deltas");
     if verify {
         args.pop();
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas]"
+            "city_gpu dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas] [--replay]"
                 .into(),
         );
     };
@@ -85,6 +89,9 @@ fn main() -> Result<()> {
         renderer.draw_count(),
         triangles
     );
+    if replay {
+        renderer.set_command_replay(Some(&device));
+    }
     scene::fit(&view, &renderer, &queue, [1920, 1080]);
     let size = Extent3d {
         width: 1920,
@@ -130,6 +137,8 @@ fn main() -> Result<()> {
     let staging = buffer(16, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
     let mut gpu_ms = Vec::new();
     let mut wall_ms = Vec::new();
+    let mut encode_ms = Vec::new();
+    let encode = std::cell::Cell::new(0.0);
     let render = |renderer: &CityPass| -> Result<(u64, u64, f64)> {
         let start = Instant::now();
         let mut enc = device.create_command_encoder(&Default::default());
@@ -160,7 +169,9 @@ fn main() -> Result<()> {
                 }),
                 ..Default::default()
             });
+            let before = Instant::now();
             renderer.draw(&mut pass);
+            encode.set(before.elapsed().as_secs_f64() * 1e3);
         }
         enc.resolve_query_set(&queries, 0..2, &resolve, 0);
         enc.copy_buffer_to_buffer(&resolve, 0, &staging, 0, 16);
@@ -179,9 +190,14 @@ fn main() -> Result<()> {
             }
             gpu_ms.push((b - a) as f64 * queue.get_timestamp_period() as f64 / 1e6);
             wall_ms.push(elapsed);
+            encode_ms.push(encode.get());
         }
     }
-    for (label, mut values) in [("gpu_pass", gpu_ms), ("submit_and_readback", wall_ms)] {
+    for (label, mut values) in [
+        ("cpu_draw_encode", encode_ms),
+        ("gpu_pass", gpu_ms),
+        ("submit_and_readback", wall_ms),
+    ] {
         values.sort_by(f64::total_cmp);
         println!(
             "{label} 1920x1080 n=60 p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
@@ -212,6 +228,15 @@ fn main() -> Result<()> {
         read(&device, &image)
     };
     let pixels = pixels_from_target()?;
+    if replay {
+        renderer.set_command_replay(None);
+        render(&renderer)?;
+        assert!(
+            pixels == pixels_from_target()?,
+            "command replay changed pixels"
+        );
+        renderer.set_command_replay(Some(&device));
+    }
     if verify {
         use openscp_sdk::visual::{
             playback::{Camera, Instance as Entity, Pose, World, channel},

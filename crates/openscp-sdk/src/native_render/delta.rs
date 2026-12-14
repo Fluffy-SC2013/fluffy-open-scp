@@ -283,6 +283,16 @@ impl Resident {
             (runs, stats)
         })
     }
+    pub(super) fn record<'a>(&'a self, encoder: &mut wgpu::RenderBundleEncoder<'a>, runs: &[Run]) {
+        encoder.set_vertex_buffer(1, self.transforms.slice(..));
+        for run in runs {
+            let mesh = &self.draws[run.id].mesh;
+            encoder.set_vertex_buffer(0, mesh.vertices.slice(..));
+            encoder.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            encoder.draw_indexed(run.indices.clone(), 0, run.instances.clone());
+        }
+    }
+
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &mut View) {
         pass.set_vertex_buffer(1, self.transforms.slice(..));
         for run in &self.plan(view).0 {

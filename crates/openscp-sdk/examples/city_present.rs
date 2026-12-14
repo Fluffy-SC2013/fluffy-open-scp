@@ -57,6 +57,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
     }
+    let replay = args.last().is_some_and(|s| s == "--replay");
+    if replay {
+        args.pop();
+    }
     let exercise = args.last().is_some_and(|s| s == "--exercise");
     let follow = args.last().is_some_and(|s| s == "--follow");
     let stream = args.last().is_some_and(|s| s == "--stream");
@@ -65,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream]".into(),
+            "city_present dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream] [--replay]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -113,6 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let make = |surface| Presenter::new(surface, &adapter).map_err(|e| format!("{e:?}"));
     let mut presenter = make(surface)?;
     let mut city = CityPass::upload(&device, presenter.format(), &view)?;
+    city.set_command_replay(replay.then_some(&device));
     use openscp_sdk::native_render::stream::{Packet, Receiver};
     let mut receiver = Receiver::new(env, tick);
     let mut accepted = 0u64;
@@ -275,6 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return Err("surface format changed, restart stream".into());
                     }
                     city = CityPass::upload(&device, presenter.format(), &view)?;
+                    city.set_command_replay(replay.then_some(&device));
                 }
                 size = [0; 2];
             }

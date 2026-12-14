@@ -20,6 +20,7 @@ pub(super) struct Run {
 pub(super) type Plan = (Vec<Run>, Submission);
 #[derive(Default)]
 pub(super) struct View {
+    pub bundle: Option<wgpu::RenderBundle>,
     pub terrain_disabled: bool,
     pub camera: Option<Mat4>,
     pub disabled: bool,
