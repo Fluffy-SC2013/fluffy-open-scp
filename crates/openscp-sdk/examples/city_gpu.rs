@@ -365,16 +365,34 @@ fn main() -> Result<()> {
             ));
             *slot += 1;
         }
-        let inputs: Vec<_> = bindings
+        // Reconstruct the offline slot layout from a saved scene for this test.
+        // Real hosts supply the hash of the loaded executable and copied bytes.
+        use openscp_sdk::native_render::stream::OFFLINE_EXE_SHA256;
+        let mut vectors = vec![Vec::new(); table.len()];
+        for &(id, item) in &bindings {
+            let vector = &mut vectors[id.model_id as usize];
+            assert_eq!(vector.len(), id.slot as usize * 60);
+            vector.extend_from_slice(&0u32.to_le_bytes());
+            vector.extend_from_slice(&6u16.to_le_bytes());
+            vector.extend_from_slice(&0u16.to_le_bytes());
+            for index in [12, 13, 14, 15, 0, 1, 2, 4, 5, 6, 8, 9, 10] {
+                vector.extend_from_slice(&item.matrix[index].to_le_bytes());
+            }
+        }
+        for v in &mut vectors {
+            let last = v.chunks_exact_mut(60).next_back().unwrap();
+            last[..4].copy_from_slice(&0x4000_0000u32.to_le_bytes());
+        }
+        let inputs = bindings
             .iter()
-            .map(|&(id, item)| InstanceUpdate {
-                id,
-                slot_info: 0,
-                scale: 1.,
-                axes: std::array::from_fn(|i| std::array::from_fn(|j| item.matrix[4 * i + j])),
-                translation: std::array::from_fn(|i| item.matrix[12 + i]),
+            .map(|&(id, _)| {
+                InstanceUpdate::from_offline_slots(
+                    &OFFLINE_EXE_SHA256,
+                    id,
+                    &vectors[id.model_id as usize],
+                )
             })
-            .collect();
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         // Exercise the graphics table join independent of save and batch order.
         let reversed: Vec<_> = inputs.iter().rev().copied().collect();
         let mut source =
@@ -400,11 +418,20 @@ fn main() -> Result<()> {
             assert!(baseline.edits.is_empty());
             smooth.apply(&mut renderer, &queue, baseline, ms(0))?;
         }
-        let mut moved = inputs[bindings
+        let id = bindings
             .iter()
-            .position(|(_, item)| item.key == inst.key)
-            .unwrap()];
-        moved.translation[0] += 30.;
+            .find(|(_, item)| item.key == inst.key)
+            .unwrap()
+            .0;
+        let vector = &mut vectors[id.model_id as usize];
+        let offset = id.slot as usize * 60;
+        vector[offset + 6..offset + 8].copy_from_slice(&1u16.to_le_bytes());
+        vector[offset + 8..offset + 12].copy_from_slice(&(inst.matrix[12] + 30.).to_le_bytes());
+        let moved = InstanceUpdate::from_offline_slot(
+            &OFFLINE_EXE_SHA256,
+            id,
+            vector[offset..offset + 60].try_into()?,
+        )?;
         let mut reused = moved;
         reused.id.generation += 1;
         assert_eq!(

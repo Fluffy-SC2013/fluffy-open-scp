@@ -264,6 +264,12 @@ impl SmoothReceiver {
         Ok(bytes)
     }
 }
+/// Only offline x86 build verified for these two native layouts.
+pub const OFFLINE_EXE_SHA256: [u8; 32] = [
+    0x2b, 0x0a, 0xff, 0x52, 0x7b, 0xaa, 0x3a, 0xa5, 0x36, 0xac, 0xa6, 0xc6, 0x83, 0x32, 0xc2, 0x08,
+    0xd1, 0xdb, 0xd9, 0x04, 0x69, 0x5f, 0x0f, 0x98, 0x5d, 0x17, 0xd5, 0x6b, 0x12, 0x8d, 0x48, 0xab,
+];
+
 /// Host identity before distance culling and LOD compaction. A model ID is
 /// local to the graphics game. The host must increment generation on reuse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,6 +289,56 @@ pub struct InstanceUpdate {
     pub scale: f32,
 }
 impl InstanceUpdate {
+    /// Read one retained slot from a host-owned, coherent copy of a model's
+    /// transform vector. Slot indices include holes. No pointers are followed.
+    /// Supply a lifecycle generation separately: the u16 at byte 6 counts
+    /// ordinary modifications and can wrap while the instance is still alive.
+    pub fn from_offline_slots(
+        exe_sha256: &[u8; 32],
+        id: InstanceSlot,
+        slots: &[u8],
+    ) -> Result<Self, &'static str> {
+        let (slots, tail) = slots.as_chunks::<60>();
+        if !tail.is_empty() {
+            return Err("invalid instance vector");
+        }
+        let raw = slots.get(id.slot as usize).ok_or("slot out of range")?;
+        Self::from_offline_slot(exe_sha256, id, raw)
+    }
+
+    /// Decode a single dirty entry. The host supplies its original slot identity
+    /// and copies only this entry while the model's slot vector is stable.
+    pub fn from_offline_slot(
+        exe_sha256: &[u8; 32],
+        id: InstanceSlot,
+        raw: &[u8; 60],
+    ) -> Result<Self, &'static str> {
+        if exe_sha256 != &OFFLINE_EXE_SHA256 {
+            return Err("unverified instance layout");
+        }
+        if id.model_id > i32::MAX as u32 || id.slot >= 0x3fff_ffff {
+            return Err("invalid instance binding");
+        }
+        let slot_info = u32::from_le_bytes(raw[..4].try_into().unwrap());
+        if slot_info & 0x8000_0000 != 0 {
+            return Err("released instance slot");
+        }
+        if raw[4] & 4 == 0 {
+            return Err("inactive instance transform");
+        }
+        let float = |offset: usize| f32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap());
+        let vector = |offset: usize| std::array::from_fn(|i| float(offset + 4 * i));
+        let update = Self {
+            id,
+            slot_info,
+            translation: vector(8),
+            scale: float(20),
+            axes: std::array::from_fn(|i| vector(24 + 12 * i)),
+        };
+        update.matrix()?;
+        Ok(update)
+    }
+
     // cSPTransform::ConvertToMatrix4 scales the axes but not the translation.
     fn matrix(&self) -> Result<Mat4, &'static str> {
         if self.slot_info & 0x8000_0000 != 0 {
@@ -460,12 +516,7 @@ pub fn decode_draw_span<'a>(
     mut words: &'a [u32],
     limit: usize,
 ) -> Result<Vec<RecordedDrawCommand<'a>>, &'static str> {
-    const OFFLINE: [u8; 32] = [
-        0x2b, 0x0a, 0xff, 0x52, 0x7b, 0xaa, 0x3a, 0xa5, 0x36, 0xac, 0xa6, 0xc6, 0x83, 0x32, 0xc2,
-        0x08, 0xd1, 0xdb, 0xd9, 0x04, 0x69, 0x5f, 0x0f, 0x98, 0x5d, 0x17, 0xd5, 0x6b, 0x12, 0x8d,
-        0x48, 0xab,
-    ];
-    if *exe_sha256 != OFFLINE {
+    if *exe_sha256 != OFFLINE_EXE_SHA256 {
         return Err("unverified draw command layout");
     }
     let mut commands = Vec::new();
@@ -517,6 +568,48 @@ mod tests {
         assert!(decode_draw_span(&sha, &span[..14], 6).is_err());
         assert!(decode_draw_span(&sha, &[9, 48, 8], 6).is_err());
         assert!(decode_draw_span(&[0; 32], &span, 6).is_err());
+    }
+    #[test]
+    fn native_slots_preserve_holes_and_ignore_modification_counter() {
+        let id = InstanceSlot {
+            model_id: 0,
+            slot: 1,
+            generation: 11,
+        };
+        let mut bytes = [0u8; 120];
+        bytes[3] = 0x80;
+        bytes[63] = 0x40;
+        bytes[64] = 7;
+        bytes[66..68].copy_from_slice(&u16::MAX.to_le_bytes());
+        for (chunk, x) in bytes[68..]
+            .chunks_exact_mut(4)
+            .zip([1f32, 2., 3., 2., 0., 1., 0., -1., 0., 0., 0., 0., 1.])
+        {
+            chunk.copy_from_slice(&x.to_le_bytes());
+        }
+        let read = |data: &[u8]| InstanceUpdate::from_offline_slots(&OFFLINE_EXE_SHA256, id, data);
+        let first = read(&bytes).unwrap();
+        assert_eq!(first.id, id);
+        assert_eq!(
+            first.matrix().unwrap(),
+            [
+                0., 2., 0., 0., -2., 0., 0., 0., 0., 0., 2., 0., 1., 2., 3., 1.
+            ]
+        );
+        bytes[66..68].fill(0);
+        assert_eq!(read(&bytes).unwrap().id, id);
+        assert!(InstanceUpdate::from_offline_slots(&[0; 32], id, &bytes).is_err());
+        for end in 0..120 {
+            assert!(read(&bytes[..end]).is_err());
+        }
+        bytes[63] = 0xc0;
+        assert_eq!(read(&bytes).unwrap_err(), "released instance slot");
+        bytes[63] = 0x40;
+        bytes[64] = 2;
+        assert_eq!(read(&bytes).unwrap_err(), "inactive instance transform");
+        bytes[64] = 7;
+        bytes[116..].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(read(&bytes).is_err());
     }
     #[test]
     fn model_axes_and_translation_follow_convert_to_matrix4() {
