@@ -12,9 +12,13 @@
 
 using Byte = unsigned char;
 using Bytes = std::vector<Byte>;
-static constexpr const char* kRuntimeContract = "openscp.native-8k/2026-12-13-r11";
+static constexpr const char* kRuntimeContract = "openscp.native-8k/2026-12-14-r12";
 static HMODULE selfModule;
-static wchar_t configuration[MAX_PATH], logPath[MAX_PATH], statusPath[MAX_PATH], hostExeName[MAX_PATH];
+static char d3d9BackendLabel[128] = "system";
+extern "C" void setD3d9BackendLabel(const char* label) {
+    strncpy_s(d3d9BackendLabel, label && label[0] ? label : "system", _TRUNCATE);
+}
+static wchar_t configuration[1024], logPath[1024], statusPath[1024], hostExeName[MAX_PATH];
 static uint32_t hostPeTimestamp, hostImageSize;
 static SRWLOCK bootLock = SRWLOCK_INIT;
 // 0 = uninitialized, 1 = prepared (deferred install retry), 2 = installed, -1 = permanently disabled
@@ -174,12 +178,13 @@ static void recordHostPeFacts(const Byte* base) {
 extern "C" bool contourEnabled = false;
 static void writeStatus(const char* state, const char* detail) {
     if (!statusPath[0]) return;
-    char header[512];
+    char header[640];
     sprintf_s(
         header,
         "{\r\n"
         "  \"contract\": \"%s\",\r\n"
         "  \"executable\": \"%s\",\r\n"
+        "  \"d3d9Backend\": \"%s\",\r\n"
         "  \"peTimestamp\": \"0x%08x\",\r\n"
         "  \"imageSize\": \"0x%08x\",\r\n"
         "  \"configuredEnvironment\": \"0x%08x\",\r\n"
@@ -192,6 +197,7 @@ static void writeStatus(const char* state, const char* detail) {
         "}\r\n",
         kRuntimeContract,
         wideBasenameUtf8(hostExeName).c_str(),
+        jsonEscape(d3d9BackendLabel).c_str(),
         hostPeTimestamp,
         hostImageSize,
         configuredEnvironment,
@@ -498,17 +504,17 @@ extern "C" void bootstrap() {
         return;
     }
 
-    GetModuleFileNameW(selfModule,configuration,MAX_PATH);
-    wchar_t* end=wcsrchr(configuration,L'\\');
-    if(!end){InterlockedExchange(&bootState,-1);ReleaseSRWLockExclusive(&bootLock);return;}
-    wcscpy_s(end+1,MAX_PATH-size_t(end+1-configuration),L"OpenSCP-map-runtime.ini");
+    const DWORD cfgLen = GetModuleFileNameW(selfModule,configuration,_countof(configuration));
+    wchar_t* end = (cfgLen && cfgLen < _countof(configuration)) ? wcsrchr(configuration,L'\\') : nullptr;
+    if(!end || _countof(configuration) - size_t(end + 1 - configuration) < 48){InterlockedExchange(&bootState,-1);ReleaseSRWLockExclusive(&bootLock);return;}
+    wcscpy_s(end+1,_countof(configuration)-size_t(end+1-configuration),L"OpenSCP-map-runtime.ini");
     if(GetFileAttributesW(configuration)==INVALID_FILE_ATTRIBUTES) {
         InterlockedExchange(&bootState,-1);
         ReleaseSRWLockExclusive(&bootLock);
         return;
     }
 
-    wchar_t path[MAX_PATH]={};GetModuleFileNameW(nullptr,path,MAX_PATH);
+    wchar_t path[1024]={};GetModuleFileNameW(nullptr,path,_countof(path));
     const wchar_t* name=wcsrchr(path,L'\\');name=name?name+1:path;
     const Byte* hostBase = reinterpret_cast<const Byte*>(GetModuleHandleW(nullptr));
     if(_wcsicmp(name,L"SimCity.exe") && !probeSimCityImage(hostBase)) {
@@ -518,13 +524,14 @@ extern "C" void bootstrap() {
         return;
     }
 
-    wcscpy_s(hostExeName,MAX_PATH,name);
+    wcsncpy_s(hostExeName,name,_TRUNCATE);
     recordHostPeFacts(hostBase);
-    wcscpy_s(statusPath,MAX_PATH,configuration);
+    wcscpy_s(statusPath,configuration);
     wchar_t* statusEnd=wcsrchr(statusPath,L'\\');
-    if(statusEnd)wcscpy_s(statusEnd+1,MAX_PATH-size_t(statusEnd+1-statusPath),L"OpenSCP-map-runtime.status.json");
+    if(statusEnd)wcscpy_s(statusEnd+1,_countof(statusPath)-size_t(statusEnd+1-statusPath),L"OpenSCP-map-runtime.status.json");
 
-    GetPrivateProfileStringW(L"runtime",L"log",L"",logPath,MAX_PATH,configuration);
+    GetPrivateProfileStringW(L"runtime",L"log",L"",logPath,_countof(logPath),configuration);
+    log((std::string("graphics: d3d9 backend = ") + d3d9BackendLabel).c_str());
     environment=GetPrivateProfileIntW(L"map",L"environment",0,configuration);
     configuredEnvironment=environment;
     if(!environment || GetPrivateProfileIntW(L"map",L"width",0,configuration)!=8192) {
