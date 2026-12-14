@@ -158,9 +158,80 @@ impl Receiver {
         Ok(bytes)
     }
 }
+/// Fixed-size commands from the offline x86 recorder, not device calls.
+/// The arguments are borrowed DWORDs. Treat any resource handles as opaque IDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedDrawCommand<'a> {
+    pub method: &'static str,
+    pub args: &'a [u32],
+}
+
+/// Decode a complete host-supplied span with known command boundaries. Fail
+/// atomically on an unverified build, unknown opcode, truncation or limit.
+/// This cannot resolve resources or render a complete game frame on its own.
+pub fn decode_draw_span<'a>(
+    exe_sha256: &[u8; 32],
+    mut words: &'a [u32],
+    limit: usize,
+) -> Result<Vec<RecordedDrawCommand<'a>>, &'static str> {
+    const OFFLINE: [u8; 32] = [
+        0x2b, 0x0a, 0xff, 0x52, 0x7b, 0xaa, 0x3a, 0xa5, 0x36, 0xac, 0xa6, 0xc6, 0x83, 0x32, 0xc2,
+        0x08, 0xd1, 0xdb, 0xd9, 0x04, 0x69, 0x5f, 0x0f, 0x98, 0x5d, 0x17, 0xd5, 0x6b, 0x12, 0x8d,
+        0x48, 0xab,
+    ];
+    if *exe_sha256 != OFFLINE {
+        return Err("unverified draw command layout");
+    }
+    let mut commands = Vec::new();
+    while let Some((&op, rest)) = words.split_first() {
+        if commands.len() >= limit {
+            return Err("draw command limit");
+        }
+        // cD3D9_Recorder device slots, verified against this build. Development
+        // symbols alone give the wrong IDs for shaders and render states.
+        let (method, count) = match op {
+            2 => ("DrawPrimitive", 3),
+            3 => ("DrawIndexedPrimitive", 6),
+            4 => ("SetStreamSource", 4),
+            5 => ("SetStreamSourceFreq", 2),
+            6 => ("SetVertexDeclaration", 1),
+            7 => ("SetIndices", 1),
+            9 => ("BeginScene", 0),
+            10 => ("EndScene", 0),
+            30 => ("SetRenderState", 2),
+            33 => ("SetTexture", 2),
+            34 => ("SetTextureStageState", 3),
+            35 => ("SetSamplerState", 3),
+            46 => ("SetVertexShader", 1),
+            47 => ("SetPixelShader", 1),
+            _ => return Err("unsupported draw command"),
+        };
+        let (args, tail) = rest
+            .split_at_checked(count)
+            .ok_or("truncated draw command")?;
+        commands.push(RecordedDrawCommand { method, args });
+        words = tail;
+    }
+    Ok(commands)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offline_draw_span_is_atomic_and_versioned() {
+        let hash = "2b0aff527baa3aa536aca6c68332c208d1dbd904695f0f985d17d56b128d48ab";
+        let sha = std::array::from_fn(|i| u8::from_str_radix(&hash[i * 2..i * 2 + 2], 16).unwrap());
+        let span = [9, 46, 9, 47, 8, 33, 0, 20, 3, 4, u32::MAX, 0, 3, 0, 1, 10];
+        let commands = decode_draw_span(&sha, &span, 6).unwrap();
+        assert_eq!(commands[2].method, "SetPixelShader");
+        assert_eq!(commands[4].args, &[4, u32::MAX, 0, 3, 0, 1]);
+        assert_eq!(commands[5].method, "EndScene");
+        assert!(decode_draw_span(&sha, &span, 5).is_err());
+        assert!(decode_draw_span(&sha, &span[..14], 6).is_err());
+        assert!(decode_draw_span(&sha, &[9, 48, 8], 6).is_err());
+        assert!(decode_draw_span(&[0; 32], &span, 6).is_err());
+    }
     fn sample() -> Packet {
         let m = [
             1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 1., 2., 3., 1.,
