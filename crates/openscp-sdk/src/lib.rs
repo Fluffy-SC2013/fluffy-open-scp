@@ -51,16 +51,16 @@ pub mod distribution {
 #[cfg(feature = "argscript")]
 pub use sc_argscript as argscript;
 
-#[cfg(feature = "visual")]
-pub mod visual;
+#[cfg(feature = "hdpack")]
+pub mod hdpack;
+#[cfg(feature = "protocol")]
+pub mod replay;
 #[cfg(feature = "restoration")]
 pub mod restoration;
 #[cfg(feature = "save-visualization")]
 pub mod save_visualization;
-#[cfg(feature = "protocol")]
-pub mod replay;
-#[cfg(feature = "hdpack")]
-pub mod hdpack;
+#[cfg(feature = "visual")]
+pub mod visual;
 
 #[cfg(feature = "native-render")]
 pub mod native_render;
