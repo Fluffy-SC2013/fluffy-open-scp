@@ -1,5 +1,7 @@
 # OpenSCP Native Rust SDK
 
+[社区基础设施架构与模块边界](ARCHITECTURE.md)
+
 可选 `extensions` feature 导出 `openscp_sdk::extensions`，提供社区扩展清单、
 能力兼容判断和无副作用 CLI 执行计划。另启用 `extension-host` 可通过
 `openscp_sdk::extension_host` 授权并监督原生 CLI，验证日志、结果及产物；MCP/RPC 尚未实现。

@@ -223,3 +223,7 @@ This is the cheap acceptance test that avoids save pollution entirely.
 保留 `openscp.property.m1/tourism-casino-1` 的宿主拓扑、原生观光入口、博彩规则挂接、
 写盘回读闸门与每个安装只加载一份共享 Uni Panel 的部署约束。其它配方通过单独的
 构建路径增加。实装哈希与验收范围见 `docs/re/tourism-casino-baseline-20261126.md`。
+
+## SDK 模块封顶（2026-12-15）
+
+SDK 开发遵循 crates/openscp-sdk/ARCHITECTURE.md 的 4 层、8 个职责域和 22 个公开模块清单。不得新增 SDK 业务模块。新能力在既有入口内扩展，跨域流程由宿主组合，保持既有导入路径和默认 feature。
