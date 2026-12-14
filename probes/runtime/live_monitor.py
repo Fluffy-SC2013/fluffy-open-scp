@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import queue
+import statistics
 import subprocess
 import threading
 import time
@@ -49,6 +50,12 @@ class Series:
             return {}
         result['displayed_fps'] = round(1000*len(shown)/sum(shown), 1) if len(shown) >= 2 else None
         result['foreground'] = self.key[-1]
+        result['begin_qpc'] = self.events[0]['cpu_start_qpc']
+        result['end_qpc'] = self.events[-1]['cpu_start_qpc']
+        for name in ('cpu_busy_ms', 'cpu_wait_ms'):
+            values = [r.get(name) for r in list(self.events)[:-1]]
+            if all(v is not None and math.isfinite(v) and v >= 0 for v in values):
+                result[name] = round(statistics.median(values), 3)
         return result
 
 
@@ -89,15 +96,63 @@ def fmt(value, suffix='', divisor=1):
     return '—' if value is None else f'{value/divisor:.1f}{suffix}'
 
 
+class Diagnostic:
+    target = 3
+    limit = 120
+
+    def __init__(self):
+        self.windows = []
+        self.key = None
+
+    def observe(self, entry):
+        f, c = entry['frames'], entry['counters']
+        if not f:
+            return
+        key = (c['start'], c['pid'], f['chain'], f['qpc_hz'])
+        if self.key != key:
+            self.key = key
+            self.windows.clear()
+        if (not f['foreground'] or f['span_s'] < 9.8 or f['intervals'] < 100
+                or f['timing_mismatches'] or f['displayed_fps'] is None
+                or c.get('cpu') is None or c.get('gpu') is None
+                or (self.windows and f['begin_qpc'] < self.windows[-1]['frames']['end_qpc'])):
+            return
+        self.windows.append(entry)
+
+    def remaining(self, f):
+        partial = 0
+        if f.get('foreground'):
+            start = self.windows[-1]['frames']['end_qpc'] if self.windows else f['begin_qpc']
+            partial = min(f['span_s'], max(0, (f['end_qpc']-start)/f['qpc_hz']))
+        return max(0, 10*(self.target-len(self.windows))-min(9, partial))
+
+    def report(self, reason):
+        return dict(reason=reason, target=self.target, accepted=len(self.windows),
+                    slow_windows=sum(w['frames']['over_50ms']*2 > w['frames']['intervals']
+                                     for w in self.windows), windows=self.windows)
+
+
+PROGRESS = {
+    'zh-CN': ('有效段', '还需约', '秒前台数据', '超时上限剩', '完成 · 采集已停止',
+              '超时 · 样本不足', '报告已保存', '低帧段', '打开报告', '已停止 · 写入失败'),
+    'en-US': ('Valid', 'Need ~', 's in focus', 'Timeout in', 'Complete · stopped',
+              'Timeout · partial', 'Report saved', 'Slow', 'Open report', 'Stopped · write failed')
+}
+
+
 class Monitor:
     def __init__(self, root, args):
         self.root, self.args = root, args
         self.lang = args.lang
+        self.diag = Diagnostic() if args.api else None
+        self.started = time.monotonic()
+        self.finished = None
+        self.report_path = args.output.with_suffix(args.output.suffix+'.report.json')
         self.row, self.series, self.bus = {}, Series(), queue.SimpleQueue()
         self.last, self.logged, self.stamp = 0, 0, 0
         self.stop, self.error, self.write_error = threading.Event(), None, False
         self.log = args.output.open('x', encoding='utf-8', buffering=1)
-        self.canvas = tk.Canvas(root, width=346, height=328, bg=BG, highlightthickness=0)
+        self.canvas = tk.Canvas(root, width=346, height=390 if self.diag else 328, bg=BG, highlightthickness=0)
         self.canvas.pack()
         root.configure(bg=BG)
         root.geometry(f'+{max(0, root.winfo_screenwidth()-370)}+55')
@@ -115,7 +170,28 @@ class Monitor:
         if event.x >= 290 and event.y <= 36:
             self.lang = 'en-US' if self.lang == 'zh-CN' else 'zh-CN'
 
+            if self.finished:
+                self.draw({}, {})
+        elif self.finished and not self.write_error and event.y >= 320:
+            os.startfile(self.report_path)
+
+    def finish(self, reason):
+        self.finished = reason
+        self.stop.set()
+        self.proc.terminate()
+        try:
+            self.log.close()
+            with self.report_path.open('x', encoding='utf8') as out:
+                json.dump(self.diag.report(reason), out, indent=2, allow_nan=False)
+        except OSError:
+            self.write_error = True
+
     def close(self):
+        if self.diag and not self.finished:
+            self.finish('cancelled')
+        if self.finished:
+            self.root.destroy()
+            return
         self.stop.set()
         self.proc.terminate()
         self.log.close()
@@ -129,6 +205,8 @@ class Monitor:
                 break
             if src == 'counter':
                 if self.row.get('start') != data.get('start') or self.row.get('pid') != data.get('pid'):
+                    if self.diag and data.get('pid') and self.diag.key and self.diag.key[:2] != (data['start'], data['pid']):
+                        self.diag = Diagnostic()
                     self.stop.set()
                     self.series, self.stop, self.error = Series(), threading.Event(), None
                     if data.get('pid') and self.args.api:
@@ -149,11 +227,23 @@ class Monitor:
         if row.get('pid') and now-self.stamp >= 1:
             self.stamp = now
             try:
-                self.log.write(json.dumps(dict(utc_ms=time.time_ns()//1000000, counters=row,
-                                               frames=stat, error=self.error), allow_nan=False)+'\n')
+                entry = dict(utc_ms=time.time_ns()//1000000, counters=row, frames=stat, error=self.error)
+                self.log.write(json.dumps(entry, allow_nan=False)+'\n')
+                if self.diag:
+                    self.diag.observe(entry)
                 self.logged += 1
             except (OSError, ValueError):
                 self.write_error = True
+        if self.diag:
+            if self.write_error:
+                self.finish('write_error')
+            elif len(self.diag.windows) >= self.diag.target:
+                self.finish('complete')
+            elif now-self.started >= self.diag.limit:
+                self.finish('timeout')
+            if self.finished:
+                self.draw({}, {})
+                return
         self.draw(row, stat)
         self.root.after(250, self.update)
 
@@ -172,6 +262,17 @@ class Monitor:
             status += '  ·  '+t[4 if stat['foreground'] else 5]
         elif row.get('pid'):
             status = t[15] if self.error else t[14] if self.args.api else t[19]
+        if self.finished:
+            self.summary(label, canvas)
+            return
+        if self.diag:
+            p = PROGRESS[self.lang]
+            left = math.ceil(self.diag.remaining(stat))
+            timeout = max(0, math.ceil(self.diag.limit-(time.monotonic()-self.started)))
+            label(16, 333, f'{p[0]} {len(self.diag.windows)}/3   {p[1]} {left} {p[2]}', FG, 12)
+            canvas.create_rectangle(16, 348, 330, 353, fill='#31414e', width=0)
+            canvas.create_rectangle(16, 348, 16+314*(30-left)/30, 353, fill=GREEN, width=0)
+            label(16, 370, f'{p[3]} {timeout} s', MUTED, 12)
         color = GREEN if stat.get('foreground') else GOLD
         canvas.create_oval(15, 14, 23, 22, fill=color, outline='')
         label(32, 18, status, color, 13, True)
@@ -208,6 +309,29 @@ class Monitor:
         label(16, 303, t[16] if self.write_error else f'{t[17]} {self.logged} {t[18]}',
               GOLD if self.write_error else GREEN, 12)
         label(330, 303, 'PID '+str(row.get('pid', '—')), MUTED, 12, anchor='e')
+
+
+    def summary(self, label, canvas):
+        p = PROGRESS[self.lang]
+        done = self.finished == 'complete' and not self.write_error
+        label(16, 20, p[9] if self.write_error else p[4 if done else 5], GREEN if done else GOLD, 16, True)
+        label(330, 18, 'EN' if self.lang == 'zh-CN' else '中文', BLUE, 13, True, 'e')
+        report = self.diag.report(self.finished)
+        label(16, 63, f"{p[0]} {report['accepted']}/3      {p[7]} {report['slow_windows']}", FG, 14)
+        label(45, 107, '帧间隔 ms' if self.lang == 'zh-CN' else 'Frame ms', MUTED)
+        label(155, 107, '1% Low', MUTED)
+        label(250, 107, 'P95 ms', MUTED)
+        for i, entry in enumerate(self.diag.windows):
+            f = entry['frames']
+            y = 143+i*39
+            label(16, y, str(i+1), MUTED)
+            for x, k in zip((50, 155, 250), ('median_ms', 'one_percent_low_fps', 'p95_ms')):
+                label(x, y, fmt(f[k]), FG, 16, True)
+        if not self.write_error:
+            label(16, 281, p[6], GREEN)
+            label(16, 307, self.report_path.name, MUTED, 11)
+            canvas.create_rectangle(16, 327, 330, 374, fill='#203954', width=0)
+            label(173, 350, p[8], BLUE, 14, True, 'center')
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 import unittest
 
-from live_monitor import Series
+from live_monitor import Diagnostic, Series
 
 
 def event(t, focus=1, chain=3):
@@ -38,3 +38,45 @@ class LiveTests(unittest.TestCase):
         result = series.stats(12.4)
         self.assertEqual(result['span_s'], 10)
         self.assertIsNone(result['displayed_fps'])
+
+
+class DiagnosticTests(unittest.TestCase):
+    def sample(self, start, **changes):
+        f = dict(chain=1, qpc_hz=1000, foreground=1, span_s=10, intervals=150,
+                 timing_mismatches=0, displayed_fps=15, over_50ms=120,
+                 begin_qpc=start, end_qpc=start+10000)
+        f.update(changes)
+        return dict(frames=f, counters=dict(pid=42, start=1, cpu=99, gpu=13))
+
+    def test_disjoint_only(self):
+        diag = Diagnostic()
+        for start in (1, 501, 1000, 10001, 10002, 20001):
+            diag.observe(self.sample(start))
+        report = diag.report('complete')
+        self.assertEqual(report['accepted'], 3)
+        self.assertEqual(report['slow_windows'], 3)
+        self.assertEqual(diag.remaining({}), 0)
+
+    def test_missing_or_background(self):
+        diag = Diagnostic()
+        for fields in (dict(foreground=0), dict(intervals=99), dict(span_s=9.7),
+                       dict(timing_mismatches=1), dict(displayed_fps=None)):
+            diag.observe(self.sample(1, **fields))
+        row = self.sample(1)
+        row['counters']['cpu'] = None
+        diag.observe(row)
+        self.assertEqual(diag.report('timeout')['accepted'], 0)
+
+    def test_new_chain(self):
+        diag = Diagnostic()
+        diag.observe(self.sample(1))
+        diag.observe(self.sample(10001, chain=2))
+        self.assertEqual(len(diag.windows), 1)
+        self.assertEqual(diag.remaining(self.sample(15001, chain=2)['frames']), 15)
+
+    def test_cpu_split(self):
+        s = Series()
+        for i in range(4):
+            s.add(dict(event(i*20+1), cpu_busy_ms=18, cpu_wait_ms=2), i/50)
+        self.assertEqual(s.stats(0.1)['cpu_wait_ms'], 2)
+        self.assertEqual(s.stats(0.1)['cpu_busy_ms'], 18)
