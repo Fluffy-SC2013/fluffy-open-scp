@@ -84,8 +84,32 @@ def sample(reader, pid):
     return result
 
 
+class LimitedReader:
+    def __init__(self, pid):
+        self.k = c.WinDLL("kernel32", use_last_error=True)
+        self.k.OpenProcess.restype = w.HANDLE
+        self.handle = self.k.OpenProcess(0x1000, False, pid)
+        if not self.handle:
+            raise c.WinError(c.get_last_error())
+        name = c.create_unicode_buffer(32768)
+        size = w.DWORD(len(name))
+        if not self.k.QueryFullProcessImageNameW(w.HANDLE(self.handle), 0, name, c.byref(size)):
+            error = c.get_last_error()
+            self.close()
+            raise c.WinError(error)
+        self.modules = [{"name": Path(name.value).name}]
+
+    def close(self):
+        self.k.CloseHandle(w.HANDLE(self.handle))
+
+
 def capture(pid, base, seconds=300, clock=time.monotonic, sleep=time.sleep, test=False):
-    reader = Reader(pid)
+    try:
+        reader = Reader(pid)
+        limited = False
+    except PermissionError:
+        reader = LimitedReader(pid)
+        limited = True
     try:
         expected = Path(sys.executable).name if test and pid == os.getpid() else "SimCity.exe"
         if not reader.modules or reader.modules[0]["name"].lower() != expected.lower():
@@ -93,7 +117,7 @@ def capture(pid, base, seconds=300, clock=time.monotonic, sleep=time.sleep, test
         directory = base / (datetime.now().strftime("%H%M%S-%f") + "-" + str(pid))
         directory.mkdir(parents=True, exist_ok=False)
         print(directory, flush=True)
-        summary = dict(pid=pid, seconds=seconds, samples=0, missed=0, tcp_errors=0,
+        summary = dict(pid=pid, limited_query=limited, seconds=seconds, samples=0, missed=0, tcp_errors=0,
                        status="interrupted", test=test,
                        layout_columns=["base", "size", "state", "type", "protection"],
                        tcp_columns=["ip_version", "state", "local_port", "remote_port"])
@@ -117,7 +141,7 @@ def capture(pid, base, seconds=300, clock=time.monotonic, sleep=time.sleep, test
                         break
                     row = dict(utc=datetime.now(timezone.utc).isoformat(), elapsed=elapsed, slot=slot)
                     row.update(sample(reader, pid))
-                    if int(elapsed) != last_layout:
+                    if not limited and int(elapsed) != last_layout:
                         last_layout = int(elapsed)
                         row["layout"] = list(memory_layout(reader))
                         row["layout_end"] = clock() - start
