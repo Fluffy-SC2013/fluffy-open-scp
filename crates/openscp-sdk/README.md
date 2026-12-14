@@ -525,7 +525,8 @@ stdout 仍为展示时间 CSV。SDK 不会自动从游戏采集数据。
 宿主可在裁剪前用 `InstanceSource::from_snapshot` 将同步初始场景与图形模型表、实例槽位关联。
 表键是图形属性的 `group << 32 | instance`，值为本次加载的模型索引，-1 表示缺失。
 只接受图形键及变换唯一匹配的实例。重合实例需由宿主提供确定的绑定给 `InstanceSource::new`。
-`InstanceSource::packet` 只发变更。宿主负责槽位复用时更新代次，检测移除、切城或丢包时重建两端。
+`InstanceSource::packet` 只发变更。宿主负责槽位复用时更新代次。同模型同绘制键的槽位可依次发送 `retire` 和 `recreate` 返回的包，
+移除时将三角形缩成点，复用时立即显示新变换。换模型、换绘制键、切城或丢包时重建两端。
 这组 API 接收已复制的字段，没有绑定游戏地址。city_gpu --verify-deltas 使用存档构造模拟模型表及槽位。
 
 每个包按以下顺序紧密排列，数值使用小端。

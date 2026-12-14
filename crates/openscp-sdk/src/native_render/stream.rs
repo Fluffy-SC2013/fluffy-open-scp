@@ -359,6 +359,7 @@ impl InstanceUpdate {
     }
 }
 struct BoundSlot {
+    active: bool,
     generation: u64,
     key: u64,
     model: ResourceId,
@@ -433,6 +434,7 @@ impl InstanceSource {
                 return Err("invalid instance binding");
             }
             let bound = BoundSlot {
+                active: true,
                 generation: id.generation,
                 key: instance.key,
                 model: instance.binding.model,
@@ -450,6 +452,52 @@ impl InstanceSource {
             slots,
         })
     }
+    /// Retire an existing draw slot without rebuilding the scene. A collapsed
+    /// affine transform yields no triangles and breaks translation blending.
+    /// Deliver the returned packet before reusing the slot.
+    pub fn retire(
+        &mut self,
+        environment: u32,
+        tick: u64,
+        id: InstanceSlot,
+    ) -> Result<Packet, &'static str> {
+        let hidden = InstanceUpdate {
+            id,
+            slot_info: 0,
+            axes: [[0.; 3]; 3],
+            translation: [0.; 3],
+            scale: 0.,
+        };
+        let packet = self.packet(environment, tick, &[hidden])?;
+        self.slots.get_mut(&(id.model_id, id.slot)).unwrap().active = false;
+        Ok(packet)
+    }
+    /// Reactivate a retired slot of the same model and resident key. The key
+    /// identifies the draw slot, not the lifetime of its current occupant.
+    /// A different mesh or key requires a new scene binding.
+    pub fn recreate(
+        &mut self,
+        environment: u32,
+        tick: u64,
+        update: InstanceUpdate,
+    ) -> Result<Packet, &'static str> {
+        let id = update.id;
+        let index = (id.model_id, id.slot);
+        let bound = self.slots.get(&index).ok_or("unknown graphics slot")?;
+        if bound.active || id.generation <= bound.generation {
+            return Err("expected a retired slot and newer generation");
+        }
+        let matrix = update.matrix()?;
+        let (key, model) = (bound.key, bound.model);
+        let mut packet = self.packet(environment, tick, &[])?;
+        packet.edits.push((key, model, matrix));
+        let bound = self.slots.get_mut(&index).unwrap();
+        bound.active = true;
+        bound.generation = id.generation;
+        bound.matrix = matrix;
+        Ok(packet)
+    }
+
     /// Validate the entire update before committing any transform or advancing time.
     pub fn packet(
         &mut self,
@@ -473,6 +521,9 @@ impl InstanceSource {
             let id = update.id;
             let index = (id.model_id, id.slot);
             let bound = self.slots.get(&index).ok_or("unknown graphics slot")?;
+            if !bound.active {
+                return Err("retired graphics slot");
+            }
             if bound.generation != id.generation {
                 return Err("instance generation changed");
             }

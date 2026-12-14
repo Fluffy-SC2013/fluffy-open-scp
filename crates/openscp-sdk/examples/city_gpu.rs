@@ -490,6 +490,31 @@ fn main() -> Result<()> {
             Receiver::new(environment, tick).apply(&mut renderer, &queue, &packet)?,
             0
         );
+        // Verify lifetime transitions through the ordinary sparse receiver.
+        assert!(source.recreate(environment, tick + 1, reused).is_err());
+        let remove = source.retire(environment, tick + 1, moved.id)?;
+        assert_eq!(smooth.apply(&mut renderer, &queue, remove, ms(601))?, 64);
+        render(&renderer)?;
+        let hidden = pixels_from_target()?;
+        assert!(source.retire(environment, tick + 1, moved.id).is_err());
+        assert!(source.packet(environment, tick + 1, &[moved]).is_err());
+        assert!(source.recreate(environment, tick + 1, moved).is_err());
+        assert!(source.recreate(environment ^ 1, tick + 1, reused).is_err());
+        let create = source.recreate(environment, tick + 2, reused)?;
+        assert_eq!(smooth.apply(&mut renderer, &queue, create, ms(650))?, 64);
+        assert_eq!(smooth.advance(&mut renderer, &queue, ms(660))?, 0);
+        assert!(source.packet(environment, tick + 2, &[moved]).is_err());
+        render(&renderer)?;
+        assert!(pixels_from_target()? == prev, "recreated slot differs");
+        let removed_pixels = hidden
+            .chunks_exact(4)
+            .zip(prev.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        println!(
+            "retired_pixels={removed_pixels} recreate_exact=true stale_generation_rejected=true"
+        );
+        idle = source.packet(environment, tick + 2, &[])?;
         // Move across the frustum and back. Compare the trimmed plan and image
         // with a full redraw to catch stale bundles in either direction.
         let mut direct = Receiver::new(environment, tick);
@@ -519,11 +544,11 @@ fn main() -> Result<()> {
             1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
         ]);
         assert_eq!(
-            smooth.apply(&mut renderer, &queue, idle.clone(), ms(601))?,
+            smooth.apply(&mut renderer, &queue, idle.clone(), ms(701))?,
             64
         );
         idle.sequence += 1;
-        assert_eq!(smooth.apply(&mut renderer, &queue, idle, ms(602))?, 0);
+        assert_eq!(smooth.apply(&mut renderer, &queue, idle, ms(702))?, 0);
         scene::fit(&view, &renderer, &queue, [1920, 1080]);
         let pose = Pose::new([0., 0., 0.], [0., 0., 0., 1.])?;
         let id = inst.key;
