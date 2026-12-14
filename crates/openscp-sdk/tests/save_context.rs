@@ -7,15 +7,19 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let root =
-            PathBuf::from(std::env::var_os("TMP").expect("TMP must be project tmp")).join(format!(
-                "save-context-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
+        // Parallel tests can observe the same clock tick on Windows. Only
+        // clean up directories created exclusively by this fixture.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let tmp = PathBuf::from(std::env::var_os("TMP").expect("TMP must be project tmp"));
+        let root = loop {
+            let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = tmp.join(format!("save-context-{}-{id}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("create fixture directory {path:?}: {e}"),
+            }
+        };
         for instance in ["retail", "offline"] {
             fs::create_dir_all(root.join(instance).join("SimCityData")).unwrap();
             fs::create_dir_all(root.join(instance).join("SimCity")).unwrap();
