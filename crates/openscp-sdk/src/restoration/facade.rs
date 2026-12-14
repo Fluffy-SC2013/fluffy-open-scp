@@ -113,6 +113,17 @@ fn size(w: usize, h: usize, params: bool, remaining: usize) -> Option<usize> {
     (n <= remaining).then_some(n)
 }
 impl Atlas {
+    #[cfg(feature = "save-visualization")]
+    pub(crate) fn with_budgets([color, normals, rooms]: [usize; 3]) -> Self {
+        Self {
+            rooms_enabled: rooms != 0,
+            room_bytes: rooms,
+            normal_bytes: normals,
+            frames_enabled: normals != 0,
+            remaining: color,
+            ..Default::default()
+        }
+    }
     fn load(&mut self, host: &Packages, id: ResourceId, slot: u8) -> Option<usize> {
         let params = slot == 0;
         let remaining = if matches!(slot, 3 | 5) {

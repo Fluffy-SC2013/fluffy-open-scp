@@ -2,7 +2,7 @@
 name = "openscp-sdk"
 description = "Host-independent Rust SDK for SimCity package and resource formats"
 edition.workspace = true
-version = "0.3.10"
+version = "0.3.11"
 license.workspace = true
 readme = "README.md"
 publish = ["crates-io"]
@@ -21,6 +21,8 @@ hdpack = ["visual"]
 visual = ["package", "rw4", "dep:sha2"]
 protocol = ["dep:sc-protocol"]
 save = ["dep:sc-save"]
+save-share = ["save-context", "sc-save/share"]
+save-visualization = ["restoration", "dep:png"]
 save-editor = ["save", "properties"]
 launch = ["dep:sc-launch"]
 save-context = ["save", "launch", "distribution", "dep:serde_json"]
@@ -36,17 +38,25 @@ sha2 = { version = "0.10", optional = true }
 sc-argscript = { path = "../sc-argscript", version = "=0.1.0", optional = true }
 openscp-extension = { path = "../openscp-extension", version = "=0.1.0", optional = true }
 openscp-extension-host = { path = "../openscp-extension-host", version = "=0.1.0", optional = true }
-scmod-install = { path = "../scmod-install", version = "=0.2.8", optional = true }
+scmod-install = { path = "../scmod-install", version = "=0.2.9", optional = true }
 sc-format = { version = "=0.12.0" }
 dbpf = { path = "../dbpf", version = "=0.12.0", optional = true }
-sc-properties = { path = "../sc-properties", version = "=0.12.0", optional = true }
+sc-properties = { path = "../sc-properties", version = "=0.12.1", optional = true }
 rw4 = { version = "=0.12.0", optional = true }
 thiserror.workspace = true
 serde_json = { version = "1", optional = true }
 scmod = { path = "../scmod", version = "=0.2.2", optional = true }
 sc-protocol = { path = "../sc-protocol", version = "=0.1.1", optional = true }
-sc-save = { version = "=0.2.0", optional = true }
+sc-save = { path = "../sc-save", version = "=0.2.1", optional = true }
 sc-launch = { path = "../sc-launch", version = "=0.1.3", optional = true }
+
+[[example]]
+name = "save_view"
+required-features = ["save-visualization"]
+
+[[example]]
+name = "share_region"
+required-features = ["save-share"]
 
 [[example]]
 name = "inspect_package"

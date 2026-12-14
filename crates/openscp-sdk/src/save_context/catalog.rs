@@ -185,6 +185,20 @@ impl Context {
     }
 }
 impl Region {
+    /// Capture this region only, after rechecking installation and selection.
+    #[cfg(feature = "save-share")]
+    pub fn share(&self) -> Result<sc_save::share::RegionArchive> {
+        self.context.validate()?;
+        if paths::checked(&self.directory)?.parent() != Some(&self.context.directory) {
+            return Err(Error::OutsideContext);
+        }
+        let archive = sc_save::share::RegionArchive::read(&self.directory)
+            .map_err(|e| Error::Install(e.to_string()))?;
+        if archive.summary().original != self.summary.original {
+            return Err(Error::SelectionChanged);
+        }
+        Ok(archive)
+    }
     pub fn directory(&self) -> &std::path::Path {
         &self.directory
     }

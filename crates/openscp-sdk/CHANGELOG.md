@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.11 — 2026-12-14
+
+- `save-visualization` adds orthographic PNG rendering, selectable layers, camera
+  controls and a reusable city scene with optional facade, normal and room data.
+- `save-share` exports an explicitly selected region as a new SCMOD save family.
+  The native 8 km requirement targets the 1.x capability and carries no binary pin.
+- Use sc-properties 0.12.1 for unit identity, sc-save 0.2.1 and scmod-install 0.2.9.
+
 ## 0.3.8 — 2026-12-11
 
 - Add instance-wide SCMOD dependency resolution, pinned archive locks, compatible

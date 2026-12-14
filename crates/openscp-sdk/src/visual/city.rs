@@ -182,19 +182,51 @@ impl City {
 
 pub struct Terrain {
     samples: Vec<u16>,
+    side: usize,
 }
 impl Terrain {
     fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        const HEADER: [u32; 5] = [0, 1024, 1024, 7, 0x200000];
-        if bytes.len() != 0x200014
+        Self::decode_side(bytes, 1024)
+    }
+    #[cfg(feature = "save-visualization")]
+    pub(crate) fn for_grid(city: &City, package: &Package, cells: usize) -> Result<Self, Error> {
+        if cells == 512 {
+            return city.terrain_8k(package);
+        }
+        if !matches!(cells, 128 | 256) {
+            return Err(Error::Terrain);
+        }
+        let id = ResourceId {
+            type_id: 0x03e421f0,
+            group: city.header.environment,
+            instance: 0x8238c400,
+        };
+        let mut list = package.entries().iter().filter(|e| e.id == id);
+        let item = list.next().ok_or(Error::Terrain)?;
+        let side = cells * 2;
+        if list.next().is_some()
+            || item.decompressed_size as usize != 20 + side * side * 2
+            || item.stored_len() > 4 << 20
+        {
+            return Err(Error::Terrain);
+        }
+        Self::decode_side(&package.read(item)?, side)
+    }
+    pub(crate) fn side(&self) -> usize {
+        self.side
+    }
+    fn decode_side(bytes: &[u8], side: usize) -> Result<Self, Error> {
+        let header: [u32; 5] = [0, side as u32, side as u32, 7, (side * side * 2) as u32];
+        if bytes.len() != 20 + side * side * 2
             || !bytes[..20]
                 .iter()
                 .copied()
-                .eq(HEADER.into_iter().flat_map(u32::to_be_bytes))
+                .eq(header.into_iter().flat_map(u32::to_be_bytes))
         {
             return Err(Error::Terrain);
         }
         Ok(Self {
+            side,
             samples: bytes[20..]
                 .as_chunks::<2>()
                 .0
@@ -206,11 +238,12 @@ impl Terrain {
     }
     /// Native Z-up, 8 m per sample. See sc-map/native_height.rs.
     pub fn vertex(&self, x: usize, y: usize) -> Option<[f32; 3]> {
-        if x >= 1024 || y >= 1024 {
+        if x >= self.side || y >= self.side {
             return None;
         }
-        let z = f32::from(self.samples[y * 1024 + x]) / 65535. * 2048. - 1024.;
-        Some([x as f32 * 8. - 4096., y as f32 * 8. - 4096., z])
+        let z = f32::from(self.samples[y * self.side + x]) / 65535. * 2048. - 1024.;
+        let half = self.side as f32 * 4.;
+        Some([x as f32 * 8. - half, y as f32 * 8. - half, z])
     }
 }
 

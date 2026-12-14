@@ -570,3 +570,32 @@ PresentMonAPI2.dll（API 3.3）。不随 SDK 分发 DLL，不启动新 ETW 会�
 均值的倒数，p95_ms 和 over_50ms 来自起始间隔。timing_mismatches 统计与该帧 CPU 时长相差超过
 0.1 ms 的间隔。核对有效区间 span_s 和样本数，启动延迟与服务批量投递可能缩短覆盖时间。
 foreground_at_poll 仅表示读取批次时的焦点。此工具无法识别城市、镜头或模拟速度，需独立记录。
+
+## Save visualization and regional SCMOD export (0.3.11)
+
+Enable `save-visualization` and/or `save-share` independently. Neither needs
+a running game or a GPU. Examples from the workspace root follow.
+
+```sh
+cargo run -p openscp-sdk --features save-visualization --example save_view -- CITY.egb MAP.package SimCityData overview.png detail.png
+cargo run -p openscp-sdk --features save-share --example share_region -- REGION_DIRECTORY NEW.scmod
+```
+
+Pass a validated `save::Save`, the matching environment's terrain package and
+ordered source packages to `save_visualization::Scene::read`. The last two
+arguments bound distinct model geometry and decoded color, normal and interior
+textures in bytes (use `[0; 3]` for geometry only). Use `scene.png(scene.overview(1536))`
+for a full map. Set camera center in metres, horizontal span, yaw and tilt in radians,
+layer visibility and output dimensions (1–4096 each) for detail views.
+The PNG uses shaded relief, path centerlines and projected mesh triangles with
+cartographic colors. The camera uses positive Y up at zero rotation. Hosts can
+use `geometry`, `atlas`, saved unit keys and `geometry.unresolved` for interactive
+views. Missing assets stay unresolved. Preview rendering does not simulate
+traffic, power or game lighting. The original 512-pixel resource API is unchanged.
+
+For a closed region returned by `save_context::Context::scan`, call `region.share()?`
+to recheck the selection and capture its family. Standalone hosts can use
+`save::share::RegionArchive::read`. Inspect metadata for personal information before
+sharing. Supply a stable unique mod ID, version, name and game requirements to
+`write`. The example uses a sample identity for local testing. Recipients need
+the matching map and mods. A capability check alone cannot verify a running game.

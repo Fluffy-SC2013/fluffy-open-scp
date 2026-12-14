@@ -103,6 +103,20 @@ fn snapshot() -> Vec<u8> {
     .collect()
 }
 
+#[cfg(feature = "save-share")]
+#[test]
+fn export_rechecks_the_selected_region_and_preserves_group_scope() {
+    let f = Fixture::new();
+    let ctx = f.context("retail", 0);
+    let region = ctx.scan(Default::default()).unwrap().regions.remove(0);
+    fs::create_dir(region.directory().join("0")).unwrap();
+    fs::write(region.directory().join("0/state_file_56_3.egb"), snapshot()).unwrap();
+    let captured = region.share().unwrap();
+    assert_eq!(captured.summary().region_id, Some(10));
+    set_creator(&f, 0, "Changed");
+    assert!(matches!(region.share(), Err(Error::SelectionChanged)));
+}
+
 fn set_creator(f: &Fixture, index: usize, name: &str) {
     let path = f
         .root

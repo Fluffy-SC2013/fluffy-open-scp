@@ -403,9 +403,19 @@ fn build(
     list: &[Package],
     budget: u32,
     detail: bool,
-    mut atlas: Option<&mut facade::Atlas>,
+    atlas: Option<&mut facade::Atlas>,
 ) -> Result<Overview, visual::city::Error> {
     let terrain = city.terrain_8k(map)?;
+    build_terrain(city, &terrain, list, budget, detail, atlas)
+}
+pub(crate) fn build_terrain(
+    city: &City,
+    terrain: &visual::city::Terrain,
+    list: &[Package],
+    budget: u32,
+    detail: bool,
+    mut atlas: Option<&mut facade::Atlas>,
+) -> Result<Overview, visual::city::Error> {
     let mut host = Packages {
         list,
         index: HashMap::new(),
@@ -486,15 +496,17 @@ fn build(
     } else {
         256
     };
-    let stride = 1024 / cells;
+    let side = terrain.side() as u32;
+    let cells = cells.min(side);
+    let stride = side / cells;
     let row = cells + 1;
     for y in 0..=cells {
         for x in 0..=cells {
             out.terrain.push(
                 terrain
                     .vertex(
-                        (x * stride).min(1023) as usize,
-                        (y * stride).min(1023) as usize,
+                        (x * stride).min(side - 1) as usize,
+                        (y * stride).min(side - 1) as usize,
                     )
                     .ok_or(visual::city::Error::Terrain)?,
             );
@@ -505,7 +517,7 @@ fn build(
             }
         }
     }
-    if detail {
+    if detail && side == 1024 {
         for batch in &out.batches {
             for instance in &batch.instances {
                 cutaway(

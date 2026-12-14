@@ -55,6 +55,8 @@ pub use sc_argscript as argscript;
 pub mod visual;
 #[cfg(feature = "restoration")]
 pub mod restoration;
+#[cfg(feature = "save-visualization")]
+pub mod save_visualization;
 #[cfg(feature = "protocol")]
 pub mod replay;
 #[cfg(feature = "hdpack")]
