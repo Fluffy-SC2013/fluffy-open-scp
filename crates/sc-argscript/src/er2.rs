@@ -313,7 +313,12 @@ impl Compiler {
                     arity(0)?;
                     options(
                         &ops,
-                        &[("if", 1, 64), ("set", 1, 64), ("clear", 1, 64)],
+                        &[
+                            ("if", 1, 64),
+                            ("ifnot", 1, 64),
+                            ("set", 1, 64),
+                            ("clear", 1, 64),
+                        ],
                         &[],
                     )?;
                     if ops.is_empty() {
