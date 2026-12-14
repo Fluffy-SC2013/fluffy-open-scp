@@ -33,6 +33,16 @@ fn ini(env: u32) -> String {
 /// the directory and member names but omitted the explicit destination pair.
 pub fn validate(m: &Manifest, cities: &[City]) -> Result<(), String> {
     let Some(ext) = m.extensions.get(EXTENSION) else {
+        // A save consumes a capability. It cannot supply a runtime or deploy game files.
+        if !m.save_families.is_empty()
+            && m.content_kinds == [scmod::manifest::ContentKind::Save]
+            && m.files.iter().all(|f| {
+                f.target == Target::SaveFamily && f.path.starts_with("payload/saves/")
+            })
+            && m.runtime.requires.iter().any(|r| r.id == EXTENSION)
+        {
+            return Ok(());
+        }
         if m.runtime.requires.iter().any(|r| r.id == EXTENSION)
             || m.files.iter().any(|f| f.path == DLL || f.path == CONFIG)
         {

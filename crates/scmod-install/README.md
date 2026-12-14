@@ -1,5 +1,14 @@
 # Shared SCMOD installer capabilities
 
+## Save-only native 8 km requirements (0.2.9)
+
+A save-only SCMOD may require `org.openscp.native-8k` without providing a runtime.
+Only save-family destinations qualify. The requirement declares installer support.
+Check the host's installed map environments against `org.openscp.save-map.native_environments`
+before playing. No DLL is installed by this path. Native map packages still require
+the full approved runtime declaration and matching file digests.
+
+
 The default policy applies to both single-archive and managed installation.
 See the [security model](../../docs/scmod-install-security-20261211.md) for enforced
 restrictions and the distinction between integrity, publisher trust and runtime

@@ -105,6 +105,21 @@ fn fixture(kind: &str, native: bool, save: bool) -> (Manifest, Sources) {
     }
     (serde_json::from_value(serde_json::json!({"format":"openscp.distribution","format_version":1,"id":"org.example.uniform","version":"1.0.0","name":{"en-US":"Uniform"},"content_kinds":[kind],"runtime":{"game":{"id":"simcity-2013","platforms":["windows-x86"],"build_ids":["test"],"required_products":["base"]}},"files":files,"save_families":families})).unwrap(),sources)
 }
+#[test]
+fn native_8k_consumer_exception_never_authorizes_runtime_or_game_payloads() {
+    use scmod_install::native_8k::{EXTENSION, validate};
+    for with_game_files in [false, true] {
+        let (mut manifest, _) = fixture("save", with_game_files, true);
+        manifest.runtime.requires.push(Dependency {
+            id: EXTENSION.into(),
+            version: ">=1.0.0 <2.0.0".into(),
+        });
+        assert_eq!(validate(&manifest, &[]).is_ok(), !with_game_files);
+        manifest.extensions.insert(EXTENSION.into(), serde_json::json!({}));
+        assert!(validate(&manifest, &[]).is_err());
+    }
+}
+
 fn archive(root: &std::path::Path, manifest: &Manifest, sources: &mut Sources) -> PathBuf {
     let path = root.join("content.scmod");
     let (output, _) = write(
