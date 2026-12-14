@@ -77,6 +77,14 @@ def capture(lib, pid, pipe, seconds, writer):
         lib.pmCloseSession(session)
 
 
+def tail_stats(ordered):
+    # Nearest-rank P99. Low FPS uses the mean duration of the slowest 1%.
+    n = len(ordered)
+    low = 1000/statistics.mean(ordered[-math.ceil(n/100):]) if n >= 100 else None
+    return dict(p99_ms=round(ordered[math.ceil(n*.99)-1], 3),
+                one_percent_low_fps=round(low, 2) if low is not None else None)
+
+
 def report(rows):
     groups = defaultdict(list)
     for row in rows:
@@ -95,7 +103,7 @@ def report(rows):
         busy = [x for x in busy if math.isfinite(x) and x >= 0]
         displayed = [float(r['displayed_ms']) for r in events]
         displayed = [x for x in displayed if math.isfinite(x) and x > 0]
-        yield dict(pid=pid, chain=chain, intervals=len(ms), span_s=round(sum(ms)/1000, 3),
+        yield dict(pid=pid, chain=chain, qpc_hz=hz, **tail_stats(sorted(ms)), intervals=len(ms), span_s=round(sum(ms)/1000, 3),
                    foreground_samples=sum(int(r['foreground_at_poll']) for r in events),
                    gpu_busy_median_ms=round(statistics.median(busy), 3) if busy else None,
                    display_samples=len(displayed),
