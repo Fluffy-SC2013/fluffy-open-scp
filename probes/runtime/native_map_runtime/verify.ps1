@@ -15,6 +15,8 @@ cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /I"$output" "$PSScriptRoot/selftest.
 if errorlevel 1 exit /b 1
 runtime-selftest.exe captured-image.bin
 if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD /DOPENSCP_MOCK_DGVOODOO "$PSScriptRoot/proxy_smoke.cpp" /Fe:mock-dgvoodoo.dll /link /DYNAMICBASE /NXCOMPAT
+if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT "$PSScriptRoot/proxy_smoke.cpp" /Fe:proxy-smoke.exe
 if errorlevel 1 exit /b 1
 proxy-smoke.exe "$output/d3d9.dll"

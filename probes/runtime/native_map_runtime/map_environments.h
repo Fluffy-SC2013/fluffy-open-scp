@@ -28,7 +28,19 @@ static uint32_t mapEnvironment(HANDLE file) {
     }
     return bootstrapFound?result:0;
 }
-static void discoverMaps(const std::wstring& directory) {
+static std::wstring normalizeSearchDir(const std::wstring& directory) {
+    wchar_t full[1024] = {};
+    const DWORD n = GetFullPathNameW(directory.c_str(), _countof(full), full, nullptr);
+    if (!n || n >= _countof(full)) return directory;
+    std::wstring resolved(full, n);
+    if (!resolved.empty() && resolved.back() != L'\\') resolved.push_back(L'\\');
+    if (resolved.size() + 84 >= MAX_PATH && resolved.rfind(L"\\\\", 0) != 0) {
+        return L"\\\\?\\" + resolved;
+    }
+    return resolved;
+}
+static void discoverMaps(const std::wstring& rawDirectory) {
+    const std::wstring directory = normalizeSearchDir(rawDirectory);
     WIN32_FIND_DATAW info={};
     HANDLE search=FindFirstFileW((directory+L"OpenSCP_*.package").c_str(),&info);
     if(search==INVALID_HANDLE_VALUE)return;
