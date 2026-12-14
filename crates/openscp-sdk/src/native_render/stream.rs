@@ -264,6 +264,186 @@ impl SmoothReceiver {
         Ok(bytes)
     }
 }
+/// Host identity before distance culling and LOD compaction. A model ID is
+/// local to the graphics game. The host must increment generation on reuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InstanceSlot {
+    pub model_id: u32,
+    pub slot: u32,
+    pub generation: u64,
+}
+
+/// Fields copied from cModelInstanceLODSet, not a binary ABI or a process pointer.
+#[derive(Clone, Copy, Debug)]
+pub struct InstanceUpdate {
+    pub id: InstanceSlot,
+    pub slot_info: u32,
+    pub axes: [[f32; 3]; 3],
+    pub translation: [f32; 3],
+    pub scale: f32,
+}
+impl InstanceUpdate {
+    // cSPTransform::ConvertToMatrix4 scales the axes but not the translation.
+    fn matrix(&self) -> Result<Mat4, &'static str> {
+        if self.slot_info & 0x8000_0000 != 0 {
+            return Err("released instance slot");
+        }
+        let mut m = [0.; 16];
+        for (column, axis) in self.axes.iter().enumerate() {
+            for (row, value) in axis.iter().enumerate() {
+                m[4 * column + row] = value * self.scale;
+            }
+        }
+        m[12..15].copy_from_slice(&self.translation);
+        m[15] = 1.;
+        if !m.iter().all(|v| v.is_finite()) {
+            return Err("invalid instance transform");
+        }
+        Ok(m)
+    }
+}
+struct BoundSlot {
+    generation: u64,
+    key: u64,
+    model: ResourceId,
+    matrix: Mat4,
+}
+
+/// Fixed scene producer. Map graphics slots to known Overview instances once.
+/// Deliver every emitted packet in order. Rebuild both ends on a scene or
+/// binding change, or on transport loss. Sparse input omits unchanged slots.
+pub struct InstanceSource {
+    environment: u32,
+    base_tick: u64,
+    tick: u64,
+    sequence: u64,
+    slots: std::collections::HashMap<(u32, u32), BoundSlot>,
+}
+impl InstanceSource {
+    /// Match a synchronized initial snapshot without treating a slot as a save key.
+    /// The graphics table contains (group << 32 | instance, model index).
+    /// Refuse coincident duplicates rather than guessing from LOD or batch order.
+    pub fn from_snapshot(
+        environment: u32,
+        base_tick: u64,
+        scene: &crate::restoration::Overview,
+        table: &[(u64, i32)],
+        initial: &[InstanceUpdate],
+    ) -> Result<Self, &'static str> {
+        use std::collections::HashMap;
+        let mut by_key = HashMap::new();
+        let mut ids = std::collections::HashSet::new();
+        for &(key, index) in table {
+            if index == -1 {
+                continue;
+            }
+            if index < 0 || by_key.insert(key, index as u32).is_some() || !ids.insert(index) {
+                return Err("invalid graphics model table");
+            }
+        }
+        let bits = |m: Mat4| m.map(|v| if v == 0. { 0 } else { v.to_bits() });
+        let mut lookup = HashMap::new();
+        for item in scene.batches.iter().flat_map(|b| &b.instances) {
+            let gfx = item.binding.graphics;
+            let key = (u64::from(gfx.group) << 32) | u64::from(gfx.instance);
+            if let Some(&index) = by_key.get(&key) {
+                lookup
+                    .entry((index, bits(item.matrix)))
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(item));
+            }
+        }
+        let mut bindings = Vec::with_capacity(initial.len());
+        for value in initial {
+            let key = (value.id.model_id, bits(value.matrix()?));
+            let item = lookup
+                .get(&key)
+                .ok_or("unmatched graphics instance")?
+                .ok_or("ambiguous graphics instance")?;
+            bindings.push((value.id, item));
+        }
+        Self::new(environment, base_tick, &bindings)
+    }
+    pub fn new(
+        environment: u32,
+        base_tick: u64,
+        bindings: &[(InstanceSlot, &crate::restoration::Instance)],
+    ) -> Result<Self, &'static str> {
+        let mut slots = std::collections::HashMap::new();
+        let mut keys = std::collections::HashSet::new();
+        for &(id, instance) in bindings {
+            if id.model_id > i32::MAX as u32 || id.slot >= 0x3fff_ffff || !keys.insert(instance.key)
+            {
+                return Err("invalid instance binding");
+            }
+            let bound = BoundSlot {
+                generation: id.generation,
+                key: instance.key,
+                model: instance.binding.model,
+                matrix: instance.matrix,
+            };
+            if slots.insert((id.model_id, id.slot), bound).is_some() {
+                return Err("duplicate graphics slot");
+            }
+        }
+        Ok(Self {
+            environment,
+            base_tick,
+            tick: base_tick,
+            sequence: 0,
+            slots,
+        })
+    }
+    /// Validate the entire update before committing any transform or advancing time.
+    pub fn packet(
+        &mut self,
+        environment: u32,
+        tick: u64,
+        updates: &[InstanceUpdate],
+    ) -> Result<Packet, &'static str> {
+        if environment != self.environment {
+            return Err("wrong scene");
+        }
+        if tick < self.tick {
+            return Err("stale tick");
+        }
+        if updates.len() > MAX_EDITS {
+            return Err("too many edits");
+        }
+        let sequence = self.sequence.checked_add(1).ok_or("sequence exhausted")?;
+        let mut staged = std::collections::HashMap::with_capacity(updates.len());
+        let mut edits = Vec::new();
+        for update in updates {
+            let id = update.id;
+            let index = (id.model_id, id.slot);
+            let bound = self.slots.get(&index).ok_or("unknown graphics slot")?;
+            if bound.generation != id.generation {
+                return Err("instance generation changed");
+            }
+            let matrix = update.matrix()?;
+            if staged.insert(index, matrix).is_some() {
+                return Err("duplicate graphics slot");
+            }
+            if bound.matrix != matrix {
+                edits.push((bound.key, bound.model, matrix));
+            }
+        }
+        for (index, matrix) in staged {
+            self.slots.get_mut(&index).unwrap().matrix = matrix;
+        }
+        self.tick = tick;
+        self.sequence = sequence;
+        Ok(Packet {
+            environment,
+            base_tick: self.base_tick,
+            sequence,
+            tick,
+            camera: None,
+            edits,
+        })
+    }
+}
+
 /// Fixed-size commands from the offline x86 recorder, not device calls.
 /// The arguments are borrowed DWORDs. Treat any resource handles as opaque IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -337,6 +517,31 @@ mod tests {
         assert!(decode_draw_span(&sha, &span[..14], 6).is_err());
         assert!(decode_draw_span(&sha, &[9, 48, 8], 6).is_err());
         assert!(decode_draw_span(&[0; 32], &span, 6).is_err());
+    }
+    #[test]
+    fn model_axes_and_translation_follow_convert_to_matrix4() {
+        let mut sample = InstanceUpdate {
+            id: InstanceSlot {
+                model_id: 7,
+                slot: 0,
+                generation: 2,
+            },
+            slot_info: 0x40000000,
+            axes: [[0., 1., 0.], [-1., 0., 0.], [0., 0., 1.]],
+            translation: [12., 13., 14.],
+            scale: 2.,
+        };
+        assert_eq!(
+            sample.matrix().unwrap(),
+            [
+                0., 2., 0., 0., -2., 0., 0., 0., 0., 0., 2., 0., 12., 13., 14., 1.
+            ]
+        );
+        sample.scale = f32::NAN;
+        assert!(sample.matrix().is_err());
+        sample.scale = 1.;
+        sample.slot_info = 0xc0000000;
+        assert!(sample.matrix().is_err());
     }
     fn sample() -> Packet {
         let m = [

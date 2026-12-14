@@ -340,21 +340,95 @@ fn main() -> Result<()> {
         renderer.set_terrain_culling(true);
         scene::fit(&view, &renderer, &queue, [1920, 1080]);
         // Synthetic clock, real GPU readback. Check sparse updates against direct draws.
-        use openscp_sdk::native_render::stream::{Packet, Receiver, SmoothReceiver};
-        let mut smooth = SmoothReceiver::new(environment, tick);
-        let mut packet = Packet {
-            environment,
-            base_tick: tick,
-            sequence: 1,
-            tick,
-            camera: None,
-            edits: vec![(inst.key, batch.model, inst.matrix)],
+        use openscp_sdk::native_render::stream::{
+            InstanceSlot, InstanceSource, InstanceUpdate, Packet, Receiver, SmoothReceiver,
         };
+        // Synthetic host slot assignments. No assumption that an EGB key is a graphics slot.
+        let mut table = Vec::new();
+        let mut graphics = std::collections::HashMap::new();
+        let mut bindings = Vec::new();
+        for item in view.batches.iter().flat_map(|b| &b.instances) {
+            let gfx = item.binding.graphics;
+            let key = (u64::from(gfx.group) << 32) | u64::from(gfx.instance);
+            let (model_id, slot) = graphics.entry(key).or_insert_with(|| {
+                let index = table.len() as u32;
+                table.push((key, index as i32));
+                (index, 0u32)
+            });
+            bindings.push((
+                InstanceSlot {
+                    model_id: *model_id,
+                    slot: *slot,
+                    generation: 1,
+                },
+                item,
+            ));
+            *slot += 1;
+        }
+        let inputs: Vec<_> = bindings
+            .iter()
+            .map(|&(id, item)| InstanceUpdate {
+                id,
+                slot_info: 0,
+                scale: 1.,
+                axes: std::array::from_fn(|i| std::array::from_fn(|j| item.matrix[4 * i + j])),
+                translation: std::array::from_fn(|i| item.matrix[12 + i]),
+            })
+            .collect();
+        // Exercise the graphics table join independent of save and batch order.
+        let reversed: Vec<_> = inputs.iter().rev().copied().collect();
+        let mut source =
+            match InstanceSource::from_snapshot(environment, tick, &view, &table, &reversed) {
+                Ok(source) => {
+                    println!(
+                        "graphics_keys={} exact_matches={}",
+                        table.len(),
+                        inputs.len()
+                    );
+                    source
+                }
+                Err("ambiguous graphics instance") => {
+                    println!("coincident instances require explicit host bindings");
+                    InstanceSource::new(environment, tick, &bindings)?
+                }
+                Err(e) => return Err(e.into()),
+            };
+        let mut smooth = SmoothReceiver::new(environment, tick);
         let ms = Duration::from_millis;
-        smooth.apply(&mut renderer, &queue, packet.clone(), ms(0))?;
-        packet.sequence += 1;
-        packet.tick += 1;
-        packet.edits[0].2[12] += 30.;
+        for chunk in inputs.chunks(openscp_sdk::native_render::stream::MAX_EDITS) {
+            let baseline = source.packet(environment, tick, chunk)?;
+            assert!(baseline.edits.is_empty());
+            smooth.apply(&mut renderer, &queue, baseline, ms(0))?;
+        }
+        let mut moved = inputs[bindings
+            .iter()
+            .position(|(_, item)| item.key == inst.key)
+            .unwrap()];
+        moved.translation[0] += 30.;
+        let mut reused = moved;
+        reused.id.generation += 1;
+        assert_eq!(
+            source.packet(environment, tick + 1, &[moved, reused]),
+            Err("instance generation changed")
+        );
+        assert!(
+            source
+                .packet(environment, tick + 1, &[moved, moved])
+                .is_err()
+        );
+        let mut wire = Vec::new();
+        source
+            .packet(environment, tick + 1, &[moved])?
+            .write(&mut wire)?;
+        let mut packet = Packet::read(&mut wire.as_slice())?.unwrap();
+        assert_eq!(packet.edits.len(), 1);
+        assert_eq!(packet.edits[0].0, inst.key);
+        assert_eq!(packet.edits[0].1, batch.model);
+        println!(
+            "source_slots={} moved=1 packet_bytes={} reuse_rejected=true",
+            bindings.len(),
+            wire.len()
+        );
         assert_eq!(
             smooth.apply(&mut renderer, &queue, packet.clone(), ms(250))?,
             0
@@ -366,9 +440,8 @@ fn main() -> Result<()> {
             smooth.apply(&mut renderer, &queue, wrong, ms(260)),
             Err("wrong scene")
         );
-        let mut idle = packet.clone();
-        idle.sequence += 1;
-        idle.edits.clear();
+        let mut idle = source.packet(environment, tick + 1, &[moved])?;
+        assert!(idle.edits.is_empty());
         assert_eq!(
             smooth.apply(&mut renderer, &queue, idle.clone(), ms(261))?,
             0
