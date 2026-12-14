@@ -2,7 +2,7 @@
 name = "sc-properties"
 description = "SimCity property-list (0x00b1b104) resource parsing, asset aggregation and locale names"
 edition.workspace = true
-version.workspace = true
+version = "0.12.1"
 license.workspace = true
 repository = "https://github.com/FluffyChi-Xing/fluffy-open-scp"
 
