@@ -35,7 +35,9 @@ $results = for ($i = 0; $i -le $Seconds; $i++) {
     foreach ($thread in $process.Threads) {
         try {
             $id = $thread.Id
-            $cpu = $thread.TotalProcessorTime.TotalMilliseconds
+            $elapsed = $thread.TotalProcessorTime
+            if ($null -eq $elapsed) { continue }
+            $cpu = $elapsed.TotalMilliseconds
         } catch { continue }
         $current[$id] = $cpu
         if ($i -and $previous.ContainsKey($id)) {
