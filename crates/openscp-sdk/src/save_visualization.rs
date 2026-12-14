@@ -92,6 +92,17 @@ impl Scene {
 
     /// Orthographic CPU rasterization. Coordinates are in metres, Z up, north at image top.
     pub fn png(&self, camera: Camera) -> Result<Vec<u8>, Error> {
+        self.render(camera, false)
+    }
+
+    /// Full CityBox plan with shaded relief, path centerlines and flat building
+    /// silhouettes. No material textures are needed. These are projected meshes,
+    /// not cadastral lot boundaries.
+    pub fn snapshot_png(&self, side: u32) -> Result<Vec<u8>, Error> {
+        self.render(self.overview(side), true)
+    }
+
+    fn render(&self, camera: Camera, plan: bool) -> Result<Vec<u8>, Error> {
         let mut frame = Frame::new(camera)?;
         if camera.terrain {
             let side = self.terrain.side();
@@ -134,7 +145,7 @@ impl Scene {
                 }
             }
         }
-        if camera.paths {
+        if camera.paths && !plan {
             for pair in self.geometry.lines.chunks_exact(2) {
                 frame.line(frame.project(pair[0]), frame.project(pair[1]))?;
             }
@@ -160,6 +171,10 @@ impl Scene {
                         let [a, b, c] = [tri[0], tri[1], tri[2]]
                             .map(|i| vertices.get(i as usize).copied().ok_or(Error::Budget));
                         let (a, b, c) = (a?, b?, c?);
+                        if plan {
+                            frame.triangle(a, b, c, FOOTPRINT)?;
+                            continue;
+                        }
                         let u = sub(b, a);
                         let v = sub(c, a);
                         let n = [
@@ -174,8 +189,19 @@ impl Scene {
                 }
             }
         }
+        if plan {
+            frame.outline();
+            // Bridges and junction models can otherwise hide the centerline.
+            frame.depth.fill(f32::NEG_INFINITY);
+            for pair in self.geometry.lines.chunks_exact(2) {
+                frame.line(frame.project(pair[0]), frame.project(pair[1]))?;
+            }
+        }
         let mut bytes = vec![];
         let mut enc = png::Encoder::new(&mut bytes, frame.w as u32, frame.h as u32);
+        if plan {
+            enc.set_compression(png::Compression::Fast);
+        }
         enc.set_color(png::ColorType::Rgb);
         enc.set_depth(png::BitDepth::Eight);
         enc.write_header()?
@@ -184,6 +210,8 @@ impl Scene {
     }
 }
 type Point = [f32; 3];
+const FOOTPRINT: [u8; 3] = [178, 199, 199];
+const EDGE: [u8; 3] = [105, 144, 155];
 fn sub(a: Point, b: Point) -> Point {
     std::array::from_fn(|i| a[i] - b[i])
 }
@@ -205,6 +233,17 @@ mod tests {
             buildings: true,
         }
     }
+    #[test]
+    fn outline_keeps_interiors_and_does_not_wrap_across_rows() {
+        let mut frame = Frame::new(camera()).unwrap();
+        frame.rgb.fill(FOOTPRINT);
+        frame.outline();
+        assert_eq!(frame.rgb[64], EDGE);
+        assert_eq!(frame.rgb[65], FOOTPRINT);
+        assert_eq!(frame.rgb[127], EDGE);
+        assert_eq!(frame.rgb[64 * 63 + 2], EDGE);
+    }
+
     #[test]
     fn camera_is_bounded_and_depth_order_is_independent_of_draw_order() {
         let mut c = camera();
@@ -235,6 +274,23 @@ struct Frame {
     remaining: usize,
 }
 impl Frame {
+    fn outline(&mut self) {
+        for i in 0..self.rgb.len() {
+            if self.rgb[i] != FOOTPRINT {
+                continue;
+            }
+            if i < self.w
+                || i + self.w >= self.rgb.len()
+                || i % self.w == 0
+                || i % self.w == self.w - 1
+                || [i - 1, i + 1, i - self.w, i + self.w]
+                    .iter()
+                    .any(|&j| !matches!(self.rgb[j], FOOTPRINT | EDGE))
+            {
+                self.rgb[i] = EDGE;
+            }
+        }
+    }
     fn new(c: Camera) -> Result<Self, Error> {
         let [w, h] = c.pixels.map(|i| i as usize);
         if !(1..=4096).contains(&w)

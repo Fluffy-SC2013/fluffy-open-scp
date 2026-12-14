@@ -590,7 +590,9 @@ layer visibility and output dimensions (1–4096 each) for detail views.
 The PNG uses shaded relief, path centerlines and projected mesh triangles with
 cartographic colors. The camera uses positive Y up at zero rotation. Hosts can
 use `geometry`, `atlas`, saved unit keys and `geometry.unresolved` for interactive
-views. Missing assets stay unresolved. Preview rendering does not simulate
+views. For a static CityBox plan, use `scene.snapshot_png(1024)?` with texture
+budgets set to `[0; 3]`. It draws shaded terrain, flat projected building
+silhouettes and path centerlines. Missing assets stay unresolved. Preview rendering does not simulate
 traffic, power or game lighting. The original 512-pixel resource API is unchanged.
 
 For a closed region returned by `save_context::Context::scan`, call `region.share()?`
