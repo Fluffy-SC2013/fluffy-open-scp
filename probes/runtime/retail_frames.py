@@ -26,7 +26,7 @@ def check(status, phase):
         raise RuntimeError(f'{phase}: PresentMon status {status}')
 
 
-def capture(lib, pid, pipe, seconds, writer):
+def capture(lib, pid, pipe, seconds, writer, stop=None):
     freq = c.c_int64()
     if not c.windll.kernel32.QueryPerformanceFrequency(c.byref(freq)) or freq.value <= 0:
         raise RuntimeError('QPC frequency unavailable')
@@ -55,7 +55,7 @@ def capture(lib, pid, pipe, seconds, writer):
         user = c.windll.user32
         user.GetForegroundWindow.restype = c.c_void_p
         deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and (stop is None or not stop.is_set()):
             count = c.c_uint(512)
             check(lib.pmConsumeFrames(query, pid, buf, c.byref(count)), 'consume')
             if count.value > 512:

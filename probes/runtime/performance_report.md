@@ -1,4 +1,22 @@
-# 进城计时与帧性能对照
+# 实时性能监测
+
+首选独立置顶窗口，无需按键、倒计时或按指定顺序切换速度。关闭窗口即停止本次采集。
+在 Windows x64、Python 3.10+（含 Tk）环境下，从本目录运行。输出必须是新文件。
+
+```powershell
+$env:TMP = $env:TEMP = (New-Item -ItemType Directory -Force "D:/rust/packages/fluffy-open-scp/tmp/perf-check-$(Get-Date -Format yyyyMMdd)").FullName
+$log = Join-Path $env:TMP "monitor-$(Get-Date -Format HHmmss).jsonl"
+python -B live_monitor.py $log
+```
+
+默认显示 Windows 计数器。启用帧统计时在命令末尾追加 `--api <可信的PresentMonAPI2.dll绝对路径>`，Intel Graphics Software 的已有服务可追加 `--pipe \\.\pipe\pm2_igs`。需要 API 3.3，不启动新服务。右上角 EN / 中文切换语言。
+
+- 自动跟踪唯一 SimCity 进程，每秒记录一条 JSON。多实例时不猜测。前后台为事件拉取时的窗口状态。进程、焦点、交换链、计时频率改变或超过两秒的中断切断帧序列。丢失数据时显示横线。
+- 显示 FPS 取最近一秒有效显示时长计算（1000 除以平均毫秒数）。曲线、P95、1% Low 使用最近最多十秒的 CPU 起帧间隔，超过 58 ms 的尖峰在图顶标色。不足 100 个间隔时不报 1% Low。日志中各秒窗口互有重叠，不可直接相加。
+- CPU 为每次采样最忙线程占一个逻辑核的比例，GPU 为该进程最忙 3D 引擎占用，专用显存按设备求和。系统计数器与帧事件独立采样。无法确认当前城市、阶段、模拟速度或 Tick 时不推断。独占全屏可能遮挡独立窗口。
+- 仅观察与记录，不改游戏文件、设置、模拟速度或存档。
+
+## 历史人工计时与离线报告（可选）
 
 只观察已由玩家启动的游戏。每次切换存档、视角、模拟速度或图形后端都另建记录。保持同一存档、分辨率、帧率上限和相机，记录实际生效的后端。不要为测量替换游戏文件或 MOD。下列 PowerShell 在本目录运行。
 
