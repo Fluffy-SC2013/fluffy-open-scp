@@ -485,14 +485,45 @@ impl Resident {
     pub(super) fn current_transform(&self, key: u64) -> Mat4 {
         self.state.matrices[self.state.slots[&key].1]
     }
-
+}
+impl CityPass {
     pub(super) fn patch(
         &mut self,
         queue: &Queue,
         p: &super::stream::Packet,
     ) -> Result<u64, &'static str> {
-        let edits = self.state.plan(p)?;
-        let matrices = &mut self.state.matrices;
+        let edits = self.resident.state.plan(p)?;
+        if edits.is_empty() {
+            return Ok(0);
+        }
+        // A bundle references the transform buffer, not a copy of its contents.
+        // Only changes in visibility can alter the trimmed draw ranges.
+        let view = self.view.get_mut().unwrap();
+        let resident = &self.resident;
+        let changed = view
+            .camera
+            .as_ref()
+            .filter(|_| !view.disabled && view.plan.is_some())
+            .is_some_and(|camera| {
+                let planes = Planes::new(camera);
+                edits.iter().any(|(index, next)| {
+                    // Draws occupy contiguous, ordered ranges starting with terrain at zero.
+                    let draw = resident
+                        .draws
+                        .partition_point(|d| d.range.end as usize <= *index);
+                    resident.draws[draw].mesh.bounds.is_some_and(|b| {
+                        planes.visible(b, &resident.state.matrices[*index])
+                            != planes.visible(b, next)
+                    })
+                })
+            });
+        if changed {
+            self.invalidate();
+        } else {
+            self.revision
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let matrices = &mut self.resident.state.matrices;
         let mut start = 0;
         while start < edits.len() {
             let first = edits[start].0;
@@ -503,7 +534,7 @@ impl Resident {
                 end += 1;
             }
             queue.write_buffer(
-                &self.transforms,
+                &self.resident.transforms,
                 first as u64 * 64,
                 bytemuck::cast_slice(&matrices[first..end]),
             );

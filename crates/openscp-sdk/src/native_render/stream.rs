@@ -144,10 +144,7 @@ impl Receiver {
         p: &Packet,
     ) -> Result<u64, &'static str> {
         self.check(p)?;
-        let mut bytes = city.resident.patch(queue, p)?;
-        if bytes != 0 {
-            city.invalidate();
-        }
+        let mut bytes = city.patch(queue, p)?;
         if let Some(m) = p.camera.filter(|m| Some(*m) != self.camera) {
             city.set_camera(queue, &m);
             self.camera = Some(m);
@@ -260,10 +257,7 @@ impl SmoothReceiver {
                 matrix[12 + i] = if done { b[i] } else { a[i] + (b[i] - a[i]) * t };
             }
         }
-        let bytes = city.resident.patch(queue, &m.sample)?;
-        if bytes != 0 {
-            city.invalidate();
-        }
+        let bytes = city.patch(queue, &m.sample)?;
         if done {
             self.motion = None;
         }

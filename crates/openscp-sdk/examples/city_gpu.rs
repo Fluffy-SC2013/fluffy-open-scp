@@ -390,6 +390,24 @@ fn main() -> Result<()> {
             Receiver::new(environment, tick).apply(&mut renderer, &queue, &packet)?,
             0
         );
+        // Move across the frustum and back. Compare the trimmed plan and image
+        // with a full redraw to catch stale bundles in either direction.
+        let mut direct = Receiver::new(environment, tick);
+        for offset in [100_000., 0.] {
+            packet.sequence += 1;
+            packet.edits[0].2[12] = inst.matrix[12] + offset;
+            direct.apply(&mut renderer, &queue, &packet)?;
+            render(&renderer)?;
+            let trimmed = pixels_from_target()?;
+            renderer.set_culling(false);
+            render(&renderer)?;
+            assert!(
+                trimmed == pixels_from_target()?,
+                "visibility change left stale commands"
+            );
+            renderer.set_culling(true);
+            render(&renderer)?;
+        }
         renderer.update(&device, &queue, &view)?;
         render(&renderer)?;
         assert!(pixels_from_target()? == pixels);
