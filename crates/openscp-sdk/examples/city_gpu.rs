@@ -28,6 +28,10 @@ fn read(device: &Device, buffer: &Buffer) -> Result<Vec<u8>> {
 }
 fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let fxaa = args.last().is_some_and(|x| x == "--fxaa");
+    if fxaa {
+        args.pop();
+    }
     let replay = args.last().is_some_and(|x| x == "--replay");
     if replay {
         args.pop();
@@ -38,7 +42,7 @@ fn main() -> Result<()> {
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas] [--replay]"
+            "city_gpu dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas] [--replay] [--fxaa]"
                 .into(),
         );
     };
@@ -112,7 +116,7 @@ fn main() -> Result<()> {
     };
     let color = target(
         format,
-        TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC | TextureUsages::TEXTURE_BINDING,
     );
     let depth = target(
         TextureFormat::Depth32Float,
@@ -210,7 +214,7 @@ fn main() -> Result<()> {
         1920 * 1080 * 4,
         BufferUsages::COPY_DST | BufferUsages::MAP_READ,
     );
-    let pixels_from_target = || -> Result<Vec<u8>> {
+    let read_color = |color: &Texture| -> Result<Vec<u8>> {
         let mut enc = device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
             color.as_image_copy(),
@@ -227,7 +231,30 @@ fn main() -> Result<()> {
         queue.submit([enc.finish()]);
         read(&device, &image)
     };
+    let pixels_from_target = || read_color(&color);
     let pixels = pixels_from_target()?;
+    let mut filtered_output = None;
+    if verify || fxaa {
+        let output = target(
+            format,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        );
+        let filter = openscp_sdk::native_render::presentation::Fxaa::new(&device, &cv, format);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        filter.encode(&mut encoder, &output.create_view(&Default::default()));
+        queue.submit([encoder.finish()]);
+        let filtered = read_color(&output)?;
+        let mut changed = 0;
+        for (a, b) in pixels.chunks_exact(4).zip(filtered.chunks_exact(4)) {
+            assert_eq!(a[3], b[3]);
+            changed += usize::from(a != b);
+        }
+        assert!(changed < pixels.len() / 4);
+        if fxaa {
+            filtered_output = Some(filtered);
+        }
+        println!("fxaa_changed_pixels={changed} alpha_exact=true");
+    }
     if replay {
         renderer.set_command_replay(None);
         render(&renderer)?;
@@ -442,7 +469,7 @@ fn main() -> Result<()> {
     let mut png = png::Encoder::new(File::create_new(out)?, 1920, 1080);
     png.set_color(png::ColorType::Rgba);
     let mut writer = png.write_header()?;
-    writer.write_image_data(&pixels)?;
+    writer.write_image_data(filtered_output.as_deref().unwrap_or(&pixels))?;
     writer.finish()?;
     Ok(())
 }

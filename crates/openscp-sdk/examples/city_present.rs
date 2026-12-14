@@ -57,6 +57,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
     }
+    let fxaa = args.last().is_some_and(|s| s == "--fxaa");
+    if fxaa {
+        args.pop();
+    }
     let replay = args.last().is_some_and(|s| s == "--replay");
     if replay {
         args.pop();
@@ -76,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream [--smooth]] [--replay]".into(),
+            "city_present dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream [--smooth]] [--replay] [--fxaa]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -121,7 +125,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("software adapter".into());
     }
     let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))?;
-    let make = |surface| Presenter::new(surface, &adapter).map_err(|e| format!("{e:?}"));
+    let make = |surface| {
+        Presenter::new(surface, &adapter)
+            .map(|mut p| {
+                p.set_fxaa(fxaa);
+                p
+            })
+            .map_err(|e| format!("{e:?}"))
+    };
     let mut presenter = make(surface)?;
     let mut city = CityPass::upload(&device, presenter.format(), &view)?;
     city.set_command_replay(replay.then_some(&device));
@@ -163,7 +174,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut next = start;
     let mut size = [0; 2];
     let mut lost = 0;
-    let mut shown = 0;
+    let mut shown = 0u64;
+    let mut geometry = 0u64;
+    let mut interpolated = 0u64;
+    let mut pending_motion = false;
+    let mut rates = (start, 0u64, 0u64);
     let mut segment = 0;
     let mut step = 0;
     let mut suspended = false;
@@ -254,7 +269,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if smooth {
-            written += motion.advance(&mut city, &queue, now)?;
+            let bytes = motion.advance(&mut city, &queue, now)?;
+            pending_motion |= bytes != 0;
+            written += bytes;
         }
         if change {
             segment += 1;
@@ -264,9 +281,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             size = client;
         }
+        let before = presenter.geometry_frames();
         match presenter.render(&device, &queue, &city, size, &snapshot) {
             Ok(Frame::Presented(t)) => {
                 shown += 1;
+                let drew = presenter.geometry_frames() != before;
+                geometry += u64::from(drew);
+                interpolated += u64::from(drew && pending_motion);
+                pending_motion = false;
+                let elapsed = rates.0.elapsed().as_secs_f64();
+                if elapsed >= 0.5 {
+                    window.rates(
+                        (geometry - rates.1) as f64 / elapsed,
+                        (shown - rates.2) as f64 / elapsed,
+                        fxaa,
+                    );
+                    rates = (Instant::now(), geometry, shown);
+                }
                 resized |= step == 1 && t.reconfigured;
                 resumed |= step == 3 && suspended && t.reconfigured;
                 println!(
@@ -306,6 +337,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(e) => return Err(format!("{e:?}").into()),
         }
     }
+    eprintln!(
+        "geometry={geometry} motion_draws={interpolated} cached={} fxaa={fxaa}",
+        shown - geometry
+    );
     eprintln!("presented={shown} surface_losses={lost} segments={segment}");
     if stream {
         eprintln!("accepted={accepted} rejected={rejected} gpu_bytes={written} tick={tick}");

@@ -461,6 +461,12 @@ cargo run --locked -p openscp-sdk --features native-render --example city_presen
 cargo run --locked -p openscp-sdk --features native-render --example city_present -- vulkan CITY.egb MAP.package SimCityData 5 --exercise
 ```
 
+在 city_present 或 city_gpu 命令末尾追加 `--fxaa`，启用空间抗锯齿。city_gpu 输出滤波后的 PNG，
+计时只含原有几何路径。窗口缓存滤波前的场景颜色，每次展示仍执行全屏滤波。镜头、变换、
+几何或窗口配置变化时重新绘制。窗口标题的 3D FPS 包括插值重绘，Present/s 统计提交次数。
+汇总中 geometry 与 cached 之和等于 presented，motion_draws 是 geometry 中含插值写入的次数。
+这些数字不能代替模拟频率、物理屏幕刷新率或不同画面的数量。
+
 示例在独立窗口呈现静态几何 1 至 120 秒。可选 --exercise 需要至少 5 秒，依次缩放、
 最小化和恢复测试窗口，检查三次状态变化。显示路径约每 500 ms 更新，短暂变化可能漏采。
 标准错误输出存档标识、渲染设备及分段信息，标准输出是每次 Present 返回后的 CSV。

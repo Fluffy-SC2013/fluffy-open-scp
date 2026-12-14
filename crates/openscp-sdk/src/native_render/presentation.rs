@@ -55,6 +55,82 @@ impl Route {
     }
 }
 
+/// Filter a single-sample sRGB city color target before compositing UI.
+/// Recreate the binding when the input view changes.
+pub struct Fxaa {
+    pipeline: RenderPipeline,
+    group: BindGroup,
+}
+impl Fxaa {
+    pub fn new(device: &Device, input: &TextureView, format: TextureFormat) -> Self {
+        let module = device.create_shader_module(include_wgsl!("fxaa.wgsl"));
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("OpenSCP FXAA"),
+            layout: None,
+            vertex: VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            primitive: Default::default(),
+            multisample: Default::default(),
+            depth_stencil: None,
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let group = device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(input),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        Self { pipeline, group }
+    }
+    /// Output must be distinct from the input with matching dimensions.
+    pub fn encode(&self, encoder: &mut CommandEncoder, output: &TextureView) {
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: output,
+                resolve_target: None,
+                depth_slice: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Color::BLACK),
+                    store: StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+struct FilteredScene {
+    color: TextureView,
+    filter: Fxaa,
+    // Retain the camera handle to distinguish replacement cities with equal revisions.
+    source: Option<(Buffer, u64)>,
+}
 /// FIFO uses the window system's cadence. No global FPS cap, extra sleep
 /// or rate inferred from the first adapter. Resize and route changes rebuild
 /// only the presentation targets, keeping the uploaded scene intact.
@@ -63,6 +139,9 @@ pub struct Presenter<'a> {
     config: SurfaceConfiguration,
     route: Route,
     depth: Option<TextureView>,
+    fxaa: bool,
+    scene: Option<FilteredScene>,
+    draws: u64,
 }
 impl<'a> Presenter<'a> {
     pub fn new(surface: Surface<'a>, adapter: &Adapter) -> Result<Self, Failure> {
@@ -83,7 +162,22 @@ impl<'a> Presenter<'a> {
             config,
             route: Route::default(),
             depth: None,
+            fxaa: false,
+            scene: None,
+            draws: 0,
         })
+    }
+    /// Enables cached scene color and a separate edge filter. Off by default.
+    pub fn set_fxaa(&mut self, enabled: bool) {
+        if self.fxaa != enabled {
+            self.fxaa = enabled;
+            self.scene = None;
+            self.route.configured = None;
+        }
+    }
+    /// Number of geometry submissions, excluding presentations of cached color.
+    pub fn geometry_frames(&self) -> u64 {
+        self.draws
     }
     pub fn format(&self) -> TextureFormat {
         self.config.format
@@ -129,6 +223,31 @@ impl<'a> Presenter<'a> {
                         })
                         .create_view(&Default::default()),
                 );
+                self.scene = self.fxaa.then(|| {
+                    let color = device
+                        .create_texture(&TextureDescriptor {
+                            label: Some("OpenSCP scene color"),
+                            size: Extent3d {
+                                width: size[0],
+                                height: size[1],
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: TextureDimension::D2,
+                            format: self.config.format,
+                            usage: TextureUsages::RENDER_ATTACHMENT
+                                | TextureUsages::TEXTURE_BINDING,
+                            view_formats: &[],
+                        })
+                        .create_view(&Default::default());
+                    let filter = Fxaa::new(device, &color, self.config.format);
+                    FilteredScene {
+                        color,
+                        filter,
+                        source: None,
+                    }
+                });
                 self.route.configured = Some((size, snapshot.clone()));
             }
             Action::Draw => {}
@@ -153,10 +272,16 @@ impl<'a> Presenter<'a> {
         let acquired = Instant::now();
         let color = image.texture.create_view(&Default::default());
         let mut encoder = device.create_command_encoder(&Default::default());
-        {
+        let revision = city.revision.load(std::sync::atomic::Ordering::Relaxed);
+        let redraw = self
+            .scene
+            .as_ref()
+            .and_then(|s| s.source.as_ref())
+            .is_none_or(|(camera, r)| *r != revision || *camera != city.camera);
+        if redraw {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &color,
+                    view: self.scene.as_ref().map_or(&color, |s| &s.color),
                     resolve_target: None,
                     depth_slice: None,
                     ops: Operations {
@@ -176,7 +301,14 @@ impl<'a> Presenter<'a> {
             });
             city.draw(&mut pass);
         }
+        if let Some(scene) = &mut self.scene {
+            scene.filter.encode(&mut encoder, &color);
+            if redraw {
+                scene.source = Some((city.camera.clone(), revision));
+            }
+        }
         queue.submit([encoder.finish()]);
+        self.draws += u64::from(redraw);
         let submitted = Instant::now();
         image.present();
         Ok(Frame::Presented(Timing {

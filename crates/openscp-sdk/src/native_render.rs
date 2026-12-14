@@ -11,6 +11,7 @@ use wgpu::{util::DeviceExt, *};
 
 /// One draw per distinct mesh batch plus the terrain. Reuse across frames.
 pub struct CityPass {
+    revision: std::sync::atomic::AtomicU64,
     replay: Option<Device>,
     format: TextureFormat,
     pipeline: RenderPipeline,
@@ -66,6 +67,7 @@ impl CityPass {
             }],
         });
         Ok(Self {
+            revision: Default::default(),
             replay: None,
             format,
             pipeline,
@@ -79,6 +81,8 @@ impl CityPass {
     pub fn set_camera(&self, queue: &Queue, matrix: &[f32; 16]) {
         let mut view = self.view.lock().unwrap();
         if view.camera != Some(*matrix) {
+            self.revision
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             view.camera = Some(*matrix);
             view.plan = None;
             view.bundle = None;
@@ -86,6 +90,8 @@ impl CityPass {
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(matrix));
     }
     fn invalidate(&mut self) {
+        self.revision
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let view = self.view.get_mut().unwrap();
         view.plan = None;
         view.bundle = None;

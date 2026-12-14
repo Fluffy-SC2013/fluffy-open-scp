@@ -38,7 +38,7 @@ impl Window {
             let hwnd = CreateWindowExW(
                 0,
                 name,
-                w!("OpenSCP · 8K"),
+                w!("OpenSCP"),
                 WS_OVERLAPPEDWINDOW,
                 40,
                 40,
@@ -53,6 +53,18 @@ impl Window {
                 return Err(io::Error::last_os_error());
             }
             Ok(Self(hwnd))
+        }
+    }
+    pub fn rates(&self, geometry: f64, presents: f64, fxaa: bool) {
+        let filter = if fxaa { " · FXAA" } else { "" };
+        let title: Vec<u16> =
+            format!("OpenSCP{filter} · 3D {geometry:.1} FPS · Present {presents:.1}/s")
+                .encode_utf16()
+                .chain([0])
+                .collect();
+        // SAFETY: the window is owned here and the terminated buffer lives through the call.
+        unsafe {
+            SetWindowTextW(self.0, title.as_ptr());
         }
     }
     pub fn handle(&self) -> HWND {
