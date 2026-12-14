@@ -477,6 +477,15 @@ impl State {
     }
 }
 impl Resident {
+    pub(super) fn validate_packet(&self, p: &super::stream::Packet) -> Result<(), &'static str> {
+        self.state.plan(p).map(drop)
+    }
+
+    // Only after validation against this resident scene.
+    pub(super) fn current_transform(&self, key: u64) -> Mat4 {
+        self.state.matrices[self.state.slots[&key].1]
+    }
+
     pub(super) fn patch(
         &mut self,
         queue: &Queue,

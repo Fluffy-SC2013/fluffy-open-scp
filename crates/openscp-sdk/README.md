@@ -511,6 +511,11 @@ cargo run --locked -p openscp-sdk --features native-render --example city_presen
 直接使用，每帧发送完需 flush。独立窗口在 stderr 输出环境、基准 tick 和首个实例绑定示例，
 stdout 仍为展示时间 CSV。SDK 不会自动从游戏采集数据。
 
+可选 `--stream --smooth` 使用 `SmoothReceiver`，按相邻包到达间隔延后显示平移，最多 250 ms。
+只处理序号和 tick 各加一、基底不变、位移不超过 32 个世界单位的变换。提前收到下个更新时先完成旧目标。
+同 tick 的空包不会打断运动，镜头直接更新。停止输入后停在最后目标，不预测未来位置。
+追加 `--replay` 可复用静止画面的绘制命令。切换场景时重建接收器。默认仍直接应用包。
+
 每个包按以下顺序紧密排列，数值使用小端。
 
 - ASCII SCP1、环境 u32、初始存档 tick u64、严格递增序号 u64、当前模拟 tick u64、

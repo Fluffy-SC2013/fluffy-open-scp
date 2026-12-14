@@ -158,6 +158,118 @@ impl Receiver {
         Ok(bytes)
     }
 }
+use std::time::Duration;
+
+/// One fixed scene, one display clock. Discard with the scene.
+/// Interpolates translations only. Never extrapolates or delays camera updates.
+pub struct SmoothReceiver {
+    inner: Receiver,
+    last: Option<Duration>,
+    motion: Option<Motion>,
+}
+struct Motion {
+    start: Duration,
+    span: Duration,
+    sample: Packet,
+    endpoints: Vec<([f32; 3], [f32; 3])>,
+}
+fn translation(m: Mat4) -> [f32; 3] {
+    [m[12], m[13], m[14]]
+}
+fn blendable(a: Mat4, b: Mat4) -> bool {
+    a[..12] == b[..12]
+        && a != b
+        && (12..15).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>() <= 32. * 32.
+}
+impl SmoothReceiver {
+    pub fn new(environment: u32, base_tick: u64) -> Self {
+        Self {
+            inner: Receiver::new(environment, base_tick),
+            last: None,
+            motion: None,
+        }
+    }
+    pub fn has_camera(&self) -> bool {
+        self.inner.has_camera()
+    }
+
+    /// Accept an ordered packet. Use the same monotonic clock for advance.
+    pub fn apply(
+        &mut self,
+        city: &mut super::CityPass,
+        queue: &wgpu::Queue,
+        mut p: Packet,
+        now: Duration,
+    ) -> Result<u64, &'static str> {
+        self.inner.check(&p)?;
+        if self.last.is_some() && p.edits.is_empty() && p.tick == self.inner.tick {
+            return self.inner.apply(city, queue, &p);
+        }
+        // Reject bad packets before completing even a single old edit.
+        city.resident.validate_packet(&p)?;
+        let bytes = self.advance(city, queue, Duration::MAX)?;
+        let span = self.last.and_then(|t| now.checked_sub(t)).filter(|dt| {
+            !dt.is_zero()
+                && *dt <= Duration::from_millis(250)
+                && self.inner.sequence.and_then(|s| s.checked_add(1)) == Some(p.sequence)
+                && self.inner.tick.checked_add(1) == Some(p.tick)
+        });
+        self.last = Some(now);
+        let Some(span) = span else {
+            return Ok(bytes + self.inner.apply(city, queue, &p)?);
+        };
+        let mut endpoints = Vec::new();
+        let mut moving = Vec::new();
+        p.edits.retain(|&(key, model, target)| {
+            let from = city.resident.current_transform(key);
+            if !blendable(from, target) {
+                return true;
+            }
+            endpoints.push((translation(from), translation(target)));
+            moving.push((key, model, from));
+            false
+        });
+        let bytes = bytes + self.inner.apply(city, queue, &p)?;
+        if !moving.is_empty() {
+            p.edits = moving;
+            p.camera = None;
+            self.motion = Some(Motion {
+                start: now,
+                span,
+                sample: p,
+                endpoints,
+            });
+        }
+        Ok(bytes)
+    }
+    /// Sample before drawing, including frames without a new packet.
+    pub fn advance(
+        &mut self,
+        city: &mut super::CityPass,
+        queue: &wgpu::Queue,
+        now: Duration,
+    ) -> Result<u64, &'static str> {
+        let Some(m) = &mut self.motion else {
+            return Ok(0);
+        };
+        let elapsed = now.saturating_sub(m.start);
+        let done = elapsed >= m.span;
+        let t = elapsed.as_secs_f32() / m.span.as_secs_f32();
+        for ((_, _, matrix), &(a, b)) in m.sample.edits.iter_mut().zip(&m.endpoints) {
+            for i in 0..3 {
+                matrix[12 + i] = if done { b[i] } else { a[i] + (b[i] - a[i]) * t };
+            }
+        }
+        let bytes = city.resident.patch(queue, &m.sample)?;
+        if bytes != 0 {
+            city.invalidate();
+        }
+        if done {
+            self.motion = None;
+        }
+        Ok(bytes)
+    }
+}
 /// Fixed-size commands from the offline x86 recorder, not device calls.
 /// The arguments are borrowed DWORDs. Treat any resource handles as opaque IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

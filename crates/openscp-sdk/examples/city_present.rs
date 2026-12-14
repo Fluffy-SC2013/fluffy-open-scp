@@ -61,15 +61,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if replay {
         args.pop();
     }
+    let smooth = args.last().is_some_and(|s| s == "--smooth");
+    if smooth {
+        args.pop();
+    }
     let exercise = args.last().is_some_and(|s| s == "--exercise");
     let follow = args.last().is_some_and(|s| s == "--follow");
     let stream = args.last().is_some_and(|s| s == "--stream");
+    if smooth && !stream {
+        return Err("--smooth requires --stream".into());
+    }
     if exercise || follow || stream {
         args.pop();
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream] [--replay]".into(),
+            "city_present dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream [--smooth]] [--replay]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -118,7 +125,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut presenter = make(surface)?;
     let mut city = CityPass::upload(&device, presenter.format(), &view)?;
     city.set_command_replay(replay.then_some(&device));
-    use openscp_sdk::native_render::stream::{Packet, Receiver};
+    use openscp_sdk::native_render::stream::{Packet, Receiver, SmoothReceiver};
+    let mut motion = SmoothReceiver::new(env, tick);
     let mut receiver = Receiver::new(env, tick);
     let mut accepted = 0u64;
     let mut rejected = 0u64;
@@ -215,32 +223,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        let now = start.elapsed();
         if let Some(rx) = &input {
             use std::sync::mpsc::TryRecvError;
             match rx.try_recv() {
-                Ok(Ok(Some(p))) => match receiver.apply(&mut city, &queue, &p) {
-                    Ok(bytes) => {
-                        tick = p.tick;
-                        accepted += 1;
-                        written += bytes;
-                    }
-                    Err(e) => {
-                        rejected += 1;
-                        if rejected <= 5 {
-                            eprintln!("rejected seq={} {e}", p.sequence)
+                Ok(Ok(Some(p))) => {
+                    let (seq, new_tick) = (p.sequence, p.tick);
+                    match if smooth {
+                        motion.apply(&mut city, &queue, p, now)
+                    } else {
+                        receiver.apply(&mut city, &queue, &p)
+                    } {
+                        Ok(bytes) => {
+                            tick = new_tick;
+                            accepted += 1;
+                            written += bytes;
+                        }
+                        Err(e) => {
+                            rejected += 1;
+                            if rejected <= 5 {
+                                eprintln!("rejected seq={seq} {e}")
+                            }
                         }
                     }
-                },
+                }
                 Ok(Ok(None)) => input = None,
                 Ok(Err(e)) => return Err(e.into()),
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => return Err("stream worker stopped".into()),
             }
         }
+        if smooth {
+            written += motion.advance(&mut city, &queue, now)?;
+        }
         if change {
             segment += 1;
             eprintln!("segment={segment} size={client:?} route={snapshot:?}");
-            if (client != size || replaced) && !receiver.has_camera() {
+            if (client != size || replaced) && !receiver.has_camera() && !motion.has_camera() {
                 scene::fit(&view, &city, &queue, client);
             }
             size = client;

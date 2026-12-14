@@ -312,6 +312,74 @@ fn main() -> Result<()> {
         renderer.set_culling(true);
         renderer.set_terrain_culling(true);
         scene::fit(&view, &renderer, &queue, [1920, 1080]);
+        // Synthetic clock, real GPU readback. Check sparse updates against direct draws.
+        use openscp_sdk::native_render::stream::{Packet, Receiver, SmoothReceiver};
+        let mut smooth = SmoothReceiver::new(environment, tick);
+        let mut packet = Packet {
+            environment,
+            base_tick: tick,
+            sequence: 1,
+            tick,
+            camera: None,
+            edits: vec![(inst.key, batch.model, inst.matrix)],
+        };
+        let ms = Duration::from_millis;
+        smooth.apply(&mut renderer, &queue, packet.clone(), ms(0))?;
+        packet.sequence += 1;
+        packet.tick += 1;
+        packet.edits[0].2[12] += 30.;
+        assert_eq!(
+            smooth.apply(&mut renderer, &queue, packet.clone(), ms(250))?,
+            0
+        );
+        let mut wrong = packet.clone();
+        wrong.environment ^= 1;
+        wrong.sequence += 1;
+        assert_eq!(
+            smooth.apply(&mut renderer, &queue, wrong, ms(260)),
+            Err("wrong scene")
+        );
+        let mut idle = packet.clone();
+        idle.sequence += 1;
+        idle.edits.clear();
+        assert_eq!(
+            smooth.apply(&mut renderer, &queue, idle.clone(), ms(261))?,
+            0
+        );
+        let mut prev = pixels.clone();
+        let mut changes = 0;
+        for i in 1..=15 {
+            assert_eq!(
+                smooth.advance(&mut renderer, &queue, ms(250 + i * 250 / 15))?,
+                64
+            );
+            render(&renderer)?;
+            let next = pixels_from_target()?;
+            changes += usize::from(next != prev);
+            prev = next;
+        }
+        assert_eq!(smooth.advance(&mut renderer, &queue, ms(600))?, 0);
+        assert_eq!(
+            Receiver::new(environment, tick).apply(&mut renderer, &queue, &packet)?,
+            0
+        );
+        renderer.update(&device, &queue, &view)?;
+        render(&renderer)?;
+        assert!(pixels_from_target()? == pixels);
+        println!(
+            "smooth_samples=15 visible_transitions={changes} endpoint_exact=true wrong_scene_rejected=true"
+        );
+        idle.sequence += 1;
+        idle.camera = Some([
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ]);
+        assert_eq!(
+            smooth.apply(&mut renderer, &queue, idle.clone(), ms(601))?,
+            64
+        );
+        idle.sequence += 1;
+        assert_eq!(smooth.apply(&mut renderer, &queue, idle, ms(602))?, 0);
+        scene::fit(&view, &renderer, &queue, [1920, 1080]);
         let pose = Pose::new([0., 0., 0.], [0., 0., 0., 1.])?;
         let id = inst.key;
         let world = World::new(
