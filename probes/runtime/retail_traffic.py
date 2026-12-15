@@ -126,3 +126,57 @@ class Traffic:
         self.previous = current
         self.last_tick = tick
         return result
+
+def entry_catalog(reader, scripts):
+    """GB::cEcoGameScripts::TransportEntryFromIndex, four 0xD4 entries per block.
+
+    Identify the one matching deque near the verified path map, then require
+    the parallel ID-to-indices map to agree with every mID. No saved addresses.
+    """
+    stride = 0xD4
+    start = scripts + 0x180
+    raw = reader.read(start, 0x130)
+    matches = []
+    for off in range(0, len(raw)-31, 4):
+        cur, begin, end, first, tail, last, limit, final = struct.unpack_from('<8I', raw, off)
+        if (end-begin != 4*stride or limit-last != 4*stride
+                or not (65536 <= begin <= cur < end and 65536 <= last <= tail < limit)
+                or not 65536 <= first <= final <= first+4096
+                or (cur-begin) % stride or (tail-last) % stride or (final-first) % 4):
+            continue
+        count = final-first + (tail-last)//stride - (cur-begin)//stride
+        if not 1 <= count <= 4096:
+            continue
+        blocks = [v for v, in struct.iter_unpack('<I', reader.read(first,final-first+4))]
+        require((blocks[0],blocks[-1]) == (begin,last), 'transport_blocks')
+        entries = []
+        for index in range(count):
+            block, row = divmod(index+(cur-begin)//stride, 4)
+            _, prop, ident = struct.unpack('<III', reader.read(blocks[block]+row*stride,12))
+            entries.append((ident,prop))
+        matches.append(entries)
+    require(len(matches)==1, 'transport_deque_count:'+str(len(matches)))
+    entries = matches[0]
+    # The vector map's allocator layout varies by build. Verify the actual
+    # pairs against the decoded deque rather than trusting a fixed offset.
+    expected = {(ident,i) for i,(ident,_) in enumerate(entries)}
+    verified = False
+    for off in range(0,len(raw)-11,4):
+        a,b,cap = struct.unpack_from('<III',raw,off)
+        if 65536 <= a < b <= cap and b-a == 8*len(entries):
+            if set(struct.iter_unpack('<II',reader.read(a,b-a))) == expected:
+                verified = True
+                break
+    result = []
+    for ident, prop in entries:
+        key = None
+        if prop >= 65536:
+            data = reader.read(prop,64)
+            keys = [(i,g) for i,t,g in (struct.unpack_from('<III',data,n) for n in range(0,53,4))
+                    if t == 0x00B1B104 and g & 0xffff == 0xC600]
+            if len(keys)==1:
+                key = list(keys[0])
+        result.append(dict(id=ident, graphics=key))
+    require(reader.read(start,len(raw)) == raw, 'transport_scripts_changed')
+    require(verified, 'transport_identity_unconfirmed')
+    return dict(entries=result, index_verified=True)

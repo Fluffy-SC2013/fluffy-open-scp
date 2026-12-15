@@ -13,7 +13,7 @@ from map_resource_watch import Reader, TICK_OFFSET, assert_city, discover_game, 
 from retail_tick_sample import GAME, RETAIL
 import retail_scene
 from retail_graphics import Observations
-from retail_traffic import Traffic
+from retail_traffic import Traffic, entry_catalog
 
 STRIDE = 0x380
 MAX_ROWS = 128
@@ -135,6 +135,17 @@ def capture(reader, scene, seconds, output, pipe=False, *, retry=False, graphics
         raise ValueError('unsupported retail build')
     city = locate(reader, module['base'], output.with_suffix('.stop'), 3 if retry else 1,
                   saved=(module, scene))
+    if graphics:
+        try:
+            catalog = entry_catalog(reader, city.signature[-1])
+        except (ValueError, OSError) as exc:
+            print(f'transport_catalog_unavailable={exc}', file=sys.stderr, flush=True)
+        else:
+            city.check(reader, scene['environment'])
+            catalog.update(environment=scene['environment'], base_tick=scene['tick'])
+            with output.with_suffix('.entries.json').open('x', encoding='utf8') as f:
+                json.dump(catalog, f)
+            print(f'transport_catalog={len(catalog["entries"])}', file=sys.stderr, flush=True)
     calibrated = None
     previous = {}
     last = scene['tick']

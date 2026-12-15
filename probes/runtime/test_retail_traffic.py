@@ -23,6 +23,19 @@ class TrafficTests(unittest.TestCase):
             m.put(buckets, '<II', *([node, 0] if not i else [0, node]))
             m.put(node, f'<II{link-8}xI', i, 0x402000+i*16, 0)
 
+    def test_catalog_matches_parallel_index(self):
+        m = Memory()
+        m.put(0x180, '<11I260x', 0x20000,0x20000,0x20350,0x30000,
+              0x200d4,0x20000,0x20350,0x30000,0x40000,0x40008,0x40008)
+        m.put(0x30000, '<I', 0x20000)
+        m.put(0x20000, '<III', 0,0x50000,101)
+        m.put(0x50000, '<III52x', 101,0xB1B104,0x4000C600)
+        m.put(0x40000, '<II', 101,0)
+        self.assertEqual(rt.entry_catalog(m,0)['entries'][0]['graphics'], [101,0x4000C600])
+        m.put(0x40000, '<II', 102,0)
+        with self.assertRaises(ValueError):
+            rt.entry_catalog(m,0)
+
     def take(self, tick, age=1):
         self.m.put(rt.SIM_TICK_OFFSET, '<I', tick)
         for i in (0,1):
