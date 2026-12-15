@@ -1,6 +1,6 @@
 # Dawn 单次启动增强方案
 
-2026-12-16 · 设计提案，尚未实现。Dawn 是首个宿主，其他启动器可消费同一份契约。[研究包评审](ASTRA-REVIEW.md) · [性能实验与验收](PERFORMANCE.md)
+2026-12-16 · D01–D04 已在 [sc-launch](../sc-launch/README.md) 实现 SDK 基础接口。实际后端、游戏版本和运行库证据由宿主提供，Dawn 集成与游戏收益尚未验证。Dawn 是首个宿主，其他启动器可消费同一份契约。[研究包评审](ASTRA-REVIEW.md) · [性能实验与验收](PERFORMANCE.md)
 
 ## 玩家得到什么
 
@@ -44,7 +44,7 @@ macOS 首先交付计划与回退测试。真实启动、帧事件与收益逐�
 
 ## SDK 改动边界与顺序
 
-沿用 [现有架构](ARCHITECTURE.md) 的 22 个入口。下列类型为拟议契约。
+沿用 [现有架构](ARCHITECTURE.md) 的 22 个入口。下列阶段描述完整交付目标。
 
 - **D0，先固定普通路径。** [sc-launch](../sc-launch/src/lib.rs) 的 LaunchPlan::direct 校验固定文件名，[进程作用域](../sc-launch/src/process.rs) 也引用该入口。保留旧 API 和写保护，新增由宿主明确提供的启动描述与实例绑定。扩展入口不自动拼接 Windows 参数。进程不明继续禁止危险写入。
 - **D1，纯决策与回执。** launch 接收 LaunchIntent、RuntimeFacts、CapabilityOffer 列表与策略，返回 SessionPlan 及逐项原因。extensions 描述能力，extension_host 仅监督获准的外部工具，Dawn 负责平台执行。display 汇总观测，distribution 和 save_context 只提供原有身份。无新增顶层模块或强制依赖。

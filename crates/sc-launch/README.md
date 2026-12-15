@@ -107,3 +107,27 @@ the launcher's own sessions remain host responsibilities.
 Read-only diagnostic: `cargo run -p sc-launch --example scan_processes -- <SimCity.exe>`.
 Tests launch no game. Native tests enumerate their own test process; actual game
 startup/exit acceptance requires a user-started session.
+
+## Single-launch capability selection
+
+Use `LaunchIntent::new` for a host-approved absolute executable and working
+directory, or convert an existing `&LaunchPlan`. Keep the normal installation
+and save checks in the host. `inspect` reads the entry image architecture.
+The host supplies observed game build, execution architecture, graphics,
+libraries and interface versions through `RuntimeEvidence`. Leave unknowns
+empty. Never infer support from an executable name or a nearby library.
+
+Pass trusted offers to `negotiate`. Each offer carries the profile recorded
+during validation for that adapter revision. Do not mark the current profile
+as verified simply because inspection succeeded. Use `Route::IsolatedChild`
+only when the host guarantees a fresh instance without forwarding or shared
+services. Delegated and reused routes carry no SDK additions.
+
+`SessionPlan::spawn` consumes the plan. Selected IDs and a correlation ID
+travel in the child environment as JSON under `OPENSCP_DAWN_SESSION_V1`
+with fields `capabilities` and `session`. A cooperating adapter must consume
+this value before passing an environment to descendants. A pre-existing value
+is preserved and blocks new selections. The ID is not an authorization token.
+Validate receipts against an independent live process observation with
+`LaunchedSession::matches`. A selection or matching identity alone provides
+no evidence of actual performance gains.

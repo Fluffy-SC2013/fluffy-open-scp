@@ -182,3 +182,5 @@ impl OfficialClientUri {
 
 mod intent;
 pub use intent::{Architecture, LaunchIntent, RuntimeEvidence, RuntimeFacts};
+mod session;
+pub use session::{CapabilityOffer, Decision, LaunchedSession, Route, SessionPlan};

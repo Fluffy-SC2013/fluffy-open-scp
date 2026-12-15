@@ -51,8 +51,19 @@ impl LaunchIntent {
         cmd
     }
 
+    pub(crate) fn image_stamp(&self) -> Option<(u64, std::time::SystemTime)> {
+        let metadata = self.executable.metadata().ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        Some((metadata.len(), metadata.modified().ok()?))
+    }
+
     pub fn inspect(&self, evidence: RuntimeEvidence) -> RuntimeFacts {
         RuntimeFacts {
+            entry: self.executable.clone(),
+            directory: self.directory.clone(),
+            stamp: self.image_stamp(),
             host_os: std::env::consts::OS,
             host_arch: std::env::consts::ARCH,
             image_arch: image_arch(&self.executable).ok().flatten(),
@@ -93,6 +104,10 @@ pub struct RuntimeEvidence {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeFacts {
+    pub entry: PathBuf,
+    pub directory: PathBuf,
+    /// A cheap invalidation check, not a substitute for a verified build identifier.
+    pub stamp: Option<(u64, std::time::SystemTime)>,
     pub host_os: &'static str,
     pub host_arch: &'static str,
     pub image_arch: Option<Architecture>,
