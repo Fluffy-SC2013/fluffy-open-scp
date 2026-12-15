@@ -8,8 +8,8 @@ use std::collections::HashMap;
 
 use dbpf::ResourceId;
 
-use crate::PropertyFile;
 use crate::model::Value;
+use crate::PropertyFile;
 
 /// Locale JSON string-table resource type id.
 pub const LOCALE_RESOURCE_TYPE: u32 = 0x0A98_EAF0;
@@ -88,12 +88,70 @@ pub struct LocaleItem {
 /// UTF-8 BOM：SimCity locale JSON 资源的 3 字节前缀。
 const LOCALE_PREFIX: [u8; 3] = [0xEF, 0xBB, 0xBF];
 
+/// Escape raw TAB (`0x09`) bytes only when they appear inside JSON string literals.
+///
+/// Returns `None` if no raw TAB is found inside any string (so callers can return the
+/// original `serde_json` error untouched without shifting diagnostic columns).
+fn escape_raw_tabs_in_strings(input: &[u8]) -> Option<Vec<u8>> {
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut out: Option<Vec<u8>> = None;
+
+    for (i, &b) in input.iter().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+                if let Some(buf) = &mut out {
+                    buf.push(b);
+                }
+            } else if b == b'\\' {
+                escaped = true;
+                if let Some(buf) = &mut out {
+                    buf.push(b);
+                }
+            } else if b == b'"' {
+                in_string = false;
+                if let Some(buf) = &mut out {
+                    buf.push(b);
+                }
+            } else if b == b'\t' {
+                let buf = out.get_or_insert_with(|| {
+                    let mut v = Vec::with_capacity(input.len() + 8);
+                    v.extend_from_slice(&input[..i]);
+                    v
+                });
+                buf.extend_from_slice(b"\\t");
+            } else if let Some(buf) = &mut out {
+                buf.push(b);
+            }
+        } else {
+            if b == b'"' {
+                in_string = true;
+            }
+            if let Some(buf) = &mut out {
+                buf.push(b);
+            }
+        }
+    }
+
+    out
+}
+
 /// 按原文件顺序解析全部条目（含注释行），供编辑器做无损往返。
 pub fn parse_locale_items(data: &[u8]) -> Result<Vec<LocaleItem>, String> {
     if data.len() < 3 {
         return Err("resource shorter than 3-byte prefix".into());
     }
-    let json: serde_json::Value = serde_json::from_slice(&data[3..]).map_err(|e| e.to_string())?;
+    let body = &data[3..];
+    let json: serde_json::Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(orig_err) => match escape_raw_tabs_in_strings(body)
+            .and_then(|sanitized| serde_json::from_slice(&sanitized).ok())
+        {
+            Some(v) => v,
+            None => return Err(orig_err.to_string()),
+        },
+    };
     let object = json
         .as_object()
         .ok_or("locale resource is not a JSON object")?;
@@ -200,5 +258,78 @@ fn name_text(prop: &crate::model::Property) -> Option<crate::model::Text> {
         },
         crate::model::Kind::Scalar(Value::Text(t)) => Some(*t),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_bom(body: &[u8]) -> Vec<u8> {
+        let mut out = LOCALE_PREFIX.to_vec();
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn parse_locale_items_tolerates_raw_tab_inside_string() {
+        let raw = with_bom(b"{\r\n\t\"0x00000001\": \"Ecol\xC3\xB3gica\t\",\r\n\t\"0x00000002\": \"\tFrancisco\"\r\n}");
+        let items = parse_locale_items(&raw).expect("raw TAB inside string should be tolerated");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, Some(1));
+        assert_eq!(items[0].text, "Ecológica\t");
+        assert_eq!(items[1].id, Some(2));
+        assert_eq!(items[1].text, "\tFrancisco");
+    }
+
+    #[test]
+    fn parse_locale_items_handles_escaped_backslash_before_closing_quote_and_tab() {
+        let raw =
+            with_bom(b"{\r\n\t\"0x00000001\": \"a\\\\\"\t,\r\n\t\"0x00000002\": \"b\tc\"\r\n}");
+        let items = parse_locale_items(&raw)
+            .expect("escaped backslash before closing quote must not confuse state");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].text, "a\\");
+        assert_eq!(items[1].text, "b\tc");
+    }
+
+    #[test]
+    fn parse_locale_items_handles_escaped_quote_before_raw_tab() {
+        let raw = with_bom(b"{\r\n\t\"0x00000001\": \"x\\\"\ty\"\r\n}");
+        let items =
+            parse_locale_items(&raw).expect("escaped quote inside string must keep string open");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].text, "x\"\ty");
+    }
+
+    #[test]
+    fn parse_locale_items_rejects_other_control_chars() {
+        let raw = with_bom(b"{\r\n\t\"0x00000001\": \"bad\x01ctrl\"\r\n}");
+        assert!(parse_locale_items(&raw).is_err());
+    }
+
+    #[test]
+    fn parse_locale_items_valid_json_fast_path_unchanged() {
+        let raw = with_bom(b"{\r\n\t\"//\": \"comment\",\r\n\t\"0x0000000a\": \"hello \\\"world\\\" \\\\ ok\"\r\n}");
+        let items = parse_locale_items(&raw).expect("valid JSON should parse");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, None);
+        assert_eq!(items[1].id, Some(0x0a));
+        assert_eq!(items[1].text, "hello \"world\" \\ ok");
+    }
+
+    #[test]
+    fn parse_string_table_tolerates_raw_tab_and_preserves_error_on_broken_json() {
+        let ok_raw = with_bom(b"{\r\n\t\"0x00000005\": \"ACTIVITEIT\t\"\r\n}");
+        let tbl = parse_string_table(&ok_raw)
+            .expect("parse_string_table should inherit raw TAB tolerance");
+        assert_eq!(tbl.get(&5).map(String::as_str), Some("ACTIVITEIT\t"));
+
+        let bad_raw = with_bom(b"{\r\n\t\"0x00000005\": \"a\tb\" broken\r\n}");
+        let err = parse_locale_items(&bad_raw).unwrap_err();
+        let direct_err = serde_json::from_slice::<serde_json::Value>(&bad_raw[3..])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, direct_err);
     }
 }
