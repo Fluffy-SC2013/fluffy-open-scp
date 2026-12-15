@@ -67,3 +67,28 @@ python -B performance_report.py paused --pid $game[0].Id --cpu "$run-cpu.csv" --
 - `--ticks` 读取无表头的 elapsed_ns,tick，使用前后差。只用已验证游戏版本的探针。计数器回退时重新采样。
 - `--counters` 读取历史 Vegas 的 top、thread 或带 user 的 cpu 列及 gpu 列。历史 CSV 和 Tick 没有 PID，需由记录者核对来源。
 - 对比前检查前台覆盖、计时异常、输出设备和实际加载后端。不具备 PresentMon 或帧探针时只报告 CPU 与手动计时，不推断帧率、GPU 瓶颈或优化增益。
+
+## SCP-5 与 8K 采样
+
+游戏运行时不要调用 RunAs。管理员授权切回游戏后曾出现黑屏和 8K 图层、地形退化。
+在游戏未启动时由用户启动一次只读采集器并完成授权。启动器在申请权限前检查
+SimCity 进程，发现已有进程时直接退出。采集器调用
+`retail_prearm.wait_for_game(GAME)`，等待用户自行启动游戏、进入城市并在游戏前台按
+Ctrl+Alt+F9。返回本次 PID 和窗口句柄后，仍须核验程序哈希和城市身份。
+快捷键仅生效一次，15 分钟未触发则注销。此流程用于避开游戏内授权，设备重建后的
+地形和图层恢复仍需单独验证。不要将新进程的窗口和上次进程地址混用。
+
+`retail_city_stream.capture` 的可选 observe 回调在每次采样时返回
+`{qpc, size:[width,height], pose}`，时间使用 Windows QueryPerformanceCounter，
+尺寸使用物理客户区。使用新文件前缀，将游戏和独立窗口的输出分开保存。
+`scp5_capture.py PID SimCity STEM API --pipe PIPE` 在普通权限下记录 PresentMon
+3.3 的 Present 起点和 Windows 计数器。`STEM` 与 .graphics.jsonl 文件同名去掉后缀。
+
+使用 bake_traffic.mjs 的 --live 模式将已录制数据经二进制管道输出到 STREAM。
+`scp5_replay.py STEM STREAM OUTPUT VIEWER SAVE MAP DATA API --pipe PIPE`
+按采样 QPC 间隔在独立 Vulkan 窗口回放。仅允许同环境、不含建筑编辑的相机轨迹，
+静态存档 tick 与源 tick 分开记录。独立窗口的 tick 来自回放，没有运行模拟。
+`scp5_report.py STEM FIRST STOP --replay OUTPUT` 对照 [FIRST,STOP) 对应序号段。
+只取完整落在段内的最忙线程（单核百分比）与最忙 3D 引擎使用率中位数。
+Present 间隔由起点 QPC 差分并校验，P95/P99 用最近秩法。实际重绘只来自
+独立窗口几何提交标记，游戏端缺失。画面异常、前后台不同或轨迹不同的结果仅供排障。

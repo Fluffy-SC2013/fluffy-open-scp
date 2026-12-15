@@ -35,6 +35,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::{Duration, Instant};
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
+    let benchmark = if args.first().is_some_and(|s| s == "--benchmark") {
+        let (w, h) = args
+            .get(1)
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.split_once('x'))
+            .ok_or("expected WIDTHxHEIGHT")?;
+        let size = [w.parse::<i32>()?, h.parse::<i32>()?];
+        if !size.iter().all(|n| (1..=8192).contains(n)) {
+            return Err("unsupported client size".into());
+        }
+        args.drain(..2);
+        Some(size)
+    } else {
+        None
+    };
     if let [mode, egb, map, data] = args.as_slice() {
         if mode == "bindings" {
             let (view, env, tick) = scene::load(egb, map, data, &extras)?;
@@ -96,7 +111,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let framed = catalog.is_some();
-    let live = args.last().is_some_and(|s| s == "--live-traffic");
+    // Explicit benchmark-only track: a new static snapshot may have replaced
+    // the source save. Never apply saved unit edits across that boundary.
+    let track = args.last().is_some_and(|s| s == "--benchmark-track");
+    if track && (benchmark.is_none() || smooth) {
+        return Err("track requires --benchmark and direct packets".into());
+    }
+    let mut track_base = None;
+    let live = track || args.last().is_some_and(|s| s == "--live-traffic");
     let stream = live || framed || args.last().is_some_and(|s| s == "--stream");
     if smooth && !stream {
         return Err("--smooth requires --stream or --sessions".into());
@@ -106,7 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present [--extra-package FILE] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--traffic replay.json|--exercise|--follow|--live-traffic|--stream [--smooth]|--sessions FILE [--smooth]] [--replay] [--fxaa]".into(),
+            "city_present [--extra-package FILE] [--benchmark WIDTHxHEIGHT] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--traffic replay.json|--exercise|--follow|--live-traffic|--benchmark-track|--stream [--smooth]|--sessions FILE [--smooth]] [--replay] [--fxaa]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -137,7 +159,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if traffic.is_some() && (follow || stream || exercise) {
         return Err("traffic replay requires a fixed city".into());
     }
-    let window = window::Window::new()?;
+    let window = window::Window::new(benchmark)?;
     let gpu = Instance::new(desc);
     let surface = window.surface(&gpu)?;
     let adapter = pollster::block_on(gpu.request_adapter(&RequestAdapterOptions {
@@ -264,8 +286,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut suspended = false;
     let mut resized = false;
     let mut resumed = false;
+    let suffix = if benchmark.is_some() {
+        ",geometry,sequence,qpc"
+    } else {
+        ""
+    };
     println!(
-        "segment,elapsed_us,width,height,foreground,acquire_us,encode_submit_us,present_us,configure,tick"
+        "segment,elapsed_us,width,height,foreground,acquire_us,encode_submit_us,present_us,configure,tick{suffix}"
     );
     while start.elapsed() < Duration::from_secs(seconds) {
         if exercise && step < 3 && start.elapsed().as_secs() > u64::from(step) {
@@ -437,6 +464,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             Action::Apply => {}
                         }
                     }
+                    if track {
+                        if !p.edits.is_empty() || p.environment != env || p.sequence != accepted {
+                            return Err("invalid benchmark camera track".into());
+                        }
+                        if track_base.is_none() {
+                            eprintln!("camera track base={} static scene tick={tick}", p.base_tick);
+                            receiver = Receiver::new(env, p.base_tick);
+                            track_base = Some(p.base_tick);
+                        }
+                    }
                     let (seq, new_tick, camera) = (p.sequence, p.tick, p.camera);
                     match if smooth {
                         motion.apply(&mut city, &queue, p, now)
@@ -530,8 +567,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 resized |= step == 1 && t.reconfigured;
                 resumed |= step == 3 && suspended && t.reconfigured;
+                let extra = if benchmark.is_some() {
+                    let mut stamp = 0i64;
+                    #[link(name = "kernel32")]
+                    unsafe extern "system" {
+                        fn QueryPerformanceCounter(value: *mut i64) -> i32;
+                    }
+                    // SAFETY: the kernel receives a valid writable 64-bit counter.
+                    if unsafe { QueryPerformanceCounter(&mut stamp) } == 0 {
+                        return Err("QPC unavailable".into());
+                    }
+                    format!(",{},{},{stamp}", u8::from(drew), accepted)
+                } else {
+                    String::new()
+                };
                 println!(
-                    "{segment},{},{},{},{},{},{},{},{},{tick}",
+                    "{segment},{},{},{},{},{},{},{},{},{tick}{extra}",
                     start.elapsed().as_micros(),
                     size[0],
                     size[1],

@@ -129,7 +129,7 @@ def locate(reader, base, stop, attempts=1, *, saved=None):
     raise ValueError('invalid discovery attempt count')
 
 
-def capture(reader, scene, seconds, output, pipe=False, *, retry=False, graphics=False):
+def capture(reader, scene, seconds, output, pipe=False, *, retry=False, graphics=False, observe=None):
     module = next((m for m in reader.modules if Path(m['path']) == GAME), None)
     if module is None or hashlib.sha256(GAME.read_bytes()).hexdigest() != RETAIL:
         raise ValueError('unsupported retail build')
@@ -176,6 +176,8 @@ def capture(reader, scene, seconds, output, pipe=False, *, retry=False, graphics
                         if transport is not None:
                             record['transport'] = transport
                         city.check(reader, scene['environment'])
+                        if observe is not None:
+                            record['benchmark'] = observe(observations.pose)
                         print(json.dumps(record), file=metrics, flush=True)
                     packet, previous = encode(scene, sequence, tick, samples, previous, camera)
                     stream.write(packet)

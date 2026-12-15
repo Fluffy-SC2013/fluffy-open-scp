@@ -1,4 +1,5 @@
 # Emit one JSON observation per second. Keep the monitor separate from the game.
+param([ValidateSet('SimCity','city_present')][string]$ProcessName='SimCity',[int]$ProcessId=0)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
 using System;
@@ -9,7 +10,7 @@ public static class WindowOwner {
 }
 "@
 while ($true) {
-    $games = @(Get-Process -Name SimCity -ErrorAction SilentlyContinue)
+    $games = @(Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Where-Object { !$ProcessId -or $_.Id -eq $ProcessId })
     if ($games.Count -ne 1) {
         [Console]::WriteLine((@{ count=$games.Count } | ConvertTo-Json -Compress))
         Start-Sleep -Seconds 1
@@ -18,12 +19,12 @@ while ($true) {
     $game = $games[0]
     $id = $game.Id
     $paths = @(
-        '\Thread(SimCity*)\% Processor Time'
-        '\Thread(SimCity*)\% User Time'
-        '\Thread(SimCity*)\% Privileged Time'
-        '\Thread(SimCity*)\Context Switches/sec'
-        '\Thread(SimCity*)\ID Thread'
-        '\Thread(SimCity*)\ID Process'
+        "\Thread($ProcessName*)\% Processor Time"
+        "\Thread($ProcessName*)\% User Time"
+        "\Thread($ProcessName*)\% Privileged Time"
+        "\Thread($ProcessName*)\Context Switches/sec"
+        "\Thread($ProcessName*)\ID Thread"
+        "\Thread($ProcessName*)\ID Process"
         "\GPU Engine(pid_${id}_*engtype_3D)\Utilization Percentage"
         "\GPU Process Memory(pid_${id}_*)\Dedicated Usage"
     )
@@ -70,7 +71,7 @@ while ($true) {
         }
         $game.Refresh()
         if ($game.HasExited) { continue }
-        $row = @{pid=$id; start=$game.StartTime.Ticks; cpu=$best; tid=$tid; gpu=$gpu
+        $row = @{begin=$begin; end=$end; hz=[Diagnostics.Stopwatch]::Frequency; pid=$id; start=$game.StartTime.Ticks; cpu=$best; tid=$tid; gpu=$gpu
                  ram=$game.WorkingSet64; vram=$memory; count=1}
         if ($window) {
             $row.window = @{tid=$windowTid; cpu=$window['% processor time']; user=$window['% user time']

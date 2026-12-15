@@ -26,7 +26,11 @@ def check(status, phase):
         raise RuntimeError(f'{phase}: PresentMon status {status}')
 
 
-def capture(lib, pid, pipe, seconds, writer, stop=None):
+# PM_METRIC_PRESENT_START_QPC / BETWEEN_PRESENTS (PresentMon API 3.3).
+PRESENT_FIELDS = [FIELDS[0], (77, 'present_qpc'), (78, 'between_presents_ms'), *FIELDS[3:]]
+
+
+def capture(lib, pid, pipe, seconds, writer, stop=None, *, fields=FIELDS):
     freq = c.c_int64()
     if not c.windll.kernel32.QueryPerformanceFrequency(c.byref(freq)) or freq.value <= 0:
         raise RuntimeError('QPC frequency unavailable')
@@ -43,7 +47,7 @@ def capture(lib, pid, pipe, seconds, writer, stop=None):
     try:
         check(lib.pmStartTrackingProcess(session, pid), 'track')
         tracked = True
-        elements = (Element * len(FIELDS))(*(Element(i) for i, _ in FIELDS))
+        elements = (Element * len(fields))(*(Element(i) for i, _ in fields))
         stride = c.c_uint()
         check(lib.pmRegisterFrameQuery(session, c.byref(query), elements,
                                         c.c_uint64(len(elements)), c.byref(stride)), 'query')
@@ -51,7 +55,7 @@ def capture(lib, pid, pipe, seconds, writer, stop=None):
                 e.size != 8 or e.offset + e.size > stride.value for e in elements):
             raise ValueError('unexpected metric layout')
         buf = c.create_string_buffer(stride.value * 512)
-        writer.writerow(['pid', 'qpc_hz', 'foreground_at_poll', *(name for _, name in FIELDS)])
+        writer.writerow(['pid', 'qpc_hz', 'foreground_at_poll', *(name for _, name in fields)])
         user = c.windll.user32
         user.GetForegroundWindow.restype = c.c_void_p
         deadline = time.monotonic() + seconds

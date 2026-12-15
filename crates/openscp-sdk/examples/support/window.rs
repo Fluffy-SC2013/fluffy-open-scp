@@ -72,7 +72,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
     }
 }
 impl Window {
-    pub fn new() -> io::Result<Self> {
+    pub fn new(client: Option<[i32; 2]>) -> io::Result<Self> {
         // SAFETY: the process owns this class and the thread pumps its messages.
         unsafe {
             windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
@@ -90,15 +90,20 @@ impl Window {
             if RegisterClassW(&class) == 0 {
                 return Err(io::Error::last_os_error());
             }
+            // A borderless benchmark window preserves the physical game client size.
+            let (style, x, y, [w, h]) = match client {
+                Some(size) => (WS_POPUP, 0, 0, size),
+                None => (WS_OVERLAPPEDWINDOW, 40, 40, [960, 540]),
+            };
             let hwnd = CreateWindowExW(
                 0,
                 name,
                 w!("OpenSCP"),
-                WS_OVERLAPPEDWINDOW,
-                40,
-                40,
-                960,
-                540,
+                style,
+                x,
+                y,
+                w,
+                h,
                 null_mut(),
                 null_mut(),
                 module,
