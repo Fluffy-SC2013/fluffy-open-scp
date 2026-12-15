@@ -4,6 +4,8 @@ import tempfile
 import unittest
 
 from argscript_corpus_audit import audit, instance_id
+from unit_rule_domain import render
+from unit_rule_domain_compare import control_masks
 from unit_rule_frontend import parse_expanded
 
 
@@ -60,6 +62,48 @@ class CorpusContracts(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             audit(directory, ['00000001'])
         self.assertIn('Unresolved source alias', str(caught.exception))
+
+    def test_control_flags_ifnot_lowers_renders_and_computes_clear_test_mask(self):
+        directory = self.fixture(
+            'globalRule EnableCrime\n'
+            'globalFlags -if SandboxActive -ifNot CrimeEnabled -set CrimeEnabled\n'
+            'end\n'
+            'unitRule LocalGuard\n'
+            'flags -if OpenForBusiness -ifNot IsOnFire -set ActiveBuilding -clear Burning\n'
+            'end'
+        )
+        result = audit(directory, ['00000001'])
+        self.assertTrue(result['strict']['complete'])
+        ast = parse_expanded(result['strict']['rows'])
+        self.assertEqual(ast['diagnostics'], [])
+
+        global_rule = ast['rules'][0]
+        global_ops = global_rule['body'][0]['domain']['operations']
+        self.assertEqual([op['operation'] for op in global_ops], ['test', 'testClear', 'set'])
+        self.assertEqual(
+            render(global_rule['body'][0]),
+            'globalflags -if SandboxActive -ifNot CrimeEnabled -set CrimeEnabled',
+        )
+        masks, unresolved = control_masks(global_rule)
+        self.assertEqual(unresolved, [])
+        self.assertEqual(masks, [0, 0, 0, 0, 0x404, 0x4, 0x400, 0x400])
+
+        local_rule = ast['rules'][1]
+        local_masks, local_unresolved = control_masks(local_rule)
+        self.assertEqual(local_unresolved, [])
+        self.assertEqual(
+            local_masks,
+            [
+                (1 << 19) | (1 << 20),
+                1 << 19,
+                (1 << 29) | (1 << 12),
+                1 << 29,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )
 
 
 if __name__ == '__main__':

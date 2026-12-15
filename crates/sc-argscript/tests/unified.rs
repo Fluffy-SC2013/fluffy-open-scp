@@ -296,3 +296,59 @@ fn configured_versions_and_directory_loader_keep_origins() {
     assert_eq!(values[0].0, Path::new("other/child"));
     assert_eq!(values[0].1, "here");
 }
+#[test]
+fn flags_and_global_flags_accept_ifnot_and_reject_malformed_ifnot() {
+    use sc_argscript::er2::{Instruction, symbol_id};
+
+    let parser = Parser::default();
+    let loader = |_: &Path| unreachable!();
+    let source = "\
+globalRule EnableCrime
+globalFlags -if SandboxActive -ifNot CrimeEnabled -set CrimeEnabled
+end
+unitRule LocalGuard
+flags -ifNot IsOnFire -clear Burning
+end";
+    let (program, _) = parser
+        .analyze(Path::new("main"), source, &loader)
+        .expect("flags and globalFlags should accept -ifNot");
+    assert_eq!(program.rules.len(), 2);
+
+    match &program.rules[0].body[0].instruction {
+        Instruction::Flags { global, operations } => {
+            assert!(*global);
+            assert_eq!(operations.len(), 3);
+            assert_eq!(operations[0].0, "if");
+            assert_eq!(operations[0].1[0].name, "SandboxActive");
+            assert_eq!(operations[1].0, "ifnot");
+            assert_eq!(operations[1].1[0].name, "CrimeEnabled");
+            assert_eq!(operations[1].1[0].id, symbol_id("CrimeEnabled"));
+            assert_eq!(operations[2].0, "set");
+            assert_eq!(operations[2].1[0].name, "CrimeEnabled");
+        }
+        other => panic!("expected Instruction::Flags, got {other:?}"),
+    }
+
+    match &program.rules[1].body[0].instruction {
+        Instruction::Flags { global, operations } => {
+            assert!(!*global);
+            assert_eq!(operations.len(), 2);
+            assert_eq!(operations[0].0, "ifnot");
+            assert_eq!(operations[0].1[0].name, "IsOnFire");
+            assert_eq!(operations[1].0, "clear");
+            assert_eq!(operations[1].1[0].name, "Burning");
+        }
+        other => panic!("expected Instruction::Flags, got {other:?}"),
+    }
+
+    for invalid in [
+        "unitRule Bad\nflags -ifNot\nend",
+        "unitRule Bad\nflags -ifNot A -ifNot B\nend",
+        "unitRule Bad\nflags -ifNot 123Bad\nend",
+    ] {
+        assert!(
+            parser.analyze(Path::new("main"), invalid, &loader).is_err(),
+            "expected error for: {invalid}"
+        );
+    }
+}

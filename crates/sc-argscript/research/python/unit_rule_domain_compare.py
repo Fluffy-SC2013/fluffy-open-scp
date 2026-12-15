@@ -36,6 +36,8 @@ def control_masks(rule):
                 bit = 1 << mapping[name]
                 if op['operation'] == 'test':
                     masks[base] |= bit; masks[base + 1] |= bit
+                elif op['operation'] == 'testClear':
+                    masks[base] |= bit
                 else:
                     masks[base + 2] |= bit
                     if op['operation'] == 'set':

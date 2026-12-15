@@ -97,8 +97,9 @@ def lower(node):
     if command in {'flags', 'globalflags'}:
         require(not args, 'flag names must follow a supported flag option')
         ops = []
-        for name, values, _ in checked_options(view, {'if': (1, 64), 'set': (1, 64), 'clear': (1, 64)}):
-            ops.append(dict(operation='test' if name == 'if' else name,
+        for name, values, _ in checked_options(view, {'if': (1, 64), 'ifnot': (1, 64), 'set': (1, 64), 'clear': (1, 64)}):
+            operation = {'if': 'test', 'ifnot': 'testClear'}.get(name, name)
+            ops.append(dict(operation=operation,
                             symbols=[symbol('controlFlag', v) for v in values]))
         require(ops, 'empty control flag command')
         return dict(kind='controlFlags', scope='global' if command == 'globalflags' else 'local', operations=ops)
@@ -178,7 +179,8 @@ def render(node):
     if kind in {'rate', 'priority'}:
         return command + ' ' + numeric_text(domain['value'])
     if kind == 'controlFlags':
-        return command + ' ' + ' '.join('-' + ('if' if o['operation'] == 'test' else o['operation']) +
+        option_names = {'test': 'if', 'testClear': 'ifNot'}
+        return command + ' ' + ' '.join('-' + option_names.get(o['operation'], o['operation']) +
                                        ' ' + ' '.join(s['name'] for s in o['symbols']) for o in domain['operations'])
     if kind == 'timeTrigger':
         result = 'timeTrigger ' + domain['period']['name'] + ' ' + numeric_text(domain['time'])
