@@ -13,6 +13,7 @@ from map_resource_watch import Reader, TICK_OFFSET, assert_city, discover_game, 
 from retail_tick_sample import GAME, RETAIL
 import retail_scene
 from retail_graphics import Observations
+from retail_traffic import Traffic
 
 STRIDE = 0x380
 MAX_ROWS = 128
@@ -140,6 +141,7 @@ def capture(reader, scene, seconds, output, pipe=False, *, retry=False, graphics
     sequence = 0
     changed = 0
     deadline = time.monotonic() + seconds
+    traffic = Traffic(module) if graphics else None
     observations = Observations() if graphics else None
     with (nullcontext(sys.stdout.buffer) if pipe else output.open('xb')) as stream, \
             (output.with_suffix('.graphics.jsonl').open('x', encoding='utf8') if graphics else nullcontext()) as metrics:
@@ -159,6 +161,9 @@ def capture(reader, scene, seconds, output, pipe=False, *, retry=False, graphics
                     camera = None
                     if observations:
                         camera, record = observations.sample(reader, city.graphics, sequence, tick)
+                        transport = traffic.sample(reader, city.game, tick)
+                        if transport is not None:
+                            record['transport'] = transport
                         city.check(reader, scene['environment'])
                         print(json.dumps(record), file=metrics)
                     packet, previous = encode(scene, sequence, tick, samples, previous, camera)
@@ -170,7 +175,8 @@ def capture(reader, scene, seconds, output, pipe=False, *, retry=False, graphics
             time.sleep(0.05)
     if observations:
         print(f'camera_frames={observations.frames} pose_changes={observations.changes} '
-              f'agent_slot_deltas={observations.moves}', file=sys.stderr)
+              f'draw_batch_slot_deltas={observations.moves}', file=sys.stderr)
+        print('transport_transactions=' + json.dumps(traffic.stats), file=sys.stderr)
     if not sequence:
         raise ValueError('no coherent samples')
     print(f'frames={sequence} translations={changed} tick={last}', file=sys.stderr)

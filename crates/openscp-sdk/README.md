@@ -610,6 +610,27 @@ city_present --stream 的 stdin。日志走 stderr。文件回放每轮读取一
 不会把交通对象写到建筑槽位。开发版结构依据及限制见 probes/runtime/retail_graphics.py。
 采样吞吐量与游戏呈现帧率分开记录。
 
+### 交通交易观测（SCP-4）
+
+`--graphics` 还会在模拟 tick 改变时读取独立的 `transport` 记录。按已注册的
+`cartraffic` 和 `pedestriantraffic` 分别查找代理表，以表键关联共享交易。
+`vehicles` 和 `pedestrians` 各自报告表内总数 total、有效样本数 sampled、位置变化次数 moved，
+以及最多 64 条 points，顺序为交易槽、交通条目索引、XYZ 和速度向量 XYZ。
+表头、桶或 tick 变化时拒绝对应样本，error 不能计作零流量。
+相邻样本的槽、节点和条目一致、年龄未倒退且位移在 (0.01, 128] 时才计数。
+节点和槽均可能复用。计数不代表不同车辆数，交通条目索引也不能直接当作模型标识。
+
+依据包括 OpenSCP 的 traffic_tick_watch.py、2026-11-18 道路普查及开发版
+SC/cTransportVehicle/UpdateAgentPosition.c 第 146–150 行和两个交通处理器的 GetAgent.c。
+对照 [open-sc b29a8bf](https://github.com/alessandro-amos/open-sc/tree/b29a8bfbabbccfee0dea894801067de4fcf04a05)
+的交通模块与本地 macOS 参考源码 SCGraphicsGame.cpp 第 18284、18430–18460 行，
+UpdateTransports 会按批次调整绘制数组长度。不要用某一帧的绘制数组长度代替城市交通总数。
+Windows 实测使用独立的 32 位布局，未套用 macOS 偏移。
+
+2026-12-15 正版拉斯维加斯 60 秒只读采样，228 次交通读取中车辆有效 225 次、行人有效 223 次。
+分别得到 9,881 和 14,272 个位置样本，记录 6,101 和 8,015 次位置变化。其余 3 和 5 次表变化均丢弃。
+这项验证覆盖位置采集，尚未将这些交通对象绘制到独立窗口。
+
 ### 原生渲染视锥裁剪
 
 CityPass 默认按当前世界到裁剪空间矩阵和实际网格包围盒裁剪建筑。每个模型只提交
