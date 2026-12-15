@@ -12,6 +12,7 @@ import time
 from map_resource_watch import Reader, TICK_OFFSET, assert_city, discover_game, vector
 from retail_tick_sample import GAME, RETAIL
 import retail_scene
+from retail_graphics import Observations
 
 STRIDE = 0x380
 MAX_ROWS = 128
@@ -38,10 +39,10 @@ def calibrate(rows):
     if len(choices) != 1:
         raise ValueError('no unique XYZ field confirmed by eight saved locations')
     at, group = choices[0]
-    return at, sorted(group, key=lambda row: row[0][0])[:32]
+    return at, sorted(group, key=lambda row: row[0][0])
 
 
-def encode(scene, sequence, tick, samples, previous):
+def encode(scene, sequence, tick, samples, previous, camera=None):
     if tick < scene['tick']:
         raise ValueError('older than saved city')
     edits = []
@@ -55,7 +56,9 @@ def encode(scene, sequence, tick, samples, previous):
             m = matrix[:12] + list(xyz) + [1.]
             edits.append(struct.pack('<QIII16f', key, kind, group, instance, *m))
     header = struct.pack('<4sIQQQIB', b'SCP1', scene['environment'], scene['tick'],
-                         sequence, tick, len(edits), 0)
+                         sequence, tick, len(edits), int(camera is not None))
+    if camera is not None:
+        header += struct.pack('<16f', *camera)
     return header + b''.join(edits), current
 
 
@@ -125,7 +128,7 @@ def locate(reader, base, stop, attempts=1, *, saved=None):
     raise ValueError('invalid discovery attempt count')
 
 
-def capture(reader, scene, seconds, output, pipe=False, *, retry=False):
+def capture(reader, scene, seconds, output, pipe=False, *, retry=False, graphics=False):
     module = next((m for m in reader.modules if Path(m['path']) == GAME), None)
     if module is None or hashlib.sha256(GAME.read_bytes()).hexdigest() != RETAIL:
         raise ValueError('unsupported retail build')
@@ -137,24 +140,37 @@ def capture(reader, scene, seconds, output, pipe=False, *, retry=False):
     sequence = 0
     changed = 0
     deadline = time.monotonic() + seconds
-    with (nullcontext(sys.stdout.buffer) if pipe else output.open('xb')) as stream:
+    observations = Observations() if graphics else None
+    with (nullcontext(sys.stdout.buffer) if pipe else output.open('xb')) as stream, \
+            (output.with_suffix('.graphics.jsonl').open('x', encoding='utf8') if graphics else nullcontext()) as metrics:
         while time.monotonic() < deadline:
             result = snapshot(reader, city, scene, calibrated)
             if result is not None:
                 if calibrated is None:
-                    calibrated = result
-                    print(f'confirmed={len(result[1])}', file=sys.stderr, flush=True)
+                    matched = len(result[1])
+                    total = len(scene['units'])
+                    calibrated = result[0], result[1][:32]
+                    print(f'matched={matched}/{total} match_rate={matched/total:.2%} '
+                          f'tracked={len(calibrated[1])} source=unit_slots', file=sys.stderr, flush=True)
                 else:
                     tick, samples = result
                     if tick < last:
                         raise ValueError('simulation restarted')
-                    packet, previous = encode(scene, sequence, tick, samples, previous)
+                    camera = None
+                    if observations:
+                        camera, record = observations.sample(reader, city.graphics, sequence, tick)
+                        city.check(reader, scene['environment'])
+                        print(json.dumps(record), file=metrics)
+                    packet, previous = encode(scene, sequence, tick, samples, previous, camera)
                     stream.write(packet)
                     stream.flush()
-                    changed += (len(packet) - 37) // 84
+                    changed += struct.unpack_from('<I', packet, 32)[0]
                     sequence += 1
                     last = tick
             time.sleep(0.05)
+    if observations:
+        print(f'camera_frames={observations.frames} pose_changes={observations.changes} '
+              f'agent_slot_deltas={observations.moves}', file=sys.stderr)
     if not sequence:
         raise ValueError('no coherent samples')
     print(f'frames={sequence} translations={changed} tick={last}', file=sys.stderr)
@@ -165,6 +181,7 @@ if __name__ == '__main__':
     parser.add_argument('pid', type=int)
     parser.add_argument('bindings', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--graphics', action='store_true', help='sample verified viewer matrices and separate agent counters')
     parser.add_argument('--pipe', action='store_true', help='write binary packets to stdout instead of the output file')
     parser.add_argument('--seconds', type=int, choices=range(1, 121), default=10)
     args = parser.parse_args()
@@ -173,6 +190,6 @@ if __name__ == '__main__':
         parser.error('expected 8..128 saved bindings')
     process = Reader(args.pid)
     try:
-        capture(process, scene, args.seconds, args.output, args.pipe)
+        capture(process, scene, args.seconds, args.output, args.pipe, graphics=args.graphics)
     finally:
         process.close()
