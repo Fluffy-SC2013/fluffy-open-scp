@@ -637,6 +637,16 @@ fn main() -> Result<()> {
             tick + 2
         );
         scene::fit(&view, &renderer, &queue, [1920, 1080]);
+        let mut rebuilt = CityPass::upload(&device, format, &view)?;
+        rebuilt.set_command_replay(replay.then_some(&device));
+        scene::fit(&view, &rebuilt, &queue, [1920, 1080]);
+        assert_eq!(
+            second.resolve(&rebuilt, after[pixel + 240]),
+            Err("stale pick frame")
+        );
+        render(&rebuilt)?;
+        assert!(pixels_from_target()? == pixels, "fresh snapshot differs");
+        println!("snapshot_pixels_exact=true previous_pick_rejected=true");
         let pose = Pose::new([0., 0., 0.], [0., 0., 0., 1.])?;
         let id = inst.key;
         let world = World::new(

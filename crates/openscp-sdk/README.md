@@ -521,6 +521,30 @@ cargo run --locked -p openscp-sdk --features native-render --example city_presen
   测试只在内存中移动实例、模拟错误网格和修改地形顶点，恢复后比对同一后端的像素。
   该测试不读取游戏进程，不代表游戏内实时数据采集或帧率提升。
 
+### 跨城与丢包恢复（city_present 可选模式）
+
+`city_present vulkan CITY.egb MAP.package SimCityData 60 --sessions scenes.json --smooth --replay`
+从 stdin 接收带代次的增量流。原有 `--stream` 仍直接接收 SCP1，不能混用两种格式。
+场景 0 使用命令行的初始路径及补充包。场景 1 起按本地 UTF-8 JSON 数组顺序编号，每行依次为
+城市快照、地图包、数据目录及零个或多个补充包。相对路径从运行目录解析，输入流不能指定文件路径。
+
+```json
+[
+  ["city-b.egb", "map-b.package", "SimCityData"],
+  ["city-a.egb", "map-a.package", "SimCityData", "SM1.package"]
+]
+```
+
+每帧为 ASCII SCG1、代次 u64 小端、场景编号 u32 小端、一个完整 SCP1 包。
+初始代次和场景均为 0。每代序号从 0 开始逐一递增。旧代次及重复序号直接丢弃。
+遇到序号跳跃、同代换场景或增量校验失败时，预览停止消费该代变换并冻结插值，继续呈现上次画面。
+切城、模型或资源集变化及断流恢复均需发送更高代次的第 0 包，可重复选择同一场景。
+发送方须先准备与新基准一致的完整快照，重新建立实例绑定，再发送相对该快照的增量。
+
+窗口同步重读快照和包，重新上传几何并校验首包，成功后才替换场景、相机、拾取和插值状态。
+切换期间可能短暂停顿。新快照失败需再次提高代次，不能退回旧代。截断或格式错误直接结束回放。
+窗口退出时若仍在等待快照，进程返回失败。此模式只验证离线宿主回放，未接入游戏实时采集。
+
 ### 逐帧输入（SCP1）
 
 在 city_present 的单个 CITY.egb 命令末尾加 `--stream`，通过二进制 stdin 发送数据。

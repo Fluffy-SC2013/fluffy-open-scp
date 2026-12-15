@@ -12,6 +12,9 @@ mod pixel;
 #[path = "support/scene.rs"]
 mod scene;
 #[cfg(windows)]
+#[path = "support/sessions.rs"]
+mod sessions;
+#[cfg(windows)]
 #[path = "support/window.rs"]
 mod window;
 #[cfg(not(windows))]
@@ -75,16 +78,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let exercise = args.last().is_some_and(|s| s == "--exercise");
     let follow = args.last().is_some_and(|s| s == "--follow");
-    let stream = args.last().is_some_and(|s| s == "--stream");
+    let catalog = if args.len() >= 2 && args[args.len() - 2] == "--sessions" {
+        let path = args.pop().unwrap();
+        args.pop();
+        Some(sessions::catalog(&path)?)
+    } else {
+        None
+    };
+    let framed = catalog.is_some();
+    let stream = framed || args.last().is_some_and(|s| s == "--stream");
     if smooth && !stream {
-        return Err("--smooth requires --stream".into());
+        return Err("--smooth requires --stream or --sessions".into());
     }
-    if exercise || follow || stream {
+    if !framed && (exercise || follow || stream) {
         args.pop();
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present [--extra-package FILE] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream [--smooth]] [--replay] [--fxaa]".into(),
+            "city_present [--extra-package FILE] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream [--smooth]|--sessions FILE [--smooth]] [--replay] [--fxaa]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -140,7 +151,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut presenter = make(surface)?;
     let mut city = CityPass::upload(&device, presenter.format(), &view)?;
     city.set_command_replay(replay.then_some(&device));
-    use openscp_sdk::native_render::stream::{Packet, Receiver, SmoothReceiver};
+    use openscp_sdk::native_render::stream::{Receiver, SmoothReceiver};
+    let mut cursor = sessions::Cursor::default();
     let mut motion = SmoothReceiver::new(env, tick);
     let mut receiver = Receiver::new(env, tick);
     let mut accepted = 0u64;
@@ -162,7 +174,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::thread::spawn(move || {
             let mut r = std::io::stdin().lock();
             loop {
-                let result = Packet::read(&mut r);
+                let result = sessions::read(&mut r, framed);
                 let done = !matches!(result, Ok(Some(_)));
                 if tx.send(result).is_err() || done {
                     break;
@@ -279,7 +291,94 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             use std::sync::mpsc::TryRecvError;
             match rx.try_recv() {
-                Ok(Ok(Some(p))) => {
+                Ok(Ok(Some((generation, slot, p)))) => 'packet: {
+                    if framed {
+                        use sessions::Action;
+                        match cursor.route(generation, slot, p.sequence) {
+                            Action::Reject(reason) => {
+                                rejected += 1;
+                                eprintln!(
+                                    "rejected generation={generation} seq={} {reason}",
+                                    p.sequence
+                                );
+                                break 'packet;
+                            }
+                            Action::Replace => {
+                                let paths = if slot == 0 {
+                                    Some((egb, map, data, extras.as_slice()))
+                                } else {
+                                    catalog
+                                        .as_ref()
+                                        .and_then(|rows| rows.get((slot - 1) as usize))
+                                        .map(|entry| {
+                                            (
+                                                &entry.egb,
+                                                &entry.map,
+                                                &entry.data,
+                                                entry.extras.as_slice(),
+                                            )
+                                        })
+                                };
+                                let rebuilt = paths
+                                    .ok_or_else(|| "unknown snapshot".into())
+                                    .and_then(|(file, map, data, extras)| {
+                                        let (next, environment, base_tick) =
+                                            scene::load(file, map, data, extras)?;
+                                        if (environment, base_tick) != (p.environment, p.base_tick)
+                                        {
+                                            return Err("wrong scene".into());
+                                        }
+                                        let mut pass =
+                                            CityPass::upload(&device, presenter.format(), &next)?;
+                                        pass.set_command_replay(replay.then_some(&device));
+                                        let mut direct = Receiver::new(environment, base_tick);
+                                        let mut interpolated =
+                                            SmoothReceiver::new(environment, base_tick);
+                                        let bytes = if smooth {
+                                            interpolated.apply(&mut pass, &queue, p.clone(), now)?
+                                        } else {
+                                            direct.apply(&mut pass, &queue, &p)?
+                                        };
+                                        Ok::<_, Box<dyn std::error::Error>>((
+                                            next,
+                                            pass,
+                                            direct,
+                                            interpolated,
+                                            bytes,
+                                        ))
+                                    });
+                                match rebuilt {
+                                    Ok((next, pass, direct, interpolated, bytes)) => {
+                                        view = next;
+                                        city = pass;
+                                        receiver = direct;
+                                        motion = interpolated;
+                                        external = p.camera;
+                                        controls = window::Controls::default();
+                                        tick = p.tick;
+                                        written += bytes;
+                                        pending_motion = false;
+                                        cursor.accepted(0);
+                                        accepted += 1;
+                                        replaced = true;
+                                        change = true;
+                                        eprintln!(
+                                            "snapshot generation={generation} slot={slot} env={:08X} tick={tick} models={} unresolved={}",
+                                            p.environment,
+                                            view.batches.len(),
+                                            view.unresolved.len()
+                                        );
+                                    }
+                                    Err(e) => {
+                                        rejected += 1;
+                                        eprintln!("snapshot generation={generation} rejected: {e}");
+                                    }
+                                }
+                                break 'packet;
+                            }
+                            Action::Apply => {}
+                        }
+                    }
                     let (seq, new_tick, camera) = (p.sequence, p.tick, p.camera);
                     match if smooth {
                         motion.apply(&mut city, &queue, p, now)
@@ -293,13 +392,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 external = Some(matrix);
                                 controls.changed = true;
                             }
+                            if framed {
+                                cursor.accepted(seq);
+                            }
                             tick = new_tick;
                             accepted += 1;
                             written += bytes;
                         }
                         Err(e) => {
                             rejected += 1;
-                            if rejected <= 5 {
+                            if framed {
+                                cursor.frozen = true;
+                            }
+                            if rejected <= 5 || framed {
                                 eprintln!("rejected seq={seq} {e}")
                             }
                         }
@@ -311,7 +416,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Err(TryRecvError::Disconnected) => return Err("stream worker stopped".into()),
             }
         }
-        if smooth && !controls.paused {
+        if smooth && !controls.paused && !cursor.frozen {
             let bytes = motion.advance(&mut city, &queue, now)?;
             pending_motion |= bytes != 0;
             written += bytes;
@@ -393,6 +498,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("presented={shown} surface_losses={lost} segments={segment}");
     if stream {
         eprintln!("accepted={accepted} rejected={rejected} gpu_bytes={written} tick={tick}");
+        if cursor.frozen {
+            return Err("stream ended without a valid replacement snapshot".into());
+        }
         if accepted == 0 {
             return Err("no valid stream packets".into());
         }
