@@ -6,7 +6,7 @@ import time
 
 
 def wait_for_game(executable, timeout=900, *, api=None):
-    """Ctrl+Alt+F9 while the requested game is foreground. No input injection."""
+    """F9 while the requested game is foreground. No input injection."""
     api = api or Windows()
     deadline = time.monotonic() + timeout
     api.register()
@@ -35,7 +35,7 @@ class Windows:
         self.kernel.CloseHandle.argtypes = [w.HANDLE]
 
     def register(self):
-        if not self.user.RegisterHotKey(None, 1, 0x4003, 0x78):
+        if not self.user.RegisterHotKey(None, 1, 0x4000, 0x78):
             raise c.WinError(c.get_last_error())
 
     def unregister(self):
