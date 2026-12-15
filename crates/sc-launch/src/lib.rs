@@ -179,3 +179,6 @@ impl OfficialClientUri {
         &self.0
     }
 }
+
+mod intent;
+pub use intent::{Architecture, LaunchIntent, RuntimeEvidence, RuntimeFacts};

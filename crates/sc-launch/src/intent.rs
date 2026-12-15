@@ -1,0 +1,140 @@
+use crate::Error;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+/// The host chooses the entry after its normal installation and identity checks.
+#[derive(Clone, Debug)]
+pub struct LaunchIntent {
+    pub(crate) executable: PathBuf,
+    directory: PathBuf,
+    args: Vec<OsString>,
+    pub(crate) environment: BTreeMap<OsString, OsString>,
+}
+
+impl LaunchIntent {
+    pub fn new(
+        executable: PathBuf,
+        directory: PathBuf,
+        args: Vec<OsString>,
+    ) -> Result<Self, Error> {
+        if !executable.is_absolute() || executable.file_name().is_none() || !directory.is_absolute()
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "absolute executable and working directory required",
+            )
+            .into());
+        }
+        Ok(Self {
+            executable,
+            directory,
+            args,
+            environment: BTreeMap::new(),
+        })
+    }
+
+    pub fn with_environment(mut self, environment: BTreeMap<OsString, OsString>) -> Self {
+        self.environment = environment;
+        self
+    }
+
+    pub fn command(&self) -> Command {
+        let mut cmd = Command::new(&self.executable);
+        cmd.current_dir(&self.directory)
+            .args(&self.args)
+            .envs(&self.environment);
+        cmd
+    }
+
+    pub fn inspect(&self, evidence: RuntimeEvidence) -> RuntimeFacts {
+        RuntimeFacts {
+            host_os: std::env::consts::OS,
+            host_arch: std::env::consts::ARCH,
+            image_arch: image_arch(&self.executable).ok().flatten(),
+            evidence,
+        }
+    }
+}
+
+impl From<&crate::LaunchPlan> for LaunchIntent {
+    fn from(plan: &crate::LaunchPlan) -> Self {
+        Self {
+            executable: plan.executable.clone(),
+            directory: plan.directory.clone(),
+            args: plan.args.clone(),
+            environment: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Architecture {
+    X86,
+    X64,
+    Arm64,
+}
+
+/// Host observations from a trusted runtime descriptor or live adapter.
+/// A launcher executable can differ from the final game process.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuntimeEvidence {
+    pub execution_os: Option<String>,
+    pub process_arch: Option<Architecture>,
+    pub build: Option<String>,
+    pub graphics: Option<String>,
+    pub libraries: BTreeMap<String, String>,
+    pub interfaces: BTreeMap<String, u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeFacts {
+    pub host_os: &'static str,
+    pub host_arch: &'static str,
+    pub image_arch: Option<Architecture>,
+    pub evidence: RuntimeEvidence,
+}
+
+// Read only fixed-size fields. Fat binaries need the loader's actual slice.
+fn image_arch(path: &Path) -> std::io::Result<Option<Architecture>> {
+    use Architecture::*;
+    let mut file = std::fs::File::open(path)?;
+    let mut header = [0u8; 20];
+    file.read_exact(&mut header)?;
+    if header.starts_with(b"MZ") {
+        file.seek(SeekFrom::Start(60))?;
+        let mut offset = [0; 4];
+        file.read_exact(&mut offset)?;
+        file.seek(SeekFrom::Start(u32::from_le_bytes(offset).into()))?;
+        file.read_exact(&mut header)?;
+        if !header.starts_with(b"PE\0\0") {
+            return Ok(None);
+        }
+        return Ok(match u16::from_le_bytes([header[4], header[5]]) {
+            0x14c => Some(X86),
+            0x8664 => Some(X64),
+            0xaa64 => Some(Arm64),
+            _ => None,
+        });
+    }
+    if header.starts_with(&[0xcf, 0xfa, 0xed, 0xfe]) {
+        return Ok(match &header[4..8] {
+            [7, 0, 0, 1] => Some(X64),
+            [12, 0, 0, 1] => Some(Arm64),
+            _ => None,
+        });
+    }
+    if header.starts_with(b"\x7fELF") && header[5] == 1 {
+        return Ok(match (header[4], header[18], header[19]) {
+            (1, 3, 0) => Some(X86),
+            (2, 62, 0) => Some(X64),
+            (2, 183, 0) => Some(Arm64),
+            _ => None,
+        });
+    }
+    Ok(None)
+}
