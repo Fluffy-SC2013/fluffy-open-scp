@@ -76,6 +76,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if smooth {
         args.pop();
     }
+    let traffic = if args.len() >= 2 && args[args.len() - 2] == "--traffic" {
+        let path = args.pop().unwrap();
+        args.pop();
+        Some(path)
+    } else {
+        None
+    };
     let exercise = args.last().is_some_and(|s| s == "--exercise");
     let follow = args.last().is_some_and(|s| s == "--follow");
     let catalog = if args.len() >= 2 && args[args.len() - 2] == "--sessions" {
@@ -95,7 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present [--extra-package FILE] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream [--smooth]|--sessions FILE [--smooth]] [--replay] [--fxaa]".into(),
+            "city_present [--extra-package FILE] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--traffic replay.json|--exercise|--follow|--stream [--smooth]|--sessions FILE [--smooth]] [--replay] [--fxaa]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -123,6 +130,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (view, env, tick) = scene::load(egb, map, data, &extras)?;
         (view, env, tick, None)
     };
+    if traffic.is_some() && (follow || stream || exercise) {
+        return Err("traffic replay requires a fixed city".into());
+    }
     let window = window::Window::new()?;
     let gpu = Instance::new(desc);
     let surface = window.surface(&gpu)?;
@@ -152,6 +162,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut city = CityPass::upload(&device, presenter.format(), &view)?;
     city.set_command_replay(replay.then_some(&device));
     use openscp_sdk::native_render::stream::{Receiver, SmoothReceiver};
+    type Recording = (
+        u32,
+        Vec<(Vec<[f32; 3]>, Vec<u32>)>,
+        Vec<(Option<[f32; 3]>, Vec<(usize, [f32; 16])>)>,
+    );
+    let mut traffic_index = None;
+    let recording = if let Some(path) = traffic {
+        use std::io::Read;
+        let (environment, meshes, frames): Recording = serde_json::from_reader(
+            std::io::BufReader::new(std::fs::File::open(path)?.take(128 << 20)),
+        )?;
+        if environment != env || frames.is_empty() || meshes.is_empty() {
+            return Err("traffic scene mismatch or empty recording".into());
+        }
+        city.set_actor_meshes(&device, &meshes)?;
+        eprintln!(
+            "traffic meshes={} frames={} first_draws={}",
+            meshes.len(),
+            frames.len(),
+            frames[0].1.len()
+        );
+        Some(frames)
+    } else {
+        None
+    };
     let mut cursor = sessions::Cursor::default();
     let mut motion = SmoothReceiver::new(env, tick);
     let mut receiver = Receiver::new(env, tick);
@@ -427,6 +462,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             controls.changed |= client != size || replaced;
             size = client;
         }
+        if let Some(frames) = &recording {
+            let index = (playback.as_millis() / 50) as usize % frames.len();
+            if traffic_index != Some(index) || change {
+                let (focus, actors) = &frames[index];
+                city.set_actors(&queue, actors)?;
+                traffic_index = Some(index);
+                if let Some(point) = focus
+                    && !size.contains(&0)
+                {
+                    external = Some(scene::actor_camera(*point, size));
+                    controls.changed = true;
+                }
+            }
+        }
         if controls.changed && !size.contains(&0) {
             if external.is_none() && (change || base == [0.; 16]) {
                 base = scene::fit_matrix(&view, size);
@@ -480,7 +529,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 drop(presenter);
                 presenter = make(window.surface(&gpu)?)?;
                 if old != presenter.format() {
-                    if stream {
+                    if stream || recording.is_some() {
                         return Err("surface format changed, restart stream".into());
                     }
                     city = CityPass::upload(&device, presenter.format(), &view)?;

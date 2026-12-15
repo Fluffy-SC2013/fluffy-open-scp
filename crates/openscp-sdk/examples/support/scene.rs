@@ -96,3 +96,40 @@ pub fn fit_matrix(view: &restoration::Overview, [w, h]: [u32; 2]) -> [f32; 16] {
         1.,
     ]
 }
+
+/// Z-up inspection view, with a 6 m vertical span around the tracked actor.
+#[allow(dead_code)]
+pub fn actor_camera([px, py, pz]: [f32; 3], [w, h]: [u32; 2]) -> [f32; 16] {
+    let (s, c) = 0.96f32.sin_cos();
+    let y = 1. / 3.;
+    let x = y * h as f32 / w as f32;
+    [
+        x,
+        0.,
+        0.,
+        0.,
+        0.,
+        c * y,
+        s / 40.,
+        0.,
+        0.,
+        s * y,
+        -c / 40.,
+        0.,
+        -px * x,
+        -(py * c + pz * s) * y,
+        0.5 + (pz * c - py * s) / 40.,
+        1.,
+    ]
+}
+
+#[cfg(test)]
+#[test]
+fn tracked_point_is_at_screen_center() {
+    let [x, y, z] = [2019.08, 156.11, -804.47];
+    let m = actor_camera([x, y, z], [960, 540]);
+    for (i, expected) in [0., 0., 0.5, 1.].into_iter().enumerate() {
+        let projected = x * m[i] + y * m[i + 4] + z * m[i + 8] + m[i + 12];
+        assert!((projected - expected).abs() < 0.0001);
+    }
+}

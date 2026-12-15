@@ -1,6 +1,7 @@
 //! GPU-resident geometry pass for restored cities. The host owns the device,
 //! queue, render targets, presentation and profiling. No game hooks.
 use crate::restoration::Overview;
+mod actors;
 mod delta;
 mod terrain;
 mod visibility;
@@ -19,6 +20,7 @@ pub struct CityPass {
     camera: Buffer,
     group: BindGroup,
     resident: delta::Resident,
+    actors: Option<actors::Actors>,
     view: std::sync::Mutex<visibility::View>,
 }
 
@@ -72,6 +74,7 @@ impl CityPass {
         });
         let (pipeline, group) = Self::geometry_pipeline(device, &camera, format, "fs");
         Ok(Self {
+            actors: None,
             revision: Default::default(),
             pick: Default::default(),
             replay: None,
@@ -124,6 +127,7 @@ impl CityPass {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, group, &[]);
         self.resident.draw(pass, &mut view);
+        self.draw_actors(pass);
         PickFrame {
             camera: self.camera.clone(),
             revision: self.revision.load(std::sync::atomic::Ordering::Relaxed),
@@ -198,11 +202,13 @@ impl CityPass {
                 view.bundle = Some(encoder.finish(&Default::default()));
             }
             pass.execute_bundles(view.bundle.iter());
+            self.draw_actors(pass);
             return;
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         self.resident.draw(pass, &mut view);
+        self.draw_actors(pass);
     }
 }
 
