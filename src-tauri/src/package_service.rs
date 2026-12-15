@@ -9055,6 +9055,7 @@ mod hole_tex_probe {
     /// 【破洞纹理内容验证】解码破洞 atlas 的 raster（RW4 纹理资源），
     /// dump PNG 目视——确认内容是焦痕环还是房间图。
     #[test]
+    #[ignore = "requires local SimCity installation"]
     fn dump_hole_texture() {
         let game_dir = "D:/ea-games/SimCity/SimCityData";
         let game = dbpf::Package::open(&format!("{game_dir}/SimCity_Game.package")).unwrap();
@@ -9091,6 +9092,7 @@ mod hole_pkg_scan {
 
     /// 扫描全部游戏包定位破洞 raster 资源归属。
     #[test]
+    #[ignore = "requires local SimCity installation"]
     fn scan_hole_raster_location() {
         let game_dir = "D:/ea-games/SimCity/SimCityData";
         let targets = [0x6578_56F3u32, 0x6578_56F0, 0x2C61_FE2E];
@@ -9127,6 +9129,7 @@ mod decal_taxonomy_scan {
     /// 全息广告被误投影、招牌仍上背墙，需要数据侧族判据）。
     /// `cargo test --release --lib decal_taxonomy_scan -- --nocapture`
     #[test]
+    #[ignore = "requires local SimCity installation"]
     fn scan_category_material() {
         let game_dir = "D:/ea-games/SimCity/SimCityData";
         let manager = PackageManager::new();

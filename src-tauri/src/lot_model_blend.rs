@@ -22,7 +22,7 @@ const EXPORT_SCRIPT: &str = include_str!("blender_scripts/export_lotm_blend.py")
 /// addon).  The exported .blend wires slots through the same group the
 /// authoring pipeline uses, so the file matches a dsh-workflow export instead
 /// of carrying an ad-hoc Principled preview.
-const B4_SHADER: &str = include_str!("../../tools/blender_asset_pipeline/b4_shader.py");
+const B4_SHADER: &str = include_str!("blender_scripts/b4_shader.py");
 
 /// Container PNG index → game slot number.
 const SLOT_SOURCES: [(u8, usize); 5] = [

@@ -347,10 +347,17 @@ fn reject_external_packager_fields(schema: &AssetSchemaV2, diagnostics: &mut Dia
     }
 }
 
+fn has_windows_absolute_prefix(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let has_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    has_drive || value.starts_with('\\') || value.starts_with('/')
+}
+
 fn validate_relative_file(value: &str, path: &str, diagnostics: &mut DiagnosticSet) {
     let candidate = Path::new(value);
     let invalid = value.is_empty()
         || candidate.is_absolute()
+        || has_windows_absolute_prefix(value)
         || candidate
             .components()
             .any(|component| matches!(component, std::path::Component::ParentDir));
