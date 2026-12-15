@@ -15,6 +15,9 @@ mod scene;
 #[path = "support/sessions.rs"]
 mod sessions;
 #[cfg(windows)]
+#[path = "support/traffic.rs"]
+mod traffic;
+#[cfg(windows)]
 #[path = "support/window.rs"]
 mod window;
 #[cfg(not(windows))]
@@ -93,7 +96,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let framed = catalog.is_some();
-    let stream = framed || args.last().is_some_and(|s| s == "--stream");
+    let live = args.last().is_some_and(|s| s == "--live-traffic");
+    let stream = live || framed || args.last().is_some_and(|s| s == "--stream");
     if smooth && !stream {
         return Err("--smooth requires --stream or --sessions".into());
     }
@@ -102,7 +106,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present [--extra-package FILE] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--traffic replay.json|--exercise|--follow|--stream [--smooth]|--sessions FILE [--smooth]] [--replay] [--fxaa]".into(),
+            "city_present [--extra-package FILE] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--traffic replay.json|--exercise|--follow|--live-traffic|--stream [--smooth]|--sessions FILE [--smooth]] [--replay] [--fxaa]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -187,6 +191,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    let mesh_count = if live {
+        let meshes = traffic::library(&mut std::io::stdin().lock(), env)?;
+        city.set_actor_meshes(&device, &meshes)?;
+        eprintln!("live traffic meshes={}", meshes.len());
+        meshes.len()
+    } else {
+        0
+    };
+    let mut placements = 0u64;
     let mut cursor = sessions::Cursor::default();
     let mut motion = SmoothReceiver::new(env, tick);
     let mut receiver = Receiver::new(env, tick);
@@ -209,7 +222,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::thread::spawn(move || {
             let mut r = std::io::stdin().lock();
             loop {
-                let result = sessions::read(&mut r, framed);
+                let result = sessions::read(&mut r, framed).and_then(|item| {
+                    let Some((generation, slot, p)) = item else {
+                        return Ok(None);
+                    };
+                    let actors = if live {
+                        Some(traffic::placements(&mut r, &p, mesh_count)?)
+                    } else {
+                        None
+                    };
+                    Ok(Some((generation, slot, p, actors)))
+                });
                 let done = !matches!(result, Ok(Some(_)));
                 if tx.send(result).is_err() || done {
                     break;
@@ -326,7 +349,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             use std::sync::mpsc::TryRecvError;
             match rx.try_recv() {
-                Ok(Ok(Some((generation, slot, p)))) => 'packet: {
+                Ok(Ok(Some((generation, slot, p, actors)))) => 'packet: {
                     if framed {
                         use sessions::Action;
                         match cursor.route(generation, slot, p.sequence) {
@@ -421,6 +444,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         receiver.apply(&mut city, &queue, &p)
                     } {
                         Ok(bytes) => {
+                            if let Some(frame) = actors {
+                                city.set_actors(&queue, &frame)?;
+                                placements += frame.len() as u64;
+                            }
                             if let Some(matrix) = camera
                                 && external != Some(matrix)
                             {
@@ -546,6 +573,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     eprintln!("presented={shown} surface_losses={lost} segments={segment}");
     if stream {
+        if live {
+            eprintln!("traffic placements={placements}");
+        }
         eprintln!("accepted={accepted} rejected={rejected} gpu_bytes={written} tick={tick}");
         if cursor.frozen {
             return Err("stream ended without a valid replacement snapshot".into());

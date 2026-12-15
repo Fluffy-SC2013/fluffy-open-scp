@@ -18,6 +18,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let input = PathBuf::from(args.next().ok_or("expected capture.entries.json")?);
     let out = PathBuf::from(args.next().ok_or("expected output folder")?);
+    let mut args = args.peekable();
+    let full = args.next_if(|a| a == "--catalog").is_some();
     let stream = input.with_extension("").with_extension("graphics.jsonl");
     let catalog: Value = serde_json::from_slice(&fs::read(input)?)?;
     if catalog["index_verified"] != true {
@@ -25,20 +27,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut used = BTreeSet::new();
     let mut frames = vec![];
-    for line in BufReader::new(fs::File::open(stream)?).lines() {
-        let f: Value = serde_json::from_str(&line?)?;
-        let transport = &f["transport"];
-        if !transport.is_object() {
-            continue;
-        }
-        for kind in ["vehicles", "pedestrians"] {
-            if let Some(points) = transport[kind]["points"].as_array() {
-                for row in points {
-                    used.insert(row[1].as_u64().ok_or("invalid entry index")? as usize);
-                }
+    if full {
+        for (i, entry) in catalog["entries"]
+            .as_array()
+            .ok_or("missing entries")?
+            .iter()
+            .enumerate()
+        {
+            if entry["graphics"].is_array() {
+                used.insert(i);
             }
         }
-        frames.push(json!([f["sequence"], f["tick"], transport]));
+    } else {
+        for line in BufReader::new(fs::File::open(stream)?).lines() {
+            let f: Value = serde_json::from_str(&line?)?;
+            let transport = &f["transport"];
+            if !transport.is_object() {
+                continue;
+            }
+            for kind in ["vehicles", "pedestrians"] {
+                if let Some(points) = transport[kind]["points"].as_array() {
+                    for row in points {
+                        used.insert(row[1].as_u64().ok_or("invalid entry index")? as usize);
+                    }
+                }
+            }
+            frames.push(json!([f["sequence"], f["tick"], transport]));
+        }
     }
     fs::create_dir_all(&out)?;
     let mut packages = vec![];
@@ -62,7 +77,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             instance: part(0)?,
         };
         let result = trace(&packages, vec![root]);
-        resolutions.insert(index, result);
+        if !full || !result.models.is_empty() || result.steps.iter().any(|s| s.parts.is_some()) {
+            resolutions.insert(index, result);
+        }
     }
     fs::write(
         out.join("traffic.json"),

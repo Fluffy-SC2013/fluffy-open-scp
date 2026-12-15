@@ -176,7 +176,7 @@ def capture(reader, scene, seconds, output, pipe=False, *, retry=False, graphics
                         if transport is not None:
                             record['transport'] = transport
                         city.check(reader, scene['environment'])
-                        print(json.dumps(record), file=metrics)
+                        print(json.dumps(record), file=metrics, flush=True)
                     packet, previous = encode(scene, sequence, tick, samples, previous, camera)
                     stream.write(packet)
                     stream.flush()
