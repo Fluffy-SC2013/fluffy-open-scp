@@ -27,10 +27,13 @@ pub fn load(
     }
     Ok((view, city.header.environment, city.header.ticks as u64))
 }
+#[allow(dead_code)] // Used by the offscreen example.
 pub fn fit(view: &restoration::Overview, renderer: &CityPass, queue: &Queue, [w, h]: [u32; 2]) {
-    if w == 0 || h == 0 {
-        return;
+    if w > 0 && h > 0 {
+        renderer.set_camera(queue, &fit_matrix(view, [w, h]));
     }
+}
+pub fn fit_matrix(view: &restoration::Overview, [w, h]: [u32; 2]) -> [f32; 16] {
     let aspect = w as f32 / h as f32;
     let (s, c) = 0.72f32.sin_cos();
     let datum = view.terrain.iter().map(|p| p[2]).sum::<f32>() / view.terrain.len() as f32;
@@ -48,25 +51,22 @@ pub fn fit(view: &restoration::Overview, renderer: &CityPass, queue: &Queue, [w,
     }
     let x = 0.96 / radius;
     let y = x * aspect;
-    renderer.set_camera(
-        queue,
-        &[
-            x,
-            0.,
-            0.,
-            0.,
-            0.,
-            c * y,
-            s / 20000.,
-            0.,
-            0.,
-            s * y,
-            -c / 20000.,
-            0.,
-            0.,
-            -datum * s * y,
-            0.5 + datum * c / 20000.,
-            1.,
-        ],
-    );
+    [
+        x,
+        0.,
+        0.,
+        0.,
+        0.,
+        c * y,
+        s / 20000.,
+        0.,
+        0.,
+        s * y,
+        -c / 20000.,
+        0.,
+        0.,
+        -datum * s * y,
+        0.5 + datum * c / 20000.,
+        1.,
+    ]
 }

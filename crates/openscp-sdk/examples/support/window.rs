@@ -6,6 +6,61 @@ use windows_sys::{
     core::w,
 };
 pub struct Window(HWND);
+#[derive(Default)]
+pub struct Controls {
+    pub paused: bool,
+    pub click: Option<[u32; 2]>,
+    pub changed: bool,
+    drag: Option<[i32; 2]>,
+    pan: [f32; 2],
+    stops: i32,
+}
+impl Controls {
+    fn handle(&mut self, message: u32, w: usize, l: isize) {
+        let xy = [l as i16 as i32, (l >> 16) as i16 as i32];
+        match message {
+            WM_LBUTTONDOWN => self.click = Some(xy.map(|v| v as u32)),
+            WM_RBUTTONDOWN => self.drag = Some(xy),
+            WM_RBUTTONUP | WM_KILLFOCUS => self.drag = None,
+            WM_MOUSEMOVE if w & 2 != 0 => {
+                if let Some(prev) = self.drag.replace(xy) {
+                    for i in 0..2 {
+                        self.pan[i] += (xy[i] - prev[i]) as f32;
+                    }
+                    self.changed |= prev != xy;
+                }
+            }
+            WM_MOUSEMOVE => self.drag = None,
+            WM_MOUSEWHEEL => {
+                let next = (self.stops + (w >> 16) as i16 as i32).clamp(-480, 2880);
+                let scale = 2f32.powf((next - self.stops) as f32 / 480.);
+                self.pan = self.pan.map(|v| v * scale);
+                self.changed |= next != self.stops;
+                self.stops = next;
+            }
+            WM_KEYDOWN if l & (1 << 30) == 0 => match w {
+                0x20 => self.paused = !self.paused,
+                0x24 => {
+                    self.stops = 0;
+                    self.pan = [0.; 2];
+                    self.changed = true;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    // Offset in clip space, including perspective cameras supplied by the stream.
+    pub fn camera(&self, mut base: [f32; 16], [w, h]: [u32; 2]) -> [f32; 16] {
+        let zoom = 2f32.powf(self.stops as f32 / 480.);
+        for col in base.chunks_exact_mut(4) {
+            col[0] = col[0] * zoom + 2. * self.pan[0] / w as f32 * col[3];
+            col[1] = col[1] * zoom - 2. * self.pan[1] / h as f32 * col[3];
+        }
+        base
+    }
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SAFETY: this callback receives a live window from user32.
     unsafe {
@@ -117,13 +172,16 @@ impl Window {
         }
         Ok(())
     }
-    pub fn poll(&self) -> io::Result<Option<[u32; 2]>> {
+    pub fn poll(&self, controls: &mut Controls) -> io::Result<Option<[u32; 2]>> {
         // SAFETY: all buffers are local and this is the owning GUI thread.
         unsafe {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
                     return Ok(None);
+                }
+                if msg.hwnd == self.0 {
+                    controls.handle(msg.message, msg.wParam, msg.lParam);
                 }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -142,5 +200,43 @@ impl Drop for Window {
         unsafe {
             DestroyWindow(self.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_zoom_resize_and_reset_preserve_clip_depth() {
+        let mut c = Controls::default();
+        let mut base = [0.; 16];
+        base[0] = 1.;
+        base[5] = 1.;
+        base[10] = 0.5;
+        base[11] = 0.25;
+        base[15] = 1.;
+        c.handle(WM_RBUTTONDOWN, 2, 0);
+        c.handle(WM_MOUSEMOVE, 2, (10 << 16) | 20);
+        c.handle(WM_RBUTTONUP, 0, 0);
+        c.handle(WM_MOUSEWHEEL, 480 << 16, 0);
+        let m = c.camera(base, [160, 80]);
+        assert_eq!([m[0], m[5], m[12], m[13]], [2., 2., 0.5, -0.5]);
+        assert_eq!(&m[8..12], &[0.125, -0.125, 0.5, 0.25]);
+        assert_eq!(c.camera(base, [320, 160])[12], 0.25);
+        c.handle(WM_KEYDOWN, 0x24, 0);
+        assert_eq!(c.camera(base, [160, 80]), base);
+    }
+
+    #[test]
+    fn pause_ignores_repeat_and_keeps_picking() {
+        let mut c = Controls::default();
+        c.handle(WM_KEYDOWN, 0x20, 0);
+        c.handle(WM_KEYDOWN, 0x20, 1 << 30);
+        c.handle(WM_LBUTTONDOWN, 1, (5 << 16) | 6);
+        assert!(c.paused);
+        assert_eq!(c.click.take(), Some([6, 5]));
+        c.handle(WM_KEYDOWN, 0x20, 0);
+        assert!(!c.paused);
     }
 }

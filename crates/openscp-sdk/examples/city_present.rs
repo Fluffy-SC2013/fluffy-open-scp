@@ -6,6 +6,9 @@ mod follow;
 #[path = "support/display_windows.rs"]
 mod host;
 #[cfg(windows)]
+#[path = "support/pixel.rs"]
+mod pixel;
+#[cfg(windows)]
 #[path = "support/scene.rs"]
 mod scene;
 #[cfg(windows)]
@@ -172,8 +175,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut snapshot = sample()?;
     let start = Instant::now();
     let mut next = start;
+    let mut controls = window::Controls::default();
+    let mut last = start;
+    let mut playback = Duration::ZERO;
+    let mut external = None;
+    let mut base = [0.; 16];
     let mut size = [0; 2];
     let mut lost = 0;
+    let mut pickable = false;
     let mut shown = 0u64;
     let mut geometry = 0u64;
     let mut interpolated = 0u64;
@@ -193,7 +202,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             window.exercise(step)?;
             next = Instant::now();
         }
-        let Some(client) = window.poll()? else { break };
+        let paused = controls.paused;
+        let Some(client) = window.poll(&mut controls)? else {
+            break;
+        };
+        let instant = Instant::now();
+        if !paused {
+            playback += instant - last;
+        }
+        last = instant;
+        if paused != controls.paused {
+            eprintln!("paused={} tick={tick}", controls.paused);
+        }
+        // Resolve the last presented view before consuming another simulation update.
+        if let Some([x, y]) = controls.click.take()
+            && client == size
+            && x < size[0]
+            && y < size[1]
+            && pickable
+            && !snapshot.minimized
+        {
+            let key = pixel::pick(&device, &queue, &city, size, [x, y])?;
+            eprintln!("pick tick={tick} x={x} y={y} key={key:?}");
+        }
+        pickable = false;
         let mut change = client != size;
         if change || Instant::now() >= next {
             let current = sample()?;
@@ -202,7 +234,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             next = Instant::now() + Duration::from_millis(500);
         }
         let mut replaced = false;
-        if let Some(rx) = &updates {
+        if !controls.paused
+            && let Some(rx) = &updates
+        {
             match rx.frames.try_recv() {
                 Ok(update) => {
                     let next_tick = update.header.ticks;
@@ -238,18 +272,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        let now = start.elapsed();
-        if let Some(rx) = &input {
+        let now = playback;
+        if !controls.paused
+            && let Some(rx) = &input
+        {
             use std::sync::mpsc::TryRecvError;
             match rx.try_recv() {
                 Ok(Ok(Some(p))) => {
-                    let (seq, new_tick) = (p.sequence, p.tick);
+                    let (seq, new_tick, camera) = (p.sequence, p.tick, p.camera);
                     match if smooth {
                         motion.apply(&mut city, &queue, p, now)
                     } else {
                         receiver.apply(&mut city, &queue, &p)
                     } {
                         Ok(bytes) => {
+                            if let Some(matrix) = camera
+                                && external != Some(matrix)
+                            {
+                                external = Some(matrix);
+                                controls.changed = true;
+                            }
                             tick = new_tick;
                             accepted += 1;
                             written += bytes;
@@ -268,7 +310,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Err(TryRecvError::Disconnected) => return Err("stream worker stopped".into()),
             }
         }
-        if smooth {
+        if smooth && !controls.paused {
             let bytes = motion.advance(&mut city, &queue, now)?;
             pending_motion |= bytes != 0;
             written += bytes;
@@ -276,14 +318,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if change {
             segment += 1;
             eprintln!("segment={segment} size={client:?} route={snapshot:?}");
-            if (client != size || replaced) && !receiver.has_camera() && !motion.has_camera() {
-                scene::fit(&view, &city, &queue, client);
-            }
+            controls.changed |= client != size || replaced;
             size = client;
+        }
+        if controls.changed && !size.contains(&0) {
+            if external.is_none() && (change || base == [0.; 16]) {
+                base = scene::fit_matrix(&view, size);
+            }
+            city.set_camera(&queue, &controls.camera(external.unwrap_or(base), size));
+            controls.changed = false;
         }
         let before = presenter.geometry_frames();
         match presenter.render(&device, &queue, &city, size, &snapshot) {
             Ok(Frame::Presented(t)) => {
+                pickable = true;
                 shown += 1;
                 let drew = presenter.geometry_frames() != before;
                 geometry += u64::from(drew);

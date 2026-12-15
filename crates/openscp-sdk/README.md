@@ -461,6 +461,12 @@ cargo run --locked -p openscp-sdk --features native-render --example city_presen
 cargo run --locked -p openscp-sdk --features native-render --example city_present -- vulkan CITY.egb MAP.package SimCityData 5 --exercise
 ```
 
+在 Windows 的 `city_present` 窗口中，按住右键拖动平移，滚轮围绕画面中心缩放，Home 清除本地视角调整。
+左键按上一帧的可见几何拾取，stderr 输出 tick、客户区像素和实例键，背景及地形返回 None。
+拾取按需同步回读一个像素，测帧时避免点击。视口变化或上一帧未呈现时丢弃点击。
+空格暂停或恢复预览的快照、流消费及插值。暂停期间仍能操作视角，计时继续，输入队列满时会阻塞写端。
+本地平移和缩放叠加在宿主相机上，不回写存档或游戏。
+
 在 city_present 或 city_gpu 命令末尾追加 `--fxaa`，启用空间抗锯齿。city_gpu 输出滤波后的 PNG，
 计时只含原有几何路径。窗口缓存滤波前的场景颜色，每次展示仍执行全屏滤波。镜头、变换、
 几何或窗口配置变化时重新绘制。窗口标题的 3D FPS 包括插值重绘，Present/s 统计提交次数。
