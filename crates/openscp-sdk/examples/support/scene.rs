@@ -90,7 +90,11 @@ pub fn load_layers(
             &textures,
             &ids.into_iter().collect::<Vec<_>>(),
         );
-        let layer = RoadLayer::build(&city.curves, &assets, 2_000_000)?;
+        let layer = RoadLayer::with_models(&city.curves, &assets, &view.terrain, 2_000_000)?;
+        eprintln!(
+            "road_model_copies={} missing_models={:X?}",
+            layer.model_copies, layer.missing_models
+        );
         let missing = layer
             .missing
             .iter()

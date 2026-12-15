@@ -30,6 +30,15 @@ fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
     let roads = scene::road_option(&mut args);
+    let detail = if args.first().is_some_and(|x| x == "--detail") {
+        args.remove(0);
+        if args.is_empty() {
+            return Err("expected detail PNG path".into());
+        }
+        Some(args.remove(0))
+    } else {
+        None
+    };
     let fxaa = args.last().is_some_and(|x| x == "--fxaa");
     if fxaa {
         args.pop();
@@ -42,9 +51,12 @@ fn main() -> Result<()> {
     if verify {
         args.pop();
     }
+    if detail.is_some() && !verify {
+        return Err("--detail requires --verify-deltas".into());
+    }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] [--roads] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas] [--replay] [--fxaa]"
+            "city_gpu [--extra-package FILE] [--roads] [--detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas] [--replay] [--fxaa]"
                 .into(),
         );
     };
@@ -326,6 +338,9 @@ fn main() -> Result<()> {
                     if let Some(other) = &reference {
                         assert!(&image == other, "culling changed pixels");
                     } else {
+                        if let Some(file) = &detail {
+                            write_png(file, &image)?;
+                        }
                         reference = Some(image);
                     }
                     println!("closeup culling={mode} {:?}", renderer.submission());
@@ -720,10 +735,13 @@ fn main() -> Result<()> {
     if !pixels.chunks_exact(4).any(|p| p[0] > 120) {
         return Err("no building pixels".into());
     }
+    write_png(out, filtered_output.as_deref().unwrap_or(&pixels))
+}
+fn write_png(out: &std::ffi::OsStr, bytes: &[u8]) -> Result<()> {
     let mut png = png::Encoder::new(File::create_new(out)?, 1920, 1080);
     png.set_color(png::ColorType::Rgba);
     let mut writer = png.write_header()?;
-    writer.write_image_data(filtered_output.as_deref().unwrap_or(&pixels))?;
+    writer.write_image_data(bytes)?;
     writer.finish()?;
     Ok(())
 }

@@ -466,7 +466,11 @@ cargo run --locked -p openscp-sdk --features native-render --example city_presen
 `city_present` 也支持该选项，不能与 `--follow` 或 `--sessions` 同用。
 道路使用存档路径与资源包中的带状网格参数及纹理，参与深度测试，不写建筑拾取 ID。
 日志单列覆盖曲线数、纹理数和三角形数，`missing_ribbons` 按路径类型列出没有可绘制带状网格的曲线数。
-`curves_with_sweeps` 包含同时具有路面的路径，沿线模型和独立路口尚未绘制。
+`curves_with_sweeps` 包含同时具有路面的路径，沿线模型按同一路径、同一类型的连续曲线摆放。
+`road_model_copies` 是实际生成的模型副本总数，`missing_models` 记录找不到模型或漫反射贴图的组件。
+独立路口的材质仍未接入。使用 `city_gpu --roads --detail DETAIL.png vulkan CITY.egb MAP.package SimCityData NEW.png --verify-deltas`
+可额外保存裁剪验证使用的俯视近景（未应用 FXAA）。两个输出文件都必须是新文件。
+`RoadLayer::build` 只构建带状网格，`RoadLayer::with_models` 还需要传入 `inspection()` 生成的地形顶点。
 SDK 调用方在成功更新整个场景后需要重新调用 `CityPass::set_roads`。
 
 存档依赖的模型包若在 SimCityData 之外，可在 `city_present` 或 `city_gpu` 的首个参数前加

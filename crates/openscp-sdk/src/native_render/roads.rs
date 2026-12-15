@@ -96,15 +96,26 @@ impl Batch {
     }
 }
 
-/// Textured ribbon geometry only. No synthesized widths, junctions or model sweeps.
+mod sweeps;
+
+#[derive(PartialOrd, Ord, PartialEq, Eq)]
+enum Atlas {
+    Ribbon(u32),
+    Model(u32),
+}
+
+/// Road ribbons and optional path models, batched by texture source.
 #[derive(Default)]
 pub struct RoadLayer {
-    pub(super) batches: BTreeMap<u32, Batch>,
+    batches: BTreeMap<Atlas, Batch>,
+    pub model_copies: usize,
+    /// Number of chain components missing each model or its diffuse texture.
+    pub missing_models: BTreeMap<u32, usize>,
     /// Count of curves with drawable ribbons.
     pub covered: usize,
     /// Path entry ID to number of curves with no drawable ribbon.
     pub missing: BTreeMap<u32, usize>,
-    /// Curves referencing additional sweep models outside the ribbon pass.
+    /// Curves referencing additional sweep models.
     pub with_sweeps: usize,
 }
 impl RoadLayer {
@@ -118,6 +129,23 @@ impl RoadLayer {
     pub fn build(
         curves: &[StateCurve],
         assets: &RoadAssets,
+        budget: usize,
+    ) -> Result<Self, &'static str> {
+        Self::load(curves, assets, None, budget)
+    }
+    /// Include path models using the centered terrain grid from inspection().
+    pub fn with_models(
+        curves: &[StateCurve],
+        assets: &RoadAssets,
+        terrain: &[Point],
+        budget: usize,
+    ) -> Result<Self, &'static str> {
+        Self::load(curves, assets, Some(terrain), budget)
+    }
+    fn load(
+        curves: &[StateCurve],
+        assets: &RoadAssets,
+        terrain: Option<&[Point]>,
         mut budget: usize,
     ) -> Result<Self, &'static str> {
         let mut out = Self::default();
@@ -142,18 +170,24 @@ impl RoadLayer {
                     .checked_sub(steps.checked_mul(2).ok_or("road budget")?)
                     .ok_or("road budget")?;
                 out.batches
-                    .entry(r.texture)
+                    .entry(Atlas::Ribbon(r.texture))
                     .or_default()
                     .append(&arc, r, steps);
             }
             out.covered += 1;
+        }
+        if let Some(grid) = terrain {
+            sweeps::build(&mut out, curves, assets, grid, &mut budget)?;
         }
         let mut remaining = 128usize << 20;
         for (key, batch) in &mut out.batches {
             if !batch.vertices.iter().flatten().all(|x| x.is_finite()) {
                 return Err("invalid road vertex");
             }
-            let encoded = assets.textures.get(key).ok_or("missing road texture")?;
+            let encoded = match key {
+                Atlas::Ribbon(id) => assets.textures.get(id).ok_or("missing road texture")?,
+                Atlas::Model(id) => &assets.models[id].diffuse_png_base64,
+            };
             let data = base64::engine::general_purpose::STANDARD
                 .decode(encoded)
                 .map_err(|_| "invalid road base64")?;
@@ -177,6 +211,7 @@ impl RoadLayer {
 use super::*;
 
 struct Draw {
+    model: bool,
     group: BindGroup,
     vertices: Buffer,
     indices: Buffer,
@@ -241,7 +276,7 @@ impl CityPass {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
-        for b in layer.batches.values() {
+        for (atlas, b) in &layer.batches {
             let [width, height] = b.size;
             if width.max(height) > limits.max_texture_dimension_2d {
                 return Err("road texture exceeds device limit");
@@ -295,6 +330,7 @@ impl CityPass {
                 }))
             };
             draws.push(Draw {
+                model: matches!(atlas, Atlas::Model(_)),
                 group,
                 vertices: upload(bytemuck::cast_slice(&b.vertices), BufferUsages::VERTEX)?,
                 indices: upload(bytemuck::cast_slice(&b.indices), BufferUsages::INDEX)?,
@@ -313,7 +349,9 @@ impl CityPass {
             pass.set_bind_group(0, &d.group, &[]);
             pass.set_vertex_buffer(0, d.vertices.slice(..));
             pass.set_index_buffer(d.indices.slice(..), IndexFormat::Uint32);
-            pass.draw_indexed(0..d.count, 0, 0..1);
+            // Instance index selects the alpha cutoff in roads.wgsl.
+            let first = u32::from(d.model);
+            pass.draw_indexed(0..d.count, 0, first..first + 1);
         }
     }
 }
