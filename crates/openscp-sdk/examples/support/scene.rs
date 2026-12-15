@@ -44,13 +44,17 @@ pub fn load(
     Ok((view, env, tick))
 }
 
+pub struct Layers(
+    pub RoadLayer,
+    pub openscp_sdk::native_render::EmbeddedColors,
+);
 pub fn load_layers(
     egb: &OsString,
     map: &OsString,
     data: &OsString,
     extras: &[OsString],
     roads: bool,
-) -> Result<(restoration::Overview, u32, u64, Option<RoadLayer>), Box<dyn std::error::Error>> {
+) -> Result<(restoration::Overview, u32, u64, Option<Layers>), Box<dyn std::error::Error>> {
     let limits = Limits::default();
     let mut input = Vec::new();
     File::open(egb)?
@@ -113,7 +117,11 @@ pub fn load_layers(
             "missing_ribbons=[{missing}] unsupported_components={:?}",
             assets.unsupported_components
         );
-        Some(layer)
+        let colors = openscp_sdk::native_render::EmbeddedColors::read(&view, &packs, 128 << 20);
+        let mut ids = colors.models().map(|id| id.instance).collect::<Vec<_>>();
+        ids.sort();
+        eprintln!("embedded_colors={} models={ids:X?}", ids.len());
+        Some(Layers(layer, colors))
     } else {
         None
     };

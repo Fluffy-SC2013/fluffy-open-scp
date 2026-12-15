@@ -88,7 +88,8 @@ fn main() -> Result<()> {
     let mut renderer = CityPass::upload(&device, format, &view)?;
     let attach = |pass: &mut CityPass| -> Result<()> {
         if let Some(layer) = &layer {
-            pass.set_roads(&device, &queue, layer)?;
+            pass.set_roads(&device, &queue, &layer.0)?;
+            pass.set_embedded_colors(&device, &queue, &layer.1)?;
         }
         Ok(())
     };

@@ -2,7 +2,9 @@
 //! queue, render targets, presentation and profiling. No game hooks.
 use crate::restoration::Overview;
 mod actors;
+mod embedded;
 mod roads;
+pub use embedded::EmbeddedColors;
 pub use roads::RoadLayer;
 mod delta;
 mod terrain;
@@ -22,6 +24,7 @@ pub struct CityPass {
     camera: Buffer,
     group: BindGroup,
     resident: delta::Resident,
+    colors: Option<embedded::Colors>,
     roads: Option<roads::GpuRoads>,
     actors: Option<actors::Actors>,
     view: std::sync::Mutex<visibility::View>,
@@ -77,6 +80,7 @@ impl CityPass {
         });
         let (pipeline, group) = Self::geometry_pipeline(device, &camera, format, "fs");
         Ok(Self {
+            colors: None,
             roads: None,
             actors: None,
             revision: Default::default(),
@@ -96,19 +100,7 @@ impl CityPass {
         format: TextureFormat,
         fragment: &str,
     ) -> (RenderPipeline, BindGroup) {
-        let shader = device.create_shader_module(include_wgsl!("city.wgsl"));
-        let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
- label:Some("OpenSCP geometry"),layout:None,
- vertex:VertexState{module:&shader,entry_point:Some("vs"),compilation_options:Default::default(),
- buffers:&[
- VertexBufferLayout{array_stride:12,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3]},
- VertexBufferLayout{array_stride:64,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4]}
- ]},
- fragment:Some(FragmentState{module:&shader,entry_point:Some(fragment),compilation_options:Default::default(),targets:&[Some(format.into())]}),
- primitive:Default::default(),multisample:Default::default(),
- depth_stencil:Some(DepthStencilState{format:TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(CompareFunction::Less),stencil:Default::default(),bias:Default::default()}),
- multiview_mask:None,cache:None
- });
+        let pipeline = Self::make_pipeline(device, format, fragment);
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
@@ -118,6 +110,22 @@ impl CityPass {
             }],
         });
         (pipeline, group)
+    }
+    fn make_pipeline(device: &Device, format: TextureFormat, fragment: &str) -> RenderPipeline {
+        let shader = device.create_shader_module(include_wgsl!("city.wgsl"));
+        let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
+ label:Some("OpenSCP geometry"),layout:None,
+ vertex:VertexState{module:&shader,entry_point:Some(if fragment=="diffuse"{"vs_uv"}else{"vs"}),compilation_options:Default::default(),
+ buffers:&[
+ VertexBufferLayout{array_stride:12,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3]},
+ VertexBufferLayout{array_stride:64,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4]}
+ ]},
+ fragment:Some(FragmentState{module:&shader,entry_point:Some(fragment),compilation_options:Default::default(),targets:&[Some(format.into())]}),
+ primitive:Default::default(),multisample:Default::default(),
+ depth_stencil:Some(DepthStencilState{format:TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(CompareFunction::Less),stencil:Default::default(),bias:Default::default()}),
+ multiview_mask:None,cache:None
+ });
+        pipeline
     }
 
     /// Optional ID pass, with the same viewport and transforms as the color
@@ -130,7 +138,7 @@ impl CityPass {
         let mut view = self.view.lock().unwrap();
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, group, &[]);
-        self.resident.draw(pass, &mut view);
+        self.resident.draw(pass, &mut view, None);
         // Visual actors have no resident pick IDs and use the color pipeline.
         PickFrame {
             camera: self.camera.clone(),
@@ -202,7 +210,7 @@ impl CityPass {
                     });
                 encoder.set_pipeline(&self.pipeline);
                 encoder.set_bind_group(0, &self.group, &[]);
-                self.resident.record(&mut encoder, runs);
+                self.resident.record(&mut encoder, runs, self);
                 view.bundle = Some(encoder.finish(&Default::default()));
             }
             pass.execute_bundles(view.bundle.iter());
@@ -212,7 +220,7 @@ impl CityPass {
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
-        self.resident.draw(pass, &mut view);
+        self.resident.draw(pass, &mut view, Some(self));
         self.draw_roads(pass);
         self.draw_actors(pass);
     }

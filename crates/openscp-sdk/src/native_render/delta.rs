@@ -283,9 +283,32 @@ impl Resident {
             (runs, stats)
         })
     }
-    pub(super) fn record<'a>(&'a self, encoder: &mut wgpu::RenderBundleEncoder<'a>, runs: &[Run]) {
+    pub(super) fn color_slot(&self, id: ResourceId, count: usize) -> Result<usize, &'static str> {
+        let i = *self
+            .lookup
+            .get(&Some(id))
+            .ok_or("missing resident color mesh")?;
+        if self.draws[i].mesh.vertices.size() != count as u64 * 12 {
+            return Err("resident UV count");
+        }
+        Ok(i)
+    }
+    pub(super) fn record<'a>(
+        &'a self,
+        encoder: &mut wgpu::RenderBundleEncoder<'a>,
+        runs: &[Run],
+        city: &'a CityPass,
+    ) {
         encoder.set_vertex_buffer(1, self.transforms.slice(..));
         for run in runs {
+            if let Some(c) = &city.colors {
+                let (pipeline, group) = c
+                    .groups
+                    .get(&run.id)
+                    .map_or((&city.pipeline, &city.group), |g| (&c.pipeline, g));
+                encoder.set_pipeline(pipeline);
+                encoder.set_bind_group(0, group, &[]);
+            }
             let mesh = &self.draws[run.id].mesh;
             encoder.set_vertex_buffer(0, mesh.vertices.slice(..));
             encoder.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -293,9 +316,24 @@ impl Resident {
         }
     }
 
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &mut View) {
+    pub(super) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &mut View,
+        city: Option<&CityPass>,
+    ) {
         pass.set_vertex_buffer(1, self.transforms.slice(..));
         for run in &self.plan(view).0 {
+            if let Some(city) = city
+                && let Some(c) = &city.colors
+            {
+                let (pipeline, group) = c
+                    .groups
+                    .get(&run.id)
+                    .map_or((&city.pipeline, &city.group), |g| (&c.pipeline, g));
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, group, &[]);
+            }
             let draw = &self.draws[run.id];
             pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
             pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -357,6 +395,7 @@ impl CityPass {
         let (next, changes) = Resident::prepare(device, scene, Some((&self.resident, queue)))?;
         self.resident = next;
         self.roads = None;
+        self.colors = None;
         self.invalidate();
         Ok(changes)
     }

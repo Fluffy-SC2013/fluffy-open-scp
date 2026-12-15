@@ -192,7 +192,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut presenter = make(surface)?;
     let mut city = CityPass::upload(&device, presenter.format(), &view)?;
     if let Some(layer) = &layer {
-        city.set_roads(&device, &queue, layer)?;
+        city.set_roads(&device, &queue, &layer.0)?;
+        city.set_embedded_colors(&device, &queue, &layer.1)?;
     }
     city.set_command_replay(replay.then_some(&device));
     use openscp_sdk::native_render::stream::{Receiver, SmoothReceiver};
@@ -620,7 +621,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     city = CityPass::upload(&device, presenter.format(), &view)?;
                     if let Some(layer) = &layer {
-                        city.set_roads(&device, &queue, layer)?;
+                        city.set_roads(&device, &queue, &layer.0)?;
+                        city.set_embedded_colors(&device, &queue, &layer.1)?;
                     }
                     city.set_command_replay(replay.then_some(&device));
                 }
