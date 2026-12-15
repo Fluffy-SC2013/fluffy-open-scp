@@ -461,6 +461,14 @@ cargo run --locked -p openscp-sdk --features native-render --example city_presen
 cargo run --locked -p openscp-sdk --features native-render --example city_present -- vulkan CITY.egb MAP.package SimCityData 5 --exercise
 ```
 
+固定存档可在所有 `--extra-package FILE` 之后、图形后端之前加入 `--roads`，例如
+`city_gpu --roads vulkan CITY.egb MAP.package SimCityData NEW.png --replay --fxaa`。
+`city_present` 也支持该选项，不能与 `--follow` 或 `--sessions` 同用。
+道路使用存档路径与资源包中的带状网格参数及纹理，参与深度测试，不写建筑拾取 ID。
+日志单列覆盖曲线数、纹理数和三角形数，`missing_ribbons` 按路径类型列出没有可绘制带状网格的曲线数。
+`curves_with_sweeps` 包含同时具有路面的路径，沿线模型和独立路口尚未绘制。
+SDK 调用方在成功更新整个场景后需要重新调用 `CityPass::set_roads`。
+
 存档依赖的模型包若在 SimCityData 之外，可在 `city_present` 或 `city_gpu` 的首个参数前加
 `--extra-package FILE`，例如 `city_present --extra-package SM1.package vulkan CITY.egb MAP.package SimCityData 120`。
 可重复指定，先查 SimCityData，再按参数顺序查补充包。静态预览、bindings、逐帧输入和存档跟随使用同一顺序。

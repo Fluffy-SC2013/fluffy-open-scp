@@ -35,6 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::{Duration, Instant};
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
+    let roads = scene::road_option(&mut args);
     let benchmark = if args.first().is_some_and(|s| s == "--benchmark") {
         let (w, h) = args
             .get(1)
@@ -128,7 +129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present [--extra-package FILE] [--benchmark WIDTHxHEIGHT] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--traffic replay.json|--exercise|--follow|--live-traffic|--benchmark-track|--stream [--smooth]|--sessions FILE [--smooth]] [--replay] [--fxaa]".into(),
+            "city_present [--extra-package FILE] [--roads] [--benchmark WIDTHxHEIGHT] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--traffic replay.json|--exercise|--follow|--live-traffic|--benchmark-track|--stream [--smooth]|--sessions FILE [--smooth]] [--replay] [--fxaa]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -144,17 +145,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("vulkan") => Backends::VULKAN,
         _ => return Err("unknown API".into()),
     };
-    let (mut view, env, mut tick, updates) = if follow {
+    if roads && (follow || framed) {
+        return Err("--roads requires a fixed city snapshot".into());
+    }
+    let (mut view, env, mut tick, updates, layer) = if follow {
         let (initial, updates) = follow::start(egb, map, data, &extras)?;
         (
             initial.scene,
             initial.header.environment,
             u64::from(initial.header.ticks),
             Some(updates),
+            None,
         )
     } else {
-        let (view, env, tick) = scene::load(egb, map, data, &extras)?;
-        (view, env, tick, None)
+        let (view, env, tick, layer) = scene::load_layers(egb, map, data, &extras, roads)?;
+        (view, env, tick, None, layer)
     };
     if traffic.is_some() && (follow || stream || exercise) {
         return Err("traffic replay requires a fixed city".into());
@@ -186,6 +191,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut presenter = make(surface)?;
     let mut city = CityPass::upload(&device, presenter.format(), &view)?;
+    if let Some(layer) = &layer {
+        city.set_roads(&device, &queue, layer)?;
+    }
     city.set_command_replay(replay.then_some(&device));
     use openscp_sdk::native_render::stream::{Receiver, SmoothReceiver};
     type Recording = (
@@ -611,6 +619,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return Err("surface format changed, restart stream".into());
                     }
                     city = CityPass::upload(&device, presenter.format(), &view)?;
+                    if let Some(layer) = &layer {
+                        city.set_roads(&device, &queue, layer)?;
+                    }
                     city.set_command_replay(replay.then_some(&device));
                 }
                 size = [0; 2];

@@ -1,0 +1,392 @@
+//! Saved EcoPathSet curves with the map preview's native ribbon components.
+//! See src/components/map/map-native-roads.ts:createNativeRoads and
+//! SCMeshExtrusion::GenerateExtrusionRibbon. Coordinates stay in game Z-up.
+use crate::properties::{
+    map_assets::{RoadAssets, RoadRibbon},
+    region_state::StateCurve,
+};
+use base64::Engine as _;
+use std::collections::BTreeMap;
+
+type Point = [f32; 3];
+fn distance(a: Point, b: Point) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2])
+}
+fn point([a, b, c, d]: [Point; 4], t: f32) -> Point {
+    let u = 1. - t;
+    std::array::from_fn(|i| {
+        u * u * u * a[i] + 3. * u * u * t * b[i] + 3. * u * t * t * c[i] + t * t * t * d[i]
+    })
+}
+
+// Three's CubicBezierCurve3.getPointAt uses a 200-division arc-length table.
+struct ArcTable {
+    controls: [Point; 4],
+    lengths: [f32; 201],
+}
+impl ArcTable {
+    fn new(controls: [Point; 4]) -> Self {
+        let mut lengths = [0.; 201];
+        let mut prev = controls[0];
+        for i in 1..=200 {
+            let next = point(controls, i as f32 / 200.);
+            lengths[i] = lengths[i - 1] + distance(prev, next);
+            prev = next;
+        }
+        Self { controls, lengths }
+    }
+    fn sample(&self, s: f32) -> (Point, [f32; 2]) {
+        let i = self.lengths.partition_point(|&v| v < s).clamp(1, 200);
+        let span = self.lengths[i] - self.lengths[i - 1];
+        let t = if s >= self.lengths[200] {
+            1.
+        } else if s == 0. {
+            0.
+        } else {
+            ((i - 1) as f32 + (s - self.lengths[i - 1]) / span) / 200.
+        };
+        let [a, b, c, d] = self.controls;
+        let u = 1. - t;
+        let derivative =
+            |k: usize| u * u * (b[k] - a[k]) + 2. * u * t * (c[k] - b[k]) + t * t * (d[k] - c[k]);
+        let (mut x, mut y) = (derivative(0), derivative(1));
+        if x == 0. && y == 0. {
+            let p = point(self.controls, (t - 0.005).max(0.));
+            let q = point(self.controls, (t + 0.005).min(1.));
+            x = q[0] - p[0];
+            y = q[1] - p[1];
+        }
+        let norm = x.hypot(y).max(f32::MIN_POSITIVE);
+        (point(self.controls, t), [y / norm, -x / norm])
+    }
+}
+#[derive(Default)]
+pub(super) struct Batch {
+    pub vertices: Vec<[f32; 5]>,
+    pub indices: Vec<u32>,
+    pub pixels: Vec<u8>,
+    pub size: [u32; 2],
+}
+impl Batch {
+    fn append(&mut self, arc: &ArcTable, r: &RoadRibbon, steps: usize) {
+        let width = r.world_size[0] * r.scale[0];
+        let (sp, cp) = r.rotation[1].to_radians().sin_cos();
+        let (sy, cy) = r.rotation[2].to_radians().sin_cos();
+        let period = r.world_size[1].abs().max(0.01);
+        for i in 0..=steps {
+            let s = arc.lengths[200] * (i as f32 / steps as f32);
+            let ([x, y, z], [nx, ny]) = arc.sample(s);
+            let base = self.vertices.len() as u32;
+            for (edge, u) in [(-0.5, r.uv_start[0]), (0.5, r.uv_end[0])] {
+                let offset = r.offset[0] + edge * width * cp * cy;
+                let forward = edge * width * cp * sy;
+                self.vertices.push([
+                    x + nx * offset - ny * forward,
+                    y + ny * offset + nx * forward,
+                    z + r.offset[2] + 0.12 - edge * width * sp,
+                    u,
+                    r.uv_start[1] - s / period,
+                ]);
+            }
+            if i < steps {
+                self.indices
+                    .extend([base, base + 2, base + 1, base + 1, base + 2, base + 3]);
+            }
+        }
+    }
+}
+
+/// Textured ribbon geometry only. No synthesized widths, junctions or model sweeps.
+#[derive(Default)]
+pub struct RoadLayer {
+    pub(super) batches: BTreeMap<u32, Batch>,
+    /// Count of curves with drawable ribbons.
+    pub covered: usize,
+    /// Path entry ID to number of curves with no drawable ribbon.
+    pub missing: BTreeMap<u32, usize>,
+    /// Curves referencing additional sweep models outside the ribbon pass.
+    pub with_sweeps: usize,
+}
+impl RoadLayer {
+    pub fn texture_count(&self) -> usize {
+        self.batches.len()
+    }
+    pub fn triangles(&self) -> usize {
+        self.batches.values().map(|b| b.indices.len() / 3).sum()
+    }
+    /// Build once per city from map_assets::road_assets. Budget is in triangles.
+    pub fn build(
+        curves: &[StateCurve],
+        assets: &RoadAssets,
+        mut budget: usize,
+    ) -> Result<Self, &'static str> {
+        let mut out = Self::default();
+        for curve in curves {
+            let key = curve.entry_id;
+            if assets.sweeps.get(&key).is_some_and(|s| !s.is_empty()) {
+                out.with_sweeps += 1;
+            }
+            let ribbons = assets.ribbons.get(&key).map_or(&[][..], Vec::as_slice);
+            let arc = ArcTable::new(curve.controls);
+            let length = arc.lengths[200];
+            if !length.is_finite() {
+                return Err("invalid road curve");
+            }
+            if ribbons.is_empty() || length == 0. {
+                *out.missing.entry(key).or_default() += 1;
+                continue;
+            }
+            let steps = (length / 8.).ceil().max(1.) as usize;
+            for r in ribbons {
+                budget = budget
+                    .checked_sub(steps.checked_mul(2).ok_or("road budget")?)
+                    .ok_or("road budget")?;
+                out.batches
+                    .entry(r.texture)
+                    .or_default()
+                    .append(&arc, r, steps);
+            }
+            out.covered += 1;
+        }
+        let mut remaining = 128usize << 20;
+        for (key, batch) in &mut out.batches {
+            if !batch.vertices.iter().flatten().all(|x| x.is_finite()) {
+                return Err("invalid road vertex");
+            }
+            let encoded = assets.textures.get(key).ok_or("missing road texture")?;
+            let data = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|_| "invalid road base64")?;
+            let mut reader = png::Decoder::new(std::io::Cursor::new(data))
+                .read_info()
+                .map_err(|_| "invalid road PNG")?;
+            let size = reader.output_buffer_size().ok_or("road texture size")?;
+            remaining = remaining.checked_sub(size).ok_or("road texture budget")?;
+            batch.pixels.resize(size, 0);
+            let info = reader
+                .next_frame(&mut batch.pixels)
+                .map_err(|_| "road texture decode")?;
+            if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+                return Err("expected RGBA8 road texture");
+            }
+            batch.size = [info.width, info.height];
+        }
+        Ok(out)
+    }
+}
+use super::*;
+
+struct Draw {
+    group: BindGroup,
+    vertices: Buffer,
+    indices: Buffer,
+    count: u32,
+}
+pub(super) struct GpuRoads {
+    pipeline: RenderPipeline,
+    draws: Vec<Draw>,
+}
+
+impl CityPass {
+    /// Install saved road ribbons. Cleared by a successful full scene update.
+    /// Roads are visual only and do not own building IDs.
+    pub fn set_roads(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        layer: &RoadLayer,
+    ) -> Result<(), &'static str> {
+        let limits = device.limits();
+        let mut draws = Vec::new();
+        let module = device.create_shader_module(include_wgsl!("roads.wgsl"));
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("OpenSCP road ribbons"),
+            layout: None,
+            vertex: VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[VertexBufferLayout {
+                    array_stride: 20,
+                    step_mode: VertexStepMode::Vertex,
+                    attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x2],
+                }],
+            },
+            fragment: Some(FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(self.format.into())],
+            }),
+            primitive: Default::default(),
+            multisample: Default::default(),
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: DepthBiasState {
+                    constant: -1,
+                    slope_scale: -1.,
+                    clamp: 0.,
+                },
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        for b in layer.batches.values() {
+            let [width, height] = b.size;
+            if width.max(height) > limits.max_texture_dimension_2d {
+                return Err("road texture exceeds device limit");
+            }
+            let texture = device.create_texture_with_data(
+                queue,
+                &TextureDescriptor {
+                    label: Some("road atlas"),
+                    size: Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba8UnormSrgb,
+                    usage: TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                util::TextureDataOrder::LayerMajor,
+                &b.pixels,
+            );
+            let view = texture.create_view(&Default::default());
+            let group = device.create_bind_group(&BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: self.camera.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(&view),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::Sampler(&sampler),
+                    },
+                ],
+            });
+            let upload = |contents: &[u8], usage| {
+                if contents.len() as u64 > limits.max_buffer_size {
+                    return Err("road mesh exceeds device limit");
+                }
+                Ok(device.create_buffer_init(&util::BufferInitDescriptor {
+                    label: Some("roads"),
+                    contents,
+                    usage,
+                }))
+            };
+            draws.push(Draw {
+                group,
+                vertices: upload(bytemuck::cast_slice(&b.vertices), BufferUsages::VERTEX)?,
+                indices: upload(bytemuck::cast_slice(&b.indices), BufferUsages::INDEX)?,
+                count: b.indices.len() as u32,
+            });
+        }
+        self.roads = Some(GpuRoads { pipeline, draws });
+        self.revision
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+    pub(super) fn draw_roads(&self, pass: &mut RenderPass<'_>) {
+        let Some(r) = &self.roads else { return };
+        pass.set_pipeline(&r.pipeline);
+        for d in &r.draws {
+            pass.set_bind_group(0, &d.group, &[]);
+            pass.set_vertex_buffer(0, d.vertices.slice(..));
+            pass.set_index_buffer(d.indices.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(0..d.count, 0, 0..1);
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn curve() -> StateCurve {
+        StateCurve {
+            entry_id: 9,
+            path: 0,
+            controls: [[0.; 3], [0.; 3], [0.; 3], [16., 0., 0.]],
+        }
+    }
+
+    fn ribbon() -> RoadRibbon {
+        RoadRibbon {
+            component: 1,
+            offset: [3., 0., 1.],
+            scale: [2., 1., 1.],
+            rotation: [0.; 3],
+            world_size: [2., 4.],
+            uv_start: [0.25, 1.],
+            uv_end: [0.75, 0.],
+            texture: 2,
+        }
+    }
+
+    #[test]
+    fn samples_by_distance_and_preserves_atlas_edges() {
+        let mut batch = Batch::default();
+        batch.append(&ArcTable::new(curve().controls), &ribbon(), 2);
+        assert_eq!(batch.vertices.len(), 6);
+        assert_eq!(batch.indices.len(), 12);
+        for (i, pair) in batch.vertices.chunks_exact(2).enumerate() {
+            for (edge, v) in pair.iter().enumerate() {
+                assert!((v[0] - 8. * i as f32).abs() < 0.001);
+                assert_eq!(v[1], [-1., -5.][edge]);
+                assert_eq!(v[2], 1.12);
+                assert_eq!(v[3], [0.25, 0.75][edge]);
+                assert_eq!(v[4], 1. - 2. * i as f32);
+            }
+        }
+    }
+
+    #[test]
+    fn incomplete_geometry_is_reported_without_substitutes() {
+        let mut assets = RoadAssets::default();
+        assets.ribbons.insert(9, vec![ribbon()]);
+        let degenerate = StateCurve {
+            controls: [[0.; 3]; 4],
+            ..curve()
+        };
+        let unknown = StateCurve {
+            entry_id: 11,
+            ..curve()
+        };
+        let layer = RoadLayer::build(&[degenerate, unknown], &assets, 0).unwrap();
+        assert_eq!(layer.missing, BTreeMap::from([(9, 1), (11, 1)]));
+        assert_eq!((layer.covered, layer.triangles()), (0, 0));
+        assert_eq!(
+            RoadLayer::build(&[curve()], &assets, 3).err(),
+            Some("road budget")
+        );
+        assert_eq!(
+            RoadLayer::build(&[curve()], &assets, 4).err(),
+            Some("missing road texture")
+        );
+        let mut bad = curve();
+        bad.controls[1][0] = f32::NAN;
+        assert_eq!(
+            RoadLayer::build(&[bad], &assets, 4).err(),
+            Some("invalid road curve")
+        );
+    }
+}

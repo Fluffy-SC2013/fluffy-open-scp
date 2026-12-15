@@ -2652,6 +2652,7 @@ dependencies = [
 name = "openscp-sdk"
 version = "0.3.11"
 dependencies = [
+ "base64 0.22.1",
  "bytemuck",
  "dbpf",
  "openscp-extension",

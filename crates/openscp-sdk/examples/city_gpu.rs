@@ -29,6 +29,7 @@ fn read(device: &Device, buffer: &Buffer) -> Result<Vec<u8>> {
 fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
+    let roads = scene::road_option(&mut args);
     let fxaa = args.last().is_some_and(|x| x == "--fxaa");
     if fxaa {
         args.pop();
@@ -43,7 +44,7 @@ fn main() -> Result<()> {
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas] [--replay] [--fxaa]"
+            "city_gpu [--extra-package FILE] [--roads] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas] [--replay] [--fxaa]"
                 .into(),
         );
     };
@@ -70,9 +71,16 @@ fn main() -> Result<()> {
         required_features: Features::TIMESTAMP_QUERY,
         ..Default::default()
     }))?;
-    let (mut view, environment, tick) = scene::load(egb, map, data, &extras)?;
+    let (mut view, environment, tick, layer) = scene::load_layers(egb, map, data, &extras, roads)?;
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = CityPass::upload(&device, format, &view)?;
+    let attach = |pass: &mut CityPass| -> Result<()> {
+        if let Some(layer) = &layer {
+            pass.set_roads(&device, &queue, layer)?;
+        }
+        Ok(())
+    };
+    attach(&mut renderer)?;
     let instances = view
         .batches
         .iter()
@@ -85,7 +93,7 @@ fn main() -> Result<()> {
             .map(|b| b.instances.len() * b.indices.len() / 3)
             .sum::<usize>();
     println!(
-        "env={:08X} tick={} models={} instances={} unresolved={} draws={} triangles={}",
+        "env={:08X} tick={} models={} instances={} unresolved={} resident_draws={} resident_triangles={}",
         environment,
         tick,
         view.batches.len(),
@@ -271,6 +279,7 @@ fn main() -> Result<()> {
             timeline::Snapshot,
         };
         let unchanged = renderer.update(&device, &queue, &view)?;
+        attach(&mut renderer)?;
         assert_eq!(unchanged.reused_meshes, renderer.draw_count());
         assert_eq!(
             (unchanged.geometry_bytes, unchanged.transform_bytes),
@@ -533,6 +542,7 @@ fn main() -> Result<()> {
             render(&renderer)?;
         }
         renderer.update(&device, &queue, &view)?;
+        attach(&mut renderer)?;
         render(&renderer)?;
         assert!(pixels_from_target()? == pixels);
         println!(
@@ -638,6 +648,7 @@ fn main() -> Result<()> {
         );
         scene::fit(&view, &renderer, &queue, [1920, 1080]);
         let mut rebuilt = CityPass::upload(&device, format, &view)?;
+        attach(&mut rebuilt)?;
         rebuilt.set_command_replay(replay.then_some(&device));
         scene::fit(&view, &rebuilt, &queue, [1920, 1080]);
         assert_eq!(
@@ -685,6 +696,7 @@ fn main() -> Result<()> {
             "failed update changed image"
         );
         let restored = renderer.update(&device, &queue, &view)?;
+        attach(&mut renderer)?;
         assert_eq!((restored.geometry_bytes, restored.transform_bytes), (0, 64));
         render(&renderer)?;
         assert!(pixels_from_target()? == pixels, "restored image differs");
@@ -692,10 +704,12 @@ fn main() -> Result<()> {
         let height = view.terrain[center][2];
         view.terrain[center][2] += 50.;
         let terrain = renderer.update(&device, &queue, &view)?;
+        attach(&mut renderer)?;
         assert_eq!((terrain.geometry_bytes, terrain.transform_bytes), (12, 0));
         render(&renderer)?;
         view.terrain[center][2] = height;
         renderer.update(&device, &queue, &view)?;
+        attach(&mut renderer)?;
         render(&renderer)?;
         assert!(pixels_from_target()? == pixels, "restored terrain differs");
         println!(

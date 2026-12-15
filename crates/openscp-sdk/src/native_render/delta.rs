@@ -356,6 +356,7 @@ impl CityPass {
     ) -> Result<Changes, &'static str> {
         let (next, changes) = Resident::prepare(device, scene, Some((&self.resident, queue)))?;
         self.resident = next;
+        self.roads = None;
         self.invalidate();
         Ok(changes)
     }

@@ -9,7 +9,7 @@ publish = ["crates-io"]
 repository = "https://github.com/Fluffy-SC2013/fluffy-open-scp"
 
 [features]
-native-render = ["restoration","dep:wgpu","dep:bytemuck","dep:pollster","dep:png"]
+native-render = ["restoration","dep:base64","dep:wgpu","dep:bytemuck","dep:pollster","dep:png"]
 default = ["package", "properties", "rw4"]
 package = ["dep:dbpf"]
 properties = ["dep:sc-properties"]
@@ -30,6 +30,7 @@ extensions = ["dep:openscp-extension"]
 extension-host = ["extensions", "dep:openscp-extension-host"]
 
 [dependencies]
+base64 = {version="0.22",optional=true}
 wgpu = {version="29", default-features=false, features=["std","dx12","vulkan","wgsl"], optional=true}
 bytemuck = {version="1",optional=true}
 pollster = {version="0.4",optional=true}

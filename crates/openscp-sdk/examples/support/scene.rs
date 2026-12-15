@@ -1,5 +1,5 @@
 use openscp_sdk::{
-    native_render::{CityPass, wgpu::Queue},
+    native_render::{CityPass, RoadLayer, wgpu::Queue},
     package::Package,
     restoration,
     save::{Limits, Save},
@@ -33,12 +33,24 @@ pub fn packages(
     }
     Ok(packs)
 }
+#[allow(dead_code)]
 pub fn load(
     egb: &OsString,
     map: &OsString,
     data: &OsString,
     extras: &[OsString],
 ) -> Result<(restoration::Overview, u32, u64), Box<dyn std::error::Error>> {
+    let (view, env, tick, _) = load_layers(egb, map, data, extras, false)?;
+    Ok((view, env, tick))
+}
+
+pub fn load_layers(
+    egb: &OsString,
+    map: &OsString,
+    data: &OsString,
+    extras: &[OsString],
+    roads: bool,
+) -> Result<(restoration::Overview, u32, u64, Option<RoadLayer>), Box<dyn std::error::Error>> {
     let limits = Limits::default();
     let mut input = Vec::new();
     File::open(egb)?
@@ -51,7 +63,62 @@ pub fn load(
     if view.batches.is_empty() {
         return Err("no model batches".into());
     }
-    Ok((view, city.header.environment, city.header.ticks as u64))
+    let layer = if roads {
+        let find = |name: &str| {
+            packs.iter().find(|p| {
+                p.path()
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
+        };
+        let game = find("SimCity_Game.package").ok_or("missing SimCity_Game.package")?;
+        let textures: Vec<_> = [
+            "SimCity_Graphics.package",
+            "SimCity_App.package",
+            "SimCityDataEP1.package",
+        ]
+        .into_iter()
+        .filter_map(find)
+        .collect();
+        let ids = city
+            .curves
+            .iter()
+            .map(|c| c.entry_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        let assets = openscp_sdk::properties::map_assets::road_assets(
+            game,
+            &textures,
+            &ids.into_iter().collect::<Vec<_>>(),
+        );
+        let layer = RoadLayer::build(&city.curves, &assets, 2_000_000)?;
+        let missing = layer
+            .missing
+            .iter()
+            .map(|(key, count)| format!("{key:08X}={count}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        eprintln!(
+            "road_curves={}/{} textures={} triangles={} curves_with_sweeps={}",
+            layer.covered,
+            city.curves.len(),
+            layer.texture_count(),
+            layer.triangles(),
+            layer.with_sweeps,
+        );
+        eprintln!(
+            "missing_ribbons=[{missing}] unsupported_components={:?}",
+            assets.unsupported_components
+        );
+        Some(layer)
+    } else {
+        None
+    };
+    Ok((
+        view,
+        city.header.environment,
+        city.header.ticks as u64,
+        layer,
+    ))
 }
 #[allow(dead_code)] // Used by the offscreen example.
 pub fn fit(view: &restoration::Overview, renderer: &CityPass, queue: &Queue, [w, h]: [u32; 2]) {
@@ -131,5 +198,14 @@ fn tracked_point_is_at_screen_center() {
     for (i, expected) in [0., 0., 0.5, 1.].into_iter().enumerate() {
         let projected = x * m[i] + y * m[i + 4] + z * m[i + 8] + m[i + 12];
         assert!((projected - expected).abs() < 0.0001);
+    }
+}
+
+pub fn road_option(args: &mut Vec<OsString>) -> bool {
+    if args.first().is_some_and(|s| s == "--roads") {
+        args.remove(0);
+        true
+    } else {
+        false
     }
 }

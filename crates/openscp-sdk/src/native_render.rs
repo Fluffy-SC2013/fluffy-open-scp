@@ -2,6 +2,8 @@
 //! queue, render targets, presentation and profiling. No game hooks.
 use crate::restoration::Overview;
 mod actors;
+mod roads;
+pub use roads::RoadLayer;
 mod delta;
 mod terrain;
 mod visibility;
@@ -20,6 +22,7 @@ pub struct CityPass {
     camera: Buffer,
     group: BindGroup,
     resident: delta::Resident,
+    roads: Option<roads::GpuRoads>,
     actors: Option<actors::Actors>,
     view: std::sync::Mutex<visibility::View>,
 }
@@ -74,6 +77,7 @@ impl CityPass {
         });
         let (pipeline, group) = Self::geometry_pipeline(device, &camera, format, "fs");
         Ok(Self {
+            roads: None,
             actors: None,
             revision: Default::default(),
             pick: Default::default(),
@@ -202,12 +206,14 @@ impl CityPass {
                 view.bundle = Some(encoder.finish(&Default::default()));
             }
             pass.execute_bundles(view.bundle.iter());
+            self.draw_roads(pass);
             self.draw_actors(pass);
             return;
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         self.resident.draw(pass, &mut view);
+        self.draw_roads(pass);
         self.draw_actors(pass);
     }
 }
