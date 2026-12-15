@@ -109,7 +109,7 @@ export function createHudPalette(
 
     attachLabel(body, entry.layout, label);
     attachCloseButton(body);
-attachSlotRow(body, categoryId, entry.slotRow, barY, bar.h);
+attachSlotRow(body, categoryId, entry.slotRow, barY);
     return true;
   }
 
@@ -283,7 +283,6 @@ attachSlotRow(body, categoryId, entry.slotRow, barY, bar.h);
     categoryId: string,
     cfg: ReplicaSlotRow,
     barY: number,
-    barH?: number | null,
   ): void {
     if (SKIP_SLOT_ROW.has(categoryId)) return; // 布局自带工具按钮的分类不再叠一行
     const allTools = hooks.getTools?.(categoryId) ?? (data.tools[categoryId] as SlotTool[] | undefined) ?? [];

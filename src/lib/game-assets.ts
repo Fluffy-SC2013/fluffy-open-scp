@@ -27,7 +27,7 @@ export async function gameAssetTgiDataUrl(
     const url = `data:${result.mime};base64,${result.dataBase64}`;
     cache.set(key, url);
     return url;
-  } catch (error) {
+  } catch {
     return null;
   }
 }
@@ -42,7 +42,7 @@ export async function gameAssetDataUrl(refPath: string): Promise<string | null> 
     const url = `data:${result.mime};base64,${result.dataBase64}`;
     cache.set(refPath, url);
     return url;
-  } catch (error) {
+  } catch {
     return null;
   }
 }

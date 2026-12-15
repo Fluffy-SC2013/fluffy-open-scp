@@ -41,7 +41,10 @@ export function foldBinaryRuns(content: string): string {
   return content.replace(BINARY_RUN, (run) => `⟦${run.length}B⟫`);
 }
 
+// 控制字符正是要匹配的目标（NUL/C0/C1/U+FFFD），故此处有意关闭 no-control-regex。
+// eslint-disable-next-line no-control-regex
 const BINARY_RUN_TEST = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uFFFD]+/;
+// eslint-disable-next-line no-control-regex
 const BINARY_RUN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uFFFD]+/g;
 
 /**

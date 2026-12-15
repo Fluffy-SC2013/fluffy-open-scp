@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
-import FCheckbox from "@/components/ui/FCheckbox.vue";
+import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
 import {
   menuBindingIssues,
@@ -112,10 +112,11 @@ function issueLabel(code: string): string {
   <div class="menu-form" :class="{ compact }">
 
     <label class="mf-enable">
-      <FCheckbox
+      <Switch
         :model-value="menu.enabled"
         :disabled="disabled"
-        @change="emit('update:menu', { enabled: $event })"
+        :aria-label="t('studio.assetWorkbench.menuEnabled')"
+        @update:model-value="emit('update:menu', { enabled: Boolean($event) })"
       />
       <span class="mf-enable-text">
         <span>{{ t("studio.assetWorkbench.menuEnabled") }}</span>

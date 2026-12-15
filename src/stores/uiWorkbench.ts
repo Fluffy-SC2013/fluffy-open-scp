@@ -10,14 +10,12 @@ import {
 } from "@/lib/game-ui/workbench";
 import {
   buildLocaleResource,
-  buildMenuExport,
   buildMenuPropertyResource,
   dataUrlToBytes,
   iconInstanceFromAsset,
   ICON_GROUP,
   ICON_TYPE,
   LOCALE_GROUP,
-  LOCALE_TABLES,
   OPENSCP_LOCALE_TABLE,
   LOCALE_TYPE,
   marqueeInstanceFromAsset,
@@ -37,7 +35,6 @@ import {
   type PropertyPatchFloat,
   type PropertyReadResult,
 } from "@/lib/game-assets";
-import { TauriUnavailableError } from "@/api/tauri";
 import { loadReplicaData } from "@/lib/game-ui/replica/loader";
 import type { ReplicaData, ReplicaSubmenuItem, ReplicaTool } from "@/lib/game-ui/replica/types";
 import { isTauri } from "@/api";

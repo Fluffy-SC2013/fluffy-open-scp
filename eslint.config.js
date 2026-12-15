@@ -48,6 +48,47 @@ export default tseslint.config(
     }
   },
   {
+    // 由 include_str! 按字节嵌入、宿主以「整个文件是一个函数表达式」求值后
+    // 再调用的 ES5 脚本（注入游戏 UI / WebView）。文件本身就是一个未使用的
+    // 表达式；改写源码会改变已嵌入的脚本字节，因此只在 lint 侧关闭该规则。
+    files: [
+      'crates/sc-ui/src/highlight_control.js',
+      'crates/sc-ui/src/inspect_dom_point.js',
+      'crates/sc-ui/src/inspect_ui_tree.js',
+      'crates/sc-ui/src/updater_test_button.js',
+      'probes/ui/updater_live_reload.js',
+      'probes/ui/updater_resource_dialog.js',
+      'probes/ui/updater_test_bootstrap.js'
+    ],
+    rules: {
+      '@typescript-eslint/no-unused-expressions': 'off'
+    }
+  },
+  {
+    // inspect_ui_tree.js 面向不支持省略 catch 绑定的旧引擎，故意保留未使用的
+    // catch 参数与空 catch 块（尽力探测，失败即跳过）。
+    files: ['crates/sc-ui/src/inspect_ui_tree.js'],
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', { caughtErrors: 'none' }],
+      'no-empty': ['error', { allowEmptyCatch: true }]
+    }
+  },
+  {
+    // 共享面板运行库：src-tauri 以 include_str! 原样打包进游戏（GOLDEN 运行库哈希
+    // 受冻结约束）。函数内同名 `var` 重复声明在 ES5 中无副作用，不为 lint 改写字节。
+    files: ['src/pages/studio/components/asset/panel-editor/native/runtime.js'],
+    rules: {
+      'no-redeclare': 'off'
+    }
+  },
+  {
+    // node:test 编写的 CommonJS 探针测试。
+    files: ['crates/sc-ui/tests/**/*.test.cjs'],
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off'
+    }
+  },
+  {
     files: ['**/*.vue'],
     languageOptions: {
       parserOptions: {
