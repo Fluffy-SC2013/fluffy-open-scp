@@ -28,6 +28,7 @@ fn read(device: &Device, buffer: &Buffer) -> Result<Vec<u8>> {
 }
 fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let extras = scene::extra_packages(&mut args)?;
     let fxaa = args.last().is_some_and(|x| x == "--fxaa");
     if fxaa {
         args.pop();
@@ -42,7 +43,7 @@ fn main() -> Result<()> {
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas] [--replay] [--fxaa]"
+            "city_gpu [--extra-package FILE] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas] [--replay] [--fxaa]"
                 .into(),
         );
     };
@@ -69,7 +70,7 @@ fn main() -> Result<()> {
         required_features: Features::TIMESTAMP_QUERY,
         ..Default::default()
     }))?;
-    let (mut view, environment, tick) = scene::load(egb, map, data)?;
+    let (mut view, environment, tick) = scene::load(egb, map, data, &extras)?;
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = CityPass::upload(&device, format, &view)?;
     let instances = view

@@ -21,13 +21,11 @@ pub fn start(
     slot: &OsString,
     map: &OsString,
     data: &OsString,
+    extras: &[OsString],
 ) -> Result<(Update, Updates), Box<dyn std::error::Error>> {
     let mut feed = SavedCityFeed::new(slot)?;
     let map = Package::open(map)?;
-    let packs = restoration::package_paths(data.as_ref())?
-        .iter()
-        .map(Package::open)
-        .collect::<Result<Vec<_>, _>>()?;
+    let packs = crate::scene::packages(data, extras)?;
     let mut poll = move || feed.poll(|city| restoration::inspection(city, &map, &packs, 2_000_000));
     let initial = poll()?.ok_or("no current snapshot in slot")?;
     if initial.scene.batches.is_empty() {

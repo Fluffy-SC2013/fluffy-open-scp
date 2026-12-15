@@ -28,9 +28,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     use std::time::{Duration, Instant};
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let extras = scene::extra_packages(&mut args)?;
     if let [mode, egb, map, data] = args.as_slice() {
         if mode == "bindings" {
-            let (view, env, tick) = scene::load(egb, map, data)?;
+            let (view, env, tick) = scene::load(egb, map, data, &extras)?;
             let mut rows: Vec<_> = view
                 .batches
                 .iter()
@@ -83,7 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let [api, egb, map, data, seconds] = args.as_slice() else {
         return Err(
-            "city_present dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream [--smooth]] [--replay] [--fxaa]".into(),
+            "city_present [--extra-package FILE] dx12|vulkan CITY.egb|SLOT_DIR MAP.package SimCityData SECONDS [--exercise|--follow|--stream [--smooth]] [--replay] [--fxaa]".into(),
         );
     };
     let seconds = seconds.to_str().ok_or("invalid duration")?.parse::<u64>()?;
@@ -100,7 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("unknown API".into()),
     };
     let (mut view, env, mut tick, updates) = if follow {
-        let (initial, updates) = follow::start(egb, map, data)?;
+        let (initial, updates) = follow::start(egb, map, data, &extras)?;
         (
             initial.scene,
             initial.header.environment,
@@ -108,7 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(updates),
         )
     } else {
-        let (view, env, tick) = scene::load(egb, map, data)?;
+        let (view, env, tick) = scene::load(egb, map, data, &extras)?;
         (view, env, tick, None)
     };
     let window = window::Window::new()?;

@@ -5,10 +5,39 @@ use openscp_sdk::{
     save::{Limits, Save},
 };
 use std::{ffi::OsString, fs::File, io::Read};
+/// Explicit fallback packages only. Never discover archives beside the game.
+pub fn extra_packages(args: &mut Vec<OsString>) -> Result<Vec<OsString>, &'static str> {
+    let mut extras = Vec::new();
+    while args.first().is_some_and(|a| a == "--extra-package") {
+        let path = args
+            .get(1)
+            .filter(|p| !p.is_empty() && *p != "--extra-package")
+            .ok_or("--extra-package requires a file")?;
+        extras.push(path.clone());
+        args.drain(..2);
+    }
+    Ok(extras)
+}
+pub fn packages(
+    data: &OsString,
+    extras: &[OsString],
+) -> Result<Vec<Package>, Box<dyn std::error::Error>> {
+    let mut packs = restoration::package_paths(data.as_ref())?
+        .iter()
+        .map(Package::open)
+        .collect::<Result<Vec<_>, _>>()?;
+    for path in extras {
+        let package = Package::open(path).map_err(|e| format!("--extra-package {path:?}: {e}"))?;
+        eprintln!("extra_package={path:?}");
+        packs.push(package);
+    }
+    Ok(packs)
+}
 pub fn load(
     egb: &OsString,
     map: &OsString,
     data: &OsString,
+    extras: &[OsString],
 ) -> Result<(restoration::Overview, u32, u64), Box<dyn std::error::Error>> {
     let limits = Limits::default();
     let mut input = Vec::new();
@@ -17,10 +46,7 @@ pub fn load(
         .read_to_end(&mut input)?;
     let save = Save::parse(&input, limits)?;
     let city = restoration::City::read(&save, 100000, 200000)?;
-    let packs = restoration::package_paths(data.as_ref())?
-        .iter()
-        .map(Package::open)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let packs = crate::scene::packages(data, extras)?;
     let view = restoration::inspection(&city, &Package::open(map)?, &packs, 2_000_000)?;
     if view.batches.is_empty() {
         return Err("no model batches".into());

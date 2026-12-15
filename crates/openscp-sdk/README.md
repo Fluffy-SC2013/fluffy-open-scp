@@ -461,6 +461,11 @@ cargo run --locked -p openscp-sdk --features native-render --example city_presen
 cargo run --locked -p openscp-sdk --features native-render --example city_present -- vulkan CITY.egb MAP.package SimCityData 5 --exercise
 ```
 
+存档依赖的模型包若在 SimCityData 之外，可在 `city_present` 或 `city_gpu` 的首个参数前加
+`--extra-package FILE`，例如 `city_present --extra-package SM1.package vulkan CITY.egb MAP.package SimCityData 120`。
+可重复指定，先查 SimCityData，再按参数顺序查补充包。静态预览、bindings、逐帧输入和存档跟随使用同一顺序。
+路径无效时停止加载，不会自动扫描归档目录或将文件安装到游戏。
+
 在 Windows 的 `city_present` 窗口中，按住右键拖动平移，滚轮围绕画面中心缩放，Home 清除本地视角调整。
 左键按上一帧的可见几何拾取，stderr 输出 tick、客户区像素和实例键，背景及地形返回 None。
 拾取按需同步回读一个像素，测帧时避免点击。视口变化或上一帧未呈现时丢弃点击。
