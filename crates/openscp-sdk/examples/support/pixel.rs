@@ -94,3 +94,35 @@ pub fn pick(
     buffer.unmap();
     Ok(frame.resolve(city, id)?)
 }
+
+#[cfg(test)]
+#[test]
+fn pick_with_visual_actors_keeps_integer_target() -> Result<(), Box<dyn std::error::Error>> {
+    use openscp_sdk::restoration::Overview;
+    let mut desc = InstanceDescriptor::new_without_display_handle();
+    desc.backends = Backends::DX12;
+    let gpu = Instance::new(desc);
+    let Ok(adapter) = pollster::block_on(gpu.request_adapter(&Default::default())) else {
+        eprintln!("skipping GPU pick test: no DX12 adapter");
+        return Ok(());
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
+    let triangle = vec![[-1., -1., 0.5], [1., -1., 0.5], [0., 1., 0.5]];
+    let scene = Overview {
+        terrain: triangle.clone(),
+        indices: vec![0, 1, 2],
+        points: vec![],
+        lines: vec![],
+        unresolved: vec![],
+        batches: vec![],
+    };
+    let mut city = CityPass::upload(&device, TextureFormat::Bgra8UnormSrgb, &scene)?;
+    let identity = [
+        1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+    ];
+    city.set_camera(&queue, &identity);
+    city.set_actor_meshes(&device, &[(triangle, vec![0, 1, 2])])?;
+    city.set_actors(&queue, &[(0, identity)])?;
+    assert_eq!(pick(&device, &queue, &city, [16, 16], [8, 8])?, None);
+    Ok(())
+}

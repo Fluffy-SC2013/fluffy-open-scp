@@ -127,7 +127,7 @@ impl CityPass {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, group, &[]);
         self.resident.draw(pass, &mut view);
-        self.draw_actors(pass);
+        // Visual actors have no resident pick IDs and use the color pipeline.
         PickFrame {
             camera: self.camera.clone(),
             revision: self.revision.load(std::sync::atomic::Ordering::Relaxed),
