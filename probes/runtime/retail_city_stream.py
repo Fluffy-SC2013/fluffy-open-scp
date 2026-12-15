@@ -11,6 +11,7 @@ import time
 
 from map_resource_watch import Reader, TICK_OFFSET, assert_city, discover_game, vector
 from retail_tick_sample import GAME, RETAIL
+import retail_scene
 
 STRIDE = 0x380
 MAX_ROWS = 128
@@ -59,9 +60,13 @@ def encode(scene, sequence, tick, samples, previous):
 
 
 def snapshot(reader, city, scene, calibrated):
-    base, game, scripts, graphics = city
+    game = city.game if isinstance(city, retail_scene.City) else city[1]
+
     def check():
-        assert_city(reader, base, game, scripts, graphics, scene['environment'])
+        if isinstance(city, retail_scene.City):
+            city.check(reader, scene['environment'])
+        else:
+            assert_city(reader, *city, scene['environment'])
         return reader.u32(game + TICK_OFFSET)
 
     tick = check()
@@ -98,10 +103,13 @@ def snapshot(reader, city, scene, calibrated):
     return tick, [(b, struct.unpack_from('<3f', raw, calibrated[0])) for b, raw, _ in rows]
 
 
-def locate(reader, base, stop, attempts=1):
+def locate(reader, base, stop, attempts=1, *, saved=None):
     for attempt in range(1, attempts + 1):
         stats = {}
         try:
+            if saved is not None:
+                module, scene = saved
+                return retail_scene.discover(reader, module, scene, stop, stats=stats)
             binding = discover_game(reader, base, stop, stats=stats)
             if binding is None:
                 raise InterruptedError('capture cancelled')
@@ -121,12 +129,8 @@ def capture(reader, scene, seconds, output, pipe=False, *, retry=False):
     module = next((m for m in reader.modules if Path(m['path']) == GAME), None)
     if module is None or hashlib.sha256(GAME.read_bytes()).hexdigest() != RETAIL:
         raise ValueError('unsupported retail build')
-    binding = locate(reader, module['base'], output.with_suffix('.stop'), 3 if retry else 1)
-    actual = reader.u32(binding[0] + 0x3D4)
-    print(f'live_env={actual:08X} expected_env={scene["environment"]:08X}', file=sys.stderr, flush=True)
-    if actual != scene['environment']:
-        raise ValueError('asset_city_changed')
-    city = (module['base'], *binding)
+    city = locate(reader, module['base'], output.with_suffix('.stop'), 3 if retry else 1,
+                  saved=(module, scene))
     calibrated = None
     previous = {}
     last = scene['tick']
