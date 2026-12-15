@@ -131,13 +131,16 @@ def day_clock(reader, game):
     return (fraction % 1) * 86400, ids_header, times_header
 
 
-def discover_game(reader, base, stop):
+def discover_game(reader, base, stop, *, stats=None):
     deadline = time.monotonic() + 15
     pattern = struct.pack("<I", base + GAME_VTABLE)
     graphics_pattern = struct.pack("<I", base + GRAPHICS_GAME_VTABLE)
     address = 0
     candidates = {}
     graphics = set()
+    if stats is not None:
+        stats.update(blocks=0, unreadable=0, game_hits=0, scripts=0, clocks=0,
+                     candidates=0, graphics_hits=0)
     while address < 0x100000000:
         if stop.exists():
             return None
@@ -160,17 +163,29 @@ def discover_game(reader, base, stop):
             try:
                 data = reader.read(start, min(address - start, 1048576, 0x100000000 - start))
             except OSError:
+                if stats is not None:
+                    stats["unreadable"] += 1
                 continue
+            if stats is not None:
+                stats["blocks"] += 1
             graphics.update(start + match for match in find_aligned(data, graphics_pattern, start))
             for offset in find_aligned(data, pattern, start):
                 game = start + offset
+                if stats is not None:
+                    stats["game_hits"] += 1
                 try:
                     scripts = game_scripts(reader, game, base)
+                    if stats is not None:
+                        stats["scripts"] += 1
                     day_clock(reader, game)
+                    if stats is not None:
+                        stats["clocks"] += 1
                     vector(reader, game + 0x554, 0x380, 100000)
                     candidates[game] = scripts
                 except (OSError, ValueError):
                     pass
+    if stats is not None:
+        stats.update(candidates=len(candidates), graphics_hits=len(graphics))
     return select_city(reader, base, candidates, graphics)
 
 

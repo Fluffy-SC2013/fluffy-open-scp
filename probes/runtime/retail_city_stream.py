@@ -98,13 +98,34 @@ def snapshot(reader, city, scene, calibrated):
     return tick, [(b, struct.unpack_from('<3f', raw, calibrated[0])) for b, raw, _ in rows]
 
 
-def capture(reader, scene, seconds, output, pipe=False):
+def locate(reader, base, stop, attempts=1):
+    for attempt in range(1, attempts + 1):
+        stats = {}
+        try:
+            binding = discover_game(reader, base, stop, stats=stats)
+            if binding is None:
+                raise InterruptedError('capture cancelled')
+            if binding[2]:
+                return binding
+            raise ValueError('no unique rendered city')
+        except ValueError as exc:
+            print(f'discovery attempt={attempt} error={exc} counts={stats}', file=sys.stderr, flush=True)
+            if (str(exc) not in ('asset_city_missing', 'no unique rendered city')
+                    or attempt == attempts or stop.exists()):
+                raise
+            time.sleep(4)
+    raise ValueError('invalid discovery attempt count')
+
+
+def capture(reader, scene, seconds, output, pipe=False, *, retry=False):
     module = next((m for m in reader.modules if Path(m['path']) == GAME), None)
     if module is None or hashlib.sha256(GAME.read_bytes()).hexdigest() != RETAIL:
         raise ValueError('unsupported retail build')
-    binding = discover_game(reader, module['base'], output.with_suffix('.stop'))
-    if not binding or not binding[2]:
-        raise ValueError('no unique rendered city')
+    binding = locate(reader, module['base'], output.with_suffix('.stop'), 3 if retry else 1)
+    actual = reader.u32(binding[0] + 0x3D4)
+    print(f'live_env={actual:08X} expected_env={scene["environment"]:08X}', file=sys.stderr, flush=True)
+    if actual != scene['environment']:
+        raise ValueError('asset_city_changed')
     city = (module['base'], *binding)
     calibrated = None
     previous = {}

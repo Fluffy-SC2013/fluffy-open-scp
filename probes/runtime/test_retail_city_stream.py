@@ -47,6 +47,27 @@ class Tests(unittest.TestCase):
         self.scene = fixture()
         self.memory = Memory(self.scene)
 
+    @patch.object(feed.time, 'sleep')
+    @patch.object(feed, 'discover_game')
+    def test_discovery_retry_is_bounded(self, discover, sleep):
+        stop = Path('unused.stop')
+        discover.side_effect = [ValueError('asset_city_missing'), (1, 2, None), (1, 2, 3)]
+        self.assertEqual(feed.locate(None, 0, stop, 3), (1, 2, 3))
+        self.assertEqual(sleep.call_count, 2)
+        discover.side_effect = ValueError('asset_city_missing')
+        with self.assertRaisesRegex(ValueError, 'asset_city_missing'):
+            feed.locate(None, 0, stop, 3)
+        self.assertEqual(discover.call_count, 6)
+
+    @patch.object(feed, 'discover_game')
+    def test_no_retry_on_ambiguity_or_cancel(self, discover):
+        discover.side_effect = [ValueError('asset_city_ambiguous'), None]
+        with self.assertRaisesRegex(ValueError, 'asset_city_ambiguous'):
+            feed.locate(None, 0, Path('unused.stop'), 3)
+        with self.assertRaises(InterruptedError):
+            feed.locate(None, 0, Path('unused.stop'), 3)
+        self.assertEqual(discover.call_count, 2)
+
     def test_ambiguous(self):
         with self.assertRaises(ValueError):
             feed.calibrate(self.memory.rows[:7])
