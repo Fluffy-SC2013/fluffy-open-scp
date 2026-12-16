@@ -2650,7 +2650,7 @@ dependencies = [
 
 [[package]]
 name = "openscp-sdk"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -3319,7 +3319,7 @@ checksum = "70531f02a7685f14b84f771675313c7cb4100f2fc976c5844aa29120fcbd79ad"
 
 [[package]]
 name = "sc-launch"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -3467,7 +3467,7 @@ dependencies = [
 
 [[package]]
 name = "scmod-install"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "chrono",
  "dbpf",
