@@ -88,11 +88,17 @@ import {
 
 export type WorkbenchSourceKind = "none" | "glb" | "lotm" | "native";
 
-/** editor.workbench 扩展块：会话恢复所需的来源信息。 */
+function validLodPath(path: unknown): path is string {
+  return typeof path === "string" && /\.lotm$/i.test(path) &&
+    !path.includes(":") && path.split(/[\\/]/).every(part => part && part !== "." && part !== "..");
+}
+
 interface WorkbenchSourceBlock {
   source: WorkbenchSourceKind;
   modelRemoved?: boolean;
   assetPath?: string;
+  /** LOD2 through LOD4, in order. LOD1 stays in assetPath. */
+  lodModels?: string[];
   packagePath?: string;
   tgi?: Tgi;
   lotSize?: [number, number] | null;
@@ -276,6 +282,21 @@ export function useWorkbenchAsset(
   /** True when the last draft came from the native Blender adapter. */
   const nativeBlender = ref(false);
   const nativeLotmPath = ref("");
+  const lodModels = ref<string[]>([]);
+
+  function setLodModel(level: 2 | 3 | 4, path: string | null): boolean {
+    const index = level - 2;
+    if (sourceKind.value !== "lotm" || !draftPayload.value || draftLoading.value ||
+        restoring.value || index < 0 || index > 2 || index > lodModels.value.length) return false;
+    if (path === null) {
+      if (index !== lodModels.value.length - 1) return false;
+      lodModels.value.pop();
+    } else {
+      if (!validLodPath(path)) return false;
+      lodModels.value[index] = path;
+    }
+    return true;
+  }
   const sourceLabel = ref("");
   const documentRevision = ref<string | undefined>(undefined);
   const savedDirty = ref(false);
@@ -775,6 +796,7 @@ export function useWorkbenchAsset(
       nativeBlender: nativeBlender.value || undefined,
       nativeLotm: nativeLotmPath.value || undefined,
       assetPath: sourceAssetPath.value || undefined,
+      lodModels: lodModels.value.length ? [...lodModels.value] : undefined,
       packagePath: sourcePackagePath.value || undefined,
       tgi:
         sourceKind.value === "native" && nativeTgi.value
@@ -850,6 +872,7 @@ export function useWorkbenchAsset(
   });
 
   function resetEditState() {
+    lodModels.value = [];
     releaseLotModelCache();
     decalPreviews.reset();
     draftEdit.reset();
@@ -1893,6 +1916,11 @@ export function useWorkbenchAsset(
       const workbench = (parsed.editor as Record<string, unknown> | undefined)
         ?.workbench as WorkbenchSourceBlock | undefined;
       if (!workbench) return false;
+      if (workbench.lodModels !== undefined && (!Array.isArray(workbench.lodModels) ||
+          workbench.lodModels.length > 3 || !workbench.lodModels.every(validLodPath) ||
+          (workbench.lodModels.length && (workbench.source !== "lotm" || !workbench.assetPath || workbench.modelRemoved)))) {
+        return false;
+      }
       // 菜单绑定 v2（含旧 {enabled,label,category} 形态迁移）。
       Object.assign(menu, normalizeMenuBinding(workbench.menu));
       // openNative/openDraftAsset 会把 streetFacing 重置为默认 +Y，
@@ -1945,6 +1973,7 @@ export function useWorkbenchAsset(
           if (epoch !== loadEpoch) return true;
         }
         streetFacingDegrees.value = restoredStreetFacing;
+        lodModels.value = [...(workbench.lodModels ?? [])];
         // Older imported grounds saved their unrounded world bounds.
         const hasImportedGround = workbench.lotStyle?.authored &&
           (parsed.lot as { overlayBoxOffset?: unknown } | undefined)?.overlayBoxOffset != null;
@@ -2100,6 +2129,7 @@ export function useWorkbenchAsset(
       if (workbench) {
         workbench.source = "none";
         delete workbench.modelRemoved;
+        delete workbench.lodModels;
         delete workbench.assetPath;
         delete workbench.nativeLotm;
         delete workbench.nativeBlender;
@@ -2127,6 +2157,7 @@ export function useWorkbenchAsset(
   }
 
   async function removeModel(): Promise<void> {
+    if (lodModels.value.length) throw new Error("LOD1 is referenced by lower detail levels");
     const current = schemaDocument.value;
     if (!current || !draftSceneOpen.value || !draftPayload.value || draftLoading.value) return;
     const epoch = loadEpoch;
@@ -2169,6 +2200,8 @@ export function useWorkbenchAsset(
     sourceKind,
     nativeBlender,
     nativeLotmPath,
+    lodModels: computed(() => [...lodModels.value]),
+    setLodModel,
     sourceLabel,
     sourceAssetPath,
     sourcePackagePath,

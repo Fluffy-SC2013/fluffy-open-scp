@@ -144,3 +144,35 @@ it.each(["donor loaded", "props loaded first", "donor missing", "scene closed"] 
     expect(asset.savedDirty.value).toBe(false);
   },
 );
+
+it("persists consecutive LOD paths in one scene and protects the primary model", async () => {
+  const { asset, wrapper } = mountAsset();
+  onTestFinished(() => wrapper.unmount());
+  const header = new Uint32Array([0x4d544f4c, 9, 1, 0, 0, 0, 0]);
+  const base64 = btoa(String.fromCharCode(...new Uint8Array(header.buffer)));
+  mock.command.mockResolvedValue({ base64 });
+  expect(asset.setLodModel(2, "two.lotm")).toBe(false);
+  await asset.openDraftAsset("one.lotm");
+  await flushPromises();
+  const saved = () => JSON.parse(asset.schemaJson.value);
+  expect(saved().editor.workbench.lodModels).toBeUndefined();
+  expect(asset.setLodModel(3, "three.lotm")).toBe(false);
+  expect(asset.setLodModel(2, "../two.lotm")).toBe(false);
+  expect(asset.setLodModel(2, "two.lotm")).toBe(true);
+  expect(asset.setLodModel(3, "three.lotm")).toBe(true);
+  expect(asset.setLodModel(4, "four.lotm")).toBe(true);
+  expect(asset.setLodModel(3, null)).toBe(false);
+  expect(asset.setLodModel(4, null)).toBe(true);
+  await flushPromises();
+  expect(asset.savedDirty.value).toBe(true);
+  await expect(asset.removeModel()).rejects.toThrow("LOD1");
+  const content = asset.schemaJson.value;
+  expect(saved().editor.workbench.lodModels).toEqual(["two.lotm", "three.lotm"]);
+  asset.closeAsset();
+  expect(asset.lodModels.value).toEqual([]);
+  mock.readText.mockResolvedValue({ content });
+  expect(await asset.restoreFromProject()).toBe(true);
+  expect(asset.lodModels.value).toEqual(["two.lotm", "three.lotm"]);
+  expect(saved().editor.workbench.assetPath).toBe("one.lotm");
+  expect(asset.savedDirty.value).toBe(false);
+});
