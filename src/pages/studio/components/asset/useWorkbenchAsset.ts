@@ -66,6 +66,7 @@ import type { BlendSceneDocument } from "./blendSceneTypes";
 import { performancePreset, performancePlacements, writePerformanceBindings, restorePerformanceBindings } from "./performanceBindings";
 import { writeSceneLightControls, restoreSceneLightControls } from "./blendSceneProjection";
 import { createPlacedDecal, restoreDecalSources, useWorkbenchDecals, writeDecalSources, type DecalSelection } from "./workbenchDecals";
+import { readLod } from "./lodPreview";
 import { workbenchContentKey } from "./workbenchContent";
 import { draftPropResourceIds, emptyDraftPropModels, loadDraftPropModels, loadPlacedPropModel } from "./workbenchPropModels";
 import {
@@ -2156,6 +2157,29 @@ export function useWorkbenchAsset(
     }
   }
 
+  async function replacePrimaryModel(path: string, blend: boolean) {
+    if (!validLodPath(path) || !lodModels.value.length || draftLoading.value) throw new Error("LOD1");
+    const epoch = loadEpoch;
+    const payload = await readLod(project, path);
+    const footprint = await measureFootprint(payload);
+    if (epoch !== loadEpoch) throw new Error("Scene changed");
+    const document = schemaDocument.value;
+    if (!document) throw new Error("Missing scene");
+    const next = JSON.parse(JSON.stringify(document));
+    Object.assign(next.editor.workbench, {
+      assetPath: path, nativeBlender: blend || undefined, nativeLotm: blend ? path : undefined,
+    });
+    await persistDocument(next);
+    if (epoch !== loadEpoch) return;
+    draftPayload.value = payload;
+    sourceAssetPath.value = path;
+    draftModelOrigin.value = footprint.origin;
+    nativeBlender.value = blend;
+    nativeLotmPath.value = blend ? path : "";
+    sourceLabel.value = path.split(/[\\/]/).pop()!.replace(/\.lotm$/i, "");
+    savedBaseline.value = workbenchContentKey(schemaDocument.value);
+  }
+
   async function removeModel(): Promise<void> {
     if (lodModels.value.length) throw new Error("LOD1 is referenced by lower detail levels");
     const current = schemaDocument.value;
@@ -2202,6 +2226,7 @@ export function useWorkbenchAsset(
     nativeLotmPath,
     lodModels: computed(() => [...lodModels.value]),
     setLodModel,
+    replacePrimaryModel,
     sourceLabel,
     sourceAssetPath,
     sourcePackagePath,

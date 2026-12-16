@@ -45,6 +45,7 @@ import {
   type MaterialSlotBinding,
   type PlacePayload,
 } from "./useWorkbenchAsset";
+import AssetLodGrid from "./AssetLodGrid.vue";
 import AssetLotLibrary from "./AssetLotLibrary.vue";
 import type { AuthoredLot } from "@/lib/lot-ground/authored";
 import AssetMaterialSlotsPanel from "./AssetMaterialSlotsPanel.vue";
@@ -74,6 +75,32 @@ const ui = asset.ui;
 const pathDrawing = computed(() => asset.activePathId.value !== null);
 const variantPickerOpen = ref(false);
 const variantProject = computed(() => Boolean(props.variantSchemaPath));
+
+const overview = ref(!props.variantSchemaPath);
+const initializing = ref(true);
+const hasLods = computed(() => asset.lodModels.value.length > 0);
+
+async function showOverview() {
+  if (saving.value || removing.value || ui.value?.loading) return;
+  try {
+    if (asset.savedDirty.value && !await asset.saveDocument()) throw new Error("save");
+    selectedFile.value = null;
+    overview.value = true;
+  } catch {
+    toast.error(t("studio.lod.saveFailed"));
+  }
+}
+
+async function commitLod(level: 2 | 3 | 4, path: string | null) {
+  const previous = asset.lodModels.value[level - 2] ?? null;
+  if (!asset.setLodModel(level, path)) throw new Error("Invalid LOD");
+  try {
+    if (!await asset.saveDocument()) throw new Error("save");
+  } catch (cause) {
+    asset.setLodModel(level, previous);
+    throw cause;
+  }
+}
 
 async function selectVariant(input: { gameData: string; scripts: string; unit: string; lot: string }) {
   if (asset.savedDirty.value && !window.confirm(t("flow.variant.replaceScene"))) return false;
@@ -350,7 +377,7 @@ const unitClipboard = useUnitClipboard({
 
 // ---- 热键（sheet 级作用域同 PE）----
 useEditorHotkeys(
-  computed(() => ui.value !== null),
+  computed(() => !overview.value && ui.value !== null),
   () => [
     ...(pathDrawing.value ? [{ combo: "enter", handler: finishPathDraw }] : []),
     { combo: "g", handler: () => (tool.value = "translate") },
@@ -441,6 +468,10 @@ const lotModelProjection = computed<LotModelProjection | null>(() => {
 const importedSceneRevision = ref(0);
 async function onBlendImported(result: NativeBlendImport) {
   const lotm = result.asset;
+  if (hasLods.value) {
+    await replacePrimary(lotm, true);
+    return;
+  }
   try {
     await asset.openDraftAsset(lotm, {
       nativeBlender: true,
@@ -556,9 +587,24 @@ const isProjectConfig = computed(() => selectedFile.value === "package.json");
 function onTreeSelect(relativePath: string): void {
   selectedFile.value = relativePath;
 }
+async function replacePrimary(path: string, blend: boolean) {
+  if (path === asset.sourceAssetPath.value) return;
+  if (!path.toLowerCase().endsWith(".lotm")) {
+    toast.error(t("studio.lod.requiresLotm"));
+    return;
+  }
+  if (!window.confirm(t("studio.lod.replacePrimary"))) return;
+  try {
+    await asset.replacePrimaryModel(path, blend);
+    selectedFile.value = null;
+  } catch {
+    toast.error(t("studio.lod.importFailed"));
+  }
+}
 async function onOpenAsset(relativePath: string): Promise<void> {
   if (variantProject.value) return;
   selectedFile.value = null;
+  if (hasLods.value) return replacePrimary(relativePath, false);
   await asset.openDraftAsset(relativePath);
   // 导入/打开后立刻落盘 assetPath，避免「视口已是新 LOTM、构建仍读旧 schema.model」
   if (asset.schemaDocument.value) {
@@ -572,6 +618,7 @@ const tgiBusy = ref(false);
 const packageCandidates = ref<Tgi[]>([]);
 /** 树 .package 点击 → 读资源表 → 列出 Lot property 候选并打开选择页。 */
 async function onOpenPackage(relativePath: string) {
+  if (hasLods.value) return;
   if (variantProject.value) return;
   selectedFile.value = null;
   packageCandidates.value = [];
@@ -752,7 +799,7 @@ const modelSelectable = computed(() => viewportBindings.value?.modelSelectable =
 const modelSelected = computed(() => modelSelectable.value && ui.value?.selectedId.value === "model");
 
 async function onRemoveModel() {
-  if (!modelSelected.value || removing.value || saving.value) return;
+  if (hasLods.value || !modelSelected.value || removing.value || saving.value) return;
   if (!window.confirm(t("studio.assetWorkbench.removeModelConfirm"))) return;
   removing.value = true;
   try {
@@ -789,6 +836,13 @@ async function onRemoveAsset() {
 }
 
 onMounted(async () => {
+  try {
+    await initializeScene();
+  } finally {
+    initializing.value = false;
+  }
+});
+async function initializeScene() {
   await dependencies.ready;
   if (await asset.restoreFromProject()) return;
   const source = props.variantSource;
@@ -807,7 +861,7 @@ onMounted(async () => {
       ? String(cause.message) : String(cause);
     toast.error(t("flow.variant.registerFailedDetail", { reason }));
   }
-});
+}
 
 function templateOf(resourceId: number) {
   const reference = ui.value?.referencedModels.find(
@@ -824,7 +878,31 @@ function templateOf(resourceId: number) {
 <template>
   <section class="maw" :aria-label="t('studio.assetWorkbench.title')">
     <EditorPackagesBar :scope="dependencies" />
+    <FStartupLoading v-if="overview && initializing" :label="t('common.loading')" />
+    <AssetLodGrid
+      v-else-if="overview"
+      :project="project"
+      :primary="ui?.modelPayload ?? null"
+      :paths="asset.lodModels.value"
+      :can-add="asset.sourceKind.value === 'lotm'"
+      :has-scene="!!ui"
+      :commit="commitLod"
+      @edit="overview = false"
+    >
+      <template #default="{ payload }">
+        <SchemaPropertyViewport
+          v-if="viewportBindings"
+          v-bind="{ ...viewportBindings, modelPayload: payload, editEnabled: false,
+            modelSelectable: false, tool: 'select', selectedId: null, renderMode: 'refined' }"
+        />
+      </template>
+    </AssetLodGrid>
+    <template v-else>
     <header class="maw-toolbar">
+      <button v-if="!variantProject" type="button" class="maw-btn" :disabled="saving || removing || ui?.loading" @click="showOverview">
+        <FIcon name="ArrowLeft" :size="14" aria-label="" />
+        {{ t("studio.lod.overview") }}
+      </button>
       <div class="maw-title">
         <span class="maw-badge" :data-kind="asset.sourceKind.value">
           <FIcon
@@ -859,7 +937,7 @@ function templateOf(resourceId: number) {
           <FIcon name="Search" :size="13" aria-label="" />
           {{ t("flow.variant.choose") }}
         </button>
-        <button v-else type="button" class="maw-btn" @click="tgiSheetOpen = true">
+        <button v-else-if="!hasLods" type="button" class="maw-btn" @click="tgiSheetOpen = true">
           <FIcon name="Hash" :size="13" aria-label="" />
           {{ t("studio.assetWorkbench.tgiParse") }}
         </button>
@@ -1072,7 +1150,7 @@ function templateOf(resourceId: number) {
                 :key="modelSelected ? 'remove-model' : 'remove-asset'"
                 type="button"
                 class="maw-icon"
-                :disabled="removing || saving"
+                :disabled="hasLods || removing || saving"
                 :aria-label="t(modelSelected ? 'studio.assetWorkbench.removeModel' : 'studio.assetWorkbench.removeAsset')"
                 @click="modelSelected ? onRemoveModel() : onRemoveAsset()"
               >
@@ -1335,6 +1413,7 @@ function templateOf(resourceId: number) {
             </div>
       </template>
     </SceneWorkbenchLayout>
+    </template>
 
     <VanillaVariantPicker
       v-if="variantSchemaPath"
