@@ -106,6 +106,13 @@ pub(crate) fn input_fingerprint(
     }
     if let Ok(bytes) = std::fs::read(root.join(scene_document)) {
         if let Ok(document) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            if let Ok(paths) = super::multi_lod::paths(&document) {
+                for (index, path) in paths.iter().enumerate() {
+                    let hash = super::filesystem::project_file(root, path)
+                        .ok().and_then(|file| digest_file(&file)).unwrap_or_default();
+                    parts.push(format!("lod{}={hash}", index + 2));
+                }
+            }
             if let Some(path) = document
                 .pointer("/editor/workbench/lotStyle/sourceLot/packagePath")
                 .and_then(serde_json::Value::as_str)

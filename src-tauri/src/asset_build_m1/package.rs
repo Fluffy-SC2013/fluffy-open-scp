@@ -519,45 +519,8 @@ pub(crate) fn insert_scene_model(
         let route = super::geometry_route::derive(model_shape, &doc)?;
         let effective_shape = route.name;
         if effective_shape == "building40" {
-            let author_model = super::author_building40::compile_model_with_transform(
-                &doc,
-                rotation_degrees,
-                transform,
-                include_bytes!("../../resources/sc5/175EFB4E.research-template.rw4"),
-                include_bytes!("../../resources/sc5/collision-source.rw4"),
-            )?;
-            // 夜景发光策略（照抄 `backend_compile.py:28-31`，缺口审计 M1）：
-            // 缺省 night-only；preserve-source 保留源 alpha。非法值 fail-closed。
-            let night_only = match night_emission_policy {
-                None => true,
-                Some("night-only") => true,
-                Some("preserve-source") => false,
-                Some(other) => {
-                    return Err(format!(
-                        "scene.nightEmissionPolicy: unsupported {other:?};                          expected \"night-only\" or \"preserve-source\""
-                    ))
-                }
-            };
-            let author_materials = super::author_materials::compile_materials(&doc, night_only)?;
-            let mut texture_instances = [0u32; 6];
-            for (slot, payload) in author_materials.slots.iter().enumerate() {
-                let type_id = if matches!(slot, 0 | 4 | 5) {
-                    materials::rw4_model_type()
-                } else {
-                    materials::raster_type()
-                };
-                let instance = alloc_free_instance(resources, type_id, payload);
-                let id = ResourceId {
-                    type_id,
-                    group: 0,
-                    instance,
-                };
-                resources.insert(id, payload.clone());
-                texture_instances[slot] = instance;
-            }
-            let rw4 = super::template_material::rewrite_texture_instances(
-                &author_model.compiled.rw4,
-                &texture_instances,
+            let (rw4, _) = compile_building_lod(
+                &doc, rotation_degrees, transform, night_emission_policy, resources,
             )?;
             let model_ids = insert_compiled_model(resources, &rw4);
             materials::validate_model_resource_closure(&rw4, resources)
@@ -1462,4 +1425,54 @@ mod night_interior_tests {
             Some(Value::Bool(true))
         ));
     }
+}
+
+pub(super) fn compile_building_lod(
+    doc: &lotm::LotmDocument,
+    rotation_degrees: u32,
+    transform: Option<[f32; 12]>,
+    night_emission_policy: Option<&str>,
+    resources: &mut BuildResources,
+) -> Result<(Vec<u8>, [ResourceId; 6]), String> {
+    let author_model = super::author_building40::compile_model_with_transform(
+        doc,
+        rotation_degrees,
+        transform,
+        include_bytes!("../../resources/sc5/175EFB4E.research-template.rw4"),
+        include_bytes!("../../resources/sc5/collision-source.rw4"),
+    )?;
+    // 夜景发光策略（照抄 `backend_compile.py:28-31`，缺口审计 M1）：
+    // 缺省 night-only；preserve-source 保留源 alpha。非法值 fail-closed。
+    let night_only = match night_emission_policy {
+        None => true,
+        Some("night-only") => true,
+        Some("preserve-source") => false,
+        Some(other) => {
+            return Err(format!(
+                "scene.nightEmissionPolicy: unsupported {other:?};                          expected \"night-only\" or \"preserve-source\""
+            ))
+        }
+    };
+    let author_materials = super::author_materials::compile_materials(doc, night_only)?;
+    let ids = std::array::from_fn(|slot| {
+        let payload = &author_materials.slots[slot];
+        let type_id = if matches!(slot, 0 | 4 | 5) {
+            materials::rw4_model_type()
+        } else {
+            materials::raster_type()
+        };
+        let instance = alloc_free_instance(resources, type_id, payload);
+        let id = ResourceId {
+            type_id,
+            group: 0,
+            instance,
+        };
+        resources.insert(id, payload.clone());
+        id
+    });
+    let rw4 = super::template_material::rewrite_texture_instances(
+        &author_model.compiled.rw4,
+        &ids.map(|id| id.instance),
+    )?;
+    Ok((rw4, ids))
 }

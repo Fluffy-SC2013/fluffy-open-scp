@@ -1058,11 +1058,13 @@ fn insert_model(ctx: &mut BuildContext) -> Result<serde_json::Value, String> {
             "slot5Interior": ctx.texture_instances[5],
         });
     }
+    let additional_lods = super::multi_lod::compile(ctx, rotation)?;
     // Record the interpreter decision separately from the author-facing field.
     let shape_declared = ctx.plan.intermediate.scene.model_shape.clone();
     let warnings: Vec<String> = Vec::new();
     Ok(serde_json::json!({
-        "materialResources": material_resource_count,
+        "materialResources": ctx.material_resource_count,
+        "additionalLods": additional_lods,
         "materialContract": material_contract,
         "materialGate": gate_json,
         "materialCache": cache_state,

@@ -82,6 +82,7 @@ pub mod property_edit;
 pub mod property_gate;
 pub mod raster;
 pub mod resource_closure;
+mod multi_lod;
 pub mod scene;
 pub mod schema_discovery;
 pub mod single_compatible;

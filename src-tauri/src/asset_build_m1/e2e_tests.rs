@@ -3797,3 +3797,75 @@ fn diag_s31_university_hiring_unit_fields() {
             .unwrap();
     dump_unit_hiring_fields("DONOR complete-building-unit.bin", &complete);
 }
+
+#[test]
+fn multi_lod_writes_authored_meshes_and_repeats_last_level() {
+    let root = temp_root();
+    let lot = ResourceId {
+        type_id: 0x00B1B104,
+        group: 0x58F0C000,
+        instance: 0x8D007745,
+    };
+    let entries = [OverlayEntry::new(lot, source_lot_property())];
+    fs::write(
+        root.join("source.package"),
+        write_uncompressed_overlay(&entries).unwrap(),
+    )
+    .unwrap();
+    let schema = serde_json::json!({
+        "$schema": "openscp.asset", "schema_version": 2,
+        "id": "multi-lod", "kind": "building-asset",
+        "reference": {"package": "source.package", "lot": "00B1B104:58F0C000:8D007745"},
+        "scene": {"document": "asset.lot.json", "model": "model.lotm"},
+        "outputs": {"package": "multi-lod.package"}
+    })
+    .to_string();
+
+    let save = |paths: &[&str]| {
+        let doc = serde_json::json!({
+            "lot": {"size": [96,96]}, "units": [],
+            "editor":{"workbench":{"lodModels": paths}}
+        });
+        fs::write(root.join("asset.lot.json"), doc.to_string()).unwrap();
+    };
+    let paths = ["two.lotm", "three.lotm", "four.lotm"];
+    fs::write(root.join("model.lotm"), workbench_lotm_with_meshes(4)).unwrap();
+    for (i, path) in paths.iter().enumerate() {
+        fs::write(root.join(path), workbench_lotm_with_meshes(3 - i as u32)).unwrap();
+    }
+    for count in 0..=3 {
+        save(&paths[..count]);
+        let result = build_from_schema(&root, &schema).unwrap();
+        let output = Package::open(&result.path).unwrap();
+        let file = PropertyFile::parse(&output.read(output.entry(lot).unwrap()).unwrap()).unwrap();
+        let mut payloads = Vec::new();
+        for (i, hash) in sc_properties::LOD_MODEL_HASHES.iter().enumerate() {
+            let Kind::Scalar(Value::Key(key)) = &file.get(*hash).unwrap().kind else {
+                panic!()
+            };
+            let id = ResourceId {
+                type_id: key.type_id,
+                group: key.group,
+                instance: key.instance,
+            };
+            let bytes = output.read(output.entry(id).unwrap()).unwrap();
+            let rw = rw4::Rw4File::parse(&bytes).unwrap();
+            let mesh = rw.sections_of_type(rw4::SectionType::MESH).next().unwrap();
+            assert_eq!(
+                rw.decode_mesh(&bytes, mesh.number).unwrap().triangles.len(),
+                4 - i.min(count)
+            );
+            if i > count {
+                assert_eq!(&bytes, &payloads[count]);
+            }
+            payloads.push(bytes);
+        }
+    }
+    fs::write(root.join(paths[2]), b"broken").unwrap();
+    assert!(format!("{:?}", build_from_schema(&root, &schema).err()).contains("LOD4"));
+    save(&["two.lotm", ""]);
+    assert!(build_from_schema(&root, &schema).is_err());
+    save(&["a", "b", "c", "d"]);
+    assert!(build_from_schema(&root, &schema).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
