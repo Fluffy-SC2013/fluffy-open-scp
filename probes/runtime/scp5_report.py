@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 from statistics import median
+from thread_report import correlate, metrics
 
 
 def summarize(events, counters, start, end, draws=None):
@@ -26,7 +27,7 @@ def summarize(events, counters, start, end, draws=None):
     def utilization(key):
         values = [s[key] for s in samples if s.get(key) is not None and 0 <= s[key] <= 101]
         return round(median(values), 2) if values else None
-    return dict(intervals=len(intervals), foreground=all(r['foreground_at_poll']=='1' for r in rows),
+    return dict(activity=metrics(rows, samples), intervals=len(intervals), foreground=all(r['foreground_at_poll']=='1' for r in rows),
                 geometry_hz=None if draws is None else round(draws*hz/(end-start), 2),
                 max_ms=round(intervals[-1], 3),
                 over_50ms=sum(x > 50 for x in intervals),
@@ -81,7 +82,7 @@ def simulation(clip, events):
                 long_present_windows=tails)
 
 
-def compare(stem, replay, first, stop):
+def compare(stem, replay, first, stop, threads=None):
     def read(path):
         with path.open(encoding='utf-8-sig') as f:
             return list(csv.DictReader(f))
@@ -118,10 +119,16 @@ def compare(stem, replay, first, stop):
             start, end = marks[first], marks[stop]
             draws = sum(int(r['geometry']) for r in frames if int(r['qpc']) < end)
         events = read(path.with_suffix('.present'))
-        result[label] = summarize(events,
-                                  lines(path.with_suffix('.counters')), start, end, draws)
+        counters = lines(path.with_suffix('.counters'))
+        result[label] = summarize(events, counters, start, end, draws)
         if label == 'game':
             result['simulation'] = simulation(clip, events)
+            if threads:
+                samples = read(threads)
+                for row in samples:
+                    for key in ('pid','start','tid','thread_start','hz','begin','end'):
+                        row[key] = int(row[key])
+                result['thread'] = correlate(samples, events, counters, start, end)
     return result
 
 
@@ -131,4 +138,5 @@ if __name__ == '__main__':
     parser.add_argument('first', type=int)
     parser.add_argument('stop', type=int)
     parser.add_argument('--replay', type=Path)
+    parser.add_argument('--threads', type=Path)
     print(json.dumps(compare(**vars(parser.parse_args())), indent=2))
