@@ -136,6 +136,9 @@ def main():
         if a.pid is not None and marks['pid'] != a.pid:
             parser.error('load PID mismatch')
         data['load'] = dict(pid=marks['pid'], **load_times(marks['marks_ns']))
+        if 'samples' in marks:
+            from load_phases import phases
+            data['load']['phases'] = phases(marks['marks_ns'], marks['samples'])
     if not data or not all(data.values()):
         parser.error('missing samples for requested source or PID')
     print(json.dumps(dict(scenario=a.scenario, observations=data,
