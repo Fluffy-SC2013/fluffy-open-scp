@@ -20,3 +20,6 @@ sc-launch = { path = "../sc-launch", version = "=0.1.3" }
 sc-save = { path = "../sc-save", version = "=0.2.1" }
 semver = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_Foundation","Win32_Security","Win32_System_RemoteDesktop"]}

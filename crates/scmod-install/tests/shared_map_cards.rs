@@ -24,6 +24,8 @@ fn shared_map_cards() -> Result<(), String> {
             game.join("000_LauncherTweak.package"),
         )
         .unwrap();
+        let panel = game.join("openscp-panel-runtime-v1.package");
+        let original_panel = fs::read(&panel).unwrap();
         let targets = Targets {
             game_data: game.clone(),
             saves: dir.join("saves"),
@@ -72,9 +74,9 @@ fn shared_map_cards() -> Result<(), String> {
                 scmod_install::native_8k::DLL_SHA256
             );
         }
+        assert_eq!(fs::read(&panel).unwrap(), original_panel);
         for name in [
             "000_LauncherTweak.package",
-            "openscp-panel-runtime-v1.package",
             "000_00000_000_000_OpenSCP_MapUI.package",
         ] {
             let pkg = dbpf::Package::open(game.join(name)).map_err(|e| e.to_string())?;

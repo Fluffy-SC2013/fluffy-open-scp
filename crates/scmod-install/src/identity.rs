@@ -50,6 +50,9 @@ pub fn merge_template_card(text: &str, template: &str, body: &str) -> Result<Str
     {
         return Err("mapEditor.runtimeUiInvalid".into());
     }
+    if template_card(text, template).as_deref() == Ok(body) {
+        return Ok(text.to_owned());
+    }
     let base = without_card(text, template)?;
     let anchor = "CapeTrinity:{Enabled:1,regionName:";
     if base.matches(anchor).count() != 1 {
@@ -121,4 +124,26 @@ pub fn single_city_trade_ui_for_template(source: String, template: &str) -> Resu
         &format!("b.mRegionData.mRegionTypeName===\"{TEMPLATE}\""),
         &format!("b.mRegionData.mRegionTypeName===\"{template}\""),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adding_a_card_preserves_other_regions_and_reinstall_is_idempotent() {
+        let old = "LanZhou:{Enabled:1,regionName:1},CapeTrinity:{Enabled:1,regionName:2},";
+        let card = "HalfCoast:{Enabled:1,regionName:3},";
+        let merged = merge_template_card(old, "HalfCoast", card).unwrap();
+        assert_eq!(merged.replace(card, ""), old);
+        assert_eq!(
+            merge_template_card(&merged, "HalfCoast", card).unwrap(),
+            merged
+        );
+        let reordered = format!("{card}{old}");
+        assert_eq!(
+            merge_template_card(&reordered, "HalfCoast", card).unwrap(),
+            reordered
+        );
+    }
 }

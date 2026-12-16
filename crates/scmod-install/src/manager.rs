@@ -36,6 +36,8 @@ struct Candidate {
     archive: Option<PathBuf>,
     total_bytes: u64,
     file_count: usize,
+    panel: bool,
+    native_8k: bool,
 }
 /// Verified local registry. HTTP/authentication/cache fetching can supply files here.
 #[derive(Default)]
@@ -44,6 +46,86 @@ pub struct Catalog {
     pins: BTreeMap<String, String>,
 }
 impl Catalog {
+    /// Try the installed graph first. Cache hints never supply dependency
+    /// constraints or target permissions. Only verified manifests can do that.
+    pub fn resolve_cached(
+        mut self,
+        root: Dependency,
+        targets: &Targets,
+        environment: &Environment,
+        limits: &Limits,
+        context: &OperationContext,
+        index: impl Iterator<Item = (String, String, PathBuf, bool)>,
+    ) -> Result<Resolution, String> {
+        let roots = [root];
+        let index: Vec<_> = index.take(4097).collect();
+        if index.len() > 4096 {
+            return Err("resolution_limit".into());
+        }
+        let first = resolve(&self, &roots, targets, None);
+        if matches!(&first, Err(e) if e == "dependency_unsatisfiable") {
+            let mut pending = vec![roots[0].id.clone()];
+            let mut seen = BTreeSet::new();
+            while let Some(id) = pending.pop() {
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                if id != roots[0].id {
+                    for (_, hash, path, _) in index.iter().filter(|row| row.0 == id) {
+                        match self.add(path, environment, limits, context) {
+                            Ok(()) => {
+                                if !self
+                                    .candidates
+                                    .get(&id)
+                                    .and_then(|v| v.last())
+                                    .is_some_and(|c| &c.hash == hash)
+                                {
+                                    return Err("archive_changed".into());
+                                }
+                            }
+                            Err(e) if e.starts_with("game_incompatible:") => continue,
+                            Err(e) => return Err(e),
+                        }
+                    }
+                }
+                for c in self.candidates.get(&id).into_iter().flatten() {
+                    pending.extend(
+                        c.runtime
+                            .requires
+                            .iter()
+                            .filter(|d| crate::capability_version(&d.id).is_none())
+                            .map(|d| d.id.clone()),
+                    );
+                }
+            }
+        }
+        let mut graph = match first {
+            Err(e) if e == "dependency_unsatisfiable" => resolve(&self, &roots, targets, None)?,
+            other => other?,
+        };
+        if !targets.game_data.join(crate::panel::PROVIDER).exists()
+            && graph.order.iter().any(|c| {
+                c.runtime
+                    .requires
+                    .iter()
+                    .any(|d| d.id == crate::panel::EXTENSION)
+            })
+        {
+            for (id, hash, path, panel) in index {
+                if !panel || graph.providers.iter().any(|(_, h)| *h == hash) {
+                    continue;
+                }
+                let mut peer = Catalog::default();
+                if peer.add(&path, environment, limits, context).is_ok()
+                    && peer.pin(&id, &hash).is_ok()
+                {
+                    graph.providers.push((path, hash));
+                }
+            }
+        }
+        Ok(graph)
+    }
+
     /// Select a specific imported archive when multiple bytes claim one identity/version.
     /// This is an explicit content selection, not publisher authentication.
     pub fn pin(&mut self, id: &str, sha256: &str) -> Result<(), String> {
@@ -73,14 +155,19 @@ impl Catalog {
         // OpenSCP exports label the packaging environment, not a game build.
         // Only the singleton placeholder has this meaning. Real pins remain exact.
         let portable = game.build_ids == ["openscp-local-development"];
-        if !game.platforms.contains(&environment.platform)
-            || (!portable && !game.build_ids.contains(&environment.build_id))
-            || game
-                .required_products
-                .iter()
-                .any(|p| !environment.products.contains(p))
-        {
-            return Err(format!("game_incompatible: {}", manifest.id));
+        let mismatch = if !game.platforms.contains(&environment.platform) {
+            Some("platform")
+        } else if !portable && environment.build_id.is_empty() {
+            Some("unknown_build")
+        } else if !portable && !game.build_ids.contains(&environment.build_id) {
+            Some("build")
+        } else if game.required_products.iter().any(|p| !environment.products.contains(p)) {
+            Some("product")
+        } else {
+            None
+        };
+        if let Some(reason) = mismatch {
+            return Err(format!("game_incompatible: {reason}: {}", manifest.id));
         }
         self.candidates
             .entry(manifest.id.clone())
@@ -93,13 +180,23 @@ impl Catalog {
                 archive: Some(path.canonicalize().map_err(error)?),
                 total_bytes: manifest.files.iter().map(|f| f.size).sum(),
                 file_count: manifest.files.len(),
+                native_8k: manifest
+                    .extensions
+                    .contains_key(crate::native_8k::EXTENSION),
+                panel: manifest
+                    .extensions
+                    .get(crate::bundled::EXTENSION)
+                    .and_then(crate::bundled::panel_candidate)
+                    .is_some(),
             });
         Ok(())
     }
 }
 pub struct Resolution {
+    native_releases: crate::native_8k::RuntimeCatalog,
     lock: PackageLock,
     order: Vec<Candidate>,
+    providers: Vec<(PathBuf, String)>,
     registry: Vec<(PathBuf, String)>,
     game: PathBuf,
     lock_preimage: Option<String>,
@@ -139,6 +236,18 @@ pub fn read_lock(targets: &Targets) -> Result<Option<PackageLock>, String> {
     Ok(Some(lock))
 }
 impl Resolution {
+    /// Consult the host trust policy only when deploying a native runtime.
+    pub fn native_releases(&mut self) -> Option<&mut crate::native_8k::RuntimeCatalog> {
+        self.order
+            .iter()
+            .any(|c| c.native_8k)
+            .then_some(&mut self.native_releases)
+    }
+
+    /// Only archives selected for deployment need host inventory metadata.
+    pub fn deployments(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.order.iter().map(|c| (c.id.as_str(), c.hash.as_str()))
+    }
     pub fn lock(&self) -> &PackageLock {
         &self.lock
     }
@@ -206,6 +315,8 @@ fn installed(
                 archive: None,
                 total_bytes: 0,
                 file_count: 0,
+                panel: false,
+                native_8k: false,
             },
         );
     }
@@ -430,7 +541,15 @@ pub fn resolve(
         visit(id, &selected, &mut BTreeSet::new(), &mut done, &mut order)?;
     }
     Ok(Resolution {
+        native_releases: Default::default(),
         lock,
+        providers: catalog
+            .candidates
+            .values()
+            .flatten()
+            .filter(|c| c.panel)
+            .filter_map(|c| Some((c.archive.clone()?, c.hash.clone())))
+            .collect(),
         order,
         registry,
         lock_preimage: lock_bytes(&game)?.as_deref().map(digest),
@@ -529,6 +648,8 @@ pub fn install<T>(
             limits,
             context,
             true,
+            &resolution.providers,
+            &resolution.native_releases,
         )?;
         if plan.archive_sha256 != candidate.hash {
             return Err("archive_changed".into());

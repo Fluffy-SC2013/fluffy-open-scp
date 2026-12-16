@@ -38,6 +38,7 @@ impl Registry {
         self.patches.insert(patch.id.clone(), patch);
         Ok(())
     }
+    #[cfg(test)]
     pub fn revoke_generation(&mut self, owner: &str, generation: u64) -> usize {
         let before = self.patches.len();
         self.patches

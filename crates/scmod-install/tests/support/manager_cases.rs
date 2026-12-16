@@ -355,6 +355,63 @@ fn optional_and_reverse_conflicts_constrain_the_whole_instance() {
 }
 
 #[test]
+fn cached_graph_fetches_transitive_archives_only_when_not_installed() {
+    let (root, targets, env) = setup_manager();
+    let mut registry = Catalog::default();
+    let mut hints = Vec::new();
+    for (id, deps) in [
+        ("org.test.lib", vec![("org.test.base", ">=1.0.0")]),
+        ("org.test.base", vec![]),
+    ] {
+        let path = add(&mut registry, &root, &env, id, "1.0.0", &deps);
+        let hash = scmod_install::digest(&fs::read(&path).unwrap());
+        hints.push((id.to_owned(), hash, path, false));
+    }
+    for i in 0..2 {
+        let mut catalog = Catalog::default();
+        let id = format!("org.test.app{i}");
+        add(
+            &mut catalog,
+            &root,
+            &env,
+            &id,
+            "1.0.0",
+            &[("org.test.lib", ">=1.0.0")],
+        );
+        let graph = catalog
+            .resolve_cached(
+                request(&id).remove(0),
+                &targets,
+                &env,
+                &Default::default(),
+                &Default::default(),
+                hints.clone().into_iter(),
+            )
+            .unwrap();
+        let order: Vec<_> = graph.deployments().map(|(id, _)| id).collect();
+        if i == 0 {
+            assert_eq!(order, ["org.test.base", "org.test.lib", &id]);
+        } else {
+            assert_eq!(order, [&id]);
+        }
+        install(
+            &graph,
+            &targets,
+            &root.join(format!("stage{i}")),
+            &Default::default(),
+            &Default::default(),
+            |_, _, _| Ok(()),
+        )
+        .unwrap();
+        if i == 0 {
+            for (_, _, path, _) in &hints {
+                fs::remove_file(path).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn portable_export_preserves_platform_products_and_explicit_pins() {
     let (root, _, mut env) = setup_manager();
     let (mut manifest, mut sources) = fixture("building", true, false);

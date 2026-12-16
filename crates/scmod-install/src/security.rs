@@ -151,6 +151,7 @@ pub(crate) fn staging(root: &Path) -> Result<PathBuf, String> {
         .as_nanos();
     for attempt in 0..100 {
         let child = root.join(format!("scmod-{}-{nonce}-{attempt}", std::process::id()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -212,11 +213,15 @@ pub(crate) fn receipt(game: &Path, id: &str) -> Result<serde_json::Value, String
                 no_links(path)?;
             }
             Some("none")
-                if crate::native_8k::MEMBERS.iter().any(|(_, relative)| {
-                    game.parent().is_some_and(|p| p.join(relative) == path)
+                if crate::native_8k::MEMBERS.iter().any(|(member, relative)| {
+                    file["archive_path"] == *member
+                        && game.parent().is_some_and(|p| p.join(relative) == path)
                 }) =>
             {
-                no_links(path)?
+                // Legacy receipts recorded snapshots of instance-wide files.
+                // Their bytes belong to the current provider, not this package.
+                no_links(path)?;
+                continue;
             }
             _ => return Err("security_receipt_target".into()),
         }

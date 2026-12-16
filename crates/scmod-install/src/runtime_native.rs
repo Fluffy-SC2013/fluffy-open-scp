@@ -322,12 +322,10 @@ fn verified_seed(game: &Path) -> Result<(Vec<u8>, PathBuf)> {
     if profile["format"] != "openscp.verified-runtime-seed/1" || profile["target_sha256"] != BASE {
         return Err(ERROR.into());
     }
-    for name in [
-        "SimCity/SimCity.exe",
-        "SimCity.exe",
-        "SimCityUserData/Patches/UpdatedApp/SimCity.exe",
-    ] {
-        let source = game.join(name);
+    let mut sources = vec![game.join("SimCity/SimCity.exe"), game.join("SimCity.exe"),
+        game.join("SimCityUserData/Patches/UpdatedApp/SimCity.exe")];
+    sources.extend(runtime_candidates(game)?);
+    for source in sources {
         if !source.is_file() {
             continue;
         }
@@ -335,6 +333,7 @@ fn verified_seed(game: &Path) -> Result<(Vec<u8>, PathBuf)> {
         if !source.canonicalize().map_err(error)?.starts_with(game) {
             return Err(ERROR.into());
         }
+        if profile["source_size"].as_u64() != Some(fs::metadata(&source).map_err(error)?.len()) { continue; }
         let raw = fs::read(&source).map_err(error)?;
         if profile["source_size"].as_u64() != Some(raw.len() as u64)
             || profile["source_sha256"] != digest(&raw)
@@ -566,6 +565,10 @@ fn apply_ui(plans: &Value) -> Result<Value> {
         if plan["sha256"] != digest(&candidate) {
             return Err("mapEditor.runtimeChanged".into());
         }
+        // Reuse a verified provider without replacing it or creating an archive.
+        if previous.as_deref() == Some(candidate.as_slice()) {
+            continue;
+        }
         let root = directory.parent().ok_or(ERROR)?;
         let archive = root.join("archive");
         check_file(&archive)?;
@@ -661,7 +664,17 @@ pub(crate) fn bundled_plan(plan:&Value,candidate:&Path,baseline:&Path,directory:
     check_file(&target)?;
     let current=if target.is_file(){Some(fs::read(&target).map_err(error)?)}else{None};
     if let Some(current)=&current {
-        if !supported(&base,current)?.is_subset(&environments){return Err("map_runtime_conflict_rebuild_bundle".into());}
+        let installed = supported(&base, current)?;
+        if environments.is_subset(&installed) {
+            let mut reused = plan.clone();
+            reused["executable"] = json!(target);
+            reused["changed"] = json!(false);
+            reused["environments"] = json!(installed);
+            reused["sha256"] = json!(digest(current));
+            reused["sourceSha256"] = reused["sha256"].clone();
+            return Ok(reused);
+        }
+        if !installed.is_subset(&environments){return Err("map_runtime_conflict_rebuild_bundle".into());}
     }
     let mut plan=plan.clone();
     plan["candidate"]=json!(candidate);plan["baselineCandidate"]=json!(baseline);

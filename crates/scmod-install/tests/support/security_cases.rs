@@ -147,3 +147,46 @@ fn linked_staging_root_cannot_redirect_installer_writes() {
     );
     assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
 }
+
+#[test]
+fn legacy_shared_snapshots_do_not_pin_mutable_files_or_weaken_package_checks() {
+    let (root, targets) = setup_security();
+    let game = targets.game_data.canonicalize().unwrap();
+    let (manifest, mut sources) = fixture("building", true, false);
+    let path = archive(&root, &manifest, &mut sources);
+    let stage = root.join("install");
+    let plan = prepare_archive(
+        &path,
+        &targets,
+        &stage,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    install_archive(&plan, &stage, |_| Ok(())).unwrap();
+    let receipt = installed_receipt(&game, &manifest.id);
+    let mut row: serde_json::Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+    let dll = game.parent().unwrap().join("SimCity/d3d9.dll");
+    fs::create_dir_all(dll.parent().unwrap()).unwrap();
+    fs::write(&dll, b"externally upgraded").unwrap();
+    row["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "target":"none", "archive_path":"payload/runtime/d3d9.dll",
+            "destination":dll, "sha256":Sha256Digest::of(b"previous release")
+        }));
+    let check = |value: &serde_json::Value| {
+        fs::write(&receipt, serde_json::to_vec(value).unwrap()).unwrap();
+        is_installed(&game, &manifest.id, &plan.archive_sha256)
+    };
+    assert!(check(&row));
+    let mut forged = row.clone();
+    forged["files"][1]["destination"] = row["files"][0]["destination"].clone();
+    assert!(!check(&forged));
+    forged = row.clone();
+    forged["files"][1]["archive_path"] = serde_json::json!("payload/runtime/other.dll");
+    assert!(!check(&forged));
+    fs::write(&plan.files[0].destination, b"tampered").unwrap();
+    assert!(!check(&row));
+}

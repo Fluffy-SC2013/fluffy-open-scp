@@ -185,6 +185,7 @@ pub(crate) fn install(
     declared: &Value,
     directory: &Path,
     staging: &Path,
+    panel_requested: bool,
 ) -> Result<InstallPlan, String> {
     let incoming = validated_cards(files, Some(declared))?.ok_or("Missing map template")?;
     let mut selected = bundle.clone();
@@ -297,10 +298,12 @@ pub(crate) fn install(
     }
     let cards: Vec<_> = union.into_values().collect();
     let mut ui = build(&cards, directory, staging)?;
-    crate::panel::prepare(files, directory, staging, &mut ui)?;
+    if panel_requested {
+        crate::panel::prepare(files, directory, staging, &mut ui)?;
+    }
     let rows = ui.as_array_mut().ok_or("Invalid map UI plan")?;
     let target = directory.join(PRIORITY);
-    if shadow || target.is_file() {
+    if shadow || target.is_file() || (!panel_requested && rows.iter().any(|r| r["name"] == PANEL)) {
         check_file(&target)?;
         let mut output = vec![];
         for (name, instance) in [(LAUNCHER, 0x696447ea), (PANEL, 0x7ccc548c)] {
@@ -330,6 +333,11 @@ pub(crate) fn install(
             fs::write(&candidate, bytes).map_err(error)?;
             rows.push(json!({"name":PRIORITY,"candidate":candidate,"directory":directory,"sha256":hash,"previousSha256":previous}));
         }
+    }
+    // Publish the merged Game.js in the map overlay. Maps without a panel
+    // dependency must not replace or take ownership of the building provider.
+    if !panel_requested {
+        rows.retain(|row| row["name"] != PANEL);
     }
     for row in rows {
         plan.backups.push(backup(

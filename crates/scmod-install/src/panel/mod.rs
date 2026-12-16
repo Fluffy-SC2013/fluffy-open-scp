@@ -44,12 +44,9 @@ fn validate_stock_bindings(stock:&[u8])->Result<(),String>{
     }
     Ok(())
 }
-pub fn prepare(
-    files: &[Value],
-    directory: &Path,
-    staging: &Path,
-    ui: &mut Value,
-) -> Result<(), String> {
+pub const PROVIDER: &str = "openscp-panel-runtime-v1.package";
+
+pub(crate) fn bindings(files: &[Value]) -> Result<std::collections::BTreeSet<u32>, String> {
     let mut bindings = std::collections::BTreeSet::new();
     for file in files {
         let package = Package::open(file["source"].as_str().ok_or("Missing native source")?)
@@ -80,10 +77,27 @@ pub fn prepare(
             }
         }
     }
+    Ok(bindings)
+}
+
+pub(crate) fn satisfies(path: &Path, required: &std::collections::BTreeSet<u32>) -> Result<(), String> {
+    let bytes = runtime_bundle::read_package(path)?;
+    let script = runtime_bundle::normalize_native_prefix_edit(&bytes)?;
+    let base = runtime_bundle::base(&script)?;
+    runtime_bundle::verify_bindings(&base, &script, required)
+}
+
+pub fn prepare(
+    files: &[Value],
+    directory: &Path,
+    staging: &Path,
+    ui: &mut Value,
+) -> Result<(), String> {
+    let bindings = bindings(files)?;
     if bindings.is_empty() {
         return Ok(());
     }
-    let name = "openscp-panel-runtime-v1.package";
+    let name = PROVIDER;
     let target = directory.join(name);
     let existing_plan = ui
         .as_array()

@@ -10,8 +10,11 @@ fn actual_map_archive_installs_shared_runtime_and_ui_with_readback_and_rollback(
         return;
     };
     for stock_only in [false, true] {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tmp/scmod-install-20261204")
+        let root = std::env::var_os("TMP")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/scmod-install-20261204")
+            })
             .join(format!("real-map-{}-{}", std::process::id(), stock_only));
         let game = root.join("game");
         let directory = game.join("SimCityData");
@@ -29,7 +32,12 @@ fn actual_map_archive_installs_shared_runtime_and_ui_with_readback_and_rollback(
             .map(PathBuf::from)
             .expect("stock executable fixture");
         let stock_bytes = fs::read(&stock).unwrap();
-        fs::write(game.join("SimCity/SimCity.exe"), &stock_bytes).unwrap();
+        let stock_path = game.join(if stock_only {
+            "SimCity/社区游戏.exe"
+        } else {
+            "SimCity/SimCity.exe"
+        });
+        fs::write(&stock_path, &stock_bytes).unwrap();
         if !stock_only {
             fs::copy(&baseline, &exe).unwrap();
         }
@@ -113,6 +121,16 @@ fn actual_map_archive_installs_shared_runtime_and_ui_with_readback_and_rollback(
             effective_executable(&directory, None).unwrap(),
             exe.canonicalize().unwrap()
         );
+        let id = plan.runtime["environments"][0].as_u64().unwrap() as u32;
+        assert_eq!(
+            city_executable(&directory, &stock_path, None).unwrap(),
+            stock_path.canonicalize().unwrap()
+        );
+        assert_eq!(
+            city_executable(&directory, &stock_path, Some(id)).unwrap(),
+            exe.canonicalize().unwrap()
+        );
+        assert!(city_executable(&directory, &stock_path, Some(0)).is_err());
         for (name, original) in &before {
             let input = dbpf::MemoryPackage::parse(original).unwrap();
             let installed = dbpf::Package::open(directory.join(name)).unwrap();
@@ -154,9 +172,6 @@ fn actual_map_archive_installs_shared_runtime_and_ui_with_readback_and_rollback(
             original_exe,
             "game source fixture must remain unchanged"
         );
-        assert_eq!(
-            fs::read(game.join("SimCity/SimCity.exe")).unwrap(),
-            stock_bytes
-        );
+        assert_eq!(fs::read(&stock_path).unwrap(), stock_bytes);
     }
 }

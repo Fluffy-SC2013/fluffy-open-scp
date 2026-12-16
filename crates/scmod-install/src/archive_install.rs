@@ -1,6 +1,6 @@
 //! One manifest-driven installation path for native resources and save families.
 use crate::{
-    Backup, InstallPlan, backup, check_file, digest, error, native_install_name, prepare, transaction,
+    Backup, InstallPlan, backup, check_file, digest, error, native_install_name, transaction,
 };
 use scmod::{
     Limits, OperationContext,
@@ -121,24 +121,19 @@ pub fn prepare_archive(
     limits: &Limits,
     context: &OperationContext,
 ) -> Result<ArchivePlan, String> {
-    prepare_archive_graph(archive, targets, staging, limits, context, false)
+    prepare_archive_graph(archive, targets, staging, limits, context, false, &[], &Default::default())
 }
 
 // Only the manager may substitute a fully verified final dependency graph.
 pub(crate) fn prepare_archive_graph(
     archive: &Path, targets: &Targets, staging: &Path, limits: &Limits,
-    context: &OperationContext, resolved: bool,
+    context: &OperationContext, resolved: bool, providers: &[(PathBuf,String)],
+    releases: &crate::native_8k::RuntimeCatalog,
 ) -> Result<ArchivePlan, String> {
     let mut archive =
         scmod::verify(fs::File::open(archive).map_err(error)?, limits, context).map_err(error)?;
     let manifest = archive.manifest().clone();
     let security = crate::security::inspect(&manifest, archive.report().archive_sha256.as_str())?;
-    // Installers never compile runtime dependencies. Old runtime-bearing exports must be rebuilt.
-    if !manifest.extensions.contains_key(crate::bundled::EXTENSION)
-        && manifest.runtime.requires.iter().any(|r| matches!(r.id.as_str(), crate::map_runtime::EXTENSION | crate::map_ui::EXTENSION | crate::panel::EXTENSION)) {
-        return Err("mapEditor.runtimeBundleRequired".into());
-    }
-
     if !manifest.extensions.contains_key(crate::bundled::EXTENSION) {
         crate::native_8k::validate(&manifest, &[])?;
     }
@@ -308,14 +303,65 @@ pub(crate) fn prepare_archive_graph(
         });
         staged.push(source);
     }
-    let capabilities = if let Some(bundle)=manifest.extensions.get(crate::bundled::EXTENSION) {
+    // Only a required capability can select a provider. The native 8K contract
+    // is also explicitly declared by pre-1.0 exporters as an extension.
+    let requires = |id: &str| manifest.runtime.requires.iter().any(|r| r.id == id);
+    let panel = requires(crate::panel::EXTENSION);
+    let mut selected = BTreeMap::new();
+    for id in [crate::map_ui::EXTENSION, crate::map_runtime::EXTENSION] {
+        if requires(id) {
+            let contract = manifest.extensions.get(id)
+                .ok_or_else(|| format!("Missing declared capability contract: {id}"))?;
+            selected.insert(id.to_owned(), contract.clone());
+        }
+    }
+    let mut bundle = manifest.extensions.get(crate::bundled::EXTENSION).cloned();
+    let panel_target = game.join(crate::panel::PROVIDER);
+    let mut reused = None;
+    let mut needs_bindings = false;
+    if panel {
+        safe_destination(&game, &panel_target)?;
+        let bindings = crate::panel::bindings(&native)?;
+        needs_bindings = !bindings.is_empty();
+        let candidate = bundle.as_ref().and_then(crate::bundled::panel_candidate);
+        if panel_target.is_file() {
+            let hash = digest(&fs::read(&panel_target).map_err(error)?);
+            if candidate.is_some_and(|row| row["sha256"] == hash)
+                || crate::panel::satisfies(&panel_target, &bindings).is_ok()
+            {
+                reused = Some(backup(panel_target.clone(), Some(&hash), &hash)?);
+            }
+        } else if candidate.is_none() && !providers.is_empty() {
+            for (path, expected) in providers {
+                if expected == &hash { continue; }
+                let Ok(row) = crate::bundled::extract_panel(path, expected, staging, limits, context, &bindings) else {
+                    continue;
+                };
+                let bundle = bundle.get_or_insert_with(|| serde_json::json!({"version":1,"runtime":null,"ui":[]}));
+                if bundle["ui"].is_null() {
+                    bundle["ui"] = serde_json::json!([]);
+                }
+                bundle["ui"].as_array_mut().ok_or("Invalid UI plan")?.push(row);
+                break;
+            }
+        }
+    }
+    let panel_needed = panel && reused.is_none();
+    let mut capabilities = if let Some(bundle) = &bundle {
         let mut cities=vec![];
-        for file in &native {cities.extend(crate::map_runtime::cities(Path::new(file["source"].as_str().ok_or("Missing native source")?))?);}
+        if selected.contains_key(crate::map_runtime::EXTENSION)
+            || manifest.extensions.contains_key(crate::native_8k::EXTENSION)
+        {
+            for file in &native {
+                let path = file["source"].as_str().ok_or("Missing native source")?;
+                cities.extend(crate::map_runtime::cities(Path::new(path))?);
+            }
+        }
         cities.sort();cities.dedup();
-        crate::native_8k::validate(&manifest,&cities)?;
+        crate::native_8k::validate_with(&manifest,&cities,releases)?;
         // Geometry alone is not an executable dependency. Validate EXE requirements
         // only when an archive explicitly declares that optional runtime contract.
-        if let Some(declared) = manifest.extensions.get(crate::map_runtime::EXTENSION) {
+        if let Some(declared) = selected.get(crate::map_runtime::EXTENSION) {
             if declared != &serde_json::to_value(&cities).map_err(error)? {
                 return Err("mapEditor.runtimeContractInvalid".into());
             }
@@ -331,7 +377,32 @@ pub(crate) fn prepare_archive_graph(
             return Err("Undeclared executable runtime".into());
         }
 
-        for file in manifest.files.iter().filter(|f|f.role=="bundled-runtime") {
+        // Extract only demanded members. A reused dependency never needs
+        // another copy of its candidate, even in the staging directory.
+        let mut members = std::collections::BTreeSet::new();
+        let map_pair = selected.contains_key(crate::map_ui::EXTENSION)
+            && bundle["ui"].as_array().is_some_and(|rows| rows.len() == 2);
+        for row in bundle["ui"].as_array().into_iter().flatten() {
+            let needed = match row["name"].as_str().and_then(crate::bundled::ui_capability) {
+                Some(crate::panel::EXTENSION) => panel_needed,
+                Some(crate::map_ui::EXTENSION) => selected.contains_key(crate::map_ui::EXTENSION)
+                    && !game.join("000_LauncherTweak.package").is_file(),
+                _ => false,
+            };
+            if needed || map_pair {
+                members.insert(row["candidate"].as_str().ok_or("Missing UI member")?);
+            }
+        }
+        if !bundle["runtime"].is_null() {
+            for key in ["candidate", "baselineCandidate"] {
+                members.insert(bundle["runtime"][key].as_str().ok_or("Missing runtime member")?);
+            }
+        }
+        if manifest.extensions.contains_key(crate::native_8k::EXTENSION) {
+            members.insert(crate::native_8k::CONFIG);
+            members.insert(crate::native_8k::DLL);
+        }
+        for file in manifest.files.iter().filter(|f|f.role=="bundled-runtime" && members.contains(f.path.as_str())) {
             let path=staging.join(&file.path);
             if !file.path.starts_with("payload/runtime/") {return Err("Invalid bundled runtime path".into());}
             fs::create_dir_all(path.parent().ok_or("Missing runtime parent")?).map_err(error)?;
@@ -339,12 +410,15 @@ pub(crate) fn prepare_archive_graph(
             archive.copy_file(&file.path,&mut output,context).map_err(error)?;
             output.sync_all().map_err(error)?;
         }
-        if let Some(cards) = manifest.extensions.get(crate::map_ui::EXTENSION) {
-            crate::map_ui::install(bundle, &native, cards, &game, staging)?
-        } else {
-            crate::bundled::prepare(bundle,&game,staging)?
-        }
-    } else { prepare(&native, &manifest.extensions, &game, staging)? };
+        crate::bundled::prepare_archive(bundle, &native, &selected, panel_needed, &game, staging)?
+    } else { crate::prepare_selected(&native, &selected, &game, staging, panel_needed, false)? };
+    if let Some(guard) = reused {
+        capabilities.backups.push(guard);
+    } else if needs_bindings && !capabilities.ui.as_array().is_some_and(|rows|
+        rows.iter().any(|row| row["name"] == crate::panel::PROVIDER))
+    {
+        return Err(format!("dependency_missing: {}", crate::panel::EXTENSION));
+    }
     if manifest.extensions.contains_key(crate::native_8k::EXTENSION) {
         let root = game.parent().ok_or("Missing game root")?;
         for (member, relative) in crate::native_8k::MEMBERS {
@@ -360,7 +434,7 @@ pub(crate) fn prepare_archive_graph(
                 let old = fs::read(&destination).map_err(error)?;
                 if old != bytes {
                     if member == crate::native_8k::DLL {
-                        if crate::native_8k::keep_existing_runtime(&digest(&old), &digest(&bytes))? {
+                        if releases.keep_installed(&digest(&old), &digest(&bytes))? {
                             bytes = old.clone();
                         }
                     } else {
@@ -405,7 +479,18 @@ pub(crate) fn prepare_archive_graph(
             obsolete.push((path, bytes));
         }
     }
-    let bytes=serde_json::to_vec_pretty(&serde_json::json!({"format":"openscp.installed-scmod/1","id":manifest.id,"version":manifest.version,"runtime":manifest.runtime,"security":&security,"archiveSha256":hash,"revision":lifecycle.event.current,"files":files})).map_err(error)?;
+    // Shared members participate in staging, rollback and the deployment
+    // callback. Persist only a capability reference, never a per-map byte pin.
+    let owned: Vec<_> = files.iter().filter(|f| f.target != Target::None).collect();
+    let mut record = serde_json::json!({
+        "format":"openscp.installed-scmod/1", "id":manifest.id, "version":manifest.version,
+        "runtime":manifest.runtime, "security":&security, "archiveSha256":hash,
+        "revision":lifecycle.event.current, "files":owned
+    });
+    if owned.len() != files.len() {
+        record["sharedCapabilities"] = serde_json::json!([crate::native_8k::EXTENSION]);
+    }
+    let bytes = serde_json::to_vec_pretty(&record).map_err(error)?;
     let source = staging.join("installation-receipt.json");
     fs::write(&source, &bytes).map_err(error)?;
     safe_destination(game.parent().ok_or("Missing game root")?, &receipt)?;
@@ -487,11 +572,11 @@ pub fn install_archive<T>(
                 fs::create_dir(&path).map_err(error)?;
                 created_directories.push(path);
             }
-            crate::write_atomic(
-                &row.path,
-                &fs::read(&plan.staged[index]).map_err(error)?,
-                row.original.is_some(),
-            )?;
+            let bytes = fs::read(&plan.staged[index]).map_err(error)?;
+            if digest(&bytes) != row.applied { return Err("Installation input changed".into()); }
+            if row.original.as_deref() != Some(bytes.as_slice()) {
+                crate::write_atomic(&row.path, &bytes, row.original.is_some())?;
+            }
         }
         for file in plan.files.iter().filter(|f| f.target == Target::GameData) {
             crate::runtime_native::record_deploy(
