@@ -67,3 +67,16 @@ jobs:
           cargo test --locked -p openscp-extension-host --features test-fixtures --target i686-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path crates/openscp-sdk/tests/consumer/Cargo.toml --features extensions,extension-api,extension-host --target i686-pc-windows-msvc
+
+  macos-launch:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify native launch and delegated fallback
+        run: |
+          export TMP="$GITHUB_WORKSPACE/tmp/sdk-ci"
+          export TEMP="$TMP"
+          mkdir -p "$TMP"
+          cargo test --locked -p sc-launch
+          cargo check --locked -p openscp-sdk --no-default-features --features launch,distribution

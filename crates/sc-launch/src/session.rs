@@ -34,6 +34,7 @@ pub enum Decision {
     NotIsolated,
     ExistingSetting,
     InvalidId,
+    PreparationFailed,
     Duplicate,
     Unauthorized,
     InterfaceMismatch,
@@ -42,7 +43,7 @@ pub enum Decision {
     Conflict,
 }
 
-const KEY: &str = "OPENSCP_DAWN_SESSION_V1";
+use crate::SESSION_KEY as KEY;
 /// Consumed by spawn. Selection is not evidence of an optimization taking effect.
 pub struct SessionPlan {
     intent: LaunchIntent,
@@ -162,6 +163,34 @@ impl SessionPlan {
         &self.decisions
     }
 
+    /// Run optional preparation before creating any child. Retain the original
+    /// entry on error and return the raw diagnostic alongside the plan.
+    pub fn prepare<E>(
+        mut self,
+        prepare: impl FnOnce(&[&str]) -> Result<(), E>,
+    ) -> (Self, Option<E>) {
+        let enabled: Vec<_> = self
+            .decisions
+            .iter()
+            .filter_map(|(id, d)| (*d == Decision::Selected).then_some(id.as_str()))
+            .collect();
+        if !enabled.is_empty()
+            && let Err(e) = prepare(&enabled)
+        {
+            self.disable();
+            return (self, Some(e));
+        }
+        (self, None)
+    }
+
+    fn disable(&mut self) {
+        for d in self.decisions.values_mut() {
+            if *d == Decision::Selected {
+                *d = Decision::PreparationFailed;
+            }
+        }
+    }
+
     /// No retry on launch error. The command inherits the caller's normal environment.
     pub fn spawn(mut self) -> Result<LaunchedSession, Error> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -196,11 +225,13 @@ impl SessionPlan {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             );
-            cmd.env(
-                KEY,
-                serde_json::json!({"session":id,"capabilities":enabled}).to_string(),
-            );
-            session = Some(id);
+            let value = serde_json::json!({"session":id,"capabilities":enabled}).to_string();
+            if value.len() > 16384 {
+                self.disable();
+            } else {
+                cmd.env(KEY, value);
+                session = Some(id);
+            }
         }
         let child = cmd.spawn()?;
         Ok(LaunchedSession {

@@ -17,7 +17,7 @@ pub struct ProcessCandidate {
     pub started_unix_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameProcess {
     pub pid: u32,
     pub executable: PathBuf,
@@ -32,7 +32,7 @@ impl GameProcess {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProcessState {
     Running,
     NotRunning,

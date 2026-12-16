@@ -98,6 +98,23 @@ impl LaunchPlan {
         {
             return Err(Error::InvalidExecutable);
         }
+        Self::selected(executable, target, options)
+    }
+
+    /// Explicit host-approved Windows game executable, including renamed runtimes.
+    pub fn selected(
+        executable: impl Into<PathBuf>,
+        target: Target,
+        options: Options,
+    ) -> Result<Self, Error> {
+        let executable = executable.into();
+        if !executable.is_absolute()
+            || !executable
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+        {
+            return Err(Error::InvalidExecutable);
+        }
         let directory = executable
             .parent()
             .ok_or(Error::InvalidExecutable)?
@@ -184,3 +201,7 @@ mod intent;
 pub use intent::{Architecture, LaunchIntent, RuntimeEvidence, RuntimeFacts};
 mod session;
 pub use session::{CapabilityOffer, Decision, LaunchedSession, Route, SessionPlan};
+mod adapter;
+pub use adapter::{
+    AdapterReceipt, EntryKind, LaunchContext, LaunchState, RuntimeAdapter, SESSION_KEY, Usage,
+};

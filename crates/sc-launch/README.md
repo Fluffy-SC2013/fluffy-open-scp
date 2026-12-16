@@ -131,3 +131,20 @@ is preserved and blocks new selections. The ID is not an authorization token.
 Validate receipts against an independent live process observation with
 `LaunchedSession::matches`. A selection or matching identity alone provides
 no evidence of actual performance gains.
+
+## Cooperative adapters and launch status
+
+For an explicitly selected Windows executable use `LaunchPlan::selected` with
+the real path and Box ID. Keep `direct` for the standard entry. A bundle or
+client URI is dispatched by the host. Derive the route with `LaunchContext`,
+then call `negotiate`. `SessionPlan::prepare` returns a downgraded plan with
+the original diagnostic on failure. Spawn once and poll `LaunchedSession::state`.
+An early exit may be a handoff. Verify the actual game independently before
+displaying an active session.
+
+Cooperating code can parse `SESSION_KEY` with `RuntimeAdapter::from_request`
+and an independent local allowlist. Its `evaluate` callback returns a hit,
+a cache miss, or an error. Only pure candidates may run before the original
+operation. Signal `disconnect` on loss of the host channel or lease expiry.
+Send `receipt` via a trusted channel and check `verified_usage` on the host.
+The host owns transport, timeouts and any subsequent-session quarantine.

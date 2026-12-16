@@ -161,7 +161,42 @@ fn child_check() {
         let value: serde_json::Value = serde_json::from_str(&env::var(KEY).unwrap()).unwrap();
         assert_eq!(value["capabilities"], serde_json::json!(["sim"]));
         assert!(!value["session"].as_str().unwrap().is_empty());
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        let mut adapter =
+            RuntimeAdapter::from_request(&env::var(KEY).unwrap(), &["sim".to_string()].into())
+                .unwrap();
+        assert_eq!(adapter.evaluate("sim", || Ok::<_, ()>(Some(42)), || 0), 42);
+        assert_eq!(adapter.evaluate("sim", || Ok::<_, ()>(None), || 7), 7);
+        assert_eq!(adapter.evaluate("sim", || Err(()), || 8), 8);
+        assert_eq!(
+            adapter.evaluate("sim", || -> Result<_, ()> { panic!() }, || 9),
+            9
+        );
+        #[cfg(windows)]
+        {
+            let observed = process::ProcessScanner::for_executable(env::current_exe().unwrap())
+                .unwrap()
+                .scan()
+                .unwrap()
+                .processes
+                .into_iter()
+                .find(|p| p.pid == std::process::id())
+                .unwrap();
+            let report = adapter.receipt(observed);
+            let path = std::path::PathBuf::from(env::var_os("TMP").unwrap()).join(&report.session);
+            std::fs::write(
+                path.with_extension("pending"),
+                serde_json::to_vec(&report).unwrap(),
+            )
+            .unwrap();
+            std::fs::rename(path.with_extension("pending"), &path).unwrap();
+            for _ in 0..500 {
+                if !path.exists() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("no receipt acknowledgement");
+        }
     } else {
         assert!(env::var_os(KEY).is_none());
     }
@@ -209,14 +244,36 @@ fn ordinary_enhanced_ordinary_does_not_leak() {
                     .into_iter()
                     .find(|p| p.pid == pid)
                     .unwrap();
+                let path = PathBuf::from(env::var_os("TMP").unwrap()).join(&id);
+                for _ in 0..400 {
+                    if path.exists() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                let mut report: AdapterReceipt =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                assert_eq!(run.state().unwrap(), LaunchState::Running);
+                assert_eq!(
+                    run.verified_usage(&report, &observed).unwrap()["sim"],
+                    Usage {
+                        hits: 1,
+                        invalidations: 1,
+                        failures: 1
+                    }
+                );
+                report.usage.insert("foreign".into(), Usage::default());
+                assert!(run.verified_usage(&report, &observed).is_none());
                 assert!(run.matches(&id, &observed, &observed));
                 assert!(!run.matches("stale", &observed, &observed));
                 let mut wrong = observed.clone();
                 wrong.started_unix_ms += 1;
                 assert!(!run.matches(&id, &wrong, &observed));
+                std::fs::remove_file(path).unwrap();
             }
         }
         assert!(run.child().wait().unwrap().success());
+        assert_eq!(run.state().unwrap(), LaunchState::Exited(Some(0)));
         assert!(env::var_os(KEY).is_none());
     }
 }
@@ -232,4 +289,87 @@ fn verification_is_scoped_to_the_selected_installation() {
     .unwrap();
     let plan = other.negotiate(Route::IsolatedChild, Default::default(), &[offer("sim")]);
     assert_eq!(plan.decisions()["sim"], Decision::Unverified);
+}
+
+#[test]
+fn named_game_keeps_loadbox_and_prepare_error_reverts_once() {
+    let renamed = env::current_exe().unwrap().with_file_name("社区游戏.exe");
+    let plan = LaunchPlan::selected(
+        &renamed,
+        Target::LoadBox(BoxId::try_from(36).unwrap()),
+        Options::default(),
+    )
+    .unwrap();
+    assert_eq!(plan.executable(), renamed);
+    assert!(plan.args().eq(["-loadBox", "36"]));
+    let entry = LaunchIntent::new(
+        env::current_exe().unwrap(),
+        env::current_dir().unwrap(),
+        vec!["--exact".into(), "child_check".into()],
+    )
+    .unwrap()
+    .with_environment([("SCLAUNCH_TEST_MODE".into(), "ordinary".into())].into());
+    let (plan, err) = entry
+        .negotiate(Route::IsolatedChild, Default::default(), &[offer("sim")])
+        .prepare(|_| Err("offline"));
+    assert_eq!(err, Some("offline"));
+    let mut child = plan.spawn().unwrap();
+    assert!(child.id().is_none());
+    assert_eq!(child.decisions()["sim"], Decision::PreparationFailed);
+    assert!(child.child().wait().unwrap().success());
+}
+
+#[test]
+fn delegated_and_shared_environments_never_get_a_session() {
+    for entry in [
+        EntryKind::ApplicationBundle,
+        EntryKind::Client,
+        EntryKind::CompatibilityLayer,
+        EntryKind::Direct,
+    ] {
+        let mut ctx = LaunchContext {
+            entry,
+            fresh: Some(true),
+            isolated_environment: false,
+        };
+        assert_eq!(ctx.route(false), Route::Ordinary);
+        assert_ne!(ctx.route(true), Route::IsolatedChild);
+        ctx.isolated_environment = true;
+        assert_eq!(
+            ctx.route(true) == Route::IsolatedChild,
+            matches!(entry, EntryKind::Direct | EntryKind::CompatibilityLayer)
+        );
+        ctx.fresh = Some(false);
+        assert_eq!(ctx.route(true), Route::Reused);
+    }
+}
+
+#[test]
+fn host_disconnect_is_terminal_for_this_session() {
+    let mut adapter = RuntimeAdapter::from_request(
+        r#"{"session":"a","capabilities":["cache"]}"#,
+        &["cache".into()].into(),
+    )
+    .unwrap();
+    adapter.disconnect();
+    assert_eq!(adapter.evaluate("cache", || Ok::<_, ()>(Some(42)), || 7), 7);
+}
+
+#[test]
+fn child_exits_are_observed_without_a_second_launch() {
+    let entry = LaunchIntent::new(
+        env::current_exe().unwrap(),
+        env::current_dir().unwrap(),
+        vec!["--invalid-test-option".into()],
+    )
+    .unwrap();
+    let mut run = entry
+        .negotiate(Route::Ordinary, Default::default(), &[])
+        .spawn()
+        .unwrap();
+    let pid = run.child().id();
+    let status = run.child().wait().unwrap();
+    assert!(!status.success());
+    assert_eq!(run.state().unwrap(), LaunchState::Exited(status.code()));
+    assert_eq!(run.child().id(), pid);
 }
