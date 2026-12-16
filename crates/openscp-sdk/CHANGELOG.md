@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.12 — 2026-12-16
+
+- Use sc-launch 0.1.4 for explicitly selected game executables, isolated
+  launch sessions, capability negotiation and cooperative adapter receipts.
+- Use scmod-install 0.2.10 for installation-scoped process checks, verified
+  R11/R12 map runtimes, provider reuse and city-specific runtime selection.
+- Keep the standard launch API. Custom entries require explicit host selection.
+
 ## 0.3.11 — 2026-12-14
 
 - `save-visualization` adds orthographic PNG rendering, selectable layers, camera
