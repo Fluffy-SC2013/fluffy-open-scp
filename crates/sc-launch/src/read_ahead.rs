@@ -26,7 +26,7 @@ pub struct WarmupReport {
 pub struct ReadAhead {
     revision: String,
     length: u64,
-    ranges: Vec<Range<u64>>,
+    pub(crate) ranges: Vec<Range<u64>>,
 }
 
 impl ReadAhead {

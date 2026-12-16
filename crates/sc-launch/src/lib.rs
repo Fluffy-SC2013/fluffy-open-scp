@@ -207,3 +207,6 @@ pub use adapter::{
 };
 mod read_ahead;
 pub use read_ahead::{ReadAhead, WarmupReport, WarmupStop};
+
+mod trace;
+pub use trace::LoadTrace;

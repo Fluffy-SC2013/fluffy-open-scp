@@ -82,3 +82,7 @@ windows-sys = { version = "0.61", features = ["Win32_Devices_Display", "Win32_Gr
 [[example]]
 name = "city_present"
 required-features = ["native-render"]
+
+[[example]]
+name = "package_warmup"
+required-features = ["launch", "package"]

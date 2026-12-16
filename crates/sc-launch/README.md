@@ -148,3 +148,17 @@ a cache miss, or an error. Only pure candidates may run before the original
 operation. Signal `disconnect` on loss of the host channel or lease expiry.
 Send `receipt` via a trusted channel and check `verified_usage` on the host.
 The host owns transport, timeouts and any subsequent-session quarantine.
+
+## Learning package reads
+
+Record successful stored-byte reads with `LoadTrace::record` in first-use
+order. Stop recording when it returns false. Keep completed traces in host
+storage with `encode` and `decode`. The host must scope the revision to a
+single package, game build, content order and city revision. No paths are
+supplied by the trace. Collect at most 16 runs of 4096 reads each.
+
+`LoadTrace::plan` ranks identical ranges by number of distinct loads, then
+by earlier consumption. It charges overlapping bytes once and returns a
+`ReadAhead` plan. Use a separately opened file and recheck the current
+revision before each run. On a stale trace or an I/O error, skip warmup.
+The normal load should never wait for a warmup worker.
