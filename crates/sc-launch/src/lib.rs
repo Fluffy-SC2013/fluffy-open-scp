@@ -205,3 +205,5 @@ mod adapter;
 pub use adapter::{
     AdapterReceipt, EntryKind, LaunchContext, LaunchState, RuntimeAdapter, SESSION_KEY, Usage,
 };
+mod read_ahead;
+pub use read_ahead::{ReadAhead, WarmupReport, WarmupStop};
