@@ -66,6 +66,7 @@ fn main() {
 
     // family → 距离收集
     let mut by_family: HashMap<u32, Vec<(f32, f32, u32, u32)>> = HashMap::new(); // (dist, depth, lot, in_bbox)
+    let print_rows = std::env::var_os("OPENSCP_DECAL_ROWS").is_some();
     let mut lots_with_decals = 0usize;
     let mut geometry_cache: HashMap<u32, Option<Geometry>> = HashMap::new();
 
@@ -167,13 +168,17 @@ fn main() {
                     nearest = d;
                 }
             }
-            if !nearest.is_finite() {
+            if nearest == f32::MAX || !nearest.is_finite() {
                 continue;
             }
             let (family, _aspect) = id_at(category, index)
                 .and_then(|id| id_to_family.get(&id).copied())
                 .unwrap_or((0, 1.0));
             let in_bb = inside_bbox(origin);
+            if print_rows {
+                println!("ROW {:08X}:{:08X} {category} {index} {family:08X} {nearest} {in_bb}",
+                    entry.id.group, entry.id.instance);
+            }
             by_family.entry(family).or_default().push((
                 nearest,
                 depth.unwrap_or(f32::NAN),

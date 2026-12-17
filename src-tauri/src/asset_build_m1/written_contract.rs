@@ -312,7 +312,7 @@ fn validate_scene(
         super::native_profile::verify_attachment_transforms(lot, document, rotation)?;
     }
     if writes.authoritative || writes.decals {
-        super::decal::verify(lot, document)?;
+        super::decal::verify(lot, document, native_spawner_rotation)?;
         let sources = super::decal::validate_sources(document)?;
         if !sources.is_empty() {
             report["decalSources"] = serde_json::json!(sources);

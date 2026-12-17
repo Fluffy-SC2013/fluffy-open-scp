@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 // produced model or six-slot resources.  Reusing a pre-migration cache can
 // silently restore an old RW4/texture binding and present as missing windows.
 pub(super) const CACHE_VERSION: &str = "g3-12-physical-room-relief";
-pub(super) const SCENE_OUTPUT_VERSION: &str = "lot-mask-locations-menu-attachments-copan-plop-v23-native-mall-default";
+pub(super) const SCENE_OUTPUT_VERSION: &str = "lot-mask-locations-menu-attachments-copan-plop-v24-lot-space-decals";
 
 fn digest_bytes(bytes: &[u8]) -> String {
     let digest = sha2::Sha256::digest(bytes);
