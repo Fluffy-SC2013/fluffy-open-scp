@@ -66,6 +66,7 @@ const props = defineProps<{
   northUp?: boolean;
   regionMode?: boolean;
   lotBorderWidths?: number[];
+  lotEdgeRadius?: number;
   dataChannels?: boolean;
   paintPreview?: ((context: CanvasRenderingContext2D, doc: RasterDocument, region?: Rect) => void) | null;
   /** 画布平面背景（CSS background），透明像素处可见；缺省为棋盘格。 */
@@ -865,8 +866,10 @@ function renderRegion(region: Rect) {
   if (preview) {
     const before = dragBefore ?? curve?.base ?? polygonDraft?.base;
     if (before) restoreOtherChannels(props.doc.pixels, before, props.channel ?? "rgba");
-    ctx.clearRect(rect.x, rect.y, rect.w, rect.h);
-    preview(ctx, props.doc, rect);
+    const r = props.lotEdgeRadius ?? 0;
+    const expanded = r ? clampRect({ x: rect.x-r, y: rect.y-r, w: rect.w+2*r, h: rect.h+2*r }, props.doc) ?? rect : rect;
+    ctx.clearRect(expanded.x, expanded.y, expanded.w, expanded.h);
+    preview(ctx, props.doc, expanded);
     return;
   }
   if (materialPreview.value) {

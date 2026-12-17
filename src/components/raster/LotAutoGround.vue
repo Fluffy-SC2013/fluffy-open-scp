@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
+import LotEdgeControls from "./LotEdgeControls.vue";
+import type { RasterSchema } from "@/lib/raster-editor/schema";
+import { edgeMask, edgeStyle, reliefLight, type Relief } from "@/lib/lot-ground/relief";
 import FSelect from "@/components/ui/FSelect.vue";
 import { atlasCellImageData } from "../lot-ground/lotAtlas";
 import { groundDisplayPixels, type LotSlots } from "@/lib/lot-ground/ground";
 import type { Rect } from "@/lib/raster-editor/document";
-import { applyGround, boundsOf, foundationMask, perimeter, planGround, type Direction, type GroundPreset } from "@/lib/raster-editor/autoGround";
+import { applyGround, boundsOf, foundationMask, perimeter, planGround, type Direction, type GroundPreset, type PlazaPattern } from "@/lib/raster-editor/autoGround";
 
 const props = defineProps<{
   overlay: HTMLCanvasElement | null;
@@ -17,6 +20,7 @@ const props = defineProps<{
   height: number;
   atlas: string | null;
   tilePx: [number, number];
+  lot?: RasterSchema["lot"];
   materials: LotSlots;
   locked: boolean;
   canUndo: boolean;
@@ -24,6 +28,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   apply: [labels: Uint8Array, primary: number, secondary: number, slots: LotSlots];
+  edges: [lot: RasterSchema["lot"]];
   expand: [margin: number];
   undo: [];
   redo: [];
@@ -37,6 +42,8 @@ const paving = ref(props.hasModel);
 const seed = ref(1);
 const maxStalls = ref(24);
 const coverage = ref(70);
+const patterns = ["rings", "hash", "grid"] as const;
+const plaza = ref({ pattern: "rings" as PlazaPattern, spacing: 4, line: 0.4, inset: 0.5 });
 const pad = ref(-1);
 const padMode = computed(() => props.hasModel && paving.value);
 const areas = shallowRef<Rect[]>([]);
@@ -113,6 +120,22 @@ const palette = computed(() => {
   const accent = padMode.value ? surface : allocate(secondary.value);
   return { slots, surface, accent };
 });
+const draftEdges = shallowRef<RasterSchema["lot"] | null>(null);
+watch([() => palette.value.surface, () => palette.value.accent, preset, padMode, () => props.lot], () => {
+  draftEdges.value = null;
+});
+const edges = computed(() => {
+  if (draftEdges.value) return draftEdges.value;
+  let style = props.lot;
+  if (!style || style.target) return style;
+  const { surface, accent } = palette.value;
+  for (const i of new Set([surface, accent])) {
+    if (i < 0 || props.materials[i] || style.outlineSlots?.[i] ||
+        style.borderWidths?.[i] || style.colorHeights?.[i] || style.borderHeights?.[i]) continue;
+    style = edgeStyle(style, i, i === surface);
+  }
+  return style;
+});
 const conflict = computed(() => palette.value.accent < 0 || palette.value.surface < 0 ||
   (!padMode.value && primary.value === secondary.value));
 const site = computed(() => ({
@@ -130,6 +153,7 @@ const result = computed(() => {
   if (!areas.value.length) return null;
   return planGround({
     ...site.value, regions: areas.value, preset: preset.value, direction: preset.value === "plaza" ? "auto" : direction.value,
+    plaza: { ...plaza.value },
     maxStalls: Math.min(9999, Math.max(1, Number(maxStalls.value) || 1)),
     coverage: Math.max(1, Number(coverage.value) || 1), seed: Number(seed.value),
   });
@@ -162,6 +186,7 @@ function apply() {
   const plan = result.value;
   if (!plan?.area || props.locked || conflict.value) return;
   const { surface, accent, slots } = palette.value;
+  if (edges.value && edges.value !== props.lot) emit("edges", edges.value);
   emit("apply", plan.labels, surface, accent, slots);
   stage(false);
   applied.value = true;
@@ -183,9 +208,18 @@ const preview = computed(() => {
   const { slots, surface, accent } = palette.value;
   const pixels = new Uint8ClampedArray(plan.labels.length * 4);
   applyGround(pixels, plan.labels, surface, accent);
-  const data = groundDisplayPixels(pixels, slots, [], [], {
+  const style: Relief = edges.value ?? {};
+  const baked = edgeMask(pixels, props.width, style);
+  const data = groundDisplayPixels(baked, slots, style.borderWidths, style.borderColors, {
     width: props.width, height: props.height, tilePx: props.tilePx, cells: cells.value,
   });
+  const light = reliefLight(baked, props.width, style);
+  if (light) {
+    for (let i = 0; i < light.length; i++) {
+      if (!light[i]) continue;
+      for (let c = 0; c < 3; c++) data[i*4+c] += light[i]*28;
+    }
+  }
   const image = new ImageData(data, props.width, props.height);
   const inside = padMode.value ? mask.value?.pixels : null;
   if (inside) {
@@ -243,6 +277,20 @@ watchEffect(() => {
           {{ i+1 }} · {{ (a.w * size[0] / width).toFixed(1) }} × {{ (a.h * size[1] / height).toFixed(1) }} m ×
         </button>
       </div>
+      <template v-if="preset === 'plaza'">
+        <label>{{ t(key + ".pattern") }}
+          <FSelect v-model="plaza.pattern" :options="patterns.map(value => ({ value, label: t(key + '.' + value) }))" />
+        </label>
+        <label>{{ t(key + ".spacing") }}
+          <input v-model.number="plaza.spacing" type="number" min="0.5" step="0.5" />
+        </label>
+        <label>{{ t(key + ".stripe") }}
+          <input v-model.number="plaza.line" type="number" min="0.05" :max="plaza.spacing/2" step="0.05" />
+        </label>
+        <label>{{ t(key + ".inset") }}
+          <input v-model.number="plaza.inset" type="number" min="0" step="0.1" />
+        </label>
+      </template>
       <label v-if="preset === 'parking'">{{ t(key + ".limit") }}
         <input v-model.number="maxStalls" type="number" min="1" max="9999" />
       </label>
@@ -267,6 +315,11 @@ watchEffect(() => {
       </label>
       <p v-if="preset === 'parking'">{{ t(key + ".paintOnly") }}</p>
     </template>
+    <LotEdgeControls
+      v-if="edges && !conflict"
+      :model-value="edges" v-bind="{ slot: palette.surface }" :disabled="locked"
+      @update:model-value="draftEdges = $event"
+    />
     <p v-if="conflict" role="alert">{{ t(key + (primary === secondary ? ".distinct" : ".full")) }}</p>
     <output v-if="result" aria-live="polite">
       {{ t(key + (padMode ? ".padArea" : ".summary"), { n: areas.length, area: result.area.toFixed(1) }) }}

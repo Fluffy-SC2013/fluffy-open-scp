@@ -128,6 +128,8 @@ interface WorkbenchSourceBlock {
     colorsAuthored: boolean[];
     borderColors: [number, number, number][];
     borderWidths: number[];
+    colorHeights?: number[];
+    borderHeights?: number[];
     borderPatternIndices: number[];
     baseTile: number;
     tilePeriod: [number, number] | null;
@@ -658,6 +660,8 @@ export function useWorkbenchAsset(
         lotColors: ground?.colors ?? session.lotColors.value,
         lotColorsAuthored: ground?.colorsAuthored ?? session.lotColorsAuthored.value,
         lotBorderColors: ground?.borderColors ?? session.lotBorderColors.value,
+        lotColorHeights: ground?.colorHeights,
+        lotBorderHeights: ground?.borderHeights,
         lotBorderWidths: ground?.borderWidths ?? session.lotBorderWidths.value,
         lotBorderPatternIndices: ground?.borderPatternIndices ?? session.lotBorderPatternIndices.value,
         lotBaseTile: ground?.baseTile ?? session.lotBaseTile.value,
@@ -821,6 +825,8 @@ export function useWorkbenchAsset(
                 (color) => [...color] as [number, number, number],
               ),
               borderWidths: [...draftStyle.borderWidths],
+              colorHeights: draftStyle.colorHeights?.slice(),
+              borderHeights: draftStyle.borderHeights?.slice(),
               borderPatternIndices: [...draftStyle.borderPatternIndices],
               baseTile: draftStyle.baseTile,
               tilePeriod: draftStyle.tilePeriod
@@ -2035,6 +2041,8 @@ export function useWorkbenchAsset(
       (color) => [...color] as [number, number, number],
     );
     draftStyle.borderWidths = [...style.borderWidths];
+    draftStyle.colorHeights = style.colorHeights?.slice();
+    draftStyle.borderHeights = style.borderHeights?.slice();
     draftStyle.borderPatternIndices = [...style.borderPatternIndices];
     draftStyle.baseTile = style.baseTile;
     draftStyle.tilePeriod = style.tilePeriod

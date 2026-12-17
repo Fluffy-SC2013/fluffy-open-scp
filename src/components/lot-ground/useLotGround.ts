@@ -1,3 +1,4 @@
+import { edgeStyle } from "@/lib/lot-ground/relief";
 import { computed, ref, shallowRef, watch, type Ref } from "vue";
 import type { Rect, RasterDocument } from "@/lib/raster-editor/document";
 import { LOT_PAINT_CHANNELS } from "@/lib/raster-editor/lotPaint";
@@ -44,6 +45,12 @@ export function useLotGround(options: LotGroundOptions) {
   const slots = computed<LotSlots>(() =>
     slotsFromLot(lot.value.colors, lot.value.slots ?? NONE_USED),
   );
+  const edgeRadius = computed(() => {
+    const style = lot.value;
+    const halo = style.colorHeights?.some(Boolean) || style.borderHeights?.some(Boolean) ? 1 : 0;
+    return halo + Math.min(8, Math.ceil(32 * Math.max(0, ...(style.borderWidths ?? [])
+      .map((width,i) => style.outlineSlots?.[i] ? width : 0))));
+  });
   const coverageWidths = computed(() => (lot.value.borderWidths ?? []).join(","));
   const coverage = computed(() => {
     void options.version.value;
@@ -117,6 +124,7 @@ export function useLotGround(options: LotGroundOptions) {
       tilePx.value,
       patternCells.value,
       geometry,
+      { outlineSlots: lot.value.outlineSlots, colorHeights: lot.value.colorHeights, borderHeights: lot.value.borderHeights },
     );
   });
 
@@ -143,8 +151,15 @@ export function useLotGround(options: LotGroundOptions) {
   });
 
   function setSlots(next: LotSlots) {
+    let style = lot.value;
+    next.forEach((slot, i) => {
+      if (slot && !slots.value[i] && !style.outlineSlots?.[i] && !style.target &&
+          !style.borderWidths?.[i] && !style.colorHeights?.[i] && !style.borderHeights?.[i]) {
+        style = edgeStyle(style, i, true);
+      }
+    });
     lot.value = {
-      ...lot.value,
+      ...style,
       colors: lotColorsFromSlots(next, lot.value.colors),
       slots: usedSlots(next),
     };
@@ -188,6 +203,7 @@ export function useLotGround(options: LotGroundOptions) {
   return {
     atlas,
     tilePx,
+    edgeRadius,
     activeSlot,
     slots,
     brush,

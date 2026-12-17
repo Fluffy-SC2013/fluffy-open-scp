@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { rgbaToBase64 } from "@/lib/raster-editor/encoders";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { isTauri } from "@/api";
@@ -10,7 +11,7 @@ import RasterLotPreview from "@/components/raster/RasterLotPreview.vue";
 import {
   authoredAlbedoDataUrl,
   authoredFromSchema,
-  maskPngDataUrl,
+  maskPngDataUrl, renderedMask,
   schemaFromAuthored,
   type AuthoredLot,
 } from "@/lib/lot-ground/authored";
@@ -60,6 +61,7 @@ const preview = computed(() => {
   return {
     lot: current,
     png: maskPngDataUrl(lot),
+    raw: rgbaToBase64(renderedMask(lot)),
     albedo: authoredAlbedoDataUrl(lot),
     material: schemaFromAuthored(current).lot,
   };
@@ -181,7 +183,7 @@ function onStageKey(event: KeyboardEvent, action: () => void) {
           <RasterLotPreview
             v-if="!sheetOpen"
             class="authored-preview"
-            :raw="preview.lot.mask"
+            :raw="preview.raw"
             :png="preview.png"
             :width="preview.lot.meta.width"
             :height="preview.lot.meta.height"

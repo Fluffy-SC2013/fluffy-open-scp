@@ -22,7 +22,7 @@ pub(super) fn write_asset(root: &Path, payload: &Value) -> Result<Value, String>
     // lot_paint.py::export_resolution reaches 2048: RGBA selectors need 16MiB.
     // Keep the existing limit for all other assets, including alternate paths.
     let limit_mib = match relative {
-        "assets/lot/authored/mask.rgba" | "assets/lot/mask.rgba" => 16,
+        "assets/lot/authored/mask.rgba" | "assets/lot/authored/edit.rgba" | "assets/lot/mask.rgba" => 16,
         // Lossless PNG encoder uses stored DEFLATE: allow scanlines/headers.
         "assets/lot/mask.png" | "assets/lot/albedo.png" => 17,
         _ => 8,
@@ -495,12 +495,14 @@ mod raster_draft_tests {
         })).unwrap();
         assert_eq!(result["bytes"], bytes.len());
         assert_eq!(fs::read(root.join("assets/lot/authored/mask.rgba")).unwrap(), bytes);
-        for asset in ["assets/lot/mask.rgba", "assets/lot/mask.png", "assets/lot/albedo.png"] {
+        for asset in ["assets/lot/authored/edit.rgba", "assets/lot/mask.rgba", "assets/lot/mask.png", "assets/lot/albedo.png"] {
             write_asset(&root, &json!({"asset":asset, "data":data})).unwrap();
         }
         assert!(write_asset(&root, &json!({"asset":"other.rgba", "data":data}))
             .unwrap_err().contains("8 MiB"));
         let oversized = base64::engine::general_purpose::STANDARD.encode(vec![0u8; bytes.len() + 1]);
+        assert!(write_asset(&root, &json!({"asset":"assets/lot/authored/edit.rgba", "data":oversized}))
+            .unwrap_err().contains("16 MiB"));
         assert!(write_asset(&root, &json!({"asset":"assets/lot/authored/mask.rgba", "data":oversized}))
             .unwrap_err().contains("16 MiB"));
         fs::remove_dir_all(&root).unwrap();

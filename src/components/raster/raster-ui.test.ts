@@ -143,6 +143,10 @@ describe("Raster editor regressions", () => {
       await nextTick();
       await panel.get(".planner .apply").trigger("click");
       expect(panel.vm.snapshot()?.lot.colors[0][3]).toBe(2);
+      expect(panel.vm.snapshot()?.lot).toMatchObject({
+        outlineSlots: [true, false, false, false], borderWidths: [0.015, 0, 0, 0],
+        colorHeights: [0.5, 0, 0, 0], borderHeights: [0.8, 0, 0, 0],
+      });
       const padPixel = doc.getPixel(width/2, height/2);
       expect(padPixel.some(Boolean)).toBe(true);
       expect(doc.getPixel(0, 0).some(Boolean)).toBe(false);
@@ -203,6 +207,7 @@ describe("Raster editor regressions", () => {
       const doc = canvas.props("doc");
       expect(doc.getPixel(144, 143)).toEqual([0, 0, 0, 0]);
       expect(doc.getPixel(147, 143)).toEqual(canvas.props("color"));
+      expect(panel.vm.snapshot()?.lot.outlineSlots?.[0]).toBe(true);
       const beforeClear = doc.pixels.slice();
       const clear = panel.findAll(".actions button").find(button => button.text() === "清除绘制")!;
       await clear.trigger("click");
@@ -268,6 +273,7 @@ describe("Raster editor regressions", () => {
     i18n.global.locale.value = "zh-CN";
     await nextTick();
     expect(wrapper.text()).toContain("边框高度");
+    expect(wrapper.text()).toContain("立体描边");
     const width = wrapper.get<HTMLInputElement>('input[type="range"]');
     expect(width.attributes()).toMatchObject({ min: "0", max: "0.5", step: "0.001" });
     width.element.value = "0.353";

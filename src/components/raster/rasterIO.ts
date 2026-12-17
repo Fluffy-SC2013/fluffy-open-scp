@@ -1,3 +1,4 @@
+import { edgeMask } from "@/lib/lot-ground/relief";
 import { i18n } from "@/locales";
 const t = i18n.global.t;
 import { tauriApi } from "@/api";
@@ -114,7 +115,7 @@ export async function saveRasterCopy(
     width,
     height,
     rgbaBase64: s.profile === "lot-mask"
-      ? rgbaToBase64(reverseMaskRows(base64ToRgba(data), width, height))
+      ? rgbaToBase64(reverseMaskRows(edgeMask(base64ToRgba(data), width, s.lot), width, height))
       : s.decal.layers?.some(({ visible }) => !visible)
         ? rgbaToBase64(visibleDecalPixels(base64ToRgba(data), s.decal.layers))
         : data,
