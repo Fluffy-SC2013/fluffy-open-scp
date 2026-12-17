@@ -11,6 +11,8 @@ use std::{
 
 #[path = "mod_flow_assets.rs"]
 mod asset_inputs;
+#[path = "mod_flow_lod.rs"]
+mod lod;
 #[path = "mod_flow_map.rs"]
 pub(crate) mod map_project;
 #[path = "mod_flow_map_recipe.rs"]
@@ -120,6 +122,7 @@ pub fn dispatch(
         "read-mod-image" => crate::distribution::presentation::read(root, &payload),
         "read-map-image" => asset_inputs::read_map_image(root, &payload),
         "read-menu-image" => asset_inputs::read_menu_image(root, &payload),
+        "save-generated-lod" => lod::save(root, &payload),
         "read-asset" => asset_inputs::describe(root, string("asset")),
         "write-asset" => asset_inputs::write_asset(root, &payload),
         "inspect" => serde_json::to_value(inspect(root)?).map_err(|e| e.to_string()),

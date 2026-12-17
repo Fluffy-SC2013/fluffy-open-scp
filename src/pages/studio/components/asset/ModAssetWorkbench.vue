@@ -883,6 +883,7 @@ function templateOf(resourceId: number) {
       v-else-if="overview"
       :project="project"
       :primary="ui?.modelPayload ?? null"
+      :primary-path="asset.sourceAssetPath.value"
       :paths="asset.lodModels.value"
       :can-add="asset.sourceKind.value === 'lotm'"
       :has-scene="!!ui"

@@ -5,8 +5,9 @@ import type { LotModelPayload } from "@/api/tauri";
 import AssetLodGrid from "./AssetLodGrid.vue";
 
 const mocks = vi.hoisted(() => ({
-  choose: vi.fn(), command: vi.fn(), read: vi.fn(), commit: vi.fn(), error: vi.fn(),
+  generate: vi.fn(), choose: vi.fn(), command: vi.fn(), read: vi.fn(), commit: vi.fn(), error: vi.fn(),
 }));
+vi.mock("./generateLod", () => ({ generateLod: mocks.generate }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.choose }));
 vi.mock("@/api/tauri", () => ({ command: mocks.command }));
 vi.mock("@/composables/useToast", () => ({ useToast: () => ({ error: mocks.error }) }));
@@ -79,5 +80,39 @@ it("caps the grid at four and leaves non-tail levels replaceable only", async ()
   expect(mocks.commit).toHaveBeenCalledWith(2, "new.lotm");
   expect(mocks.error).toHaveBeenCalledOnce();
   expect(view.find(".preview").exists()).toBe(true);
+  view.unmount();
+});
+
+it("generates only the next level from the previous model and localizes the action", async () => {
+  const view = grid(["assets/models/two.lotm"]);
+  mocks.generate.mockResolvedValue(["mesh"]);
+  mocks.command.mockResolvedValue({ asset: "assets/models/three.lotm" });
+  expect(view.get(".generate").text()).toBe("自动生成 LOD3");
+  i18n.global.locale.value = "en-US";
+  await flushPromises();
+  expect(view.get(".generate").text()).toBe("Generate LOD3");
+  await view.get(".generate").trigger("click");
+  await flushPromises();
+  expect(mocks.generate).toHaveBeenCalledWith([expect.any(ArrayBuffer)], 3);
+  expect(mocks.command).toHaveBeenCalledWith("code_flow", {
+    request: { project: "tower", action: "save-generated-lod", payload: {
+      source: "assets/models/two.lotm", meshes: ["mesh"],
+    } },
+  });
+  expect(mocks.commit).toHaveBeenCalledWith(3, "assets/models/three.lotm");
+  view.unmount();
+});
+
+it("preserves manual LODs when simplification cannot reduce the mesh", async () => {
+  const view = grid([]);
+  await view.setProps({ primaryPath: "assets/models/one.lotm" });
+  mocks.generate.mockResolvedValue([]);
+  await view.get(".generate").trigger("click");
+  await flushPromises();
+  expect(mocks.generate).toHaveBeenCalledWith(primary.glbs, 2);
+  expect(mocks.error).toHaveBeenCalledOnce();
+  expect(mocks.command).not.toHaveBeenCalled();
+  expect(mocks.commit).not.toHaveBeenCalled();
+  expect(view.get(".generate").attributes("disabled")).toBeUndefined();
   view.unmount();
 });

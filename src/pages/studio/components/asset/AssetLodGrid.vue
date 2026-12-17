@@ -5,10 +5,12 @@ import { open } from "@tauri-apps/plugin-dialog";
 import FIcon from "@/components/extensions/FIcon.vue";
 import { command, type LotModelPayload } from "@/api/tauri";
 import { useToast } from "@/composables/useToast";
+import { generateLod } from "./generateLod";
 import { lodPreview, readLod } from "./lodPreview";
 
 const props = defineProps<{
   project: string;
+  primaryPath?: string;
   primary: LotModelPayload | null;
   paths: string[];
   canAdd: boolean;
@@ -23,6 +25,8 @@ const selected = ref(0);
 const model = shallowRef<LotModelPayload>();
 const count = computed(() => props.primary ? 1 + props.paths.length : 0);
 const cards = ref<Record<number, { triangles: number; image: string } | null>>({});
+const generating = ref(false);
+const sourcePath = computed(() => props.paths.at(-1) ?? props.primaryPath);
 const active = computed(() => selected.value as 2 | 3 | 4);
 
 watch([() => props.primary, () => props.paths], async ([first, paths], _, cleanup) => {
@@ -80,6 +84,31 @@ async function choose(level: number) {
     busy.value = false;
   }
 }
+async function generate() {
+  const source = sourcePath.value;
+  const project = props.project;
+  const level = (count.value + 1) as 2 | 3 | 4;
+  if (busy.value || !props.canAdd || !source || !props.primary || level > 4) return;
+  busy.value = generating.value = true;
+  try {
+    const model = level === 2 ? props.primary : await readLod(project, source);
+    const meshes = await generateLod(model.glbs, level);
+    if (!meshes.length) {
+      toast.error(t("studio.lod.noReduction"));
+      return;
+    }
+    const result = await command<{ asset: string }>("code_flow", {
+      request: { project, action: "save-generated-lod", payload: { source, meshes } },
+    });
+    await readLod(project, result.asset);
+    if (project !== props.project || source !== sourcePath.value || level !== count.value + 1) return;
+    await props.commit(level, result.asset);
+  } catch {
+    toast.error(t("studio.lod.generateFailed"));
+  } finally {
+    busy.value = generating.value = false;
+  }
+}
 async function remove() {
   if (busy.value || selected.value !== count.value ||
       !window.confirm(t("studio.lod.confirm", { level: selected.value }))) return;
@@ -111,7 +140,11 @@ async function remove() {
   </div>
   <div v-else class="overview" :aria-busy="busy">
     <section>
-      <h2>{{ t("studio.lod.main") }} <small>{{ count }} / 4</small></h2>
+      <h2>{{ t("studio.lod.main") }} <small>{{ count }} / 4</small>
+        <button v-if="count && count < 4 && canAdd && sourcePath" class="generate" :disabled="busy" @click="generate">
+          {{ t(generating ? "studio.lod.generating" : "studio.lod.generate", { level: count + 1 }) }}
+        </button>
+      </h2>
       <div class="row" :class="{ empty: !count }">
         <button
 v-for="level in count" :key="level" class="card" :disabled="busy"
@@ -152,6 +185,8 @@ section { display: flex; flex-direction: column; padding: var(--space-lg) 0; gap
 section + section { border-top: 1px solid var(--border); }
 h2, p { margin: 0; font-size: var(--text-body); }
 small, span, p { font-size: var(--text-caption); color: var(--muted-foreground); font-weight: 400; }
+h2 { display: flex; align-items: center; flex-wrap: wrap; }
+.generate { margin-inline-start: auto; font-size: var(--text-caption); }
 h2 small { margin-inline-start: var(--space-sm); }
 .row { flex: 1; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: var(--space-lg); }
 .empty { display: flex; justify-content: center; }

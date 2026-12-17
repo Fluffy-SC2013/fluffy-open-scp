@@ -53,6 +53,9 @@ importers:
       markdown-it:
         specifier: ^15.0.0
         version: 15.0.1
+      meshoptimizer:
+        specifier: 1.1.1
+        version: 1.1.1
       monaco-editor:
         specifier: ^0.57.0
         version: 0.57.0
