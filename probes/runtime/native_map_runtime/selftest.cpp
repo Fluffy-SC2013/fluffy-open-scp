@@ -2,6 +2,7 @@
 #include "runtime.cpp"
 #include <cstdio>
 #include <fstream>
+#include <cmath>
 
 static unsigned clears,constructs,destructs,terrainCalls,endCalls;
 static void __fastcall clearBucket(void*,void*) {clears++;}
@@ -14,8 +15,176 @@ static bool __fastcall mockTraffic(void* self,void*,int sink,int capacity,Byte* 
     check(self==pool && sink==42 && index==3,"traffic argument forwarding changed");
     if(capacity>0){info[0]=7;return true;}return false;
 }
+// EAWebKit clock fix on synthetic SimCity and EAWebKit images. The callback and currentTime are
+// assembled from the verified layouts, so the x87 behaviour under 24-bit precision is real.
+static ULONGLONG fakeTicks;  // FILETIME units since 1601
+static void WINAPI fakeSystemTime(FILETIME* time) {
+    time->dwLowDateTime=DWORD(fakeTicks);time->dwHighDateTime=DWORD(fakeTicks>>32);
+}
+static long long __cdecl fakeTime64(long long*) {return 0;}
+static ULONGLONG ticksAt(double seconds) {return 116444736000000000ull+ULONGLONG(seconds*1e7);}
+static Byte *clockHost,*clockWebkit;
+static const Byte* testHost() {return clockHost;}
+static const Byte* testWebkit() {return clockWebkit;}
+static Byte* syntheticImage(std::initializer_list<DWORD> sections) {
+    const unsigned size=unsigned(sections.size()+1)*0x1000;
+    auto mapped=static_cast<Byte*>(VirtualAlloc(nullptr,size,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE));
+    check(mapped!=nullptr,"synthetic clock image unavailable");
+    memset(mapped,0,size);
+    auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(mapped);dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=0x80;
+    auto nt=reinterpret_cast<IMAGE_NT_HEADERS32*>(mapped+0x80);
+    nt->Signature=IMAGE_NT_SIGNATURE;nt->FileHeader.Machine=IMAGE_FILE_MACHINE_I386;
+    nt->FileHeader.NumberOfSections=WORD(sections.size());
+    nt->FileHeader.SizeOfOptionalHeader=sizeof(IMAGE_OPTIONAL_HEADER32);
+    nt->OptionalHeader.Magic=IMAGE_NT_OPTIONAL_HDR32_MAGIC;nt->OptionalHeader.SizeOfImage=size;
+    auto row=IMAGE_FIRST_SECTION(nt);unsigned i=0;
+    for(DWORD flags:sections) {
+        row[i].VirtualAddress=(i+1)*0x1000;row[i].Misc.VirtualSize=0x1000;row[i].Characteristics=flags;
+        if(flags&IMAGE_SCN_MEM_EXECUTE)memset(mapped+row[i].VirtualAddress,0xcc,0x1000);
+        i++;
+    }
+    return mapped;
+}
+static void assemble(Byte* at,const char* layout,std::initializer_list<std::pair<unsigned,uint32_t>> operands) {
+    auto parsed=webkit_clock::parse(layout);
+    for(unsigned i=0;i<parsed.size;i++)at[i]=Byte(parsed.byte[i]<0?0:parsed.byte[i]);
+    for(auto operand:operands)memcpy(at+operand.first,&operand.second,4);
+    FlushInstructionCache(GetCurrentProcess(),nullptr,0);
+}
+static uint32_t address(const volatile void* p) {return uint32_t(uintptr_t(p));}
+static void webkitClockChecks() {
+    namespace wc=webkit_clock;
+    const DWORD code=IMAGE_SCN_CNT_CODE|IMAGE_SCN_MEM_EXECUTE|IMAGE_SCN_MEM_READ;
+    const DWORD rdata=IMAGE_SCN_CNT_INITIALIZED_DATA|IMAGE_SCN_MEM_READ,data=rdata|IMAGE_SCN_MEM_WRITE;
+    clockHost=syntheticImage({code,rdata});clockWebkit=syntheticImage({code,rdata,data});
+    Byte *host=clockHost,*webkit=clockWebkit;
+    wc::findHost=testHost;wc::findWebkit=testWebkit;
+    // Host .rdata: _controlfp_s and GetSystemTimeAsFileTime import slots, then the two constants.
+    const uint32_t controlSlot=address(host+0x2000),timeSlot=address(host+0x2004);
+    const uint32_t scale=address(host+0x2010),epoch=address(host+0x2018);
+    *reinterpret_cast<uint32_t*>(host+0x2000)=address(reinterpret_cast<void*>(&_controlfp_s));
+    *reinterpret_cast<uint32_t*>(host+0x2004)=address(reinterpret_cast<void*>(&fakeSystemTime));
+    *reinterpret_cast<double*>(host+0x2010)=1e-7;*reinterpret_cast<double*>(host+0x2018)=11644473600.0;
+    Byte* stock=host+0x1010;
+    assemble(stock,wc::stockLayout,{{6,controlSlot},{42,timeSlot},{86,scale},{92,epoch}});
+    // EAWebKit: currentTime in .text, _time64 slot in .rdata, callback slot and lastTime in .data.
+    *reinterpret_cast<uint32_t*>(webkit+0x2000)=address(reinterpret_cast<void*>(&fakeTime64));
+    auto slot=reinterpret_cast<volatile LONG*>(webkit+0x3000);
+    auto last=reinterpret_cast<volatile double*>(webkit+0x3008);
+    Byte* currentTimeCode=webkit+0x1040;
+    assemble(currentTimeCode,wc::currentTimeLayout,{{5,address(slot)},{14,address(slot)},{24,address(webkit+0x2000)},
+                                                    {45,address(last)},{68,address(last)}});
+    auto currentTime=reinterpret_cast<double(__cdecl*)()>(currentTimeCode);
+    auto stockTime=reinterpret_cast<double(__cdecl*)()>(stock);
+    auto reset=[]{
+        wc::state=wc::waiting;wc::reason="";wc::boundImage=nullptr;wc::page=0;wc::stockCallback=0;wc::resets=0;
+    };
+    // Every refusal leaves both images, the slot and lastTime byte-identical, and allocates no page.
+    auto refusedWithoutWrites=[&](const char* label) {
+        reset();
+        std::vector<Byte> hostBefore(host,host+0x3000),webkitBefore(webkit,webkit+0x4000);
+        check(wc::pass()==wc::refused&&wc::state==wc::refused&&wc::page==0,label);
+        check(!memcmp(hostBefore.data(),host,0x3000)&&!memcmp(webkitBefore.data(),webkit,0x4000),label);
+    };
+    unsigned saved=0;_controlfp_s(&saved,0,0);_controlfp_s(nullptr,_PC_24,_MCW_PC);
+
+    // 1. Root cause: at 24-bit precision the stock callback rounds into the future and the
+    //    unchanged currentTime latches it.
+    *slot=LONG(address(stock));
+    const double real=floor(wc::now());
+    double ahead=0,worst=real;
+    for(double t=real;t<real+1100;t+=0.5) {
+        fakeTicks=ticksAt(t);const double error=stockTime()-t;
+        if(error>ahead){ahead=error;worst=t;}
+    }
+    check(ahead>100,"24-bit precision did not reproduce the future rounding");
+    unsigned control=0;_controlfp_s(&control,0,0);check((control&_MCW_PC)==_PC_24,"stock callback changed precision");
+    *last=0;fakeTicks=ticksAt(worst);const double latched=currentTime();
+    fakeTicks=ticksAt(worst+30);check(currentTime()==latched&&latched>worst+100,"stock clock did not stall");
+
+    // 2. Fail closed: unknown layouts, operands and pointers are refused with zero writes.
+    *last=wc::now()+172;
+    reset();check(wc::step(host,nullptr)==wc::waiting&&wc::page==0,"missing EAWebKit not treated as waiting");
+    stock[0x30]^=1;refusedWithoutWrites("changed callback layout accepted");stock[0x30]^=1;
+    *reinterpret_cast<double*>(host+0x2010)=2e-7;refusedWithoutWrites("changed time scale accepted");
+    *reinterpret_cast<double*>(host+0x2010)=1e-7;
+    const uint32_t misaligned=controlSlot+2;
+    memcpy(stock+6,&misaligned,4);refusedWithoutWrites("misaligned import slot accepted");memcpy(stock+6,&controlSlot,4);
+    const uint32_t outside=address(webkit+0x2000);
+    memcpy(stock+42,&outside,4);refusedWithoutWrites("import slot outside host accepted");memcpy(stock+42,&timeSlot,4);
+    currentTimeCode[0x33]^=1;refusedWithoutWrites("changed currentTime layout accepted");currentTimeCode[0x33]^=1;
+    memcpy(webkit+0x1100,currentTimeCode,0x4c);refusedWithoutWrites("ambiguous currentTime accepted");
+    memset(webkit+0x1100,0xcc,0x4c);
+    *slot=LONG(address(host+0x2010));refusedWithoutWrites("unknown callback pointer accepted");
+    *slot=LONG(address(stock+1));refusedWithoutWrites("shifted callback pointer accepted");
+    const double pending=*last;
+    *slot=0;reset();check(wc::pass()==wc::waiting&&*last==pending&&wc::page==0,"unregistered callback not treated as waiting");
+
+    // 3. Exact layout: install the copy and unlatch a clock 172 s ahead.
+    std::vector<Byte> stockBefore(stock,stock+100);
+    *slot=LONG(address(stock));*last=wc::now()+172;reset();
+    check(wc::pass()==wc::applied&&wc::state==wc::applied,"verified callback not fixed");
+    check(*slot==wc::page&&wc::stockCallback==LONG(address(stock))&&!memcmp(stockBefore.data(),stock,100),
+          "callback pointer swap incorrect or stock code written");
+    check(wc::resets==1&&fabs(*last-wc::now())<2,"latched clock not reset to real time");
+    uint32_t operands[4]={controlSlot,timeSlot,scale,epoch};Byte expected[128];
+    const unsigned fixedSize=wc::build(operands,expected);
+    check(fixedSize==92&&!memcmp(reinterpret_cast<void*>(uintptr_t(wc::page)),expected,fixedSize),"corrected copy differs");
+
+    // 4. Under 24-bit precision the corrected clock follows real time through a full 1024 s cycle.
+    double previous=currentTime();
+    const double sweep=floor(*last)+2;
+    for(double t=sweep;t<sweep+1100;t+=0.5) {
+        fakeTicks=ticksAt(t);const double value=currentTime();
+        check(value>=previous&&fabs(value-t)<1e-5,"corrected clock latched or moved backwards");
+        previous=value;
+    }
+    _controlfp_s(&control,0,0);check((control&_MCW_PC)==_PC_24,"corrected callback did not restore caller precision");
+
+    // 5. Idempotent: a second pass writes nothing and allocates nothing.
+    const LONG installed=wc::page;
+    *last=wc::now();  // the fake-time sweep above ran lastTime ahead of the real clock
+    check(wc::pass()==wc::applied&&wc::page==installed&&*slot==installed&&wc::resets==1,"second pass changed state");
+
+    // 6. Restore puts the stock pointer back once; a later pass re-applies the same page.
+    check(wc::restore()&&*slot==LONG(address(stock)),"stock callback not restored");
+    check(!wc::restore()&&*slot==LONG(address(stock)),"second restore wrote");
+    check(wc::pass()==wc::applied&&*slot==installed&&wc::page==installed,"re-apply allocated or failed");
+    check(wc::restore(),"stock callback not restored after re-apply");
+
+    // 7. Another tool's identical copy (Simoder sc13-webkit-clock-fix v0.4) is adopted, not touched.
+    //    On SimCity 10.3.6.0 the copy built here is byte-identical to the one that mod installs.
+    const uint32_t retail[4]={0xcee4a8,0xcee15c,0xd65738,0xd65730};
+    const char* simoder="83ec14568b35a8e4ce006a008d4424086a0050ffd668000003006a006a00ffd683c4188d4c240851ff155ce1ce00"
+                        "8b4c2404df6c2408dc0d3857d600dc253057d600dd5c24086800000300516a00ffd6dd44241483c40c5e83c414c3";
+    Byte retailCopy[128];wc::build(retail,retailCopy);
+    for(unsigned i=0;i<92;i++) {
+        char token[3]={simoder[2*i],simoder[2*i+1],0};
+        check(retailCopy[i]==Byte(strtoul(token,nullptr,16)),"copy differs from the Simoder v0.4 page");
+    }
+    auto foreign=static_cast<Byte*>(VirtualAlloc(nullptr,4096,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE));
+    check(foreign!=nullptr,"foreign page unavailable");memcpy(foreign,expected,fixedSize);
+    *slot=LONG(address(foreign));*last=wc::now()+300;const double foreignLast=*last;reset();
+    std::vector<Byte> webkitBefore(webkit,webkit+0x4000);
+    check(wc::pass()==wc::adopted&&wc::page==0&&*slot==LONG(address(foreign))&&*last==foreignLast
+          &&!memcmp(webkitBefore.data(),webkit,0x4000),"another tool's fix was not left alone");
+    check(!wc::restore()&&*slot==LONG(address(foreign)),"restore touched another tool's fix");
+
+    // 8. Worker lifecycle: starts once, applies, and on stop restores the stock pointer.
+    *slot=LONG(address(stock));*last=wc::now();reset();wc::state=wc::off;
+    check(wc::start()&&wc::start()&&wc::running==1,"worker did not start once");
+    for(int i=0;i<100&&wc::state!=wc::applied;i++)Sleep(50);
+    check(wc::state==wc::applied&&*slot==wc::page,"worker did not apply");
+    wc::stop();
+    for(int i=0;i<100&&wc::running;i++)Sleep(50);
+    check(!wc::running&&wc::state==wc::stopped&&*slot==LONG(address(stock)),"worker stop did not restore");
+    _controlfp_s(nullptr,saved,_MCW_PC);
+    printf("PASS: webkit clock: 24-bit latch reproduced (+%.0f s), fail-closed refusals with zero writes, "
+           "+172 s unlatch, monotonic under _PC_24, idempotent, restore, adopted Simoder copy, worker stop\n",ahead);
+}
 int main(int argc,char** argv) {
     try {
+        if(argc==2&&!strcmp(argv[1],"--webkit-clock")){webkitClockChecks();return 0;}
         if(argc!=2)throw std::runtime_error("expected synthetic captured-image path");
         auto base=reinterpret_cast<Byte*>(VirtualAlloc(reinterpret_cast<void*>(0x10000000),0x1000000,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE));
         check(base!=nullptr,"capture mapping unavailable");
@@ -176,6 +345,7 @@ int main(int argc,char** argv) {
         zoningDestroy(nativeGrid,nullptr);
         check(owner==nullptr&&destructs==1924,"destructor path did not release private storage");
         puts("PASS: native hooks, 961-bucket init, far-corner query, stock/8K switching, shutdown/destructor cleanup");
+        webkitClockChecks();
         return 0;
     } catch(const std::exception& error){fprintf(stderr,"FAIL: %s\n",error.what());return 1;}
 }

@@ -239,3 +239,50 @@ view paused and at high simulation speed after shader compilation settles.
 The HUD measures rendering, not simulation ticks. Check runtime.log for the
 selected factory and SimCity_d3d9.log for Vulkan device diagnostics in the
 configured log directory.
+
+## EAWebKit clock fix — 2026-12-17
+
+Fixes the random 0–512 s stall on the main menu and city loading screen.
+EAWebKit's `WTF::currentTime` returns `max(lastTime, appTimeCallback())` and
+stores it. SimCity's callback raises x87 precision to 64 bits, reads
+`GetSystemTimeAsFileTime`, restores the caller's precision and only then
+computes `ft * 1e-7 - 11644473600`. Direct3D 9 keeps the main thread at 24-bit
+precision, so the result moves in 1024 s steps. In the upper half of a step it
+rounds into the future, `lastTime` latches it, and every EAWebKit timer (the
+menu and `loadGame` timers among them) waits for real time to catch up.
+
+`webkit_clock_fix.h` runs on a worker thread started by `bootstrap()`. It does
+not depend on the 8K descriptor. It waits for `EAWebkit.dll` and the callback,
+then requires:
+
+- exactly one `currentTime` instruction layout in EAWebKit's code, with
+  consistent, aligned callback-slot and `lastTime` operands in writable data;
+- the callback in the host's executable section with the stock layout, both
+  import slots inside the host image, and constants 1e-7 and 11644473600.
+
+It copies the stock prologue to a private page, moves `fild/fmul/fsub` before
+the precision restore and keeps the result in memory across that call. Then it
+swaps EAWebKit's callback pointer to the copy (one aligned dword,
+compare-exchange). No code in either image is written. A `lastTime` more than
+1 s ahead of real time is moved past latched + 1 s once, so overdue timers
+fire. It is then set to real time. Any other layout or operand is refused
+with no write.
+
+An identical copy installed by another tool is adopted and not touched. That
+includes the Simoder `sc13-webkit-clock-fix` v0.4 mod: on SimCity 10.3.6.0 the
+copy built here is byte-identical to that mod's. Repeated passes are no-ops.
+Stopping the worker, or a dynamic unload, puts the stock pointer back. The page
+is never freed. Nothing is written at process exit. Disable the fix with
+`[runtime] webkitClockFix=0`.
+`OpenSCP-map-runtime.status.json` reports `webkitClockFix` (`off`, `waiting`,
+`applied`, `already-fixed`, `refused`, `stopped`), `webkitClockDetail` and
+`webkitClockResets`. The worker rewrites the receipt at most 32 times.
+
+`runtime-selftest.exe --webkit-clock` checks the fix on synthetic SimCity and
+EAWebKit images assembled from the verified layouts, under `_PC_24`. It
+reproduces the latch (+512 s worst case) and checks fail-closed refusals with
+byte-identical memory. It checks the +172 s unlatch, a monotonic clock within
+10 µs over a full 1024 s cycle, idempotence, restore, adoption of the Simoder
+page, and worker start/stop. `verify.ps1` runs these after the 8K harness.
+The layouts come from the live 10.3.6.0 process (EAWebkit.dll 12.4.2.2). The
+EAWebKit layout is unique in the shipped DLL. In-game acceptance is pending.

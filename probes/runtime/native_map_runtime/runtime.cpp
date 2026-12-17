@@ -49,6 +49,7 @@ static void log(const char* text) {
     WriteFile(file,"\r\n",2,&done,nullptr); CloseHandle(file);
 }
 extern "C" void mapDiagnostic(const char* message) { log(message); }
+#include "webkit_clock_fix.h"
 
 static std::string jsonEscape(const char* text) {
     std::string out;
@@ -172,9 +173,13 @@ static void recordHostPeFacts(const Byte* base) {
 }
 
 extern "C" bool contourEnabled = false;
-static void writeStatus(const char* state, const char* detail) {
-    if (!statusPath[0]) return;
-    char header[512];
+// The bootstrap and the clock worker both rewrite the receipt; the last bootstrap values are kept.
+static SRWLOCK statusLock = SRWLOCK_INIT;
+static char statusState[32], statusDetail[256];
+static unsigned statusMaps, statusHooks, statusRefreshes;
+static void emitStatus() {
+    if (!statusPath[0] || !statusState[0]) return;
+    char header[2048];
     sprintf_s(
         header,
         "{\r\n"
@@ -187,6 +192,9 @@ static void writeStatus(const char* state, const char* detail) {
         "  \"hooksPrepared\": %u,\r\n"
         "  \"hooksInstalled\": %s,\r\n"
         "  \"contourEnabled\": %s,\r\n"
+        "  \"webkitClockFix\": \"%s\",\r\n"
+        "  \"webkitClockDetail\": \"%s\",\r\n"
+        "  \"webkitClockResets\": %ld,\r\n"
         "  \"state\": \"%s\",\r\n"
         "  \"detail\": \"%s\"\r\n"
         "}\r\n",
@@ -195,12 +203,15 @@ static void writeStatus(const char* state, const char* detail) {
         hostPeTimestamp,
         hostImageSize,
         configuredEnvironment,
-        static_cast<unsigned>(mapEnvironments.size()),
-        static_cast<unsigned>(patches.size()),
+        statusMaps,
+        statusHooks,
         contourEnabled ? "true" : "false",
         contourEnabled ? "true" : "false",
-        jsonEscape(state).c_str(),
-        jsonEscape(detail).c_str()
+        webkit_clock::stateNames[webkit_clock::state],
+        jsonEscape(webkit_clock::reason).c_str(),
+        webkit_clock::resets,
+        jsonEscape(statusState).c_str(),
+        jsonEscape(statusDetail).c_str()
     );
     HANDLE file = CreateFileW(statusPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                               nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -208,6 +219,21 @@ static void writeStatus(const char* state, const char* detail) {
     DWORD done = 0;
     WriteFile(file, header, static_cast<DWORD>(strlen(header)), &done, nullptr);
     CloseHandle(file);
+}
+static void writeStatus(const char* state, const char* detail) {
+    AcquireSRWLockExclusive(&statusLock);
+    strncpy_s(statusState, state ? state : "", _TRUNCATE);
+    strncpy_s(statusDetail, detail ? detail : "", _TRUNCATE);
+    statusMaps = static_cast<unsigned>(mapEnvironments.size());
+    statusHooks = static_cast<unsigned>(patches.size());
+    emitStatus();
+    ReleaseSRWLockExclusive(&statusLock);
+}
+// Clock state changes after the bootstrap receipt; bounded to 32 rewrites per process.
+static void refreshStatus() {
+    AcquireSRWLockExclusive(&statusLock);
+    if (statusState[0] && statusRefreshes < 32) { ++statusRefreshes; emitStatus(); }
+    ReleaseSRWLockExclusive(&statusLock);
 }
 
 #include "height_sampling.h"
@@ -525,6 +551,9 @@ extern "C" void bootstrap() {
     if(statusEnd)wcscpy_s(statusEnd+1,MAX_PATH-size_t(statusEnd+1-statusPath),L"OpenSCP-map-runtime.status.json");
 
     GetPrivateProfileStringW(L"runtime",L"log",L"",logPath,MAX_PATH,configuration);
+    // Independent of the 8K descriptor: the EAWebKit clock stall affects every map.
+    if(GetPrivateProfileIntW(L"runtime",L"webkitClockFix",1,configuration))webkit_clock::start();
+    else webkit_clock::transition(webkit_clock::off,"disabled by [runtime] webkitClockFix=0");
     environment=GetPrivateProfileIntW(L"map",L"environment",0,configuration);
     configuredEnvironment=environment;
     if(!environment || GetPrivateProfileIntW(L"map",L"width",0,configuration)!=8192) {
@@ -554,7 +583,10 @@ extern "C" void bootstrap() {
     guardedInstall();
     ReleaseSRWLockExclusive(&bootLock);
 }
-BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID) {
+BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID reserved) {
     if(reason==DLL_PROCESS_ATTACH){selfModule=module;DisableThreadLibraryCalls(module);}
+    // Dynamic unload only; the clock worker has already restored and released its reference.
+    // Nothing is written during process exit.
+    if(reason==DLL_PROCESS_DETACH && !reserved){webkit_clock::stop();webkit_clock::restore();}
     return TRUE;
 }
