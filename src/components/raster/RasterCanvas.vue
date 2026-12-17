@@ -64,6 +64,7 @@ const props = defineProps<{
   displayChannel?: Channel;
   lotLayer?: number | null;
   northUp?: boolean;
+  regionMode?: boolean;
   lotBorderWidths?: number[];
   dataChannels?: boolean;
   paintPreview?: ((context: CanvasRenderingContext2D, doc: RasterDocument, region?: Rect) => void) | null;
@@ -77,6 +78,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   change: [];
+  region: [rect: Rect | null, finish: boolean];
   "pick-color": [rgba: Rgba];
   "pick-layer": [layer: number];
   "zoom-change": [zoom: number];
@@ -302,7 +304,7 @@ function fit() {
 
 // ── 指针交互 ──
 
-type DragMode = "none" | "paint" | "shape" | "pan" | "fill";
+type DragMode = "region" | "none" | "paint" | "shape" | "pan" | "fill";
 let dragMode: DragMode = "none";
 let fillGesture: ReturnType<typeof createDecalFillGesture> | null = null;
 /** 拖拽起点的整幅像素快照：历史 before 与形状预览回滚的共同数据源。 */
@@ -519,6 +521,21 @@ function previewCurveBend(control: { x: number; y: number }) {
   renderDraftChange(previous);
 }
 
+function updateRegion(event: PointerEvent, finish: boolean) {
+  if (!dragStart) return;
+  const point = toPixel(event);
+  const x = Math.max(0, Math.min(props.doc.width - 1, point.x));
+  const y = Math.max(0, Math.min(props.doc.height - 1, point.y));
+  emit("region", {
+    x: Math.min(x, dragStart.x), y: Math.min(y, dragStart.y),
+    w: Math.abs(x - dragStart.x) + 1, h: Math.abs(y - dragStart.y) + 1,
+  }, finish);
+}
+watch(() => props.regionMode, () => {
+  cancelDraft();
+  cursor.value = null;
+});
+
 function onPointerDown(event: PointerEvent) {
   if ((event.target as HTMLElement).closest("button")) return;
   if (event.button === 1 || event.button === 2 || spaceDown) {
@@ -539,6 +556,12 @@ function onPointerDown(event: PointerEvent) {
   if (event.target !== canvas.value) return;
   let pixel = toPixel(event);
   if (!props.doc.inside(pixel.x, pixel.y)) return;
+  if (props.regionMode) {
+    dragStart = pixel;
+    dragMode = "region";
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    return;
+  }
   if (props.tool === "layer-picker") {
     if (props.doc.inside(pixel.x, pixel.y)) {
       const selected = pickedLayer("lot-mask", props.doc.getPixel(pixel.x, pixel.y));
@@ -633,6 +656,8 @@ function onPointerMove(event: PointerEvent) {
     };
     return;
   }
+  if (dragMode === "region") return updateRegion(event, false);
+  if (props.regionMode) return;
   const pixel = toPixel(event);
   const nextCursor = props.doc.inside(pixel.x, pixel.y) ? pixel : null;
   if (nextCursor?.x !== cursor.value?.x || nextCursor?.y !== cursor.value?.y)
@@ -687,6 +712,12 @@ function onPointerUp(event: PointerEvent) {
   cancelShapeFrame();
   const target = event.currentTarget as HTMLElement;
   if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+  if (dragMode === "region") {
+    updateRegion(event, true);
+    dragMode = "none";
+    dragStart = null;
+    return;
+  }
   if (dragMode === "pan") {
     dragMode = "none";
     panning.value = false;
@@ -782,6 +813,7 @@ function pushEdit(dirty: Rect | null, before: Uint8ClampedArray | null, previous
 
 /** 取消当前草稿（Esc / pointercancel / 切换工具）：回滚文档并清状态。 */
 function cancelDraft() {
+  if (dragMode === "region") emit("region", null, true);
   cancelShapeFrame();
   if (polygonDraft) {
     const previous = dragDirty;

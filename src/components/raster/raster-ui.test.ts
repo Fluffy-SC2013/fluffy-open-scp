@@ -51,6 +51,88 @@ afterEach(() => {
 });
 
 describe("Raster editor regressions", () => {
+  it("previews two Lot selections, applies once, undoes and switches language", async () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const panel = shallowMount(RasterEditor, {
+      props: { initialProfile: "lot-mask", initialLotSize: [24, 24] },
+      global: { ...global, stubs: { RasterCanvas: false, LotAutoGround: false } },
+    });
+    try {
+      const canvas = panel.getComponent(RasterCanvas);
+      const surface = canvas.get("canvas.surface");
+      Object.defineProperties(canvas.element, {
+        clientWidth: { value: 240 }, clientHeight: { value: 240 },
+        setPointerCapture: { value: () => {} }, hasPointerCapture: { value: () => false },
+      });
+      canvas.vm.fit();
+      await nextTick();
+      await panel.findAll(".ground-tabs button")[1].trigger("click");
+      expect(canvas.props("regionMode")).toBe(true);
+      expect(panel.get(".planner").text()).toContain("停车场");
+      const doc = canvas.props("doc");
+      for (const clientY of [40, 130]) {
+        const pointer = { clientX: 42, clientY, button: 0, pointerId: 1 };
+        await surface.trigger("pointerdown", pointer);
+        await surface.trigger("pointerup", { ...pointer, clientX: 190, clientY: clientY+60 });
+      }
+      expect(panel.get("output").text()).toContain("2 个区域");
+      expect(doc.pixels.some(Boolean)).toBe(false);
+      await panel.get(".planner .apply").trigger("click");
+      expect(doc.pixels.some(Boolean)).toBe(true);
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(panel.get(".planner").text()).toContain("Parking");
+      await panel.findAll(".planner button").find(b => b.text() === "Undo")!.trigger("click");
+      expect(doc.pixels.some(Boolean)).toBe(false);
+      await panel.findAll(".ground-tabs button")[0].trigger("click");
+      expect(canvas.props("regionMode")).toBe(false);
+    } finally {
+      panel.unmount();
+      context.mockRestore();
+    }
+  });
+
+  it("requires a current projection, protects the footprint and saves the enlarged Lot", async () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const panel = shallowMount(RasterEditor, {
+      props: { initialProfile: "lot-mask", initialLotSize: [24, 24], lotProjection: {
+        payload: { glbs: [], materials: [], meshMaterialIndices: [], meshUvKinds: [], diagnostics: "" },
+        origin: null, transform: null, center: null,
+      } },
+      global: { ...global, stubs: { RasterCanvas: false, LotAutoGround: false } },
+    });
+    try {
+      await panel.findAll(".ground-tabs button")[1].trigger("click");
+      const surround = panel.get(".planner .actions button");
+      expect(surround.attributes("disabled")).toBeDefined();
+      const doc = panel.getComponent(RasterCanvas).props("doc");
+      const { width, height } = doc;
+      const data = new Uint8ClampedArray(width * height * 4);
+      const center = (width * height + width) / 2;
+      data[center * 4 + 3] = 255;
+      const guide = panel.getComponent(LotProjectionOverlay);
+      guide.vm.$emit("projectionDrawn", { width, height, getContext: () => ({ getImageData: () => ({ data }) }) });
+      await nextTick();
+      await panel.get(".planner .actions button:nth-child(2)").trigger("click");
+      await panel.get(".planner .modes button:nth-child(2)").trigger("click");
+      await panel.get(".planner .apply").trigger("click");
+      expect(doc.getPixel(width/2, height/2)).toEqual([0, 0, 0, 0]);
+      expect(doc.getPixel(0, 0).some(Boolean)).toBe(true);
+      expect(panel.vm.snapshot()?.lot.slots?.filter(Boolean)).toHaveLength(2);
+      await panel.get(".planner details button").trigger("click");
+      await flushPromises();
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(panel.vm.snapshot()?.lot.size).toEqual([40, 40]);
+      expect(panel.getComponent(RasterCanvas).props("regionMode")).toBe(true);
+      expect(panel.get(".planner .actions button").attributes("disabled")).toBeDefined();
+    } finally {
+      panel.unmount();
+      context.mockRestore();
+      confirm.mockRestore();
+    }
+  });
+
   it("paints hollow and filled Lot circles using the radius in the right inspector", async () => {
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const panel = shallowMount(RasterEditor, {
@@ -76,7 +158,7 @@ describe("Raster editor regressions", () => {
       canvas.vm.fit();
       await nextTick();
       const controls = panel.get(".inspector .editor-controls");
-      expect(panel.get(".inspector").element.firstElementChild).toBe(controls.element);
+      expect(panel.get(".inspector").element.firstElementChild).toBe(panel.get(".ground-tabs").element);
       const toolbar = panel.getComponent(RasterToolbar);
       expect(controls.text()).not.toContain("半径");
       await toolbar.get('button[aria-label="圆形"]').trigger("click");

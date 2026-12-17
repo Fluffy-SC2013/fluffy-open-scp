@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 const { t } = useI18n();
-import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
 import { isTauri, tauriApi } from "@/api";
 import FSelect, { type SelectOption } from "@/components/ui/FSelect.vue";
 import { Switch } from "@/components/ui/switch";
@@ -22,6 +22,9 @@ import {
 } from "@/lib/raster-editor/schema";
 import type { Rgba } from "@/lib/raster-editor/tools";
 import type { DecalEntryMeta, PropertyDocumentSummary } from "@/api/tauri";
+import LotAutoGround from "./LotAutoGround.vue";
+import { applyGround, padGround } from "@/lib/raster-editor/autoGround";
+import type { LotSlots } from "@/lib/lot-ground/ground";
 import RasterCanvas from "./RasterCanvas.vue";
 import LotProjectionOverlay from "./LotProjectionOverlay.vue";
 import type { LotModelProjection } from "./lotModelProjection";
@@ -251,6 +254,20 @@ function clearLotDrawing() {
     return image.fullRect();
   }, true);
 }
+const autoGround = ref(false);
+const planner = ref<InstanceType<typeof LotAutoGround> | null>(null);
+const previewLayer = shallowRef<HTMLCanvasElement | null>(null);
+const projectionLayer = shallowRef<{ canvas: HTMLCanvasElement | null }>({ canvas: null });
+watch([doc, profile], () => { autoGround.value = false; });
+function commitGround(labels: Uint8Array, primary: number, accent: number, slots: LotSlots) {
+  const image = doc.value;
+  if (!canvas.value || !image || locked.value || !isLot.value) return;
+  if (slots.some((slot, i) => slot && !ground.slots.value[i])) ground.setSlots(slots);
+  canvas.value.applyEdit((pixels) => {
+    applyGround(pixels, labels, primary, accent);
+    return image.fullRect();
+  }, true);
+}
 const groundSlots = ground.slots;
 const groundActive = ground.activeSlot;
 const groundAtlas = ground.atlas;
@@ -309,7 +326,12 @@ function resetLotLayers() {
   lotOverlayTouched.value = null;
   lotLastPixels.value = null;
 }
-function applyLotSize(size: [number, number]) {
+function extendLot(margin: number) {
+  const size = ground.size.value;
+  if (!size || locked.value || lot.value.target || !Number.isInteger(margin) || margin < 1 || margin > 100) return;
+  applyLotSize([size[0] + 2 * margin, size[1] + 2 * margin], size);
+}
+function applyLotSize(size: [number, number], original?: [number, number]) {
   const metersPerPixel = lotDrawingSampling(size, sampling.value.metersPerPixel);
   const next = maskSizeForLot(size, metersPerPixel);
   const image = doc.value;
@@ -321,11 +343,12 @@ function applyLotSize(size: [number, number]) {
     }
     return;
   }
-  if (image.width !== next.width || image.height !== next.height) {
-    if (!window.confirm(t("rasterEditor.ground.resizeConfirm"))) return;
-    const pixels = resampleNearest(image.pixels, image.width, image.height, next.width, next.height);
+  if (original || image.width !== next.width || image.height !== next.height) {
+    if (!window.confirm(t(original ? "rasterEditor.autoGround.confirm" : "rasterEditor.ground.resizeConfirm"))) return;
+    const pixels = original ? padGround(image, original, next, size) : resampleNearest(image.pixels, image.width, image.height, next.width, next.height);
     session.install(new RasterDocument(next.width, next.height, pixels), source.value, name.value);
     resetLotLayers();
+    if (original) void nextTick(() => { autoGround.value = true; });
   }
   sampling.value = { ...sampling.value, metersPerPixel };
   lot.value = { ...lot.value, size };
@@ -412,7 +435,7 @@ function composeLotLayers() {
 }
 function onCanvasChange() {
   pixelVersion.value++;
-  if (isLot.value && tool.value !== "eraser") ground.ensureActiveUsed();
+  if (isLot.value && !autoGround.value && tool.value !== "eraser") ground.ensureActiveUsed();
   if (profile.value === "lot-mask" && baseLotPixels.value && lotOverlayPixels.value && lotOverlayTouched.value && doc.value) {
     if (!baseLotLocked.value) {
       baseLotPixels.value = doc.value.pixels.slice();
@@ -745,6 +768,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         <template v-else-if="doc && history">
           <div class="canvas-stage">
             <RasterToolbar
+              v-if="!autoGround"
               v-model:tool="tool"
               :lot="profile === 'lot-mask'"
               :can-undo="canUndo"
@@ -759,6 +783,8 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               :doc="doc"
               :history="history"
               :tool="tool"
+              :region-mode="autoGround"
+              @region="(rect, finish) => planner?.region(rect, finish)"
               :color="brushColor"
               :brush-size="Math.max(1, Math.min(256, size || 1))"
               :circle-radius="effectiveCircleRadius"
@@ -787,15 +813,17 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
             >
               <LotProjectionOverlay
                 v-if="isLot && lotProjection && lot.size"
-                v-show="showLotProjection"
+                v-show="showLotProjection || autoGround"
+                @projection-drawn="element => projectionLayer = { canvas: element }"
                 :projection="lotProjection"
                 :size="lot.size"
                 :width="doc.width"
                 :height="doc.height"
               />
+              <canvas v-if="autoGround" ref="previewLayer" class="ground-plan" :width="doc.width" :height="doc.height" />
             </RasterCanvas>
           </div>
-          <div class="editor-guidance">
+          <div v-if="!autoGround" class="editor-guidance">
             <p v-if="profile === 'lot-mask'">{{ t("rasterEditor.lotGuide") }}</p>
             <p v-if="isCircleTool">{{ t("rasterEditor.circleHint") }}</p>
             <p v-else-if="isDecalStudio && tool === 'fill'">{{ t("rasterEditor.decalLayers.fillHint") }}</p>
@@ -915,7 +943,23 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
           :graffiti="isGraffiti" v-model:strength="sprayStrength"
           :disabled="locked" :can-letter="!!doc" @update:layer="onPickLayer" @settings="setSignSettings"
           @color="setSignColor" @lettering="addSignLettering" @layer-state="updateDecalLayer" />
-        <section class="editor-controls">
+        <nav v-if="isLot && doc" class="ground-tabs" :aria-label="t('rasterEditor.autoGround.title')">
+          <button type="button" :aria-pressed="!autoGround" @click="autoGround = false">{{ t('rasterEditor.autoGround.manual') }}</button>
+          <button type="button" :aria-pressed="autoGround" @click="autoGround = true">{{ t('rasterEditor.autoGround.title') }}</button>
+        </nav>
+        <LotAutoGround
+          v-if="autoGround && doc && ground.size.value"
+          ref="planner"
+          :overlay="previewLayer"
+          :footprint="projectionLayer"
+          :expandable="!lot.target"
+          @expand="extendLot"
+          :has-model="!!lotProjection"
+          :width="doc.width" :height="doc.height" :size="ground.size.value"
+          :materials="groundSlots" :locked="!!locked" :can-undo="canUndo" :can-redo="canRedo"
+          @apply="commitGround" @undo="canvas?.undo()" @redo="canvas?.redo()"
+        />
+        <section v-if="!autoGround" class="editor-controls">
           <h2>{{ t("rasterEditor.text171") }}</h2>
           <label v-if="isCircleTool">
             {{ t("rasterEditor.circleRadius") }}
@@ -946,7 +990,7 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
             <label>{{ t("rasterEditor.text122") }}<FSelect :model-value="channel" :options="['rgba','r','g','b','a'].map((value) => ({ value, label: value.toUpperCase() }))" @update:model-value="channel = $event as Channel" /></label>
           </template>
         </section>
-        <section v-if="isLot" class="ground-inspector">
+        <section v-if="isLot && !autoGround" class="ground-inspector">
           <LotGroundSize
             :size="ground.size.value"
             :meters-per-pixel="sampling.metersPerPixel"
@@ -1004,7 +1048,7 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
           />
         </component>
         <RasterPreviewPanel
-          v-if="doc && profile !== 'slot0' && !isDecalStudio"
+          v-if="doc && profile !== 'slot0' && !isDecalStudio && !autoGround"
           :doc="doc"
           :version="isLot ? pixelVersion : version"
           :profile="profile"
@@ -1345,6 +1389,10 @@ button:disabled {
   padding: var(--space-sm);
   font-size: var(--text-caption);
 }
+.ground-plan { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.ground-tabs { display:flex; border-bottom:1px solid var(--border); }
+.ground-tabs button { flex:1; border:0; border-bottom:2px solid transparent; background:none; color:var(--muted-foreground); font-size:var(--text-caption); padding:12px 2px; cursor:pointer; }
+.ground-tabs button[aria-pressed=true] { color:var(--primary); border-bottom-color:currentColor; }
 .canvas-stage {
   flex: 1;
   min-height: 0;
