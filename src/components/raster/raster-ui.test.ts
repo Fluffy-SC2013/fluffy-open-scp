@@ -9,6 +9,7 @@ import RasterSignControls from "./sign/RasterSignControls.vue";
 import RasterDecalPreview from "./RasterDecalPreview.vue";
 import GraffitiProjectionPreview from "./sign/GraffitiProjectionPreview.vue";
 import RasterToolbar from "./RasterToolbar.vue";
+import LotAutoGround from "./LotAutoGround.vue";
 import RasterCanvas from "./RasterCanvas.vue";
 import LotProjectionOverlay from "./LotProjectionOverlay.vue";
 import RasterPreviewCard from "./RasterPreviewCard.vue";
@@ -92,6 +93,28 @@ describe("Raster editor regressions", () => {
     }
   });
 
+  it("reuses a full palette without changing existing material tints", async () => {
+    const materials = [8, 9, 11, 2].map(pattern => ({ pattern, color: [60, 90, 100] as [number, number, number] }));
+    const panel = shallowMount(LotAutoGround, {
+      global,
+      props: {
+        overlay: null, footprint: { canvas: null }, expandable: true, hasModel: false,
+        size: [20, 16], width: 200, height: 160, materials, locked: false, atlas: null,
+        tilePx: [80, 80], canUndo: false, canRedo: false,
+      },
+    });
+    try {
+      const main = panel.findAllComponents(FSelect)[1];
+      expect(main.props("options")).toHaveLength(4);
+      main.vm.$emit("update:modelValue", "3");
+      await panel.get(".actions button:nth-child(2)").trigger("click");
+      await panel.get(".apply").trigger("click");
+      expect(panel.emitted("apply")?.[0].slice(1)).toEqual([3, 1, materials]);
+    } finally {
+      panel.unmount();
+    }
+  });
+
   it("requires a current projection, protects the footprint and saves the enlarged Lot", async () => {
     const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -104,8 +127,8 @@ describe("Raster editor regressions", () => {
     });
     try {
       await panel.findAll(".ground-tabs button")[1].trigger("click");
-      const surround = panel.get(".planner .actions button");
-      expect(surround.attributes("disabled")).toBeDefined();
+      expect(panel.get(".planner .apply").attributes("disabled")).toBeDefined();
+      expect(panel.get(".planner").text()).toContain("建筑地坪");
       const doc = panel.getComponent(RasterCanvas).props("doc");
       const { width, height } = doc;
       const data = new Uint8ClampedArray(width * height * 4);
@@ -114,18 +137,28 @@ describe("Raster editor regressions", () => {
       const guide = panel.getComponent(LotProjectionOverlay);
       guide.vm.$emit("projectionDrawn", { width, height, getContext: () => ({ getImageData: () => ({ data }) }) });
       await nextTick();
+      const material = panel.get(".planner").getComponent(FSelect);
+      expect(material.props("options")).toHaveLength(16);
+      material.vm.$emit("update:modelValue", "6");
+      await nextTick();
+      await panel.get(".planner .apply").trigger("click");
+      expect(panel.vm.snapshot()?.lot.colors[0][3]).toBe(2);
+      const padPixel = doc.getPixel(width/2, height/2);
+      expect(padPixel.some(Boolean)).toBe(true);
+      expect(doc.getPixel(0, 0).some(Boolean)).toBe(false);
+      expect(panel.get(".planner .steps button:nth-child(2)").attributes("aria-pressed")).toBe("true");
       await panel.get(".planner .actions button:nth-child(2)").trigger("click");
       await panel.get(".planner .modes button:nth-child(2)").trigger("click");
       await panel.get(".planner .apply").trigger("click");
-      expect(doc.getPixel(width/2, height/2)).toEqual([0, 0, 0, 0]);
-      expect(doc.getPixel(0, 0).some(Boolean)).toBe(true);
-      expect(panel.vm.snapshot()?.lot.slots?.filter(Boolean)).toHaveLength(2);
+      expect(doc.getPixel(width/2, height/2)).toEqual(padPixel);
+      expect(doc.pixels.filter(Boolean).length).toBeGreaterThan(4000);
+      expect(panel.vm.snapshot()?.lot.slots?.filter(Boolean)).toHaveLength(3);
       await panel.get(".planner details button").trigger("click");
       await flushPromises();
       expect(confirm).toHaveBeenCalledOnce();
       expect(panel.vm.snapshot()?.lot.size).toEqual([40, 40]);
       expect(panel.getComponent(RasterCanvas).props("regionMode")).toBe(true);
-      expect(panel.get(".planner .actions button").attributes("disabled")).toBeDefined();
+      expect(panel.get(".planner .apply").attributes("disabled")).toBeDefined();
     } finally {
       panel.unmount();
       context.mockRestore();

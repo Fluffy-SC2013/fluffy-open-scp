@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { applyGround, boundsOf, padGround, perimeter, planGround, type GroundInput } from "./autoGround";
+import { applyGround, boundsOf, foundationMask, padGround, perimeter, planGround, type GroundInput } from "./autoGround";
 
 const full = { x: 0, y: 0, w: 200, h: 160 };
 const lot: GroundInput = {
@@ -45,4 +45,40 @@ it("pads a centered Lot without stretching its paving", () => {
   const padded = padGround({ pixels, width: 2, height: 1 }, [2,1], { width: 4, height: 3 }, [4,3]);
   expect(padded.slice(20,28)).toEqual(pixels);
   expect(padded.filter(Boolean)).toHaveLength(2);
+});
+
+it("paves the actual silhouette and keeps the margin free of decorations", () => {
+  const footprint = new Uint8Array(32000);
+  footprint[8000 + 50] = footprint[8000 + 130] = 1;
+  const site = { ...lot, footprint };
+  const pad = foundationMask(site)!;
+  expect(pad.filter(Boolean)).toHaveLength(242);
+  expect(pad[8000 + 90]).toBe(0);
+  for (const preset of ["parking", "plaza", "green"] as const) {
+    const { labels } = planGround({ ...site, preset, maxStalls: 7, seed: 4 });
+    expect(labels.some((label, i) => label && pad[i])).toBe(false);
+  }
+});
+
+it("selects whole groups reproducibly and applies an odd cap across regions", () => {
+  const site = { ...lot, direction: "horizontal" as const, maxStalls: 7, seed: 1, regions: [
+    { ...full, w: 100 }, { ...full, x: 100, w: 100 },
+  ] };
+  const result = planGround(site);
+  expect(result.stalls).toBe(7);
+  expect(planGround({ ...site, maxStalls: 24, coverage: 25 }).stalls).toBe(4);
+  expect(planGround({ ...site, maxStalls: 24, coverage: 100 }).stalls).toBe(16);
+  expect(result.area).toBe(7 * 2.5 * 8);
+  expect(result.labels.filter(Boolean).length).toBe(14000);
+  expect(planGround(site).labels.every((v,i) => v === result.labels[i])).toBe(true);
+  expect(planGround({ ...site, seed: 2 }).labels.some((v,i) => v !== result.labels[i])).toBe(true);
+});
+
+it("leaves space along the edge for lawn and plaza layouts", () => {
+  for (const preset of ["plaza", "green"] as const) {
+    const site = { ...lot, preset, coverage: 40 };
+    const { labels, area } = planGround(site);
+    expect(area).toBe(128);
+    expect(planGround({ ...site, seed: 5 }).labels.some((v,i) => v !== labels[i])).toBe(true);
+  }
 });

@@ -11,6 +11,9 @@ export interface GroundInput {
   clearance: number;
   preset: GroundPreset;
   direction: Direction;
+  seed?: number;
+  maxStalls?: number;
+  coverage?: number;
 }
 
 export function boundsOf(mask: Uint8Array, width: number): Rect | null {
@@ -57,15 +60,43 @@ export function setback(mask: Uint8Array, width: number, height: number, dx: num
   return expand(horizontal, width, height, width, Math.min(dy, height));
 }
 
+type Site = Pick<GroundInput, "width" | "height" | "size" | "footprint" | "clearance">;
+
+export function foundationMask({ width, height, size, footprint, clearance }: Site) {
+  const margin = Math.max(0, Math.min(20, Number(clearance) || 0));
+  return footprint && setback(footprint, width, height,
+    Math.ceil(margin * width / size[0]), Math.ceil(margin * height / size[1]));
+}
+
+// Stable across redraws and language changes. Only the chosen seed affects the sequence.
+function sequence(seed: number) {
+  let state = seed | 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let n = Math.imul(state ^ (state >>> 15), state | 1);
+    n ^= n + Math.imul(n ^ (n >>> 7), n | 61);
+    return ((n ^ (n >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface BayGroup {
+  order: number;
+  region: number;
+  bays: Rect[];
+}
+
 export function planGround(input: GroundInput) {
-  const { width, height, size, preset, direction, footprint } = input;
+  const { width, height, size, preset, direction } = input;
   const sx = width / size[0], sy = height / size[1];
-  const margin = Math.max(0, Math.min(20, Number(input.clearance) || 0));
-  const blocked = footprint && setback(footprint, width, height, Math.ceil(margin * sx), Math.ceil(margin * sy));
+  const blocked = foundationMask(input);
+  const random = sequence(input.seed ?? 1);
+  const groups: BayGroup[] = [];
+  const coverage = Math.min(100, Math.max(0, input.coverage ?? 100)) / 100;
+  const cap = Math.max(0, Math.floor(input.maxStalls ?? Infinity));
   // Labels 1 and 2 map to the author's existing material channels. Zero leaves the Lot intact.
   const labels = new Uint8Array(width * height);
   let stalls = 0, painted = 0, skipped = 0;
-  for (const rect of input.regions) {
+  for (const [region, rect] of input.regions.entries()) {
     const x = Math.max(0, rect.x), y = Math.max(0, rect.y);
     const w = Math.min(width, rect.x + rect.w) - x;
     const h = Math.min(height, rect.y + rect.h) - y;
@@ -75,11 +106,14 @@ export function planGround(input: GroundInput) {
     const index = (a: number, b: number) => vertical ? (y + a) * width + x + b : (y + b) * width + x + a;
 
     if (preset !== "parking") {
+      // Shorten along the long edge, keeping the width of narrow planting strips.
+      const span = Math.round(along * coverage);
+      const offset = Math.floor(random() * (along - span + 1));
       for (let b = 0; b < across; b++) {
-        for (let a = 0; a < along; a++) {
-          const i = index(a, b);
+        for (let a = 0; a < span; a++) {
+          const i = index(a + offset, b);
           if (blocked?.[i] || labels[i]) continue;
-          const edge = Math.min(a / u, (along - 1 - a) / u, b / v, (across - 1 - b) / v);
+          const edge = Math.min(a / u, (span - 1 - a) / u, b / v, (across - 1 - b) / v);
           const path = preset === "green"
             ? edge < 0.6 || (across / v >= 8 && Math.abs(b - across / 2) < 0.8 * v)
             : edge < 0.45 || a % Math.max(1, Math.round(6 * u)) < 0.22 * u ||
@@ -103,6 +137,7 @@ export function planGround(input: GroundInput) {
         const pitch = Math.max(2, Math.ceil((parallel ? 6 : 2.5) * u));
         if (band > room) break;
         let accepted = false;
+        let group: BayGroup | undefined;
         for (let a = 0; a + pitch <= along;) {
           let free = true;
           check: for (let j = 0; j < band; j++) {
@@ -111,12 +146,26 @@ export function planGround(input: GroundInput) {
               if (blocked?.[i] || labels[i]) { free = false; break check; }
             }
           }
-          if (!free) { a += Math.max(1, Math.round(0.5 * u)); continue; }
+          if (!free) { group = undefined; a += Math.max(1, Math.round(0.5 * u)); continue; }
           for (let j = 0; j < band; j++) {
             const d = pair ? Math.min(j, band - 1 - j) : j;
             for (let k = 0; k < pitch; k++) {
               const mark = d < bay && (d < endLine || k < line || k === pitch - 1);
               labels[index(a + k, b + j)] = mark ? 2 : 1;
+            }
+          }
+          if (Number.isFinite(cap) || coverage < 1) {
+            if (!group || group.bays.length >= 6) {
+              group = { order: random(), region, bays: [] };
+              groups.push(group);
+            }
+            // Keep each row together with its share of the aisle, even for an odd cap.
+            const split = pair ? Math.floor(band / 2) : band;
+            for (const start of pair ? [0, split] : [0]) {
+              const length = start ? band - split : split;
+              group.bays.push(vertical
+                ? { x: x + b + start, y: y + a, w: length, h: pitch }
+                : { x: x + a, y: y + b + start, w: pitch, h: length });
             }
           }
           painted += pitch * band;
@@ -128,6 +177,30 @@ export function planGround(input: GroundInput) {
       }
     }
     if (painted === before) skipped++;
+  }
+  // Rank contiguous groups across all selections, then remove surplus complete bays.
+  const limit = Math.min(cap, Math.ceil(stalls * coverage));
+  if (stalls > limit) {
+    const used = new Set<number>();
+    stalls = 0;
+    for (const group of groups.sort((a,b) => a.order - b.order)) {
+      // For a partial group keep a contiguous slice rather than always taking the first bays.
+      const count = Math.min(group.bays.length, limit - stalls);
+      const offset = Math.floor(random() * (group.bays.length - count + 1));
+      for (const [i, bay] of group.bays.entries()) {
+        if (i >= offset && i < offset + count) {
+          stalls++;
+          used.add(group.region);
+          continue;
+        }
+        for (let y = bay.y; y < bay.y + bay.h; y++) {
+          const at = y * width + bay.x;
+          labels.fill(0, at, at + bay.w);
+        }
+        painted -= bay.w * bay.h;
+      }
+    }
+    skipped = input.regions.length - used.size;
   }
   return { labels, stalls, skipped, area: painted / sx / sy };
 }

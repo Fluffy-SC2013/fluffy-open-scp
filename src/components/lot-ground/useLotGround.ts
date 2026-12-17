@@ -187,6 +187,7 @@ export function useLotGround(options: LotGroundOptions) {
 
   return {
     atlas,
+    tilePx,
     activeSlot,
     slots,
     brush,

@@ -956,6 +956,7 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
           @expand="extendLot"
           :has-model="!!lotProjection"
           :width="doc.width" :height="doc.height" :size="ground.size.value"
+          :atlas="groundAtlas" :tile-px="ground.tilePx.value"
           :materials="groundSlots" :locked="!!locked" :can-undo="canUndo" :can-redo="canRedo"
           @apply="commitGround" @undo="canvas?.undo()" @redo="canvas?.redo()"
         />
@@ -1033,7 +1034,7 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
           />
         </section>
         <p v-if="signAnimated" class="sign-export-note">{{ t("rasterEditor.sign.animatedExport") }}</p>
-        <component v-if="profile !== 'slot0' && !signAnimated" :is="isDecalStudio ? 'details' : 'div'">
+        <component v-if="profile !== 'slot0' && !signAnimated && !autoGround" :is="isDecalStudio ? 'details' : 'div'">
           <summary v-if="isDecalStudio" class="sign-disclosure">{{ t("rasterEditor.sign.advanced") }}</summary>
           <RasterMaterialPanel
           v-model:lot="lot"
@@ -1391,7 +1392,7 @@ button:disabled {
 }
 .ground-plan { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 .ground-tabs { display:flex; border-bottom:1px solid var(--border); }
-.ground-tabs button { flex:1; border:0; border-bottom:2px solid transparent; background:none; color:var(--muted-foreground); font-size:var(--text-caption); padding:12px 2px; cursor:pointer; }
+.ground-tabs button { border-radius:0; flex:1; border:0; border-bottom:2px solid transparent; background:none; color:var(--muted-foreground); font-size:var(--text-caption); padding:12px 2px; cursor:pointer; }
 .ground-tabs button[aria-pressed=true] { color:var(--primary); border-bottom-color:currentColor; }
 .canvas-stage {
   flex: 1;
