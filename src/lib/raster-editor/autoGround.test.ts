@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { applyGround, boundsOf, foundationMask, padGround, perimeter, planGround, type GroundInput } from "./autoGround";
+import { applyGround, occupiedGround, boundsOf, foundationMask, padGround, perimeter, planGround, type GroundInput } from "./autoGround";
 
 const full = { x: 0, y: 0, w: 200, h: 160 };
 const lot: GroundInput = {
@@ -17,8 +17,8 @@ it("fits two full rows across a six metre aisle and counts overlaps once", () =>
 });
 
 it("fits parallel stalls in narrow strips and skips fragments", () => {
-  expect(planGround({ ...lot, regions: [{ ...full, h: 25 }, { ...full, y: 40, h: 24 }] }))
-    .toMatchObject({ stalls: 3, area: 45, skipped: 1 });
+  expect(planGround({ ...lot, regions: [{ ...full, h: 55 }, { ...full, y: 60, h: 24 }] }))
+    .toMatchObject({ stalls: 3, area: 110, skipped: 1 });
 });
 
 it("plans all four sides and keeps the building and setback untouched", () => {
@@ -28,7 +28,8 @@ it("plans all four sides and keeps the building and setback untouched", () => {
   expect(regions).toHaveLength(4);
   for (const preset of ["green","plaza","parking"] as const) {
     const plan = planGround({ ...lot, preset, footprint, regions });
-    expect(plan.skipped).toBe(0);
+    expect(plan.skipped).toBe(preset === "parking" ? 4 : 0);
+    if (preset === "parking") continue;
     expect(plan.labels.includes(2)).toBe(true);
     for (let y = 35; y < 125; y++) expect(plan.labels.slice(y*200+35, y*200+165).some(Boolean)).toBe(false);
   }
@@ -60,18 +61,50 @@ it("paves the actual silhouette and keeps the margin free of decorations", () =>
   }
 });
 
-it("selects whole groups reproducibly and applies an odd cap across regions", () => {
-  const site = { ...lot, direction: "horizontal" as const, maxStalls: 7, seed: 1, regions: [
+it("keeps the entire rectangle paved when count changes, including odd totals", () => {
+  const site = { ...lot, direction: "horizontal" as const, maxStalls: 7, regions: [
     { ...full, w: 100 }, { ...full, x: 100, w: 100 },
   ] };
   const result = planGround(site);
-  expect(result.stalls).toBe(7);
-  expect(planGround({ ...site, maxStalls: 24, coverage: 25 }).stalls).toBe(4);
-  expect(planGround({ ...site, maxStalls: 24, coverage: 100 }).stalls).toBe(16);
-  expect(result.area).toBe(7 * 2.5 * 8);
-  expect(result.labels.filter(Boolean).length).toBe(14000);
-  expect(planGround(site).labels.every((v,i) => v === result.labels[i])).toBe(true);
-  expect(planGround({ ...site, seed: 2 }).labels.some((v,i) => v !== result.labels[i])).toBe(true);
+  expect(result).toMatchObject({ stalls: 7, capacity: 16, area:320 });
+  expect(result.labels.every(Boolean)).toBe(true);
+  const less = planGround({ ...site, maxStalls: 3 });
+  expect(less.labels.every(Boolean)).toBe(true);
+  expect(less.labels.filter(n => n === 2).length).toBeLessThan(result.labels.filter(n => n === 2).length);
+  expect(planGround({ ...site, maxStalls: 24 }).stalls).toBe(16);
+});
+
+it("paves a continuous parking field with an approach and never crosses committed ground", () => {
+  const input = { ...lot, width:260, height:400, size:[26,40] as const,
+    regions:[{x:50,y:60,w:160,h:320}], entrance:"start" as const, maxStalls:9 };
+  const first = planGround(input);
+  expect(first.stalls).toBe(9);
+  expect(first.labels[130]).toBe(1);
+  expect(first.labels[49]).toBe(0);
+  expect(first.area).toBe(16*32+6*6);
+  const occupied = new Uint8Array(260*400);
+  occupied[30*260+130] = 1;
+  const denied = planGround({ ...input, occupied });
+  expect(denied.area).toBe(16*32);
+  expect(denied.blockedDrives).toBe(1);
+  expect(denied.labels[130]).toBe(0);
+  expect(planGround({ ...input, occupied, entrance:"end" }).labels[399*260+130]).toBe(1);
+});
+
+it("uses only the remaining unpainted ground after applying a plaza", () => {
+  const pixels = new Uint8ClampedArray(32000*4);
+  const plaza = planGround({ ...lot, preset:"plaza", regions:[{...full, w:70}] });
+  applyGround(pixels,plaza.labels,0,3);
+  const occupied = occupiedGround(pixels);
+  for (const preset of ["parking","green","plaza"] as const) {
+    const next = planGround({ ...lot, occupied, preset });
+    expect(next.area).toBe(208);
+    expect(next.labels.some((v,i) => v && occupied[i])).toBe(false);
+    const copy = pixels.slice();
+    applyGround(copy,next.labels,1,2);
+    expect(copy.every((v,i) => !occupied[i>>2] || v === pixels[i])).toBe(true);
+    expect(planGround({ ...lot, occupied:occupiedGround(copy), preset }).area).toBe(0);
+  }
 });
 
 it("leaves space along the edge for lawn and plaza layouts", () => {

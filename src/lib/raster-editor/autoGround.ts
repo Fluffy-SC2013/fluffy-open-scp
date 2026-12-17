@@ -1,9 +1,14 @@
+import { parkingLot, type Entrance } from "./parkingLot";
 import type { Rect } from "./document";
 
 export type GroundPreset = "parking" | "green" | "plaza";
 export type Direction = "auto" | "horizontal" | "vertical";
 export type PlazaPattern = "rings" | "hash" | "grid";
 export interface GroundInput {
+  entrance?: Entrance;
+  driveWidth?: number;
+  occupied?: Uint8Array;
+  exclusion?: Uint8Array | null;
   plaza?: { pattern: PlazaPattern; spacing: number; line: number; inset: number };
   width: number;
   height: number;
@@ -81,24 +86,35 @@ function sequence(seed: number) {
   };
 }
 
-interface BayGroup {
-  order: number;
-  region: number;
-  bays: Rect[];
+/** Use the same cutoffs as lotRegion. Low native SDF tails are still empty. */
+export function occupiedGround(pixels: Uint8ClampedArray, widths: readonly number[] = []) {
+  const occupied = new Uint8Array(pixels.length/4);
+  const cutoff = [0,1,2,3].map(i => (0.5-(widths[i] ?? 0))*255);
+  for (let i=0, j=0; i<occupied.length; i++,j+=4) {
+    occupied[i] = Number(pixels[j]>cutoff[0] || pixels[j+1]>cutoff[1] ||
+      pixels[j+2]>cutoff[2] || pixels[j+3]>cutoff[3]);
+  }
+  return occupied;
+}
+
+export function exclusions(pad: Uint8Array | null, occupied?: Uint8Array) {
+  if (!pad || !occupied) return pad ?? occupied ?? null;
+  const blocked = pad.slice();
+  for (let i=0; i<blocked.length; i++) blocked[i] |= occupied[i];
+  return blocked;
 }
 
 export function planGround(input: GroundInput) {
   const { width, height, size, preset, direction } = input;
   const sx = width / size[0], sy = height / size[1];
-  const blocked = foundationMask(input);
+  const blocked = input.exclusion ?? exclusions(foundationMask(input), input.occupied);
+  if (preset === "parking") return parkingLot(input, blocked);
   const random = sequence(input.seed ?? 1);
-  const groups: BayGroup[] = [];
   const coverage = Math.min(100, Math.max(0, input.coverage ?? 100)) / 100;
-  const cap = Math.max(0, Math.floor(input.maxStalls ?? Infinity));
   // Labels 1 and 2 map to the author's existing material channels. Zero leaves the Lot intact.
   const labels = new Uint8Array(width * height);
-  let stalls = 0, painted = 0, skipped = 0;
-  for (const [region, rect] of input.regions.entries()) {
+  let painted = 0, skipped = 0;
+  for (const rect of input.regions) {
     const x = Math.max(0, rect.x), y = Math.max(0, rect.y);
     const w = Math.min(width, rect.x + rect.w) - x;
     const h = Math.min(height, rect.y + rect.h) - y;
@@ -107,119 +123,40 @@ export function planGround(input: GroundInput) {
     const [u, v, along, across] = vertical ? [sy, sx, h, w] : [sx, sy, w, h];
     const index = (a: number, b: number) => vertical ? (y + a) * width + x + b : (y + b) * width + x + a;
 
-    if (preset !== "parking") {
-      // Shorten along the long edge, keeping the width of narrow planting strips.
-      const span = Math.round(along * coverage);
-      const offset = Math.floor(random() * (along - span + 1));
-      const pitch = Math.max(0.5, Number(input.plaza?.spacing ?? 6));
-      const thickness = Math.max(1/u, 1/v, Math.min(pitch/2, Number(input.plaza?.line ?? 0.25)));
-      const inset = Math.max(0, Number(input.plaza?.inset ?? 0.45));
-      const halfX = span / (2*u), halfY = across / (2*v);
-      const arm = Math.min(pitch/2, Math.max(0, Math.min(halfX, halfY) - inset - thickness) * 0.75);
-      const gridDistance = (d: number) => Math.abs(d - Math.round(d / pitch) * pitch);
-      function plazaLine(a: number, b: number) {
-        const dx = Math.abs((a+0.5)/u - halfX), dy = Math.abs((b+0.5)/v - halfY);
-        const distance = Math.min(halfX-dx, halfY-dy);
-        if (distance < inset) return true;
-        if (input.plaza?.pattern === "rings") return (distance-inset) % pitch < thickness;
-        const nearest = input.plaza?.pattern === "hash"
-          ? Math.min(Math.abs(dx-arm), Math.abs(dy-arm))
-          : Math.min(gridDistance(dx), gridDistance(dy));
-        return nearest <= thickness / 2;
-      }
-      for (let b = 0; b < across; b++) {
-        for (let a = 0; a < span; a++) {
-          const i = index(a + offset, b);
-          if (blocked?.[i] || labels[i]) continue;
-          const edge = Math.min(a / u, (span - 1 - a) / u, b / v, (across - 1 - b) / v);
-          const path = preset === "green"
-            ? edge < 0.6 || (across / v >= 8 && Math.abs(b - across / 2) < 0.8 * v)
-            : plazaLine(a, b);
-          labels[i] = path ? 2 : 1;
-          painted++;
-        }
-      }
-    } else {
-      // A full band fits two 5 m rows and a 6 m aisle. Narrow strips use curbside stalls.
-      const depth = Math.ceil(5 * v), aisle = Math.ceil(6 * v);
-      const line = Math.max(1, Math.round(0.16 * u));
-      const endLine = Math.max(1, Math.round(0.16 * v));
-      const step = Math.max(1, Math.round(0.5 * v));
-      for (let b = 0; b < across;) {
-        const room = across - b;
-        const pair = room >= 2 * depth + aisle;
-        const parallel = room < depth;
-        const bay = parallel ? Math.ceil(2.5 * v) : depth;
-        const band = pair ? 2 * depth + aisle : room >= depth + aisle ? depth + aisle : bay;
-        const pitch = Math.max(2, Math.ceil((parallel ? 6 : 2.5) * u));
-        if (band > room) break;
-        let accepted = false;
-        let group: BayGroup | undefined;
-        for (let a = 0; a + pitch <= along;) {
-          let free = true;
-          check: for (let j = 0; j < band; j++) {
-            for (let k = 0; k < pitch; k++) {
-              const i = index(a + k, b + j);
-              if (blocked?.[i] || labels[i]) { free = false; break check; }
-            }
-          }
-          if (!free) { group = undefined; a += Math.max(1, Math.round(0.5 * u)); continue; }
-          for (let j = 0; j < band; j++) {
-            const d = pair ? Math.min(j, band - 1 - j) : j;
-            for (let k = 0; k < pitch; k++) {
-              const mark = d < bay && (d < endLine || k < line || k === pitch - 1);
-              labels[index(a + k, b + j)] = mark ? 2 : 1;
-            }
-          }
-          if (Number.isFinite(cap) || coverage < 1) {
-            if (!group || group.bays.length >= 6) {
-              group = { order: random(), region, bays: [] };
-              groups.push(group);
-            }
-            // Keep each row together with its share of the aisle, even for an odd cap.
-            const split = pair ? Math.floor(band / 2) : band;
-            for (const start of pair ? [0, split] : [0]) {
-              const length = start ? band - split : split;
-              group.bays.push(vertical
-                ? { x: x + b + start, y: y + a, w: length, h: pitch }
-                : { x: x + a, y: y + b + start, w: pitch, h: length });
-            }
-          }
-          painted += pitch * band;
-          stalls += pair ? 2 : 1;
-          accepted = true;
-          a += pitch;
-        }
-        b += accepted ? band : step;
+    // Shorten along the long edge, keeping the width of narrow planting strips.
+    const span = Math.round(along * coverage);
+    const offset = Math.floor(random() * (along - span + 1));
+    const pitch = Math.max(0.5, Number(input.plaza?.spacing ?? 6));
+    const thickness = Math.max(1/u, 1/v, Math.min(pitch/2, Number(input.plaza?.line ?? 0.25)));
+    const inset = Math.max(0, Number(input.plaza?.inset ?? 0.45));
+    const halfX = span / (2*u), halfY = across / (2*v);
+    const arm = Math.min(pitch/2, Math.max(0, Math.min(halfX, halfY) - inset - thickness) * 0.75);
+    const gridDistance = (d: number) => Math.abs(d - Math.round(d / pitch) * pitch);
+    function plazaLine(a: number, b: number) {
+      const dx = Math.abs((a+0.5)/u - halfX), dy = Math.abs((b+0.5)/v - halfY);
+      const distance = Math.min(halfX-dx, halfY-dy);
+      if (distance < inset) return true;
+      if (input.plaza?.pattern === "rings") return (distance-inset) % pitch < thickness;
+      const nearest = input.plaza?.pattern === "hash"
+        ? Math.min(Math.abs(dx-arm), Math.abs(dy-arm))
+        : Math.min(gridDistance(dx), gridDistance(dy));
+      return nearest <= thickness / 2;
+    }
+    for (let b = 0; b < across; b++) {
+      for (let a = 0; a < span; a++) {
+        const i = index(a + offset, b);
+        if (blocked?.[i] || labels[i]) continue;
+        const edge = Math.min(a / u, (span - 1 - a) / u, b / v, (across - 1 - b) / v);
+        const path = preset === "green"
+          ? edge < 0.6 || (across / v >= 8 && Math.abs(b - across / 2) < 0.8 * v)
+          : plazaLine(a, b);
+        labels[i] = path ? 2 : 1;
+        painted++;
       }
     }
     if (painted === before) skipped++;
   }
-  // Rank contiguous groups across all selections, then remove surplus complete bays.
-  const limit = Math.min(cap, Math.ceil(stalls * coverage));
-  if (stalls > limit) {
-    const used = new Set<number>();
-    stalls = 0;
-    for (const group of groups.sort((a,b) => a.order - b.order)) {
-      // For a partial group keep a contiguous slice rather than always taking the first bays.
-      const count = Math.min(group.bays.length, limit - stalls);
-      const offset = Math.floor(random() * (group.bays.length - count + 1));
-      for (const [i, bay] of group.bays.entries()) {
-        if (i >= offset && i < offset + count) {
-          stalls++;
-          used.add(group.region);
-          continue;
-        }
-        for (let y = bay.y; y < bay.y + bay.h; y++) {
-          const at = y * width + bay.x;
-          labels.fill(0, at, at + bay.w);
-        }
-        painted -= bay.w * bay.h;
-      }
-    }
-    skipped = input.regions.length - used.size;
-  }
-  return { labels, stalls, skipped, area: painted / sx / sy };
+  return { labels, stalls: 0, capacity: 0, blockedDrives: 0, skipped, area: painted / sx / sy };
 }
 
 /** Preserve world-space positions when the centered Lot grows at a different pixel density. */
