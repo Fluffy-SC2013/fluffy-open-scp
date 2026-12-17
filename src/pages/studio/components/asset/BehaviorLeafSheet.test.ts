@@ -335,6 +335,7 @@ describe("BehaviorLeafSheet", () => {
       props: {
         node: { ...node, id: "leaf-office-1", position: [0, 0] },
         params: { type: "office" },
+        buildingInfo: { workers: 155, w1: 100, w2: 50, w3: 5, schedule: [], minWorkers: 7 },
         labelKey: "studio.assetWorkbench.logicNode.leafOffice",
         trigger: null,
       },
@@ -343,11 +344,24 @@ describe("BehaviorLeafSheet", () => {
       await nextTick();
       const dialog = document.querySelector('[role="dialog"]')!;
       const inputs = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="number"]'));
-      expect(inputs).toHaveLength(0);
-      expect(dialog.textContent).toContain("在建筑属性页设置岗位");
+      expect(inputs.map(input => input.placeholder)).toEqual(["100", "50", "5"]);
+      const set = async (value: string) => {
+        inputs[0].value = value;
+        inputs[0].dispatchEvent(new Event("input"));
+        await nextTick();
+      };
+      const apply = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      await set("101");
+      expect(apply.disabled).toBe(true);
+      await set("40");
+      expect(apply.disabled).toBe(false);
+      expect(dialog.textContent).toContain("主楼剩余 60");
       i18n.global.locale.value = "en-US";
       await nextTick();
-      expect(dialog.textContent).toContain("Set jobs, minimum staffing, and shifts in Building Properties");
+      expect(dialog.textContent).toContain("60 left on the host");
+      apply.click();
+      await nextTick();
+      expect(wrapper.emitted("apply")?.[0][0]).toMatchObject({ allocation: { w1: 40 } });
     } finally {
       wrapper.unmount();
     }

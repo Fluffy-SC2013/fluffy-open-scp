@@ -154,6 +154,12 @@ pub fn plan_from_schema(raw: &str) -> Result<PropertyBuildPlan, String> {
         Some(if menu.is_some() && !super::behavior_units::scoped(&nodes) && super::behavior_copan_base::supports(&nodes) {
             super::behavior_copan_base::compile_building(labor, &nodes)?
         } else {
+            // A shared payroll has no independent office unit to receive a partial allocation.
+            if nodes.iter().any(|n| n["type"] == "office" && n["params"].get("allocation").is_some())
+                && super::office_budget::allocate(labor, &mut nodes.clone())?.is_some_and(|s| s.host.is_some())
+            {
+                return Err("OFFICE_PARAMETER: partial allocation requires a menu office component".into());
+            }
             super::behavior_mega_tower::compile_building(labor, &nodes, author_tourism)?
         })
     } else {

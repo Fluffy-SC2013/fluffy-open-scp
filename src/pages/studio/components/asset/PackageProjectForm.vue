@@ -812,6 +812,7 @@ const tabHint = computed(() => {
       :key="editingLeaf.node.id"
       :node="editingLeaf.node"
       :params="editingLeaf.params"
+      :building-info="infoParams"
       :label-key="editingLeaf.labelKey"
       :trigger="editTrigger"
       @apply="applyLeafSettings"

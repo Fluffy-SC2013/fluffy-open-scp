@@ -27,6 +27,7 @@ mod behavior_residence_fill;
 mod behavior_residence_wealth;
 mod behavior_residence_d3;
 mod behavior_office;
+mod office_budget;
 mod behavior_commercial;
 mod behavior_commercial_mall;
 mod behavior_commercial_mixed;

@@ -13,7 +13,7 @@
  */
 
 import { MIXED_COMMERCIAL, validCommercial, type CommercialParams } from "./commercialBehavior";
-import type { OfficeParams } from "./officeBehavior";
+import { validOffice, type OfficeParams } from "./officeBehavior";
 import behaviorPolicy from "@/lib/asset-behavior-policy.json";
 import { residenceCapacityError, type ResidenceParams } from "./residenceBehavior";
 
@@ -716,6 +716,8 @@ export function logicIssues(graph: LogicGraph): LogicIssue[] {
           if (!validCasino(leaf)) issues.push({ code: "casinoInvalid", nodeId: node.id });
           break;
         case "office":
+          if (!validOffice(leaf, infos[0] ? graph.params[infos[0].id] as BuildingInfoParams : null))
+            issues.push({ code: "officeInvalid", nodeId: node.id });
           break;
         case "tree":
           break;

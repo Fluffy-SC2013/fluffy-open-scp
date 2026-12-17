@@ -34,6 +34,19 @@ const infoSpec = spec("building-info");
 const coreSpec = spec("behavior-core");
 const educationSpec = leafSpec("education");
 
+it("keeps office allocation on reopen and rechecks it after the building budget shrinks", () => {
+  const info = addLogicNode(emptyLogicGraph(), infoSpec, [0, 0]);
+  const office = addLogicNode(info.graph, leafSpec("office"), [0, 0]);
+  const totals = updateLogicParams(office.graph, info.node.id, { w1: 100, w2: 50, w3: 5 });
+  const allocation = { w1: 40, w2: 20, w3: 2 };
+  const saved = updateLogicParams(totals, office.node.id, { allocation });
+  const reopened = normalizeLogicGraph(JSON.parse(JSON.stringify(saved)));
+  expect(reopened.params[office.node.id]).toMatchObject({ allocation });
+  const invalid = { code: "officeInvalid", nodeId: office.node.id };
+  expect(logicIssues(reopened)).not.toContainEqual(invalid);
+  expect(logicIssues(updateLogicParams(reopened, info.node.id, { w2: 19 }))).toContainEqual(invalid);
+});
+
 describe("addLogicNode / ensureCoreNode", () => {
   it("creates stable ids and default params", () => {
     const first = addLogicNode(emptyLogicGraph(), infoSpec, [10, 20]);

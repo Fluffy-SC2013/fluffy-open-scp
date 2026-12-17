@@ -473,6 +473,10 @@ fn compile_logic(
         match crate::asset_build_m1::behavior_nodes::parse_labor(labor.as_ref()).and_then(|labor| {
             crate::asset_build_m1::behavior_nodes::parse_nodes(&behaviors)
                 .and_then(|nodes| {
+                    if nodes.iter().any(|n| n["type"] == "office") {
+                        if labor.is_none() { return Err("OFFICE_PARAMETER: missing building workforce".into()); }
+                        super::office_budget::allocate(labor, &mut nodes.clone())?;
+                    }
                     let authored_casino = super::behavior_casino::requested(&nodes)
                         && super::author_tourism::selected(&nodes);
                     super::behavior_mega_tower::compile_building(labor, &nodes, authored_casino)
