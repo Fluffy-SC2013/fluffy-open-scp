@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import { edgeStyle } from "@/lib/lot-ground/relief";
 import type { RasterSchema } from "@/lib/raster-editor/schema";
 
-const props = defineProps<{ slot: number; disabled?: boolean }>();
+const props = defineProps<{ slot: number; disabled?: boolean; live?: boolean }>();
 const lot = defineModel<RasterSchema["lot"]>({ required: true });
 const emit = defineEmits<{ change: [] }>();
 const { t, n } = useI18n();
@@ -13,6 +13,8 @@ const fields = [
   { key: "borderHeights", label: "border" },
 ] as const;
 const width = computed(() => lot.value.borderWidths?.[props.slot] ?? 0);
+const raised = computed(() => width.value > 0 ||
+  !!lot.value.colorHeights?.[props.slot] || !!lot.value.borderHeights?.[props.slot]);
 const displayedWidth = shallowRef(width.value);
 watch([() => props.slot, width], () => {
   displayedWidth.value = width.value;
@@ -20,6 +22,7 @@ watch([() => props.slot, width], () => {
 
 function showWidth(event: Event) {
   displayedWidth.value = (event.target as HTMLInputElement).valueAsNumber;
+  if (props.live) update("borderWidths", event);
 }
 
 function update(key: "borderWidths" | (typeof fields)[number]["key"], event: Event) {
@@ -60,9 +63,9 @@ function setTint(event: Event) {
 <template>
   <fieldset class="lot-edge" :disabled="disabled">
     <legend class="lot-edge-title">{{ t("rasterEditor.lotEdge.title") }}</legend>
-    <div class="lot-edge-row">
-      <button type="button" @click="preset(true)">{{ t("rasterEditor.lotEdge.raised") }}</button>
-      <button type="button" @click="preset(false)">{{ t("rasterEditor.lotEdge.flat") }}</button>
+    <div class="lot-edge-row edge-modes">
+      <button type="button" :aria-pressed="raised" @click="preset(true)">{{ t("rasterEditor.lotEdge.raised") }}</button>
+      <button type="button" :aria-pressed="!raised" @click="preset(false)">{{ t("rasterEditor.lotEdge.flat") }}</button>
     </div>
     <label class="lot-edge-row">
       {{ t("rasterEditor.lotEdge.tint") }}
@@ -93,6 +96,7 @@ function setTint(event: Event) {
         type="number"
         :value="lot[field.key]?.[slot] ?? 0"
         step="any"
+        @input="live && update(field.key, $event)"
         @change="update(field.key, $event)"
       />
     </label>
@@ -100,6 +104,13 @@ function setTint(event: Event) {
 </template>
 
 <style scoped>
+.lot-edge .edge-modes { grid-template-columns:1fr 1fr; gap:4px }
+.edge-modes button[aria-pressed=true] {
+  color:var(--primary); border-color:currentColor;
+  background:color-mix(in srgb,var(--primary) 14%,var(--surface));
+}
+.edge-modes button[aria-pressed=true]::before { content:"✓ "; }
+
 .lot-edge button { padding:5px 8px; background:var(--surface); border:1px solid var(--border); color:inherit; cursor:pointer; font:inherit }
 .lot-edge {
   display: grid;

@@ -77,9 +77,25 @@ describe("Raster editor regressions", () => {
         await surface.trigger("pointerup", { ...pointer, clientX: 190, clientY: clientY+60 });
       }
       expect(panel.get("output").text()).toContain("2 个区域");
+      const firstArea = panel.get(".area-row button");
+      await firstArea.trigger("click");
+      expect(firstArea.attributes("aria-pressed")).toBe("true");
+      expect(panel.findAll(".area-row")).toHaveLength(2);
+      await panel.get(".area-row .remove").trigger("click");
+      expect(panel.findAll(".area-row")).toHaveLength(1);
+      const count = panel.get('.planner input[max="9999"]');
+      await count.setValue("1");
+      expect(panel.get("output strong").text()).toContain("1 个车位");
+      await count.setValue("2");
+      expect(panel.get("output strong").text()).toContain("2 个车位");
       expect(doc.pixels.some(Boolean)).toBe(false);
       await panel.get(".planner .apply").trigger("click");
       expect(doc.pixels.some(Boolean)).toBe(true);
+      const edit = panel.findAll(".planner button").find(b => b.text() === "撤销并调整上次布局")!;
+      await edit.trigger("click");
+      expect(doc.pixels.some(Boolean)).toBe(false);
+      expect(panel.get("output strong").text()).toContain("2 个车位");
+      await panel.get(".planner .apply").trigger("click");
       i18n.global.locale.value = "en-US";
       await nextTick();
       expect(panel.get(".planner").text()).toContain("Parking");
@@ -104,7 +120,7 @@ describe("Raster editor regressions", () => {
       },
     });
     try {
-      const main = panel.findAllComponents(FSelect)[1];
+      const main = panel.findAllComponents(FSelect).find(s => s.props("options").length === 4)!;
       expect(main.props("options")).toHaveLength(4);
       main.vm.$emit("update:modelValue", "3");
       await panel.get(".actions button:nth-child(2)").trigger("click");
@@ -274,6 +290,7 @@ describe("Raster editor regressions", () => {
     await nextTick();
     expect(wrapper.text()).toContain("边框高度");
     expect(wrapper.text()).toContain("立体描边");
+    expect(wrapper.findAll(".edge-modes button")[1].attributes("aria-pressed")).toBe("true");
     const width = wrapper.get<HTMLInputElement>('input[type="range"]');
     expect(width.attributes()).toMatchObject({ min: "0", max: "0.5", step: "0.001" });
     width.element.value = "0.353";

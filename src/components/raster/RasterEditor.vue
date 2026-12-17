@@ -10,7 +10,7 @@ import FTooltip from "@/components/ui/FTooltip.vue";
 import { inject, provide } from "vue";
 import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
 import { EDITOR_PACKAGES, useEditorPackages } from "@/composables/useEditorPackages";
-import { RasterDocument } from "@/lib/raster-editor/document";
+import { RasterDocument, type Rect } from "@/lib/raster-editor/document";
 import { base64ToRgba } from "@/lib/raster-editor/encoders";
 import {
   RASTER_PROFILES,
@@ -23,7 +23,7 @@ import {
 import type { Rgba } from "@/lib/raster-editor/tools";
 import type { DecalEntryMeta, PropertyDocumentSummary } from "@/api/tauri";
 import LotAutoGround from "./LotAutoGround.vue";
-import { applyGround, padGround } from "@/lib/raster-editor/autoGround";
+import { applyGround, boundsOf, padGround } from "@/lib/raster-editor/autoGround";
 import type { LotSlots } from "@/lib/lot-ground/ground";
 import RasterCanvas from "./RasterCanvas.vue";
 import LotProjectionOverlay from "./LotProjectionOverlay.vue";
@@ -256,6 +256,7 @@ function clearLotDrawing() {
 }
 const autoGround = ref(false);
 const planner = ref<InstanceType<typeof LotAutoGround> | null>(null);
+const outlineLayer = shallowRef<HTMLCanvasElement | null>(null);
 const previewLayer = shallowRef<HTMLCanvasElement | null>(null);
 const projectionLayer = shallowRef<{ canvas: HTMLCanvasElement | null }>({ canvas: null });
 watch([doc, profile], () => { autoGround.value = false; });
@@ -265,7 +266,7 @@ function commitGround(labels: Uint8Array, primary: number, accent: number, slots
   if (slots.some((slot, i) => slot && !ground.slots.value[i])) ground.setSlots(slots);
   canvas.value.applyEdit((pixels) => {
     applyGround(pixels, labels, primary, accent);
-    return image.fullRect();
+    return boundsOf(labels, image.width);
   }, true);
 }
 const groundSlots = ground.slots;
@@ -433,7 +434,7 @@ function composeLotLayers() {
   }
   lotLastPixels.value = doc.value.pixels.slice();
 }
-function onCanvasChange() {
+function onCanvasChange(region?: Rect) {
   pixelVersion.value++;
   if (isLot.value && !autoGround.value && tool.value !== "eraser") ground.ensureActiveUsed();
   if (profile.value === "lot-mask" && baseLotPixels.value && lotOverlayPixels.value && lotOverlayTouched.value && doc.value) {
@@ -441,23 +442,28 @@ function onCanvasChange() {
       baseLotPixels.value = doc.value.pixels.slice();
       lotOverlayPixels.value.fill(0);
       lotOverlayTouched.value.fill(0);
+      composeLotLayers();
     } else {
-      const previous = lotLastPixels.value ?? baseLotPixels.value;
-      for (let i = 0, pixel = 0; i < doc.value.pixels.length; i += 4, pixel += 1) {
-        const changed = doc.value.pixels[i] !== previous[i]
-          || doc.value.pixels[i + 1] !== previous[i + 1]
-          || doc.value.pixels[i + 2] !== previous[i + 2]
-          || doc.value.pixels[i + 3] !== previous[i + 3];
-        if (changed) {
-          lotOverlayPixels.value[i] = doc.value.pixels[i];
-          lotOverlayPixels.value[i + 1] = doc.value.pixels[i + 1];
-          lotOverlayPixels.value[i + 2] = doc.value.pixels[i + 2];
-          lotOverlayPixels.value[i + 3] = doc.value.pixels[i + 3];
-          lotOverlayTouched.value[pixel] = 1;
+      const image = doc.value;
+      const previous = lotLastPixels.value ?? baseLotPixels.value.slice();
+      const overlay = lotOverlayPixels.value;
+      const touched = lotOverlayTouched.value;
+      const {x,y,w,h} = region ?? image.fullRect();
+      // The canvas already contains the composite. Only copy new pixels into the locked overlay.
+      for (let row=y; row<y+h; row++) {
+        const end = row*image.width+x+w;
+        for (let pixel=row*image.width+x; pixel<end; pixel++) {
+          const i = pixel*4;
+          for (let c=0; c<4; c++) {
+            if (image.pixels[i+c] === previous[i+c]) continue;
+            touched[pixel] = 1;
+            for (let j=i; j<i+4; j++) overlay[j] = previous[j] = image.pixels[j];
+            break;
+          }
         }
       }
+      lotLastPixels.value = previous;
     }
-    composeLotLayers();
   }
   changed();
 }
@@ -822,6 +828,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
                 :height="doc.height"
               />
               <canvas v-if="autoGround" ref="previewLayer" class="ground-plan" :width="doc.width" :height="doc.height" />
+              <canvas v-if="autoGround" ref="outlineLayer" class="ground-plan" :width="doc.width" :height="doc.height" />
             </RasterCanvas>
           </div>
           <div v-if="!autoGround" class="editor-guidance">
@@ -951,8 +958,9 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
         <LotAutoGround
           v-if="autoGround && doc && ground.size.value"
           ref="planner"
-          :overlay="previewLayer"
+          :overlay="previewLayer" :outline="outlineLayer"
           :footprint="projectionLayer"
+          :pixels="doc.pixels" :pixel-version="pixelVersion"
           :expandable="!lot.target"
           @expand="extendLot"
           :has-model="!!lotProjection"

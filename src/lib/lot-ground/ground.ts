@@ -72,12 +72,13 @@ export function slotCoverage(
   widths: readonly number[] = [],
 ): number[] {
   const counts = [0, 0, 0, 0];
+  const thresholds = counts.map((_,i) => 0.5 - (widths[i] ?? 0));
   for (let at = 0; at < pixels.length; at += 4) {
-    const region = lotRegion(
-      [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]],
-      widths,
-    );
-    if (region >= 0) counts[Math.floor(region / 2)] += 1;
+    for (let c=3; c>=0; c--) {
+      if (pixels[at+c]/255 <= thresholds[c]) continue;
+      counts[c]++;
+      break;
+    }
   }
   return counts;
 }

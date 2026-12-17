@@ -78,7 +78,7 @@ const props = defineProps<{
   decalActiveLayer?: number;
 }>();
 const emit = defineEmits<{
-  change: [];
+  change: [region?: Rect];
   region: [rect: Rect | null, finish: boolean];
   "pick-color": [rgba: Rgba];
   "pick-layer": [layer: number];
@@ -809,7 +809,7 @@ function pushEdit(dirty: Rect | null, before: Uint8ClampedArray | null, previous
     const damage = rect ? unionRect(previous, rect) : previous;
     if (damage) queuePaintRegion(damage);
   } else render();
-  if (didChange) emit("change");
+  if (didChange) emit("change", rect ?? undefined);
 }
 
 /** 取消当前草稿（Esc / pointercancel / 切换工具）：回滚文档并清状态。 */
@@ -891,9 +891,8 @@ function undo() {
   if (edit) {
     if (lotPreview.value) queuePaintRegion(edit.rect);
     else render();
-    emit("change");
+    emit("change", edit.rect);
   }
-  emitHistoryState();
 }
 
 function redo() {
@@ -901,14 +900,10 @@ function redo() {
   if (edit) {
     if (lotPreview.value) queuePaintRegion(edit.rect);
     else render();
-    emit("change");
+    emit("change", edit.rect);
   }
-  emitHistoryState();
 }
 
-function emitHistoryState() {
-  emit("change");
-}
 
 // ── 滚轮缩放 / 空格平移 ──
 
