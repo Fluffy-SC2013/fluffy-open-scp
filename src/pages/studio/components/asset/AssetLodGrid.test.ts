@@ -33,16 +33,20 @@ function grid(paths: string[], first: LotModelPayload | null = primary) {
   });
 }
 
-it("starts at LOD1, keeps attachments disabled and switches language in place", async () => {
+it("starts at LOD1 and switches between localized model and extension grids", async () => {
   const view = grid([], null);
   expect(view.get(".empty button").text()).toContain("创建 LOD1");
-  expect(view.get("section + section button").attributes("disabled")).toBeDefined();
+  await view.get("#lod-tab-annex").trigger("click");
+  expect(view.get("#lod-panel-main").attributes("style")).toContain("display: none");
+  expect(view.findAll(".annexes article")).toHaveLength(3);
+  await view.get("#lod-tab-annex").trigger("keydown", { key: "ArrowLeft" });
+  expect(view.get("#lod-tab-main").attributes("aria-selected")).toBe("true");
   await view.get(".empty button").trigger("click");
   expect(view.emitted("edit")).toHaveLength(1);
   i18n.global.locale.value = "en-US";
   await flushPromises();
   expect(view.text()).toContain("Create LOD1");
-  expect(view.text()).toContain("Additional buildings");
+  expect(view.text()).toContain("Extensions");
   view.unmount();
 });
 
@@ -50,10 +54,11 @@ it("appends one model, opens its inherited preview and removes only the last lev
   const view = grid(["two.lotm"]);
   await flushPromises();
   expect(view.text()).toContain("50%");
-  expect(view.get("section:first-child .add").text()).toContain("LOD3");
+  expect(view.get("section:first-of-type .add").text()).toContain("LOD3");
   mocks.choose.mockResolvedValue("three.blend");
   mocks.command.mockResolvedValue({ asset: "three.lotm", scene: { document: {} } });
-  await view.get("section:first-child .add").trigger("click");
+  await view.get("section:first-of-type .add").trigger("click");
+  await view.get(".upload").trigger("click");
   await flushPromises();
   expect(mocks.commit).toHaveBeenCalledWith(3, "three.lotm");
   await view.setProps({ paths: ["two.lotm", "three.lotm"] });
@@ -68,7 +73,7 @@ it("appends one model, opens its inherited preview and removes only the last lev
 it("caps the grid at four and leaves non-tail levels replaceable only", async () => {
   const view = grid(["b.lotm", "c.lotm", "d.lotm"]);
   await flushPromises();
-  expect(view.findAll("section:first-child button")).toHaveLength(4);
+  expect(view.findAll("section:first-of-type button")).toHaveLength(4);
   await view.findAll(".card")[1].trigger("click");
   await flushPromises();
   expect(view.text()).not.toContain("移除此档");
@@ -85,6 +90,7 @@ it("caps the grid at four and leaves non-tail levels replaceable only", async ()
 
 it("generates only the next level from the previous model and localizes the action", async () => {
   const view = grid(["assets/models/two.lotm"]);
+  await view.get(".add").trigger("click");
   mocks.generate.mockResolvedValue(["mesh"]);
   mocks.command.mockResolvedValue({ asset: "assets/models/three.lotm" });
   expect(view.get(".generate").text()).toBe("自动生成 LOD3");
@@ -106,6 +112,7 @@ it("generates only the next level from the previous model and localizes the acti
 it("preserves manual LODs when simplification cannot reduce the mesh", async () => {
   const view = grid([]);
   await view.setProps({ primaryPath: "assets/models/one.lotm" });
+  await view.get(".add").trigger("click");
   mocks.generate.mockResolvedValue([]);
   await view.get(".generate").trigger("click");
   await flushPromises();

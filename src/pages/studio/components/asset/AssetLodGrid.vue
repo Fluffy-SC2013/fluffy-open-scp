@@ -22,6 +22,18 @@ const { t, n } = useI18n();
 const toast = useToast();
 const busy = ref(false);
 const selected = ref(0);
+const tabs = ["main", "annex"] as const;
+const page = ref<(typeof tabs)[number]>("main");
+const placements = ["nearby", "adjacent", "fixed"] as const;
+const creating = ref(false);
+function moveTab(event: KeyboardEvent) {
+  if (busy.value || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const index = event.key === "Home" ? 0 : event.key === "End" ? 1 : Number(page.value === "main");
+  page.value = tabs[index];
+  (event.currentTarget as HTMLElement).querySelectorAll("button")[index].focus();
+}
+watch(() => props.paths.length, () => { creating.value = false; });
 const model = shallowRef<LotModelPayload>();
 const count = computed(() => props.primary ? 1 + props.paths.length : 0);
 const cards = ref<Record<number, { triangles: number; image: string } | null>>({});
@@ -139,15 +151,19 @@ async function remove() {
     </div>
   </div>
   <div v-else class="overview" :aria-busy="busy">
-    <section>
-      <h2>{{ t("studio.lod.main") }} <small>{{ count }} / 4</small>
-        <button v-if="count && count < 4 && canAdd && sourcePath" class="generate" :disabled="busy" @click="generate">
-          {{ t(generating ? "studio.lod.generating" : "studio.lod.generate", { level: count + 1 }) }}
-        </button>
-      </h2>
+    <nav role="tablist" :aria-label="t('studio.lod.overview')" @keydown="moveTab">
+      <button
+v-for="tab in tabs" :id="'lod-tab-' + tab" :key="tab" role="tab"
+        :aria-selected="page === tab" :aria-controls="'lod-panel-' + tab"
+        :tabindex="page === tab ? 0 : -1" :disabled="busy" @click="page = tab">
+        {{ t("studio.lod." + tab) }}
+      </button>
+    </nav>
+    <section v-show="page === 'main'" id="lod-panel-main" role="tabpanel" aria-labelledby="lod-tab-main">
+      <h2>{{ t("studio.lod.levels") }} <small>{{ count }} / 4</small></h2>
       <div class="row" :class="{ empty: !count }">
         <button
-v-for="level in count" :key="level" class="card" :disabled="busy"
+          v-for="level in count" :key="level" class="card" :disabled="busy"
           @click="level === 1 ? $emit('edit') : inspect(level)">
           <div class="art">
             <img v-if="cards[level]?.image" :src="cards[level]?.image" alt="" />
@@ -158,21 +174,42 @@ v-for="level in count" :key="level" class="card" :disabled="busy"
           </div>
           <span>{{ cards[level] ? t("studio.lod.triangles", { count: n(cards[level]!.triangles) }) : t(cards[level] === null ? "studio.lod.unavailable" : "common.loading") }}</span>
         </button>
-        <button
-v-if="!count || (count < 4 && canAdd)" class="card add" :disabled="busy"
-          @click="count ? choose(count + 1) : $emit('edit')">
+        <button v-if="!count" class="card add" :disabled="busy" @click="$emit('edit')">
           <FIcon name="Plus" :size="24" aria-label="" />
-          {{ t(!count && hasScene ? "studio.lod.resume" : "studio.lod.create", { level: count + 1 }) }}
+          {{ t(hasScene ? "studio.lod.resume" : "studio.lod.create", { level: 1 }) }}
         </button>
+        <template v-else-if="count < 4 && canAdd">
+          <button v-if="!creating" class="card add" :disabled="busy" @click="creating = true">
+            <FIcon name="Plus" :size="24" aria-label="" />
+            {{ t("studio.lod.create", { level: count + 1 }) }}
+          </button>
+          <div v-else class="card choices">
+            <strong>LOD{{ count + 1 }}</strong>
+            <button class="upload" :disabled="busy" @click="choose(count + 1)">{{ t("studio.lod.upload") }}</button>
+            <button v-if="sourcePath" class="generate" :disabled="busy" @click="generate">
+              {{ t(generating ? "studio.lod.generating" : "studio.lod.generate", { level: count + 1 }) }}
+            </button>
+            <small v-if="sourcePath">{{ t("studio.lod.fromPrevious", { level: count }) }}</small>
+            <button class="cancel" :disabled="busy" @click="creating = false">{{ t("common.cancel") }}</button>
+          </div>
+        </template>
       </div>
       <p v-if="count && !canAdd">{{ t("studio.lod.requiresLotm") }}</p>
     </section>
-    <section>
-      <h2>{{ t("studio.lod.annex") }}</h2>
-      <div class="row empty">
-        <button class="card add" disabled>
-          <FIcon name="Lock" :size="20" aria-label="" />{{ t("studio.lod.later") }}
-        </button>
+    <section v-show="page === 'annex'" id="lod-panel-annex" role="tabpanel" aria-labelledby="lod-tab-annex">
+      <h2>{{ t("studio.lod.createAnnex") }} <small>{{ t("studio.lod.later") }}</small></h2>
+      <div class="row annexes">
+        <article v-for="mode in placements" :key="mode" class="card">
+          <svg viewBox="0 0 180 92" aria-hidden="true">
+            <rect v-if="mode === 'nearby'" x="14" y="7" width="152" height="78" rx="26" class="range" />
+            <rect x="48" y="26" width="46" height="40" rx="3" class="host" />
+            <rect v-if="mode === 'nearby'" x="119" y="16" width="23" height="23" rx="3" />
+            <g v-if="mode === 'adjacent'"><rect x="95" y="26" width="25" height="40" /><rect x="121" y="26" width="25" height="40" /></g>
+            <g v-if="mode === 'fixed'"><path d="M94 46H150" /><circle v-for="x in [112,144]" :key="x" :cx="x" cy="46" r="8" /></g>
+          </svg>
+          <strong>{{ t("studio.lod." + mode) }}</strong>
+          <span>{{ t("studio.lod." + mode + "Hint") }}</span>
+        </article>
       </div>
     </section>
   </div>
@@ -180,16 +217,26 @@ v-if="!count || (count < 4 && canAdd)" class="card add" :disabled="busy"
 
 <style scoped>
 .overview, .detail { flex: 1; min-height: 0; overflow: auto; }
-.overview { display: grid; grid-template-rows: repeat(2, minmax(244px, 1fr)); padding: 0 var(--space-lg); }
+.overview { display: flex; flex-direction: column; padding: 0 var(--space-lg); }
 section { display: flex; flex-direction: column; padding: var(--space-lg) 0; gap: var(--space-md); }
-section + section { border-top: 1px solid var(--border); }
+nav { display: flex; gap: var(--space-lg); border-bottom: 1px solid var(--border); }
+nav button, .cancel { background: transparent; border: 0; color: var(--muted-foreground); }
+nav button { border-radius: 0; border-bottom: 2px solid transparent; padding: 14px 4px; }
+nav button[aria-selected=true] { color: var(--primary); border-bottom-color: currentColor; }
+.choices { justify-content: center; text-align: center; border: 1px solid var(--primary); border-radius: var(--radius-md); }
+.row.annexes { grid-template-columns: repeat(3,minmax(0,1fr)); }
+article { border-radius: var(--radius-md); border: 1px solid var(--border); }
+svg { width: 100%; max-height: 165px; stroke: var(--primary); fill: var(--primary); }
+.host { fill: var(--muted-foreground); stroke: none; }
+.range { stroke-dasharray: 4 3; fill-opacity: .08; }
+@media(max-width: 800px) { .overview .row { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 h2, p { margin: 0; font-size: var(--text-body); }
 small, span, p { font-size: var(--text-caption); color: var(--muted-foreground); font-weight: 400; }
 h2 { display: flex; align-items: center; flex-wrap: wrap; }
-.generate { margin-inline-start: auto; font-size: var(--text-caption); }
+.generate { color: var(--primary); border-color: currentColor; }
 h2 small { margin-inline-start: var(--space-sm); }
-.row { flex: 1; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: var(--space-lg); }
-.empty { display: flex; justify-content: center; }
+.row { grid-auto-rows: minmax(248px, 32vh); display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: var(--space-lg); }
+.empty { display: flex; justify-content: center; min-height: 248px; }
 .empty button { width: calc((100% - 3 * var(--space-lg)) / 4); min-width: 150px; }
 button { cursor: pointer; background: var(--surface-elevated); color: inherit; font: inherit; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 6px 10px; }
 button:disabled { opacity: .55; cursor: default; }
