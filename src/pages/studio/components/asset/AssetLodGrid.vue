@@ -22,17 +22,7 @@ const { t, n } = useI18n();
 const toast = useToast();
 const busy = ref(false);
 const selected = ref(0);
-const tabs = ["main", "annex"] as const;
-const page = ref<(typeof tabs)[number]>("main");
-const placements = ["nearby", "adjacent", "fixed"] as const;
 const creating = ref(false);
-function moveTab(event: KeyboardEvent) {
-  if (busy.value || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-  event.preventDefault();
-  const index = event.key === "Home" ? 0 : event.key === "End" ? 1 : Number(page.value === "main");
-  page.value = tabs[index];
-  (event.currentTarget as HTMLElement).querySelectorAll("button")[index].focus();
-}
 watch(() => props.paths.length, () => { creating.value = false; });
 const model = shallowRef<LotModelPayload>();
 const count = computed(() => props.primary ? 1 + props.paths.length : 0);
@@ -151,15 +141,15 @@ async function remove() {
     </div>
   </div>
   <div v-else class="overview" :aria-busy="busy">
-    <nav role="tablist" :aria-label="t('studio.lod.overview')" @keydown="moveTab">
-      <button
-v-for="tab in tabs" :id="'lod-tab-' + tab" :key="tab" role="tab"
-        :aria-selected="page === tab" :aria-controls="'lod-panel-' + tab"
-        :tabindex="page === tab ? 0 : -1" :disabled="busy" @click="page = tab">
-        {{ t("studio.lod." + tab) }}
+    <nav role="tablist" :aria-label="t('studio.lod.overview')">
+      <button id="lod-tab-main" role="tab" aria-selected="true" aria-controls="lod-panel-main">
+        {{ t("studio.lod.main") }}
+      </button>
+      <button id="lod-tab-annex" role="tab" aria-selected="false" disabled :title="t('studio.lod.later')">
+        {{ t("studio.lod.annex") }} · {{ t("studio.lod.later") }}
       </button>
     </nav>
-    <section v-show="page === 'main'" id="lod-panel-main" role="tabpanel" aria-labelledby="lod-tab-main">
+    <section id="lod-panel-main" role="tabpanel" aria-labelledby="lod-tab-main">
       <h2>{{ t("studio.lod.levels") }} <small>{{ count }} / 4</small></h2>
       <div class="row" :class="{ empty: !count }">
         <button
@@ -196,22 +186,6 @@ v-for="tab in tabs" :id="'lod-tab-' + tab" :key="tab" role="tab"
       </div>
       <p v-if="count && !canAdd">{{ t("studio.lod.requiresLotm") }}</p>
     </section>
-    <section v-show="page === 'annex'" id="lod-panel-annex" role="tabpanel" aria-labelledby="lod-tab-annex">
-      <h2>{{ t("studio.lod.createAnnex") }} <small>{{ t("studio.lod.later") }}</small></h2>
-      <div class="row annexes">
-        <article v-for="mode in placements" :key="mode" class="card">
-          <svg viewBox="0 0 180 92" aria-hidden="true">
-            <rect v-if="mode === 'nearby'" x="14" y="7" width="152" height="78" rx="26" class="range" />
-            <rect x="48" y="26" width="46" height="40" rx="3" class="host" />
-            <rect v-if="mode === 'nearby'" x="119" y="16" width="23" height="23" rx="3" />
-            <g v-if="mode === 'adjacent'"><rect x="95" y="26" width="25" height="40" /><rect x="121" y="26" width="25" height="40" /></g>
-            <g v-if="mode === 'fixed'"><path d="M94 46H150" /><circle v-for="x in [112,144]" :key="x" :cx="x" cy="46" r="8" /></g>
-          </svg>
-          <strong>{{ t("studio.lod." + mode) }}</strong>
-          <span>{{ t("studio.lod." + mode + "Hint") }}</span>
-        </article>
-      </div>
-    </section>
   </div>
 </template>
 
@@ -224,11 +198,7 @@ nav button, .cancel { background: transparent; border: 0; color: var(--muted-for
 nav button { border-radius: 0; border-bottom: 2px solid transparent; padding: 14px 4px; }
 nav button[aria-selected=true] { color: var(--primary); border-bottom-color: currentColor; }
 .choices { justify-content: center; text-align: center; border: 1px solid var(--primary); border-radius: var(--radius-md); }
-.row.annexes { grid-template-columns: repeat(3,minmax(0,1fr)); }
-article { border-radius: var(--radius-md); border: 1px solid var(--border); }
-svg { width: 100%; max-height: 165px; stroke: var(--primary); fill: var(--primary); }
-.host { fill: var(--muted-foreground); stroke: none; }
-.range { stroke-dasharray: 4 3; fill-opacity: .08; }
+nav button:disabled { cursor: not-allowed; opacity: .65; }
 @media(max-width: 800px) { .overview .row { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 h2, p { margin: 0; font-size: var(--text-body); }
 small, span, p { font-size: var(--text-caption); color: var(--muted-foreground); font-weight: 400; }

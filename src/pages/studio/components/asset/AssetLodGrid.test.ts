@@ -33,13 +33,14 @@ function grid(paths: string[], first: LotModelPayload | null = primary) {
   });
 }
 
-it("starts at LOD1 and switches between localized model and extension grids", async () => {
+it("starts at LOD1 and locks extensions for pointer and keyboard input", async () => {
   const view = grid([], null);
   expect(view.get(".empty button").text()).toContain("创建 LOD1");
+  expect(view.get("#lod-tab-annex").attributes("disabled")).toBeDefined();
   await view.get("#lod-tab-annex").trigger("click");
-  expect(view.get("#lod-panel-main").attributes("style")).toContain("display: none");
-  expect(view.findAll(".annexes article")).toHaveLength(3);
-  await view.get("#lod-tab-annex").trigger("keydown", { key: "ArrowLeft" });
+  await view.get("#lod-tab-main").trigger("keydown", { key: "ArrowRight" });
+  await view.get("#lod-tab-main").trigger("keydown", { key: "End" });
+  expect(view.find("#lod-panel-annex").exists()).toBe(false);
   expect(view.get("#lod-tab-main").attributes("aria-selected")).toBe("true");
   await view.get(".empty button").trigger("click");
   expect(view.emitted("edit")).toHaveLength(1);

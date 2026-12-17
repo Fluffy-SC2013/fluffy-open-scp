@@ -38,7 +38,6 @@ import { useUnitClipboard } from "./clipboard/useUnitClipboard";
 import AssetComponentLibrary from "./AssetComponentLibrary.vue";
 import AssetLotPanel from "./AssetLotPanel.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
-import AssetBlueprintCanvas from "./AssetBlueprintCanvas.vue";
 import {
   useWorkbenchAsset,
   type LotPresetRef,
@@ -783,18 +782,6 @@ async function exportMesh(mode: "white" | "textured") {
   }
 }
 
-// ---- 蓝图画布数据 ----
-const unitCounts = computed(() => {
-  const grouping = ui.value?.grouping;
-  return {
-    lights: grouping?.lights.length ?? 0,
-    props: grouping?.props.length ?? 0,
-    effects: grouping?.effects.length ?? 0,
-    spawners: grouping?.spawners.length ?? 0,
-    paths: grouping?.pathPoints.length ?? 0,
-  };
-});
-
 const modelSelectable = computed(() => viewportBindings.value?.modelSelectable === true);
 const modelSelected = computed(() => modelSelectable.value && ui.value?.selectedId.value === "model");
 
@@ -1167,7 +1154,7 @@ function templateOf(resourceId: number) {
       </div>
     </header>
 
-    <SceneWorkbenchLayout :hide-lower="variantProject">
+    <SceneWorkbenchLayout hide-lower>
       <template #files>
         <div class="maw-scroll-pane maw-tree-pane">
           <AssetSourceTree
@@ -1269,24 +1256,6 @@ function templateOf(resourceId: number) {
                 </div>
               </div>
             </div>
-      </template>
-      <template v-if="!variantProject" #lower>
-            <AssetBlueprintCanvas
-              :source-kind="asset.sourceKind.value"
-              :source-label="asset.sourceLabel.value"
-              :unit-counts="unitCounts"
-              :lot-size="ui?.lotSize ?? null"
-              :project="props.project"
-              :project-root="asset.projectRoot.value"
-              :menu="asset.menu"
-              :logic="asset.draftLogic.value"
-              :saved-dirty="asset.savedDirty.value"
-              :document-saved="Boolean(asset.schemaDocument.value)"
-              @update:menu="asset.setMenuBinding($event)"
-              @update:logic="asset.setLogicGraph($event)"
-              @import-model="treeRef?.refresh()"
-              @open-tgi="tgiSheetOpen = true"
-            />
       </template>
       <template #library>
             <div class="maw-right-panel maw-scroll-pane">
