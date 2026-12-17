@@ -82,3 +82,21 @@ it("leaves space along the edge for lawn and plaza layouts", () => {
     expect(planGround({ ...site, seed: 5 }).labels.some((v,i) => v !== labels[i])).toBe(true);
   }
 });
+
+it("draws centered rings, crossed pairs and grids in physical metres", () => {
+  const make = (pattern: "rings" | "hash" | "grid", line = 0.4, spacing = 4) =>
+    planGround({ ...lot, preset: "plaza", plaza: { pattern, spacing, line, inset: 0.5 } }).labels;
+  const rings = make("rings"), cross = make("hash"), grid = make("grid");
+  const at = (x: number, y: number) => y*200+x;
+  expect(rings[at(46,80)]).toBe(2);
+  expect(rings[at(100,80)]).toBe(1);
+  expect(cross[at(80,80)]).toBe(2);
+  expect(cross[at(100,60)]).toBe(2);
+  expect(cross[at(100,80)]).toBe(1);
+  expect(grid[at(100,80)]).toBe(2);
+  expect(grid[at(60,65)]).toBe(2);
+  expect(make("grid",0.4,6)[at(60,65)]).toBe(1);
+  expect(make("grid",1)[at(64,65)]).toBe(2);
+  expect(grid[at(64,65)]).toBe(1);
+  expect(make("hash")[at(3,33)]).toBe(2);
+});

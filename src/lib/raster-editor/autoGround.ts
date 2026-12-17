@@ -2,7 +2,9 @@ import type { Rect } from "./document";
 
 export type GroundPreset = "parking" | "green" | "plaza";
 export type Direction = "auto" | "horizontal" | "vertical";
+export type PlazaPattern = "rings" | "hash" | "grid";
 export interface GroundInput {
+  plaza?: { pattern: PlazaPattern; spacing: number; line: number; inset: number };
   width: number;
   height: number;
   size: readonly [number, number];
@@ -109,6 +111,22 @@ export function planGround(input: GroundInput) {
       // Shorten along the long edge, keeping the width of narrow planting strips.
       const span = Math.round(along * coverage);
       const offset = Math.floor(random() * (along - span + 1));
+      const pitch = Math.max(0.5, Number(input.plaza?.spacing ?? 6));
+      const thickness = Math.max(1/u, 1/v, Math.min(pitch/2, Number(input.plaza?.line ?? 0.25)));
+      const inset = Math.max(0, Number(input.plaza?.inset ?? 0.45));
+      const halfX = span / (2*u), halfY = across / (2*v);
+      const arm = Math.min(pitch/2, Math.max(0, Math.min(halfX, halfY) - inset - thickness) * 0.75);
+      const gridDistance = (d: number) => Math.abs(d - Math.round(d / pitch) * pitch);
+      function plazaLine(a: number, b: number) {
+        const dx = Math.abs((a+0.5)/u - halfX), dy = Math.abs((b+0.5)/v - halfY);
+        const distance = Math.min(halfX-dx, halfY-dy);
+        if (distance < inset) return true;
+        if (input.plaza?.pattern === "rings") return (distance-inset) % pitch < thickness;
+        const nearest = input.plaza?.pattern === "hash"
+          ? Math.min(Math.abs(dx-arm), Math.abs(dy-arm))
+          : Math.min(gridDistance(dx), gridDistance(dy));
+        return nearest <= thickness / 2;
+      }
       for (let b = 0; b < across; b++) {
         for (let a = 0; a < span; a++) {
           const i = index(a + offset, b);
@@ -116,8 +134,7 @@ export function planGround(input: GroundInput) {
           const edge = Math.min(a / u, (span - 1 - a) / u, b / v, (across - 1 - b) / v);
           const path = preset === "green"
             ? edge < 0.6 || (across / v >= 8 && Math.abs(b - across / 2) < 0.8 * v)
-            : edge < 0.45 || a % Math.max(1, Math.round(6 * u)) < 0.22 * u ||
-              b % Math.max(1, Math.round(6 * v)) < 0.22 * v;
+            : plazaLine(a, b);
           labels[i] = path ? 2 : 1;
           painted++;
         }
