@@ -303,7 +303,7 @@ fn import_blend(root: &Path, source: &Path, blend_atlas: Option<&Path>) -> Resul
 }
 
 // Older exports could flatten authored cutout faces into opaque walls.
-const BLEND_CACHE_VERSION: &str = "openscp.blender.2026-12-04.physical-room-relief";
+const BLEND_CACHE_VERSION: &str = "openscp.blender.2026-12-17.native-lights";
 
 fn blend_cache_key(source: &Path) -> Result<String, String> {
     let bytes = fs::read(source).map_err(|error| error.to_string())?;
@@ -580,6 +580,33 @@ mod native_import_tests {
 #[cfg(test)]
 mod full_scene_acceptance {
     use super::*;
+    #[test]
+    #[ignore = "requires Blender, staged atlas and OPENSCP_TEST_BLEND pointing to Oracle v006 site"]
+    fn oracle_native_lights() {
+        let root = std::env::temp_dir().join(format!("oracle-lights-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let atlas = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/blend-atlas");
+        let payload = json!({"path": std::env::var("OPENSCP_TEST_BLEND").unwrap()});
+        let result = import(&root, &payload, Some(&atlas)).unwrap();
+        assert_eq!(result["sceneError"], Value::Null);
+        let scene = &result["scene"]["document"];
+        assert_eq!(scene["errors"], json!([]));
+        let units = scene["units"].as_array().unwrap();
+        assert_eq!(units.len(), 14);
+        for (kind, count) in [("Line", 10), ("Spot", 4)] {
+            assert_eq!(units.iter().filter(|u| u["lightType"] == kind).count(), count);
+        }
+        assert!(units.iter().all(|u| u["cullDistance"] == "Max"));
+        assert_eq!(scene["lot"]["meta"]["format"], "openscp.lot-ground");
+        assert_eq!(scene["lot"]["meta"]["width"], 512);
+        let bytes = fs::read(root.join(result["asset"].as_str().unwrap())).unwrap();
+        crate::asset_build_m1::lotm::parse(&bytes).unwrap();
+        let cached = import(&root, &payload, Some(&atlas)).unwrap();
+        assert_eq!(cached["cache"], "hit");
+        assert_eq!(cached["scene"]["asset"], result["scene"]["asset"]);
+        println!("Oracle scene: {}", root.display());
+    }
+
     #[test]
     #[ignore = "requires Blender and user acceptance blend"]
     fn full_elements_blend_scene() {

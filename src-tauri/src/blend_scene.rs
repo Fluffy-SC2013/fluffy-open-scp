@@ -114,10 +114,14 @@ pub fn adapt(raw: &Value, origin: [f64; 3], unit: f64) -> Result<Value, String> 
                         y[2] / scale,
                     ]);
                     item["transform"] = json!({"matrix":m});
-                    item["lightType"] = json!(if row["lightType"] == "SPOT" {
-                        "Spot"
-                    } else {
-                        "Point"
+                    // Native line lights use a POINT datablock. Both lines and
+                    // spots follow Blender -Z, mapped to local +Y above.
+                    item["lightType"] = json!(match settings["kind"].as_u64() {
+                        Some(0) => "Point",
+                        Some(1) => "Spot",
+                        Some(2) => "Line",
+                        _ if row["lightType"] == "SPOT" => "Spot",
+                        _ => "Point",
                     });
                     item["color"] = settings
                         .get("color")
@@ -133,7 +137,10 @@ pub fn adapt(raw: &Value, origin: [f64; 3], unit: f64) -> Result<Value, String> 
                     item["diffuse"] = json!(number(settings, "intensity", 1.));
                     item["specular"] = json!(number(settings, "specular", 0.5));
                     item["debugName"] = row["name"].clone();
-                    item["cullDistance"] = json!("Far");
+                    item["cullDistance"] = json!(match row["props"]["ny_cull_distance"].as_str() {
+                        Some(tier @ ("Near" | "Mid" | "Far" | "Max")) => tier,
+                        _ => "Far",
+                    });
                     item["isVolumetric"] = json!(false);
                 }
                 "prop" => {
@@ -350,6 +357,35 @@ fn ground(row: &Value, m: &[f64], unit: f64) -> Result<Value, String> {
 mod tests {
     use super::*;
     #[test]
+    fn native_lights_override_datablock_and_preserve_parameters() {
+        for (kind, lamp, expected, tier) in [
+            (0, "SPOT", "Point", "Near"),
+            (1, "POINT", "Spot", "Mid"),
+            (2, "POINT", "Line", "Far"),
+            (2, "POINT", "Line", "Max"),
+        ] {
+            let raw = json!({"objects":[{
+                "kind":"light", "lightType":lamp, "props":{"ny_cull_distance":tier},
+                "matrix":[0,0,-2,0, 0,2,0,0, 2,0,0,0, 0,0,0,1],
+                "settings":{"kind":kind,"color":[0.2,0.4,0.6],"length":7,
+                    "radius":5,"inner_radius":1,"intensity":2.5,"specular":0.75}
+            }]});
+            let scene = adapt(&raw, [0.; 3], 3.).unwrap();
+            let light = &scene["units"][0];
+            assert_eq!(light["lightType"], expected);
+            assert_eq!(light["cullDistance"], tier);
+            let matrix = light["transform"]["matrix"].as_array().unwrap();
+            assert_eq!(&matrix[3..6], &[json!(1.), json!(0.), json!(0.)]);
+            assert_eq!(light["length"], 42.);
+            assert_eq!(light["outerRadius"], 30.);
+            assert_eq!(light["innerRadius"], 6.);
+            assert_eq!(light["color"], json!([0.2, 0.4, 0.6]));
+            assert_eq!(light["diffuse"], 2.5);
+            assert_eq!(light["specular"], 0.75);
+        }
+    }
+
+    #[test]
     fn broken_attachment_does_not_drop_valid_siblings() {
         let matrix = json!([1, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30, 0, 0, 0, 1]);
         let result=adapt(&json!({"objects":[
@@ -359,6 +395,8 @@ mod tests {
         assert_eq!(result["errors"].as_array().unwrap().len(), 1);
         assert_eq!(result["units"].as_array().unwrap().len(), 1);
         assert_eq!(result["units"][0]["transform"]["matrix"][9], 16.);
+        assert_eq!(result["units"][0]["lightType"], "Spot");
+        assert_eq!(result["units"][0]["cullDistance"], "Far");
         assert_eq!(result["units"][0]["outerRadius"], 40.);
         assert_eq!(result["units"][0]["specular"], 0.25);
     }

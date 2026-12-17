@@ -23,7 +23,7 @@ def main():
     scene = bpy.context.scene
     result = {'objects': [], 'errors': []}
     for obj in bpy.context.view_layer.objects:
-        if not obj.visible_get():
+        if obj.get('ny_line_preview') or not obj.visible_get():
             continue
         kind = ('light' if obj.get('ny_native_light') else
                 'effect' if obj.get('ny_native_effect') else
