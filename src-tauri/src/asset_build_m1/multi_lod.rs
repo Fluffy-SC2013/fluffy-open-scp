@@ -47,12 +47,14 @@ pub(super) fn compile(ctx: &mut BuildContext, rotation: u32) -> Result<Vec<Value
         let mut lower = || -> Result<Value, String> {
             let bytes = std::fs::read(project_file(&ctx.root, path)?).map_err(|e| e.to_string())?;
             let doc = lotm::parse(&bytes)?;
+            let previous_count = ctx.resources.len();
             let (rw4, slots) = package::compile_building_lod(
                 &doc,
                 rotation,
                 scene.model_transform,
                 ctx.plan.intermediate.scene.night_emission_policy.as_deref(),
                 &mut ctx.resources,
+                true,
             )?;
             materials::validate_model_resource_closure(&rw4, &ctx.resources)?;
             let slot_hashes = slots.map(|id| package::digest(&ctx.resources[&id]));
@@ -72,8 +74,8 @@ pub(super) fn compile(ctx: &mut BuildContext, rotation: u32) -> Result<Vec<Value
                 &fingerprint,
                 ctx.material_change_declared,
             )?;
+            ctx.material_resource_count += ctx.resources.len() - previous_count;
             ctx.resources.insert(ids[i + 1], rw4);
-            ctx.material_resource_count += 6;
             Ok(json!({"level":level,"path":path,"gate":verdict.label(),"fingerprint":fingerprint}))
         };
         reports.push(lower().map_err(|e| format!("LOD{level} ({path}): {e}"))?);

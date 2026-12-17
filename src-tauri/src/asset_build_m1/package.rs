@@ -520,7 +520,7 @@ pub(crate) fn insert_scene_model(
         let effective_shape = route.name;
         if effective_shape == "building40" {
             let (rw4, _) = compile_building_lod(
-                &doc, rotation_degrees, transform, night_emission_policy, resources,
+                &doc, rotation_degrees, transform, night_emission_policy, resources, false,
             )?;
             let model_ids = insert_compiled_model(resources, &rw4);
             materials::validate_model_resource_closure(&rw4, resources)
@@ -1433,6 +1433,7 @@ pub(super) fn compile_building_lod(
     transform: Option<[f32; 12]>,
     night_emission_policy: Option<&str>,
     resources: &mut BuildResources,
+    reuse_lod_slots: bool,
 ) -> Result<(Vec<u8>, [ResourceId; 6]), String> {
     let author_model = super::author_building40::compile_model_with_transform(
         doc,
@@ -1461,6 +1462,17 @@ pub(super) fn compile_building_lod(
         } else {
             materials::raster_type()
         };
+        // Only reuse a resource already emitted by this build. A donor
+        // match alone would leave a delta package without its texture.
+        if reuse_lod_slots {
+            if let Some(id) = resources.touched.iter()
+                .filter(|id| id.type_id == type_id && id.group == 0)
+                .filter(|id| resources.get(id) == Some(payload))
+                .min_by_key(|id| id.instance)
+            {
+                return *id;
+            }
+        }
         let instance = alloc_free_instance(resources, type_id, payload);
         let id = ResourceId {
             type_id,

@@ -3861,6 +3861,11 @@ fn multi_lod_writes_authored_meshes_and_repeats_last_level() {
             payloads.push(bytes);
         }
     }
+    // Identical material tables must not emit another atlas per level.
+    save(&["model.lotm", "model.lotm", "model.lotm"]);
+    let shared = build_from_schema(&root, &schema).unwrap();
+    assert_eq!(shared.scene.material_resources, 6);
+    save(&paths);
     fs::write(root.join(paths[2]), b"broken").unwrap();
     assert!(format!("{:?}", build_from_schema(&root, &schema).err()).contains("LOD4"));
     save(&["two.lotm", ""]);
