@@ -11,13 +11,12 @@ Record a reproducible failed approach with `ctx deadend`; do not save routine ch
 Use `ctx import` to preview existing agent memories, and `ctx import --apply` to store candidates.
 <!-- fluffy-context:end -->
 
-## 工作分支（用户约定，2026-12-06）
+## 工作分支（用户约定，2026-12-19）
 
-每次开始工作先核对 `git branch --show-current`，按任务切到正确分支后再修改：
-- 应用、编辑器、构建与渲染等默认主开发任务：`dev/rendering-optimisation`。
-- SDK 开发与发布：`dev/native-sdk`，不在此分支开发应用界面。
-- 网站维护：`dev/website`，不承载 SDK 或桌面应用任务。
-不要用当前碰巧检出的分支代替任务所属分支。有未提交改动时保留改动，使用基于正确分支的隔离工作树；不覆盖其他任务。
+每次工作先核对 `git branch --show-current`。
+- `dev/rendering-optimisation`（rendering）就是本项目的 dev 分支。除 SDK 外，所有开发（含网站、应用、编辑器、构建、渲染、文档和测试）只在此分支进行。
+- 仅 SDK 开发与发布使用 `dev/native-sdk`。
+- 不自动新建分支或隔离工作树。保留已有未提交改动，只提交本次任务涉及的改动，不覆盖其他任务。
 
 ## 测试与草稿的唯一路径（user directive, 2026-12-02，死命令）
 
