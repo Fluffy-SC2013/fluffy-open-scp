@@ -178,6 +178,9 @@ pub(crate) fn apply(ctx: &mut BuildContext) -> Result<serde_json::Value, String>
     }
     let source_game = sources::read(&packages, sources::GAME_JS)?;
     super::validate_stock_bindings(&source_game)?;
+    if !ctx.annexes.is_empty() {
+        super::super::annex::validate_bindings(&source_game)?;
+    }
     let tower_operations = super::tower_operations::selected(&panel.config);
     if ctx
         .resources
@@ -241,11 +244,7 @@ pub(crate) fn apply(ctx: &mut BuildContext) -> Result<serde_json::Value, String>
         &mut asset,
         0x0CD4_E49C,
         PropType::UInt32,
-        if panel.config.power {
-            vec![Value::UInt32(hash("kOnOffToggle"))]
-        } else {
-            vec![]
-        },
+        super::super::annex::controls(panel.config.power, !ctx.annexes.is_empty()),
     );
     // Suppress the separate native header counter; authored population is a slot.
     set_scalar(

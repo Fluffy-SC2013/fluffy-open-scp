@@ -440,7 +440,7 @@ pub(super) fn authored_ground_snapshot(
 /// The editor samples at texel centers before emitting a power-of-two
 /// raster (SC5 Asset Editor lot_native.py::native_spec and raster_bytes).
 /// A workbench drawing uses meters per pixel, so its input grid can be odd.
-fn normalize_authored_ground_mask(width: u32, height: u32, rgba: &[u8]) -> image::RgbaImage {
+pub(super) fn normalize_authored_ground_mask(width: u32, height: u32, rgba: &[u8]) -> image::RgbaImage {
     let out_width = width.next_power_of_two().clamp(16, 2048);
     let out_height = height.next_power_of_two().clamp(16, 2048);
     let source = rgba.as_chunks::<4>().0;

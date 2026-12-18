@@ -3911,11 +3911,14 @@ fn annex_saved_project_readback() {
             assert_eq!(Some(id.instance), built.menu_instance);
             assert_eq!(id.type_id, super::menu::PROPERTY_TYPE);
             let mut written = PropertyFile::parse(after).unwrap();
-            // Only the private submenu, individual limits and side receivers may be added.
+            // Only the edit button, private submenu, individual limits and side receivers may be added.
             if id.group == super::menu::UNIT_GROUP {
                 written.values.retain(|p| !matches!(p.hash, 0x0AFE_27CA | 0x0CC8_BE51..=0x0CC8_BE60));
             } else {
                 assert_eq!(id.group, super::menu::lot_group());
+                let buttons = written.values.iter_mut().find(|p| p.hash == 0x0CD4_E49C).unwrap();
+                let sc_properties::Kind::Array(items) = &mut buttons.kind else {panic!()};
+                assert_eq!(items.pop(), Some(sc_properties::Value::UInt32(0x72F3_2F90)));
                 written.values.retain(|p| !matches!(p.hash, 0x0A14_EDB6 | 0x0A14_EDB7));
             }
             assert_eq!(written.values, PropertyFile::parse(bytes).unwrap().values, "{id}");

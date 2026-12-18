@@ -641,3 +641,33 @@ mod full_scene_acceptance {
         println!("ACCEPTANCE {} lights=31 props=8 effects=1 lot=1 cache=hit",root.display());
     }
 }
+
+#[cfg(test)]
+#[test]
+fn annex_import_set() {
+    let Some(directory) = std::env::var_os("OPENSCP_ANNEX_BLEND_DIR") else { return };
+    let root = PathBuf::from(std::env::var_os("OPENSCP_ANNEX_IMPORT_ROOT").unwrap());
+    fs::create_dir_all(&root).unwrap();
+    let atlas = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/blend-atlas");
+    let mut paths = Vec::new();
+    for item in fs::read_dir(directory).unwrap() {
+        let source = item.unwrap().path();
+        if source.extension().is_some_and(|s| s.eq_ignore_ascii_case("blend")) {
+            paths.push(source);
+        }
+    }
+    paths.sort();
+    assert!(!paths.is_empty());
+    let mut catalog = serde_json::Map::new();
+    for source in paths {
+        let name = source.file_stem().unwrap().to_str().unwrap();
+        let result = import(&root, &json!({"path": source}), Some(&atlas)).unwrap();
+        assert_eq!(result["sceneError"], Value::Null, "{name}");
+        assert_eq!(result["scene"]["document"]["errors"], json!([]), "{name}");
+        let bytes = fs::read(root.join(result["asset"].as_str().unwrap())).unwrap();
+        crate::asset_build_m1::lotm::parse(&bytes).unwrap();
+        println!("{} {} {}", name, result["asset"], result["scene"]["asset"]);
+        catalog.insert(name.to_owned(), json!({"model": result["asset"], "scene":result["scene"]["asset"]}));
+        fs::write(root.join("imported.json"), serde_json::to_vec_pretty(&catalog).unwrap()).unwrap();
+    }
+}

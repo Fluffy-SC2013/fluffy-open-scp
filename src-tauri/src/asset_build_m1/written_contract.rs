@@ -321,7 +321,7 @@ fn validate_scene(
     Ok(report)
 }
 
-fn validate_ground(
+pub(super) fn validate_ground(
     resources: &Resources,
     lot: &PropertyFile,
     document: &SceneDocument,

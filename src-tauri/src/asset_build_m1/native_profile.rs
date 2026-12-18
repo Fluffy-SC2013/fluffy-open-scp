@@ -829,7 +829,7 @@ struct LightRow {
 }
 
 /// `light_contract.compile_fields` driven by the workbench light units.
-fn compile_light_fields(
+pub(super) fn compile_light_fields(
     scene: Option<&SceneDocument>,
     degrees: u32,
 ) -> Result<Vec<Property>, String> {

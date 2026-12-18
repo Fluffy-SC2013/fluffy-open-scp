@@ -41,6 +41,10 @@ pub(super) struct Annex {
     slot: usize,
     name: String,
     model: String,
+    #[serde(default)]
+    scene: Option<String>,
+    #[serde(skip)]
+    scene_digest: Option<String>,
     radius: f32,
     limit: u32,
     #[serde(default)]
@@ -53,6 +57,7 @@ pub(super) struct Built {
     category: u32,
     pub(super) roots: Vec<ResourceId>,
     pub(super) rasters: HashSet<ResourceId>,
+    authored: Option<(SceneDocument, Resources, ResourceId)>,
     models: LodModelIds,
     slots: [ResourceId; 6],
 }
@@ -72,6 +77,12 @@ pub(super) fn parse(doc: &Json) -> Result<Vec<Annex>, String> {
             || r.name.trim().is_empty()
             || !names.insert(r.name.trim())
             || !r.model.to_ascii_lowercase().ends_with(".lotm")
+            || r.scene.as_ref().is_some_and(|s| {
+                !s.starts_with("assets/scenes/")
+                    || !s.ends_with(".json")
+                    || s.contains([':', '\\'])
+                    || s.split('/').any(|p| matches!(p, "" | "." | ".."))
+            })
             || r.model.contains(':')
             || r.model
                 .split(['/', '\\'])
@@ -97,8 +108,15 @@ pub(super) fn fingerprint(ctx: &mut BuildContext) -> Result<(), String> {
             let data = std::fs::read(project_file(&ctx.root, &row.model)?)
                 .map_err(|e| format!("ANNEX {}: {e}", row.name))?;
             row.digest = package::digest(&data);
+            if let Some(path) = &row.scene {
+                let bytes =
+                    std::fs::read(project_file(&ctx.root, path)?).map_err(|e| e.to_string())?;
+                let digest = package::digest(&bytes);
+                ctx.source_hash.push_str(&format!(":scene:{digest}"));
+                row.scene_digest = Some(digest);
+            }
             ctx.source_hash
-                .push_str(&format!(":annex-v1:{}:{}", row.slot, row.digest));
+                .push_str(&format!(":annex-v2:{}:{}", row.slot, row.digest));
         }
     }
     Ok(())
@@ -233,8 +251,12 @@ pub(super) fn compile(ctx: &mut BuildContext) -> Result<(), String> {
             return Err("ANNEX host already has side sockets".into());
         }
         sockets(&mut lot, RECEIVE, &patterns);
-        ctx.resources.insert(id(lot_group(), host), encode(&lot)?);
     }
+    let mut buttons = arrays(&lot, POPUP)?.to_vec();
+    buttons.retain(|v| v != &edit_button());
+    buttons.push(edit_button());
+    set_array(&mut lot, POPUP, PropType::UInt32, buttons);
+    ctx.resources.insert(id(lot_group(), host), encode(&lot)?);
     ctx.resources.insert(id(UNIT_GROUP, host), encode(&unit)?);
     Ok(())
 }
@@ -282,7 +304,7 @@ fn build_one(
     if size.iter().any(|v| !v.is_finite() || *v > 4096.) {
         return Err("invalid module footprint".into());
     }
-    let scene = SceneDocument {
+    let mut scene = SceneDocument {
         lot_size: Some(size),
         lot_offset: Some([0., 0.]),
         ..Default::default()
@@ -302,11 +324,24 @@ fn build_one(
     spec.unit_donor = Some("generic-park".into());
     spec.menu_skeleton = Some("generic".into());
     spec.tree_decoration = false;
-    let (mask, bytes) = synthetic_lot_mask(
-        &ctx.resources,
-        instance,
-        size.map(|v| (v as u32).clamp(16, 2048).next_power_of_two() as f32),
-    )?;
+    let (mask, bytes) = if row.scene.is_some() {
+        let (parsed, raster) = import_scene(ctx, row)?;
+        scene = parsed;
+        (
+            ResourceId {
+                type_id: materials::raster_type(),
+                group: 0,
+                instance,
+            },
+            raster,
+        )
+    } else {
+        synthetic_lot_mask(
+            &ctx.resources,
+            instance,
+            size.map(|v| (v as u32).clamp(16, 2048).next_power_of_two() as f32),
+        )?
+    };
     let ground = id(0, instance);
     let snapshot = Resources::from([
         (ground, synthesized_ground_exemplar(&scene, mask)?),
@@ -338,6 +373,8 @@ fn build_one(
             let mut file = PropertyFile::parse(&bytes).map_err(|e| e.to_string())?;
             match rid.group {
                 MENU_GROUP => {
+                    file.values
+                        .retain(|p| !matches!(p.hash, 0x0EB1FC05 | 0x0EB1FC22));
                     set_scalar(&mut file, 0x09E683AC, PropType::Bool, Value::Bool(true));
                     set_scalar(&mut file, 0x0D92BEC2, PropType::Bool, Value::Bool(false));
                     if !locked {
@@ -348,11 +385,23 @@ fn build_one(
                 }
                 UNIT_GROUP => {
                     file.values
-                        .retain(|p| !matches!(p.hash, CATEGORY | 0x0E51C90F | 0x0EC5D62E));
+                        .retain(|p| matches!(p.hash, 0x08E17ED7 | 0x09FB78CB | 0x0A0209A2));
+                    set_scalar(&mut file, HASH_PARENT, PropType::Key, module_parent());
                     set_scalar(&mut file, QUOTA, PropType::Key, key(MODULE_BINS[row.slot]));
                 }
                 g if g == lot_group() => {
+                    set_array(&mut file, POPUP, PropType::UInt32, controls(true, false));
+                    for h in [0x0CABB2FC, 0x0CAFBDC3] {
+                        set_array(
+                            &mut file,
+                            h,
+                            PropType::UInt32,
+                            vec![Value::UInt32(0x5EB0017E)],
+                        );
+                    }
                     for (h, v) in [
+                        (0x09B8AD1B, true),
+                        (0x0F169C46, true),
                         (MODULE, true),
                         (0x0C8EE89B, true),
                         (0x0C899F26, !locked),
@@ -395,6 +444,7 @@ fn build_one(
         instance,
         category,
         roots,
+        authored: row.scene.as_ref().map(|_| (scene, snapshot, ground)),
         rasters,
         models,
         slots,
@@ -430,6 +480,19 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
     let Some(Value::Key(category)) = parent.get(CATEGORY).and_then(|p| p.scalar()) else {
         return Err("ANNEX missing submenu".into());
     };
+    super::behavior_container::verify_toggle(&parent)?;
+    expect(&lot, MODULE, Value::Bool(false))?;
+    expect(&lot, 0x0CA52005, Value::Bool(true))?;
+    let buttons = arrays(&lot, POPUP)?;
+    if buttons.iter().filter(|v| **v == edit_button()).count() != 1
+        || ctx
+            .plan
+            .panel
+            .as_ref()
+            .is_some_and(|p| buttons != controls(p.config.power, true))
+    {
+        return Err("ANNEX missing or duplicate native host controls".into());
+    }
     let rows = &ctx.scene_document.as_ref().ok_or("ANNEX no scene")?.annexes;
     if rows.len() != ctx.annexes.len() {
         return Err("ANNEX incomplete".into());
@@ -455,6 +518,27 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
         let menu = read(pool, id(MENU_GROUP, i))?;
         let unit = read(pool, id(UNIT_GROUP, i))?;
         let asset = read(pool, id(lot_group(), i))?;
+        expect(&unit, HASH_PARENT, module_parent())?;
+        super::behavior_container::verify_toggle(&unit)?;
+        for flag in [0x0CA52005, 0x0AD90138, 0x09B8AD1B, 0x0F169C46] {
+            expect(&asset, flag, Value::Bool(true))?;
+        }
+        for field in [0x0CABB2FC, 0x0CAFBDC3] {
+            if arrays(&asset, field)? != [Value::UInt32(0x5EB0017E)] {
+                return Err("ANNEX invalid module query".into());
+            }
+        }
+        if arrays(&asset, POPUP)? != controls(true, false) {
+            return Err("ANNEX invalid module controls".into());
+        }
+        if let Some((scene, snapshot, ground)) = &b.authored {
+            written_contract::validate_ground(pool, &asset, scene, Some((snapshot, *ground)), 0)?;
+            for p in native_profile::compile_light_fields(Some(scene), 0)? {
+                if asset.get(p.hash).map(|v| &v.kind) != Some(&p.kind) {
+                    return Err(format!("ANNEX light mismatch {:08X}", p.hash));
+                }
+            }
+        }
         let graphics = pool
             .get(&id(GRAPHICS_UNIT_GROUP, i))
             .ok_or("ANNEX missing Graphics Unit")?;
@@ -538,16 +622,176 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
                 return Err(format!("ANNEX missing {slot}"));
             }
         }
-        report.push(json!({"instance":format!("{i:08X}"),"name":r.name,"slot":r.slot,"limit":r.limit,"radius":r.radius,"mode":r.mode,"modelSha256":r.digest,"models":models}));
+        report.push(json!({"lights":b.authored.as_ref().map(|(s,_,_)|s.units.len()),"sceneSha256":r.scene_digest,"instance":format!("{i:08X}"),"name":r.name,"slot":r.slot,"limit":r.limit,"radius":r.radius,"mode":r.mode,"modelSha256":r.digest,"models":models}));
     }
     Ok(
         json!({"host":format!("{host:08X}"),"category":format!("{:08X}",category.instance),"modules":report}),
     )
 }
 
+// Check the two callbacks in the source UI used by this build, without
+// embedding a second implementation in the shared panel runtime.
+pub(super) fn validate_bindings(js: &[u8]) -> Result<(), String> {
+    let js = std::str::from_utf8(js).map_err(|e| e.to_string())?;
+    for (item, tokens) in [
+        (
+            "kEditBuilding",
+            [
+                "kDataCanEditUnit",
+                "mIsEditorEnabled",
+                "editselectedbuilding",
+            ],
+        ),
+        (
+            "kOnOffToggle",
+            [
+                "kPropertySCUnitIsModule",
+                "runSelectedUnitAndAttachedPlayerRule",
+                "kRuleIDSCPlayerRuleToggleOnOff",
+            ],
+        ),
+    ] {
+        let body = js
+            .split_once(&format!("simcity.PopupItems.{item}="))
+            .and_then(|(_, rest)| rest.split("simcity.PopupItems.").next())
+            .unwrap_or_default();
+        for token in tokens {
+            if !body.contains(token) {
+                return Err(format!("ANNEX native popup {item} missing {token}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+const POPUP: u32 = 0x0CD4E49C;
+fn edit_button() -> Value {
+    Value::UInt32(super::panel::hash("kEditBuilding"))
+}
+pub(super) fn controls(power: bool, editable: bool) -> Vec<Value> {
+    let mut buttons = vec![];
+    if power {
+        buttons.push(Value::UInt32(super::panel::hash("kOnOffToggle")))
+    }
+    if editable {
+        buttons.push(edit_button())
+    }
+    buttons
+}
+// Native generic module -> toy -> common building. Keep the inherited
+// module service bundles instead of the standalone park simulation.
+fn module_parent() -> Value {
+    Value::Key(Key {
+        type_id: PROPERTY_TYPE,
+        group: UNIT_TEMPLATE_GROUP,
+        instance: 0xC34674D9,
+    })
+}
+
+fn import_scene(ctx: &BuildContext, row: &Annex) -> Result<(SceneDocument, Vec<u8>), String> {
+    use base64::Engine;
+    let bytes = std::fs::read(project_file(
+        &ctx.root,
+        row.scene.as_deref().ok_or("missing scene")?,
+    )?)
+    .map_err(|e| e.to_string())?;
+    if Some(package::digest(&bytes)) != row.scene_digest {
+        return Err("scene changed during build".into());
+    }
+    let raw: Json = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if raw["errors"].as_array().is_some_and(|v| !v.is_empty()) {
+        return Err(format!("scene import: {}", raw["errors"]));
+    }
+    let source = &raw["lot"];
+    let mut lot = source["meta"].clone();
+    let dimension = |k: &str| {
+        lot[k]
+            .as_u64()
+            .filter(|v| (1..=4096).contains(v))
+            .map(|v| v as u32)
+            .ok_or("invalid ground dimensions")
+    };
+    let (w, h) = (dimension("width")?, dimension("height")?);
+    let rgba = base64::engine::general_purpose::STANDARD
+        .decode(source["mask"].as_str().ok_or("missing mask")?)
+        .map_err(|e| e.to_string())?;
+    if rgba.len() != (w * h * 4) as usize {
+        return Err("wrong mask length".into());
+    }
+    let mask = super::stages::normalize_authored_ground_mask(w, h, &rgba);
+    let raster = materials::encode_rgba_raster(
+        mask.width(),
+        mask.height(),
+        mask.as_raw().as_chunks::<4>().0,
+    )?;
+    let integer = |n: &Json| {
+        n.as_f64()
+            .filter(|v| v.fract() == 0. && (0.0..=255.0).contains(v))
+            .map(|v| v as u8)
+            .ok_or("invalid ground value")
+    };
+    let slots = lot["slots"].clone();
+    for (i, c) in lot["colors"]
+        .as_array_mut()
+        .ok_or("missing colors")?
+        .iter_mut()
+        .enumerate()
+    {
+        let rgba = c
+            .as_array()
+            .ok_or("invalid color")?
+            .iter()
+            .map(integer)
+            .collect::<Result<Vec<_>, _>>()?;
+        *c = json!({"rgba":rgba,"authored":slots[i].as_bool().unwrap_or(true)});
+    }
+    lot["borderPatterns"] = json!(
+        lot["borderPatternIndices"]
+            .as_array()
+            .ok_or("missing borders")?
+            .iter()
+            .map(integer)
+            .collect::<Result<Vec<_>, _>>()?
+    );
+    lot["overlayBoxOffset"] = source["offset"].clone();
+    let mut units = raw["units"].clone();
+    for u in units.as_array_mut().ok_or("missing scene units")? {
+        if u["kind"] != "light" || !u["transform"].is_object() {
+            return Err("unsupported annex scene unit".into());
+        }
+        u["transform"]["flags"] = json!(15);
+    }
+    let scene = super::scene::parse_document(
+        &json!({"lot":lot,"units":units,"editor":{"workbench":{"lotStyle":{"authored":true}}}}),
+    )?;
+    if !scene
+        .lot_size
+        .is_some_and(|s| s.iter().all(|v| *v > 0. && *v <= 4096.))
+        || scene.units.len() != units.as_array().unwrap().len()
+    {
+        return Err("invalid annex footprint or incomplete lights".into());
+    }
+    Ok((scene, raster))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn annex_native_popup_and_toggle_contract() {
+        let power = Value::UInt32(0x5128F316);
+        let edit = Value::UInt32(0x72F32F90);
+        assert_eq!(controls(true, true), [power.clone(), edit.clone()]);
+        assert_eq!(controls(true, false), [power]);
+        assert_eq!(controls(false, true), [edit]);
+        assert!(controls(false, false).is_empty());
+        assert!(validate_bindings(b"simcity.PopupItems.kEditBuilding={}").is_err());
+        let mut unit = PropertyFile::default();
+        set_array(&mut unit, 0x0A0209A2, PropType::Key, vec![key(0x44F5CF6C)]);
+        super::super::behavior_container::verify_toggle(&unit).unwrap();
+        set_array(&mut unit, 0x0A0209B2, PropType::Key, vec![key(0x44F5CF6C)]);
+        assert!(super::super::behavior_container::verify_toggle(&unit).is_err());
+    }
     #[test]
     fn annex_rejects_bad_inputs_and_duplicate_reservations() {
         let row = json!({"model":"b.lotm","name":"B","radius":500,"limit":1,"slot":0});
@@ -556,6 +800,7 @@ mod tests {
             json!({"radius":0}),
             json!({"limit":0}),
             json!({"model":"../b.lotm"}),
+            json!({"scene":"assets/scenes/../x.json"}),
             json!({"mode":"left","limit":2}),
             json!({"mode":"unknown"}),
         ] {
