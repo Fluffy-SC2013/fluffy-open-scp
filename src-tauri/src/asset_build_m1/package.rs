@@ -126,6 +126,10 @@ impl BuildResources {
     /// （s31 实证：包内无任何模板/父链条目）。返回被丢弃清单（审计用）。
     /// 这一步产出 s31 形状的包：property 文件只有身份自己的。
     pub(crate) fn retain_identity_closure(&mut self, identity: u32) -> Vec<String> {
+        self.retain_building_closure(identity, &[])
+    }
+
+    pub(super) fn retain_building_closure(&mut self, identity: u32, roots: &[ResourceId]) -> Vec<String> {
         const PROPERTY: u32 = 0x00B1_B104;
         const MODEL: u32 = 0x2F4E_681B;
         const RASTER: u32 = 0x2F4E_681C;
@@ -137,7 +141,7 @@ impl BuildResources {
         };
         let mut reachable: std::collections::HashSet<ResourceId> = Default::default();
         let mut queue: Vec<ResourceId> =
-            self.all.keys().filter(|id| is_root(id)).cloned().collect();
+            self.all.keys().filter(|id| is_root(id)).chain(roots).cloned().collect();
         while let Some(id) = queue.pop() {
             if !self.all.contains_key(&id) || !reachable.insert(id) {
                 continue;
@@ -843,7 +847,7 @@ pub(crate) fn scene_model_transform(document: Option<&SceneDocument>) -> Option<
 /// Native building assets carry four independent LOD resources, even when
 /// their bytes are identical. Reuse the same bytes but allocate four
 /// instances so the game's LOD ownership matches NightHouse/retail.
-fn insert_compiled_model(resources: &mut BuildResources, rw4: &[u8]) -> LodModelIds {
+pub(super) fn insert_compiled_model(resources: &mut BuildResources, rw4: &[u8]) -> LodModelIds {
     let mut ids = [ResourceId {
         type_id: materials::rw4_model_type(),
         group: 0,

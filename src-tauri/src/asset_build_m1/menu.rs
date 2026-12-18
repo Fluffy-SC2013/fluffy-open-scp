@@ -496,7 +496,7 @@ pub fn generate(
 /// the reference candidate (package SHA-256
 /// 50ec8c71b3647ebe3ef8409f3259664c731127641293cbff317bd2ce52398530),
 /// then overlays this asset's identity, tourism/park semantics and scene.
-fn generate_parent_free(
+pub(super) fn generate_parent_free(
     spec: &MenuRegistrationSpec,
     resources: &connector::Resources,
     ground_lot: ResourceId,
@@ -1028,7 +1028,7 @@ fn build_donor_locale(spec: &MenuRegistrationSpec, instance: u32, table: u32) ->
 /// 注意 flags：原版 bool 用标量 flags，在编码层保持默认（本仓库 `set_scalar` 已对齐）；
 /// 资源本身也不属于 `42E1C000` 的整包属性形态。
 
-fn verify_interior_controller_contract(bytes: &[u8]) -> Result<(), String> {
+pub(super) fn verify_interior_controller_contract(bytes: &[u8]) -> Result<(), String> {
     super::interior_lighting::verify_graphics_switches(bytes).map(|_| ())
 }
 
@@ -1058,7 +1058,7 @@ fn write_graphics_bounds(graphics: &mut PropertyFile, asset: &PropertyFile) -> R
     Ok(())
 }
 
-fn verify_graphics_bounds(bytes: &[u8], asset: &PropertyFile) -> Result<(), String> {
+pub(super) fn verify_graphics_bounds(bytes: &[u8], asset: &PropertyFile) -> Result<(), String> {
     let graphics = PropertyFile::parse(bytes)
         .map_err(|error| format!("graphics unit contract: parse: {error}"))?;
     let expected = asset.get(GRAPHICS_BOUNDS).map(|property| &property.kind);
@@ -1102,7 +1102,7 @@ fn model_bounds(
 /// 按工作台文档的地块尺寸生成纯色满覆盖遮罩（正方形 80×80 就是 80×80）。
 /// 2026-11-08 事故：克隆 donor 遮罩（88×120 长方形）再拉成 80×80，地面
 /// 既不是自己的形状也不是自己的纹样。地面以用户编排为准。
-fn synthetic_lot_mask(
+pub(super) fn synthetic_lot_mask(
     resources: &connector::Resources,
     menu_instance: u32,
     size: [f32; 2],
@@ -1291,7 +1291,7 @@ fn alloc_raster_instance(
 
 /// 新 instance：标题内容哈希，对已存在 property TGI 线性探测。与构建器
 /// 其它实例分配同契约（内容确定、冲突避让）。
-fn alloc_menu_instance(spec: &MenuRegistrationSpec, resources: &connector::Resources, game_data: Option<&std::path::Path>) -> u32 {
+pub(super) fn alloc_menu_instance(spec: &MenuRegistrationSpec, resources: &connector::Resources, game_data: Option<&std::path::Path>) -> u32 {
     let mut instance = u32::from_be_bytes(
         Sha256::digest(spec.title.as_bytes())[..4]
             .try_into()

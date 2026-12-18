@@ -211,7 +211,7 @@ fn unit_is_written(unit: &SceneUnit, writes: &SceneWrites) -> bool {
     }
 }
 
-fn validate_presentation(
+pub(super) fn validate_presentation(
     resources: &Resources,
     instance: u32,
 ) -> Result<serde_json::Value, String> {
@@ -786,7 +786,7 @@ fn validate_props(
     Ok(serde_json::Value::Object(report))
 }
 
-fn validate_models(
+pub(super) fn validate_models(
     resources: &Resources,
     lot: &PropertyFile,
     model_ids: &LodModelIds,

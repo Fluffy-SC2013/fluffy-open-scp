@@ -106,6 +106,14 @@ pub(crate) fn input_fingerprint(
     }
     if let Ok(bytes) = std::fs::read(root.join(scene_document)) {
         if let Ok(document) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            if let Some(rows) = document.pointer("/editor/workbench/nearbyDraft") {
+                parts.push("annex-v1".into());
+                for path in rows.as_array().into_iter().flatten().filter_map(|r| r.get("model")?.as_str()) {
+                    let hash = super::filesystem::project_file(root, path)
+                        .ok().and_then(|file| digest_file(&file)).unwrap_or_default();
+                    parts.push(format!("annex/{path}={hash}"));
+                }
+            }
             if let Ok(paths) = super::multi_lod::paths(&document) {
                 for (index, path) in paths.iter().enumerate() {
                     let hash = super::filesystem::project_file(root, path)
@@ -279,6 +287,24 @@ mod tests {
         std::fs::write(&mask, [1, 0, 0, 0]).unwrap();
         let before = input_fingerprint(&root, &plan, "asset.lot.json");
         std::fs::write(&mask, [0, 1, 0, 0]).unwrap();
+        assert_ne!(before, input_fingerprint(&root, &plan, "asset.lot.json"));
+    }
+
+    #[test]
+    fn annex_model_bytes_invalidate_run_cache() {
+        // Match build_from_schema_inner before the project-relative path check.
+        let root = temp_root("annex-cache").canonicalize().unwrap();
+        let plan = super::super::plan::plan_from_schema(
+            r#"{"$schema":"openscp.asset","schema_version":2,"id":"annex",
+                "kind":"building-asset","reference":{"package":"reference.package"},
+                "scene":{"document":"asset.lot.json","authoredGround":true},
+                "outputs":{"package":"annex.package","mode":"full"}}"#,
+        ).unwrap();
+        std::fs::write(root.join("asset.lot.json"),
+            r#"{"editor":{"workbench":{"nearbyDraft":[{"model":"wing.lotm"}]}}}"#).unwrap();
+        std::fs::write(root.join("wing.lotm"), b"first").unwrap();
+        let before = input_fingerprint(&root, &plan, "asset.lot.json");
+        std::fs::write(root.join("wing.lotm"), b"second").unwrap();
         assert_ne!(before, input_fingerprint(&root, &plan, "asset.lot.json"));
     }
 

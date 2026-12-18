@@ -54,6 +54,7 @@ pub(crate) struct BuildContext {
     pub build_hash: String,
     pub plan_bytes: Vec<u8>,
     pub lowered_units: usize,
+    pub(super) annexes: Vec<super::annex::Built>,
     pub menu_instance: Option<u32>,
     pub game_data: Option<PathBuf>,
     pub targets: Vec<ResourceId>,
@@ -100,6 +101,7 @@ impl BuildContext {
             build_hash: String::new(),
             plan_bytes: Vec::new(),
             lowered_units: 0,
+            annexes: Vec::new(),
             menu_instance: None,
             game_data: None,
             targets: Vec::new(),
@@ -158,7 +160,10 @@ pub(crate) fn run_chain(ctx: &mut BuildContext) -> Result<(), String> {
             "compute-identity" => compute_identity(ctx),
             "property-patches" => apply_property_patches(ctx),
             "scene-semantics" => apply_scene_semantics(ctx),
-            "behavior-bind" => bind_behavior(ctx),
+            "behavior-bind" => bind_behavior(ctx).and_then(|detail| {
+                super::annex::compile(ctx)?;
+                Ok(detail)
+            }),
             "vanilla-shadow-strip" => vanilla_shadow_strip(ctx),
             "material-binding-contract" => material_binding_contract(ctx),
             "identity-closure" => identity_closure(ctx),
@@ -461,7 +466,7 @@ fn scratch_instance(domain: &[u8], bytes: &[u8]) -> u32 {
 /// written-contract 同一编码：颜色 ColorRgba sRGB→linear、宽度 Float、
 /// 高度 Vector4），加 LotSize/LotOffset 与两个键——LotMask→authored
 /// raster、surface→游戏共享规范实例。
-fn synthesized_ground_exemplar(
+pub(super) fn synthesized_ground_exemplar(
     document: &SceneDocument,
     mask_id: ResourceId,
 ) -> Result<Vec<u8>, String> {
@@ -1243,6 +1248,7 @@ fn compute_identity(ctx: &mut BuildContext) -> Result<serde_json::Value, String>
             connector::fingerprint(ground)
         );
     }
+    super::annex::fingerprint(ctx)?;
     let plan_bytes = serde_json::to_vec_pretty(&ctx.plan).map_err(|e| e.to_string())?;
     ctx.build_hash = digest(
         &serde_json::to_vec(&(
@@ -1765,7 +1771,8 @@ fn golden_shape(ctx: &BuildContext) -> Result<serde_json::Value, String> {
             let declared_path_entry =
                 (id.group & 0xFFFF) == 0xC400 && declared_path_entries.contains(&id.instance);
             if id.instance != instance && !declared_path_entry && construction_bundle != Some(*id)
-                && fusion_readiness != Some(*id) && !independent_resources.contains(id) {
+                && fusion_readiness != Some(*id) && !independent_resources.contains(id)
+                && !ctx.annexes.iter().any(|b| b.roots.contains(id)) {
                 violations.push(format!(
                     "foreign property {:08X}:{:08X}:{:08X} (identity is {instance:08X})",
                     id.type_id, id.group, id.instance
@@ -1779,7 +1786,8 @@ fn golden_shape(ctx: &BuildContext) -> Result<serde_json::Value, String> {
         .filter(|(id, _)| id.type_id == RASTER)
         .map(|(id, _)| *id)
         .collect();
-    if rasters.len() > 6 {
+    // Each module separately enforces the same cap. Shared host rasters stay in the host count.
+    if rasters.iter().filter(|id| !ctx.annexes.iter().any(|b| b.rasters.contains(*id))).count() > 6 {
         violations.push(format!(
             "{} rasters in package (s31 GOLDEN carries 4: atlas pages + lot mask) —              textures must bake into atlas pages, not ship per-material rasters: {:08X?}",
             rasters.len(),
@@ -1853,7 +1861,8 @@ fn identity_closure(ctx: &mut BuildContext) -> Result<serde_json::Value, String>
             "reason": "no menu identity (not a menu asset)",
         }));
     };
-    let dropped = ctx.resources.retain_identity_closure(instance);
+    let roots: Vec<_> = ctx.annexes.iter().flat_map(|b| b.roots.iter().copied()).collect();
+    let dropped = ctx.resources.retain_building_closure(instance, &roots);
     let preview: Vec<String> = dropped.iter().take(16).cloned().collect();
     Ok(serde_json::json!({
         "status": "ok",
@@ -2459,6 +2468,9 @@ fn materialize_and_link(ctx: &mut BuildContext) -> Result<serde_json::Value, Str
         && let (Some(instance), Some(menu)) = (ctx.menu_instance, ctx.plan.menu.as_ref())
     {
         super::behavior_plop::verify_written(&final_resources, instance, menu)?;
+    }
+    if !ctx.annexes.is_empty() {
+        final_contract.detail["annexes"] = super::annex::verify(ctx, &final_resources)?;
     }
     staging.write(
         "reports/written-contract.json",

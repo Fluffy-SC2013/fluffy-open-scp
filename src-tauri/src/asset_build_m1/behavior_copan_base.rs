@@ -263,7 +263,12 @@ pub(super) fn verify(unit: &PropertyFile, program: Option<&ResolvedBehavior>) ->
         return Err("BEHAVIOR_COPAN_BASE: business or placement residue".into());
     }
     for hash in BUSINESS_INPUTS {
-        if unit.get(*hash)!=native.get(*hash) {
+        if *hash == 0x0AFE_27CA && let Some(category) = program.and_then(|p| p.annex_category) {
+            let expected = Value::Key(sc_properties::Key { group: 0, type_id: 0, instance: category });
+            if unit.get(*hash).and_then(|p| p.scalar()) != Some(&expected) {
+                return Err("BEHAVIOR_COPAN_BASE: incorrect extension menu".into());
+            }
+        } else if unit.get(*hash)!=native.get(*hash) {
             return Err(format!("BEHAVIOR_COPAN_BASE: business input {hash:08X}: {:?}",unit.get(*hash)));
         }
     }

@@ -3874,3 +3874,51 @@ fn multi_lod_writes_authored_meshes_and_repeats_last_level() {
     assert!(build_from_schema(&root, &schema).is_err());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn annex_saved_project_readback() {
+    fn build(root: &std::path::Path) -> super::M1BuildResult {
+        let schema = super::schema_discovery::discover_or_adapt(root).unwrap();
+        let mut input: serde_json::Value = serde_json::from_str(&schema.raw).unwrap();
+        super::workbench_logic::overlay_document_on_schema(root, &mut input, &schema.document).unwrap();
+        let built = build_from_schema(root, &input.to_string()).unwrap();
+        assert_eq!(super::package::digest(&fs::read(&built.path).unwrap()), built.sha256);
+        println!("{} {}", built.path.display(), built.sha256);
+        built
+    }
+    let Some(path) = std::env::var_os("OPENSCP_ANNEX_PROJECT") else {
+        eprintln!("skip: OPENSCP_ANNEX_PROJECT not set");
+        return;
+    };
+    let root = PathBuf::from(path);
+    let built = build(&root);
+    let pool = connector::read_source(&built.path).unwrap();
+    let doc = fs::read_to_string(root.join("asset.lot.json")).unwrap();
+    let rows = super::annex::parse(&serde_json::from_str(&doc).unwrap()).unwrap();
+    assert!(!rows.is_empty());
+    let count = pool.iter().filter(|(id, bytes)| id.group == super::menu::UNIT_GROUP &&
+        PropertyFile::parse(bytes).unwrap().get(0x0DF1467C).is_some()).count();
+    assert_eq!(count, rows.len());
+
+    // Optional control is an independent copy of this project without the extension list.
+    if let Some(path) = std::env::var_os("OPENSCP_ANNEX_CONTROL") {
+        let control = build(&PathBuf::from(path));
+        assert_eq!(built.menu_instance, control.menu_instance);
+        let original = connector::read_source(&control.path).unwrap();
+        for (id, bytes) in &original {
+            let after = &pool[id];
+            if bytes == after { continue; }
+            assert_eq!(Some(id.instance), built.menu_instance);
+            assert_eq!(id.type_id, super::menu::PROPERTY_TYPE);
+            let mut written = PropertyFile::parse(after).unwrap();
+            // Only the private submenu, individual limits and side receivers may be added.
+            if id.group == super::menu::UNIT_GROUP {
+                written.values.retain(|p| !matches!(p.hash, 0x0AFE_27CA | 0x0CC8_BE51..=0x0CC8_BE60));
+            } else {
+                assert_eq!(id.group, super::menu::lot_group());
+                written.values.retain(|p| !matches!(p.hash, 0x0A14_EDB6 | 0x0A14_EDB7));
+            }
+            assert_eq!(written.values, PropertyFile::parse(bytes).unwrap().values, "{id}");
+        }
+    }
+}
