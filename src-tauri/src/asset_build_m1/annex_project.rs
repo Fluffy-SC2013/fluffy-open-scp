@@ -151,6 +151,9 @@ pub(super) fn link(
             }
         }
     }
+    if child.has_program {
+        utilities::link(&mut unit, true)?;
+    }
     unit.values
         .retain(|p| !matches!(p.hash, CATEGORY | 0x0E51C90F | 0x0EC5D62E));
     set_scalar(&mut unit, QUOTA, PropType::Key, key(MODULE_BINS[row.slot]));

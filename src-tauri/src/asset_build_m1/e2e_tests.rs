@@ -3916,15 +3916,26 @@ fn annex_saved_project_readback() {
             assert_eq!(Some(id.instance), built.menu_instance);
             assert_eq!(id.type_id, super::menu::PROPERTY_TYPE);
             let mut written = PropertyFile::parse(after).unwrap();
-            // Only the edit button, private submenu, individual limits and side receivers may be added.
+            let mut expected = PropertyFile::parse(bytes).unwrap();
             if id.group == super::menu::UNIT_GROUP {
                 written.values.retain(|p| !matches!(p.hash, 0x0AFE_27CA | 0x0CC8_BE51..=0x0CC8_BE60));
+                // A standalone container may repeat its road services. Keep the
+                // first declaration byte-for-byte and compare all other entries.
+                let mut seen = std::collections::HashSet::new();
+                for hash in 0x0A02_09A2..=0x0A02_09A5 {
+                    let Some(p) = expected.values.iter_mut().find(|p| p.hash == hash) else { continue };
+                    let sc_properties::Kind::Array(items) = &mut p.kind else { panic!() };
+                    items.retain(|v| match v {
+                        sc_properties::Value::Key(k) if matches!(k.instance, 0x4893_9D96 | 0x825B_4CA4) => seen.insert(k.instance),
+                        _ => true,
+                    });
+                }
+                assert_eq!(seen.len(), 2);
             } else {
                 assert_eq!(id.group, super::menu::lot_group());
-                let original = PropertyFile::parse(bytes).unwrap();
                 let group = written.values.iter_mut().find(|p| p.hash == 0x0FB2_DB9A).unwrap();
                 assert_eq!(group.scalar(), Some(&sc_properties::Value::Bool(false)));
-                if let Some(before) = original.get(0x0FB2_DB9A) {
+                if let Some(before) = expected.get(0x0FB2_DB9A) {
                     *group = before.clone();
                 } else {
                     written.values.retain(|p| p.hash != 0x0FB2_DB9A);
@@ -3934,7 +3945,7 @@ fn annex_saved_project_readback() {
                 assert_eq!(items.pop(), Some(sc_properties::Value::UInt32(0x72F3_2F90)));
                 written.values.retain(|p| !matches!(p.hash, 0x0A14_EDB6 | 0x0A14_EDB7));
             }
-            assert_eq!(written.values, PropertyFile::parse(bytes).unwrap().values, "{id}");
+            assert_eq!(written.values, expected.values, "{id}");
         }
     }
 }

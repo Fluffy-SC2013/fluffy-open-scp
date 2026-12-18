@@ -19,6 +19,8 @@ use std::collections::HashSet;
 
 #[path = "annex_project.rs"]
 mod project;
+#[path = "annex_utilities.rs"]
+mod utilities;
 pub(super) use project::{has_projects, project_identity};
 use super::behavior_container_bars::GROUP_BARS;
 const CATEGORY: u32 = 0x0AFE27CA;
@@ -123,7 +125,7 @@ pub(super) fn fingerprint(ctx: &mut BuildContext) -> Result<(), String> {
                 let child = project::prepare(&ctx.root, folder, ctx.game_data.as_deref())
                     .map_err(|e| format!("ANNEX {}: {e}", row.name))?;
                 ctx.source_hash
-                    .push_str(&format!(":annex-project-v4:{}:{}", row.slot, child.sha));
+                    .push_str(&format!(":annex-project-v5:{}:{}", row.slot, child.sha));
                 row.digest = child.model.clone();
                 row.prepared = Some(child);
                 continue;
@@ -139,7 +141,7 @@ pub(super) fn fingerprint(ctx: &mut BuildContext) -> Result<(), String> {
                 row.scene_digest = Some(digest);
             }
             ctx.source_hash
-                .push_str(&format!(":annex-v4:{}:{}", row.slot, row.digest));
+                .push_str(&format!(":annex-v5:{}:{}", row.slot, row.digest));
         }
     }
     Ok(())
@@ -234,6 +236,7 @@ pub(super) fn compile(ctx: &mut BuildContext) -> Result<(), String> {
     if unit.get(CATEGORY).is_some() || unit.get(QUOTA).is_some() {
         return Err("ANNEX host already owns a module category or quota".into());
     }
+    utilities::link(&mut unit, false)?;
     // A private category, independent of display names and model content.
     let mut seed = ctx.plan.menu.clone().ok_or("ANNEX missing menu")?;
     seed.title = format!("openscp/annex/{host:08x}/category");
@@ -510,6 +513,7 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
     let Some(Value::Key(category)) = parent.get(CATEGORY).and_then(|p| p.scalar()) else {
         return Err("ANNEX missing submenu".into());
     };
+    utilities::verify(&parent, false)?;
     super::behavior_container::verify_toggle(&parent)?;
     expect(&lot, GROUP_BARS, Value::Bool(false))?;
     expect(&lot, MODULE, Value::Bool(false))?;
@@ -559,6 +563,8 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
         }
         if r.prepared.as_ref().is_none_or(|c| !c.has_program) {
             expect(&unit, HASH_PARENT, module_parent())?;
+        } else {
+            utilities::verify(&unit, true)?;
         }
         super::behavior_container::verify_toggle(&unit)?;
         for flag in [0x0CA52005, 0x0AD90138, 0x09B8AD1B, 0x0F169C46] {
@@ -673,7 +679,7 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
         report.push(json!({"project":r.project,"childResources":b.checks.len(),"lights":b.authored.as_ref().map(|(s,_,_)|s.units.len()),"sceneSha256":r.scene_digest,"instance":format!("{i:08X}"),"name":r.name,"slot":r.slot,"limit":r.limit,"radius":r.radius,"mode":r.mode,"modelSha256":r.digest,"models":models}));
     }
     Ok(
-        json!({"host":format!("{host:08X}"),"category":format!("{:08X}",category.instance),"modules":report}),
+        json!({"utilities":"university-shared","host":format!("{host:08X}"),"category":format!("{:08X}",category.instance),"modules":report}),
     )
 }
 
