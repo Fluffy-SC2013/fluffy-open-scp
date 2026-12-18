@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const decalLibrary = defineModel<import("./workbenchDecals").DecalSelection[]>("decalLibrary", { default: () => [] });
 import { computed, onMounted, ref, watch } from "vue";
 import { useEditorPackageContext } from "@/composables/useEditorPackages";
 import { useI18n } from "vue-i18n";
@@ -330,7 +331,7 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
       </button>
     </div>
 
-    <AssetDecalLibrary
+    <AssetDecalLibrary v-model:decal-library="decalLibrary"
       v-if="activeTab === 'decals'"
       :edit-enabled="editEnabled"
       @place="decal => emit('place', { kind: 'decal', decal })"

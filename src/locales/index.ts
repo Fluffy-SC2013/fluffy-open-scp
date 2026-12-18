@@ -1693,6 +1693,13 @@ const messages = {
         decalLibraryEmpty: "已打开的包中没有可预览的贴花。",
         decalLibraryError: "无法读取贴花目录。",
         decalDragHint: "点击预览，或拖到场景中放置",
+        decalMiss: "未命中建筑表面，请将贴花拖到可见的墙面或屋顶。",
+        decalArt: {
+          title: "项目贴花", wall: "绘制涂鸦 / 海报", neon: "绘制霓虹招牌",
+          hint: "拖到墙面或屋顶自动贴合，按住 Shift 拖放到地面。保存项目后保留图案，只有已放置的贴花会打包。",
+          copy: "编辑副本", remove: "移除", removeHint: "从组件库移除图案？已放置的贴花将保留。",
+          back: "返回组件库", save: "加入组件库", invalid: "请使用有可见笔画的静态贴花，宽高均不超过 1024 像素。",
+        },
         decalPlaceError: "无法放置贴花。请检查图像所在包和可用的原版放置样本。",
         decalBuildError: {
           CATEGORY: "贴花的列分类无效。",
@@ -4723,6 +4730,13 @@ const messages = {
         decalLibraryEmpty: "The open packages contain no decals to preview.",
         decalLibraryError: "Could not load the decal catalog.",
         decalDragHint: "Click to preview or drag into the scene",
+        decalMiss: "No surface hit. Drop the decal on a visible wall or roof.",
+        decalArt: {
+          title: "Project decals", wall: "Paint graffiti / poster", neon: "Draw neon sign",
+          hint: "Drag onto a wall or roof. Shift-drag for ground placement. Save the project to keep designs. Only placed decals are packaged.",
+          copy: "Edit copy", remove: "Remove", removeHint: "Remove this design from the library? Placed decals will remain.",
+          back: "Back to library", save: "Add to library", invalid: "Use a static decal with visible strokes, up to 1024 pixels per side.",
+        },
         decalPlaceError: "Could not place the decal. Check that its image package and an original placement sample are available.",
         decalBuildError: {
           CATEGORY: "The decal column category is invalid.",

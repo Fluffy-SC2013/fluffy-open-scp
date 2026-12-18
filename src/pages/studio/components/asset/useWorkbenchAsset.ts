@@ -66,6 +66,7 @@ import { loadAuthoredLot } from "./authoredLotStore";
 import type { BlendSceneDocument } from "./blendSceneTypes";
 import { performancePreset, performancePlacements, writePerformanceBindings, restorePerformanceBindings } from "./performanceBindings";
 import { writeSceneLightControls, restoreSceneLightControls } from "./blendSceneProjection";
+import { surfaceOrigin, type DecalSurface } from "@/lib/decalSurface";
 import { createPlacedDecal, restoreDecalSources, useWorkbenchDecals, writeDecalSources, type DecalSelection } from "./workbenchDecals";
 import { readLod } from "./lodPreview";
 import { workbenchContentKey } from "./workbenchContent";
@@ -97,6 +98,7 @@ function validLodPath(path: unknown): path is string {
 
 interface WorkbenchSourceBlock {
   nearbyDraft?: Annex[];
+  decalLibrary?: DecalSelection[];
   source: WorkbenchSourceKind;
   modelRemoved?: boolean;
   assetPath?: string;
@@ -287,6 +289,7 @@ export function useWorkbenchAsset(
   /** True when the last draft came from the native Blender adapter. */
   const nativeBlender = ref(false);
   const nativeLotmPath = ref("");
+  const decalLibrary = ref<DecalSelection[]>([]);
   const nearbyDraft = ref<Annex[]>([]);
   const hasDependents = computed(() => !!(lodModels.value.length || nearbyDraft.value.length));
 
@@ -820,6 +823,7 @@ export function useWorkbenchAsset(
       nativeBlender: nativeBlender.value || undefined,
       nativeLotm: nativeLotmPath.value || undefined,
       assetPath: sourceAssetPath.value || undefined,
+      decalLibrary: decalLibrary.value.length ? decalLibrary.value : undefined,
       nearbyDraft: nearbyDraft.value.length ? nearbyDraft.value : undefined,
       lodModels: lodModels.value.length ? [...lodModels.value] : undefined,
       packagePath: sourcePackagePath.value || undefined,
@@ -900,6 +904,7 @@ export function useWorkbenchAsset(
 
   function resetEditState() {
     nearbyDraft.value = [];
+    decalLibrary.value = [];
     lodModels.value = [];
     releaseLotModelCache();
     decalPreviews.reset();
@@ -1497,6 +1502,7 @@ export function useWorkbenchAsset(
     decal: DecalSelection,
     position: Vec3,
     canPlace: () => boolean,
+    hit?: DecalSurface,
   ): Promise<string | null> {
     const epoch = loadEpoch;
     const edit = ui.value?.edit;
@@ -1504,7 +1510,15 @@ export function useWorkbenchAsset(
     const resolved = await decalPreviews.resolve(decal, true);
     const current = ui.value;
     if (!resolved.placement || !current || current.edit !== edit || epoch !== loadEpoch || !canPlace()) return null;
-    const unit = createPlacedDecal(decal.id, resolved.source, resolved.placement, nextIndexOf("decal"), position);
+    const placement = { ...resolved.placement };
+    const source = { ...resolved.source };
+    if (hit) {
+      source.surfaceAligned = true;
+      placement.basis = hit.basis;
+      if (!(placement.depth > 0)) placement.depth = 0.5;
+      position = surfaceOrigin(hit, placement.scale, placement.depth, resolved.texture.materialInstance === 0x73684efc);
+    }
+    const unit = createPlacedDecal(decal.id, source, placement, nextIndexOf("decal"), position);
     edit.addUnit(unit);
     current.groupVisibility.decals = true;
     markUnitFamily(unit);
@@ -1698,6 +1712,8 @@ export function useWorkbenchAsset(
     restoreSceneLightControls(document, restored);
     restorePerformanceBindings(document, restored);
     restoreDecalSources(document, restored);
+    const meta = (document.editor as { workbench?: WorkbenchSourceBlock } | undefined)?.workbench;
+    decalLibrary.value = meta?.decalLibrary ?? [];
     await decalPreviews.restore(restored);
     if (epoch !== loadEpoch || current.edit !== ui.value?.edit) return;
     const baseUnits: LotUnitDto[] =
@@ -2257,7 +2273,7 @@ export function useWorkbenchAsset(
     sourceKind,
     nativeBlender,
     nativeLotmPath,
-    nearbyDraft, saveNearby, hasDependents,
+    decalLibrary, nearbyDraft, saveNearby, hasDependents,
     lodModels: computed(() => [...lodModels.value]),
     setLodModel,
     replacePrimaryModel,

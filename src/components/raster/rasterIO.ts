@@ -1,3 +1,4 @@
+import { storageColor } from "@/lib/raster-editor/storageColor";
 import { edgeMask } from "@/lib/lot-ground/relief";
 import { i18n } from "@/locales";
 const t = i18n.global.t;
@@ -59,16 +60,6 @@ function instance(text: string): number | undefined {
   if (!/^(?:0x)?[\da-f]{1,8}$/i.test(text.trim()))
     throw new Error(t("rasterEditor.text036"));
   return parseInt(text.replace(/^0x/i, ""), 16);
-}
-function storageColor(hex: string): [number, number, number, number] {
-  const convert = (v: number) =>
-    (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) / 2;
-  return [
-    convert(parseInt(hex.slice(1, 3), 16) / 255),
-    convert(parseInt(hex.slice(3, 5), 16) / 255),
-    convert(parseInt(hex.slice(5, 7), 16) / 255),
-    0,
-  ];
 }
 export async function saveRasterCopy(
   value: RasterSchema,

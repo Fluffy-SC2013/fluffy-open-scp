@@ -763,3 +763,19 @@ describe("Raster editor regressions", () => {
     wrapper.unmount();
   });
 });
+
+it.each(["decal-sign", "decal-graffiti"] as const)("starts %s in the library without requiring a source package", async (profile) => {
+  const panel = shallowMount(RasterEditor, {
+    props: { mode: "flow", initialProfile: profile, lockedProfile: true, applyLabel: "Add design" },
+    global,
+  });
+  expect(panel.findComponent(RasterSourcePanel).exists()).toBe(false);
+  expect(panel.findComponent(RasterCanvas).exists()).toBe(true);
+  expect(panel.getComponent(RasterSignControls).props("staticOnly")).toBe(true);
+  await panel.get(".profile-control input").setValue("Harbor");
+  await panel.get(".actions .primary").trigger("click");
+  expect(panel.emitted("schema")?.[0][0]).toMatchObject({
+    name: "Harbor", profile, image: { width: profile === "decal-sign" ? 256 : 128 },
+  });
+  panel.unmount();
+});

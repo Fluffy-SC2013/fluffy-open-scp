@@ -108,7 +108,7 @@ const {
 } = session;
 if (!props.initialSchema && props.initialProfile)
   profile.value = props.initialProfile;
-if (!props.initialSchema && props.mode === "standalone" && isDecalStudioProfile(profile.value))
+if (!props.initialSchema && (props.mode === "standalone" || props.lockedProfile) && isDecalStudioProfile(profile.value))
   decal.value = { ...decal.value, colors: [...(profile.value === "decal-sign" ? signPalette : graffitiPalette)] };
 const editorStarted = ref(!!props.initialSchema || !!props.initialProfile);
 const packages = inject(EDITOR_PACKAGES, null) ?? useEditorPackages("assets");
@@ -175,8 +175,9 @@ const profileOptions = computed(() => {
   return options;
 });
 const isLot = computed(() => profile.value === "lot-mask");
-const decalStudioProfile = computed(() => props.mode === "standalone" && isDecalStudioProfile(profile.value) ? profile.value : null);
+const decalStudioProfile = computed(() => (props.mode === "standalone" || props.lockedProfile) && isDecalStudioProfile(profile.value) ? profile.value : null);
 const isDecalStudio = computed(() => decalStudioProfile.value !== null);
+const projectPainting = computed(() => isDecalStudio.value && props.mode === "flow");
 const isSign = computed(() => decalStudioProfile.value === "decal-sign");
 const isGraffiti = computed(() => decalStudioProfile.value === "decal-graffiti");
 const sprayStrength = ref(255);
@@ -209,6 +210,11 @@ const graffitiSizes = [
   { name: "square", width: 64, height: 64 },
 ] as const;
 const decalSizes = computed(() => isGraffiti.value ? graffitiSizes : signSizes);
+if (props.mode === "flow" && isDecalStudio.value && !props.initialSchema) {
+  const { width, height } = decalSizes.value[0];
+  session.create(width, height);
+  dirty.value = false;
+}
 function setSignSettings(sign: SignSettings) {
   decal.value = { ...decal.value, sign };
   changed();
@@ -638,9 +644,13 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
     :class="{ embedded: mode === 'flow' }"
     :aria-label="t('rasterEditor.text011')"
   >
-    <EditorPackagesBar :scope="packages" />
+    <EditorPackagesBar v-if="!projectPainting" :scope="packages" />
     <header class="editor-heading">
-      <div class="profile-control">
+      <label v-if="projectPainting" class="profile-control">
+        {{ t("rasterEditor.text022") }}
+        <input v-model="name" class="sign-control" :disabled="locked" @input="changed" />
+      </label>
+      <div v-else class="profile-control">
         <span class="control-label">{{ t("rasterEditor.text083") }}</span>
         <FSelect
           class="profile-select"
@@ -654,18 +664,18 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         <button v-if="isLot" :disabled="!doc || locked" @click="clearLotDrawing">
           {{ t("rasterEditor.ground.clear") }}
         </button>
-        <button :disabled="!ready || locked" @click="exportAsset">
+        <button v-if="!projectPainting" :disabled="!ready || locked" @click="exportAsset">
           {{
             profile === "slot0"
               ? t("rasterEditor.text015")
               : isDecalStudio ? t("rasterEditor.sign.exportMask") : t("rasterEditor.text016")
           }}</button
-        ><button :disabled="!ready || locked" @click="output(true)">
+        ><button v-if="!projectPainting" :disabled="!ready || locked" @click="output(true)">
           {{ t("rasterEditor.text017") }}</button
         ><button
           v-if="mode === 'flow'"
           class="primary"
-          :disabled="!ready || locked"
+          :disabled="!ready || locked || signAnimated"
           @click="output()"
         >
           {{ applyLabel ?? t("rasterEditor.text018") }}</button
@@ -748,8 +758,8 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         class="workspace"
         :inert="locked"
         :id="isDecalStudio ? `${signId}-panel` : undefined"
-        :role="isDecalStudio ? 'tabpanel' : undefined"
-        :aria-labelledby="isDecalStudio ? `${signId}-tab-${profile}` : undefined"
+        :role="isDecalStudio && !projectPainting ? 'tabpanel' : undefined"
+        :aria-labelledby="isDecalStudio && !projectPainting ? `${signId}-tab-${profile}` : undefined"
       >
         <div v-if="editorStarted && !isDecalStudio" class="document-heading">
           <div>
@@ -896,7 +906,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         :class="{ 'sign-inspector': isDecalStudio }"
         class="inspector"
       >
-        <details v-if="isDecalStudio" class="sign-document-settings">
+        <details v-if="isDecalStudio && !projectPainting" class="sign-document-settings">
           <summary class="sign-disclosure">
             {{ t("rasterEditor.sign.documentSettings") }}
             <small>{{ dirty ? t("rasterEditor.text020") : t("rasterEditor.text021") }}</small>
@@ -931,7 +941,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               <small>{{ preset.width }} × {{ preset.height }}</small>
             </button>
           </div>
-          <details class="sign-import source-section">
+          <details v-if="!projectPainting" class="sign-import source-section">
             <summary class="sign-disclosure">{{ t("rasterEditor.sign.sources") }}</summary>
             <RasterSourcePanel
               :image-width="doc?.width"
@@ -947,6 +957,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         </details>
         <RasterSignControls
 v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colors"
+          :static-only="projectPainting"
           :layers="decalLayers"
           :graffiti="isGraffiti" v-model:strength="sprayStrength"
           :disabled="locked" :can-letter="!!doc" @update:layer="onPickLayer" @settings="setSignSettings"
@@ -1044,7 +1055,7 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
           />
         </section>
         <p v-if="signAnimated" class="sign-export-note">{{ t("rasterEditor.sign.animatedExport") }}</p>
-        <component v-if="profile !== 'slot0' && !signAnimated && !autoGround" :is="isDecalStudio ? 'details' : 'div'">
+        <component v-if="profile !== 'slot0' && !signAnimated && !autoGround && !projectPainting" :is="isDecalStudio ? 'details' : 'div'">
           <summary v-if="isDecalStudio" class="sign-disclosure">{{ t("rasterEditor.sign.advanced") }}</summary>
           <RasterMaterialPanel
           v-model:lot="lot"

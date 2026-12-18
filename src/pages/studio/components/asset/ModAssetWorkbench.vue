@@ -36,6 +36,7 @@ import { directModelKey } from "@/pages/packages/components/property-editor/asse
 import { exportLotModel } from "@/composables/useModelExport";
 import AssetSourceTree from "./AssetSourceTree.vue";
 import { useUnitClipboard } from "./clipboard/useUnitClipboard";
+import { surfaceAt } from "@/lib/decalSurface";
 import AssetComponentLibrary from "./AssetComponentLibrary.vue";
 import AssetLotPanel from "./AssetLotPanel.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
@@ -312,21 +313,28 @@ useEventListener(window, "pointerup", async (event: PointerEvent) => {
     const target = document.elementFromPoint(event.clientX, event.clientY);
     if (!target || !placementViewport.value?.contains(target)) return;
   }
-  const position = viewportRef.value?.groundPointAt(
-    event.clientX,
-    event.clientY,
-  );
-  if (!position) return; // 落点不在地面平面（视线朝天）→ 取消
   if (payload.kind === "decal" && payload.decal) {
+    const hit = !event.shiftKey && placementViewport.value
+      ? surfaceAt(placementViewport.value, event.clientX, event.clientY) : null;
+    const position = event.shiftKey
+      ? viewportRef.value?.groundPointAt(event.clientX, event.clientY) : hit?.point;
+    if (!position) return toast.error(t("studio.assetWorkbench.decalMiss"));
     try {
-      const id = await asset.placeDecal(payload.decal, position, () => editEnabled.value);
-      if (id) pendingSelectId.value = id;
+      const ground = payload.decal.source.artwork && event.shiftKey ? {
+        point: position, inward: [0, 0, -1] as [number, number, number], basis: [-1, 0, 0, 0, 1, 0, 0, 0, -1],
+      } : undefined;
+      const id = await asset.placeDecal(payload.decal, position, () => editEnabled.value, hit ?? ground);
+      if (id) {
+        pendingSelectId.value = id;
+        renderMode.value = "refined";
+      }
     } catch {
       toast.error(t("studio.assetWorkbench.decalPlaceError"));
     }
     return;
   }
-  pendingSelectId.value = asset.placeUnit(payload, position);
+  const position = viewportRef.value?.groundPointAt(event.clientX, event.clientY);
+  if (position) pendingSelectId.value = asset.placeUnit(payload, position);
 });
 
 // ---- 路径绘制（2026-10-27 路径规划 P1/P2）：Draw 模式点击续画 ----
@@ -1324,6 +1332,7 @@ function templateOf(resourceId: number) {
                   <AssetComponentLibrary
                     v-else-if="rightTab === 'library'"
                     :edit-enabled="editEnabled"
+                    v-model:decal-library="asset.decalLibrary.value"
                     :referenced-models="ui.referencedModels"
                     :prop-tree-ids="ui.propTreeIds"
                     :template-of="templateOf"

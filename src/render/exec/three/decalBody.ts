@@ -225,7 +225,7 @@ export async function buildDecodedDecalBody(
     group.add(quad);
     state.fallback += 1;
   };
-  if (route.surface === "plane") addFloatQuad(!!unit.decalSource);
+  if (route.surface === "plane") addFloatQuad(!!unit.decalSource && !unit.decalSource.surfaceAligned);
 
   const depthZ = dataDepth ?? halfScale * 2.5;
   const projector = {
@@ -264,7 +264,7 @@ export async function buildDecodedDecalBody(
   if (!geometries.length) {
     // Native scene decals remain projection-only. Library placements carry
     // their own source and need a visible editing surface before attachment.
-    if (unit.decalSource && route.surface !== "plane") addFloatQuad(true);
+    if (unit.decalSource && !unit.decalSource.surfaceAligned && route.surface !== "plane") addFloatQuad(true);
     return group;
   }
   for (const geometry of geometries) {
