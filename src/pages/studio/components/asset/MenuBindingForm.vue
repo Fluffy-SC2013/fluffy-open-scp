@@ -20,6 +20,7 @@ import { useMenuImages } from "./useMenuImages";
  * 数据模型见 menuBinding.ts；构建时由 workbench_logic.rs 投影成 semantics.menu。
  */
 const props = defineProps<{
+  annex?: boolean;
   menu: WorkbenchMenuBinding;
   disabled?: boolean;
   /** 紧凑模式（画布节点内嵌）；默认表单模式。 */
@@ -111,7 +112,8 @@ function issueLabel(code: string): string {
 <template>
   <div class="menu-form" :class="{ compact }">
 
-    <label class="mf-enable">
+    <p v-if="annex" class="mf-note">{{ t("studio.lod.planner.privateMenu") }}</p>
+    <label v-else class="mf-enable">
       <FCheckbox
         :model-value="menu.enabled"
         :disabled="disabled"
@@ -244,7 +246,7 @@ function issueLabel(code: string): string {
         </div>
       </div>
 
-      <section class="mf-entries">
+      <section v-if="!annex" class="mf-entries">
         <header>
           <span>{{ t("studio.assetWorkbench.menuEntriesTitle") }}</span>
           <button type="button" :disabled="disabled" @click="addEntry">

@@ -7,6 +7,10 @@ import AssetLodGrid from "./AssetLodGrid.vue";
 const mocks = vi.hoisted(() => ({
   generate: vi.fn(), choose: vi.fn(), command: vi.fn(), read: vi.fn(), commit: vi.fn(), error: vi.fn(),
 }));
+vi.mock("./annexProject", () => ({
+  childProject: (parent: string) => parent,
+  prepareAnnex: async (_:string, row:{slot:number}) => ({...row,project: String(row.slot).repeat(32)}),
+}));
 vi.mock("./generateLod", () => ({ generateLod: mocks.generate }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.choose }));
 vi.mock("@/api/tauri", () => ({ command: mocks.command }));
@@ -139,6 +143,18 @@ it("imports five extensions as one draft and tries placement in both locales", a
   const rows = save.mock.calls[0][0];
   expect(rows.map((row: { name: string }) => row.name)).toEqual([..."BCDEF"]);
   await view.setProps({ annexes: rows });
+  expect(view.findAll(".buildings article")).toHaveLength(5);
+  expect(view.find(".planner").exists()).toBe(false);
+  expect(view.text()).toContain("附属建筑管理");
+  expect(view.text()).toContain("功能设计");
+  await view.get(".buildings article .modes button:last-child").trigger("click");
+  await flushPromises();
+  expect(view.emitted("editAnnex")?.[0][0]).toMatchObject({page:"behavior",row:{name:"B"}});
+  i18n.global.locale.value = "en-US";
+  await flushPromises();
+  expect(view.text()).toContain("Manage extensions");
+  i18n.global.locale.value = "zh-CN";
+  await view.get(".subtabs button:last-child").trigger("click");
   expect(view.findAll("aside button")).toHaveLength(5);
   await view.get("aside button").trigger("click");
   await view.get("fieldset .actions input").setValue("500");
@@ -159,6 +175,7 @@ it("locks one wing per side, saves a single quota and localizes the controls", a
   const rows = [..."BC"].map((name, slot) => ({ name, slot, limit: 3, model: name + ".lotm", radius: 500 }));
   await view.setProps({ saveNearby: save, annexes: rows });
   await view.get("#lod-tab-annex").trigger("click");
+  await view.get(".subtabs button:last-child").trigger("click");
   await flushPromises();
   await view.get("[data-mode=left]").trigger("click");
   await flushPromises();
@@ -181,6 +198,7 @@ it("extends a chain one link at a time and retracts dependent trials", async () 
   }));
   await view.setProps({ saveNearby: vi.fn(), annexes: rows });
   await view.get("#lod-tab-annex").trigger("click");
+  await view.get(".subtabs button:last-child").trigger("click");
   await flushPromises();
   const add = view.get("fieldset > button:last-of-type");
   await add.trigger("click");

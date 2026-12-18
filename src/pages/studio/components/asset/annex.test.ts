@@ -48,6 +48,10 @@ it("chains adjacent models at their respective depths and checks radius", () => 
 it("accepts imported scene paths and rejects stale or escaping references", () => {
   const valid = (scene: unknown) => validAnnexes([{ ...rows[0], scene }], () => true);
   expect(valid("assets/scenes/ab12.json")).toBe(true);
+  const project = "a".repeat(32);
+  expect(validAnnexes([{...rows[0],project}], () => true)).toBe(true);
+  expect(validAnnexes(rows.map(row=>({...row,project})), () => true)).toBe(false);
+  expect(validAnnexes([{...rows[0],project:"../host"}], () => true)).toBe(false);
   for (const path of ["../b.json", "assets/scenes/../b.json", "b.lotm", null])
     expect(valid(path)).toBe(false);
 });

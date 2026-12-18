@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useEditorPackageContext } from "@/composables/useEditorPackages";
+import { childProject, prepareAnnex, replaceAnnexModel, type AnnexEdit, type AnnexPage } from "./annexProject";
 import type { NativeBlendImport } from "./blendSceneTypes";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -11,6 +13,24 @@ import { evaluateTrial, nextLink, sideAnchor, freeSlots, planNearby, type Annex,
 const props = defineProps<{ project: string; primaryHeight?: number; primaryWidth?: number; primaryDepth?: number; rows: Annex[]; save: (rows: Annex[]) => Promise<void> }>();
 const { t, n } = useI18n();
 const toast = useToast();
+const packages = useEditorPackageContext();
+const emit = defineEmits<{edit:[value:AnnexEdit]}>();
+const arranging = ref(false);
+const pages = ["scene","menu","building","behavior"] as const;
+async function edit(row:Annex,page:AnnexPage) {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    if (!row.project) {
+      const preview = previews.value[row.model];
+      if (!preview) throw new Error("Missing preview");
+      row = await prepareAnnex(props.project,row,preview,packages);
+      await commit(props.rows.map(r=>r.slot===row.slot?row:r));
+    }
+    if (alive) emit("edit",{row,page});
+  } catch { toast.error(msg("prepareFailed")); }
+  finally { busy.value = false; }
+}
 const msg = (key: string) => t("studio.lod.planner." + key);
 const busy = ref(false);
 const selected = ref(props.rows[0]?.slot ?? 0);
@@ -38,14 +58,15 @@ const extent = computed(() => Math.max(1, ...props.rows.map(row => row.radius)) 
 const scale = computed(() => 200 / extent.value);
 let alive = true;
 onBeforeUnmount(() => { alive = false; });
-async function preview(model: string) {
-  previews.value[model] = await lodPreview(await readLod(props.project, model));
+async function preview(model: string, project=props.project) {
+  previews.value[model] = await lodPreview(await readLod(project, model));
 }
 watch(() => props.rows, async rows => {
-  for (const { model } of rows) {
+  for (const row of rows) {
+    const {model} = row;
     if (!alive) return;
     if (model in previews.value) continue;
-    try { await preview(model); } catch { previews.value[model] = null; }
+    try { await preview(model,childProject(props.project,row)); } catch { previews.value[model] = null; }
   }
 }, { immediate: true });
 
@@ -81,26 +102,34 @@ async function choose(replace?: Annex) {
     const next = [...props.rows];
     for (const path of files) {
       if (!alive) return;
+      const project = replace ? childProject(props.project,replace) : props.project;
       const { asset, scene, sceneError } = await command<NativeBlendImport>("code_flow", {
-        request: { project: props.project, action: "import-asset", payload: { path } },
+        request: { project, action: "import-asset", payload: { path } },
       });
-      if (sceneError || scene?.document.errors.length || (scene?.document.units.length && !scene.document.lot)) throw new Error("scene");
+      if (sceneError || scene?.document.errors.length) throw new Error("scene");
       const model = { model: asset, scene: scene?.document.lot ? scene.asset : undefined };
-      await preview(asset);
+      await preview(asset,project);
       if (replace) {
-        next[next.findIndex(r => r.slot === replace.slot)] = { ...replace, ...model };
+        const row = {...replace,...model};
+        if (replace.project) {
+          await replaceAnnexModel(project,asset,!!scene);
+          row.scene=undefined;
+        }
+        next[next.findIndex(r => r.slot === replace.slot)] = row;
       } else {
         const base = path.split(/[\\/]/).pop()!.replace(/\.(blend|lotm)$/i, "").trim() || "LOTM";
         let name = base;
         for (let i = 2; next.some(row => row.name === name); i++) name = base + " " + i;
-        next.push({ name, ...model, slot: slots.shift()!, radius: active.value?.radius ?? 500, limit: 1 });
+        const row = { name, ...model, slot: slots.shift()!, radius: active.value?.radius ?? 500, limit: 1 };
+        next.push(await prepareAnnex(props.project,row,previews.value[asset]!,packages,scene?.document));
       }
     }
     saving = true;
     const slot = replace?.slot ?? next[props.rows.length]?.slot;
     await commit(next);
     if (slot !== undefined) selected.value = slot;
-  } catch {
+  } catch (cause) {
+    console.warn("[annex] import",cause);
     toast.error(t(saving ? "studio.lod.saveFailed" : "studio.lod.importFailed"));
   } finally { busy.value = false; }
 }
@@ -111,12 +140,11 @@ async function update(rows: Annex[]) {
   catch { toast.error(t("studio.lod.saveFailed")); }
   finally { busy.value = false; }
 }
-async function change(field: "name" | "radius" | "limit", event: Event) {
+async function change(field: "radius" | "limit", event: Event) {
   const input = event.target as HTMLInputElement;
   const row = active.value;
-  const value = field === "name" ? input.value.trim() : input.valueAsNumber;
-  if (typeof value === "string" ? !value || props.rows.some(r => r !== row && r.name === value)
-      : !Number.isFinite(value) || value <= 0 || (field === "limit" && !Number.isSafeInteger(value))) {
+  const value = input.valueAsNumber;
+  if (!Number.isFinite(value) || value <= 0 || (field === "limit" && !Number.isSafeInteger(value))) {
     toast.error(msg("invalid"));
   } else {
     await update(props.rows.map(r => r === row ? { ...r, [field]: value } : r));
@@ -154,16 +182,37 @@ function place() {
 </script>
 
 <template>
-  <header>
+  <nav class="subtabs" role="tablist" :aria-label="t('studio.lod.annex')">
+    <button role="tab" :aria-selected="!arranging" @click="arranging=false">{{ msg("manage") }}</button>
+    <button role="tab" :aria-selected="arranging" @click="arranging=true">{{ msg("arrange") }}</button>
+  </nav>
+  <header v-if="!arranging">
     <strong>{{ t("studio.lod.annex") }} · {{ rows.length }}/16</strong>
     <small v-if="primaryHeight">{{ t("studio.lod.main") }} · {{ msg("height") }} {{ n(primaryHeight, { maximumFractionDigits: 1 }) }} m</small>
     <button :disabled="busy || rows.length >= 16" @click="choose()">
       + {{ busy ? t("common.loading") : t("studio.lod.createAnnex") }}
     </button>
   </header>
-  <p>{{ msg("draft") }}</p>
+  <p>{{ msg(arranging ? "draft" : "automatic") }}</p>
   <p v-if="!rows.length">{{ msg("hint") }}</p>
-  <div v-else class="planner">
+  <div v-else-if="!arranging" class="buildings" role="tabpanel">
+    <article v-for="row in rows" :key="row.slot">
+      <button class="cover" :disabled="busy" @click="edit(row,'scene')">
+        <img v-if="previews[row.model]?.image" :src="previews[row.model]!.image" alt="" />
+        <small v-else>{{ t(previews[row.model] === null ? 'studio.lod.unavailable' : 'common.loading') }}</small>
+        <strong>{{ row.name }}</strong>
+        <small>{{ msg(row.mode ?? "nearby") }} · {{ row.radius }} m · × {{ row.limit }}</small>
+      </button>
+      <div class="modes">
+        <button v-for="page in pages" :key="page" :disabled="busy" @click="edit(row,page)">{{ msg(page) }}</button>
+      </div>
+      <footer>
+        <button :disabled="busy" @click="choose(row)">{{ t("studio.lod.replace") }}</button>
+        <button :disabled="busy" @click="remove(row)">{{ msg("remove") }}</button>
+      </footer>
+    </article>
+  </div>
+  <div v-else class="planner" role="tabpanel">
     <aside>
       <button
         v-for="row in rows" :key="row.slot" :aria-pressed="active.slot === row.slot"
@@ -199,14 +248,10 @@ function place() {
           @click="changeMode(m)">{{ msg(m) }}</button>
       </div>
       <small v-if="locked">{{ msg(adjacent ? "chainHint" : "sideHint") }}</small>
-      <label v-for="field in (['name','radius','limit'] as const)" :key="field">
-        {{ msg(field) }}<input :type="field === 'name' ? 'text' : 'number'" :disabled="locked && !adjacent && field === 'limit'" :value="active[field]" @change="change(field, $event)" />
+      <label v-for="field in (['radius','limit'] as const)" :key="field">
+        {{ msg(field) }}<input type="number" :disabled="locked && !adjacent && field === 'limit'" :value="active[field]" @change="change(field, $event)" />
       </label>
       <button @click="update(rows.map(r => ({ ...r, radius: active.radius })))">{{ msg("apply") }}</button>
-      <div class="actions">
-        <button @click="choose(active)">{{ t("studio.lod.replace") }}</button>
-        <button @click="remove(active)">{{ msg("remove") }}</button>
-      </div>
       <small>{{ msg("slot") }} {{ active.slot + 1 }} · {{ plan.find(r => r.slot === active.slot)?.moduleResource.toString(16).toUpperCase() }}</small>
       <strong>{{ msg("trial") }}</strong>
       <div class="actions"><label>X (m)<input :disabled="locked" v-model.number="x" type="number" /></label>
@@ -238,4 +283,14 @@ svg { width:100%; max-height:52vh; cursor:crosshair; fill:var(--primary); backgr
 .range { fill-opacity:.08; stroke:var(--primary); stroke-dasharray:5 3 }
 text { text-anchor:middle; font-size:12px; fill:var(--foreground) }
 @media(max-width:980px){ .planner { grid-template-columns:1fr 1fr } aside { grid-column:1/-1; flex-direction:row; overflow:auto } aside button { min-width:150px } }
+.subtabs,footer {display:flex;gap:4px;align-items:center}
+.subtabs button,footer button,.cover {background:transparent;border-color:transparent}
+.subtabs [aria-selected=true] {background:var(--surface-hover);color:var(--primary)}
+.buildings {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-md);min-width:760px}
+article {display:grid;gap:10px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--background);min-width:0}
+.cover {display:grid;gap:6px;text-align:start;overflow-wrap:anywhere;grid-template-rows:150px auto auto;align-items:center}
+.cover img {width:100%;height:150px;object-fit:contain}
+footer {justify-content:space-between;border-top:1px solid var(--border);padding-top:6px}
+footer button {font-size:var(--text-caption);color:var(--muted-foreground);padding:4px}
+footer button:last-child:hover {color:var(--destructive)}
 </style>

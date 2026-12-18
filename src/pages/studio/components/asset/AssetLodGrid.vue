@@ -6,12 +6,14 @@ import FIcon from "@/components/extensions/FIcon.vue";
 import { command, type LotModelPayload } from "@/api/tauri";
 import { useToast } from "@/composables/useToast";
 import NearbyEditor from "./NearbyEditor.vue";
+import type { AnnexEdit } from "./annexProject";
 import type { Annex } from "./annex";
 import { generateLod } from "./generateLod";
 import { lodPreview, readLod } from "./lodPreview";
 
 const props = defineProps<{
   project: string;
+  startAnnex?: boolean;
   primaryPath?: string;
   primary: LotModelPayload | null;
   paths: string[];
@@ -21,11 +23,11 @@ const props = defineProps<{
   hasScene: boolean;
   commit: (level: 2 | 3 | 4, path: string | null) => Promise<void>;
 }>();
-defineEmits<{ edit: [] }>();
+defineEmits<{ edit: []; editAnnex: [edit:AnnexEdit] }>();
 const { t, n } = useI18n();
 const toast = useToast();
 const busy = ref(false);
-const nearby = ref(false);
+const nearby = ref(!!props.startAnnex);
 const selected = ref(0);
 watch(() => props.primary, () => { nearby.value = false; });
 const creating = ref(false);
@@ -157,7 +159,7 @@ async function remove() {
       </button>
     </nav>
     <section v-if="nearby && saveNearby" id="lod-panel-annex" role="tabpanel" aria-labelledby="lod-tab-annex">
-      <NearbyEditor :key="project" :project="project" :primary-height="cards[1]?.height" :primary-width="cards[1]?.width" :primary-depth="cards[1]?.depth" :rows="annexes ?? []" :save="saveNearby" />
+      <NearbyEditor @edit="$emit('editAnnex', $event)" :key="project" :project="project" :primary-height="cards[1]?.height" :primary-width="cards[1]?.width" :primary-depth="cards[1]?.depth" :rows="annexes ?? []" :save="saveNearby" />
     </section>
     <section v-else id="lod-panel-main" role="tabpanel" aria-labelledby="lod-tab-main">
       <h2>{{ t("studio.lod.levels") }} <small>{{ count }} / 4</small></h2>

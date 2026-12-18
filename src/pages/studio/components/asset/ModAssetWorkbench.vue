@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { childProject, type AnnexEdit } from "./annexProject";
 import { computed, onMounted, provide, ref, watch } from "vue";
 import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
 import { EDITOR_PACKAGES, useEditorPackages } from "@/composables/useEditorPackages";
@@ -61,6 +62,7 @@ import VanillaVariantPicker from "./VanillaVariantPicker.vue";
  */
 const props = defineProps<{
   project: string;
+  annexEdit?: AnnexEdit;
   variantSchemaPath?: string;
   variantSource?: { packagePath: string; lot: string };
 }>();
@@ -75,15 +77,31 @@ const pathDrawing = computed(() => asset.activePathId.value !== null);
 const variantPickerOpen = ref(false);
 const variantProject = computed(() => Boolean(props.variantSchemaPath));
 
-const overview = ref(!props.variantSchemaPath);
+const overview = ref(!props.variantSchemaPath && !props.annexEdit);
+const editing = ref<AnnexEdit>();
+const returnToAnnex = ref(false);
+const configForm = ref<InstanceType<typeof PackageProjectForm>>();
+const emit = defineEmits<{finish:[title:string]}>();
+async function closeChild(title:string) {
+  const row = editing.value?.row;
+  if (!row) return;
+  if (title && title !== row.name && !asset.nearbyDraft.value.some(r=>r.name===title)) {
+    try { await asset.saveNearby(asset.nearbyDraft.value.map(r=>r.slot===row.slot?{...r,name:title}:r)); }
+    catch { toast.error(t("studio.lod.saveFailed")); return; }
+  }
+  returnToAnnex.value = true;
+  editing.value = undefined;
+}
 const initializing = ref(true);
 const hasDependents = asset.hasDependents;
 
 async function showOverview() {
   if (saving.value || removing.value || ui.value?.loading) return;
   try {
+    if (props.annexEdit && configForm.value && !await configForm.value.flush()) return;
     if (asset.savedDirty.value && !await asset.saveDocument()) throw new Error("save");
     selectedFile.value = null;
+    if (props.annexEdit) { emit("finish",asset.menu.label.trim()); return; }
     overview.value = true;
   } catch {
     toast.error(t("studio.lod.saveFailed"));
@@ -581,9 +599,11 @@ const treeRef = ref<InstanceType<typeof AssetSourceTree> | null>(null);
  * 左栏当前选中的文件：点击 package.json 时中栏切换成项目配置表单
  * （HBuilderX manifest.json 式分类表单）；打开模型/包时自动回到场景。
  */
-const selectedFile = ref<string | null>(null);
+const selectedFile = ref<string | null>(props.annexEdit && props.annexEdit.page!=="scene" ? "package.json" : null);
 const isProjectConfig = computed(() => selectedFile.value === "package.json");
-function onTreeSelect(relativePath: string): void {
+async function onTreeSelect(relativePath: string | null) {
+  if (props.annexEdit && configForm.value && relativePath !== "package.json" &&
+      !await configForm.value.flush()) return;
   selectedFile.value = relativePath;
 }
 async function replacePrimary(path: string, blend: boolean) {
@@ -601,7 +621,7 @@ async function replacePrimary(path: string, blend: boolean) {
   }
 }
 async function onOpenAsset(relativePath: string): Promise<void> {
-  if (variantProject.value) return;
+  if (variantProject.value || props.annexEdit) return;
   selectedFile.value = null;
   if (hasDependents.value) return replacePrimary(relativePath, false);
   await asset.openDraftAsset(relativePath);
@@ -617,8 +637,8 @@ const tgiBusy = ref(false);
 const packageCandidates = ref<Tgi[]>([]);
 /** 树 .package 点击 → 读资源表 → 列出 Lot property 候选并打开选择页。 */
 async function onOpenPackage(relativePath: string) {
-  if (hasDependents.value) return;
-  if (variantProject.value) return;
+  if (props.annexEdit || hasDependents.value) return;
+  if (variantProject.value || props.annexEdit) return;
   selectedFile.value = null;
   packageCandidates.value = [];
   tgiPackagePath.value = relativePath;
@@ -863,9 +883,11 @@ function templateOf(resourceId: number) {
 </script>
 
 <template>
-  <section class="maw" :aria-label="t('studio.assetWorkbench.title')">
+  <ModAssetWorkbench v-if="editing" :key="editing.row.project"
+    :project="childProject(project,editing.row)" :annex-edit="editing" @finish="closeChild" />
+  <section v-else class="maw" :aria-label="t('studio.assetWorkbench.title')">
     <EditorPackagesBar :scope="dependencies" />
-    <FStartupLoading v-if="overview && initializing" :label="t('common.loading')" />
+    <FStartupLoading v-if="(overview || annexEdit) && initializing" :label="t('common.loading')" />
     <AssetLodGrid
       v-else-if="overview"
       :project="project"
@@ -877,6 +899,8 @@ function templateOf(resourceId: number) {
       :commit="commitLod"
       :annexes="asset.nearbyDraft.value"
       :save-nearby="asset.saveNearby"
+      :start-annex="returnToAnnex"
+      @edit-annex="editing = $event"
       @edit="overview = false"
     >
       <template #default="{ payload }">
@@ -891,8 +915,14 @@ function templateOf(resourceId: number) {
     <header class="maw-toolbar">
       <button v-if="!variantProject" type="button" class="maw-btn" :disabled="saving || removing || ui?.loading" @click="showOverview">
         <FIcon name="ArrowLeft" :size="14" aria-label="" />
-        {{ t("studio.lod.overview") }}
+        {{ t(annexEdit ? "studio.lod.planner.manage" : "studio.lod.overview") }}
       </button>
+      <template v-if="annexEdit">
+        <strong>{{ asset.menu.label || annexEdit.row.name }}</strong>
+        <button type="button" class="maw-btn" @click="onTreeSelect(isProjectConfig?null:'package.json')">
+          {{ t(isProjectConfig ? "studio.lod.planner.scene" : "studio.lod.planner.configure") }}
+        </button>
+      </template>
       <div class="maw-title">
         <span class="maw-badge" :data-kind="asset.sourceKind.value">
           <FIcon
@@ -927,7 +957,7 @@ function templateOf(resourceId: number) {
           <FIcon name="Search" :size="13" aria-label="" />
           {{ t("flow.variant.choose") }}
         </button>
-        <button v-else-if="!hasDependents" type="button" class="maw-btn" @click="tgiSheetOpen = true">
+        <button v-else-if="!annexEdit && !hasDependents" type="button" class="maw-btn" @click="tgiSheetOpen = true">
           <FIcon name="Hash" :size="13" aria-label="" />
           {{ t("studio.assetWorkbench.tgiParse") }}
         </button>
@@ -1140,7 +1170,7 @@ function templateOf(resourceId: number) {
                 :key="modelSelected ? 'remove-model' : 'remove-asset'"
                 type="button"
                 class="maw-icon"
-                :disabled="hasDependents || removing || saving"
+                :disabled="!!annexEdit || hasDependents || removing || saving"
                 :aria-label="t(modelSelected ? 'studio.assetWorkbench.removeModel' : 'studio.assetWorkbench.removeAsset')"
                 @click="modelSelected ? onRemoveModel() : onRemoveAsset()"
               >
@@ -1164,7 +1194,7 @@ function templateOf(resourceId: number) {
             :project="props.project"
             :active-asset="asset.sourceAssetPath.value"
             :selected-path="selectedFile"
-            :read-only="variantProject"
+            :read-only="variantProject || !!annexEdit"
             @select="onTreeSelect"
             @open-asset="onOpenAsset"
             @open-package="onOpenPackage"
@@ -1174,7 +1204,8 @@ function templateOf(resourceId: number) {
       </template>
       <template #center v-if="isProjectConfig">
         <div class="maw-scroll-pane maw-config-pane">
-          <PackageProjectForm
+          <PackageProjectForm ref="configForm"
+            :annex-page="annexEdit?.page"
             :has-annexes="asset.nearbyDraft.value.length > 0"
             :project="props.project"
             :menu="asset.menu"
@@ -1186,7 +1217,7 @@ function templateOf(resourceId: number) {
             @update:menu="asset.setMenuBinding($event)"
             @update:logic="asset.setLogicGraph($event)"
             @update:mega-tower="asset.setMegaTower($event)"
-            @close="selectedFile = null"
+            @close="onTreeSelect(null)"
           />
         </div>
       </template>

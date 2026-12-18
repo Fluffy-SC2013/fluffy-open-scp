@@ -2,14 +2,17 @@ import { defineComponent, provide } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { EDITOR_PACKAGES, useEditorPackages } from "@/composables/useEditorPackages";
+import { prepareAnnex } from "./annexProject";
 import { useWorkbenchAsset } from "./useWorkbenchAsset";
 
 const mock = vi.hoisted(() => ({
   write: vi.fn(), command: vi.fn(), readSession: vi.fn(), readText: vi.fn(), resolveProps: vi.fn(),
 }));
+vi.mock("./generateLod", () => ({ generateLod: async () => ["mesh"] }));
 vi.mock("@/api", () => ({
   isTauri: () => false,
   tauriApi: {
+    raster: { readLotPreviewAtlases: async () => null },
     settings: { get: async () => ({ gameDataPath: "Game" }) },
     workspace: {
       codeReadText: mock.readText, codeWriteText: mock.write, syncAssetDependencies: vi.fn(),
@@ -30,15 +33,17 @@ afterEach(() => vi.resetAllMocks());
 
 function mountAsset() {
   let asset!: ReturnType<typeof useWorkbenchAsset>;
+  let scope!: ReturnType<typeof useEditorPackages>;
   const wrapper = mount(defineComponent({
     setup() {
       const packages = useEditorPackages("assets");
+      scope = packages;
       provide(EDITOR_PACKAGES, packages);
       asset = useWorkbenchAsset("project", false, packages);
       return () => null;
     },
   }));
-  return { asset, wrapper };
+  return { asset, wrapper, scope };
 }
 
 it("opens native scenes with the package scope owned by the same component", async () => {
@@ -200,4 +205,29 @@ it("round trips nearby drafts separately from main LODs and rolls back failed wr
   mock.write.mockRejectedValueOnce(new Error("conflict"));
   await expect(asset.saveNearby([])).rejects.toThrow("conflict");
   expect(asset.nearbyDraft.value).toEqual(rows);
+});
+
+it("creates an independent scene and three lower LOD bindings without editing the host", async () => {
+  const { asset, wrapper, scope } = mountAsset();
+  onTestFinished(() => wrapper.unmount());
+  const header = new Uint32Array([0x4d544f4c, 9, 1, 0, 0, 0, 0]);
+  const base64 = btoa(String.fromCharCode(...new Uint8Array(header.buffer)));
+  let level = 1;
+  mock.command.mockImplementation(async (_cmd, args) => {
+    if (args.request?.action === "create-annex") return {asset:"assets/models/B.lotm"};
+    if (args.request?.action === "save-generated-lod") return {asset:"assets/models/lod"+(++level)+".lotm"};
+    return {base64};
+  });
+  mock.readText.mockRejectedValue(new Error("new file"));
+  mock.write.mockResolvedValue({revision:"created"});
+  const row = await prepareAnnex("campus", {slot:0,name:"B",model:"assets/models/B.lotm",limit:1,radius:500},
+    {width:48,depth:56},scope);
+  const saved = mock.write.mock.calls.find(r=>r[1]==="asset.lot.json")!;
+  expect(saved[0]).toBe("campus/annexes/"+row.project);
+  expect(JSON.parse(saved[2]).editor.workbench).toMatchObject({
+    menu:{label:"B",enabled:true},lotStyle:{authored:true},
+    lodModels:["assets/models/lod2.lotm","assets/models/lod3.lotm","assets/models/lod4.lotm"],
+  });
+  expect(asset.nearbyDraft.value).toEqual([]);
+  expect(asset.sourceAssetPath.value).toBe("");
 });

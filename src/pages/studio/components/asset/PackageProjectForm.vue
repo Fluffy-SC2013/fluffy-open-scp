@@ -47,6 +47,7 @@ const PanelProjectEditor = defineAsyncComponent(() => import("./panel-editor/Pan
  */
 const props = defineProps<{
   hasAnnexes?: boolean;
+  annexPage?: "scene"|"menu"|"building"|"behavior";
   project: string;
   menu: WorkbenchMenuBinding;
   logic: LogicGraph;
@@ -80,13 +81,19 @@ const TABS: { id: TabId; icon: string; labelKey: string }[] = [
   { id: "dependencies", icon: "Network", labelKey: "studio.assetWorkbench.projectConfig.tabDependencies" },
   { id: "advanced", icon: "Braces", labelKey: "studio.assetWorkbench.projectConfig.tabAdvanced" },
 ];
-const activeTab = ref<TabId>("overview");
+const activeTab = ref<TabId>(props.annexPage === "scene" ? "menu" : props.annexPage ?? "overview");
+async function flush() {
+  if (saving.value) return false;
+  if (dirty.value) await save();
+  return !saveError.value && !dirty.value;
+}
+defineExpose({flush});
 const panelEditor = ref<InstanceType<typeof PanelProjectEditor>>();
 const panelVisited = ref(false);
 const panelDirty = ref(false);
 watch(activeTab, value => { if (value === "panel") panelVisited.value = true; });
 const isVanillaVariant = computed(() => manifest.value?.mod_type === "vanilla_variant");
-const tabs = computed(() => isVanillaVariant.value ? TABS.filter((tab) => tab.id !== "behavior" && tab.id !== "panel") : TABS);
+const tabs = computed(() => props.annexPage ? TABS.filter(tab => ["menu","building","behavior","panel","dependencies"].includes(tab.id)) : isVanillaVariant.value ? TABS.filter((tab) => tab.id !== "behavior" && tab.id !== "panel") : TABS);
 
 // ---- package.json 读写 ----
 const manifest = ref<Record<string, unknown> | null>(null);
@@ -586,7 +593,7 @@ const tabHint = computed(() => {
             @update="Object.assign(variant, $event)" />
           <p v-else class="ppf-empty">{{ t("flow.variant.sceneHint") }}</p>
         </div>
-        <MenuBindingForm
+        <MenuBindingForm :annex="!!annexPage"
           v-else-if="activeTab === 'menu'"
           :menu="menu"
           :project="project"
