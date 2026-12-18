@@ -203,7 +203,7 @@ pub(in crate::asset_build_m1) fn verify(
         ),
         (
             0x0CD4_E49C,
-            Kind::Array(super::super::annex::host_controls(asset, true, program.annex_category.is_some())),
+            Kind::Array(super::super::annex::controls(true, program.annex_category.is_some())),
         ),
         (
             0x0D7E_ADAC,

@@ -155,6 +155,7 @@ pub(super) fn link(
         .retain(|p| !matches!(p.hash, CATEGORY | 0x0E51C90F | 0x0EC5D62E));
     set_scalar(&mut unit, QUOTA, PropType::Key, key(MODULE_BINS[row.slot]));
     for (h, v) in [
+        (GROUP_BARS, false),
         (MODULE, true),
         (0x09B8AD1B, true),
         (0x0F169C46, true),
