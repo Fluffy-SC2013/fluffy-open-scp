@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { NativeBlendImport } from "./blendSceneTypes";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -80,17 +81,19 @@ async function choose(replace?: Annex) {
     const next = [...props.rows];
     for (const path of files) {
       if (!alive) return;
-      const { asset } = await command<{ asset: string }>("code_flow", {
+      const { asset, scene, sceneError } = await command<NativeBlendImport>("code_flow", {
         request: { project: props.project, action: "import-asset", payload: { path } },
       });
+      if (sceneError || scene?.document.errors.length || (scene?.document.units.length && !scene.document.lot)) throw new Error("scene");
+      const model = { model: asset, scene: scene?.document.lot ? scene.asset : undefined };
       await preview(asset);
       if (replace) {
-        next[next.findIndex(r => r.slot === replace.slot)] = { ...replace, model: asset };
+        next[next.findIndex(r => r.slot === replace.slot)] = { ...replace, ...model };
       } else {
         const base = path.split(/[\\/]/).pop()!.replace(/\.(blend|lotm)$/i, "").trim() || "LOTM";
         let name = base;
         for (let i = 2; next.some(row => row.name === name); i++) name = base + " " + i;
-        next.push({ name, model: asset, slot: slots.shift()!, radius: active.value?.radius ?? 500, limit: 1 });
+        next.push({ name, ...model, slot: slots.shift()!, radius: active.value?.radius ?? 500, limit: 1 });
       }
     }
     saving = true;

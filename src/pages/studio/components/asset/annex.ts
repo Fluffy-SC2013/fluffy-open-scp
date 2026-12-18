@@ -8,6 +8,7 @@ export interface Annex {
   slot: number;
   name: string;
   model: string;
+  scene?: string;
   radius: number;
   limit: number;
 }
@@ -21,6 +22,7 @@ export function validAnnexes(rows: unknown, validPath: (path: unknown) => boolea
   return Array.isArray(rows) && rows.length <= keys.length && rows.every((row, i) =>
     row && Number.isInteger(row.slot) && keys[row.slot] !== undefined &&
     typeof row.name === "string" && row.name.trim() && validPath(row.model) &&
+    (row.scene === undefined || (typeof row.scene === "string" && /^assets\/scenes\/[a-z0-9_-]+\.json$/i.test(row.scene))) &&
     Number.isFinite(row.radius) && row.radius > 0 && Number.isSafeInteger(row.limit) && row.limit > 0 &&
     row.limit <= 16777216 && Number.isFinite(Math.fround(row.radius)) && Math.fround(row.radius) > 0 &&
     (row.mode === undefined || row.mode === "nearby" || row.mode === "adjacent" ||

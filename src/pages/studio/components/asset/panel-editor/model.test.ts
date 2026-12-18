@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {availableComponents,clipSlot,insertComponent,panelComponents,itemName,nameHash,resolvePanelItems,type PanelSchema} from './model';
+import {availableComponents,clipSlot,popupIds,insertComponent,panelComponents,itemName,nameHash,resolvePanelItems,type PanelSchema} from './model';
 import {panelEditorZh,panelEditorEn} from '@/locales/panel-editor';
 import schema from '@/lib/panel-schema.json';
 import { unsupportedPanelItems } from './panelBuildDiagnostic';
@@ -53,4 +53,11 @@ describe('independent panel document',()=>{
   expect(panelComponents.find(c=>c.id==='profit-index')?.metric).toEqual({current:'ProfitToken',previous:'ProfitTokenLast'});
   expect(insertComponent(doc,'click','profit',0).click[0]).toBe('profit');
  });
+});
+
+it("derives the native editor action independently of the authored toggle", () => {
+  expect(popupIds(true)).toEqual([0x5128f316]);
+  expect(popupIds(true, true)).toEqual([0x5128f316, 0x72f32f90]);
+  expect(popupIds(false, true)).toEqual([0x72f32f90]);
+  expect(popupIds(false, false)).toEqual([]);
 });

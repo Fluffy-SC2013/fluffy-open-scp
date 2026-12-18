@@ -46,6 +46,7 @@ const PanelProjectEditor = defineAsyncComponent(() => import("./panel-editor/Pan
  * 表单在每页明确标注数据位置，避免"改了但不知道写哪儿"。
  */
 const props = defineProps<{
+  hasAnnexes?: boolean;
   project: string;
   menu: WorkbenchMenuBinding;
   logic: LogicGraph;
@@ -519,7 +520,7 @@ const tabHint = computed(() => {
 
       <div class="ppf-content">
         <p class="ppf-hint">{{ tabHint }}</p>
-        <PanelProjectEditor v-if="panelVisited" v-show="activeTab === 'panel'" ref="panelEditor" :project="project" :logic="logic" :title="menu.label || stringField('name')" :active="activeTab === 'panel'" @dirty="panelDirty = $event" />
+        <PanelProjectEditor :has-annexes="hasAnnexes" v-if="panelVisited" v-show="activeTab === 'panel'" ref="panelEditor" :project="project" :logic="logic" :title="menu.label || stringField('name')" :active="activeTab === 'panel'" @dirty="panelDirty = $event" />
 
         <!-- 基础配置 -->
         <ProjectConfigOverview v-if="activeTab === 'overview'" :project="project" :manifest="manifest" :menu="menu" :logic="logic" :variant="isVanillaVariant" :advanced-text="advancedDirty ? advancedText : undefined" />

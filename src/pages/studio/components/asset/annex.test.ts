@@ -44,3 +44,10 @@ it("chains adjacent models at their respective depths and checks radius", () => 
   expect(evaluateTrial(row, trials, 0, 75, second).reason).toBe("wrongSide");
   expect(evaluateTrial(row, trials, 0, 90, 90).reason).toBe("outside");
 });
+
+it("accepts imported scene paths and rejects stale or escaping references", () => {
+  const valid = (scene: unknown) => validAnnexes([{ ...rows[0], scene }], () => true);
+  expect(valid("assets/scenes/ab12.json")).toBe(true);
+  for (const path of ["../b.json", "assets/scenes/../b.json", "b.lotm", null])
+    expect(valid(path)).toBe(false);
+});

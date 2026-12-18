@@ -24,6 +24,7 @@ window.run=async function(kind='landmark',mode='extended',fixtureOverrides={}){
  find(212238278).SetPosition(find(212238278).mLeft,titleHeight);layout.SetPosition(0,0,layout.mWidth,titleHeight);
  let arr=p[mode]||[],container=find(212238278),result=[];window.nativeItems=[];
  simcity.gRolloverManager={mRolloverUI:{mCurrentUnitRef:{slot:1}}};simcity.audio.LastQueryMsg={mSlot:1};
+ simcity.gGlobalUIHandler={mIsEditorEnabled:true};
  simcity.gGameTimeManager={GetElapsedGameTimeSeconds:()=>0};
  const queryLedger=new Map(),queryConflicts=[];
  const sampleRci=arr.some(id=>simcity.RolloverItems[names[id]]?.panelSingleUnit);
@@ -54,6 +55,7 @@ window.run=async function(kind='landmark',mode='extended',fixtureOverrides={}){
   }
   if(k==='textFeedbackFile'&&reasonTable)value=reasonTable;
   if(comboData)value=comboData.resolve(q,value);
+  if(fixtureOverrides.__compose && binding===simcity.PopupItems.kOnOffToggle && (k==='normalFlag'||k==='hasToggle'))value=true;
   let resolved=Object.hasOwn(fixtureOverrides,k)?fixtureOverrides[k]:value;
   if(comboData){let key=JSON.stringify(q);if(queryLedger.has(key)&&JSON.stringify(queryLedger.get(key).value)!==JSON.stringify(resolved))queryConflicts.push({query:q,alias:k});if(!queryLedger.has(key))queryLedger.set(key,{query:q,value:resolved,aliases:[]});queryLedger.get(key).aliases.push(k);resolved=queryLedger.get(key).value;}
   data[k]=resolved;

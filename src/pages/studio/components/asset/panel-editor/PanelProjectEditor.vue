@@ -8,7 +8,7 @@ import {availableComponents,insertComponent,type PanelMode} from './model';
 import {type LogicGraph,type BehaviorLeafType} from '../logicGraph';
 import { usesMallProfile } from '../commercialBehavior';
 import { behaviorCombinationConflict, usesCopanComponents } from '../behaviorBuildDiagnostics';
-const props=defineProps<{project:string;logic:LogicGraph;title:string;active:boolean}>();
+const props=defineProps<{hasAnnexes?:boolean;project:string;logic:LogicGraph;title:string;active:boolean}>();
 const emit=defineEmits<{dirty:[value:boolean]}>();
 const {t,te}=useI18n(),state=usePanelProject(toRef(props,'project'));
 const {schema,library,busy,error,dirty,undo,redo,saved}=state;
@@ -54,7 +54,7 @@ defineExpose({save:state.save});
     <p v-if="schema" class="file-hint">{{t('panelEditor.fileHint',{path:saved?.schemaPath??'schemas/panel/'})}}</p>
     <p v-if="invalid.length" class="error" role="alert">{{t('panelEditor.unsupportedControls',{items:invalidLabels})}}</p>
     <div v-if="schema&&library" class="panel-workspace" :inert="busy">
-      <PanelCanvas v-if="active" :schema="schema" :library="library" :mode="mode" :closed="closed" :title="title" :selected="selected" :requires-control-net="requiresControlNet" @insert="insert" @remove="remove" @error="previewError=$event" @select="selected=$event" />
+      <PanelCanvas :has-annexes="hasAnnexes" v-if="active" :schema="schema" :library="library" :mode="mode" :closed="closed" :title="title" :selected="selected" :requires-control-net="requiresControlNet" @insert="insert" @remove="remove" @error="previewError=$event" @select="selected=$event" />
       <PanelLibrary :leaves="leaves" :items="schema[mode]" :power="schema.power" :managed="managed" :mall="mall" :selected="selected" @add="insert" @select="selected=$event" @remove="remove" @move="insert" />
     </div>
     <p v-if="schema" class="preview-hint">{{t('panelEditor.previewHint')}}</p>

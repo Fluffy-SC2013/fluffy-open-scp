@@ -60,6 +60,12 @@ export function resolvePanelItems(items: readonly string[], all: readonly PanelC
   });
   return status ? [{ id: owner, name: status }, ...rows] : rows;
 }
+export function popupIds(power: boolean, hasAnnexes = false): number[] {
+  const ids = power ? [nameHash("kOnOffToggle")] : [];
+  if (hasAnnexes) ids.push(nameHash("kEditBuilding"));
+  return ids;
+}
+
 export function nameHash(name: string): number { let h=2166136261; for(const c of name.toLowerCase())h=(Math.imul(h,16777619)^c.charCodeAt(0))>>>0; return h; }
 export function insertComponent(schema: PanelSchema, mode: PanelMode, id: string, index: number): PanelSchema {
   const old=schema[mode].indexOf(id),items=schema[mode].filter(v=>v!==id);

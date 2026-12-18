@@ -1175,6 +1175,7 @@ function templateOf(resourceId: number) {
       <template #center v-if="isProjectConfig">
         <div class="maw-scroll-pane maw-config-pane">
           <PackageProjectForm
+            :has-annexes="asset.nearbyDraft.value.length > 0"
             :project="props.project"
             :menu="asset.menu"
             :logic="asset.draftLogic.value"
