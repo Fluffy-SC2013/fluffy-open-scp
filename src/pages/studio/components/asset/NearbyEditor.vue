@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { previewAsset, previewBatch } from "./previewBatch";
 import { useEditorPackageContext } from "@/composables/useEditorPackages";
 import { childProject, prepareAnnex, replaceAnnexModel, type AnnexEdit, type AnnexPage } from "./annexProject";
 import type { NativeBlendImport } from "./blendSceneTypes";
@@ -7,7 +8,7 @@ import { useI18n } from "vue-i18n";
 import { open } from "@tauri-apps/plugin-dialog";
 import { command } from "@/api/tauri";
 import { useToast } from "@/composables/useToast";
-import { lodPreview, readLod } from "./lodPreview";
+import type { lodPreview } from "./lodPreview";
 import { evaluateTrial, nextLink, sideAnchor, freeSlots, planNearby, type Annex, type Trial } from "./annex";
 
 const props = defineProps<{ project: string; primaryHeight?: number; primaryWidth?: number; primaryDepth?: number; rows: Annex[]; save: (rows: Annex[]) => Promise<void> }>();
@@ -59,15 +60,17 @@ const scale = computed(() => 200 / extent.value);
 let alive = true;
 onBeforeUnmount(() => { alive = false; });
 async function preview(model: string, project=props.project) {
-  previews.value[model] = await lodPreview(await readLod(project, model));
+  previews.value[model] = await previewAsset(project, model);
 }
-watch(() => props.rows, async rows => {
-  for (const row of rows) {
+watch(() => props.rows, async (rows, _, cleanup) => {
+  let stale = false;
+  cleanup(() => { stale = true; });
+  await previewBatch(rows, async row => {
     const {model} = row;
     if (!alive) return;
-    if (model in previews.value) continue;
+    if (previews.value[model]) return;
     try { await preview(model,childProject(props.project,row)); } catch { previews.value[model] = null; }
-  }
+  }, () => stale || !alive);
 }, { immediate: true });
 
 async function commit(rows: Annex[]) {
@@ -289,6 +292,7 @@ text { text-anchor:middle; font-size:12px; fill:var(--foreground) }
 .buildings {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-md);min-width:760px}
 article {display:grid;gap:10px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--background);min-width:0}
 .cover {display:grid;gap:6px;text-align:start;overflow-wrap:anywhere;grid-template-rows:150px auto auto;align-items:center}
+.cover > small:first-child {justify-self:center;text-align:center}
 .cover img {width:100%;height:150px;object-fit:contain}
 footer {justify-content:space-between;border-top:1px solid var(--border);padding-top:6px}
 footer button {font-size:var(--text-caption);color:var(--muted-foreground);padding:4px}

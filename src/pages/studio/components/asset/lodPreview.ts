@@ -6,10 +6,33 @@ export async function readLod(project: string, asset: string) {
   const { base64 } = await command<{ base64: string }>("code_flow", {
     request: { project, action: "read-asset", payload: { asset } },
   });
-  const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   const model = parseLotModelContainer(bytes.buffer);
   if (!model.glbs.length) throw new Error("Empty LOTM");
   return model;
+}
+
+// Rendering and readback are synchronous. Share one context across a burst of cards.
+let renderer: import("three").WebGLRenderer | undefined;
+let release: ReturnType<typeof setTimeout> | undefined;
+
+function draw(THREE: typeof import("three"), scene: import("three").Scene, camera: import("three").Camera) {
+  clearTimeout(release);
+  if (!renderer || renderer.getContext().isContextLost()) {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(512, 256);
+  }
+  release = setTimeout(() => {
+    renderer?.dispose();
+    renderer?.forceContextLoss();
+    renderer = undefined;
+  }, 3000);
+  renderer.render(scene, camera);
+  const image = renderer.domElement.toDataURL();
+  renderer.renderLists.dispose();
+  return image;
 }
 
 // Render a still of the model alone. Keep the scene's runtime materials out of the thumbnail.
@@ -31,7 +54,6 @@ export async function lodPreview(payload: LotModelPayload) {
     }
     mesh.material = surface;
   });
-  let renderer: InstanceType<typeof THREE.WebGLRenderer> | undefined;
   try {
     const box = new THREE.Box3().setFromObject(group);
     const dimensions = box.getSize(new THREE.Vector3());
@@ -53,14 +75,9 @@ export async function lodPreview(payload: LotModelPayload) {
     camera.zoom = 0.9 * size / Math.max(extent.x / 2, extent.y);
     camera.updateProjectionMatrix();
     if (!window.WebGL2RenderingContext) return { depth, width, height, triangles, image: "" };
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(512, 256);
-    renderer.render(scene, camera);
-    return { depth, width, height, triangles, image: renderer.domElement.toDataURL() };
+    return { depth, width, height, triangles, image: draw(THREE, scene, camera) };
   } finally {
     group.traverse(node => (node as Mesh).geometry?.dispose());
     surface.dispose();
-    renderer?.dispose();
-    renderer?.forceContextLoss();
   }
 }

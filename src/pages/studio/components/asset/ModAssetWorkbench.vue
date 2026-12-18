@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { childProject, type AnnexEdit } from "./annexProject";
-import { computed, onMounted, provide, ref, watch } from "vue";
+import SceneIssues from "./SceneIssues.vue";
+import { sceneChecks, type SceneIssue } from "./sceneChecks";
+import { computed, inject, onMounted, provide, ref, watch } from "vue";
 import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
 import { EDITOR_PACKAGES, useEditorPackages } from "@/composables/useEditorPackages";
 import { useI18n } from "vue-i18n";
@@ -454,6 +456,20 @@ useEditorHotkeys(
 // ---- 右栏页签 ----
 type RightTab = "tree" | "library" | "lot" | "lotlib" | "slots" | "schema";
 const rightTab = ref<RightTab>("tree");
+const focusIssue = inject<{value: SceneIssue | undefined} | null>("buildingIssue", null);
+const liveIssues = computed(() => {
+  if (!ui.value || ui.value.editMode !== "draft") return [];
+  return sceneChecks(asset.schemaDocument.value ?? {}, props.annexEdit?.row.name ?? "", asset.modelSpan.value);
+});
+function locateIssue(issue: SceneIssue) {
+  selectedFile.value = null;
+  overview.value = false;
+  rightTab.value = issue.key === "edge" ? "lot" : "tree";
+  if (issue.key === "anchors") {
+    const point = ui.value?.flatUnits.find(unit => unit.kind === "spawner");
+    if (point) asset.selectUnit("spawner:" + point.index);
+  }
+}
 const ALL_RIGHT_TABS: { id: RightTab; icon: string; label: string }[] = [
   { id: "tree", icon: "ListTree", label: "package.componentTree" },
   { id: "library", icon: "Boxes", label: "package.materialsPanel" },
@@ -858,6 +874,15 @@ async function onRemoveAsset() {
 onMounted(async () => {
   try {
     await initializeScene();
+    const issue = focusIssue?.value;
+    if (issue && focusIssue && !variantProject.value) {
+      const row = asset.nearbyDraft.value.find(r => r.name === issue.name);
+      if (row && !props.annexEdit) editing.value = {row, page:"scene"};
+      else {
+        focusIssue.value = undefined;
+        locateIssue(issue);
+      }
+    }
   } finally {
     initializing.value = false;
   }
@@ -1200,6 +1225,7 @@ v-if="editing" :key="editing.row.project"
       </div>
     </header>
 
+    <SceneIssues :issues="liveIssues" @locate="locateIssue" />
     <SceneWorkbenchLayout hide-lower>
       <template #files>
         <div class="maw-scroll-pane maw-tree-pane">

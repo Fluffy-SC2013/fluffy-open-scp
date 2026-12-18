@@ -1,4 +1,20 @@
 export const buildStagesZh = {
+  'distribution::clean': '清理上次构建产物',
+  adapter: '已保存的建筑场景',
+  locate: '定位设置',
+  main: '主楼',
+  anchors: '{name} 的生成器锚点不足。需要 {need} 个兼容锚点，当前有 {have} 个。请在场景中补齐或调整锚点类型。',
+  anchorError: '{name} 的演出需要 {need} 个兼容的生成器锚点。请在场景中检查数量和类型。',
+  edge: '{name} 选择侧边临街后，游戏可能扩大地块。请在地块设置中改选前后边，或将宽度和深度都调至至少 {size} 米。',
+  size: '地块 {width} × {depth} 米，模型约 {x} × {y} 米。',
+  labor: '已绑定岗位和上下班路径。',
+  category: '已应用岗位分类并保留菜单设置。',
+  generic: '已采用通用建筑的公园基础模板。',
+  templates: '已解析建筑行为模板。',
+  diagnostic: '构建器返回了额外信息，展开查看原始记录。',
+  failed: '构建失败，请查看失败阶段和原始诊断。',
+  raw: '原始诊断',
+
   'numeric::package': '编译数值资产并校验回读',
   'distribution::package': '封装发布产物',
   'project-preflight': '校验项目配置',
@@ -25,6 +41,22 @@ export const buildStagesZh = {
 };
 
 export const buildStagesEn = {
+  'distribution::clean': 'Clean previous build outputs',
+  adapter: 'Saved building scene',
+  locate: 'Go to settings',
+  main: 'Main building',
+  anchors: '{name} has {have} compatible spawner anchors and needs {need}. Add anchors or adjust their types in the scene.',
+  anchorError: '{name} requires {need} compatible spawner anchors. Check their count and types in the scene.',
+  edge: 'Side frontage may expand the parcel for {name}. Choose the front or rear edge or increase both lot dimensions to at least {size} m.',
+  size: 'Lot {width} × {depth} m, model approximately {x} × {y} m.',
+  labor: 'Jobs and commuting paths bound.',
+  category: 'Job category applied with menu settings preserved.',
+  generic: 'Using the park base template for a generic building.',
+  templates: 'Building behavior templates resolved.',
+  diagnostic: 'Additional build information is available in the raw diagnostics.',
+  failed: 'Build failed. Check the failed stage and raw diagnostics.',
+  raw: 'Raw diagnostics',
+
   'numeric::package': 'Compile numeric assets and verify readback',
   'distribution::package': 'Package distribution artifact',
   'project-preflight': 'Validate project configuration',

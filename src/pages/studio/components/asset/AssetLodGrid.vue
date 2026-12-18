@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { previewAsset, previewBatch } from "./previewBatch";
 import { computed, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -37,25 +38,32 @@ const count = computed(() => props.primary ? 1 + props.paths.length : 0);
 const cards = ref<Record<number, { triangles: number; image: string; depth: number; width: number; height: number } | null>>({});
 const generating = ref(false);
 const sourcePath = computed(() => props.paths.at(-1) ?? props.primaryPath);
+const primaryCards = new WeakMap<LotModelPayload, ReturnType<typeof lodPreview>>();
+function primaryCard(payload: LotModelPayload) {
+  const existing = primaryCards.get(payload);
+  if (existing) return existing;
+  const card = lodPreview(payload);
+  primaryCards.set(payload,card);
+  void card.catch(() => primaryCards.delete(payload));
+  return card;
+}
 const active = computed(() => selected.value as 2 | 3 | 4);
 
-watch([() => props.primary, () => props.paths], async ([first, paths], _, cleanup) => {
+watch([() => props.primary, () => props.paths, nearby, () => props.project], async ([first, paths, annex], _, cleanup) => {
   let cancelled = false;
   cleanup(() => { cancelled = true; });
   cards.value = {};
   if (!first) return;
-  for (let i = 0; i <= paths.length; i++) {
+  await previewBatch(Array.from({ length: annex ? 1 : paths.length + 1 }, (_, i) => i), async i => {
     try {
-      const payload = i === 0 ? first : await readLod(props.project, paths[i - 1]);
-      if (cancelled) return;
-      const preview = await lodPreview(payload);
+      const preview = await (i === 0 ? primaryCard(first) : previewAsset(props.project, paths[i - 1]));
       if (cancelled) return;
       cards.value[i + 1] = preview;
     } catch {
       if (cancelled) return;
       cards.value[i + 1] = null;
     }
-  }
+  }, () => cancelled);
 }, { immediate: true });
 
 function back() {
@@ -169,12 +177,13 @@ async function remove() {
           @click="level === 1 ? $emit('edit') : inspect(level)">
           <div class="art">
             <img v-if="cards[level]?.image" :src="cards[level]?.image" alt="" />
+            <span v-else-if="cards[level] === undefined" role="status">{{ t("common.loading") }}</span>
             <FIcon v-else name="Box" :size="32" aria-label="" />
           </div>
           <div class="meta"><strong>LOD{{ level }}</strong>
             <small v-if="cards[level] && cards[1]">{{ n(cards[level]!.triangles / cards[1].triangles, { style: 'percent', maximumFractionDigits: 1 }) }}</small>
           </div>
-          <span>{{ cards[level] ? t("studio.lod.triangles", { count: n(cards[level]!.triangles) }) : t(cards[level] === null ? "studio.lod.unavailable" : "common.loading") }}</span>
+          <span v-if="cards[level] !== undefined">{{ cards[level] ? t("studio.lod.triangles", { count: n(cards[level]!.triangles) }) : t(cards[level] === null ? "studio.lod.unavailable" : "common.loading") }}</span>
         </button>
         <button v-if="!count" class="card add" :disabled="busy" @click="$emit('edit')">
           <FIcon name="Plus" :size="24" aria-label="" />

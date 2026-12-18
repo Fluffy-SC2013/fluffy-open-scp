@@ -562,6 +562,7 @@ export function useWorkbenchAsset(
   /** 模型放置原点平移：水平居中 + 底面坐到 y=0（世界空间；由导入时
    * bbox 推导，视口在模型装配时应用——地面恒在原点平面，模型永远坐在
    * 地块上，不再出现地面/尺寸落到模型下方（用户反馈 2026-10-25）。 */
+  const modelSpan = ref<[number, number] | undefined>();
   const draftModelOrigin = ref<[number, number, number] | null>(null);
   /** 六槽材质绑定（管线契约：params.json + slot1..5.png）；绑定后组装
    * LotMaterialTextures 走原生 tint 着色器（契约 GLB 的 TEXCOORD_1.x =
@@ -959,6 +960,7 @@ export function useWorkbenchAsset(
     draftError.value = "";
     draftLotSize.value = null;
     streetFacingDegrees.value = DEFAULT_STREET_FACING;
+    modelSpan.value = undefined;
     draftModelOrigin.value = null;
     draftMaterialSlots.value = {};
     sourceKind.value = "none";
@@ -1014,6 +1016,7 @@ export function useWorkbenchAsset(
       draftLotSize.value = null;
       streetFacingDegrees.value = DEFAULT_STREET_FACING;
     }
+    modelSpan.value = undefined;
     draftModelOrigin.value = null;
     draftMaterialSlots.value = {};
     sourceAssetPath.value = assetRelativePath;
@@ -1072,6 +1075,7 @@ export function useWorkbenchAsset(
       const footprint = await measureFootprint(payload);
       if (epoch !== loadEpoch) return;
       draftLotSize.value ??= footprint.size;
+      modelSpan.value = footprint.span;
       draftModelOrigin.value = footprint.origin;
       // 恢复已绑定的六槽材质（重开工作台/重载模型后仍生效）
       const binding = { ...draftMaterialSlots.value };
@@ -1098,6 +1102,7 @@ export function useWorkbenchAsset(
 
   /** 世界空间 bbox → 尺寸 + 放置原点（水平居中 + 底面坐 y=0）。 */
   async function measureFootprint(payload: LotModelPayload): Promise<{
+    span?: [number, number];
     size: [number, number];
     origin: [number, number, number];
   }> {
@@ -1137,6 +1142,7 @@ export function useWorkbenchAsset(
       Number((-box.min.z).toFixed(2)),
     ];
     return {
+      span: [size.x, size.y],
       size: [Math.max(4, Math.ceil(size.x)), Math.max(4, Math.ceil(size.y))],
       origin,
     };
@@ -2164,6 +2170,7 @@ export function useWorkbenchAsset(
     draftModelState.value = "pending";
     draftLotSize.value = null;
     streetFacingDegrees.value = DEFAULT_STREET_FACING;
+    modelSpan.value = undefined;
     draftModelOrigin.value = null;
     draftMaterialSlots.value = {};
     sourceKind.value = "none";
@@ -2235,6 +2242,7 @@ export function useWorkbenchAsset(
     if (epoch !== loadEpoch) return;
     draftPayload.value = payload;
     sourceAssetPath.value = path;
+    modelSpan.value = footprint.span;
     draftModelOrigin.value = footprint.origin;
     nativeBlender.value = blend;
     nativeLotmPath.value = blend ? path : "";
@@ -2264,6 +2272,7 @@ export function useWorkbenchAsset(
     slotComposeEpoch += 1;
     slotMaterialsComposing.value = false;
     draftPayload.value = null;
+    modelSpan.value = undefined;
     draftModelOrigin.value = null;
     draftModelTransform.value = null;
     draftMaterialSlots.value = {};
@@ -2304,6 +2313,7 @@ export function useWorkbenchAsset(
     effectPreviewPackageId,
     groundSnapshotDirty,
     persistGroundTextures,
+    modelSpan,
     documentPath: DOCUMENT_PATH,
     draftLotSize,
     streetFacingDegrees,

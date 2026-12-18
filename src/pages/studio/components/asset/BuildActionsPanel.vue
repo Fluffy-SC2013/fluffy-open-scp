@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SceneIssues from "./SceneIssues.vue";
+import { projectChecks, type SceneIssue } from "./sceneChecks";
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useToast } from "@/composables/useToast";
 import { useI18n } from "vue-i18n";
@@ -23,13 +25,33 @@ import { describeBehaviorConflict } from './behaviorBuildDiagnostics';
  */
 const props = defineProps<{
   project: string;
+  sceneProject?: string;
   road?: boolean;
   camera?: boolean;
   pictureFilter?: boolean;
   /** 场景编辑器刚入队的任务；打开面板时自动展开详情。 */
   focusJobId?: string | null;
 }>();
-const { t, te } = useI18n();
+import { buildingFailure, buildingNotice } from "./buildingFeedback";
+const { t, te, locale } = useI18n();
+defineEmits<{locate: [issue: SceneIssue]}>();
+const issues = ref<SceneIssue[]>([]);
+let scan = 0;
+async function preflight() {
+  const request = ++scan;
+  const project = props.sceneProject;
+  if (!project) { issues.value = []; return; }
+  const found = await projectChecks(project, async root => {
+    const doc = await tauriApi.workspace.codeReadText(root, "asset.lot.json");
+    return JSON.parse(doc.content);
+  }, async (root, path) => {
+    const {previewAsset} = await import("./previewBatch");
+    const {width, depth} = await previewAsset(root,path);
+    return [width, depth];
+  }).catch(() => []);
+  if (request === scan) issues.value = found;
+}
+watch(() => props.sceneProject, () => { void preflight(); }, {immediate:true});
 const buildActivity = useBuildActivityStore();
 
 interface StepView {
@@ -215,6 +237,8 @@ function toggleStep(stage: string) {
 }
 
 function buildError(message: string): string {
+  const building = buildingFailure(message, t);
+  if (building) return building;
   if (message.includes("game_directory_required_to_build_runtime")) return t("distribution.runtimeSourceRequired");
   const numericDiagnostic = message.match(/\bnumericStudio\.errors\.[a-zA-Z]+\b/);
   if (numericDiagnostic && te(numericDiagnostic[0])) return t(numericDiagnostic[0]);
@@ -262,19 +286,19 @@ function buildError(message: string): string {
   if (decalDiagnostic) {
     const [, code, detail] = decalDiagnostic;
     const label = t(`studio.assetWorkbench.decalBuildError.${code}`);
-    return detail ? `${label} (${detail})` : label;
+    return detail && !locale.value.startsWith("zh") ? `${label} (${detail})` : label;
   }
   const templateDiagnostic = message.match(/\b(BEHAVIOR_TEMPLATE_(?:PROFILE|PARAMETER|RESOURCE|BUNDLE|FIELD)|RESIDENCE_(?:PATH|FILL_BUNDLE|FILL_INTAKE|GROUND_(?:PROFILE|CAPACITY|VACANT|BUNDLE|ALTERNATE))|OFFICE_(?:PARAMETER|CONFLICT|RESOURCE|FIELD|BUNDLE|LABOR)|COMMERCIAL_(?:PARAMETER|CONFLICT|RESOURCE|FIELD|BUNDLE|ROAD_ACCESS))\b(?:: ([^\r\n]+))?/);
   if (templateDiagnostic) {
     const [, code, detail] = templateDiagnostic;
     const label = t(`studio.assetWorkbench.behaviorSheet.buildError.${code}`);
-    return detail ? `${label} (${detail})` : label;
+    return detail && !locale.value.startsWith("zh") ? `${label} (${detail})` : label;
   }
   const diagnostic = message.match(/\bTOURISM_(PROFILE|PARAMETER|QUOTA|MENU|RESOURCE|BUNDLE|ROAD_ACCESS)\b(?:: ([^\r\n]+))?/);
-  if (!diagnostic) return message;
+  if (!diagnostic) return locale.value.startsWith("zh") && /[a-z]{3}/i.test(message) && !/[一-龥]/.test(message) ? t("buildStages.failed") : message;
   const [, code, detail] = diagnostic;
   const label = t(`studio.assetWorkbench.behaviorSheet.buildError.${code}`);
-  return detail ? `${label} (${detail})` : label;
+  return detail && !locale.value.startsWith("zh") ? `${label} (${detail})` : label;
 }
 
 const stepIcon = (status: StepView["status"]) =>
@@ -289,7 +313,10 @@ async function enqueueProject() {
   projectBuildBusy.value = true;
   projectBuildError.value = "";
   try {
-    const submitted = await tauriApi.buildQueue.enqueueProject(props.project);
+    const project = props.project;
+    await preflight();
+    if (project !== props.project) return;
+    const submitted = await tauriApi.buildQueue.enqueueProject(project);
     projectSchema.value = submitted.schema;
     projectLogic.value = submitted.logic ?? null;
     selectedId.value = submitted.jobId;
@@ -335,7 +362,7 @@ async function enqueueProject() {
             {{
               projectSchema
                 ? t("studio.assetWorkbench.actionsBuildProjectSchema", {
-                    path: projectSchema,
+                    path: projectSchema === "<asset-editor-adapter>" ? t("buildStages.adapter") : projectSchema,
                   })
                 : t(pictureFilter ? "filterStudio.actionsHint" : camera ? "studio.camera.actionsHint" : road ? "roadAsset.actionsHint" : "studio.assetWorkbench.actionsBuildProjectHint")
             }}
@@ -367,6 +394,7 @@ async function enqueueProject() {
           </span>
         </button>
       </div>
+      <SceneIssues :issues="issues" @locate="$emit('locate', $event)" />
       <div v-if="projectLogic || projectBuildError" class="hero-details">
         <p v-if="projectLogic" class="hero-logic">
           {{
@@ -377,13 +405,16 @@ async function enqueueProject() {
             })
           }}
         </p>
-        <p
+        <div
           v-for="warning in projectLogic?.warnings ?? []"
           :key="warning"
           class="hero-warning"
         >
-          {{ warning }}
-        </p>
+          {{ buildingNotice(warning, t, locale) }}
+          <details v-if="buildingNotice(warning, t, locale) !== warning">
+            <summary>{{ t("buildStages.raw") }}</summary>{{ warning }}
+          </details>
+        </div>
         <p v-if="projectBuildError" class="enqueue-error">
           {{ buildError(projectBuildError) }}
         </p>
@@ -469,7 +500,11 @@ async function enqueueProject() {
               </li>
             </ol>
             <p v-if="job.error" class="stage-error">{{ buildError(job.error) }}</p>
-            <p v-else-if="job.result" class="stage-result">
+            <details v-if="job.error && buildError(job.error) !== job.error" class="diagnostic">
+              <summary>{{ t("buildStages.raw") }}</summary>
+              <pre class="diagnostic-body">{{ job.error }}</pre>
+            </details>
+            <p v-if="!job.error && job.result" class="stage-result">
               {{ t("studio.assetWorkbench.actionsResources") }}:
               {{ job.result.resourceCount }} · sha256
               {{ String(job.result.sha256 ?? "").slice(0, 12) }}…
