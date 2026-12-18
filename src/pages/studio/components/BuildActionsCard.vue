@@ -7,6 +7,7 @@ import { useBuildActivityStore } from "@/stores/buildActivity";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FSelect from "@/components/ui/FSelect.vue";
 import { isTauri, tauriApi } from "@/api";
+import { projectCapabilities } from "@/lib/studio/projectCapabilities";
 import BuildActionsPanel from "./asset/BuildActionsPanel.vue";
 
 /**
@@ -37,7 +38,7 @@ watch(selectedRoot, async (root, _, onCleanup) => {
   try {
     const document = await tauriApi.workspace.codeReadText(project.relPath, "package.json");
     const manifest = JSON.parse(document.content);
-    if (current) selectedKind.value = String(manifest.mod_type ?? "");
+    if (current) selectedKind.value = projectCapabilities(manifest).captureKind;
   } catch { /* Legacy projects may not have a manifest yet. */ }
 });
 const selectedLabel = computed(
@@ -97,6 +98,7 @@ watch(lastProjectRoot, pickDefault);
     <BuildActionsPanel
       v-else-if="selectedRoot"
       :project="selectedRoot"
+      :kind="selectedKind"
       :camera="selectedKind === 'camera'"
       :picture-filter="selectedKind === 'picture_filter'"
       :road="selectedKind === 'road'"

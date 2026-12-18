@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useBuildFeedback } from "./useBuildFeedback";
+import { buildingNotice } from "./buildingFeedback";
 import SceneIssues from "./SceneIssues.vue";
 import { projectChecks, type SceneIssue } from "./sceneChecks";
 import { computed, onUnmounted, ref, watch } from "vue";
@@ -13,11 +15,8 @@ import type {
   StageEventDto,
 } from "@/api/tauri";
 import { useBuildActivityStore } from "@/stores/buildActivity";
-import { buildQueueErrorKey } from "@/lib/buildQueueError";
 import { buildStageLabel } from "@/lib/buildStageLabel";
 import PanelRuntimeNotice from './PanelRuntimeNotice.vue';
-import { unsupportedPanelItems } from './panel-editor/panelBuildDiagnostic';
-import { describeBehaviorConflict } from './behaviorBuildDiagnostics';
 
 /**
  * OpenSCP Actions：构建历史 + GitHub Actions 风格步骤耗时/详情日志。
@@ -26,14 +25,16 @@ import { describeBehaviorConflict } from './behaviorBuildDiagnostics';
 const props = defineProps<{
   project: string;
   sceneProject?: string;
+  kind?: string;
   road?: boolean;
   camera?: boolean;
   pictureFilter?: boolean;
   /** 场景编辑器刚入队的任务；打开面板时自动展开详情。 */
   focusJobId?: string | null;
 }>();
-import { buildingFailure, buildingNotice } from "./buildingFeedback";
-const { t, te, locale } = useI18n();
+
+const { t, locale } = useI18n();
+const { buildError } = useBuildFeedback();
 defineEmits<{locate: [issue: SceneIssue]}>();
 const issues = ref<SceneIssue[]>([]);
 let scan = 0;
@@ -52,6 +53,20 @@ async function preflight() {
   if (request === scan) issues.value = found;
 }
 watch(() => props.sceneProject, () => { void preflight(); }, {immediate:true});
+const messaging = computed(() => {
+  const kind = props.kind || (props.camera ? "camera" : props.pictureFilter ? "picture_filter" : props.road ? "road" : "");
+  const byKind: Record<string, [string,string]> = {
+    camera: ["studio.camera.actionsHint","studio.camera.compileStage"],
+    picture_filter: ["filterStudio.actionsHint","filterStudio.compileStage"],
+    road: ["roadAsset.actionsHint","roadAsset.compileStage"],
+    map: ["buildStages.mapHint","buildStages.map::saved_project"],
+    map_resources: ["buildStages.resourcesHint","mapResources.patch"],
+    numeric_tuning: ["buildStages.numericHint","buildStages.numeric::package"],
+    vanilla_variant: ["buildStages.variantHint","buildStages.vanilla-variant"],
+  };
+  const [hint,caption] = byKind[kind] ?? ["studio.assetWorkbench.actionsBuildProjectHint","studio.assetWorkbench.actionsBuildProjectCaption"];
+  return {hint:t(hint), caption:t(caption)};
+});
 const buildActivity = useBuildActivityStore();
 
 interface StepView {
@@ -159,6 +174,9 @@ async function refresh() {
 watch(
   () => props.project,
   () => {
+    projectLogic.value = null;
+    projectBuildError.value = "";
+    projectSchema.value = "";
     selectedId.value = props.focusJobId ?? null;
     expandedStage.value = null;
     void refresh();
@@ -236,69 +254,8 @@ function toggleStep(stage: string) {
   expandedStage.value = expandedStage.value === stage ? null : stage;
 }
 
-function buildError(message: string): string {
-  const building = buildingFailure(message, t);
-  if (building) return building;
-  if (message.includes("game_directory_required_to_build_runtime")) return t("distribution.runtimeSourceRequired");
-  const numericDiagnostic = message.match(/\bnumericStudio\.errors\.[a-zA-Z]+\b/);
-  if (numericDiagnostic && te(numericDiagnostic[0])) return t(numericDiagnostic[0]);
-  const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];
-  if (mapIssue) return t(mapIssue);
-  if (/\broad_frontage_donor_missing\b/.test(message)) return t("roadAsset.frontage.donorMissing");
-  if (/\broad_unit_cost_invalid\b/.test(message)) return t("roadAsset.project.unitCostInvalid");
-  if (/\broad_unit_cost_resource_missing\b/.test(message)) return t("roadAsset.project.unitCostResourceMissing");
-  if (/\broad_draft_end_cap_missing\b/.test(message)) return t("roadAsset.project.endCapMissing");
-  const roadDiagnostic = message.match(/\broad_draft_(layout_unsupported|empty|base_invalid)\b/);
-  if (roadDiagnostic?.[1] === "layout_unsupported") return t("roadAsset.draft.unsupported");
-  if (roadDiagnostic?.[1] === "empty") return t("roadAsset.draft.emptyBuild");
-  if (roadDiagnostic?.[1] === "base_invalid") return t("roadAsset.draft.chooseBase");
-  const pair = message.match(/\bBEHAVIOR_LEAF_CONFLICT:\s*([\w-]+)\/([\w-]+)/);
-  if (pair) return describeBehaviorConflict(pair[1], pair[2], t);
-  const behaviorDiagnostic = message.match(/\b(HOTEL_(?:ROOMS|WEALTH|ROAD_ACCESS|RESOURCE|BUNDLE|FIELD)|FUSION_(?:COMPOSITION|PARAMETER|EP1|MENU_REQUIRED|RESOURCE|BUNDLE|FIELD)|CONTROLNET_(?:COMPOSITION|PARAMETER|EP1|MENU_REQUIRED|RESOURCE|BUNDLE|FIELD)|BEHAVIOR_LEAF_(?:LIMIT|CONFLICT)|BEHAVIOR_COPAN_(?:BASE|SERVICES|RESIDENCE))\b/);
-  if (behaviorDiagnostic) return t(`studio.assetWorkbench.behaviorSheet.buildError.${behaviorDiagnostic[1]}`);
-  const missingTowerLayout = message.match(/\bPANEL_TOWER_LAYOUT_MISSING:([\w-]+):([\w:]+)/);
-  if (missingTowerLayout) {
-    const [, id, resource] = missingTowerLayout;
-    const key = `panelEditor.components.${id}`;
-    return t('panelEditor.towerLayoutMissing', { name: te(key) ? t(key) : id, resource });
-  }
-  if (/\bPANEL_TOWER_OPERATIONS_REQUIRE_COMPONENTS\b/.test(message)) return t('panelEditor.towerOperationsRequireComponents');
-  const runtimeDiagnostic = message.match(/\b(PANEL_RUNTIME_(?:PATCH_IDENTITY|COMPOSITION_CONFLICT|PATCH_DEPENDENCY|CONTRACT|CAPABILITY|SOURCE))\b/);
-  if (runtimeDiagnostic) return t(`panelEditor.runtimeErrors.${runtimeDiagnostic[1]}`);
-  const containerPanelDiagnostic = message.match(/\b(PANEL_CONTAINER_QUERY_UNSUPPORTED|PANEL_CONTAINER_BINDING|PANEL_CONTAINER_POWER_REQUIRED)\b/);
-  const unsupportedItems = unsupportedPanelItems(message);
-  if (unsupportedItems.length) {
-    const items = unsupportedItems.map(({ view, id }) => {
-      const key = `panelEditor.components.${id}`;
-      const name = te(key) ? t(key) : id;
-      return view ? t('panelEditor.controlLocation', { view: t(`panelEditor.${view}`), name }) : name;
-    });
-    return t('panelEditor.unsupportedControls', { items: items.join(t('panelEditor.controlSeparator')) });
-  }
-  if (containerPanelDiagnostic) return t(`studio.assetWorkbench.behaviorSheet.buildError.${containerPanelDiagnostic[1]}`);
-  const queueError = buildQueueErrorKey(message);
-  if (queueError) return t(queueError);
-  const vehicleDiagnostic = message.match(/\bVEHICLE_PATH_(RECEIVER|BINDING)\b/);
-  if (vehicleDiagnostic) {
-    return t(`studio.assetWorkbench.behaviorSheet.buildError.VEHICLE_PATH_${vehicleDiagnostic[1]}`);
-  }
-  const decalDiagnostic = message.match(/\bDECAL_(CATEGORY|FIELD|READBACK|SOURCE)\b(?:: ([^\r\n]+))?/);
-  if (decalDiagnostic) {
-    const [, code, detail] = decalDiagnostic;
-    const label = t(`studio.assetWorkbench.decalBuildError.${code}`);
-    return detail && !locale.value.startsWith("zh") ? `${label} (${detail})` : label;
-  }
-  const templateDiagnostic = message.match(/\b(BEHAVIOR_TEMPLATE_(?:PROFILE|PARAMETER|RESOURCE|BUNDLE|FIELD)|RESIDENCE_(?:PATH|FILL_BUNDLE|FILL_INTAKE|GROUND_(?:PROFILE|CAPACITY|VACANT|BUNDLE|ALTERNATE))|OFFICE_(?:PARAMETER|CONFLICT|RESOURCE|FIELD|BUNDLE|LABOR)|COMMERCIAL_(?:PARAMETER|CONFLICT|RESOURCE|FIELD|BUNDLE|ROAD_ACCESS))\b(?:: ([^\r\n]+))?/);
-  if (templateDiagnostic) {
-    const [, code, detail] = templateDiagnostic;
-    const label = t(`studio.assetWorkbench.behaviorSheet.buildError.${code}`);
-    return detail && !locale.value.startsWith("zh") ? `${label} (${detail})` : label;
-  }
-  const diagnostic = message.match(/\bTOURISM_(PROFILE|PARAMETER|QUOTA|MENU|RESOURCE|BUNDLE|ROAD_ACCESS)\b(?:: ([^\r\n]+))?/);
-  if (!diagnostic) return locale.value.startsWith("zh") && /[a-z]{3}/i.test(message) && !/[一-龥]/.test(message) ? t("buildStages.failed") : message;
-  const [, code, detail] = diagnostic;
-  const label = t(`studio.assetWorkbench.behaviorSheet.buildError.${code}`);
-  return detail && !locale.value.startsWith("zh") ? `${label} (${detail})` : label;
+function jobFailure(job: BuildJobDto) {
+  return buildError(job.error ?? "", job.events.find(event => event.kind.type === "failed")?.stage);
 }
 
 const stepIcon = (status: StepView["status"]) =>
@@ -335,8 +292,7 @@ async function enqueueProject() {
         ? (cause as { message: string }).message
         : String(cause);
     projectBuildError.value = message;
-    const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];
-    if (mapIssue) useToast().error(t(mapIssue));
+    useToast().error(buildError(message));
     await refresh();
     const failed = jobs.value.filter(job => job.status === "failed" && job.error === message).at(-1);
     if (failed) {
@@ -360,18 +316,18 @@ async function enqueueProject() {
           }}</span>
           <p class="hero-note">
             {{
-              projectSchema
+              projectSchema && !projectSchema.startsWith("<")
                 ? t("studio.assetWorkbench.actionsBuildProjectSchema", {
-                    path: projectSchema === "<asset-editor-adapter>" ? t("buildStages.adapter") : projectSchema,
+                    path: projectSchema,
                   })
-                : t(pictureFilter ? "filterStudio.actionsHint" : camera ? "studio.camera.actionsHint" : road ? "roadAsset.actionsHint" : "studio.assetWorkbench.actionsBuildProjectHint")
+                : messaging.hint
             }}
           </p>
         </div>
         <button
           type="button"
           class="build-button"
-          :title="t(road ? 'roadAsset.compileStage' : 'studio.assetWorkbench.actionsBuildProjectCaption')"
+          :title="messaging.caption"
           :disabled="projectBuildBusy"
           @click="enqueueProject"
         >
@@ -389,7 +345,7 @@ async function enqueueProject() {
                 : t("studio.assetWorkbench.actionsBuildProject")
             }}</strong>
             <small>{{
-              t(pictureFilter ? "filterStudio.compileStage" : camera ? "studio.camera.compileStage" : road ? "roadAsset.compileStage" : "studio.assetWorkbench.actionsBuildProjectCaption")
+              messaging.caption
             }}</small>
           </span>
         </button>
@@ -492,15 +448,14 @@ async function enqueueProject() {
                     formatDuration(step.durationMs)
                   }}</span>
                 </button>
-                <pre
-                  v-if="expandedStage === step.stage && formatDetail(step.detail)"
-                  class="stage-log"
-                  >{{ formatDetail(step.detail) }}</pre
-                >
+                <details v-if="expandedStage === step.stage && formatDetail(step.detail)" class="diagnostic">
+                  <summary>{{ t("buildStages.raw") }}</summary>
+                  <pre class="stage-log">{{ formatDetail(step.detail) }}</pre>
+                </details>
               </li>
             </ol>
-            <p v-if="job.error" class="stage-error">{{ buildError(job.error) }}</p>
-            <details v-if="job.error && buildError(job.error) !== job.error" class="diagnostic">
+            <p v-if="job.error" class="stage-error">{{ jobFailure(job) }}</p>
+            <details v-if="job.error && jobFailure(job) !== job.error" class="diagnostic">
               <summary>{{ t("buildStages.raw") }}</summary>
               <pre class="diagnostic-body">{{ job.error }}</pre>
             </details>

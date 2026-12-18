@@ -70,6 +70,8 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ close: []; variantRegistered: []; settings: [] }>();
 
+import { useBuildFeedback } from "./asset/useBuildFeedback";
+const { buildError } = useBuildFeedback();
 const { t, locale } = useI18n();
 const toast = useToast();
 /** 集成底座：.package 的资源浏览/预览直接复用包浏览的全局状态机。 */
@@ -193,8 +195,7 @@ async function buildM1InBackground(): Promise<boolean> {
       projectRoot: root,
       projectLabel: props.project.name,
     });
-    const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];
-    toast.error(mapIssue ? t(mapIssue) : t("studio.assetWorkbench.buildEnqueueFailed", { error: message }));
+    toast.error(t("studio.assetWorkbench.buildEnqueueFailed", { error: buildError(message) }));
     return false;
   } finally {
     buildBusy.value = false;

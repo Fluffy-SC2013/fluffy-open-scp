@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { buildingFailure } from "../asset/buildingFeedback";
+import { useBuildFeedback } from "../asset/useBuildFeedback";
 import { buildStageLabel } from "@/lib/buildStageLabel";
 import { computed, shallowRef, useId, watch } from "vue";
 import { tauriApi } from "@/api";
@@ -11,7 +11,8 @@ import VehicleInventory from "./VehicleInventory.vue";
 import { useAssetCapture } from "./useAssetCapture";
 
 const props = defineProps<{ project: string; projectRoot?: string }>();
-const { t, te, locale } = useI18n();
+const { t, te } = useI18n();
+const { buildError } = useBuildFeedback();
 const {
   processes,
   targets,
@@ -104,7 +105,7 @@ const summary = computed(() => {
     <p v-if="buildFailure" class="capture-error">
       {{ t("assetCapture.buildFailure") }}
       {{ buildStageLabel(buildFailure.match(/^\[([^\]]+)\]/)?.[1] ?? "project-preflight", t) }}
-      {{ buildingFailure(buildFailure, t) ?? (locale.startsWith("zh") ? t("buildStages.failed") : buildFailure) }}
+      {{ buildError(buildFailure) }}
     </p>
     <details v-if="buildFailure">
       <summary>{{ t("assetCapture.rawBuildError") }}</summary>

@@ -218,6 +218,7 @@ export const mapEditorZh = {
   rectangularCityPending:
     "矩形 CityBox 的写包尚未接入：写入器仍按方形地块输出，矩形尺寸已保存但暂不能构建。",
   invalidStroke: "笔刷参数或落点无效",
+  routeKindUnverified: "这类路线尚未验证，请改用已支持的路线类型。",
   invalidRoute: "路线参数无效",
   highwayRequired: "请先绘制至少一条含两个控制点的高速公路，再构建地图。",
   buildDraftPending: "当前地图草稿含尚未通过原生写包验收的编辑，构建已停止。",
@@ -471,6 +472,7 @@ export const mapEditorEn = {
   rectangularCityPending:
     "Rectangular CityBox writeback is not wired yet: the writer still emits a square plot, so the size is saved but cannot be built.".trim(),
   invalidStroke: "Invalid brush parameters or position",
+  routeKindUnverified: "This route type is unverified. Choose a supported route type.",
   invalidRoute: "Invalid route parameters",
   highwayRequired:
     "Draw at least one highway with two control points before building.",

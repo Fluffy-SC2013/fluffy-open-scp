@@ -276,6 +276,7 @@ watch(
           <BuildActionsPanel
             v-if="project.folderPath"
             :project="project.folderPath"
+            :kind="projectKind"
             :scene-project="projectKind === 'assets' ? project.relPath : undefined"
             @locate="focusIssue = $event; selectTab('develop', false)"
             :road="projectKind === 'road'"
