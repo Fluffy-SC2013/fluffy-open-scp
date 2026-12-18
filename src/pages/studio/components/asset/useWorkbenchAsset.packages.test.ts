@@ -5,14 +5,14 @@ import { EDITOR_PACKAGES, useEditorPackages } from "@/composables/useEditorPacka
 import { useWorkbenchAsset } from "./useWorkbenchAsset";
 
 const mock = vi.hoisted(() => ({
-  command: vi.fn(), readSession: vi.fn(), readText: vi.fn(), resolveProps: vi.fn(),
+  write: vi.fn(), command: vi.fn(), readSession: vi.fn(), readText: vi.fn(), resolveProps: vi.fn(),
 }));
 vi.mock("@/api", () => ({
   isTauri: () => false,
   tauriApi: {
     settings: { get: async () => ({ gameDataPath: "Game" }) },
     workspace: {
-      codeReadText: mock.readText,
+      codeReadText: mock.readText, codeWriteText: mock.write, syncAssetDependencies: vi.fn(),
       codeTree: async () => ({ rootPath: "D:/project" }),
     },
     packages: { readLotEditorSession: mock.readSession },
@@ -175,4 +175,29 @@ it("persists consecutive LOD paths in one scene and protects the primary model",
   expect(asset.lodModels.value).toEqual(["two.lotm", "three.lotm"]);
   expect(saved().editor.workbench.assetPath).toBe("one.lotm");
   expect(asset.savedDirty.value).toBe(false);
+});
+
+
+it("round trips nearby drafts separately from main LODs and rolls back failed writes", async () => {
+  const { asset, wrapper } = mountAsset();
+  onTestFinished(() => wrapper.unmount());
+  const header = new Uint32Array([0x4d544f4c, 9, 1, 0, 0, 0, 0]);
+  mock.command.mockResolvedValue({ base64: btoa(String.fromCharCode(...new Uint8Array(header.buffer))) });
+  await asset.openDraftAsset("A.lotm");
+  await flushPromises();
+  const rows = [..."BCDEF"].map((name, slot) => ({ name, slot, model: name + ".lotm", radius: 500, limit: 1 }));
+  mock.write.mockResolvedValueOnce({ revision: "v1" });
+  await asset.saveNearby(rows);
+  const content = mock.write.mock.calls[0][2];
+  expect(JSON.parse(content).editor.workbench.assetPath).toBe("A.lotm");
+  asset.closeAsset();
+  expect(asset.nearbyDraft.value).toEqual([]);
+  mock.readText.mockResolvedValue({ content });
+  expect(await asset.restoreFromProject()).toBe(true);
+  expect(asset.nearbyDraft.value).toEqual(rows);
+  expect(asset.lodModels.value).toEqual([]);
+  await expect(asset.removeModel()).rejects.toThrow("LOD1");
+  mock.write.mockRejectedValueOnce(new Error("conflict"));
+  await expect(asset.saveNearby([])).rejects.toThrow("conflict");
+  expect(asset.nearbyDraft.value).toEqual(rows);
 });

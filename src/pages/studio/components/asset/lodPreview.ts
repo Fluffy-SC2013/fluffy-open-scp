@@ -34,7 +34,9 @@ export async function lodPreview(payload: LotModelPayload) {
   let renderer: InstanceType<typeof THREE.WebGLRenderer> | undefined;
   try {
     const box = new THREE.Box3().setFromObject(group);
-    const size = box.getSize(new THREE.Vector3()).length();
+    const dimensions = box.getSize(new THREE.Vector3());
+    const height = dimensions.z;
+    const size = dimensions.length();
     if (!size || !triangles) throw new Error("Empty geometry");
     group.position.sub(box.getCenter(new THREE.Vector3()));
     scene.add(group, new THREE.HemisphereLight(0xffffff, 0x738194, 1.6));
@@ -50,11 +52,11 @@ export async function lodPreview(payload: LotModelPayload) {
     const extent = view.getSize(new THREE.Vector3());
     camera.zoom = 0.9 * size / Math.max(extent.x / 2, extent.y);
     camera.updateProjectionMatrix();
-    if (!window.WebGL2RenderingContext) return { triangles, image: "" };
+    if (!window.WebGL2RenderingContext) return { height, triangles, image: "" };
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(512, 256);
     renderer.render(scene, camera);
-    return { triangles, image: renderer.domElement.toDataURL() };
+    return { height, triangles, image: renderer.domElement.toDataURL() };
   } finally {
     group.traverse(node => (node as Mesh).geometry?.dispose());
     surface.dispose();

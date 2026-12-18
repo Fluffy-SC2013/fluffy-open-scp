@@ -1,0 +1,191 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { open } from "@tauri-apps/plugin-dialog";
+import { command } from "@/api/tauri";
+import { useToast } from "@/composables/useToast";
+import { lodPreview, readLod } from "./lodPreview";
+import { evaluateTrial, freeSlots, planNearby, type Annex, type Trial } from "./annex";
+
+const props = defineProps<{ project: string; primaryHeight?: number; rows: Annex[]; save: (rows: Annex[]) => Promise<void> }>();
+const { t, n } = useI18n();
+const toast = useToast();
+const msg = (key: string) => t("studio.lod.planner." + key);
+const busy = ref(false);
+const selected = ref(props.rows[0]?.slot ?? 0);
+const active = computed(() => props.rows.find(row => row.slot === selected.value) ?? props.rows[0]);
+const plan = computed(() => planNearby(props.rows));
+const previews = ref<Record<string, Awaited<ReturnType<typeof lodPreview>> | null>>({});
+const trials = ref<Trial[]>([]);
+const x = ref(0), y = ref(0);
+const verdict = computed(() => active.value && evaluateTrial(active.value, trials.value, x.value, y.value));
+const extent = computed(() => Math.max(1, ...props.rows.map(row => row.radius)) * 1.15);
+const scale = computed(() => 200 / extent.value);
+let alive = true;
+onBeforeUnmount(() => { alive = false; });
+async function preview(model: string) {
+  previews.value[model] = await lodPreview(await readLod(props.project, model));
+}
+watch(() => props.rows, async rows => {
+  for (const { model } of rows) {
+    if (!alive) return;
+    if (model in previews.value) continue;
+    try { await preview(model); } catch { previews.value[model] = null; }
+  }
+}, { immediate: true });
+
+async function commit(rows: Annex[]) {
+  if (!alive) return;
+  await props.save(rows);
+  trials.value = trials.value.filter(p => rows.some(row => row.slot === p.slot &&
+    Math.hypot(p.x, p.y) <= row.radius)).filter((p, i, all) =>
+      all.slice(0, i).filter(q => q.slot === p.slot).length < rows.find(r => r.slot === p.slot)!.limit);
+}
+async function choose(replace?: Annex) {
+  if (busy.value) return;
+  busy.value = true;
+  let saving = false;
+  try {
+    const paths = await open({ multiple: !replace, filters: [
+      { name: t("studio.lod.model"), extensions: ["blend", "lotm"] },
+    ] });
+    if (!paths || !alive) return;
+    const files = [paths].flat();
+    const slots = freeSlots(props.rows);
+    if (!replace && files.length > slots.length) return toast.error(msg("capacity"));
+    const next = [...props.rows];
+    for (const path of files) {
+      if (!alive) return;
+      const { asset } = await command<{ asset: string }>("code_flow", {
+        request: { project: props.project, action: "import-asset", payload: { path } },
+      });
+      await preview(asset);
+      if (replace) {
+        next[next.findIndex(r => r.slot === replace.slot)] = { ...replace, model: asset };
+      } else {
+        const base = path.split(/[\\/]/).pop()!.replace(/\.(blend|lotm)$/i, "").trim() || "LOTM";
+        let name = base;
+        for (let i = 2; next.some(row => row.name === name); i++) name = base + " " + i;
+        next.push({ name, model: asset, slot: slots.shift()!, radius: active.value?.radius ?? 500, limit: 1 });
+      }
+    }
+    saving = true;
+    const slot = replace?.slot ?? next[props.rows.length]?.slot;
+    await commit(next);
+    if (slot !== undefined) selected.value = slot;
+  } catch {
+    toast.error(t(saving ? "studio.lod.saveFailed" : "studio.lod.importFailed"));
+  } finally { busy.value = false; }
+}
+async function update(rows: Annex[]) {
+  if (busy.value) return;
+  busy.value = true;
+  try { await commit(rows); }
+  catch { toast.error(t("studio.lod.saveFailed")); }
+  finally { busy.value = false; }
+}
+async function change(field: "name" | "radius" | "limit", event: Event) {
+  const input = event.target as HTMLInputElement;
+  const row = active.value;
+  const value = field === "name" ? input.value.trim() : input.valueAsNumber;
+  if (typeof value === "string" ? !value || props.rows.some(r => r !== row && r.name === value)
+      : !Number.isFinite(value) || value <= 0 || (field === "limit" && !Number.isSafeInteger(value))) {
+    toast.error(msg("invalid"));
+  } else {
+    await update(props.rows.map(r => r === row ? { ...r, [field]: value } : r));
+  }
+  input.value = String(active.value[field]);
+}
+function remove(row: Annex) {
+  if (window.confirm(t("studio.lod.planner.confirm", { name: row.name })))
+    void update(props.rows.filter(r => r.slot !== row.slot));
+}
+function point(event: MouseEvent) {
+  const svg = event.currentTarget as SVGSVGElement;
+  const matrix = svg.getScreenCTM();
+  if (!matrix) return;
+  const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  x.value = Math.round(p.x / scale.value);
+  y.value = Math.round(-p.y / scale.value);
+}
+function place() {
+  if (verdict.value?.reason === "inside" && Number.isFinite(x.value) && Number.isFinite(y.value))
+    trials.value.push({ slot: active.value.slot, x: x.value, y: y.value });
+}
+</script>
+
+<template>
+  <header>
+    <strong>{{ t("studio.lod.nearby") }} · {{ rows.length }}/16</strong>
+    <small v-if="primaryHeight">{{ t("studio.lod.main") }} · {{ msg("height") }} {{ n(primaryHeight, { maximumFractionDigits: 1 }) }} m</small>
+    <button :disabled="busy || rows.length >= 16" @click="choose()">
+      + {{ busy ? t("common.loading") : t("studio.lod.createAnnex") }}
+    </button>
+  </header>
+  <p>{{ msg("draft") }}</p>
+  <p v-if="!rows.length">{{ msg("hint") }}</p>
+  <div v-else class="planner">
+    <aside>
+      <button
+v-for="row in rows" :key="row.slot" :aria-pressed="active.slot === row.slot"
+        :disabled="busy" @click="selected = row.slot">
+        <img v-if="previews[row.model]?.image" :src="previews[row.model]!.image" alt="" />
+        <span>{{ row.name }} · {{ trials.filter(p => p.slot === row.slot).length }}/{{ row.limit }}
+          <small>{{ row.radius }} m · {{ previews[row.model] ? msg("height") + ' ' + n(previews[row.model]!.height, { maximumFractionDigits: 1 }) + ' m' : t(previews[row.model] === null ? 'studio.lod.unavailable' : 'common.loading') }}</small>
+        </span>
+      </button>
+    </aside>
+    <div class="map">
+      <svg
+viewBox="-200 -200 400 400" :aria-label="msg('trial')" role="img"
+        @mousemove="point" @click="point($event); place()">
+        <path d="M-200 0H200 M0 -200V200" stroke="var(--border)" />
+        <circle :r="active.radius * scale" class="range" />
+        <circle r="6" /><text y="-12">{{ t("studio.lod.main") }}</text>
+        <g v-for="(p, i) in trials" :key="i" :transform="'translate('+p.x*scale+' '+ -p.y*scale+')'">
+          <circle r="5" /><text y="-10">{{ rows.find(r => r.slot === p.slot)?.name }}</text>
+        </g>
+        <circle :cx="x * scale" :cy="-y * scale" r="7" fill="none" :stroke="verdict.reason === 'inside' ? 'currentColor' : 'var(--destructive, red)'" />
+      </svg>
+      <p role="status">{{ n(verdict.distance, { maximumFractionDigits: 1 }) }} m · {{ msg(verdict.reason) }}</p>
+    </div>
+    <fieldset :disabled="busy" :key="active.slot">
+      <label v-for="field in (['name','radius','limit'] as const)" :key="field">
+        {{ msg(field) }}<input :type="field === 'name' ? 'text' : 'number'" :value="active[field]" @change="change(field, $event)" />
+      </label>
+      <button @click="update(rows.map(r => ({ ...r, radius: active.radius })))">{{ msg("apply") }}</button>
+      <div class="actions">
+        <button @click="choose(active)">{{ t("studio.lod.replace") }}</button>
+        <button @click="remove(active)">{{ msg("remove") }}</button>
+      </div>
+      <small>{{ msg("slot") }} {{ active.slot + 1 }} · {{ plan.find(r => r.slot === active.slot)?.moduleResource.toString(16).toUpperCase() }}</small>
+      <strong>{{ msg("trial") }}</strong>
+      <div class="actions"><label>X (m)<input v-model.number="x" type="number" /></label>
+        <label>Y (m)<input v-model.number="y" type="number" /></label></div>
+      <button :disabled="verdict.reason !== 'inside' || !Number.isFinite(x) || !Number.isFinite(y)" @click="place">{{ msg("place") }}</button>
+      <div class="actions">
+        <button :disabled="!verdict.count" @click="trials.splice(trials.map(p => p.slot).lastIndexOf(active.slot), 1)">{{ msg("undo") }}</button>
+        <button :disabled="!trials.length" @click="trials = []">{{ msg("clear") }}</button>
+      </div>
+    </fieldset>
+  </div>
+</template>
+
+<style scoped>
+header,.actions,aside button { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.planner { display:grid; grid-template-columns:minmax(150px,1fr) minmax(260px,2fr) minmax(190px,1fr); gap:16px }
+aside,fieldset { display:flex; flex-direction:column; gap:10px; border:0; min-width:0; padding:0 }
+aside button { text-align:start; justify-content:flex-start; overflow-wrap:anywhere }
+button,input { background:var(--background); border:1px solid var(--border); border-radius:var(--radius-md); color:inherit; padding:8px; font:inherit }
+button:enabled { cursor:pointer }
+button:disabled { opacity:.55 }
+button:enabled:hover,button[aria-pressed=true] { color:var(--primary); border-color:currentColor }
+input { display:block; width:100%; box-sizing:border-box; margin-top:4px }
+small,p,label { display:block; font-size:var(--text-caption); color:var(--muted-foreground); margin:0 }
+img { width:36%; min-width:0 }
+.map { text-align:center }
+svg { width:100%; max-height:52vh; cursor:crosshair; fill:var(--primary); background:var(--muted); border-radius:var(--radius-md) }
+.range { fill-opacity:.08; stroke:var(--primary); stroke-dasharray:5 3 }
+text { text-anchor:middle; font-size:12px; fill:var(--foreground) }
+@media(max-width:980px){ .planner { grid-template-columns:1fr 1fr } aside { grid-column:1/-1; flex-direction:row; overflow:auto } aside button { min-width:150px } }
+</style>

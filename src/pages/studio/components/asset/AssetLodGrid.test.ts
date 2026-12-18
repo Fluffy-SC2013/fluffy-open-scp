@@ -13,7 +13,7 @@ vi.mock("@/api/tauri", () => ({ command: mocks.command }));
 vi.mock("@/composables/useToast", () => ({ useToast: () => ({ error: mocks.error }) }));
 vi.mock("./lodPreview", () => ({
   readLod: mocks.read,
-  lodPreview: async (payload: LotModelPayload) => ({ triangles: payload.glbs.length * 100, image: "" }),
+  lodPreview: async (payload: LotModelPayload) => ({ height: 42, triangles: payload.glbs.length * 100, image: "" }),
 }));
 
 const primary = { glbs: [new ArrayBuffer(1), new ArrayBuffer(1)] } as LotModelPayload;
@@ -122,5 +122,34 @@ it("preserves manual LODs when simplification cannot reduce the mesh", async () 
   expect(mocks.command).not.toHaveBeenCalled();
   expect(mocks.commit).not.toHaveBeenCalled();
   expect(view.get(".generate").attributes("disabled")).toBeUndefined();
+  view.unmount();
+});
+
+
+it("imports five extensions as one draft and tries placement in both locales", async () => {
+  const view = grid([]);
+  const save = vi.fn();
+  await view.setProps({ saveNearby: save, annexes: [] });
+  await view.get("#lod-tab-annex").trigger("click");
+  mocks.choose.mockResolvedValue([..."BCDEF"].map(name => name + ".blend"));
+  for (const name of "BCDEF") mocks.command.mockResolvedValueOnce({ asset: name + ".lotm" });
+  await view.get("#lod-panel-annex header button").trigger("click");
+  await flushPromises();
+  expect(save).toHaveBeenCalledTimes(1);
+  const rows = save.mock.calls[0][0];
+  expect(rows.map((row: { name: string }) => row.name)).toEqual([..."BCDEF"]);
+  await view.setProps({ annexes: rows });
+  expect(view.findAll("aside button")).toHaveLength(5);
+  await view.get("aside button").trigger("click");
+  await view.get("fieldset .actions input").setValue("500");
+  await view.get("fieldset > button:last-of-type").trigger("click");
+  expect(view.text()).toContain("B · 1/1");
+  expect(view.text()).toContain("C · 0/1");
+  i18n.global.locale.value = "en-US";
+  await flushPromises();
+  expect(view.text()).toContain("Limit reached");
+  await view.get("fieldset .actions:last-child button").trigger("click");
+  expect(view.text()).toContain("Within radius");
+  expect(mocks.commit).not.toHaveBeenCalled();
   view.unmount();
 });

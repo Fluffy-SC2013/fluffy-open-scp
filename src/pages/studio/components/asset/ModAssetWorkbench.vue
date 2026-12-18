@@ -77,7 +77,7 @@ const variantProject = computed(() => Boolean(props.variantSchemaPath));
 
 const overview = ref(!props.variantSchemaPath);
 const initializing = ref(true);
-const hasLods = computed(() => asset.lodModels.value.length > 0);
+const hasDependents = asset.hasDependents;
 
 async function showOverview() {
   if (saving.value || removing.value || ui.value?.loading) return;
@@ -467,7 +467,7 @@ const lotModelProjection = computed<LotModelProjection | null>(() => {
 const importedSceneRevision = ref(0);
 async function onBlendImported(result: NativeBlendImport) {
   const lotm = result.asset;
-  if (hasLods.value) {
+  if (hasDependents.value) {
     await replacePrimary(lotm, true);
     return;
   }
@@ -603,7 +603,7 @@ async function replacePrimary(path: string, blend: boolean) {
 async function onOpenAsset(relativePath: string): Promise<void> {
   if (variantProject.value) return;
   selectedFile.value = null;
-  if (hasLods.value) return replacePrimary(relativePath, false);
+  if (hasDependents.value) return replacePrimary(relativePath, false);
   await asset.openDraftAsset(relativePath);
   // 导入/打开后立刻落盘 assetPath，避免「视口已是新 LOTM、构建仍读旧 schema.model」
   if (asset.schemaDocument.value) {
@@ -617,7 +617,7 @@ const tgiBusy = ref(false);
 const packageCandidates = ref<Tgi[]>([]);
 /** 树 .package 点击 → 读资源表 → 列出 Lot property 候选并打开选择页。 */
 async function onOpenPackage(relativePath: string) {
-  if (hasLods.value) return;
+  if (hasDependents.value) return;
   if (variantProject.value) return;
   selectedFile.value = null;
   packageCandidates.value = [];
@@ -786,7 +786,7 @@ const modelSelectable = computed(() => viewportBindings.value?.modelSelectable =
 const modelSelected = computed(() => modelSelectable.value && ui.value?.selectedId.value === "model");
 
 async function onRemoveModel() {
-  if (hasLods.value || !modelSelected.value || removing.value || saving.value) return;
+  if (hasDependents.value || !modelSelected.value || removing.value || saving.value) return;
   if (!window.confirm(t("studio.assetWorkbench.removeModelConfirm"))) return;
   removing.value = true;
   try {
@@ -875,6 +875,8 @@ function templateOf(resourceId: number) {
       :can-add="asset.sourceKind.value === 'lotm'"
       :has-scene="!!ui"
       :commit="commitLod"
+      :annexes="asset.nearbyDraft.value"
+      :save-nearby="asset.saveNearby"
       @edit="overview = false"
     >
       <template #default="{ payload }">
@@ -925,7 +927,7 @@ function templateOf(resourceId: number) {
           <FIcon name="Search" :size="13" aria-label="" />
           {{ t("flow.variant.choose") }}
         </button>
-        <button v-else-if="!hasLods" type="button" class="maw-btn" @click="tgiSheetOpen = true">
+        <button v-else-if="!hasDependents" type="button" class="maw-btn" @click="tgiSheetOpen = true">
           <FIcon name="Hash" :size="13" aria-label="" />
           {{ t("studio.assetWorkbench.tgiParse") }}
         </button>
@@ -1138,7 +1140,7 @@ function templateOf(resourceId: number) {
                 :key="modelSelected ? 'remove-model' : 'remove-asset'"
                 type="button"
                 class="maw-icon"
-                :disabled="hasLods || removing || saving"
+                :disabled="hasDependents || removing || saving"
                 :aria-label="t(modelSelected ? 'studio.assetWorkbench.removeModel' : 'studio.assetWorkbench.removeAsset')"
                 @click="modelSelected ? onRemoveModel() : onRemoveAsset()"
               >

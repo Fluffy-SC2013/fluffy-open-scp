@@ -5,6 +5,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import FIcon from "@/components/extensions/FIcon.vue";
 import { command, type LotModelPayload } from "@/api/tauri";
 import { useToast } from "@/composables/useToast";
+import NearbyEditor from "./NearbyEditor.vue";
+import type { Annex } from "./annex";
 import { generateLod } from "./generateLod";
 import { lodPreview, readLod } from "./lodPreview";
 
@@ -14,6 +16,8 @@ const props = defineProps<{
   primary: LotModelPayload | null;
   paths: string[];
   canAdd: boolean;
+  annexes?: Annex[];
+  saveNearby?: (rows: Annex[]) => Promise<void>;
   hasScene: boolean;
   commit: (level: 2 | 3 | 4, path: string | null) => Promise<void>;
 }>();
@@ -21,12 +25,14 @@ defineEmits<{ edit: [] }>();
 const { t, n } = useI18n();
 const toast = useToast();
 const busy = ref(false);
+const nearby = ref(false);
 const selected = ref(0);
+watch(() => props.primary, () => { nearby.value = false; });
 const creating = ref(false);
 watch(() => props.paths.length, () => { creating.value = false; });
 const model = shallowRef<LotModelPayload>();
 const count = computed(() => props.primary ? 1 + props.paths.length : 0);
-const cards = ref<Record<number, { triangles: number; image: string } | null>>({});
+const cards = ref<Record<number, { triangles: number; image: string; height: number } | null>>({});
 const generating = ref(false);
 const sourcePath = computed(() => props.paths.at(-1) ?? props.primaryPath);
 const active = computed(() => selected.value as 2 | 3 | 4);
@@ -142,14 +148,18 @@ async function remove() {
   </div>
   <div v-else class="overview" :aria-busy="busy">
     <nav role="tablist" :aria-label="t('studio.lod.overview')">
-      <button id="lod-tab-main" role="tab" aria-selected="true" aria-controls="lod-panel-main">
+      <button id="lod-tab-main" role="tab" :aria-selected="!nearby" aria-controls="lod-panel-main" @click="nearby = false">
         {{ t("studio.lod.main") }}
       </button>
-      <button id="lod-tab-annex" role="tab" aria-selected="false" disabled :title="t('studio.lod.later')">
-        {{ t("studio.lod.annex") }} · {{ t("studio.lod.later") }}
+      <button id="lod-tab-annex" role="tab" :aria-selected="nearby" aria-controls="lod-panel-annex"
+        :disabled="!primary || !canAdd || !saveNearby || busy" @click="nearby = true">
+        {{ t("studio.lod.annex") }}<template v-if="annexes?.length"> · {{ annexes.length }}</template>
       </button>
     </nav>
-    <section id="lod-panel-main" role="tabpanel" aria-labelledby="lod-tab-main">
+    <section v-if="nearby && saveNearby" id="lod-panel-annex" role="tabpanel" aria-labelledby="lod-tab-annex">
+      <NearbyEditor :key="project" :project="project" :primary-height="cards[1]?.height" :rows="annexes ?? []" :save="saveNearby" />
+    </section>
+    <section v-else id="lod-panel-main" role="tabpanel" aria-labelledby="lod-tab-main">
       <h2>{{ t("studio.lod.levels") }} <small>{{ count }} / 4</small></h2>
       <div class="row" :class="{ empty: !count }">
         <button

@@ -1,3 +1,4 @@
+import { validAnnexes, type Annex } from "./annex";
 import { computed, nextTick, reactive, ref, shallowRef, watch } from "vue";
 import type { LotModelPayload, LotUnitDto, PropUnit, Tgi } from "@/api/tauri";
 import { tauriApi } from "@/api";
@@ -95,6 +96,7 @@ function validLodPath(path: unknown): path is string {
 }
 
 interface WorkbenchSourceBlock {
+  nearbyDraft?: Annex[];
   source: WorkbenchSourceKind;
   modelRemoved?: boolean;
   assetPath?: string;
@@ -285,6 +287,23 @@ export function useWorkbenchAsset(
   /** True when the last draft came from the native Blender adapter. */
   const nativeBlender = ref(false);
   const nativeLotmPath = ref("");
+  const nearbyDraft = ref<Annex[]>([]);
+  const hasDependents = computed(() => !!(lodModels.value.length || nearbyDraft.value.length));
+
+  async function saveNearby(rows: Annex[]) {
+    if (sourceKind.value !== "lotm" || !draftPayload.value || draftLoading.value ||
+        restoring.value || !validAnnexes(rows, validLodPath)) throw new Error("Invalid annex draft");
+    const epoch = loadEpoch;
+    const previous = nearbyDraft.value;
+    nearbyDraft.value = rows;
+    try {
+      if (!await saveDocument()) throw new Error("save");
+    } catch (error) {
+      if (epoch === loadEpoch) nearbyDraft.value = previous;
+      throw error;
+    }
+  }
+
   const lodModels = ref<string[]>([]);
 
   function setLodModel(level: 2 | 3 | 4, path: string | null): boolean {
@@ -801,6 +820,7 @@ export function useWorkbenchAsset(
       nativeBlender: nativeBlender.value || undefined,
       nativeLotm: nativeLotmPath.value || undefined,
       assetPath: sourceAssetPath.value || undefined,
+      nearbyDraft: nearbyDraft.value.length ? nearbyDraft.value : undefined,
       lodModels: lodModels.value.length ? [...lodModels.value] : undefined,
       packagePath: sourcePackagePath.value || undefined,
       tgi:
@@ -879,6 +899,7 @@ export function useWorkbenchAsset(
   });
 
   function resetEditState() {
+    nearbyDraft.value = [];
     lodModels.value = [];
     releaseLotModelCache();
     decalPreviews.reset();
@@ -1923,6 +1944,8 @@ export function useWorkbenchAsset(
       const workbench = (parsed.editor as Record<string, unknown> | undefined)
         ?.workbench as WorkbenchSourceBlock | undefined;
       if (!workbench) return false;
+      if (workbench.nearbyDraft !== undefined && (!validAnnexes(workbench.nearbyDraft, validLodPath) ||
+          workbench.source !== "lotm" || !workbench.assetPath || workbench.modelRemoved)) return false;
       if (workbench.lodModels !== undefined && (!Array.isArray(workbench.lodModels) ||
           workbench.lodModels.length > 3 || !workbench.lodModels.every(validLodPath) ||
           (workbench.lodModels.length && (workbench.source !== "lotm" || !workbench.assetPath || workbench.modelRemoved)))) {
@@ -1980,6 +2003,7 @@ export function useWorkbenchAsset(
           if (epoch !== loadEpoch) return true;
         }
         streetFacingDegrees.value = restoredStreetFacing;
+        nearbyDraft.value = workbench.nearbyDraft ?? [];
         lodModels.value = [...(workbench.lodModels ?? [])];
         // Older imported grounds saved their unrounded world bounds.
         const hasImportedGround = workbench.lotStyle?.authored &&
@@ -2138,6 +2162,7 @@ export function useWorkbenchAsset(
       if (workbench) {
         workbench.source = "none";
         delete workbench.modelRemoved;
+        delete workbench.nearbyDraft;
         delete workbench.lodModels;
         delete workbench.assetPath;
         delete workbench.nativeLotm;
@@ -2166,7 +2191,7 @@ export function useWorkbenchAsset(
   }
 
   async function replacePrimaryModel(path: string, blend: boolean) {
-    if (!validLodPath(path) || !lodModels.value.length || draftLoading.value) throw new Error("LOD1");
+    if (!validLodPath(path) || !hasDependents.value || draftLoading.value) throw new Error("LOD1");
     const epoch = loadEpoch;
     const payload = await readLod(project, path);
     const footprint = await measureFootprint(payload);
@@ -2189,7 +2214,7 @@ export function useWorkbenchAsset(
   }
 
   async function removeModel(): Promise<void> {
-    if (lodModels.value.length) throw new Error("LOD1 is referenced by lower detail levels");
+    if (hasDependents.value) throw new Error("LOD1 is referenced by lower detail levels");
     const current = schemaDocument.value;
     if (!current || !draftSceneOpen.value || !draftPayload.value || draftLoading.value) return;
     const epoch = loadEpoch;
@@ -2232,6 +2257,7 @@ export function useWorkbenchAsset(
     sourceKind,
     nativeBlender,
     nativeLotmPath,
+    nearbyDraft, saveNearby, hasDependents,
     lodModels: computed(() => [...lodModels.value]),
     setLodModel,
     replacePrimaryModel,
