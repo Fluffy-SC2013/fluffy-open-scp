@@ -176,7 +176,7 @@ pub(super) fn link(
         && let Ok(existing) = arrays(&lot, POPUP)
     {
         for item in existing {
-            if item != &edit_button() && !buttons.contains(item) {
+            if !is_edit(item) && !buttons.contains(item) {
                 buttons.push(item.clone())
             }
         }

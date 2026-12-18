@@ -120,6 +120,43 @@ pub fn compose(stock:&[u8])->Result<Vec<u8>,String>{
     inspect(&body)?;
     Ok(body)
 }
+/// Extend the SDK-composed script without replacing existing map or panel patches.
+pub(crate) fn with_annex_editor(script: &[u8]) -> Result<Vec<u8>, String> {
+    const ID: &str = "openscp.annex-editor";
+    const CAP: &str = "openscp.panel.annex-editor/1";
+    let source = concat!("\n;", include_str!("../../../../src/pages/studio/components/asset/panel-editor/native/annex-editor.js"), "\n");
+    let mut receipt = inspect(script)?;
+    let stock = &script[..receipt.base_len];
+    let js = std::str::from_utf8(stock).map_err(|e| e.to_string())?;
+    super::super::annex::validate_bindings(stock)?;
+    for token in ["kCommandEditBuilding=\"editBuilding\"", "mBuildingPopupMenu", "RequestStringFromUnitRef", "onItemClicked("] {
+        if !js.contains(token) { return Err(format!("ANNEX missing native command binding {token}")); }
+    }
+    let binding = super::hash("OpenSCPPanel_editAnnex");
+    let hash = sources::digest(source.as_bytes());
+    if let Some(patch) = receipt.patches.iter().find(|p| p.id == ID) {
+        if patch.sha256 != hash || !receipt.bindings.contains(&binding) || receipt.capabilities.get(CAP) != Some(&1) {
+            return Err("ANNEX conflicting popup binding".into());
+        }
+        return Ok(script.to_vec());
+    }
+    let mut body = script[..receipt.patches.last().map_or(stock.len(), |p| p.end)].to_vec();
+    let start = body.len();
+    body.extend_from_slice(source.as_bytes());
+    receipt.patches.push(PatchReceipt {
+        id: ID.into(), owner: "openscp".into(), generation: 1,
+        view: "ingame.building-details".into(), slot: "annex-editor".into(),
+        start, end: body.len(), sha256: hash,
+    });
+    receipt.bindings.insert(binding);
+    receipt.capabilities.insert(CAP.into(), 1);
+    receipt.body_sha256 = sources::digest(&body);
+    body.extend_from_slice(MARKER.as_bytes());
+    body.extend(serde_json::to_vec(&receipt).map_err(|e| e.to_string())?);
+    body.extend_from_slice(END.as_bytes());
+    compatible(stock, script, &body)?;
+    Ok(body)
+}
 pub fn inspect(runtime:&[u8])->Result<Receipt,String>{
     let invalid=||"PANEL_RUNTIME_CONTRACT".to_string();
     let text=std::str::from_utf8(runtime).map_err(|_|invalid())?;

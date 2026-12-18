@@ -5,3 +5,6 @@ src/pages/studio/components/asset/panel-editor/native/tower-operations.js text e
 src/pages/studio/components/asset/panel-editor/native/container-tourists.js text eol=lf
 src/pages/studio/components/asset/panel-editor/native/container-shoppers.js text eol=lf
 src/pages/studio/components/asset/panel-editor/native/component-queries.js text eol=lf
+src/pages/studio/components/asset/panel-editor/native/annex-editor.js text eol=lf
+crates/scmod-install/resources/panel/*.js text eol=lf
+crates/scmod-install/resources/panel/panel-messages.json text eol=lf

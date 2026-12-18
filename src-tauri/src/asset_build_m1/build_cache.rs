@@ -107,7 +107,7 @@ pub(crate) fn input_fingerprint(
     if let Ok(bytes) = std::fs::read(root.join(scene_document)) {
         if let Ok(document) = serde_json::from_slice::<serde_json::Value>(&bytes) {
             if let Some(rows) = document.pointer("/editor/workbench/nearbyDraft") {
-                parts.push("annex-v2".into());
+                parts.push("annex-v3".into());
                 for path in rows.as_array().into_iter().flatten().flat_map(|r| [r["model"].as_str(), r["scene"].as_str()].into_iter().flatten()) {
                     let hash = super::filesystem::project_file(root, path)
                         .ok().and_then(|file| digest_file(&file)).unwrap_or_default();

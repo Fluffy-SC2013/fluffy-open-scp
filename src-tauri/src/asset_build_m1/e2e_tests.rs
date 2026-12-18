@@ -3900,6 +3900,11 @@ fn annex_saved_project_readback() {
         PropertyFile::parse(bytes).unwrap().get(0x0DF1467C).is_some()).count();
     assert_eq!(count, rows.len());
 
+    if let Some(game) = std::env::var_os("OPENSCP_ANNEX_RELEASE_GAME") {
+        let release = crate::distribution::finalize_for_installation(&root, &built, Some(std::path::Path::new(&game))).unwrap().unwrap();
+        println!("annex release {release}");
+    }
+
     // Optional control is an independent copy of this project without the extension list.
     if let Some(path) = std::env::var_os("OPENSCP_ANNEX_CONTROL") {
         let control = build(&PathBuf::from(path));
@@ -3916,9 +3921,13 @@ fn annex_saved_project_readback() {
                 written.values.retain(|p| !matches!(p.hash, 0x0AFE_27CA | 0x0CC8_BE51..=0x0CC8_BE60));
             } else {
                 assert_eq!(id.group, super::menu::lot_group());
+                let edit = if written.get(0x0FB2_DB9A).and_then(|p| p.scalar()) == Some(&sc_properties::Value::Bool(true)) {
+                    assert!(built.requires_panel_runtime);
+                    super::panel::hash("OpenSCPPanel_editAnnex")
+                } else { 0x72F3_2F90 };
                 let buttons = written.values.iter_mut().find(|p| p.hash == 0x0CD4_E49C).unwrap();
                 let sc_properties::Kind::Array(items) = &mut buttons.kind else {panic!()};
-                assert_eq!(items.pop(), Some(sc_properties::Value::UInt32(0x72F3_2F90)));
+                assert_eq!(items.pop(), Some(sc_properties::Value::UInt32(edit)));
                 written.values.retain(|p| !matches!(p.hash, 0x0A14_EDB6 | 0x0A14_EDB7));
             }
             assert_eq!(written.values, PropertyFile::parse(bytes).unwrap().values, "{id}");

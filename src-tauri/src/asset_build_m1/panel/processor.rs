@@ -240,11 +240,12 @@ pub(crate) fn apply(ctx: &mut BuildContext) -> Result<serde_json::Value, String>
         PropType::UInt32,
         super::container_contract::bindings(&panel.config.click, hide, scoped_tourists.is_some(), scoped_shoppers.is_some(),ctx.plan.behavior_program.as_ref()),
     );
+    let controls = super::super::annex::host_controls(&asset, panel.config.power, !ctx.annexes.is_empty());
     set_array(
         &mut asset,
         0x0CD4_E49C,
         PropType::UInt32,
-        super::super::annex::controls(panel.config.power, !ctx.annexes.is_empty()),
+        controls,
     );
     // Suppress the separate native header counter; authored population is a slot.
     set_scalar(

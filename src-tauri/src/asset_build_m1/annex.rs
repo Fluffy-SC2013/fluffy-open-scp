@@ -122,7 +122,7 @@ pub(super) fn fingerprint(ctx: &mut BuildContext) -> Result<(), String> {
                 let child = project::prepare(&ctx.root, folder, ctx.game_data.as_deref())
                     .map_err(|e| format!("ANNEX {}: {e}", row.name))?;
                 ctx.source_hash
-                    .push_str(&format!(":annex-project-v2:{}:{}", row.slot, child.sha));
+                    .push_str(&format!(":annex-project-v3:{}:{}", row.slot, child.sha));
                 row.digest = child.model.clone();
                 row.prepared = Some(child);
                 continue;
@@ -138,7 +138,7 @@ pub(super) fn fingerprint(ctx: &mut BuildContext) -> Result<(), String> {
                 row.scene_digest = Some(digest);
             }
             ctx.source_hash
-                .push_str(&format!(":annex-v2:{}:{}", row.slot, row.digest));
+                .push_str(&format!(":annex-v3:{}:{}", row.slot, row.digest));
         }
     }
     Ok(())
@@ -275,8 +275,8 @@ pub(super) fn compile(ctx: &mut BuildContext) -> Result<(), String> {
         sockets(&mut lot, RECEIVE, &patterns);
     }
     let mut buttons = arrays(&lot, POPUP)?.to_vec();
-    buttons.retain(|v| v != &edit_button());
-    buttons.push(edit_button());
+    buttons.retain(|v| !is_edit(v));
+    buttons.push(host_edit(&lot));
     set_array(&mut lot, POPUP, PropType::UInt32, buttons);
     ctx.resources.insert(id(lot_group(), host), encode(&lot)?);
     ctx.resources.insert(id(UNIT_GROUP, host), encode(&unit)?);
@@ -511,12 +511,13 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
     expect(&lot, MODULE, Value::Bool(false))?;
     expect(&lot, 0x0CA52005, Value::Bool(true))?;
     let buttons = arrays(&lot, POPUP)?;
-    if buttons.iter().filter(|v| **v == edit_button()).count() != 1
+    if buttons.iter().filter(|v| is_edit(v)).count() != 1
+        || !buttons.contains(&host_edit(&lot))
         || ctx
             .plan
             .panel
             .as_ref()
-            .is_some_and(|p| buttons != controls(p.config.power, true))
+            .is_some_and(|p| buttons != host_controls(&lot, p.config.power, true))
     {
         return Err("ANNEX missing or duplicate native host controls".into());
     }
@@ -571,7 +572,7 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
             }
         }
         let actions = arrays(&asset, POPUP)?;
-        if actions.contains(&edit_button()) || !actions.starts_with(&controls(true, false)) {
+        if actions.iter().any(is_edit) || !actions.starts_with(&controls(true, false)) {
             return Err("ANNEX invalid child popup".into());
         }
         if let Some((scene, snapshot, ground)) = &b.authored {
@@ -668,7 +669,7 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
         report.push(json!({"project":r.project,"childResources":b.checks.len(),"lights":b.authored.as_ref().map(|(s,_,_)|s.units.len()),"sceneSha256":r.scene_digest,"instance":format!("{i:08X}"),"name":r.name,"slot":r.slot,"limit":r.limit,"radius":r.radius,"mode":r.mode,"modelSha256":r.digest,"models":models}));
     }
     Ok(
-        json!({"host":format!("{host:08X}"),"category":format!("{:08X}",category.instance),"modules":report}),
+        json!({"host":format!("{host:08X}"),"category":format!("{:08X}",category.instance),"directEdit":host_edit(&lot) == direct_edit(),"modules":report}),
     )
 }
 
@@ -710,6 +711,30 @@ pub(super) fn validate_bindings(js: &[u8]) -> Result<(), String> {
 const POPUP: u32 = 0x0CD4E49C;
 fn edit_button() -> Value {
     Value::UInt32(super::panel::hash("kEditBuilding"))
+}
+// Retail 8AA7AE dispatches editselectedbuilding to SkyTower for grouped
+// Assets (7A7D90). editBuilding(ref) enters the regular editor at 8C1C95.
+// Keep 0FB2DB9A on both the host and its components for the bar graphs.
+fn direct_edit() -> Value {
+    Value::UInt32(super::panel::hash("OpenSCPPanel_editAnnex"))
+}
+fn is_edit(item: &Value) -> bool {
+    *item == edit_button() || *item == direct_edit()
+        || *item == Value::UInt32(super::panel::hash("kSkyTowerAddLevel"))
+}
+fn host_edit(lot: &PropertyFile) -> Value {
+    if lot.get(0x0FB2_DB9A).and_then(|p| p.scalar()) == Some(&Value::Bool(true)) {
+        direct_edit()
+    } else {
+        edit_button()
+    }
+}
+pub(super) fn host_controls(lot: &PropertyFile, power: bool, editable: bool) -> Vec<Value> {
+    let mut items = controls(power, false);
+    if editable {
+        items.push(host_edit(lot));
+    }
+    items
 }
 pub(super) fn controls(power: bool, editable: bool) -> Vec<Value> {
     let mut buttons = vec![];
@@ -822,6 +847,12 @@ mod tests {
     use super::*;
     #[test]
     fn annex_native_popup_and_toggle_contract() {
+        let mut lot = PropertyFile::default();
+        assert_eq!(host_controls(&lot, true, true), controls(true, true));
+        set_scalar(&mut lot, 0x0FB2_DB9A, PropType::Bool, Value::Bool(true));
+        assert_eq!(host_controls(&lot, false, true), [direct_edit()]);
+        assert_eq!(host_controls(&lot, true, false), controls(true, false));
+        assert_ne!(host_edit(&lot), edit_button());
         let power = Value::UInt32(0x5128F316);
         let edit = Value::UInt32(0x72F32F90);
         assert_eq!(controls(true, true), [power.clone(), edit.clone()]);

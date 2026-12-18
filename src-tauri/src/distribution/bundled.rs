@@ -33,6 +33,9 @@ pub(super) fn append(
         &native, spec["extensions"].get(super::map_ui::EXTENSION), game, &staging,
     ).map_err(error)?;
     openscp_sdk::distribution::install::panel::prepare(&native, game, &staging, &mut ui).map_err(error)?;
+    if spec["runtime"]["requires"].as_array().is_some_and(|items| items.iter().any(|r| r["id"] == "org.openscp.panel-runtime")) {
+        annex_popup::prepare(&native, game, &staging, &mut ui).map_err(error)?;
+    }
     let mut bundle = json!({"version":1,"runtime":null,"ui":ui});
     for (id, name) in [
         (
@@ -116,3 +119,6 @@ pub(super) fn append(
     spec["extensions"]["org.openscp.bundled-runtime"] = bundle;
     Ok(())
 }
+
+#[path = "annex_popup.rs"]
+mod annex_popup;
