@@ -62,6 +62,9 @@ export interface SignRecipe {
   seed: number;
   palette: number;
 }
+export function signDimensions(mode: number) {
+  return { width: mode === 5 ? 64 : 128, height: mode >= 4 ? 128 : 64 };
+}
 export function generateSign({
   mode,
   word,
@@ -69,9 +72,8 @@ export function generateSign({
   seed: n,
   palette,
 }: SignRecipe) {
-  const w = mode === 5 ? 64 : 128,
-    h = mode >= 4 ? 128 : 64,
-    a = new Uint8Array(w * h);
+  const { width: w, height: h } = signDimensions(mode);
+  const a = new Uint8Array(w * h);
   let state = n | 0;
   function rand(limit: number) {
     state = (state + 0x6d2b79f5) | 0;
@@ -132,6 +134,7 @@ export function generateSign({
     t = 2,
     sl = 0,
   ) {
+    if (!s) return;
     const gap = Math.max(t + 1, Math.floor(b / (s.length * 6))),
       len = (b - gap * (s.length - 1)) / s.length;
     t = Math.min(

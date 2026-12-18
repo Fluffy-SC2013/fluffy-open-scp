@@ -1,3 +1,5 @@
+import { generateSign } from "@/lib/raster-editor/generateSign";
+import { rgbaToBase64 } from "@/lib/raster-editor/encoders";
 import { flushPromises, mount, shallowMount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { h, nextTick } from "vue";
@@ -467,7 +469,7 @@ describe("Raster editor regressions", () => {
     const tabs = panel.getComponent(DecalTypeTabs);
     expect(tabs.get('[aria-selected="true"]').text()).toBe("招牌 / 广告牌");
     expect(tabs.findAll('button[role="tab"]:not([disabled])')).toHaveLength(2);
-    expect(tabs.findAll('button[role="tab"][disabled]')).toHaveLength(5);
+    expect(tabs.findAll('button[role="tab"][disabled]')).toHaveLength(0);
     await panel.getComponent(RasterSignControls).findAll('input[type="radio"]')[1].setValue();
     expect(panel.text()).toContain("扫光速度");
     await panel.get(".sign-start button").trigger("click");
@@ -778,4 +780,48 @@ it.each(["decal-sign", "decal-graffiti"] as const)("starts %s in the library wit
     name: "Harbor", profile, image: { width: profile === "decal-sign" ? 256 : 128 },
   });
   panel.unmount();
+});
+
+it.each([false, true])("replaces the selected sign in one action, including building preview %s", async building => {
+  const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const options = { ...global, stubs: { RasterCanvas: false, SignComposer: false, RasterSignControls: false } };
+  const panel = shallowMount(RasterEditor, {
+    props: { initialProfile: "decal-sign", lockedProfile: building, mode: building ? "flow" : "standalone" },
+    slots: building ? { decalPreview: () => h("div", "building") } : {},
+    global: options,
+  });
+  try {
+    await panel.get('.composer input[type="number"]').setValue("2078");
+    await panel.findAll(".variants button")[3].trigger("click");
+    const old = panel.vm.snapshot()!;
+    expect(old.decal.generator).toMatchObject({ word: "ORBIT", sub: "HOTEL", seed: 2081 });
+    expect(panel.findAll(".composer textarea")).toHaveLength(1);
+    expect(panel.getComponent(RasterSignControls).find("textarea").exists()).toBe(false);
+    await panel.get(".composer textarea").setValue("Maxis Studio");
+    expect(panel.get(".composer .primary").text()).toBe("替换招牌文字");
+    await panel.get(".composer form").trigger("submit");
+    const saved = panel.vm.snapshot()!;
+    const expected = { ...old.decal.generator!, word: "MAXIS", sub: "STUDIO" };
+    expect(saved.decal.generator).toEqual(expected);
+    expect(saved.image!.data).toBe(rgbaToBase64(generateSign(expected).pixels));
+    const canvas = panel.getComponent(RasterCanvas);
+    canvas.vm.undo();
+    await nextTick();
+    expect(panel.vm.snapshot()!.image).toEqual(old.image);
+    expect(panel.vm.snapshot()!.decal.generator).toEqual(old.decal.generator);
+    expect((panel.get(".composer textarea").element as HTMLTextAreaElement).value).toBe("ORBIT\nHOTEL");
+    canvas.vm.redo();
+    await nextTick();
+    expect(panel.vm.snapshot()!.image).toEqual(saved.image);
+    expect(panel.vm.snapshot()!.decal.generator).toEqual(expected);
+    const reopened = shallowMount(RasterEditor, { props: { initialSchema: saved }, global: options });
+    expect((reopened.get(".composer textarea").element as HTMLTextAreaElement).value).toBe("MAXIS\nSTUDIO");
+    i18n.global.locale.value = "en-US";
+    await nextTick();
+    expect(reopened.get(".composer .primary").text()).toBe("Replace sign text");
+    reopened.unmount();
+  } finally {
+    panel.unmount();
+    context.mockRestore();
+  }
 });

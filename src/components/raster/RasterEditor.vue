@@ -35,8 +35,9 @@ import RasterMaterialPanel from "./RasterMaterialPanel.vue";
 import LotEdgeControls from "./LotEdgeControls.vue";
 import RasterPreviewPanel from "./RasterPreviewPanel.vue";
 import { reverseMaskRows } from "@/lib/lot-ground/maskRows";
-import DecalGenerator from "./sign/DecalGenerator.vue";
-import { generateSign, type SignRecipe } from "@/lib/raster-editor/generateSign";
+import SignComposer from "./sign/SignComposer.vue";
+import { reletterSign, signTitle, validRecipe } from "@/lib/raster-editor/signCaption";
+import { generateSign, signDimensions, type SignRecipe } from "@/lib/raster-editor/generateSign";
 import RasterDecalPreview from "./RasterDecalPreview.vue";
 import DecalTypeTabs from "./sign/DecalTypeTabs.vue";
 import RasterSignControls from "./sign/RasterSignControls.vue";
@@ -231,11 +232,43 @@ function updateDecalLayer(index: number, value: DecalLayerState) {
   decal.value.layers = decalLayers.value.map((current, i) => i === index ? value : current);
   changed();
 }
+const activeRecipe = computed(() => {
+  const recipe = validRecipe(decal.value.generator);
+  if (!recipe || !doc.value) return undefined;
+  const { width, height } = signDimensions(recipe.mode);
+  return doc.value.width === width && doc.value.height === height ? recipe : undefined;
+});
+const layersLocked = computed(() => decalLayers.value.some(item => item.locked));
 function applyRecipe(recipe: SignRecipe) {
-  if (locked.value) return;
+  if (locked.value || layersLocked.value || !validRecipe(recipe)) return;
+  const previous = activeRecipe.value;
+  const image = doc.value;
   const { width, height, pixels, colors } = generateSign(recipe);
+  if (previous && image && history.value && image.width === width && image.height === height) {
+    canvas.value?.cancelDraft();
+    const before = image.pixels.slice();
+    const sameStyle = previous.mode === recipe.mode && previous.seed === recipe.seed;
+    const after = sameStyle ? reletterSign(previous, before, pixels) : pixels;
+    const originalColors = decal.value.colors.slice();
+    const nextColors = recipe.palette === previous.palette ? originalColors : colors;
+    const restoreMetadata = (side: "before" | "after") => {
+      const from = side === "before" ? recipe : previous;
+      const to = side === "before" ? previous : recipe;
+      if (name.value === signTitle(from) || name.value === from.word + " " + from.sub)
+        name.value = signTitle(to);
+      const current = decal.value;
+      decal.value = { ...current, generator: to, colors: originalColors === nextColors
+        ? current.colors : side === "before" ? originalColors : nextColors };
+    };
+    image.pixels.set(after);
+    restoreMetadata("after");
+    history.value.push({ rect: image.fullRect(), before, after, restoreMetadata });
+    canvas.value?.render();
+    changed();
+    return;
+  }
   replace(() => {
-    session.install(new RasterDocument(width, height, pixels), null, recipe.word + " " + recipe.sub);
+    session.install(new RasterDocument(width, height, pixels), null, signTitle(recipe));
     decal.value = { ...decal.value, generator: recipe, colors, atlas: null };
   });
 }
@@ -248,7 +281,6 @@ function surfaceMode(sign: boolean) {
 function createBlank(width: number, height: number) {
   replace(() => {
     session.create(width, height);
-    delete decal.value.generator;
   });
 }
 function addSignLettering(text: string) {
@@ -735,7 +767,11 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
     </header>
     <div class="editor-layout" :class="{ 'is-empty': !editorStarted, 'sign-layout': isDecalStudio, 'sign-inspector-closed': isDecalStudio && !signInspectorOpen }">
         <aside v-if="isDecalStudio && signInspectorOpen" class="sign-live" :class="{ building: !!$slots.decalPreview }">
-          <DecalGenerator v-show="!$slots.decalPreview" :initial="decal.generator" :disabled="locked" @apply="applyRecipe" />
+          <SignComposer
+:recipe="activeRecipe" :image="doc" :graffiti="isGraffiti"
+            :disabled="locked" :layers-locked="layersLocked"
+            :can-paint="canPaintDecalLayer(decalLayers[layer])"
+            @apply="applyRecipe" @paint="addSignLettering" />
           <template v-if="previewDoc">
           <h2>{{ t($slots.decalPreview ? "studio.assetWorkbench.decalArt.building" : isGraffiti ? "rasterEditor.graffiti.preview" : "rasterEditor.sign.preview") }}</h2>
           <slot name="decalPreview" :snapshot="session.snapshot" :version="version">
@@ -956,7 +992,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               <input v-model="name" class="sign-control" :disabled="locked" @input="changed" />
             </label>
             <DecalTypeTabs
-              v-if="decalStudioProfile" :tab-id="`${signId}-tab`" :panel-id="`${signId}-panel`"
+              v-if="decalStudioProfile && !projectPainting" :tab-id="`${signId}-tab`" :panel-id="`${signId}-panel`"
               :profile="decalStudioProfile" :disabled="!!(locked || lockedProfile)" @select="changeProfile"
             />
           </div>
@@ -998,8 +1034,8 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
           v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colors"
           :layers="decalLayers"
           :graffiti="isGraffiti" v-model:strength="sprayStrength"
-          :disabled="locked" :can-letter="!!doc" @update:layer="onPickLayer" @settings="setSignSettings"
-          @color="setSignColor" @lettering="addSignLettering" @layer-state="updateDecalLayer" />
+          :disabled="locked" @update:layer="onPickLayer" @settings="setSignSettings"
+          @color="setSignColor" @layer-state="updateDecalLayer" />
         <nav v-if="isLot && doc" class="ground-tabs" :aria-label="t('rasterEditor.autoGround.title')">
           <button type="button" :aria-pressed="!autoGround" @click="autoGround = false">{{ t('rasterEditor.autoGround.manual') }}</button>
           <button type="button" :aria-pressed="autoGround" @click="autoGround = true">{{ t('rasterEditor.autoGround.title') }}</button>
