@@ -34,10 +34,32 @@ fn scalar(hash: u32, prop_type: PropType, value: Value) -> Property {
         },
     }
 }
+// Native implicit-atlas color W carries axis, segment count and per-layer phase.
+// The time multiplier lives separately on each Lot placement (materialData.y).
+fn animation(s: &Json) -> Result<Option<(f32, f32)>, String> {
+    let sign = &s["decal"]["sign"];
+    if sign.is_null() || sign["effect"] == "steady" {
+        return Ok(None);
+    }
+    if s["profile"] != "decal-sign" || sign["effect"] != "marquee" {
+        return Err("DECAL_ART: unsupported animation".into());
+    }
+    let axis = match sign["axis"].as_str() {
+        Some("horizontal") => 1.0,
+        Some("vertical") => -1.0,
+        _ => return Err("DECAL_ART: invalid sweep axis".into()),
+    };
+    let speed = sign["speed"]
+        .as_f64()
+        .filter(|v| (0.1..=2.0).contains(v))
+        .ok_or("DECAL_ART: invalid sweep speed")?;
+    Ok(Some((axis, speed as f32)))
+}
+
 fn encode(id: Key, s: &Json) -> Result<(Vec<u8>, Vec<u8>), String> {
     let invalid = "DECAL_ART: invalid raster, palette or profile";
     let material = match s["profile"].as_str() {
-        Some("decal-sign") if s["decal"]["sign"]["effect"] != "marquee" => 0x73684efc,
+        Some("decal-sign") => 0x73684efc,
         Some("decal-graffiti") => 0xe5390a98,
         _ => return Err(invalid.into()),
     };
@@ -58,6 +80,7 @@ fn encode(id: Key, s: &Json) -> Result<(Vec<u8>, Vec<u8>), String> {
     if rgba.len() != (w * h * 4) as usize {
         return Err(invalid.into());
     }
+    let sweep = animation(s)?;
     let mut colors = [[0.; 4]; 4];
     for (i, color) in colors.iter_mut().enumerate() {
         let hex = s["decal"]["colors"][i]
@@ -72,6 +95,9 @@ fn encode(id: Key, s: &Json) -> Result<(Vec<u8>, Vec<u8>), String> {
             } else {
                 ((v + 0.055) / 1.055).powf(2.4)
             } / 2.;
+        }
+        if let Some((axis, _)) = sweep {
+            color[3] = axis * (60.0 + i as f32 * 0.3);
         }
         if s["decal"]["layers"][i]["visible"] == false {
             for pixel in rgba.chunks_exact_mut(4) {
@@ -147,6 +173,7 @@ pub(super) fn resources(doc: &SceneDocument) -> Result<Resources, String> {
     for u in &doc.units {
         let SceneUnit::Decal {
             source: Some(src),
+            material_data,
             id,
             ..
         } = u
@@ -164,6 +191,11 @@ pub(super) fn resources(doc: &SceneDocument) -> Result<Resources, String> {
             || id != key(id.instance)
         {
             return Err("DECAL_ART: invalid private identity".into());
+        }
+        if let Some((_, speed)) = animation(s)? {
+            if material_data.is_none_or(|v| !v[1].is_finite() || (v[1] - speed).abs() > 1e-5) {
+                return Err("DECAL_ART: missing or inconsistent sweep speed".into());
+            }
         }
         let (a, r) = encode(id, s)?;
         for (tgi, bytes) in [
@@ -229,4 +261,34 @@ pub(super) fn check_game(pool: &Resources, dir: Option<&std::path::Path>) -> Res
         return Err("DECAL_ART: resident group unavailable".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sweep_phases_survive_native_dictionary_and_require_speed() {
+        let mut artwork = json!({"profile":"decal-sign",
+            "image":{"width":2,"height":2,"data":STANDARD.encode([255u8;16])},
+            "decal":{"colors":["#aaaaaa","#112233","#ffffff","#ff9933"],
+                "sign":{"effect":"marquee","axis":"vertical","speed":0.5}}});
+        for (axis, direction) in [("horizontal", 1.0), ("vertical", -1.0)] {
+            artwork["decal"]["sign"]["axis"] = json!(axis);
+            let (bytes, _) = encode(key(42), &artwork).unwrap();
+            let dict = DecalDictionary::parse(&bytes).unwrap();
+            for (i, c) in dict.entries[0].colors.iter().enumerate() {
+                assert!((c.unwrap()[3] - direction * (60.0 + i as f32 * 0.3)).abs() < 1e-5);
+            }
+        }
+        artwork["decal"]["sign"]["speed"] = json!(0);
+        assert!(encode(key(42), &artwork).is_err());
+        artwork["decal"]["sign"]["effect"] = json!("steady");
+        let (bytes, _) = encode(key(42), &artwork).unwrap();
+        assert_eq!(
+            DecalDictionary::parse(&bytes).unwrap().entries[0].colors[1].unwrap()[3],
+            0.
+        );
+    }
 }
