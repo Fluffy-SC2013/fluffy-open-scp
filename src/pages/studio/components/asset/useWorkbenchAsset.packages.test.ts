@@ -2,6 +2,8 @@ import { defineComponent, provide } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { EDITOR_PACKAGES, useEditorPackages } from "@/composables/useEditorPackages";
+import { useRasterSession } from "@/components/raster/useRasterSession";
+import { projectDecal } from "./projectDecals";
 import { prepareAnnex } from "./annexProject";
 import { useWorkbenchAsset } from "./useWorkbenchAsset";
 
@@ -230,4 +232,37 @@ it("creates an independent scene and three lower LOD bindings without editing th
   });
   expect(asset.nearbyDraft.value).toEqual([]);
   expect(asset.sourceAssetPath.value).toBe("");
+});
+
+it("reopens project signs, keeps placed snapshots and rolls back failed library saves", async () => {
+  const { asset, wrapper } = mountAsset();
+  onTestFinished(() => wrapper.unmount());
+  const header = new Uint32Array([0x4d544f4c, 9, 1, 0, 0, 0, 0]);
+  mock.command.mockResolvedValue({ base64: btoa(String.fromCharCode(...new Uint8Array(header.buffer))) });
+  await asset.openDraftAsset("A.lotm");
+  await flushPromises();
+  const draft = useRasterSession();
+  draft.profile.value = "decal-sign";
+  draft.create(64,32);
+  draft.doc.value!.pixels[0] = 255;
+  draft.decal.value.sign = { effect:"marquee", axis:"vertical", speed:0.5 };
+  const design = projectDecal(draft.snapshot(), 42);
+  mock.write.mockResolvedValue({ revision: "v1" });
+  await asset.saveDecalLibrary([design]);
+  await asset.placeDecal(design,[1,2,3],()=>true);
+  await asset.saveDocument();
+  const content = mock.write.mock.calls.at(-1)![2];
+  asset.closeAsset();
+  mock.readText.mockResolvedValue({ content });
+  expect(await asset.restoreFromProject()).toBe(true);
+  expect(asset.decalLibrary.value).toEqual([design]);
+  mock.write.mockRejectedValueOnce(new Error("conflict"));
+  await expect(asset.saveDecalLibrary([])).rejects.toThrow("conflict");
+  expect(asset.decalLibrary.value).toEqual([design]);
+  await asset.saveDecalLibrary([]);
+  const saved = JSON.parse(mock.write.mock.calls.at(-1)![2]);
+  expect(saved.editor.workbench.decalLibrary).toBeUndefined();
+  expect(saved.units.find((u:{kind:string})=>u.kind==="decal")).toMatchObject({
+    materialData:[0.4,0.5,0.1], decalSource:design.source,
+  });
 });

@@ -9,7 +9,7 @@ import DecalDictionaryGallery from "@/pages/packages/components/preview/DecalDic
 import { useEditorPackageContext } from "@/composables/useEditorPackages";
 import type { DecalSelection } from "./workbenchDecals";
 
-defineProps<{ editEnabled?: boolean }>();
+defineProps<{ editEnabled?: boolean; units?: readonly import("@/api/tauri").LotUnitDto[] }>();
 const emit = defineEmits<{ place: [selection: DecalSelection] }>();
 
 import { decalLibraryGroups, type DecalPackage } from "./decalLibraryGroups";
@@ -62,7 +62,7 @@ function atlasLabel(tgi: Tgi): string {
 
 <template>
   <div ref="scrollRoot" class="decal-library">
-    <ProjectDecalShelf v-model="decalLibrary" :enabled="editEnabled" @place="emit('place', $event)" />
+    <ProjectDecalShelf :units="units" v-model="decalLibrary" :enabled="editEnabled" @place="emit('place', $event)" />
     <p v-if="loading" class="decal-library-status">
       <FSpinner size="sm" :label="t('common.loading')" />
     </p>

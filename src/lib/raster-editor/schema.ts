@@ -228,6 +228,7 @@ export interface RasterSchema {
     replaceInstance: string;
     atlas: RasterSource | null;
     sign?: SignSettings;
+    generator?: import("./generateSign").SignRecipe;
     layers?: DecalLayerState[];
   };
 }

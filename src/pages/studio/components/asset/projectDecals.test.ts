@@ -23,3 +23,15 @@ it.each(["decal-sign", "decal-graffiti"] as const)("saves and restores %s withou
   restoreDecalSources(saved, restored);
   expect(restored[0]).toMatchObject({ decalSource: unit.decalSource, decalId: art.id });
 });
+
+it("keeps native sweep direction, speed and linear viewer brightness on reopening", () => {
+  const s = useRasterSession();
+  s.profile.value = "decal-sign";
+  s.create(64,32);
+  s.doc.value!.pixels[0] = 255;
+  s.decal.value.sign = { effect:"marquee", axis:"vertical", speed:0.37 };
+  const result = resolveArtwork(projectDecal(s.snapshot(), 20));
+  expect(result.texture.colors?.[0]).toEqual([1,1,1,-120]);
+  expect(result.texture.colors?.[2][3]).toBeCloseTo(-121.2);
+  expect(result.placement.materialData).toEqual([0.4,0.37,0.1]);
+});

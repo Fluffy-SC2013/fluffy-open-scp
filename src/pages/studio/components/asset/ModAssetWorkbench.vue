@@ -37,6 +37,7 @@ import { exportLotModel } from "@/composables/useModelExport";
 import AssetSourceTree from "./AssetSourceTree.vue";
 import { useUnitClipboard } from "./clipboard/useUnitClipboard";
 import { surfaceAt } from "@/lib/decalSurface";
+import { decalWorkspaceKey } from "./decalWorkspace";
 import AssetComponentLibrary from "./AssetComponentLibrary.vue";
 import AssetLotPanel from "./AssetLotPanel.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
@@ -287,6 +288,10 @@ const viewportBindings = computed(() => {
         ? ("glb" as const)
         : ("native" as const),
   };
+});
+provide(decalWorkspaceKey, {
+  save: asset.saveDecalLibrary,
+  viewport: () => viewportBindings.value,
 });
 const pendingSelectId = ref<string | null>(null);
 watch(
@@ -891,7 +896,8 @@ function templateOf(resourceId: number) {
 </script>
 
 <template>
-  <ModAssetWorkbench v-if="editing" :key="editing.row.project"
+  <ModAssetWorkbench
+v-if="editing" :key="editing.row.project"
     :project="childProject(project,editing.row)" :annex-edit="editing" @finish="closeChild" />
   <section v-else class="maw" :aria-label="t('studio.assetWorkbench.title')">
     <EditorPackagesBar :scope="dependencies" />
@@ -1212,7 +1218,8 @@ function templateOf(resourceId: number) {
       </template>
       <template #center v-if="isProjectConfig">
         <div class="maw-scroll-pane maw-config-pane">
-          <PackageProjectForm ref="configForm"
+          <PackageProjectForm
+ref="configForm"
             :annex-page="annexEdit?.page"
             :has-annexes="asset.nearbyDraft.value.length > 0"
             :project="props.project"

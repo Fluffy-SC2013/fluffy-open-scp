@@ -12,7 +12,6 @@ const props = defineProps<{
   disabled: boolean;
   canLetter: boolean;
   graffiti?: boolean;
-  staticOnly?: boolean;
 }>();
 const layer = defineModel<number>("layer", { required: true });
 const strength = defineModel<number>("strength", { default: 255 });
@@ -38,7 +37,7 @@ function setSpeed(event: Event) {
 
 <template>
   <div class="sign-controls">
-    <fieldset v-if="!graffiti && !staticOnly" class="sign-field" :disabled="disabled">
+    <fieldset v-if="!graffiti" class="sign-field" :disabled="disabled">
       <legend>{{ t("rasterEditor.sign.effect") }}</legend>
       <div class="segments">
         <label v-for="effect in effects" :key="effect">

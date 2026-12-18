@@ -771,7 +771,7 @@ it.each(["decal-sign", "decal-graffiti"] as const)("starts %s in the library wit
   });
   expect(panel.findComponent(RasterSourcePanel).exists()).toBe(false);
   expect(panel.findComponent(RasterCanvas).exists()).toBe(true);
-  expect(panel.getComponent(RasterSignControls).props("staticOnly")).toBe(true);
+  expect(panel.getComponent(RasterSignControls).props("graffiti")).toBe(profile === "decal-graffiti");
   await panel.get(".profile-control input").setValue("Harbor");
   await panel.get(".actions .primary").trigger("click");
   expect(panel.emitted("schema")?.[0][0]).toMatchObject({

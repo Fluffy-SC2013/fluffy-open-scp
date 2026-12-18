@@ -35,6 +35,8 @@ import RasterMaterialPanel from "./RasterMaterialPanel.vue";
 import LotEdgeControls from "./LotEdgeControls.vue";
 import RasterPreviewPanel from "./RasterPreviewPanel.vue";
 import { reverseMaskRows } from "@/lib/lot-ground/maskRows";
+import DecalGenerator from "./sign/DecalGenerator.vue";
+import { generateSign, type SignRecipe } from "@/lib/raster-editor/generateSign";
 import RasterDecalPreview from "./RasterDecalPreview.vue";
 import DecalTypeTabs from "./sign/DecalTypeTabs.vue";
 import RasterSignControls from "./sign/RasterSignControls.vue";
@@ -229,8 +231,25 @@ function updateDecalLayer(index: number, value: DecalLayerState) {
   decal.value.layers = decalLayers.value.map((current, i) => i === index ? value : current);
   changed();
 }
+function applyRecipe(recipe: SignRecipe) {
+  if (locked.value) return;
+  const { width, height, pixels, colors } = generateSign(recipe);
+  replace(() => {
+    session.install(new RasterDocument(width, height, pixels), null, recipe.word + " " + recipe.sub);
+    decal.value = { ...decal.value, generator: recipe, colors, atlas: null };
+  });
+}
+function surfaceMode(sign: boolean) {
+  if (locked.value || sign === isSign.value) return;
+  profile.value = sign ? "decal-sign" : "decal-graffiti";
+  delete decal.value.sign;
+  changed();
+}
 function createBlank(width: number, height: number) {
-  replace(() => session.create(width, height));
+  replace(() => {
+    session.create(width, height);
+    delete decal.value.generator;
+  });
 }
 function addSignLettering(text: string) {
   const image = doc.value;
@@ -675,7 +694,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         ><button
           v-if="mode === 'flow'"
           class="primary"
-          :disabled="!ready || locked || signAnimated"
+          :disabled="!ready || locked"
           @click="output()"
         >
           {{ applyLabel ?? t("rasterEditor.text018") }}</button
@@ -715,6 +734,22 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
       </div>
     </header>
     <div class="editor-layout" :class="{ 'is-empty': !editorStarted, 'sign-layout': isDecalStudio, 'sign-inspector-closed': isDecalStudio && !signInspectorOpen }">
+        <aside v-if="isDecalStudio && signInspectorOpen" class="sign-live" :class="{ building: !!$slots.decalPreview }">
+          <DecalGenerator v-show="!$slots.decalPreview" :initial="decal.generator" :disabled="locked" @apply="applyRecipe" />
+          <template v-if="previewDoc">
+          <h2>{{ t($slots.decalPreview ? "studio.assetWorkbench.decalArt.building" : isGraffiti ? "rasterEditor.graffiti.preview" : "rasterEditor.sign.preview") }}</h2>
+          <slot name="decalPreview" :snapshot="session.snapshot" :version="version">
+          <GraffitiProjectionPreview
+            v-if="isGraffiti" :doc="previewDoc" :version="version"
+            :colors="decal.colors" :aspect-ratio="decal.aspectRatio"
+          />
+          <RasterDecalPreview
+            v-else :doc="previewDoc" :version="version" :profile="profile"
+            :colors="decal.colors" :aspect-ratio="decal.aspectRatio" :sign="signSettings"
+          />
+          </slot>
+          </template>
+        </aside>
       <aside v-if="editorStarted && !isDecalStudio" class="left-rail">
         <div v-if="profile === 'lot-mask' && doc" class="layer-section">
           <h2>{{ t("rasterEditor.baseLayer") }}</h2>
@@ -906,6 +941,10 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         :class="{ 'sign-inspector': isDecalStudio }"
         class="inspector"
       >
+        <div v-if="projectPainting" class="decal-mode">
+          <button type="button" :disabled="locked" :aria-pressed="isGraffiti" @click="surfaceMode(false)">{{ t("studio.assetWorkbench.decalArt.paper") }}</button>
+          <button type="button" :disabled="locked" :aria-pressed="isSign" @click="surfaceMode(true)">{{ t("studio.assetWorkbench.decalArt.light") }}</button>
+        </div>
         <details v-if="isDecalStudio && !projectPainting" class="sign-document-settings">
           <summary class="sign-disclosure">
             {{ t("rasterEditor.sign.documentSettings") }}
@@ -956,8 +995,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
           </details>
         </details>
         <RasterSignControls
-v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colors"
-          :static-only="projectPainting"
+          v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colors"
           :layers="decalLayers"
           :graffiti="isGraffiti" v-model:strength="sprayStrength"
           :disabled="locked" :can-letter="!!doc" @update:layer="onPickLayer" @settings="setSignSettings"
@@ -1043,18 +1081,7 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
             @change="changed"
           />
         </section>
-        <section v-if="isDecalStudio && signInspectorOpen && previewDoc" class="sign-live">
-          <h2>{{ t(isGraffiti ? "rasterEditor.graffiti.preview" : "rasterEditor.sign.preview") }}</h2>
-          <GraffitiProjectionPreview
-            v-if="isGraffiti" :doc="previewDoc" :version="version"
-            :colors="decal.colors" :aspect-ratio="decal.aspectRatio"
-          />
-          <RasterDecalPreview
-            v-else :doc="previewDoc" :version="version" :profile="profile"
-            :colors="decal.colors" :aspect-ratio="decal.aspectRatio" :sign="signSettings"
-          />
-        </section>
-        <p v-if="signAnimated" class="sign-export-note">{{ t("rasterEditor.sign.animatedExport") }}</p>
+        <p v-if="signAnimated && !projectPainting" class="sign-export-note">{{ t("rasterEditor.sign.animatedExport") }}</p>
         <component v-if="profile !== 'slot0' && !signAnimated && !autoGround && !projectPainting" :is="isDecalStudio ? 'details' : 'div'">
           <summary v-if="isDecalStudio" class="sign-disclosure">{{ t("rasterEditor.sign.advanced") }}</summary>
           <RasterMaterialPanel
@@ -1171,14 +1198,17 @@ button:disabled {
 .sign-layout {
   --sign-stage: #171f2c;
   --sign-grid: #8390ad18;
-  grid-template-columns: minmax(0, 1fr) clamp(260px, 22%, 304px);
+  grid-template-columns: clamp(224px, 21%, 320px) minmax(0, 1fr) clamp(260px, 22%, 304px);
+}
+@media (min-width: 1101px) {
+  .sign-layout:has(.sign-live.building) { grid-template-columns: minmax(310px, 31%) minmax(0, 1fr) clamp(260px,22%,304px); }
 }
 .sign-layout.sign-inspector-closed { grid-template-columns: minmax(0, 1fr); }
 .sign-layout .workspace {
   border-inline: 0;
   overflow: auto;
 }
-.sign-inspector {
+.sign-live, .sign-inspector {
   --sign-inset: 16px;
   --sign-section-padding: var(--space-lg);
   --sign-group-gap: var(--space-xl);
@@ -1187,6 +1217,7 @@ button:disabled {
   --sign-control-radius: 6px;
   border-inline-start: 1px solid var(--border);
 }
+.sign-live :deep(.sign-control),
 .sign-inspector :deep(.sign-control),
 .sign-inspector :deep(.source-panel :is(input:not([type="file"]), button, .f-select)),
 .sign-inspector :deep(.material-panel :is(input:not([type="checkbox"]), button, .f-select)) {
@@ -1237,7 +1268,17 @@ button:disabled {
   font-size: var(--text-caption);
   font-weight: 600;
 }
-.sign-live { padding: var(--sign-section-padding) var(--sign-inset); }
+.sign-live {
+  overflow: auto;
+  min-height: 0;
+  border-inline-start:0; border-inline-end:1px solid var(--border);
+  padding: var(--sign-section-padding) var(--sign-inset);
+}
+.sign-live > :deep(.graffiti-preview) { height: 215px; }
+.decal-mode { display:flex; gap:4px; padding: 10px var(--sign-inset); }
+.decal-mode button { flex:1; }
+.decal-mode button[aria-pressed=true] { border-color:var(--primary); background:var(--accent); }
+.profile-control input { color:inherit; background:var(--surface); border:1px solid var(--border); padding:7px; border-radius:5px; }
 .sign-live h2 { margin: 0 0 var(--sign-row-gap); font-size: var(--text-caption); font-weight: 600; }
 .sign-sizes {
   display: grid;
@@ -1630,7 +1671,7 @@ pre {
 @media (max-width: 760px) {
   .editor-layout.sign-layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(440px, 1fr) auto;
+    grid-template-rows: auto minmax(440px, 1fr) auto;
     overflow: auto;
   }
   .sign-inspector {

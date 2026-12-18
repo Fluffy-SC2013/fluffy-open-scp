@@ -172,7 +172,7 @@ const currentLotAlbedoPng = computed(() => {
         :aspect-ratio="decalAspectRatio"
       />
       <RasterDecalPreview
-        v-else
+        v-else :key="profile"
         :doc="decalPreviewDoc ?? doc"
         :version="version"
         :profile="profile"

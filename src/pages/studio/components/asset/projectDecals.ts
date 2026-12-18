@@ -6,13 +6,13 @@ import { visibleDecalPixels } from "@/lib/raster-editor/decalLayers";
 import { encodeRgbaPng } from "@/lib/raster-editor/png";
 import { signDisplayPixels } from "@/lib/raster-editor/signPaint";
 import { graffitiDisplayPixels } from "@/lib/raster-editor/graffitiPaint";
-import { storageColor } from "@/lib/raster-editor/storageColor";
+import { decalAppearance } from "@/lib/raster-editor/decalAppearance";
+import { defaultSignSettings } from "@/lib/raster-editor/signPaint";
 
 function pixels(schema: RasterSchema) {
   const image = schema.image;
   if (!image || image.width > 1024 || image.height > 1024 ||
-      !["decal-sign", "decal-graffiti"].includes(schema.profile) ||
-      schema.decal.sign?.effect === "marquee") throw new Error("DECAL_ART");
+      !["decal-sign", "decal-graffiti"].includes(schema.profile)) throw new Error("DECAL_ART");
   const mask = visibleDecalPixels(base64ToRgba(image.data), schema.decal.layers);
   if (!mask.some(Boolean)) throw new Error("DECAL_EMPTY");
   return { mask, width: image.width, height: image.height };
@@ -44,14 +44,15 @@ export function resolveArtwork({ id, source }: DecalSelection) {
   const s = source.artwork!;
   const { mask, width, height } = pixels(s);
   const sign = s.profile === "decal-sign";
-  const category = sign ? 0 : 1;
+  const { category, colors, materialData, materialInstance } = decalAppearance(
+    s.decal.colors, sign ? s.decal.sign ?? defaultSignSettings : undefined,
+  );
   const texture: DecalUnitTexture = {
     category, index: 0, width, height, idInstance: id.instance, atlasInstance: source.atlas.instance,
     aspectRatio: width / height, png: png(width, height, mask), error: null,
-    materialInstance: sign ? 0x73684efc : 0xe5390a98, shaderDefInstance: null, variant: null,
-    colors: s.decal.colors.map(storageColor), quantized: false,
+    materialInstance, shaderDefInstance: null, variant: null,
+    colors, quantized: false,
   };
-  const materialData: [number, number, number] = [sign ? 0.4 : 0.5, 0, 0];
   return { source, texture, placement: { category, scale: 1, depth: 0.5, materialData,
     basis: [1, 0, 0, 0, 1, 0, 0, 0, 1] } };
 }

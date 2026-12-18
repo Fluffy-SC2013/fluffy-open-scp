@@ -293,6 +293,19 @@ export function useWorkbenchAsset(
   const nearbyDraft = ref<Annex[]>([]);
   const hasDependents = computed(() => !!(lodModels.value.length || nearbyDraft.value.length));
 
+  async function saveDecalLibrary(rows: DecalSelection[]) {
+    if (draftLoading.value || restoring.value) throw new Error("Scene unavailable");
+    const epoch = loadEpoch;
+    const previous = decalLibrary.value;
+    decalLibrary.value = rows;
+    try {
+      if (!await saveDocument() || epoch !== loadEpoch) throw new Error("Scene changed");
+    } catch (error) {
+      if (epoch === loadEpoch) decalLibrary.value = previous;
+      throw error;
+    }
+  }
+
   async function saveNearby(rows: Annex[]) {
     if (sourceKind.value !== "lotm" || !draftPayload.value || draftLoading.value ||
         restoring.value || !validAnnexes(rows, validLodPath)) throw new Error("Invalid annex draft");
@@ -2273,7 +2286,7 @@ export function useWorkbenchAsset(
     sourceKind,
     nativeBlender,
     nativeLotmPath,
-    decalLibrary, nearbyDraft, saveNearby, hasDependents,
+    saveDecalLibrary, decalLibrary, nearbyDraft, saveNearby, hasDependents,
     lodModels: computed(() => [...lodModels.value]),
     setLodModel,
     replacePrimaryModel,

@@ -331,7 +331,8 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
       </button>
     </div>
 
-    <AssetDecalLibrary v-model:decal-library="decalLibrary"
+    <AssetDecalLibrary
+:units="units" v-model:decal-library="decalLibrary"
       v-if="activeTab === 'decals'"
       :edit-enabled="editEnabled"
       @place="decal => emit('place', { kind: 'decal', decal })"
