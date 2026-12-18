@@ -314,6 +314,15 @@ fn validate_scene(
     if writes.authoritative || writes.decals {
         super::decal::verify(lot, document, native_spawner_rotation)?;
         let sources = super::decal::validate_sources(document)?;
+        let art = super::decal_art::resources(document)?;
+        for (id, bytes) in &art {
+            if resources.get(id) != Some(bytes) {
+                return Err(format!("DECAL_ART: missing or changed resource {id:?}"));
+            }
+        }
+        if !art.is_empty() {
+            report["privateDecalCount"] = serde_json::json!(art.len() / 2);
+        }
         if !sources.is_empty() {
             report["decalSources"] = serde_json::json!(sources);
         }

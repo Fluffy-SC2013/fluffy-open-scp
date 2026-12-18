@@ -51,6 +51,7 @@ pub mod build_cache;
 pub mod collision;
 pub mod commands;
 mod decal;
+mod decal_art;
 mod connector;
 pub mod delta_audit;
 pub mod events;

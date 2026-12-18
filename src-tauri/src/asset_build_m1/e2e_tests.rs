@@ -3925,3 +3925,19 @@ fn annex_saved_project_readback() {
         }
     }
 }
+
+#[test]
+fn decal_saved_project_readback() {
+    let Some(path) = std::env::var_os("OPENSCP_DECAL_PROJECT") else { return };
+    let root = PathBuf::from(path);
+    let schema = super::schema_discovery::discover_or_adapt(&root).unwrap();
+    let mut input: serde_json::Value = serde_json::from_str(&schema.raw).unwrap();
+    super::workbench_logic::overlay_document_on_schema(&root, &mut input, &schema.document).unwrap();
+    let built = build_from_schema(&root, &input.to_string()).unwrap();
+    let pool = connector::read_source(&built.path).unwrap();
+    let doc = super::scene::parse_document(&serde_json::from_slice(
+        &fs::read(root.join("asset.lot.json")).unwrap()).unwrap()).unwrap();
+    let expected = super::decal_art::resources(&doc).unwrap();
+    assert!(!expected.is_empty());
+    for (id, bytes) in expected { assert_eq!(pool[&id], bytes); }
+}

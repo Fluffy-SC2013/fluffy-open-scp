@@ -162,6 +162,7 @@ pub(super) fn validate_sources(document: &SceneDocument) -> Result<Vec<String>, 
         {
             return Err(error("decal ID selected from different atlases"));
         }
+        if source.artwork.is_some() { continue; }
         let atlas_key = (&source.package_path, atlas_id);
         let dictionary = match dictionaries.entry(atlas_key) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),

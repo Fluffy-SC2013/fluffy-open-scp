@@ -54,6 +54,7 @@ pub(crate) struct BuildContext {
     pub build_hash: String,
     pub plan_bytes: Vec<u8>,
     pub lowered_units: usize,
+    decal_resources: connector::Resources,
     pub(super) annexes: Vec<super::annex::Built>,
     pub menu_instance: Option<u32>,
     pub game_data: Option<PathBuf>,
@@ -101,6 +102,7 @@ impl BuildContext {
             build_hash: String::new(),
             plan_bytes: Vec::new(),
             lowered_units: 0,
+            decal_resources: Default::default(),
             annexes: Vec::new(),
             menu_instance: None,
             game_data: None,
@@ -1772,6 +1774,7 @@ fn golden_shape(ctx: &BuildContext) -> Result<serde_json::Value, String> {
                 (id.group & 0xFFFF) == 0xC400 && declared_path_entries.contains(&id.instance);
             if id.instance != instance && !declared_path_entry && construction_bundle != Some(*id)
                 && fusion_readiness != Some(*id) && !independent_resources.contains(id)
+                && !ctx.decal_resources.contains_key(id)
                 && !ctx.annexes.iter().any(|b| b.roots.contains(id)) {
                 violations.push(format!(
                     "foreign property {:08X}:{:08X}:{:08X} (identity is {instance:08X})",
@@ -1787,7 +1790,7 @@ fn golden_shape(ctx: &BuildContext) -> Result<serde_json::Value, String> {
         .map(|(id, _)| *id)
         .collect();
     // Each module separately enforces the same cap. Shared host rasters stay in the host count.
-    if rasters.iter().filter(|id| !ctx.annexes.iter().any(|b| b.rasters.contains(*id))).count() > 6 {
+    if rasters.iter().filter(|id| !ctx.decal_resources.contains_key(*id) && !ctx.annexes.iter().any(|b| b.rasters.contains(*id))).count() > 6 {
         violations.push(format!(
             "{} rasters in package (s31 GOLDEN carries 4: atlas pages + lot mask) —              textures must bake into atlas pages, not ship per-material rasters: {:08X?}",
             rasters.len(),
@@ -1855,13 +1858,29 @@ fn golden_shape(ctx: &BuildContext) -> Result<serde_json::Value, String> {
 /// raster）全部丢弃。产出 = s31 形状的包：property 文件只有身份自己的。
 /// 丢弃清单进台账——每一件被丢的东西都可见、可追溯。
 fn identity_closure(ctx: &mut BuildContext) -> Result<serde_json::Value, String> {
+    if let Some(document) = &ctx.scene_document {
+        ctx.decal_resources = super::decal_art::resources(document)?;
+        if !ctx.decal_resources.is_empty() {
+            if ctx.menu_instance.is_none() || !(ctx.plan.scene_writes.decals || ctx.plan.scene_writes.authoritative) {
+                return Err("DECAL_ART: requires a new menu asset with authored decals".into());
+            }
+            super::decal_art::check_game(&ctx.decal_resources, ctx.game_data.as_deref())?;
+            for (id, bytes) in &ctx.decal_resources {
+                if ctx.resources.contains_key(id) {
+                    return Err(format!("DECAL_ART: asset resource collision {id:?}"));
+                }
+                ctx.resources.insert(*id, bytes.clone());
+            }
+        }
+    }
     let Some(instance) = ctx.menu_instance else {
         return Ok(serde_json::json!({
             "status": "skipped",
             "reason": "no menu identity (not a menu asset)",
         }));
     };
-    let roots: Vec<_> = ctx.annexes.iter().flat_map(|b| b.roots.iter().copied()).collect();
+    let roots: Vec<_> = ctx.annexes.iter().flat_map(|b| b.roots.iter().copied())
+        .chain(ctx.decal_resources.keys().copied()).collect();
     let dropped = ctx.resources.retain_building_closure(instance, &roots);
     let preview: Vec<String> = dropped.iter().take(16).cloned().collect();
     Ok(serde_json::json!({
