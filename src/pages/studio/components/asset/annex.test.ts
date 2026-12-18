@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { evaluateTrial, freeSlots, planNearby, validAnnexes } from "./annex";
+import { evaluateTrial, nextLink, sideAnchor, freeSlots, planNearby, validAnnexes } from "./annex";
 
 const rows = [..."BCDEF"].map((name, slot) => ({ name, slot, model: name + ".lotm", radius: 500, limit: 1 }));
 it("keeps native quota slots stable and rejects aliases, overflow and existing reservations", () => {
@@ -19,4 +19,28 @@ it("checks planar range and resets counts for each host", () => {
   expect(evaluateTrial(c, trials, -300, 400).reason).toBe("inside");
   expect(evaluateTrial(c, trials, -301, 400).reason).toBe("outside");
   expect(evaluateTrial(b, [], 300, 400).reason).toBe("inside");
+});
+
+it("reserves each side once and excludes free placement on locked sides", () => {
+  const left = { ...rows[0], mode: "left" as const };
+  const right = { ...rows[1], mode: "right" as const };
+  expect(validAnnexes([left, right, rows[2]], () => true)).toBe(true);
+  expect(validAnnexes([left, { ...right, mode: "left" }], () => true)).toBe(false);
+  expect(validAnnexes([{ ...left, limit: 2 }], () => true)).toBe(false);
+  expect(sideAnchor(left, 60, 40)).toBe(-50);
+  expect(sideAnchor(right, 60, 40)).toBe(50);
+  expect(evaluateTrial(left, [], 50, 0, -50).reason).toBe("wrongSide");
+  expect(evaluateTrial(left, [], -50, 0, -50).reason).toBe("inside");
+  expect(evaluateTrial(right, [], 50, 1, 50).reason).toBe("wrongSide");
+});
+it("chains adjacent models at their respective depths and checks radius", () => {
+  const row = { ...rows[2], mode: "adjacent" as const, radius: 80, limit: 3 };
+  const anchor = nextLink(60, 40, []);
+  expect(anchor).toBe(50);
+  const trials = [{ slot: row.slot, x: 0, y: 50, depth: 40 }];
+  const second = nextLink(60, 20, trials);
+  expect(second).toBe(80);
+  expect(evaluateTrial(row, trials, 0, 80, second).reason).toBe("inside");
+  expect(evaluateTrial(row, trials, 0, 75, second).reason).toBe("wrongSide");
+  expect(evaluateTrial(row, trials, 0, 90, 90).reason).toBe("outside");
 });

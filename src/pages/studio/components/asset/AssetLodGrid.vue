@@ -32,7 +32,7 @@ const creating = ref(false);
 watch(() => props.paths.length, () => { creating.value = false; });
 const model = shallowRef<LotModelPayload>();
 const count = computed(() => props.primary ? 1 + props.paths.length : 0);
-const cards = ref<Record<number, { triangles: number; image: string; height: number } | null>>({});
+const cards = ref<Record<number, { triangles: number; image: string; depth: number; width: number; height: number } | null>>({});
 const generating = ref(false);
 const sourcePath = computed(() => props.paths.at(-1) ?? props.primaryPath);
 const active = computed(() => selected.value as 2 | 3 | 4);
@@ -157,7 +157,7 @@ async function remove() {
       </button>
     </nav>
     <section v-if="nearby && saveNearby" id="lod-panel-annex" role="tabpanel" aria-labelledby="lod-tab-annex">
-      <NearbyEditor :key="project" :project="project" :primary-height="cards[1]?.height" :rows="annexes ?? []" :save="saveNearby" />
+      <NearbyEditor :key="project" :project="project" :primary-height="cards[1]?.height" :primary-width="cards[1]?.width" :primary-depth="cards[1]?.depth" :rows="annexes ?? []" :save="saveNearby" />
     </section>
     <section v-else id="lod-panel-main" role="tabpanel" aria-labelledby="lod-tab-main">
       <h2>{{ t("studio.lod.levels") }} <small>{{ count }} / 4</small></h2>

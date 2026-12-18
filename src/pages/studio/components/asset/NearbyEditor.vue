@@ -5,9 +5,9 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { command } from "@/api/tauri";
 import { useToast } from "@/composables/useToast";
 import { lodPreview, readLod } from "./lodPreview";
-import { evaluateTrial, freeSlots, planNearby, type Annex, type Trial } from "./annex";
+import { evaluateTrial, nextLink, sideAnchor, freeSlots, planNearby, type Annex, type Trial } from "./annex";
 
-const props = defineProps<{ project: string; primaryHeight?: number; rows: Annex[]; save: (rows: Annex[]) => Promise<void> }>();
+const props = defineProps<{ project: string; primaryHeight?: number; primaryWidth?: number; primaryDepth?: number; rows: Annex[]; save: (rows: Annex[]) => Promise<void> }>();
 const { t, n } = useI18n();
 const toast = useToast();
 const msg = (key: string) => t("studio.lod.planner." + key);
@@ -18,7 +18,21 @@ const plan = computed(() => planNearby(props.rows));
 const previews = ref<Record<string, Awaited<ReturnType<typeof lodPreview>> | null>>({});
 const trials = ref<Trial[]>([]);
 const x = ref(0), y = ref(0);
-const verdict = computed(() => active.value && evaluateTrial(active.value, trials.value, x.value, y.value));
+const locked = computed(() => !!active.value?.mode && active.value.mode !== "nearby");
+const adjacent = computed(() => active.value?.mode === "adjacent");
+const anchor = computed(() => {
+  const row = active.value;
+  if (!row) return undefined;
+  const preview = previews.value[row.model];
+  return adjacent.value
+    ? nextLink(props.primaryDepth, preview?.depth, trials.value.filter(p => p.depth !== undefined))
+    : sideAnchor(row, props.primaryWidth, preview?.width);
+});
+watch([anchor, selected, adjacent], () => {
+  x.value = adjacent.value ? 0 : anchor.value ?? 0;
+  y.value = adjacent.value ? anchor.value ?? 0 : 0;
+}, { immediate: true });
+const verdict = computed(() => active.value && evaluateTrial(active.value, trials.value, x.value, y.value, anchor.value));
 const extent = computed(() => Math.max(1, ...props.rows.map(row => row.radius)) * 1.15);
 const scale = computed(() => 200 / extent.value);
 let alive = true;
@@ -36,7 +50,17 @@ watch(() => props.rows, async rows => {
 
 async function commit(rows: Annex[]) {
   if (!alive) return;
+  const old = props.rows;
   await props.save(rows);
+  // Removing or moving a support also invalidates every subsequent link.
+  const changed = old.filter(r => {
+    const next = rows.find(item => item.slot === r.slot);
+    return !next || next.model !== r.model || next.mode !== r.mode ||
+      (r.mode === "adjacent" && (next.radius !== r.radius || next.limit !== r.limit));
+  });
+  const first = trials.value.findIndex(p => p.depth !== undefined && changed.some(r => r.slot === p.slot));
+  trials.value = trials.value.filter((p, i) => !changed.some(r => r.slot === p.slot) &&
+    (p.depth === undefined || first < 0 || i < first));
   trials.value = trials.value.filter(p => rows.some(row => row.slot === p.slot &&
     Math.hypot(p.x, p.y) <= row.radius)).filter((p, i, all) =>
       all.slice(0, i).filter(q => q.slot === p.slot).length < rows.find(r => r.slot === p.slot)!.limit);
@@ -100,7 +124,13 @@ function remove(row: Annex) {
   if (window.confirm(t("studio.lod.planner.confirm", { name: row.name })))
     void update(props.rows.filter(r => r.slot !== row.slot));
 }
+async function changeMode(mode: NonNullable<Annex["mode"]>) {
+  const row = active.value;
+  if ((row.mode ?? "nearby") === mode) return;
+  await update(props.rows.map(r => r === row ? { ...r, mode, limit: mode === "left" || mode === "right" ? 1 : r.limit } : r));
+}
 function point(event: MouseEvent) {
+  if (locked.value) return;
   const svg = event.currentTarget as SVGSVGElement;
   const matrix = svg.getScreenCTM();
   if (!matrix) return;
@@ -108,15 +138,21 @@ function point(event: MouseEvent) {
   x.value = Math.round(p.x / scale.value);
   y.value = Math.round(-p.y / scale.value);
 }
+function undo() {
+  const i = trials.value.map(p => p.slot).lastIndexOf(active.value.slot);
+  if (i < 0) return;
+  trials.value = trials.value.filter((p, index) => index !== i &&
+    (!adjacent.value || index < i || p.depth === undefined));
+}
 function place() {
-  if (verdict.value?.reason === "inside" && Number.isFinite(x.value) && Number.isFinite(y.value))
-    trials.value.push({ slot: active.value.slot, x: x.value, y: y.value });
+  if (!busy.value && verdict.value?.reason === "inside" && Number.isFinite(x.value) && Number.isFinite(y.value))
+    trials.value.push({ depth: adjacent.value ? previews.value[active.value.model]?.depth : undefined, slot: active.value.slot, x: x.value, y: y.value });
 }
 </script>
 
 <template>
   <header>
-    <strong>{{ t("studio.lod.nearby") }} · {{ rows.length }}/16</strong>
+    <strong>{{ t("studio.lod.annex") }} · {{ rows.length }}/16</strong>
     <small v-if="primaryHeight">{{ t("studio.lod.main") }} · {{ msg("height") }} {{ n(primaryHeight, { maximumFractionDigits: 1 }) }} m</small>
     <button :disabled="busy || rows.length >= 16" @click="choose()">
       + {{ busy ? t("common.loading") : t("studio.lod.createAnnex") }}
@@ -127,20 +163,21 @@ function place() {
   <div v-else class="planner">
     <aside>
       <button
-v-for="row in rows" :key="row.slot" :aria-pressed="active.slot === row.slot"
+        v-for="row in rows" :key="row.slot" :aria-pressed="active.slot === row.slot"
         :disabled="busy" @click="selected = row.slot">
         <img v-if="previews[row.model]?.image" :src="previews[row.model]!.image" alt="" />
         <span>{{ row.name }} · {{ trials.filter(p => p.slot === row.slot).length }}/{{ row.limit }}
-          <small>{{ row.radius }} m · {{ previews[row.model] ? msg("height") + ' ' + n(previews[row.model]!.height, { maximumFractionDigits: 1 }) + ' m' : t(previews[row.model] === null ? 'studio.lod.unavailable' : 'common.loading') }}</small>
+          <small>{{ msg(row.mode ?? "nearby") }} · {{ row.radius }} m · {{ previews[row.model] ? msg("height") + ' ' + n(previews[row.model]!.height, { maximumFractionDigits: 1 }) + ' m' : t(previews[row.model] === null ? 'studio.lod.unavailable' : 'common.loading') }}</small>
         </span>
       </button>
     </aside>
     <div class="map">
       <svg
-viewBox="-200 -200 400 400" :aria-label="msg('trial')" role="img"
-        @mousemove="point" @click="point($event); place()">
+        viewBox="-200 -200 400 400" :aria-label="msg('trial')" role="img"
+        @mousemove="point" @click="point($event); if (!locked) place()">
         <path d="M-200 0H200 M0 -200V200" stroke="var(--border)" />
         <circle :r="active.radius * scale" class="range" />
+        <path v-if="anchor !== undefined" :d="'M0 0H'+x*scale+'V'+ -y*scale" stroke="currentColor" stroke-dasharray="2 3" />
         <circle r="6" /><text y="-12">{{ t("studio.lod.main") }}</text>
         <g v-for="(p, i) in trials" :key="i" :transform="'translate('+p.x*scale+' '+ -p.y*scale+')'">
           <circle r="5" /><text y="-10">{{ rows.find(r => r.slot === p.slot)?.name }}</text>
@@ -150,8 +187,17 @@ viewBox="-200 -200 400 400" :aria-label="msg('trial')" role="img"
       <p role="status">{{ n(verdict.distance, { maximumFractionDigits: 1 }) }} m · {{ msg(verdict.reason) }}</p>
     </div>
     <fieldset :disabled="busy" :key="active.slot">
+      <small>{{ msg("mode") }}</small>
+      <div class="modes" role="group" :aria-label="msg('mode')">
+        <button
+          v-for="m in (['nearby','adjacent','left','right'] as const)" :key="m" :data-mode="m"
+          :aria-pressed="(active.mode ?? 'nearby') === m"
+          :disabled="(m === 'left' || m === 'right') && rows.some(r => r.slot !== active.slot && r.mode === m)"
+          @click="changeMode(m)">{{ msg(m) }}</button>
+      </div>
+      <small v-if="locked">{{ msg(adjacent ? "chainHint" : "sideHint") }}</small>
       <label v-for="field in (['name','radius','limit'] as const)" :key="field">
-        {{ msg(field) }}<input :type="field === 'name' ? 'text' : 'number'" :value="active[field]" @change="change(field, $event)" />
+        {{ msg(field) }}<input :type="field === 'name' ? 'text' : 'number'" :disabled="locked && !adjacent && field === 'limit'" :value="active[field]" @change="change(field, $event)" />
       </label>
       <button @click="update(rows.map(r => ({ ...r, radius: active.radius })))">{{ msg("apply") }}</button>
       <div class="actions">
@@ -160,11 +206,11 @@ viewBox="-200 -200 400 400" :aria-label="msg('trial')" role="img"
       </div>
       <small>{{ msg("slot") }} {{ active.slot + 1 }} · {{ plan.find(r => r.slot === active.slot)?.moduleResource.toString(16).toUpperCase() }}</small>
       <strong>{{ msg("trial") }}</strong>
-      <div class="actions"><label>X (m)<input v-model.number="x" type="number" /></label>
-        <label>Y (m)<input v-model.number="y" type="number" /></label></div>
+      <div class="actions"><label>X (m)<input :disabled="locked" v-model.number="x" type="number" /></label>
+        <label>Y (m)<input :disabled="locked" v-model.number="y" type="number" /></label></div>
       <button :disabled="verdict.reason !== 'inside' || !Number.isFinite(x) || !Number.isFinite(y)" @click="place">{{ msg("place") }}</button>
       <div class="actions">
-        <button :disabled="!verdict.count" @click="trials.splice(trials.map(p => p.slot).lastIndexOf(active.slot), 1)">{{ msg("undo") }}</button>
+        <button :disabled="!verdict.count" @click="undo()">{{ msg("undo") }}</button>
         <button :disabled="!trials.length" @click="trials = []">{{ msg("clear") }}</button>
       </div>
     </fieldset>
@@ -176,6 +222,7 @@ header,.actions,aside button { display:flex; align-items:center; justify-content
 .planner { display:grid; grid-template-columns:minmax(150px,1fr) minmax(260px,2fr) minmax(190px,1fr); gap:16px }
 aside,fieldset { display:flex; flex-direction:column; gap:10px; border:0; min-width:0; padding:0 }
 aside button { text-align:start; justify-content:flex-start; overflow-wrap:anywhere }
+.modes { display:grid; grid-template-columns:1fr 1fr; gap:4px; font-size:var(--text-caption) }
 button,input { background:var(--background); border:1px solid var(--border); border-radius:var(--radius-md); color:inherit; padding:8px; font:inherit }
 button:enabled { cursor:pointer }
 button:disabled { opacity:.55 }

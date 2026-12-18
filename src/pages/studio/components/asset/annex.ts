@@ -4,13 +4,14 @@ const keys = [
   0x7d116992, 0x7c693d5e, 0x7c693d5f, 0x7c693d5c, 0x7c693d5d, 0x7c693d5a, 0x7c693d5b, 0x7c693d58,
 ];
 export interface Annex {
+  mode?: "nearby" | "adjacent" | "left" | "right";
   slot: number;
   name: string;
   model: string;
   radius: number;
   limit: number;
 }
-export interface Trial { slot: number; x: number; y: number }
+export interface Trial { depth?: number; slot: number; x: number; y: number }
 
 export function freeSlots(rows: Annex[]) {
   return keys.map((_, i) => i).filter(i => !rows.some(row => row.slot === i));
@@ -21,6 +22,9 @@ export function validAnnexes(rows: unknown, validPath: (path: unknown) => boolea
     row && Number.isInteger(row.slot) && keys[row.slot] !== undefined &&
     typeof row.name === "string" && row.name.trim() && validPath(row.model) &&
     Number.isFinite(row.radius) && row.radius > 0 && Number.isSafeInteger(row.limit) && row.limit > 0 &&
+    row.limit <= 16777216 && Number.isFinite(Math.fround(row.radius)) && Math.fround(row.radius) > 0 &&
+    (row.mode === undefined || row.mode === "nearby" || row.mode === "adjacent" ||
+      (["left","right"].includes(row.mode) && row.limit === 1 && rows.findIndex(r => r.mode === row.mode) === i)) &&
     rows.findIndex(other => other.slot === row.slot || other.name.trim() === row.name.trim()) === i);
 }
 
@@ -35,10 +39,22 @@ export function planNearby(rows: Annex[], occupied: readonly number[] = []) {
   });
 }
 
-export function evaluateTrial(row: Annex, trials: Trial[], x: number, y: number) {
+export function sideAnchor(row: Annex, hostWidth?: number, width?: number) {
+  if (row.mode !== "left" && row.mode !== "right" || !width || !hostWidth) return undefined;
+  return (row.mode === "left" ? -1 : 1) * (hostWidth + width) / 2;
+}
+
+export function nextLink(hostDepth: number | undefined, depth: number | undefined, chain: Trial[]) {
+  if (!hostDepth || !depth) return undefined;
+  const last = chain.at(-1);
+  return last ? last.y + ((last.depth ?? 0) + depth) / 2 : (hostDepth + depth) / 2;
+}
+
+export function evaluateTrial(row: Annex, trials: Trial[], x: number, y: number, anchor?: number) {
   const distance = Math.hypot(x, y);
   const count = trials.filter(point => point.slot === row.slot).length;
   const reason = count >= row.limit ? "full" : distance > row.radius ? "outside"
+    : row.mode && row.mode !== "nearby" && (row.mode === "adjacent" ? y !== anchor || x !== 0 : x !== anchor || y !== 0) ? "wrongSide"
     : trials.some(point => point.x === x && point.y === y) || distance === 0 ? "occupied" : "inside";
   return { distance, count, reason };
 }

@@ -13,7 +13,7 @@ vi.mock("@/api/tauri", () => ({ command: mocks.command }));
 vi.mock("@/composables/useToast", () => ({ useToast: () => ({ error: mocks.error }) }));
 vi.mock("./lodPreview", () => ({
   readLod: mocks.read,
-  lodPreview: async (payload: LotModelPayload) => ({ height: 42, triangles: payload.glbs.length * 100, image: "" }),
+  lodPreview: async (payload: LotModelPayload) => ({ depth: 56, width: 48, height: 42, triangles: payload.glbs.length * 100, image: "" }),
 }));
 
 const primary = { glbs: [new ArrayBuffer(1), new ArrayBuffer(1)] } as LotModelPayload;
@@ -151,5 +151,47 @@ it("imports five extensions as one draft and tries placement in both locales", a
   await view.get("fieldset .actions:last-child button").trigger("click");
   expect(view.text()).toContain("Within radius");
   expect(mocks.commit).not.toHaveBeenCalled();
+  view.unmount();
+});
+it("locks one wing per side, saves a single quota and localizes the controls", async () => {
+  const view = grid([]);
+  const save = vi.fn();
+  const rows = [..."BC"].map((name, slot) => ({ name, slot, limit: 3, model: name + ".lotm", radius: 500 }));
+  await view.setProps({ saveNearby: save, annexes: rows });
+  await view.get("#lod-tab-annex").trigger("click");
+  await flushPromises();
+  await view.get("[data-mode=left]").trigger("click");
+  await flushPromises();
+  expect(save.mock.calls[0][0][0]).toMatchObject({ mode: "left", limit: 1 });
+  await view.setProps({ annexes: save.mock.calls[0][0] });
+  expect(view.get("fieldset .actions input").attributes("disabled")).toBeDefined();
+  expect(view.text()).toContain("锁定主楼左侧");
+  await view.get("aside button:last-child").trigger("click");
+  expect(view.get("[data-mode=left]").attributes("disabled")).toBeDefined();
+  i18n.global.locale.value = "en-US";
+  await flushPromises();
+  expect(view.text()).toContain("Lock to right side");
+  view.unmount();
+});
+
+it("extends a chain one link at a time and retracts dependent trials", async () => {
+  const view = grid([]);
+  const rows = [..."BC"].map((name, slot) => ({
+    name, slot, mode: "adjacent" as const, limit: 2, model: name + ".lotm", radius: 160,
+  }));
+  await view.setProps({ saveNearby: vi.fn(), annexes: rows });
+  await view.get("#lod-tab-annex").trigger("click");
+  await flushPromises();
+  const add = view.get("fieldset > button:last-of-type");
+  await add.trigger("click");
+  expect(view.text()).toContain("B · 1/2");
+  await view.get("aside button:last-child").trigger("click");
+  await view.get("fieldset > button:last-of-type").trigger("click");
+  expect(view.text()).toContain("C · 1/2");
+  expect(view.text()).toContain("超出半径");
+  await view.get("aside button:first-child").trigger("click");
+  await view.get("fieldset .actions:last-child button").trigger("click");
+  expect(view.text()).toContain("B · 0/2");
+  expect(view.text()).toContain("C · 0/2");
   view.unmount();
 });
