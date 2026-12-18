@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { buildingFailure } from "../asset/buildingFeedback";
+import { buildStageLabel } from "@/lib/buildStageLabel";
 import { computed, shallowRef, useId, watch } from "vue";
 import { tauriApi } from "@/api";
 import { useI18n } from "vue-i18n";
@@ -9,7 +11,7 @@ import VehicleInventory from "./VehicleInventory.vue";
 import { useAssetCapture } from "./useAssetCapture";
 
 const props = defineProps<{ project: string; projectRoot?: string }>();
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
 const {
   processes,
   targets,
@@ -99,8 +101,13 @@ const summary = computed(() => {
 
 <template>
   <section class="capture-panel" :aria-label="t('assetCapture.title')">
-    <details v-if="buildFailure" open>
-      <summary>{{ t("assetCapture.buildFailure") }}</summary>
+    <p v-if="buildFailure" class="capture-error">
+      {{ t("assetCapture.buildFailure") }}
+      {{ buildStageLabel(buildFailure.match(/^\[([^\]]+)\]/)?.[1] ?? "project-preflight", t) }}
+      {{ buildingFailure(buildFailure, t) ?? (locale.startsWith("zh") ? t("buildStages.failed") : buildFailure) }}
+    </p>
+    <details v-if="buildFailure">
+      <summary>{{ t("assetCapture.rawBuildError") }}</summary>
       <pre class="capture-build-detail">{{ buildFailure }}</pre>
     </details>
     <p v-else-if="buildLogUnavailable" class="capture-error">{{ t("assetCapture.buildLogUnavailable") }}</p>

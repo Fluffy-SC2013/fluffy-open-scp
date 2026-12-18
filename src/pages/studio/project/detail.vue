@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useId, watch } from "vue";
+import type { SceneIssue } from "../components/asset/sceneChecks";
+import { computed, onMounted, provide, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import FIcon from "@/components/extensions/FIcon.vue";
@@ -132,6 +133,8 @@ function statusLabel(status: string): string {
   return label === key ? status : label;
 }
 
+const focusIssue = ref<SceneIssue>();
+provide("buildingIssue", focusIssue);
 function selectTab(next: RepoTab, disabled: boolean) {
   if (disabled) return;
   tab.value = next;
@@ -273,6 +276,8 @@ watch(
           <BuildActionsPanel
             v-if="project.folderPath"
             :project="project.folderPath"
+            :scene-project="projectKind === 'assets' ? project.relPath : undefined"
+            @locate="focusIssue = $event; selectTab('develop', false)"
             :road="projectKind === 'road'"
             :camera="projectKind === 'camera'"
             :picture-filter="projectKind === 'picture_filter'"
