@@ -347,7 +347,13 @@ pub fn generate(
     author_building40: bool,
     game_data: Option<&std::path::Path>,
 ) -> Result<MenuResources, String> {
-    let instance = alloc_menu_instance(spec, resources, game_data);
+    let instance = if let Some(identity) = super::annex::project_identity(root) {
+        let mut seed = spec.clone();
+        seed.title = format!("openscp/annex/{identity}");
+        alloc_menu_instance(&seed, resources, game_data)
+    } else {
+        alloc_menu_instance(spec, resources, game_data)
+    };
     // Building40 always uses the complete parent-free property recipe. The old
     // minimal clone route dropped the panel and utility fields even though its
     // identity-link checks passed. Other geometry routes retain their bytes.

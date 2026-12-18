@@ -671,3 +671,43 @@ fn annex_import_set() {
         fs::write(root.join("imported.json"), serde_json::to_vec_pretty(&catalog).unwrap()).unwrap();
     }
 }
+
+pub(super) fn create_annex(root: &Path, payload: &Value) -> Result<Value, String> {
+    let id = payload["id"].as_str().ok_or("Missing annex id")?;
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid annex id".into());
+    }
+    let relative = payload["model"].as_str().ok_or("Missing annex model")?;
+    if !relative.starts_with("assets/models/") || !relative.ends_with(".lotm") {
+        return Err("Invalid annex model".into());
+    }
+    let name = payload["name"].as_str().ok_or("Missing title")?;
+    let bytes = fs::read(safe_path(root, relative)?).map_err(|e| e.to_string())?;
+    let dir = safe_path(root, &format!("annexes/{id}"))?;
+    fs::create_dir_all(dir.parent().unwrap()).map_err(|e| e.to_string())?;
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    initialize_new_asset_project(&dir, name, "", "")?;
+    let model = import_native_bundle(&dir, bytes)?;
+    Ok(json!({"asset":model["asset"]}))
+}
+
+#[cfg(test)]
+#[test]
+fn annex_project_creation_is_isolated() {
+    let Some(project) = std::env::var_os("OPENSCP_ANNEX_PROJECT") else { return };
+    let source = PathBuf::from(project);
+    let doc = read_json(&source.join("asset.lot.json")).unwrap();
+    let model = doc["editor"]["workbench"]["assetPath"].as_str().unwrap();
+    let root = crate::test_scratch::scratch_base().join(format!("annex-init-{}",std::process::id()));
+    fs::create_dir_all(root.join("assets/models")).unwrap();
+    fs::copy(source.join(model),root.join(model)).unwrap();
+    let id = "c".repeat(32);
+    let payload = json!({"name":"B","id":id,"model":model});
+    let created = create_annex(&root,&payload).unwrap();
+    let child = root.join("annexes").join(id);
+    assert!(child.join("package.json").is_file());
+    assert!(!root.join("package.json").exists());
+    assert_eq!(fs::read(child.join(created["asset"].as_str().unwrap())).unwrap(),fs::read(root.join(model)).unwrap());
+    assert!(create_annex(&root,&payload).is_err());
+    assert!(create_annex(&root,&json!({"id":"../bad","model":model})).is_err());
+}

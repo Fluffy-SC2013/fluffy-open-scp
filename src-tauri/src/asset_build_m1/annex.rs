@@ -17,6 +17,9 @@ use sc_properties::{Key, Kind, PropType, PropertyFile, Value};
 use serde_json::{Value as Json, json};
 use std::collections::HashSet;
 
+#[path = "annex_project.rs"]
+mod project;
+pub(super) use project::{has_projects, project_identity};
 const CATEGORY: u32 = 0x0AFE27CA;
 const QUOTA: u32 = 0x0DF1467C;
 const LIMIT: u32 = 0x0CC8BE51;
@@ -43,6 +46,10 @@ pub(super) struct Annex {
     model: String,
     #[serde(default)]
     scene: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(skip)]
+    prepared: Option<project::Prepared>,
     #[serde(skip)]
     scene_digest: Option<String>,
     radius: f32,
@@ -59,7 +66,9 @@ pub(super) struct Built {
     pub(super) rasters: HashSet<ResourceId>,
     authored: Option<(SceneDocument, Resources, ResourceId)>,
     models: LodModelIds,
-    slots: [ResourceId; 6],
+    slots: Vec<ResourceId>,
+    checks: Vec<(ResourceId, String)>,
+    pub(super) panel: bool,
 }
 
 pub(super) fn parse(doc: &Json) -> Result<Vec<Annex>, String> {
@@ -70,9 +79,13 @@ pub(super) fn parse(doc: &Json) -> Result<Vec<Annex>, String> {
         serde_json::from_value(raw.clone()).map_err(|e| format!("ANNEX: {e}"))?;
     let mut names = HashSet::new();
     let mut slots = HashSet::new();
+    let mut projects = HashSet::new();
     let mut sides = HashSet::new();
     for r in &rows {
-        if r.slot >= MODULE_BINS.len()
+        if r.project
+            .as_ref()
+            .is_some_and(|p| !project::valid_id(p) || !projects.insert(p))
+            || r.slot >= MODULE_BINS.len()
             || !slots.insert(r.slot)
             || r.name.trim().is_empty()
             || !names.insert(r.name.trim())
@@ -105,6 +118,15 @@ pub(super) fn parse(doc: &Json) -> Result<Vec<Annex>, String> {
 pub(super) fn fingerprint(ctx: &mut BuildContext) -> Result<(), String> {
     if let Some(scene) = ctx.scene_document.as_mut() {
         for row in &mut scene.annexes {
+            if let Some(folder) = &row.project {
+                let child = project::prepare(&ctx.root, folder, ctx.game_data.as_deref())
+                    .map_err(|e| format!("ANNEX {}: {e}", row.name))?;
+                ctx.source_hash
+                    .push_str(&format!(":annex-project-v2:{}:{}", row.slot, child.sha));
+                row.digest = child.model.clone();
+                row.prepared = Some(child);
+                continue;
+            }
             let data = std::fs::read(project_file(&ctx.root, &row.model)?)
                 .map_err(|e| format!("ANNEX {}: {e}", row.name))?;
             row.digest = package::digest(&data);
@@ -267,6 +289,9 @@ fn build_one(
     host: u32,
     category: u32,
 ) -> Result<Built, String> {
+    if let Some(child) = &row.prepared {
+        return project::link(ctx, row, category, child);
+    }
     let data = std::fs::read(project_file(&ctx.root, &row.model)?).map_err(|e| e.to_string())?;
     if package::digest(&data) != row.digest {
         return Err("model changed during build".into());
@@ -447,7 +472,9 @@ fn build_one(
         authored: row.scene.as_ref().map(|_| (scene, snapshot, ground)),
         rasters,
         models,
-        slots,
+        slots: slots.to_vec(),
+        checks: vec![],
+        panel: false,
     })
 }
 
@@ -511,25 +538,41 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
     for (r, b) in rows.iter().zip(&ctx.annexes) {
         let i = b.instance;
         expect(&parent, CATEGORY, key(b.category))?;
-        if !matches!(super::menu_contract::locale_row(pool,i,1)?,Some(name) if name==r.name.trim())
+        if !matches!(super::menu_contract::locale_row(pool,i,1)?,Some(name) if name==r.prepared.as_ref().map(|p|p.title.as_str()).unwrap_or(r.name.trim()))
         {
             return Err(format!("ANNEX {i:08X} title mismatch"));
         }
         let menu = read(pool, id(MENU_GROUP, i))?;
         let unit = read(pool, id(UNIT_GROUP, i))?;
         let asset = read(pool, id(lot_group(), i))?;
-        expect(&unit, HASH_PARENT, module_parent())?;
+        for (rid, sha) in &b.checks {
+            if !pool
+                .get(rid)
+                .is_some_and(|bytes| package::digest(bytes) == *sha)
+            {
+                return Err(format!("ANNEX changed child resource {rid}"));
+            }
+        }
+        if r.prepared.as_ref().is_none_or(|c| !c.has_program) {
+            expect(&unit, HASH_PARENT, module_parent())?;
+        }
         super::behavior_container::verify_toggle(&unit)?;
         for flag in [0x0CA52005, 0x0AD90138, 0x09B8AD1B, 0x0F169C46] {
             expect(&asset, flag, Value::Bool(true))?;
         }
-        for field in [0x0CABB2FC, 0x0CAFBDC3] {
-            if arrays(&asset, field)? != [Value::UInt32(0x5EB0017E)] {
-                return Err("ANNEX invalid module query".into());
+        if r.project.is_none() {
+            for field in [0x0CABB2FC, 0x0CAFBDC3] {
+                if arrays(&asset, field)? != [Value::UInt32(0x5EB0017E)] {
+                    return Err("ANNEX invalid module query".into());
+                }
+            }
+            if arrays(&asset, POPUP)? != controls(true, false) {
+                return Err("ANNEX invalid module controls".into());
             }
         }
-        if arrays(&asset, POPUP)? != controls(true, false) {
-            return Err("ANNEX invalid module controls".into());
+        let actions = arrays(&asset, POPUP)?;
+        if actions.contains(&edit_button()) || !actions.starts_with(&controls(true, false)) {
+            return Err("ANNEX invalid child popup".into());
         }
         if let Some((scene, snapshot, ground)) = &b.authored {
             written_contract::validate_ground(pool, &asset, scene, Some((snapshot, *ground)), 0)?;
@@ -617,12 +660,12 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
             }),
         )?;
         let models = written_contract::validate_models(pool, &asset, &b.models, true)?;
-        for slot in b.slots {
+        for &slot in &b.slots {
             if !pool.contains_key(&slot) {
                 return Err(format!("ANNEX missing {slot}"));
             }
         }
-        report.push(json!({"lights":b.authored.as_ref().map(|(s,_,_)|s.units.len()),"sceneSha256":r.scene_digest,"instance":format!("{i:08X}"),"name":r.name,"slot":r.slot,"limit":r.limit,"radius":r.radius,"mode":r.mode,"modelSha256":r.digest,"models":models}));
+        report.push(json!({"project":r.project,"childResources":b.checks.len(),"lights":b.authored.as_ref().map(|(s,_,_)|s.units.len()),"sceneSha256":r.scene_digest,"instance":format!("{i:08X}"),"name":r.name,"slot":r.slot,"limit":r.limit,"radius":r.radius,"mode":r.mode,"modelSha256":r.digest,"models":models}));
     }
     Ok(
         json!({"host":format!("{host:08X}"),"category":format!("{:08X}",category.instance),"modules":report}),
@@ -797,6 +840,7 @@ mod tests {
         let row = json!({"model":"b.lotm","name":"B","radius":500,"limit":1,"slot":0});
         for patch in [
             json!({"slot":16}),
+            json!({"project":"../escape"}),
             json!({"radius":0}),
             json!({"limit":0}),
             json!({"model":"../b.lotm"}),

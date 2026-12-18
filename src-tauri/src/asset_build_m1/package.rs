@@ -322,7 +322,7 @@ fn build_from_schema_inner(
         fingerprint = digest(format!("{fingerprint}:{}", panel.fingerprint).as_bytes());
     }
     let controlnet = plan.behavior_program.as_ref().is_some_and(|program| program.controlnet.is_some());
-    if let Some(entry) = (plan.panel.is_none() && !controlnet && fusion.is_none()).then(|| super::build_cache::lookup_run(&root, &fingerprint)).flatten() {
+    if let Some(entry) = (!super::annex::has_projects(&root, &plan.intermediate.scene.document) && plan.panel.is_none() && !controlnet && fusion.is_none()).then(|| super::build_cache::lookup_run(&root, &fingerprint)).flatten() {
         super::filesystem::prune_previous_builds_for_root(&root, &entry.build_hash)?;
         let reuse_detail = serde_json::json!({
             "buildHash": entry.build_hash,

@@ -115,6 +115,7 @@ pub fn dispatch(
         "map-project-save" => map_project::save(root, string("revision"), serde_json::from_value(payload["schemas"].clone()).map_err(|e| e.to_string())?),
         "map-resource-preview" => crate::map_resources::preview(&payload),
         "map-resource-save" => crate::map_resources::save(root, &payload),
+        "create-annex" => asset_inputs::create_annex(root, &payload),
         "import-asset" => asset_inputs::import(root, &payload, blend_atlas),
         "import-menu-image" => asset_inputs::import_menu_image(root, &payload),
         "import-map-image" => asset_inputs::import_map_image(root, &payload),

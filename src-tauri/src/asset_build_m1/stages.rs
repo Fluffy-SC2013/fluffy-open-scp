@@ -2479,7 +2479,7 @@ fn materialize_and_link(ctx: &mut BuildContext) -> Result<serde_json::Value, Str
     ctx.lowered_units = final_contract.lowered_units;
     ctx.written_count = final_resources.len();
     let result = M1BuildResult {
-        requires_panel_runtime: ctx.plan.panel.is_some(),
+        requires_panel_runtime: ctx.plan.panel.is_some() || ctx.annexes.iter().any(|a| a.panel),
         path: staging
             .destination
             .join(&super::package::package_relative_name(&ctx.plan)),
