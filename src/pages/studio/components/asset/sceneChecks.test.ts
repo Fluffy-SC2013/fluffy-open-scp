@@ -30,7 +30,7 @@ it("counts compatible unique anchors and respects explicit presets and ambient s
   expect(sceneChecks({...office,units:[...anchors(3),...anchors(1),{kind:"spawner",spawnerId:{instance:123}}]},"B")[0].values.have).toBe(3);
   expect(sceneChecks({units:anchors(2)},"C")).toEqual([]);
   expect(sceneChecks({...office,units:[]},"C")).toEqual([]);
-  expect(sceneChecks({...office,units:[{kind:"spawner",performancePresets:["native"]}]},"C")).toEqual([]);
+  expect(sceneChecks({...office,units:[{kind:"spawner",performancePresets:["native"]}]},"C")[0].key).toBe("unknownPerformance");
 });
 
 it("lists B and D together, emits a location and updates both languages in place",async()=>{
@@ -54,4 +54,36 @@ it("lists B and D together, emits a location and updates both languages in place
     expect(view.text()).toContain("3 compatible");
     expect(view.text()).toContain("137 m");
   } finally {view.unmount(); i18n.global.locale.value=saved;}
+});
+
+it("explains named positions before build and offers rebinding only for a complete generic set",async()=>{
+  const preset="willis-195CD654";
+  const units=anchors(4).map((u,index)=>({...u,index,performancePresets:index===1?[preset]:[]}));
+  const scene={units, editor:{workbench:{logic:{params:{tour:{type:"tourism"}}}}}};
+  const issues=sceneChecks(scene,"");
+  expect(issues).toHaveLength(1);
+  expect(issues[0]).toMatchObject({owner:1,values:{need:4,have:0,missing:4}});
+  const plan=issues[0].rebind!;
+  expect(plan[0]).toEqual({index:1,instance:0x3b8adfe0});
+  const saved=i18n.global.locale.value;
+  i18n.global.locale.value="zh-CN";
+  const view=mount(SceneIssues,{props:{issues,editable:true},global:{plugins:[i18n]}});
+  try {
+    expect(view.text()).toContain("威利斯大厦");
+    expect(view.text()).toContain("还缺 4");
+    await view.get(".repair").trigger("click");
+    expect(view.emitted("repair")?.[0]).toEqual([issues[0]]);
+    i18n.global.locale.value="en-US";
+    await nextTick();
+    expect(view.text()).toContain("Willis Tower");
+    expect(view.text()).toContain("Bind the 4");
+    for(const {index,instance} of plan) {
+      units[index].spawnerId.instance=instance;
+      const pending=sceneChecks(scene,"");
+      if(pending.length)expect(pending[0].rebind).toBeUndefined();
+    }
+    expect(sceneChecks(scene,"")).toEqual([]);
+    units.pop();
+    expect(sceneChecks(scene,"")[0].values.missing).toBe(1);
+  } finally {view.unmount();i18n.global.locale.value=saved}
 });

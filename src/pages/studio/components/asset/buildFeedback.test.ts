@@ -206,3 +206,23 @@ it("resolves backend asset, map, tuning, camera, filter and road error codes in 
   }
   view.unmount();
 });
+
+it("explains a missing performance position in the job and preserves the raw diagnostic",async()=>{
+  const error="[scene-semantics] [performance] willis-195CD654 requires anchor 3B8ADFE0";
+  api.list.mockResolvedValueOnce([{id:"failed-show",status:"failed",submittedAtMs:1,error,events:[]}]);
+  i18n.global.locale.value="zh-CN";
+  const view=mount(BuildActionsPanel,{
+    props:{project:"D:/mods/demo",projectRelPath:"demo"},
+    global:{plugins:[i18n,createPinia()],stubs:{FIcon:true}},
+  });
+  try {
+    await flushPromises();
+    if(!view.find(".stage-error").exists())await view.get(".run-row").trigger("click");
+    expect(view.get(".stage-error").text()).toContain("威利斯大厦");
+    expect(view.get(".stage-error").text()).toContain("4 个指定站位");
+    expect(view.get(".diagnostic-body").text()).toBe(error);
+    i18n.global.locale.value="en-US";
+    await nextTick();
+    expect(view.get(".stage-error").text()).toContain("Willis Tower");
+  } finally {view.unmount()}
+});

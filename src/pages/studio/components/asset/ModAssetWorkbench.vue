@@ -467,12 +467,21 @@ const liveIssues = computed(() => {
   if (!ui.value || ui.value.editMode !== "draft") return [];
   return sceneChecks(asset.schemaDocument.value ?? {}, props.annexEdit?.row.name ?? "", asset.modelSpan.value);
 });
+function repairPerformance(issue: SceneIssue) {
+  if (!editEnabled.value || !issue.rebind || !liveIssues.value.includes(issue)) return;
+  if (!window.confirm(t("buildStages.confirmPerformance",issue.values))) return;
+  for (const {index, instance} of issue.rebind) {
+    commitFields("spawner:" + index, {id:{typeId:0,group:0,instance}});
+  }
+  locateIssue(issue);
+}
 function locateIssue(issue: SceneIssue) {
   selectedFile.value = null;
   overview.value = false;
   rightTab.value = issue.key === "edge" ? "lot" : "tree";
-  if (issue.key === "anchors") {
-    const point = ui.value?.flatUnits.find(unit => unit.kind === "spawner");
+  if (issue.key !== "edge") {
+    const point = ui.value?.flatUnits.find(unit => unit.kind === "spawner" &&
+      (issue.owner == null || unit.index === issue.owner));
     if (point) asset.selectUnit("spawner:" + point.index);
   }
 }
@@ -1254,7 +1263,7 @@ v-if="editing" :key="editing.row.project"
       </div>
     </header>
 
-    <SceneIssues :issues="liveIssues" @locate="locateIssue" />
+    <SceneIssues :issues="liveIssues" :editable="editEnabled" @repair="repairPerformance" @locate="locateIssue" />
     <SceneWorkbenchLayout hide-lower>
       <template #files>
         <div class="maw-scroll-pane maw-tree-pane">

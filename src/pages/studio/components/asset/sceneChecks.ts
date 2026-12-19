@@ -1,8 +1,9 @@
 import { fnv1NameId } from "@/pages/packages/components/unit-inspector/spawnerAnchor";
 
+import { performancePreset } from "./performanceBindings";
 type Scene = {
   lot?: {size?: number[]};
-  units?: {kind: string; spawnerId?: {instance?: number}; performancePresets?: string[]}[];
+  units?: {kind: string; index?: number; spawnerId?: {instance?: number}; performancePresets?: string[]}[];
   editor?: {workbench?: {
     assetPath?: string;
     streetFacingDegrees?: number;
@@ -16,7 +17,10 @@ const ambient = [0x3b8adfe0,0x3b8adfe3];
 
 export interface SceneIssue {
   name: string;
-  key: "anchors" | "edge";
+  key: "anchors" | "edge" | "performance" | "unknownPerformance";
+  preset?: string;
+  owner?: number;
+  rebind?: {index: number; instance: number}[];
   values: Record<string, number>;
 }
 
@@ -31,7 +35,34 @@ export function sceneChecks(scene: Scene, name: string, span?: readonly number[]
   }
   const points = scene.units?.filter(unit => unit.kind === "spawner") ?? [];
   const params = Object.values(wb?.logic?.params ?? {});
-  if (!points.length || points.some(p => p.performancePresets?.length) ||
+  const selected = new Set(points.flatMap(p => p.performancePresets ?? []));
+  if (selected.size) {
+    const present = new Set(points.map(p => p.spawnerId?.instance));
+    for (const id of selected) {
+      const preset = performancePreset(id);
+      const owner = points.find(p => p.performancePresets?.includes(id));
+      if (!preset) {
+        issues.push({name,key:"unknownPerformance",owner:owner?.index,values:{}});
+        continue;
+      }
+      const required = [...new Set(preset.anchors.map(a => a.id))];
+      const missing = required.filter(key => !present.has(key));
+      if (!missing.length) continue;
+      const issue: SceneIssue = {name, key:"performance", preset:id, owner:owner?.index,
+        values:{ need:required.length, have:required.length-missing.length, missing:missing.length }};
+      // Never repurpose named locations or guess which points belong to another show.
+      if (selected.size === 1 && points.length === missing.length && owner &&
+          points.length === required.length && present.size === points.length &&
+          points.every(p => p.index != null && generic.has(p.spawnerId?.instance ?? 0))) {
+        issue.rebind = [owner, ...points.filter(p => p !== owner)].map((p,i) => ({
+          index:p.index!, instance:required[i],
+        }));
+      }
+      issues.push(issue);
+    }
+    return issues;
+  }
+  if (!points.length ||
       params.some(p => /tourism|education|school|college|university/.test(p?.type ?? ""))) return issues;
   const jobs = params.some(p => [p?.w1,p?.w2,p?.w3].some(v => Number(v)>0));
   const required = jobs ? workplace : ambient;

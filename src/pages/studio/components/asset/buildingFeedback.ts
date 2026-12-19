@@ -1,7 +1,19 @@
+import { performancePreset } from "./performanceBindings";
+
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
 export function buildingFailure(message: string, t: Translate) {
   const name = message.match(/ANNEX (.+?): \[/)?.[1] ?? t("buildStages.main");
+  const performance = message.match(/\[performance\] (\S+) requires anchor [\da-f]+/i);
+  if (performance) {
+    const preset = performancePreset(performance[1]);
+    if (preset) return t("buildStages.performanceError", {
+      name, show: t("spawnerPanel.performanceCategories." + preset.category),
+      need: new Set(preset.anchors.map(a => a.id)).size,
+    });
+  }
+  if (message.includes("[performance] unknown preset") || performance)
+    return t("buildStages.unknownPerformance", {name});
   const anchors = message.match(/requires (\d+) compatible authored anchors/);
   if (anchors) return t("buildStages.anchorError", {name, need: anchors[1]});
   const edge = message.match(/enlarge the Lot to at least ([\d.]+)/);
