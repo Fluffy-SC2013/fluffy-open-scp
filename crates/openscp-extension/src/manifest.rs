@@ -161,7 +161,7 @@ fn segment(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
-fn identity(s: &str) -> bool {
+pub(crate) fn identity(s: &str) -> bool {
     s.len() <= 255 && s.contains('.') && s.split('.').all(segment)
 }
 fn command_id(s: &str) -> bool {

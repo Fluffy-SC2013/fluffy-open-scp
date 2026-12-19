@@ -4,11 +4,13 @@
 //! This crate performs no process execution, discovery, authorization or filesystem writes.
 //! A plan is a description, never permission to execute a community program.
 
+mod capability;
 mod manifest;
 mod plan;
 mod result;
 mod unique;
 
+pub use capability::*;
 pub use manifest::{Availability, Command, Entry, Exec, Manifest, Text};
 pub use plan::{Context, ExecPlan, plan_exec};
 pub use result::{Artifact, Diagnostic, MAX_RESULT_BYTES, Severity, TaskResult};
