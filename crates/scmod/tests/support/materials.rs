@@ -135,3 +135,17 @@ fn declared_static_asset_is_still_hash_checked() {
         .is_err()
     );
 }
+
+#[test]
+fn authoring_comparison_uses_the_same_material_model() {
+    let canonical = include_str!("../authoring/material.json").trim();
+    let (mut manifest, _, _) = sample(true);
+    manifest.extensions.insert(
+        MATERIALS_V1.into(),
+        serde_json::from_str(canonical).unwrap(),
+    );
+    let parsed = MaterialSpec::from_manifest(&manifest).unwrap();
+    assert_eq!(parsed.base["slot"].0[2], u32::MAX);
+    assert_eq!(parsed.base["slot"].1.as_str(), "0".repeat(64));
+    assert_eq!(serde_json::to_string(&parsed).unwrap(), canonical);
+}

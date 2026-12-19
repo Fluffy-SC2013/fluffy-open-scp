@@ -1,0 +1,1 @@
+{"assets":{"icon":"assets/icon.png"},"base":{"slot":[[1,2,4294967295],"0000000000000000000000000000000000000000000000000000000000000000"]},"capabilities":{"resource.register":1},"recipes":[{"id":"example.building","version":"1.0.0","output":[1,2,4294967294],"inputs":["slot","icon"],"parameters":{"jobs":42}}]}
