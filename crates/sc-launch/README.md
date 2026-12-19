@@ -200,5 +200,5 @@ A selected offer with zero hits supplies no evidence of use or speedup.
 
 The two cooperative test executables exercise different compiled implementations
 and interface versions. Their live process receipts are offline SDK evidence.
-SimCity needs a separately integrated host, an actual pure read and a trusted
-receipt transport before the same checks can demonstrate game behavior.
+Use these contracts only in the consuming application or its own standalone workers.
+Do not instrument SimCity. Worker activity cannot establish game readiness or performance.

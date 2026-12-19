@@ -38,7 +38,7 @@ Schema 是作者检查工具；运行期解析器额外执行 SemVer、唯一 ID
 
 ## Scoped callback delivery (SCP-72)
 
-The host owns a single native entry for each admitted capability. Use
+The editor or launcher owns a single entry for each admitted capability. Only dispatch events the host actually produces. Never install game probes or infer game events from worker activity. Use
 `ModDispatcher::open` with the active region, authenticated requests, trusted
 providers and the same session deadline as the cooperating runtime. Check
 the plan and the optional dispatcher. Register only after launch negotiation
@@ -58,6 +58,6 @@ Unload at safe points. Reentrant attempts return `Reentrant`. Use
 Re-register callbacks explicitly after checking the new plan. If admission
 fails, neither scope remains active. On host loss, call `disconnect` on both
 runtime and dispatcher, including idle dispatchers. Poll `is_active` on idle
-ticks to release expired callbacks. Remove native entries before unloading
+ticks to release expired callbacks. Remove host entries before unloading
 the underlying modules. Use weak references for callbacks that refer back
 to the dispatcher.
