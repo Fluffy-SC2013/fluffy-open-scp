@@ -44,6 +44,10 @@ pub use sc_launch as launch;
 #[cfg(feature = "distribution")]
 pub mod distribution {
     pub use scmod::*;
+    #[cfg(feature = "package")]
+    mod generate;
+    #[cfg(feature = "package")]
+    pub use generate::{GenerationError, StaticPackageCache};
     pub use scmod_install as install;
 
     /// Select only the interface majors authorized for this material owner.

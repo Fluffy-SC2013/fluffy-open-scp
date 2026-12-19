@@ -701,3 +701,35 @@ to recheck the selection and capture its family. Standalone hosts can use
 sharing. Supply a stable unique mod ID, version, name and game requirements to
 `write`. The example uses a sample identity for local testing. Recipients need
 the matching map and mods. A capability check alone cannot verify a running game.
+
+## 声明式物料生成与体积试验（SCP-71，未发布）
+
+开启 `distribution` 和 `package` 后，宿主先按 Mod 核验能力，用
+`MaterialCatalog::verify` 完整验证归档，再把可信编译器、已解码的基础资源和字节预算交给
+`distribution::StaticPackageCache::generate`。返回值是可暂存的静态 DBPF 字节。
+混有原生部署文件的归档需要另行组合，不能只安装生成部分。宿主仍须在激活前执行存档预检。
+
+缓存只保留上次成功结果。归档摘要覆盖配方版本、参数、输入顺序及文件声明。
+缓存还区分依赖版本与编译器标识。宿主必须将会影响输出的游戏构建、提供者和配置纳入编译器标识。
+命中时仍验证输入摘要。字节预算约束声明的输入和最终输出总量，宿主负责约束回调的工作内存。
+
+### 本机离线样本
+
+| 样本 | 完整 SCMOD 字节 | 声明式 SCMOD 字节 | 额外首次下载字节 | 两种方式的 DBPF 字节 | 冷生成 / 缓存命中 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 建筑资源子集 | 269928 | 79056 | 0 | 825557 | 1.879 / 1.040 ms |
+| 地形资源子集 | 62552 | 21673 | 0 | 262484 | 0.620 / 0.372 ms |
+| 合成单属性 | 837 | 507 | 0 | 148 | 0.075 / 0.015 ms |
+
+测试使用已安装的基础资源和内置样例回调，无需网络下载。计时为一次本机运行，含输入核验，
+不含首次读取游戏文件、打开归档及写盘。安装字节仅计最终 DBPF，不含下载缓存。
+建筑和地图各选取四条原版资源，第一条作为作者文件，另三条由本机提供。
+建筑样本另携带和平饭店的图形引用和行为规则 PROP（源包 SHA-256
+`87a9a8b67156bcc43b5349b7c37be230a6adc0bacb016cf713ec12ddaa3ec5ac`）。
+合成属性通过 `resource::compose_resource` 将 100 加到 110，对照独立写入 110。
+所有样本均在内存中对比 SHA-256 和完整 DBPF 字节，回读验证 TGI 顺序及每条资源的解码数据。
+这些子集用于验证资源重建，不能证明完整建筑、地图或游戏行为已验收。
+
+运行 `cargo test -p openscp-sdk --features distribution --test material_generation -- --nocapture`。
+设 `OPENSCP_GAME_DATA` 指向含 SimCity_Graphics.package 和 SimCity_RegionTerrain0.package 的目录，
+设 `OPENSCP_BENCH_BUILDING` 指向上述建筑包以包含图形及行为字段。未提供本机文件时只验证合成样本。
