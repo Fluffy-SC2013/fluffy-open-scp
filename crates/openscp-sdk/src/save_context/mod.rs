@@ -3,6 +3,10 @@
 //! Hosts supply verified identity evidence; this module does not guess the account-folder
 //! encoding from executable names, city creators, or the numeric `-userID` option.
 mod catalog;
+mod content_lock;
+pub use content_lock::{
+    Activation, BindingError, BindingSource, ContentLock, ContentPlan, ResourceBinding,
+};
 mod edition;
 mod install;
 mod paths;

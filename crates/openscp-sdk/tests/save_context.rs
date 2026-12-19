@@ -615,3 +615,100 @@ fn a_group_replaced_by_a_junction_or_symlink_is_not_followed() {
         Err(error) => panic!("{error}"),
     }
 }
+
+#[test]
+fn content_preflight_preserves_effective_order_identity_and_live_bindings() {
+    use Activation::*;
+    use openscp_sdk::distribution::Sha256Digest;
+    let f = Fixture::new();
+    let ctx = f.context("retail", 0);
+    let city = ctx
+        .scan(Default::default())
+        .unwrap()
+        .regions
+        .remove(0)
+        .cities
+        .remove(0);
+    let path = f
+        .root
+        .join("Games")
+        .join(GROUPS[0])
+        .join("1/1036/state_file_56_2.egb");
+    let original = fs::read(&path).unwrap();
+    let mut plan = ContentPlan {
+        resources: vec![
+            ResourceBinding {
+                tgi: (1, 2, 3),
+                digest: Sha256Digest::of(b"unit"),
+                source: BindingSource::Package,
+            },
+            ResourceBinding {
+                tgi: (1, 2, 4),
+                digest: Sha256Digest::of(b"model"),
+                source: BindingSource::Memory,
+            },
+        ],
+        recipes: BTreeMap::from([("building".into(), "1".into())]),
+        providers: BTreeMap::from([("renderer".into(), "2".into())]),
+    };
+    let lock = ctx
+        .capture_content_lock(&city, Default::default(), &plan)
+        .unwrap();
+    let saved = lock.digest();
+    assert_eq!(saved, Sha256Digest::of(lock.record()));
+    let check = |candidate: &ContentPlan, phase: Activation<'_>| {
+        ctx.preflight_content(&city, Default::default(), candidate, Some(&saved), phase)
+    };
+    assert!(check(&plan, BeforeLaunch).unwrap().is_some());
+    assert!(check(&plan, Running(&saved)).unwrap().is_none());
+    assert!(matches!(
+        ctx.preflight_content(&city, Default::default(), &plan, None, BeforeLaunch),
+        Err(BindingError::UnknownSave)
+    ));
+    for other in [f.context("offline", 0), f.context("retail", 1)] {
+        let selected = other
+            .scan(Default::default())
+            .unwrap()
+            .regions
+            .remove(0)
+            .cities
+            .remove(0);
+        assert!(matches!(
+            other.preflight_content(
+                &selected,
+                Default::default(),
+                &plan,
+                Some(&saved),
+                BeforeLaunch
+            ),
+            Err(BindingError::Changed)
+        ));
+    }
+    for change in [
+        |p: &mut ContentPlan| p.resources.swap(0, 1),
+        |p: &mut ContentPlan| {
+            p.resources.remove(0);
+        },
+        |p: &mut ContentPlan| p.resources[0].source = BindingSource::Memory,
+        |p: &mut ContentPlan| p.resources[0].digest = Sha256Digest::of(b"changed"),
+        |p: &mut ContentPlan| p.providers.clear(),
+        |p: &mut ContentPlan| p.recipes.clear(),
+    ] {
+        let mut candidate = plan.clone();
+        change(&mut candidate);
+        assert!(matches!(
+            check(&candidate, BeforeLaunch),
+            Err(BindingError::Changed)
+        ));
+        assert!(matches!(
+            check(&candidate, Running(&saved)),
+            Err(BindingError::LiveChange)
+        ));
+    }
+    plan.resources[1].tgi = plan.resources[0].tgi;
+    assert!(matches!(
+        check(&plan, BeforeLaunch),
+        Err(BindingError::DuplicateResource(_))
+    ));
+    assert_eq!(fs::read(path).unwrap(), original);
+}

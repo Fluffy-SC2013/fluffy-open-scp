@@ -40,9 +40,9 @@ pub struct Region {
 #[derive(Clone, Debug)]
 pub struct City {
     context: Context,
-    region: PathBuf,
-    region_id: Option<u64>,
-    region_box_id: Option<u64>,
+    pub(super) region: PathBuf,
+    pub(super) region_id: Option<u64>,
+    pub(super) region_box_id: Option<u64>,
     pub summary: sc_save::metadata::CitySummary,
 }
 
