@@ -4,7 +4,18 @@ import { expect, it } from "vitest";
 import { i18n } from "@/locales";
 import LogicNodeCard from "./LogicNodeCard.vue";
 import FSelect from "@/components/ui/FSelect.vue";
-import { addLogicNode, leafSpec, emptyLogicGraph, ensureCoreNode } from "./logicGraph";
+import { LOGIC_NODE_SPECS, addLogicNode, leafSpec, emptyLogicGraph, ensureCoreNode } from "./logicGraph";
+
+it("exposes only the three job tiers as advanced staffing inputs", () => {
+  const info = addLogicNode(emptyLogicGraph(), LOGIC_NODE_SPECS.find(s => s.kind === "building-info")!, [0, 0]);
+  const wrapper = mount(LogicNodeCard, {
+    props: { node: info.node, params: info.graph.params[info.node.id], disabled: false, issues: [] },
+    global: { plugins: [i18n], stubs: { FIcon: true, BlueprintPortRow: true, ShiftScheduleSlider: true } },
+  });
+  try {
+    expect(wrapper.findAll('.logic-advanced input[type="number"]')).toHaveLength(3);
+  } finally { wrapper.unmount(); }
+});
 
 it("explains the shared building switch in both languages", async () => {
   const core = ensureCoreNode(emptyLogicGraph(), [0, 0]);

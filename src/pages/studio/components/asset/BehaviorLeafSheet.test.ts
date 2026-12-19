@@ -335,7 +335,7 @@ describe("BehaviorLeafSheet", () => {
       props: {
         node: { ...node, id: "leaf-office-1", position: [0, 0] },
         params: { type: "office" },
-        buildingInfo: { workers: 155, w1: 100, w2: 50, w3: 5, schedule: [], minWorkers: 7 },
+        buildingInfo: { workers: 155, w1: 100, w2: 50, w3: 5, schedule: [] },
         labelKey: "studio.assetWorkbench.logicNode.leafOffice",
         trigger: null,
       },

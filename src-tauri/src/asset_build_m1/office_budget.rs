@@ -53,7 +53,9 @@ pub(super) fn allocate(
     // Keep the aggregate opening threshold, subject to the office minimum of one.
     let minimum = ((i64::from(base.min_workers) * count + total - 1) / total).max(1) as i32;
     params["minWorkers"] = json!(minimum);
-    base.min_workers = (base.min_workers - minimum).max(0);
+    // An independently staffed remainder must not inherit the zero-job
+    // container threshold after the office takes the last opening slot.
+    base.min_workers = (base.min_workers - minimum).max(i32::from(count < total));
     base.w1 -= office[0];
     base.w2 -= office[1];
     base.w3 -= office[2];

@@ -199,11 +199,11 @@ const variantFieldGroups = computed(() => {
   const groups = {
     costs: ["constructionCost", "maintenanceCost"],
     ...utilityGroups,
-    labor: ["minimumWorkers", "jobsW1", "jobsW2", "jobsW3", "workersW1", "workersW2", "workersW3"],
+    labor: ["jobsW1", "jobsW2", "jobsW3", "workersW1", "workersW2", "workersW3"],
     production: ["productionInterval", "productionAmount"],
     education: ["studentCapacity"],
   };
-  const fields = Object.entries(variant.value?.fields ?? {});
+  const fields = Object.entries(variant.value?.fields ?? {}).filter(([name]) => name !== "minimumWorkers");
   const assigned = new Set(Object.values(groups).flat());
   return [
     ...Object.entries(groups).map(([id, keys]) => ({ id, fields: fields.filter(([key]) => keys.includes(key)) })),
@@ -598,7 +598,8 @@ const tabHint = computed(() => {
             @update="Object.assign(variant, $event)" />
           <p v-else class="ppf-empty">{{ t("flow.variant.sceneHint") }}</p>
         </div>
-        <MenuBindingForm :annex="!!annexPage"
+        <MenuBindingForm
+          :annex="!!annexPage"
           v-else-if="activeTab === 'menu'"
           :menu="menu"
           :project="project"
@@ -636,7 +637,7 @@ const tabHint = computed(() => {
           </template>
           <template v-else-if="infoParams && infoNode">
             <label
-              v-for="field in (['w1', 'w2', 'w3', 'minWorkers'] as const)"
+              v-for="field in (['w1', 'w2', 'w3'] as const)"
               :key="field"
               class="ppf-field"
             >

@@ -228,18 +228,6 @@ const leafOptions = computed(() =>
               @change="onOptionalNumber(field, $event, params as unknown as Record<string, unknown>)"
             />
           </label>
-          <label class="logic-field">
-            <span>{{ t("studio.assetWorkbench.labor.minWorkers") }}</span>
-            <input
-              type="number"
-              min="0"
-              step="1"
-              :placeholder="t('studio.assetWorkbench.labor.minWorkersAuto')"
-              :value="(params as BuildingInfoParams).minWorkers ?? ''"
-              :disabled="disabled"
-              @change="onOptionalNumber('minWorkers', $event, params as unknown as Record<string, unknown>)"
-            />
-          </label>
         </details>
         <div class="logic-field">
           <span>{{ t("studio.assetWorkbench.scheduleTitle") }}</span>

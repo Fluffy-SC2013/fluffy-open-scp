@@ -45,18 +45,28 @@ pub fn compile(
         let labor = compile_building_labor(
             logic.and_then(|logic| logic["params"].as_object()), info, &mut errors,
         );
+        if let Some(floors) = value.get_mut("floors").and_then(Value::as_array_mut) {
+            for floor in floors {
+                let commercial = floor["kind"] == "commercial";
+                if let Some(params) = floor.get_mut("params")
+                    && let Err(error) = super::workbench_staffing::leaf(params, commercial)
+                {
+                    errors.push(error);
+                }
+            }
+        }
         if let Some(selection) = value.as_object_mut() {
             selection.remove("labor");
             if let Some(labor) = labor {
                 selection.insert("labor".into(), labor);
             }
         }
-        if let Err(error) = super::behavior_mega_tower::Selection::parse(value.clone()).and_then(|selection| selection.compile()) {
+        if let Err(error) = super::behavior_mega_tower::Selection::parse(value.clone()).and_then(|selection| selection.compile_with_copan_base(menu.is_some())) {
             errors.push(error);
         }
         (None, Vec::new(), false)
     } else {
-        compile_logic(workbench, &mut errors, &mut warnings)
+        compile_logic(workbench, menu.is_some(), &mut errors, &mut warnings)
     };
 
     if !errors.is_empty() {
@@ -260,7 +270,7 @@ fn compile_building_labor(
                     .filter(|v| *v >= 0)
             };
             // 主输入 = workers（这栋楼需要的劳工总数）；w1/w2/w3 是"按收入档
-            // 拆分"的高级覆盖，minWorkers 留空由后端按原版比例自动推导。
+            // 拆分"的高级覆盖。旧文档的手填门槛不参与编译。
             let workers = field("workers");
             let tiers = (field("w1"), field("w2"), field("w3"));
             let base = match (workers, tiers) {
@@ -278,8 +288,9 @@ fn compile_building_labor(
             };
             if !base.is_null() {
                 let mut labor_value = base;
-                if let Some(min) = field("minWorkers") {
-                    labor_value["minWorkers"] = json!(min);
+                if let Err(error) = super::workbench_staffing::building(&mut labor_value) {
+                    errors.push(format!("logic node {id}: {error}"));
+                    return None;
                 }
                 // 可选排班表（8 个非负整数=8 班位规模，0=关班；缺省由后端自动补齐）
                 if let Some(schedule) = node_params
@@ -315,6 +326,7 @@ fn compile_building_labor(
 
 fn compile_logic(
     workbench: Option<&Value>,
+    has_menu: bool,
     errors: &mut Vec<String>,
     warnings: &mut Vec<String>,
 ) -> (Option<Value>, Vec<Value>, bool) {
@@ -453,7 +465,12 @@ fn compile_logic(
             errors.push(format!("logic leaf {leaf}: unknown behavior type {kind:?}"));
             continue;
         }
-        behaviors.push(json!({"id": leaf, "type": kind, "params": node_params}));
+        let mut params = node_params.clone();
+        if let Err(error) = super::workbench_staffing::leaf(&mut params, kind == "commercial") {
+            errors.push(format!("logic leaf {leaf}: {error}"));
+            continue;
+        }
+        behaviors.push(json!({"id": leaf, "type": kind, "params": params}));
     }
 
     // The legacy school binder rewrites paths and donor decals. An authored
@@ -476,6 +493,11 @@ fn compile_logic(
                     if nodes.iter().any(|n| n["type"] == "office") {
                         if labor.is_none() { return Err("OFFICE_PARAMETER: missing building workforce".into()); }
                         super::office_budget::allocate(labor, &mut nodes.clone())?;
+                    }
+                    if has_menu && !super::behavior_units::scoped(&nodes)
+                        && super::behavior_copan_base::supports(&nodes)
+                    {
+                        return super::behavior_copan_base::compile_building(labor, &nodes);
                     }
                     let authored_casino = super::behavior_casino::requested(&nodes)
                         && super::author_tourism::selected(&nodes);
@@ -858,7 +880,7 @@ mod tests {
         let labor = super::super::behavior_nodes::parse_labor(built.labor.as_ref()).unwrap();
         let program = super::super::behavior_mega_tower::compile_building(labor, &built.behaviors, false).unwrap();
         assert!(program.office_and_retail && program.units.is_empty());
-        for (hash, value) in [(0x0A79_17C5,350.0),(0x0A79_17C6,150.0),(0x0A79_17C7,50.0),(0x0A79_17C8,5.0)] {
+        for (hash, value) in [(0x0A79_17C5,350.0),(0x0A79_17C6,150.0),(0x0A79_17C7,50.0),(0x0A79_17C8,1.0)] {
             assert_eq!(program.set_float_fields.get(&hash), Some(&value));
         }
     }
@@ -879,13 +901,13 @@ mod tests {
         let labor = compiled.labor.unwrap();
         assert_eq!(labor["workers"], 30);
         assert!(labor.get("w1").is_none(), "分档由 parse_labor 推导");
-        assert!(labor.get("minWorkers").is_none(), "阈值由 parse_labor 推导");
+        assert_eq!(labor["minWorkers"], 1);
 
         let spec = super::super::behavior_nodes::parse_labor(Some(&labor))
             .unwrap()
             .unwrap();
         assert_eq!((spec.w1, spec.w2, spec.w3), (30, 0, 0));
-        assert_eq!(spec.min_workers, 5);
+        assert_eq!(spec.min_workers, 1);
     }
 
     #[test]
@@ -1010,6 +1032,13 @@ mod tests {
         assert_eq!(base["scene"]["document"], "asset.lot.json");
         assert_eq!(base["reference"]["package"], "source.package");
         assert_eq!(base["semantics"]["lotChange"], true);
+    }
+
+    #[test]
+    fn malformed_tower_is_reported_without_mutating_invalid_floors() {
+        for value in [json!(false), json!({"floors":[42]})] {
+            assert!(compile(&json!({"editor":{"workbench":{"megaTower":value}}}), &|_| true).is_err());
+        }
     }
 
     #[test]

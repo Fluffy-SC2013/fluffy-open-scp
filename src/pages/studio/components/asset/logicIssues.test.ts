@@ -19,7 +19,7 @@ describe("logicIssues null-safety", () => {
         { id: "e3", source: "leaf-1", target: "core-1", targetHandle: "leaf" },
       ],
       params: {
-        "info-1": { w1: 20, w2: 10, w3: 4, minWorkers: 12, schedule: [6, 6, 7, 7, 6, 6, 7, 6] },
+        "info-1": { w1: 20, w2: 10, w3: 4, schedule: [6, 6, 7, 7, 6, 6, 7, 6] },
         "core-1": {
           power: { mode: "inherit", rate: null, amount: null },
           water: { mode: "inherit", rate: null, amount: null },

@@ -4,7 +4,7 @@ type Budget = Partial<Record<OfficeTier | "workers", number | null>>;
 export type OfficeParams = {
   type: "office";
   allocation?: Partial<Record<OfficeTier, number>>;
-} & Partial<Record<OfficeTier | "minWorkers", number>>;
+} & Partial<Record<OfficeTier, number>>;
 
 export function officeBudget(info?: Budget | null): Record<OfficeTier, number> {
   if (info && OFFICE_FIELDS.every(key => info[key] != null)) {

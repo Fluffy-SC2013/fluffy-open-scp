@@ -54,8 +54,6 @@ export interface BuildingInfoParams {
   w1: number | null;
   w2: number | null;
   w3: number | null;
-  /** 开工所需最低人数；null = 后端按原版比例（约 1/6）自动。 */
-  minWorkers: number | null;
   /** 八班排班表（每班规模，0=关班）；班位 i 对应排班列 0x0D00853A + i。 */
   schedule: number[];
 }
@@ -213,7 +211,6 @@ export const LOGIC_NODE_SPECS: readonly LogicNodeSpec[] = [
       w1: null,
       w2: null,
       w3: null,
-      minWorkers: null,
       schedule: [6, 6, 7, 7, 6, 6, 7, 6],
     }),
   },
@@ -646,7 +643,6 @@ export function logicIssues(graph: LogicGraph): LogicIssue[] {
         !validCount(labor.w1) ||
         !validCount(labor.w2) ||
         !validCount(labor.w3) ||
-        !validCount(labor.minWorkers) ||
         (!hasWorkers && !tiersComplete)
       )
         issues.push({ code: "laborInvalid", nodeId: node.id });
@@ -844,10 +840,13 @@ export function normalizeLogicGraph(raw: unknown): LogicGraph {
   if (typeof record.params === "object" && record.params !== null) {
     for (const [id, params] of Object.entries(record.params)) {
       if (!seen.has(id) || typeof params !== "object" || params === null) continue;
-      const config = params as LogicParams;
+      const saved = { ...params } as Record<string, unknown>;
+      delete saved.minWorkers;
+      delete saved.retailMinWorkers;
+      const config = saved as unknown as LogicParams;
       if ("type" in config && config.type === "commercial") {
-        const { type, commercialProfile, shoppers, shoppersW1, shoppersW2, shoppersW3, goods, goodsW1, goodsW2, goodsW3 } = config;
-        graph.params[id] = { type, commercialProfile, shoppers, shoppersW1, shoppersW2, shoppersW3, goods, goodsW1, goodsW2, goodsW3 };
+        const { type, commercialProfile, shoppers, shoppersW1, shoppersW2, shoppersW3, goods, goodsW1, goodsW2, goodsW3, jobsW1, jobsW2, jobsW3 } = config;
+        graph.params[id] = { type, commercialProfile, shoppers, shoppersW1, shoppersW2, shoppersW3, goods, goodsW1, goodsW2, goodsW3, jobsW1, jobsW2, jobsW3 };
       } else {
         graph.params[id] = config;
       }
@@ -873,7 +872,6 @@ export function normalizeLogicGraph(raw: unknown): LogicGraph {
         w1: null,
         w2: null,
         w3: null,
-        minWorkers: null,
         schedule: [6, 6, 7, 7, 6, 6, 7, 6],
       };
     else if (node.kind === "behavior-core")
