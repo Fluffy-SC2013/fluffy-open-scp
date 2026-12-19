@@ -71,7 +71,6 @@ pub(super) struct Built {
     models: LodModelIds,
     slots: Vec<ResourceId>,
     checks: Vec<(ResourceId, String)>,
-    pub(super) panel: bool,
 }
 
 pub(super) fn parse(doc: &Json) -> Result<Vec<Annex>, String> {
@@ -125,7 +124,7 @@ pub(super) fn fingerprint(ctx: &mut BuildContext) -> Result<(), String> {
                 let child = project::prepare(&ctx.root, folder, ctx.game_data.as_deref())
                     .map_err(|e| format!("ANNEX {}: {e}", row.name))?;
                 ctx.source_hash
-                    .push_str(&format!(":annex-project-v5:{}:{}", row.slot, child.sha));
+                    .push_str(&format!(":annex-project-v6:{}:{}", row.slot, child.sha));
                 row.digest = child.model.clone();
                 row.prepared = Some(child);
                 continue;
@@ -141,7 +140,7 @@ pub(super) fn fingerprint(ctx: &mut BuildContext) -> Result<(), String> {
                 row.scene_digest = Some(digest);
             }
             ctx.source_hash
-                .push_str(&format!(":annex-v5:{}:{}", row.slot, row.digest));
+                .push_str(&format!(":annex-v6:{}:{}", row.slot, row.digest));
         }
     }
     Ok(())
@@ -420,15 +419,7 @@ fn build_one(
                     set_scalar(&mut file, QUOTA, PropType::Key, key(MODULE_BINS[row.slot]));
                 }
                 g if g == lot_group() => {
-                    set_array(&mut file, POPUP, PropType::UInt32, controls(true, false));
-                    for h in [0x0CABB2FC, 0x0CAFBDC3] {
-                        set_array(
-                            &mut file,
-                            h,
-                            PropType::UInt32,
-                            vec![Value::UInt32(0x5EB0017E)],
-                        );
-                    }
+                    apply_module_panel(&mut file);
                     for (h, v) in [
                         (0x09B8AD1B, true),
                         (0x0F169C46, true),
@@ -480,7 +471,6 @@ fn build_one(
         models,
         slots: slots.to_vec(),
         checks: vec![],
-        panel: false,
     })
 }
 
@@ -570,20 +560,7 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
         for flag in [0x0CA52005, 0x0AD90138, 0x09B8AD1B, 0x0F169C46] {
             expect(&asset, flag, Value::Bool(true))?;
         }
-        if r.project.is_none() {
-            for field in [0x0CABB2FC, 0x0CAFBDC3] {
-                if arrays(&asset, field)? != [Value::UInt32(0x5EB0017E)] {
-                    return Err("ANNEX invalid module query".into());
-                }
-            }
-            if arrays(&asset, POPUP)? != controls(true, false) {
-                return Err("ANNEX invalid module controls".into());
-            }
-        }
-        let actions = arrays(&asset, POPUP)?;
-        if actions.iter().any(is_edit) || !actions.starts_with(&controls(true, false)) {
-            return Err("ANNEX invalid child popup".into());
-        }
+        verify_module_panel(&asset)?;
         if let Some((scene, snapshot, ground)) = &b.authored {
             written_contract::validate_ground(pool, &asset, scene, Some((snapshot, *ground)), 0)?;
             for p in native_profile::compile_light_fields(Some(scene), 0)? {
@@ -679,7 +656,7 @@ pub(super) fn verify(ctx: &BuildContext, pool: &Resources) -> Result<Json, Strin
         report.push(json!({"project":r.project,"childResources":b.checks.len(),"lights":b.authored.as_ref().map(|(s,_,_)|s.units.len()),"sceneSha256":r.scene_digest,"instance":format!("{i:08X}"),"name":r.name,"slot":r.slot,"limit":r.limit,"radius":r.radius,"mode":r.mode,"modelSha256":r.digest,"models":models}));
     }
     Ok(
-        json!({"utilities":"university-shared","host":format!("{host:08X}"),"category":format!("{:08X}",category.instance),"modules":report}),
+        json!({"panel":"university-module","utilities":"university-shared","host":format!("{host:08X}"),"category":format!("{:08X}",category.instance),"modules":report}),
     )
 }
 
@@ -719,6 +696,30 @@ pub(super) fn validate_bindings(js: &[u8]) -> Result<(), String> {
 }
 
 const POPUP: u32 = 0x0CD4E49C;
+// University 426F38E2 inherits both query rows and the power button
+// from 40E1C000:C34674D9. Only the campus host owns an editable panel.
+const MODULE_QUERIES: [u32; 2] = [0x0CABB2FC, 0x0CAFBDC3];
+const MODULE_ROW: u32 = 0x5EB0017E;
+
+fn apply_module_panel(lot: &mut PropertyFile) {
+    for field in MODULE_QUERIES {
+        set_array(lot, field, PropType::UInt32, vec![Value::UInt32(MODULE_ROW)]);
+    }
+    set_array(lot, POPUP, PropType::UInt32, controls(true, false));
+}
+
+fn verify_module_panel(lot: &PropertyFile) -> Result<(), String> {
+    for field in MODULE_QUERIES {
+        if arrays(lot, field)? != [Value::UInt32(MODULE_ROW)] {
+            return Err("ANNEX invalid module query".into());
+        }
+    }
+    if arrays(lot, POPUP)? != controls(true, false) {
+        return Err("ANNEX invalid module controls".into());
+    }
+    Ok(())
+}
+
 fn edit_button() -> Value {
     Value::UInt32(super::panel::hash("kEditBuilding"))
 }
@@ -836,6 +837,24 @@ fn import_scene(ctx: &BuildContext, row: &Annex) -> Result<(SceneDocument, Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn annex_replaces_standalone_panel_and_rejects_leaked_controls() {
+        let mut lot = PropertyFile::default();
+        for field in MODULE_QUERIES {
+            set_array(&mut lot, field, PropType::UInt32, vec![Value::UInt32(0x31BDE4ED)]);
+        }
+        set_array(&mut lot, POPUP, PropType::UInt32, controls(true, true));
+        apply_module_panel(&mut lot);
+        verify_module_panel(&lot).unwrap();
+        for field in MODULE_QUERIES {
+            let mut bad = lot.clone();
+            set_array(&mut bad, field, PropType::UInt32, vec![Value::UInt32(0x31BDE4ED)]);
+            assert!(verify_module_panel(&bad).is_err());
+        }
+        set_array(&mut lot, POPUP, PropType::UInt32, controls(true, true));
+        assert!(verify_module_panel(&lot).is_err());
+    }
+
     #[test]
     fn annex_native_popup_and_toggle_contract() {
         let power = Value::UInt32(0x5128F316);

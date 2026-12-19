@@ -196,6 +196,7 @@ function place() {
       + {{ busy ? t("common.loading") : t("studio.lod.createAnnex") }}
     </button>
   </header>
+  <p v-if="!arranging" class="campus-note">{{ msg("campus") }}</p>
   <p>{{ msg(arranging ? "draft" : "automatic") }}</p>
   <p v-if="!rows.length">{{ msg("hint") }}</p>
   <div v-else-if="!arranging" class="buildings" role="tabpanel">
@@ -286,6 +287,7 @@ svg { width:100%; max-height:52vh; cursor:crosshair; fill:var(--primary); backgr
 .range { fill-opacity:.08; stroke:var(--primary); stroke-dasharray:5 3 }
 text { text-anchor:middle; font-size:12px; fill:var(--foreground) }
 @media(max-width:980px){ .planner { grid-template-columns:1fr 1fr } aside { grid-column:1/-1; flex-direction:row; overflow:auto } aside button { min-width:150px } }
+.campus-note { color:var(--foreground); line-height:1.5 }
 .subtabs,footer {display:flex;gap:4px;align-items:center}
 .subtabs button,footer button,.cover {background:transparent;border-color:transparent}
 .subtabs [aria-selected=true] {background:var(--surface-hover);color:var(--primary)}

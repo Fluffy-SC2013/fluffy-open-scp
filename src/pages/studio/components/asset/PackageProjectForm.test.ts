@@ -143,3 +143,35 @@ it("lets an existing office and park add retail and housing directly from the be
     i18n.global.locale.value = locale;
   }
 });
+
+it("uses the main building panel and explains shared utilities in both languages", async () => {
+  const original = i18n.global.locale.value;
+  i18n.global.locale.value = "zh-CN";
+  const wrapper = mount(PackageProjectForm, {
+    props: {
+      project: "campus/annexes/" + "b".repeat(32), annexPage: "menu",
+      menu: emptyMenuBinding(), logic: emptyLogicGraph(), savedDirty: false,
+      saveDocument: vi.fn().mockResolvedValue(true), documentPath: "asset.lot.json",
+    },
+    global: { plugins: [i18n], stubs: { MonacoEditor: true, MenuBindingForm: true, ShiftScheduleSlider: true } },
+  });
+  try {
+    await flushPromises();
+    const tab = (key: string) => wrapper.findAll('[role="tab"]').find(el => el.text() === i18n.global.t(key));
+    expect(tab("panelEditor.title")).toBeUndefined();
+    expect(wrapper.text()).toContain("原生模块面板");
+    await tab("studio.assetWorkbench.projectConfig.tabBuilding")!.trigger("click");
+    expect(wrapper.text()).toContain("基础岗位");
+    await tab("studio.assetWorkbench.projectConfig.tabBehavior")!.trigger("click");
+    expect(wrapper.text()).toContain("主楼负责接入城市管网");
+    i18n.global.locale.value = "en-US";
+    await nextTick();
+    expect(wrapper.text()).toContain("main building connects to city utilities");
+    expect(tab("panelEditor.title")).toBeUndefined();
+    await wrapper.setProps({ annexPage: undefined, hasAnnexes: true });
+    expect(tab("panelEditor.title")).toBeDefined();
+  } finally {
+    wrapper.unmount();
+    i18n.global.locale.value = original;
+  }
+});

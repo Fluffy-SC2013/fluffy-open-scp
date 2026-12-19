@@ -93,7 +93,7 @@ const panelVisited = ref(false);
 const panelDirty = ref(false);
 watch(activeTab, value => { if (value === "panel") panelVisited.value = true; });
 const isVanillaVariant = computed(() => manifest.value?.mod_type === "vanilla_variant");
-const tabs = computed(() => props.annexPage ? TABS.filter(tab => ["menu","building","behavior","panel","dependencies"].includes(tab.id)) : isVanillaVariant.value ? TABS.filter((tab) => tab.id !== "behavior" && tab.id !== "panel") : TABS);
+const tabs = computed(() => props.annexPage ? TABS.filter(tab => ["menu","building","behavior","dependencies"].includes(tab.id)) : isVanillaVariant.value ? TABS.filter((tab) => tab.id !== "behavior" && tab.id !== "panel") : TABS);
 
 // ---- package.json 读写 ----
 const manifest = ref<Record<string, unknown> | null>(null);
@@ -465,9 +465,14 @@ async function save(): Promise<void> {
 const tabHint = computed(() => {
   if (isVanillaVariant.value && activeTab.value === "building") return t("flow.variant.propertiesHint");
   if (isVanillaVariant.value && activeTab.value === "menu") return t("flow.variant.parkHint");
+  if (props.annexPage) {
+    if (activeTab.value === "building") return t("studio.lod.planner.moduleLabor");
+    if (activeTab.value === "behavior") return t("studio.lod.planner.moduleUtilities");
+    if (activeTab.value === "menu") return t("studio.lod.planner.modulePanel");
+  }
   switch (activeTab.value) {
     case "panel":
-      return t("panelEditor.hint");
+      return t(props.hasAnnexes ? "studio.lod.planner.campusPanel" : "panelEditor.hint");
     case "overview":
       return t("studio.assetWorkbench.overviewHint");
     case "menu":

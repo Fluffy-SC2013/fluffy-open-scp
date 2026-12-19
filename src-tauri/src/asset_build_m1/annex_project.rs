@@ -16,7 +16,7 @@ pub(in crate::asset_build_m1) fn project_identity(root: &Path) -> Option<&str> {
 }
 
 // Child inputs have their own cache. A parent cache hit must never skip
-// validation of a changed child document, picture, mask, panel or lower LOD.
+// validation of a changed child document, picture, mask or lower LOD.
 pub(in crate::asset_build_m1) fn has_projects(root: &Path, doc: &str) -> bool {
     root.join("annexes").is_dir()
         || fs::read(root.join(doc))
@@ -35,7 +35,6 @@ pub(super) struct Prepared {
     pub(super) model: String,
     pub(super) title: String,
     instance: u32,
-    panel: bool,
     pub(super) has_program: bool,
 }
 pub(super) fn prepare(root: &Path, folder: &str, game: Option<&Path>) -> Result<Prepared, String> {
@@ -73,7 +72,6 @@ pub(super) fn prepare(root: &Path, folder: &str, game: Option<&Path>) -> Result<
         model,
         title,
         instance: result.menu_instance.ok_or("missing child menu")?,
-        panel: result.requires_panel_runtime,
         has_program,
     })
 }
@@ -140,18 +138,7 @@ pub(super) fn link(
         set_scalar(&mut unit, HASH_PARENT, PropType::Key, module_parent());
         menu.values
             .retain(|p| !matches!(p.hash, 0x0EB1FC05 | 0x0EB1FC22));
-        if !child.panel {
-            for h in [0x0CABB2FC, 0x0CAFBDC3] {
-                set_array(
-                    &mut lot,
-                    h,
-                    PropType::UInt32,
-                    vec![Value::UInt32(0x5EB0017E)],
-                );
-            }
-        }
-    }
-    if child.has_program {
+    } else {
         utilities::link(&mut unit, true)?;
     }
     unit.values
@@ -175,17 +162,7 @@ pub(super) fn link(
         PropType::Float,
         Value::Float(row.radius),
     );
-    let mut buttons = controls(true, false);
-    if child.has_program
-        && let Ok(existing) = arrays(&lot, POPUP)
-    {
-        for item in existing {
-            if !is_edit(item) && !buttons.contains(item) {
-                buttons.push(item.clone())
-            }
-        }
-    }
-    set_array(&mut lot, POPUP, PropType::UInt32, buttons);
+    apply_module_panel(&mut lot);
     let mut points = vec![];
     if locked {
         let (face, gap) = side(row.mode);
@@ -223,6 +200,5 @@ pub(super) fn link(
         slots: vec![],
         checks,
         authored: None,
-        panel: child.panel,
     })
 }
