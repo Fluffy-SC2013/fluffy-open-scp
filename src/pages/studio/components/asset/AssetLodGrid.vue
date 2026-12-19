@@ -161,7 +161,8 @@ async function remove() {
       <button id="lod-tab-main" role="tab" :aria-selected="!nearby" aria-controls="lod-panel-main" @click="nearby = false">
         {{ t("studio.lod.main") }}
       </button>
-      <button id="lod-tab-annex" role="tab" :aria-selected="nearby" aria-controls="lod-panel-annex"
+      <button
+id="lod-tab-annex" role="tab" :aria-selected="nearby" aria-controls="lod-panel-annex"
         :disabled="!primary || !canAdd || !saveNearby || busy" @click="nearby = true">
         {{ t("studio.lod.annex") }}<template v-if="annexes?.length"> · {{ annexes.length }}</template>
       </button>
@@ -243,4 +244,10 @@ button:hover:enabled, button:focus-visible { border-color: var(--primary); backg
 header { border-bottom: 1px solid var(--border); padding: var(--space-sm) var(--space-md); flex-wrap: wrap; }
 header span { margin-inline-end: auto; }
 .stage { display: flex; flex-direction: column; flex: 1; position: relative; min-height: 0; overflow: hidden; }
+/* The slotted viewport has intrinsic canvas height unless it fills the stage. */
+.stage :deep(.viewport-pane) {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: clip;
+}
 </style>
