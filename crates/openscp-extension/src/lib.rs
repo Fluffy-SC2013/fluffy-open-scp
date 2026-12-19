@@ -5,12 +5,14 @@
 //! A plan is a description, never permission to execute a community program.
 
 mod capability;
+mod dispatch;
 mod manifest;
 mod plan;
 mod result;
 mod unique;
 
 pub use capability::*;
+pub use dispatch::*;
 pub use manifest::{Availability, Command, Entry, Exec, Manifest, Text};
 pub use plan::{Context, ExecPlan, plan_exec};
 pub use result::{Artifact, Diagnostic, MAX_RESULT_BYTES, Severity, TaskResult};

@@ -35,3 +35,29 @@ ExecPlan 提供 argv、cwd、TMP/TEMP、超时和可选结果路径。
 Schema 是作者检查工具；运行期解析器额外执行 SemVer、唯一 ID、路径和能力检查。
 运行期允许未来入口保留为不可用命令，v1 作者 Schema 要求声明一种已知入口。
 详见 [设计提案](../../docs/extensions/README.md)。
+
+## Scoped callback delivery (SCP-72)
+
+The host owns a single native entry for each admitted capability. Use
+`ModDispatcher::open` with the active region, authenticated requests, trusted
+providers and the same session deadline as the cooperating runtime. Check
+the plan and the optional dispatcher. Register only after launch negotiation
+confirms the selected provider, interface major and revision. Never accept an
+owner name directly from a callback.
+
+At a safe point on the owning thread, call `dispatch(scope, id, &input,
+|id| runtime.active(id))`. Observers see the original value in stable owner
+order. Transforms run by ascending order then owner. An exclusive operation
+requires a single admitted owner. Apply a replacement only after the entire
+call succeeds. A failed transform discards partial output. Check `faults` for
+the failed owner and cause. Observers continue independently. An unwind
+cannot undo side effects or recover an abort or a native crash.
+
+Unload at safe points. Reentrant attempts return `Reentrant`. Use
+`switch_scope` to retire the old dispatcher before activating a new region.
+Re-register callbacks explicitly after checking the new plan. If admission
+fails, neither scope remains active. On host loss, call `disconnect` on both
+runtime and dispatcher, including idle dispatchers. Poll `is_active` on idle
+ticks to release expired callbacks. Remove native entries before unloading
+the underlying modules. Use weak references for callbacks that refer back
+to the dispatcher.

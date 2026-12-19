@@ -24,7 +24,9 @@ fn shared_event_is_negotiated_once_and_checked_against_the_target_build() {
         requires: Default::default(),
         conflicts: Default::default(),
     };
-    let resolved = resolve_capabilities("", &requests, &[provider]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let (resolved, events) = ModDispatcher::<u32>::open("", &requests, &[provider], deadline);
+    let events = events.unwrap();
     assert!(resolved.is_ready());
     assert_eq!(resolved.selected.len(), 1);
     let binding = &resolved.selected[id];
@@ -65,6 +67,52 @@ fn shared_event_is_negotiated_once_and_checked_against_the_target_build() {
         .clone()
         .negotiate(Route::IsolatedChild, evidence.clone(), &offers);
     assert_eq!(selected.decisions()[id], Decision::Selected);
+
+    // The host owns just one entry and relays each event (never cache it).
+    let mut runtime = CooperativeRuntime::<u32, u32>::bind(
+        r#"{"session":"offline","capabilities":["world.city.enter"]}"#,
+        &intent.inspect(evidence.clone()),
+        &offers,
+        deadline,
+    )
+    .unwrap();
+    let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    for owner in &binding.owners {
+        let key = owner.clone();
+        let log = observed.clone();
+        events
+            .register(
+                id,
+                owner,
+                Callback::Event(Box::new(move |city| {
+                    log.borrow_mut().push((key.clone(), *city));
+                    Ok(())
+                })),
+            )
+            .unwrap();
+    }
+    events
+        .dispatch("", id, &7, |key| runtime.active(key))
+        .unwrap();
+    events.unload("example.first").unwrap();
+    events
+        .dispatch("", id, &8, |key| runtime.active(key))
+        .unwrap();
+    assert_eq!(
+        *observed.borrow(),
+        [
+            ("example.first".to_string(), 7),
+            ("example.second".to_string(), 7),
+            ("example.second".to_string(), 8)
+        ]
+    );
+    runtime.disconnect();
+    assert_eq!(
+        events.dispatch("", id, &9, |key| runtime.active(key)),
+        Err(DispatchError::Inactive)
+    );
+    assert_eq!(std::rc::Rc::strong_count(&observed), 1);
+    events.disconnect();
     evidence.build = Some("different-build".into());
     let refused = intent.negotiate(Route::IsolatedChild, evidence, &offers);
     assert_eq!(refused.decisions()[id], Decision::Unverified);
