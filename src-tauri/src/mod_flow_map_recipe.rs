@@ -140,6 +140,43 @@ pub(super) fn new_identity(manifest:&Value)->Value {
     }
 }
 
+/// Work on the loaded build copy before smoothing, roadbeds, exits and
+/// bootstrap generation. Keep interior junctions and authored elevations exact.
+fn snap_route_ends(draft: &mut super::map_editor::Draft) -> Result<(), String> {
+    let half = (draft.side_meters / 2.) as f32;
+    for route in &mut draft.routes {
+        let points = &mut route.vertices;
+        if points.len() < 2 {
+            continue;
+        }
+        for first in [true, false] {
+            let i = if first { 0 } else { points.len() - 1 };
+            let [x, y, z] = points[i];
+            if x.abs() < half && y.abs() < half {
+                continue;
+            }
+            let snapped = [x.clamp(-half, half).trunc(), y.clamp(-half, half).trunc(), z];
+            if points[i] == snapped {
+                continue;
+            }
+            points[i] = snapped;
+            // A stroke drawn past an existing border point must not create
+            // a zero-length segment. Keep the endpoint's height.
+            loop {
+                let neighbor = if first { 1 } else { points.len() - 2 };
+                if points[neighbor][..2] != snapped[..2] {
+                    break;
+                }
+                if points.len() == 2 {
+                    return Err(format!("map.routes.zeroLength: {}", route.id));
+                }
+                points.remove(neighbor);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Build from the saved draft: authored terrain, resources, lanes and city box,
 /// on the verified stock scaffolding. The recipe material only supplies the
 /// source packages and labels.
@@ -163,6 +200,7 @@ pub(super) fn build_draft(
         }
     }
     super::map_editor::ensure_buildable(&draft)?;
+    snap_route_ends(&mut draft)?;
     let paths = input_paths(&schema.config)?;
     let open = |key: &str| dbpf::Package::open(&paths[key]).map_err(|e| e.to_string());
     let terrain = open("terrain")?;
@@ -401,6 +439,34 @@ pub(super) fn default_config() -> Value {
 mod tests {
     use super::*;
     use crate::mod_flow::{digest, initialize, save_node};
+    #[test]
+    fn border_endpoints_are_clamped_before_route_compilation() {
+        let mut draft = super::super::map_editor::defaults(523);
+        draft.routes.truncate(1);
+        for (input, expected) in [
+            ([4096.01, -1023.93], [4096., -1023.]),
+            ([-1e20, 55.8], [-4096., 55.]),
+            ([27.7, 9000.], [27., 4096.]),
+            ([-3.9, -4096.], [-3., -4096.]),
+            ([5500., -8300.], [4096., -4096.]),
+            ([4095.75, 11.8], [4095.75, 11.8]),
+        ] {
+            let middle = [5.25, 10.75, 1.5];
+            draft.routes[0].vertices = vec![
+                [input[0], input[1], 12.75], middle, [-input[0], -input[1], 5.5],
+            ];
+            snap_route_ends(&mut draft).unwrap();
+            assert_eq!(draft.routes[0].vertices, [
+                [expected[0], expected[1], 12.75], middle, [-expected[0], -expected[1], 5.5],
+            ]);
+        }
+        draft.routes[0].vertices = vec![[0., 0., 1.], [4096., 0., 2.], [5000., 0., 3.]];
+        snap_route_ends(&mut draft).unwrap();
+        assert_eq!(draft.routes[0].vertices, [[0., 0., 1.], [4096., 0., 3.]]);
+        draft.routes[0].vertices = vec![[4096., 0., 1.], [5100., 0., 2.]];
+        assert!(snap_route_ends(&mut draft).unwrap_err().contains("map.routes.zeroLength"));
+    }
+
     #[test]
     fn recipe_preserves_bilingual_labels_and_rejects_contract_bypasses() {
         let mut config = default_config();
