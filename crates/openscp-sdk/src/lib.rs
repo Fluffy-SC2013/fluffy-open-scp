@@ -45,6 +45,8 @@ pub use sc_launch as launch;
 pub mod distribution {
     pub use scmod::*;
     #[cfg(feature = "package")]
+    pub mod catalog;
+    #[cfg(feature = "package")]
     mod generate;
     #[cfg(feature = "package")]
     pub use generate::{GenerationError, StaticPackageCache};
