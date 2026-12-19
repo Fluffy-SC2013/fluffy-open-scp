@@ -14,8 +14,9 @@ it("requests only the supported prop library and never displays misc or arbitrar
       modelPackagePath: "Game.package", source: "explicit",
     })),
   ] as Awaited<ReturnType<typeof tauriApi.packages.listPropBinCatalog>>);
+  const templateOf = vi.fn();
   const wrapper = mount(AssetComponentLibrary, {
-    props: { editEnabled: true, propTreeIds: new Set<number>(), templateOf: () => undefined,
+    props: { editEnabled: true, propTreeIds: new Set<number>(), templateOf,
       referencedModels: [{ packageId: 1, group: 0, instance: 999, resourceId: 999 }] },
     global: { plugins: [i18n], stubs: { AssetDecalLibrary: true, SpawnerLibraryPanel: true } },
   });
@@ -26,7 +27,9 @@ it("requests only the supported prop library and never displays misc or arbitrar
     expect(wrapper.findAll(".library-entry").map((entry) => entry.text())).toEqual([
       "item-trees", "item-vehicles", "item-waste", "item-signs",
     ]);
+    expect(templateOf).not.toHaveBeenCalled();
     await wrapper.get(".library-entry").trigger("pointerdown");
-    expect(wrapper.emitted("place")?.[0]?.[0]).toMatchObject({ packagePath: "Game.package" });
+    expect(wrapper.emitted("place")?.[0]?.[0]).toMatchObject({ packagePath: "Game.package", tgi: { typeId: 1 } });
+    expect(templateOf).toHaveBeenCalledExactlyOnceWith(0);
   } finally { wrapper.unmount(); }
 });

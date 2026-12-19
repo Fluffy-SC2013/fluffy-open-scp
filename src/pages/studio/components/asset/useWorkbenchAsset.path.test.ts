@@ -43,6 +43,14 @@ it("finishes a path and reserves its undone point ID when drawing the next path"
     expect(asset.addPathPoint([20, 30, 0])).toBe("pathPoint:4");
     asset.finishPath();
 
+    const scene = asset.viewportSchema.value;
+    const original = asset.schemaDocument.value;
+    asset.selectUnit("pathPoint:3");
+    expect(asset.ui.value?.selectedUnit?.index).toBe(3);
+    expect(asset.schemaDocument.value).toBe(original);
+    asset.setLogicGraph({ ...asset.draftLogic.value });
+    expect(asset.schemaDocument.value).not.toBe(original);
+    expect(asset.viewportSchema.value).toBe(scene);
     const saved = JSON.parse(asset.schemaJson.value);
     expect(saved.editor.workbench.paths.map((path: { pointIds: string[] }) => path.pointIds))
       .toEqual([

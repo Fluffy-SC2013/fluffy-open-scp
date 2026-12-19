@@ -689,7 +689,7 @@ export function useWorkbenchAsset(
         modelState: session.modelState.value,
         grouping: session.grouping.value,
         flatUnits: session.flatUnits.value,
-        selectedUnit: session.selectedUnit.value,
+        get selectedUnit() { return session.selectedUnit.value; },
         edit: session.edit,
         hiddenUnits: session.hiddenUnits.value,
         groupVisibility: session.groupVisibility,
@@ -741,8 +741,9 @@ export function useWorkbenchAsset(
         modelState: draftModelState.value,
         grouping: groupUnits(viewUnits(units)),
         flatUnits: units,
-        selectedUnit:
-          units.find((unit) => unitId(unit) === draftSelectedId.value) ?? null,
+        get selectedUnit() {
+          return units.find((unit) => unitId(unit) === draftSelectedId.value) ?? null;
+        },
         edit: draftEdit,
         hiddenUnits: draftHiddenUnits.value,
         groupVisibility: draftGroupVisibility,
@@ -799,7 +800,8 @@ export function useWorkbenchAsset(
       return nativeTgi.value;
     return draftTgi(sourceLabel.value || "draft");
   });
-  const schemaDocument = computed<Record<string, unknown> | null>(() => {
+  // Keep view-only selection and nonvisual edits out of scene assembly.
+  const viewportSchema = computed<Record<string, unknown> | null>(() => {
     const current = ui.value;
     if (!current) return null;
     const document = buildSchemaDoc({
@@ -831,6 +833,14 @@ export function useWorkbenchAsset(
     writePerformanceBindings(document, current.flatUnits);
     writeDecalSources(document, current.flatUnits);
     const editor = document.editor as Record<string, unknown>;
+    editor.workbench = { source: sourceKind.value, paths: livePaths.value };
+    return document;
+  });
+  const schemaDocument = computed<Record<string, unknown> | null>(() => {
+    const scene = viewportSchema.value;
+    if (!scene) return null;
+    const editor: Record<string, unknown> = { ...(scene.editor as Record<string, unknown>) };
+    const document = { ...scene, editor };
     editor.workbench = {
       source: sourceKind.value as WorkbenchSourceBlock["source"],
       modelRemoved:
@@ -2314,6 +2324,7 @@ export function useWorkbenchAsset(
     nativePackageId,
     ui: computed(() => restoring.value ? null : ui.value),
     schemaDocument,
+    viewportSchema,
     schemaJson,
     menu,
     addedModelPayloads,

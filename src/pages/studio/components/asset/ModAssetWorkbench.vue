@@ -251,7 +251,7 @@ const viewportBindings = computed(() => {
   // pathPairs=[] → 视口回退全点串线；显式从 draftPaths 换算闭区间对。
   const pathPairs = workbenchPathsToPathPairs(asset.draftPaths.value);
   return {
-    schema: asset.schemaDocument.value,
+    schema: asset.viewportSchema.value,
     pathPairs,
     modelPayload: current.modelPayload,
     modelLods: current.modelLods,

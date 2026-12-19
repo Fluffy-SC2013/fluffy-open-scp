@@ -171,7 +171,7 @@ interface CatalogEntry {
   group: number;
   name: string;
   size: number;
-  template?: PropUnit;
+  typeId: number;
   /** prop bin 语义类别（语义目录条目携带；旧命名目录条目为空）。 */
   binCategory?: PropBinCatalogEntry["category"];
   /** 语义目录 resourceId（放置继承引擎参数）。 */
@@ -216,7 +216,7 @@ const propGroups = computed<{ name: string; entries: CatalogEntry[] }[]>(() => {
       group: bin.model.group,
       name: bin.name,
       size: 0,
-      template: props.templateOf(bin.resourceId),
+      typeId: bin.model.typeId,
       binCategory: bin.category,
       binResourceId: bin.resourceId,
     }))
@@ -263,7 +263,7 @@ function beginPropDrag(event: PointerEvent, entry: CatalogEntry) {
     packageId: entry.packageId,
     packagePath: entry.packagePath,
     tgi: {
-      typeId: 0x2f4e681b,
+      typeId: entry.typeId,
       group: entry.group,
       instance: entry.instance,
     } satisfies Tgi,
@@ -276,7 +276,7 @@ function beginPropDrag(event: PointerEvent, entry: CatalogEntry) {
         ? CENSUS_PROP_BINS[entry.binResourceId]
         : undefined,
     name: entry.name,
-    template: entry.template,
+    template: entry.binResourceId == null ? undefined : props.templateOf(entry.binResourceId),
   });
 }
 
