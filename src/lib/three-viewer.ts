@@ -1,6 +1,7 @@
 import { pickSurface, surfacePickers } from "./decalSurface";
 import type * as ThreeNamespace from "three";
 import { disposeObject } from "./viewerObjectDisposal";
+import { rememberRendererLut, releaseRendererLut } from "./rendererLut";
 export { disposeObject } from "./viewerObjectDisposal";
 import { createDepthOfFieldController } from "./viewerDepthOfField";
 import { DeferredDisposalQueue } from "./deferred-disposal";
@@ -466,6 +467,7 @@ export class ThreeViewer {
   clearGroup(name: string) {
     const group = this.groups.get(name);
     if (!group) return;
+    rememberRendererLut(this.renderer, group);
     for (const child of [...group.children]) {
       group.remove(child);
       this.deferredDisposals.enqueue(child);
@@ -988,6 +990,8 @@ export class ThreeViewer {
     this.container.removeEventListener("mousedown", this.onMouseDown);
     this.container.removeEventListener("contextmenu", this.onContextMenu);
     const roots = [...this.scene.children];
+    rememberRendererLut(this.renderer, this.scene);
+    releaseRendererLut(this.renderer);
     this.scene.clear();
     this.deferredDisposals.setPaused(false);
     for (const root of roots) this.deferredDisposals.enqueue(root);

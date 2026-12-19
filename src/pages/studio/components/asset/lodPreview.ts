@@ -1,6 +1,7 @@
 import { command, type LotModelPayload } from "@/api/tauri";
 import { parseLotModelContainer, parseLotModelObjects } from "@/lib/three-gltf";
 import type { Mesh } from "three";
+import { rememberRendererLut, releaseRendererLut } from "@/lib/rendererLut";
 
 export async function readLod(project: string, asset: string) {
   const { base64 } = await command<{ base64: string }>("code_flow", {
@@ -25,11 +26,13 @@ function draw(THREE: typeof import("three"), scene: import("three").Scene, camer
     renderer.setSize(512, 256);
   }
   release = setTimeout(() => {
+    if (renderer) releaseRendererLut(renderer);
     renderer?.dispose();
     renderer?.forceContextLoss();
     renderer = undefined;
   }, 3000);
   renderer.render(scene, camera);
+  rememberRendererLut(renderer, scene);
   const image = renderer.domElement.toDataURL();
   renderer.renderLists.dispose();
   return image;

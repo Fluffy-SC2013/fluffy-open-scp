@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import * as THREE from "three";
 import FButton from "@/components/ui/FButton.vue";
 import { disposeObject } from "@/lib/three-viewer";
+import { rememberRendererLut, releaseRendererLut } from "@/lib/rendererLut";
 import { installHejlToneMapping } from "@/lib/hejlTonemapping";
 import type { CameraFrame, CameraProfile } from "./cityCamera";
 import { focusPlane } from "./cityCameraFocus";
@@ -272,14 +273,20 @@ onMounted(() => {
   const observer = new ResizeObserver(render);
   observer.observe(target);
   cleanup = () => {
+    if (disposed) return;
     disposed = true;
+    render = undefined;
+    panBy = undefined;
     observer.disconnect();
     cancelAnimationFrame(animation);
     cancelAnimationFrame(paint);
+    rememberRendererLut(renderer, world);
+    releaseRendererLut(renderer);
     effects.dispose();
     disposeObject(world);
     sun.shadow.dispose();
     renderer.dispose();
+    renderer.forceContextLoss();
   };
 
   void loadCameraFireStation(
@@ -300,6 +307,7 @@ onMounted(() => {
     .catch((error: unknown) => {
       if (disposed) return;
       console.warn("[city-camera] Fire station scene unavailable", error);
+      cleanup?.();
       state.value = "failure";
     });
 

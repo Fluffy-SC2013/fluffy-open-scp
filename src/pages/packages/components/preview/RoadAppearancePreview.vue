@@ -65,6 +65,8 @@ watch(
       );
       const bounds = new THREE.Box3().setFromObject(road);
       if (bounds.isEmpty()) {
+        release();
+        release = undefined;
         status.value = "empty";
         return;
       }
@@ -75,6 +77,7 @@ watch(
       });
       release = () => {
         renderer.dispose();
+        renderer.forceContextLoss();
         disposeRoadAppearance(road);
       };
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -101,12 +104,13 @@ watch(
         draw();
       };
       const observer = new ResizeObserver(resize);
+      const releaseRenderer = release;
       release = () => {
         observer.disconnect();
+        controls.removeEventListener("change", draw);
         controls.dispose();
-        renderer.dispose();
         renderer.domElement.remove();
-        disposeRoadAppearance(road);
+        releaseRenderer();
       };
       element.appendChild(renderer.domElement);
       observer.observe(element);
