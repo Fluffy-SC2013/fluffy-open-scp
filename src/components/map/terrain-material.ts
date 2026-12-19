@@ -15,18 +15,7 @@ export type TerrainMaterial = THREE.MeshLambertMaterial & {
   setResource: (kind: string | null, opacity: number, edited?: Region3DData) => void;
 };
 
-/** Data fields stay in world space and at source resolution, independently of mesh LOD.
- * See docs/re/map-terrain-color-correction.md for the exporter/HLSL evidence.
- * Game diffuse faces use world-space triplanar projection; missing faces use a palette fallback.
- */
-export function createTerrainMaterial(
-  data: Region3DData,
-  raw: Uint16Array,
-  ecoPixels: Uint8ClampedArray,
-  detailPixels: Partial<
-    Record<"dirt" | "grass" | "cliff" | "sand", ImageData>
-  > = {},
-): TerrainMaterial {
+export function createTerrainNormals(data: Region3DData, raw: Uint16Array) {
   const size = Math.round(Math.sqrt(raw.length));
   const spacing = data.metersPerPixel;
   const normals = new Uint8Array(size * size * 4);
@@ -52,7 +41,25 @@ export function createTerrainMaterial(
       }
     }
   }
-  updateNormals(0, 0, size - 1, size - 1);
+  return { size, normals, updateNormals };
+}
+
+/** Data fields stay in world space and at source resolution, independently of mesh LOD.
+ * See docs/re/map-terrain-color-correction.md for the exporter/HLSL evidence.
+ * Game diffuse faces use world-space triplanar projection; missing faces use a palette fallback.
+ */
+export function createTerrainMaterial(
+  data: Region3DData,
+  raw: Uint16Array,
+  ecoPixels: Uint8ClampedArray,
+  detailPixels: Partial<
+    Record<"dirt" | "grass" | "cliff" | "sand", ImageData>
+  > = {},
+  prepared?: ReturnType<typeof createTerrainNormals>,
+): TerrainMaterial {
+  const { size, normals, updateNormals } = prepared ?? createTerrainNormals(data, raw);
+  const spacing = data.metersPerPixel;
+  if (!prepared) updateNormals(0, 0, size - 1, size - 1);
   const field = (pixels: Uint8Array) => {
     const tex = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
     tex.colorSpace = THREE.NoColorSpace;
