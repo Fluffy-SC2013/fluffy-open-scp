@@ -322,6 +322,7 @@ pub fn run() {
             read_resource_text_range,
             read_lot_editor_session,
             effect_service::read_effect_preview,
+            effect_service::directory::read_effect_directory,
             effect_service::read_effect_detail,
             build_pe_schema,
             list_model_catalog,

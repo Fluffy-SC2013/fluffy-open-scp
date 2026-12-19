@@ -918,7 +918,13 @@ export interface FontPreview extends PreviewData {
   src: string;
   totalBytes: number;
 }
+export interface EffectDirectoryPreview extends PreviewData {
+  kind: "effectDirectory";
+  packageId: number;
+  tgi: Tgi;
+}
 export type ResourcePreview =
+  | EffectDirectoryPreview
   | TextPreview
   | HexPreview
   | ImagePreview
