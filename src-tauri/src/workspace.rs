@@ -1196,10 +1196,14 @@ pub async fn code_open_in_explorer(
             Some(relative) => {
                 let relative = validate_relative_path(&relative, false).map_err(CommandError::from)?;
                 let file = existing_path(&root, &relative).map_err(CommandError::from)?;
-                if !file.is_file() {
-                    return Err(CommandError::from(WorkspaceError::NotFound));
+                // A map resource build may produce a save directory instead of a file.
+                if file.is_dir() {
+                    open_path_in_file_manager(&file)
+                } else if file.is_file() {
+                    reveal_file_in_file_manager(&file)
+                } else {
+                    Err(WorkspaceError::NotFound)
                 }
-                reveal_file_in_file_manager(&file)
             }
         };
         result.map_err(CommandError::from)
@@ -1238,7 +1242,7 @@ fn open_path_in_file_manager(path: &Path) -> Result<(), WorkspaceError> {
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("explorer")
-            .arg(path)
+            .arg(strip_extended_prefix(&path.to_string_lossy()))
             .spawn()
             .map_err(WorkspaceError::Io)?;
         return Ok(());

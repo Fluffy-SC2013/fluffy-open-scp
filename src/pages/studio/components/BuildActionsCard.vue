@@ -98,6 +98,7 @@ watch(lastProjectRoot, pickDefault);
     <BuildActionsPanel
       v-else-if="selectedRoot"
       :project="selectedRoot"
+      :project-rel-path="store.projects.find(p => p.folderPath === selectedRoot)?.relPath"
       :kind="selectedKind"
       :camera="selectedKind === 'camera'"
       :picture-filter="selectedKind === 'picture_filter'"

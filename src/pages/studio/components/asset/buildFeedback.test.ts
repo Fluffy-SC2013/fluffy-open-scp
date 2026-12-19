@@ -9,8 +9,12 @@ import { buildStageLabel } from "@/lib/buildStageLabel";
 import { useBuildFeedback } from "./useBuildFeedback";
 import BuildActionsPanel from "./BuildActionsPanel.vue";
 
+const api = vi.hoisted(() => ({
+  list: vi.fn().mockResolvedValue([]),
+  reveal: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("@/api", () => ({
-  tauriApi: { buildQueue: { list: async () => [] } },
+  tauriApi: { buildQueue: { list: api.list }, workspace: { codeOpenInExplorer: api.reveal } },
   isTauri: () => false,
 }));
 vi.mock("@/api/tauri", () => ({ subscribe: async () => () => {} }));
@@ -18,6 +22,37 @@ const original = i18n.global.locale.value;
 afterEach(() => {
   i18n.global.locale.value = original;
 });
+it("reveals only completed outputs without toggling the job details", async () => {
+  i18n.global.locale.value = "zh-CN";
+  api.list.mockResolvedValueOnce(["failed", "running", "queued", "finished", "finished"].map((status, i) => ({
+    id: String(i), status, events: [], submittedAtMs: 1, durationMs: 2,
+    result: i === 4
+      ? { path: "\\\\?\\D:\\mods\\demo\\.build\\4\\region-save" }
+      : { distribution: { path: ".build/releases/a.scmod" }, path: ".build/3/a.package" },
+  })));
+  const view = mount(BuildActionsPanel, {
+    props: { project: "D:/mods/demo", projectRelPath: "demo" },
+    global: { plugins: [i18n, createPinia()], stubs: { FIcon: true } },
+  });
+  await flushPromises();
+  const buttons = view.findAll(".reveal-artifact");
+  expect(buttons).toHaveLength(2);
+  expect(buttons[0].attributes("title")).toBe("打开构建产物所在位置");
+  await buttons[0].trigger("click");
+  expect(api.reveal).toHaveBeenCalledWith("demo", ".build/releases/a.scmod");
+  expect(view.find(".job-detail").exists()).toBe(false);
+  i18n.global.locale.value = "en-US";
+  await nextTick();
+  expect(buttons[0].attributes("aria-label")).toBe("Show build output in file manager");
+  api.reveal.mockRejectedValueOnce(new Error("missing release"));
+  await buttons[0].trigger("click");
+  await flushPromises();
+  expect(api.reveal).toHaveBeenLastCalledWith("demo", ".build/3/a.package");
+  await buttons[1].trigger("click");
+  expect(api.reveal).toHaveBeenLastCalledWith("demo", ".build/4/region-save");
+  view.unmount();
+});
+
 const cases = [
   ["camera::package", "camera_project_readback_failed"],
   ["filter::package", "filter_source_changed"],

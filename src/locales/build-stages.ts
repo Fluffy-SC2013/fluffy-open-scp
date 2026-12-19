@@ -1,4 +1,6 @@
 export const buildStagesZh = {
+  revealArtifact: "打开构建产物所在位置",
+  artifactUnavailable: "无法打开这次构建的产物。请检查项目目录，若产物已被清理，请重新构建。",
   panelSources: "面板来源缺失或已更改。请检查游戏数据目录、面板模板和引用资源，重新载入后保存。",
   panelRuntime: "共享面板运行库缺失、冲突或版本不符。请检查项目依赖，确保使用同一版本的运行库和原版来源。",
   panelLayout: "面板布局无效。请在面板编辑器中检查重复控件、分组嵌套和槽位数量，保存后重试。",
@@ -139,6 +141,8 @@ export const buildStagesZh = {
 };
 
 export const buildStagesEn = {
+  revealArtifact: "Show build output in file manager",
+  artifactUnavailable: "Could not locate this build output. Check the project folder and rebuild if the files were removed.",
   panelSources: "Panel sources are missing or changed. Check the game data folder, panel template and referenced assets. Reload and save.",
   panelRuntime: "The shared panel runtime is missing, conflicting or out of date. Check the project dependencies and verify that the runtime and original sources match.",
   panelLayout: "The panel layout is invalid. Check duplicate controls, nested groups and slot limits in the panel editor. Save and retry.",

@@ -24,6 +24,7 @@ import PanelRuntimeNotice from './PanelRuntimeNotice.vue';
  */
 const props = defineProps<{
   project: string;
+  projectRelPath?: string;
   sceneProject?: string;
   kind?: string;
   road?: boolean;
@@ -240,6 +241,33 @@ function formatDuration(milliseconds: number | null): string {
   return t("buildStages.elapsedMin", { minutes, seconds });
 }
 
+function artifactPath(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  // Older jobs store absolute native output paths, sometimes with a Windows
+  // extended prefix. Resolve only the build subtree of the active project.
+  const path = value.replaceAll("\\", "/");
+  const start = path.lastIndexOf("/.build/");
+  const relative = start < 0 ? path : path.slice(start + 1);
+  if (!relative.startsWith(".build/") || relative.split("/").some(part => !part || part === "." || part === "..")) return;
+  return relative;
+}
+
+async function revealArtifact(job: BuildJobDto) {
+  if (job.status !== "finished") return;
+  const project = props.projectRelPath;
+  const release = job.result?.distribution as { path?: unknown } | undefined;
+  for (const path of [artifactPath(release?.path), artifactPath(job.result?.path)]) {
+    if (!project || !path) continue;
+    try {
+      await tauriApi.workspace.codeOpenInExplorer(project, path);
+      return;
+    } catch {
+      // A cleaned release can still have a native output in the job cache.
+    }
+  }
+  useToast().error(t("buildStages.artifactUnavailable"));
+}
+
 function select(job: BuildJobDto) {
   if (selectedId.value === job.id) {
     selectedId.value = null;
@@ -399,26 +427,39 @@ async function enqueueProject() {
 
       <ul v-else class="run-list">
         <li v-for="job in jobs" :key="job.id" class="run-item">
-          <button
-            type="button"
-            class="run-row"
-            :class="[`status-${job.status}`, { selected: selectedId === job.id }]"
-            @click="select(job)"
-          >
-            <span class="status-dot" :data-status="job.status" aria-hidden="true">
-              <FIcon :name="statusIcon(job.status)" :size="12" aria-label="" />
-            </span>
-            <span class="run-main">
-              <span class="run-id">{{ job.label || job.id }}</span>
-              <span class="run-meta">
-                <span class="status-pill" :data-status="job.status">{{
-                  statusLabel(job.status)
-                }}</span>
-                <span>{{ new Date(job.submittedAtMs).toLocaleString(locale) }}</span>
+          <div class="run-head">
+            <button
+              type="button"
+              class="run-row"
+              :aria-expanded="selectedId === job.id"
+              :class="[`status-${job.status}`, { selected: selectedId === job.id }]"
+              @click="select(job)"
+            >
+              <span class="status-dot" :data-status="job.status" aria-hidden="true">
+                <FIcon :name="statusIcon(job.status)" :size="12" aria-label="" />
               </span>
-            </span>
-            <span class="run-duration">{{ duration(job) }}</span>
-          </button>
+              <span class="run-main">
+                <span class="run-id">{{ job.label || job.id }}</span>
+                <span class="run-meta">
+                  <span class="status-pill" :data-status="job.status">{{
+                    statusLabel(job.status)
+                  }}</span>
+                  <span>{{ new Date(job.submittedAtMs).toLocaleString(locale) }}</span>
+                </span>
+              </span>
+              <span class="run-duration">{{ duration(job) }}</span>
+            </button>
+            <button
+              v-if="job.status === 'finished'"
+              type="button"
+              class="reveal-artifact"
+              :title="t('buildStages.revealArtifact')"
+              :aria-label="t('buildStages.revealArtifact')"
+              @click="revealArtifact(job)"
+            >
+              <FIcon name="FolderOpen" :size="16" aria-label="" />
+            </button>
+          </div>
 
           <div v-if="selectedId === job.id" class="job-detail">
             <header class="job-detail-head">
@@ -649,6 +690,32 @@ async function enqueueProject() {
 .run-item {
   display: flex;
   flex-direction: column;
+}
+.run-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.run-row.status-finished {
+  padding-inline-end: calc(var(--space-lg) + var(--control-height) + var(--space-md));
+}
+.reveal-artifact {
+  position: absolute;
+  inset-inline-end: var(--space-lg);
+  display: grid;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.reveal-artifact:hover, .reveal-artifact:focus-visible {
+  background: var(--accent);
+  color: var(--primary);
 }
 .run-row {
   align-items: center;
