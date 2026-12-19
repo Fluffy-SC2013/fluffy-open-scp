@@ -150,6 +150,16 @@ impl<T> ModDispatcher<T> {
             .map_err(|_| DispatchError::Reentrant)
     }
 
+    // Project plans must never silently run a partially registered chain.
+    pub(crate) fn check_registered(&self, id: &str) -> Result<(), DispatchError> {
+        let routes = self.access()?;
+        let route = routes.get(id).ok_or(DispatchError::Inactive)?;
+        if route.slots.iter().any(|slot| slot.callback.is_none()) {
+            return Err(DispatchError::Inactive);
+        }
+        Ok(())
+    }
+
     /// Owner must be authenticated by the host, never chosen by the mod.
     pub fn register(
         &self,

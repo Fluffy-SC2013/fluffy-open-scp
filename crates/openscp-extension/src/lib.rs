@@ -8,6 +8,7 @@ mod capability;
 mod dispatch;
 mod manifest;
 mod plan;
+mod project;
 mod result;
 mod unique;
 
@@ -15,6 +16,7 @@ pub use capability::*;
 pub use dispatch::*;
 pub use manifest::{Availability, Command, Entry, Exec, Manifest, Text};
 pub use plan::{Context, ExecPlan, plan_exec};
+pub use project::*;
 pub use result::{Artifact, Diagnostic, MAX_RESULT_BYTES, Severity, TaskResult};
 
 /// Authoring schema shared with non-Rust tools.
