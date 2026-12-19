@@ -83,7 +83,7 @@ impl From<&crate::LaunchPlan> for LaunchIntent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Architecture {
     X86,
     X64,
@@ -92,7 +92,7 @@ pub enum Architecture {
 
 /// Host observations from a trusted runtime descriptor or live adapter.
 /// A launcher executable can differ from the final game process.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeEvidence {
     pub execution_os: Option<String>,
     pub process_arch: Option<Architecture>,

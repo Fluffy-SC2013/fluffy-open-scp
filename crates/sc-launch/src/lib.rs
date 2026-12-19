@@ -204,6 +204,8 @@ pub use profile::ProfileMismatch;
 mod session;
 pub use session::{CapabilityOffer, Decision, LaunchedSession, Route, SessionPlan};
 mod adapter;
+mod cooperative;
+pub use cooperative::{CooperativeRuntime, RuntimeReport, RuntimeFault};
 pub use adapter::{
     AdapterReceipt, EntryKind, LaunchContext, LaunchState, RuntimeAdapter, SESSION_KEY, Usage,
 };

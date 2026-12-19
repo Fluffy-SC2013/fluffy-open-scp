@@ -39,9 +39,9 @@ impl LaunchContext {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
+pub(super) struct Request {
     session: String,
-    capabilities: BTreeSet<String>,
+    pub(super) capabilities: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -65,9 +65,8 @@ pub struct RuntimeAdapter {
     usage: BTreeMap<String, Usage>,
 }
 
-impl RuntimeAdapter {
-    /// Intersect the request with locally authorized capabilities. Never load code from the request.
-    pub fn from_request(raw: &str, allowed: &BTreeSet<String>) -> Option<Self> {
+impl Request {
+    pub(super) fn parse(raw: &str) -> Option<Self> {
         if raw.len() > 16384 {
             return None;
         }
@@ -75,16 +74,27 @@ impl RuntimeAdapter {
         if request.session.is_empty() {
             return None;
         }
+        Some(request)
+    }
+}
+
+impl RuntimeAdapter {
+    /// Intersect the request with locally authorized capabilities. Never load code from the request.
+    pub fn from_request(raw: &str, allowed: &BTreeSet<String>) -> Option<Self> {
+        Some(Self::accept(Request::parse(raw)?, allowed))
+    }
+
+    pub(super) fn accept(request: Request, allowed: &BTreeSet<String>) -> Self {
         let usage = request
             .capabilities
             .intersection(allowed)
             .map(|id| (id.clone(), Usage::default()))
             .collect();
-        Some(Self {
+        Self {
             session: request.session,
             connected: true,
             usage,
-        })
+        }
     }
 
     /// Call at a safe boundary when the host channel closes or a lease expires.

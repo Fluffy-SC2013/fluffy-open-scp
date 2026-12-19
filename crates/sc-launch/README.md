@@ -176,3 +176,29 @@ by earlier consumption. It charges overlapping bytes once and returns a
 `ReadAhead` plan. Use a separately opened file and recheck the current
 revision before each run. On a stale trace or an I/O error, skip warmup.
 The normal load should never wait for a warmup worker.
+
+## Cooperative runtime boundary (SCP-24)
+
+At initialization, call `CooperativeRuntime::bind` with the isolated session request,
+local trusted offers, independently verified target facts and a monotonic deadline.
+A missing session, late initialization or inactive capability keeps the ordinary
+path. Rebuild facts after every process restart. Never construct an authorized
+profile by copying an untrusted launch request.
+
+Use `call` only for deterministic reads. Include ordered content digests, settings,
+region/city revision and all operation arguments in the key. The first call runs
+the original. A validated hit returns the cached output. A key change or rejected
+value runs the original once and refreshes the entry. Validator errors or Rust
+unwinds disable that capability and its dependents. Do not cache event dispatch,
+simulation mutations or callback effects. Do not rely on unwinding across FFI.
+
+Call `disconnect` at the first safe boundary after losing the host. Expiration is
+observed at the next call, active check or report. Send `RuntimeReport` over the
+host's trusted channel. While the process is alive, use `verified_runtime` with
+a separate process observation. Inspect the per-capability counters and faults.
+A selected offer with zero hits supplies no evidence of use or speedup.
+
+The two cooperative test executables exercise different compiled implementations
+and interface versions. Their live process receipts are offline SDK evidence.
+SimCity needs a separately integrated host, an actual pure read and a trusted
+receipt transport before the same checks can demonstrate game behavior.

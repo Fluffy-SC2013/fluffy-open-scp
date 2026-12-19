@@ -47,6 +47,7 @@ use crate::{ProfileMismatch, SESSION_KEY as KEY};
 /// Consumed by spawn. Selection is not evidence of an optimization taking effect.
 pub struct SessionPlan {
     intent: LaunchIntent,
+    pub(crate) evidence: Option<RuntimeEvidence>,
     stamp: Option<(u64, std::time::SystemTime)>,
     decisions: BTreeMap<String, Decision>,
     mismatches: BTreeMap<String, ProfileMismatch>,
@@ -60,8 +61,6 @@ impl LaunchIntent {
         offers: &[CapabilityOffer],
     ) -> SessionPlan {
         use Decision::*;
-        let mut decisions = BTreeMap::new();
-        let mut mismatches = BTreeMap::new();
         let skip = match route {
             Route::Ordinary => Some(Ordinary),
             Route::IsolatedChild
@@ -74,91 +73,108 @@ impl LaunchIntent {
             _ => Some(NotIsolated),
         };
         let facts = skip.is_none().then(|| self.inspect(evidence));
-        for offer in offers {
-            let id = &offer.id;
-            let result = if let Some(reason) = skip {
-                reason
-            } else if decisions.contains_key(id) {
-                mismatches.remove(id);
-                Duplicate
-            } else if id.is_empty()
-                || !id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            {
-                InvalidId
-            } else if !offer.authorized {
-                Unauthorized
-            } else if offer.interfaces.iter().any(|(key, range)| {
-                !facts
-                    .as_ref()
-                    .unwrap()
-                    .evidence
-                    .interfaces
-                    .get(key)
-                    .is_some_and(|v| range.contains(v))
-            }) {
-                InterfaceMismatch
-            } else if let Err(reason) = offer.check_profile(facts.as_ref().unwrap()) {
-                mismatches.insert(id.clone(), reason);
-                Unverified
-            } else {
-                Dependency
-            };
-            decisions.insert(id.clone(), result);
-        }
-        // Only reachable, acyclic dependencies can become candidates.
-        loop {
-            let mut changed = false;
-            for o in offers {
-                if decisions[&o.id] == Dependency
-                    && o.requires
-                        .iter()
-                        .all(|d| decisions.get(d) == Some(&Selected))
-                {
-                    decisions.insert(o.id.clone(), Selected);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        let mut conflicts = BTreeSet::new();
-        for o in offers.iter().filter(|o| decisions[&o.id] == Selected) {
-            for other in &o.conflicts {
-                if decisions.get(other) == Some(&Selected) {
-                    conflicts.insert(o.id.clone());
-                    conflicts.insert(other.clone());
-                }
-            }
-        }
-        for id in conflicts {
-            decisions.insert(id, Conflict);
-        }
-        loop {
-            let mut changed = false;
-            for o in offers {
-                if decisions[&o.id] == Selected
-                    && o.requires
-                        .iter()
-                        .any(|d| decisions.get(d) != Some(&Selected))
-                {
-                    decisions.insert(o.id.clone(), Dependency);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
+        let (decisions, mismatches) = resolve_offers(facts.as_ref(), offers, skip);
         SessionPlan {
             intent: self,
-            stamp: facts.and_then(|f| f.stamp),
+            stamp: facts.as_ref().and_then(|f| f.stamp),
+            evidence: facts.map(|f| f.evidence),
             decisions,
             mismatches,
         }
     }
+}
+
+// Both sides use the same dependency, conflict and profile rules. The child
+// already inherited SESSION_KEY, so only the launcher checks its absence.
+pub(crate) fn resolve_offers(
+    facts: Option<&RuntimeFacts>,
+    offers: &[CapabilityOffer],
+    skip: Option<Decision>,
+) -> (
+    BTreeMap<String, Decision>,
+    BTreeMap<String, ProfileMismatch>,
+) {
+    use Decision::*;
+    let mut decisions = BTreeMap::new();
+    let mut mismatches = BTreeMap::new();
+    for offer in offers {
+        let id = &offer.id;
+        let result = if let Some(reason) = skip {
+            reason
+        } else if decisions.contains_key(id) {
+            mismatches.remove(id);
+            Duplicate
+        } else if id.is_empty()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            InvalidId
+        } else if !offer.authorized {
+            Unauthorized
+        } else if offer.interfaces.iter().any(|(key, range)| {
+            !facts
+                .unwrap()
+                .evidence
+                .interfaces
+                .get(key)
+                .is_some_and(|v| range.contains(v))
+        }) {
+            InterfaceMismatch
+        } else if let Err(reason) = offer.check_profile(facts.unwrap()) {
+            mismatches.insert(id.clone(), reason);
+            Unverified
+        } else {
+            Dependency
+        };
+        decisions.insert(id.clone(), result);
+    }
+    // Only reachable, acyclic dependencies can become candidates.
+    loop {
+        let mut changed = false;
+        for o in offers {
+            if decisions[&o.id] == Dependency
+                && o.requires
+                    .iter()
+                    .all(|d| decisions.get(d) == Some(&Selected))
+            {
+                decisions.insert(o.id.clone(), Selected);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut conflicts = BTreeSet::new();
+    for o in offers.iter().filter(|o| decisions[&o.id] == Selected) {
+        for other in &o.conflicts {
+            if decisions.get(other) == Some(&Selected) {
+                conflicts.insert(o.id.clone());
+                conflicts.insert(other.clone());
+            }
+        }
+    }
+    for id in conflicts {
+        decisions.insert(id, Conflict);
+    }
+    loop {
+        let mut changed = false;
+        for o in offers {
+            if decisions[&o.id] == Selected
+                && o.requires
+                    .iter()
+                    .any(|d| decisions.get(d) != Some(&Selected))
+            {
+                decisions.insert(o.id.clone(), Dependency);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    (decisions, mismatches)
 }
 
 impl SessionPlan {
@@ -253,7 +269,7 @@ impl SessionPlan {
 pub struct LaunchedSession {
     child: Child,
     session: Option<String>,
-    plan: SessionPlan,
+    pub(crate) plan: SessionPlan,
 }
 impl LaunchedSession {
     pub fn child(&mut self) -> &mut Child {
