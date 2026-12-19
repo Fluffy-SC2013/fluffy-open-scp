@@ -30,6 +30,13 @@ fn shared_event_is_negotiated_once_and_checked_against_the_target_build() {
     let binding = &resolved.selected[id];
     assert_eq!(binding.provider, "example.adapter");
     assert_eq!(binding.owners, ["example.first", "example.second"]);
+    use openscp_sdk::distribution::{MaterialCatalog, material_capabilities};
+    let host = MaterialCatalog {
+        capabilities: material_capabilities("example.first", &resolved),
+        ..Default::default()
+    };
+    assert_eq!(host.capabilities[id], 1);
+    assert!(material_capabilities("example.other", &resolved).is_empty());
 
     let intent = LaunchIntent::new(
         std::env::current_exe().unwrap(),

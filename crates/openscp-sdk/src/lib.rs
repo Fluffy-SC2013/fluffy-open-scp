@@ -45,6 +45,24 @@ pub use sc_launch as launch;
 pub mod distribution {
     pub use scmod::*;
     pub use scmod_install as install;
+
+    /// Select only the interface majors authorized for this material owner.
+    /// Use the result as MaterialCatalog.capabilities for the current scope.
+    /// A failed required request invalidates the entire scope.
+    #[cfg(feature = "extensions")]
+    pub fn material_capabilities(
+        owner: &str,
+        plan: &crate::extensions::CapabilityPlan,
+    ) -> std::collections::BTreeMap<String, u32> {
+        if !plan.is_ready() {
+            return Default::default();
+        }
+        plan.selected
+            .iter()
+            .filter(|(_, binding)| binding.owners.iter().any(|id| id == owner))
+            .map(|(id, binding)| (id.clone(), binding.major))
+            .collect()
+    }
 }
 
 /// ArgScript source parsing and ER2 rule links (no binary compilation).

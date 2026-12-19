@@ -164,3 +164,48 @@ archive SHA-256 and explicitly report unknown content differences.
 host-independent value, not a background event bus. The shared installer exposes
 it during preflight and its transaction callback; hosts publish success only
 after the transaction returns successfully.
+
+## Declarative material archives (opt-in, unreleased)
+
+A material archive keeps the v1 envelope. Declare the same feature in both
+places so native-only readers reject the entire package, including mixed
+archives. This fragment illustrates a recipe with no static files.
+
+```json
+{
+  "required_features": ["org.openscp.materials-v1"],
+  "extensions": {
+    "org.openscp.materials-v1": {
+      "capabilities": {"resource.register": 1},
+      "recipes": [{
+        "id": "example.building",
+        "version": "1.0.0",
+        "output": [1, 2, 4],
+        "inputs": [],
+        "parameters": {"jobs": 42}
+      }]
+    }
+  },
+  "files": []
+}
+```
+
+Use `assets` to map input names to declared non-deployable image, text or
+opaque files. Use `base` to map other input names to `[[type, group, instance],
+"decoded SHA-256"]`. All three identity components are unsigned 32-bit values.
+Recipe inputs refer to these names. Recipe versions are exact. Shared dependency
+ranges and conflicts use the existing runtime fields.
+
+1. Inspect with `read_material_manifest` and `MaterialSpec::from_manifest`.
+   Preview data is untrusted. Do not use archive declarations as authorization.
+2. Populate `MaterialCatalog` from the selected scope's authorized capability
+   majors, verified base resources, installed dependencies and trusted recipes.
+   A required capability must belong to this mod's resolved plan.
+3. Call `MaterialCatalog::verify` before consuming any payload. For authoring,
+   call `MaterialCatalog::write` with an empty staging target and publish only
+   after success. An unresolved prerequisite fails before the first ZIP write.
+4. The codec does not execute recipes, install the result or authorize changes
+   to a live save. The host must check recipe-specific inputs, compose all
+   outputs with native packages, and preflight the final resource order.
+
+The original `read_manifest`, `verify` and `write` entry points remain native-only.

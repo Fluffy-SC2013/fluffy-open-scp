@@ -811,3 +811,6 @@ fn future_classifications_and_optional_extensions_roundtrip_without_new_sdk_code
     }
     for value in ["priority:","priority:-1","priority:65536","priority:1/../x","priority:1.5","future-executable-hook"] { assert!(PackageNaming::parse(value).is_none()); }
 }
+
+#[path = "support/materials.rs"]
+mod materials;

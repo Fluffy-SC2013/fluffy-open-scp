@@ -203,14 +203,20 @@ pub fn validate_id(id: &str) -> bool {
 
 impl Manifest {
     pub fn from_slice(bytes: &[u8], limits: &Limits) -> Result<Self> {
+        Self::parse_for(bytes, limits, false)
+    }
+    pub(crate) fn parse_for(bytes: &[u8], limits: &Limits, allow_materials: bool) -> Result<Self> {
         limits.check_size("package.json", bytes.len() as u64)?;
         let value = crate::json::parse(bytes)?;
-        value.validate(limits)?;
+        value.validate_for(limits, allow_materials)?;
         Ok(value)
     }
     /// Canonical JSON used by the writer; input order does not affect file sets.
     pub fn canonical_bytes(&self, limits: &Limits) -> Result<Vec<u8>> {
-        self.validate(limits)?;
+        self.encode_for(limits, false)
+    }
+    pub(crate) fn encode_for(&self, limits: &Limits, allow_materials: bool) -> Result<Vec<u8>> {
+        self.validate_for(limits, allow_materials)?;
         let mut value = self.clone();
         value.files.sort_by(|a, b| a.path.cmp(&b.path));
         value.content_kinds.sort();
@@ -233,10 +239,13 @@ impl Manifest {
         }
         let bytes = crate::json::canonical(&value)?;
         // Also enforces integer-only JSON within extension data.
-        Self::from_slice(&bytes, limits)?;
+        Self::parse_for(&bytes, limits, allow_materials)?;
         Ok(bytes)
     }
     pub fn validate(&self, limits: &Limits) -> Result<()> {
+        self.validate_for(limits, false)
+    }
+    fn validate_for(&self, limits: &Limits, allow_materials: bool) -> Result<()> {
         let invalid = |detail| Error::new("invalid_manifest", "manifest", detail);
         if self.format != "openscp.distribution" || self.format_version != 1 {
             return Err(Error::new(
@@ -245,7 +254,9 @@ impl Manifest {
                 self.format_version,
             ));
         }
-        if !self.required_features.is_empty() {
+        let materials = self.required_features.len() == 1
+            && self.required_features[0] == crate::MATERIALS_V1 && allow_materials;
+        if !materials && !self.required_features.is_empty() {
             return Err(Error::new(
                 "unsupported_feature",
                 "manifest",
@@ -302,7 +313,10 @@ impl Manifest {
         if self.extensions.keys().any(|k| !validate_id(k)) {
             return Err(invalid("extensions require namespaced keys"));
         }
-        if self.files.is_empty() || self.files.len().saturating_add(1) > limits.max_files {
+        if materials != self.extensions.contains_key(crate::MATERIALS_V1) {
+            return Err(invalid("materials require both a declaration and a mandatory feature"));
+        }
+        if (!materials && self.files.is_empty()) || self.files.len().saturating_add(1) > limits.max_files {
             return Err(invalid("empty payload or too many files"));
         }
         let mut paths = Paths::default();
@@ -377,7 +391,7 @@ impl Manifest {
                 }
             }
         }
-        if !deployable || total > limits.max_total_bytes {
+        if (!materials && !deployable) || total > limits.max_total_bytes {
             return Err(invalid("no native payload or total size limit exceeded"));
         }
         if let Some(index) = &self.resource_index
@@ -424,6 +438,9 @@ impl Manifest {
             .any(|f| !members.contains(&f.path))
         {
             return Err(invalid("unregistered save family member"));
+        }
+        if materials {
+            crate::MaterialSpec::from_manifest(self)?;
         }
         Ok(())
     }

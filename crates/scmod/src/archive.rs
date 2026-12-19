@@ -83,6 +83,7 @@ fn open<R: Read + Seek>(mut source: R, limits: &Limits) -> Result<ZipArchive<R>>
 fn preview<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     limits: &Limits,
+    allow_materials: bool,
 ) -> Result<ManifestPreview> {
     let index = (0..archive.len())
         .find(|&i| {
@@ -106,13 +107,19 @@ fn preview<R: Read + Seek>(
         ));
     }
     Ok(ManifestPreview {
-        manifest: Manifest::from_slice(&bytes, limits)?,
+        manifest: Manifest::parse_for(&bytes, limits, allow_materials)?,
         manifest_sha256: Sha256Digest::of(&bytes),
     })
 }
 
 pub fn read_manifest<R: Read + Seek>(source: R, limits: &Limits) -> Result<ManifestPreview> {
-    preview(&mut open(source, limits)?, limits)
+    preview(&mut open(source, limits)?, limits, false)
+}
+
+/// Preview native or declarative requirements before selecting host providers.
+/// Never use this preview as proof of file integrity or installation readiness.
+pub fn read_material_manifest<R: Read + Seek>(source: R, limits: &Limits) -> Result<ManifestPreview> {
+    preview(&mut open(source, limits)?, limits, true)
 }
 
 /// Stream exactly the declared bytes and then EOF; never allocates from a claimed size.
@@ -199,6 +206,15 @@ fn hash_archive<R: Read + Seek>(
 }
 
 pub fn verify<R: Read + Seek>(
+    source: R,
+    limits: &Limits,
+    context: &OperationContext<'_>,
+) -> Result<VerifiedArchive<R>> {
+    verify_for(None, source, limits, context)
+}
+
+pub(crate) fn verify_for<R: Read + Seek>(
+    catalog: Option<&crate::MaterialCatalog>,
     mut source: R,
     limits: &Limits,
     context: &OperationContext<'_>,
@@ -210,7 +226,10 @@ pub fn verify<R: Read + Seek>(
     let ManifestPreview {
         manifest,
         manifest_sha256,
-    } = preview(&mut archive, limits)?;
+    } = preview(&mut archive, limits, catalog.is_some())?;
+    if let Some(host) = catalog.filter(|_| !manifest.required_features.is_empty()) {
+        host.preflight(&manifest)?;
+    }
     if archive.len() != manifest.files.len() + 1 {
         return Err(Error::new(
             "file_set_mismatch",
@@ -302,6 +321,17 @@ impl<R: Read + Seek> VerifiedArchive<R> {
 /// Writes and fully rereads the archive before returning success. Use an empty
 /// seekable staging target: this function does not publish or rename files.
 pub fn write<W: Read + Write + Seek>(
+    target: W,
+    manifest: &Manifest,
+    sources: &mut dyn ArtifactSource,
+    limits: &Limits,
+    context: &OperationContext<'_>,
+) -> Result<(W, WriteReport)> {
+    write_for(None, target, manifest, sources, limits, context)
+}
+
+pub(crate) fn write_for<W: Read + Write + Seek>(
+    catalog: Option<&crate::MaterialCatalog>,
     mut target: W,
     manifest: &Manifest,
     sources: &mut dyn ArtifactSource,
@@ -316,8 +346,11 @@ pub fn write<W: Read + Write + Seek>(
             "target must be empty",
         ));
     }
-    let bytes = manifest.canonical_bytes(limits)?;
-    let normalized = Manifest::from_slice(&bytes, limits)?;
+    let bytes = manifest.encode_for(limits, catalog.is_some())?;
+    let normalized = Manifest::parse_for(&bytes, limits, catalog.is_some())?;
+    if let Some(host) = catalog.filter(|_| !normalized.required_features.is_empty()) {
+        host.preflight(&normalized)?;
+    }
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .compression_level(Some(6))
@@ -343,7 +376,7 @@ pub fn write<W: Read + Write + Seek>(
     }
     let mut output = writer.finish()?;
     output.flush()?;
-    let verified = verify(output, limits, context)?;
+    let verified = verify_for(catalog, output, limits, context)?;
     let mut report = verified.report.clone();
     report.writer_profile = Some(WRITER_PROFILE);
     Ok((verified.into_inner(), report))
