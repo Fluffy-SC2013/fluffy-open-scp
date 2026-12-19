@@ -77,6 +77,18 @@ City 句柄携带私有实例/分组/区域身份，不能仅凭另一个实例�
 身份隔离，宿主应切换到本 Context 入口，避免继续用全局 Games 扫描器。
 本次不修改 Dawn、不部署游戏、不改写真实存档，也不声称导入后的存档已获游戏内验收。
 
+## 已有城市的内容预检
+
+宿主在已验证可用的安装上按实际加载顺序生成 `ContentPlan`。每条记录包含 TGI、
+解码内容的 SHA-256 及来源（磁盘或内存）。同时记录配方和提供者的确切版本。
+调用 `Context::capture_content_lock`，在存档之外按城市保管返回的可信摘要。
+不能用待安装的 Mod 反推旧存档的基线。完整记录包含本机路径，不随 Mod 分发。
+
+启动前，在安装内容保持稳定的条件下调用 `Context::preflight_content` 并传入
+`Activation::BeforeLaunch`。仅使用它返回的启动计划。缺失基线、换序、重复资源
+或身份变化都应停止激活。运行中传入 `Activation::Running` 和本次会话的实际摘要。
+返回 `None` 代表无需操作，不能据此重新挂载资源。旧的 `launch_city` 调用仍只校验城市身份。
+
 ## 验证
 
 `crates/openscp-sdk/tests/save_context.rs` 覆盖三个分组共享 Games、证据冲突、缺失身份、
