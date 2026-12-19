@@ -11,3 +11,10 @@ pub fn checked_id(type_id: u32, group: u32, instance: u64) -> Result<ResourceId>
         instance,
     })
 }
+
+#[cfg(feature = "properties")]
+mod composition;
+#[cfg(feature = "properties")]
+pub use composition::{
+    CompositionError, Edit, ResourceChange, ResourceView, ScalarEdit, compose_resource,
+};
