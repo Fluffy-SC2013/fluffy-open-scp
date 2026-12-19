@@ -268,18 +268,27 @@ it("reopens project signs, keeps placed snapshots and rolls back failed library 
   });
 });
 
-it("places seeded vehicle rows as distinct native props in the scene", async () => {
+it("updates generated vehicles in place while retaining manual props", async () => {
   mock.command.mockResolvedValue({ packageId:303, path:"models.package" });
   mock.readSession.mockResolvedValue({ units:[], modelLods:[], lotSize:[32,32] });
   const { asset, wrapper } = mountAsset();
   try {
     const tgi = { typeId:0x2f4e681b, group:0, instance:1 };
-    await asset.openNative("models.package",tgi);
+    const header = new Uint32Array([0x4d544f4c, 9, 1, 0, 0, 0, 0]);
+    mock.command.mockResolvedValue({ base64: btoa(String.fromCharCode(...new Uint8Array(header.buffer))) });
+    await asset.openDraftAsset("one.lotm");
     const car = {kind:"prop" as const, resourceId:0xab4dfe1, bin:0, tgi, packagePath:"models.package", packageId:303};
-    asset.placeUnit({...car, layout:{ variants:[car], pattern:"rowX", category:"vehicles", seed:7, spacing:3, count:3 }},[0,0,0]);
+    asset.placeUnit(car,[-3,0,0]);
+    const map={width:1,height:1,size:[32,32] as const,center:[0,0] as const,pixels:new Uint8ClampedArray(4),patterns:[],base:8,footprint:new Uint8Array(1)};
+    const bays=[-3,0,3].map(x=>({x,y:0,angle:0}));
+    const run=(density:number)=>asset.arrangeProps({map,bays},{seed:7,density,trees:0,spacing:3},[car]);
+    expect(run(100)?.vehicles).toBe(2);
+    expect(run(0)?.vehicles).toBe(0);
+    expect(asset.schemaDocument.value?.units).toHaveLength(1);
+    expect(run(100)?.vehicles).toBe(2);
     const rows = asset.schemaDocument.value?.units as { id:string; bin:number; transform:{matrix:number[]} }[];
     expect(new Set(rows.map(r=>r.id)).size).toBe(3);
-    expect(rows.map(r=>[r.bin,r.transform.matrix[9]])).toEqual([[0,-3],[0,0],[0,3]]);
+    expect(rows.map(r=>r.transform.matrix[9]).sort((a,b)=>a-b)).toEqual([-3,0,3]);
   } finally { wrapper.unmount(); }
 });
 

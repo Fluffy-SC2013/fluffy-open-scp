@@ -6,6 +6,7 @@ import { isTauri } from "@/api";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FSheet from "@/components/ui/FSheet.vue";
 import FStartupLoading from "@/components/ui/FStartupLoading.vue";
+import LotDrawingShelf from "./LotDrawingShelf.vue";
 import RasterEditor from "@/components/raster/RasterEditor.vue";
 import RasterLotPreview from "@/components/raster/RasterLotPreview.vue";
 import {
@@ -69,7 +70,9 @@ const preview = computed(() => {
 const canApply = computed(() => props.editEnabled && props.editMode === "draft");
 const cardSize = computed(() => preview.value?.lot.meta.size);
 
-function openSheet(lot: AuthoredLot | null) {
+const fromShelf=ref(false);
+function openSheet(lot: AuthoredLot | null, copy=false) {
+  fromShelf.value=copy;
   if (sheetOpen.value) return;
   drawingSource.value = lot;
   initialSchema.value = undefined;
@@ -115,11 +118,11 @@ function editAuthored() {
 /** 关闭或点"完成绘制"：有改动就保存；保存失败则保持 sheet 打开，避免丢稿。 */
 async function finish(schema?: RasterSchema) {
   if (saving.value) return;
-  const value = editorDirty.value || (schema && !initialSchema.value)
+  const value = editorDirty.value || (schema && (!initialSchema.value || fromShelf.value))
     ? schema ?? editor.value?.snapshot()
     : null;
   if (value?.image) {
-    if (!drawingSource.value && authored.value &&
+    if ((!drawingSource.value || fromShelf.value) && authored.value &&
         !window.confirm(t("rasterEditor.ground.workbench.replaceConfirm"))) {
       if (!schema) sheetOpen.value = false;
       return;
@@ -227,6 +230,7 @@ function onStageKey(event: KeyboardEvent, action: () => void) {
       </div>
     </div>
 
+    <LotDrawingShelf :project="project" :current="authored" :disabled="!canApply || saving" @open="openSheet($event,true)" />
     <FSheet
       :open="sheetOpen"
       :label="t('rasterEditor.ground.workbench.sheetTitle')"

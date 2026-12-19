@@ -24,7 +24,7 @@ import {
 import type { Rgba } from "@/lib/raster-editor/tools";
 import type { DecalEntryMeta, PropertyDocumentSummary } from "@/api/tauri";
 import LotAutoGround from "./LotAutoGround.vue";
-import { applyGround, boundsOf, padGround } from "@/lib/raster-editor/autoGround";
+import { padGround } from "@/lib/raster-editor/autoGround";
 import type { LotSlots } from "@/lib/lot-ground/ground";
 import RasterCanvas from "./RasterCanvas.vue";
 import LotProjectionOverlay from "./LotProjectionOverlay.vue";
@@ -183,6 +183,7 @@ const profileOptions = computed(() => {
 const isLot = computed(() => profile.value === "lot-mask");
 const decalStudioProfile = computed(() => (props.mode === "standalone" || props.lockedProfile) && isDecalStudioProfile(profile.value) ? profile.value : null);
 const isDecalStudio = computed(() => decalStudioProfile.value !== null);
+const projectLot = computed(() => isLot.value && props.mode === "flow" && props.lockedProfile);
 const projectPainting = computed(() => isDecalStudio.value && props.mode === "flow");
 const isSign = computed(() => decalStudioProfile.value === "decal-sign");
 const isGraffiti = computed(() => decalStudioProfile.value === "decal-graffiti");
@@ -324,8 +325,6 @@ function clearLotDrawing() {
   }, true);
 }
 const autoGround = ref(false);
-const planner = ref<InstanceType<typeof LotAutoGround> | null>(null);
-const outlineLayer = shallowRef<HTMLCanvasElement | null>(null);
 const previewLayer = shallowRef<HTMLCanvasElement | null>(null);
 const projectionLayer = shallowRef<{ canvas: HTMLCanvasElement | null }>({ canvas: null });
 watch([doc, profile], () => { autoGround.value = false; });
@@ -359,15 +358,6 @@ function commitQuick(plan: import("@/lib/raster-editor/quickLot").QuickLayout) {
   else commitPaletteEdit(paint, plan.slots);
   tool.value = "brush";
   autoGround.value = false;
-}
-function commitGround(labels: Uint8Array, primary: number, accent: number, slots: LotSlots) {
-  const image = doc.value;
-  if (!canvas.value || !image || locked.value || !isLot.value) return;
-  if (slots.some((slot, i) => slot && !ground.slots.value[i])) ground.setSlots(slots);
-  canvas.value.applyEdit((pixels) => {
-    applyGround(pixels, labels, primary, accent);
-    return boundsOf(labels, image.width);
-  }, true);
 }
 const groundSlots = ground.slots;
 const groundActive = ground.activeSlot;
@@ -738,7 +728,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
     :class="{ embedded: mode === 'flow' }"
     :aria-label="t('rasterEditor.text011')"
   >
-    <EditorPackagesBar v-if="!projectPainting" :scope="packages" />
+    <EditorPackagesBar v-if="!projectPainting && !projectLot" :scope="packages" />
     <header class="editor-heading">
       <label v-if="projectPainting" class="profile-control">
         {{ t("rasterEditor.text022") }}
@@ -808,7 +798,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         </button>
       </div>
     </header>
-    <div class="editor-layout" :class="{ 'is-empty': !editorStarted, 'sign-layout': isDecalStudio, 'sign-inspector-closed': isDecalStudio && !signInspectorOpen }">
+    <div class="editor-layout" :class="{ 'is-empty': !editorStarted, 'project-lot': projectLot && !baseLotPixels, 'sign-layout': isDecalStudio, 'sign-inspector-closed': isDecalStudio && !signInspectorOpen }">
         <aside v-if="isDecalStudio && signInspectorOpen" class="sign-live" :class="{ building: !!$slots.decalPreview }">
           <PixelMural v-if="isGraffiti" :disabled="locked || layersLocked" @apply="applyMural" />
           <SignComposer
@@ -830,7 +820,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
           </slot>
           </template>
         </aside>
-      <aside v-if="editorStarted && !isDecalStudio" class="left-rail">
+      <aside v-if="editorStarted && !isDecalStudio && (!projectLot || baseLotPixels)" class="left-rail">
         <div v-if="profile === 'lot-mask' && doc" class="layer-section">
           <h2>{{ t("rasterEditor.baseLayer") }}</h2>
           <div v-if="baseLotPixels" class="base-layer-row">
@@ -848,7 +838,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
             <span class="base-layer-name">{{ t("rasterEditor.drawingLayer") }}</span>
           </div>
         </div>
-        <div class="rail-section source-section">
+        <div v-if="!projectLot" class="rail-section source-section">
           <RasterSourcePanel
             :image-width="doc?.width"
             :image-height="doc?.height"
@@ -915,7 +905,6 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               :history="history"
               :tool="tool"
               :region-mode="autoGround"
-              @region="(rect, finish) => planner?.region(rect, finish)"
               :color="brushColor"
               :brush-size="Math.max(1, Math.min(256, size || 1))"
               :circle-radius="effectiveCircleRadius"
@@ -953,7 +942,6 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
                 :height="doc.height"
               />
               <canvas v-if="autoGround" ref="previewLayer" class="ground-plan" :width="doc.width" :height="doc.height" />
-              <canvas v-if="autoGround" ref="outlineLayer" class="ground-plan" :width="doc.width" :height="doc.height" />
             </RasterCanvas>
           </div>
           <div v-if="!autoGround" class="editor-guidance">
@@ -1086,19 +1074,15 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         </nav>
         <LotAutoGround
           v-if="autoGround && doc && ground.size.value"
-          ref="planner"
-          :overlay="previewLayer" :outline="outlineLayer"
+          :overlay="previewLayer"
           :footprint="projectionLayer"
           :facing="lotProjection?.streetFacingDegrees ?? 0" @quick="commitQuick"
-          :pixels="doc.pixels" :pixel-version="pixelVersion"
           :expandable="!lot.target"
           @expand="extendLot"
           :has-model="!!lotProjection"
           :width="doc.width" :height="doc.height" :size="ground.size.value"
-          :lot="lot" @edges="value => { lot = value; changed(); }"
-          :atlas="groundAtlas" :tile-px="ground.tilePx.value"
-          :materials="groundSlots" :locked="!!locked" :can-undo="canUndo" :can-redo="canRedo"
-          @apply="commitGround" @undo="canvas?.undo()" @redo="canvas?.redo()"
+          :lot="lot"
+          :materials="groundSlots" :locked="!!locked"
         />
         <section v-if="!autoGround" class="editor-controls">
           <h2>{{ t("rasterEditor.text171") }}</h2>
@@ -1784,5 +1768,11 @@ pre {
     bottom: 42px;
     max-width: calc(100% - 24px);
   }
+}
+.editor-layout.project-lot:not(.sign-layout) {
+  grid-template-columns: minmax(0, 1fr) 304px;
+}
+@media (max-width: 1100px) {
+  .editor-layout.project-lot:not(.sign-layout) { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

@@ -1,7 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { expect, it, vi } from "vitest";
 import { i18n } from "@/locales";
-import FSelect from "@/components/ui/FSelect.vue";
+
 import { tauriApi } from "@/api";
 import AssetComponentLibrary from "./AssetComponentLibrary.vue";
 
@@ -17,7 +17,7 @@ it("requests only the supported prop library and never displays misc or arbitrar
   ] as Awaited<ReturnType<typeof tauriApi.packages.listPropBinCatalog>>);
   const templateOf = vi.fn();
   const wrapper = mount(AssetComponentLibrary, {
-    props: { editEnabled: true, propTreeIds: new Set<number>(), templateOf,
+    props: { editEnabled: true, settings:{seed:2076,density:50,trees:12,spacing:5}, propTreeIds: new Set<number>(), templateOf,
       referencedModels: [{ packageId: 1, group: 0, instance: 999, resourceId: 999 }] },
     global: { plugins: [i18n], stubs: { AssetDecalLibrary: true, SpawnerLibraryPanel: true } },
   });
@@ -34,19 +34,18 @@ it("requests only the supported prop library and never displays misc or arbitrar
     expect(templateOf).toHaveBeenCalledExactlyOnceWith(0);
     const initial = i18n.global.locale.value;
     try {
-      wrapper.getComponent(FSelect).vm.$emit("update:modelValue","rowX");
+      await wrapper.get('input[type="range"]').setValue("76");
+      expect(wrapper.emitted("arrange")?.[0][0]).toMatchObject({density:76});
       i18n.global.locale.value="en-US";
       await flushPromises();
-      expect(wrapper.text()).toContain("Vehicle and tree layout");
+      expect(wrapper.text()).toContain("Cars and trees");
       i18n.global.locale.value="zh-CN";
       await flushPromises();
-      expect(wrapper.text()).toContain("车辆与树木布局");
+      expect(wrapper.text()).toContain("车辆与树木");
       const entries = wrapper.findAll(".library-entry");
       await entries[1].trigger("pointerdown");
       await entries[2].trigger("pointerdown");
-      expect(wrapper.emitted("place")?.[1][0]).toMatchObject({
-        layout:{category:"vehicles", pattern:"rowX", seed:2076, variants:[{resourceId:1}]},
-      });
+      expect(wrapper.emitted("place")?.[1][0]).not.toHaveProperty("layout");
       expect(wrapper.emitted("place")?.[2][0]).not.toHaveProperty("layout");
     } finally { i18n.global.locale.value = initial; }
   } finally { wrapper.unmount(); }

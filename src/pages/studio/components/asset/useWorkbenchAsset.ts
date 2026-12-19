@@ -1,4 +1,4 @@
-import { propLayout, turnProp, type PropLayout } from "./propLayout";
+import { lotProps, turnProp, type LayoutSettings } from "./propLayout";
 import { validAnnexes, type Annex } from "./annex";
 import { computed, nextTick, onScopeDispose, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import type { LotModelPayload, LotUnitDto, PropUnit, Tgi } from "@/api/tauri";
@@ -173,7 +173,6 @@ export interface MaterialSlotBinding {
 
 /** 组件库拖放载荷（与 PropertyEditor 放置契约同构）。 */
 export interface PlacePayload {
-  layout?: PropLayout & { variants: PlacePayload[] };
   kind: "light" | "prop" | "spawner" | "effect" | "pathPoint" | "decal";
   decal?: DecalSelection;
   lightType?: "Point" | "Spot" | "Line";
@@ -360,6 +359,7 @@ export function useWorkbenchAsset(
    * 引用，恢复时经 applyLotPreset 重新拉取。 */
   const appliedLot = ref<LotPresetRef | null>(null);
   const appliedAuthoredLot = ref(false);
+  const placementLot = shallowRef<AuthoredLot | null>(null);
   const draftStyle = reactive({
     colors: DRAFT_LOT_DEFAULTS.lotColors.map(
       (color) => [...color] as [number, number, number, number],
@@ -937,6 +937,7 @@ export function useWorkbenchAsset(
     lodModels.value = [];
     releaseLotModelCache();
     decalPreviews.reset();
+    generated.clear();
     draftEdit.reset();
     activePathId.value = null;
     focusedPathId.value = null;
@@ -1410,6 +1411,38 @@ export function useWorkbenchAsset(
     }
   }
 
+  // Only regenerate untouched members of this session's own batch.
+  const generated = new Map<string, string>();
+  const signature = (unit: LotUnitDto) => JSON.stringify(unit);
+  function arrangeProps(source: Awaited<ReturnType<typeof import("./placementMap").readPlacementMap>>,
+      options: LayoutSettings, catalog: PlacePayload[]) {
+    const current = ui.value;
+    if (!current?.edit || (current.editMode !== "draft" && !nativeGroundEditable)) return;
+    const { edit, flatUnits } = current;
+    const available = new Map(catalog.flatMap(p => p.resourceId != null && p.tgi && p.packageId != null ? [[p.resourceId,p] as const] : []));
+    const previous = flatUnits.filter(u => u.kind === "prop" && generated.get(unitId(u)) === signature(u));
+    const keep = flatUnits.filter(u=>!previous.includes(u));
+    const occupied = keep.flatMap(u=>u.kind==="prop" && u.transform ? [{x:u.transform.matrix[9],y:u.transform.matrix[10]}] : []);
+    const result=lotProps(source.map,options,[...available.keys()],occupied,source.bays);
+    let index=nextIndexOfKind(keep,"prop");
+    const batch=result.output.map(point=>{
+      const p=available.get(point.resourceId)!;
+      const matrix=placementMatrix([point.x,point.y,0]);
+      turnProp(matrix,point.angle);
+      return {kind:"prop",index:index++,bin:p.bin??0,resourceId:point.resourceId,transform:{matrix},slot:null,
+        scale:point.scale,displayName:p.name,modelTgi:p.tgi,modelPackageId:p.packageId,modelPackagePath:p.packagePath,fields:[]} as PropUnit;
+    });
+    for(const unit of previous) {markUnitFamily(unit); edit.removeUnit(unitId(unit))}
+    generated.clear();
+    if(previous.some(u=>unitId(u)===current.selectedId.value)) selectUnit(null);
+    for(const unit of batch){
+      edit.addUnit(unit); markUnitFamily(unit);
+      generated.set(unitId(unit),signature(unit));
+      void loadNewProp(unit)
+    }
+    return result;
+  }
+
   function placeUnit(
     payload: PlacePayload,
     position: [number, number, number],
@@ -1417,15 +1450,6 @@ export function useWorkbenchAsset(
   ): string | null {
     const edit = ui.value?.edit;
     if (!edit) return null;
-    if (payload.kind === "prop" && payload.layout) {
-      const { variants } = payload.layout;
-      const placements = propLayout(payload.layout, position, ui.value?.lotSize, ui.value?.flatUnits ?? [], variants.length);
-      let last: string | null = null;
-      for (const point of placements) {
-        last = placeUnit(variants[point.variant], point.position, point.angle);
-      }
-      return last;
-    }
     // 路径点只能由 addPathPoint 在 Draw 模式下创建。通用组件拖放
     // 会绕过 activePathId，留下没有路径引用的孤立点。
     if (payload.kind === "pathPoint") return null;
@@ -1689,6 +1713,7 @@ export function useWorkbenchAsset(
       tgi: preset.tgi,
       packagePath: preset.packagePath,
     };
+    placementLot.value = null;
     appliedAuthoredLot.value = false;
     // 地面贴图标记为待快照:用户点击「保存」时才写入项目
     // (2026-11-04 用户指令:套用不落盘,保存才快照且仅变化时)。
@@ -1719,6 +1744,7 @@ export function useWorkbenchAsset(
     // 都需要 sourceLot.tgi——2026-11-11 在此清空 donor 曾让 authored 文档
     // 永远构建失败（sourceLot.tgi is required）。要脱离 donor 用
     // resetDraftStyle() 显式解除。
+    placementLot.value = lot;
     appliedAuthoredLot.value = true;
     if (!native) groundSnapshotDirty.value = true;
     return native ? (ui.value?.lotSize ?? lotSize) : lotSize;
@@ -1727,6 +1753,7 @@ export function useWorkbenchAsset(
   function resetDraftStyle() {
     importedLotOffset.value = null;
     appliedLot.value = null;
+    placementLot.value = null;
     appliedAuthoredLot.value = false;
     draftStyle.colors = DRAFT_LOT_DEFAULTS.lotColors.map(
       (color) => [...color] as [number, number, number, number],
@@ -2363,7 +2390,7 @@ export function useWorkbenchAsset(
       }
     },
     setImportedLotOffset: (offset: [number, number]) => { importedLotOffset.value = offset; },
-    placeUnit,
+    placeUnit, arrangeProps, placementLot,
     placeDecal,
     deleteUnit,
     selectUnit,

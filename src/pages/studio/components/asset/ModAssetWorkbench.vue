@@ -2,7 +2,7 @@
 import { childProject, type AnnexEdit } from "./annexProject";
 import SceneIssues from "./SceneIssues.vue";
 import { sceneChecks, type SceneIssue } from "./sceneChecks";
-import { computed, inject, onMounted, provide, ref, watch } from "vue";
+import { computed, inject, onMounted, onScopeDispose, shallowRef, provide, ref, watch } from "vue";
 import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
 import { EDITOR_PACKAGES, useEditorPackages } from "@/composables/useEditorPackages";
 import { useI18n } from "vue-i18n";
@@ -45,11 +45,13 @@ import AssetLotPanel from "./AssetLotPanel.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
 import {
   useWorkbenchAsset,
-  type LotPresetRef,
+
   type MaterialSlotBinding,
   type PlacePayload,
 } from "./useWorkbenchAsset";
 import AssetLodGrid from "./AssetLodGrid.vue";
+import {readPlacementMap} from "./placementMap";
+import type { LayoutSettings } from "./propLayout";
 import AssetLotLibrary from "./AssetLotLibrary.vue";
 import type { AuthoredLot } from "@/lib/lot-ground/authored";
 import AssetMaterialSlotsPanel from "./AssetMaterialSlotsPanel.vue";
@@ -344,7 +346,7 @@ useEventListener(window, "pointerup", async (event: PointerEvent) => {
   const position = viewportRef.value?.groundPointAt(event.clientX, event.clientY);
   if (position) {
     pendingSelectId.value = asset.placeUnit(payload, position);
-    if (payload.layout && !pendingSelectId.value) toast.error(t("studio.assetWorkbench.propLayout.noSpace"));
+
   }
 });
 
@@ -507,7 +509,7 @@ async function onBindMaterialSlots(binding: MaterialSlotBinding) {
 }
 const lotModelProjection = computed<LotModelProjection | null>(() => {
   const current = ui.value;
-  if (current?.editMode !== "draft" || !current.modelPayload) return null;
+  if (!current?.modelPayload || (current.editMode !== "draft" && !variantProject.value)) return null;
   return {
     payload: current.modelPayload,
     origin: current.modelOrigin,
@@ -516,6 +518,52 @@ const lotModelProjection = computed<LotModelProjection | null>(() => {
     streetFacingDegrees: current.streetFacingDegrees,
   };
 });
+const propSettings = ref<LayoutSettings>({seed:2076,density:60,trees:12,spacing:5});
+const propStatus = shallowRef<() => string>(() => "");
+const propKey = "studio.assetWorkbench.propLayout.";
+let schedule = 0;
+let mapCache: {key:string;lot:AuthoredLot;model:unknown;promise:ReturnType<typeof readPlacementMap>} | undefined;
+onScopeDispose(() => { schedule++; });
+watch(() => asset.placementLot.value, () => {
+  schedule++;
+  mapCache = undefined;
+  propStatus.value = () => "";
+});
+function scheduleProps(settings: LayoutSettings, catalog: PlacePayload[]) {
+  propSettings.value = settings;
+  const revision = ++schedule;
+  propStatus.value = () => t(propKey+"busy");
+  window.setTimeout(async () => {
+    if (revision !== schedule) return;
+    const lot = asset.placementLot.value, size = ui.value?.lotSize, projection = lotModelProjection.value;
+    if (!lot || !size || !asset.appliedAuthoredLot.value) {
+      propStatus.value = () => t(propKey+"needLot");
+      return;
+    }
+    if (!catalog.length) {
+      propStatus.value = () => t(propKey+"noCatalog");
+      return;
+    }
+    try {
+      const key = JSON.stringify([size,projection?.transform,projection?.origin,projection?.center]);
+      if (!mapCache || mapCache.lot !== lot || mapCache.key !== key || mapCache.model !== projection?.payload) {
+        mapCache = { key, lot, model:projection?.payload, promise:readPlacementMap(lot,size,projection) };
+      }
+      const source = await mapCache.promise;
+      if (revision !== schedule || lot !== asset.placementLot.value) return;
+      const result = editEnabled.value && asset.arrangeProps(source,settings,catalog);
+      propStatus.value = result
+        ? () => t(propKey+"result",{cars:result.vehicles,trees:result.trees,stalls:result.stalls})
+            + (!result.stalls ? t(propKey+"noParking") : "")
+        : () => t(propKey+"needLot");
+    } catch (error) {
+      if (revision === schedule) {
+        mapCache = undefined;
+        propStatus.value = () => t(propKey+"failed",{error:String(error)});
+      }
+    }
+  },180);
+}
 const importedSceneRevision = ref(0);
 async function onBlendImported(result: NativeBlendImport) {
   const lotm = result.asset;
@@ -577,30 +625,6 @@ async function onBlendImported(result: NativeBlendImport) {
   }
 }
 const applyingLot = ref(false);
-async function onApplyLotPreset(preset: LotPresetRef) {
-  if (applyingLot.value) return;
-  applyingLot.value = true;
-  try {
-    const size = await asset.applyLotPreset(preset);
-    toast.success(
-      size
-        ? t("studio.assetWorkbench.lotAppliedToast", {
-            width: size[0],
-            depth: size[1],
-          })
-        : t("studio.assetWorkbench.lotApplied"),
-    );
-  } catch (cause) {
-    const message = (cause as { message?: string }).message ?? String(cause);
-    toast.error(
-      message === "lot_apply_native"
-        ? t("studio.assetWorkbench.lotApplyNativeHint")
-        : message,
-    );
-  } finally {
-    applyingLot.value = false;
-  }
-}
 async function onApplyAuthoredLot(lot: AuthoredLot, silent = false) {
   if (applyingLot.value) return;
   applyingLot.value = true;
@@ -1378,6 +1402,9 @@ ref="configForm"
                     :selected-unit-id="
                       ui.selectedUnit ? unitId(ui.selectedUnit) : null
                     "
+                    :settings="propSettings"
+                    :layout-status="propStatus()"
+                    @arrange="scheduleProps"
                     @place="placementPayload = $event"
                     @select="asset.selectUnit"
                   >
@@ -1416,7 +1443,6 @@ ref="configForm"
                     :lot-size="ui.lotSize"
                     :projection="lotModelProjection"
                     :allow-native-ground="variantProject"
-                    @apply="onApplyLotPreset"
                     @apply-authored="onApplyAuthoredLot"
                     @authored-saved="onAuthoredLotSaved"
                   />

@@ -1,3 +1,4 @@
+import { plantBeds } from "./lotBeds";
 // One metre planning grid, normalized so the street is always at y=H.
 interface Footprint {
   land: Uint8Array;
@@ -132,8 +133,7 @@ function sitePlan(W: number, H: number, fp: Footprint, g: number, p: number) {
     cross = Math.round(cy),
     short = Math.min(W, H);
   const walk = new Uint8Array(N),
-    court = new Uint8Array(N),
-    potential = new Float32Array(N);
+    court = new Uint8Array(N);
   const step = Math.max(20, Math.min(38, short * 0.31));
   let free = 0;
   for (let k = 0; k < N; k++) {
@@ -167,7 +167,7 @@ function sitePlan(W: number, H: number, fp: Footprint, g: number, p: number) {
     if (!reserved[k]) free++;
   }
   fp.free = free;
-  return { axis, cross, ey, walk, court, potential };
+  return { axis, cross, ey, walk, court };
 }
 
 export function solve(
@@ -193,7 +193,7 @@ export function solve(
       cy += Math.floor(k / W) + 0.5;
       n++;
     }
-  if (!n) return null;
+  if (!n) { cx=W/2; cy=H/2; n=1; dist.fill(Math.max(W,H)); }
   cx /= n;
   cy /= n;
   for (const d of [1, -1])
@@ -414,57 +414,7 @@ export function solve(
     target -= w * h;
     banks.push(best);
   }
-  // Draft mode favors broad bands and preserves a clear approach.
-  {
-    const side = seed % 2 ? 1 : -1;
-    for (let k = 0; k < N; k++) {
-      const u = (k % W) + 0.5,
-        v = Math.floor(k / W) + 0.5;
-      const edge = Math.min(u, W - u, v, H - v),
-        front = v >= site.ey;
-      const yard = seed % 3 === 0 ? v : seed % 3 === 1 ? W - u : u;
-      const approach = front && Math.abs(u - site.axis) < 6;
-      site.potential[k] =
-        (edge < 2 ? 500 : 0) +
-        (dist[k] < 3 ? 140 : 0) +
-        (approach ? 220 : 0) +
-        (Math.abs(v - site.cross) < 1.5 ? 70 : 0) +
-        (v > H - 4 ? 85 : 0) +
-        Math.min(yard, edge * 1.65 + 7) +
-        Math.floor(u / 6) * side * 0.008 +
-        Math.floor(v / 6) * 0.004;
-    }
-  }
-  const candidates: { k: number; rank: number }[] = [];
-  for (let k = 0; k < N; k++)
-    if (!land[k] && !reserved[k])
-      candidates.push({ k, rank: site.potential[k] });
-  candidates.sort((a, b) => a.rank - b.rank);
-  for (const { k } of candidates.slice(0, goal)) land[k] = 2;
-  // Remove isolated fringes. Redistribute cells at contiguous lawn edges.
-  const near = (k: number) =>
-    [k - 1, k + 1, k - W, k + W].filter(
-      (j) => j >= 0 && j < N && Math.abs((j % W) - (k % W)) <= 1,
-    );
-  for (let iteration = 0; iteration < 2; iteration++) {
-    const remove = candidates
-      .slice(0, goal)
-      .filter(
-        ({ k }) =>
-          land[k] === 2 && near(k).filter((j) => land[j] === 2).length <= 1,
-      );
-    let left = remove.length;
-    for (const { k } of remove) land[k] = 0;
-    for (const min of [2, 1, 0])
-      for (let i = goal; i < candidates.length && left; i++) {
-        const k = candidates[i].k;
-        if (!land[k] && near(k).filter((j) => land[j] === 2).length >= min) {
-          land[k] = 2;
-          left--;
-        }
-      }
-  }
-
+  plantBeds(W,H,land,dist,site.walk,goal,seed);
   // Water is optional. Keep it off the entrance path and outside the footprint clearance.
   let pool = null;
   if (water && seed % 3 === 2 && g >= 8 && goal >= 600 && W * H >= 6400) {

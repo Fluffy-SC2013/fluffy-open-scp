@@ -54,7 +54,7 @@ afterEach(() => {
 });
 
 describe("Raster editor regressions", () => {
-  it("previews two Lot selections, applies once, undoes and switches language", async () => {
+  it("previews one complete Lot, switches language and returns to painting", async () => {
     const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const panel = shallowMount(RasterEditor, {
       props: { initialProfile: "lot-mask", initialLotSize: [24, 24] },
@@ -62,72 +62,37 @@ describe("Raster editor regressions", () => {
     });
     try {
       const canvas = panel.getComponent(RasterCanvas);
-      const surface = canvas.get("canvas.surface");
-      Object.defineProperties(canvas.element, {
-        clientWidth: { value: 240 }, clientHeight: { value: 240 },
-        setPointerCapture: { value: () => {} }, hasPointerCapture: { value: () => false },
-      });
-      canvas.vm.fit();
-      await nextTick();
       await panel.findAll(".ground-tabs button")[1].trigger("click");
-      expect(canvas.props("regionMode")).toBe(true);
+      expect(panel.find(".planner .steps").exists()).toBe(false);
+      expect(panel.findAll('.planner input[type="range"]')).toHaveLength(2);
       expect(panel.get(".planner").text()).toContain("停车场");
-      const doc = canvas.props("doc");
-      for (const clientY of [40, 130]) {
-        const pointer = { clientX: 42, clientY, button: 0, pointerId: 1 };
-        await surface.trigger("pointerdown", pointer);
-        await surface.trigger("pointerup", { ...pointer, clientX: 190, clientY: clientY+60 });
-      }
-      expect(panel.get("output").text()).toContain("2 个区域");
-      const firstArea = panel.get(".area-row button");
-      await firstArea.trigger("click");
-      expect(firstArea.attributes("aria-pressed")).toBe("true");
-      expect(panel.findAll(".area-row")).toHaveLength(2);
-      await panel.get(".area-row .remove").trigger("click");
-      expect(panel.findAll(".area-row")).toHaveLength(1);
-      const count = panel.get('.planner input[max="9999"]');
-      await count.setValue("1");
-      expect(panel.get("output strong").text()).toContain("1 个车位");
-      await count.setValue("2");
-      expect(panel.get("output strong").text()).toContain("2 个车位");
-      expect(doc.pixels.some(Boolean)).toBe(false);
-      await panel.get(".planner .apply").trigger("click");
-      expect(doc.pixels.some(Boolean)).toBe(true);
-      const edit = panel.findAll(".planner button").find(b => b.text() === "撤销并调整上次布局")!;
-      await edit.trigger("click");
-      expect(doc.pixels.some(Boolean)).toBe(false);
-      expect(panel.get("output strong").text()).toContain("2 个车位");
-      await panel.get(".planner .apply").trigger("click");
+      expect(canvas.props("doc").pixels.some(Boolean)).toBe(false);
       i18n.global.locale.value = "en-US";
       await nextTick();
       expect(panel.get(".planner").text()).toContain("Parking");
-      await panel.findAll(".planner button").find(b => b.text() === "Undo")!.trigger("click");
-      expect(doc.pixels.some(Boolean)).toBe(false);
-      await panel.findAll(".ground-tabs button")[0].trigger("click");
-      expect(canvas.props("regionMode")).toBe(false);
+      await panel.get(".planner .apply").trigger("click");
+      expect(canvas.props("doc").pixels.some(Boolean)).toBe(true);
+      expect(panel.find(".planner").exists()).toBe(false);
     } finally {
       panel.unmount();
       context.mockRestore();
     }
   });
 
-  it("reuses a full palette without changing existing material tints", async () => {
+  it("previews independently of a full manual palette", async () => {
     const materials = [8, 9, 11, 2].map(pattern => ({ pattern, color: [60, 90, 100] as [number, number, number] }));
     const panel = shallowMount(LotAutoGround, {
       global,
       props: {
         overlay: null, footprint: { canvas: null }, expandable: true, hasModel: false,
-        size: [20, 16], width: 200, height: 160, materials, locked: false, atlas: null,
-        tilePx: [80, 80], canUndo: false, canRedo: false,
+        size: [20, 16], width: 200, height: 160, materials, locked: false,
+        lot: {} as import("@/lib/raster-editor/schema").RasterSchema["lot"],
       },
     });
     try {
-      const main = panel.findAllComponents(FSelect).find(s => s.props("options").length === 4 && s.props("options")[0].value === "0")!;
-      expect(main.props("options")).toHaveLength(4);
-      main.vm.$emit("update:modelValue", "3");
-      await panel.get(".actions button:nth-child(2)").trigger("click");
       await panel.get(".apply").trigger("click");
-      expect(panel.emitted("apply")?.[0].slice(1)).toEqual([3, 1, materials]);
+      expect(panel.emitted("quick")).toHaveLength(1);
+      expect(materials.every(m=>m.color[0]===60)).toBe(true);
     } finally {
       panel.unmount();
     }
@@ -146,7 +111,7 @@ describe("Raster editor regressions", () => {
     try {
       await panel.findAll(".ground-tabs button")[1].trigger("click");
       expect(panel.get(".planner .apply").attributes("disabled")).toBeDefined();
-      expect(panel.get(".planner").text()).toContain("建筑地坪");
+      expect(panel.get(".planner").text()).not.toContain("建筑地坪");
       const doc = panel.getComponent(RasterCanvas).props("doc");
       const { width, height } = doc;
       const data = new Uint8ClampedArray(width * height * 4);
@@ -155,31 +120,14 @@ describe("Raster editor regressions", () => {
       const guide = panel.getComponent(LotProjectionOverlay);
       guide.vm.$emit("projectionDrawn", { width, height, getContext: () => ({ getImageData: () => ({ data }) }) });
       await nextTick();
-      const material = panel.get(".planner").getComponent(FSelect);
-      expect(material.props("options")).toHaveLength(16);
-      material.vm.$emit("update:modelValue", "6");
-      await nextTick();
       await panel.get(".planner .apply").trigger("click");
-      expect(panel.vm.snapshot()?.lot.colors[0][3]).toBe(2);
-      expect(panel.vm.snapshot()?.lot).toMatchObject({
-        outlineSlots: [true, false, false, false], borderWidths: [0.015, 0, 0, 0],
-        colorHeights: [0.5, 0, 0, 0], borderHeights: [0.8, 0, 0, 0],
-      });
-      const padPixel = doc.getPixel(width/2, height/2);
-      expect(padPixel.some(Boolean)).toBe(true);
-      expect(doc.getPixel(0, 0).some(Boolean)).toBe(false);
-      expect(panel.get(".planner .steps button:nth-child(2)").attributes("aria-pressed")).toBe("true");
-      await panel.get(".planner .actions button:nth-child(2)").trigger("click");
-      await panel.get(".planner .modes button:nth-child(2)").trigger("click");
-      await panel.get(".planner .apply").trigger("click");
-      expect(doc.getPixel(width/2, height/2)).toEqual(padPixel);
-      expect(doc.pixels.filter(Boolean).length).toBeGreaterThan(4000);
-      expect(panel.vm.snapshot()?.lot.slots?.filter(Boolean)).toHaveLength(3);
+      expect(doc.getPixel(width/2, height/2).some(Boolean)).toBe(true);
+      await panel.findAll(".ground-tabs button")[1].trigger("click");
       await panel.get(".planner details button").trigger("click");
       await flushPromises();
       expect(confirm).toHaveBeenCalledOnce();
       expect(panel.vm.snapshot()?.lot.size).toEqual([40, 40]);
-      expect(panel.getComponent(RasterCanvas).props("regionMode")).toBe(true);
+      expect(panel.find(".planner .modes").exists()).toBe(false);
       expect(panel.get(".planner .apply").attributes("disabled")).toBeDefined();
     } finally {
       panel.unmount();
@@ -262,11 +210,12 @@ describe("Raster editor regressions", () => {
       center: null,
     };
     const wrapper = shallowMount(RasterEditor, {
-      props: { initialProfile: "lot-mask", initialLotSize: [90, 203], lotProjection: projection },
+      props: { mode:"flow", lockedProfile:true, initialProfile: "lot-mask", initialLotSize: [90, 203], lotProjection: projection },
       global: { ...global, renderStubDefaultSlot: true },
     });
     const canvas = wrapper.getComponent(RasterCanvas);
     expect(canvas.props("doc")).toMatchObject({ width: 908, height: 2048 });
+    expect(wrapper.find(".source-section").exists()).toBe(false);
     expect(wrapper.vm.snapshot()?.lot.size).toEqual([90, 203]);
     const before = wrapper.vm.snapshot();
     const guide = wrapper.getComponent(LotProjectionOverlay);

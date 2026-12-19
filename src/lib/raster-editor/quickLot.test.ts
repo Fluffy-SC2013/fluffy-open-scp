@@ -137,4 +137,33 @@ describe("quick Lot drawing", () => {
     expect(restored.lot.slots).toEqual(snapshot.lot.slots);
     expect(restored.lot.colors).toEqual(snapshot.lot.colors);
   });
+  it("keeps narrow concavities paved and each bed rectangular", () => {
+    const o = input();
+    o.parking = 0;
+    o.green = 75;
+    const w = o.width;
+    for (let i = 0; i < o.footprint.length; i++) {
+      const x = i % w, y = Math.floor(i / w);
+      o.footprint[i] = +(x >= 18 && x < 104 && y >= 12 && y < 69 &&
+        !(x >= 60 && x < 67 && y > 42) && !(x > 92 && y > 52 && x+y > 158));
+    }
+    const d = generate(o);
+    const grass = d.slots.findIndex(s => s?.pattern === 8);
+    expect(grass).toBeGreaterThanOrEqual(0);
+    const pixels = new Set<number>();
+    for (let i = 0; i < o.footprint.length; i++)
+      if (d.pixels[i * 4 + grass]) pixels.add(i);
+    expect(pixels.size).toBeGreaterThan(0);
+    expect(pixels.has(64 * w + 63)).toBe(false);
+    while (pixels.size) {
+      const start = pixels.values().next().value!;
+      let dx = 1, dy = 1;
+      while (pixels.has(start + dx)) dx++;
+      while (pixels.has(start + dy * w)) dy++;
+      expect(Math.min(dx,dy)).toBeGreaterThanOrEqual(3);
+      for (let y = 0; y < dy; y++)
+        for (let x = 0; x < dx; x++)
+          if (!pixels.delete(start + x + y*w)) throw Error("ragged bed");
+    }
+  });
 });

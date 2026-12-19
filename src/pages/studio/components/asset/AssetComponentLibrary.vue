@@ -15,8 +15,8 @@ import type {
 } from "@/api/tauri";
 import SpawnerLibraryPanel from "./PerformanceLibraryPanel.vue";
 import AssetDecalLibrary from "./AssetDecalLibrary.vue";
-import FSelect from "@/components/ui/FSelect.vue";
-import type { PropPattern } from "./propLayout";
+
+import type { LayoutSettings } from "./propLayout";
 import type { PlacePayload } from "./useWorkbenchAsset";
 
 /**
@@ -27,6 +27,8 @@ import type { PlacePayload } from "./useWorkbenchAsset";
  */
 const props = defineProps<{
   editEnabled: boolean;
+  layoutStatus?:string;
+  settings:LayoutSettings;
   /** 当前资产引用的模型条目（native 会话解析；draft 为空）。 */
   referencedModels: {
     packageId: number;
@@ -45,6 +47,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   place: [payload: PlacePayload];
+  arrange:[settings:LayoutSettings,catalog:PlacePayload[]];
   select: [unitId: string];
 }>();
 
@@ -257,24 +260,16 @@ function toggleCollapse(name: string) {
   collapsed.value = next;
 }
 
-const pattern = ref<PropPattern>("single");
-const patterns = ["single","rowX","rowY","scatter"] as const;
-const layoutSeed = ref(2076);
-const count = ref(8);
-const spacing = ref(5);
 const layoutKey = "studio.assetWorkbench.propLayout.";
-function beginPropDrag(event: PointerEvent, entry: CatalogEntry, pool: CatalogEntry[]) {
-  if (!props.editEnabled) return;
-  event.preventDefault();
-  const payload = propPayload(entry);
-  const category = entry.binCategory;
-  if (pattern.value !== "single" && (category === "trees" || category === "vehicles")) {
-    payload.layout = {
-      category, pattern: pattern.value, seed: layoutSeed.value, count: count.value, spacing: spacing.value,
-      variants: [{ ...payload }, ...pool.filter(e => e !== entry).map(propPayload)],
-    };
-  }
-  emit("place", payload);
+const form=ref({...props.settings});
+function arrange() {
+ if(!props.editEnabled||loading.value)return;
+ const {seed,density,trees,spacing}=form.value;
+ if(![seed,density,trees,spacing].every(Number.isFinite))return;
+ emit("arrange",{seed:seed>>>0,density,trees,spacing},binCatalog.value
+  .filter(b=>b.category==="trees"||b.category==="vehicles")
+  .map(b=>({kind:"prop",packageId:b.modelPackageId,packagePath:b.modelPackagePath,
+   tgi:b.model,resourceId:b.resourceId,bin:CENSUS_PROP_BINS[b.resourceId],name:b.name})));
 }
 
 function propPayload(entry: CatalogEntry): PlacePayload {
@@ -383,16 +378,18 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
 
       <div v-if="activeTab === 'props'" class="library-groups">
         <div class="prop-layout">
-          <label>{{ t(layoutKey + 'title') }}
-            <FSelect v-model="pattern" :options="patterns.map(value => ({ value, label: t(layoutKey + value) }))" />
+          <strong>{{ t(layoutKey+'title') }}</strong>
+          <button :disabled="!editEnabled || loading" type="button" @click="form.seed=(form.seed+1)>>>0;arrange()">{{ t(layoutKey+'next') }}</button>
+          <label>{{t(layoutKey+'density')}} · {{ form.density }}%
+            <input v-model.number="form.density" type="range" min="0" max="100" @input="arrange"/>
           </label>
-          <template v-if="pattern !== 'single'">
-            <label>{{ t(layoutKey + 'seed') }}<input v-model.number="layoutSeed" type="number" step="1" /></label>
-            <button type="button" @click="layoutSeed = (Number(layoutSeed) + 1) >>> 0">{{ t(layoutKey + 'next') }}</button>
-            <label>{{ t(layoutKey + 'count') }}<input v-model.number="count" type="number" min="1" max="64" /></label>
-            <label>{{ t(layoutKey + 'spacing') }}<input v-model.number="spacing" type="number" min="2" max="100" step="0.5" /></label>
-            <small>{{ t(layoutKey + 'hint') }}</small>
-          </template>
+          <label>{{t(layoutKey+'trees')}} · {{form.trees}}
+            <input v-model.number="form.trees" type="range" min="0" max="100" @input="arrange"/>
+          </label>
+          <label>{{t(layoutKey+'seed')}}<input v-model.number="form.seed" type="number" step="1" @input="arrange"/></label>
+          <label>{{t(layoutKey+'spacing')}} · {{form.spacing}} m<input v-model.number="form.spacing" type="range" min="2" max="20" step=".5" @input="arrange"/></label>
+          <button type="button" style="grid-column:1/-1" :disabled="!editEnabled || loading" @click="arrange">{{ t(layoutKey+'run') }}</button>
+          <small role="status">{{layoutStatus || t(layoutKey+'hint')}}</small>
         </div>
         <div v-for="group in propGroups" :key="group.name" class="library-group">
           <button
@@ -409,7 +406,7 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
               :key="`${entry.binResourceId}:${entry.packageId}:${entry.group}:${entry.instance}`"
               class="library-entry"
               :title="entry.name"
-              @pointerdown.stop.prevent="beginPropDrag($event, entry, group.entries)"
+              @pointerdown.stop.prevent="editEnabled && emit('place', propPayload(entry))"
             >
               <FIcon name="Box" :size="18" aria-label="" />
               <span>{{ entry.name }}</span>

@@ -1348,7 +1348,7 @@ const messages = {
         lotDraftHint: "外部导入模型：地块尺寸由模型包围盒推导，可手动调整。",
         lotNativeHint: "游戏包资产：地块尺寸来自 property 数据，只读。",
         lotEmpty: "加载资产后显示地块信息。",
-        lotLibraryTab: "Lot 库",
+        lotLibraryTab: "Lot 绘制素材",
         actionsBuildProject: "构建项目",
         actionsBuildProjectHint:
           "根据已保存的场景和行为配置构建项目。",
@@ -1456,11 +1456,12 @@ const messages = {
           "point-missing": "存在缺失的点引用",
           "tangent-missing": "存在缺失的切线",
         },
+        lotShelf: {title:"绘制素材库",save:"存入素材库",name:"素材名称",empty:"将绘制好的地面存为素材，点击缩略图可编辑副本。",open:"打开副本",failed:"地面素材操作失败：{error}"},
         propLayout: {
-          title: "车辆与树木布局", single: "单件放置", rowX: "沿 X 排列", rowY: "沿 Y 排列", scatter: "随机散布",
-          seed: "种子", next: "换个种子", count: "数量上限（1–64）", spacing: "间距（2–100 米）",
-          hint: "拖动树或车辆到空地中心，从筛选结果中混排。自动避开已有道具中心，建筑范围请手动留空。",
-          noSpace: "请检查地块尺寸、数量、种子和间距，或换个空地落点。",
+          title:"车辆与树木", seed:"种子",next:"换个种子",density:"车位填充",trees:"树木上限",spacing:"树间距",run:"生成并更新场景",
+          hint:"调参后自动更新本批道具。车辆随机填入已绘车位，树木仅种在绿地。",busy:"正在计算车位和绿地…",
+          result:"{stalls} 个车位 · 已放置 {cars} 辆车、{trees} 棵树。",noParking:"未识别到车位，不生成车辆。",
+          needLot:"请先绘制地面并应用到当前地块。",noCatalog:"未加载树木或车辆模型，请检查资源包。",failed:"布局失败：{error}",
         },
         binCategory: {
           trees: "树木 / 植被",
@@ -4441,7 +4442,7 @@ const messages = {
         lotDraftHint: "External model: lot size derives from the model bounds and can be adjusted.",
         lotNativeHint: "Game package asset: lot size comes from property data (read-only).",
         lotEmpty: "Lot info appears once an asset is loaded.",
-        lotLibraryTab: "Lot library",
+        lotLibraryTab: "Lot drawings",
         dependencySyncFailed:
           "Document saved, but package.json dependencies sync failed: {error}",
         overviewHint: "Read-only summary of the current configuration, including unsaved edits. Expand sections to review; switch to the corresponding tab to edit.",
@@ -4549,11 +4550,12 @@ const messages = {
           "point-missing": "A point reference is missing",
           "tangent-missing": "A tangent is missing",
         },
+        lotShelf: {title:"Drawing library",save:"Save a copy",name:"Drawing name",empty:"Save a finished ground here. Select a thumbnail to edit a copy.",open:"Open a copy",failed:"Drawing library error: {error}"},
         propLayout: {
-          title: "Vehicle and tree layout", single: "Single", rowX: "Row along X", rowY: "Row along Y", scatter: "Scatter",
-          seed: "Seed", next: "Next seed", count: "Limit (1–64)", spacing: "Spacing (2–100 m)",
-          hint: "Drag to the center of open ground to mix filtered trees or vehicles. Existing prop centers are avoided. Leave buildings clear.",
-          noSpace: "Check lot size, count, seed and spacing, or drop on open ground.",
+          title:"Cars and trees",seed:"Seed",next:"New seed",density:"Occupancy",trees:"Tree limit",spacing:"Spacing",run:"Generate and update scene",
+          hint:"Changes update this batch. Cars fill painted bays and trees use lawns.",busy:"Finding parking bays and lawns…",
+          result:"{stalls} bays · {cars} vehicles and {trees} trees placed.",noParking:" No parking bays found.",
+          needLot:"Draw and apply ground to this lot first.",noCatalog:"No tree or car models loaded. Check packages.",failed:"Layout failed: {error}",
         },
         binCategory: {
           trees: "Trees / vegetation",

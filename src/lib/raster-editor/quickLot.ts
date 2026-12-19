@@ -6,6 +6,7 @@ interface QuickInput {
   height: number;
   size: readonly [number, number];
   footprint: Uint8Array;
+  emptyLot?: boolean;
   facing: number;
   green: number;
   parking: number;
@@ -49,7 +50,7 @@ export function quickLot(o: QuickInput): QuickLayout | "slots" | "size" | null {
     H = Math.round(size[swap ? 0 : 1]);
   if (!(W > 0 && H > 0 && W <= 512 && H <= 512) || w < W * 0.67 || h < H * 0.67)
     return "size";
-  if (footprint.length !== width * height) return null;
+  if ((!o.emptyLot && !footprint.includes(1)) || footprint.length !== width * height) return null;
   const index = (x: number, y: number) =>
     facing === 90
       ? x * width + width - 1 - y
