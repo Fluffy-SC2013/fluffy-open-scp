@@ -50,3 +50,34 @@ it("requests only the supported prop library and never displays misc or arbitrar
     } finally { i18n.global.locale.value = initial; }
   } finally { wrapper.unmount(); }
 });
+
+it("keeps manual lamp dragging and separates placement from tuning", async () => {
+  vi.mocked(tauriApi.packages.listPropBinCatalog).mockResolvedValue([]);
+  const initial = i18n.global.locale.value;
+  i18n.global.locale.value = "zh-CN";
+  const view = mount(AssetComponentLibrary, {
+    props: { editEnabled:true, settings:{seed:2,density:50,trees:1,spacing:5}, propTreeIds:new Set<number>(),
+      templateOf:vi.fn(),referencedModels:[] },
+    global:{plugins:[i18n]},
+  });
+  try {
+    await view.findAll(".library-tab").at(-1)!.trigger("click");
+    expect(view.text()).toContain("自动布灯");
+    expect(view.text()).toContain("点光源");
+    const buttons = view.findAll(".light-actions button");
+    expect(buttons[1].attributes("disabled")).toBeDefined();
+    await buttons[0].trigger("click");
+    await view.findAll(".library-entry")[1].trigger("pointerdown");
+    expect(view.emitted("place")?.[0][0]).toMatchObject({kind:"light",lightType:"Spot"});
+    await view.setProps({selectedUnitId:"light:2",units:[{kind:"light",index:2} as import("@/api/tauri").LightUnit]});
+    await buttons[1].trigger("click");
+    await view.get(".light-actions > button").trigger("click");
+    expect(view.emitted("lights")).toEqual([["add"],["tune"],["selected"]]);
+    i18n.global.locale.value="en-US";
+    await flushPromises();
+    expect(view.text()).toContain("Tune selected light only");
+    expect(view.text()).toContain("Spotlights");
+    await view.setProps({lightsBusy:true});
+    expect(view.findAll(".light-actions button").every(b=>b.attributes("disabled")!==undefined)).toBe(true);
+  } finally {view.unmount();i18n.global.locale.value=initial}
+});

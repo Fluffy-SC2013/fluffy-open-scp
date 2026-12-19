@@ -331,3 +331,28 @@ it("loads cold placements once per model and ignores closed scene results", asyn
     wrapper.unmount();
   }
 });
+
+it("keeps manual lamps, applies lighting changes to the editable scene and supports undo",async()=>{
+  const header = new Uint32Array([0x4d544f4c, 9, 1, 0, 0, 0, 0]);
+  mock.command.mockResolvedValue({ base64: btoa(String.fromCharCode(...new Uint8Array(header.buffer))) });
+  const {asset,wrapper}=mountAsset();
+  try{
+    await asset.openDraftAsset("one.lotm");
+    asset.placeUnit({kind:"light",lightType:"Spot"},[1,2,5]);
+    const existing=asset.ui.value!.flatUnits[0];
+    if(existing.kind!=="light")throw Error("missing lamp");
+    const patch={outerRadius:4,innerRadius:1.2,diffuse:3.2,specular:1,length:6,cullDistance:"Max" as const};
+    asset.applyLightPlan({added:[{...existing,index:1,lightType:"Line",...patch}],changes:[]});
+    const rows=()=>asset.schemaDocument.value!.units as Record<string,unknown>[];
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toMatchObject({lightType:"Spot",outerRadius:6});
+    const original=rows()[0].transform;
+    asset.applyLightPlan({added:[],changes:[{index:0,patch}]});
+    expect(rows()[0]).toMatchObject({...patch,lightType:"Spot",transform:original});
+    expect(rows()[1]).toMatchObject({...patch,lightType:"Line"});
+    asset.ui.value!.edit.undo();
+    expect(rows()[0].outerRadius).toBe(6);
+    asset.ui.value!.edit.undo();
+    expect(rows()).toHaveLength(1);
+  } finally {wrapper.unmount()}
+});

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { childProject, type AnnexEdit } from "./annexProject";
+import { useLightLayout } from "./useLightLayout";
 import SceneIssues from "./SceneIssues.vue";
 import { sceneChecks, type SceneIssue } from "./sceneChecks";
 import { computed, inject, onMounted, onScopeDispose, shallowRef, provide, ref, watch } from "vue";
@@ -150,6 +151,7 @@ defineExpose({ saveVariantScene });
 
 // ---- 顶部工具条状态（与 PropertyEditor 渲染控制同口径）----
 const editEnabled = ref(true);
+const { run: runLights, busy: lightsBusy, status: lightStatus } = useLightLayout(asset, editEnabled);
 const tool = ref<"select" | "translate" | "rotate" | "scale">("select");
 // 渲染模式自由切换：进入编辑模式时默认落在"默认渲染"（白模+标记更利于
 // 摆放组件），用户随时可切"精细"看贴图效果——两种模式在编辑态都可用
@@ -1414,6 +1416,9 @@ ref="configForm"
                     :settings="propSettings"
                     :layout-status="propStatus()"
                     @arrange="scheduleProps"
+                    :lights-busy="lightsBusy"
+                    :light-status="lightStatus"
+                    @lights="runLights"
                     @place="placementPayload = $event"
                     @select="asset.selectUnit"
                   >

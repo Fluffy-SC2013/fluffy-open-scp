@@ -1456,6 +1456,15 @@ const messages = {
           "point-missing": "存在缺失的点引用",
           "tangent-missing": "存在缺失的切线",
         },
+        autoLight: {
+          title:"场景灯光 · {count} 盏", add:"自动布灯", tune:"调优全部灯光", selected:"只调优选中灯光", manual:"手动放置",
+          hint:"自动布灯只在雨棚、柱廊和立面凹槽补灯。调优会调整已有灯光的亮度、范围、高光和可见距离，保留灯型、颜色、位置和方向。",
+          model:"请先加载建筑模型。", lot:"请先设置地块尺寸。", empty:"场景中还没有灯光。", busy:"正在分析建筑和灯位…",
+          added:"新增 {spot} 盏射灯、{line} 盏线灯、{point} 盏点灯。切到夜间精细模式查看效果。",
+          none:"没有找到可安全补灯的空位。已有灯光保留，可继续手动放置。",
+          tuned:"已调优 {count} 盏灯。切到夜间精细模式查看效果。", same:"没有需要调整的灯光。",
+          stale:"分析期间场景发生了变化，请重试。", failed:"无法分析当前模型。请检查模型尺寸和网格，或手动放灯。",
+        },
         lotShelf: {title:"绘制素材库",save:"存入素材库",name:"素材名称",empty:"将绘制好的地面存为素材，点击缩略图可编辑副本。",open:"打开副本",failed:"地面素材操作失败：{error}"},
         propLayout: {
           title:"车辆与树木", seed:"种子",next:"换个种子",density:"车位填充",trees:"树木上限",spacing:"树间距",run:"生成并更新场景",
@@ -4549,6 +4558,15 @@ const messages = {
           "points-too-few": "Fewer than 2 valid points",
           "point-missing": "A point reference is missing",
           "tangent-missing": "A tangent is missing",
+        },
+        autoLight: {
+          title:"Scene lights · {count}", add:"Place lights", tune:"Tune all lights", selected:"Tune selected light only", manual:"Place manually",
+          hint:"Placement fills gaps under canopies, in colonnades and in recessed walls. Tuning adjusts brightness, reach, reflections and draw distance while keeping type, color, position and direction.",
+          model:"Load a building model first.",lot:"Set the lot dimensions first.",empty:"No lights in this scene.",busy:"Analyzing the building and lights…",
+          added:"Added {spot} spot, {line} line and {point} point lights. Preview at night in detailed mode.",
+          none:"No free locations passed the placement checks. Existing lights are unchanged. You can still place lights manually.",
+          tuned:"Tuned {count} lights. Preview at night in detailed mode.",same:"No lights need adjustment.",
+          stale:"The scene changed during analysis. Try again.",failed:"Could not analyze this model. Check its dimensions and mesh, or place lights manually.",
         },
         lotShelf: {title:"Drawing library",save:"Save a copy",name:"Drawing name",empty:"Save a finished ground here. Select a thumbnail to edit a copy.",open:"Open a copy",failed:"Drawing library error: {error}"},
         propLayout: {

@@ -1414,6 +1414,15 @@ export function useWorkbenchAsset(
   // Only regenerate untouched members of this session's own batch.
   const generated = new Map<string, string>();
   const signature = (unit: LotUnitDto) => JSON.stringify(unit);
+  function applyLightPlan(plan: import("./structureLights").LightPlan) {
+    const current = ui.value;
+    if (!current?.edit || !(plan.added.length || plan.changes.length)) return;
+    for (const light of plan.added) current.edit.addUnit(light);
+    for (const { index, patch } of plan.changes)
+      current.edit.setUnitFields("light:" + index, patch);
+    markWrite("lights");
+  }
+
   function arrangeProps(source: Awaited<ReturnType<typeof import("./placementMap").readPlacementMap>>,
       options: LayoutSettings, catalog: PlacePayload[]) {
     const current = ui.value;
@@ -2390,7 +2399,7 @@ export function useWorkbenchAsset(
       }
     },
     setImportedLotOffset: (offset: [number, number]) => { importedLotOffset.value = offset; },
-    placeUnit, arrangeProps, placementLot,
+    placeUnit, applyLightPlan, arrangeProps, placementLot,
     placeDecal,
     deleteUnit,
     selectUnit,

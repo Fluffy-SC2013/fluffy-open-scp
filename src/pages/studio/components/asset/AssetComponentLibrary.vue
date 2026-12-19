@@ -28,6 +28,8 @@ import type { PlacePayload } from "./useWorkbenchAsset";
 const props = defineProps<{
   editEnabled: boolean;
   layoutStatus?:string;
+  lightsBusy?: boolean;
+  lightStatus?: string;
   settings:LayoutSettings;
   /** 当前资产引用的模型条目（native 会话解析；draft 为空）。 */
   referencedModels: {
@@ -47,6 +49,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   place: [payload: PlacePayload];
+  lights: [task: import("./structureLights").LightTask | "selected"];
   arrange:[settings:LayoutSettings,catalog:PlacePayload[]];
   select: [unitId: string];
 }>();
@@ -243,14 +246,16 @@ const propGroups = computed<{ name: string; entries: CatalogEntry[] }[]>(() => {
   return groups;
 });
 
+const lightKey = "studio.assetWorkbench.autoLight.";
+const lightCount = computed(() => props.units?.filter(u => u.kind === "light").length ?? 0);
 const LIGHT_PRESETS: {
   lightType: "Point" | "Spot" | "Line";
   icon: string;
   label: string;
 }[] = [
-  { lightType: "Point", icon: "Lightbulb", label: "package.lightPoint" },
-  { lightType: "Spot", icon: "Flashlight", label: "package.lightSpot" },
-  { lightType: "Line", icon: "Minus", label: "package.lightLine" },
+  { lightType: "Point", icon: "Lightbulb", label: "package.unitCategory.lightPoint" },
+  { lightType: "Spot", icon: "Flashlight", label: "package.unitCategory.lightSpot" },
+  { lightType: "Line", icon: "Minus", label: "package.unitCategory.lightLine" },
 ];
 
 function toggleCollapse(name: string) {
@@ -419,6 +424,23 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
       </div>
 
       <div v-else-if="activeTab === 'lights'" class="library-groups">
+        <section class="light-actions" :aria-busy="lightsBusy">
+          <strong>{{ t(lightKey + "title", { count: lightCount }) }}</strong>
+          <div>
+            <button type="button" :disabled="lightsBusy" @click="emit('lights', 'add')">
+              {{ t(lightKey + "add") }}
+            </button>
+            <button type="button" :disabled="lightsBusy || !lightCount" @click="emit('lights', 'tune')">
+              {{ t(lightKey + "tune") }}
+            </button>
+          </div>
+          <button v-if="selectedUnitId?.startsWith('light:')" type="button" :disabled="lightsBusy" @click="emit('lights', 'selected')">
+            {{ t(lightKey + "selected") }}
+          </button>
+          <small>{{ t(lightKey + "hint") }}</small>
+          <output v-if="lightStatus" role="status">{{ lightStatus }}</output>
+          <strong>{{ t(lightKey + "manual") }}</strong>
+        </section>
         <div class="library-grid">
           <div
             v-for="preset in LIGHT_PRESETS"
@@ -502,6 +524,13 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
 </template>
 
 <style scoped>
+.light-actions { display:grid; gap:8px; padding:8px 0; font-size:var(--text-caption); }
+.light-actions div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.light-actions button { padding:8px 4px; border-radius:var(--radius-sm); background:var(--surface-elevated); color:inherit; border:1px solid var(--border); cursor:pointer; }
+.light-actions div button:first-child { background:var(--primary); color:var(--primary-foreground); }
+.light-actions button:disabled { opacity:.5; cursor:default; }
+.light-actions small { color:var(--muted-foreground); line-height:1.5; }
+.light-actions output { line-height:1.5; }
 .prop-layout {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
