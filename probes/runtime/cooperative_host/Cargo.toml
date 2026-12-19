@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "openscp-host-pilot"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[lib]
+name = "openscp_pilot"
+crate-type = ["staticlib","rlib"]
+
+[dependencies]
+openscp-sdk = { path = "../../../crates/openscp-sdk", default-features = false, features = ["launch","extensions"] }
+serde = { version="1", features=["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Security","Win32_Storage_FileSystem","Win32_System_Pipes","Win32_System_IO"] }
