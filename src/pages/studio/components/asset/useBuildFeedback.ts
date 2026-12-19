@@ -1,21 +1,29 @@
 import { describeBehaviorConflict } from "./behaviorBuildDiagnostics";
 import { unsupportedPanelItems } from "./panel-editor/panelBuildDiagnostic";
+import { assetGuidance, buildIssue, mapReadback, stageAction } from "@/lib/buildGuidance";
 import { buildQueueErrorKey } from "@/lib/buildQueueError";
 import { useI18n } from "vue-i18n";
 import { buildingFailure } from "./buildingFeedback";
 import { buildStageLabel } from "@/lib/buildStageLabel";
 
 export function useBuildFeedback() {
-  const { t, te, locale } = useI18n();
+  const { t, te } = useI18n();
   function buildError(message: string, phase?: string): string {
+    const readback = mapReadback(message, t);
+    if (readback) return readback;
     const building = buildingFailure(message, t);
     if (building) return building;
     if (message.includes("game_directory_required_to_build_runtime"))
       return t("distribution.runtimeSourceRequired");
     const key = message.match(
-      /\b(?:numericStudio\.errors|mapEditor|mapResources)\.[a-zA-Z0-9_]+\b/,
+      /\b(?:numericStudio\.errors|mapEditor|mapResources|rasterEditor|filterStudio\.errors)\.[a-zA-Z0-9_]+\b/,
     )?.[0];
     if (key && te(key)) return t(key);
+    if (message.includes("map.terrain.invalidBrush")) return t("mapEditor.invalidStroke");
+    if (message.includes("Missing water level")) return t("mapEditor.invalidSeaLevel");
+    if (message.includes("map.routes.invalidRoute")) return t("mapEditor.invalidRoute");
+    const issue = buildIssue(message);
+    if (issue) return t("buildStages." + issue);
     const found = buildQueueErrorKey(message);
     if (found && te(found)) return t(found);
     if (/\broad_frontage_donor_missing\b/.test(message))
@@ -38,13 +46,6 @@ export function useBuildFeedback() {
       /\bBEHAVIOR_LEAF_CONFLICT:\s*([\w-]+)\/([\w-]+)/,
     );
     if (pair) return describeBehaviorConflict(pair[1], pair[2], t);
-    const behaviorDiagnostic = message.match(
-      /\b(HOTEL_(?:ROOMS|WEALTH|ROAD_ACCESS|RESOURCE|BUNDLE|FIELD)|FUSION_(?:COMPOSITION|PARAMETER|EP1|MENU_REQUIRED|RESOURCE|BUNDLE|FIELD)|CONTROLNET_(?:COMPOSITION|PARAMETER|EP1|MENU_REQUIRED|RESOURCE|BUNDLE|FIELD)|BEHAVIOR_LEAF_(?:LIMIT|CONFLICT)|BEHAVIOR_COPAN_(?:BASE|SERVICES|RESIDENCE))\b/,
-    );
-    if (behaviorDiagnostic)
-      return t(
-        `studio.assetWorkbench.behaviorSheet.buildError.${behaviorDiagnostic[1]}`,
-      );
     const missingTowerLayout = message.match(
       /\bPANEL_TOWER_LAYOUT_MISSING:([\w-]+):([\w:]+)/,
     );
@@ -58,14 +59,6 @@ export function useBuildFeedback() {
     }
     if (/\bPANEL_TOWER_OPERATIONS_REQUIRE_COMPONENTS\b/.test(message))
       return t("panelEditor.towerOperationsRequireComponents");
-    const runtimeDiagnostic = message.match(
-      /\b(PANEL_RUNTIME_(?:PATCH_IDENTITY|COMPOSITION_CONFLICT|PATCH_DEPENDENCY|CONTRACT|CAPABILITY|SOURCE))\b/,
-    );
-    if (runtimeDiagnostic)
-      return t(`panelEditor.runtimeErrors.${runtimeDiagnostic[1]}`);
-    const containerPanelDiagnostic = message.match(
-      /\b(PANEL_CONTAINER_QUERY_UNSUPPORTED|PANEL_CONTAINER_BINDING|PANEL_CONTAINER_POWER_REQUIRED)\b/,
-    );
     const unsupportedItems = unsupportedPanelItems(message);
     if (unsupportedItems.length) {
       const items = unsupportedItems.map(({ view, id }) => {
@@ -82,54 +75,22 @@ export function useBuildFeedback() {
         items: items.join(t("panelEditor.controlSeparator")),
       });
     }
-    if (containerPanelDiagnostic)
-      return t(
-        `studio.assetWorkbench.behaviorSheet.buildError.${containerPanelDiagnostic[1]}`,
-      );
-    const vehicleDiagnostic = message.match(
-      /\bVEHICLE_PATH_(RECEIVER|BINDING)\b/,
-    );
-    if (vehicleDiagnostic) {
-      return t(
-        `studio.assetWorkbench.behaviorSheet.buildError.VEHICLE_PATH_${vehicleDiagnostic[1]}`,
-      );
+    for (const [code] of message.matchAll(/\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b/g)) {
+      const key = code.startsWith("DECAL_")
+        ? "studio.assetWorkbench.decalBuildError." + code.slice(6)
+        : "studio.assetWorkbench.behaviorSheet.buildError." + code.replace(/^TOURISM_/, "");
+      if (te(key)) return t(key);
+      if (code.startsWith("PANEL_RUNTIME_") && te("panelEditor.runtimeErrors." + code))
+        return t("panelEditor.runtimeErrors." + code);
+      const guide = assetGuidance(code);
+      if (guide) return t("buildStages." + guide);
     }
-    const decalDiagnostic = message.match(
-      /\bDECAL_(CATEGORY|FIELD|READBACK|SOURCE)\b(?:: ([^\r\n]+))?/,
-    );
-    if (decalDiagnostic) {
-      const [, code, detail] = decalDiagnostic;
-      const label = t(`studio.assetWorkbench.decalBuildError.${code}`);
-      return detail && !locale.value.startsWith("zh")
-        ? `${label} (${detail})`
-        : label;
-    }
-    const templateDiagnostic = message.match(
-      /\b(BEHAVIOR_TEMPLATE_(?:PROFILE|PARAMETER|RESOURCE|BUNDLE|FIELD)|RESIDENCE_(?:PATH|FILL_BUNDLE|FILL_INTAKE|GROUND_(?:PROFILE|CAPACITY|VACANT|BUNDLE|ALTERNATE))|OFFICE_(?:PARAMETER|CONFLICT|RESOURCE|FIELD|BUNDLE|LABOR)|COMMERCIAL_(?:PARAMETER|CONFLICT|RESOURCE|FIELD|BUNDLE|ROAD_ACCESS))\b(?:: ([^\r\n]+))?/,
-    );
-    if (templateDiagnostic) {
-      const [, code, detail] = templateDiagnostic;
-      const label = t(`studio.assetWorkbench.behaviorSheet.buildError.${code}`);
-      return detail && !locale.value.startsWith("zh")
-        ? `${label} (${detail})`
-        : label;
-    }
-    const diagnostic = message.match(
-      /\bTOURISM_(PROFILE|PARAMETER|QUOTA|MENU|RESOURCE|BUNDLE|ROAD_ACCESS)\b(?:: ([^\r\n]+))?/,
-    );
-    if (!diagnostic) {
-      const phaseId = phase ?? message.match(/^\[([^\]]+)\]/)?.[1];
-      if (phaseId)
-        return t("buildStages.stageFailed", {
-          stage: buildStageLabel(phaseId, t),
-        });
-      return t("buildStages.failed");
-    }
-    const [, code, detail] = diagnostic;
-    const label = t(`studio.assetWorkbench.behaviorSheet.buildError.${code}`);
-    return detail && !locale.value.startsWith("zh")
-      ? `${label} (${detail})`
-      : label;
+    const phaseId = phase ?? message.match(/^\[([\w:-]+)\]/)?.[1];
+    if (!phaseId) return t("buildStages.failed");
+    return t("buildStages.stageFailed", {
+      stage: buildStageLabel(phaseId, t),
+      action: t("buildStages." + stageAction(phaseId)),
+    });
   }
 
   return { buildError };

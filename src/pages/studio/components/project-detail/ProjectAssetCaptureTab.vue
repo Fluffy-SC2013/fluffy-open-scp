@@ -59,16 +59,22 @@ const processOptions = computed(() =>
 );
 const running = computed(() => Boolean(status.value?.running));
 const buildFailure = shallowRef("");
+const failedPhase = shallowRef("");
 const buildLogUnavailable = shallowRef(false);
 watch(() => props.projectRoot, (root, _, onCleanup) => {
   let active = true;
   onCleanup(() => { active = false; });
   buildFailure.value = "";
+  failedPhase.value = "";
   buildLogUnavailable.value = false;
   if (!root) return;
   void tauriApi.buildQueue.list(root).then(jobs => {
     const latest = jobs.at(-1);
-    if (active && latest?.status === "failed") buildFailure.value = latest.error ?? "";
+    if (active && latest?.status === "failed") {
+      buildFailure.value = latest.error ?? "";
+      failedPhase.value = latest.events?.find(event => event.kind.type === "failed")?.stage
+        ?? buildFailure.value.match(/^\[([\w:-]+)\]/)?.[1] ?? "";
+    }
   }, () => {
     if (active) buildLogUnavailable.value = true;
   });
@@ -104,8 +110,8 @@ const summary = computed(() => {
   <section class="capture-panel" :aria-label="t('assetCapture.title')">
     <p v-if="buildFailure" class="capture-error">
       {{ t("assetCapture.buildFailure") }}
-      {{ buildStageLabel(buildFailure.match(/^\[([^\]]+)\]/)?.[1] ?? "project-preflight", t) }}
-      {{ buildError(buildFailure) }}
+      <span v-if="failedPhase">{{ buildStageLabel(failedPhase, t) }}</span>
+      {{ buildError(buildFailure, failedPhase || undefined) }}
     </p>
     <details v-if="buildFailure">
       <summary>{{ t("assetCapture.rawBuildError") }}</summary>

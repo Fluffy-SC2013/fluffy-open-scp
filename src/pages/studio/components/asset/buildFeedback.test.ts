@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { defineComponent, h, nextTick } from "vue";
@@ -21,7 +23,19 @@ const cases = [
   ["filter::package", "filter_source_changed"],
   ["numeric::package", "numericStudio.errors.sourceChanged"],
   ["road::compile", "road_menu_category_missing"],
+  ["map::saved_project", "map.routes.zeroLength: route-0"],
   ["map::saved_project", "mapEditor.cityOverlap"],
+  ["map::saved_project", "mapEditor.invalidSeaLevel"],
+  ["map::saved_project", "map_registry: Map package registry differs"],
+  ["map::saved_project", "Authored city fields do not match the requested grid"],
+  ["map::saved_project", "Unexpected ED tile size for ResourceId"],
+  ["map::saved_project", "Generated bootstrap failed readback [city/size] layer=12345678 expected=256 actual=128"],
+  ["map::saved_project", "City bootstrap uid=1026: Multi-city bootstrap readback mismatch [units] expected=2 actual=1"],
+  ["road::compile", "road_bridge_filter_invalid"],
+  ["distribution::clean", "os error 32"],
+  ["distribution::package", "os error 112"],
+  ["project-preflight", "cycle: Dependencies contain a cycle or missing node"],
+  ["insert-textures", "unexpected diagnostic"],
   ["map::saved_project", "mapEditor.routeKindUnverified"],
   ["map_resources::preflight", "Save a resource edit before building"],
   ["map_resources::patch", "Invalid city wind arrow"],
@@ -93,6 +107,67 @@ it("changes the build hint, button and tooltip with project kind and language", 
     );
     i18n.global.locale.value = "zh-CN";
     await nextTick();
+  }
+  view.unmount();
+});
+
+it("explains historical map failures without guessing and identifies the new failing field", async () => {
+  i18n.global.locale.value = "zh-CN";
+  const host = defineComponent({
+    setup() {
+      const { buildError } = useBuildFeedback();
+      return () => h("div", [
+        h("p", buildError("Generated bootstrap failed readback")),
+        h("p", buildError("Generated bootstrap failed readback [city/size] layer=1D52BE3E expected=256 actual=128")),
+        h("p", buildError("City bootstrap uid=1026: Multi-city bootstrap readback mismatch [units] expected=2 actual=1")),
+        h("p", buildError("road_bridge_filter_missing")),
+      ]);
+    },
+  });
+  const view = mount(host, { global: { plugins: [i18n] } });
+  expect(view.findAll("p")[0].text()).toContain("未注明");
+  expect(view.findAll("p")[1].text()).toMatch(/城市.*1D52BE3E.*256.*128/);
+  expect(view.findAll("p")[2].text()).toMatch(/1026.*2.*1/);
+  expect(view.findAll("p")[3].text()).toContain("桥梁");
+  i18n.global.locale.value = "en-US";
+  await nextTick();
+  expect(view.text()).not.toMatch(/[一-龥]|buildStages\.|Generated bootstrap/);
+  expect(view.findAll("p")[1].text()).toMatch(/1D52BE3E.*256.*128/);
+  view.unmount();
+});
+
+it("resolves backend asset, map, tuning, camera, filter and road error codes in both locales", () => {
+  const codes = new Set<string>();
+  for (const root of ["src-tauri/src", "crates/sc-map/src"]) {
+    for (const file of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".rs")) continue;
+      const source = readFileSync(join(root, file), "utf8");
+      if (file.includes("asset_build_m1") && !file.includes("test")) {
+        for (const match of source.matchAll(/"((?:BEHAVIOR|CASINO|COMMERCIAL|CONTAINER|CONTROLNET|DECAL|FUSION|HOTEL|MEGA_TOWER|OFFICE|PANEL|RESIDENCE|TOURISM|VEHICLE_PATH)_[A-Z_]+)(?::|")/g)) {
+          codes.add(match[1]);
+        }
+      }
+      for (const match of source.matchAll(/"((?:mapEditor\.|map\.\w+\.|numericStudio\.errors\.|camera_|filter_|road_)\w+)"/g)) {
+        codes.add(match[1]);
+      }
+    }
+  }
+  expect(codes.size).toBeGreaterThan(300);
+  const view = mount(defineComponent({
+    setup() {
+      const { buildError } = useBuildFeedback();
+      return { buildError };
+    },
+    render: () => null,
+  }), { global: { plugins: [i18n] } });
+  for (const locale of ["zh-CN", "en-US"] as const) {
+    i18n.global.locale.value = locale;
+    for (const code of codes) {
+      const text = view.vm.buildError(code);
+      expect(text, code).not.toBe(i18n.global.t("buildStages.failed"));
+      expect(text, code).not.toContain(code);
+      expect(/[一-龥]/.test(text), code).toBe(locale === "zh-CN");
+    }
   }
   view.unmount();
 });

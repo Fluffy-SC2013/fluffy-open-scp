@@ -232,12 +232,12 @@ function duration(job: BuildJobDto): string {
 
 function formatDuration(milliseconds: number | null): string {
   if (milliseconds === null) return "—";
-  if (milliseconds < 1000) return `${milliseconds}ms`;
-  if (milliseconds < 60_000) return `${(milliseconds / 1000).toFixed(2)}s`;
+  if (milliseconds < 1000) return t("buildStages.elapsedMs", { value: milliseconds });
+  if (milliseconds < 60_000) return t("buildStages.elapsedSec", { value: (milliseconds / 1000).toFixed(2) });
   const totalSeconds = Math.floor(milliseconds / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  return `${minutes}m ${seconds}s`;
+  return t("buildStages.elapsedMin", { minutes, seconds });
 }
 
 function select(job: BuildJobDto) {
@@ -414,7 +414,7 @@ async function enqueueProject() {
                 <span class="status-pill" :data-status="job.status">{{
                   statusLabel(job.status)
                 }}</span>
-                <span>{{ new Date(job.submittedAtMs).toLocaleString() }}</span>
+                <span>{{ new Date(job.submittedAtMs).toLocaleString(locale) }}</span>
               </span>
             </span>
             <span class="run-duration">{{ duration(job) }}</span>
@@ -461,7 +461,7 @@ async function enqueueProject() {
             </details>
             <p v-if="!job.error && job.result" class="stage-result">
               {{ t("studio.assetWorkbench.actionsResources") }}:
-              {{ job.result.resourceCount }} · sha256
+              {{ job.result.resourceCount }} · SHA-256
               {{ String(job.result.sha256 ?? "").slice(0, 12) }}…
               <template v-if="String(job.result.scope ?? '').startsWith('map_resources')">
                 <br />{{ t("mapResources.output") }} <code class="break-all">{{ job.result.path }}</code>

@@ -18,6 +18,7 @@ export interface BuildNotice {
   status?: BuildJobStatus;
   totalStages?: number;
   completedStages?: string[];
+  failedStage?: string;
   read: boolean;
 }
 
@@ -112,6 +113,7 @@ export const useBuildActivityStore = defineStore("buildActivity", () => {
       jobId: payload.jobId,
       status,
       totalStages: payload.totalStages ?? current?.totalStages,
+      failedStage: event?.kind.type === "failed" ? event.stage : current?.failedStage,
       completedStages: event?.kind.type === "finished" && !completedStages.includes(event.stage)
         ? [...completedStages, event.stage]
         : completedStages,

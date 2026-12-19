@@ -56,7 +56,7 @@ function formatTime(ms: number): string {
             :value="item.totalStages ? item.completedStages?.length ?? 0 : undefined"
           />
           <small v-if="item.detail" class="notification-detail">{{
-            item.tone === "error" ? buildError(item.detail) : item.detail
+            item.tone === "error" ? buildError(item.detail, item.failedStage) : item.detail
           }}</small>
           <details v-if="item.detail && item.tone === 'error'">
             <summary>{{ t("buildStages.raw") }}</summary>

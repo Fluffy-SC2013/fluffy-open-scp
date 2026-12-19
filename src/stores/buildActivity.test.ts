@@ -80,6 +80,23 @@ describe("buildActivity store", () => {
     }
   });
 
+  it("keeps the failed phase when the final notification only carries the raw error", async () => {
+    const store = useBuildActivityStore();
+    await store.startListening();
+    const publish = bus.listener!;
+    publish({ jobId: "map", event: {
+      stage: "map::saved_project", kind: { type: "failed" }, timestampMs: 1, durationMs: 1, detail: null,
+    } });
+    publish({ jobId: "map", status: "failed", error: "unknown backend failure" });
+    const panel = mount(NotificationsPanel, { global: { plugins: [getActivePinia()!, i18n] } });
+    expect(panel.get(".notification-detail").text()).toContain("高速公路");
+    expect(panel.get("details").text()).toContain("unknown backend failure");
+    i18n.global.locale.value = "en-US";
+    await nextTick();
+    expect(panel.get(".notification-detail").text()).toContain("highway");
+    panel.unmount();
+  });
+
   it("does not restore cleared running jobs when their final event arrives", async () => {
     const store = useBuildActivityStore();
     await store.startListening();

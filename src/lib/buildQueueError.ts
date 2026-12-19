@@ -1,5 +1,5 @@
 export function buildQueueErrorKey(error: string): string | undefined {
-  const filterCode = error.match(/filter_[a-z_]+/)?.[0];
+  const filterCode = error.match(/\bfilter_[a-z_]+\b/)?.[0];
   if (filterCode) return `filterStudio.errors.${filterCode}`;
   if (/camera_project_save_required/.test(error))
     return "studio.camera.saveRequired";
@@ -65,7 +65,7 @@ export function buildQueueErrorKey(error: string): string | undefined {
     [/road_bridge_/, "buildStages.roadBridge"],
     [/road_streetlight/, "buildStages.roadLights"],
     [
-      /road_(sources_|assets_|component_|lane_|graphics_|simulation_|game_package_|tree_|tram_|draft_(?:lane|junction|component|ribbon))/,
+      /road_(sources_|assets_|donor_text_|empty_component_|component_|lane_|graphics_|simulation_|game_package_|tree_|tram_|draft_(?:lane|junction|component|ribbon))/,
       "buildStages.roadSources",
     ],
     [

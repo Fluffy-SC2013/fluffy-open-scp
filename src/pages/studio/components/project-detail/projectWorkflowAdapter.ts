@@ -22,7 +22,7 @@ export const projectWorkflowAdapter: ProjectWorkflowPort = {
   async readBuild(projectRoot) {
     const jobs = await tauriApi.buildQueue.list(projectRoot);
     const latest = [...jobs].sort((a, b) => b.submittedAtMs - a.submittedAtMs)[0];
-    return latest ? { status: latest.status, error: latest.error } : null;
+    return latest ? { status: latest.status, error: latest.error, phase: latest.events?.find(e => e.kind.type === "failed")?.stage } : null;
   },
   async readDistribution(projectRoot) {
     const state = await distributionApi.status(projectRoot);

@@ -9,10 +9,12 @@ export function buildingFailure(message: string, t: Translate) {
 }
 
 export function buildingNotice(message: string, t: Translate, locale: string) {
-  if (!locale.startsWith("zh") || !/[a-z]{3}/i.test(message)) return message;
+
   const key = [
     ["loop Labor:", "labor"], ["labor loop:", "category"],
     ["family=generic", "generic"], ["behavior templates:", "templates"],
   ].find(([prefix]) => message.startsWith(prefix))?.[1];
-  return t("buildStages." + (key ?? "diagnostic"));
+  if (key) return t("buildStages." + key);
+  const foreign = locale.startsWith("zh") ? /[a-z]{3}/i : /[一-龥]/;
+  return foreign.test(message) ? t("buildStages.diagnostic") : message;
 }
