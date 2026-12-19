@@ -143,35 +143,40 @@ pub(crate) fn parse_hierarchy(payload: &[u8], base: u64) -> Result<Hierarchy> {
         return Err(Error::UnexpectedValue {
             check: "HI010",
             expected: p1 as u64,
-            actual: (base as usize + r.pos()) as u64,
+            actual: base.saturating_add(r.pos() as u64),
         });
     }
-    if p2 != p1 + count * 4 {
+    // u64 运算：`p1 + count * 4` / `p1 + count * 8` 在 u32 上可能溢出
+    let expected_p2 = u64::from(p1) + u64::from(count) * 4;
+    if u64::from(p2) != expected_p2 {
         return Err(Error::UnexpectedValue {
             check: "HI011",
-            expected: (p1 + count * 4) as u64,
+            expected: expected_p2,
             actual: p2 as u64,
         });
     }
-    if p3 != p1 + count * 8 {
+    let expected_p3 = u64::from(p1) + u64::from(count) * 8;
+    if u64::from(p3) != expected_p3 {
         return Err(Error::UnexpectedValue {
             check: "HI012",
-            expected: (p1 + count * 8) as u64,
+            expected: expected_p3,
             actual: p3 as u64,
         });
     }
 
-    let mut names = Vec::with_capacity(count as usize);
+    // 每个关节在 payload 中至少占 4 字节：容量按 payload 封顶，不按文件计数预分配
+    let capacity = (count as usize).min(payload.len() / 4);
+    let mut names = Vec::with_capacity(capacity);
     r.seek(p1_rel)?;
     for _ in 0..count {
         names.push(r.u32("HI_name")?);
     }
-    let mut flags = Vec::with_capacity(count as usize);
+    let mut flags = Vec::with_capacity(capacity);
     r.seek(rel(p2)?)?;
     for _ in 0..count {
         flags.push(r.u32("HI_flags")?);
     }
-    let mut joints = Vec::with_capacity(count as usize);
+    let mut joints = Vec::with_capacity(capacity);
     r.seek(rel(p3)?)?;
     for i in 0..count {
         let parent = r.i32("HI_parent")?;
@@ -208,14 +213,14 @@ pub(crate) fn parse_matrices<const N: usize>(payload: &[u8], base: u64) -> Resul
         return Err(Error::UnexpectedValue {
             check: "MS000",
             expected: p1 as u64,
-            actual: (base as usize + r.pos()) as u64,
+            actual: base.saturating_add(r.pos() as u64),
         });
     }
     // C# 数量护栏（MS-count）：count > size/Tsize + 1 视为垃圾数据
     if count as usize > payload.len() / (N * 4) + 1 {
         return Err(Error::InsufficientPayload {
             check: "MS-count",
-            needed: count as usize * N * 4,
+            needed: (count as usize).saturating_mul(N * 4),
             actual: payload.len(),
         });
     }

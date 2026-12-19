@@ -76,15 +76,32 @@ impl<'a> Reader<'a> {
         Reader { d, o: 0 }
     }
     fn need(&self, n: usize) -> Result<(), ErzError> {
-        if self.o + n > self.d.len() {
-            Err(ErzError::TooShort {
-                needed: self.o + n,
+        match self.o.checked_add(n) {
+            Some(end) if end <= self.d.len() => Ok(()),
+            _ => Err(ErzError::TooShort {
+                needed: self.o.saturating_add(n),
+                at: self.o,
+                have: self.d.len(),
+            }),
+        }
+    }
+    /// `count` 个定长条目的总字节数（checked：32 位 usize 上
+    /// `u32::MAX * 104` 会回绕成小值并绕过长度检查）。
+    fn items_len(&self, count: u32, item_size: usize) -> Result<usize, ErzError> {
+        usize::try_from(count)
+            .ok()
+            .and_then(|count| count.checked_mul(item_size))
+            .ok_or(ErzError::TooShort {
+                needed: usize::MAX,
                 at: self.o,
                 have: self.d.len(),
             })
-        } else {
-            Ok(())
-        }
+    }
+    fn need_items(&self, count: u32, item_size: usize) -> Result<(), ErzError> {
+        self.need(self.items_len(count, item_size)?)
+    }
+    fn skip_items(&mut self, count: u32, item_size: usize) -> Result<(), ErzError> {
+        self.skip(self.items_len(count, item_size)?)
     }
     fn u32(&mut self) -> Result<u32, ErzError> {
         self.need(4)?;
@@ -262,7 +279,7 @@ fn parse_rule_record(r: &mut Reader, spec: &LayoutSpec) -> Result<ErzRuleRecord,
         raw.push(r.u32()?);
     }
     let t = raw[spec.t];
-    r.need(t as usize * 12)?;
+    r.need_items(t, 12)?;
     let mut transports = Vec::with_capacity(t as usize);
     for _ in 0..t {
         let op = r.u32()?;
@@ -295,12 +312,12 @@ fn parse_sections(s: &mut ErzSummary, r: &mut Reader) -> Result<(), ErzError> {
     // 段 A：mapRules，tag=mapRulesVersion(5)，定长 72B/条（主库实证）
     let _tag = r.u32()?;
     let n_a = r.u32()?;
-    r.skip(n_a as usize * 18 * 4)?;
+    r.skip_items(n_a, 18 * 4)?;
     s.rec_a_count = n_a;
     // 段 B：binsetRules/globalRules，tag=8，定长 104B/条（主库实证）
     let _tag = r.u32()?;
     let n_b = r.u32()?;
-    r.skip(n_b as usize * (10 * 4 + 4 * 8 + 8 * 4))?;
+    r.skip_items(n_b, 10 * 4 + 4 * 8 + 8 * 4)?;
     s.rec_b_count = n_b;
     // 段 C：zoneRules，tag=2，变长记录
     let _tag = r.u32()?;
@@ -308,11 +325,11 @@ fn parse_sections(s: &mut ErzSummary, r: &mut Reader) -> Result<(), ErzError> {
     for _ in 0..n_c {
         r.skip(3 * 4 + 1 + 2 * 4)?;
         let n1 = r.u32()?;
-        r.skip(n1 as usize * 12)?;
+        r.skip_items(n1, 12)?;
         let n2 = r.u32()?;
-        r.skip(n2 as usize * 12)?;
+        r.skip_items(n2, 12)?;
         let n3 = r.u32()?;
-        r.skip(n3 as usize * 8)?;
+        r.skip_items(n3, 8)?;
     }
     s.rec_c_count = n_c;
     // 常量表：语义未定名（key 严格升序、非规则名 FNV-1）。
@@ -332,7 +349,7 @@ fn parse_sections(s: &mut ErzSummary, r: &mut Reader) -> Result<(), ErzError> {
     for _ in 0..d_outer {
         let inner = r.u32()?;
         d_entries = d_entries.saturating_add(inner);
-        r.skip(inner as usize * 20)?;
+        r.skip_items(inner, 20)?;
     }
     s.d_entries = d_entries;
     let e_outer = r.u32()?;
@@ -341,7 +358,7 @@ fn parse_sections(s: &mut ErzSummary, r: &mut Reader) -> Result<(), ErzError> {
     for _ in 0..e_outer {
         let inner = r.u32()?;
         e_entries = e_entries.saturating_add(inner);
-        r.skip(inner as usize * 20)?;
+        r.skip_items(inner, 20)?;
     }
     s.e_entries = e_entries;
     // 尾部池
@@ -528,6 +545,68 @@ mod tests {
         assert_eq!(rec.fail_chain, 0x9ABC_DEF0);
         assert_eq!(rec.transport_count, 1);
         assert_eq!(rec.transports[0], (11, 1.0, 2.0));
+    }
+
+    /// 最小 layout 14 头（0 规则）+ 段 A 空，后接段 B 的 tag 与计数。
+    fn sections_prefix_with_n_b(n_b: u32) -> Vec<u8> {
+        let mut d = Vec::new();
+        for v in [5u32, 2, 14] {
+            d.extend_from_slice(&v.to_be_bytes());
+        }
+        d.push(0);
+        for v in [0u32, 5, 0, 8, n_b] {
+            d.extend_from_slice(&v.to_be_bytes());
+        }
+        d
+    }
+
+    #[test]
+    fn huge_section_b_count_is_rejected_without_panicking() {
+        // n_b = u32::MAX：32 位 usize 上 `n_b * 104` 溢出
+        let d = sections_prefix_with_n_b(u32::MAX);
+        assert!(matches!(parse_summary(&d), Err(ErzError::TooShort { .. })));
+        // 41_297_763 × 104 = 2^32 + 56：32 位上旧代码回绕为 56，56 字节尾巴
+        // 即可通过长度检查并误读后续段
+        let mut d = sections_prefix_with_n_b(41_297_763);
+        d.extend_from_slice(&[0u8; 56]);
+        assert!(matches!(parse_summary(&d), Err(ErzError::TooShort { .. })));
+    }
+
+    #[test]
+    fn huge_transport_count_is_rejected_without_allocating() {
+        // T = 0x1555_5556：×12 = 2^32 + 8，32 位上旧代码回绕为 8 后按 T
+        // 预分配 transports（~4 亿条）
+        for t in [0x1555_5556u32, u32::MAX] {
+            let mut d = Vec::new();
+            let w = |v: u32, d: &mut Vec<u8>| d.extend_from_slice(&v.to_be_bytes());
+            w(5, &mut d);
+            w(2, &mut d);
+            w(14, &mut d);
+            d.push(0);
+            w(1, &mut d);
+            for i in 0..36u32 {
+                w(if i == 33 { t } else { 0 }, &mut d);
+            }
+            d.extend_from_slice(&[0u8; 8]);
+            assert!(
+                matches!(parse_summary(&d), Err(ErzError::TooShort { .. })),
+                "T = {t:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn need_does_not_overflow_offset_plus_len() {
+        let data = [0u8; 8];
+        let r = Reader { d: &data, o: 4 };
+        match r.need(usize::MAX) {
+            Err(ErzError::TooShort { needed, at, have }) => {
+                assert_eq!((needed, at, have), (usize::MAX, 4, 8));
+            }
+            other => panic!("expected TooShort, got {other:?}"),
+        }
+        assert!(r.need(4).is_ok());
+        assert!(r.need(5).is_err());
     }
 
     /// 破解的规则名哈希：FNV-1(lowercase)，真实 AEB 锚点（Rosetta 对齐

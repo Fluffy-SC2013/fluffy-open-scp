@@ -27,6 +27,7 @@
 //! let bytes = file.payload(&data, mesh.number).unwrap();
 //! ```
 
+mod alloc;
 pub mod anim;
 mod error;
 mod header;

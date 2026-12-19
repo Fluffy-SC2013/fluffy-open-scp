@@ -16,6 +16,11 @@ impl<'a> Reader<'a> {
         self.pos
     }
 
+    /// 剩余可读字节数；用于按输入实际长度封顶预分配容量。
+    pub fn remaining(&self) -> usize {
+        self.data.len().saturating_sub(self.pos)
+    }
+
     pub fn seek(&mut self, pos: usize) -> Result<()> {
         if pos > self.data.len() {
             return Err(Error::Truncated {

@@ -19,8 +19,7 @@ pub(super) fn decompress(raw: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn word(bytes: &[u8], offset: usize) -> Result<u32, String> {
-    let value = bytes
-        .get(offset..offset + 4)
+    let value = offset.checked_add(4).and_then(|end| bytes.get(offset..end))
         .ok_or("Truncated Cape Trinity bootstrap")?;
     Ok(u32::from_be_bytes(value.try_into().unwrap()))
 }
@@ -162,9 +161,15 @@ pub(super) fn encode(
     {
         return Err("Unexpected Cape Trinity bootstrap format or highway entry".into());
     }
-    let environment_at = 16 + 8 * word(source, 12)? as usize;
+    let environment_at = (word(source, 12)? as usize)
+        .checked_mul(8)
+        .and_then(|n| n.checked_add(16))
+        .ok_or("Invalid Cape Trinity bootstrap add-on count")?;
     let mut payload = source[..records.start].to_vec();
-    payload[environment_at..environment_at + 4].copy_from_slice(&state.environment.to_be_bytes());
+    payload.get_mut(environment_at..)
+        .and_then(|tail| tail.get_mut(..4))
+        .ok_or("Truncated Cape Trinity bootstrap")?
+        .copy_from_slice(&state.environment.to_be_bytes());
     // Write fresh tick and UID counter. The intervening skill definitions stay native.
     payload[records.start - 12..records.start - 4].copy_from_slice(&[0; 8]);
     append(&mut payload, [state.maps.len() as u32, 4]);

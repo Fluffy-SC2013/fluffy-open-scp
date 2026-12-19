@@ -349,21 +349,33 @@ fn read_words(bytes: &[u8], offset: usize, count: usize) -> Option<[u32; 6]> {
 
 fn find_10007(bytes: &[u8]) -> Option<usize> {
     let mut off = 0x98usize;
-    while off + 4 <= bytes.len() {
-        let id = u32::from_le_bytes(bytes[off..off + 4].try_into().ok()?);
+    while let Some(word) = off.checked_add(4).and_then(|end| bytes.get(off..end)) {
+        let id = u32::from_le_bytes(word.try_into().ok()?);
         if id == 0x10007 {
             return Some(off);
         }
-        off += match id {
+        // 计数来自文件：checked 防 32 位 usize 上 `4 * count` 回绕
+        let step = match id {
             0x10004 => 28,
             0x10005 => {
-                12 + 4 * u32::from_le_bytes(bytes.get(off + 4..off + 8)?.try_into().ok()?) as usize
+                let count_at = off.checked_add(4)?;
+                let count = u32::from_le_bytes(
+                    bytes
+                        .get(count_at..count_at.checked_add(4)?)?
+                        .try_into()
+                        .ok()?,
+                );
+                usize::try_from(count)
+                    .ok()?
+                    .checked_mul(4)?
+                    .checked_add(12)?
             }
             0x10006 => 36,
             0x10007 => 28,
             0x10008 => 12,
             _ => return None,
         };
+        off = off.checked_add(step)?;
     }
     None
 }
@@ -541,5 +553,31 @@ mod tests {
         let file = crate::Rw4File::parse(&bytes).unwrap();
         let blob = file.sections_of_type(SectionType::BLOB).next().unwrap();
         assert_eq!(file.payload(&bytes, blob.number).unwrap(), &[1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn find_10007_rejects_oversized_record_counts() {
+        // 0x10005 记录的计数取 u32::MAX：`4 * count` 在 32 位 usize 上回绕，
+        // 旧代码会把游标拉回文件内继续误读。
+        let mut bytes = vec![0u8; 0x98];
+        bytes.extend(0x10005u32.to_le_bytes());
+        bytes.extend(u32::MAX.to_le_bytes());
+        bytes.extend([0u8; 4]);
+        bytes.extend(0x10007u32.to_le_bytes());
+        assert_eq!(find_10007(&bytes), None);
+        // 0x40000000 × 4 + 12 在 32 位上回绕为 12，正好落到 0x10007 上
+        let mut wrapping = vec![0u8; 0x98];
+        wrapping.extend(0x10005u32.to_le_bytes());
+        wrapping.extend(0x4000_0000u32.to_le_bytes());
+        wrapping.extend([0u8; 4]);
+        wrapping.extend(0x10007u32.to_le_bytes());
+        assert_eq!(find_10007(&wrapping), None);
+        // 合法计数仍能定位
+        let mut valid = vec![0u8; 0x98];
+        valid.extend(0x10005u32.to_le_bytes());
+        valid.extend(1u32.to_le_bytes());
+        valid.extend([0u8; 8]);
+        valid.extend(0x10007u32.to_le_bytes());
+        assert_eq!(find_10007(&valid), Some(0x98 + 16));
     }
 }
