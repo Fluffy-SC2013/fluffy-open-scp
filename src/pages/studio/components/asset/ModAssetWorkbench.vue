@@ -268,6 +268,7 @@ const viewportBindings = computed(() => {
     treeModelPayloads: current.treeModelPayloads,
     treeAtlasPng: current.treeAtlasPng,
     addedModelPayloads: asset.addedModelPayloads.value,
+    pendingPropKeys: effectiveRenderMode.value === "refined" ? asset.pendingPropKeys : undefined,
     decalTextures: current.decalTextures,
     decalLight: current.decalLight,
     selectedId: current.selectedId.value,

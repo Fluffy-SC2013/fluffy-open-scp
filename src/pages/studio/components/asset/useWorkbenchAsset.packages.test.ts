@@ -8,7 +8,7 @@ import { prepareAnnex } from "./annexProject";
 import { useWorkbenchAsset } from "./useWorkbenchAsset";
 
 const mock = vi.hoisted(() => ({
-  write: vi.fn(), command: vi.fn(), readSession: vi.fn(), readText: vi.fn(), resolveProps: vi.fn(),
+  meshes: vi.fn(), write: vi.fn(), command: vi.fn(), readSession: vi.fn(), readText: vi.fn(), resolveProps: vi.fn(),
 }));
 vi.mock("./generateLod", () => ({ generateLod: async () => ["mesh"] }));
 vi.mock("@/api", () => ({
@@ -28,6 +28,7 @@ vi.mock("@/api/data-source", () => ({
   createDataSource: () => ({
     readLotEditorSession: mock.readSession,
     resolvePropModels: mock.resolveProps,
+    readLotModelMeshes: mock.meshes,
   }),
 }));
 
@@ -265,4 +266,44 @@ it("reopens project signs, keeps placed snapshots and rolls back failed library 
   expect(saved.units.find((u:{kind:string})=>u.kind==="decal")).toMatchObject({
     materialData:[0.4,0.5,0.1], decalSource:design.source,
   });
+});
+
+it("loads cold placements once per model and ignores closed scene results", async () => {
+  mock.command.mockResolvedValue({ packageId: 303, path: "models.package" });
+  mock.readSession.mockResolvedValue({ units: [], modelLods: [], lotSize: [32, 32] });
+  const { asset, wrapper } = mountAsset();
+  try {
+    const tgi = { typeId: 0x2f4e681b, group: 0, instance: 0x7210c215 };
+    await asset.openNative("models.package", tgi);
+    const prop = { kind: "prop" as const, resourceId: 0x2f207d6b, tgi,
+      packagePath: "models.package", packageId: 4 };
+    const cold = deferred<ArrayBuffer>();
+    mock.meshes.mockReturnValueOnce(cold.promise);
+    asset.placeUnit(prop, [0, 0, 0]);
+    asset.placeUnit(prop, [1, 0, 0]);
+    await flushPromises();
+    expect(mock.meshes).toHaveBeenCalledExactlyOnceWith(303, tgi);
+    expect(asset.pendingPropKeys.size).toBe(1);
+    expect(asset.schemaDocument.value?.units).toHaveLength(2);
+    asset.ui.value!.edit.undo();
+    const bytes = new Uint32Array([0x4d544f4c, 10, 1, 4, 1, 0, 0, 0]).buffer;
+    cold.resolve(bytes);
+    await flushPromises();
+    expect(asset.pendingPropKeys.size).toBe(0);
+    expect(asset.schemaDocument.value?.units).toHaveLength(1);
+    expect(asset.addedModelPayloads.value.get(`4:${tgi.typeId}:0:${tgi.instance}`)?.glbs).toHaveLength(1);
+    asset.placeUnit(prop, [2, 0, 0]);
+    await flushPromises();
+    expect(mock.meshes).toHaveBeenCalledTimes(1);
+    const late = deferred<ArrayBuffer>();
+    mock.meshes.mockReturnValueOnce(late.promise);
+    asset.placeUnit({ ...prop, tgi: { ...tgi, instance: 7 } }, [3, 0, 0]);
+    await flushPromises();
+    asset.closeAsset();
+    late.resolve(bytes);
+    await flushPromises();
+    expect(asset.addedModelPayloads.value.size).toBe(0);
+  } finally {
+    wrapper.unmount();
+  }
 });

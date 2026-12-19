@@ -1,5 +1,5 @@
 import { validAnnexes, type Annex } from "./annex";
-import { computed, nextTick, reactive, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onScopeDispose, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import type { LotModelPayload, LotUnitDto, PropUnit, Tgi } from "@/api/tauri";
 import { tauriApi } from "@/api";
 import { command } from "@/api/tauri";
@@ -580,7 +580,8 @@ export function useWorkbenchAsset(
   const draftEdit = createUnitEditLayer();
 
   /** 放置 prop 的直挂模型载荷缓存（directModelKey → 载荷）。 */
-  const addedModelPayloads = ref(new Map<string, LotModelPayload>());
+  const addedModelPayloads = shallowRef(new Map<string, LotModelPayload>());
+  const pendingPropKeys = shallowReactive(new Set<string>());
   const placementSource = createDataSource();
 
   // ---- 来源信息（恢复用）----
@@ -625,6 +626,8 @@ export function useWorkbenchAsset(
 
   const sceneEpoch = ref(0);
   let loadEpoch = 0;
+  onScopeDispose(() => { loadEpoch++; pendingPropKeys.clear(); });
+  watch(sceneEpoch, () => pendingPropKeys.clear(), { flush: "sync" });
   const decalPreviews = useWorkbenchDecals();
   /** 六槽组装代数：连续绑定/解绑时旧组装不得覆盖新 payload。 */
   let slotComposeEpoch = 0;
@@ -1375,6 +1378,26 @@ export function useWorkbenchAsset(
     else if (nativeSession.value) nativeSession.value.selectedId.value = id;
   }
 
+  async function loadNewProp(unit: PropUnit) {
+    const key = directModelKey(unit);
+    if (addedModelPayloads.value.has(key) || pendingPropKeys.has(key)) return;
+    const epoch = loadEpoch;
+    pendingPropKeys.add(key);
+    try {
+      const model = await loadPlacedPropModel({
+        readLotModelMeshes: placementSource.readLotModelMeshes,
+        resolvePropModels: placementSource.resolvePropModels,
+        openPackage: (path) => gamePackages.openFile(path),
+      }, unit);
+      if (epoch !== loadEpoch || !model) return;
+      addedModelPayloads.value = new Map(addedModelPayloads.value).set(key, model.payload);
+    } catch (error) {
+      if (epoch === loadEpoch) console.warn("[workbench] prop model unavailable", key, error);
+    } finally {
+      if (epoch === loadEpoch) pendingPropKeys.delete(key);
+    }
+  }
+
   function placeUnit(
     payload: PlacePayload,
     position: [number, number, number],
@@ -1394,6 +1417,15 @@ export function useWorkbenchAsset(
         nextIndexOf("prop"),
         position,
       );
+      // A cloned native template may only carry the semantic resource ID.
+      // Reuse its resolved model, or use the catalog binding on a cold miss.
+      const rid = unit.resourceId;
+      if (!unit.modelTgi && payload.tgi && payload.packageId != null &&
+          (rid == null || (!ui.value?.propModels.has(rid) && !ui.value?.propTreeIds.has(rid)))) {
+        unit.modelTgi = payload.tgi;
+        unit.modelPackageId = payload.packageId;
+        unit.modelPackagePath = payload.packagePath;
+      }
       unit.displayName = payload.name;
     } else if (payload.kind === "light") {
       const lightType = payload.lightType ?? "Point";
@@ -1490,30 +1522,7 @@ export function useWorkbenchAsset(
     edit.addUnit(unit);
     markUnitFamily(unit);
     selectUnit(unitId(unit));
-    // 直挂 prop：异步取 LOTM 载荷入缓存（渲染器从此读取）
-    if (
-      payload.kind === "prop" &&
-      !payload.template &&
-      payload.tgi &&
-      payload.packageId != null
-    ) {
-      const cacheKey = directModelKey({
-        modelTgi: payload.tgi,
-        modelPackageId: payload.packageId,
-      });
-      const epoch = loadEpoch;
-      placementSource
-        .readLotModelMeshes(payload.packageId, payload.tgi)
-        .then((buffer) => {
-          if (epoch !== loadEpoch) return;
-          const next = new Map(addedModelPayloads.value);
-          next.set(cacheKey, parseLotModelContainer(buffer));
-          addedModelPayloads.value = next;
-        })
-        .catch(() => {
-          // 载荷失败：标记锥兜底（渲染分支自处理）
-        });
-    }
+    if (unit.kind === "prop" && unit.modelTgi) void loadNewProp(unit);
     return unitId(unit);
   }
 
@@ -2308,6 +2317,7 @@ export function useWorkbenchAsset(
     schemaJson,
     menu,
     addedModelPayloads,
+    pendingPropKeys,
     savedDirty,
     restoring,
     effectPreviewPackageId,
