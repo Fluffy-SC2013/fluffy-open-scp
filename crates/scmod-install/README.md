@@ -214,7 +214,7 @@ DLL SHA-256 `2702b0ff88bbb8ea88f93a1404cf71a459ecbb6d1d4692686291c31c818fc0a8`.
 R5/R6/R7 archives remain supported; installing R8 upgrades trusted older runtimes
 and never downgrades R8 when older maps are installed.
 
-## Native 8K release policy (0.2.11 candidate)
+## Native 8K release policy (0.2.11)
 
 R5 through R12 retain their exact contract and SHA-256 pairs. In particular
 the R9 through R12 pins include those used by OpenSCP's local 0.2.8 patch.

@@ -1,16 +1,15 @@
 # Offline EcoMap example for Rust consumers
 
 The dependency name `scmap` in this example is a local Cargo alias for the
-OpenSCP SDK candidate. There is no separate `scmap` package in this release plan.
-The example needs only the `properties` feature. Version 0.3.13 is staged locally,
-so use a local registry containing the candidate until it is released.
+[openscp-sdk 0.3.13](https://crates.io/crates/openscp-sdk/0.3.13) package.
+Only the `properties` feature is required. There is no separate `scmap` crate in this release.
 
 ```toml
 [dependencies]
 scmap = { package = "openscp-sdk", version = "=0.3.13", default-features = false, features = ["properties"] }
 ```
 
-Run `cargo run --manifest-path examples/scmap/Cargo.toml` with that registry.
+Run `cargo run --manifest-path examples/scmap/Cargo.toml`.
 The example builds a synthetic EcoGame fixture, reads two layers, edits a cell,
 checks that the other layer stays intact and restores the original bytes.
 It rejects a mismatched environment and truncated input. It never opens a game

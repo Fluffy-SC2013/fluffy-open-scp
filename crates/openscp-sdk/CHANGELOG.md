@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.13 — unreleased
+## 0.3.13 — 2026-12-19
 
 - Require serde 1.0.230 or newer in the shared serialization dependencies.
 - Align exact dependencies with scmod-install 0.2.11 and its stricter release

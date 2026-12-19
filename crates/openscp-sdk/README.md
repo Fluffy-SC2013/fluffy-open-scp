@@ -12,12 +12,22 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-0.3.13 处于离线封测阶段，尚未发布。请以包清单核对版本，并提交消费端的 Cargo.lock。
+当前 SDK 版本为 0.3.13。请以包清单核对版本，并提交消费端的 Cargo.lock。
 
 地图工具可单独启用 `properties`，使用 `properties::region_state::read_state`
 读取解压后的 EcoGame 数据，以 `edit::patch_maps` 按环境编号局部修改格网。
 `write_state` 只适合生成合成数据，不能保真重写已有存档。
 仓库 examples/scmap 中的 scmap 是 Cargo 依赖别名。完整地图编辑器未随 SDK 分发。
+
+For offline EcoMap access, use the following dependency and import
+`scmap::properties::region_state`. The input to `read_state` is a decompressed
+EcoGame record. Use `edit::patch_maps` for localized edits on a copy.
+Do not use `write_state` to round-trip existing saves.
+
+```toml
+[dependencies]
+scmap = { package = "openscp-sdk", version = "=0.3.13", default-features = false, features = ["properties"] }
+```
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml
@@ -41,7 +51,7 @@ fn inspect(path: &std::path::Path) -> Result<()> {
 }
 ```
 
-## ArgScript（源码新增，尚未发布）
+## ArgScript
 
 启用 `argscript` 后使用 `openscp_sdk::argscript`；也可直接依赖独立包 `sc-argscript`。
 提供统一 Parser API、数值表达式、参数规范、预处理与 ER2 领域 IR；原生 ERZ 编译仍为受限实验子集，完整迁移和真实语料编译验收待完成。
@@ -232,9 +242,9 @@ Distribution uses scmod-install 0.2.8, accepting the pinned R8 runtime
 (`openscp.native-8k/2026-12-11-r8`, cached D3D9 pixel shader twins and 9-tap
 branchless terrain stamp shader) while retaining R5/R6/R7 archives.
 
-## 静态绘制输入和离线回放（开发分支）
+## 静态绘制输入和离线回放
 
-以下接口以当前源码为准，尚未发布。默认功能保持不变。独立消费者位于
+以下接口按需启用。默认功能保持不变。独立消费者位于
 `crates/openscp-sdk/tests/consumer`，在该目录中运行以下命令。
 
 ```sh
@@ -707,7 +717,7 @@ sharing. Supply a stable unique mod ID, version, name and game requirements to
 `write`. The example uses a sample identity for local testing. Recipients need
 the matching map and mods. A capability check alone cannot verify a running game.
 
-## 声明式物料生成与体积试验（SCP-71，未发布）
+## 声明式物料生成与体积试验（SCP-71）
 
 开启 `distribution` 和 `package` 后，宿主先按 Mod 核验能力，用
 `MaterialCatalog::verify` 完整验证归档，再把可信编译器、已解码的基础资源和字节预算交给

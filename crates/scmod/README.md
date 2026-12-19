@@ -165,7 +165,7 @@ host-independent value, not a background event bus. The shared installer exposes
 it during preflight and its transaction callback; hosts publish success only
 after the transaction returns successfully.
 
-## Declarative material archives (opt-in, unreleased)
+## Declarative material archives (opt-in, 0.2.3)
 
 A material archive keeps the v1 envelope. Declare the same feature in both
 places so native-only readers reject the entire package, including mixed
