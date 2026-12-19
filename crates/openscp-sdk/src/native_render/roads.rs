@@ -68,17 +68,32 @@ pub(super) struct Batch {
     pub size: [u32; 2],
 }
 impl Batch {
-    fn append(&mut self, arc: &ArcTable, r: &RoadRibbon, steps: usize) {
+    fn append(
+        &mut self,
+        arc: &ArcTable,
+        r: &RoadRibbon,
+        steps: usize,
+        cuts: [Option<junctions::Cut>; 2],
+    ) {
         let width = r.world_size[0] * r.scale[0];
         let (sp, cp) = r.rotation[1].to_radians().sin_cos();
         let (sy, cy) = r.rotation[2].to_radians().sin_cos();
         let period = r.world_size[1].abs().max(0.01);
         for i in 0..=steps {
-            let s = arc.lengths[200] * (i as f32 / steps as f32);
-            let ([x, y, z], [nx, ny]) = arc.sample(s);
             let base = self.vertices.len() as u32;
             for (edge, u) in [(-0.5, r.uv_start[0]), (0.5, r.uv_end[0])] {
                 let offset = r.offset[0] + edge * width * cp * cy;
+                let [start, end] = cuts.map(|cut| cut.map_or(0., |c| c.distance + offset * c.skew));
+                let s = start + (arc.lengths[200] - start - end) * (i as f32 / steps as f32);
+                let boundary = if i == 0 {
+                    cuts[0]
+                } else if i == steps {
+                    cuts[1]
+                } else {
+                    None
+                };
+                let ([x, y, z], [nx, ny]) =
+                    boundary.map_or_else(|| arc.sample(s), |c| (c.center, c.side));
                 let forward = edge * width * cp * sy;
                 self.vertices.push([
                     x + nx * offset - ny * forward,
@@ -96,18 +111,22 @@ impl Batch {
     }
 }
 
+mod junctions;
 mod sweeps;
 
 #[derive(PartialOrd, Ord, PartialEq, Eq)]
 enum Atlas {
     Ribbon(u32),
     Model(u32),
+    Part(u32),
 }
 
 /// Road ribbons and optional path models, batched by texture source.
 #[derive(Default)]
 pub struct RoadLayer {
     batches: BTreeMap<Atlas, Batch>,
+    pub junctions: usize,
+    pub unmatched_nodes: usize,
     pub model_copies: usize,
     /// Number of chain components missing each model or its diffuse texture.
     pub missing_models: BTreeMap<u32, usize>,
@@ -131,7 +150,7 @@ impl RoadLayer {
         assets: &RoadAssets,
         budget: usize,
     ) -> Result<Self, &'static str> {
-        Self::load(curves, assets, None, budget)
+        Self::load(curves, assets, None, None, budget)
     }
     /// Include path models using the centered terrain grid from inspection().
     pub fn with_models(
@@ -140,16 +159,32 @@ impl RoadLayer {
         terrain: &[Point],
         budget: usize,
     ) -> Result<Self, &'static str> {
-        Self::load(curves, assets, Some(terrain), budget)
+        Self::load(curves, assets, Some(terrain), None, budget)
+    }
+    pub fn with_junctions(
+        curves: &[StateCurve],
+        assets: &RoadAssets,
+        terrain: &[Point],
+        game: &crate::package::Package,
+        budget: usize,
+    ) -> Result<Self, &'static str> {
+        Self::load(curves, assets, Some(terrain), Some(game), budget)
     }
     fn load(
         curves: &[StateCurve],
         assets: &RoadAssets,
         terrain: Option<&[Point]>,
+        game: Option<&crate::package::Package>,
         mut budget: usize,
     ) -> Result<Self, &'static str> {
         let mut out = Self::default();
-        for curve in curves {
+        let layout = if let Some(game) = game {
+            junctions::build(game, curves, assets, &mut out, &mut budget)?
+        } else {
+            Default::default()
+        };
+        for (index, curve) in curves.iter().enumerate() {
+            let cuts = [0, 3].map(|i| layout.cut(curve.controls[i], index));
             let key = curve.entry_id;
             if assets.sweeps.get(&key).is_some_and(|s| !s.is_empty()) {
                 out.with_sweeps += 1;
@@ -172,12 +207,12 @@ impl RoadLayer {
                 out.batches
                     .entry(Atlas::Ribbon(r.texture))
                     .or_default()
-                    .append(&arc, r, steps);
+                    .append(&arc, r, steps, cuts);
             }
             out.covered += 1;
         }
         if let Some(grid) = terrain {
-            sweeps::build(&mut out, curves, assets, grid, &mut budget)?;
+            sweeps::build(&mut out, curves, assets, grid, &mut budget, &layout)?;
         }
         let mut remaining = 128usize << 20;
         for (key, batch) in &mut out.batches {
@@ -186,6 +221,7 @@ impl RoadLayer {
             }
             let encoded = match key {
                 Atlas::Ribbon(id) => assets.textures.get(id).ok_or("missing road texture")?,
+                Atlas::Part(id) => &layout.models[id].diffuse_png_base64,
                 Atlas::Model(id) => &assets.models[id].diffuse_png_base64,
             };
             let data = base64::engine::general_purpose::STANDARD
@@ -330,7 +366,7 @@ impl CityPass {
                 }))
             };
             draws.push(Draw {
-                model: matches!(atlas, Atlas::Model(_)),
+                model: !matches!(atlas, Atlas::Ribbon(_)),
                 group,
                 vertices: upload(bytemuck::cast_slice(&b.vertices), BufferUsages::VERTEX)?,
                 indices: upload(bytemuck::cast_slice(&b.indices), BufferUsages::INDEX)?,
@@ -383,7 +419,7 @@ mod tests {
     #[test]
     fn samples_by_distance_and_preserves_atlas_edges() {
         let mut batch = Batch::default();
-        batch.append(&ArcTable::new(curve().controls), &ribbon(), 2);
+        batch.append(&ArcTable::new(curve().controls), &ribbon(), 2, [None; 2]);
         assert_eq!(batch.vertices.len(), 6);
         assert_eq!(batch.indices.len(), 12);
         for (i, pair) in batch.vertices.chunks_exact(2).enumerate() {

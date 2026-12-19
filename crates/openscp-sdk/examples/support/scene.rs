@@ -94,7 +94,12 @@ pub fn load_layers(
             &textures,
             &ids.into_iter().collect::<Vec<_>>(),
         );
-        let layer = RoadLayer::with_models(&city.curves, &assets, &view.terrain, 2_000_000)?;
+        let layer =
+            RoadLayer::with_junctions(&city.curves, &assets, &view.terrain, game, 2_000_000)?;
+        eprintln!(
+            "junctions={} unmatched_nodes={}",
+            layer.junctions, layer.unmatched_nodes
+        );
         eprintln!(
             "road_model_copies={} missing_models={:X?}",
             layer.model_copies, layer.missing_models
