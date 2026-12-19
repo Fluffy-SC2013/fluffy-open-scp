@@ -1,3 +1,4 @@
+import { propLayout, turnProp, type PropLayout } from "./propLayout";
 import { validAnnexes, type Annex } from "./annex";
 import { computed, nextTick, onScopeDispose, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import type { LotModelPayload, LotUnitDto, PropUnit, Tgi } from "@/api/tauri";
@@ -172,6 +173,7 @@ export interface MaterialSlotBinding {
 
 /** 组件库拖放载荷（与 PropertyEditor 放置契约同构）。 */
 export interface PlacePayload {
+  layout?: PropLayout & { variants: PlacePayload[] };
   kind: "light" | "prop" | "spawner" | "effect" | "pathPoint" | "decal";
   decal?: DecalSelection;
   lightType?: "Point" | "Spot" | "Line";
@@ -1411,9 +1413,19 @@ export function useWorkbenchAsset(
   function placeUnit(
     payload: PlacePayload,
     position: [number, number, number],
+    angle = 0,
   ): string | null {
     const edit = ui.value?.edit;
     if (!edit) return null;
+    if (payload.kind === "prop" && payload.layout) {
+      const { variants } = payload.layout;
+      const placements = propLayout(payload.layout, position, ui.value?.lotSize, ui.value?.flatUnits ?? [], variants.length);
+      let last: string | null = null;
+      for (const point of placements) {
+        last = placeUnit(variants[point.variant], point.position, point.angle);
+      }
+      return last;
+    }
     // 路径点只能由 addPathPoint 在 Draw 模式下创建。通用组件拖放
     // 会绕过 activePathId，留下没有路径引用的孤立点。
     if (payload.kind === "pathPoint") return null;
@@ -1529,6 +1541,7 @@ export function useWorkbenchAsset(
     } else {
       return null;
     }
+    if (angle && unit.kind === "prop" && unit.transform) turnProp(unit.transform.matrix, angle);
     edit.addUnit(unit);
     markUnitFamily(unit);
     selectUnit(unitId(unit));

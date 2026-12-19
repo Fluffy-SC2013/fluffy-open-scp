@@ -1456,6 +1456,12 @@ const messages = {
           "point-missing": "存在缺失的点引用",
           "tangent-missing": "存在缺失的切线",
         },
+        propLayout: {
+          title: "车辆与树木布局", single: "单件放置", rowX: "沿 X 排列", rowY: "沿 Y 排列", scatter: "随机散布",
+          seed: "种子", next: "换个种子", count: "数量上限（1–64）", spacing: "间距（2–100 米）",
+          hint: "拖动树或车辆到空地中心，从筛选结果中混排。自动避开已有道具中心，建筑范围请手动留空。",
+          noSpace: "请检查地块尺寸、数量、种子和间距，或换个空地落点。",
+        },
         binCategory: {
           trees: "树木 / 植被",
           vehicles: "车辆",
@@ -4542,6 +4548,12 @@ const messages = {
           "points-too-few": "Fewer than 2 valid points",
           "point-missing": "A point reference is missing",
           "tangent-missing": "A tangent is missing",
+        },
+        propLayout: {
+          title: "Vehicle and tree layout", single: "Single", rowX: "Row along X", rowY: "Row along Y", scatter: "Scatter",
+          seed: "Seed", next: "Next seed", count: "Limit (1–64)", spacing: "Spacing (2–100 m)",
+          hint: "Drag to the center of open ground to mix filtered trees or vehicles. Existing prop centers are avoided. Leave buildings clear.",
+          noSpace: "Check lot size, count, seed and spacing, or drop on open ground.",
         },
         binCategory: {
           trees: "Trees / vegetation",

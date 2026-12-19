@@ -268,6 +268,21 @@ it("reopens project signs, keeps placed snapshots and rolls back failed library 
   });
 });
 
+it("places seeded vehicle rows as distinct native props in the scene", async () => {
+  mock.command.mockResolvedValue({ packageId:303, path:"models.package" });
+  mock.readSession.mockResolvedValue({ units:[], modelLods:[], lotSize:[32,32] });
+  const { asset, wrapper } = mountAsset();
+  try {
+    const tgi = { typeId:0x2f4e681b, group:0, instance:1 };
+    await asset.openNative("models.package",tgi);
+    const car = {kind:"prop" as const, resourceId:0xab4dfe1, bin:0, tgi, packagePath:"models.package", packageId:303};
+    asset.placeUnit({...car, layout:{ variants:[car], pattern:"rowX", category:"vehicles", seed:7, spacing:3, count:3 }},[0,0,0]);
+    const rows = asset.schemaDocument.value?.units as { id:string; bin:number; transform:{matrix:number[]} }[];
+    expect(new Set(rows.map(r=>r.id)).size).toBe(3);
+    expect(rows.map(r=>[r.bin,r.transform.matrix[9]])).toEqual([[0,-3],[0,0],[0,3]]);
+  } finally { wrapper.unmount(); }
+});
+
 it("loads cold placements once per model and ignores closed scene results", async () => {
   mock.command.mockResolvedValue({ packageId: 303, path: "models.package" });
   mock.readSession.mockResolvedValue({ units: [], modelLods: [], lotSize: [32, 32] });

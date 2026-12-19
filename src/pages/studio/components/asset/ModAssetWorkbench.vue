@@ -342,7 +342,10 @@ useEventListener(window, "pointerup", async (event: PointerEvent) => {
     return;
   }
   const position = viewportRef.value?.groundPointAt(event.clientX, event.clientY);
-  if (position) pendingSelectId.value = asset.placeUnit(payload, position);
+  if (position) {
+    pendingSelectId.value = asset.placeUnit(payload, position);
+    if (payload.layout && !pendingSelectId.value) toast.error(t("studio.assetWorkbench.propLayout.noSpace"));
+  }
 });
 
 // ---- 路径绘制（2026-10-27 路径规划 P1/P2）：Draw 模式点击续画 ----

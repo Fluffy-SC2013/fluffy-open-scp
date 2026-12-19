@@ -15,6 +15,8 @@ import type {
 } from "@/api/tauri";
 import SpawnerLibraryPanel from "./PerformanceLibraryPanel.vue";
 import AssetDecalLibrary from "./AssetDecalLibrary.vue";
+import FSelect from "@/components/ui/FSelect.vue";
+import type { PropPattern } from "./propLayout";
 import type { PlacePayload } from "./useWorkbenchAsset";
 
 /**
@@ -255,10 +257,28 @@ function toggleCollapse(name: string) {
   collapsed.value = next;
 }
 
-function beginPropDrag(event: PointerEvent, entry: CatalogEntry) {
+const pattern = ref<PropPattern>("single");
+const patterns = ["single","rowX","rowY","scatter"] as const;
+const layoutSeed = ref(2076);
+const count = ref(8);
+const spacing = ref(5);
+const layoutKey = "studio.assetWorkbench.propLayout.";
+function beginPropDrag(event: PointerEvent, entry: CatalogEntry, pool: CatalogEntry[]) {
   if (!props.editEnabled) return;
   event.preventDefault();
-  emit("place", {
+  const payload = propPayload(entry);
+  const category = entry.binCategory;
+  if (pattern.value !== "single" && (category === "trees" || category === "vehicles")) {
+    payload.layout = {
+      category, pattern: pattern.value, seed: layoutSeed.value, count: count.value, spacing: spacing.value,
+      variants: [{ ...payload }, ...pool.filter(e => e !== entry).map(propPayload)],
+    };
+  }
+  emit("place", payload);
+}
+
+function propPayload(entry: CatalogEntry): PlacePayload {
+  return {
     kind: "prop",
     packageId: entry.packageId,
     packagePath: entry.packagePath,
@@ -277,7 +297,7 @@ function beginPropDrag(event: PointerEvent, entry: CatalogEntry) {
         : undefined,
     name: entry.name,
     template: entry.binResourceId == null ? undefined : props.templateOf(entry.binResourceId),
-  });
+  };
 }
 
 function beginLightDrag(event: PointerEvent, lightType: "Point" | "Spot" | "Line") {
@@ -362,6 +382,18 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
       </p>
 
       <div v-if="activeTab === 'props'" class="library-groups">
+        <div class="prop-layout">
+          <label>{{ t(layoutKey + 'title') }}
+            <FSelect v-model="pattern" :options="patterns.map(value => ({ value, label: t(layoutKey + value) }))" />
+          </label>
+          <template v-if="pattern !== 'single'">
+            <label>{{ t(layoutKey + 'seed') }}<input v-model.number="layoutSeed" type="number" step="1" /></label>
+            <button type="button" @click="layoutSeed = (Number(layoutSeed) + 1) >>> 0">{{ t(layoutKey + 'next') }}</button>
+            <label>{{ t(layoutKey + 'count') }}<input v-model.number="count" type="number" min="1" max="64" /></label>
+            <label>{{ t(layoutKey + 'spacing') }}<input v-model.number="spacing" type="number" min="2" max="100" step="0.5" /></label>
+            <small>{{ t(layoutKey + 'hint') }}</small>
+          </template>
+        </div>
         <div v-for="group in propGroups" :key="group.name" class="library-group">
           <button
             type="button"
@@ -377,7 +409,7 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
               :key="`${entry.binResourceId}:${entry.packageId}:${entry.group}:${entry.instance}`"
               class="library-entry"
               :title="entry.name"
-              @pointerdown.stop.prevent="beginPropDrag($event, entry)"
+              @pointerdown.stop.prevent="beginPropDrag($event, entry, group.entries)"
             >
               <FIcon name="Box" :size="18" aria-label="" />
               <span>{{ entry.name }}</span>
@@ -473,6 +505,27 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
 </template>
 
 <style scoped>
+.prop-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px;
+  font-size: var(--text-caption);
+}
+.prop-layout label { display: grid; gap: 4px; min-width: 0; }
+.prop-layout label:first-child, .prop-layout small { grid-column: 1 / -1; }
+.prop-layout input, .prop-layout button {
+  align-self: end;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px;
+  min-width: 0;
+}
+.prop-layout button { cursor: pointer; }
+.prop-layout small { color: var(--muted-foreground); }
+
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .library {
   display: flex;
