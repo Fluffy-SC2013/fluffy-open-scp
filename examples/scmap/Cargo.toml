@@ -1,0 +1,10 @@
+[package]
+name = "scmap-offline-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+scmap = { package = "openscp-sdk", version = "=0.3.13", default-features = false, features = ["properties"] }
