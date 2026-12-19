@@ -43,12 +43,13 @@ pub enum Decision {
     Conflict,
 }
 
-use crate::SESSION_KEY as KEY;
+use crate::{ProfileMismatch, SESSION_KEY as KEY};
 /// Consumed by spawn. Selection is not evidence of an optimization taking effect.
 pub struct SessionPlan {
     intent: LaunchIntent,
     stamp: Option<(u64, std::time::SystemTime)>,
     decisions: BTreeMap<String, Decision>,
+    mismatches: BTreeMap<String, ProfileMismatch>,
 }
 
 impl LaunchIntent {
@@ -60,6 +61,7 @@ impl LaunchIntent {
     ) -> SessionPlan {
         use Decision::*;
         let mut decisions = BTreeMap::new();
+        let mut mismatches = BTreeMap::new();
         let skip = match route {
             Route::Ordinary => Some(Ordinary),
             Route::IsolatedChild
@@ -77,6 +79,7 @@ impl LaunchIntent {
             let result = if let Some(reason) = skip {
                 reason
             } else if decisions.contains_key(id) {
+                mismatches.remove(id);
                 Duplicate
             } else if id.is_empty()
                 || !id
@@ -96,9 +99,8 @@ impl LaunchIntent {
                     .is_some_and(|v| range.contains(v))
             }) {
                 InterfaceMismatch
-            } else if offer.verified_for != facts
-                || facts.as_ref().is_none_or(|f| f.stamp.is_none())
-            {
+            } else if let Err(reason) = offer.check_profile(facts.as_ref().unwrap()) {
+                mismatches.insert(id.clone(), reason);
                 Unverified
             } else {
                 Dependency
@@ -154,11 +156,17 @@ impl LaunchIntent {
             intent: self,
             stamp: facts.and_then(|f| f.stamp),
             decisions,
+            mismatches,
         }
     }
 }
 
 impl SessionPlan {
+    /// Detailed reasons for offers rejected as unverified during negotiation.
+    pub fn profile_mismatches(&self) -> &BTreeMap<String, ProfileMismatch> {
+        &self.mismatches
+    }
+
     pub fn decisions(&self) -> &BTreeMap<String, Decision> {
         &self.decisions
     }

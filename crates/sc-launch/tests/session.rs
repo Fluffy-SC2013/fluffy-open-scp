@@ -50,11 +50,22 @@ fn distinguish_host_image_and_runtime() {
     assert_eq!(unknown.evidence, RuntimeEvidence::default());
 }
 
+fn verified_evidence() -> RuntimeEvidence {
+    let mut evidence = RuntimeEvidence {
+        build: Some("offline-fixture-1".into()),
+        ..Default::default()
+    };
+    for id in ["a", "b", "c", "d", "e", "ok", "dup", "sim"] {
+        evidence.set_adapter_revision(id, "1");
+    }
+    evidence
+}
+
 fn offer(id: &str) -> CapabilityOffer {
     CapabilityOffer {
         id: id.into(),
         authorized: true,
-        verified_for: Some(intent().inspect(Default::default())),
+        verified_for: Some(intent().inspect(verified_evidence())),
         ..Default::default()
     }
 }
@@ -91,7 +102,7 @@ fn decisions_are_partial_order_independent_and_conservative() {
         offer("!"),
     ];
     let plan = |offers: &[CapabilityOffer]| {
-        intent().negotiate(Route::IsolatedChild, Default::default(), offers)
+        intent().negotiate(Route::IsolatedChild, verified_evidence(), offers)
     };
     let p = plan(&offers);
     let map = p.decisions();
@@ -117,7 +128,7 @@ fn decisions_are_partial_order_independent_and_conservative() {
 #[test]
 fn profile_changes_and_existing_settings_disable_enhancement() {
     let mut o = offer("sim");
-    let mut evidence = RuntimeEvidence::default();
+    let mut evidence = verified_evidence();
     evidence.interfaces.insert("sim".into(), 2);
     o.interfaces.insert("sim".into(), 1..=2);
     o.verified_for = Some(intent().inspect(evidence.clone()));
@@ -226,7 +237,7 @@ fn ordinary_enhanced_ordinary_does_not_leak() {
         .unwrap()
         .with_environment([("SCLAUNCH_TEST_MODE".into(), mode.into())].into());
         let mut run = entry
-            .negotiate(route, Default::default(), &[offer("sim")])
+            .negotiate(route, verified_evidence(), &[offer("sim")])
             .spawn()
             .unwrap();
         assert_eq!(run.id().is_some(), route == Route::IsolatedChild);
@@ -287,7 +298,7 @@ fn verification_is_scoped_to_the_selected_installation() {
         vec![],
     )
     .unwrap();
-    let plan = other.negotiate(Route::IsolatedChild, Default::default(), &[offer("sim")]);
+    let plan = other.negotiate(Route::IsolatedChild, verified_evidence(), &[offer("sim")]);
     assert_eq!(plan.decisions()["sim"], Decision::Unverified);
 }
 
@@ -310,7 +321,7 @@ fn named_game_keeps_loadbox_and_prepare_error_reverts_once() {
     .unwrap()
     .with_environment([("SCLAUNCH_TEST_MODE".into(), "ordinary".into())].into());
     let (plan, err) = entry
-        .negotiate(Route::IsolatedChild, Default::default(), &[offer("sim")])
+        .negotiate(Route::IsolatedChild, verified_evidence(), &[offer("sim")])
         .prepare(|_| Err("offline"));
     assert_eq!(err, Some("offline"));
     let mut child = plan.spawn().unwrap();

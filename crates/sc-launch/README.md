@@ -117,6 +117,20 @@ The host supplies observed game build, execution architecture, graphics,
 libraries and interface versions through `RuntimeEvidence`. Leave unknowns
 empty. Never infer support from an executable name or a nearby library.
 
+For enhanced launches, supply the verified **target game** identity in
+`RuntimeEvidence::build` even when the selected entry is a launcher. Record
+each provider revision with `set_adapter_revision(capability_id, revision)`
+in both the validation profile and the independently observed evidence.
+The `openscp.adapter:` prefix in `libraries` is reserved for these records.
+Older profiles missing either value must be revalidated. Until then,
+negotiation leaves the capability disabled. A timestamp alone cannot
+authorize an enhancement.
+
+Use `CapabilityOffer::check_profile` for offline comparisons and
+`SessionPlan::profile_mismatches` for per-capability diagnostics. Simulated
+host, Wine and bundle cases exercise matching rules only. Platform support
+requires separate live process and usage evidence.
+
 Pass trusted offers to `negotiate`. Each offer carries the profile recorded
 during validation for that adapter revision. Do not mark the current profile
 as verified simply because inspection succeeded. Use `Route::IsolatedChild`
