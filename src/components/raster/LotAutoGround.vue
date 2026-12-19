@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
+import { quickLot, type QuickLayout } from "@/lib/raster-editor/quickLot";
 import LotEdgeControls from "./LotEdgeControls.vue";
 import type { RasterSchema } from "@/lib/raster-editor/schema";
 import type { ParkingEdge, Entrance } from "@/lib/raster-editor/parkingLot";
@@ -20,6 +21,7 @@ const props = defineProps<{
   footprint: { canvas: HTMLCanvasElement | null };
   expandable: boolean;
   hasModel: boolean;
+  facing?: number;
   size: [number, number];
   width: number;
   height: number;
@@ -32,6 +34,7 @@ const props = defineProps<{
   canRedo: boolean;
 }>();
 const emit = defineEmits<{
+  quick: [plan: QuickLayout];
   apply: [labels: Uint8Array, primary: number, secondary: number, slots: LotSlots];
   edges: [lot: RasterSchema["lot"]];
   expand: [margin: number];
@@ -45,6 +48,10 @@ const direction = ref<Direction>("auto");
 const parkingEdge = ref<ParkingEdge>("both");
 const parkingEdges = ["both","near","far","corner"] as const;
 const clearance = ref(1);
+const quick = ref(props.hasModel);
+const lawn = ref(26);
+const parking = ref(18);
+const variant = ref(0);
 const paving = ref(props.hasModel);
 const seed = ref(1);
 const maxStalls = ref(24);
@@ -57,7 +64,7 @@ const last = shallowRef<{ areas: Rect[]; version: number; mode: GroundPreset } |
 const patterns = ["rings", "hash", "grid"] as const;
 const plaza = ref({ pattern: "rings" as PlazaPattern, spacing: 4, line: 0.4, inset: 0.5 });
 const pad = ref(-1);
-const padMode = computed(() => props.hasModel && paving.value);
+const padMode = computed(() => !quick.value && props.hasModel && paving.value);
 const areas = shallowRef<Rect[]>([]);
 const draft = shallowRef<Rect | null>(null);
 const presets = ["parking", "green", "plaza"] as const;
@@ -76,6 +83,18 @@ const mask = computed(() => {
   const bounds = boundsOf(pixels, width);
   return bounds ? { pixels, bounds } : null;
 });
+const layout = computed(() => {
+  if (!quick.value || !mask.value || !props.hasModel) return null;
+  return quickLot({
+    width: props.width, height: props.height, size: props.size, footprint: mask.value.pixels,
+    facing: props.facing ?? 0, green: lawn.value, parking: parking.value, seed: variant.value,
+    materials: props.materials, base: props.lot?.baseTile ?? 8,
+  });
+});
+const preview = computed(() => typeof layout.value === "object" ? layout.value : null);
+function applyQuick() {
+  if (preview.value && !props.locked) emit("quick", preview.value);
+}
 const ready = computed(() => !props.hasModel || !!mask.value);
 // Existing channel numbers keep their original tint. 4..19 denote unused atlas patterns.
 const options = computed(() => {
@@ -161,7 +180,7 @@ const occupied = computed(() => {
 const foundation = computed(() => foundationMask(site.value));
 const exclusion = computed(() => exclusions(foundation.value, occupied.value));
 const result = computed(() => {
-  if (!ready.value) return null;
+  if (quick.value || !ready.value) return null;
   if (padMode.value) {
     const labels = foundation.value;
     if (!labels) return null;
@@ -178,7 +197,7 @@ const result = computed(() => {
   });
 });
 function region(rect: Rect | null, finish: boolean) {
-  if (padMode.value || !ready.value) return;
+  if (quick.value || padMode.value || !ready.value) return;
   draft.value = finish ? null : rect;
   if (finish && rect && rect.w > 1 && rect.h > 1) {
     areas.value = [...areas.value, rect];
@@ -212,11 +231,12 @@ function clear() {
   applied.value = false;
 }
 function stage(first: boolean) {
+  quick.value = false;
   clear();
   paving.value = first;
 }
 watch([() => props.width, () => props.height, () => props.size[0], () => props.size[1], () => props.hasModel],
-  () => stage(props.hasModel));
+  () => { stage(props.hasModel); quick.value = props.hasModel; });
 function apply() {
   const plan = result.value;
   if (!plan?.area || props.locked || conflict.value) return;
@@ -260,6 +280,25 @@ watchEffect(onCleanup => {
   pending = null;
   const plan = result.value;
   const { width, height } = props;
+  if (quick.value) {
+    const draft = preview.value;
+    if (!draft) { ctx.clearRect(0, 0, width, height); return; }
+    const inside = mask.value?.pixels;
+    const frame = requestAnimationFrame(() => {
+      const image = ctx.createImageData(width, height);
+      const colors = draft.slots.map(slot => slot?.color ?? [128,128,128]);
+      for (let k=0; k<width*height; k++) {
+        const i=k*4;
+        const channel = draft.pixels[i]?0:draft.pixels[i+1]?1:draft.pixels[i+2]?2:draft.pixels[i+3]?3:-1;
+        const rgb=colors[channel] ?? [80,118,55];
+        image.data[i]=rgb[0]; image.data[i+1]=rgb[1]; image.data[i+2]=rgb[2];
+        image.data[i+3]=inside?.[k]?105:255;
+      }
+      ctx.putImageData(image,0,0);
+    });
+    onCleanup(() => cancelAnimationFrame(frame));
+    return;
+  }
   if (!plan || conflict.value) {
     ctx.clearRect(0,0,width,height);
     return;
@@ -333,10 +372,30 @@ watchEffect(() => {
 <template>
   <section class="planner">
     <nav v-if="hasModel" class="steps">
+      <button type="button" :aria-pressed="quick" @click="clear(); quick = true">{{ t(key + ".quick") }}</button>
       <button type="button" :aria-pressed="padMode" @click="!padMode && stage(true)">{{ t(key + ".pad") }}</button>
-      <button type="button" :aria-pressed="!padMode" @click="padMode && stage(false)">{{ t(key + ".decor") }}</button>
+      <button type="button" :aria-pressed="!quick && !padMode" @click="(quick || padMode) && stage(false)">{{ t(key + ".decor") }}</button>
     </nav>
     <p v-if="!ready" role="alert">{{ t(key + ".unavailable") }}</p>
+    <template v-if="quick">
+      <p>{{ t(key + ".quickHint", { edge: t("studio.assetWorkbench.streetFacingEdges." + ({90:"negX",180:"negY",270:"posX"}[facing ?? 0] ?? "posY")) }) }}</p>
+      <label>{{ t(key + ".green") }} · {{ lawn }}%
+        <input v-model.number="lawn" type="range" min="0" max="100" />
+      </label>
+      <label>{{ t(key + ".parking") }} · {{ parking }}%
+        <input v-model.number="parking" type="range" min="0" max="100" />
+      </label>
+      <p v-if="layout === 'slots' || layout === 'size'" role="alert">{{ t(key + (layout === 'slots' ? ".quickSlots" : ".quickSize")) }}</p>
+      <output v-if="preview" aria-live="polite">
+        {{ t(key + ".quickStats", preview) }}
+        <span v-if="parking && !preview.stalls">{{ t(key + ".noBays") }}</span>
+      </output>
+      <div class="actions">
+        <button type="button" :disabled="!preview" @click="variant++">{{ t(key + ".another") }}</button>
+        <button type="button" class="apply" :disabled="!preview || locked" @click="applyQuick">{{ t(key + ".applyQuick") }}</button>
+      </div>
+    </template>
+    <template v-else>
     <label v-if="hasModel && padMode">{{ t(key + ".clearance") }}
       <input v-model.number="clearance" type="number" min="0" max="20" step="0.25" />
     </label>
@@ -446,6 +505,7 @@ watchEffect(() => {
         <button type="button" :disabled="!canRedo || locked" @click="emit('redo')">{{ t(key + ".redo") }}</button>
       </div>
     </footer>
+    </template>
     <details v-if="expandable">
       <summary>{{ t(key + ".extend") }}</summary>
       <label>{{ t(key + ".margin") }}

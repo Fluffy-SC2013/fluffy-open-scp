@@ -329,6 +329,18 @@ const outlineLayer = shallowRef<HTMLCanvasElement | null>(null);
 const previewLayer = shallowRef<HTMLCanvasElement | null>(null);
 const projectionLayer = shallowRef<{ canvas: HTMLCanvasElement | null }>({ canvas: null });
 watch([doc, profile], () => { autoGround.value = false; });
+function commitQuick(plan: import("@/lib/raster-editor/quickLot").QuickLayout) {
+  const image = doc.value;
+  if (!canvas.value || !image || locked.value || !isLot.value || image.pixels.length !== plan.pixels.length) return;
+  if (image.pixels.some(Boolean) && !window.confirm(t("rasterEditor.autoGround.replaceQuick"))) return;
+  if (plan.slots.some((slot, i) => slot && !ground.slots.value[i])) ground.setSlots(plan.slots);
+  canvas.value.applyEdit(pixels => {
+    pixels.set(plan.pixels);
+    return image.fullRect();
+  }, true);
+  tool.value = "brush";
+  autoGround.value = false;
+}
 function commitGround(labels: Uint8Array, primary: number, accent: number, slots: LotSlots) {
   const image = doc.value;
   if (!canvas.value || !image || locked.value || !isLot.value) return;
@@ -1058,6 +1070,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
           ref="planner"
           :overlay="previewLayer" :outline="outlineLayer"
           :footprint="projectionLayer"
+          :facing="lotProjection?.streetFacingDegrees ?? 0" @quick="commitQuick"
           :pixels="doc.pixels" :pixel-version="pixelVersion"
           :expandable="!lot.target"
           @expand="extendLot"

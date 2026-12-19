@@ -513,6 +513,7 @@ const lotModelProjection = computed<LotModelProjection | null>(() => {
     origin: current.modelOrigin,
     transform: current.modelTransform,
     center: current.lotOverlayBoxOffset,
+    streetFacingDegrees: current.streetFacingDegrees,
   };
 });
 const importedSceneRevision = ref(0);
