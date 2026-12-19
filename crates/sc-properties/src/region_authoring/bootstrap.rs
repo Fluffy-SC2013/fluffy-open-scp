@@ -41,6 +41,12 @@ fn append(out: &mut Vec<u8>, words: impl IntoIterator<Item = u32>) {
     }
 }
 
+// Derive both ends from the original point, exactly as stored. Adding a
+// segment length to an already rounded f32 start can move the end by one ULP.
+fn highway_y(first_y: f32, point: u32) -> f32 {
+    first_y + (point as i32 * ROAD_SEGMENT_METERS) as f32
+}
+
 fn paths(out: &mut Vec<u8>, highway: &StateCurve) {
     let points = SEGMENTS + 1;
     let invalid = u32::MAX;
@@ -48,7 +54,7 @@ fn paths(out: &mut Vec<u8>, highway: &StateCurve) {
     // Retail EcoPathSet v6, cEcoPathSet::Read and AddPathInternal.
     append(out, [6, points, 0]);
     for point in 0..points {
-        let y = first_y + (point as i32 * ROAD_SEGMENT_METERS) as f32;
+        let y = highway_y(first_y, point);
         append(out, [x, y, z].map(f32::to_bits));
     }
     append(out, [SEGMENTS * 2, 0]);
@@ -210,19 +216,37 @@ pub(super) fn encode(
     let side = state.maps.first().ok_or("Empty EcoMap table")?.size;
     zones(&mut payload, &source[records.end..], side)?;
 
-    let check = read_state(&payload)?;
-    if check.version != 17
-        || check.environment != state.environment
-        || !valid_starters(&check, city)
-        || check.maps.len() != state.maps.len()
-        || check
-            .maps
-            .iter()
-            .zip(&state.maps)
-            .any(|(a, b)| a.id != b.id || a.size != b.size || a.values != b.values)
-        || !has_highway(&check, &region.highway)
-    {
-        return Err("Generated bootstrap failed readback".into());
+    let scope = if city { "city" } else { "region" };
+    let failure = |reason: &str| format!("Generated bootstrap failed readback [{scope}/{reason}]");
+    let check = read_state(&payload).map_err(|e| format!("{}: {e}", failure("decode")))?;
+    if check.version != 17 {
+        return Err(format!("{} expected=17 actual={}", failure("version"), check.version));
+    }
+    if check.environment != state.environment {
+        return Err(format!("{} expected={} actual={}", failure("environment"), state.environment, check.environment));
+    }
+    if !valid_starters(&check, city) {
+        return Err(format!("{} units={:?}", failure("starters"), check.units.iter().map(|u| u.id).collect::<Vec<_>>()));
+    }
+    if check.maps.len() != state.maps.len() {
+        return Err(format!("{} expected={} actual={}", failure("count"), state.maps.len(), check.maps.len()));
+    }
+    for (actual, expected) in check.maps.iter().zip(&state.maps) {
+        if actual.id != expected.id {
+            return Err(format!("{} expected={:08X} actual={:08X}", failure("layer"), expected.id, actual.id));
+        }
+        if actual.size != expected.size {
+            return Err(format!("{} layer={:08X} expected={} actual={}", failure("size"), expected.id, expected.size, actual.size));
+        }
+        if actual.values != expected.values {
+            let cell = actual.values.iter().zip(&expected.values).position(|(a, b)| a != b)
+                .unwrap_or(actual.values.len().min(expected.values.len()));
+            return Err(format!("{} layer={:08X} cell={cell} expected={:?} actual={:?}",
+                failure("cell"), expected.id, expected.values.get(cell), actual.values.get(cell)));
+        }
+    }
+    if !has_highway(&check, &region.highway) {
+        return Err(format!("{} entry={:08X} segments={}", failure("highway"), region.highway.entry_id, check.curves.len()));
     }
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gzip.write_all(&payload).map_err(|e| e.to_string())?;
@@ -233,8 +257,8 @@ pub(super) fn has_highway(state: &RegionState, highway: &StateCurve) -> bool {
     state.curves.len() == SEGMENTS as usize
         && state.curves.iter().enumerate().all(|(i, segment)| {
             let [x, first_y, z] = highway.controls[0];
-            let start = first_y + (i as i32 * ROAD_SEGMENT_METERS) as f32;
-            let end = start + ROAD_SEGMENT_METERS as f32;
+            let start = highway_y(first_y, i as u32);
+            let end = highway_y(first_y, i as u32 + 1);
             segment.entry_id == highway.entry_id
                 && segment.path == 0
                 && segment.controls[0] == [x, start, z]

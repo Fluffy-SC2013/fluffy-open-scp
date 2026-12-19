@@ -849,11 +849,14 @@ fn serialize_bootstrap(
     out.extend_from_slice(&donor_raw[end_pos..]);
 
     let check = read_state(&out).map_err(|e| format!("Bootstrap readback failed: {e}"))?;
-    if check.environment != environment
-        || check.units.len() != units.len()
-        || check.maps.len() != maps.len()
-    {
-        return Err("Multi-city bootstrap readback mismatch".into());
+    for (field, expected, actual) in [
+        ("environment", environment as usize, check.environment as usize),
+        ("units", units.len(), check.units.len()),
+        ("count", maps.len(), check.maps.len()),
+    ] {
+        if actual != expected {
+            return Err(format!("Multi-city bootstrap readback mismatch [{field}] expected={expected} actual={actual}"));
+        }
     }
     Ok(out)
 }
@@ -1502,7 +1505,7 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
         &reg_units,
         reg_next_uid,
         &reg_paths,
-    )?;
+    ).map_err(|e| format!("Region bootstrap: {e}"))?;
     let reg_boot_id = id(0x0806_8aed, catalog_group(), 0x7439_cb9c);
     entries.push(OverlayEntry::new(
         reg_boot_id,
@@ -1865,7 +1868,7 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
             &c_units,
             c_next_uid,
             &local_paths,
-        )?;
+        ).map_err(|e| format!("City bootstrap uid={}: {e}", city.uid))?;
         if let Some(deg) = city.wind_angle_deg {
             let angle = (deg.round() as i32).rem_euclid(360);
             set_wind_direction(&mut city_boot_raw, angle)?;

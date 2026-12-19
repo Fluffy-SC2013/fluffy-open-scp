@@ -112,6 +112,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn city_bootstrap_preserves_fractional_highway_origins() {
+        let Some(source) = std::env::var_os("OPENSCP_MAP_SOURCE_DIR") else { return };
+        let ep = Package::open(std::path::PathBuf::from(source).join("SimCityDataEP1.package")).unwrap();
+        let binding = region_bootstrap::catalog(&ep).unwrap().into_iter()
+            .find(|b| b.region == DONOR_REGION).unwrap();
+        let source = binding.sites.iter().find(|(uid, _)| uid == "1026").unwrap().1;
+        let raw = read(&ep, from_key(source)).unwrap();
+        let mut generated = generate_coastal_region(CoastalRegionSpec::default());
+        generated.highway.controls[0][1] = -1023.93;
+        let forest = forest::Forest { city: vec![0; ECO_SIDE * ECO_SIDE], tiles: HashMap::new() };
+        let entry = state_entry(&raw, from_key(source), city_group(), true,
+            &generated, &forest, None, ECO_SIDE).unwrap();
+        let mut decoded = decode_state(&entry.data).unwrap();
+        assert!(super::super::bootstrap::has_highway(&decoded, &generated.highway));
+        decoded.curves[19].controls[3][1] += 0.001;
+        assert!(!super::super::bootstrap::has_highway(&decoded, &generated.highway));
+    }
+
+    #[test]
     fn non_baseline_city_bootstrap_matches_all_requested_map_dimensions() {
         let Some(source) = std::env::var_os("OPENSCP_MAP_SOURCE_DIR") else { return; };
         let ep = Package::open(std::path::PathBuf::from(source).join("SimCityDataEP1.package")).unwrap();
