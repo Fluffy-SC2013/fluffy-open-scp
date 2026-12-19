@@ -213,3 +213,14 @@ scmod-install 0.2.8 accepts `openscp.native-8k/2026-12-11-r8` only with
 DLL SHA-256 `2702b0ff88bbb8ea88f93a1404cf71a459ecbb6d1d4692686291c31c818fc0a8`.
 R5/R6/R7 archives remain supported; installing R8 upgrades trusted older runtimes
 and never downgrades R8 when older maps are installed.
+
+## Native 8K release policy (0.2.11 candidate)
+
+R5 through R12 retain their exact contract and SHA-256 pairs. In particular
+the R9 through R12 pins include those used by OpenSCP's local 0.2.8 patch.
+Keep a known newer installed release. Reject unknown incoming DLLs by default.
+The archive cannot authorize a release. A review request is not a trust decision.
+Only a host with independent evidence can approve a new contract and digest
+via RuntimeCatalog::trust_release. Require a valid YYYY-MM-DD and canonical
+positive revision without padding. A local preserve/replace decision applies
+only to the selected file and never grants incoming trust.

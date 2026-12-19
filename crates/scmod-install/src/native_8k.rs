@@ -86,6 +86,21 @@ impl Default for RuntimeCatalog {
     }
 }
 
+// Both host approvals and untrusted archive requests use the exact same grammar.
+fn release_revision(contract: &str) -> Result<u32, String> {
+    let invalid = "Invalid native 8K release";
+    let (date, suffix) = contract
+        .strip_prefix("openscp.native-8k/")
+        .and_then(|s| s.split_once("-r"))
+        .ok_or(invalid)?;
+    let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| invalid)?;
+    let rev = suffix.parse::<u32>().map_err(|_| invalid)?;
+    if date.len() != 10 || date != day.to_string() || rev == 0 || suffix != rev.to_string() {
+        return Err(invalid.into());
+    }
+    Ok(rev)
+}
+
 impl RuntimeCatalog {
     pub fn pending(&self) -> Option<&ReleaseRequest> {
         self.pending.get()
@@ -110,11 +125,7 @@ impl RuntimeCatalog {
     }
 
     pub fn trust_release(&mut self, contract: &str, sha256: &str) -> Result<(), String> {
-        let rev = contract
-            .strip_prefix("openscp.native-8k/")
-            .and_then(|s| s.rsplit_once("-r"))
-            .and_then(|(_, n)| n.parse::<u32>().ok())
-            .ok_or("Invalid native 8K release")?;
+        let rev = release_revision(contract)?;
         scmod::Sha256Digest::try_from(sha256.to_owned())?;
         if self
             .releases
@@ -237,11 +248,11 @@ pub(crate) fn validate_with(
     let contract = ext["contract"]
         .as_str()
         .ok_or("Missing native 8K contract")?;
-    let dll = m
-        .files
-        .iter()
-        .find(|f| f.path == DLL)
-        .ok_or("Missing native 8K DLL")?;
+    let mut dlls = m.files.iter().filter(|f| f.path == DLL);
+    let dll = dlls.next().ok_or("Missing native 8K DLL")?;
+    if dlls.next().is_some() || m.files.iter().filter(|f| f.path == CONFIG).count() != 1 {
+        return Err("Ambiguous native 8K runtime members".into());
+    }
     let hash = dll.sha256.as_str();
     for (name, hash) in [(DLL, hash), (CONFIG, config_hash.as_str())] {
         if !m.files.iter().any(|f| {
@@ -261,29 +272,15 @@ pub(crate) fn validate_with(
         Ok(_) => Err(format!("Missing or untrusted native runtime member: {DLL}")),
         Err(error) => {
             // Never offer to override a pin, a revision collision or an unknown ABI.
-            let (date, rev) = contract
-                .strip_prefix("openscp.native-8k/")
-                .and_then(|v| v.split_once("-r"))
-                .ok_or("Invalid native 8K contract")?;
-            if date.len() != 10
-                || !date.bytes().enumerate().all(|(i, c)| {
-                    if matches!(i, 4 | 7) {
-                        c == b'-'
-                    } else {
-                        c.is_ascii_digit()
-                    }
-                })
-                || rev.starts_with('0')
-                || !rev.bytes().all(|c| c.is_ascii_digit())
-                || !m.runtime.requires.iter().any(|r| {
-                    r.id == EXTENSION
-                        && scmod::VersionRange::parse(&r.version).is_ok_and(|v| {
-                            v.matches(
-                                &semver::Version::parse(VERSION)
-                                    .expect("native capability version"),
-                            )
-                        })
-                })
+            if !m.runtime.requires.iter().any(|r| {
+                r.id == EXTENSION
+                    && scmod::VersionRange::parse(&r.version).is_ok_and(|v| {
+                        v.matches(
+                            &semver::Version::parse(VERSION)
+                                .expect("native capability version"),
+                        )
+                    })
+            })
                 || ext["destinations"] != expected["destinations"]
             {
                 return Err(error);
@@ -333,6 +330,24 @@ pub(crate) fn switch_config(old: &[u8], new: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn approval_rejects_noncanonical_dates_and_revisions_before_mutating_trust() {
+        let mut catalog = RuntimeCatalog::default();
+        let hash = digest(b"approved separately by host");
+        for tail in [
+            "bad-r13", "2027-02-29-r13", "2027-1-01-r13", "2027-01-01-r013",
+            "2027-01-01-r+13", "2027-01-01-r4294967296", "2027-01-01-r7-r13",
+        ] {
+            let id = format!("openscp.native-8k/{tail}");
+            assert!(catalog.trust_release(&id, &hash).is_err(), "{tail}");
+            assert!(catalog.pin(&id).is_err());
+        }
+        let id = "openscp.native-8k/2028-02-29-r13";
+        assert!(catalog.trust_release(id, R11_DLL_SHA256).is_err());
+        catalog.trust_release(id, &hash).unwrap();
+        assert!(RuntimeCatalog::default().pin(id).is_err());
+    }
+
     #[test]
     fn newer_trusted_releases_are_reused_without_pairwise_upgrade_rules() {
         let mut releases = RuntimeCatalog::default();
@@ -473,6 +488,11 @@ mod contract_tests {
                 validate(&manifest, std::slice::from_ref(&city)).is_ok(),
                 "{contract}"
             );
+            for index in [0, 1] {
+                let mut duplicate = manifest.clone();
+                duplicate.files.push(manifest.files[index].clone());
+                assert!(validate(&duplicate, std::slice::from_ref(&city)).is_err());
+            }
             for wrong in [
                 DLL_SHA256,
                 SINGLE_MAP_SHA256,
