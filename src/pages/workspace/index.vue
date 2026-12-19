@@ -68,9 +68,9 @@ const moveTargets = computed(() => {
 });
 
 onMounted(async () => {
+  void workspace.loadLegacyStatus();
   await workspace.loadStatus();
   if (workspace.isConfigured.value) await workspace.loadEntries();
-  await workspace.loadLegacyStatus();
 });
 /** 历史目录一次性迁移（2026-10-29 目录治理）：拷入安装目录 docs/ 后
  * 切换配置；无待同步内容时按钮置灰（legacyStatus.canSync=false）。 */

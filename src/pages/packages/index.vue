@@ -167,7 +167,7 @@ onMounted(() => {
   void explorer.initFromSettings();
   void refreshNotesCounts();
 });
-onBeforeUnmount(clearSearch);
+onBeforeUnmount(() => { window.clearTimeout(searchTimer); });
 watch(activePage, () => void refreshNotesCounts());
 const detailMode = shallowRef<"hex" | "preview">("hex");
 const copied = shallowRef(false);

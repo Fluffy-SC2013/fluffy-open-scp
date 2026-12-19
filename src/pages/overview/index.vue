@@ -20,12 +20,7 @@ onActivated(() => {
   if (activatedOnce) void overview.reload();
   activatedOnce = true;
 });
-const historyPaths = computed(() =>
-  Array.from(
-    new Set((snapshot.value?.recentPackages ?? []).map((item) => item.path)),
-  ),
-);
-const packageStats = usePackageStats(() => historyPaths.value);
+const packageStats = usePackageStats(() => snapshot.value?.recentPackages ?? []);
 const renderTelemetry = useRenderTelemetry();
 function fileName(path: string) {
   return path.split(/[\\/]/).pop() ?? path;
