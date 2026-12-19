@@ -8,6 +8,7 @@
  * 交互：中键旋转 / 右键平移 / 滚轮缩放。左键可旋转或落笔。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { resourceCache } from "@/lib/resourceCache";
 import { useI18n } from "vue-i18n";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -97,6 +98,12 @@ let setResource: ((kind: string | null, opacity: number, edited?: Region3DData) 
 let updateWindArrows: ReturnType<typeof createWindArrows>["update"] | null = null;
 const scalarLayer = () => props.activeResource === "wind" ? null : props.activeResource ?? null;
 let buildGeneration = 0;
+// Height changes rebuild the scene but leave the other PNGs unchanged.
+// Never retain edited height buffers or GPU objects in the decoded image cache.
+const textures = resourceCache<ImageData>(64 * 1024 * 1024, 96, image => image.data.byteLength);
+function decodeTexture(png: string) {
+  return textures.get(png, () => decodePng(png));
+}
 let drawing = false;
 let resumeBuild: (()=>void) | undefined;
 let raf = 0;
@@ -426,16 +433,31 @@ async function build(data: Region3DData, preserveView = false) {
   try {
     [heightPx, groundPx] = await Promise.all([
       decodePng(props.editedHeight ?? data.heightPngBase64),
-      decodePng(data.groundPngBase64),
+      decodeTexture(data.groundPngBase64),
     ]);
-    await Promise.all((["dirt", "grass", "cliff", "sand"] as const).map(async (slot) => {
+    if (generation !== buildGeneration) return;
+    const jobs: (() => Promise<void>)[] = [];
+    for (const slot of ["dirt", "grass", "cliff", "sand"] as const) {
       const png = data.terrainTextures?.[slot];
-      if (png) detailPixels[slot] = await decodePng(png);
-    }));
-    if (data.waterFoamPngBase64) foamPixels = await decodePng(data.waterFoamPngBase64);
-    treePixels = await Promise.all((data.forestModels ?? []).map(model => decodePng(model.diffusePngBase64)));
-    await Promise.all(Object.entries(data.roadAssets?.textures ?? {}).map(async ([id,png]) => {roadPixels[id]=await decodePng(png);}));
-    await Promise.all(Object.entries(data.roadAssets?.models ?? {}).map(async ([id,model]) => {roadPixels[`model:${id}`]=await decodePng(model.diffusePngBase64);}));
+      if (png) jobs.push(async () => { detailPixels[slot] = await decodeTexture(png); });
+    }
+    const foam = data.waterFoamPngBase64;
+    if (foam) jobs.push(async () => { foamPixels = await decodeTexture(foam); });
+    treePixels = [];
+    data.forestModels?.forEach((model, index) => {
+      jobs.push(async () => { treePixels[index] = await decodeTexture(model.diffusePngBase64); });
+    });
+    for (const [id, png] of Object.entries(data.roadAssets?.textures ?? {})) {
+      jobs.push(async () => { roadPixels[id] = await decodeTexture(png); });
+    }
+    for (const [id, model] of Object.entries(data.roadAssets?.models ?? {})) {
+      jobs.push(async () => { roadPixels[`model:${id}`] = await decodeTexture(model.diffusePngBase64); });
+    }
+    let cursor = 0;
+    async function decodeNext() {
+      while (generation === buildGeneration && cursor < jobs.length) await jobs[cursor++]();
+    }
+    await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, decodeNext));
   } catch (e) {
     if (generation !== buildGeneration) return;
     error.value = String(e);
@@ -1077,6 +1099,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   buildGeneration++;
+  textures.clear();
   observer?.disconnect();
   disposeScene();
   scene = null;
@@ -1085,6 +1108,7 @@ onBeforeUnmount(() => {
 watch(
   () => [props.data, props.editedHeight] as const,
   ([d], [previous]) => {
+    if (d !== previous) textures.clear();
     if (d) void build(d, props.preserveView || d === previous);
     else { buildGeneration++; ready.value = false; disposeScene(); }
   },

@@ -9,7 +9,17 @@
 import { command } from "@/api/tauri";
 import { isTauri } from "@/api";
 
-const cache = new Map<string, string>();
+import { resourceCache } from "./resourceCache";
+
+const cache = resourceCache<string>(16 * 1024 * 1024, 256, url => url.length * 2);
+export const clearGameAssets = cache.clear;
+
+function readAsset(key: string, request: object) {
+  return cache.get(key, async () => {
+    const result = await command<{ dataBase64: string; mime: string }>("game_asset", { request });
+    return `data:${result.mime};base64,${result.dataBase64}`;
+  }).catch(() => null);
+}
 
 /** 菜单条目的图标/大图走完整 TGI 引用（toolIconKey/marquee 键的目标资源）。 */
 export async function gameAssetTgiDataUrl(
@@ -18,33 +28,11 @@ export async function gameAssetTgiDataUrl(
   group?: number,
 ): Promise<string | null> {
   const key = `tgi:${type.toString(16)}:${instance.toString(16)}:${group ?? "*"}`;
-  const cached = cache.get(key);
-  if (cached) return cached;
-  try {
-    const result = await command<{ dataBase64: string; mime: string }>("game_asset", {
-      request: { tgi: { type, instance, group } },
-    });
-    const url = `data:${result.mime};base64,${result.dataBase64}`;
-    cache.set(key, url);
-    return url;
-  } catch (error) {
-    return null;
-  }
+  return readAsset(key, { tgi: { type, instance, group } });
 }
 
 export async function gameAssetDataUrl(refPath: string): Promise<string | null> {
-  const cached = cache.get(refPath);
-  if (cached) return cached;
-  try {
-    const result = await command<{ dataBase64: string; mime: string }>("game_asset", {
-      request: { path: refPath },
-    });
-    const url = `data:${result.mime};base64,${result.dataBase64}`;
-    cache.set(refPath, url);
-    return url;
-  } catch (error) {
-    return null;
-  }
+  return readAsset(`path:${refPath}`, { path: refPath });
 }
 
 export interface PropertyCopyRequest {

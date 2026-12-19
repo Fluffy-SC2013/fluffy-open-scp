@@ -138,38 +138,49 @@ function schedule() {
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(draw);
 }
+let filtered: ImageData | undefined;
+let firstFiltered = 0;
+let baked: Uint8ClampedArray | undefined;
+function invalidate() {
+  filtered = undefined;
+  baked = undefined;
+  schedule();
+}
+
 function draw() {
   const host = canvas.value;
   if (!host || !original || (!table && !off.value)) return;
   const context = host.getContext("2d");
   if (!context) return;
-  const width = original.width,
-    height = original.height;
-  host.width = width;
-  host.height = height;
-  const out = new ImageData(
-      new Uint8ClampedArray(original.data),
-      width,
-      height,
-    ),
-    cutoff = Math.floor((width * split.value) / 100);
-  const lut =
-    props.entry && table && parameterValid(props.entry.parameters)
+  const { width, height } = original;
+  if (host.width !== width) host.width = width;
+  if (host.height !== height) host.height = height;
+  if (off.value || !table) {
+    context.putImageData(original, 0, 0);
+    return;
+  }
+  const cutoff = Math.floor((width * split.value) / 100);
+  if (!filtered) {
+    filtered = new ImageData(new Uint8ClampedArray(original.data), width, height);
+    firstFiltered = width;
+    baked = props.entry && parameterValid(props.entry.parameters)
       ? bakeLut(table, props.base, props.entry.parameters)
       : table;
-  if (!off.value && lut)
-    for (let y = 0; y < height; y++)
-      for (let x = cutoff; x < width; x++) {
-        const i = (y * width + x) * 4,
-          c = sampleLut(
-            lut,
-            original.data[i]! / 255,
-            original.data[i + 1]! / 255,
-            original.data[i + 2]! / 255,
-          );
-        for (let k = 0; k < 3; k++) out.data[i + k] = Math.round(c[k]! * 255);
+  }
+  // Dragging the divider only exposes additional columns on its leftward passes.
+  if (cutoff < firstFiltered && baked) {
+    for (let y = 0; y < height; y++) {
+      for (let x = cutoff; x < firstFiltered; x++) {
+        const i = (y * width + x) * 4;
+        const c = sampleLut(baked, original.data[i] / 255,
+          original.data[i + 1] / 255, original.data[i + 2] / 255);
+        for (let k = 0; k < 3; k++) filtered.data[i + k] = Math.round(c[k] * 255);
       }
-  context.putImageData(out, 0, 0);
+    }
+    firstFiltered = cutoff;
+  }
+  if (cutoff) context.putImageData(original, 0, 0, 0, 0, cutoff, height);
+  if (cutoff < width) context.putImageData(filtered, 0, 0, cutoff, 0, width - cutoff, height);
 }
 watch(
   [() => props.png, () => props.image],
@@ -199,14 +210,15 @@ watch(
         original = x.getImageData(0, 0, c.width, c.height);
       } else original = calibration();
       imageSize.value = { width: original.width, height: original.height };
-      schedule();
+      invalidate();
     } catch {
       if (current === generation) failure.value = true;
     }
   },
   { immediate: true },
 );
-watch([canvas, split, () => props.entry, () => props.base], schedule);
+watch([canvas, split], schedule);
+watch([() => props.entry, () => props.base], invalidate, { deep: true });
 onBeforeUnmount(() => {
   generation++;
   cancelAnimationFrame(frame);
