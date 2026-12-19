@@ -331,7 +331,7 @@ describe("Raster editor regressions", () => {
       },
       global,
     });
-    expect(wrapper.findAll('input[type="color"]')).toHaveLength(
+    expect(wrapper.findAllComponents({ name: "FColorPicker" })).toHaveLength(
       ["decal-interior", "decal-rgba"].includes(profile) ? 0 : 4,
     );
     wrapper.unmount();

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FColorPicker from "@/components/ui/FColorPicker.vue";
 import { PROFILE_BEHAVIOR } from "@/lib/raster-editor/profileBehavior";
 import { useI18n } from "vue-i18n";
 const { t } = useI18n();
@@ -177,14 +178,14 @@ const label = (s: RasterSource | null) =>
         <div v-if="PROFILE_BEHAVIOR[profile].palette && !hideDecalPalette" class="colors">
           <label v-for="(c, i) in decal.colors" :key="i"
             >{{ t("rasterEditor.decalColor", { n: i + 1 })
-            }}<input
-              :value="c"
-              type="color"
-              @input="
+            }}<FColorPicker
+              :model-value="c"
+              :title="t('rasterEditor.decalColor', { n: i + 1 })"
+              @update:model-value="
                 decal = {
                   ...decal,
                   colors: decal.colors.map((v, j) =>
-                    i === j ? ($event.target as HTMLInputElement).value : v,
+                    i === j ? $event : v,
                   ),
                 };
                 emit('changed');
@@ -294,12 +295,8 @@ select {
   min-width: 0;
   font-size: var(--text-caption);
 }
-input:not([type="color"], [type="checkbox"]) {
+input:not([type="checkbox"]) {
   width: 100%;
-}
-input[type="color"] {
-  width: 32px;
-  padding: var(--space-2xs);
 }
 .colors,
 .color-row {

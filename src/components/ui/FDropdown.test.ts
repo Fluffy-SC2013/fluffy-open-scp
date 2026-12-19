@@ -1,3 +1,4 @@
+import { i18n } from '@/locales'
 import { defineComponent, nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -27,7 +28,7 @@ describe('FDropdown', () => {
     const wrapper = mount({
       components: { FDropdown, FSelect, FColorPicker },
       template: `<label><span class="caption">Name</span>${widget}</label>`,
-    }, { attachTo: document.body })
+    }, { attachTo: document.body, global: { plugins: [i18n] } })
     await nextTick()
     const panel = () => document.querySelector('.f-dropdown-panel, .f-popover-panel')
     for (const selector of ['.caption', 'label', '.f-dropdown-anchor, .f-popover-anchor']) {

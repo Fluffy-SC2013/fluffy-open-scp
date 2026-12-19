@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FColorPicker from "@/components/ui/FColorPicker.vue";
 import { computed, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { edgeStyle } from "@/lib/lot-ground/relief";
@@ -50,8 +51,7 @@ function preset(raised: boolean) {
 }
 const tint = computed(() => "#" + (lot.value.borderColors?.[props.slot] ?? [156,156,156])
   .map(n => n.toString(16).padStart(2,"0")).join(""));
-function setTint(event: Event) {
-  const hex = (event.target as HTMLInputElement).value;
+function setTint(hex: string) {
   const borderColors = lot.value.borderColors?.slice() ??
     Array.from({ length: 4 }, (): [number, number, number] => [156,156,156]);
   borderColors[props.slot] = [1,3,5].map(i => parseInt(hex.slice(i,i+2), 16)) as [number, number, number];
@@ -69,7 +69,7 @@ function setTint(event: Event) {
     </div>
     <label class="lot-edge-row">
       {{ t("rasterEditor.lotEdge.tint") }}
-      <input type="color" :value="tint" @change="setTint" />
+      <FColorPicker :model-value="tint" :title="t('rasterEditor.lotEdge.tint')" @update:model-value="setTint" />
     </label>
     <div class="lot-edge-width">
       <label class="lot-edge-row">

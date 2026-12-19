@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FColorPicker from "@/components/ui/FColorPicker.vue";
 import { useI18n } from "vue-i18n";
 const { t } = useI18n();
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
@@ -1080,7 +1081,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
             <label>{{ t("rasterEditor.text116") }}<input v-model.number="parkingSpacing" type="number" min="1" max="256" /></label>
           </template>
           <template v-if="!isLot && !isDecalStudio">
-            <label v-if="!mask && channel === 'rgba'">RGB <input v-model="color" type="color" /></label>
+            <label v-if="!mask && channel === 'rgba'">RGB <FColorPicker v-model="color" /></label>
             <label v-if="channel === 'rgba' && (!mask || profile === 'decal-graffiti')">{{ t("rasterEditor.channelStrength") }}<input v-model.number="alpha" type="number" min="0" max="255" /></label>
             <label v-if="channel !== 'rgba'">{{ t("rasterEditor.channelValue", { channel: channel.toUpperCase() }) }}<input v-model.number="channelValue" type="number" min="0" max="255" /></label>
             <label>{{ t("rasterEditor.text122") }}<FSelect :model-value="channel" :options="['rgba','r','g','b','a'].map((value) => ({ value, label: value.toUpperCase() }))" @update:model-value="channel = $event as Channel" /></label>
@@ -1627,7 +1628,6 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
-.editor-controls input[type="color"] { width: 34px; padding: var(--space-2xs); }
 .editor-controls :deep(.f-select) { min-height: var(--control-height); font-size: var(--text-caption); }
 .sign-inspector .editor-controls {
   gap: var(--sign-row-gap);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FColorPicker from "@/components/ui/FColorPicker.vue";
 import { useId } from "vue";
 import { useI18n } from "vue-i18n";
 import { Switch } from "@/components/ui/switch";
@@ -75,10 +76,10 @@ type="radio" :name="`${id}-axis`" :checked="settings.axis === axis"
           <button class="layer-select" type="button" :aria-pressed="layer === index" @click="layer = index">
             {{ layerName(index) }}
           </button>
-          <input
-            type="color" :value="colors[index]" :disabled="state.locked"
-            :aria-label="t('rasterEditor.decalColor', { n: index + 1 })"
-            @input="emit('color', index, ($event.target as HTMLInputElement).value)" />
+          <FColorPicker
+            :model-value="colors[index]" :disabled="state.locked"
+            :title="t('rasterEditor.decalColor', { n: index + 1 })"
+            @update:model-value="emit('color', index, $event)" />
           <Switch
             class="h-6"
             :model-value="state.visible" :aria-label="t('rasterEditor.decalLayers.visibilityOf', { layer: layerName(index) })"
@@ -152,8 +153,7 @@ type="radio" :name="`${id}-axis`" :checked="settings.axis === axis"
   font-size: var(--text-caption);
   cursor: pointer;
 }
-.palette-row input[type="color"] { width: 28px; height: 26px; border: 0; background: transparent; cursor: pointer; }
-.layer-hidden :is(.layer-select, input[type="color"]) { opacity: 0.55; }
+.layer-hidden :is(.layer-select, :deep(.color-trigger)) { opacity: 0.55; }
 .layer-help { margin: 8px 0 0; color: var(--muted-foreground); font-size: var(--text-caption); line-height: 1.45; }
 .sign-field:disabled { opacity: 0.55; }
 </style>

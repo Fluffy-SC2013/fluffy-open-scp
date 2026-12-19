@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FColorPicker from "@/components/ui/FColorPicker.vue";
 import { computed, ref } from "vue";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "vue-i18n";
@@ -157,13 +158,8 @@ function setPattern(pattern: number) {
       </label>
       <label v-if="tintEnabled">
         <span>{{ t("rasterEditor.ground.color") }}</span>
-        <input
-          type="color"
-          :value="hex(activeMaterial.color)"
-          :disabled="!editable"
-          :aria-label="t('rasterEditor.ground.color')"
-          @input="setColor(($event.target as HTMLInputElement).value)"
-        />
+        <FColorPicker :model-value="hex(activeMaterial.color)" :disabled="!editable"
+          :title="t('rasterEditor.ground.color')" @update:model-value="setColor" />
       </label>
       <span class="field-label">{{ t("rasterEditor.ground.pattern") }}</span>
       <p v-if="activePainted && !full" class="hint">{{ t("rasterEditor.ground.patternForkHint") }}</p>
