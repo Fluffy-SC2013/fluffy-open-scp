@@ -112,13 +112,10 @@ no hidden module state, side effects isolated at the edges. Frozen zones
 (e.g. `src/pages/packages/components/property-editor`, see its `FROZEN.md`)
 must not be modified in place; rework happens in a new parallel directory.
 
-## Runtime capture (user directive, 2026-12-09)
+## 禁止侵入式运行时探测（用户长期约定，2026-12-19）
 
-Never use Frida to attach to or instrument SimCity, including retail builds.
-Runtime capture remains available. Prefer external read-only process memory
-reads (ReadProcessMemory), bounded snapshots, agent sampling and existing
-native logs. Resolve process-specific addresses again after each restart.
-See probes/runtime/traffic_tick_watch.md and probes/runtime/map_runtime_snapshot.py.
+所有 SimCity 版本（正版、破解版、隔离副本）均禁止侵入式运行时探测。不得使用 Frida、附加调试器、注入 DLL、增加探测 Hook、在游戏内启动采样或回执线程、暂停游戏线程或改写进程内存来收集证据。不得借现有运行库、D3D9 代理或 SDK 接入探针，也不得要求用户代跑此类验证。
+默认只分析已有日志、回执、离线文件和源码，或使用独立模拟进程。不得自行启动游戏或改动现用运行库。旧任务的运行时验收要求与此冲突时，记录未验证项，不实施侵入式探测。
 
 ## Game-verification rules (user directive, 2026-10-31)
 In-game verification of built assets must NEVER overwrite an existing
