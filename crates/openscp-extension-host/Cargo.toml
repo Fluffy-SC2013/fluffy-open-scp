@@ -1,6 +1,6 @@
 [package]
 name = "openscp-extension-host"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 description = "Explicitly authorized CLI task supervision for OpenSCP community extensions"
@@ -11,9 +11,9 @@ readme = "README.md"
 test-fixtures = []
 
 [dependencies]
-openscp-extension = { path = "../openscp-extension", version = "=0.1.0" }
+openscp-extension = { path = "../openscp-extension", version = "=0.1.1" }
 process-wrap = { version = "=10.0.1", default-features = false, features = ["std", "job-object", "creation-flags", "process-group"] }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 serde_json = "1"
 sha2 = "0.10"
 thiserror.workspace = true

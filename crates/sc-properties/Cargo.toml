@@ -2,7 +2,7 @@
 name = "sc-properties"
 description = "SimCity property-list (0x00b1b104) resource parsing, asset aggregation and locale names"
 edition.workspace = true
-version = "0.12.1"
+version = "0.12.2"
 license.workspace = true
 repository = "https://github.com/FluffyChi-Xing/fluffy-open-scp"
 
@@ -10,9 +10,9 @@ repository = "https://github.com/FluffyChi-Xing/fluffy-open-scp"
 thiserror.workspace = true
 serde.workspace = true
 serde_json = "1"
-dbpf = { path = "../dbpf", version = "=0.12.0" }
+dbpf = { path = "../dbpf", version = "=0.12.1" }
 image.workspace = true
-rw4 = { path = "../rw4", version = "=0.12.0" }
+rw4 = { path = "../rw4", version = "=0.12.1" }
 flate2 = "1"
 base64 = "0.22"
 

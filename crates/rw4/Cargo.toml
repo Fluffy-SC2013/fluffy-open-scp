@@ -2,7 +2,7 @@
 name = "rw4"
 description = "RenderWare4 (RW4) resource parsing: models, meshes, textures, skeletons, animations"
 edition.workspace = true
-version.workspace = true
+version = "0.12.1"
 license.workspace = true
 repository = "https://github.com/FluffyChi-Xing/fluffy-open-scp"
 
@@ -10,5 +10,5 @@ repository = "https://github.com/FluffyChi-Xing/fluffy-open-scp"
 thiserror.workspace = true
 
 [dev-dependencies]
-dbpf = { path = "../dbpf", version = "=0.12.0" }
+dbpf = { path = "../dbpf", version = "=0.12.1" }
 image.workspace = true

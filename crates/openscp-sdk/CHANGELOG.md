@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.13 — unreleased
+
+- Require serde 1.0.230 or newer in the shared serialization dependencies.
+- Align exact dependencies with scmod-install 0.2.11 and its stricter release
+  approval checks. Keep all R5–R12 pins and reject duplicate runtime members.
+- Add opt-in materials, offline package composition and directory caching,
+  save-content checks and host project events. No live game integration.
+- Support offline EcoMap reads and cell edits through the existing properties
+  feature. See examples/scmap in the repository for an independent consumer.
+
 ## 0.3.12 — 2026-12-16
 
 - Use sc-launch 0.1.4 for explicitly selected game executables, isolated

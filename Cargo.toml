@@ -32,7 +32,7 @@ license = "MIT"
 
 [workspace.dependencies]
 thiserror = "2"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 memmap2 = "0.9"
 lru = "0.12"
 base64 = "0.22"

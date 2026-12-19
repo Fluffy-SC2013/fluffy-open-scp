@@ -1,6 +1,6 @@
 [package]
 name = "sc-save"
-version = "0.2.1"
+version = "0.2.2"
 edition.workspace = true
 license.workspace = true
 description = "Bounded EcoGame save inspection and optional SCMOD region sharing"
@@ -11,7 +11,7 @@ readme = "README.md"
 share = ["dep:scmod"]
 
 [dependencies]
-scmod = { path = "../scmod", version = "=0.2.2", optional = true }
+scmod = { path = "../scmod", version = "=0.2.3", optional = true }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 thiserror.workspace = true
 serde.workspace = true
