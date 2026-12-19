@@ -88,7 +88,7 @@ const layout = computed(() => {
   return quickLot({
     width: props.width, height: props.height, size: props.size, footprint: mask.value.pixels,
     facing: props.facing ?? 0, green: lawn.value, parking: parking.value, seed: variant.value,
-    materials: props.materials, base: props.lot?.baseTile ?? 8,
+    lockedMaterials: props.lot?.target ? props.materials : undefined, base: props.lot?.baseTile ?? 8,
   });
 });
 const preview = computed(() => typeof layout.value === "object" ? layout.value : null);

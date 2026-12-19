@@ -11,7 +11,7 @@ import {
 } from "@/lib/raster-editor/document";
 import { quantizeToImageData, toImageData } from "@/lib/raster-editor/encoders";
 import { dataChannelPixels } from "@/lib/raster-editor/profileBehavior";
-import type { RasterHistory } from "@/lib/raster-editor/history";
+import type { RasterHistory, RegionEdit } from "@/lib/raster-editor/history";
 import {
   channelPixels,
   restoreOtherChannels,
@@ -78,7 +78,7 @@ const props = defineProps<{
   decalActiveLayer?: number;
 }>();
 const emit = defineEmits<{
-  change: [region?: Rect];
+  change: [region?: Rect, paletteEdit?: boolean];
   region: [rect: Rect | null, finish: boolean];
   "pick-color": [rgba: Rgba];
   "pick-layer": [layer: number];
@@ -264,10 +264,10 @@ defineExpose({
 });
 
 /** 宿主发起的整幅修改（如移除材质）：同样进入撤销栈。 */
-function applyEdit(mutate: (pixels: Uint8ClampedArray, before: Uint8ClampedArray) => Rect | null, allChannels = false) {
+function applyEdit(mutate: (pixels: Uint8ClampedArray, before: Uint8ClampedArray) => Rect | null, allChannels = false, restoreMetadata?: RegionEdit["restoreMetadata"]) {
   cancelDraft();
   const before = props.doc.pixels.slice();
-  pushEdit(mutate(props.doc.pixels, before), before, null, allChannels);
+  pushEdit(mutate(props.doc.pixels, before), before, null, allChannels, restoreMetadata);
 }
 
 function setZoom(value: number, anchor?: { x: number; y: number }) {
@@ -796,20 +796,20 @@ function commitCurve(control: { x: number; y: number }) {
 }
 
 /** 统一提交：clamp 脏区 → 从拖拽前快照取 before 入历史栈。 */
-function pushEdit(dirty: Rect | null, before: Uint8ClampedArray | null, previous: Rect | null = null, allChannels = false) {
+function pushEdit(dirty: Rect | null, before: Uint8ClampedArray | null, previous: Rect | null = null, allChannels = false, restoreMetadata?: RegionEdit["restoreMetadata"]) {
   const rect = dirty ? clampRect(dirty, props.doc) : null;
   let didChange = !!rect;
   if (rect && before) {
     if (!allChannels) restoreOtherChannels(props.doc.pixels, before, props.channel ?? "rgba");
     const edit = makeEdit(rect, before);
     didChange = !props.decalLayers || edit.after.some((value, index) => value !== edit.before[index]);
-    if (didChange) historyInstance.value.push(edit);
+    if (didChange) historyInstance.value.push(restoreMetadata ? { ...edit, restoreMetadata } : edit);
   }
   if (lotPreview.value) {
     const damage = rect ? unionRect(previous, rect) : previous;
     if (damage) queuePaintRegion(damage);
   } else render();
-  if (didChange) emit("change", rect ?? undefined);
+  if (didChange) emit("change", rect ?? undefined, !!restoreMetadata);
 }
 
 /** 取消当前草稿（Esc / pointercancel / 切换工具）：回滚文档并清状态。 */
@@ -891,7 +891,7 @@ function undo() {
   if (edit) {
     if (lotPreview.value) queuePaintRegion(edit.rect);
     else render();
-    emit("change", edit.rect);
+    emit("change", edit.rect, !!edit.restoreMetadata);
   }
 }
 
@@ -900,7 +900,7 @@ function redo() {
   if (edit) {
     if (lotPreview.value) queuePaintRegion(edit.rect);
     else render();
-    emit("change", edit.rect);
+    emit("change", edit.rect, !!edit.restoreMetadata);
   }
 }
 

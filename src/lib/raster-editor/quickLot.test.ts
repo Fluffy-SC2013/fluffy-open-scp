@@ -5,7 +5,6 @@ import { authoredFromSchema, schemaFromAuthored } from "../lot-ground/authored";
 import {
   lotColorsFromSlots,
   usedSlots,
-  type LotSlots,
 } from "../lot-ground/ground";
 import { RasterHistory } from "./history";
 import { RasterDocument } from "./document";
@@ -33,7 +32,6 @@ function input(facing = 0, scale = 1) {
     green: 26,
     parking: 18,
     seed: 0,
-    materials: Array(4).fill(null) as LotSlots,
     base: 8,
   };
 }
@@ -88,8 +86,18 @@ describe("quick Lot drawing", () => {
       quickLot({ ...o, footprint: new Uint8Array(o.footprint.length) }),
     ).toBeNull();
     const materials = Array(4).fill({ pattern: 5, color: [90, 80, 70] });
-    expect(quickLot({ ...o, materials })).toBe("slots");
+    expect(quickLot({ ...o, lockedMaterials: materials })).toBe("slots");
     expect(materials[0].pattern).toBe(5);
+  });
+  it("builds a fresh palette per preview even after all four slots were used", () => {
+    const o = input();
+    const first = generate(o);
+    expect(first.slots.filter(Boolean)).toHaveLength(4);
+    first.slots[0]!.color[0] = 17;
+    const second = generate(o);
+    expect(second.slots[0]!.color[0]).not.toBe(17);
+    expect(second.slots.map(s => s?.pattern)).toEqual([3, 7, 9, 8]);
+    expect(generate({...o,green:0,parking:0}).slots.filter(Boolean)).toHaveLength(1);
   });
   it("keeps line widths in meters on an authoring mask", () => {
     const o = input(0, 16);

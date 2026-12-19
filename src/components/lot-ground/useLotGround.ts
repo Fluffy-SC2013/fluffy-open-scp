@@ -32,7 +32,7 @@ export interface LotGroundOptions {
   packages: EditorPackageScope;
   metersPerPixel: Ref<number>;
   changed: () => void;
-  applyEdit: (mutate: (pixels: Uint8ClampedArray) => Rect | null) => void;
+  applyEdit: (mutate: (pixels: Uint8ClampedArray) => Rect | null, slots: LotSlots) => void;
   confirm: (message: "remove") => boolean;
 }
 
@@ -180,13 +180,13 @@ export function useLotGround(options: LotGroundOptions) {
 
   function remove(slot: number) {
     const image = doc.value;
-    if (image) {
-      let painted = false;
-      for (let at = slot; at < image.pixels.length && !painted; at += 4) painted = image.pixels[at] > 0;
-      if (painted && !options.confirm("remove")) return;
-      if (painted) options.applyEdit((pixels) => clearSlotPixels(pixels, image.width, slot));
-    }
-    setSlots(slots.value.map((material, index) => (index === slot ? null : material)));
+    if (!image || lot.value.target || !slots.value[slot]) return;
+    const next = slots.value.map((material, index) => (index === slot ? null : material));
+    const painted = image.pixels.some((v, i) => i % 4 === slot && v > 0);
+    if (painted && !options.confirm("remove")) return;
+    // A palette-only edit needs a minimal history region, even when the slot was unused.
+    options.applyEdit((pixels) => painted ? clearSlotPixels(pixels, image.width, slot)
+      : { x: 0, y: 0, w: 1, h: 1 }, next);
   }
 
   /** 吸管 / 图层吸取得到的 LOT_PAINT_CHANNELS 下标 → 材质槽。 */

@@ -10,7 +10,7 @@ interface QuickInput {
   green: number;
   parking: number;
   seed: number;
-  materials: LotSlots;
+  lockedMaterials?: LotSlots;
   base: number;
 }
 export type QuickLayout = {
@@ -113,9 +113,9 @@ export function quickLot(o: QuickInput): QuickLayout | "slots" | "size" | null {
       stalls += len / 3;
     }
   }
-  const slots = o.materials.slice(),
+  const slots: LotSlots = o.lockedMaterials?.slice() ?? [null, null, null, null],
     channels = new Int8Array(6).fill(-1);
-  // Reuse matching materials first. Never recolor a channel needed by undo.
+  // Whole-lot previews own their palette. Only an imported, locked Lot constrains it.
   for (const role of [0, 3, 4, 2, 5]) {
     if (!roles.includes(role)) continue;
     const [patterns, color] = materials[role];
@@ -128,7 +128,7 @@ export function quickLot(o: QuickInput): QuickLayout | "slots" | "size" | null {
         !slots.some((s) => s?.pattern === 10)
       )
         continue;
-      i = slots.indexOf(null);
+      i = o.lockedMaterials ? -1 : slots.indexOf(null);
       if (i < 0) {
         if (patterns.includes(o.base)) continue;
         if (role === 5) {
@@ -137,7 +137,7 @@ export function quickLot(o: QuickInput): QuickLayout | "slots" | "size" | null {
         }
         return "slots";
       }
-      slots[i] = { pattern: patterns[0], color };
+      slots[i] = { pattern: patterns[0], color: [...color] };
     }
     channels[role] = i;
   }

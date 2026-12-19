@@ -130,25 +130,38 @@ function setPattern(pattern: number) {
       role="radiogroup"
       :aria-label="t('rasterEditor.ground.materialList')"
     >
-      <button
-        v-for="{ slot, material } in used"
-        :key="slot"
-        type="button"
-        role="radio"
-        :aria-checked="active === slot"
-        :disabled="disabled"
-        @click="emit('update:active', slot)"
-      >
-        <span
-          class="cell"
-          :class="{ fallback: !atlasPng }"
-          :style="atlasCellStyle(atlasPng, material.pattern)"
-          aria-hidden="true"
+      <div v-for="{ slot, material } in used" :key="slot" class="material-card">
+        <button
+          type="button"
+          role="radio"
+          :aria-checked="active === slot"
+          :disabled="disabled"
+          @click="emit('update:active', slot)"
         >
-          <span class="chip" :style="{ background: hex(material.color) }" />
-        </span>
-        <span class="name">{{ t(`rasterEditor.patternNames.${material.pattern}`) }}</span>
-      </button>
+          <span
+            class="cell"
+            :class="{ fallback: !atlasPng }"
+            :style="atlasCellStyle(atlasPng, material.pattern)"
+            aria-hidden="true"
+          >
+            <span class="chip" :style="{ background: hex(material.color) }" />
+          </span>
+          <span class="name">{{ t(`rasterEditor.patternNames.${material.pattern}`) }}</span>
+        </button>
+        <button
+          v-if="active === slot && !locked"
+          type="button"
+          class="remove"
+          :title="t('rasterEditor.ground.remove')"
+          :aria-label="t('rasterEditor.ground.remove')"
+          :disabled="!editable"
+          @click.stop="emit('remove', slot)"
+        >
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+          </svg>
+        </button>
+      </div>
     </div>
 
     <div v-if="activeMaterial" class="editor">
@@ -158,7 +171,8 @@ function setPattern(pattern: number) {
       </label>
       <label v-if="tintEnabled">
         <span>{{ t("rasterEditor.ground.color") }}</span>
-        <FColorPicker :model-value="hex(activeMaterial.color)" :disabled="!editable"
+        <FColorPicker
+:model-value="hex(activeMaterial.color)" :disabled="!editable"
           :title="t('rasterEditor.ground.color')" @update:model-value="setColor" />
       </label>
       <span class="field-label">{{ t("rasterEditor.ground.pattern") }}</span>
@@ -170,9 +184,6 @@ function setPattern(pattern: number) {
         :atlas-png="atlasPng"
         @update:model-value="setPattern"
       />
-      <button type="button" class="remove" :disabled="!editable" @click="emit('remove', active)">
-        {{ t("rasterEditor.ground.remove") }}
-      </button>
     </div>
 
     <section class="base" :aria-label="t('rasterEditor.ground.base')">
@@ -202,10 +213,13 @@ function setPattern(pattern: number) {
 header { align-items: center; display: flex; gap: var(--space-md); justify-content: space-between; }
 h3 { font-size: var(--text-caption); font-weight: 600; margin: 0; }
 .hint { color: var(--muted-foreground); font-size: var(--text-caption); line-height: 1.45; margin: 0; }
-.add, .remove { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 4px; color: var(--foreground); font-size: var(--text-caption); padding: 3px var(--space-md); }
+.add { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 4px; color: var(--foreground); font-size: var(--text-caption); padding: 3px var(--space-md); }
 .add:disabled, .remove:disabled { opacity: 0.5; }
 .material-list { display: grid; gap: var(--space-sm); grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.material-list button { align-items: center; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 4px; color: var(--muted-foreground); display: flex; flex-direction: column; font-size: var(--text-micro); gap: 3px; padding: var(--space-xs); }
+.material-card { position:relative; min-width:0 }
+.material-card .remove { position:absolute; top:6px; right:6px; display:grid; place-items:center; width:25px; height:25px; padding:0; color:#fff; background:#192334ed; border:1px solid #ffffff65; border-radius:5px; cursor:pointer }
+.material-card .remove:hover:enabled, .material-card .remove:focus-visible { background:#b42330 }
+.material-list button[role="radio"] { width:100%; align-items: center; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 4px; color: var(--muted-foreground); display: flex; flex-direction: column; font-size: var(--text-micro); gap: 3px; padding: var(--space-xs); }
 .material-list button[aria-checked="true"] { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); color: var(--foreground); }
 .cell { background-repeat: no-repeat; border-radius: 3px; display: block; height: 40px; image-rendering: pixelated; position: relative; width: 100%; }
 .cell.small { display: inline-block; height: 18px; vertical-align: middle; width: 18px; }

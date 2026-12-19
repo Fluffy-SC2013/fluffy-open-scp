@@ -312,7 +312,7 @@ const ground = useLotGround({
   packages,
   metersPerPixel: computed(() => sampling.value.metersPerPixel),
   changed,
-  applyEdit: (mutate) => canvas.value?.applyEdit(mutate),
+  applyEdit: commitPaletteEdit,
   confirm: () => window.confirm(t("rasterEditor.ground.removeConfirm")),
 });
 function clearLotDrawing() {
@@ -329,15 +329,34 @@ const outlineLayer = shallowRef<HTMLCanvasElement | null>(null);
 const previewLayer = shallowRef<HTMLCanvasElement | null>(null);
 const projectionLayer = shallowRef<{ canvas: HTMLCanvasElement | null }>({ canvas: null });
 watch([doc, profile], () => { autoGround.value = false; });
+// Palette changes and the corresponding RGBA edit must travel through history together.
+function commitPaletteEdit(mutate: (pixels: Uint8ClampedArray) => Rect | null, slots: LotSlots) {
+  if (!canvas.value || !doc.value || locked.value || !isLot.value || lot.value.target) return;
+  function capture() {
+    const { colors, slots, outlineSlots, borderWidths, colorHeights, borderHeights } = lot.value;
+    return { active: ground.activeSlot.value, fields: { colors, slots, outlineSlots, borderWidths, colorHeights, borderHeights } };
+  }
+  const before = capture();
+  ground.setSlots(slots);
+  if (!slots[ground.activeSlot.value]) ground.activeSlot.value = Math.max(0, slots.findIndex(Boolean));
+  const after = capture();
+  canvas.value.applyEdit(mutate, true, side => {
+    const state = side === "before" ? before : after;
+    lot.value = { ...lot.value, ...state.fields };
+    ground.activeSlot.value = state.active;
+  });
+}
 function commitQuick(plan: import("@/lib/raster-editor/quickLot").QuickLayout) {
   const image = doc.value;
   if (!canvas.value || !image || locked.value || !isLot.value || image.pixels.length !== plan.pixels.length) return;
-  if (image.pixels.some(Boolean) && !window.confirm(t("rasterEditor.autoGround.replaceQuick"))) return;
-  if (plan.slots.some((slot, i) => slot && !ground.slots.value[i])) ground.setSlots(plan.slots);
-  canvas.value.applyEdit(pixels => {
+  if ((image.pixels.some(Boolean) || ground.slots.value.some(Boolean)) &&
+      !window.confirm(t("rasterEditor.autoGround.replaceQuick"))) return;
+  const paint = (pixels: Uint8ClampedArray) => {
     pixels.set(plan.pixels);
     return image.fullRect();
-  }, true);
+  };
+  if (lot.value.target) canvas.value.applyEdit(paint, true);
+  else commitPaletteEdit(paint, plan.slots);
   tool.value = "brush";
   autoGround.value = false;
 }
@@ -515,9 +534,9 @@ function composeLotLayers() {
   }
   lotLastPixels.value = doc.value.pixels.slice();
 }
-function onCanvasChange(region?: Rect) {
+function onCanvasChange(region?: Rect, paletteEdit = false) {
   pixelVersion.value++;
-  if (isLot.value && !autoGround.value && tool.value !== "eraser") ground.ensureActiveUsed();
+  if (!paletteEdit && isLot.value && !autoGround.value && tool.value !== "eraser") ground.ensureActiveUsed();
   if (profile.value === "lot-mask" && baseLotPixels.value && lotOverlayPixels.value && lotOverlayTouched.value && doc.value) {
     if (!baseLotLocked.value) {
       baseLotPixels.value = doc.value.pixels.slice();
