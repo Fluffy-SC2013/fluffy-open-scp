@@ -12,7 +12,12 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-当前 SDK 版本为 0.3.5；发布状态以 crates.io 可解析版本为准。消费者应提交自己的 Cargo.lock。
+0.3.13 处于离线封测阶段，尚未发布。请以包清单核对版本，并提交消费端的 Cargo.lock。
+
+地图工具可单独启用 `properties`，使用 `properties::region_state::read_state`
+读取解压后的 EcoGame 数据，以 `edit::patch_maps` 按环境编号局部修改格网。
+`write_state` 只适合生成合成数据，不能保真重写已有存档。
+仓库 examples/scmap 中的 scmap 是 Cargo 依赖别名。完整地图编辑器未随 SDK 分发。
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml

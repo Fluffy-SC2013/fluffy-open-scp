@@ -33,12 +33,12 @@ openscp-next、dawn-next 与各自解析后的锁文件。验收脚本同时检�
 
 候选版本按 dbpf、scmod、sc-launch、openscp-extension → rw4、sc-save、
 openscp-extension-host → sc-properties → scmod-install → openscp-sdk 的顺序准备。
-本轮本地 SDK 归档 SHA-256 为
+封测收尾以[最终归档记录](sdk-0.3.13-closed-beta-20261219.md)为准。此前编译使用的 SDK SHA-256 为
 `74d5bde187442ee8fd73da2b5595cdf9857438c18ed43782c4b2c04b2dcd121b`。
 
 离线测试共 69 项通过，包括 7 项安装器策略、31 项 SCMOD、19 项 SDK、
 7 项独立消费者和 5 项 Dawn 测试。另用反向检查确认修改任一已核对的绑定或回退 serde
-版本会使升级检查失败。面向两款应用生成的清单补丁都通过 git apply --check，未执行应用。
+版本会使升级检查失败。消费端只提供升级建议，实际接入由各自会话负责。
 本轮仅覆盖 Windows x64 主机离线兼容性，不包含游戏、图形运行时或其他平台的行为验证。
 
 ## SCP-82 地图能力
