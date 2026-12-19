@@ -2,6 +2,7 @@ import type { Rect } from "./document";
 import type { GroundInput } from "./autoGround";
 
 export type Entrance = "none" | "start" | "end";
+export type ParkingEdge = "both" | "near" | "far" | "corner";
 interface Layout {
   rect: Rect;
   vertical: boolean;
@@ -10,11 +11,11 @@ interface Layout {
   pitch: number;
   bay: number;
   road: number;
-  rows: number;
+  first: number;
+  second: number;
+  turnBay: number;
+  turnPitch: number;
   capacity: number;
-  lanes: number;
-  double: boolean;
-  header: number;
   u: number;
   v: number;
 }
@@ -38,15 +39,16 @@ function vacant(rect: Rect, input: GroundInput, taken: Uint8Array, sx: number, s
     const pitch = Math.max(2, Math.ceil((parallel ? 6 : 2.5)*u));
     const aisle = Math.min(road, depth - bay);
     if (aisle < Math.ceil(3*v) || length < pitch) return;
-    const double = depth >= 2*bay + road;
-    const lanes = double ? Math.floor(depth/(2*bay + road)) : 1;
-    const rows = lanes * (double ? 2 : 1);
-    const header = lanes > 1 ? Math.ceil(aisle*u/v) : 0;
-    const capacity = Math.floor((length-header)/pitch)*rows;
-    if (!capacity) return;
+    const edge = input.parkingEdge ?? "both";
+    const turnBay = Math.ceil(5*u), turnPitch = Math.max(2, Math.ceil(2.5*v));
+    const turn = edge === "corner" && !parallel && length >= turnBay + Math.max(pitch, Math.ceil(aisle*u/v))
+      && depth >= bay + turnPitch;
+    const first = Math.floor((length - (turn ? turnBay : 0))/pitch);
+    const second = turn ? Math.floor((depth - bay)/turnPitch)
+      : edge === "both" && depth >= 2*bay + road ? first : 0;
     area = w*h;
     best = { rect:{ x:left, y:top, w, h }, vertical, length, depth, u, v, road:aisle,
-      pitch, bay, rows, lanes, double, header, capacity };
+      pitch, bay, first, second, turnBay, turnPitch, capacity:first+second };
   }
   for (let row=y; row<bottom; row++) {
     let n = 0;
@@ -89,33 +91,37 @@ export function parkingLot(input: GroundInput, blocked: Uint8Array | null) {
   let remaining = Math.min(capacity, Math.max(0, Math.floor(input.maxStalls ?? capacity)));
   let available = capacity;
   for (const site of sites) {
-    const { rect, length, depth, vertical, pitch, road, bay, lanes, rows, double, u, v, header } = site;
+    const { rect, length, depth, vertical, pitch, road, bay, first, second, turnBay, turnPitch, u, v } = site;
     const quota = Math.round(remaining * site.capacity / available);
     remaining -= quota;
     available -= site.capacity;
     stalls += quota;
-    const band = (double ? 2 : 1)*bay + road;
-    const pad = Math.floor((depth - lanes*band)/2);
     const at = (a: number,b: number) => vertical ? (rect.y+a)*width+rect.x+b : (rect.y+b)*width+rect.x+a;
-    const line = Math.max(1, Math.round(0.15*u)), end = Math.max(1,Math.round(0.15*v));
-    for (let row=0; row<rows; row++) {
-      const count = Math.floor(quota/rows) + Number(row < quota%rows);
-      const start = (entrance === "end" ? 0 : header) + Math.floor((length-header-count*pitch)/2);
-      const opposite = double && row%2 === 1;
-      const base = pad + (double ? Math.floor(row/2) : row)*band + (opposite ? band-1 : 0);
-      for (let d=0; d<bay; d++) {
-        const b = base + (opposite ? -d : d);
-        for (let a=0; a<count*pitch; a++) {
-          if (d < end || a%pitch < line || a >= count*pitch-line) labels[at(start+a,b)] = 2;
-        }
+    const end = Math.max(1, Math.round(0.15*v));
+    const turn = input.parkingEdge === "corner";
+    const far = input.parkingEdge === "far";
+    const reverse = entrance === "end";
+    const count = Math.min(first, Math.max(quota-second, Math.ceil(quota/2)));
+    // Measure from the curb inward. The perpendicular row owns the shared corner setback.
+    function stripe(n:number, step:number, reach:number, along:number, across:number,
+      point:(x:number,y:number)=>number) {
+      const line = Math.max(1, Math.round(0.15*along));
+      const back = Math.max(1, Math.round(0.15*across));
+      for(let d=0; d<reach; d++) for(let a=0; a<n*step; a++) {
+        if(d<back || a%step<line || a>=n*step-line) labels[point(a,d)] = 2;
       }
     }
+    const axis = (a:number) => reverse ? length-1-a : a;
+    const start = turn && second ? length - turnBay - count*pitch : 0;
+    stripe(count,pitch,bay,u,v,(a,d)=>at(axis(start+a),far ? depth-1-d : d));
+    if (turn) stripe(quota-count,turnPitch,turnBay,v,u,(a,d)=>at(axis(length-1-d),bay+a));
+    else stripe(quota-count,pitch,bay,u,v,(a,d)=>at(axis(a),depth-1-d));
     if (entrance === "none") continue;
     // Keep the approach on the same axis as the aisle. Stop before any occupied ground.
     const from = entrance === "start";
     const origin = vertical ? rect.y : rect.x;
     const dist = from ? origin : (vertical ? height : width) - origin - length;
-    const lane = pad + Math.floor((lanes-1)/2)*band + bay;
+    const lane = far ? depth-bay-road : bay;
     const a0 = from ? -dist : length;
     let clear = true;
     check: for (let a=a0; a<a0+dist; a++) {

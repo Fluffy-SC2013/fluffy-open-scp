@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from "
 import { useI18n } from "vue-i18n";
 import LotEdgeControls from "./LotEdgeControls.vue";
 import type { RasterSchema } from "@/lib/raster-editor/schema";
-import type { Entrance } from "@/lib/raster-editor/parkingLot";
+import type { ParkingEdge, Entrance } from "@/lib/raster-editor/parkingLot";
 import type { PreviewRequest } from "@/lib/raster-editor/groundPreview.worker";
 import { edgeStyle } from "@/lib/lot-ground/relief";
 import FSelect from "@/components/ui/FSelect.vue";
@@ -42,6 +42,8 @@ const { t } = useI18n();
 const key = "rasterEditor.autoGround";
 const preset = ref<GroundPreset>("parking");
 const direction = ref<Direction>("auto");
+const parkingEdge = ref<ParkingEdge>("both");
+const parkingEdges = ["both","near","far","corner"] as const;
 const clearance = ref(1);
 const paving = ref(props.hasModel);
 const seed = ref(1);
@@ -169,7 +171,7 @@ const result = computed(() => {
   if (!areas.value.length) return null;
   return planGround({
     ...site.value, regions: areas.value, preset: preset.value, direction: preset.value === "plaza" ? "auto" : direction.value,
-    exclusion: exclusion.value, entrance: entrance.value, driveWidth: Number(driveWidth.value),
+    exclusion: exclusion.value, parkingEdge: parkingEdge.value, entrance: entrance.value, driveWidth: Number(driveWidth.value),
     plaza: { ...plaza.value },
     maxStalls: Math.min(9999, Math.max(1, Number(maxStalls.value) || 1)),
     coverage: Math.max(1, Number(coverage.value) || 1), seed: Number(seed.value),
@@ -397,6 +399,9 @@ watchEffect(() => {
         <FSelect v-model="direction" :options="directions.map(value => ({ value, label: t(key + '.' + value) }))" />
       </label>
       <template v-if="preset === 'parking'">
+        <label>{{ t(key + ".parkingEdge") }}
+          <FSelect v-model="parkingEdge" :options="parkingEdges.map(value => ({ value, label: t(key + '.edge_' + value) }))" />
+        </label>
         <label>{{ t(key + ".entry") }}
           <FSelect v-model="entrance" :options="entries.map(value => ({ value, label: t(key + '.' + value) }))" />
         </label>

@@ -122,7 +122,7 @@ describe("Raster editor regressions", () => {
       },
     });
     try {
-      const main = panel.findAllComponents(FSelect).find(s => s.props("options").length === 4)!;
+      const main = panel.findAllComponents(FSelect).find(s => s.props("options").length === 4 && s.props("options")[0].value === "0")!;
       expect(main.props("options")).toHaveLength(4);
       main.vm.$emit("update:modelValue", "3");
       await panel.get(".actions button:nth-child(2)").trigger("click");

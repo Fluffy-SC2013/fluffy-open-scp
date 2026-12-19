@@ -7,6 +7,26 @@ const lot: GroundInput = {
   clearance: 0.5, preset: "parking", direction: "auto",
 };
 
+it("anchors limited bays at the curb and supports a clear perpendicular return", () => {
+  const one = planGround({...lot, parkingEdge:"far", maxStalls:2});
+  expect(one.labels[0]).toBe(1);
+  expect(one.labels[159*200]).toBe(2);
+  expect(one.labels[159*200+95]).toBe(1);
+  const both = planGround({...lot, maxStalls:4});
+  expect([both.labels[0],both.labels[159*200],both.labels[100]]).toEqual([2,2,1]);
+  const corner = planGround({...lot,parkingEdge:"corner"});
+  expect(corner.capacity).toBe(10);
+  const partial = planGround({...lot,parkingEdge:"corner",maxStalls:4});
+  expect(partial.labels[0]).toBe(1);
+  expect(partial.labels[149]).toBe(2);
+  expect(partial.labels[50*200+199]).toBe(2);
+  expect(corner.labels[0]).toBe(2);
+  expect(corner.labels[80*200+199]).toBe(2);
+  expect(corner.labels[80*200+100]).toBe(1);
+  expect(corner.labels[159*200]).toBe(1);
+  expect(planGround({...lot,parkingEdge:"corner",entrance:"end"}).labels[80*200]).toBe(2);
+});
+
 it("fits two full rows across a six metre aisle and counts overlaps once", () => {
   const plan = planGround({ ...lot, regions: [full, full] });
   expect(plan).toMatchObject({ stalls: 16, area: 320, skipped: 1 });

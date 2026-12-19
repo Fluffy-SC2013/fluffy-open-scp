@@ -1,10 +1,11 @@
-import { parkingLot, type Entrance } from "./parkingLot";
+import { parkingLot, type ParkingEdge, type Entrance } from "./parkingLot";
 import type { Rect } from "./document";
 
 export type GroundPreset = "parking" | "green" | "plaza";
 export type Direction = "auto" | "horizontal" | "vertical";
 export type PlazaPattern = "rings" | "hash" | "grid";
 export interface GroundInput {
+  parkingEdge?: ParkingEdge;
   entrance?: Entrance;
   driveWidth?: number;
   occupied?: Uint8Array;
