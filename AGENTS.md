@@ -11,6 +11,11 @@ Record a reproducible failed approach with `ctx deadend`; do not save routine ch
 Use `ctx import` to preview existing agent memories, and `ctx import --apply` to store candidates.
 <!-- fluffy-context:end -->
 
+## 禁止侵入式运行时探测（用户长期约定，2026-12-19）
+
+所有 SimCity 版本（正版、破解版、隔离副本）均禁止侵入式运行时探测。不得使用 Frida、附加调试器、注入 DLL、增加探测 Hook、在游戏内启动采样或回执线程、暂停游戏线程或改写进程内存来收集证据。不得借现有运行库、D3D9 代理或 SDK 接入探针，也不得要求用户代跑此类验证。
+默认只分析已有日志、回执、离线文件和源码，或使用独立模拟进程。不得自行启动游戏或改动现用运行库。旧任务的运行时验收要求与此冲突时，记录未验证项，不实施侵入式探测。
+
 ## SQLite startup stability (user directive, 2026-11-22)
 Database location, startup migration and permissions are a frozen boundary;
 see `scripts/SQLITE-FROZEN.md` before changing them. Rendering and asset work
