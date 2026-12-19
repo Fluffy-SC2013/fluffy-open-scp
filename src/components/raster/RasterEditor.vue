@@ -36,6 +36,8 @@ import RasterMaterialPanel from "./RasterMaterialPanel.vue";
 import LotEdgeControls from "./LotEdgeControls.vue";
 import RasterPreviewPanel from "./RasterPreviewPanel.vue";
 import { reverseMaskRows } from "@/lib/lot-ground/maskRows";
+import PixelMural from "./sign/PixelMural.vue";
+import { pixelMural, type MuralKind } from "@/lib/raster-editor/pixelMural";
 import SignComposer from "./sign/SignComposer.vue";
 import { reletterSign, signTitle, validRecipe } from "@/lib/raster-editor/signCaption";
 import { generateSign, signDimensions, type SignRecipe } from "@/lib/raster-editor/generateSign";
@@ -240,6 +242,15 @@ const activeRecipe = computed(() => {
   return doc.value.width === width && doc.value.height === height ? recipe : undefined;
 });
 const layersLocked = computed(() => decalLayers.value.some(item => item.locked));
+function applyMural(kind: MuralKind, seed: number) {
+  if (locked.value || layersLocked.value || !isGraffiti.value) return;
+  replace(() => {
+    const { width, height, pixels } = pixelMural(kind, seed);
+    const title = t("studio.assetWorkbench.decalArt." + kind) + " #" + seed;
+    session.install(new RasterDocument(width, height, pixels), null, title);
+    decal.value = { ...decal.value, colors: [...graffitiPalette], atlas: null };
+  });
+}
 function applyRecipe(recipe: SignRecipe) {
   if (locked.value || layersLocked.value || !validRecipe(recipe)) return;
   const previous = activeRecipe.value;
@@ -768,6 +779,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
     </header>
     <div class="editor-layout" :class="{ 'is-empty': !editorStarted, 'sign-layout': isDecalStudio, 'sign-inspector-closed': isDecalStudio && !signInspectorOpen }">
         <aside v-if="isDecalStudio && signInspectorOpen" class="sign-live" :class="{ building: !!$slots.decalPreview }">
+          <PixelMural v-if="isGraffiti" :disabled="locked || layersLocked" @apply="applyMural" />
           <SignComposer
 :recipe="activeRecipe" :image="doc" :graffiti="isGraffiti"
             :disabled="locked" :layers-locked="layersLocked"

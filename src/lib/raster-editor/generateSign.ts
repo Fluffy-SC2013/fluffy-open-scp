@@ -14,6 +14,12 @@ export const signCaptions = [
   ["ION", "FACTORY"],
   ["EAST", "OFFICE"],
   ["ZEN", "CLUB"],
+  ["NIGHT", "DINER"],
+  ["NORTH", "PIER"],
+  ["CITY", "RADIO"],
+  ["METRO", "CAFE"],
+  ["SKY", "ARCADE"],
+  ["ION", "LAB"],
 ];
 
 const glyph: Record<string, string> = {
@@ -63,6 +69,7 @@ export interface SignRecipe {
   palette: number;
 }
 export function signDimensions(mode: number) {
+  if (mode >= 6) return { width: mode === 10 ? 64 : 128, height: mode === 8 || mode === 10 ? 128 : 64 };
   return { width: mode === 5 ? 64 : 128, height: mode >= 4 ? 128 : 64 };
 }
 export function generateSign({
@@ -161,7 +168,80 @@ export function generateSign({
     q = rand(8),
     v = rand(5),
     t = rand(2) + 2;
-  if (mode === 0) {
+  if (mode >= 6) {
+    // Compose the silhouette, ornament and lettering on the same four-slot mask.
+    const accent = l ? 2 : 4;
+    const cut = 2 + v;
+    const step = 5 + rand(4);
+    if (mode === 6) {
+      plate(1, 3, 126, 58, cut, accent);
+      plate(4, 6, 120, 52, cut, 1);
+      for (let x = 10 + q; x < 120; x += step) {
+        disc(x, 6, 2, 3);
+        disc(128-x, 57, 2, 3);
+      }
+      if (word) txt(word, 19, 12, 89, 11, 4);
+      txt(sub, 10, word ? 28 : 16, 108, word ? 22 : 31, 3, t);
+    } else if (mode === 7) {
+      const x = l ? 4 : 30;
+      plate(x, 7, 94, 50, cut, 1);
+      for (let i=0; i<3; i++) {
+        const a = l ? 91+i*10 : 36-i*10, b = a+(l ? 11 : -11);
+        path([a, 9+v, b, 32, a, 55-v], i===1 ? 3 : 2, 3+q%3);
+      }
+      if (word) txt(word, x+6, 12, 74, 13, 2);
+      txt(sub, x+6, word ? 31 : 18, 76, word ? 19 : 28, 3, t);
+    } else if (mode === 8) {
+      disc(64, 64, 61, accent, t);
+      disc(64, 64, 55, 1);
+      disc(64, 64, 49-q, 2, 2, l+1);
+      for (let i=0;i<9;i++) {
+        const height=3+rand(14);
+        rect(39+i*6, 39-height, 4, height, i%2 ? 4 : 3);
+      }
+      plate(3, 41, 122, 48, cut, 1);
+      if (word) txt(word, 19, 44, 90, 14, 2);
+      txt(sub, 9, word ? 63 : 52, 110, 21, 3, t);
+      for (let i=-1;i<=1;i++) disc(64+i*12, 98, i ? 3 : 5, 4);
+    } else if (mode === 9) {
+      const x = l ? 4 : 85;
+      disc(x+19, 32, 19, accent);
+      disc(x+19, 32, 15, 1);
+      for (let i=0;i<5;i++) {
+        const r=rand(9)+2;
+        rect(x+8+5*i,32-r,3,r*2,i%2 ? 2 : 3);
+      }
+      const left=l ? 46 : 3;
+      plate(left, 5, 78, 54, cut, 1);
+      rect(left+6, 9+q, 66, 2, 4);
+      if (word) txt(word, left+5, 19, 68, 11, 2);
+      txt(sub, left+5, word ? 34 : 23, 68, 19, 3, t);
+    } else if (mode === 10) {
+      plate(3, 1, 58, 126, cut, 1);
+      for (let y=9+q; y<121; y+=step) {
+        rect(4, y, 3, 3, 2);
+        rect(57, y, 3, 3, 4);
+      }
+      if (word) txt(word, 9, 8, 46, 12, 2);
+      const pitch = Math.floor((word ? 96 : 114)/sub.length);
+      const h = Math.min(pitch-2, 30);
+      for (let i=0; i<sub.length; i++) {
+        const y = (word ? 72 : 64) - (pitch*sub.length)/2 + i*pitch;
+        txt(sub[i], 15, y+(pitch-h)/2, 34, h, i%2 ? 3 : accent, t);
+      }
+    } else {
+      // The seed independently chooses corner shape, slant, skyline and rail pattern.
+      const slant = rand(6), split = 22+q;
+      for(let x=4; x<119; x+=step) {
+        const y=rand(12);
+        rect(x,y,step-1,63-2*y,rand(2) ? 2 : 4);
+      }
+      plate(2, 8, 124, 48, cut, 1);
+      if (word) txt(word, 9, 11, 102, split-13, accent, 2, slant);
+      txt(sub, 8, word ? split+3 : 17, 106, word ? 49-split : 30, 3, t, slant);
+      for(let x=9; x<118; x+=step) rect(x,54,step-2,2,accent);
+    }
+  } else if (mode === 0) {
     const x = l ? 30 + q : 98 - q;
     disc(x, 32, 30, 2, 4);
     disc(x, 32, 24, 1, 24, rand(2) + 1);

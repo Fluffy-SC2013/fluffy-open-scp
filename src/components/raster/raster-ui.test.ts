@@ -492,6 +492,25 @@ describe("Raster editor regressions", () => {
     expect(panel.get(".editor-controls").text()).toContain("Fill through locked outlines");
     panel.unmount();
   });
+  it("installs a pixel seed as editable graffiti and switches its labels", async () => {
+    const panel = shallowMount(RasterEditor, {
+      props:{ initialProfile:"decal-graffiti", mode:"flow", lockedProfile:true },
+      global:{ ...global, stubs:{ PixelMural:false } },
+    });
+    try {
+      const details = panel.get(".sign-live details");
+      expect(details.text()).toContain("像素画种子");
+      await details.findAll("button")[1].trigger("click");
+      const saved = panel.vm.snapshot()!;
+      expect(saved.profile).toBe("decal-graffiti");
+      expect(saved.image?.width).toBe(64);
+      expect(saved.name).toContain("#2076");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(details.text()).toContain("Pixel art seeds");
+    } finally { i18n.global.locale.value = "zh-CN"; panel.unmount(); }
+  });
+
   it("switches to graffiti and edits paint strength without changing the sign material", async () => {
     const panel = shallowMount(RasterEditor, {
       props: { initialProfile: "decal-sign" },

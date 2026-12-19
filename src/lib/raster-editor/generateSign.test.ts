@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { generateSign, signCaptions } from "./generateSign";
 
-it.each([0,1,2,3,4,5])("repeats layout %i independent of color and emits one channel per pixel", mode => {
+it.each(signCaptions.map((_,i) => i))("repeats layout %i independent of color and emits one channel per pixel", mode => {
   const [word,sub] = signCaptions[mode];
   const recipe = { word,sub,mode,seed:2076,palette:0 };
   const first = generateSign(recipe);
