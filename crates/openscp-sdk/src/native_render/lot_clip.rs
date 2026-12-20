@@ -13,7 +13,7 @@ fn edges(p: &[V]) -> impl Iterator<Item = (V, V)> + '_ {
 fn area(p: &[V]) -> f32 {
     edges(p).map(|(a, b)| side(p[0], a, b)).sum::<f32>().abs() * 0.5
 }
-fn split(p: &[V], a: V, b: V, sign: f32) -> (Poly, Poly) {
+pub(super) fn split(p: &[V], a: V, b: V, sign: f32) -> (Poly, Poly) {
     let (mut inside, mut outside) = (vec![], vec![]);
     for (v, w) in edges(p) {
         let x = side(a, b, v) * sign;

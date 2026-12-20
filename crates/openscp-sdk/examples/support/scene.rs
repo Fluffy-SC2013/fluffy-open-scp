@@ -82,7 +82,7 @@ pub fn load_scene(
     let city = restoration::City::read(&save, 100000, 200000)?;
     let packs = crate::scene::packages(data, extras)?;
     let map = Package::open(map)?;
-    let view = if let Some(day) = daylight.as_deref_mut() {
+    let mut view = if let Some(day) = daylight.as_deref_mut() {
         use openscp_sdk::properties::region_map;
         day.sea = openscp_sdk::native_render::terrain_sea_level(&map, city.header.environment)
             .unwrap_or_else(|| {
@@ -228,6 +228,8 @@ pub fn load_scene(
         eprintln!("embedded_colors={} models={ids:X?}", ids.len());
         if let Some(day) = daylight.filter(|d| d.refined) {
             let (road, neighbor) = day.lots.clip_ground(&layer)?;
+            let cuts = day.lots.mask_terrain(&mut view.terrain, Some(&layer))?;
+            eprintln!("terrain_vertices_cut_roads={} lots={}", cuts[0], cuts[1]);
             eprintln!(
                 "lots_cut_by_road={road} lots_cut_by_neighbor={neighbor} frontages={}",
                 day.lots.frontages
@@ -235,6 +237,9 @@ pub fn load_scene(
         }
         Some(Layers(layer, colors))
     } else {
+        if let Some(day) = daylight.filter(|d| d.refined) {
+            day.lots.mask_terrain(&mut view.terrain, None)?;
+        }
         None
     };
     Ok((

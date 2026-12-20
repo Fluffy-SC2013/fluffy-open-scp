@@ -22,6 +22,7 @@ mod roads;
 pub use embedded::EmbeddedColors;
 pub use lots::{LotLayer,DecalState};
 mod lot_clip;
+mod ground_mask;
 mod saved_units;
 pub use saved_units::{SavedBuildings,air_pollution};
 pub use roads::RoadLayer;
