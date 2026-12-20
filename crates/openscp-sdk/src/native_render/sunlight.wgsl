@@ -109,8 +109,10 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
  var radiance=c*(.38+.62*visibility*ndl)/(.38+.62*ndl);
  if textureDimensions(light_map).x>1u {
    let light=textureLoad(light_map,pixel,0);
-   let ambient=f32(u32(max(0.,light.a-1.))>>5u)/31.;
-   radiance=select(c,c*(.38*ambient+.62*visibility*ndl+light.rgb)/(.38+.62*ndl),surface.a>.5);
+   let stock=light.a==2048.;
+   let ambient=select(f32(u32(max(0.,light.a-1.))>>5u)/31.,light.g,stock);
+   let bounce=select(light.rgb,vec3f(0.),stock);
+   radiance=select(c,c*(.38*ambient+.62*visibility*ndl+bounce)/(.38+.62*ndl),surface.a>.5);
  }
  // Linear view depth, not the hardware perspective depth.
  let density=optical_depth(world,frame.clip.y/inv_depth);

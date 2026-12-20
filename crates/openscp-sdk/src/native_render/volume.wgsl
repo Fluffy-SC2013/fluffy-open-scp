@@ -31,7 +31,7 @@ struct Rectangle {
  if !front {hi=lo;}
  return Rectangle(vec4f(mix(lo,hi,vec2f(f32(i&1u),f32(i>>1u))),0.,1.),id);
 }
-@fragment fn volume_fs(input:Rectangle)->@location(0) vec4f{
+fn volume_weight(input:Rectangle)->f32{
  let p=vec2i(input.clip.xy);
  let size=vec2i(textureDimensions(depth));
  let center=surface_point(p,size);
@@ -49,5 +49,14 @@ struct Rectangle {
  let c=dot(-dir,normal)*inverseSqrt(max(1e-15,dot(dir,dir)));
  let projected_w=projected(c,dir_w.w);
  let pw=1.-pow(saturate(1.-projected_w*box.tuning.x),box.tuning.y);
- return vec4f(.7*pw*box.tint.rgb,pw);
+ return pw;
+}
+// writeDirAO / writeDirAOInstanced. Alpha drives the blend even though
+// the write mask keeps only G. The output RGB must be zero.
+@fragment fn volume_fs(input:Rectangle)->@location(0) vec4f{
+ return vec4f(0.,0.,0.,volume_weight(input));
+}
+@fragment fn volume_bounce_fs(input:Rectangle)->@location(0) vec4f{
+ let pw=volume_weight(input);
+ return vec4f(.7*pw*boxes[input.id].tint.rgb,pw);
 }

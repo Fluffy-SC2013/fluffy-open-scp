@@ -155,9 +155,43 @@ fn build(batch: &Batch, seq: &[[f32; 2]], [eps, cell, max]: P) -> Option<Volume>
 }
 
 pub(super) struct Volumes {
+    pub stock: bool,
     pipeline: RenderPipeline,
     draws: Vec<(BindGroup, u32)>,
     pub result: TextureView,
+}
+fn volume_target(stock: bool) -> ColorTargetState {
+    // 843BA4BD and 85DCBD3A both write only lightScalar.g. The
+    // 7000005C shader exists but has no material in the retail tables.
+    let format = if stock {
+        TextureFormat::Rgba8Unorm
+    } else {
+        TextureFormat::Rgba16Float
+    };
+    ColorTargetState {
+        format,
+        write_mask: if stock {
+            ColorWrites::GREEN
+        } else {
+            ColorWrites::ALL
+        },
+        blend: Some(BlendState {
+            color: BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: if stock {
+                    BlendFactor::OneMinusSrcAlpha
+                } else {
+                    BlendFactor::One
+                },
+                operation: BlendOperation::Add,
+            },
+            alpha: BlendComponent {
+                src_factor: BlendFactor::Zero,
+                dst_factor: BlendFactor::OneMinusSrcAlpha,
+                operation: BlendOperation::Add,
+            },
+        }),
+    }
 }
 impl Volumes {
     pub fn new(
@@ -171,6 +205,9 @@ impl Volumes {
         saved: &SavedBuildings,
         size: [u32; 2],
     ) -> Self {
+        let stock = saved.bounce_tint.is_none();
+        let target = volume_target(stock);
+        let format = target.format;
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("directional volume decals"),
             layout: None,
@@ -182,24 +219,13 @@ impl Volumes {
             },
             fragment: Some(FragmentState {
                 module: shader,
-                entry_point: Some("volume_fs"),
+                entry_point: Some(if stock {
+                    "volume_fs"
+                } else {
+                    "volume_bounce_fs"
+                }),
                 compilation_options: Default::default(),
-                targets: &[Some(ColorTargetState {
-                    format: TextureFormat::Rgba16Float,
-                    write_mask: ColorWrites::ALL,
-                    blend: Some(BlendState {
-                        color: BlendComponent {
-                            src_factor: BlendFactor::One,
-                            dst_factor: BlendFactor::One,
-                            operation: BlendOperation::Add,
-                        },
-                        alpha: BlendComponent {
-                            src_factor: BlendFactor::Zero,
-                            dst_factor: BlendFactor::OneMinusSrcAlpha,
-                            operation: BlendOperation::Add,
-                        },
-                    }),
-                })],
+                targets: &[Some(target)],
             }),
             primitive: PrimitiveState {
                 topology: PrimitiveTopology::TriangleStrip,
@@ -340,7 +366,8 @@ impl Volumes {
         Self {
             pipeline,
             draws,
-            result: light_target(device, size[0], size[1]),
+            stock,
+            result: super::sunlight::target(device, size[0], size[1], format),
         }
     }
     pub fn encode(&self, encoder: &mut CommandEncoder) {
@@ -351,7 +378,11 @@ impl Volumes {
                 resolve_target: None,
                 depth_slice: None,
                 ops: Operations {
-                    load: LoadOp::Clear(Color::BLACK),
+                    load: LoadOp::Clear(if self.stock {
+                        Color::WHITE
+                    } else {
+                        Color::BLACK
+                    }),
                     store: StoreOp::Store,
                 },
             })],
@@ -398,4 +429,18 @@ fn triangle_samples_and_orientation() {
     );
     assert!(grid[0][0] > 0.57);
     assert_eq!(grid[0][4], 0.);
+}
+
+#[test]
+fn retail_ao_preserves_direct_and_attenuates_green() {
+    let target = volume_target(true);
+    assert_eq!(target.format, TextureFormat::Rgba8Unorm);
+    assert_eq!(target.write_mask, ColorWrites::GREEN);
+    let blend = target.blend.unwrap().color;
+    assert_eq!(blend.src_factor, BlendFactor::One);
+    assert_eq!(blend.dst_factor, BlendFactor::OneMinusSrcAlpha);
+    assert_eq!(blend.operation, BlendOperation::Add);
+    let custom = volume_target(false);
+    assert_eq!(custom.format, TextureFormat::Rgba16Float);
+    assert_eq!(custom.blend.unwrap().color.dst_factor, BlendFactor::One);
 }

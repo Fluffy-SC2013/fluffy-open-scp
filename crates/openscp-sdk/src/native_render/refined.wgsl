@@ -141,14 +141,17 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    if dot(mapped,mapped)>1e-8 {normal=normalize(mapped);}
  }
  let inv=params[c+3u*stride].zw;
- // Zero denotes a prepass. 1..1024 are exact in FP16.
+ // Zero disables lighting, negative requests normals, 2048 tags RG visibility.
  var data=vec4f(0.);
  if textureDimensions(lighting).x>1u {data=textureLoad(lighting,vec2i(v.clip.xy),0);}
  if data.w<0. {return vec4f(normal*.5+.5,0.);}
+ // Direct and ambient are independent. No RGB bounce in the stock pass.
+ let stock=data.w==2048.;
  let packed=u32(max(0.,data.w-1.));
- let direct=select(1.,f32(packed&31u)/31.,data.w>0.);
- let ambient=select(1.,f32(packed>>5u)/31.,data.w>0.);
- var illumination=vec3f(.38*ambient+(light(normal)-.38)*direct)+data.rgb;
+ let direct=select(select(1.,f32(packed&31u)/31.,data.w>0.),data.r,stock);
+ let ambient=select(select(1.,f32(packed>>5u)/31.,data.w>0.),data.g,stock);
+ let bounce=select(data.rgb,vec3f(0.),stock);
+ var illumination=vec3f(.38*ambient+(light(normal)-.38)*direct)+bounce;
  var shine=vec3f(0.);
  if config.flags.z!=0u {
    var sm=tile(windows,uv,base,a,b);
@@ -177,7 +180,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    let sky=sky_conv(sample_dir.z,dot(sample_dir,sun),sun.z,
                       bitcast<f32>(config.flags.w),vec4f(config.sky.xy,1.,1.),1.-s);
    // building4 adds shColorDiff and shColorSpec (weights 1-s and s).
-   illumination=sky*ambient+sun_color*direct*saturate(dot(normal,sun))+data.rgb;
+   illumination=sky*ambient+sun_color*direct*saturate(dot(normal,sun))+bounce;
    // building4CombineFinalPS: s6 is independent of sky saturation,
    // surface AO, and the interior/exterior opacity mix.
    let env=textureSampleGrad(reflection_cube,linear_filter,reflected,dpdx(reflected),dpdy(reflected));

@@ -122,8 +122,17 @@ fn weather_scales_only_the_ground_density() {
     assert_eq!(profile.weather(1., [0.; 2]), [0.1875, 2.125, 2.5, 0.001]);
 }
 
-/// Linear RGB bounce and two packed 5-bit visibility factors.
+/// Deferred target. Stock uses RG visibility with alpha tag 2048.
+/// The optional bounce path stores RGB and two packed 5-bit factors.
 pub fn light_target(device: &Device, width: u32, height: u32) -> TextureView {
+    target(device, width, height, TextureFormat::Rgba16Float)
+}
+pub(super) fn target(
+    device: &Device,
+    width: u32,
+    height: u32,
+    format: TextureFormat,
+) -> TextureView {
     device
         .create_texture(&TextureDescriptor {
             label: Some("deferred lighting"),
@@ -135,7 +144,7 @@ pub fn light_target(device: &Device, width: u32, height: u32) -> TextureView {
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
-            format: TextureFormat::Rgba16Float,
+            format,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         })
@@ -403,6 +412,12 @@ impl Sunlight {
         for (i, axis) in frame(camera).into_iter().enumerate() {
             data[i * 4..i * 4 + 3].copy_from_slice(&axis);
         }
+        // eye.w selects lightScalar.g rather than experimental RGBA bounce.
+        data[15] = if self.volumes.as_ref().is_some_and(|v| v.stock) {
+            1.
+        } else {
+            0.
+        };
         data[16..32].copy_from_slice(&self.matrices[0]);
         data[32..48].copy_from_slice(&self.matrices[1]);
         data[48..52].copy_from_slice(&[

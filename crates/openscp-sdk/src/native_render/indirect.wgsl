@@ -35,6 +35,8 @@ fn surface_normal(p:vec2i,size:vec2i,center:vec3f)->vec3f{
  let direct=shadow(center+frame.eye.xyz,ndl);
  if textureDimensions(ao_result).x>1u {
    let ao=textureLoad(ao_result,p,0);
+   // Keep the full UNORM8 visibility instead of reducing it to five bits.
+   if frame.eye.w>0. {return vec4f(direct,ao.g,0.,2048.);}
    return vec4f(ao.rgb,1.+round(31.*direct)+32.*round(31.*saturate(ao.a)));
  }
  // Legacy callers without geometry retain screen-space gathering.

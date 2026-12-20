@@ -30,7 +30,8 @@ struct Unit {
 #[derive(Default)]
 pub struct SavedBuildings {
     pub(super) ao: HashMap<u64, ([f32; 3], [f32; 3])>,
-    /// Linear writeBounceLight tintParams. None uses neutral white.
+    /// None follows the shipped AO-only materials. Some explicitly opts into
+    /// the unused writeBounceLight variant with linear tintParams RGB.
     pub bounce_tint: Option<[f32; 3]>,
     pub(super) reflection: Option<super::biome::Reflection>,
     pub(super) profile: super::sunlight::FilmProfile,
