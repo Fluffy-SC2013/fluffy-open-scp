@@ -32,7 +32,7 @@ use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 
-pub const CONTRACT: &str = "openscp.retail-region/2026-12-11-r1";
+pub const CONTRACT: &str = "openscp.retail-region/2026-12-19-r2";
 pub const RETAIL_REGION_SIZES: [u32; 5] = [2048, 4096, 8192, 16384, 32768];
 pub const RETAIL_CITY_METERS: u32 = 2048;
 pub const MAX_RETAIL_CITIES: usize = 16;
@@ -106,6 +106,9 @@ pub struct RegionSpec<'a> {
     pub routes: &'a [Route],
     pub region_labels: [String; 4],
     pub cities: &'a [CitySpec],
+    /// Generated 350x245 city Zoom PNGs keyed by city uid. Empty keeps legacy
+    /// packages without Zoom rows; the editor build supplies every city.
+    pub city_zooms: &'a [(u32, Vec<u8>)],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2029,6 +2032,19 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
             placeholder_png.clone(),
         ));
     }
+    for (uid, png) in spec.city_zooms {
+        if !spec.cities.iter().any(|city| city.uid == *uid) {
+            return Err(format!("City Zoom artwork for unknown city {uid}"));
+        }
+        if png.is_empty() {
+            return Err(format!("City Zoom artwork for city {uid} is empty"));
+        }
+        let name = format!("{TEMPLATE}_{uid}_Zoom");
+        entries.push(OverlayEntry::new(
+            id(0x2f7d_0004, 0, fnv1_lower(&name)),
+            png.clone(),
+        ));
+    }
 
     for entry in &entries {
         if [
@@ -2211,6 +2227,42 @@ mod tests {
                 wind_angle_deg: Some(270.0),
             },
         ];
+        let artwork_cities: Vec<_> = cities
+            .iter()
+            .map(|city| crate::vanilla_artwork::ArtworkCity {
+                uid: city.uid.to_string(),
+                x: city.x,
+                y: city.y,
+                width_meters: 2048.0,
+                height_meters: 2048.0,
+            })
+            .collect();
+        let artwork_field = crate::vanilla_artwork::ArtworkField {
+            heights: &heights,
+            side: width,
+            side_meters: side_meters as f32,
+            sea_level: -870.0,
+            raw_per_meter: 32.0,
+            biome: crate::authored_environment::Biome::Tropical,
+            forest: None,
+            soil: None,
+            routes: &routes,
+            cities: &artwork_cities,
+        };
+        let assets = crate::vanilla_artwork::ArtworkAssets::default();
+        let region_png =
+            crate::vanilla_artwork::render_region_png(&artwork_field, &assets).unwrap();
+        let zooms: Vec<_> = cities
+            .iter()
+            .enumerate()
+            .map(|(index, city)| {
+                (
+                    city.uid,
+                    crate::vanilla_artwork::render_city_zoom_png(&artwork_field, index, &assets)
+                        .unwrap(),
+                )
+            })
+            .collect();
         let spec = RegionSpec {
             side_meters,
             sea_level: -870.0,
@@ -2226,9 +2278,22 @@ mod tests {
                 "高速公路与铁路贯穿三城".into(),
             ],
             cities: &cities,
+            city_zooms: &zooms,
         };
 
         let mut built = build(&sources, &spec).unwrap();
+        let mut uploads = BTreeMap::new();
+        uploads.insert(crate::authored_artwork::ISOMETRIC_SLOT.to_string(), region_png.clone());
+        built.map = crate::authored_artwork::replace_for_biome(
+            &built.map,
+            &heights,
+            width,
+            -870.0,
+            32.0,
+            &uploads,
+            crate::authored_environment::Biome::Tropical,
+        )
+        .unwrap();
         built.map = crate::authored_environment::apply_biome(
             &built.map,
             crate::authored_environment::Biome::Tropical,
@@ -2243,6 +2308,31 @@ mod tests {
         std::fs::write(&tmp, &isolated.map).unwrap();
         let pkg = Package::open(&tmp).unwrap();
         crate::identity::verify(&pkg, "OpenSCPTriRegion", "1840525999").unwrap();
+        let iso = pkg
+            .entry(id(0x2f7d_0004, 0, fnv1_lower("OpenSCPTriRegion_IsometricMap")))
+            .unwrap();
+        let iso_png = pkg.read(iso).unwrap();
+        assert_eq!(iso_png, region_png, "region artwork must survive identity remap byte-for-byte");
+        let iso_image = image::load_from_memory(&iso_png).unwrap();
+        assert_eq!((iso_image.width(), iso_image.height()), (1280, 720));
+        for uid in [1026u32, 1027, 1028] {
+            let zoom = pkg
+                .entry(id(0x2f7d_0004, 0, fnv1_lower(&format!("OpenSCPTriRegion_{uid}_Zoom"))))
+                .unwrap_or_else(|| panic!("isolated region must carry renamed city Zoom for {uid}"));
+            let zoom_png = pkg.read(zoom).unwrap();
+            assert_eq!(
+                zoom_png,
+                zooms.iter().find(|(id, _)| *id == uid).unwrap().1,
+                "city Zoom must survive identity remap byte-for-byte"
+            );
+            let zoom_image = image::load_from_memory(&zoom_png).unwrap();
+            assert_eq!((zoom_image.width(), zoom_image.height()), (350, 245));
+            assert!(
+                pkg.entry(id(0x2f7d_0004, 0, fnv1_lower(&format!("OpenSCPHalfCoast_{uid}_Zoom"))))
+                    .is_none(),
+                "old Zoom name must not survive identity remap for {uid}"
+            );
+        }
         // Retail 2048 m multi-city packages require zero expanded-8K runtime DLLs.
         assert_eq!(crate::runtime_contract::inspect(&pkg).unwrap(), vec![]);
 
@@ -2374,6 +2464,7 @@ mod tests {
                     "Highway connected".into(),
                 ],
                 cities: &cities,
+                city_zooms: &[],
             };
             let built = build(&sources, &spec).unwrap();
             let tmp = std::env::temp_dir().join(format!(

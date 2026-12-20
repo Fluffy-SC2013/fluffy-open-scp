@@ -162,6 +162,16 @@ pub struct RoadInstance {
     pub position: [f32; 3],
 }
 
+/// Recover embedded road segments in world coordinates from a regional junction.
+pub fn junction_curves(
+    game: &dbpf::Package,
+    unit: &crate::region_state::StateUnit,
+) -> Vec<crate::region_state::StateCurve> {
+    prop(game, 0x40E1C000, unit.id)
+        .map(|p| crate::region_state::curves_from_static_unit(&p, unit))
+        .unwrap_or_default()
+}
+
 /// Regional junctions are authored units, not intersections reconstructed from
 /// a played city. Only units with embedded road paths are included here.
 pub fn append_road_instances(

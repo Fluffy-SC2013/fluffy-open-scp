@@ -11,6 +11,7 @@
 - `MapDocument::patch_ecology`：基于现有解析器和 `patch_maps` 修改相同尺寸的既有原生图层，环境不符、缺图层、沙漠均拒绝；保留单位、路线、zone、历史及尾部。森林完整渲染还需要 ED mip 写入，此 API 只提供城市 EcoMap 更新。
 - `transport::encode_paths`：道路、铁路、水路和调用者解析的航线类型共用 EcoPathSet v6；共享节点和闭合邻接环，路口必须断开路径，拒绝退化段、NaN、溢出切线。按 `probes/runtime/half_coast_transport_r2.py::encode_paths` 原顺序移植编码。不会自动创建入口单位或猜测飞机类型。
 - `artwork::entry_png`：从文档高度场生成 PNG 词条基础图，北向上；目前是地形俯视图，不是游戏渲染器截图。
+- `vanilla_artwork`：离线 Vanilla 风格等距预览渲染器。区域选择图 1280×720（`IsometricMap`），城市图标 350×245（`<template>_<uid>_Zoom`）；输出透明底、等距地形块、切面、投影与公路/铁路线。可选传入原版地形细节贴图、`beach_foam` 与森林模型；缺失时回退程序化材质，因此不依赖游戏安装。方向与 Vanilla 一致（上角 NE、右 SE、下 SW、左 NW）。原版森林 `MapModel` 网格按森林密度确定性实例化并光栅化（区域 LOD ≤420 tri/棵，Zoom 全网格；带 z-buffer、太阳法线着色与接触阴影），缺失/损坏时回退程序化树冠。地形/水体/阴影颜色按 Vanilla 参考校准。
 
 ## 离线调用
 

@@ -1,5 +1,5 @@
 //! Route lines for the launcher IsometricMap image, not simulation paths.
-use crate::transport::{is_highway_entry, is_rail_entry, Route};
+use crate::transport::Route;
 use image::{DynamicImage, ImageFormat, Rgba};
 use std::io::Cursor;
 
@@ -18,13 +18,10 @@ pub fn overlay(png: &[u8], routes: &[Route], side_meters: f64) -> Result<Vec<u8>
         return Err("Invalid artwork dimensions".into());
     }
     for route in routes {
-        let color = if is_highway_entry(route.entry_id) {
-            [255, 224, 43, 255]
-        } else if is_rail_entry(route.entry_id) {
-            [245, 245, 245, 255]
-        } else {
+        let Some([r, g, b]) = crate::vanilla_artwork::route_color(route.entry_id) else {
             continue;
         };
+        let color = [r, g, b, 255];
         let points = &route.vertices;
         let tangent = |i: usize, axis: usize| -> f64 {
             let a = i.saturating_sub(1);
@@ -56,8 +53,10 @@ pub fn overlay(png: &[u8], routes: &[Route], side_meters: f64) -> Result<Vec<u8>
                 if !(0. ..=1.).contains(&east) || !(0. ..=1.).contains(&north) {
                     continue;
                 }
-                let x = (640. + 254. * (east + north - 1.)).round() as i32;
-                let y = (337. + 145. * (east - north)).round() as i32;
+                // Vanilla IsometricMap orientation: top corner NE, right SE,
+                // bottom SW, left NW (see `vanilla_artwork`).
+                let x = (640. + 254. * (east - north)).round() as i32;
+                let y = (337. + 145. * (1. - east - north)).round() as i32;
                 for dy in -1..=1 {
                     for dx in -1..=1 {
                         let (px, py) = (x + dx, y + dy);
@@ -80,6 +79,7 @@ pub fn overlay(png: &[u8], routes: &[Route], side_meters: f64) -> Result<Vec<u8>
 mod tests {
     use super::*;
     use crate::transport::{HIGHWAY_GROUND, RAIL_GROUND, SHIPPING_MAIN};
+    /// Both overlay renderers use the same road and railway legend.
     #[test]
     fn projection_places_road_and_rail_without_drawing_shipping() {
         let base = crate::authored_artwork::png(&[6000; 4], 2, -870., 32.).unwrap();
@@ -95,8 +95,8 @@ mod tests {
         ];
         let png = overlay(&base, &routes, 8192.).unwrap();
         let image = image::load_from_memory(&png).unwrap().to_rgba8();
-        assert_eq!(image.get_pixel(513, 265).0, [255, 224, 43, 255]);
-        assert_eq!(image.get_pixel(513, 410).0, [245, 245, 245, 255]);
+        assert_eq!(image.get_pixel(513, 410).0, [255, 234, 0, 255]);
+        assert_eq!(image.get_pixel(513, 265).0, [255, 255, 255, 255]);
         let shipping = vec![Route {
             entry_id: SHIPPING_MAIN,
             vertices: routes[0].vertices.clone(),

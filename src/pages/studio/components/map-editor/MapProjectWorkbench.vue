@@ -12,6 +12,7 @@ import {
   useEditorPackages,
 } from "@/composables/useEditorPackages";
 import MapViewer3D from "@/components/map/MapViewer3D.vue";
+import MapIsometric from "./MapIsometric.vue";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FSelect from "@/components/ui/FSelect.vue";
 import FStartupLoading from "@/components/ui/FStartupLoading.vue";
@@ -460,6 +461,11 @@ useEventListener(window, "beforeunload", (event) => {
         }}</span>
       </div>
       <div class="map-toolbar-actions">
+        <MapIsometric
+          v-if="appearance.data.value && draft && draft.generation.mode !== 'empty'"
+          :data="appearance.data.value"
+          :disabled="busy || previewBusy || !!error"
+        />
         <button
           type="button"
           class="mapui-button"

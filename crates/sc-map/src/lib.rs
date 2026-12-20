@@ -200,3 +200,4 @@ pub mod gray_coast;
 pub mod coastal_balance;
 pub mod identity;
 pub mod runtime_contract;
+pub mod vanilla_artwork;
