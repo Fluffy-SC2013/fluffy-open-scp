@@ -359,7 +359,7 @@ impl CityPass {
         self.lot_faces = None;
         self.lot_eco = None;
         self.daylight = Some(Daylight {
-            water:super::water::Water::new(self,device,sea)?,
+            water:super::water::Water::new(self,device,queue,sea,saved,sky.as_ref())?,
             ground: (ground, group),
             facade,
             models,

@@ -166,7 +166,8 @@ impl CityPass {
     fn make_pipeline(device: &Device, format: TextureFormat, fragment: &str, reversed: bool) -> RenderPipeline {
         let shader = device.create_shader_module(match fragment {
             "refined" => ShaderModuleDescriptor{label:Some("refined"),source:ShaderSource::Wgsl(concat!(include_str!("native_render/sky.wgsl"),include_str!("native_render/refined.wgsl")).into())},
-            "water" | "region" | "terrain" | "facade" => include_wgsl!("native_render/daylight.wgsl"),
+            "water" => ShaderModuleDescriptor{label:Some("water"),source:ShaderSource::Wgsl(concat!(include_str!("native_render/sky.wgsl"),include_str!("native_render/water.wgsl")).into())},
+            "region" | "terrain" | "facade" => include_wgsl!("native_render/daylight.wgsl"),
             _ => include_wgsl!("city.wgsl"),
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
@@ -176,7 +177,9 @@ impl CityPass {
  VertexBufferLayout{array_stride:12,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3]},
  VertexBufferLayout{array_stride:64,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4]}
  ]},
- fragment:Some(FragmentState{module:&shader,entry_point:Some(fragment),compilation_options:Default::default(),targets:&[Some(format.into())]}),
+ fragment:Some(FragmentState{module:&shader,entry_point:Some(fragment),compilation_options:Default::default(),targets:&[Some(if fragment=="water" {
+     ColorTargetState {format,blend:Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),write_mask:ColorWrites::ALL}
+ } else {format.into()})]}),
  primitive:Default::default(),multisample:Default::default(),
  depth_stencil:Some(DepthStencilState{format:TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(if reversed{CompareFunction::Greater}else{CompareFunction::Less}),stencil:Default::default(),bias:Default::default()}),
  multiview_mask:None,cache:None
