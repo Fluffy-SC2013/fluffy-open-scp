@@ -100,82 +100,93 @@ impl<'a> Props<'a> {
     }
     pub fn add(
         &mut self,
+        root: ResourceId,
         file: &PropertyFile,
-        world: &[(Mat4, Option<&HashMap<u32, i32>>)],
+        world: &[(Mat4, u32, Option<&HashMap<u32, i32>>)],
         budget: &mut usize,
     ) -> Result<(), &'static str> {
-        for unit in assemble_units(file).units {
-            let LotUnit::Prop {
-                index,
-                resource_id: Some(id),
-                slot,
-                transform: Some(t),
-                scale,
-                ..
-            } = unit
-            else {
+        let units = assemble_units(file).units;
+        for bin in 0..15 {
+            let Some(plan) = super::prop_bins::Plan::read(self.src, root, file, bin) else {
                 continue;
             };
-            if matches!(id, 0x0ab4dfe1..=0x0ab4dfe3) {
+            let rows = units
+                .iter()
+                .filter_map(|u| match u {
+                    LotUnit::Prop {
+                        index,
+                        bin: b,
+                        transform: Some(t),
+                        scale,
+                        resource_id,
+                        ..
+                    } if *b == bin => Some((*index, t, *scale, *resource_id)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if rows.is_empty() {
                 continue;
             }
-            let model = if let Some(m) = self.resolved.get(&id) {
-                *m
-            } else {
-                let m = self.resolve(id);
-                self.resolved.insert(id, m);
-                m
-            };
-            let iid = match model {
-                None => continue,
-                Some(Model::Tree) => TREES[tree_index(id, index)],
-                Some(Model::Mesh(i)) => i,
-            };
-            // The tree meshes are full-size (~35-51 m). Preserve authored miniature
-            // transforms; a missing/unit scale is the species default.
-            let s = match scale {
-                None | Some(1.) if TREES.contains(&iid) && t.matrix[8].abs() >= 0.99 => {
-                    0.2 + tree_index(id, index + 1) as f32 / 30.
+            for &(matrix, seed, bins) in world {
+                let selected = bins.map(|b| plan.select(b, seed, rows.len()));
+                for (pos, &(index, t, scale, default)) in rows.iter().enumerate() {
+                    let Some(id) = selected.as_ref().map_or(default, |v| v[pos]) else {
+                        continue;
+                    };
+                    *budget = budget.checked_sub(64).ok_or("lot transform budget")?;
+                    let m = matrix;
+                    let model = if let Some(m) = self.resolved.get(&id) {
+                        *m
+                    } else {
+                        let m = self.resolve(id);
+                        self.resolved.insert(id, m);
+                        m
+                    };
+                    let iid = match model {
+                        None => continue,
+                        Some(Model::Tree) => TREES[tree_index(id, index)],
+                        Some(Model::Mesh(i)) => i,
+                    };
+                    // The tree meshes are full-size (~35-51 m). Preserve authored miniature
+                    // transforms; a missing/unit scale is the species default.
+                    let s = match scale {
+                        None | Some(1.) if TREES.contains(&iid) && t.matrix[8].abs() >= 0.99 => {
+                            0.2 + tree_index(id, index + 1) as f32 / 30.
+                        }
+                        _ => scale.unwrap_or(1.),
+                    };
+                    let a = t.matrix;
+                    if !s.is_finite() || s <= 0. || !a.iter().all(|v| v.is_finite()) {
+                        continue;
+                    }
+                    let local = [
+                        a[0] * s,
+                        a[1] * s,
+                        a[2] * s,
+                        0.,
+                        a[3] * s,
+                        a[4] * s,
+                        a[5] * s,
+                        0.,
+                        a[6] * s,
+                        a[7] * s,
+                        a[8] * s,
+                        0.,
+                        a[9],
+                        a[10],
+                        if TREES.contains(&iid) {
+                            a[11].max(0.)
+                        } else {
+                            a[11]
+                        },
+                        1.,
+                    ];
+                    self.placements
+                        .entry(iid)
+                        .or_default()
+                        .push(rw4::mat4_mul(&m, &local));
                 }
-                _ => scale.unwrap_or(1.),
-            };
-            let a = t.matrix;
-            if !s.is_finite() || s <= 0. || !a.iter().all(|v| v.is_finite()) {
-                continue;
             }
-            let local = [
-                a[0] * s,
-                a[1] * s,
-                a[2] * s,
-                0.,
-                a[3] * s,
-                a[4] * s,
-                a[5] * s,
-                0.,
-                a[6] * s,
-                a[7] * s,
-                a[8] * s,
-                0.,
-                a[9],
-                a[10],
-                if TREES.contains(&iid) {
-                    a[11].max(0.)
-                } else {
-                    a[11]
-                },
-                1.,
-            ];
-            *budget = budget
-                .checked_sub(world.len() * 64)
-                .ok_or("lot transform budget")?;
-            self.placements.entry(iid).or_default().extend(
-                world
-                    .iter()
-                    .filter(|(_, bins)| {
-                        bins.is_none_or(|b| bin_visible(b.get(&id).copied(), slot, index))
-                    })
-                    .map(|(m, _)| rw4::mat4_mul(m, &local)),
-            );
         }
         Ok(())
     }
@@ -217,17 +228,4 @@ pub(super) fn model(src: &Sources, id: u32) -> Option<Batch> {
     b.indices
         .extend(mesh.triangles.into_iter().flatten().map(|i| i as u32));
     Some(b)
-}
-
-// cUnitBinDraw skips a resource absent from the saved unit.
-fn bin_visible(amount: Option<i32>, slot: Option<i32>, index: usize) -> bool {
-    amount.is_some_and(|n| n > slot.unwrap_or(index as i32).max(0))
-}
-
-#[test]
-fn empty_or_absent_bins_emit_nothing() {
-    assert!(!bin_visible(None, Some(0), 0));
-    assert!(!bin_visible(Some(0), Some(0), 0));
-    assert!(bin_visible(Some(1), Some(0), 2));
-    assert!(!bin_visible(Some(1), Some(1), 0));
 }

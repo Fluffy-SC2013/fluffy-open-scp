@@ -10,6 +10,7 @@ use crate::{
 
 pub struct TerrainMaterial {
     pub cubemap: u32,
+    pub tree_models: Vec<u32>,
     pub region: u32,
     side: u32,
     levels: u32,
@@ -100,6 +101,7 @@ impl TerrainMaterial {
         }
         Some(Self {
             cubemap,
+            tree_models: super::forest::tree_models(&props, cubemap),
             region,
             side,
             levels,
@@ -114,10 +116,27 @@ impl TerrainMaterial {
         snapshot: &crate::save::Snapshot<'_>,
         packs: &[Package],
     ) -> Option<usize> {
+        self.apply_field(snapshot, packs, 0xf69df1c6, 3)
+    }
+    /// Replace only the city's forest channel. Regional ED remains outside it.
+    pub fn apply_forest(
+        &mut self,
+        snapshot: &crate::save::Snapshot<'_>,
+        packs: &[Package],
+    ) -> Option<usize> {
+        self.apply_field(snapshot, packs, 0x1d52be3e, 1)
+    }
+    fn apply_field(
+        &mut self,
+        snapshot: &crate::save::Snapshot<'_>,
+        packs: &[Package],
+        instance: u32,
+        channel: usize,
+    ) -> Option<usize> {
         let id = ResourceId {
             type_id: 0xb1b104,
             group: 0x40e0c200,
-            instance: 0xf69df1c6,
+            instance,
         };
         let map = snapshot.maps.iter().find(|m| m.id == id.instance)?;
         if !self.has_eco() || !matches!(map.side, 128 | 256 | 512) {
@@ -128,7 +147,8 @@ impl TerrainMaterial {
         if cap <= 0. {
             return None;
         }
-        Some(write_pollution(
+        Some(write_field(
+            channel,
             &mut self.eco,
             2048,
             map.side,
@@ -254,7 +274,8 @@ impl CityPass {
     }
 }
 
-fn write_pollution(
+fn write_field(
+    channel: usize,
     eco: &mut [u8],
     width: usize,
     side: usize,
@@ -265,7 +286,7 @@ fn write_pollution(
     let mut count = 0;
     for (i, value) in cells.enumerate() {
         let k = (start + i / side) * width + start + i % side;
-        eco[4 * k + 3] = (255. * (value as f32 / cap).clamp(0., 1.)).round() as u8;
+        eco[4 * k + channel] = (255. * (value as f32 / cap).clamp(0., 1.)).round() as u8;
         count += usize::from(value > 0);
     }
     count
@@ -274,13 +295,22 @@ fn write_pollution(
 fn pollution_is_centered_and_keeps_soil_forest_water() {
     let mut eco = [1, 2, 3, 0].repeat(16);
     assert_eq!(
-        write_pollution(&mut eco, 4, 2, [-1, 128, 256, 999].into_iter(), 256.),
+        write_field(3, &mut eco, 4, 2, [-1, 128, 256, 999].into_iter(), 256.),
         3
     );
     assert_eq!(&eco[20..28], &[1, 2, 3, 0, 1, 2, 3, 128]);
     assert_eq!(&eco[36..48], &[1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 0]);
 }
 
+#[test]
+fn forest_replaces_zero_and_keeps_other_channels() {
+    let mut eco = [1, 9, 3, 4].repeat(16);
+    assert_eq!(
+        write_field(1, &mut eco, 4, 2, [0, 65534, 0, 0].into_iter(), 65535.),
+        1
+    );
+    assert_eq!(&eco[16..28], &[1, 9, 3, 4, 1, 0, 3, 4, 1, 255, 3, 4]);
+}
 pub(super) struct Reflection {
     pub id: u32,
     pub side: u32,

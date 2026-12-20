@@ -1,4 +1,4 @@
-//! Density preview following map-fields.ts and map-vegetation.ts. The ED
+//! cTerrainForest2::Init / BuildImpostorBuffers and region ED. The ED
 //! channel describes coverage, not a serialized list of individual trees.
 use super::{
     LotLayer, RoadLayer, TerrainMaterial,
@@ -7,10 +7,63 @@ use super::{
 };
 use crate::package::Package;
 
-fn random(x: i32, y: i32, salt: u32) -> f32 {
-    let h = (x as u32).wrapping_mul(374761393) ^ (y as u32).wrapping_mul(668265263) ^ salt;
-    let h = (h ^ (h >> 13)).wrapping_mul(1274126177);
-    ((h ^ (h >> 16)) >> 8) as f32 / 16777216.
+use crate::properties::{PropertyFile, Value};
+// map_panel::region_3d and sc_map::authored_environment::Biome::tree_model_ids.
+// The regional property takes precedence even for a familiar diffuse cubemap.
+pub(super) fn tree_models(props: &PropertyFile, cube: u32) -> Vec<u32> {
+    let ids: Vec<_> = props
+        .get(0x10189300)
+        .and_then(|p| p.array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| match v {
+            Value::Key(k) if k.instance != 0 => Some(k.instance),
+            _ => None,
+        })
+        .take(4)
+        .collect();
+    if !ids.is_empty() {
+        return ids;
+    }
+    match cube {
+        0x4071e8af => [0x395bdbf2, 0xabad48b2, 0xbf980da1, 0xe2c395b1],
+        0x511f7359 => [0xef33fbce, 0x4c6fddfb, 0x5043649c, 0xcb7a59c9],
+        _ => TREES,
+    }
+    .to_vec()
+}
+
+// Swarm::cHaltonSequence3::set. Recompute digits to avoid accumulated drift.
+fn radical(mut n: u32, base: u32) -> f32 {
+    let inv = 1. / base as f32;
+    let mut f = inv;
+    let mut x = 0.;
+    while n != 0 {
+        x += (n % base) as f32 * f;
+        n /= base;
+        f *= inv;
+    }
+    x
+}
+const SAMPLES: u32 = 20000;
+fn candidate(index: u32) -> [f32; 3] {
+    let n = 0xd6f8 + index;
+    [radical(n, 2), radical(n, 3), radical(n, 5)]
+}
+// treeParticleStandardTransformVS: alpha is the packed sample index,
+// and the fractional part of the type encodes size variation.
+fn tree_scale(density: u8, rank: u8, variation: f32) -> Option<f32> {
+    if density <= rank {
+        return None;
+    }
+    let size = (density - rank) as f32 / 255.;
+    Some(0.3 + (0.9 - 0.3) * size + variation * 0.05)
+}
+#[test]
+fn density_threshold_and_scale() {
+    assert_eq!(tree_scale(20, 20, 0.8), None);
+    assert!((tree_scale(255, 0, 0.5).unwrap() - 0.925).abs() < 1e-6);
+    assert!(tree_scale(21, 20, 0.).unwrap() < 0.31);
 }
 impl LotLayer {
     /// Populate after clipping roads and lots on the full 8 km inspection grid.
@@ -55,17 +108,23 @@ impl LotLayer {
                 mark(t)
             }
         }
-        let mut groups = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-        for y in -128..128 {
-            for x in -128..128 {
-                let r = |k| random(x, y, k);
-                let wx = x as f32 * 32. + 4. + 24. * r(1);
-                let wy = y as f32 * 32. + 4. + 24. * r(2);
+        let mut groups = vec![Vec::new(); mat.tree_models.len()];
+        if groups.is_empty() {
+            return Ok(0);
+        }
+        // DrawLayer repeats the same unit-square buffer on 2048 m tiles.
+        for index in 0..SAMPLES {
+            let [x, y, kind] = candidate(index);
+            let species = kind * groups.len() as f32;
+            let rank = ((index as f32 / SAMPLES as f32) * 255.) as u8;
+            for tile in 0..16 {
+                let wx = (x + (tile % 4) as f32 - 2.) * 2048.;
+                let wy = (y + (tile / 4) as f32 - 2.) * 2048.;
                 let field = |v: f32| ((v + 16384.) / 16.) as usize;
                 let density = mat.eco[4 * (field(wx) + 2048 * field(wy)) + 1];
-                if r(3) >= density as f32 / 255. {
+                let Some(s) = tree_scale(density, rank, species.fract()) else {
                     continue;
-                }
+                };
                 let u = (wx + 4096.) / 8.;
                 let v = (wy + 4096.) / 8.;
                 if u >= 1023. || v >= 1023. {
@@ -84,12 +143,13 @@ impl LotLayer {
                 let dx = grid[b][2] - z;
                 let dy = grid[c][2] - z;
                 let z = z + dx * u + dy * v;
-                if z <= sea + 3. || dx.hypot(dy) > 8. * 0.65 {
+                // Normal.xy magnitude from the local height gradient.
+                let slope = dx.hypot(dy);
+                if z < sea + 1.4 || slope / slope.hypot(8.) >= 0.65 {
                     continue;
                 }
-                let s = 0.2 + 0.1 * r(9);
-                let (sin, cos) = (r(8) * std::f32::consts::TAU).sin_cos();
-                groups[(r(7) * 4.) as usize].push([
+                let (sin, cos) = (kind * std::f32::consts::TAU).sin_cos();
+                groups[species as usize].push([
                     cos * s,
                     sin * s,
                     0.,
@@ -110,7 +170,7 @@ impl LotLayer {
             }
         }
         let mut count = 0;
-        for (id, transforms) in TREES.into_iter().zip(groups) {
+        for (id, transforms) in mat.tree_models.iter().copied().zip(groups) {
             if !transforms.is_empty()
                 && let Some(b) = model(&Sources(packs), id)
             {
@@ -121,4 +181,18 @@ impl LotLayer {
         self.prop_count += count;
         Ok(count)
     }
+}
+
+#[test]
+fn forest_sequence_and_biomes() {
+    assert_eq!(radical(5, 2), 0.625);
+    assert_eq!(
+        candidate(0)[0],
+        (0xd6f8u32.reverse_bits() as f32) / 4294967296.
+    );
+    assert_eq!(
+        tree_models(&PropertyFile::default(), 0x4071e8af)[0],
+        0x395bdbf2
+    );
+    assert_ne!(tree_models(&PropertyFile::default(), 0x511f7359), TREES);
 }

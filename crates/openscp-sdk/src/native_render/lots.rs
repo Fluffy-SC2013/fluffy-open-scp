@@ -247,9 +247,15 @@ impl LotLayer {
             };
             let world = instances
                 .iter()
-                .map(|(i, _)| (i.matrix, saved.and_then(|s| s.bins.get(&i.key))))
+                .map(|(i, _)| {
+                    (
+                        i.matrix,
+                        i.key as u32,
+                        saved.and_then(|s| s.bins.get(&i.key)),
+                    )
+                })
                 .collect::<Vec<_>>();
-            props.add(&doc.properties, &world, &mut bytes)?;
+            props.add(root, &doc.properties, &world, &mut bytes)?;
             let mut project = |ground: bool, budget: &mut usize| -> Result<(), &'static str> {
                 if let Some(dict) = decals.as_mut() {
                     let mut by_mesh = std::collections::BTreeMap::new();

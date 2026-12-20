@@ -118,10 +118,20 @@ mod sweeps;
 #[derive(PartialOrd, Ord, PartialEq, Eq)]
 enum Atlas {
     Ribbon(u32),
+    Skirt(u32),
     Model(u32),
     Part(u32),
 }
 
+fn ribbon_atlas(r: &RoadRibbon) -> Atlas {
+    if r.rotation[1].to_radians().cos().abs() < 0.001 {
+        // Vertical retaining walls run 40-80 m below the deck. They
+        // render, but must not cut terrain or clip adjacent lots.
+        Atlas::Skirt(r.texture)
+    } else {
+        Atlas::Ribbon(r.texture)
+    }
+}
 /// Road ribbons and optional path models, batched by texture source.
 #[derive(Default)]
 pub struct RoadLayer {
@@ -264,7 +274,7 @@ impl RoadLayer {
                     .checked_sub(steps.checked_mul(2).ok_or("road budget")?)
                     .ok_or("road budget")?;
                 out.batches
-                    .entry(Atlas::Ribbon(r.texture))
+                    .entry(ribbon_atlas(r))
                     .or_default()
                     .append(&arc, r, steps, cuts);
             }
@@ -279,7 +289,9 @@ impl RoadLayer {
                 return Err("invalid road vertex");
             }
             let encoded = match key {
-                Atlas::Ribbon(id) => assets.textures.get(id).ok_or("missing road texture")?,
+                Atlas::Ribbon(id) | Atlas::Skirt(id) => {
+                    assets.textures.get(id).ok_or("missing road texture")?
+                }
                 Atlas::Part(id) => &layout.models[id].diffuse_png_base64,
                 Atlas::Model(id) => &assets.models[id].diffuse_png_base64,
             };
@@ -338,7 +350,7 @@ impl CityPass {
                 layer
                     .batches
                     .iter()
-                    .map(|(a, b)| (!matches!(a, Atlas::Ribbon(_)), b, None)),
+                    .map(|(a, b)| (!matches!(a, Atlas::Ribbon(_) | Atlas::Skirt(_)), b, None)),
             )?,
         );
         self.revision
@@ -706,6 +718,23 @@ mod tests {
             uv_end: [0.75, 0.],
             texture: 2,
         }
+    }
+
+    #[test]
+    fn vertical_skirts_do_not_cut_ground() {
+        let mut layer = RoadLayer::default();
+        let arc = ArcTable::new(curve().controls);
+        for pitch in [0., 90., -90.] {
+            let mut r = ribbon();
+            r.rotation[1] = pitch;
+            layer
+                .batches
+                .entry(ribbon_atlas(&r))
+                .or_default()
+                .append(&arc, &r, 2, [None; 2]);
+        }
+        assert_eq!(layer.triangles(), 12);
+        assert_eq!(layer.ground_triangles().count(), 4);
     }
 
     #[test]

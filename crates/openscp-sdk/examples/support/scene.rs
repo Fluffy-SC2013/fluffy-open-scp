@@ -116,9 +116,11 @@ pub fn load_scene(
         );
         if let Some(t) = &mut day.terrain {
             if day.refined {
+                let snapshot = save.inspect()?;
+                eprintln!("saved_forest_cells={:?}", t.apply_forest(&snapshot, &packs));
                 eprintln!(
                     "ground_pollution_cells={:?}",
-                    t.apply_ground_pollution(&save.inspect()?, &packs)
+                    t.apply_ground_pollution(&snapshot, &packs)
                 );
             }
             println!(
@@ -235,7 +237,7 @@ pub fn load_scene(
                 let count =
                     day.lots
                         .add_forest(&packs, mat, &view.terrain, day.sea, Some(&layer))?;
-                eprintln!("forest_instances={count}");
+                eprintln!("forest_instances={count} species={:X?}", mat.tree_models);
             }
             eprintln!("terrain_vertices_cut_roads={} lots={}", cuts[0], cuts[1]);
             eprintln!(
