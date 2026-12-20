@@ -5,6 +5,7 @@ pub mod artwork;
 pub mod authored_environment;
 pub mod authored_artwork;
 pub mod artwork_routes;
+pub mod isometric;
 pub mod runtime_targets;
 pub mod native_scripts;
 pub mod native_8k;

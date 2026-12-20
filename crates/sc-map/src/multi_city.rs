@@ -963,6 +963,15 @@ fn validate_spec(spec: &RegionSpec<'_>) -> Result<(usize, usize), String> {
 }
 
 pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build, String> {
+    build_with_artwork(sources, spec, crate::authored_environment::Biome::Temperate, &BTreeMap::new())
+}
+
+pub fn build_with_artwork(
+    sources: &RetailSources<'_>,
+    spec: &RegionSpec<'_>,
+    biome: crate::authored_environment::Biome,
+    uploads: &BTreeMap<String, Vec<u8>>,
+) -> Result<Build, String> {
     let (width, map_eco) = validate_spec(spec)?;
     if sources
         .game
@@ -2013,22 +2022,22 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
     locale_text.push_str("}\r\n");
     entries.push(OverlayEntry::new(locale_id, locale_text.into_bytes()));
 
-    let placeholder_png = crate::authored_artwork::png(
-        spec.heights,
-        width,
-        f64::from(spec.sea_level),
-        spec.raw_per_meter,
-    )?;
+    let preview = crate::isometric::Scene {
+        heights: spec.heights, side: width, sea: f64::from(spec.sea_level),
+        raw_per_meter: spec.raw_per_meter, biome, meters: f64::from(spec.side_meters),
+        resources: spec.resources,
+    }.render(spec.routes)?;
+    entries.push(OverlayEntry::new(
+        id(0x2f7d_0004, 0, fnv1_lower(crate::authored_artwork::ISOMETRIC_SLOT)), preview,
+    ));
     for name in [
-        crate::authored_artwork::ISOMETRIC_SLOT,
         crate::authored_artwork::LOADING_BACKDROP_SLOT,
         crate::authored_artwork::BROWSE_SHELL_SLOT,
         crate::authored_artwork::THUMB_SLOT,
     ] {
-        entries.push(OverlayEntry::new(
-            id(0x2f7d_0004, 0, fnv1_lower(name)),
-            placeholder_png.clone(),
-        ));
+        if let Some(bytes) = uploads.get(name) {
+            entries.push(OverlayEntry::new(id(0x2f7d_0004, 0, fnv1_lower(name)), bytes.clone()));
+        }
     }
 
     for entry in &entries {
