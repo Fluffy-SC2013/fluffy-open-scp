@@ -443,6 +443,34 @@ cargo run --locked --features city --example city_draw -- CITY.egb MAP.package O
   文件保留在本机。浏览器按系统语言选择简体中文或英文，支持拖动、缩放、俯视和斜视。
   使用首行配色和近似光照。单位记录数不等于建筑数。
 
+### 离线城市镜头（native-render）
+
+用同一份城市存档、匹配的 8192 m 地图和模型包生成静态场景。Dawn 等宿主可直接把
+`native_render::PerspectiveCamera::matrix(aspect, near, far)` 的结果传给
+`CityPass::set_camera`，每帧更新相机即可。存档只提供城市状态，缺失的资源不会自动补齐。
+示例日志中的 `unresolved` 反映未解析项，`tallest center` 可用作取景参考。
+
+将以下内容保存为 shot.json。每行依次为从零开始的帧号、相机位置、注视点、
+垂直视场角（度）、滚转角（度）。位置采用场景的 Z 向上世界坐标，按实际城市调整。
+帧号严格递增，每段在两端平滑起停，首尾帧都输出。单个第 0 帧可用于试拍。
+视场角须在 0 到 180 度之间，视线不能垂直或长度为零。
+
+```json
+[
+  [0, [-1200, -2200, 500], [400, 200, -700], 48, -3],
+  [119, [0, -1250, -300], [550, 200, -690], 39, 0]
+]
+```
+
+```sh
+cargo run --locked -p openscp-sdk --features native-render --example city_gpu -- --roads --shot shot.json dx12 CITY.egb MAP.package SimCityData frames --fxaa
+ffmpeg -framerate 24 -i frames/%06d.png -c:v libx264 -crf 16 -pix_fmt yuv420p city.mp4
+```
+
+输出目录必须尚不存在。示例一次加载场景，逐帧生成 1920×1080 PNG，近远裁面为 1 和 50000。
+视频编码由外部 FFmpeg 完成。镜头期间模拟时间冻结，现阶段只还原几何、部分贴图和道路，
+天空使用纯色背景，没有游戏的水体、大气或完整光照。
+
 ### 原生几何后端（可选 native-render）
 
 `native_render::CityPass::upload` 将 restoration::inspection 的地形、模型与实例矩阵上传一次。

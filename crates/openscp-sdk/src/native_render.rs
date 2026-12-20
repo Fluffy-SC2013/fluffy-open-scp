@@ -2,6 +2,8 @@
 //! queue, render targets, presentation and profiling. No game hooks.
 use crate::restoration::Overview;
 mod actors;
+mod camera;
+pub use camera::PerspectiveCamera;
 mod embedded;
 mod roads;
 pub use embedded::EmbeddedColors;

@@ -1,6 +1,8 @@
 //! Offscreen geometry only. No Present, simulation, material or UI cost.
 #[path = "support/scene.rs"]
 mod scene;
+#[path = "support/shot.rs"]
+mod shot;
 use openscp_sdk::native_render::{CityPass, wgpu::*};
 use std::{
     fs::File,
@@ -30,6 +32,13 @@ fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
     let roads = scene::road_option(&mut args);
+    let shot = if args.first().is_some_and(|x| x == "--shot") {
+        let frames = shot::load(args.get(1).ok_or("expected shot JSON")?)?;
+        args.drain(..2);
+        Some(frames)
+    } else {
+        None
+    };
     let detail = if args.first().is_some_and(|x| x == "--detail") {
         args.remove(0);
         if args.is_empty() {
@@ -51,12 +60,15 @@ fn main() -> Result<()> {
     if verify {
         args.pop();
     }
+    if shot.is_some() && (verify || detail.is_some()) {
+        return Err("--shot cannot verify deltas".into());
+    }
     if detail.is_some() && !verify {
         return Err("--detail requires --verify-deltas".into());
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] [--roads] [--detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png [--verify-deltas] [--replay] [--fxaa]"
+            "city_gpu [--extra-package FILE] [--roads] [--shot KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa]"
                 .into(),
         );
     };
@@ -115,6 +127,19 @@ fn main() -> Result<()> {
         renderer.draw_count(),
         triangles
     );
+    if shot.is_some() {
+        if let Some(tall) = view
+            .batches
+            .iter()
+            .flat_map(|b| &b.instances)
+            .max_by(|a, b| a.bounds.extent[2].total_cmp(&b.bounds.extent[2]))
+        {
+            println!(
+                "tallest center={:?} half_size={:?}",
+                tall.bounds.center, tall.bounds.extent
+            );
+        }
+    }
     if replay {
         renderer.set_command_replay(Some(&device));
     }
@@ -176,7 +201,16 @@ fn main() -> Result<()> {
                     resolve_target: None,
                     depth_slice: None,
                     ops: Operations {
-                        load: LoadOp::Clear(Color::BLACK),
+                        load: LoadOp::Clear(if shot.is_some() {
+                            Color {
+                                r: 0.48,
+                                g: 0.71,
+                                b: 0.94,
+                                a: 1.,
+                            }
+                        } else {
+                            Color::BLACK
+                        }),
                         store: StoreOp::Store,
                     },
                 })],
@@ -208,29 +242,31 @@ fn main() -> Result<()> {
         let b = u64::from_le_bytes(bytes[8..].try_into()?);
         Ok((a, b, elapsed))
     };
-    for i in 0..65 {
-        let (a, b, elapsed) = render(&renderer)?;
-        if i >= 5 {
-            if b <= a {
-                return Err("invalid GPU timestamps".into());
+    if shot.is_none() {
+        for i in 0..65 {
+            let (a, b, elapsed) = render(&renderer)?;
+            if i >= 5 {
+                if b <= a {
+                    return Err("invalid GPU timestamps".into());
+                }
+                gpu_ms.push((b - a) as f64 * queue.get_timestamp_period() as f64 / 1e6);
+                wall_ms.push(elapsed);
+                encode_ms.push(encode.get());
             }
-            gpu_ms.push((b - a) as f64 * queue.get_timestamp_period() as f64 / 1e6);
-            wall_ms.push(elapsed);
-            encode_ms.push(encode.get());
         }
-    }
-    for (label, mut values) in [
-        ("cpu_draw_encode", encode_ms),
-        ("gpu_pass", gpu_ms),
-        ("submit_and_readback", wall_ms),
-    ] {
-        values.sort_by(f64::total_cmp);
-        println!(
-            "{label} 1920x1080 n=60 p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
-            (values[29] + values[30]) / 2.,
-            values[56],
-            values[59]
-        );
+        for (label, mut values) in [
+            ("cpu_draw_encode", encode_ms),
+            ("gpu_pass", gpu_ms),
+            ("submit_and_readback", wall_ms),
+        ] {
+            values.sort_by(f64::total_cmp);
+            println!(
+                "{label} 1920x1080 n=60 p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+                (values[29] + values[30]) / 2.,
+                values[56],
+                values[59]
+            );
+        }
     }
     let image = buffer(
         1920 * 1080 * 4,
@@ -254,6 +290,40 @@ fn main() -> Result<()> {
         read(&device, &image)
     };
     let pixels_from_target = || read_color(&color);
+    if let Some(frames) = &shot {
+        let dir = std::path::Path::new(out);
+        std::fs::create_dir(dir)?;
+        let aa = fxaa.then(|| {
+            (
+                openscp_sdk::native_render::presentation::Fxaa::new(&device, &cv, format),
+                target(
+                    format,
+                    TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+                ),
+            )
+        });
+        for (i, m) in frames.iter().enumerate() {
+            renderer.set_camera(&queue, m);
+            render(&renderer)?;
+            let pixels = if let Some((filter, output)) = &aa {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                filter.encode(&mut encoder, &output.create_view(&Default::default()));
+                queue.submit([encoder.finish()]);
+                read_color(output)?
+            } else {
+                pixels_from_target()?
+            };
+            let file = File::create_new(dir.join(format!("{i:06}.png")))?;
+            let mut png = png::Encoder::new(std::io::BufWriter::new(file), size.width, size.height);
+            png.set_color(png::ColorType::Rgba);
+            png.set_compression(png::Compression::Fast);
+            let mut writer = png.write_header()?;
+            writer.write_image_data(&pixels)?;
+            writer.finish()?;
+        }
+        println!("frames={}", frames.len());
+        return Ok(());
+    }
     let pixels = pixels_from_target()?;
     let mut filtered_output = None;
     if verify || fxaa {
