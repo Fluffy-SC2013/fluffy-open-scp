@@ -12,7 +12,7 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-当前 SDK 版本为 0.3.13。请以包清单核对版本，并提交消费端的 Cargo.lock。
+当前 SDK 版本为 0.3.14。请以包清单核对版本，并提交消费端的 Cargo.lock。
 
 地图工具可单独启用 `properties`，使用 `properties::region_state::read_state`
 读取解压后的 EcoGame 数据，以 `edit::patch_maps` 按环境编号局部修改格网。
@@ -26,8 +26,27 @@ Do not use `write_state` to round-trip existing saves.
 
 ```toml
 [dependencies]
-scmap = { package = "openscp-sdk", version = "=0.3.13", default-features = false, features = ["properties"] }
+scmap = { package = "openscp-sdk", version = "=0.3.14", default-features = false, features = ["properties", "map"] }
 ```
+### Offline map API
+
+With defaults disabled, `map` alone exposes `scmap::map::transport`. Pass
+`&[Route]` to `encode_paths` for per-segment chords or `encode_paths_smooth`
+for shared C1 interior tangents and endpoint chords. Split at junctions first.
+Exact XYZ matches weld across routes, including signed zero. Limits are 4096
+routes, 65536 input vertices and four incident half-edges per point.
+Use `encode(routes, Tangents::Smooth)` for typed errors. `decode_paths` validates
+standalone sections from either encoder. For complete EcoGame records use
+`read_state` instead.
+
+With both features, `scmap::map::native` exposes `Package::open`, `list_regions`,
+`height_field`, `region_visible_size`, `sea_level`, `ed_layers`, `city_plots`,
+`parse_region_templates` and `curves_from_static_unit`. Pass the terrain group
+to raster readers and the numeric ID string to `city_plots`. The latter uses
+2048 m retail boxes unless given a simulation script with a PlayArea override.
+Sea level is the original float in metres. Absent metadata stays optional.
+Static curves use the scaled XYZ transform and preserve native entry IDs.
+
 现有四库的直接依赖继续可用。也可通过发布标签或完整 Git revision 固定源码。
 
 ```toml

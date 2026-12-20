@@ -1,12 +1,12 @@
 # Offline EcoMap example for Rust consumers
 
 The dependency name `scmap` in this example is a local Cargo alias for the
-[openscp-sdk 0.3.13](https://crates.io/crates/openscp-sdk/0.3.13) package.
-Only the `properties` feature is required. There is no separate `scmap` crate in this release.
+[openscp-sdk 0.3.14](https://crates.io/crates/openscp-sdk/0.3.14) package.
+Use `map` for transport and add `properties` for native package reads. There is no separate `scmap` crate in this release.
 
 ```toml
 [dependencies]
-scmap = { package = "openscp-sdk", version = "=0.3.13", default-features = false, features = ["properties"] }
+scmap = { package = "openscp-sdk", version = "=0.3.14", default-features = false, features = ["properties", "map"] }
 ```
 
 Run `cargo run --manifest-path examples/scmap/Cargo.toml`.

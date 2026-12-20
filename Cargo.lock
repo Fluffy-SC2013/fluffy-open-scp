@@ -2650,7 +2650,7 @@ dependencies = [
 
 [[package]]
 name = "openscp-sdk"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -2668,6 +2668,7 @@ dependencies = [
  "sc-save",
  "scmod",
  "scmod-install",
+ "serde",
  "serde_json",
  "sha2",
  "thiserror 2.0.20",

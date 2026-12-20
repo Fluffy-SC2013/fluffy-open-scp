@@ -12,6 +12,8 @@
 //! ```
 
 mod error;
+#[cfg(feature = "map")]
+pub mod map;
 #[cfg(feature = "save-context")]
 pub mod save_context;
 #[cfg(feature = "extensions")]

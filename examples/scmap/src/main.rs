@@ -12,6 +12,19 @@ fn edit(source: &[u8], environment: u32, value: i32) -> Result<Vec<u8>, String> 
 }
 
 fn main() -> Result<(), String> {
+    use scmap::map::transport::{
+        HIGHWAY_GROUND, Route, decode_paths, encode_paths, encode_paths_smooth,
+    };
+    let routes = [Route {
+        entry_id: HIGHWAY_GROUND,
+        vertices: vec![[0.; 3], [8., 2., 0.], [16., 0., 1.]],
+    }];
+    for encode in [encode_paths, encode_paths_smooth] {
+        assert_eq!(
+            decode_paths(&encode(&routes)?).map_err(|e| e.to_string())?,
+            routes
+        );
+    }
     // write_state builds a synthetic fixture. Never rebuild an existing save with it.
     let mut bytes = write_state(&RegionState {
         version: 20,

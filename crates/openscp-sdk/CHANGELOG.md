@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.14 — 2026-12-20
+
+- Add optional EcoPathSet v6 transport encoding and round-trip decoding.
+- Expose read-only terrain, ecology, city plots, templates and static curves with `map` and `properties`.
+
 ## 0.3.13 — 2026-12-19
 
 - Require serde 1.0.230 or newer in the shared serialization dependencies.
