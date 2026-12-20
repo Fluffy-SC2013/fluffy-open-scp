@@ -60,6 +60,13 @@ fn main() -> Result<()> {
     } else {
         None
     };
+    let timings = args.last().is_some_and(|x| x == "--timings-only");
+    if timings {
+        if shot.is_none() {
+            return Err("--timings-only requires a shot".into());
+        }
+        args.pop();
+    }
     let fxaa = args.last().is_some_and(|x| x == "--fxaa");
     if fxaa {
         args.pop();
@@ -80,7 +87,7 @@ fn main() -> Result<()> {
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] [--roads] [--daylight | --refined] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa]"
+            "city_gpu [--extra-package FILE] [--roads] [--daylight | --refined] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa | --timings-only]"
                 .into(),
         );
     };
@@ -323,7 +330,9 @@ fn main() -> Result<()> {
     let pixels_from_target = || read_color(&color);
     if let Some(frames) = &shot {
         let dir = std::path::Path::new(out);
-        std::fs::create_dir(dir)?;
+        if !timings {
+            std::fs::create_dir(dir)?;
+        }
         let aa = fxaa.then(|| {
             (
                 openscp_sdk::native_render::presentation::Fxaa::new(&device, &cv, format),
@@ -333,9 +342,25 @@ fn main() -> Result<()> {
                 ),
             )
         });
-        for (i, m) in frames.iter().enumerate() {
+        for m in frames.iter().cycle().take(if timings { 240 } else { 0 }) {
             renderer.set_camera(&queue, m);
             render(&renderer)?;
+        }
+        println!("frame,gpu_ms,cpu_encode_ms,submit_wait_ms");
+        for (i, m) in frames.iter().enumerate() {
+            renderer.set_camera(&queue, m);
+            let (a, b, elapsed) = render(&renderer)?;
+            if b < a {
+                return Err("invalid GPU timestamps".into());
+            }
+            println!(
+                "{i},{:.6},{:.6},{elapsed:.6}",
+                (b - a) as f64 * queue.get_timestamp_period() as f64 / 1e6,
+                encode.get()
+            );
+            if timings {
+                continue;
+            }
             let pixels = if let Some((filter, output)) = &aa {
                 let mut encoder = device.create_command_encoder(&Default::default());
                 filter.encode(&mut encoder, &output.create_view(&Default::default()));
