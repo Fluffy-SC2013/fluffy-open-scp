@@ -89,7 +89,7 @@ pub fn load_scene(
                 eprintln!("no unambiguous regional water level, using default");
                 region_map::WATER_LEVEL_WORLD_Z
             });
-        let (v, atlas) = if day.refined {
+        let (mut v, atlas) = if day.refined {
             let scene = restoration::facade::inspection_with_interiors(
                 &city,
                 &map,
@@ -132,6 +132,7 @@ pub fn load_scene(
         }
         use openscp_sdk::native_render::LotLayer;
         day.lots = if day.refined {
+            v.full_ground(&city.terrain_8k(&map)?)?;
             day.saved =
                 openscp_sdk::native_render::SavedBuildings::read(save.decoded_bytes(), &v, &packs)?;
             day.saved.air_pollution =
@@ -144,7 +145,7 @@ pub fn load_scene(
                 "occupancy={} active={} unresolved_capacity={} suppressed={} vacant={} damaged={}",
                 b.occupancy, b.active_driven, b.unresolved, b.suppressed, b.vacant, b.damaged
             );
-            LotLayer::read_with_decal_state(&v, &packs, 512 << 20, |k| b.decal(k))?
+            LotLayer::read_saved(&v, &packs, 512 << 20, b)?
         } else {
             LotLayer::read(&v, &packs, 384 << 20)?
         };
@@ -189,11 +190,12 @@ pub fn load_scene(
             .iter()
             .map(|c| c.entry_id)
             .collect::<std::collections::BTreeSet<_>>();
-        let assets = openscp_sdk::properties::map_assets::road_assets(
+        let mut assets = openscp_sdk::properties::map_assets::road_assets(
             game,
             &textures,
-            &ids.into_iter().collect::<Vec<_>>(),
+            &ids.iter().copied().collect::<Vec<_>>(),
         );
+        RoadLayer::supplement(&mut assets, &packs, &ids);
         let layer =
             RoadLayer::with_junctions(&city.curves, &assets, &view.terrain, game, 2_000_000)?;
         eprintln!(
@@ -229,6 +231,12 @@ pub fn load_scene(
         if let Some(day) = daylight.filter(|d| d.refined) {
             let (road, neighbor) = day.lots.clip_ground(&layer)?;
             let cuts = day.lots.mask_terrain(&mut view.terrain, Some(&layer))?;
+            if let Some(mat) = &day.terrain {
+                let count =
+                    day.lots
+                        .add_forest(&packs, mat, &view.terrain, day.sea, Some(&layer))?;
+                eprintln!("forest_instances={count}");
+            }
             eprintln!("terrain_vertices_cut_roads={} lots={}", cuts[0], cuts[1]);
             eprintln!(
                 "lots_cut_by_road={road} lots_cut_by_neighbor={neighbor} frontages={}",
@@ -239,6 +247,10 @@ pub fn load_scene(
     } else {
         if let Some(day) = daylight.filter(|d| d.refined) {
             day.lots.mask_terrain(&mut view.terrain, None)?;
+            if let Some(mat) = &day.terrain {
+                day.lots
+                    .add_forest(&packs, mat, &view.terrain, day.sea, None)?;
+            }
         }
         None
     };

@@ -544,31 +544,64 @@ pub(crate) fn build_terrain(
     }
     Ok(out)
 }
+impl Overview {
+    /// Use all 1024 samples per axis without duplicating the last sample.
+    pub fn full_ground(
+        &mut self,
+        terrain: &visual::city::Terrain,
+    ) -> Result<(), visual::city::Error> {
+        let n = terrain.side();
+        if n != 1024 {
+            return Err(visual::city::Error::Terrain);
+        }
+        self.terrain.clear();
+        self.indices.clear();
+        for y in 0..n {
+            for x in 0..n {
+                self.terrain
+                    .push(terrain.vertex(x, y).ok_or(visual::city::Error::Terrain)?);
+                if x + 1 < n && y + 1 < n {
+                    let i = (x + y * n) as u32;
+                    let r = n as u32;
+                    self.indices
+                        .extend([i, i + 1, i + r, i + 1, i + r + 1, i + r]);
+                }
+            }
+        }
+        for b in &self.batches {
+            for i in &b.instances {
+                cutaway(&mut self.terrain, b.local, i.bounds, &i.matrix);
+            }
+        }
+        Ok(())
+    }
+}
 // The map is a pre-construction height field. For the inspection mesh only,
 // lower intersecting samples to the saved foundation plane. Project a grid
 // cell onto each local axis to include its corners at oblique lots.
 fn cutaway(grid: &mut [Point], local: Bounds, world: Bounds, m: &Mat4) {
-    const STEP: f32 = 16.;
-    const ROW: usize = 513;
+    let row = grid.len().isqrt();
+    let step = if row == 1024 { 8. } else { 16. };
     if m[2] != 0. || m[6] != 0. || m[10] <= 0. || local.center[2] + local.extent[2] <= 0. {
         return;
     }
     let range = |i: usize| {
-        let center = (world.center[i] + 4096.) / STEP;
-        let half = world.extent[i] / STEP;
-        ((center - half).floor() as usize).min(512)..=((center + half).ceil() as usize).min(512)
+        let center = (world.center[i] + 4096.) / step;
+        let half = world.extent[i] / step;
+        ((center - half).floor() as usize).min(row - 1)
+            ..=((center + half).ceil() as usize).min(row - 1)
     };
     let axes = [(m[0], m[1], local.extent[0]), (m[4], m[5], local.extent[1])];
     for y in range(1) {
         for x in range(0) {
-            let p = &mut grid[y * ROW + x];
+            let p = &mut grid[y * row + x];
             if p[2] <= m[14] {
                 continue;
             }
             let dx = p[0] - world.center[0];
             let dy = p[1] - world.center[1];
             if axes.iter().all(|&(a, b, e)| {
-                (dx * a + dy * b).abs() <= e * (a * a + b * b) + STEP * (a.abs() + b.abs())
+                (dx * a + dy * b).abs() <= e * (a * a + b * b) + step * (a.abs() + b.abs())
             }) {
                 p[2] = m[14];
             }

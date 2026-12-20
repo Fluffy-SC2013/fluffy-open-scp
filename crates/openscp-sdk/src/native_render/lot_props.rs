@@ -12,7 +12,7 @@ use crate::{
 use std::collections::{BTreeMap, HashMap};
 
 const RW4: u32 = 0x2f4e681b;
-const TREES: [u32; 4] = [0x4df43690, 0xc2fbd178, 0x1113b131, 0x89d658df];
+pub(super) const TREES: [u32; 4] = [0x4df43690, 0xc2fbd178, 0x1113b131, 0x89d658df];
 #[derive(Clone, Copy)]
 enum Model {
     Tree,
@@ -101,13 +101,14 @@ impl<'a> Props<'a> {
     pub fn add(
         &mut self,
         file: &PropertyFile,
-        world: &[Mat4],
+        world: &[(Mat4, Option<&HashMap<u32, i32>>)],
         budget: &mut usize,
     ) -> Result<(), &'static str> {
         for unit in assemble_units(file).units {
             let LotUnit::Prop {
                 index,
                 resource_id: Some(id),
+                slot,
                 transform: Some(t),
                 scale,
                 ..
@@ -130,7 +131,14 @@ impl<'a> Props<'a> {
                 Some(Model::Tree) => TREES[tree_index(id, index)],
                 Some(Model::Mesh(i)) => i,
             };
-            let s = scale.unwrap_or(1.);
+            // The tree meshes are full-size (~35-51 m). Preserve authored miniature
+            // transforms; a missing/unit scale is the species default.
+            let s = match scale {
+                None | Some(1.) if TREES.contains(&iid) && t.matrix[8].abs() >= 0.99 => {
+                    0.2 + tree_index(id, index + 1) as f32 / 30.
+                }
+                _ => scale.unwrap_or(1.),
+            };
             let a = t.matrix;
             if !s.is_finite() || s <= 0. || !a.iter().all(|v| v.is_finite()) {
                 continue;
@@ -160,10 +168,14 @@ impl<'a> Props<'a> {
             *budget = budget
                 .checked_sub(world.len() * 64)
                 .ok_or("lot transform budget")?;
-            self.placements
-                .entry(iid)
-                .or_default()
-                .extend(world.iter().map(|m| rw4::mat4_mul(m, &local)));
+            self.placements.entry(iid).or_default().extend(
+                world
+                    .iter()
+                    .filter(|(_, bins)| {
+                        bins.is_none_or(|b| bin_visible(b.get(&id).copied(), slot, index))
+                    })
+                    .map(|(m, _)| rw4::mat4_mul(m, &local)),
+            );
         }
         Ok(())
     }
@@ -197,11 +209,25 @@ pub(super) fn model(src: &Sources, id: u32) -> Option<Batch> {
     };
     for v in mesh.vertices {
         let [x, y, z] = v.position()?;
+        // RW4 foliage uses negative V with repeat addressing. Flipping V
+        // here swapped transparent leaf cards with the opaque bark atlas.
         let [u, w] = v.uv()?;
-        b.vertices
-            .push([x, y, z, u, if TREES.contains(&id) { 1. - w } else { w }]);
+        b.vertices.push([x, y, z, u, w]);
     }
     b.indices
         .extend(mesh.triangles.into_iter().flatten().map(|i| i as u32));
     Some(b)
+}
+
+// cUnitBinDraw skips a resource absent from the saved unit.
+fn bin_visible(amount: Option<i32>, slot: Option<i32>, index: usize) -> bool {
+    amount.is_some_and(|n| n > slot.unwrap_or(index as i32).max(0))
+}
+
+#[test]
+fn empty_or_absent_bins_emit_nothing() {
+    assert!(!bin_visible(None, Some(0), 0));
+    assert!(!bin_visible(Some(0), Some(0), 0));
+    assert!(bin_visible(Some(1), Some(0), 2));
+    assert!(!bin_visible(Some(1), Some(1), 0));
 }

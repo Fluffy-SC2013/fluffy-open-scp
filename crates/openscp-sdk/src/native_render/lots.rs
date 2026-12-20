@@ -176,7 +176,7 @@ impl LotLayer {
     }
     /// Bake one default-mode albedo per distinct lot, then reuse for every placement.
     pub fn read(view: &Overview, packs: &[Package], bytes: usize) -> Result<Self, &'static str> {
-        Self::load(view, packs, bytes, false, &|_| Default::default())
+        Self::load(view, packs, bytes, false, &|_| Default::default(), None)
     }
     /// Include lot decal dictionaries and geometry projected onto the restored receivers.
     pub fn read_refined(
@@ -192,7 +192,15 @@ impl LotLayer {
         bytes: usize,
         state: impl Fn(u64) -> DecalState,
     ) -> Result<Self, &'static str> {
-        Self::load(view, packs, bytes, true, &state)
+        Self::load(view, packs, bytes, true, &state, None)
+    }
+    pub fn read_saved(
+        view: &Overview,
+        packs: &[Package],
+        bytes: usize,
+        saved: &super::SavedBuildings,
+    ) -> Result<Self, &'static str> {
+        Self::load(view, packs, bytes, true, &|k| saved.decal(k), Some(saved))
     }
     fn load(
         view: &Overview,
@@ -200,6 +208,7 @@ impl LotLayer {
         mut bytes: usize,
         refined: bool,
         state: &dyn Fn(u64) -> DecalState,
+        saved: Option<&super::SavedBuildings>,
     ) -> Result<Self, &'static str> {
         let src = Sources(packs);
         let mut decals = refined.then(|| super::decals::Dictionary::new(src));
@@ -236,7 +245,10 @@ impl LotLayer {
             else {
                 continue;
             };
-            let world = instances.iter().map(|(i, _)| i.matrix).collect::<Vec<_>>();
+            let world = instances
+                .iter()
+                .map(|(i, _)| (i.matrix, saved.and_then(|s| s.bins.get(&i.key))))
+                .collect::<Vec<_>>();
             props.add(&doc.properties, &world, &mut bytes)?;
             let mut project = |ground: bool, budget: &mut usize| -> Result<(), &'static str> {
                 if let Some(dict) = decals.as_mut() {
@@ -333,6 +345,9 @@ impl LotLayer {
             out.batches.push(b);
         }
         for (id, matrices) in props.placements {
+            if matrices.is_empty() {
+                continue;
+            }
             if let Some(b) = super::lot_props::model(&src, id) {
                 bytes = bytes
                     .checked_sub(b.pixels.len() + 20 * b.vertices.len() + 4 * b.indices.len())

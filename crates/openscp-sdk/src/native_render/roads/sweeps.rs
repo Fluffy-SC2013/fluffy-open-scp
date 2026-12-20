@@ -315,7 +315,26 @@ pub(super) fn build(
                     continue;
                 };
                 let batch = out.batches.entry(Atlas::Model(s.model)).or_default();
-                out.model_copies += append(&path, s, m, &ground, batch, budget, &mut work)?;
+                let copies = append(&path, s, m, &ground, batch, budget, &mut work)?;
+                out.model_copies += copies;
+                // Paired 14 m portal caps, distinct from the repeating tunnel liner.
+                // Only clear the approach and first half of the cap, never the whole bore.
+                if copies > 0 && s.model == 0x6af4cdd9 {
+                    let edge = if s.length < 0. { path.length } else { 0. };
+                    let (p, n, t) = path.frame(edge);
+                    let corner = |x: f32, y: f32| {
+                        [
+                            p[0] + n[0] * x + t[0] * y,
+                            p[1] + n[1] * x + t[1] * y,
+                            p[2],
+                            0.,
+                            0.,
+                        ]
+                    };
+                    let [a, b, c, d] = [(-14., -1.), (14., -1.), (14., 0.5), (-14., 0.5)]
+                        .map(|(x, y)| corner(x, y * s.length));
+                    out.portals.extend([[a, b, c], [c, d, a]]);
+                }
             }
         }
     }

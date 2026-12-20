@@ -23,6 +23,7 @@ mod roads;
 pub use embedded::EmbeddedColors;
 pub use lots::{LotLayer,DecalState};
 mod lot_clip;
+mod forest;
 mod ground_mask;
 mod saved_units;
 pub use saved_units::{SavedBuildings,air_pollution};
@@ -168,7 +169,7 @@ impl CityPass {
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("OpenSCP geometry"),layout:None,
- vertex:VertexState{module:&shader,entry_point:Some(match fragment {"diffuse"=>"vs_uv","facade"|"refined"=>"building","terrain"|"region"=>"ground",_=>"vs"}),compilation_options:Default::default(),
+ vertex:VertexState{module:&shader,entry_point:Some(match fragment {"diffuse"=>"vs_uv","facade"|"refined"=>"building","terrain"=>"ground","region"=>"region_ground",_=>"vs"}),compilation_options:Default::default(),
  buffers:&[
  VertexBufferLayout{array_stride:12,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3]},
  VertexBufferLayout{array_stride:64,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4]}

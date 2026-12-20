@@ -21,6 +21,10 @@ struct Vertex {
  return Vertex(camera*world,world.xyz,vec4f(attributes[k],attributes[k+1u],
   attributes[k+2u],attributes[k+3u]),attributes[k+4u]);
 }
+@vertex fn region_ground(@location(0) p:vec3f,@builtin(vertex_index) i:u32)->Vertex{
+ let k=3u*i;
+ return Vertex(camera*vec4f(p,1.),p,vec4f(attributes[k],attributes[k+1u],attributes[k+2u],0.),0.);
+}
 @vertex fn ground(@location(0) p:vec3f)->Vertex{
  return Vertex(camera*vec4f(p,1.),p,vec4f(0.),0.);
 }
@@ -90,7 +94,7 @@ fn noise(p:vec2f)->f32{
 @group(0) @binding(10) var tiled:sampler;
 @fragment fn region(v:Vertex)->@location(0) vec4f{
  let p=v.world.xy;
- let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
+ let n=normalize(v.uv.xyz);
  let up=abs(n.z);
  let flatness=pow(up,16.);
  let field=textureSampleLevel(eco,tiled,(p+16384.)/32768.+.5/2048.,0.);

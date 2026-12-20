@@ -24,6 +24,9 @@ impl LotLayer {
         }
         let mut cuts = vec![[0f32; 2]; grid.len()];
         if let Some(layer) = roads {
+            for &t in &layer.portals {
+                project(grid, n, &mut cuts, t, 2);
+            }
             for t in layer.ground_triangles() {
                 project(grid, n, &mut cuts, t, 0);
             }
@@ -95,7 +98,8 @@ fn project(grid: &[[f32; 3]], n: usize, cuts: &mut [[f32; 2]], t: [V; 3], kind: 
                     continue;
                 }
                 for j in ids {
-                    cuts[j][kind] = cuts[j][kind].max(gap);
+                    let channel = usize::from(kind == 1);
+                    cuts[j][channel] = cuts[j][channel].max(gap);
                 }
             }
         }
@@ -134,4 +138,20 @@ fn crossing_without_grid_samples() {
             [[expected, 0.], [expected, 0.], [expected, 0.], [0., 0.]]
         );
     }
+}
+
+#[test]
+fn only_portals_cut_deep_cover() {
+    let grid = [[0., 0., 15.], [8., 0., 15.], [0., 8., 15.], [8., 8., 15.]];
+    let t = [
+        [1., 1., 0., 0., 0.],
+        [3., 1., 0., 0., 0.],
+        [1., 3., 0., 0., 0.],
+    ];
+    let mut cuts = [[0.; 2]; 4];
+    project(&grid, 2, &mut cuts, t, 0);
+    assert_eq!(cuts, [[0.; 2]; 4]);
+    project(&grid, 2, &mut cuts, t, 2);
+    assert!(cuts[0][0] > 15.);
+    assert_eq!(cuts[3], [0.; 2]);
 }

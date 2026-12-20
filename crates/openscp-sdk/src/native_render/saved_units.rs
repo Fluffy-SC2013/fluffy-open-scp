@@ -29,6 +29,7 @@ struct Unit {
 }
 #[derive(Default)]
 pub struct SavedBuildings {
+    pub(super) bins: HashMap<u64, HashMap<u32, i32>>,
     pub(super) ao: HashMap<u64, ([f32; 3], [f32; 3])>,
     /// None follows the shipped AO-only materials. Some explicitly opts into
     /// the unused writeBounceLight variant with linear tintParams RGB.
@@ -71,8 +72,13 @@ impl SavedBuildings {
         self.reflection.as_ref().map(|m| (m.id, m.side, m.levels))
     }
     pub fn read(bytes: &[u8], view: &Overview, packs: &[Package]) -> Result<Self, String> {
+        let mut resources = HashMap::new();
         let mut units = HashMap::new();
         visit_unit_resources(bytes, 100000, 200000, |id, flags, bins| {
+            resources.insert(
+                (u64::from(id.uid) << 32) | u64::from(id.slot),
+                bins.iter().copied().collect(),
+            );
             let amount = |h| bins.iter().find(|v| v.0 == h).map(|v| v.1.max(0) as u32);
             units.insert(
                 (u64::from(id.uid) << 32) | u64::from(id.slot),
@@ -102,6 +108,7 @@ impl SavedBuildings {
         });
         let mut cache = HashMap::new();
         let mut out = Self {
+            bins: resources,
             reflection: super::biome::Reflection::read(packs),
             profile: super::sunlight::FilmProfile::read(packs),
             ..Self::default()

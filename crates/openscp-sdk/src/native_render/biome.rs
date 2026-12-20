@@ -14,7 +14,7 @@ pub struct TerrainMaterial {
     side: u32,
     levels: u32,
     faces: Vec<u8>,
-    eco: Vec<u8>,
+    pub(super) eco: Vec<u8>,
 }
 fn cube(bytes: &[u8], faces: &[usize]) -> Option<(u32, u32, Vec<u8>)> {
     if faces.is_empty() || faces.iter().any(|&i| i >= 6) {
@@ -210,6 +210,12 @@ impl CityPass {
             anisotropy_clamp: 8,
             ..Default::default()
         });
+        let slopes = terrain_normals(&self.resident.terrain);
+        let normals = device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("OpenSCP terrain normals"),
+            contents: bytemuck::cast_slice(&slopes),
+            usage: BufferUsages::STORAGE,
+        });
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("OpenSCP region"),
             layout: &ground.get_bind_group_layout(0),
@@ -217,6 +223,10 @@ impl CityPass {
                 BindGroupEntry {
                     binding: 0,
                     resource: self.camera.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: normals.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 7,
@@ -335,4 +345,30 @@ impl Reflection {
 fn missing_reflection_does_not_bind_terrain_or_sky() {
     assert!(Reflection::read(&[]).is_none());
     assert!(cube(&[], &[0, 1, 2, 3, 4, 5]).is_none());
+}
+
+fn terrain_normals(g: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    let n = g.len().isqrt();
+    if n < 2 || n * n != g.len() {
+        return vec![[0., 0., 1.]; g.len().max(1)];
+    }
+    (0..g.len())
+        .map(|i| {
+            let slope = |j, stride, k: usize| {
+                let a = g[if j > 0 { i - stride } else { i }];
+                let b = g[if j + 1 < n { i + stride } else { i }];
+                if b[k] <= a[k] {
+                    0.
+                } else {
+                    (a[2] - b[2]) / (b[k] - a[k])
+                }
+            };
+            [slope(i % n, 1, 0), slope(i / n, n, 1), 1.]
+        })
+        .collect()
+}
+#[test]
+fn continuous_plane_normals() {
+    let g = [[0., 0., 2.], [8., 0., 6.], [0., 8., 0.], [8., 8., 4.]];
+    assert_eq!(terrain_normals(&g), vec![[-0.5, 0.25, 1.]; 4]);
 }

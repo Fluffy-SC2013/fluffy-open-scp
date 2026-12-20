@@ -125,6 +125,7 @@ enum Atlas {
 /// Road ribbons and optional path models, batched by texture source.
 #[derive(Default)]
 pub struct RoadLayer {
+    pub(super) portals: Vec<[[f32; 5]; 3]>,
     batches: BTreeMap<Atlas, Batch>,
     pub junctions: usize,
     pub unmatched_nodes: usize,
@@ -139,6 +140,51 @@ pub struct RoadLayer {
     pub with_sweeps: usize,
 }
 impl RoadLayer {
+    /// Expansion path entries use their own C400 group and appearance dictionary.
+    pub fn supplement(
+        assets: &mut RoadAssets,
+        packs: &[crate::package::Package],
+        ids: &std::collections::BTreeSet<u32>,
+    ) {
+        use crate::properties::{PropertyFile, Value, map_assets::road_appearance};
+        let sources: Vec<_> = packs.iter().collect();
+        for p in packs {
+            for e in p.entries().iter().filter(|e| {
+                e.id.type_id == 0xb1b104
+                    && e.id.group & 65535 == 0xc400
+                    && ids.contains(&e.id.instance)
+            }) {
+                let id = e.id.instance;
+                if assets.ribbons.contains_key(&id) || assets.sweeps.contains_key(&id) {
+                    continue;
+                }
+                let Some(f) = p.read(e).ok().and_then(|d| PropertyFile::parse(&d).ok()) else {
+                    continue;
+                };
+                let Some(Value::Key(k)) = f.get(0x09532375).and_then(|v| v.scalar()) else {
+                    continue;
+                };
+                let Some(mut a) = road_appearance(p, k.group, k.instance, &sources) else {
+                    continue;
+                };
+                if let Some(v) = a.ribbons.remove(&k.instance) {
+                    assets.ribbons.insert(id, v);
+                }
+                if let Some(v) = a.sweeps.remove(&k.instance) {
+                    assets.sweeps.insert(id, v);
+                }
+                for (k, v) in a.models {
+                    assets.models.entry(k).or_insert(v);
+                }
+                for (k, v) in a.textures {
+                    assets.textures.entry(k).or_insert(v);
+                }
+                assets
+                    .unsupported_components
+                    .extend(a.unsupported_components);
+            }
+        }
+    }
     pub(super) fn ground_triangles(&self) -> impl Iterator<Item = [[f32; 5]; 3]> + '_ {
         self.batches
             .iter()

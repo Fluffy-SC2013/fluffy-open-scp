@@ -40,7 +40,7 @@ pub(super) struct Resident {
     lookup: HashMap<Option<ResourceId>, usize>,
     transforms: Buffer,
     state: State,
-    terrain: Vec<[f32; 3]>,
+    pub(super) terrain: Vec<[f32; 3]>,
     terrain_indices: [u8; 32],
     strips: Strips,
 }
