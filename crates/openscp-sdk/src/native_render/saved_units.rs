@@ -72,6 +72,16 @@ impl SavedBuildings {
         self.reflection.as_ref().map(|m| (m.id, m.side, m.levels))
     }
     pub fn read(bytes: &[u8], view: &Overview, packs: &[Package]) -> Result<Self, String> {
+        Self::read_with_units(bytes, view, packs, &HashMap::new())
+    }
+    /// Use the saved Unit IID for capacity queries when a graphics link
+    /// redirects to a different lot. Keys are the snapshot's Unit::key().
+    pub fn read_with_units(
+        bytes: &[u8],
+        view: &Overview,
+        packs: &[Package],
+        unit_ids: &HashMap<u64, u32>,
+    ) -> Result<Self, String> {
         let mut resources = HashMap::new();
         let mut units = HashMap::new();
         visit_unit_resources(bytes, 100000, 200000, |id, flags, bins| {
@@ -118,8 +128,9 @@ impl SavedBuildings {
                 return Err("snapshot unit identity mismatch".into());
             };
             let root = i.binding.root;
+            let unit_id = unit_ids.get(&i.key).copied().unwrap_or(root.instance);
             let (workers, residents, damage, driven, all_lit, ao) =
-                *cache.entry(root).or_insert_with(|| {
+                *cache.entry((root, unit_id)).or_insert_with(|| {
                     // Master scripts use the corresponding C000 unit group, while
                     // RCI appearance variants share their base Unit definition.
                     let preferred = if root.group & 0xffff == 0xc000 {
@@ -129,7 +140,19 @@ impl SavedBuildings {
                     };
                     let unit = [preferred, 0x40e0c000]
                         .into_iter()
-                        .find_map(|group| src.document(crate::ResourceId { group, ..root }))
+                        .find_map(|group| {
+                            src.document(crate::ResourceId {
+                                group,
+                                instance: unit_id,
+                                ..root
+                            })
+                        })
+                        .or_else(|| {
+                            src.document(crate::ResourceId {
+                                group: preferred,
+                                ..root
+                            })
+                        })
                         .map(|d| d.properties)
                         .unwrap_or_default();
                     let gfx = src.document(root).map(|d| d.properties).unwrap_or_default();

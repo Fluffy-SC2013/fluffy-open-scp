@@ -15,21 +15,26 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Offline search order, not a claim about live game precedence. Only direct
-/// regular files in the selected directory participate. No archive traversal.
+/// Include mod subfolders under the selected data root. Keep top-level
+/// precedence and never follow directory links out to other installs.
 pub fn package_paths(data: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
-    for entry in std::fs::read_dir(data)? {
-        let entry = entry?;
-        if entry.file_type()?.is_file() {
-            let path = entry.path();
-            if let Some(key) = package_order(&entry.file_name().to_string_lossy()) {
-                files.push((key, path));
+    let mut dirs = vec![(0, data.to_owned())];
+    while let Some((depth, dir)) = dirs.pop() {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                dirs.push((depth + 1, entry.path()));
+            } else if kind.is_file() {
+                if let Some(key) = package_order(&entry.file_name().to_string_lossy()) {
+                    files.push((depth, key, entry.path()));
+                }
             }
         }
     }
     files.sort();
-    Ok(files.into_iter().map(|(_, p)| p).collect())
+    Ok(files.into_iter().map(|(_, _, p)| p).collect())
 }
 
 fn package_order(name: &str) -> Option<(u8, String)> {
@@ -233,6 +238,16 @@ fn preview_target(f: &PropertyFile, root: ResourceId, state: u32) -> Option<(Res
     }
     (state_target(f, root, 0x4527c498) == Some(root)).then_some((root, true))
 }
+fn unique_graphics(
+    instance: u32,
+    mut links: impl Iterator<Item = ResourceId>,
+) -> Result<Option<ResourceId>, Missing> {
+    let first = links.next();
+    if links.any(|id| Some(id) != first) {
+        return Err(Missing::AmbiguousLot(instance));
+    }
+    Ok(first)
+}
 impl Packages<'_> {
     fn source(&self, id: ResourceId) -> Option<Source> {
         Some(Source {
@@ -266,15 +281,46 @@ impl Packages<'_> {
         }
         Ok(lot)
     }
+    // Unit graphics resource 08E17ED7. A placed unit may have a different
+    // IID from its graphics lot, which may itself inherit all four LODs.
+    fn linked_lot(&self, unit: ResourceId) -> Option<ResourceId> {
+        let f = self.prop(unit).ok()?;
+        let Value::Key(k) = f.get(0x08e17ed7)?.scalar()? else {
+            return None;
+        };
+        if !matches!(k.type_id, 0 | PROP) || k.instance == 0 || k.group == 0 {
+            return None;
+        }
+        let lot = ResourceId {
+            type_id: PROP,
+            group: k.group,
+            instance: k.instance,
+        };
+        self.index.contains_key(&lot).then_some(lot)
+    }
     fn resolve(
         &self,
         (instance, group, state): (u32, u32, u32),
         detail: bool,
+        sources: &[ResourceId],
     ) -> Result<Vec<Binding>, Missing> {
-        let root = self.root(instance, group)?;
+        let direct = self.root(instance, group);
+        let linked = if group == 0 && !matches!(direct, Ok(id) if id.group == 0x40e1c000) {
+            unique_graphics(
+                instance,
+                sources.iter().filter_map(|&id| self.linked_lot(id)),
+            )?
+        } else {
+            None
+        };
+        let root = match linked {
+            Some(id) => id,
+            None => direct?,
+        };
         let base = effective(root, |id| self.prop(id))?;
         let f = &base.props;
         if group == 0
+            && linked.is_none()
             && root.group != 0x40e1c000
             && !matches!(f.get(LOD_MODEL_HASHES[0]).and_then(|p|p.scalar()),Some(Value::Key(k)) if k.instance==instance && k.type_id==visual::RW4)
         {
@@ -437,6 +483,19 @@ pub(crate) fn build_terrain(
         terrain: vec![],
         indices: vec![],
     };
+    let mut sources: HashMap<u32, Vec<ResourceId>> = city
+        .units
+        .iter()
+        .filter(|u| u.state.graphics_group == 0)
+        .map(|u| (u.state.id, Vec::new()))
+        .collect();
+    for &id in host.index.keys() {
+        if id.type_id == PROP {
+            if let Some(ids) = sources.get_mut(&id.instance) {
+                ids.push(id);
+            }
+        }
+    }
     let mut bindings = HashMap::new();
     let mut decoded = HashMap::new();
     let mut remaining = budget as usize;
@@ -454,7 +513,8 @@ pub(crate) fn build_terrain(
             }
             let id = (s.id, s.graphics_group, s.graphics_state);
             let (binding, i) = (*bindings.entry(id).or_insert_with(|| {
-                let choices = host.resolve(id, detail)?;
+                let choices =
+                    host.resolve(id, detail, sources.get(&s.id).map_or(&[], Vec::as_slice))?;
                 let mut failure = Missing::Lod(choices[0].graphics);
                 for binding in choices {
                     let model = binding.model;
@@ -686,6 +746,24 @@ mod tests {
         assert_eq!(grid[center + 2 * 513][2], 2.);
     }
 
+    #[test]
+    fn graphics_links_accept_aliases_but_not_conflicting_targets() {
+        let lot = ResourceId {
+            type_id: PROP,
+            group: 0x61f0c000,
+            instance: 55,
+        };
+        assert_eq!(unique_graphics(42, [].into_iter()), Ok(None));
+        assert_eq!(unique_graphics(42, [lot, lot].into_iter()), Ok(Some(lot)));
+        let other = ResourceId {
+            instance: 56,
+            ..lot
+        };
+        assert_eq!(
+            unique_graphics(42, [lot, other].into_iter()),
+            Err(Missing::AmbiguousLot(42))
+        );
+    }
     #[test]
     fn dlc_requires_missing_default_and_unique_lot() {
         let mut host = Packages {

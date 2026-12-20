@@ -5,6 +5,10 @@ use openscp_sdk::{
     save::{Limits, Save},
 };
 use std::{ffi::OsString, fs::File, io::Read};
+// Vertices + triangles across distinct RW4 models. A single detailed
+// player landmark can exhaust the old two-million city-wide allowance.
+const BUILDING_GEOMETRY_BUDGET: u32 = 8_000_000;
+
 /// Explicit fallback packages only. Never discover archives beside the game.
 pub fn extra_packages(args: &mut Vec<OsString>) -> Result<Vec<OsString>, &'static str> {
     let mut extras = Vec::new();
@@ -94,7 +98,7 @@ pub fn load_scene(
                 &city,
                 &map,
                 &packs,
-                2_000_000,
+                BUILDING_GEOMETRY_BUDGET,
                 384 << 20,
                 256 << 20,
                 256 << 20,
@@ -107,7 +111,13 @@ pub fn load_scene(
             );
             scene
         } else {
-            restoration::facade::inspection(&city, &map, &packs, 2_000_000, 384 << 20)?
+            restoration::facade::inspection(
+                &city,
+                &map,
+                &packs,
+                BUILDING_GEOMETRY_BUDGET,
+                384 << 20,
+            )?
         };
         day.terrain = openscp_sdk::native_render::TerrainMaterial::read(
             &map,
@@ -135,8 +145,13 @@ pub fn load_scene(
         use openscp_sdk::native_render::LotLayer;
         day.lots = if day.refined {
             v.full_ground(&city.terrain_8k(&map)?)?;
-            day.saved =
-                openscp_sdk::native_render::SavedBuildings::read(save.decoded_bytes(), &v, &packs)?;
+            let unit_ids = city.units.iter().map(|u| (u.key(), u.state.id)).collect();
+            day.saved = openscp_sdk::native_render::SavedBuildings::read_with_units(
+                save.decoded_bytes(),
+                &v,
+                &packs,
+                &unit_ids,
+            )?;
             day.saved.air_pollution =
                 openscp_sdk::native_render::air_pollution(&save.inspect()?, &packs)
                     .unwrap_or_default();
@@ -165,8 +180,16 @@ pub fn load_scene(
         day.atlas = atlas;
         v
     } else {
-        restoration::inspection(&city, &map, &packs, 2_000_000)?
+        restoration::inspection(&city, &map, &packs, BUILDING_GEOMETRY_BUDGET)?
     };
+    eprintln!(
+        "building_packages={} unresolved_units={}",
+        packs.len(),
+        view.unresolved.len()
+    );
+    for (key, reason) in &view.unresolved {
+        eprintln!("unresolved_unit={key:016x} reason={reason:x?}");
+    }
     if view.batches.is_empty() {
         return Err("no model batches".into());
     }
