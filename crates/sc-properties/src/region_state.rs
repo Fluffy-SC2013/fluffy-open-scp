@@ -539,19 +539,41 @@ pub fn read_state_with_identity(
     max_curves: usize,
 ) -> Result<(RegionState, Vec<UnitIdentity>), String> {
     let mut identities = Vec::new();
-    let (state, _) = read_state_collect(bytes, max_units, max_curves, |id| identities.push(id))?;
+    let (state, _) =
+        read_state_collect(bytes, max_units, max_curves, |id, _, _| identities.push(id))?;
     Ok((state, identities))
 }
 
+/// cEcoUnit::Write, unit table v13. Amounts are signed, capacities live in scripts.
+pub fn visit_unit_resources(
+    bytes: &[u8],
+    max_units: usize,
+    max_curves: usize,
+    mut visit: impl FnMut(UnitIdentity, u64, &[(u32, i32)]),
+) -> Result<(), String> {
+    let mut bins = Vec::new();
+    read_state_collect(bytes, max_units, max_curves, |id, flags, raw| {
+        bins.clear();
+        for pair in raw.chunks_exact(8) {
+            bins.push((
+                u32::from_be_bytes(pair[..4].try_into().unwrap()),
+                i32::from_be_bytes(pair[4..].try_into().unwrap()),
+            ));
+        }
+        visit(id, flags, &bins);
+    })?;
+    Ok(())
+}
+
 fn read_state_prefix(bytes: &[u8]) -> Result<(RegionState, Reader<'_>), String> {
-    read_state_collect(bytes, usize::MAX, usize::MAX, |_| {})
+    read_state_collect(bytes, usize::MAX, usize::MAX, |_, _, _| {})
 }
 
 fn read_state_collect(
     bytes: &[u8],
     max_units: usize,
     max_curves: usize,
-    mut record: impl FnMut(UnitIdentity),
+    mut record: impl FnMut(UnitIdentity, u64, &[u8]),
 ) -> Result<(RegionState, Reader<'_>), String> {
     let (mut r, version, environment, n, map_version) = map_reader(bytes)?;
     let mut maps = Vec::new();
@@ -590,7 +612,7 @@ fn read_state_collect(
         }
         let id = r.u()?;
         let uid = r.u()?;
-        record(UnitIdentity { slot: slot as u32, uid });
+
         let graphics_group = r.u()?;
         let graphics_state = r.u()?;
         r.take(8)?; // map XY
@@ -621,9 +643,17 @@ fn read_state_collect(
             rotation,
             position,
         });
-        r.take(16)?; // control flags, zone, creation tick
+        let control = u64::from_be_bytes(r.take(8)?.try_into().unwrap());
+        r.take(8)?; // zone, creation tick
         let bins = r.count(16383)?;
-        r.take(bins * 8)?;
+        record(
+            UnitIdentity {
+                slot: slot as u32,
+                uid,
+            },
+            control,
+            r.take(bins * 8)?,
+        );
         let connected = r.count(max_slots)?;
         r.take(connected * 4)?;
     }
@@ -755,6 +785,42 @@ mod tests {
         words.extend([1, 0, 0x017A430A, 0, 0, 1, u32::MAX, u32::MAX]);
         words.extend([0, 0]); // no groups
         words.into_iter().flat_map(u32::to_be_bytes).collect()
+    }
+    #[test]
+    fn unit_resource_flags_and_amounts_are_big_endian() {
+        let mut bytes = sample_state(20);
+        let mut record = Vec::new();
+        for word in [0u32, 0x1234, 99, 0, 0, 0, 0] {
+            record.extend(word.to_be_bytes());
+        }
+        record.extend([0, 0]);
+        for word in [
+            0x12345678u32,
+            0x400000,
+            0,
+            0,
+            2,
+            0x5378d6f9,
+            5,
+            0xec74175e,
+            1,
+            0,
+        ] {
+            record.extend(word.to_be_bytes());
+        }
+        bytes[60..64].copy_from_slice(&1u32.to_be_bytes());
+        bytes[64..68].copy_from_slice(&1u32.to_be_bytes());
+        bytes.splice(72..72, record);
+        let mut count = 0;
+        visit_unit_resources(&bytes, 1, 1, |id, flags, bins| {
+            count += 1;
+            assert_eq!(id.uid, 99);
+            assert_eq!(flags, 0x1234567800400000);
+            assert_eq!(bins, &[(0x5378d6f9, 5), (0xec74175e, 1)]);
+        })
+        .unwrap();
+        assert_eq!(count, 1);
+        assert!(visit_unit_resources(&bytes[..109], 1, 1, |_, _, _| panic!()).is_err());
     }
     #[test]
     fn reads_retail_header_variants_and_exact_bezier_controls() {
