@@ -8,6 +8,14 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+/// Per saved unit key. Missing simulation data selects normal decals only.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DecalState {
+    pub vacant: bool,
+    /// Amount and capacity of the vandalism resource bin.
+    pub vandalism: Option<(u32, u32)>,
+}
+
 #[derive(Default)]
 pub struct LotLayer {
     pub(super) batches: Vec<Batch>,
@@ -126,7 +134,7 @@ pub(super) fn append(b: &mut Batch, m: &Mat4, [w, h]: [f32; 2], [cx, cy]: [f32; 
 impl LotLayer {
     /// Bake one default-mode albedo per distinct lot, then reuse for every placement.
     pub fn read(view: &Overview, packs: &[Package], bytes: usize) -> Result<Self, &'static str> {
-        Self::load(view, packs, bytes, false)
+        Self::load(view, packs, bytes, false, &|_| Default::default())
     }
     /// Include lot decal dictionaries and geometry projected onto the restored receivers.
     pub fn read_refined(
@@ -134,13 +142,22 @@ impl LotLayer {
         packs: &[Package],
         bytes: usize,
     ) -> Result<Self, &'static str> {
-        Self::load(view, packs, bytes, true)
+        Self::read_with_decal_state(view, packs, bytes, |_| Default::default())
+    }
+    pub fn read_with_decal_state(
+        view: &Overview,
+        packs: &[Package],
+        bytes: usize,
+        state: impl Fn(u64) -> DecalState,
+    ) -> Result<Self, &'static str> {
+        Self::load(view, packs, bytes, true, &state)
     }
     fn load(
         view: &Overview,
         packs: &[Package],
         mut bytes: usize,
         refined: bool,
+        state: &dyn Fn(u64) -> DecalState,
     ) -> Result<Self, &'static str> {
         let src = Sources(packs);
         let mut decals = refined.then(|| super::decals::Dictionary::new(src));
@@ -173,13 +190,13 @@ impl LotLayer {
                     for &(i, b) in &instances {
                         let id = b.model;
                         by_mesh
-                            .entry((id.group, id.instance))
+                            .entry((id.group, id.instance, state(i.key)))
                             .or_insert_with(|| (b, vec![]))
                             .1
                             .push(i.matrix);
                     }
-                    for (b, matrices) in by_mesh.values() {
-                        dict.project(&doc, b, matrices, ground, budget)?;
+                    for ((_, _, state), (b, matrices)) in &by_mesh {
+                        dict.project(&doc, b, matrices, ground, *state, budget)?;
                     }
                 }
                 Ok(())

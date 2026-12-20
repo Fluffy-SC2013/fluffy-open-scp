@@ -63,7 +63,12 @@ fn interior(grid:vec2f,scale:vec2f,origin:vec2f,eye:vec3f,model:vec4f)->vec4f{
  var seed=round(model.w*255.)/255.;
  if seed<.5 {seed=room_noise(vec3f(floor(model.xy*2.)+floor(model.zz*2.),seed));}
  let pick=room_noise(vec3f(floor(grid),seed))*4.;
- let column=floor(pick)*4.+floor(fract(pick)*4.);
+ // cGraphicsUnitInteriors::GetInfo: day=1, nonAbandoned=1.
+ // Without occupancy bins use the midpoint of Update's 0.15..0.85 range.
+ // Equal first thresholds skip the night-only atlas column.
+ let occupied=.5;
+ let thresholds=vec3f(occupied,occupied,1.);
+ let column=floor(pick)*4.+dot(step(thresholds,vec3f(fract(pick))),vec3f(1.));
  var ray=eye*scale.xyx;
  ray.z=max(abs(ray.z)*.5,1e-6);
  let pos=vec3f(1.-2.*fract(grid),0.);

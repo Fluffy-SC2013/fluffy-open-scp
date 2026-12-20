@@ -1,7 +1,7 @@
 //! OpenSCP package_service::{collect_decal_atlases, resolve_decal_textures}.
 use super::{
     decal_projection::{Projector, append},
-    lots::{Sources, transform},
+    lots::{DecalState, Sources, transform},
     roads::Batch,
 };
 use crate::{
@@ -73,6 +73,7 @@ impl<'a> Dictionary<'a> {
         model: &restoration::Batch,
         world: &[Mat4],
         ground: bool,
+        state: DecalState,
         budget: &mut usize,
     ) -> Result<(), &'static str> {
         if !model.indices.len().is_multiple_of(3)
@@ -115,11 +116,17 @@ impl<'a> Dictionary<'a> {
             else {
                 continue;
             };
-            let Some(Value::Key(key)) = doc
+            let Some(keys) = doc
                 .properties
                 .get(0xd109050 + category as u32)
-                .and_then(|p| p.array()?.get(index))
+                .and_then(|p| p.array())
             else {
+                continue;
+            };
+            if !state.visible(category, index, keys.len()) {
+                continue;
+            }
+            let Some(Value::Key(key)) = keys.get(index) else {
                 continue;
             };
             let id = key.instance;
@@ -213,4 +220,34 @@ fn decode(src: Sources, entry: &DecalEntry, kind: u32) -> Option<Decal> {
         },
         params,
     })
+}
+
+// SimCity-dev-ida.c:1013482-97, 1013586-610. Set 1 is independent
+// of normal/vacant. Extractor set 3 requires a map cell, not a texture ID.
+impl DecalState {
+    fn visible(self, category: usize, index: usize, count: usize) -> bool {
+        match category {
+            0 => !self.vacant,
+            1 => self.vandalism.is_some_and(|(amount, capacity)| {
+                capacity > 0 && index < ((amount as f32 / capacity as f32) * count as f32) as usize
+            }),
+            2 => self.vacant,
+            _ => false,
+        }
+    }
+}
+#[test]
+fn conditional_sets() {
+    let mut state = DecalState::default();
+    assert!(state.visible(0, 0, 1));
+    assert!(!state.visible(1, 0, 1));
+    assert!(!state.visible(2, 0, 1));
+    state.vacant = true;
+    state.vandalism = Some((1, 2));
+    assert!(!state.visible(0, 0, 1));
+    assert!(state.visible(2, 0, 1));
+    assert!(state.visible(1, 0, 3));
+    assert!(!state.visible(1, 1, 3));
+    state.vandalism = Some((1, 0));
+    assert!(!state.visible(1, 0, 3));
 }

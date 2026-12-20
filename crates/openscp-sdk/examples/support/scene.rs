@@ -70,7 +70,7 @@ pub fn load_scene(
     data: &OsString,
     extras: &[OsString],
     roads: bool,
-    daylight: Option<&mut Daylight>,
+    mut daylight: Option<&mut Daylight>,
 ) -> Result<(restoration::Overview, u32, u64, Option<Layers>), Box<dyn std::error::Error>> {
     let limits = Limits::default();
     let mut input = Vec::new();
@@ -81,7 +81,7 @@ pub fn load_scene(
     let city = restoration::City::read(&save, 100000, 200000)?;
     let packs = crate::scene::packages(data, extras)?;
     let map = Package::open(map)?;
-    let view = if let Some(day) = daylight {
+    let view = if let Some(day) = daylight.as_deref_mut() {
         use openscp_sdk::properties::region_map;
         day.sea = openscp_sdk::native_render::terrain_sea_level(&map, city.header.environment)
             .unwrap_or_else(|| {
@@ -204,6 +204,10 @@ pub fn load_scene(
         let mut ids = colors.models().map(|id| id.instance).collect::<Vec<_>>();
         ids.sort();
         eprintln!("embedded_colors={} models={ids:X?}", ids.len());
+        if let Some(day) = daylight.filter(|d| d.refined) {
+            let (road, neighbor) = day.lots.clip_ground(&layer)?;
+            eprintln!("lots_cut_by_road={road} lots_cut_by_neighbor={neighbor}");
+        }
         Some(Layers(layer, colors))
     } else {
         None

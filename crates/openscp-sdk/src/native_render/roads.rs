@@ -138,6 +138,18 @@ pub struct RoadLayer {
     pub with_sweeps: usize,
 }
 impl RoadLayer {
+    pub(super) fn ground_triangles(&self) -> impl Iterator<Item = [[f32; 5]; 3]> + '_ {
+        self.batches
+            .iter()
+            .filter(|(k, _)| matches!(k, Atlas::Ribbon(_) | Atlas::Part(_)))
+            .flat_map(|(_, b)| {
+                b.indices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|t| t.map(|i| b.vertices[i as usize]))
+            })
+    }
     pub fn texture_count(&self) -> usize {
         self.batches.len()
     }
