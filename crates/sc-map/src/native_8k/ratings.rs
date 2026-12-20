@@ -3,7 +3,7 @@ use sc_properties::region_state::StateMap;
 
 // Approximate positive-field terciles of 145 retail city bootstraps.
 // Use per-cell means so a larger city does not automatically earn more bars.
-const FIELDS: [(&str, u32, u64, u64); 5] = [
+pub(crate) const FIELDS: [(&str, u32, u64, u64); 5] = [
     ("wind", 0x5b9db0f3, 106, 220),
     ("water", 0x0f92dc56, 3276800, 4869018),
     ("coal", 0xd779c976, 313064, 595666),
@@ -11,7 +11,7 @@ const FIELDS: [(&str, u32, u64, u64); 5] = [
     ("crudeOil", 0x76d10ff2, 288183, 462524),
 ];
 
-fn score(values: &[i32], low: u64, high: u64) -> u8 {
+pub(crate) fn score(values: &[i32], low: u64, high: u64) -> u8 {
     let total = values.iter().map(|&x| x.max(0) as u64).sum::<u64>() * 100;
     let n = values.len() as u64;
     if total == 0 {

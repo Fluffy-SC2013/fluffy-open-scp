@@ -32,7 +32,7 @@ use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 
-pub const CONTRACT: &str = "openscp.retail-region/2026-12-11-r1";
+pub const CONTRACT: &str = "openscp.retail-region/2026-12-20-r2";
 pub const RETAIL_REGION_SIZES: [u32; 5] = [2048, 4096, 8192, 16384, 32768];
 pub const RETAIL_CITY_METERS: u32 = 2048;
 pub const MAX_RETAIL_CITIES: usize = 16;
@@ -1874,6 +1874,7 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
             set_wind_direction(&mut city_boot_raw, angle)?;
         }
 
+        crate::deposit_bins::apply(&mut city_boot_raw)?;
         let boot_id = id(
             0x0806_8aed,
             catalog_group(),
@@ -2282,6 +2283,7 @@ mod tests {
                     "Region 0 must carry 6 directed TCC units for 3 cities"
                 );
             } else {
+                crate::deposit_bins::verify(&raw).unwrap();
                 assert!(
                     st.units.iter().filter(|u| u.id == 0x22dd_0345).count() == 2,
                     "Each city crossed by the E-W highway must carry 2 border edge markers"

@@ -1,5 +1,6 @@
 //! Editor-side authoring. World XY is horizontal, Z is height in metres.
 //! Raster row zero is south. This crate never accesses saves or a game install.
+mod deposit_bins;
 pub mod artwork;
 pub mod authored_environment;
 pub mod authored_artwork;

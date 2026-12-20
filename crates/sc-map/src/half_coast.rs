@@ -193,7 +193,7 @@ pub fn overlay_with_paths_and_units(
         let mut data = entry.data;
         if entry.id == city {
             let donor = unpack(&read(sources.ep1, id(0x08068aed, 0xdacb5a49, 0x031bdb87))?)?;
-            let raw = sc_properties::region_state::authoring::assemble_new_city_with_units(
+            let mut raw = sc_properties::region_state::authoring::assemble_new_city_with_units(
                 &unpack(&data)?,
                 &donor,
                 starters,
@@ -202,6 +202,7 @@ pub fn overlay_with_paths_and_units(
                 plot_half_height,
                 paths,
             )?;
+            crate::deposit_bins::apply(&mut raw)?;
             data = gzip(&raw)?;
         }
         if entry.id.type_id == 0x67771f5c
