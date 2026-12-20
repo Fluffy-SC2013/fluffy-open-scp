@@ -1113,6 +1113,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
                 if is_8k {
                     native_8k = Some(map_8k::finalize(root, &recipe, &state.manifest, &mut built)?);
                 }
+                map_recipe::apply_region_totals(&state.manifest, &mut built)?;
                 has_map_recipe = true;
                 entries.extend(dbpf::memory::entries(&built.map).map_err(|e|e.to_string())?);
                 recipe_ui = built.ui;

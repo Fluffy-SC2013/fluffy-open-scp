@@ -120,6 +120,25 @@ pub(super) fn project_identity(schema:&Schema, manifest:&Value, built:sc_map::ha
         &open("shared_launcher")?, &open("shared_panel")?)
 }
 
+/// Keep the exported Game.js consistent with the installer, including the
+/// shared panel receipt. Only the native prefix is editable by map projects.
+pub(super) fn apply_region_totals(manifest: &Value, built: &mut sc_map::half_coast::Build) -> Result<(), String> {
+    use openscp_sdk::distribution::install::{map_ui, panel::runtime_bundle};
+    let template = manifest["map_identity"]["template"].as_str().unwrap_or("OpenSCPHalfCoast");
+    let panel = built.ui.iter_mut().find(|row| row.id.instance == 0x7ccc548c)
+        .ok_or("mapEditor.runtimeUiInvalid")?;
+    let normalized = runtime_bundle::normalize_native_prefix_edit(&panel.data)?;
+    let base = runtime_bundle::base(&normalized)?;
+    let text = std::str::from_utf8(&base).map_err(|_| "mapEditor.runtimeUiInvalid")?;
+    let updated = map_ui::region_totals(text, template)?;
+    panel.data = if normalized.len() == base.len() {
+        updated.into_bytes()
+    } else {
+        runtime_bundle::replace_base(&normalized, updated.as_bytes())?
+    };
+    Ok(())
+}
+
 /// Persist once at new-project initialization; moving/renaming a saved project
 /// never changes its region, terrain, bootstrap or localization namespace.
 pub(super) fn new_identity(manifest:&Value)->Value {
@@ -553,7 +572,21 @@ mod tests {
                 .find(|r| r["tgi"].as_str().unwrap().ends_with(&format!(":{instance:08X}"))).unwrap();
             let sidecar = std::fs::read(root.join(row["path"].as_str().unwrap())).unwrap();
             assert_eq!(digest(&sidecar), row["sha256"]);
-            // The native processor regenerates the map card. Everything around it is frozen.
+            // Only the generated card, single-city totals and the panel receipt may change.
+            use openscp_sdk::distribution::install::{map_ui, panel::runtime_bundle};
+            let expected = if instance == 0x7ccc548c {
+                let original = runtime_bundle::normalize_native_prefix_edit(&expected).unwrap();
+                let base = runtime_bundle::base(&original).unwrap();
+                let text = std::str::from_utf8(&base).unwrap();
+                let updated = map_ui::region_totals(text, "OpenSCPHalfCoast").unwrap();
+                let panel = runtime_bundle::base(&sidecar).unwrap();
+                assert!(std::str::from_utf8(&panel).unwrap().contains("openSCPRegionTemplates"));
+                if original.len() != base.len() {
+                    assert_eq!(runtime_bundle::replace_base(&original, &panel).unwrap(), sidecar);
+                }
+                updated.into_bytes()
+            } else { expected };
+            let sidecar = runtime_bundle::base(&sidecar).unwrap();
             let surrounding = |bytes: &[u8]| {
                 let text = std::str::from_utf8(bytes).unwrap();
                 let marker = "OpenSCPHalfCoast:{Enabled:1,";
@@ -563,7 +596,7 @@ mod tests {
                 assert!(start < end);
                 format!("{}{}", &text[..start], &text[end..])
             };
-            assert_eq!(surrounding(&sidecar), surrounding(&expected));
+            assert_eq!(digest(surrounding(&sidecar).as_bytes()), digest(surrounding(&expected).as_bytes()));
         }
         let built = dbpf::memory::entries(&actual).unwrap();
         assert_eq!(built.len(), 740);
