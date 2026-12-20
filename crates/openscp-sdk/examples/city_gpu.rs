@@ -125,7 +125,7 @@ fn main() -> Result<()> {
     let (mut view, environment, tick, layer) =
         scene::load_scene(egb, map, data, &extras, roads, daylight.as_mut())?;
     let format = TextureFormat::Rgba8UnormSrgb;
-    let mut renderer = CityPass::upload(&device, format, &view)?;
+    let mut renderer = CityPass::upload_depth(&device, format, &view, shot.is_some())?;
     let attach = |pass: &mut CityPass| -> Result<()> {
         if let Some(layer) = &layer {
             pass.set_roads(&device, &queue, &layer.0)?;
@@ -264,7 +264,7 @@ fn main() -> Result<()> {
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &dv,
                     depth_ops: Some(Operations {
-                        load: LoadOp::Clear(1.),
+                        load: LoadOp::Clear(if shot.is_some() { 0. } else { 1. }),
                         store: if refined && shot.is_some() && !timings {
                             StoreOp::Store
                         } else {
@@ -416,7 +416,8 @@ fn main() -> Result<()> {
             }
             if let Some((pass, _, view)) = &ao {
                 let mut encoder = device.create_command_encoder(&Default::default());
-                pass.encode(&queue, &mut encoder, view, m, 1., 50000.);
+                // AO takes distances at device depths zero and one, respectively.
+                pass.encode(&queue, &mut encoder, view, m, 50000., 1.);
                 if let Some((pass, _, output)) = &sunlight {
                     pass.encode(&queue, &mut encoder, output, m, 1., 50000.);
                 }

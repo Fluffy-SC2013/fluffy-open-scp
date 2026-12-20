@@ -163,11 +163,11 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    shine=spec*schlick*strength*max(dot(sun,normal),0.)*sun_color;
    let reflected=reflect(bent,normal);
    // EnvLighting uses SkyColorConv, not the tuned background. Use
-   // analytic Perez in place of the prefiltered theta/gamma tables.
+   // the ungraded prefiltered theta/gamma rows at roughness 1-s.
    let s=.75*saturate(spec_a*strength);
    let sample_dir=mix(normal,reflected,s);
-   let sky=atmosphere(sample_dir.z,dot(sample_dir,sun),sun.z,
-                      bitcast<f32>(config.flags.w),vec4f(config.sky.xy,1.,1.));
+   let sky=sky_conv(sample_dir.z,dot(sample_dir,sun),sun.z,
+                      bitcast<f32>(config.flags.w),vec4f(config.sky.xy,1.,1.),1.-s);
    // building4 adds shColorDiff and shColorSpec (weights 1-s and s).
    illumination=sky+sun_color*saturate(dot(normal,sun));
    // building4CombineFinalPS: s6 is independent of sky saturation,

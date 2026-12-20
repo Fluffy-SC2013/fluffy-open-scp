@@ -34,7 +34,7 @@ fn sample(keys: &[Key], dolly: bool) -> super::Result<Vec<[f32; 16]>> {
                 };
                 return camera(a)
                     .dolly_to(camera(b), t)
-                    .and_then(|c| c.matrix(16. / 9., 1., 50000.))
+                    .and_then(|c| c.reversed_matrix(16. / 9., 1., 50000.))
                     .ok_or_else(|| format!("invalid dolly at frame {frame}").into());
             }
             // Ease to rest at each authored pose. Angles are unwrapped.
@@ -47,7 +47,7 @@ fn sample(keys: &[Key], dolly: bool) -> super::Result<Vec<[f32; 16]>> {
                 vertical_fov_degrees: mix(a.3, b.3),
                 roll_degrees: mix(a.4, b.4),
             }
-            .matrix(16. / 9., 1., 50000.)
+            .reversed_matrix(16. / 9., 1., 50000.)
             .ok_or_else(|| format!("invalid camera at frame {frame}").into())
         })
         .collect()

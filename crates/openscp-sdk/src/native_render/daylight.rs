@@ -116,7 +116,7 @@ impl CityPass {
         if !sea.is_finite() {
             return Err("invalid sea elevation");
         }
-        let ground = Self::make_pipeline(device, self.format, "terrain");
+        let ground = Self::make_pipeline(device, self.format, "terrain", self.reversed);
         let level = device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("sea elevation"),
             contents: bytemuck::bytes_of(&sea),
@@ -144,7 +144,15 @@ impl CityPass {
             device,
             self.format,
             if refined { "refined" } else { "facade" },
+            self.reversed,
         );
+        let sky = refined.then(|| {
+            super::sky_table::SkyTable::new(
+                device,
+                queue,
+                saved.profile.sky[0] + 10. * saved.air_pollution,
+            )
+        });
         let reflection = refined
             .then(|| super::biome::Reflection::upload(device, queue, saved.reflection.as_ref()));
         let layout = facade.get_bind_group_layout(0);
@@ -283,7 +291,10 @@ impl CityPass {
                         resource: BindingResource::Sampler(&sampler),
                     },
                 ];
-                if let (Some(features), Some(reflection)) = (&features, &reflection) {
+                if let (Some(features), Some(reflection), Some(sky)) =
+                    (&features, &reflection, &sky)
+                {
+                    entries.extend(sky.entries());
                     entries.extend([
                         BindGroupEntry {
                             binding: 10,

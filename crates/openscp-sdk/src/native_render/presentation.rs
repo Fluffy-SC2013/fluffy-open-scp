@@ -379,7 +379,8 @@ pub(super) fn fullscreen(
         cache: None,
     })
 }
-/// Perspective contact AO using standard wgpu depth (near=0, far=1).
+/// Perspective contact AO. Pass distances at depth zero and one to encode,
+/// in far-to-near order for a reversed projection.
 /// Run after the opaque scene, before FXAA. All views must have equal extents.
 pub struct ContactAo {
     pass: FullscreenPass,

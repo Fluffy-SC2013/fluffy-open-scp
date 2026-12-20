@@ -46,7 +46,8 @@ fn pcf(tex:texture_depth_2d,q:vec3f,span:f32,cosine:f32)->f32{
  let uv=q.xy*vec2f(.5,-.5)+.5;
  let px=1./f32(textureDimensions(tex).x);
  let slope=sqrt(max(0.,1.-cosine*cosine))/max(.15,cosine);
- let z=q.z-(.035+span*px*(.5+1.45*slope))/8192.;
+ let biased=q.z-(.035+span*px*(.5+1.45*slope))/8192.;
+ let z=select(biased,1.-biased,frame.clip.x<0.);
  let tap=px*vec2f(.58,.24);
  let v=.25*(textureSampleCompareLevel(tex,compare,uv+tap,z)+textureSampleCompareLevel(tex,compare,uv-tap,z)
  +textureSampleCompareLevel(tex,compare,uv+vec2f(-tap.y,tap.x),z)+textureSampleCompareLevel(tex,compare,uv+vec2f(tap.y,-tap.x),z));
@@ -89,10 +90,12 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
  let sun=normalize(vec3f(-.96,-.24,.70));
  let g=dot(dir,sun);
  let z=textureLoad(depth,pixel,0);
- let world=frame.eye.xyz+ray/mix(frame.clip.x,frame.clip.y,z);
+ let reversed=frame.clip.x<0.;
+ let inv_depth=select(mix(frame.clip.x,frame.clip.y,z),mix(frame.clip.y,-frame.clip.x,z),reversed);
+ let world=frame.eye.xyz+ray/inv_depth;
  let plane=cross(dpdy(world),dpdx(world));
  let n=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
- if z>=1.{
+ if select(z>=1.,z<=0.,reversed){
    return vec4f(filmic(sky_color(dir,g,sun.z)),1.);
  }
  let c=textureLoad(scene,pixel,0).rgb;
@@ -104,7 +107,7 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
  let p=frame.clip.w;
  let radiance=c*(.38+.62*visibility*ndl)/(.38+.62*ndl);
  // Linear view depth, not the hardware perspective depth.
- let density=optical_depth(world,frame.clip.y/mix(frame.clip.x,frame.clip.y,z));
+ let density=optical_depth(world,frame.clip.y/inv_depth);
  let tau=exp(-density*density);
  let mu=mix(saturate(1.-g)*.2,1.,abs(dir.z))+.01;
  let scatter=atmosphere(mu,g,sun.z,p,frame.sky)*1.5;

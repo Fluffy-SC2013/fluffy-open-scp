@@ -107,7 +107,7 @@ impl CityPass {
         queue: &Queue,
         colors: &EmbeddedColors,
     ) -> Result<(), &'static str> {
-        let pipeline = Self::make_pipeline(device, self.format, "diffuse");
+        let pipeline = Self::make_pipeline(device, self.format, "diffuse", self.reversed);
         let sampler = device.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::Repeat,
             address_mode_v: AddressMode::Repeat,

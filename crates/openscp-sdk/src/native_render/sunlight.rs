@@ -123,6 +123,7 @@ fn weather_scales_only_the_ground_density() {
 }
 
 pub struct Sunlight {
+    reversed: bool,
     profile: FilmProfile,
     pass: FullscreenPass,
     uniforms: Buffer,
@@ -168,7 +169,13 @@ impl Sunlight {
                 TextureFormat::Depth32Float,
                 TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
             );
-            city.set_camera(queue, &m);
+            let mut draw = m;
+            if city.reversed {
+                for i in [2, 6, 10, 14] {
+                    draw[i] = m[i + 1] - m[i];
+                }
+            }
+            city.set_camera(queue, &draw);
             let mut enc = device.create_command_encoder(&Default::default());
             {
                 let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -185,7 +192,7 @@ impl Sunlight {
                     depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                         view: &view,
                         depth_ops: Some(Operations {
-                            load: LoadOp::Clear(1.),
+                            load: LoadOp::Clear(if city.reversed { 0. } else { 1. }),
                             store: StoreOp::Store,
                         }),
                         stencil_ops: None,
@@ -211,15 +218,28 @@ impl Sunlight {
             mapped_at_creation: false,
         });
         let sampler = device.create_sampler(&SamplerDescriptor {
-            compare: Some(CompareFunction::LessEqual),
+            compare: Some(if city.reversed {
+                CompareFunction::GreaterEqual
+            } else {
+                CompareFunction::LessEqual
+            }),
             min_filter: FilterMode::Linear,
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
+        let sky = super::sky_table::SkyTable::new(
+            device,
+            queue,
+            city.profile.sky[0] + 10. * city.pollution,
+        );
+        let [table, filter, ranges] = sky.entries();
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
+                table,
+                filter,
+                ranges,
                 BindGroupEntry {
                     binding: 0,
                     resource: BindingResource::TextureView(input),
@@ -250,6 +270,7 @@ impl Sunlight {
             pass: FullscreenPass { pipeline, group },
             uniforms,
             matrices,
+            reversed: city.reversed,
             profile: city.profile,
             pollution: city.pollution,
         }
@@ -269,7 +290,12 @@ impl Sunlight {
         }
         data[16..32].copy_from_slice(&self.matrices[0]);
         data[32..48].copy_from_slice(&self.matrices[1]);
-        data[48..52].copy_from_slice(&[1. / near, 1. / far, self.profile.exposure, self.pollution]);
+        data[48..52].copy_from_slice(&[
+            if self.reversed { -1. / near } else { 1. / near },
+            1. / far,
+            self.profile.exposure,
+            self.pollution,
+        ]);
         data[52..56].copy_from_slice(&self.profile.sky);
         data[56..60].copy_from_slice(&self.profile.weather(self.pollution, [0.; 2]));
         queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&data));

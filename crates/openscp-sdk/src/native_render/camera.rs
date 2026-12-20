@@ -65,6 +65,18 @@ impl PerspectiveCamera {
         })
     }
 
+    /// Column-major CityPass matrix with near at 1 and far at 0.
+    /// Compute reverse Z directly. Subtracting rounded clip coordinates
+    /// would lose depth precision on nearly coincident facade panels.
+    pub fn reversed_matrix(self, aspect: f32, near: f32, far: f32) -> Option<[f32; 16]> {
+        let mut m = self.matrix(aspect, near, far)?;
+        let d = near / (near - far);
+        for i in [2, 6, 10] {
+            m[i] = m[i + 1] * d;
+        }
+        m[14] = d * (m[15] - far);
+        m.iter().all(|v| v.is_finite()).then_some(m)
+    }
     /// Column-major CityPass matrix. WebGPU depth runs from 0 to 1.
     /// A vertical sightline has no defined heading and is rejected.
     pub fn matrix(self, aspect: f32, near: f32, far: f32) -> Option<[f32; 16]> {
@@ -163,4 +175,19 @@ fn dolly_is_reversible_and_crosses_heading_seam() {
         a.dolly_to(PerspectiveCamera { eye: [0.; 3], ..b }, 0.5)
             .is_none()
     );
+}
+
+#[test]
+fn reverse_depth_preserves_close_facade_layers() {
+    let c = PerspectiveCamera {
+        eye: [0.; 3],
+        target: [0., 1., 0.],
+        vertical_fov_degrees: 48.,
+        roll_degrees: 0.,
+    };
+    let m = c.reversed_matrix(16. / 9., 1., 50000.).unwrap();
+    let depth = |d: f32| (m[6] * d + m[14]) / d;
+    assert!((depth(1.) - 1.).abs() < 1e-6);
+    assert!(depth(50000.).abs() < 1e-8);
+    assert!(depth(500.) > depth(500.001));
 }

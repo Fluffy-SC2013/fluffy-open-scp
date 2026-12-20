@@ -416,11 +416,16 @@ impl CityPass {
             depth_stencil: Some(DepthStencilState {
                 format: TextureFormat::Depth32Float,
                 depth_write_enabled: Some(true),
-                depth_compare: Some(CompareFunction::LessEqual),
+                depth_compare: Some(if self.reversed {
+                    CompareFunction::GreaterEqual
+                } else {
+                    CompareFunction::LessEqual
+                }),
                 stencil: Default::default(),
                 bias: DepthBiasState {
-                    constant: if decals.is_some() { -3 } else { -1 },
-                    slope_scale: -1.,
+                    constant: (if decals.is_some() { 3 } else { 1 })
+                        * if self.reversed { 1 } else { -1 },
+                    slope_scale: if self.reversed { 1. } else { -1. },
                     clamp: 0.,
                 },
             }),

@@ -6,6 +6,7 @@ mod camera;
 pub use camera::PerspectiveCamera;
 mod biome;
 mod sunlight;
+mod sky_table;
 pub use sunlight::Sunlight;
 pub use biome::TerrainMaterial;
 mod daylight;
@@ -34,6 +35,7 @@ use wgpu::{util::DeviceExt, *};
 
 /// One draw per mesh batch or daylight surface, plus terrain. Reuse across frames.
 pub struct CityPass {
+    reversed: bool,
     revision: std::sync::atomic::AtomicU64,
     pick: std::sync::OnceLock<(RenderPipeline, BindGroup)>,
     replay: Option<Device>,
@@ -98,14 +100,24 @@ impl CityPass {
         format: TextureFormat,
         scene: &Overview,
     ) -> Result<Self, &'static str> {
+        Self::upload_depth(device, format, scene, false)
+    }
+    /// For reversed perspective shots clear depth to zero and use a reversed matrix.
+    pub fn upload_depth(
+        device: &Device,
+        format: TextureFormat,
+        scene: &Overview,
+        reversed: bool,
+    ) -> Result<Self, &'static str> {
         let (resident, _) = delta::Resident::prepare(device, scene, None)?;
         let camera = device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("OpenSCP camera"),
             contents: &[0; 64],
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         });
-        let (pipeline, group) = Self::geometry_pipeline(device, &camera, format, "fs");
+        let (pipeline, group) = Self::geometry_pipeline(device, &camera, format, "fs", reversed);
         Ok(Self {
+            reversed,
             profile: Default::default(),
             pollution: 0.,
             lot_faces: None,
@@ -133,8 +145,9 @@ impl CityPass {
         camera: &Buffer,
         format: TextureFormat,
         fragment: &str,
+        reversed: bool,
     ) -> (RenderPipeline, BindGroup) {
-        let pipeline = Self::make_pipeline(device, format, fragment);
+        let pipeline = Self::make_pipeline(device, format, fragment, reversed);
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
@@ -145,7 +158,7 @@ impl CityPass {
         });
         (pipeline, group)
     }
-    fn make_pipeline(device: &Device, format: TextureFormat, fragment: &str) -> RenderPipeline {
+    fn make_pipeline(device: &Device, format: TextureFormat, fragment: &str, reversed: bool) -> RenderPipeline {
         let shader = device.create_shader_module(match fragment {
             "refined" => ShaderModuleDescriptor{label:Some("refined"),source:ShaderSource::Wgsl(concat!(include_str!("native_render/sky.wgsl"),include_str!("native_render/refined.wgsl")).into())},
             "region" | "terrain" | "facade" => include_wgsl!("native_render/daylight.wgsl"),
@@ -160,18 +173,19 @@ impl CityPass {
  ]},
  fragment:Some(FragmentState{module:&shader,entry_point:Some(fragment),compilation_options:Default::default(),targets:&[Some(format.into())]}),
  primitive:Default::default(),multisample:Default::default(),
- depth_stencil:Some(DepthStencilState{format:TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(CompareFunction::Less),stencil:Default::default(),bias:Default::default()}),
+ depth_stencil:Some(DepthStencilState{format:TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(if reversed{CompareFunction::Greater}else{CompareFunction::Less}),stencil:Default::default(),bias:Default::default()}),
  multiview_mask:None,cache:None
  });
         pipeline
     }
 
     /// Optional ID pass, with the same viewport and transforms as the color
-    /// pass. Supply R32Uint cleared to zero and Depth32Float cleared to one.
+    /// pass. Supply R32Uint cleared to zero and Depth32Float cleared to one
+    /// for standard depth or zero for reversed depth.
     /// A one-pixel scissor is valid. Submit before writing new camera data.
     pub fn draw_pick(&self, device: &Device, pass: &mut RenderPass<'_>) -> PickFrame {
         let (pipeline, group) = self.pick.get_or_init(|| {
-            Self::geometry_pipeline(device, &self.camera, TextureFormat::R32Uint, "pick")
+            Self::geometry_pipeline(device, &self.camera, TextureFormat::R32Uint, "pick", self.reversed)
         });
         let mut view = self.view.lock().unwrap();
         pass.set_pipeline(pipeline);
