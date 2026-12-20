@@ -234,9 +234,41 @@ pub(super) fn model(src: &Sources, id: u32) -> Option<Batch> {
     {
         return None;
     }
+    // Vehicle props may embed a white 2x2 fallback and reference their
+    // actual diffuse map through the mesh's external material slot 0.
+    let external = || {
+        if tex.width > 2 || tex.height > 2 {
+            return None;
+        }
+        let section = f.sections_of_type(SectionType::MESH).next()?.number;
+        let binding = f
+            .decode_mesh_material_bindings(&data)
+            .into_iter()
+            .find(|b| b.mesh_section == section)?;
+        let rw4::MaterialSection::Decoded(material) =
+            f.decode_material(&data, binding.material_section).ok()?
+        else {
+            return None;
+        };
+        if material.texture_refs.first()?.texture_instance != 0x38869bda {
+            return None;
+        }
+        src.surface(ResourceId {
+            type_id: RW4,
+            group: 0,
+            instance: material.slot_texture(0)?,
+        })
+    };
+    let (size, pixels) = match external() {
+        Some(image) => ([image.width, image.height], image.rgba),
+        None => (
+            [tex.width.into(), tex.height.into()],
+            tex.decode_top_mip_rgba().ok()?,
+        ),
+    };
     let mut b = Batch {
-        size: [tex.width.into(), tex.height.into()],
-        pixels: tex.decode_top_mip_rgba().ok()?,
+        size,
+        pixels,
         ..Default::default()
     };
     for v in mesh.vertices {

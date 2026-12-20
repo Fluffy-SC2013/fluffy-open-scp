@@ -149,9 +149,6 @@ impl<'a> Dictionary<'a> {
             if let std::collections::btree_map::Entry::Vacant(e) = self.batches.entry(batch) {
                 let mut decal = decode(self.src, entry, *kind);
                 if animated && let Some(d) = &mut decal {
-                    for (row, c) in entry.colors.iter().enumerate() {
-                        d.params[row] = c.unwrap_or_default();
-                    }
                     d.params[4][2] = speed;
                     d.params[4][3] = tube * 8. + 1.;
                 }
@@ -203,6 +200,15 @@ impl<'a> Dictionary<'a> {
         Ok(())
     }
 }
+// Keep one row per mask. decalMaterialData4 transposes these into
+// component columns on the game side. W encodes signed chunks and phase.
+fn sign_layer([r, g, b, anim]: [f32; 4]) -> [f32; 4] {
+    [2. * r, 2. * g, 2. * b, anim]
+}
+#[test]
+fn animation_metadata_is_not_color() {
+    assert_eq!(sign_layer([0.5, 0.25, 0., -60.3]), [1., 0.5, 0., -60.3]);
+}
 fn decode(src: Sources, entry: &DecalEntry, kind: u32) -> Option<Decal> {
     let key = entry.raster?;
     let id = ResourceId {
@@ -226,8 +232,7 @@ fn decode(src: Sources, entry: &DecalEntry, kind: u32) -> Option<Decal> {
     let mut params = [[0.; 4]; 5];
     for (i, c) in entry.colors.iter().enumerate() {
         if let Some(color) = c {
-            params[i] = color.map(|v| v * 2.);
-            params[i][3] = color[3];
+            params[i] = sign_layer(*color);
             params[4][0] = 1.;
         }
     }
