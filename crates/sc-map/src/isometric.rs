@@ -5,7 +5,7 @@ use crate::{authored_environment::Biome, transport::Route};
 use image::RgbaImage;
 use std::{collections::BTreeMap, io::Cursor};
 
-pub const CONTRACT: &str = "openscp.isometric/2026-12-20-v3";
+pub const CONTRACT: &str = "openscp.isometric/2026-12-20-v4";
 pub(crate) const X: f32 = 254.;
 pub(crate) const Y: f32 = 145.;
 const SS: i32 = 2;

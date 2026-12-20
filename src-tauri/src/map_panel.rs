@@ -208,7 +208,10 @@ pub fn map_panel_region_3d(package_path: String, group: String) -> Result<Region
     let app = sibling("SimCity_App.package");
     let (static_layers, static_status, static_error) = match ep1.as_ref() {
         Some(ep1) => match sc_properties::region_bootstrap::load(&package, ep1, group) {
-            Ok(layers) => (Some(layers), "ready".to_string(), None),
+            Ok(mut layers) => {
+                sc_map::artwork_routes::resolve_city_avenues(&mut layers);
+                (Some(layers), "ready".to_string(), None)
+            }
             Err(error) => (None, "invalid".to_string(), Some(error)),
         },
         None => (None, "missing".to_string(), None),
@@ -447,6 +450,13 @@ mod ecology_preview_tests {
             "DD1935B6".into(),
         ).unwrap();
         assert_eq!(preview.biome, "desert");
+        let avenue = sc_map::artwork_routes::HIGH_AVENUE;
+        let sources = &preview.static_layers.as_ref().unwrap().sources;
+        let region = sources.iter().find(|s| s.site == "0").unwrap();
+        assert_eq!(region.curves.iter().filter(|c| c.entry_id == avenue).count(), 13);
+        let roads = preview.road_assets.as_ref().unwrap();
+        assert!(!roads.ribbons[&avenue].is_empty());
+        assert!(!roads.sweeps[&avenue].is_empty());
         assert!(preview.desert);
         let graphics = dbpf::Package::open(root.join("SimCity_Graphics.package")).unwrap();
         let models = sc_properties::map_assets::forest_models_for_ids(

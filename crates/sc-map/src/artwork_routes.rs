@@ -1,7 +1,31 @@
 //! Route lines for the launcher IsometricMap image, not simulation paths.
-use crate::transport::{Route, is_highway_entry, is_rail_entry};
+use crate::transport::{Route, is_rail_entry};
 use image::{DynamicImage, ImageFormat, Rgba};
 use std::io::Cursor;
+
+// All 91 through-avenue segments in the retail regional bootstraps have
+// matching city-local high-density avenues. Use the regional controls so the
+// ends meet their approach curves exactly, even on rounded city origins.
+const REGIONAL_AVENUE: u32 = 0x5203_387d;
+const AVENUE_APPROACH: u32 = 0x173e_62c1;
+pub const HIGH_AVENUE: u32 = 0x82e6_2ca6;
+
+/// Resolve display materials only. The regional proxy has no ribbons or
+/// sweeps of its own. City states also repeat the entire regional network.
+pub fn resolve_city_avenues(layers: &mut sc_properties::region_bootstrap::StaticLayers) {
+    for source in layers.sources.iter_mut().filter(|s| s.site == "0") {
+        for curve in &mut source.curves {
+            if curve.entry_id == REGIONAL_AVENUE {
+                curve.entry_id = HIGH_AVENUE;
+            }
+        }
+    }
+}
+
+pub fn is_road(entry: u32) -> bool {
+    crate::interchange::regional(entry)
+        || matches!(entry, REGIONAL_AVENUE | AVENUE_APPROACH | HIGH_AVENUE)
+}
 
 /// Use the same projection as authored_artwork and the same Hermite tangents
 /// as transport::encode_paths_smooth. Coordinates are region metres, not pixels.
@@ -41,6 +65,38 @@ pub fn overlay(png: &[u8], routes: &[Route], side_meters: f64) -> Result<Vec<u8>
 mod tests {
     use super::*;
     use crate::transport::{HIGHWAY_GROUND, RAIL_GROUND, SHIPPING_MAIN};
+    #[test]
+    fn junction_and_city_crossing_leave_no_breaks_in_ink() {
+        for middle in [REGIONAL_AVENUE, HIGH_AVENUE] {
+            let entries = [
+                HIGHWAY_GROUND,
+                crate::interchange::INTERNAL,
+                crate::interchange::INTERNAL,
+                AVENUE_APPROACH,
+                middle,
+                AVENUE_APPROACH,
+                HIGHWAY_GROUND,
+            ];
+            let routes: Vec<_> = entries
+                .into_iter()
+                .enumerate()
+                .map(|(i, entry_id)| {
+                    let x = (i as f32 - 3.5) * 256.;
+                    Route {
+                        entry_id,
+                        vertices: vec![[x, -x, 0.], [x + 256., -x - 256., 0.]],
+                    }
+                })
+                .collect();
+            let ink = mask(&routes, 8192., 1.).unwrap();
+            for x in 398..619 {
+                assert_eq!(ink.get_pixel(x, 290).0, [255, 224, 43, 255]);
+            }
+        }
+        assert!(is_road(crate::interchange::CITY_ROAD));
+        assert!(!is_road(SHIPPING_MAIN));
+    }
+
     #[test]
     fn projection_places_road_and_rail_without_drawing_shipping() {
         let base = crate::authored_artwork::png(&[6000; 4], 2, -870., 32.).unwrap();
@@ -106,7 +162,7 @@ pub(crate) fn mask(
 
 fn samples(routes: &[Route], side_meters: f64, mut draw: impl FnMut(f64, f64, [u8; 4])) {
     for route in routes {
-        let color = if is_highway_entry(route.entry_id) {
+        let color = if is_road(route.entry_id) {
             [255, 224, 43, 255]
         } else if is_rail_entry(route.entry_id) {
             [245, 245, 245, 255]
