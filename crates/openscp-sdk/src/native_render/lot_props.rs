@@ -1,0 +1,207 @@
+//! Static subset of src-tauri/src/prop_models.rs::resolve_one.
+//! The host supplies package order, including any explicit EcoGame packages.
+use super::{lots::Sources, roads::Batch};
+use crate::{
+    ResourceId,
+    properties::{
+        PropertyFile, Value,
+        lot_unit::{LotUnit, assemble_units},
+    },
+    rw4::{self, Mat4, Rw4File, SectionType},
+};
+use std::collections::{BTreeMap, HashMap};
+
+const RW4: u32 = 0x2f4e681b;
+const TREES: [u32; 4] = [0x4df43690, 0xc2fbd178, 0x1113b131, 0x89d658df];
+#[derive(Clone, Copy)]
+enum Model {
+    Tree,
+    Mesh(u32),
+}
+
+pub(super) struct Props<'a> {
+    src: Sources<'a>,
+    records: HashMap<u32, Vec<ResourceId>>,
+    resolved: HashMap<u32, Option<Model>>,
+    pub placements: BTreeMap<u32, Vec<Mat4>>,
+}
+fn key(f: &PropertyFile, hash: u32) -> Option<u32> {
+    let p = f.get(hash)?;
+    let Value::Key(k) = p.scalar().or_else(|| p.array()?.first())? else {
+        return None;
+    };
+    (k.instance != 0).then_some(k.instance)
+}
+fn tree_index(resource: u32, index: usize) -> usize {
+    // units.ts seed and propModels.ts mulberry32, including JS number rounding.
+    let mut t =
+        ((resource as f64 * 2654435761. + index as f64) as u64 as u32).wrapping_add(0x6d2b79f5);
+    t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+    t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+    ((t ^ (t >> 14)) >> 30) as usize
+}
+impl<'a> Props<'a> {
+    pub fn new(src: Sources<'a>) -> Self {
+        let mut records = HashMap::<u32, Vec<_>>::new();
+        for p in src.0 {
+            for e in p.entries().iter().filter(|e| e.id.type_id == 0xb1b104) {
+                records.entry(e.id.instance).or_default().push(e.id);
+            }
+        }
+        Self {
+            src,
+            records,
+            resolved: HashMap::new(),
+            placements: BTreeMap::new(),
+        }
+    }
+    fn files(&self, id: u32) -> impl Iterator<Item = PropertyFile> + '_ {
+        self.records
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .filter_map(|r| PropertyFile::parse(&self.src.read(*r)?).ok())
+    }
+    fn resolve(&self, id: u32) -> Option<Model> {
+        let mesh = |iid| {
+            self.src
+                .0
+                .iter()
+                .any(|p| {
+                    p.entry(ResourceId {
+                        type_id: RW4,
+                        group: 0,
+                        instance: iid,
+                    })
+                    .is_some()
+                })
+                .then_some(Model::Mesh(iid))
+        };
+        let mut wrappers = vec![];
+        for f in self.files(id) {
+            if let Some(model) = key(&f, 0xf9efbb).and_then(mesh) {
+                return Some(model);
+            }
+            if let Some(w) = key(&f, 0xd8c29c3) {
+                wrappers.push(w);
+            }
+        }
+        for w in wrappers {
+            for f in self.files(w) {
+                if let Some(model) = key(&f, 0xf9efbb).and_then(mesh) {
+                    return Some(model);
+                }
+                if f.get(0xc36d30d).is_some() && f.get(0xd8c29cf).is_some() {
+                    return Some(Model::Tree);
+                }
+            }
+        }
+        mesh(id)
+    }
+    pub fn add(
+        &mut self,
+        file: &PropertyFile,
+        world: &[Mat4],
+        budget: &mut usize,
+    ) -> Result<(), &'static str> {
+        for unit in assemble_units(file).units {
+            let LotUnit::Prop {
+                index,
+                resource_id: Some(id),
+                transform: Some(t),
+                scale,
+                ..
+            } = unit
+            else {
+                continue;
+            };
+            if matches!(id, 0x0ab4dfe1..=0x0ab4dfe3) {
+                continue;
+            }
+            let model = if let Some(m) = self.resolved.get(&id) {
+                *m
+            } else {
+                let m = self.resolve(id);
+                self.resolved.insert(id, m);
+                m
+            };
+            let iid = match model {
+                None => continue,
+                Some(Model::Tree) => TREES[tree_index(id, index)],
+                Some(Model::Mesh(i)) => i,
+            };
+            let s = scale.unwrap_or(1.);
+            let a = t.matrix;
+            if !s.is_finite() || s <= 0. || !a.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let local = [
+                a[0] * s,
+                a[1] * s,
+                a[2] * s,
+                0.,
+                a[3] * s,
+                a[4] * s,
+                a[5] * s,
+                0.,
+                a[6] * s,
+                a[7] * s,
+                a[8] * s,
+                0.,
+                a[9],
+                a[10],
+                if TREES.contains(&iid) {
+                    a[11].max(0.)
+                } else {
+                    a[11]
+                },
+                1.,
+            ];
+            *budget = budget
+                .checked_sub(world.len() * 64)
+                .ok_or("lot transform budget")?;
+            self.placements
+                .entry(iid)
+                .or_default()
+                .extend(world.iter().map(|m| rw4::mat4_mul(m, &local)));
+        }
+        Ok(())
+    }
+}
+pub(super) fn model(src: &Sources, id: u32) -> Option<Batch> {
+    let data = src.read(ResourceId {
+        type_id: RW4,
+        group: 0,
+        instance: id,
+    })?;
+    let f = Rw4File::parse(&data).ok()?;
+    let mesh = f
+        .decode_mesh(&data, f.sections_of_type(SectionType::MESH).next()?.number)
+        .ok()?;
+    let tex = f
+        .decode_texture(
+            &data,
+            f.sections_of_type(SectionType::TEXTURE).next()?.number,
+        )
+        .ok()?;
+    if tex.width.min(tex.height) == 0
+        || tex.width.max(tex.height) > 4096
+        || mesh.triangles.is_empty()
+    {
+        return None;
+    }
+    let mut b = Batch {
+        size: [tex.width.into(), tex.height.into()],
+        pixels: tex.decode_top_mip_rgba().ok()?,
+        ..Default::default()
+    };
+    for v in mesh.vertices {
+        let [x, y, z] = v.position()?;
+        let [u, w] = v.uv()?;
+        b.vertices
+            .push([x, y, z, u, if TREES.contains(&id) { 1. - w } else { w }]);
+    }
+    b.indices
+        .extend(mesh.triangles.into_iter().flatten().map(|i| i as u32));
+    Some(b)
+}

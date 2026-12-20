@@ -399,6 +399,8 @@ impl CityPass {
         let (next, changes) = Resident::prepare(device, scene, Some((&self.resident, queue)))?;
         self.resident = next;
         self.roads = None;
+        self.lots = None;
+        self.props = None;
         self.colors = None;
         self.daylight = None;
         self.invalidate();

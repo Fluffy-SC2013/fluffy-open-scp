@@ -16,3 +16,9 @@ struct Vertex {
  if(texel.a < v.cutoff){discard;}
  return vec4f(texel.rgb*(0.28+0.72*max(0.,dot(n,normalize(vec3f(-.5,.4,.7))))),1.);
 }
+
+@vertex fn prop(@location(0) p:vec3f,@location(1) uv:vec2f,@location(2) x:vec4f,
+ @location(3) y:vec4f,@location(4) z:vec4f,@location(5) t:vec4f)->Vertex {
+ let world=mat4x4f(x,y,z,t)*vec4f(p,1.);
+ return Vertex(camera*world,uv,world.xyz,.5);
+}

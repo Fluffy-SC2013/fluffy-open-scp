@@ -83,3 +83,31 @@ fn noise(p:vec2f)->f32{
  let submerged=mix(vec3f(.075,.30,.32),vec3f(.015,.09,.16),smoothstep(0.,26.,-z));
  return vec4f(mix(submerged,land,smoothstep(-.4,.3,z)),1.);
 }
+// src/components/map/terrain-material.ts, converted from Y-up to Z-up.
+@group(0) @binding(7) var<uniform> settings:vec2f;
+@group(0) @binding(8) var faces:texture_2d_array<f32>;
+@group(0) @binding(9) var eco:texture_2d<f32>;
+@group(0) @binding(10) var tiled:sampler;
+@fragment fn region(v:Vertex)->@location(0) vec4f{
+ let p=v.world.xy;
+ let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
+ let up=abs(n.z);
+ let flatness=pow(up,16.);
+ let field=textureSampleLevel(eco,tiled,(p+16384.)/32768.+.5/2048.,0.).rgb;
+ let growth=sqrt(max(0.,field.r*field.b));
+ let z=v.world.z-settings.x;
+ let beach=noise(p/30.)*2.75-.3875;
+ let grass=sign(growth)*clamp(growth+(noise(p/96.)-.5)*.16,0.,1.)*flatness*clamp(z-1.-beach,0.,1.);
+ let uv=(p+16384.)/64.;
+ var base=mix(textureSample(faces,tiled,uv,0).rgb,textureSample(faces,tiled,uv,1).rgb,grass);
+ base=mix(base,textureSample(faces,tiled,uv,3).rgb,clamp(.3+beach-z,0.,1.));
+ base*=1.-clamp(beach-1.-z,0.,1.)/1.8;
+ let w=max(abs(n)-.15,vec3f(0.));
+ let rockX=textureSample(faces,tiled,(v.world.yz+16384.)/128.,2).rgb;
+ let rockY=textureSample(faces,tiled,(v.world.xz+16384.)/128.,2).rgb;
+ var surface=(base*w.z+rockX*w.x+rockY*w.y)*settings.y/max(dot(w,vec3f(1.)),.0001);
+ let forest=field.g*smoothstep(.4,.72,noise(p/23.))*flatness*smoothstep(2.,8.,z);
+ let desert=settings.y==1.45;
+ surface=mix(surface,select(vec3f(.041,.107,.040),vec3f(.195,.112,.047),desert),forest*select(.6,.16,desert));
+ return vec4f(surface*(.95+noise(p/8.)*.1)*light(n*sign(n.z)),1.);
+}

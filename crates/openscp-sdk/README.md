@@ -448,10 +448,20 @@ cargo run --locked --features city --example city_draw -- CITY.egb MAP.package O
 `restoration::facade::inspection` 生成配对的 Overview 和 Atlas。宿主上传 Overview 后，调用
 `CityPass::set_daylight(&device, &queue, &atlas, sea_z)`。只需地形时可传空 Atlas。
 水位单位为世界米，`native_render::terrain_sea_level` 优先匹配指定组，也接受只有一个地区描述的包。
-示例找不到明确水位时会打印提示并采用 -870 米。地形按坡度、相对水位与世界坐标程序化着色，
-水下颜色只画在地形上，没有水面网格。日间建筑沿用 city_draw.html 的 building4 槽 0、1、4
+示例找不到明确水位时会打印提示并采用 -870 米。调用 `TerrainMaterial::read` 读取地区描述、
+地表立方贴图和 ED 土壤、树木、地下水数据，再用 `set_terrain_material` 绑定到日间渲染。
+按 OpenSCP 地图预览的 0、2、4、5 面绘制泥土、植被、岩壁和沙地。缺少贴图时示例提示并保留程序化地形。
+没有独立水面网格。
+
+`LotLayer::read` 解析地块继承、遮罩、边框、底图和静态附属物，`set_lots` 独立于道路启用。
+默认模式沿用 OpenSCP 的地块反照率合成。缺失遮罩会在 missing_masks 中计数并跳过地面。
+附属物支持直接和包装记录引用的 LOD1 模型及树木，按模型实例化，未重建动态停车、投影贴花和地面法线。
+通过重复的 `--extra-package` 显式提供需要的 EcoGame 脚本包，每个家族只使用一个版本。
+Lot 使用快照位置，整场 update 后重新读取并绑定地块和地形，单独移动建筑实例不会移动地块。
+
+日间建筑沿用 city_draw.html 的 building4 槽 0、1、4
 和首个调色板变体，支持底层、覆盖层和透明裁切。未解析表面保留几何，拾取按原几何进行。
-尚无贴图多级过滤、法线贴图或假内景。模型批次可能拆分为多个绘制区间，原批次数不等于 GPU 绘制次数。
+建筑尚无贴图多级过滤、法线贴图或假内景。模型批次可能拆分为多个绘制区间，原批次数不等于 GPU 绘制次数。
 
 相机或实例姿态改变无需重新上传材质。调用 CityPass::update 更换场景后须重新绑定对应的 Atlas。
 日间着色与道路分别启用，默认关闭。下例复用下节的镜头格式，示例分配 384 MiB 的解码贴图预算。

@@ -5,7 +5,7 @@ use std::{collections::HashMap, ops::Range};
 
 type Part = (Range<u32>, Option<BindGroup>);
 pub(super) struct Daylight {
-    ground: (RenderPipeline, BindGroup),
+    pub(super) ground: (RenderPipeline, BindGroup),
     facade: RenderPipeline,
     models: HashMap<usize, Vec<Part>>,
 }
@@ -231,14 +231,21 @@ impl CityPass {
 /// Use the matching descriptor or an unambiguous single-region package.
 /// Hosts with multiple regions can pass the known region group instead.
 pub fn terrain_sea_level(map: &crate::package::Package, group: u32) -> Option<f32> {
+    let group = region_group(map, group)?;
+    let raw = crate::properties::region_map::region_water_level(map, group)?;
+    Some(raw as f32 / 32. - 1024.)
+}
+pub(super) fn region_group(map: &crate::package::Package, group: u32) -> Option<u32> {
     let groups = map
         .entries()
         .iter()
         .filter(|e| e.id.type_id == 0x00b1_b104 && e.id.instance == 0x51e7_a18d)
-        .map(|e| e.id.group);
-    let group = descriptor_group(groups, group)?;
-    let raw = crate::properties::region_map::region_water_level(map, group)?;
-    Some(raw as f32 / 32. - 1024.)
+        .filter_map(|e| {
+            let props = crate::properties::PropertyFile::parse(&map.read(e).ok()?).ok()?;
+            (props.get(0x2687c033).is_some() || props.get(0x0e16be1a).is_some())
+                .then_some(e.id.group)
+        });
+    descriptor_group(groups, group)
 }
 
 fn descriptor_group(mut groups: impl Iterator<Item = u32>, wanted: u32) -> Option<u32> {

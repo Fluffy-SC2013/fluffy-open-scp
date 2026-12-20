@@ -1,0 +1,210 @@
+//! OpenSCP region_3d::terrain_cubemap_pngs and map/terrain-material.ts.
+//! Keep native mip chains instead of round-tripping through preview PNGs.
+use super::*;
+use crate::{
+    ResourceId,
+    package::Package,
+    properties::{PropertyFile, Value, region_3d},
+    rw4::{DecodedTexture, Rw4File, SectionType},
+};
+
+pub struct TerrainMaterial {
+    pub cubemap: u32,
+    pub region: u32,
+    side: u32,
+    levels: u32,
+    faces: Vec<u8>,
+    eco: Vec<u8>,
+}
+fn cube(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let f = Rw4File::parse(bytes).ok()?;
+    let section = f.sections_of_type(SectionType::TEXTURE).next()?;
+    let h = f.payload(bytes, section.number).ok()?;
+    let word = |i: usize| u32::from_le_bytes(h[i..i + 4].try_into().unwrap());
+    if h.len() < 32 || word(4) != 0x1008 || word(20) != 0 || word(24) != 0 {
+        return None;
+    }
+    let side = word(12) & 65535;
+    let levels = (word(16) >> 8).max(1);
+    if side != word(12) >> 16 || !side.is_power_of_two() || side > 2048 || levels > side.ilog2() + 1
+    {
+        return None;
+    }
+    let data_section = word(28);
+    if f.section(data_section)?.type_code != SectionType::BLOB {
+        return None;
+    }
+    let blob = f.payload(bytes, data_section).ok()?;
+    let mut t = DecodedTexture {
+        texture_type: word(0),
+        unknown1: word(8),
+        width: 0,
+        height: 0,
+        mipmap_info: 0,
+        data_section,
+        blob: vec![],
+    };
+    let mut stride = 0;
+    let mut offsets = vec![];
+    for level in 0..levels {
+        t.width = (side >> level) as u16;
+        t.height = t.width;
+        let end = stride + t.top_mip_bytes()?;
+        offsets.push((t.width, stride..end));
+        stride = end;
+    }
+    if blob.len() < 6 * stride {
+        return None;
+    }
+    let mut rgba = Vec::new();
+    for face in [0, 2, 4, 5] {
+        for (size, r) in &offsets {
+            t.width = *size;
+            t.height = *size;
+            t.blob = blob[face * stride + r.start..face * stride + r.end].to_vec();
+            rgba.extend(t.decode_top_mip_rgba().ok()?);
+        }
+    }
+    Some((side, levels, rgba))
+}
+
+impl TerrainMaterial {
+    pub fn read(map: &Package, group: u32, packs: &[Package]) -> Option<Self> {
+        let region = super::daylight::region_group(map, group)?;
+        let entry = map.entry(ResourceId {
+            type_id: 0xb1b104,
+            group: region,
+            instance: 0x51e7a18d,
+        })?;
+        let props = PropertyFile::parse(&map.read(entry).ok()?).ok()?;
+        let cubemap = match props.get(0x2687c033).and_then(|p| p.scalar()) {
+            Some(Value::Key(k)) if k.instance != 0 => k.instance,
+            _ => 0x176a607a,
+        };
+        let id = ResourceId {
+            type_id: 0x2f4e681b,
+            group: 0,
+            instance: cubemap,
+        };
+        let data = packs.iter().find_map(|p| p.read(p.entry(id)?).ok())?;
+        let (side, levels, faces) = cube(&data)?;
+        let mut eco = vec![];
+        if let Some((water, trees, soil)) = region_3d::assembled_ed(map, region) {
+            eco.reserve(2048 * 2048 * 4);
+            for ((s, t), w) in soil.into_iter().zip(trees).zip(water) {
+                eco.extend([s, t, w, 255]);
+            }
+        }
+        Some(Self {
+            cubemap,
+            region,
+            side,
+            levels,
+            faces,
+            eco,
+        })
+    }
+    pub fn has_eco(&self) -> bool {
+        self.eco.len() == 2048 * 2048 * 4
+    }
+}
+impl CityPass {
+    /// Replace the fallback ground after set_daylight. Keep building bindings intact.
+    pub fn set_terrain_material(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        mat: &TerrainMaterial,
+        sea: f32,
+    ) -> Result<(), &'static str> {
+        if !sea.is_finite() {
+            return Err("invalid terrain sea level");
+        }
+        let day = self.daylight.as_mut().ok_or("daylight required")?;
+        let ground = Self::make_pipeline(device, self.format, "region");
+        let texture = |side, depth, levels, format, bytes: &[u8]| {
+            device
+                .create_texture_with_data(
+                    queue,
+                    &TextureDescriptor {
+                        label: Some("region ground"),
+                        size: Extent3d {
+                            width: side,
+                            height: side,
+                            depth_or_array_layers: depth,
+                        },
+                        mip_level_count: levels,
+                        sample_count: 1,
+                        dimension: TextureDimension::D2,
+                        format,
+                        usage: TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    },
+                    util::TextureDataOrder::LayerMajor,
+                    bytes,
+                )
+                .create_view(&Default::default())
+        };
+        let faces = texture(
+            mat.side,
+            4,
+            mat.levels,
+            TextureFormat::Rgba8UnormSrgb,
+            &mat.faces,
+        );
+        let eco = if mat.has_eco() {
+            texture(2048, 1, 1, TextureFormat::Rgba8Unorm, &mat.eco)
+        } else {
+            texture(1, 1, 1, TextureFormat::Rgba8Unorm, &[0, 0, 0, 255])
+        };
+        let gain = match mat.cubemap {
+            0x4071e8af => 1.45,
+            0x511f7359 => 1.28,
+            0xfbcb184e => 1.32,
+            0x10ee5b63 => 1.25,
+            _ => 1.,
+        };
+        let level = device.create_buffer_init(&util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::bytes_of(&[sea, gain]),
+            usage: BufferUsages::UNIFORM,
+        });
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("OpenSCP region"),
+            layout: &ground.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: self.camera.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 7,
+                    resource: level.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 8,
+                    resource: BindingResource::TextureView(&faces),
+                },
+                BindGroupEntry {
+                    binding: 9,
+                    resource: BindingResource::TextureView(&eco),
+                },
+                BindGroupEntry {
+                    binding: 10,
+                    resource: BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        day.ground = (ground, group);
+        self.view.get_mut().unwrap().bundle = None;
+        Ok(())
+    }
+}

@@ -37,6 +37,8 @@ fn main() -> Result<()> {
         scene::Daylight {
             atlas: Default::default(),
             sea: 0.,
+            terrain: None,
+            lots: Default::default(),
         }
     });
     let dolly = args.first().is_some_and(|x| x == "--dolly");
@@ -113,7 +115,11 @@ fn main() -> Result<()> {
             pass.set_embedded_colors(&device, &queue, &layer.1)?;
         }
         if let Some(day) = &daylight {
+            pass.set_lots(&device, &queue, &day.lots)?;
             let surfaces = pass.set_daylight(&device, &queue, &day.atlas, day.sea)?;
+            if let Some(t) = &day.terrain {
+                pass.set_terrain_material(&device, &queue, t, day.sea)?;
+            }
             println!(
                 "daylight sea={} surfaces={} textures={} models_with_facades={}",
                 day.sea,

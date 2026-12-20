@@ -247,6 +247,7 @@ impl RoadLayer {
 use super::*;
 
 struct Draw {
+    transforms: Option<(Buffer, u32)>,
     model: bool,
     group: BindGroup,
     vertices: Buffer,
@@ -267,21 +268,84 @@ impl CityPass {
         queue: &Queue,
         layer: &RoadLayer,
     ) -> Result<(), &'static str> {
+        self.roads = Some(
+            self.upload_surfaces(
+                false,
+                device,
+                queue,
+                layer
+                    .batches
+                    .iter()
+                    .map(|(a, b)| (!matches!(a, Atlas::Ribbon(_)), b, None)),
+            )?,
+        );
+        self.revision
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+    /// Install static lot ground independently of road ribbons.
+    pub fn set_lots(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        layer: &LotLayer,
+    ) -> Result<(), &'static str> {
+        let lots = self.upload_surfaces(
+            false,
+            device,
+            queue,
+            layer.batches.iter().map(|b| (true, b, None)),
+        )?;
+        self.props = if layer.props.is_empty() {
+            None
+        } else {
+            Some(
+                self.upload_surfaces(
+                    true,
+                    device,
+                    queue,
+                    layer
+                        .props
+                        .iter()
+                        .map(|(b, m)| (true, b, Some(m.as_slice()))),
+                )?,
+            )
+        };
+        self.lots = Some(lots);
+        Ok(())
+    }
+    fn upload_surfaces<'a>(
+        &self,
+        instanced: bool,
+        device: &Device,
+        queue: &Queue,
+        batches: impl Iterator<Item = (bool, &'a Batch, Option<&'a [[f32; 16]]>)>,
+    ) -> Result<GpuRoads, &'static str> {
         let limits = device.limits();
         let mut draws = Vec::new();
         let module = device.create_shader_module(include_wgsl!("roads.wgsl"));
+        let attrs0 = vertex_attr_array![0=>Float32x3,1=>Float32x2];
+        let attrs1 = vertex_attr_array![2=>Float32x4,3=>Float32x4,4=>Float32x4,5=>Float32x4];
+        let mut buffers = vec![VertexBufferLayout {
+            array_stride: 20,
+            step_mode: VertexStepMode::Vertex,
+            attributes: &attrs0,
+        }];
+        if instanced {
+            buffers.push(VertexBufferLayout {
+                array_stride: 64,
+                step_mode: VertexStepMode::Instance,
+                attributes: &attrs1,
+            });
+        }
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("OpenSCP road ribbons"),
             layout: None,
             vertex: VertexState {
                 module: &module,
-                entry_point: Some("vs"),
+                entry_point: Some(if instanced { "prop" } else { "vs" }),
                 compilation_options: Default::default(),
-                buffers: &[VertexBufferLayout {
-                    array_stride: 20,
-                    step_mode: VertexStepMode::Vertex,
-                    attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x2],
-                }],
+                buffers: &buffers,
             },
             fragment: Some(FragmentState {
                 module: &module,
@@ -312,7 +376,7 @@ impl CityPass {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
-        for (atlas, b) in &layer.batches {
+        for (model, b, matrices) in batches {
             let [width, height] = b.size;
             if width.max(height) > limits.max_texture_dimension_2d {
                 return Err("road texture exceeds device limit");
@@ -365,29 +429,46 @@ impl CityPass {
                     usage,
                 }))
             };
+            let transforms = if let Some(ms) = matrices {
+                Some((
+                    upload(bytemuck::cast_slice(ms), BufferUsages::VERTEX)?,
+                    ms.len() as u32,
+                ))
+            } else {
+                None
+            };
             draws.push(Draw {
-                model: !matches!(atlas, Atlas::Ribbon(_)),
+                transforms,
+                model,
                 group,
                 vertices: upload(bytemuck::cast_slice(&b.vertices), BufferUsages::VERTEX)?,
                 indices: upload(bytemuck::cast_slice(&b.indices), BufferUsages::INDEX)?,
                 count: b.indices.len() as u32,
             });
         }
-        self.roads = Some(GpuRoads { pipeline, draws });
-        self.revision
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(())
+        Ok(GpuRoads { pipeline, draws })
     }
     pub(super) fn draw_roads(&self, pass: &mut RenderPass<'_>) {
-        let Some(r) = &self.roads else { return };
-        pass.set_pipeline(&r.pipeline);
-        for d in &r.draws {
-            pass.set_bind_group(0, &d.group, &[]);
-            pass.set_vertex_buffer(0, d.vertices.slice(..));
-            pass.set_index_buffer(d.indices.slice(..), IndexFormat::Uint32);
-            // Instance index selects the alpha cutoff in roads.wgsl.
-            let first = u32::from(d.model);
-            pass.draw_indexed(0..d.count, 0, first..first + 1);
+        for r in self
+            .lots
+            .iter()
+            .chain(self.roads.iter())
+            .chain(self.props.iter())
+        {
+            pass.set_pipeline(&r.pipeline);
+            for d in &r.draws {
+                pass.set_bind_group(0, &d.group, &[]);
+                pass.set_vertex_buffer(0, d.vertices.slice(..));
+                pass.set_index_buffer(d.indices.slice(..), IndexFormat::Uint32);
+                if let Some((buffer, n)) = &d.transforms {
+                    pass.set_vertex_buffer(1, buffer.slice(..));
+                    pass.draw_indexed(0..d.count, 0, 0..*n);
+                    continue;
+                }
+                // Instance index selects the alpha cutoff in roads.wgsl.
+                let first = u32::from(d.model);
+                pass.draw_indexed(0..d.count, 0, first..first + 1);
+            }
         }
     }
 }

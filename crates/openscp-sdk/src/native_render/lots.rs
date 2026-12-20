@@ -1,0 +1,244 @@
+//! Lot ground in the model's Z-up frame. See src/render/session/groundStage.ts.
+use super::{lot_albedo::*, roads::Batch, *};
+use crate::{
+    ResourceId,
+    package::Package,
+    properties::{LotEditorDocument, PropertyFile, Value},
+    rw4::{self, Mat4, RasterImage, Rw4File, SectionType},
+};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+pub struct LotLayer {
+    pub(super) batches: Vec<Batch>,
+    pub(super) props: Vec<(Batch, Vec<Mat4>)>,
+    pub prop_count: usize,
+    pub placed: usize,
+    pub missing_masks: usize,
+    pub missing_atlases: usize,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Sources<'a>(pub(super) &'a [Package]);
+impl Sources<'_> {
+    pub(super) fn read(&self, id: ResourceId) -> Option<Vec<u8>> {
+        let (p, e) = self.0.iter().find_map(|p| Some((p, p.entry(id)?)))?;
+        if e.decompressed_size > 64 << 20 {
+            return None;
+        }
+        p.read(e).ok()
+    }
+    fn raster(&self, id: ResourceId) -> Option<Vec<u8>> {
+        let (p, e) = self.0.iter().find_map(|p| {
+            Some((
+                p,
+                p.entry(id).or_else(|| {
+                    p.entries()
+                        .iter()
+                        .find(|e| e.id.type_id == id.type_id && e.id.instance == id.instance)
+                })?,
+            ))
+        })?;
+        if e.decompressed_size > 64 << 20 {
+            return None;
+        }
+        p.read(e).ok()
+    }
+    fn document(&self, mut id: ResourceId) -> Option<LotEditorDocument> {
+        let mut seen = HashSet::new();
+        let mut out = PropertyFile::default();
+        while seen.len() < 64 && seen.insert(id) {
+            let Some(f) = self
+                .read(id)
+                .and_then(|data| PropertyFile::parse(&data).ok())
+            else {
+                break;
+            };
+            let next = f
+                .get(crate::properties::PARENT_HASH)
+                .and_then(|p| p.scalar().or_else(|| p.array()?.first()))
+                .and_then(|v| {
+                    let Value::Key(k) = v else { return None };
+                    (k.instance != 0).then_some(ResourceId {
+                        group: if k.group == 0 { id.group } else { k.group },
+                        instance: k.instance,
+                        ..id
+                    })
+                });
+            for prop in f.values {
+                if out.get(prop.hash).is_none() {
+                    out.values.push(prop);
+                }
+            }
+            let Some(parent) = next else { break };
+            id = parent;
+        }
+        out.claimed_count = out.values.len() as u32;
+        Some(LotEditorDocument::from_property_file(out))
+    }
+    fn surface(&self, id: ResourceId) -> Option<SurfacePixels> {
+        let data = self.read(id)?;
+        let f = Rw4File::parse(&data).ok()?;
+        let tex = f
+            .decode_texture(
+                &data,
+                f.sections_of_type(SectionType::TEXTURE).next()?.number,
+            )
+            .ok()?;
+        if tex.width.max(tex.height) > 4096 {
+            return None;
+        }
+        Some(SurfacePixels {
+            width: tex.width.into(),
+            height: tex.height.into(),
+            rgba: tex.decode_top_mip_rgba().ok()?,
+        })
+    }
+}
+fn transform(doc: &LotEditorDocument, m: &Mat4) -> Mat4 {
+    let Some(t) = doc
+        .placement
+        .as_ref()
+        .map(|p| &p.matrix)
+        .filter(|t| t.len() == 12 && t.iter().all(|v| v.is_finite()))
+    else {
+        return *m;
+    };
+    let p = [
+        t[0], t[1], t[2], 0., t[3], t[4], t[5], 0., t[6], t[7], t[8], 0., t[9], t[10], t[11], 1.,
+    ];
+    rw4::mat4_mul(m, &rw4::mat4_inverse(&p))
+}
+fn append(b: &mut Batch, m: &Mat4, [w, h]: [f32; 2], [cx, cy]: [f32; 2]) {
+    let base = b.vertices.len() as u32;
+    for [u, v] in [[0., 0.], [1., 0.], [1., 1.], [0., 1.]] {
+        let x = cx + (u - 0.5) * w;
+        let y = cy + (v - 0.5) * h;
+        let at = |i: usize| m[i] * x + m[i + 4] * y + m[i + 8] * 0.02 + m[i + 12];
+        // Equivalent to the editor's raw row flip before composition.
+        b.vertices.push([at(0), at(1), at(2), u, 1. - v]);
+    }
+    b.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+}
+impl LotLayer {
+    /// Bake one default-mode albedo per distinct lot, then reuse for every placement.
+    pub fn read(
+        view: &Overview,
+        packs: &[Package],
+        mut bytes: usize,
+    ) -> Result<Self, &'static str> {
+        let src = Sources(packs);
+        let mut out = Self::default();
+        let mut props = super::lot_props::Props::new(src);
+        let mut surfaces = HashMap::new();
+        let mut groups = HashMap::<ResourceId, Vec<_>>::new();
+        for b in &view.batches {
+            for i in &b.instances {
+                groups
+                    .entry(i.binding.root)
+                    .or_default()
+                    .push((i, b.local.center));
+            }
+        }
+        let mut groups: Vec<_> = groups.into_iter().collect();
+        groups.sort_by_key(|(k, _)| (k.group, k.instance));
+        for (root, instances) in groups {
+            let Some(doc) = src.document(root) else {
+                continue;
+            };
+            let Some(size) = doc
+                .lot_size
+                .filter(|s| s.iter().all(|v| v.is_finite() && *v > 0.))
+            else {
+                continue;
+            };
+            let world = instances.iter().map(|(i, _)| i.matrix).collect::<Vec<_>>();
+            props.add(&doc.properties, &world, &mut bytes)?;
+            let Some(key) = &doc.lot_mask else { continue };
+            let mask = ResourceId {
+                type_id: 0x2f4e681c,
+                group: key.group,
+                instance: key.instance,
+            };
+            let Some(raster) = src
+                .raster(mask)
+                .and_then(|data| RasterImage::parse(&data).ok())
+                .filter(|r| {
+                    r.is_raw_rgba() && r.width.min(r.height) > 0 && r.width.max(r.height) <= 4096
+                })
+            else {
+                out.missing_masks += instances.len();
+                continue;
+            };
+            let (w, h) = (raster.width as usize, raster.height as usize);
+            bytes = bytes.checked_sub(w * h * 4).ok_or("lot mask budget")?;
+            let raw = raster
+                .decode_top_mip_rgba()
+                .map_err(|_| "lot mask pixels")?;
+            let atlas = doc.lot_textures.as_ref().and_then(|k| {
+                let id = ResourceId {
+                    type_id: 0x2f4e681b,
+                    group: k.group,
+                    instance: k.instance,
+                };
+                surfaces
+                    .entry(id)
+                    .or_insert_with(|| src.surface(id))
+                    .as_ref()
+            });
+            if atlas.is_none() {
+                out.missing_atlases += instances.len();
+            }
+            let (border, width, _) = lot_borders(&doc);
+            let pixels = compose_lot_albedo_rgba(
+                &raw,
+                w,
+                h,
+                lot_colors(&doc).0,
+                border,
+                width,
+                atlas,
+                lot_base_tile(&doc).0,
+            )
+            .map_err(|_| "lot albedo")?;
+            let mut b = Batch {
+                size: [raster.width, raster.height],
+                pixels,
+                ..Default::default()
+            };
+            for (i, c) in instances {
+                append(
+                    &mut b,
+                    &transform(&doc, &i.matrix),
+                    size,
+                    doc.lot_offset.unwrap_or([c[0], c[1]]),
+                );
+                out.placed += 1;
+            }
+            out.batches.push(b);
+        }
+        for (id, matrices) in props.placements {
+            if let Some(b) = super::lot_props::model(&src, id) {
+                bytes = bytes
+                    .checked_sub(b.pixels.len() + 20 * b.vertices.len() + 4 * b.indices.len())
+                    .ok_or("lot prop budget")?;
+                out.prop_count += matrices.len();
+                out.props.push((b, matrices));
+            }
+        }
+        Ok(out)
+    }
+}
+#[test]
+fn ground_faces_north_and_tracks_rotated_lot() {
+    let mut b = Batch::default();
+    append(
+        &mut b,
+        &[
+            0., 1., 0., 0., -1., 0., 0., 0., 0., 0., 1., 0., 10., 20., 0., 1.,
+        ],
+        [6., 4.],
+        [2., 1.],
+    );
+    assert_eq!(b.vertices[0], [11., 19., 0.02, 0., 1.]);
+    assert_eq!(b.vertices[2], [7., 25., 0.02, 1., 0.]);
+}

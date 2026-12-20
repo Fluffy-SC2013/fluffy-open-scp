@@ -60,6 +60,8 @@ pub fn load_layers(
 pub struct Daylight {
     pub atlas: restoration::facade::Atlas,
     pub sea: f32,
+    pub terrain: Option<openscp_sdk::native_render::TerrainMaterial>,
+    pub lots: openscp_sdk::native_render::LotLayer,
 }
 pub fn load_scene(
     egb: &OsString,
@@ -87,6 +89,26 @@ pub fn load_scene(
             });
         let (v, atlas) =
             restoration::facade::inspection(&city, &map, &packs, 2_000_000, 384 << 20)?;
+        day.terrain = openscp_sdk::native_render::TerrainMaterial::read(
+            &map,
+            city.header.environment,
+            &packs,
+        );
+        if let Some(t) = &day.terrain {
+            println!(
+                "region={:08x} cubemap={:08x} eco={}",
+                t.region,
+                t.cubemap,
+                t.has_eco()
+            );
+        } else {
+            eprintln!("terrain textures unavailable");
+        }
+        day.lots = openscp_sdk::native_render::LotLayer::read(&v, &packs, 384 << 20)?;
+        println!(
+            "props={} lots={} missing_masks={} missing_atlases={}",
+            day.lots.prop_count, day.lots.placed, day.lots.missing_masks, day.lots.missing_atlases
+        );
         day.atlas = atlas;
         v
     } else {
