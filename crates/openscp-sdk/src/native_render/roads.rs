@@ -508,9 +508,11 @@ impl CityPass {
                 let surface = surfaces.entry(key).or_insert_with(|| {
                     super::lot_material::upload(device, queue, m.atlas.as_deref(), false)
                 });
+                let mut palette = m.data;
+                palette[9][3] = if self.lot_eco.is_some() { 1. } else { 0. };
                 uniform = device.create_buffer_init(&util::BufferInitDescriptor {
                     label: Some("lot palette"),
-                    contents: bytemuck::bytes_of(&m.data),
+                    contents: bytemuck::bytes_of(&palette),
                     usage: BufferUsages::UNIFORM,
                 });
                 entries.extend([
@@ -525,6 +527,12 @@ impl CityPass {
                     BindGroupEntry {
                         binding: 6,
                         resource: BindingResource::Sampler(&tiling),
+                    },
+                    BindGroupEntry {
+                        binding: 8,
+                        resource: BindingResource::TextureView(
+                            self.lot_eco.as_ref().unwrap_or(&view),
+                        ),
                     },
                     BindGroupEntry {
                         binding: 7,

@@ -160,7 +160,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    var bent=view;
    bent.z+=2.*max(-bent.z,0.)*(1.-clamp(normal.z,0.,1.));
    let dir=normalize(mix(normal,reflect(normalize(bent),normal),gloss*.75));
-   let sky=atmosphere(max(0.,dir.z),dot(dir,sun),sun.z);
+   let sky=atmosphere(max(0.,dir.z),dot(dir,sun),sun.z,bitcast<f32>(features.w));
    let env=mix(vec3f(.13,.12,.11),sky,smoothstep(-.15,.05,dir.z));
    shine+=env*(surface.g*intensity*.3*strength);
    if opacity<.999 && pal.z>0. && all(abs(inv)>vec2f(1e-6)) {

@@ -132,12 +132,12 @@ fn main() -> Result<()> {
             pass.set_embedded_colors(&device, &queue, &layer.1)?;
         }
         if let Some(day) = &daylight {
-            pass.set_lots(&device, &queue, &day.lots)?;
             let surfaces =
                 pass.set_saved_daylight(&device, &queue, &day.atlas, day.sea, &day.saved)?;
             if let Some(t) = &day.terrain {
                 pass.set_terrain_material(&device, &queue, t, day.sea)?;
             }
+            pass.set_lots(&device, &queue, &day.lots)?;
             println!(
                 "daylight sea={} surfaces={} textures={} models_with_facades={}",
                 day.sea,

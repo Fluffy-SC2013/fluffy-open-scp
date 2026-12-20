@@ -204,6 +204,7 @@ impl CityPass {
                 },
             ],
         });
+        self.lot_eco = mat.has_eco().then_some(eco);
         day.ground = (ground, group);
         self.view.get_mut().unwrap().bundle = None;
         Ok(())

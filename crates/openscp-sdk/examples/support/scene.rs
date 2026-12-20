@@ -128,7 +128,11 @@ pub fn load_scene(
         day.lots = if day.refined {
             day.saved =
                 openscp_sdk::native_render::SavedBuildings::read(save.decoded_bytes(), &v, &packs)?;
+            day.saved.air_pollution =
+                openscp_sdk::native_render::air_pollution(&save.inspect()?, &packs)
+                    .unwrap_or_default();
             let b = &day.saved;
+            eprintln!("air_pollution={}", b.air_pollution);
             eprintln!(
                 "occupancy={} active={} unresolved_capacity={} suppressed={} vacant={} damaged={}",
                 b.occupancy, b.active_driven, b.unresolved, b.suppressed, b.vacant, b.damaged

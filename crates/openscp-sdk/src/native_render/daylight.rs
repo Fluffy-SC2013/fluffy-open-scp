@@ -110,6 +110,9 @@ impl CityPass {
         sea: f32,
         saved: &SavedBuildings,
     ) -> Result<usize, &'static str> {
+        if !(0.0..=1.0).contains(&saved.air_pollution) {
+            return Err("invalid air pollution");
+        }
         if !sea.is_finite() {
             return Err("invalid sea elevation");
         }
@@ -228,7 +231,7 @@ impl CityPass {
                     },
                     u32::from(s.normal_map.is_some()),
                     u32::from(s.interiors.is_some()),
-                    0,
+                    saved.air_pollution.to_bits(),
                 ];
                 let features = refined.then(|| {
                     device.create_buffer_init(&util::BufferInitDescriptor {
@@ -311,6 +314,8 @@ impl CityPass {
             }
             models.insert(slot, parts);
         }
+        self.pollution = saved.air_pollution;
+        self.lot_eco = None;
         self.daylight = Some(Daylight {
             ground: (ground, group),
             facade,

@@ -1,7 +1,6 @@
-// cSunSky::UpdateDensity and UpdatePerezConstants at default turbidity 2.
+// cSunSky::UpdateDensity and UpdatePerezConstants with SetPollution.
 // Zenith luminance is exposure-adjusted for the SDK's linear LDR targets.
-fn perez(mu:f32,g:f32)->vec3f{
- let t=2.;
+fn perez(mu:f32,g:f32,t:f32)->vec3f{
  let a=vec3f(-.01925*t-.25922,-.01669*t-.26078,.17872*t-1.46303);
  let b=vec3f(.00081-.06651*t,.00921-.09495*t,.42749-.3554*t);
  let c=vec3f(.21247-.00041*t,.21023-.00792*t,5.32505-.02266*t);
@@ -9,15 +8,20 @@ fn perez(mu:f32,g:f32)->vec3f{
  let e=vec3f(.04517-.00325*t,.05291-.01092*t,.37027-.06696*t);
  return (1.+a*exp(b/max(mu,.02)))*(1.+c*exp(d*acos(clamp(g,-1.,1.)))+e*g*g);
 }
-fn atmosphere(mu:f32,g:f32,sunZ:f32)->vec3f{
- // Clear sky zenith chromaticities at T=2 (Preetham).
+fn zenith_y(t:f32,s:f32)->f32{
+ return (4.0453*t-4.971)*tan((4./9.-t/120.)*(3.14159265-2.*s))-.2155*t+2.4192;
+}
+fn atmosphere(mu:f32,g:f32,sunZ:f32,p:f32)->vec3f{
+ let t=2.+10.*p;
  let s=acos(sunZ);
  let poly=vec4f(s*s*s,s*s,s,1.);
- let x=dot(poly,vec4f(.06549,-.09938,.0048,.26673));
- let y=dot(poly,vec4f(.08018,-.11256,-.00373,.27718));
- let xyY=vec3f(x,y,.225)*perez(mu,g)/perez(1.,sunZ);
+ let x=dot(poly,vec4f(.11693,-.21196,.06052,.25885)+t*(vec4f(-.02902,.06377,-.03202,.00394)+t*vec4f(.00165,-.00374,.00208,0.)));
+ let y=dot(poly,vec4f(.15346,-.26756,.06669,.26688)+t*(vec4f(-.04214,.0897,-.04153,.00515)+t*vec4f(.00275,-.0061,.00316,0.)));
+ // Preserve clear-day exposure and compress the luminance rise for LDR.
+ let y_scale=pow(max(.01,zenith_y(t,s))/max(.01,zenith_y(2.,s)),.75);
+ let xyY=vec3f(x,y,.225*y_scale)*perez(mu,g,t)/perez(1.,sunZ,t);
  let xyz=xyY.z/max(.01,xyY.y)*vec3f(xyY.xy,1.-xyY.x-xyY.y);
  let rgb=max(vec3f(0.),vec3f(dot(xyz,vec3f(2.80298,-1.18735,-.437286)),
  dot(xyz,vec3f(-1.07909,1.97927,.0423073)),dot(xyz,vec3f(.0746015,-.248513,1.08196))));
- return 1.-exp(-rgb*1.45);
+ return 1.-exp(-rgb*mix(vec3f(1.45),vec3f(2.65,2.55,2.43),p));
 }

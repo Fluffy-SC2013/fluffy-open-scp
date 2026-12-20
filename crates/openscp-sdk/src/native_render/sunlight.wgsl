@@ -27,7 +27,7 @@ fn cloud_noise(p:vec2f)->f32{
             mix(cloud_hash(i+vec2f(0.,1.)),cloud_hash(i+1.),t.x),t.y);
 }
 fn sky_color(dir:vec3f,g:f32,sunZ:f32)->vec3f{
- let clear=atmosphere(dir.z,g,sunZ);
+ let clear=atmosphere(dir.z,g,sunZ,frame.clip.w);
  var p=dir.xy/max(.03,dir.z)*vec2f(.75,1.4);
  var sum=0.;
  var weight=.54;
@@ -37,7 +37,7 @@ fn sky_color(dir:vec3f,g:f32,sunZ:f32)->vec3f{
   weight*=.5;
  }
  let haze=smoothstep(.51,.82,sum)*smoothstep(.025,.22,dir.z);
- return mix(clear,vec3f(.94,.94,.95),haze*.54)+smoothstep(.99994,.999957,g);
+ return mix(clear,vec3f(.94,.94,.95),haze*.54*(1.-frame.clip.w))+smoothstep(.99994,.999957,g);
 }
 fn coverage(q:vec3f)->f32{
  return 1.-smoothstep(.87,.99,max(abs(q.x),abs(q.y)));
@@ -81,15 +81,18 @@ fn shadow(p:vec3f,cosine:f32)->f32{
  // Cool sky fill, warm sunlight. Remove only the directional component.
  let ambient=mix(vec3f(.31,.315,.33),vec3f(.29,.36,.48),clamp(.5+.5*n.z,0.,1.));
  let light=ambient+visibility*vec3f(1.07,.99,.84)*ndl;
- let radiance=c*light/(.38+.62*ndl);
+ let p=frame.clip.w;
+ // Approximate dusty daylight response on the LDR target.
+ let dusty=vec3f(.29,.275,.238)+visibility*vec3f(.91,.82,.64)*ndl;
+ let radiance=c*mix(light,dusty,p)/(.38+.62*ndl);
  // Smooth highlight shoulder in linear light before the sRGB output.
  let hi=max(radiance-.72,vec3f(0.));
  let lit=min(radiance,vec3f(.72))+.28*hi/(.28+hi);
  let dist=length(world-frame.eye.xyz)/1024.;
  let h=max(0.,.5*(frame.eye.z+world.z)-frame.clip.z)/1024.;
- let density=dist*(.15*exp(-2.*h)+.12*exp(-.001*h));
- let tau=exp(-density*density);
+ let density=dist*(.15*(1.+1.25*p)*exp(-2.*h)+.12*exp(-.001*h));
+ let tau=exp(-density*density-.21*p*dist*exp(-2.*h));
  let mu=mix(abs(1.-g)*.2,1.,abs(dir.z));
- let scatter=atmosphere(mu,g,sun.z)*1.5;
+ let scatter=atmosphere(mu,g,sun.z,p)*mix(vec3f(1.5),vec3f(.52,.47,.35),p);
  return vec4f(mix(scatter,lit,tau),1.);
 }

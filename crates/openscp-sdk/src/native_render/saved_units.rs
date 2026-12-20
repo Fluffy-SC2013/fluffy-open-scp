@@ -31,6 +31,8 @@ struct Unit {
 pub struct SavedBuildings {
     pub(super) decals: HashMap<u64, DecalState>,
     pub(super) lights: HashMap<u64, [f32; 2]>,
+    /// Normalized city air pollution, zero when unavailable.
+    pub air_pollution: f32,
     pub occupancy: usize,
     pub active_driven: usize,
     pub unresolved: usize,
@@ -154,4 +156,32 @@ fn settled_controls() {
     assert_eq!(settled(0, None, true, false), [0., 1.]);
     assert_eq!(settled(0x20000000, Some(0.), false, true), [0.85, 1.]);
     assert_eq!(settled(0, Some(0.), false, false), [0.15, 1.]);
+}
+
+// Pollution map update, SimCity-dev-ida.c:756725 and 764566.
+pub fn air_pollution(snapshot: &crate::save::Snapshot<'_>, packs: &[Package]) -> Option<f32> {
+    let id = crate::ResourceId {
+        type_id: 0xb1b104,
+        group: 0x40e0c200,
+        instance: 0x5f384bd7,
+    };
+    let map = snapshot.maps.iter().find(|m| m.id == id.instance)?;
+    let bytes = Sources(packs).read(id)?;
+    let props = PropertyFile::parse(&bytes).ok()?;
+    let Value::Float(limit) = props.get(0x0cecd086)?.scalar()? else {
+        return None;
+    };
+    normalized_air(map.values(), *limit)
+}
+fn normalized_air(values: impl Iterator<Item = i32>, limit: f32) -> Option<f32> {
+    (limit.is_finite() && limit > 0.)
+        .then(|| (values.map(i64::from).sum::<i64>() as f32 / limit).clamp(0., 1.))
+}
+#[test]
+fn map_sum_and_sky_limits() {
+    let air = |v: [i32; 2], cap| normalized_air(v.into_iter(), cap);
+    assert_eq!(air([975330838, 0], 1e9), Some(975330838f32 / 1e9));
+    assert_eq!(air([i32::MAX, 1], 1e9), Some(1.));
+    assert_eq!(air([-10, 1], 1e9), Some(0.));
+    assert_eq!(air([1, 0], 0.), None);
 }

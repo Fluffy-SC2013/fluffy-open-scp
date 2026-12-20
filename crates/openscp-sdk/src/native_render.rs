@@ -22,7 +22,7 @@ pub use embedded::EmbeddedColors;
 pub use lots::{LotLayer,DecalState};
 mod lot_clip;
 mod saved_units;
-pub use saved_units::SavedBuildings;
+pub use saved_units::{SavedBuildings,air_pollution};
 pub use roads::RoadLayer;
 mod delta;
 mod terrain;
@@ -42,6 +42,8 @@ pub struct CityPass {
     camera: Buffer,
     group: BindGroup,
     resident: delta::Resident,
+    pollution: f32,
+    lot_eco: Option<TextureView>,
     daylight: Option<daylight::Daylight>,
     colors: Option<embedded::Colors>,
     decals: Option<roads::GpuRoads>,
@@ -102,6 +104,8 @@ impl CityPass {
         });
         let (pipeline, group) = Self::geometry_pipeline(device, &camera, format, "fs");
         Ok(Self {
+            pollution: 0.,
+            lot_eco: None,
             daylight: None,
             colors: None,
             decals: None,

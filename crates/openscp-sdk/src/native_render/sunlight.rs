@@ -49,6 +49,7 @@ pub struct Sunlight {
     pass: FullscreenPass,
     uniforms: Buffer,
     matrices: [Matrix; 2],
+    pollution: f32,
     sea: f32,
 }
 impl Sunlight {
@@ -173,6 +174,7 @@ impl Sunlight {
             uniforms,
             matrices,
             sea,
+            pollution: city.pollution,
         }
     }
     pub fn encode(
@@ -190,7 +192,7 @@ impl Sunlight {
         }
         data[16..32].copy_from_slice(&self.matrices[0]);
         data[32..48].copy_from_slice(&self.matrices[1]);
-        data[48..52].copy_from_slice(&[1. / near, 1. / far, self.sea, 0.]);
+        data[48..52].copy_from_slice(&[1. / near, 1. / far, self.sea, self.pollution]);
         queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&data));
         self.pass.encode(encoder, output)
     }
