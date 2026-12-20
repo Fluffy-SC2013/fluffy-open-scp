@@ -92,21 +92,30 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
 // building4ClipAndReliefMapPS, as in OpenSCP reliefShader.ts.
 // Slot 3 stores height and cone ratio in RG; BA stay available for
 // specular strength and window opacity. Trace in the top UV frame.
-fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,clip:vec4f,gx:vec2f,gy:vec2f)->vec2f{
+fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,gx:vec2f,gy:vec2f)->vec2f{
  // The height lookup uses base-domain gradients. tile multiplies by r.xy.
  let gradx=gx/r.xy;
  let grady=gy/r.xy;
  let det=a.x*b.y-a.y*b.x;
- let ray=view_ray(clip,n);
+ let ray=view_ray(v.projected,n);
  let forward=transpose(camera)[3].xyz;
  let axial=dot(forward,ray);
- if abs(det)<1e-10 || abs(axial)<1e-6 || clip.w*clip.w>16000.*axial*axial {return src;}
- let du=(dx*b.y-dy*a.y)*sign(det);
- if dot(du,du)<1e-18 {return src;}
- let u=normalize(du);
- // Framebuffer Y points down, so the V sign is reversed relative to GLSL.
- let w=cross(u,n)*sign(det);
- let ds=-.16*vec2f(dot(ray,u),dot(ray,w))/(max(abs(r.xy),vec2f(.0001))*max(dot(n,ray),.0001));
+ if abs(axial)<1e-6 || v.projected.w*v.projected.w>160000.*axial*axial {return src;}
+ // worldSpaceNormalTangent + building5 VS. UV2 can be mirrored or
+ // degenerate even on faces that have a valid RW4 tangent frame.
+ var eye=vec3f(0.);
+ if dot(cross(v.tangent,v.normal),cross(v.tangent,v.normal))>1e-8 {
+   let z=normalize(v.normal);
+   let x=normalize(v.tangent);
+   eye=transpose(mat3x3f(x,cross(x,z),z))*ray;
+ } else {
+   let du=(dx*b.y-dy*a.y)*sign(det);
+   if abs(det)<1e-10 || dot(du,du)<1e-18 {return src;}
+   let u=normalize(du);
+   eye=transpose(mat3x3f(u,cross(u,n)*sign(det),n))*ray;
+ }
+ if abs(eye.z)<1e-5 {return src;}
+ let ds=-.16*eye.xy/(abs(r.xy)*eye.z);
  let ratio=length(ds*r.xy);
  var pos=vec3f(src-ds*(23./255.),0.);
  var last=0.;
@@ -145,7 +154,7 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,clip:vec4f
  let pad=params[c+3u*stride].xy;
  var local=fract(v.uv.zw)*(1.+pad)-.5*pad;
  if config.flags.z!=0u && all(abs(top.xy)>vec2f(1e-6)){
-   local=relief(local,top,dx,dy,tx,ty,n,v.projected,a*params[c+stride].xy,b*params[c+stride].xy);
+   local=relief(local,top,dx,dy,tx,ty,n,v,a*params[c+stride].xy,b*params[c+stride].xy);
  }
  var overlay=vec4f(0.);
  if all(abs(top.xy)>vec2f(1e-6)) && all(abs(local-.5)<=vec2f(.5)){
