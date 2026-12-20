@@ -203,7 +203,10 @@ fn state_lot(
 
 impl LotLayer {
     pub fn smoke_sources(&self) -> usize {
-        self.plumes.sources.len()
+        self.plumes.smoke_count()
+    }
+    pub fn particle_sources(&self) -> usize {
+        self.plumes.count()
     }
     pub fn animated_decals(&self) -> usize {
         self.decals.iter().filter(|d| d.params[4][2] > 0.).count()
@@ -334,8 +337,8 @@ impl LotLayer {
                     &doc.properties,
                     instances
                         .iter()
-                        .filter(|(i, _)| saved.active.contains(&i.key))
-                        .map(|(i, _)| i.matrix),
+                        .filter(|(i, _)| !saved.decal(i.key).vacant)
+                        .map(|(i, _)| (i.matrix, saved.active.contains(&i.key))),
                 );
             }
             props.add(root, &doc.properties, &world, &mut bytes)?;

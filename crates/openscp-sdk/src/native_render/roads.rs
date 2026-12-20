@@ -404,7 +404,7 @@ impl CityPass {
                 )?,
             )
         };
-        self.smoke = super::effects::Smoke::upload(self, device, queue, &layer.plumes);
+        self.sprites = super::effects::Sprites::upload(self, device, queue, &layer.plumes);
         self.decals = decals;
         self.lots = Some(lots);
         Ok(())

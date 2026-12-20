@@ -1,4 +1,4 @@
-//! Direct Swarm smoke blocks on enabled, active snapshot lots.
+//! Default-enabled Swarm sprite blocks grouped by resolved atlas.
 use super::{lot_albedo::SurfacePixels, lots::Sources, *};
 use crate::{
     ResourceId,
@@ -25,8 +25,12 @@ pub(super) fn wind(angle: Option<i32>, speed: Option<i32>) -> [f32; 2] {
 
 #[derive(Default)]
 pub(super) struct Plumes {
-    pending: BTreeMap<u32, Vec<Mat4>>,
-    pub sources: Vec<[[f32; 4]; 8]>,
+    pending: BTreeMap<u32, Vec<(Mat4, bool)>>,
+    batches: BTreeMap<u32, Sheet>,
+}
+#[derive(Default)]
+struct Sheet {
+    sources: Vec<[[f32; 4]; 15]>,
     atlas: Option<SurfacePixels>,
 }
 fn curve(values: &[f32], t: f32) -> f32 {
@@ -38,8 +42,26 @@ fn curve(values: &[f32], t: f32) -> f32 {
     let v = values[i];
     v + (values.get(i + 1).copied().unwrap_or(v) - v) * x.fract()
 }
+const SMOKE: u32 = 0xd7e56466;
+const FIRE: u32 = 0xc0d189fe;
+const BEACON: u32 = 0x63329b31;
+const GLOW: u32 = 0xd09f372f;
+const SPRAY: u32 = 0x9237ad05;
+const POOL: u32 = 0x3af4989f;
+
 impl Plumes {
-    pub fn collect(&mut self, file: &PropertyFile, world: impl Iterator<Item = Mat4> + Clone) {
+    pub fn count(&self) -> usize {
+        self.batches.values().map(|b| b.sources.len()).sum()
+    }
+    pub fn smoke_count(&self) -> usize {
+        self.batches.get(&SMOKE).map_or(0, |b| b.sources.len())
+    }
+
+    pub fn collect(
+        &mut self,
+        file: &PropertyFile,
+        world: impl Iterator<Item = (Mat4, bool)> + Clone,
+    ) {
         for unit in assemble_units(file).units {
             let LotUnit::Effect {
                 effect_id: Some(id),
@@ -55,16 +77,14 @@ impl Plumes {
                 a[0], a[1], a[2], 0., a[3], a[4], a[5], 0., a[6], a[7], a[8], 0., a[9], a[10],
                 a[11], 1.,
             ];
-            self.pending
-                .entry(id.instance)
-                .or_default()
-                .extend(world.clone().map(|w| crate::rw4::mat4_mul(&w, &m)));
+            self.pending.entry(id.instance).or_default().extend(
+                world
+                    .clone()
+                    .map(|(w, active)| (crate::rw4::mat4_mul(&w, &m), active)),
+            );
         }
     }
     pub fn resolve(&mut self, src: Sources, wind: [f32; 2]) {
-        // Swarm smoke, material aux slot 2. Do not draw unrelated fire or dust
-        // emitters with this atlas.
-        const SMOKE: u32 = 0xd7e56466;
         let mut seen = std::collections::HashSet::new();
         for pack in src.0 {
             for e in pack
@@ -102,20 +122,29 @@ impl Plumes {
                             continue;
                         };
                         let tex = &p.texture;
-                        if tex.draw_mode != 15 || p.tile_count != [1, 16] {
-                            continue;
-                        }
-                        let Some(mat) = materials.get(&(tex.group, tex.instance)) else {
-                            continue;
+                        let texture = match tex.draw_mode {
+                            0 => tex.instance,
+                            15 => {
+                                let Some((_, map)) = materials
+                                    .get(&(tex.group, tex.instance))
+                                    .and_then(|m| m.textures.iter().find(|(slot, _)| *slot == 2))
+                                else {
+                                    continue;
+                                };
+                                map.instance
+                            }
+                            _ => continue,
                         };
-                        if !mat
-                            .textures
-                            .iter()
-                            .any(|(slot, k)| *slot == 2 && k.instance == SMOKE)
-                        {
+                        // Only atlas families whose sprite layout and blend
+                        // behavior are known. Keep disabled external effects off.
+                        if !matches!(texture, SMOKE | FIRE | BEACON | GLOW | SPRAY | POOL) {
                             continue;
                         }
-                        for m in &matrices {
+                        let batch = self.batches.entry(texture).or_default();
+                        for (m, active) in &matrices {
+                            if texture == SMOKE && !active {
+                                continue;
+                            }
                             let offset = block.transform.offset;
                             let origin = std::array::from_fn(|i| {
                                 m[12 + i]
@@ -123,34 +152,48 @@ impl Plumes {
                                     + m[4 + i] * offset[1]
                                     + m[8 + i] * offset[2]
                             });
-                            self.add(p, origin, wind, block.transform.scale);
+                            batch.add(p, origin, wind, block.transform.scale, texture);
                         }
                     }
                 }
             }
         }
         self.pending.clear();
-        if !self.sources.is_empty() {
-            self.atlas = src.surface(ResourceId {
+        self.batches.retain(|&id, batch| {
+            if batch.sources.is_empty() {
+                return false;
+            }
+            batch.atlas = src.surface(ResourceId {
                 type_id: 0x2f4e681b,
                 group: 0,
-                instance: SMOKE,
+                instance: id,
             });
-            if self.atlas.is_none() {
-                self.sources.clear();
-            }
-        }
+            batch.atlas.is_some()
+        });
     }
-    fn add(&mut self, p: &ParticleComponent, origin: [f32; 3], wind: [f32; 2], scale: f32) {
+}
+impl Sheet {
+    fn add(
+        &mut self,
+        p: &ParticleComponent,
+        origin: [f32; 3],
+        wind: [f32; 2],
+        scale: f32,
+        texture: u32,
+    ) {
         let life = (p.life[0] + p.life[1]) * 0.5;
         let rate = p.rate.iter().sum::<f32>() / p.rate.len().max(1) as f32;
         if life <= 0. || rate <= 0. || self.sources.len() >= 8192 {
             return;
         }
         let sample = |v: &[f32]| std::array::from_fn(|i| curve(v, i as f32 / 3.));
-        let color = p.color.first().copied().unwrap_or([1.; 3]);
-        let end = p.color.last().copied().unwrap_or(color);
+        let lo = p.emit_volume_min;
+        let hi = p.emit_volume_max;
         let force = p.direction_force;
+        let ramp = |channel: usize| {
+            let v: Vec<_> = p.color.iter().map(|rgb| rgb[channel]).collect();
+            if v.is_empty() { [1.; 4] } else { sample(&v) }
+        };
         let row = [
             [origin[0], origin[1], origin[2], life],
             [
@@ -167,62 +210,57 @@ impl Plumes {
             ],
             sample(&p.size),
             sample(&p.alpha),
-            [color[0], color[1], color[2], p.emit_direction_min[2]],
-            [end[0], end[1], end[2], p.emit_direction_max[2]],
+            [lo[0], lo[1], lo[2], p.emit_direction_min[2]],
+            [hi[0], hi[1], hi[2], p.emit_direction_max[2]],
             [
                 p.emit_direction_min[0],
                 p.emit_direction_min[1],
                 p.emit_direction_max[0],
                 p.emit_direction_max[1],
             ],
+            [
+                p.tile_count[0].max(1) as f32,
+                p.tile_count[1].max(1) as f32,
+                p.frame_random as f32,
+                p.align_mode as f32,
+            ],
+            [
+                p.frame_start as f32,
+                p.frame_speed,
+                if p.frame_speed_by_life { 1. } else { 0. },
+                if matches!(texture, FIRE | BEACON | GLOW) {
+                    1.
+                } else {
+                    0.
+                },
+            ],
+            ramp(0),
+            ramp(1),
+            ramp(2),
+            sample(&p.rotation),
+            sample(&p.aspect),
         ];
         if row.iter().flatten().all(|x| x.is_finite()) {
             self.sources.push(row);
         }
     }
 }
-pub(super) struct Smoke {
+pub(super) struct Sprites {
     pipe: RenderPipeline,
+    batches: Vec<Draw>,
+}
+struct Draw {
     group: BindGroup,
     count: u32,
 }
-impl Smoke {
+impl Sprites {
     pub fn upload(city: &CityPass, device: &Device, queue: &Queue, p: &Plumes) -> Option<Self> {
-        let t = p.atlas.as_ref()?;
-        let view = device
-            .create_texture_with_data(
-                queue,
-                &TextureDescriptor {
-                    label: Some("Swarm smoke"),
-                    size: Extent3d {
-                        width: t.width,
-                        height: t.height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D2,
-                    format: TextureFormat::Rgba8UnormSrgb,
-                    usage: TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-                util::TextureDataOrder::LayerMajor,
-                &t.rgba,
-            )
-            .create_view(&Default::default());
-        let sampler = device.create_sampler(&SamplerDescriptor {
-            mag_filter: FilterMode::Linear,
-            min_filter: FilterMode::Linear,
-            ..Default::default()
-        });
-        let rows = device.create_buffer_init(&util::BufferInitDescriptor {
-            label: Some("Swarm sources"),
-            usage: BufferUsages::STORAGE,
-            contents: bytemuck::cast_slice(&p.sources),
-        });
-        let shader = device.create_shader_module(include_wgsl!("smoke.wgsl"));
+        if p.batches.is_empty() {
+            return None;
+        }
+        let shader = device.create_shader_module(include_wgsl!("sprites.wgsl"));
         let pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("Swarm smoke"),
+            label: Some("Swarm sprites"),
             layout: None,
             vertex: VertexState {
                 module: &shader,
@@ -236,7 +274,7 @@ impl Smoke {
                 compilation_options: Default::default(),
                 targets: &[Some(ColorTargetState {
                     format: city.format,
-                    blend: Some(BlendState::ALPHA_BLENDING),
+                    blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: ColorWrites::ALL,
                 })],
             }),
@@ -256,37 +294,72 @@ impl Smoke {
             multiview_mask: None,
             cache: None,
         });
-        let group = device.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &pipe.get_bind_group_layout(0),
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: city.camera.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: city.clock.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: rows.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: BindingResource::TextureView(&view),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-        Some(Self {
-            pipe,
-            group,
-            count: p.sources.len() as u32 * 48,
-        })
+        let mut batches = Vec::new();
+        for p in p.batches.values() {
+            let t = p.atlas.as_ref()?;
+            let view = device
+                .create_texture_with_data(
+                    queue,
+                    &TextureDescriptor {
+                        label: Some("Swarm sprites"),
+                        size: Extent3d {
+                            width: t.width,
+                            height: t.height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: TextureDimension::D2,
+                        format: TextureFormat::Rgba8UnormSrgb,
+                        usage: TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    },
+                    util::TextureDataOrder::LayerMajor,
+                    &t.rgba,
+                )
+                .create_view(&Default::default());
+            let sampler = device.create_sampler(&SamplerDescriptor {
+                mag_filter: FilterMode::Linear,
+                min_filter: FilterMode::Linear,
+                ..Default::default()
+            });
+            let rows = device.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("Swarm sources"),
+                usage: BufferUsages::STORAGE,
+                contents: bytemuck::cast_slice(&p.sources),
+            });
+            let group = device.create_bind_group(&BindGroupDescriptor {
+                label: None,
+                layout: &pipe.get_bind_group_layout(0),
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: city.camera.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: city.clock.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: rows.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: BindingResource::TextureView(&view),
+                    },
+                    BindGroupEntry {
+                        binding: 4,
+                        resource: BindingResource::Sampler(&sampler),
+                    },
+                ],
+            });
+            batches.push(Draw {
+                group,
+                count: p.sources.len() as u32 * 48,
+            });
+        }
+        Some(Self { pipe, batches })
     }
 }
 impl CityPass {
@@ -301,10 +374,12 @@ impl CityPass {
     }
     /// Color only, after opaque geometry and before fog. Never stamp sprites into AO.
     pub fn draw_particles(&self, pass: &mut RenderPass<'_>) {
-        if let Some(s) = &self.smoke {
+        if let Some(s) = &self.sprites {
             pass.set_pipeline(&s.pipe);
-            pass.set_bind_group(0, &s.group, &[]);
-            pass.draw(0..6, 0..s.count);
+            for b in &s.batches {
+                pass.set_bind_group(0, &b.group, &[]);
+                pass.draw(0..6, 0..b.count);
+            }
         }
     }
 }
