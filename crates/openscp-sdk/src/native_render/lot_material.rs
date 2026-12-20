@@ -35,7 +35,10 @@ impl Material {
             size[0] / period[0],
             size[1] / period[1],
             lot_base_tile(doc).0 as f32,
-            0.,
+            match value(&doc.properties, 0x0bbd5875) {
+                Some(Value::Key(key)) => material_mode(key.instance),
+                _ => 0.,
+            },
         ];
         Self { atlas, data }
     }
@@ -120,5 +123,31 @@ fn mip_chain_never_borrows_an_adjacent_tile() {
         let (n, data) = super::daylight::linear_mips(&tile, w, h);
         assert_eq!(n, 2);
         assert_eq!(data, [i as u8; 20]);
+    }
+}
+
+// cRegionCityLots::GetBucketFromMaterialAndTextures uses the material
+// instance, not the normal tile index or a color classification.
+fn material_mode(key: u32) -> f32 {
+    match key {
+        0xa73ec9f8 | 0x7b115876 => 1., // Lawn with alpha base
+        0xd59830a3 => 2.,              // Lawn overlay only
+        0xe0969e92 => 3.,              // Dirt overlay only
+        _ => 0.,
+    }
+}
+#[test]
+fn lot_shader_ids_match_container_names() {
+    for (name, mode) in [
+        ("genericLotLawnBase4ChanOverlay", 1.),
+        ("genericLotLawnAlphaBase", 1.),
+        ("genericLotLawn4ChanOverlay", 2.),
+        ("genericLotDirt4ChanOverlay", 3.),
+        ("genericLot4ChanOverlay", 0.),
+    ] {
+        let hash = name.bytes().fold(2166136261u32, |h, b| {
+            h.wrapping_mul(16777619) ^ u32::from(b.to_ascii_lowercase())
+        });
+        assert_eq!(material_mode(hash), mode);
     }
 }

@@ -11,7 +11,8 @@
 @group(0) @binding(11) var normals:texture_2d<f32>;
 @group(0) @binding(12) var windows:texture_2d<f32>;
 @group(0) @binding(13) var rooms:texture_2d<f32>;
-@group(0) @binding(14) var<uniform> features:vec4u;
+struct FacadeConfig { flags:vec4u, sky:vec4f }
+@group(0) @binding(14) var<uniform> config:FacadeConfig;
 @group(0) @binding(15) var<storage,read> room_states:array<vec2f>;
 struct Vertex {
  @location(7) @interpolate(flat) lights:vec2f,
@@ -27,11 +28,11 @@ struct Vertex {
 @vertex fn building(@location(0) p:vec3f,@location(1) x:vec4f,@location(2) y:vec4f,
  @location(3) z:vec4f,@location(4) t:vec4f,@builtin(instance_index) slot:u32,@builtin(vertex_index) i:u32)->Vertex{
  let world=mat4x4f(x,y,z,t)*vec4f(p,1.);
- let k=i*features.x;
+ let k=i*config.flags.x;
  var n=vec3f(0.);
  var tan=vec3f(0.);
  var seed=0.;
- if features.x==12u {
+ if config.flags.x==12u {
    let basis=mat3x3f(x.xyz,y.xyz,z.xyz);
    n=basis*vec3f(attributes[k+5u],attributes[k+6u],attributes[k+7u]);
    tan=basis*vec3f(attributes[k+8u],attributes[k+9u],attributes[k+10u]);
@@ -122,7 +123,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    u=normalize((dx*b.y-dy*a.y)/det);
    w=normalize((dy*a.x-dx*b.x)/det);
  }
- if features.y!=0u {
+ if config.flags.y!=0u {
    var value=tile(normals,uv,base,a,b);
    if overlay.a>.001 {value=mix(value,tile(normals,local,top,tx,ty),overlay.a);}
    ao=value.a;
@@ -140,7 +141,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
  }
  let inv=params[c+3u*stride].zw;
  var shine=vec3f(0.);
- if features.z!=0u {
+ if config.flags.z!=0u {
    var sm=tile(windows,uv,base,a,b);
    if overlay.a>.001 {sm=mix(sm,tile(windows,local,top,tx,ty),overlay.a);}
    let opacity=sm.a;
@@ -160,7 +161,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    var bent=view;
    bent.z+=2.*max(-bent.z,0.)*(1.-clamp(normal.z,0.,1.));
    let dir=normalize(mix(normal,reflect(normalize(bent),normal),gloss*.75));
-   let sky=atmosphere(max(0.,dir.z),dot(dir,sun),sun.z,bitcast<f32>(features.w));
+   let sky=atmosphere(max(0.,dir.z),dot(dir,sun),sun.z,bitcast<f32>(config.flags.w),config.sky);
    let env=mix(vec3f(.13,.12,.11),sky,smoothstep(-.15,.05,dir.z));
    shine+=env*(surface.g*intensity*.3*strength);
    if opacity<.999 && pal.z>0. && all(abs(inv)>vec2f(1e-6)) {

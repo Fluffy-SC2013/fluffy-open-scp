@@ -25,6 +25,7 @@ pub struct LotLayer {
     pub decal_count: usize,
     pub missing_decals: usize,
     pub empty_projections: usize,
+    pub(super) tint: Option<SurfacePixels>,
     pub(super) normals: Option<SurfacePixels>,
     pub frontages: usize,
     pub placed: usize,
@@ -204,6 +205,11 @@ impl LotLayer {
         let mut decals = refined.then(|| super::decals::Dictionary::new(src));
         let mut out = Self::default();
         if refined {
+            out.tint = packs
+                .iter()
+                .flat_map(|p| p.entries())
+                .filter(|e| e.id.type_id == 0x2f4e681b && e.id.instance == 0x9590d255)
+                .find_map(|e| src.surface(e.id));
             out.normals = packs
                 .iter()
                 .flat_map(|p| p.entries())

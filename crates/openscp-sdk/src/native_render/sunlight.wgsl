@@ -1,8 +1,8 @@
 // Z-up, linear radiance. SimCity-dev-ida.c cSunSky::UpdatePerezConstants,
-// FillShaderData. Clear-weather turbidity T=2, analytic rather than LUT.
+// FillShaderData. Daylight base turbidity T=2.5, analytic rather than LUT.
 struct Frame {
  right:vec4f, up:vec4f, forward:vec4f, eye:vec4f,
- close:mat4x4f, distant:mat4x4f, clip:vec4f,
+ close:mat4x4f, distant:mat4x4f, clip:vec4f, sky:vec4f, weather:vec4f,
 }
 @group(0) @binding(0) var scene:texture_2d<f32>;
 @group(0) @binding(1) var depth:texture_depth_2d;
@@ -27,7 +27,7 @@ fn cloud_noise(p:vec2f)->f32{
             mix(cloud_hash(i+vec2f(0.,1.)),cloud_hash(i+1.),t.x),t.y);
 }
 fn sky_color(dir:vec3f,g:f32,sunZ:f32)->vec3f{
- let clear=atmosphere(dir.z,g,sunZ,frame.clip.w);
+ let clear=atmosphere(dir.z,g,sunZ,frame.clip.w,frame.sky);
  var p=dir.xy/max(.03,dir.z)*vec2f(.75,1.4);
  var sum=0.;
  var weight=.54;
@@ -61,6 +61,26 @@ fn shadow(p:vec3f,cosine:f32)->f32{
  if f>0. {v=mix(v,pcf(near_shadow,close,640.,cosine),f);}
  return v;
 }
+// hejlToneMapPS returns display RGB. Undo the hardware sRGB encode
+// in advance, leaving FXAA and PNG readback on the same color contract.
+fn filmic(c:vec3f)->vec3f{
+ let x=max(c*frame.clip.z-.004,vec3f(0.));
+ let rgb=x*(6.2*x+.5)/(x*(6.2*x+1.7)+.06);
+ return select(pow((rgb+.055)/1.055,vec3f(2.4)),rgb/12.92,rgb<=vec3f(.04045));
+}
+// AtmosphericDensity, using the continuous limit for horizontal rays.
+fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
+ let delta=world-frame.eye.xyz;
+ let far=depth_fraction>.99;
+ // Static snapshot uses the midpoint of both sine cycles.
+ let density=select(frame.weather.x,frame.weather.z,far);
+ let a=select(frame.weather.y,frame.weather.w,far);
+ let t=a*delta.z/1024.;
+ let start=exp(-a*(frame.eye.z+870.)/1024.);
+ var avg=start*(1.-.5*t);
+ if abs(t)>.001 {avg=start*(1.-exp(-t))/t;}
+ return length(delta)/1024.*density*avg;
+}
 @fragment fn fs(@builtin(position) pos:vec4f)->@location(0) vec4f{
  let pixel=vec2i(pos.xy);
  let uv=pos.xy/vec2f(textureDimensions(scene));
@@ -73,7 +93,7 @@ fn shadow(p:vec3f,cosine:f32)->f32{
  let plane=cross(dpdy(world),dpdx(world));
  let n=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
  if z>=1.{
-   return vec4f(sky_color(dir,g,sun.z),1.);
+   return vec4f(filmic(sky_color(dir,g,sun.z)),1.);
  }
  let c=textureLoad(scene,pixel,0).rgb;
  let ndl=clamp(dot(n,sun),0.,1.);
@@ -85,14 +105,10 @@ fn shadow(p:vec3f,cosine:f32)->f32{
  // Approximate dusty daylight response on the LDR target.
  let dusty=vec3f(.29,.275,.238)+visibility*vec3f(.91,.82,.64)*ndl;
  let radiance=c*mix(light,dusty,p)/(.38+.62*ndl);
- // Smooth highlight shoulder in linear light before the sRGB output.
- let hi=max(radiance-.72,vec3f(0.));
- let lit=min(radiance,vec3f(.72))+.28*hi/(.28+hi);
- let dist=length(world-frame.eye.xyz)/1024.;
- let h=max(0.,.5*(frame.eye.z+world.z)-frame.clip.z)/1024.;
- let density=dist*(.15*(1.+1.25*p)*exp(-2.*h)+.12*exp(-.001*h));
- let tau=exp(-density*density-.21*p*dist*exp(-2.*h));
- let mu=mix(abs(1.-g)*.2,1.,abs(dir.z));
- let scatter=atmosphere(mu,g,sun.z,p)*mix(vec3f(1.5),vec3f(.52,.47,.35),p);
- return vec4f(mix(scatter,lit,tau),1.);
+ // Linear view depth, not the hardware perspective depth.
+ let density=optical_depth(world,frame.clip.y/mix(frame.clip.x,frame.clip.y,z));
+ let tau=exp(-density*density);
+ let mu=mix(saturate(1.-g)*.2,1.,abs(dir.z))+.01;
+ let scatter=atmosphere(mu,g,sun.z,p,frame.sky)*1.5;
+ return vec4f(filmic(mix(scatter,radiance*.35,tau)),1.);
 }

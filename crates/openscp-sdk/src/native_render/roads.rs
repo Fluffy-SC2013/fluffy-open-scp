@@ -308,7 +308,7 @@ impl CityPass {
     ) -> Result<(), &'static str> {
         let lots = self.upload_surfaces(
             true,
-            layer.normals.as_ref(),
+            Some(layer),
             None,
             false,
             device,
@@ -353,7 +353,7 @@ impl CityPass {
     fn upload_surfaces<'a>(
         &self,
         ground: bool,
-        normals: Option<&super::lot_albedo::SurfacePixels>,
+        lot: Option<&LotLayer>,
         decals: Option<&[super::decals::Decal]>,
         instanced: bool,
         device: &Device,
@@ -362,6 +362,11 @@ impl CityPass {
     ) -> Result<GpuRoads, &'static str> {
         let mut batches = batches.peekable();
         let detailed = ground && batches.peek().is_some_and(|(_, b, _)| b.material.is_some());
+        let tint = lot
+            .and_then(|l| l.tint.as_ref())
+            .filter(|_| detailed)
+            .map(|t| super::lot_material::upload(device, queue, Some(t), false));
+        let normals = lot.and_then(|l| l.normals.as_ref());
         let normals = detailed.then(|| super::lot_material::upload(device, queue, normals, true));
         let mut surfaces = std::collections::HashMap::new();
         let limits = device.limits();
@@ -509,7 +514,12 @@ impl CityPass {
                     super::lot_material::upload(device, queue, m.atlas.as_deref(), false)
                 });
                 let mut palette = m.data;
-                palette[9][3] = if self.lot_eco.is_some() { 1. } else { 0. };
+                if self.lot_eco.is_none() {
+                    palette[9][3] = 0.;
+                }
+                if tint.is_some() {
+                    palette[9][3] += 4.;
+                }
                 uniform = device.create_buffer_init(&util::BufferInitDescriptor {
                     label: Some("lot palette"),
                     contents: bytemuck::bytes_of(&palette),
@@ -527,6 +537,16 @@ impl CityPass {
                     BindGroupEntry {
                         binding: 6,
                         resource: BindingResource::Sampler(&tiling),
+                    },
+                    BindGroupEntry {
+                        binding: 10,
+                        resource: BindingResource::TextureView(tint.as_ref().unwrap_or(surface)),
+                    },
+                    BindGroupEntry {
+                        binding: 9,
+                        resource: BindingResource::TextureView(
+                            self.lot_faces.as_ref().unwrap_or(surface),
+                        ),
                     },
                     BindGroupEntry {
                         binding: 8,

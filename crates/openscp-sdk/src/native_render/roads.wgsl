@@ -44,6 +44,8 @@ struct Vertex {
 @group(0) @binding(6) var wrapping:sampler;
 @group(0) @binding(7) var<uniform> lot_data:array<vec4f,10>;
 @group(0) @binding(8) var lot_eco:texture_2d<f32>;
+@group(0) @binding(9) var ground:texture_2d_array<f32>;
+@group(0) @binding(10) var overlay_tint:texture_2d_array<f32>;
 @fragment fn lot(v:Vertex)->@location(0) vec4f{
  let mask=textureSample(atlas,filtering,v.uv);
  let scale=lot_data[9];
@@ -57,28 +59,45 @@ struct Vertex {
  let dt=normalize(cross(n,tangent));
  let ds=cross(dt,n);
  let base=textureSampleGrad(bases,wrapping,uv,i32(scale.z),dx,dy);
- var layer=vec4f(base.rgb,scale.z);
- let aa=clamp(fwidth(mask)*.5,vec4f(.002),vec4f(.5));
- for(var k=0;k<4;k++){
-   let border=lot_data[8][k];
-   let start=.5-border;
-   let end=.5+border;
-   let coverage=smoothstep(start-aa[k],start+aa[k],mask[k]);
-   let interior=select(1.,smoothstep(end-aa[k],end+aa[k],mask[k]),border>0.);
-   let ink=mix(lot_data[k+4],lot_data[k],interior);
-   let idx=select(lot_data[k+4].a,lot_data[k].a,interior>=.5);
-   layer=vec4f(mix(layer.rgb,ink.rgb,coverage),select(layer.a,idx,coverage>=.5));
+ // addOverlay and overlayGetAlphaAndIndex use UV derivatives. Borders
+ // precede fill, and higher mask channels have priority over lower ones.
+ let width=fwidth(v.uv);
+ let edge=1.5*max(width.x,width.y);
+ let lo=.5-lot_data[8];
+ let hi=.5+lot_data[8];
+ let fill=smoothstep(max(lo-edge,vec4f(.05)),min(lo+edge,vec4f(.95)),mask);
+ let border=1.-smoothstep(max(hi-edge,vec4f(.05)),min(hi+edge,vec4f(.95)),mask);
+ let overlay=saturate(dot(fill,vec4f(1.)));
+ var layer=vec4f(base.rgb*(1.-overlay),scale.z);
+ var remaining=1.;
+ for(var k=3;k>=0;k--){
+   let line=min(remaining,min(fill[k],border[k]));
+   remaining-=line;
+   let ink=min(remaining,fill[k]);
+   remaining-=ink;
+   layer=vec4f(layer.rgb+line*lot_data[k+4].rgb+ink*lot_data[k].rgb,layer.a);
  }
- // Lawn approximation for grass-like material colors only. The regional
- // ED map stores soil in R and ground water in B, like the terrain pass.
- let field=textureSampleLevel(lot_eco,wrapping,(v.world.xy+16384.)/32768.+.5/2048.,0.);
- let growth=sqrt(field.r*field.b);
- let lawn=scale.w*smoothstep(.008,.05,layer.g-max(layer.r,layer.b));
- let dry=mix(vec3f(.54,.71,.62),vec3f(1.),growth);
- let luma=dot(layer.rgb,vec3f(.213,.715,.072));
- let albedo=mix(layer.rgb,mix(vec3f(luma),layer.rgb,.13+.61*growth)*dry,lawn);
+ for(var k=0;k<4;k++){
+   if fill[k]>.5 {layer.a=select(lot_data[k].a,lot_data[k+4].a,border[k]>.5);}
+ }
+ let mode=scale.w%4.;
+ let tint=textureSampleGrad(overlay_tint,wrapping,uv,i32(layer.a),dx,dy);
+ if scale.w>=4. {layer=vec4f(layer.rgb*mix(1.,2.*tint.a,overlay),layer.a);}
  let bump=textureSampleGrad(patterns,wrapping,uv,i32(layer.a),dx,dy).xyz*2.-.9985;
  let mapped=normalize(mat3x3f(ds,dt,n)*bump);
+ var albedo=layer.rgb;
+ if mode>0. {
+   let p=v.world.xy+16384.;
+   let field=textureSampleLevel(lot_eco,wrapping,p/32768.+.5/2048.,0.);
+   let growth=select(sqrt(field.r*field.b)*pow(saturate(mapped.z),16.),0.,mode==3.);
+   let dry=textureSample(ground,wrapping,p/30.,0).rgb;
+   let grass=textureSample(ground,wrapping,p/30.,1).rgb;
+   let polluted=textureSample(ground,wrapping,p/30.,4).rgb;
+   let soil=mix(mix(dry,grass,growth),polluted,field.a);
+   let alpha=textureSampleGrad(patterns,wrapping,uv,i32(scale.z),dx,dy).a;
+   let coverage=saturate(overlay+select(0.,alpha,mode==1.));
+   albedo=mix(soil,layer.rgb,coverage);
+ }
  let sun=normalize(vec3f(-.96,-.24,.70));
  return vec4f(albedo*(.28+.72*max(0.,dot(mapped,sun))),1.);
 }

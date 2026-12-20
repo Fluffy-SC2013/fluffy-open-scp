@@ -11,17 +11,19 @@ fn perez(mu:f32,g:f32,t:f32)->vec3f{
 fn zenith_y(t:f32,s:f32)->f32{
  return (4.0453*t-4.971)*tan((4./9.-t/120.)*(3.14159265-2.*s))-.2155*t+2.4192;
 }
-fn atmosphere(mu:f32,g:f32,sunZ:f32,p:f32)->vec3f{
- let t=2.+10.*p;
+fn atmosphere(mu:f32,g:f32,sunZ:f32,p:f32,profile:vec4f)->vec3f{
+ let t=profile.x+10.*p;
  let s=acos(sunZ);
  let poly=vec4f(s*s*s,s*s,s,1.);
  let x=dot(poly,vec4f(.11693,-.21196,.06052,.25885)+t*(vec4f(-.02902,.06377,-.03202,.00394)+t*vec4f(.00165,-.00374,.00208,0.)));
  let y=dot(poly,vec4f(.15346,-.26756,.06669,.26688)+t*(vec4f(-.04214,.0897,-.04153,.00515)+t*vec4f(.00275,-.0061,.00316,0.)));
- // Preserve clear-day exposure and compress the luminance rise for LDR.
- let y_scale=pow(max(.01,zenith_y(t,s))/max(.01,zenith_y(2.,s)),.75);
- let xyY=vec3f(x,y,.225*y_scale)*perez(mu,g,t)/perez(1.,sunZ,t);
+ // 40200100:2C09938C daytime film profile, cSunSky::UpdatePerezConstants
+ // and SkyColorTableCompressedWithTuning evaluated analytically.
+ let Y=1000.*zenith_y(t,s)*.000032552085*profile.y;
+ let raw=vec3f(x,y,Y)*perez(mu,g,t)/perez(1.,sunZ,t);
+ let xyY=saturate(vec3f(mix(vec2f(.33333),raw.xy,profile.z),raw.z*profile.w));
  let xyz=xyY.z/max(.01,xyY.y)*vec3f(xyY.xy,1.-xyY.x-xyY.y);
  let rgb=max(vec3f(0.),vec3f(dot(xyz,vec3f(2.80298,-1.18735,-.437286)),
  dot(xyz,vec3f(-1.07909,1.97927,.0423073)),dot(xyz,vec3f(.0746015,-.248513,1.08196))));
- return 1.-exp(-rgb*mix(vec3f(1.45),vec3f(2.65,2.55,2.43),p));
+ return rgb;
 }

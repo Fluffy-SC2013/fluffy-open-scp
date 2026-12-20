@@ -42,7 +42,9 @@ pub struct CityPass {
     camera: Buffer,
     group: BindGroup,
     resident: delta::Resident,
+    profile: sunlight::FilmProfile,
     pollution: f32,
+    lot_faces: Option<TextureView>,
     lot_eco: Option<TextureView>,
     daylight: Option<daylight::Daylight>,
     colors: Option<embedded::Colors>,
@@ -104,7 +106,9 @@ impl CityPass {
         });
         let (pipeline, group) = Self::geometry_pipeline(device, &camera, format, "fs");
         Ok(Self {
+            profile: Default::default(),
             pollution: 0.,
+            lot_faces: None,
             lot_eco: None,
             daylight: None,
             colors: None,

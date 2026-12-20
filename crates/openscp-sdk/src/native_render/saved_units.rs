@@ -29,6 +29,7 @@ struct Unit {
 }
 #[derive(Default)]
 pub struct SavedBuildings {
+    pub(super) profile: super::sunlight::FilmProfile,
     pub(super) decals: HashMap<u64, DecalState>,
     pub(super) lights: HashMap<u64, [f32; 2]>,
     /// Normalized city air pollution, zero when unavailable.
@@ -76,7 +77,10 @@ impl SavedBuildings {
         })?;
         let src = Sources(packs);
         let mut cache = HashMap::new();
-        let mut out = Self::default();
+        let mut out = Self {
+            profile: super::sunlight::FilmProfile::read(packs),
+            ..Self::default()
+        };
         for i in view.batches.iter().flat_map(|b| &b.instances) {
             let Some(u) = units.get(&i.key) else {
                 return Err("snapshot unit identity mismatch".into());

@@ -232,6 +232,10 @@ impl CityPass {
                     u32::from(s.normal_map.is_some()),
                     u32::from(s.interiors.is_some()),
                     saved.air_pollution.to_bits(),
+                    saved.profile.sky[0].to_bits(),
+                    saved.profile.sky[1].to_bits(),
+                    saved.profile.sky[2].to_bits(),
+                    saved.profile.sky[3].to_bits(),
                 ];
                 let features = refined.then(|| {
                     device.create_buffer_init(&util::BufferInitDescriptor {
@@ -314,7 +318,9 @@ impl CityPass {
             }
             models.insert(slot, parts);
         }
+        self.profile = saved.profile;
         self.pollution = saved.air_pollution;
+        self.lot_faces = None;
         self.lot_eco = None;
         self.daylight = Some(Daylight {
             ground: (ground, group),

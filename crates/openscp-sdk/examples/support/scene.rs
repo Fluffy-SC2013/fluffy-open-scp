@@ -114,7 +114,13 @@ pub fn load_scene(
             city.header.environment,
             &packs,
         );
-        if let Some(t) = &day.terrain {
+        if let Some(t) = &mut day.terrain {
+            if day.refined {
+                eprintln!(
+                    "ground_pollution_cells={:?}",
+                    t.apply_ground_pollution(&save.inspect()?, &packs)
+                );
+            }
             println!(
                 "region={:08x} cubemap={:08x} eco={}",
                 t.region,

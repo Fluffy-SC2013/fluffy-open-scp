@@ -57,7 +57,7 @@ fn cube(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         return None;
     }
     let mut rgba = Vec::new();
-    for face in [0, 2, 4, 5] {
+    for face in [0, 2, 4, 5, 3] {
         for (size, r) in &offsets {
             t.width = *size;
             t.height = *size;
@@ -92,7 +92,7 @@ impl TerrainMaterial {
         if let Some((water, trees, soil)) = region_3d::assembled_ed(map, region) {
             eco.reserve(2048 * 2048 * 4);
             for ((s, t), w) in soil.into_iter().zip(trees).zip(water) {
-                eco.extend([s, t, w, 255]);
+                eco.extend([s, t, w, 0]);
             }
         }
         Some(Self {
@@ -103,6 +103,35 @@ impl TerrainMaterial {
             faces,
             eco,
         })
+    }
+    /// Overlay the centered city grid (16 m cells) on the regional ED.
+    /// The fourth channel is ground pollution, independent of the sky.
+    pub fn apply_ground_pollution(
+        &mut self,
+        snapshot: &crate::save::Snapshot<'_>,
+        packs: &[Package],
+    ) -> Option<usize> {
+        let id = ResourceId {
+            type_id: 0xb1b104,
+            group: 0x40e0c200,
+            instance: 0xf69df1c6,
+        };
+        let map = snapshot.maps.iter().find(|m| m.id == id.instance)?;
+        if !self.has_eco() || !matches!(map.side, 128 | 256 | 512) {
+            return None;
+        }
+        let props = PropertyFile::parse(&super::lots::Sources(packs).read(id)?).ok()?;
+        let cap = super::saved_units::number(&props, 0x07e0ae01)?;
+        if cap <= 0. {
+            return None;
+        }
+        Some(write_pollution(
+            &mut self.eco,
+            2048,
+            map.side,
+            map.values(),
+            cap,
+        ))
     }
     pub fn has_eco(&self) -> bool {
         self.eco.len() == 2048 * 2048 * 4
@@ -147,7 +176,7 @@ impl CityPass {
         };
         let faces = texture(
             mat.side,
-            4,
+            5,
             mat.levels,
             TextureFormat::Rgba8UnormSrgb,
             &mat.faces,
@@ -155,7 +184,7 @@ impl CityPass {
         let eco = if mat.has_eco() {
             texture(2048, 1, 1, TextureFormat::Rgba8Unorm, &mat.eco)
         } else {
-            texture(1, 1, 1, TextureFormat::Rgba8Unorm, &[0, 0, 0, 255])
+            texture(1, 1, 1, TextureFormat::Rgba8Unorm, &[0, 0, 0, 0])
         };
         let gain = match mat.cubemap {
             0x4071e8af => 1.45,
@@ -204,9 +233,37 @@ impl CityPass {
                 },
             ],
         });
+        self.lot_faces = Some(faces);
         self.lot_eco = mat.has_eco().then_some(eco);
         day.ground = (ground, group);
         self.view.get_mut().unwrap().bundle = None;
         Ok(())
     }
+}
+
+fn write_pollution(
+    eco: &mut [u8],
+    width: usize,
+    side: usize,
+    cells: impl Iterator<Item = i32>,
+    cap: f32,
+) -> usize {
+    let start = (width - side) / 2;
+    let mut count = 0;
+    for (i, value) in cells.enumerate() {
+        let k = (start + i / side) * width + start + i % side;
+        eco[4 * k + 3] = (255. * (value as f32 / cap).clamp(0., 1.)).round() as u8;
+        count += usize::from(value > 0);
+    }
+    count
+}
+#[test]
+fn pollution_is_centered_and_keeps_soil_forest_water() {
+    let mut eco = [1, 2, 3, 0].repeat(16);
+    assert_eq!(
+        write_pollution(&mut eco, 4, 2, [-1, 128, 256, 999].into_iter(), 256.),
+        3
+    );
+    assert_eq!(&eco[20..28], &[1, 2, 3, 0, 1, 2, 3, 128]);
+    assert_eq!(&eco[36..48], &[1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 0]);
 }

@@ -93,7 +93,7 @@ fn noise(p:vec2f)->f32{
  let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
  let up=abs(n.z);
  let flatness=pow(up,16.);
- let field=textureSampleLevel(eco,tiled,(p+16384.)/32768.+.5/2048.,0.).rgb;
+ let field=textureSampleLevel(eco,tiled,(p+16384.)/32768.+.5/2048.,0.);
  let growth=sqrt(max(0.,field.r*field.b));
  let z=v.world.z-settings.x;
  let beach=noise(p/30.)*2.75-.3875;
@@ -106,6 +106,11 @@ fn noise(p:vec2f)->f32{
  let rockX=textureSample(faces,tiled,(v.world.yz+16384.)/128.,2).rgb;
  let rockY=textureSample(faces,tiled,(v.world.xz+16384.)/128.,2).rgb;
  var surface=(base*w.z+rockX*w.x+rockY*w.y)*settings.y/max(dot(w,vec3f(1.)),.0001);
+ // The -Y face is pollution, not water. Sample both terrain scales.
+ let polluted=mix(textureSample(faces,tiled,(p+16384.)/30.,4).rgb,
+                  textureSample(faces,tiled,(p+16384.)/100.,4).rgb,
+                  saturate(1./(v.clip.w*4096.)));
+ surface=mix(surface,polluted*settings.y,field.a);
  let forest=field.g*smoothstep(.4,.72,noise(p/23.))*flatness*smoothstep(2.,8.,z);
  let desert=settings.y==1.45;
  surface=mix(surface,select(vec3f(.041,.107,.040),vec3f(.195,.112,.047),desert),forest*select(.6,.16,desert));

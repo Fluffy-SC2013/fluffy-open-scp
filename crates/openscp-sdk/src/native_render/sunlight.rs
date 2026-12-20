@@ -45,12 +45,88 @@ fn shadow_matrix(center: Vec3, span: f32) -> Matrix {
     m[15] = 1.;
     m
 }
+/// Daytime film settings. The EGB does not provide the renderer's
+/// elapsed weather phases, so sample each sine wave at its midpoint.
+#[derive(Clone, Copy)]
+pub(super) struct FilmProfile {
+    pub(super) sky: [f32; 4],
+    density: [f32; 2],
+    falloff: [f32; 2],
+    pollution_scale: [f32; 2],
+    exposure: f32,
+}
+impl Default for FilmProfile {
+    fn default() -> Self {
+        Self {
+            sky: [2.5, 0.9, 1.6, 0.8],
+            density: [0.075, 0.175],
+            falloff: [2.5, 1.75],
+            pollution_scale: [1., 1.5],
+            exposure: 2.5,
+        }
+    }
+}
+impl FilmProfile {
+    pub(super) fn read(packs: &[crate::package::Package]) -> Self {
+        let id = crate::ResourceId {
+            type_id: 0xb1b104,
+            group: 0x40200100,
+            instance: 0x2c09938c,
+        };
+        let Some(doc) = super::lots::Sources(packs)
+            .read(id)
+            .and_then(|b| crate::properties::PropertyFile::parse(&b).ok())
+        else {
+            return Self::default();
+        };
+        let d = Self::default();
+        let get = |hash, default| {
+            super::saved_units::number(&doc, hash)
+                .filter(|n| (0.0..=100.).contains(n))
+                .unwrap_or(default)
+        };
+        Self {
+            sky: [
+                get(0xc0f4a6d, d.sky[0]),
+                get(0xc1acb7b, d.sky[1]) * get(0xc1acb6e, 1.),
+                get(0xe8a9a7c, d.sky[2]),
+                get(0xe8a9a84, d.sky[3]),
+            ],
+            density: [get(0xec6ef00, d.density[0]), get(0xec6ef11, d.density[1])],
+            falloff: [get(0xec6ef33, d.falloff[0]), get(0xec6ef20, d.falloff[1])],
+            pollution_scale: [
+                get(0xee05b21, d.pollution_scale[0]),
+                get(0xee05b30, d.pollution_scale[1]),
+            ],
+            exposure: get(0xd673b20, d.exposure),
+        }
+    }
+    fn weather(self, p: f32, phase: [f32; 2]) -> [f32; 4] {
+        let lerp = |[a, b]: [f32; 2], f: f32| a + (b - a) * f;
+        let density =
+            lerp(self.density, 0.5 + 0.5 * phase[0].sin()) * lerp(self.pollution_scale, p);
+        [
+            density,
+            lerp(self.falloff, 0.5 + 0.5 * phase[1].sin()),
+            2.5,
+            0.001,
+        ]
+    }
+}
+#[test]
+fn weather_scales_only_the_ground_density() {
+    let profile = FilmProfile::default();
+    let clear = profile.weather(0., [0.; 2]);
+    assert_eq!(clear, [0.125, 2.125, 2.5, 0.001]);
+    assert_eq!(profile.weather(1., [0.; 2]), [0.1875, 2.125, 2.5, 0.001]);
+}
+
 pub struct Sunlight {
+    profile: FilmProfile,
     pass: FullscreenPass,
     uniforms: Buffer,
     matrices: [Matrix; 2],
     pollution: f32,
-    sea: f32,
 }
 impl Sunlight {
     /// Center the high-resolution cascade on the final camera position.
@@ -62,7 +138,7 @@ impl Sunlight {
         input: &TextureView,
         depth: &TextureView,
         last: &Matrix,
-        sea: f32,
+        _sea: f32,
     ) -> Self {
         let center = frame(last)[3];
         let matrices = [shadow_matrix(center, 640.), shadow_matrix(center, 6000.)];
@@ -129,7 +205,7 @@ impl Sunlight {
         let pipeline = fullscreen(device, &shader, city.format, "sun and atmosphere");
         let uniforms = device.create_buffer(&BufferDescriptor {
             label: Some("daylight frame"),
-            size: 208,
+            size: 240,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -173,7 +249,7 @@ impl Sunlight {
             pass: FullscreenPass { pipeline, group },
             uniforms,
             matrices,
-            sea,
+            profile: city.profile,
             pollution: city.pollution,
         }
     }
@@ -186,13 +262,15 @@ impl Sunlight {
         near: f32,
         far: f32,
     ) {
-        let mut data = [0f32; 52];
+        let mut data = [0f32; 60];
         for (i, axis) in frame(camera).into_iter().enumerate() {
             data[i * 4..i * 4 + 3].copy_from_slice(&axis);
         }
         data[16..32].copy_from_slice(&self.matrices[0]);
         data[32..48].copy_from_slice(&self.matrices[1]);
-        data[48..52].copy_from_slice(&[1. / near, 1. / far, self.sea, self.pollution]);
+        data[48..52].copy_from_slice(&[1. / near, 1. / far, self.profile.exposure, self.pollution]);
+        data[52..56].copy_from_slice(&self.profile.sky);
+        data[56..60].copy_from_slice(&self.profile.weather(self.pollution, [0.; 2]));
         queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&data));
         self.pass.encode(encoder, output)
     }
