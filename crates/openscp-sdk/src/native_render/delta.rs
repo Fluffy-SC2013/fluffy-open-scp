@@ -400,6 +400,7 @@ impl CityPass {
         self.resident = next;
         self.roads = None;
         self.lots = None;
+        self.decals = None;
         self.props = None;
         self.colors = None;
         self.daylight = None;

@@ -443,6 +443,25 @@ cargo run --locked --features city --example city_draw -- CITY.egb MAP.package O
   文件保留在本机。浏览器按系统语言选择简体中文或英文，支持拖动、缩放、俯视和斜视。
   使用首行配色和近似光照。单位记录数不等于建筑数。
 
+### 建筑精细预览（native-render）
+
+在 city_gpu 中用 `--refined` 替换 `--daylight`。沿用相同的相机、道路与静态城市快照。
+
+```sh
+cargo run --locked -p openscp-sdk --features native-render --example city_gpu -- --roads --refined --dolly shot.json dx12 CITY.egb MAP.package SimCityData frames --fxaa
+```
+
+宿主通过 `restoration::facade::inspection_with_interiors` 分别指定颜色、法线和房间贴图预算，
+将得到的场景和 Atlas 传给 `CityPass::upload` 与 `set_daylight`。当 Atlas 包含法线或房间顶点数据时，
+使用精细着色器。法线贴图按切线空间解码，窗洞按视线投影到房间图集，加入解析天空反射和高光。
+预览按有电处理，未读取每栋建筑的供电状态。颜色数据使用首个调色板变体。
+`normal_surfaces` 和 `room_surfaces` 只统计成功绑定的表面，是否能看见内景还取决于窗洞遮罩。
+
+用 `LotLayer::read_refined` 加载后调用 `set_lots`，会绘制建筑和地面的投影贴花以及独立面片。
+投影随静态几何生成。更换模型或位置后需重新加载。日志中 `missing_decals` 表示资源缺失，
+`empty_projections` 表示未生成投影几何。招牌和涂鸦使用四色遮罩，特殊破洞和霓虹暂按静态纹理显示。
+当前未实现动态霓虹、破洞专用视差和地块地面法线。
+
 ### 地形与建筑日间着色（native-render）
 
 `restoration::facade::inspection` 生成配对的 Overview 和 Atlas。宿主上传 Overview 后，调用
@@ -461,7 +480,7 @@ Lot 使用快照位置，整场 update 后重新读取并绑定地块和地形�
 
 日间建筑沿用 city_draw.html 的 building4 槽 0、1、4
 和首个调色板变体，支持底层、覆盖层和透明裁切。未解析表面保留几何，拾取按原几何进行。
-建筑尚无贴图多级过滤、法线贴图或假内景。模型批次可能拆分为多个绘制区间，原批次数不等于 GPU 绘制次数。
+普通日间模式不启用建筑多级过滤、法线贴图或假内景。模型批次可能拆分为多个绘制区间，原批次数不等于 GPU 绘制次数。
 
 相机或实例姿态改变无需重新上传材质。调用 CityPass::update 更换场景后须重新绑定对应的 Atlas。
 日间着色与道路分别启用，默认关闭。下例复用下节的镜头格式，示例分配 384 MiB 的解码贴图预算。

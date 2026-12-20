@@ -13,6 +13,10 @@ pub struct LotLayer {
     pub(super) batches: Vec<Batch>,
     pub(super) props: Vec<(Batch, Vec<Mat4>)>,
     pub prop_count: usize,
+    pub(super) decals: Vec<super::decals::Decal>,
+    pub decal_count: usize,
+    pub missing_decals: usize,
+    pub empty_projections: usize,
     pub placed: usize,
     pub missing_masks: usize,
     pub missing_atlases: usize,
@@ -27,7 +31,7 @@ impl Sources<'_> {
         }
         p.read(e).ok()
     }
-    fn raster(&self, id: ResourceId) -> Option<Vec<u8>> {
+    pub(super) fn raster(&self, id: ResourceId) -> Option<Vec<u8>> {
         let (p, e) = self.0.iter().find_map(|p| {
             Some((
                 p,
@@ -75,7 +79,7 @@ impl Sources<'_> {
         out.claimed_count = out.values.len() as u32;
         Some(LotEditorDocument::from_property_file(out))
     }
-    fn surface(&self, id: ResourceId) -> Option<SurfacePixels> {
+    pub(super) fn surface(&self, id: ResourceId) -> Option<SurfacePixels> {
         let data = self.read(id)?;
         let f = Rw4File::parse(&data).ok()?;
         let tex = f
@@ -94,7 +98,7 @@ impl Sources<'_> {
         })
     }
 }
-fn transform(doc: &LotEditorDocument, m: &Mat4) -> Mat4 {
+pub(super) fn transform(doc: &LotEditorDocument, m: &Mat4) -> Mat4 {
     let Some(t) = doc
         .placement
         .as_ref()
@@ -108,7 +112,7 @@ fn transform(doc: &LotEditorDocument, m: &Mat4) -> Mat4 {
     ];
     rw4::mat4_mul(m, &rw4::mat4_inverse(&p))
 }
-fn append(b: &mut Batch, m: &Mat4, [w, h]: [f32; 2], [cx, cy]: [f32; 2]) {
+pub(super) fn append(b: &mut Batch, m: &Mat4, [w, h]: [f32; 2], [cx, cy]: [f32; 2]) {
     let base = b.vertices.len() as u32;
     for [u, v] in [[0., 0.], [1., 0.], [1., 1.], [0., 1.]] {
         let x = cx + (u - 0.5) * w;
@@ -121,22 +125,32 @@ fn append(b: &mut Batch, m: &Mat4, [w, h]: [f32; 2], [cx, cy]: [f32; 2]) {
 }
 impl LotLayer {
     /// Bake one default-mode albedo per distinct lot, then reuse for every placement.
-    pub fn read(
+    pub fn read(view: &Overview, packs: &[Package], bytes: usize) -> Result<Self, &'static str> {
+        Self::load(view, packs, bytes, false)
+    }
+    /// Include lot decal dictionaries and geometry projected onto the restored receivers.
+    pub fn read_refined(
+        view: &Overview,
+        packs: &[Package],
+        bytes: usize,
+    ) -> Result<Self, &'static str> {
+        Self::load(view, packs, bytes, true)
+    }
+    fn load(
         view: &Overview,
         packs: &[Package],
         mut bytes: usize,
+        refined: bool,
     ) -> Result<Self, &'static str> {
         let src = Sources(packs);
+        let mut decals = refined.then(|| super::decals::Dictionary::new(src));
         let mut out = Self::default();
         let mut props = super::lot_props::Props::new(src);
         let mut surfaces = HashMap::new();
         let mut groups = HashMap::<ResourceId, Vec<_>>::new();
         for b in &view.batches {
             for i in &b.instances {
-                groups
-                    .entry(i.binding.root)
-                    .or_default()
-                    .push((i, b.local.center));
+                groups.entry(i.binding.root).or_default().push((i, b));
             }
         }
         let mut groups: Vec<_> = groups.into_iter().collect();
@@ -153,7 +167,27 @@ impl LotLayer {
             };
             let world = instances.iter().map(|(i, _)| i.matrix).collect::<Vec<_>>();
             props.add(&doc.properties, &world, &mut bytes)?;
-            let Some(key) = &doc.lot_mask else { continue };
+            let mut project = |ground: bool, budget: &mut usize| -> Result<(), &'static str> {
+                if let Some(dict) = decals.as_mut() {
+                    let mut by_mesh = std::collections::BTreeMap::new();
+                    for &(i, b) in &instances {
+                        let id = b.model;
+                        by_mesh
+                            .entry((id.group, id.instance))
+                            .or_insert_with(|| (b, vec![]))
+                            .1
+                            .push(i.matrix);
+                    }
+                    for (b, matrices) in by_mesh.values() {
+                        dict.project(&doc, b, matrices, ground, budget)?;
+                    }
+                }
+                Ok(())
+            };
+            let Some(key) = &doc.lot_mask else {
+                project(false, &mut bytes)?;
+                continue;
+            };
             let mask = ResourceId {
                 type_id: 0x2f4e681c,
                 group: key.group,
@@ -166,6 +200,7 @@ impl LotLayer {
                     r.is_raw_rgba() && r.width.min(r.height) > 0 && r.width.max(r.height) <= 4096
                 })
             else {
+                project(false, &mut bytes)?;
                 out.missing_masks += instances.len();
                 continue;
             };
@@ -205,7 +240,9 @@ impl LotLayer {
                 pixels,
                 ..Default::default()
             };
-            for (i, c) in instances {
+            project(true, &mut bytes)?;
+            for (i, model) in instances {
+                let c = model.local.center;
                 append(
                     &mut b,
                     &transform(&doc, &i.matrix),
@@ -224,6 +261,17 @@ impl LotLayer {
                 out.prop_count += matrices.len();
                 out.props.push((b, matrices));
             }
+        }
+        if let Some(dict) = decals {
+            out.decal_count = dict.placed;
+            out.missing_decals = dict.missing;
+            out.empty_projections = dict.missed;
+            out.decals = dict
+                .batches
+                .into_values()
+                .flatten()
+                .filter(|d| !d.mesh.indices.is_empty())
+                .collect();
         }
         Ok(out)
     }

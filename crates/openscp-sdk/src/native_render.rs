@@ -8,13 +8,15 @@ mod biome;
 pub use biome::TerrainMaterial;
 mod daylight;
 pub use daylight::terrain_sea_level;
+mod decal_projection;
+mod decals;
 mod embedded;
-mod roads;
 mod lot_albedo;
 mod lot_props;
 mod lots;
-pub use lots::LotLayer;
+mod roads;
 pub use embedded::EmbeddedColors;
+pub use lots::LotLayer;
 pub use roads::RoadLayer;
 mod delta;
 mod terrain;
@@ -36,6 +38,7 @@ pub struct CityPass {
     resident: delta::Resident,
     daylight: Option<daylight::Daylight>,
     colors: Option<embedded::Colors>,
+    decals: Option<roads::GpuRoads>,
     props: Option<roads::GpuRoads>,
     lots: Option<roads::GpuRoads>,
     roads: Option<roads::GpuRoads>,
@@ -95,6 +98,7 @@ impl CityPass {
         Ok(Self {
             daylight: None,
             colors: None,
+            decals: None,
             props: None,
             lots: None,
             roads: None,
@@ -129,12 +133,13 @@ impl CityPass {
     }
     fn make_pipeline(device: &Device, format: TextureFormat, fragment: &str) -> RenderPipeline {
         let shader = device.create_shader_module(match fragment {
+            "refined" => include_wgsl!("native_render/refined.wgsl"),
             "region" | "terrain" | "facade" => include_wgsl!("native_render/daylight.wgsl"),
             _ => include_wgsl!("city.wgsl"),
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("OpenSCP geometry"),layout:None,
- vertex:VertexState{module:&shader,entry_point:Some(match fragment {"diffuse"=>"vs_uv","facade"=>"building","terrain"|"region"=>"ground",_=>"vs"}),compilation_options:Default::default(),
+ vertex:VertexState{module:&shader,entry_point:Some(match fragment {"diffuse"=>"vs_uv","facade"|"refined"=>"building","terrain"|"region"=>"ground",_=>"vs"}),compilation_options:Default::default(),
  buffers:&[
  VertexBufferLayout{array_stride:12,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3]},
  VertexBufferLayout{array_stride:64,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4]}

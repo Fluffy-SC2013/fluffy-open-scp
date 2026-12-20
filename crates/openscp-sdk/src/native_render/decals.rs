@@ -1,0 +1,216 @@
+//! OpenSCP package_service::{collect_decal_atlases, resolve_decal_textures}.
+use super::{
+    decal_projection::{Projector, append},
+    lots::{Sources, transform},
+    roads::Batch,
+};
+use crate::{
+    ResourceId,
+    properties::{
+        self, DecalDictionary, DecalEntry, LotEditorDocument, Value,
+        lot_unit::{LotUnit, assemble_units},
+    },
+    restoration,
+    rw4::{Mat4, RasterImage},
+};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub(super) struct Decal {
+    pub mesh: Batch,
+    pub params: [[f32; 4]; 5],
+}
+pub(super) struct Dictionary<'a> {
+    src: Sources<'a>,
+    entries: HashMap<u32, (DecalEntry, u32)>,
+    pub batches: BTreeMap<u32, Option<Decal>>,
+    pub placed: usize,
+    pub missing: usize,
+    pub missed: usize,
+}
+impl<'a> Dictionary<'a> {
+    pub fn new(src: Sources<'a>) -> Self {
+        let mut seen = HashSet::new();
+        let mut dicts = vec![];
+        for p in src.0 {
+            for e in p.entries() {
+                if e.id.type_id != 0xb1b104
+                    || !properties::is_decal_dictionary_group(e.id.group)
+                    || !seen.insert(e.id)
+                {
+                    continue;
+                }
+                if let Some(d) = src
+                    .read(e.id)
+                    .and_then(|data| DecalDictionary::parse(&data).ok())
+                {
+                    dicts.push(d);
+                }
+            }
+        }
+        let area = |d: &DecalDictionary| d.texture_size.map(|[w, h]| w * h).unwrap_or(0.);
+        dicts.sort_by(|a, b| area(b).total_cmp(&area(a)));
+        let mut entries = HashMap::new();
+        for d in dicts {
+            let material = d.material.map_or(0, |k| k.instance);
+            for entry in d.entries {
+                if let Some(id) = entry.id {
+                    entries.entry(id.instance).or_insert((entry, material));
+                }
+            }
+        }
+        Self {
+            src,
+            entries,
+            batches: BTreeMap::new(),
+            placed: 0,
+            missing: 0,
+            missed: 0,
+        }
+    }
+    pub fn project(
+        &mut self,
+        doc: &LotEditorDocument,
+        model: &restoration::Batch,
+        world: &[Mat4],
+        ground: bool,
+        budget: &mut usize,
+    ) -> Result<(), &'static str> {
+        if !model.indices.len().is_multiple_of(3)
+            || model
+                .indices
+                .iter()
+                .any(|&i| i as usize >= model.vertices.len())
+        {
+            return Err("invalid decal receiver indices");
+        }
+        let mut receivers = vec![];
+        if ground && let Some(size) = doc.lot_size {
+            let mut b = Batch::default();
+            let id = [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+            ];
+            let c = model.local.center;
+            super::lots::append(
+                &mut b,
+                &transform(doc, &id),
+                size,
+                doc.lot_offset.unwrap_or([c[0], c[1]]),
+            );
+            for tri in b.indices.as_chunks::<3>().0 {
+                receivers.push(tri.map(|i| {
+                    let [x, y, z, ..] = b.vertices[i as usize];
+                    [x, y, z]
+                }));
+            }
+        }
+        for unit in assemble_units(&doc.properties).units {
+            let LotUnit::Decal {
+                index,
+                category,
+                transform: Some(t),
+                scale: Some(s),
+                depth,
+                ..
+            } = unit
+            else {
+                continue;
+            };
+            let Some(Value::Key(key)) = doc
+                .properties
+                .get(0xd109050 + category as u32)
+                .and_then(|p| p.array()?.get(index))
+            else {
+                continue;
+            };
+            let id = key.instance;
+            let Some((entry, kind)) = self.entries.get(&id) else {
+                self.missing += world.len();
+                continue;
+            };
+            if let std::collections::btree_map::Entry::Vacant(e) = self.batches.entry(id) {
+                let decal = decode(self.src, entry, *kind);
+                if let Some(d) = &decal {
+                    *budget = budget
+                        .checked_sub(d.mesh.pixels.len())
+                        .ok_or("decal image budget")?;
+                }
+                e.insert(decal);
+            }
+            let Some(Some(d)) = self.batches.get_mut(&id) else {
+                self.missing += world.len();
+                continue;
+            };
+            let Some(projector) = Projector::new(t.matrix, s, depth, entry.aspect_ratio) else {
+                self.missed += world.len();
+                continue;
+            };
+            let mut vertices = vec![];
+            if *kind == 0x73684efc {
+                projector.plane(&mut vertices);
+            } else {
+                for tri in model.indices.as_chunks::<3>().0 {
+                    projector.triangle(
+                        tri.map(|i| model.vertices[i as usize]),
+                        *kind == 0x4491de3a,
+                        &mut vertices,
+                    );
+                }
+                for &tri in &receivers {
+                    projector.triangle(tri, *kind == 0x4491de3a, &mut vertices);
+                }
+            }
+            if vertices.is_empty() {
+                self.missed += world.len();
+                continue;
+            }
+            *budget = vertices
+                .len()
+                .checked_mul(world.len())
+                .and_then(|n| n.checked_mul(24))
+                .and_then(|n| budget.checked_sub(n))
+                .ok_or("decal geometry budget")?;
+            for m in world {
+                append(&mut d.mesh, &vertices, m);
+            }
+            self.placed += world.len();
+        }
+        Ok(())
+    }
+}
+fn decode(src: Sources, entry: &DecalEntry, kind: u32) -> Option<Decal> {
+    let key = entry.raster?;
+    let id = ResourceId {
+        type_id: 0x2f4e681c,
+        group: key.group,
+        instance: key.instance,
+    };
+    let (size, pixels) = if let Some(data) = src.raster(id) {
+        let r = RasterImage::parse(&data).ok()?;
+        if r.width.max(r.height) > 4096 || r.width.min(r.height) == 0 {
+            return None;
+        }
+        ([r.width, r.height], r.decode_top_mip_rgba().ok()?)
+    } else {
+        let t = src.surface(ResourceId {
+            type_id: 0x2f4e681b,
+            ..id
+        })?;
+        ([t.width, t.height], t.rgba)
+    };
+    let mut params = [[0.; 4]; 5];
+    for (i, c) in entry.colors.iter().enumerate() {
+        if let Some(color) = c {
+            params[i] = color.map(|v| v * 2.);
+            params[4][0] = 1.;
+        }
+    }
+    params[4][1] = if kind == 0xe5390a98 { 1. } else { 0. };
+    Some(Decal {
+        mesh: Batch {
+            size,
+            pixels,
+            ..Default::default()
+        },
+        params,
+    })
+}

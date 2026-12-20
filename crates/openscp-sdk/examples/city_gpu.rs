@@ -32,9 +32,11 @@ fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
     let roads = scene::road_option(&mut args);
-    let mut daylight = args.first().is_some_and(|a| a == "--daylight").then(|| {
+    let refined = args.first().is_some_and(|a| a == "--refined");
+    let mut daylight = (refined || args.first().is_some_and(|a| a == "--daylight")).then(|| {
         args.remove(0);
         scene::Daylight {
+            refined,
             atlas: Default::default(),
             sea: 0.,
             terrain: None,
@@ -78,7 +80,7 @@ fn main() -> Result<()> {
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] [--roads] [--daylight] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa]"
+            "city_gpu [--extra-package FILE] [--roads] [--daylight | --refined] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa]"
                 .into(),
         );
     };

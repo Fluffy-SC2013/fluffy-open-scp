@@ -10,12 +10,49 @@ pub(super) struct Daylight {
     models: HashMap<usize, Vec<Part>>,
 }
 
+// Four-channel linear data (tint, normal and shader masks). Preserve all
+// channels independently, including the window opacity in alpha.
+fn linear_mips(data: &[u8], mut w: usize, mut h: usize) -> (u32, Vec<u8>) {
+    let mut levels = 1;
+    let mut pixels = data.to_vec();
+    let mut start = 0;
+    while w > 1 || h > 1 {
+        let next = pixels.len();
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        for y in 0..nh {
+            for x in 0..nw {
+                let a = start + (y * 2 * w + x * 2) * 4;
+                let b = a + if w > 1 { 4 } else { 0 };
+                let row = if h > 1 { 4 * w } else { 0 };
+                for c in 0..4 {
+                    let sum = u16::from(pixels[a + c])
+                        + u16::from(pixels[b + c])
+                        + u16::from(pixels[a + row + c])
+                        + u16::from(pixels[b + row + c]);
+                    pixels.push(((sum + 2) / 4) as u8);
+                }
+            }
+        }
+        start = next;
+        (w, h) = (nw, nh);
+        levels += 1;
+    }
+    (levels, pixels)
+}
+#[test]
+fn mips_preserve_independent_opacity() {
+    let (n, data) = linear_mips(&[0, 10, 12, 255, 20, 10, 8, 0], 1, 2);
+    assert_eq!(n, 2);
+    assert_eq!(&data[8..], &[10, 10, 10, 128]);
+}
+
 fn image(
     device: &Device,
     queue: &Queue,
     atlas: &Atlas,
     index: usize,
     srgb: bool,
+    refined: bool,
 ) -> Result<TextureView, &'static str> {
     let tex = atlas.textures.get(index).ok_or("missing facade image")?;
     let Pixels::Rgba(data) = &tex.pixels else {
@@ -25,6 +62,7 @@ fn image(
     if w == 0 || h == 0 || w.max(h) > 4096 || data.len() != w * h * 4 {
         return Err("invalid facade image");
     }
+    let chain = (refined && !srgb).then(|| linear_mips(data, w, h));
     let texture = device.create_texture_with_data(
         queue,
         &TextureDescriptor {
@@ -34,7 +72,7 @@ fn image(
                 height: h as u32,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count: chain.as_ref().map_or(1, |v| v.0),
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: if srgb {
@@ -46,7 +84,7 @@ fn image(
             view_formats: &[],
         },
         util::TextureDataOrder::LayerMajor,
-        data,
+        chain.as_ref().map_or(data, |v| &v.1),
     );
     Ok(texture.create_view(&Default::default()))
 }
@@ -85,11 +123,24 @@ impl CityPass {
                 },
             ],
         });
-        let facade = Self::make_pipeline(device, self.format, "facade");
+        let refined = atlas
+            .models
+            .values()
+            .any(|m| !m.frames.is_empty() || !m.seeds.is_empty());
+        let facade = Self::make_pipeline(
+            device,
+            self.format,
+            if refined { "refined" } else { "facade" },
+        );
         let layout = facade.get_bind_group_layout(0);
         let sampler = device.create_sampler(&SamplerDescriptor {
             min_filter: FilterMode::Linear,
             mag_filter: FilterMode::Linear,
+            mipmap_filter: if refined {
+                MipmapFilterMode::Linear
+            } else {
+                MipmapFilterMode::Nearest
+            },
             ..Default::default()
         });
         let storage = |contents: &[u8]| {
@@ -108,7 +159,18 @@ impl CityPass {
                 continue;
             }
             let slot = self.resident.color_slot(id, model.attributes.len())?;
-            let attr = storage(bytemuck::cast_slice(&model.attributes));
+            let attr = if model.frames.is_empty() && model.seeds.is_empty() {
+                storage(bytemuck::cast_slice(&model.attributes))
+            } else {
+                let mut rows = Vec::with_capacity(model.attributes.len());
+                for (i, &[u, v, s, t, c]) in model.attributes.iter().enumerate() {
+                    let [[nx, ny, nz], [tx, ty, tz]] =
+                        model.frames.get(i).copied().unwrap_or_default();
+                    let seed = f32::from(model.seeds.get(i).copied().unwrap_or(0)) / 255.;
+                    rows.push([u, v, s, t, c, nx, ny, nz, tx, ty, tz, seed]);
+                }
+                storage(bytemuck::cast_slice(&rows))
+            };
             let mut parts = vec![];
             let mut offset = 0;
             for s in &model.surfaces {
@@ -138,40 +200,92 @@ impl CityPass {
                     }
                     e.insert(storage(bytemuck::cast_slice(data)));
                 }
-                for key in [(tint, false), (palette, true)] {
+                if s.normal_map.is_some() && model.frames.len() != model.attributes.len()
+                    || s.interiors.is_some() && model.seeds.len() != model.attributes.len()
+                {
+                    return Err("incomplete facade vertex attributes");
+                }
+                // Unused bindings alias resident images. Flags gate all optional reads.
+                let normal = s.normal_map.unwrap_or(tint);
+                let [mask, room] = s.interiors.unwrap_or([tint, palette]);
+                let flags = [
+                    if model.frames.is_empty() && model.seeds.is_empty() {
+                        5u32
+                    } else {
+                        12
+                    },
+                    u32::from(s.normal_map.is_some()),
+                    u32::from(s.interiors.is_some()),
+                    0,
+                ];
+                let features = refined.then(|| {
+                    device.create_buffer_init(&util::BufferInitDescriptor {
+                        label: Some("facade channels"),
+                        contents: bytemuck::bytes_of(&flags),
+                        usage: BufferUsages::UNIFORM,
+                    })
+                });
+                for key in [
+                    (tint, false),
+                    (palette, true),
+                    (normal, false),
+                    (mask, false),
+                    (room, true),
+                ] {
                     if let std::collections::hash_map::Entry::Vacant(e) = images.entry(key) {
-                        e.insert(image(device, queue, atlas, key.0, key.1)?);
+                        e.insert(image(device, queue, atlas, key.0, key.1, refined)?);
                     }
+                }
+                let mut entries = vec![
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: self.camera.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: attr.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: controls[&params].as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: BindingResource::TextureView(&images[&(tint, false)]),
+                    },
+                    BindGroupEntry {
+                        binding: 4,
+                        resource: BindingResource::TextureView(&images[&(palette, true)]),
+                    },
+                    BindGroupEntry {
+                        binding: 5,
+                        resource: BindingResource::Sampler(&sampler),
+                    },
+                ];
+                if let Some(features) = &features {
+                    entries.extend([
+                        BindGroupEntry {
+                            binding: 11,
+                            resource: BindingResource::TextureView(&images[&(normal, false)]),
+                        },
+                        BindGroupEntry {
+                            binding: 12,
+                            resource: BindingResource::TextureView(&images[&(mask, false)]),
+                        },
+                        BindGroupEntry {
+                            binding: 13,
+                            resource: BindingResource::TextureView(&images[&(room, true)]),
+                        },
+                        BindGroupEntry {
+                            binding: 14,
+                            resource: features.as_entire_binding(),
+                        },
+                    ]);
                 }
                 let binding = device.create_bind_group(&BindGroupDescriptor {
                     label: Some("building4 surface"),
                     layout: &layout,
-                    entries: &[
-                        BindGroupEntry {
-                            binding: 0,
-                            resource: self.camera.as_entire_binding(),
-                        },
-                        BindGroupEntry {
-                            binding: 1,
-                            resource: attr.as_entire_binding(),
-                        },
-                        BindGroupEntry {
-                            binding: 2,
-                            resource: controls[&params].as_entire_binding(),
-                        },
-                        BindGroupEntry {
-                            binding: 3,
-                            resource: BindingResource::TextureView(&images[&(tint, false)]),
-                        },
-                        BindGroupEntry {
-                            binding: 4,
-                            resource: BindingResource::TextureView(&images[&(palette, true)]),
-                        },
-                        BindGroupEntry {
-                            binding: 5,
-                            resource: BindingResource::Sampler(&sampler),
-                        },
-                    ],
+                    entries: &entries,
                 });
                 count += 1;
                 parts.push((range, Some(binding)));

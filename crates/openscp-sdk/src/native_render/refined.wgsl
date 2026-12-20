@@ -1,0 +1,170 @@
+// Daytime building4 color path from tests/consumer/examples/city_draw.html.
+// Separate bindings keep the original position stream and pick IDs intact.
+@group(0) @binding(0) var<uniform> camera:mat4x4f;
+@group(0) @binding(1) var<storage,read> attributes:array<f32>;
+@group(0) @binding(2) var<storage,read> params:array<vec4f>;
+@group(0) @binding(3) var tint:texture_2d<f32>;
+@group(0) @binding(4) var palette:texture_2d<f32>;
+@group(0) @binding(5) var linear_filter:sampler;
+@group(0) @binding(6) var<uniform> sea:f32;
+
+@group(0) @binding(11) var normals:texture_2d<f32>;
+@group(0) @binding(12) var windows:texture_2d<f32>;
+@group(0) @binding(13) var rooms:texture_2d<f32>;
+@group(0) @binding(14) var<uniform> features:vec4u;
+struct Vertex {
+ @builtin(position) clip:vec4f,
+ @location(0) world:vec3f,
+ @location(1) uv:vec4f,
+ @location(2) column:f32,
+ @location(3) normal:vec3f,
+ @location(4) tangent:vec3f,
+ @location(5) origin_seed:vec4f,
+ @location(6) projected:vec4f,
+}
+@vertex fn building(@location(0) p:vec3f,@location(1) x:vec4f,@location(2) y:vec4f,
+ @location(3) z:vec4f,@location(4) t:vec4f,@builtin(vertex_index) i:u32)->Vertex{
+ let world=mat4x4f(x,y,z,t)*vec4f(p,1.);
+ let k=i*features.x;
+ var n=vec3f(0.);
+ var tan=vec3f(0.);
+ var seed=0.;
+ if features.x==12u {
+   let basis=mat3x3f(x.xyz,y.xyz,z.xyz);
+   n=basis*vec3f(attributes[k+5u],attributes[k+6u],attributes[k+7u]);
+   tan=basis*vec3f(attributes[k+8u],attributes[k+9u],attributes[k+10u]);
+   seed=attributes[k+11u];
+ }
+ return Vertex(camera*world,world.xyz,vec4f(attributes[k],attributes[k+1u],
+  attributes[k+2u],attributes[k+3u]),attributes[k+4u],n,tan,vec4f(t.xyz,seed),camera*world);
+}
+fn light(n:vec3f)->f32{
+ return .38+.62*max(0.,dot(n,normalize(vec3f(-.5,.4,.7))));
+}
+fn tile(tex:texture_2d<f32>,uv:vec2f,r:vec4f,dx:vec2f,dy:vec2f)->vec4f{
+ let a=r.zw;
+ let b=a+r.xy;
+ let inset=.5*min(abs(r.xy),1./vec2f(textureDimensions(tex)));
+ let at=clamp(a+uv*r.xy,min(a,b)+inset,max(a,b)-inset);
+ return textureSampleGrad(tex,linear_filter,at,dx*r.xy,dy*r.xy);
+}
+fn pigment(u:f32,value:vec4f,row:f32)->vec4f{
+ let at=fract(vec2f(u,row)+(value.rg+.5)/vec2f(512.,16.));
+ let size=textureDimensions(palette);
+ return textureLoad(palette,vec2i(clamp(at*vec2f(size),vec2f(0.),vec2f(size)-1.)),0);
+}
+// refinedRender.ts scFastNoise, scInteriorMap and per-window selection.
+fn room_noise(seed:vec3f)->f32{
+ let scale=vec3f(78.233,12.9898,43758.5453);
+ let q=seed*scale+.819*scale;
+ return fract(q.z*fract(q.x*fract(q.y)));
+}
+fn interior(grid:vec2f,scale:vec2f,origin:vec2f,eye:vec3f,model:vec4f)->vec4f{
+ var seed=round(model.w*255.)/255.;
+ if seed<.5 {seed=room_noise(vec3f(floor(model.xy*2.)+floor(model.zz*2.),seed));}
+ let pick=room_noise(vec3f(floor(grid),seed))*4.;
+ let column=floor(pick)*4.+floor(fract(pick)*4.);
+ var ray=eye*scale.xyx;
+ ray.z=max(abs(ray.z)*.5,1e-6);
+ let pos=vec3f(1.-2.*fract(grid),0.);
+ let d=(1.-sign(ray)*pos)/max(abs(ray),vec3f(1e-8));
+ let hit=pos+ray*min(d.x,min(d.y,d.z));
+ let inset=min(vec2f(.5),.5/(vec2f(textureDimensions(rooms))*origin.x));
+ let tc=clamp(.5-.5*hit.xy*mix(.9,.5,hit.z),inset,1.-inset);
+ let uv=fract((tc+vec2f(column,0.))*origin.x+vec2f(0.,origin.y));
+ return textureSampleLevel(rooms,linear_filter,uv,0.);
+}
+// Intersection of the two screen-coordinate planes gives the world view
+// ray for either perspective or orthographic projections.
+fn view_ray(clip:vec4f,n:vec3f)->vec3f{
+ let r=transpose(camera);
+ let xy=clip.xy/clip.w;
+ let dir=normalize(cross(r[0].xyz-xy.x*r[3].xyz,r[1].xyz-xy.y*r[3].xyz));
+ return select(-dir,dir,dot(dir,n)>0.);
+}
+@fragment fn refined(v:Vertex)->@location(0) vec4f{
+ let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
+ let dx=dpdx(v.world);
+ let dy=dpdy(v.world);
+ let a=dpdx(v.uv.xy);
+ let b=dpdy(v.uv.xy);
+ let tx=dpdx(v.uv.zw);
+ let ty=dpdy(v.uv.zw);
+ let det=a.x*b.y-a.y*b.x;
+ let stride=arrayLength(&params)/4u;
+ let c=min(u32(floor(v.column+.5)),stride-1u);
+ let pal=params[c];
+ let wall=tile(tint,fract(v.uv.xy),params[c+stride],a,b);
+ if wall.a<.5 {discard;}
+ let top=params[c+2u*stride];
+ let pad=params[c+3u*stride].xy;
+ let local=fract(v.uv.zw)*(1.+pad)-.5*pad;
+ var overlay=vec4f(0.);
+ if all(abs(top.xy)>vec2f(1e-6)) && all(abs(local-.5)<=vec2f(.5)){
+   overlay=tile(tint,local,top,tx,ty);
+ }
+ let pigment_color=mix(pigment(pal.x,wall,0.),pigment(pal.y,overlay,0.),overlay.a);
+ let intensity=mix(wall.b,overlay.b,overlay.a)*2.;
+ let albedo=pigment_color.rgb*intensity;
+ var color=albedo;
+ var glow=vec3f(0.);
+ var normal=n;
+ let base=params[c+stride];
+ let uv=fract(v.uv.xy);
+ var u=vec3f(1.,0.,0.);
+ var w=vec3f(0.,1.,0.);
+ if abs(det)>1e-10 {
+   u=normalize((dx*b.y-dy*a.y)/det);
+   w=normalize((dy*a.x-dx*b.x)/det);
+ }
+ if features.y!=0u {
+   var value=tile(normals,uv,base,a,b);
+   if overlay.a>.001 {value=mix(value,tile(normals,local,top,tx,ty),overlay.a);}
+   color*=value.a;
+   let bump=(value.xyz*2.-.9985)*vec3f(1.5,1.5,1.);
+   var basis=mat3x3f(u,w,n);
+   let bitangent=cross(v.normal,v.tangent);
+   if dot(bitangent,bitangent)>1e-8 {
+     let z=normalize(v.normal);
+     let y=normalize(bitangent);
+     basis=mat3x3f(cross(y,z),y,z)*select(-1.,1.,dot(z,n)>=0.);
+   }
+   let mapped=basis*bump;
+   if dot(mapped,mapped)>1e-8 {normal=normalize(mapped);}
+ }
+ let inv=params[c+3u*stride].zw;
+ var shine=vec3f(0.);
+ if features.z!=0u {
+   var sm=tile(windows,uv,base,a,b);
+   if overlay.a>.001 {sm=mix(sm,tile(windows,local,top,tx,ty),overlay.a);}
+   let opacity=sm.a;
+   let view=view_ray(v.projected,n);
+   // refinedRender.ts building4DeferredPS and analytic environment reflection.
+   let surface=mix(pigment(pal.x,wall,.875),pigment(pal.y,overlay,.875),overlay.a);
+   let strength=2.*select(sm.b,sm.g,opacity>=.5);
+   let spec_a=pigment_color.a*intensity;
+   let exponent=spec_a*spec_a*spec_a*2048.+1.;
+   let gloss=clamp(spec_a*strength,0.,1.);
+   let sun=normalize(vec3f(-.5,.4,.7));
+   let sun_color=vec3f(1.,.95,.85);
+   let half_dir=normalize(sun-view);
+   let spec=pow(clamp(dot(normal,half_dir),0.,1.),exponent)*(exponent+2.)/8.;
+   let schlick=mix(surface.a*intensity,1.,exp2(-8.65617*clamp(dot(sun,half_dir),0.,1.)));
+   shine=spec*schlick*strength*max(dot(sun,normal),0.)*sun_color;
+   var bent=view;
+   bent.z+=2.*max(-bent.z,0.)*(1.-clamp(normal.z,0.,1.));
+   let dir=normalize(mix(normal,reflect(normalize(bent),normal),gloss*.75));
+   let sky=mix(vec3f(.62,.66,.72),vec3f(.3,.42,.55),pow(max(dir.z,0.),.45))
+        +sun_color*(.3*pow(max(dot(dir,sun),0.),8.));
+   let env=mix(vec3f(.13,.12,.11),sky,smoothstep(-.15,.05,dir.z));
+   shine+=env*(surface.g*intensity*.3*strength);
+   if opacity<.999 && pal.z>0. && all(abs(inv)>vec2f(1e-6)) {
+     let eye=vec3f(dot(view,u),dot(view,w),dot(view,n));
+     let room=interior(v.uv.xy*base.xy*inv,inv,pal.zw,eye,v.origin_seed);
+     color=mix(room.rgb,color,opacity);
+     glow=room.rgb*(room.a*16.*(1.-opacity));
+     glow=min(glow,2.-1./max(glow,vec3f(1.)));
+   }
+ }
+ return vec4f(color*light(normal)+glow+shine,1.);
+}

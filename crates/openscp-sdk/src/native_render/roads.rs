@@ -270,6 +270,7 @@ impl CityPass {
     ) -> Result<(), &'static str> {
         self.roads = Some(
             self.upload_surfaces(
+                None,
                 false,
                 device,
                 queue,
@@ -291,16 +292,29 @@ impl CityPass {
         layer: &LotLayer,
     ) -> Result<(), &'static str> {
         let lots = self.upload_surfaces(
+            None,
             false,
             device,
             queue,
             layer.batches.iter().map(|b| (true, b, None)),
         )?;
+        let decals = if layer.decals.is_empty() {
+            None
+        } else {
+            Some(self.upload_surfaces(
+                Some(&layer.decals),
+                false,
+                device,
+                queue,
+                layer.decals.iter().map(|d| (true, &d.mesh, None)),
+            )?)
+        };
         self.props = if layer.props.is_empty() {
             None
         } else {
             Some(
                 self.upload_surfaces(
+                    None,
                     true,
                     device,
                     queue,
@@ -311,11 +325,13 @@ impl CityPass {
                 )?,
             )
         };
+        self.decals = decals;
         self.lots = Some(lots);
         Ok(())
     }
     fn upload_surfaces<'a>(
         &self,
+        decals: Option<&[super::decals::Decal]>,
         instanced: bool,
         device: &Device,
         queue: &Queue,
@@ -349,9 +365,13 @@ impl CityPass {
             },
             fragment: Some(FragmentState {
                 module: &module,
-                entry_point: Some("fs"),
+                entry_point: Some(if decals.is_some() { "decal" } else { "fs" }),
                 compilation_options: Default::default(),
-                targets: &[Some(self.format.into())],
+                targets: &[Some(ColorTargetState {
+                    format: self.format,
+                    write_mask: ColorWrites::ALL,
+                    blend: decals.map(|_| BlendState::ALPHA_BLENDING),
+                })],
             }),
             primitive: Default::default(),
             multisample: Default::default(),
@@ -361,7 +381,7 @@ impl CityPass {
                 depth_compare: Some(CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: DepthBiasState {
-                    constant: -1,
+                    constant: if decals.is_some() { -3 } else { -1 },
                     slope_scale: -1.,
                     clamp: 0.,
                 },
@@ -376,7 +396,8 @@ impl CityPass {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
-        for (model, b, matrices) in batches {
+        for (index, (model, b, matrices)) in batches.enumerate() {
+            let params = decals.map(|v| v[index].params);
             let [width, height] = b.size;
             if width.max(height) > limits.max_texture_dimension_2d {
                 return Err("road texture exceeds device limit");
@@ -393,7 +414,11 @@ impl CityPass {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: TextureDimension::D2,
-                    format: TextureFormat::Rgba8UnormSrgb,
+                    format: if params.is_some_and(|p| p[4][0] != 0.) {
+                        TextureFormat::Rgba8Unorm
+                    } else {
+                        TextureFormat::Rgba8UnormSrgb
+                    },
                     usage: TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                 },
@@ -401,23 +426,37 @@ impl CityPass {
                 &b.pixels,
             );
             let view = texture.create_view(&Default::default());
+            let mut entries = vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: self.camera.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(&view),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::Sampler(&sampler),
+                },
+            ];
+            let layers = params.map(|data| {
+                device.create_buffer_init(&util::BufferInitDescriptor {
+                    label: Some("decal layers"),
+                    contents: bytemuck::bytes_of(&data),
+                    usage: BufferUsages::UNIFORM,
+                })
+            });
+            if let Some(buffer) = &layers {
+                entries.push(BindGroupEntry {
+                    binding: 3,
+                    resource: buffer.as_entire_binding(),
+                });
+            }
             let group = device.create_bind_group(&BindGroupDescriptor {
                 label: None,
                 layout: &pipeline.get_bind_group_layout(0),
-                entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: self.camera.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: BindingResource::TextureView(&view),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: BindingResource::Sampler(&sampler),
-                    },
-                ],
+                entries: &entries,
             });
             let upload = |contents: &[u8], usage| {
                 if contents.len() as u64 > limits.max_buffer_size {
@@ -454,6 +493,7 @@ impl CityPass {
             .iter()
             .chain(self.roads.iter())
             .chain(self.props.iter())
+            .chain(self.decals.iter())
         {
             pass.set_pipeline(&r.pipeline);
             for d in &r.draws {

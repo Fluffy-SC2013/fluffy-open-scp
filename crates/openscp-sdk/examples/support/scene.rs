@@ -58,6 +58,7 @@ pub fn load_layers(
     load_scene(egb, map, data, extras, roads, None)
 }
 pub struct Daylight {
+    pub refined: bool,
     pub atlas: restoration::facade::Atlas,
     pub sea: f32,
     pub terrain: Option<openscp_sdk::native_render::TerrainMaterial>,
@@ -87,8 +88,26 @@ pub fn load_scene(
                 eprintln!("no unambiguous regional water level, using default");
                 region_map::WATER_LEVEL_WORLD_Z
             });
-        let (v, atlas) =
-            restoration::facade::inspection(&city, &map, &packs, 2_000_000, 384 << 20)?;
+        let (v, atlas) = if day.refined {
+            let scene = restoration::facade::inspection_with_interiors(
+                &city,
+                &map,
+                &packs,
+                2_000_000,
+                384 << 20,
+                256 << 20,
+                256 << 20,
+            )?;
+            let surfaces = || scene.1.models.values().flat_map(|m| &m.surfaces);
+            println!(
+                "normal_surfaces={} room_surfaces={}",
+                surfaces().filter(|s| s.normal_map.is_some()).count(),
+                surfaces().filter(|s| s.interiors.is_some()).count()
+            );
+            scene
+        } else {
+            restoration::facade::inspection(&city, &map, &packs, 2_000_000, 384 << 20)?
+        };
         day.terrain = openscp_sdk::native_render::TerrainMaterial::read(
             &map,
             city.header.environment,
@@ -104,7 +123,16 @@ pub fn load_scene(
         } else {
             eprintln!("terrain textures unavailable");
         }
-        day.lots = openscp_sdk::native_render::LotLayer::read(&v, &packs, 384 << 20)?;
+        use openscp_sdk::native_render::LotLayer;
+        day.lots = if day.refined {
+            LotLayer::read_refined(&v, &packs, 512 << 20)?
+        } else {
+            LotLayer::read(&v, &packs, 384 << 20)?
+        };
+        println!(
+            "decals={} missing_decals={} empty_projections={}",
+            day.lots.decal_count, day.lots.missing_decals, day.lots.empty_projections
+        );
         println!(
             "props={} lots={} missing_masks={} missing_atlases={}",
             day.lots.prop_count, day.lots.placed, day.lots.missing_masks, day.lots.missing_atlases

@@ -22,3 +22,18 @@ struct Vertex {
  let world=mat4x4f(x,y,z,t)*vec4f(p,1.);
  return Vertex(camera*world,uv,world.xyz,.5);
 }
+
+// OpenSCP sign.frag.glsl: sample raw channel weights before thresholding.
+@group(0) @binding(3) var<uniform> layers:array<vec4f,5>;
+@fragment fn decal(v:Vertex)->@location(0) vec4f {
+ let m=textureSample(atlas,filtering,v.uv);
+ var color=m;
+ if layers[4].x>0. {
+   color=vec4f(0.);
+   for(var i=0;i<4;i++){
+     if m[i]>=.5 {color=vec4f(layers[i].rgb,select(1.,m[i],layers[4].y>0.));}
+   }
+ }
+ if color.a<.01 {discard;}
+ return color;
+}
