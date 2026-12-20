@@ -172,7 +172,7 @@ test('product pages link from home, switch language and fit mobile', async ({ pa
 
 test('Blender layer and current progress are localized', async ({ page }) => {
   await page.goto('/')
-  await expect(page.locator('.stack-label')).toHaveCount(5)
+  await expect(page.locator('.stack-label')).toHaveCount(6)
   await page.getByRole('button', { name: /Blender 资产开发插件/ }).click()
   await expect(page.locator('.stack-detail')).toContainText('指定使用')
   await expect(page.locator('.progress-grid')).toContainText('已完成游戏测试')
@@ -208,5 +208,21 @@ test('Quick Start changes language and loads all four guides on mobile', async (
     await expect(shots.first()).toHaveAttribute('src', prefix ? /\/en\.webp$/ : /\/zhcn\.webp$/)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     if (!prefix) await page.getByRole('link', { name: 'Switch to English' }).click()
+  }
+})
+
+test('ecosystem navigation follows the active project and links to the localized guide', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const [locale, width] of [['', 1440], ['en/', 390]] as const) {
+    await page.setViewportSize({ width, height: 850 })
+    await page.goto('/' + locale)
+    const navigation = page.locator('.showcase-grid nav')
+    const filters = navigation.locator('[href="#filter"]')
+    await filters.click()
+    await expect(filters).toHaveAttribute('aria-current', 'location')
+    await expect(page.locator('#filter')).toBeInViewport()
+    await page.locator('#filter .showcase-copy a').click()
+    await expect(page).toHaveURL('/' + locale + 'guide/quick-start#filter')
+    await expect(page.locator('h2#filter')).toBeInViewport()
   }
 })

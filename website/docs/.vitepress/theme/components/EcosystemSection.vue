@@ -1,15 +1,85 @@
 <script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { withBase } from 'vitepress'
+import { ArrowUpRight, Box, Building2, Map, Route, SlidersHorizontal, Sunrise } from 'lucide-vue-next'
 import { useLocale } from '../composables/useLocale'
+import { colors } from '../composables/stack'
+
 const { english, link } = useLocale()
+const current = ref(0)
+const container = ref<HTMLElement>()
+const projects = computed(() => {
+  const lang = english.value ? 'en' : 'zhcn'
+  return [
+    { id: 'openscp', icon: Box, name: 'OpenSCP', path: 'about', image: 'openscp/mod-studio/' + lang,
+      title: english.value ? 'One workspace for your mods.' : '在一个工作台里开发模组。',
+      text: english.value ? 'Organize your projects, inspect game resources and follow each build from the first edit to the final package.' : '按项目管理素材和配置，查看游戏资源，追踪从第一次编辑到生成安装包的每次构建。' },
+    { id: 'building', icon: Building2, name: english.value ? 'Buildings' : '建筑', image: 'openscp/mod-studio/mod-develop-tab/' + lang,
+      title: english.value ? 'Give a model a job in the city.' : '让建筑在城市里运转。',
+      text: english.value ? 'Lay out the lot, light the facade and set jobs and shifts for the people working inside.' : '为建筑铺设地面、布置灯光与贴花，再配置岗位、班次和服务。' },
+    { id: 'filter', icon: SlidersHorizontal, name: english.value ? 'Filters' : '滤镜', image: 'quick-start/filter-' + lang,
+      title: english.value ? 'Find the right light.' : '调出城市的色彩。',
+      text: english.value ? 'Choose a base filter and compare exposure, contrast and color temperature against the original scene.' : '选取原版滤镜，调整曝光、对比度和色温，拖动分隔线与原图对比。' },
+    { id: 'road', icon: Route, name: english.value ? 'Roads' : '道路', image: 'quick-start/road-' + lang,
+      title: english.value ? 'Design a street, lane by lane.' : '从一条车道开始设计街道。',
+      text: english.value ? 'Arrange lanes, sidewalks and trees in cross section. Preview the result before setting its cost and menu entry.' : '在横断面上排列车道、人行道与行道树，预览路面，再设置建造成本和菜单入口。' },
+    { id: 'map', icon: Map, name: english.value ? 'Maps' : '地图', image: 'quick-start/map-' + lang,
+      title: english.value ? 'Shape a new region.' : '从地形塑造一片新区域。',
+      text: english.value ? 'Import a heightmap, place city boundaries and trace highways across the landscape.' : '导入高度图，划定城市边界，沿地形铺设连接城市的高速公路。' },
+    { id: 'dawn', icon: Sunrise, name: 'Dawn', path: 'dawn', image: 'dawn/dashboard/' + lang,
+      title: english.value ? 'Return to your city.' : '回到你的城市。',
+      text: english.value ? 'Manage game instances, saves and mods. Keep a separate playset for each way you play.' : '管理游戏实例、存档与模组，为不同玩法保存各自的播放集。' }
+  ]
+})
+
+let cleanup = () => {}
+onMounted(() => {
+  const rows = Array.from(container.value!.querySelectorAll('article'))
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) current.value = rows.indexOf(entry.target as HTMLElement)
+    }
+  }, { rootMargin: '-40% 0px -50% 0px' })
+  rows.forEach(row => observer.observe(row))
+  cleanup = () => observer.disconnect()
+})
+onUnmounted(() => cleanup())
 </script>
+
 <template>
-<section id="ecosystem" class="ecosystem-section wrap section">
-  <div class="section-heading"><div><p class="eyebrow">OPENSCP +</p><h2>{{ english ? 'One ecosystem. More possibilities.' : '一整个生态，更多种可能。' }}</h2></div><p class="section-description">{{ english ? 'Tools for creators. Freedom for players. Open foundations for everyone.' : '为创作者提供工具，为玩家打开选择，为社区共建基础。' }}</p></div>
-  <div class="platform-grid">
-    <article class="platform-project"><div class="project-heading"><img :src="withBase('/images/logo.webp')" alt="" width="48" height="48"><h3>OpenSCP</h3><span class="mono">{{ english ? 'FOR DEVELOPERS' : '面向开发者' }}</span></div><p>{{ english ? 'A professional, full-stack asset development platform. Explore resources, author assets and build for SimCity (2013).' : '专业全栈资产开发平台。从资源解析、模型与材质，到资产创作与构建，探索城市引擎的每一层。' }}</p><a class="text-link" :href="link('about')">{{ english ? 'Explore OpenSCP' : '探索 OpenSCP' }} ↗</a><img class="project-screen" :src="withBase(`/images/openscp/mod-studio/mod-develop-tab/${english ? 'en' : 'zhcn'}.webp`)" :alt="english ? 'OpenSCP building scene and component workspace' : 'OpenSCP 建筑场景与组件工作区'"></article>
-    <article class="platform-project"><div class="project-heading"><img :src="withBase('/images/dawn-logo.webp')" alt="" width="48" height="48"><h3>Dawn</h3><span class="mono">{{ english ? 'FOR PLAYERS' : '面向玩家' }}</span></div><p>{{ english ? 'A third-party launcher for personal users. Bring your game, mods and saves into one place, and make room for your next city.' : '面向个人用户的第三方启动器。将游戏、模组与存档连接在一起，让每一次走进城市都更从容。' }}</p><a class="text-link" :href="link('dawn')">{{ english ? 'Explore Dawn' : '探索 Dawn' }} ↗</a><img class="project-screen" :src="withBase(`/images/dawn/dashboard/${english ? 'en' : 'zhcn'}.webp`)" :alt="english ? 'Dawn launcher dashboard' : 'Dawn 启动器总览'"></article>
-  </div>
-  <div class="foundation-grid"><article><span class="mono">RUST / NODE SDK</span><h3>{{ english ? 'Build on open foundations.' : '在开放基础上继续构建。' }}</h3><p>{{ english ? 'Rust infrastructure for game resources and formats. Planned: an npm SDK sharing our rendering pipeline work.' : '用 Rust 构筑游戏资源与格式的基础设施。规划中的 npm SDK，将开放我们对游戏渲染管线的积累。' }}</p></article><article><span class="mono">SCMOD</span><h3>{{ english ? 'A shared language for mods.' : '让模组拥有共同语言。' }}</h3><p>{{ english ? 'Planned: unified .package and .egb management, dependency detection and compatibility checks.' : '规划中：统一管理 .package 与 .egb，提供依赖检测、兼容性检测，让模组与存档有序协作。' }}</p></article><article><span class="mono">COMMUNITY +</span><h3>{{ english ? 'Created together, in the open.' : '与社区一起，持续生长。' }}</h3><p>{{ english ? 'Simoder, OpenSC5 and community projects extend what is possible. OpenSCP plugin support is planned.' : 'Simoder、OpenSC5 系列与社区项目一起拓展可能。OpenSCP 也计划支持插件扩展，让更多创意接入工具链。' }}</p></article></div>
-</section>
+  <section id="ecosystem" class="showcase">
+    <div class="wrap">
+      <div class="showcase-heading">
+        <p class="eyebrow">OPENSCP +</p>
+        <h2>{{ english ? 'The ecosystem' : '项目生态' }}</h2>
+        <p>{{ english ? 'Create with OpenSCP. Manage your game and mods with Dawn.' : '用 OpenSCP 创作，用 Dawn 管理游戏和模组。' }}</p>
+      </div>
+      <div ref="container" class="showcase-grid">
+        <nav :aria-label="english ? 'Projects and mod types' : '项目和模组类型'">
+          <a v-for="(project, i) in projects" :key="project.id" :href="'#' + project.id"
+            :aria-current="current === i ? 'location' : undefined" :style="{ '--tone': colors[i] }">
+            <component :is="project.icon" :size="22"/>{{ project.name }}
+          </a>
+        </nav>
+        <div class="showcase-rows">
+          <article v-for="(project, i) in projects" :id="project.id" :key="project.id"
+            :class="{ viewing: current === i }" :style="{ '--tone': colors[i], '--next': colors[(i + 1) % projects.length] }">
+            <div class="showcase-copy">
+              <span class="mono">{{ project.name }}</span>
+              <h3>{{ project.title }}</h3>
+              <p>{{ project.text }}</p>
+              <a :href="link(project.path || 'guide/quick-start#' + project.id)">
+                {{ english ? 'Explore ' : '探索 ' }}{{ project.name }} <ArrowUpRight :size="16"/>
+              </a>
+            </div>
+            <div class="showcase-art">
+              <a :href="withBase('/images/' + project.image + '.webp')" target="_blank" rel="noopener">
+                <img :src="withBase('/images/' + project.image + '.webp')" :alt="project.name + (english ? ' · Full size' : ' · 查看原图')" loading="lazy">
+              </a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
 </template>
