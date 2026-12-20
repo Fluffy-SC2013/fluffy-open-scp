@@ -178,6 +178,12 @@ impl Window {
         Ok(())
     }
     pub fn poll(&self, controls: &mut Controls) -> io::Result<Option<[u32; 2]>> {
+        self.poll_with(|msg, w, l| controls.handle(msg, w, l))
+    }
+    pub fn poll_with(
+        &self,
+        mut handle: impl FnMut(u32, usize, isize),
+    ) -> io::Result<Option<[u32; 2]>> {
         // SAFETY: all buffers are local and this is the owning GUI thread.
         unsafe {
             let mut msg = MSG::default();
@@ -186,7 +192,7 @@ impl Window {
                     return Ok(None);
                 }
                 if msg.hwnd == self.0 {
-                    controls.handle(msg.message, msg.wParam, msg.lParam);
+                    handle(msg.message, msg.wParam, msg.lParam);
                 }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);

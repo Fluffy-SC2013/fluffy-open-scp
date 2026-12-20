@@ -1,0 +1,371 @@
+//! Interactive inspection of a static snapshot. GPU resources survive window resizes.
+use super::{scene, window::Window};
+use openscp_sdk::native_render::{
+    CityPass, PerspectiveCamera as Camera, Sunlight, light_target, presentation::Fxaa, wgpu::*,
+};
+use std::{
+    ffi::OsString,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Key = (u32, [f32; 3], [f32; 3], f32, f32);
+const SIZE: [u32; 2] = [1920, 1080];
+
+struct Flight {
+    poses: [Camera; 3],
+    camera: Camera,
+    held: [bool; 256],
+    drag: Option<[i32; 2]>,
+    quit: bool,
+}
+impl Flight {
+    fn new(a: Camera, b: Camera) -> Option<Self> {
+        let poses = [a, a.dolly_to(b, 0.58)?, b];
+        Some(Self {
+            camera: poses[1],
+            poses,
+            held: [false; 256],
+            drag: None,
+            quit: false,
+        })
+    }
+    fn axes(&self) -> ([f32; 3], [f32; 3]) {
+        let [x, y, z] = std::array::from_fn(|i| self.camera.target[i] - self.camera.eye[i]);
+        let h = x.hypot(y);
+        let len = h.hypot(z);
+        ([x / len, y / len, z / len], [y / h, -x / h, 0.])
+    }
+    fn translate(&mut self, f: f32, r: f32, u: f32) {
+        let (forward, right) = self.axes();
+        for i in 0..3 {
+            let shift = forward[i] * f + right[i] * r + if i == 2 { u } else { 0. };
+            self.camera.eye[i] += shift;
+            self.camera.target[i] += shift;
+        }
+    }
+    fn speed(&self) -> f32 {
+        if self.held[17] {
+            4.
+        } else if self.held[16] {
+            250.
+        } else {
+            32.
+        }
+    }
+    fn step(&mut self, dt: f32) {
+        let axis =
+            |a: u8, b: u8| (self.held[a as usize] as i32 - self.held[b as usize] as i32) as f32;
+        let (f, r, u) = (axis(b'W', b'S'), axis(b'D', b'A'), axis(b'E', b'Q'));
+        let d = dt.min(0.1) * self.speed() / f.hypot(r).hypot(u).max(1.);
+        self.translate(f * d, r * d, u * d);
+    }
+    fn release(&mut self) {
+        self.held.fill(false);
+        self.drag = None;
+    }
+    fn handle(&mut self, msg: u32, w: usize, l: isize) {
+        let xy = [l as i16 as i32, (l >> 16) as i16 as i32];
+        match msg {
+            WM_KEYDOWN if w < 256 => {
+                self.held[w] = true;
+                match w {
+                    27 => self.quit = true,
+                    49..=51 => self.camera = self.poses[w - 49],
+                    36 | 82 => self.camera = self.poses[1],
+                    _ => {}
+                }
+            }
+            WM_KEYUP if w < 256 => self.held[w] = false,
+            WM_KILLFOCUS => self.release(),
+            WM_RBUTTONDOWN => self.drag = Some(xy),
+            WM_RBUTTONUP => self.drag = None,
+            WM_MOUSEMOVE if w & 2 != 0 => {
+                if let Some(prev) = self.drag.replace(xy) {
+                    let ([x, y, z], _) = self.axes();
+                    let yaw = y.atan2(x) - (xy[0] - prev[0]) as f32 * 0.004;
+                    let pitch = (z.atan2(x.hypot(y)) - (xy[1] - prev[1]) as f32 * 0.004)
+                        .clamp(-1.553, 1.553);
+                    let (s, c) = pitch.sin_cos();
+                    let dir = [yaw.cos() * c, yaw.sin() * c, s];
+                    self.camera.target =
+                        std::array::from_fn(|i| self.camera.eye[i] + dir[i] * 100.);
+                }
+            }
+            WM_MOUSEMOVE => self.drag = None,
+            WM_MOUSEWHEEL => {
+                self.translate((w >> 16) as i16 as f32 / 120. * self.speed() * 0.2, 0., 0.)
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
+    let [shot, api, egb, map, data] = args else {
+        return Err(
+            "city_present --inspect DOLLY.json dx12|vulkan CITY.egb MAP.package SimCityData".into(),
+        );
+    };
+    let keys: Vec<Key> = serde_json::from_reader(std::fs::File::open(shot)?)?;
+    let pose = |k: &Key| Camera {
+        eye: k.1,
+        target: k.2,
+        vertical_fov_degrees: k.3,
+        roll_degrees: k.4,
+    };
+    let mut flight = Flight::new(
+        pose(keys.first().ok_or("empty shot")?),
+        pose(keys.last().unwrap()),
+    )
+    .ok_or("invalid camera")?;
+    let mut desc = InstanceDescriptor::new_without_display_handle();
+    desc.backends = match api.to_str() {
+        Some("dx12") => Backends::DX12,
+        Some("vulkan") => Backends::VULKAN,
+        _ => return Err("unknown API".into()),
+    };
+    let mut day = scene::Daylight {
+        refined: true,
+        atlas: Default::default(),
+        terrain: None,
+        sea: 0.,
+        saved: Default::default(),
+        lots: Default::default(),
+    };
+    let (view, env, tick, layer) = scene::load_scene(egb, map, data, extras, true, Some(&mut day))?;
+    let win = Window::new(None)?;
+    let gpu = Instance::new(desc);
+    let mut surface = win.surface(&gpu)?;
+    let adapter = pollster::block_on(gpu.request_adapter(&RequestAdapterOptions {
+        power_preference: PowerPreference::HighPerformance,
+        compatible_surface: Some(&surface),
+        ..Default::default()
+    }))?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))?;
+    let mut config = surface
+        .get_default_config(&adapter, 1, 1)
+        .ok_or("unsupported surface")?;
+    config.format = surface
+        .get_capabilities(&adapter)
+        .formats
+        .into_iter()
+        .find(TextureFormat::is_srgb)
+        .ok_or("sRGB unavailable")?;
+    config.present_mode = PresentMode::Fifo;
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let target = |format| {
+        device
+            .create_texture(&TextureDescriptor {
+                label: None,
+                size: Extent3d {
+                    width: SIZE[0],
+                    height: SIZE[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+    };
+    let depth = target(TextureFormat::Depth32Float);
+    let color = target(format);
+    let output = target(format);
+    let light = light_target(&device, SIZE[0], SIZE[1]);
+    let mut city = CityPass::upload_depth(&device, format, &view, true)?;
+    if let Some(layer) = &layer {
+        city.set_roads(&device, &queue, &layer.0)?;
+        city.set_embedded_colors(&device, &queue, &layer.1)?;
+    }
+    city.set_lit_daylight(
+        &device,
+        &queue,
+        &day.atlas,
+        day.sea,
+        &day.saved,
+        Some(&light),
+    )?;
+    if let Some(t) = &day.terrain {
+        city.set_terrain_material(&device, &queue, t, day.sea)?;
+    }
+    city.set_lots(&device, &queue, &day.lots)?;
+    let anchor = flight.poses[2]
+        .reversed_matrix(16. / 9., 1., 50000.)
+        .ok_or("invalid anchor")?;
+    let sun = Sunlight::bake_scene(
+        &device,
+        &queue,
+        &city,
+        &color,
+        &depth,
+        &anchor,
+        Some(&light),
+        Some((&view, &day.saved, SIZE)),
+    );
+    drop((view, layer, day));
+    let aa = Fxaa::new(&device, &output, config.format);
+    let draw = |enc: &mut CommandEncoder| {
+        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+            label: Some("inspection city"),
+            color_attachments: &[Some(attachment(&color, Color::BLACK))],
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: &depth,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(0.),
+                    store: StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        city.draw(&mut pass);
+    };
+    win.show();
+    let mut last = Instant::now();
+    let mut previous = None;
+    let mut configured = None;
+    let mut startup = true;
+    while let Some([w, h]) = win.poll_with(|msg, w, l| flight.handle(msg, w, l))? {
+        if flight.quit {
+            break;
+        }
+        let now = Instant::now();
+        let dt = (now - last).as_secs_f32();
+        last = now;
+        // SAFETY: compare the foreground handle only with our owned window.
+        if unsafe { GetForegroundWindow() } != win.handle() {
+            flight.release();
+        }
+        if w == 0 || h == 0 {
+            flight.release();
+            configured = None;
+            std::thread::sleep(Duration::from_millis(80));
+            continue;
+        }
+        flight.step(dt);
+        if configured != Some([w, h]) {
+            config.width = w;
+            config.height = h;
+            surface.configure(&device, &config);
+            configured = Some([w, h]);
+            previous = None;
+        }
+        let m = flight
+            .camera
+            .reversed_matrix(w as f32 / h as f32, 1., 50000.)
+            .ok_or("invalid view")?;
+        if previous == Some(m) {
+            std::thread::sleep(Duration::from_millis(12));
+            continue;
+        }
+        use CurrentSurfaceTexture as Image;
+        let image = match surface.get_current_texture() {
+            Image::Success(t) => t,
+            Image::Suboptimal(t) => {
+                configured = None;
+                t
+            }
+            Image::Lost => {
+                surface = win.surface(&gpu)?;
+                configured = None;
+                continue;
+            }
+            Image::Outdated => {
+                configured = None;
+                continue;
+            }
+            Image::Timeout | Image::Occluded => {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            Image::Validation => return Err("surface validation".into()),
+        };
+        city.set_camera(&queue, &m);
+        let mut enc = device.create_command_encoder(&Default::default());
+        drop(enc.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[Some(attachment(
+                &light,
+                Color {
+                    a: -1.,
+                    ..Color::TRANSPARENT
+                },
+            ))],
+            ..Default::default()
+        }));
+        draw(&mut enc);
+        sun.gather(&queue, &mut enc, &light, &m, 1., 50000.);
+        draw(&mut enc);
+        sun.encode(&queue, &mut enc, &output, &m, 1., 50000.);
+        aa.encode(&mut enc, &image.texture.create_view(&Default::default()));
+        queue.submit([enc.finish()]);
+        image.present();
+        previous = Some(m);
+        if startup {
+            eprintln!("inspection_ready env={env:08X} tick={tick}");
+            startup = false;
+        }
+    }
+    Ok(())
+}
+fn attachment(view: &TextureView, clear: Color) -> RenderPassColorAttachment<'_> {
+    RenderPassColorAttachment {
+        view,
+        resolve_target: None,
+        depth_slice: None,
+        ops: Operations {
+            load: LoadOp::Clear(clear),
+            store: StoreOp::Store,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn flight() -> Flight {
+        let a = Camera {
+            eye: [0., -100., 100.],
+            target: [0.; 3],
+            vertical_fov_degrees: 50.,
+            roll_degrees: 0.,
+        };
+        Flight::new(
+            a,
+            Camera {
+                eye: [0., -10., 0.],
+                ..a
+            },
+        )
+        .unwrap()
+    }
+    #[test]
+    fn movement_and_focus() {
+        let mut f = flight();
+        f.handle(WM_KEYDOWN, 51, 0);
+        f.handle(WM_KEYDOWN, 87, 0);
+        f.step(0.0625);
+        assert_eq!(f.camera.eye, [0., -8., 0.]);
+        f.release();
+        f.step(0.0625);
+        assert_eq!(f.camera.eye, [0., -8., 0.]);
+        f.handle(WM_MOUSEWHEEL, 120 << 16, 0);
+        assert!(f.camera.eye[1] > -8.);
+        f.handle(WM_KEYDOWN, 82, 0);
+        assert_eq!(f.camera.eye, f.poses[1].eye);
+    }
+    #[test]
+    fn pole_safe_mouse_look() {
+        let mut f = flight();
+        f.handle(WM_RBUTTONDOWN, 2, 0);
+        f.handle(WM_MOUSEMOVE, 2, (3000 << 16) + 32);
+        assert!(f.axes().0[2] < -0.99);
+        assert!(f.camera.reversed_matrix(1., 1., 50000.).is_some());
+        f.handle(WM_KEYDOWN, 27, 0);
+        assert!(f.quit);
+    }
+}

@@ -6,6 +6,9 @@ mod follow;
 #[path = "support/display_windows.rs"]
 mod host;
 #[cfg(windows)]
+#[path = "support/inspect.rs"]
+mod inspect;
+#[cfg(windows)]
 #[path = "support/pixel.rs"]
 mod pixel;
 #[cfg(windows)]
@@ -35,6 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::{Duration, Instant};
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
+    if args.first().is_some_and(|s| s == "--inspect") {
+        return inspect::run(&args[1..], &extras);
+    }
     let roads = scene::road_option(&mut args);
     let benchmark = if args.first().is_some_and(|s| s == "--benchmark") {
         let (w, h) = args

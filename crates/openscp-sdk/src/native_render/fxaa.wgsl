@@ -2,8 +2,10 @@
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var linearClamp: sampler;
 
-@vertex fn vs(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {
-    return vec4f(f32(i & 2u)*2.-1., f32(i & 1u)*4.-1., 0., 1.);
+struct Screen { @builtin(position) pos:vec4f, @location(0) uv:vec2f }
+@vertex fn vs(@builtin(vertex_index) i:u32) -> Screen {
+    let xy=vec2f(f32(i & 2u)*2.-1., f32(i & 1u)*4.-1.);
+    return Screen(vec4f(xy,0.,1.),xy*vec2f(.5,-.5)+.5);
 }
 fn rgb(uv:vec2f) -> vec3f {
     return textureSampleLevel(scene, linearClamp, uv, 0.).rgb;
@@ -11,10 +13,10 @@ fn rgb(uv:vec2f) -> vec3f {
 fn luma(c:vec3f) -> f32 {
     return sqrt(max(dot(c,vec3f(.2126,.7152,.0722)),0.));
 }
-@fragment fn fs(@builtin(position) p:vec4f) -> @location(0) vec4f {
+@fragment fn fs(p:Screen) -> @location(0) vec4f {
     let px=1./vec2f(textureDimensions(scene));
-    let uv=p.xy*px;
-    let center=textureLoad(scene,vec2i(p.xy),0);
+    let uv=p.uv;
+    let center=textureSampleLevel(scene,linearClamp,uv,0.);
     let mid=luma(center.rgb);
     let nw=luma(rgb(uv-px));
     let ne=luma(rgb(uv+px*vec2f(1.,-1.)));

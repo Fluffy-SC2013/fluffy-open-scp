@@ -87,7 +87,7 @@ impl Fxaa {
         });
         Self(FullscreenPass { pipeline, group })
     }
-    /// Output must be distinct from the input with matching dimensions.
+    /// Output must be distinct from the input. Filtering uses source texel units.
     pub fn encode(&self, encoder: &mut CommandEncoder, output: &TextureView) {
         self.0.encode(encoder, output);
     }
