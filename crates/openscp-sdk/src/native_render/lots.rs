@@ -170,6 +170,36 @@ pub(super) fn append_parcel(
         v[4] = 0.5 + ((v[4] - 0.5) * h + offset[1]) / size[1];
     }
 }
+// The zoning unit owns the parcel, while the selected visual state owns
+// the overlay (including its own size and UV offset), props and decals.
+// Its parent need not be the zoning unit. A model bounding box alone can
+// be much smaller than the plot and would clip away the parking area.
+fn state_lot(
+    root: ResourceId,
+    graphics: ResourceId,
+    read: impl Fn(ResourceId) -> Option<LotEditorDocument>,
+) -> Option<LotEditorDocument> {
+    let mut visual = read(graphics)?;
+    if root == graphics {
+        return Some(visual);
+    }
+    let unit = read(root)?;
+    for hash in [
+        crate::properties::LOT_PLACEMENT_HASH,
+        0xf9efba,
+        0xfba611,
+        0xbbbcded,
+        0xbbbce2a,
+    ] {
+        if let Some(p) = unit.properties.get(hash) {
+            visual.properties.values.retain(|v| v.hash != hash);
+            visual.properties.values.push(p.clone());
+        }
+    }
+    visual.properties.claimed_count = visual.properties.values.len() as u32;
+    Some(LotEditorDocument::from_property_file(visual.properties))
+}
+
 impl LotLayer {
     pub fn normal_atlas_size(&self) -> Option<[u32; 2]> {
         self.normals.as_ref().map(|a| [a.width, a.height])
@@ -227,16 +257,22 @@ impl LotLayer {
         }
         let mut props = super::lot_props::Props::new(src);
         let mut surfaces = HashMap::new();
-        let mut groups = HashMap::<ResourceId, Vec<_>>::new();
+        // A saved unit can select several graphics variants across instances.
+        // Keep the simulation root for resource capacities, but resolve the
+        // entire visual document through the selected variant's parent chain.
+        let mut groups = HashMap::<(ResourceId, ResourceId), Vec<_>>::new();
         for b in &view.batches {
             for i in &b.instances {
-                groups.entry(i.binding.root).or_default().push((i, b));
+                groups
+                    .entry((i.binding.root, i.binding.graphics))
+                    .or_default()
+                    .push((i, b));
             }
         }
         let mut groups: Vec<_> = groups.into_iter().collect();
-        groups.sort_by_key(|(k, _)| (k.group, k.instance));
-        for (root, instances) in groups {
-            let Some(doc) = src.document(root) else {
+        groups.sort_by_key(|((root, gfx), _)| (root.group, root.instance, gfx.group, gfx.instance));
+        for ((root, graphics), instances) in groups {
+            let Some(doc) = state_lot(root, graphics, |id| src.document(id)) else {
                 continue;
             };
             let Some(size) = doc
@@ -396,4 +432,58 @@ fn zoning_width_is_not_overlay_width() {
     assert_eq!(lot_dimensions([96., 64.], 120., 96.), Some([119., 96.]));
     assert_eq!(lot_dimensions([64., 52.], 32., 48.), Some([63., 52.]));
     assert_eq!(lot_dimensions([1., 1.], 0., 0.), None);
+}
+
+#[test]
+fn selected_lot_keeps_zoning_frame_and_uses_state_material() {
+    use crate::properties::{Key, Kind, PropType, Property};
+    let root = ResourceId {
+        type_id: 0xb1b104,
+        group: 1,
+        instance: 1,
+    };
+    let built = ResourceId { group: 2, ..root };
+    let read = |id| {
+        let mut f = PropertyFile::default();
+        let mut set = |hash, prop_type, v| {
+            f.values.push(Property {
+                hash,
+                prop_type,
+                kind: Kind::Scalar(v),
+                encoding: Default::default(),
+            })
+        };
+        set(
+            0xbbbcded,
+            PropType::Float,
+            Value::Float(if id == root { 32. } else { 18. }),
+        );
+        set(
+            0xccb7fc8,
+            PropType::Vector2,
+            Value::Vector2([if id == root { 32. } else { 48. }, 48.]),
+        );
+        set(
+            0xbbd5875,
+            PropType::Key,
+            Value::Key(Key {
+                group: 0,
+                type_id: 0,
+                instance: if id == root { 0xe0969e92 } else { 0xa73ec9f8 },
+            }),
+        );
+        Some(LotEditorDocument::from_property_file(f))
+    };
+    for (target, w, mode) in [(root, 32., 3.), (built, 48., 1.)] {
+        let doc = state_lot(root, target, read).unwrap();
+        assert_eq!(doc.lot_size, Some([w, 48.]));
+        assert_eq!(
+            super::saved_units::number(&doc.properties, 0xbbbcded),
+            Some(32.)
+        );
+        assert_eq!(
+            super::lot_material::Material::new(&doc, [w, 48.], None).data[9][3],
+            mode
+        );
+    }
 }
