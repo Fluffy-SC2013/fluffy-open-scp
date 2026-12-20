@@ -29,6 +29,9 @@ struct Unit {
 }
 #[derive(Default)]
 pub struct SavedBuildings {
+    pub(super) ao: HashMap<u64, ([f32; 3], [f32; 3])>,
+    /// Linear writeBounceLight tintParams. None uses neutral white.
+    pub bounce_tint: Option<[f32; 3]>,
     pub(super) reflection: Option<super::biome::Reflection>,
     pub(super) profile: super::sunlight::FilmProfile,
     pub(super) decals: HashMap<u64, DecalState>,
@@ -81,6 +84,21 @@ impl SavedBuildings {
             );
         })?;
         let src = Sources(packs);
+        // All five shipped quality tiers share the same build settings.
+        let quality = (0x40470100..=0x40470104)
+            .rev()
+            .find_map(|group| {
+                let bytes = src.read(crate::ResourceId {
+                    type_id: 0xb1b104,
+                    group,
+                    instance: 0x046170a6,
+                })?;
+                PropertyFile::parse(&bytes).ok()
+            })
+            .unwrap_or_default();
+        let global: [f32; 3] = std::array::from_fn(|k| {
+            number(&quality, 0xcaad8ca + k as u32).unwrap_or([0.1, 1., 64.][k])
+        });
         let mut cache = HashMap::new();
         let mut out = Self {
             reflection: super::biome::Reflection::read(packs),
@@ -92,7 +110,7 @@ impl SavedBuildings {
                 return Err("snapshot unit identity mismatch".into());
             };
             let root = i.binding.root;
-            let (workers, residents, damage, driven, all_lit) =
+            let (workers, residents, damage, driven, all_lit, ao) =
                 *cache.entry(root).or_insert_with(|| {
                     // Master scripts use the corresponding C000 unit group, while
                     // RCI appearance variants share their base Unit definition.
@@ -116,8 +134,22 @@ impl SavedBuildings {
                         number(&unit, 0xd07032d).unwrap_or(5.) as u32,
                         flag(0xf169c46),
                         flag(0xe0be186),
+                        // cBuildVolumeData and cVolumeDecalManager, 859480 / 864735.
+                        (
+                            std::array::from_fn(|k| {
+                                number(&gfx, 0xcaad8ca + k as u32).unwrap_or(global[k])
+                            }),
+                            std::array::from_fn(|k| {
+                                number(&unit, 229075461 + k as u32)
+                                    .or_else(|| number(&gfx, 229075461 + k as u32))
+                                    .unwrap_or([1., 1., 2.][k])
+                            }),
+                        ),
                     )
                 });
+            if ao != ([0.1, 1., 64.], [1., 1., 2.]) {
+                out.ao.insert(i.key, ao);
+            }
             let fraction = if u.residents.is_some() {
                 ratio(u.residents, residents)
             } else {

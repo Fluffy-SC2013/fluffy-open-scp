@@ -143,6 +143,7 @@ pub fn light_target(device: &Device, width: u32, height: u32) -> TextureView {
 }
 
 pub struct Sunlight {
+    volumes: Option<super::ao_volume::Volumes>,
     gather: Option<FullscreenPass>,
     reversed: bool,
     profile: FilmProfile,
@@ -173,6 +174,19 @@ impl Sunlight {
         depth: &TextureView,
         last: &Matrix,
         lighting: Option<&TextureView>,
+    ) -> Self {
+        Self::bake_scene(device, queue, city, input, depth, last, lighting, None)
+    }
+    /// Supply static inspection geometry to bake per-model directional fields.
+    pub fn bake_scene(
+        device: &Device,
+        queue: &Queue,
+        city: &CityPass,
+        input: &TextureView,
+        depth: &TextureView,
+        last: &Matrix,
+        lighting: Option<&TextureView>,
+        scene: Option<(&Overview, &SavedBuildings, [u32; 2])>,
     ) -> Self {
         let center = frame(last)[3];
         let matrices = [shadow_matrix(center, 640.), shadow_matrix(center, 6000.)];
@@ -242,7 +256,8 @@ impl Sunlight {
                 concat!(
                     include_str!("sky.wgsl"),
                     include_str!("sunlight.wgsl"),
-                    include_str!("indirect.wgsl")
+                    include_str!("indirect.wgsl"),
+                    include_str!("volume.wgsl")
                 )
                 .into(),
             ),
@@ -303,6 +318,14 @@ impl Sunlight {
                 entries,
             })
         };
+        let fallback = light_target(device, 1, 1);
+        let volumes = scene
+            .filter(|_| lighting.is_some())
+            .map(|(view, saved, size)| {
+                super::ao_volume::Volumes::new(
+                    device, queue, &shader, &uniforms, depth, input, view, saved, size,
+                )
+            });
         let gather = lighting.map(|_| {
             let pipeline = super::presentation::fullscreen_entry(
                 device,
@@ -311,10 +334,17 @@ impl Sunlight {
                 "directional occlusion",
                 "gather",
             );
-            let group = bind(&pipeline, &common);
+            let mut entries = common.to_vec();
+            entries.push(BindGroupEntry {
+                binding: 10,
+                resource: BindingResource::TextureView(
+                    volumes.as_ref().map_or(&fallback, |v| &v.result),
+                ),
+            });
+            let group = bind(&pipeline, &entries);
             FullscreenPass { pipeline, group }
         });
-        let fallback = light_target(device, 1, 1);
+
         let mut entries = common.to_vec();
         entries.extend([
             table,
@@ -327,6 +357,7 @@ impl Sunlight {
         ]);
         let group = bind(&pipeline, &entries);
         Self {
+            volumes,
             gather,
             pass: FullscreenPass { pipeline, group },
             uniforms,
@@ -359,6 +390,9 @@ impl Sunlight {
         far: f32,
     ) {
         self.update(queue, camera, near, far);
+        if let Some(v) = &self.volumes {
+            v.encode(encoder);
+        }
         self.gather
             .as_ref()
             .expect("bake_lit requires lighting target")

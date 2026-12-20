@@ -144,6 +144,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
  // Zero denotes a prepass. 1..1024 are exact in FP16.
  var data=vec4f(0.);
  if textureDimensions(lighting).x>1u {data=textureLoad(lighting,vec2i(v.clip.xy),0);}
+ if data.w<0. {return vec4f(normal*.5+.5,0.);}
  let packed=u32(max(0.,data.w-1.));
  let direct=select(1.,f32(packed&31u)/31.,data.w>0.);
  let ambient=select(1.,f32(packed>>5u)/31.,data.w>0.);

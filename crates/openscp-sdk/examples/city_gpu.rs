@@ -361,9 +361,9 @@ fn main() -> Result<()> {
                     | TextureUsages::TEXTURE_BINDING
                     | TextureUsages::COPY_SRC,
             );
-            let view = texture.create_view(&Default::default());
+            let output = texture.create_view(&Default::default());
             (
-                openscp_sdk::native_render::Sunlight::bake_lit(
+                openscp_sdk::native_render::Sunlight::bake_scene(
                     &device,
                     &queue,
                     &renderer,
@@ -371,9 +371,14 @@ fn main() -> Result<()> {
                     &dv,
                     frames.last().unwrap(),
                     Some(light),
+                    Some((
+                        &view,
+                        &daylight.as_ref().unwrap().saved,
+                        [size.width, size.height],
+                    )),
                 ),
                 texture,
-                view,
+                output,
             )
         });
         let aa = fxaa.then(|| {
@@ -405,7 +410,11 @@ fn main() -> Result<()> {
                         resolve_target: None,
                         depth_slice: None,
                         ops: Operations {
-                            load: LoadOp::Clear(Color::TRANSPARENT),
+                            // Negative FP16 alpha requests a facade normal prepass.
+                            load: LoadOp::Clear(Color {
+                                a: -1.,
+                                ..Color::TRANSPARENT
+                            }),
                             store: StoreOp::Store,
                         },
                     })],

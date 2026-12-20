@@ -18,18 +18,26 @@ fn projected(c:f32,w:f32)->f32{
  let hi=saturate(c0);
  return mix(lo*lo,1.-hi*hi,t);
 }
-@fragment fn gather(@builtin(position) pos:vec4f)->@location(0) vec4f{
- let p=vec2i(pos.xy);
- let size=vec2i(textureDimensions(scene));
- let center=surface_point(p,size);
+fn surface_normal(p:vec2i,size:vec2i,center:vec3f)->vec3f{
  let x=vec2i(1,0);
  let y=vec2i(0,1);
  let a=shorter(surface_point(p+x,size)-center,center-surface_point(p-x,size));
  let b=shorter(surface_point(p+y,size)-center,center-surface_point(p-y,size));
  let plane=cross(b,a);
- let n=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
+ return plane*inverseSqrt(max(1e-20,dot(plane,plane)));
+}
+@fragment fn gather(@builtin(position) pos:vec4f)->@location(0) vec4f{
+ let p=vec2i(pos.xy);
+ let size=vec2i(textureDimensions(scene));
+ let center=surface_point(p,size);
+ let n=surface_normal(p,size,center);
  let ndl=saturate(dot(n,normalize(vec3f(-.96,-.24,.70))));
  let direct=shadow(center+frame.eye.xyz,ndl);
+ if textureDimensions(ao_result).x>1u {
+   let ao=textureLoad(ao_result,p,0);
+   return vec4f(ao.rgb,1.+round(31.*direct)+32.*round(31.*saturate(ao.a)));
+ }
+ // Legacy callers without geometry retain screen-space gathering.
  let span=3.*f32(size.y)/(length(frame.up.xyz)*max(1.,dot(center,frame.forward.xyz)));
  var cap=vec3f(0.);
  var tint=vec3f(0.);

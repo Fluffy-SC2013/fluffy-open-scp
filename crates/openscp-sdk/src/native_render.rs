@@ -2,6 +2,7 @@
 //! queue, render targets, presentation and profiling. No game hooks.
 use crate::restoration::Overview;
 mod actors;
+mod ao_volume;
 mod camera;
 pub use camera::PerspectiveCamera;
 mod biome;
