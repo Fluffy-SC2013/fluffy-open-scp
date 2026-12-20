@@ -248,6 +248,15 @@ pub fn isolate(
     let uids = discover_city_uids(&rows);
     let groups = groups_with_uids(template, number, &uids);
     for row in &mut rows {
+        if row.id.type_id == 0x2f7d0004 {
+            for uid in &uids {
+                let old = hash(&format!("{OLD}_{uid}_Zoom"));
+                if row.id.instance == old {
+                    row.id.instance = hash(&format!("{template}_{uid}_Zoom"));
+                    break;
+                }
+            }
+        }
         let owned = groups.contains_key(&row.id.group);
         if row.id.type_id == 0x00b1b104 {
             let mut props = PropertyFile::parse(&row.data).map_err(|e| e.to_string())?;

@@ -179,8 +179,12 @@ export function useMapProject(project: Ref<string>) {
   watch(project, load, { immediate: true });
   watch(
     draft,
-    (_, __, onCleanup) => {
+    (pending, __, onCleanup) => {
       ++previewGeneration;
+      // A pending edit invalidates the previous snapshot immediately, even
+      // while the terrain request is debounced.
+      previewBusy.value = !!pending;
+      if (!pending) return;
       const timer = setTimeout(() => void render(), 180);
       onCleanup(() => clearTimeout(timer));
     },

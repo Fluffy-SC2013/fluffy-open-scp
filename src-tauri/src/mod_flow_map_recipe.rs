@@ -286,16 +286,42 @@ pub(super) fn build_draft(
                 wind_angle_deg,
             });
         }
+        let forest_mask = resource_mask(&region_maps, 0x1d52_be3e, width);
+        let soil_mask = resource_mask(&region_maps, 0x28f8_96a4, width);
+        let artwork_cities = artwork_cities(&draft);
+        let raw_per_meter = super::map_editor_terrain::raw_per_meter(&draft);
+        let assets = artwork_assets(&paths, biome);
+        let artwork_field = sc_map::vanilla_artwork::ArtworkField {
+            heights: &heights,
+            side: width,
+            side_meters: draft.side_meters as f32,
+            sea_level: draft.sea_level as f32,
+            raw_per_meter: raw_per_meter as f32,
+            biome,
+            forest: forest_mask.as_deref(),
+            soil: soil_mask.as_deref(),
+            routes: &routes,
+            cities: &artwork_cities,
+        };
+        let region_png = sc_map::vanilla_artwork::render_region_png(&artwork_field, &assets)?;
+        let mut city_zooms = Vec::with_capacity(artwork_cities.len());
+        for (index, city) in city_specs.iter().enumerate() {
+            city_zooms.push((
+                city.uid,
+                sc_map::vanilla_artwork::render_city_zoom_png(&artwork_field, index, &assets)?,
+            ));
+        }
         let region_spec = sc_map::multi_city::RegionSpec {
             side_meters: draft.side_meters.round() as u32,
             sea_level: draft.sea_level as f32,
-            raw_per_meter: super::map_editor_terrain::raw_per_meter(&draft),
+            raw_per_meter,
             air: draft.air,
             heights: &heights,
             resources: &region_maps,
             routes: &routes,
             region_labels: labels,
             cities: &city_specs,
+            city_zooms: &city_zooms,
         };
         let mut built = sc_map::multi_city::build(&sources, &region_spec)?;
         built.map = sc_map::authored_environment::sea_level(&built.map, draft.sea_level as f32)?;
@@ -314,17 +340,7 @@ pub(super) fn build_draft(
             let bytes = std::fs::read(&path).map_err(|e| format!("Missing map image {key}: {e}"))?;
             uploads.insert(slot.to_string(), sc_map::authored_artwork::normalize_png(&bytes)?);
         }
-        let preview = sc_map::authored_artwork::png_for_biome(
-            &heights,
-            width,
-            draft.sea_level,
-            super::map_editor_terrain::raw_per_meter(&draft),
-            biome,
-        )?;
-        uploads.insert(
-            sc_map::authored_artwork::ISOMETRIC_SLOT.into(),
-            sc_map::artwork_routes::overlay(&preview, &routes, draft.side_meters)?,
-        );
+        uploads.insert(sc_map::authored_artwork::ISOMETRIC_SLOT.into(), region_png);
         built.map = sc_map::authored_artwork::replace_for_biome(
             &built.map,
             &heights,
@@ -404,12 +420,105 @@ pub(super) fn build_draft(
         let bytes=std::fs::read(&path).map_err(|e|format!("Missing map image {key}: {e}"))?;
         uploads.insert(slot.to_string(),sc_map::authored_artwork::normalize_png(&bytes)?);
     }
-    let preview=sc_map::authored_artwork::png_for_biome(&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),biome)?;
-    uploads.insert(sc_map::authored_artwork::ISOMETRIC_SLOT.into(),
-        sc_map::artwork_routes::overlay(&preview,&routes,draft.side_meters)?);
-    built.map=sc_map::authored_artwork::replace_for_biome(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),&uploads,biome)?;
+    let forest_mask=resource_mask(&maps,0x1d52_be3e,width);
+    let soil_mask=resource_mask(&maps,0x28f8_96a4,width);
+    let artwork_cities=artwork_cities(&draft);
+    let raw_per_meter=super::map_editor_terrain::raw_per_meter(&draft);
+    let assets=artwork_assets(&paths,biome);
+    let artwork_field=sc_map::vanilla_artwork::ArtworkField{
+        heights:&compiled.heights,
+        side:width,
+        side_meters:draft.side_meters as f32,
+        sea_level:draft.sea_level as f32,
+        raw_per_meter:raw_per_meter as f32,
+        biome,
+        forest:forest_mask.as_deref(),
+        soil:soil_mask.as_deref(),
+        routes:&routes,
+        cities:&artwork_cities,
+    };
+    let region_png=sc_map::vanilla_artwork::render_region_png(&artwork_field,&assets)?;
+    uploads.insert(sc_map::authored_artwork::ISOMETRIC_SLOT.into(),region_png);
+    built.map=sc_map::authored_artwork::replace_for_biome(&built.map,&compiled.heights,width,draft.sea_level,raw_per_meter,&uploads,biome)?;
+    if manifest.get("map_identity").is_some() {
+        let uid=draft.cities.first().map(|city|city.uid.clone()).ok_or("mapEditor.invalidCity")?;
+        let zoom_png=sc_map::vanilla_artwork::render_city_zoom_png(&artwork_field,0,&assets)?;
+        built.map=append_artwork_png(&built.map,&format!("OpenSCPHalfCoast_{uid}_Zoom"),zoom_png)?;
+    }
     add_exits(&mut built)?;
     shared_ui(built,&paths)
+}
+
+/// Resize an authored 16 m/cell resource field (full range 0..=65534) onto the
+/// 8 m/cell artwork grid and normalise it to 0..=255. `None` means the map has
+/// no authored value for that layer, so the renderer keeps its biome fallback.
+fn resource_mask(resources: &BTreeMap<u32, Vec<i32>>, id: u32, side: usize) -> Option<Vec<u8>> {
+    let values = resources.get(&id)?;
+    let eco = (values.len() as f64).sqrt().round() as usize;
+    if eco == 0 || eco * eco != values.len() || side == 0 {
+        return None;
+    }
+    let mut out = vec![0u8; side * side];
+    let mut any = false;
+    for y in 0..side {
+        let sy = (y * eco / side).min(eco - 1);
+        for x in 0..side {
+            let sx = (x * eco / side).min(eco - 1);
+            let value = values[sy * eco + sx].clamp(0, 65_534) as u64;
+            let byte = ((value * 255 + 32_767) / 65_534) as u8;
+            any |= byte != 0;
+            out[y * side + x] = byte;
+        }
+    }
+    any.then_some(out)
+}
+
+/// City plots in the renderer's metre space. Extents come from the editor's
+/// authoritative plot boxes (2048 m retail cities, 8192 m expanded city).
+fn artwork_cities(draft: &super::map_editor::Draft) -> Vec<sc_map::vanilla_artwork::ArtworkCity> {
+    draft
+        .cities
+        .iter()
+        .map(|city| {
+            let (width, height) = city.extent();
+            sc_map::vanilla_artwork::ArtworkCity {
+                uid: city.uid.clone(),
+                x: city.x as f32,
+                y: city.y as f32,
+                width_meters: width as f32,
+                height_meters: height as f32,
+            }
+        })
+        .collect()
+}
+
+/// Best-effort native terrain/foam/forest appearance. Missing game assets keep
+/// the procedural fallback instead of failing an otherwise valid build.
+fn artwork_assets(
+    paths: &BTreeMap<String, PathBuf>,
+    biome: sc_map::authored_environment::Biome,
+) -> sc_map::vanilla_artwork::ArtworkAssets {
+    paths
+        .get("app")
+        .or_else(|| paths.get("game"))
+        .and_then(|path| path.parent())
+        .and_then(|dir| sc_map::vanilla_artwork::load_native_assets_from_game_dir(dir, biome).ok())
+        .unwrap_or_default()
+}
+
+/// Add one generated artwork PNG (identity-remapped later by [`crate::identity`]).
+fn append_artwork_png(map: &[u8], name: &str, png: Vec<u8>) -> Result<Vec<u8>, String> {
+    let mut rows = dbpf::memory::entries(map).map_err(|e| e.to_string())?;
+    let id = dbpf::ResourceId {
+        type_id: 0x2f7d_0004,
+        group: 0,
+        instance: sc_properties::region_3d::fnv1_lower(name),
+    };
+    if rows.iter().any(|row| row.id == id) {
+        return Err(format!("Duplicate generated artwork row {name}"));
+    }
+    rows.push(dbpf::OverlayEntry::new(id, png));
+    dbpf::write_uncompressed_overlay(&rows).map_err(|e| e.to_string())
 }
 
 /// Editor resource kind → the native map instance the package carries.
@@ -477,6 +586,99 @@ mod tests {
         config["forest"] = serde_json::json!(true);
         config["unknown"] = serde_json::json!(1);
         assert!(validate(&config).unwrap_err().contains("Unsupported"));
+    }
+    #[test]
+    fn build_emits_generated_vanilla_region_and_city_zoom_artwork() {
+        let Some(source) = std::env::var_os("OPENSCP_MAP_SOURCE_DIR") else {
+            return;
+        };
+        let source = PathBuf::from(source);
+        if !source.join("SimCity_RegionTerrain0.package").is_file() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("openscp-vanilla-art-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        initialize(&root, "Vanilla artwork", "OpenSCP", "Generated art", "map", "half-coast").unwrap();
+        let initial = super::super::map_editor::open(&root).unwrap();
+        let mut recipe = initial["recipe"].clone();
+        for (key, file) in [
+            ("terrain", "SimCity_RegionTerrain0.package"),
+            ("ep1", "SimCityDataEP1.package"),
+            ("app", "SimCity_App.package"),
+            ("game", "SimCity_Game.package"),
+            ("locale", "Locale/en-us/Data.package"),
+        ] {
+            recipe["sources"][key] = serde_json::json!(source.join(file));
+        }
+        recipe["shared_sources"]["launcher"] = serde_json::json!(source.join("SimCity_App.package"));
+        recipe["shared_sources"]["panel"] = serde_json::json!(source.join("SimCity_Game.package"));
+        recipe["language"] = serde_json::json!("en-US");
+        let mut draft: super::super::map_editor::Draft =
+            serde_json::from_value(initial["draft"].clone()).unwrap();
+        // Two 2048 m cities exercise the retail multi-city path (not the legacy 8k box).
+        draft.side_meters = 8192.0;
+        draft.cities = serde_json::from_value(serde_json::json!([
+            {"uid":"1026","x":-2048.0,"y":0.0,"size":2048.0,"width":null,"height":null,"nameZh":"西岸","nameEn":"West Shore"},
+            {"uid":"1027","x":2048.0,"y":0.0,"size":2048.0,"width":null,"height":null,"nameZh":"东岸","nameEn":"East Shore"}
+        ]))
+        .unwrap();
+        super::super::map_editor::save(
+            &root,
+            &serde_json::json!({"revision": initial["revision"], "draft": draft, "recipe": recipe}),
+        )
+        .unwrap();
+        let ticket = crate::mod_flow::map_project::project_schema(&root).unwrap().unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let result = crate::mod_flow::map_project::build_saved(&root, &ticket, tx).unwrap();
+        let actual = std::fs::read(&result.path).unwrap();
+        let rows = dbpf::memory::entries(&actual).unwrap();
+        let manifest = crate::mod_flow::inspect(&root).unwrap().manifest;
+        let template = manifest["map_identity"]["template"]
+            .as_str()
+            .unwrap_or("OpenSCPHalfCoast");
+        let iso_key = sc_properties::region_3d::fnv1_lower(&format!("{template}_IsometricMap"));
+        let iso = rows
+            .iter()
+            .find(|row| row.id.type_id == 0x2f7d_0004 && row.id.instance == iso_key)
+            .expect("generated region IsometricMap row missing");
+        let iso_image = image::load_from_memory(&iso.data).unwrap();
+        assert_eq!((iso_image.width(), iso_image.height()), (1280, 720));
+        // The authored highway/rail must survive into the built region preview.
+        let iso_rgba = iso_image.to_rgba8();
+        let (mut yellow, mut white) = (0usize, 0usize);
+        for pixel in iso_rgba.pixels() {
+            if pixel[3] > 200 {
+                if pixel[0] > 230 && pixel[1] > 190 && pixel[2] < 80 {
+                    yellow += 1;
+                } else if pixel[0] > 235 && pixel[1] > 235 && pixel[2] > 235 {
+                    white += 1;
+                }
+            }
+        }
+        assert!(yellow > 150, "generated IsometricMap must draw the authored highway in yellow (got {yellow} px)");
+        assert!(white > 40, "generated IsometricMap must draw the authored rail/local line in white (got {white} px)");
+        let mut zoom_pngs = Vec::new();
+        for row in rows.iter().filter(|row| row.id.type_id == 0x2f7d_0004) {
+            let image = image::load_from_memory(&row.data).unwrap();
+            if (image.width(), image.height()) == (350, 245) {
+                zoom_pngs.push(row.id.instance);
+            }
+        }
+        assert_eq!(zoom_pngs.len(), 2, "one generated 350x245 Zoom per city expected");
+        for uid in [1026u32, 1027] {
+            let key = sc_properties::region_3d::fnv1_lower(&format!("{template}_{uid}_Zoom"));
+            assert!(zoom_pngs.contains(&key), "missing Zoom row for {uid} under {template}");
+            let named = rows.iter().any(|row| {
+                row.id.type_id == 0x2f7d_0004
+                    && row.id.instance
+                        == sc_properties::region_3d::fnv1_lower(&format!("OpenSCPHalfCoast_{uid}_Zoom"))
+            });
+            if manifest.get("map_identity").is_some() {
+                assert!(!named, "old template Zoom name must be remapped for {uid}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
     #[test]
     #[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR and OPENSCP_HALF_COAST_REFERENCE; read-only installed data"]

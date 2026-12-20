@@ -65,6 +65,9 @@ export function resourceColor(kind: string): string {
 
 /** 3D 预览地块（城市或伟工位）。 */
 export interface Region3DPlot {
+  /** Editor plot extents in metres, when supplied separately. */
+  width?: number;
+  height?: number;
   /** Authored CityBox width; stock plots retain the native 2048m default. */
   size?: number;
   info?: {
