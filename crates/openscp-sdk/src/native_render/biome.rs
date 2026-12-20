@@ -175,6 +175,7 @@ impl CityPass {
             min_filter: FilterMode::Linear,
             mag_filter: FilterMode::Linear,
             mipmap_filter: MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
             ..Default::default()
         });
         let group = device.create_bind_group(&BindGroupDescriptor {

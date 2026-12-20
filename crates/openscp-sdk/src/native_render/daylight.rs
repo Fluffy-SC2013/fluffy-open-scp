@@ -12,7 +12,7 @@ pub(super) struct Daylight {
 
 // Four-channel linear data (tint, normal and shader masks). Preserve all
 // channels independently, including the window opacity in alpha.
-fn linear_mips(data: &[u8], mut w: usize, mut h: usize) -> (u32, Vec<u8>) {
+pub(super) fn linear_mips(data: &[u8], mut w: usize, mut h: usize) -> (u32, Vec<u8>) {
     let mut levels = 1;
     let mut pixels = data.to_vec();
     let mut start = 0;
@@ -146,6 +146,7 @@ impl CityPass {
         let sampler = device.create_sampler(&SamplerDescriptor {
             min_filter: FilterMode::Linear,
             mag_filter: FilterMode::Linear,
+            anisotropy_clamp: if refined { 8 } else { 1 },
             mipmap_filter: if refined {
                 MipmapFilterMode::Linear
             } else {

@@ -112,6 +112,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
  let albedo=pigment_color.rgb*intensity;
  var color=albedo;
  var glow=vec3f(0.);
+ var ao=1.;
  var normal=n;
  let base=params[c+stride];
  let uv=fract(v.uv.xy);
@@ -124,8 +125,9 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
  if features.y!=0u {
    var value=tile(normals,uv,base,a,b);
    if overlay.a>.001 {value=mix(value,tile(normals,local,top,tx,ty),overlay.a);}
-   color*=value.a;
-   let bump=(value.xyz*2.-.9985)*vec3f(1.5,1.5,1.);
+   ao=value.a;
+   color*=ao;
+   let bump=value.xyz*2.-.9985;
    var basis=mat3x3f(u,w,n);
    let bitangent=cross(v.normal,v.tangent);
    if dot(bitangent,bitangent)>1e-8 {
@@ -170,5 +172,5 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
      glow=min(glow,2.-1./max(glow,vec3f(1.)));
    }
  }
- return vec4f(color*light(normal)+glow+shine,1.);
+ return vec4f(color*light(normal)+glow+shine*ao,1.);
 }

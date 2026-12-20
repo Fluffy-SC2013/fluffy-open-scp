@@ -57,34 +57,15 @@ impl Route {
 
 /// Filter a single-sample sRGB city color target before compositing UI.
 /// Recreate the binding when the input view changes.
-pub struct Fxaa {
+pub struct Fxaa(FullscreenPass);
+struct FullscreenPass {
     pipeline: RenderPipeline,
     group: BindGroup,
 }
 impl Fxaa {
     pub fn new(device: &Device, input: &TextureView, format: TextureFormat) -> Self {
         let module = device.create_shader_module(include_wgsl!("fxaa.wgsl"));
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("OpenSCP FXAA"),
-            layout: None,
-            vertex: VertexState {
-                module: &module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(FragmentState {
-                module: &module,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(format.into())],
-            }),
-            primitive: Default::default(),
-            multisample: Default::default(),
-            depth_stencil: None,
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = fullscreen(device, &module, format, "OpenSCP FXAA");
         let sampler = device.create_sampler(&SamplerDescriptor {
             min_filter: FilterMode::Linear,
             mag_filter: FilterMode::Linear,
@@ -104,10 +85,15 @@ impl Fxaa {
                 },
             ],
         });
-        Self { pipeline, group }
+        Self(FullscreenPass { pipeline, group })
     }
     /// Output must be distinct from the input with matching dimensions.
     pub fn encode(&self, encoder: &mut CommandEncoder, output: &TextureView) {
+        self.0.encode(encoder, output);
+    }
+}
+impl FullscreenPass {
+    fn encode(&self, encoder: &mut CommandEncoder, output: &TextureView) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: output,
@@ -362,5 +348,96 @@ mod tests {
         current.minimized = false;
         assert_eq!(route.action(size, &current), Action::Configure);
         assert_eq!(route.action([0, 1080], &current), Action::Suspend);
+    }
+}
+
+fn fullscreen(
+    device: &Device,
+    module: &ShaderModule,
+    format: TextureFormat,
+    label: &str,
+) -> RenderPipeline {
+    device.create_render_pipeline(&RenderPipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        vertex: VertexState {
+            module,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(FragmentState {
+            module,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(format.into())],
+        }),
+        primitive: Default::default(),
+        multisample: Default::default(),
+        depth_stencil: None,
+        multiview_mask: None,
+        cache: None,
+    })
+}
+/// Perspective contact AO using standard wgpu depth (near=0, far=1).
+/// Run after the opaque scene, before FXAA. All views must have equal extents.
+pub struct ContactAo {
+    pass: FullscreenPass,
+    projection: Buffer,
+}
+impl ContactAo {
+    pub fn new(
+        device: &Device,
+        color: &TextureView,
+        depth: &TextureView,
+        format: TextureFormat,
+    ) -> Self {
+        let shader = device.create_shader_module(include_wgsl!("occlusion.wgsl"));
+        let pipeline = fullscreen(device, &shader, format, "OpenSCP contact AO");
+        let projection = device.create_buffer(&BufferDescriptor {
+            label: Some("AO camera"),
+            size: 16,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(color),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(depth),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: projection.as_entire_binding(),
+                },
+            ],
+        });
+        Self {
+            pass: FullscreenPass { pipeline, group },
+            projection,
+        }
+    }
+    pub fn encode(
+        &self,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        output: &TextureView,
+        m: &[f32; 16],
+        near: f32,
+        far: f32,
+    ) {
+        let scale = m[1].hypot(m[5]).hypot(m[9]);
+        queue.write_buffer(
+            &self.projection,
+            0,
+            bytemuck::bytes_of(&[1. / near, 1. / far, scale, 6.0]),
+        );
+        self.pass.encode(encoder, output);
     }
 }

@@ -138,8 +138,11 @@ pub fn load_scene(
             LotLayer::read(&v, &packs, 384 << 20)?
         };
         println!(
-            "decals={} missing_decals={} empty_projections={}",
-            day.lots.decal_count, day.lots.missing_decals, day.lots.empty_projections
+            "lot_normals={:?} decals={} missing_decals={} empty_projections={}",
+            day.lots.normal_atlas_size(),
+            day.lots.decal_count,
+            day.lots.missing_decals,
+            day.lots.empty_projections
         );
         println!(
             "props={} lots={} missing_masks={} missing_atlases={}",

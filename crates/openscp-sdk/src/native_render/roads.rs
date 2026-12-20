@@ -62,6 +62,7 @@ impl ArcTable {
 }
 #[derive(Default)]
 pub(super) struct Batch {
+    pub material: Option<super::lot_material::Material>,
     pub vertices: Vec<[f32; 5]>,
     pub indices: Vec<u32>,
     pub pixels: Vec<u8>,
@@ -284,6 +285,7 @@ impl CityPass {
             self.upload_surfaces(
                 false,
                 None,
+                None,
                 false,
                 device,
                 queue,
@@ -306,6 +308,7 @@ impl CityPass {
     ) -> Result<(), &'static str> {
         let lots = self.upload_surfaces(
             true,
+            layer.normals.as_ref(),
             None,
             false,
             device,
@@ -317,6 +320,7 @@ impl CityPass {
         } else {
             Some(self.upload_surfaces(
                 false,
+                None,
                 Some(&layer.decals),
                 false,
                 device,
@@ -330,6 +334,7 @@ impl CityPass {
             Some(
                 self.upload_surfaces(
                     false,
+                    None,
                     None,
                     true,
                     device,
@@ -348,12 +353,17 @@ impl CityPass {
     fn upload_surfaces<'a>(
         &self,
         ground: bool,
+        normals: Option<&super::lot_albedo::SurfacePixels>,
         decals: Option<&[super::decals::Decal]>,
         instanced: bool,
         device: &Device,
         queue: &Queue,
         batches: impl Iterator<Item = (bool, &'a Batch, Option<&'a [[f32; 16]]>)>,
     ) -> Result<GpuRoads, &'static str> {
+        let mut batches = batches.peekable();
+        let detailed = ground && batches.peek().is_some_and(|(_, b, _)| b.material.is_some());
+        let normals = detailed.then(|| super::lot_material::upload(device, queue, normals, true));
+        let mut surfaces = std::collections::HashMap::new();
         let limits = device.limits();
         let mut draws = Vec::new();
         let module = device.create_shader_module(include_wgsl!("roads.wgsl"));
@@ -382,7 +392,13 @@ impl CityPass {
             },
             fragment: Some(FragmentState {
                 module: &module,
-                entry_point: Some(if decals.is_some() { "decal" } else { "fs" }),
+                entry_point: Some(if detailed {
+                    "lot"
+                } else if decals.is_some() {
+                    "decal"
+                } else {
+                    "fs"
+                }),
                 compilation_options: Default::default(),
                 targets: &[Some(ColorTargetState {
                     format: self.format,
@@ -415,7 +431,18 @@ impl CityPass {
         });
         // A curved frontage can extend past the overlay. Mirror the
         // margin instead of smearing one edge texel across the sidewalk.
+        let tiling = device.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
         let margin = device.create_sampler(&SamplerDescriptor {
+            anisotropy_clamp: if detailed { 8 } else { 1 },
+            mipmap_filter: MipmapFilterMode::Linear,
             address_mode_u: AddressMode::MirrorRepeat,
             address_mode_v: AddressMode::MirrorRepeat,
             min_filter: FilterMode::Linear,
@@ -423,12 +450,20 @@ impl CityPass {
             ..Default::default()
         });
         for (index, (model, b, matrices)) in batches.enumerate() {
-            let sampler = if ground { &margin } else { &sampler };
+            let sampler = if ground {
+                &margin
+            } else if !model {
+                &tiling
+            } else {
+                &sampler
+            };
             let params = decals.map(|v| v[index].params);
             let [width, height] = b.size;
             if width.max(height) > limits.max_texture_dimension_2d {
                 return Err("road texture exceeds device limit");
             }
+            let chain = (detailed || !model)
+                .then(|| super::daylight::linear_mips(&b.pixels, width as usize, height as usize));
             let texture = device.create_texture_with_data(
                 queue,
                 &TextureDescriptor {
@@ -438,10 +473,10 @@ impl CityPass {
                         height,
                         depth_or_array_layers: 1,
                     },
-                    mip_level_count: 1,
+                    mip_level_count: chain.as_ref().map_or(1, |x| x.0),
                     sample_count: 1,
                     dimension: TextureDimension::D2,
-                    format: if params.is_some_and(|p| p[4][0] != 0.) {
+                    format: if detailed || params.is_some_and(|p| p[4][0] != 0.) {
                         TextureFormat::Rgba8Unorm
                     } else {
                         TextureFormat::Rgba8UnormSrgb
@@ -450,7 +485,7 @@ impl CityPass {
                     view_formats: &[],
                 },
                 util::TextureDataOrder::LayerMajor,
-                &b.pixels,
+                chain.as_ref().map_or(&b.pixels, |x| &x.1),
             );
             let view = texture.create_view(&Default::default());
             let mut entries = vec![
@@ -467,6 +502,36 @@ impl CityPass {
                     resource: BindingResource::Sampler(sampler),
                 },
             ];
+            let uniform;
+            if let (Some(m), Some(normals)) = (&b.material, &normals) {
+                let key = m.atlas.as_ref().map(std::sync::Arc::as_ptr);
+                let surface = surfaces.entry(key).or_insert_with(|| {
+                    super::lot_material::upload(device, queue, m.atlas.as_deref(), false)
+                });
+                uniform = device.create_buffer_init(&util::BufferInitDescriptor {
+                    label: Some("lot palette"),
+                    contents: bytemuck::bytes_of(&m.data),
+                    usage: BufferUsages::UNIFORM,
+                });
+                entries.extend([
+                    BindGroupEntry {
+                        binding: 4,
+                        resource: BindingResource::TextureView(surface),
+                    },
+                    BindGroupEntry {
+                        binding: 5,
+                        resource: BindingResource::TextureView(normals),
+                    },
+                    BindGroupEntry {
+                        binding: 6,
+                        resource: BindingResource::Sampler(&tiling),
+                    },
+                    BindGroupEntry {
+                        binding: 7,
+                        resource: uniform.as_entire_binding(),
+                    },
+                ]);
+            }
             let layers = params.map(|data| {
                 device.create_buffer_init(&util::BufferInitDescriptor {
                     label: Some("decal layers"),

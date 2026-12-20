@@ -7,7 +7,7 @@ pub(super) struct SurfacePixels {
 }
 
 /// 从图集像素裁出第 `index` 格（4×4，行主序）；尺寸不足时返回 None。
-fn extract_atlas_cell(surface: &SurfacePixels, index: usize) -> Option<(usize, usize, Vec<u8>)> {
+pub(super) fn extract_atlas_cell(surface: &SurfacePixels, index: usize) -> Option<(usize, usize, Vec<u8>)> {
     const COLS: usize = 4;
     let cw = surface.width as usize / COLS;
     let ch = surface.height as usize / COLS;

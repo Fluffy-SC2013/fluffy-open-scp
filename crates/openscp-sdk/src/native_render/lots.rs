@@ -25,6 +25,7 @@ pub struct LotLayer {
     pub decal_count: usize,
     pub missing_decals: usize,
     pub empty_projections: usize,
+    pub(super) normals: Option<SurfacePixels>,
     pub frontages: usize,
     pub placed: usize,
     pub missing_masks: usize,
@@ -169,6 +170,9 @@ pub(super) fn append_parcel(
     }
 }
 impl LotLayer {
+    pub fn normal_atlas_size(&self) -> Option<[u32; 2]> {
+        self.normals.as_ref().map(|a| [a.width, a.height])
+    }
     /// Bake one default-mode albedo per distinct lot, then reuse for every placement.
     pub fn read(view: &Overview, packs: &[Package], bytes: usize) -> Result<Self, &'static str> {
         Self::load(view, packs, bytes, false, &|_| Default::default())
@@ -199,6 +203,13 @@ impl LotLayer {
         let src = Sources(packs);
         let mut decals = refined.then(|| super::decals::Dictionary::new(src));
         let mut out = Self::default();
+        if refined {
+            out.normals = packs
+                .iter()
+                .flat_map(|p| p.entries())
+                .filter(|e| e.id.type_id == 0x2f4e681b && e.id.instance == 0x60e7805d)
+                .find_map(|e| src.surface(e.id));
+        }
         let mut props = super::lot_props::Props::new(src);
         let mut surfaces = HashMap::new();
         let mut groups = HashMap::<ResourceId, Vec<_>>::new();
@@ -271,25 +282,32 @@ impl LotLayer {
                 };
                 surfaces
                     .entry(id)
-                    .or_insert_with(|| src.surface(id))
+                    .or_insert_with(|| src.surface(id).map(std::sync::Arc::new))
                     .as_ref()
             });
             if atlas.is_none() {
                 out.missing_atlases += instances.len();
             }
             let (border, width, _) = lot_borders(&doc);
-            let pixels = compose_lot_albedo_rgba(
-                &raw,
-                w,
-                h,
-                lot_colors(&doc).0,
-                border,
-                width,
-                atlas,
-                lot_base_tile(&doc).0,
-            )
-            .map_err(|_| "lot albedo")?;
+            let material =
+                refined.then(|| super::lot_material::Material::new(&doc, size, atlas.cloned()));
+            let pixels = if refined {
+                raw
+            } else {
+                compose_lot_albedo_rgba(
+                    &raw,
+                    w,
+                    h,
+                    lot_colors(&doc).0,
+                    border,
+                    width,
+                    atlas.map(|a| a.as_ref()),
+                    lot_base_tile(&doc).0,
+                )
+                .map_err(|_| "lot albedo")?
+            };
             let mut b = Batch {
+                material,
                 size: [raster.width, raster.height],
                 pixels,
                 ..Default::default()

@@ -37,3 +37,39 @@ struct Vertex {
  if color.a<.01 {discard;}
  return color;
 }
+
+// generic_lot: untransformed coverage and independent, repeating material UV.
+@group(0) @binding(4) var bases:texture_2d_array<f32>;
+@group(0) @binding(5) var patterns:texture_2d_array<f32>;
+@group(0) @binding(6) var wrapping:sampler;
+@group(0) @binding(7) var<uniform> lot_data:array<vec4f,10>;
+@fragment fn lot(v:Vertex)->@location(0) vec4f{
+ let mask=textureSample(atlas,filtering,v.uv);
+ let scale=lot_data[9];
+ let uv=(v.uv-.5)*scale.xy;
+ let dx=dpdx(uv);
+ let dy=dpdy(uv);
+ let px=dpdx(v.world);
+ let py=dpdy(v.world);
+ let n=normalize(cross(py,px));
+ let tangent=normalize((px*dy.y-py*dx.y)*sign(dx.x*dy.y-dx.y*dy.x));
+ let dt=normalize(cross(n,tangent));
+ let ds=cross(dt,n);
+ let base=textureSampleGrad(bases,wrapping,uv,i32(scale.z),dx,dy);
+ var layer=vec4f(base.rgb,scale.z);
+ let aa=clamp(fwidth(mask)*.5,vec4f(.002),vec4f(.5));
+ for(var k=0;k<4;k++){
+   let border=lot_data[8][k];
+   let start=.5-border;
+   let end=.5+border;
+   let coverage=smoothstep(start-aa[k],start+aa[k],mask[k]);
+   let interior=select(1.,smoothstep(end-aa[k],end+aa[k],mask[k]),border>0.);
+   let ink=mix(lot_data[k+4],lot_data[k],interior);
+   let idx=select(lot_data[k+4].a,lot_data[k].a,interior>=.5);
+   layer=vec4f(mix(layer.rgb,ink.rgb,coverage),select(layer.a,idx,coverage>=.5));
+ }
+ let bump=textureSampleGrad(patterns,wrapping,uv,i32(layer.a),dx,dy).xyz*2.-.9985;
+ let mapped=normalize(mat3x3f(ds,dt,n)*bump);
+ let sun=normalize(vec3f(-.5,.4,.7));
+ return vec4f(layer.rgb*(.28+.72*max(0.,dot(mapped,sun))),1.);
+}

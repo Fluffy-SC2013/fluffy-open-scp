@@ -61,6 +61,13 @@ fn main() -> Result<()> {
     } else {
         None
     };
+    let uhd = args.last().is_some_and(|x| x == "--uhd");
+    if uhd {
+        if shot.is_none() {
+            return Err("--uhd requires a shot".into());
+        }
+        args.pop();
+    }
     let timings = args.last().is_some_and(|x| x == "--timings-only");
     if timings {
         if shot.is_none() {
@@ -88,7 +95,7 @@ fn main() -> Result<()> {
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] [--roads] [--daylight | --refined] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa | --timings-only]"
+            "city_gpu [--extra-package FILE] [--roads] [--daylight | --refined] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa | --timings-only] [--uhd]"
                 .into(),
         );
     };
@@ -185,8 +192,8 @@ fn main() -> Result<()> {
     }
     scene::fit(&view, &renderer, &queue, [1920, 1080]);
     let size = Extent3d {
-        width: 1920,
-        height: 1080,
+        width: if uhd { 3840 } else { 1920 },
+        height: if uhd { 2160 } else { 1080 },
         depth_or_array_layers: 1,
     };
     let target = |format, usage| {
@@ -207,7 +214,7 @@ fn main() -> Result<()> {
     );
     let depth = target(
         TextureFormat::Depth32Float,
-        TextureUsages::RENDER_ATTACHMENT,
+        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
     );
     let cv = color.create_view(&Default::default());
     let dv = depth.create_view(&Default::default());
@@ -258,7 +265,11 @@ fn main() -> Result<()> {
                     view: &dv,
                     depth_ops: Some(Operations {
                         load: LoadOp::Clear(1.),
-                        store: StoreOp::Discard,
+                        store: if refined && shot.is_some() && !timings {
+                            StoreOp::Store
+                        } else {
+                            StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -309,7 +320,7 @@ fn main() -> Result<()> {
         }
     }
     let image = buffer(
-        1920 * 1080 * 4,
+        u64::from(size.width * size.height * 4),
         BufferUsages::COPY_DST | BufferUsages::MAP_READ,
     );
     let read_color = |color: &Texture| -> Result<Vec<u8>> {
@@ -320,8 +331,8 @@ fn main() -> Result<()> {
                 buffer: &image,
                 layout: TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(1920 * 4),
-                    rows_per_image: Some(1080),
+                    bytes_per_row: Some(size.width * 4),
+                    rows_per_image: Some(size.height),
                 },
             },
             size,
@@ -335,9 +346,27 @@ fn main() -> Result<()> {
         if !timings {
             std::fs::create_dir(dir)?;
         }
+        let ao = (refined && !timings).then(|| {
+            let texture = target(
+                format,
+                TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_SRC,
+            );
+            let view = texture.create_view(&Default::default());
+            (
+                openscp_sdk::native_render::presentation::ContactAo::new(&device, &cv, &dv, format),
+                texture,
+                view,
+            )
+        });
         let aa = fxaa.then(|| {
             (
-                openscp_sdk::native_render::presentation::Fxaa::new(&device, &cv, format),
+                openscp_sdk::native_render::presentation::Fxaa::new(
+                    &device,
+                    ao.as_ref().map_or(&cv, |a| &a.2),
+                    format,
+                ),
                 target(
                     format,
                     TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
@@ -363,11 +392,18 @@ fn main() -> Result<()> {
             if timings {
                 continue;
             }
+            if let Some((pass, _, view)) = &ao {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                pass.encode(&queue, &mut encoder, view, m, 1., 50000.);
+                queue.submit([encoder.finish()]);
+            }
             let pixels = if let Some((filter, output)) = &aa {
                 let mut encoder = device.create_command_encoder(&Default::default());
                 filter.encode(&mut encoder, &output.create_view(&Default::default()));
                 queue.submit([encoder.finish()]);
                 read_color(output)?
+            } else if let Some((_, texture, _)) = &ao {
+                read_color(texture)?
             } else {
                 pixels_from_target()?
             };

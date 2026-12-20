@@ -12,6 +12,7 @@ mod decal_projection;
 mod decals;
 mod embedded;
 mod lot_albedo;
+mod lot_material;
 mod lot_props;
 mod lots;
 mod roads;
