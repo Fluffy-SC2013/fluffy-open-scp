@@ -1,6 +1,7 @@
 //! Share one effective launcher/panel provider across independently named maps.
 //! Transfer only the authored card; merge against the target at install time.
 use super::*;
+pub use crate::region_totals::region_totals;
 use dbpf::{OverlayEntry, Package, ResourceId};
 pub const EXTENSION: &str = "org.openscp.map-ui";
 
@@ -96,6 +97,7 @@ fn merge(original: &[u8], cards: &[Value], game: bool) -> Result<Vec<u8>, String
         .map_err(error)?;
         if game {
             script = crate::identity::template_trade_scope(&script, template).map_err(error)?;
+            script = region_totals(&script, template)?;
         }
     }
     if bundled {

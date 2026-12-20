@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-scmap = { package = "openscp-sdk", version = "=0.3.14", default-features = false, features = ["properties", "map"] }
+scmap = { package = "openscp-sdk", version = "=0.3.15", default-features = false, features = ["properties", "map"] }

@@ -14,6 +14,7 @@ pub mod security;
 mod identity;
 pub mod map_runtime;
 pub mod map_ui;
+mod region_totals;
 pub mod panel;
 pub mod runtime_contract;
 mod runtime_native;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.15 — 2026-12-20
+
+- Use scmod-install 0.2.12 to restore regional budget and population for single-city map templates without inbound trade connections.
+
 ## 0.3.14 — 2026-12-20
 
 - Add optional EcoPathSet v6 transport encoding and round-trip decoding.

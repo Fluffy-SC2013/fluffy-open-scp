@@ -12,7 +12,7 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-当前 SDK 版本为 0.3.14。请以包清单核对版本，并提交消费端的 Cargo.lock。
+当前 SDK 版本为 0.3.15。请以包清单核对版本，并提交消费端的 Cargo.lock。
 
 地图工具可单独启用 `properties`，使用 `properties::region_state::read_state`
 读取解压后的 EcoGame 数据，以 `edit::patch_maps` 按环境编号局部修改格网。
@@ -26,7 +26,7 @@ Do not use `write_state` to round-trip existing saves.
 
 ```toml
 [dependencies]
-scmap = { package = "openscp-sdk", version = "=0.3.14", default-features = false, features = ["properties", "map"] }
+scmap = { package = "openscp-sdk", version = "=0.3.15", default-features = false, features = ["properties", "map"] }
 ```
 ### Offline map API
 

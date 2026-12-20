@@ -2650,7 +2650,7 @@ dependencies = [
 
 [[package]]
 name = "openscp-sdk"
-version = "0.3.14"
+version = "0.3.15"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -3459,7 +3459,7 @@ dependencies = [
 
 [[package]]
 name = "scmod-install"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "chrono",
  "dbpf",
