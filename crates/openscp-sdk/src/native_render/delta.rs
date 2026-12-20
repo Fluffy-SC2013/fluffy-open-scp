@@ -283,6 +283,12 @@ impl Resident {
             (runs, stats)
         })
     }
+    pub(super) fn index_count(&self, slot: usize) -> u32 {
+        self.draws[slot].mesh.count
+    }
+    pub(super) fn is_ground(&self, slot: usize) -> bool {
+        self.lookup.get(&None) == Some(&slot)
+    }
     pub(super) fn color_slot(&self, id: ResourceId, count: usize) -> Result<usize, &'static str> {
         let i = *self
             .lookup
@@ -301,18 +307,18 @@ impl Resident {
     ) {
         encoder.set_vertex_buffer(1, self.transforms.slice(..));
         for run in runs {
-            if let Some(c) = &city.colors {
-                let (pipeline, group) = c
-                    .groups
-                    .get(&run.id)
-                    .map_or((&city.pipeline, &city.group), |g| (&c.pipeline, g));
-                encoder.set_pipeline(pipeline);
-                encoder.set_bind_group(0, group, &[]);
-            }
             let mesh = &self.draws[run.id].mesh;
             encoder.set_vertex_buffer(0, mesh.vertices.slice(..));
             encoder.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            encoder.draw_indexed(run.indices.clone(), 0, run.instances.clone());
+            if city.daylight.is_some() || city.colors.is_some() {
+                city.surfaces(run, |pipeline, group, indices| {
+                    encoder.set_pipeline(pipeline);
+                    encoder.set_bind_group(0, group, &[]);
+                    encoder.draw_indexed(indices, 0, run.instances.clone());
+                });
+            } else {
+                encoder.draw_indexed(run.indices.clone(), 0, run.instances.clone());
+            }
         }
     }
 
@@ -324,20 +330,18 @@ impl Resident {
     ) {
         pass.set_vertex_buffer(1, self.transforms.slice(..));
         for run in &self.plan(view).0 {
-            if let Some(city) = city
-                && let Some(c) = &city.colors
-            {
-                let (pipeline, group) = c
-                    .groups
-                    .get(&run.id)
-                    .map_or((&city.pipeline, &city.group), |g| (&c.pipeline, g));
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, group, &[]);
-            }
             let draw = &self.draws[run.id];
             pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
             pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(run.indices.clone(), 0, run.instances.clone());
+            if let Some(city) = city.filter(|c| c.daylight.is_some() || c.colors.is_some()) {
+                city.surfaces(run, |pipeline, group, indices| {
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, group, &[]);
+                    pass.draw_indexed(indices, 0, run.instances.clone());
+                });
+            } else {
+                pass.draw_indexed(run.indices.clone(), 0, run.instances.clone());
+            }
         }
     }
 }
@@ -396,6 +400,7 @@ impl CityPass {
         self.resident = next;
         self.roads = None;
         self.colors = None;
+        self.daylight = None;
         self.invalidate();
         Ok(changes)
     }

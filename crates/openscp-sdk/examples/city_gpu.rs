@@ -32,6 +32,13 @@ fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
     let roads = scene::road_option(&mut args);
+    let mut daylight = args.first().is_some_and(|a| a == "--daylight").then(|| {
+        args.remove(0);
+        scene::Daylight {
+            atlas: Default::default(),
+            sea: 0.,
+        }
+    });
     let dolly = args.first().is_some_and(|x| x == "--dolly");
     let shot = if dolly || args.first().is_some_and(|x| x == "--shot") {
         let frames = shot::load(args.get(1).ok_or("expected shot JSON")?, dolly)?;
@@ -69,7 +76,7 @@ fn main() -> Result<()> {
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] [--roads] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa]"
+            "city_gpu [--extra-package FILE] [--roads] [--daylight] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa]"
                 .into(),
         );
     };
@@ -96,13 +103,28 @@ fn main() -> Result<()> {
         required_features: Features::TIMESTAMP_QUERY,
         ..Default::default()
     }))?;
-    let (mut view, environment, tick, layer) = scene::load_layers(egb, map, data, &extras, roads)?;
+    let (mut view, environment, tick, layer) =
+        scene::load_scene(egb, map, data, &extras, roads, daylight.as_mut())?;
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = CityPass::upload(&device, format, &view)?;
     let attach = |pass: &mut CityPass| -> Result<()> {
         if let Some(layer) = &layer {
             pass.set_roads(&device, &queue, &layer.0)?;
             pass.set_embedded_colors(&device, &queue, &layer.1)?;
+        }
+        if let Some(day) = &daylight {
+            let surfaces = pass.set_daylight(&device, &queue, &day.atlas, day.sea)?;
+            println!(
+                "daylight sea={} surfaces={} textures={} models_with_facades={}",
+                day.sea,
+                surfaces,
+                day.atlas.textures.len(),
+                day.atlas
+                    .models
+                    .values()
+                    .filter(|m| m.surfaces.iter().any(|s| s.maps.is_some()))
+                    .count()
+            );
         }
         Ok(())
     };

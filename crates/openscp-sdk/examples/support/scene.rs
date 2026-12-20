@@ -55,6 +55,20 @@ pub fn load_layers(
     extras: &[OsString],
     roads: bool,
 ) -> Result<(restoration::Overview, u32, u64, Option<Layers>), Box<dyn std::error::Error>> {
+    load_scene(egb, map, data, extras, roads, None)
+}
+pub struct Daylight {
+    pub atlas: restoration::facade::Atlas,
+    pub sea: f32,
+}
+pub fn load_scene(
+    egb: &OsString,
+    map: &OsString,
+    data: &OsString,
+    extras: &[OsString],
+    roads: bool,
+    daylight: Option<&mut Daylight>,
+) -> Result<(restoration::Overview, u32, u64, Option<Layers>), Box<dyn std::error::Error>> {
     let limits = Limits::default();
     let mut input = Vec::new();
     File::open(egb)?
@@ -63,7 +77,21 @@ pub fn load_layers(
     let save = Save::parse(&input, limits)?;
     let city = restoration::City::read(&save, 100000, 200000)?;
     let packs = crate::scene::packages(data, extras)?;
-    let view = restoration::inspection(&city, &Package::open(map)?, &packs, 2_000_000)?;
+    let map = Package::open(map)?;
+    let view = if let Some(day) = daylight {
+        use openscp_sdk::properties::region_map;
+        day.sea = openscp_sdk::native_render::terrain_sea_level(&map, city.header.environment)
+            .unwrap_or_else(|| {
+                eprintln!("no unambiguous regional water level, using default");
+                region_map::WATER_LEVEL_WORLD_Z
+            });
+        let (v, atlas) =
+            restoration::facade::inspection(&city, &map, &packs, 2_000_000, 384 << 20)?;
+        day.atlas = atlas;
+        v
+    } else {
+        restoration::inspection(&city, &map, &packs, 2_000_000)?
+    };
     if view.batches.is_empty() {
         return Err("no model batches".into());
     }

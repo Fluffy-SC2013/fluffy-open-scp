@@ -443,6 +443,23 @@ cargo run --locked --features city --example city_draw -- CITY.egb MAP.package O
   文件保留在本机。浏览器按系统语言选择简体中文或英文，支持拖动、缩放、俯视和斜视。
   使用首行配色和近似光照。单位记录数不等于建筑数。
 
+### 地形与建筑日间着色（native-render）
+
+`restoration::facade::inspection` 生成配对的 Overview 和 Atlas。宿主上传 Overview 后，调用
+`CityPass::set_daylight(&device, &queue, &atlas, sea_z)`。只需地形时可传空 Atlas。
+水位单位为世界米，`native_render::terrain_sea_level` 优先匹配指定组，也接受只有一个地区描述的包。
+示例找不到明确水位时会打印提示并采用 -870 米。地形按坡度、相对水位与世界坐标程序化着色，
+水下颜色只画在地形上，没有水面网格。日间建筑沿用 city_draw.html 的 building4 槽 0、1、4
+和首个调色板变体，支持底层、覆盖层和透明裁切。未解析表面保留几何，拾取按原几何进行。
+尚无贴图多级过滤、法线贴图或假内景。模型批次可能拆分为多个绘制区间，原批次数不等于 GPU 绘制次数。
+
+相机或实例姿态改变无需重新上传材质。调用 CityPass::update 更换场景后须重新绑定对应的 Atlas。
+日间着色与道路分别启用，默认关闭。下例复用下节的镜头格式，示例分配 384 MiB 的解码贴图预算。
+
+```sh
+cargo run --locked -p openscp-sdk --features native-render --example city_gpu -- --roads --daylight --shot shot.json dx12 CITY.egb MAP.package SimCityData frames --fxaa
+```
+
 ### 离线城市镜头（native-render）
 
 用同一份城市存档、匹配的 8192 m 地图和模型包生成静态场景。Dawn 等宿主可直接把

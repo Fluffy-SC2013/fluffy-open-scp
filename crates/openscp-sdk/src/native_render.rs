@@ -4,6 +4,8 @@ use crate::restoration::Overview;
 mod actors;
 mod camera;
 pub use camera::PerspectiveCamera;
+mod daylight;
+pub use daylight::terrain_sea_level;
 mod embedded;
 mod roads;
 pub use embedded::EmbeddedColors;
@@ -16,7 +18,7 @@ pub use visibility::Submission;
 pub use wgpu;
 use wgpu::{util::DeviceExt, *};
 
-/// One draw per distinct mesh batch plus the terrain. Reuse across frames.
+/// One draw per mesh batch or daylight surface, plus terrain. Reuse across frames.
 pub struct CityPass {
     revision: std::sync::atomic::AtomicU64,
     pick: std::sync::OnceLock<(RenderPipeline, BindGroup)>,
@@ -26,6 +28,7 @@ pub struct CityPass {
     camera: Buffer,
     group: BindGroup,
     resident: delta::Resident,
+    daylight: Option<daylight::Daylight>,
     colors: Option<embedded::Colors>,
     roads: Option<roads::GpuRoads>,
     actors: Option<actors::Actors>,
@@ -82,6 +85,7 @@ impl CityPass {
         });
         let (pipeline, group) = Self::geometry_pipeline(device, &camera, format, "fs");
         Ok(Self {
+            daylight: None,
             colors: None,
             roads: None,
             actors: None,
@@ -114,10 +118,13 @@ impl CityPass {
         (pipeline, group)
     }
     fn make_pipeline(device: &Device, format: TextureFormat, fragment: &str) -> RenderPipeline {
-        let shader = device.create_shader_module(include_wgsl!("city.wgsl"));
+        let shader = device.create_shader_module(match fragment {
+            "terrain" | "facade" => include_wgsl!("native_render/daylight.wgsl"),
+            _ => include_wgsl!("city.wgsl"),
+        });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("OpenSCP geometry"),layout:None,
- vertex:VertexState{module:&shader,entry_point:Some(if fragment=="diffuse"{"vs_uv"}else{"vs"}),compilation_options:Default::default(),
+ vertex:VertexState{module:&shader,entry_point:Some(match fragment {"diffuse"=>"vs_uv","facade"=>"building","terrain"=>"ground",_=>"vs"}),compilation_options:Default::default(),
  buffers:&[
  VertexBufferLayout{array_stride:12,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3]},
  VertexBufferLayout{array_stride:64,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4]}
