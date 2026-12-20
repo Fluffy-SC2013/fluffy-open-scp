@@ -5,6 +5,8 @@ mod actors;
 mod camera;
 pub use camera::PerspectiveCamera;
 mod biome;
+mod sunlight;
+pub use sunlight::Sunlight;
 pub use biome::TerrainMaterial;
 mod daylight;
 pub use daylight::terrain_sea_level;
@@ -137,7 +139,7 @@ impl CityPass {
     }
     fn make_pipeline(device: &Device, format: TextureFormat, fragment: &str) -> RenderPipeline {
         let shader = device.create_shader_module(match fragment {
-            "refined" => include_wgsl!("native_render/refined.wgsl"),
+            "refined" => ShaderModuleDescriptor{label:Some("refined"),source:ShaderSource::Wgsl(concat!(include_str!("native_render/sky.wgsl"),include_str!("native_render/refined.wgsl")).into())},
             "region" | "terrain" | "facade" => include_wgsl!("native_render/daylight.wgsl"),
             _ => include_wgsl!("city.wgsl"),
         });

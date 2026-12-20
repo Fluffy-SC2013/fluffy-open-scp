@@ -360,11 +360,33 @@ fn main() -> Result<()> {
                 view,
             )
         });
+        let sunlight = ao.as_ref().map(|(_, _, input)| {
+            let texture = target(
+                format,
+                TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_SRC,
+            );
+            let view = texture.create_view(&Default::default());
+            (
+                openscp_sdk::native_render::Sunlight::bake(
+                    &device,
+                    &queue,
+                    &renderer,
+                    input,
+                    &dv,
+                    frames.last().unwrap(),
+                    daylight.as_ref().unwrap().sea,
+                ),
+                texture,
+                view,
+            )
+        });
         let aa = fxaa.then(|| {
             (
                 openscp_sdk::native_render::presentation::Fxaa::new(
                     &device,
-                    ao.as_ref().map_or(&cv, |a| &a.2),
+                    sunlight.as_ref().map_or(&cv, |a| &a.2),
                     format,
                 ),
                 target(
@@ -395,6 +417,9 @@ fn main() -> Result<()> {
             if let Some((pass, _, view)) = &ao {
                 let mut encoder = device.create_command_encoder(&Default::default());
                 pass.encode(&queue, &mut encoder, view, m, 1., 50000.);
+                if let Some((pass, _, output)) = &sunlight {
+                    pass.encode(&queue, &mut encoder, output, m, 1., 50000.);
+                }
                 queue.submit([encoder.finish()]);
             }
             let pixels = if let Some((filter, output)) = &aa {
@@ -402,7 +427,7 @@ fn main() -> Result<()> {
                 filter.encode(&mut encoder, &output.create_view(&Default::default()));
                 queue.submit([encoder.finish()]);
                 read_color(output)?
-            } else if let Some((_, texture, _)) = &ao {
+            } else if let Some((_, texture, _)) = &sunlight {
                 read_color(texture)?
             } else {
                 pixels_from_target()?

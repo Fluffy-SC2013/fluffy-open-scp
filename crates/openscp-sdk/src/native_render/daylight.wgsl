@@ -25,7 +25,7 @@ struct Vertex {
  return Vertex(camera*vec4f(p,1.),p,vec4f(0.),0.);
 }
 fn light(n:vec3f)->f32{
- return .38+.62*max(0.,dot(n,normalize(vec3f(-.5,.4,.7))));
+ return .38+.62*max(0.,dot(n,normalize(vec3f(-.96,-.24,.70))));
 }
 fn tile(uv:vec2f,r:vec4f)->vec4f{
  let a=r.zw;

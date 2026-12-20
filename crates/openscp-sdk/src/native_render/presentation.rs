@@ -58,9 +58,9 @@ impl Route {
 /// Filter a single-sample sRGB city color target before compositing UI.
 /// Recreate the binding when the input view changes.
 pub struct Fxaa(FullscreenPass);
-struct FullscreenPass {
-    pipeline: RenderPipeline,
-    group: BindGroup,
+pub(super) struct FullscreenPass {
+    pub(super) pipeline: RenderPipeline,
+    pub(super) group: BindGroup,
 }
 impl Fxaa {
     pub fn new(device: &Device, input: &TextureView, format: TextureFormat) -> Self {
@@ -93,7 +93,7 @@ impl Fxaa {
     }
 }
 impl FullscreenPass {
-    fn encode(&self, encoder: &mut CommandEncoder, output: &TextureView) {
+    pub(super) fn encode(&self, encoder: &mut CommandEncoder, output: &TextureView) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: output,
@@ -351,7 +351,7 @@ mod tests {
     }
 }
 
-fn fullscreen(
+pub(super) fn fullscreen(
     device: &Device,
     module: &ShaderModule,
     format: TextureFormat,

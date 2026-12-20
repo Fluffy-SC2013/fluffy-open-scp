@@ -41,7 +41,7 @@ struct Vertex {
   attributes[k+2u],attributes[k+3u]),attributes[k+4u],n,tan,vec4f(t.xyz,seed),camera*world);
 }
 fn light(n:vec3f)->f32{
- return .38+.62*max(0.,dot(n,normalize(vec3f(-.5,.4,.7))));
+ return .38+.62*max(0.,dot(n,normalize(vec3f(-.96,-.24,.70))));
 }
 fn tile(tex:texture_2d<f32>,uv:vec2f,r:vec4f,dx:vec2f,dy:vec2f)->vec4f{
  let a=r.zw;
@@ -151,7 +151,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    let spec_a=pigment_color.a*intensity;
    let exponent=spec_a*spec_a*spec_a*2048.+1.;
    let gloss=clamp(spec_a*strength,0.,1.);
-   let sun=normalize(vec3f(-.5,.4,.7));
+   let sun=normalize(vec3f(-.96,-.24,.70));
    let sun_color=vec3f(1.,.95,.85);
    let half_dir=normalize(sun-view);
    let spec=pow(clamp(dot(normal,half_dir),0.,1.),exponent)*(exponent+2.)/8.;
@@ -160,8 +160,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    var bent=view;
    bent.z+=2.*max(-bent.z,0.)*(1.-clamp(normal.z,0.,1.));
    let dir=normalize(mix(normal,reflect(normalize(bent),normal),gloss*.75));
-   let sky=mix(vec3f(.62,.66,.72),vec3f(.3,.42,.55),pow(max(dir.z,0.),.45))
-        +sun_color*(.3*pow(max(dot(dir,sun),0.),8.));
+   let sky=atmosphere(max(0.,dir.z),dot(dir,sun),sun.z);
    let env=mix(vec3f(.13,.12,.11),sky,smoothstep(-.15,.05,dir.z));
    shine+=env*(surface.g*intensity*.3*strength);
    if opacity<.999 && pal.z>0. && all(abs(inv)>vec2f(1e-6)) {

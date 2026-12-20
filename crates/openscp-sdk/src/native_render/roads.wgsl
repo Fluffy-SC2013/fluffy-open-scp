@@ -14,7 +14,7 @@ struct Vertex {
  let texel=textureSample(atlas,filtering,v.uv);
  let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
  if(texel.a < v.cutoff){discard;}
- return vec4f(texel.rgb*(0.28+0.72*max(0.,dot(n,normalize(vec3f(-.5,.4,.7))))),1.);
+ return vec4f(texel.rgb*(0.28+0.72*max(0.,dot(n,normalize(vec3f(-.96,-.24,.70))))),1.);
 }
 
 @vertex fn prop(@location(0) p:vec3f,@location(1) uv:vec2f,@location(2) x:vec4f,
@@ -70,6 +70,6 @@ struct Vertex {
  }
  let bump=textureSampleGrad(patterns,wrapping,uv,i32(layer.a),dx,dy).xyz*2.-.9985;
  let mapped=normalize(mat3x3f(ds,dt,n)*bump);
- let sun=normalize(vec3f(-.5,.4,.7));
+ let sun=normalize(vec3f(-.96,-.24,.70));
  return vec4f(layer.rgb*(.28+.72*max(0.,dot(mapped,sun))),1.);
 }
