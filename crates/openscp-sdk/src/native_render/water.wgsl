@@ -12,17 +12,28 @@ struct Vertex {
  let p=vec3f(bed.xy,level.x);
  return Vertex(camera*vec4f(p,1.),p,level,level.x-bed.z);
 }
-// Snapshot substitute for runtime Tessendorf normal maps. Filter waves
-// below the pixel footprint so a moving camera doesn't alias the glints.
-fn slope(p:vec2f)->vec2f{
- var d=vec2f(.8,.6);
- var k=.27;
+// Four decorrelated slope bands in world space. Independent corner
+// samples avoid the long interference fringes of a few plane waves.
+fn corner(q:vec2i)->vec2f{
+ let seed=bitcast<vec2u>(q);
+ var h=seed.x*0x9e3779b9u+seed.y*0x85ebca6bu;
+ h=(h^(h>>16u))*0x7feb352du;
+ h=(h^(h>>15u))*0x846ca68bu;
+ h=h^(h>>16u);
+ return vec2f(f32(h&65535u),f32(h>>16u))/32767.5-1.;
+}
+fn slope(p:vec2f,time:f32)->vec2f{
+ var q=p/6.;
  var grad=vec2f(0.);
- for(var i=0;i<14;i++){
-   let phase=dot(p,d)*k+f32(i*i);
-   grad+=d*cos(phase)*.046*(1.-smoothstep(.5,3.14,fwidth(phase)));
-   d=mat2x2f(-.73737,.67549,-.67549,-.73737)*d;
-   k*=1.46;
+ for(var i=0;i<4;i++){
+   let t=q+vec2f(.31,.17)*time*(1.+f32(i));
+   let cell=vec2i(floor(t));
+   let w=smoothstep(vec2f(0.),vec2f(1.),fract(t));
+   let a=mix(corner(cell),corner(cell+vec2i(1,0)),w.x);
+   let b=mix(corner(cell+vec2i(0,1)),corner(cell+vec2i(1,1)),w.x);
+   let footprint=max(length(dpdx(q)),length(dpdy(q)));
+   grad+=mix(a,b,w.y)*.125*(1.-smoothstep(.35,1.5,footprint));
+   q=mat2x2f(1.73,2.11,-2.11,1.73)*q;
  }
  return grad;
 }
@@ -33,13 +44,17 @@ fn slope(p:vec2f)->vec2f{
  let xy=(camera*vec4f(v.world,1.)).xy*v.clip.w;
  let dir=normalize(cross(r[0].xyz-xy.x*r[3].xyz,r[1].xyz-xy.y*r[3].xyz));
  let eye=select(-dir,dir,dir.z>=0.);
- let n=normalize(vec3f(slope(v.world.xy),1.));
+ let n=normalize(vec3f(slope(v.world.xy,v.uv.w),1.));
  let nv=dot(eye,n);
  let fresnel=max(.01,.925-saturate(sqrt(sqrt(5.*nv*nv))));
  let sun=normalize(vec3f(-.96,-.24,.70));
  let reflected=reflect(-eye,n);
  let sky=atmosphere(reflected.z,dot(reflected,sun),sun.z,climate.z,vec4f(climate.xy,1.,1.));
- let glint=pow(saturate(dot(reflected,sun)),max(.001,v.uv.y))*v.uv.z;
+ // Filter the narrow specular lobe by the pixel's normal variance.
+ let variance=.5*(dot(dpdx(n),dpdx(n))+dot(dpdy(n),dpdy(n)));
+ let power=max(.001,v.uv.y);
+ let width=1.+power*variance;
+ let glint=pow(saturate(dot(reflected,sun)),power/width)*v.uv.z/width;
  let foam=textureSample(beach,repeat_filter,v.world.xy*(280./16384.));
  let coverage=saturate((3.5-max(0.,v.column-1.))/7.75)*foam.a;
  let spec=vec3f(1.,.95,.85)*glint*(1.-saturate(coverage*coverage*2.5));

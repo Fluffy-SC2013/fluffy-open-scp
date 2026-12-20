@@ -6,7 +6,7 @@ pub(super) struct Water {
     pipeline: RenderPipeline,
     group: BindGroup,
     bed: Buffer,
-    level: Buffer,
+    pub(super) level: Buffer,
     foam: Texture,
     count: u32,
 }
