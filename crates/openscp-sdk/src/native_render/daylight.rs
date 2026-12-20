@@ -5,6 +5,7 @@ use std::{collections::HashMap, ops::Range};
 
 type Part = (Range<u32>, Option<BindGroup>);
 pub(super) struct Daylight {
+    pub(super) water:Option<super::water::Water>,
     pub(super) ground: (RenderPipeline, BindGroup),
     facade: RenderPipeline,
     models: HashMap<usize, Vec<Part>>,
@@ -358,6 +359,7 @@ impl CityPass {
         self.lot_faces = None;
         self.lot_eco = None;
         self.daylight = Some(Daylight {
+            water:super::water::Water::new(self,device,sea)?,
             ground: (ground, group),
             facade,
             models,

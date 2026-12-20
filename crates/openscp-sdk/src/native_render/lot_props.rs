@@ -21,6 +21,7 @@ enum Model {
 
 pub(super) struct Props<'a> {
     src: Sources<'a>,
+    trees: &'a [u32],
     records: HashMap<u32, Vec<ResourceId>>,
     resolved: HashMap<u32, Option<Model>>,
     pub placements: BTreeMap<u32, Vec<Mat4>>,
@@ -32,6 +33,26 @@ fn key(f: &PropertyFile, hash: u32) -> Option<u32> {
     };
     (k.instance != 0).then_some(k.instance)
 }
+fn tree_model(models: &[u32], resource: u32, index: usize) -> u32 {
+    let palette = if models.is_empty() {
+        &TREES[..]
+    } else {
+        models
+    };
+    palette[tree_index(resource, index) % palette.len()]
+}
+#[test]
+fn generic_lot_trees_follow_the_regional_palette() {
+    let desert = [0x395bdbf2, 0xabad48b2, 0xbf980da1, 0xe2c395b1];
+    for index in 0..32 {
+        let id = 0x14984c68;
+        assert_eq!(
+            tree_model(&desert, id, index),
+            desert[tree_index(id, index)]
+        );
+        assert!(TREES.contains(&tree_model(&[], id, index)));
+    }
+}
 fn tree_index(resource: u32, index: usize) -> usize {
     // units.ts seed and propModels.ts mulberry32, including JS number rounding.
     let mut t =
@@ -41,7 +62,7 @@ fn tree_index(resource: u32, index: usize) -> usize {
     ((t ^ (t >> 14)) >> 30) as usize
 }
 impl<'a> Props<'a> {
-    pub fn new(src: Sources<'a>) -> Self {
+    pub fn new(src: Sources<'a>, trees: &'a [u32]) -> Self {
         let mut records = HashMap::<u32, Vec<_>>::new();
         for p in src.0 {
             for e in p.entries().iter().filter(|e| e.id.type_id == 0xb1b104) {
@@ -50,6 +71,7 @@ impl<'a> Props<'a> {
         }
         Self {
             src,
+            trees,
             records,
             resolved: HashMap::new(),
             placements: BTreeMap::new(),
@@ -144,13 +166,16 @@ impl<'a> Props<'a> {
                     };
                     let iid = match model {
                         None => continue,
-                        Some(Model::Tree) => TREES[tree_index(id, index)],
+                        Some(Model::Tree) => tree_model(self.trees, id, index),
                         Some(Model::Mesh(i)) => i,
                     };
+                    let is_tree = matches!(model, Some(Model::Tree))
+                        || TREES.contains(&iid)
+                        || self.trees.contains(&iid);
                     // The tree meshes are full-size (~35-51 m). Preserve authored miniature
                     // transforms; a missing/unit scale is the species default.
                     let s = match scale {
-                        None | Some(1.) if TREES.contains(&iid) && t.matrix[8].abs() >= 0.99 => {
+                        None | Some(1.) if is_tree && t.matrix[8].abs() >= 0.99 => {
                             0.2 + tree_index(id, index + 1) as f32 / 30.
                         }
                         _ => scale.unwrap_or(1.),
@@ -174,11 +199,7 @@ impl<'a> Props<'a> {
                         0.,
                         a[9],
                         a[10],
-                        if TREES.contains(&iid) {
-                            a[11].max(0.)
-                        } else {
-                            a[11]
-                        },
+                        if is_tree { a[11].max(0.) } else { a[11] },
                         1.,
                     ];
                     self.placements

@@ -120,3 +120,27 @@ fn noise(p:vec2f)->f32{
  surface=mix(surface,select(vec3f(.041,.107,.040),vec3f(.195,.112,.047),desert),forest*select(.6,.16,desert));
  return vec4f(surface*(.95+noise(p/8.)*.1)*light(n*sign(n.z)),1.);
 }
+
+@vertex fn water_vertex(@location(0) bed:vec3f,@location(1) level:vec4f)->Vertex{
+ let p=vec3f(bed.xy,level.x);
+ return Vertex(camera*vec4f(p,1.),p,level,level.x-bed.z);
+}
+// Static snapshot approximation for the runtime wave and foam maps.
+@fragment fn water(v:Vertex)->@location(0) vec4f{
+ let p=v.world.xy;
+ let ripple=noise(p*.45)+.4*noise(p*1.3);
+ let swell=noise(p*.08);
+ let warp=vec2f(swell,noise(p.yx*.17))*3.;
+ let q=p+warp;
+ let chop=vec2f(noise(q*vec2f(.36,.86)),noise(q.yx*vec2f(.45,.24)+8.))-.5;
+ let n=normalize(vec3f(chop*.31,1.));
+ let r=transpose(camera);
+ let xy=(camera*vec4f(v.world,1.)).xy*v.clip.w;
+ let eye=normalize(cross(r[0].xyz-xy.x*r[3].xyz,r[1].xyz-xy.y*r[3].xyz));
+ let fresnel=.035+.965*pow(1.-saturate(abs(dot(n,eye))),5.);
+ let deep=mix(vec3f(.075,.23,.21),vec3f(.012,.075,.12),smoothstep(0.,14.,v.column));
+ let foam=(1.-smoothstep(.05,1.6,v.column))*(.22+.45*ripple);
+ let glint=pow(saturate(dot(reflect(-normalize(vec3f(-.96,-.24,.7)),n),eye*sign(eye.z))),max(v.uv.y,.001));
+ let color=mix(deep*(.8+.14*ripple+.2*swell),vec3f(.54,.64,.72),fresnel)+v.uv.z*glint;
+ return vec4f(mix(color,vec3f(.68,.75,.74),foam),1.);
+}

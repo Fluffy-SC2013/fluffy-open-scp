@@ -89,6 +89,44 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
  let dir=normalize(cross(r[0].xyz-xy.x*r[3].xyz,r[1].xyz-xy.y*r[3].xyz));
  return select(-dir,dir,dot(dir,n)>0.);
 }
+// building4ClipAndReliefMapPS, as in OpenSCP reliefShader.ts.
+// Slot 3 stores height and cone ratio in RG; BA stay available for
+// specular strength and window opacity. Trace in the top UV frame.
+fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,clip:vec4f,gx:vec2f,gy:vec2f)->vec2f{
+ // The height lookup uses base-domain gradients. tile multiplies by r.xy.
+ let gradx=gx/r.xy;
+ let grady=gy/r.xy;
+ let det=a.x*b.y-a.y*b.x;
+ let ray=view_ray(clip,n);
+ let forward=transpose(camera)[3].xyz;
+ let axial=dot(forward,ray);
+ if abs(det)<1e-10 || abs(axial)<1e-6 || clip.w*clip.w>16000.*axial*axial {return src;}
+ let du=(dx*b.y-dy*a.y)*sign(det);
+ if dot(du,du)<1e-18 {return src;}
+ let u=normalize(du);
+ // Framebuffer Y points down, so the V sign is reversed relative to GLSL.
+ let w=cross(u,n)*sign(det);
+ let ds=-.16*vec2f(dot(ray,u),dot(ray,w))/(max(abs(r.xy),vec2f(.0001))*max(dot(n,ray),.0001));
+ let ratio=length(ds*r.xy);
+ var pos=vec3f(src-ds*(23./255.),0.);
+ var last=0.;
+ for(var i=0;i<8;i++){
+   let control=tile(windows,saturate(pos.xy),r,gradx,grady);
+   let h=saturate(control.r-pos.z);
+   let cone=.5*control.g;
+   let step_size=cone*h/max(ratio+cone,1e-5);
+   if h>0. {last=step_size;}
+   pos+=vec3f(ds,1.)*step_size;
+ }
+ var delta=vec3f(ds,1.)*last;
+ pos-=delta;
+ for(var i=0;i<2;i++){
+   delta*=.5;
+   let h=tile(windows,saturate(pos.xy),r,gradx,grady).r;
+   pos+=select(-delta,delta,h>=pos.z);
+ }
+ return pos.xy;
+}
 @fragment fn refined(v:Vertex)->@location(0) vec4f{
  let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
  let dx=dpdx(v.world);
@@ -105,7 +143,10 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
  if wall.a<.5 {discard;}
  let top=params[c+2u*stride];
  let pad=params[c+3u*stride].xy;
- let local=fract(v.uv.zw)*(1.+pad)-.5*pad;
+ var local=fract(v.uv.zw)*(1.+pad)-.5*pad;
+ if config.flags.z!=0u && all(abs(top.xy)>vec2f(1e-6)){
+   local=relief(local,top,dx,dy,tx,ty,n,v.projected,a*params[c+stride].xy,b*params[c+stride].xy);
+ }
  var overlay=vec4f(0.);
  if all(abs(top.xy)>vec2f(1e-6)) && all(abs(local-.5)<=vec2f(.5)){
    overlay=tile(tint,local,top,tx,ty);

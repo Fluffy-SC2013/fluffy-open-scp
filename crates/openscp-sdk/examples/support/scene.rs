@@ -147,7 +147,7 @@ pub fn load_scene(
                 "occupancy={} active={} unresolved_capacity={} suppressed={} vacant={} damaged={}",
                 b.occupancy, b.active_driven, b.unresolved, b.suppressed, b.vacant, b.damaged
             );
-            LotLayer::read_saved(&v, &packs, 512 << 20, b)?
+            LotLayer::read_in_region(&v, &packs, 512 << 20, b, day.terrain.as_ref())?
         } else {
             LotLayer::read(&v, &packs, 384 << 20)?
         };

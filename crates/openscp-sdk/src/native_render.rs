@@ -31,6 +31,7 @@ pub use saved_units::{SavedBuildings,air_pollution};
 pub use roads::RoadLayer;
 mod delta;
 mod terrain;
+mod water;
 mod visibility;
 pub use delta::Changes;
 pub use visibility::Submission;
@@ -165,12 +166,12 @@ impl CityPass {
     fn make_pipeline(device: &Device, format: TextureFormat, fragment: &str, reversed: bool) -> RenderPipeline {
         let shader = device.create_shader_module(match fragment {
             "refined" => ShaderModuleDescriptor{label:Some("refined"),source:ShaderSource::Wgsl(concat!(include_str!("native_render/sky.wgsl"),include_str!("native_render/refined.wgsl")).into())},
-            "region" | "terrain" | "facade" => include_wgsl!("native_render/daylight.wgsl"),
+            "water" | "region" | "terrain" | "facade" => include_wgsl!("native_render/daylight.wgsl"),
             _ => include_wgsl!("city.wgsl"),
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("OpenSCP geometry"),layout:None,
- vertex:VertexState{module:&shader,entry_point:Some(match fragment {"diffuse"=>"vs_uv","facade"|"refined"=>"building","terrain"=>"ground","region"=>"region_ground",_=>"vs"}),compilation_options:Default::default(),
+ vertex:VertexState{module:&shader,entry_point:Some(match fragment {"diffuse"=>"vs_uv","facade"|"refined"=>"building","terrain"=>"ground","water"=>"water_vertex","region"=>"region_ground",_=>"vs"}),compilation_options:Default::default(),
  buffers:&[
  VertexBufferLayout{array_stride:12,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3]},
  VertexBufferLayout{array_stride:64,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4]}
@@ -270,6 +271,7 @@ impl CityPass {
                 view.bundle = Some(encoder.finish(&Default::default()));
             }
             pass.execute_bundles(view.bundle.iter());
+            self.draw_water(pass);
             self.draw_roads(pass);
             self.draw_actors(pass);
             return;
@@ -277,6 +279,7 @@ impl CityPass {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         self.resident.draw(pass, &mut view, Some(self));
+        self.draw_water(pass);
         self.draw_roads(pass);
         self.draw_actors(pass);
     }

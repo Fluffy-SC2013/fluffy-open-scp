@@ -11,6 +11,7 @@ use crate::{
 pub struct TerrainMaterial {
     pub cubemap: u32,
     pub tree_models: Vec<u32>,
+    pub water: Option<region_3d::RegionWaterParams>,
     pub region: u32,
     side: u32,
     levels: u32,
@@ -102,6 +103,7 @@ impl TerrainMaterial {
         Some(Self {
             cubemap,
             tree_models: super::forest::tree_models(&props, cubemap),
+            water: region_3d::region_water_params(map, region),
             region,
             side,
             levels,
@@ -269,6 +271,9 @@ impl CityPass {
         self.lot_faces = Some(faces);
         self.lot_eco = mat.has_eco().then_some(eco);
         day.ground = (ground, group);
+        if let Some(w) = &day.water {
+            w.tune(queue, mat);
+        }
         self.view.get_mut().unwrap().bundle = None;
         Ok(())
     }

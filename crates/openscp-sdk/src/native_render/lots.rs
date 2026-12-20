@@ -206,7 +206,15 @@ impl LotLayer {
     }
     /// Bake one default-mode albedo per distinct lot, then reuse for every placement.
     pub fn read(view: &Overview, packs: &[Package], bytes: usize) -> Result<Self, &'static str> {
-        Self::load(view, packs, bytes, false, &|_| Default::default(), None)
+        Self::load(
+            view,
+            packs,
+            bytes,
+            false,
+            &|_| Default::default(),
+            None,
+            None,
+        )
     }
     /// Include lot decal dictionaries and geometry projected onto the restored receivers.
     pub fn read_refined(
@@ -222,7 +230,7 @@ impl LotLayer {
         bytes: usize,
         state: impl Fn(u64) -> DecalState,
     ) -> Result<Self, &'static str> {
-        Self::load(view, packs, bytes, true, &state, None)
+        Self::load(view, packs, bytes, true, &state, None, None)
     }
     pub fn read_saved(
         view: &Overview,
@@ -230,7 +238,25 @@ impl LotLayer {
         bytes: usize,
         saved: &super::SavedBuildings,
     ) -> Result<Self, &'static str> {
-        Self::load(view, packs, bytes, true, &|k| saved.decal(k), Some(saved))
+        Self::read_in_region(view, packs, bytes, saved, None)
+    }
+    /// Select the regional plant palette for generic tree props.
+    pub fn read_in_region(
+        view: &Overview,
+        packs: &[Package],
+        bytes: usize,
+        saved: &super::SavedBuildings,
+        region: Option<&TerrainMaterial>,
+    ) -> Result<Self, &'static str> {
+        Self::load(
+            view,
+            packs,
+            bytes,
+            true,
+            &|k| saved.decal(k),
+            Some(saved),
+            region,
+        )
     }
     fn load(
         view: &Overview,
@@ -239,6 +265,7 @@ impl LotLayer {
         refined: bool,
         state: &dyn Fn(u64) -> DecalState,
         saved: Option<&super::SavedBuildings>,
+        region: Option<&TerrainMaterial>,
     ) -> Result<Self, &'static str> {
         let src = Sources(packs);
         let mut decals = refined.then(|| super::decals::Dictionary::new(src));
@@ -255,7 +282,10 @@ impl LotLayer {
                 .filter(|e| e.id.type_id == 0x2f4e681b && e.id.instance == 0x60e7805d)
                 .find_map(|e| src.surface(e.id));
         }
-        let mut props = super::lot_props::Props::new(src);
+        let mut props = super::lot_props::Props::new(
+            src,
+            region.map(|r| r.tree_models.as_slice()).unwrap_or_default(),
+        );
         let mut surfaces = HashMap::new();
         // A saved unit can select several graphics variants across instances.
         // Keep the simulation root for resource capacities, but resolve the
