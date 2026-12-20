@@ -22,6 +22,7 @@ pub struct LotLayer {
     pub(super) props: Vec<(Batch, Vec<Mat4>)>,
     pub prop_count: usize,
     pub(super) decals: Vec<super::decals::Decal>,
+    pub(super) plumes: super::effects::Plumes,
     pub decal_count: usize,
     pub missing_decals: usize,
     pub empty_projections: usize,
@@ -201,6 +202,13 @@ fn state_lot(
 }
 
 impl LotLayer {
+    pub fn smoke_sources(&self) -> usize {
+        self.plumes.sources.len()
+    }
+    pub fn animated_decals(&self) -> usize {
+        self.decals.iter().filter(|d| d.params[4][2] > 0.).count()
+    }
+
     pub fn normal_atlas_size(&self) -> Option<[u32; 2]> {
         self.normals.as_ref().map(|a| [a.width, a.height])
     }
@@ -321,6 +329,15 @@ impl LotLayer {
                     )
                 })
                 .collect::<Vec<_>>();
+            if let Some(saved) = saved {
+                out.plumes.collect(
+                    &doc.properties,
+                    instances
+                        .iter()
+                        .filter(|(i, _)| saved.active.contains(&i.key))
+                        .map(|(i, _)| i.matrix),
+                );
+            }
             props.add(root, &doc.properties, &world, &mut bytes)?;
             let mut project = |ground: bool, budget: &mut usize| -> Result<(), &'static str> {
                 if let Some(dict) = decals.as_mut() {
@@ -427,6 +444,9 @@ impl LotLayer {
                 out.prop_count += matrices.len();
                 out.props.push((b, matrices));
             }
+        }
+        if let Some(saved) = saved {
+            out.plumes.resolve(src, saved.wind);
         }
         if let Some(dict) = decals {
             out.decal_count = dict.placed;

@@ -22,7 +22,7 @@ pub(super) struct Decal {
 pub(super) struct Dictionary<'a> {
     src: Sources<'a>,
     entries: HashMap<u32, (DecalEntry, u32)>,
-    pub batches: BTreeMap<u32, Option<Decal>>,
+    pub batches: BTreeMap<(u32, u32, u32), Option<Decal>>,
     pub placed: usize,
     pub missing: usize,
     pub missed: usize,
@@ -112,6 +112,7 @@ impl<'a> Dictionary<'a> {
                 transform: Some(t),
                 scale: Some(s),
                 depth,
+                material_data,
                 ..
             } = unit
             else {
@@ -135,8 +136,25 @@ impl<'a> Dictionary<'a> {
                 self.missing += world.len();
                 continue;
             };
-            if let std::collections::btree_map::Entry::Vacant(e) = self.batches.entry(id) {
-                let decal = decode(self.src, entry, *kind);
+            let [_, speed, tube] = material_data.unwrap_or_default();
+            let animated = entry.colors.iter().any(Option::is_some)
+                && speed.is_finite()
+                && speed > 0.
+                && tube.is_finite();
+            let batch = if animated {
+                (id, speed.to_bits(), tube.to_bits())
+            } else {
+                (id, 0, 0)
+            };
+            if let std::collections::btree_map::Entry::Vacant(e) = self.batches.entry(batch) {
+                let mut decal = decode(self.src, entry, *kind);
+                if animated && let Some(d) = &mut decal {
+                    for (row, c) in entry.colors.iter().enumerate() {
+                        d.params[row] = c.unwrap_or_default();
+                    }
+                    d.params[4][2] = speed;
+                    d.params[4][3] = tube * 8. + 1.;
+                }
                 if let Some(d) = &decal {
                     *budget = budget
                         .checked_sub(d.mesh.pixels.len())
@@ -144,7 +162,7 @@ impl<'a> Dictionary<'a> {
                 }
                 e.insert(decal);
             }
-            let Some(Some(d)) = self.batches.get_mut(&id) else {
+            let Some(Some(d)) = self.batches.get_mut(&batch) else {
                 self.missing += world.len();
                 continue;
             };
@@ -153,7 +171,7 @@ impl<'a> Dictionary<'a> {
                 continue;
             };
             let mut vertices = vec![];
-            if *kind == 0x73684efc {
+            if *kind == 0x73684efc || (animated && speed >= 0.9) {
                 projector.plane(&mut vertices);
             } else {
                 for tri in model.indices.as_chunks::<3>().0 {
@@ -209,6 +227,7 @@ fn decode(src: Sources, entry: &DecalEntry, kind: u32) -> Option<Decal> {
     for (i, c) in entry.colors.iter().enumerate() {
         if let Some(color) = c {
             params[i] = color.map(|v| v * 2.);
+            params[i][3] = color[3];
             params[4][0] = 1.;
         }
     }

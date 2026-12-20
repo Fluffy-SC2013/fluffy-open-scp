@@ -404,6 +404,7 @@ impl CityPass {
                 )?,
             )
         };
+        self.smoke = super::effects::Smoke::upload(self, device, queue, &layer.plumes);
         self.decals = decals;
         self.lots = Some(lots);
         Ok(())
@@ -631,6 +632,10 @@ impl CityPass {
                 })
             });
             if let Some(buffer) = &layers {
+                entries.push(BindGroupEntry {
+                    binding: 11,
+                    resource: self.clock.as_entire_binding(),
+                });
                 entries.push(BindGroupEntry {
                     binding: 3,
                     resource: buffer.as_entire_binding(),

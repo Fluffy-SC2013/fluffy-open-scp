@@ -177,6 +177,12 @@ pub fn load_scene(
             "props={} lots={} missing_masks={} missing_atlases={}",
             day.lots.prop_count, day.lots.placed, day.lots.missing_masks, day.lots.missing_atlases
         );
+        eprintln!(
+            "wind={:?} smoke_sources={} animated_decal_batches={}",
+            day.saved.wind,
+            day.lots.smoke_sources(),
+            day.lots.animated_decals()
+        );
         day.atlas = atlas;
         v
     } else {

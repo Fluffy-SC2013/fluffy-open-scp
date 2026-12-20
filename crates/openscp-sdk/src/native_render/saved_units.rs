@@ -29,6 +29,8 @@ struct Unit {
 }
 #[derive(Default)]
 pub struct SavedBuildings {
+    pub wind: [f32; 2],
+    pub(super) active: std::collections::HashSet<u64>,
     pub(super) bins: HashMap<u64, HashMap<u32, i32>>,
     pub(super) ao: HashMap<u64, ([f32; 3], [f32; 3])>,
     /// None follows the shipped AO-only materials. Some explicitly opts into
@@ -117,7 +119,17 @@ impl SavedBuildings {
             number(&quality, 0xcaad8ca + k as u32).unwrap_or([0.1, 1., 64.][k])
         });
         let mut cache = HashMap::new();
+        use crate::properties::region_state::wind::{read_wind_direction, read_wind_speed};
         let mut out = Self {
+            wind: super::effects::wind(
+                read_wind_direction(bytes).ok().flatten(),
+                read_wind_speed(bytes).ok().flatten(),
+            ),
+            active: units
+                .iter()
+                .filter(|(_, u)| u.flags & 0x20008801 == 0x20000000)
+                .map(|(&k, _)| k)
+                .collect(),
             bins: resources,
             reflection: super::biome::Reflection::read(packs),
             profile: super::sunlight::FilmProfile::read(packs),

@@ -245,6 +245,7 @@ fn main() -> Result<()> {
     let mut wall_ms = Vec::new();
     let mut encode_ms = Vec::new();
     let encode = std::cell::Cell::new(0.0);
+    let color_pass = std::cell::Cell::new(false);
     let render = |renderer: &CityPass| -> Result<(u64, u64, f64)> {
         let start = Instant::now();
         let mut enc = device.create_command_encoder(&Default::default());
@@ -290,6 +291,9 @@ fn main() -> Result<()> {
             });
             let before = Instant::now();
             renderer.draw(&mut pass);
+            if color_pass.get() {
+                renderer.draw_particles(&mut pass);
+            }
             encode.set(before.elapsed().as_secs_f64() * 1e3);
         }
         enc.resolve_query_set(&queries, 0..2, &resolve, 0);
@@ -400,6 +404,7 @@ fn main() -> Result<()> {
         }
         println!("frame,gpu_ms,cpu_encode_ms,submit_wait_ms");
         for (i, m) in frames.iter().enumerate() {
+            renderer.set_effect_time(&queue, i as f32 / 30.);
             renderer.set_camera(&queue, m);
             if let Some(light) = &lights {
                 let mut enc = device.create_command_encoder(&Default::default());
@@ -438,7 +443,9 @@ fn main() -> Result<()> {
                 let mut encoder = device.create_command_encoder(&Default::default());
                 pass.gather(&queue, &mut encoder, light, m, 1., 50000.);
                 queue.submit([encoder.finish()]);
+                color_pass.set(true);
                 render(&renderer)?;
+                color_pass.set(false);
                 let mut encoder = device.create_command_encoder(&Default::default());
                 pass.encode(&queue, &mut encoder, output, m, 1., 50000.);
                 queue.submit([encoder.finish()]);

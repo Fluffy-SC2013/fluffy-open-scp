@@ -25,13 +25,27 @@ struct Vertex {
 
 // OpenSCP sign.frag.glsl: sample raw channel weights before thresholding.
 @group(0) @binding(3) var<uniform> layers:array<vec4f,5>;
+@group(0) @binding(11) var<uniform> seconds:f32;
 @fragment fn decal(v:Vertex)->@location(0) vec4f {
  let m=textureSample(atlas,filtering,v.uv);
  var color=m;
  if layers[4].x>0. {
    color=vec4f(0.);
    for(var i=0;i<4;i++){
-     if m[i]>=.5 {color=vec4f(layers[i].rgb,select(1.,m[i],layers[4].y>0.));}
+     if m[i]>=.5 {
+       var light=1.;
+       if layers[4].z>0. {
+         // decalAnimateSDF: signed axis, phase and quantized chunks per channel.
+         let param=abs(layers[3][i])+.0001;
+         let chunks=max(1.,floor(param));
+         let phase=fract(seconds*layers[4].z+.9999);
+         let edge=floor((phase*3.-fract(param))*chunks)/chunks;
+         let coord=select(v.uv.y,v.uv.x,layers[3][i]>0.);
+         light=mix(layers[4].w,.35,smoothstep(-.02,.15,coord-edge));
+       }
+       let rgb=select(layers[i].rgb, vec3f(layers[0][i],layers[1][i],layers[2][i]),layers[4].z>0.);
+       color=vec4f(rgb*light,select(1.,m[i],layers[4].y>0. && layers[4].z==0.));
+     }
    }
  }
  if color.a<.01 {discard;}

@@ -32,6 +32,7 @@ pub use roads::RoadLayer;
 mod delta;
 mod terrain;
 mod water;
+mod effects;
 mod visibility;
 pub use delta::Changes;
 pub use visibility::Submission;
@@ -46,6 +47,8 @@ pub struct CityPass {
     replay: Option<Device>,
     format: TextureFormat,
     pipeline: RenderPipeline,
+    clock: Buffer,
+    smoke: Option<effects::Smoke>,
     camera: Buffer,
     group: BindGroup,
     resident: delta::Resident,
@@ -124,6 +127,12 @@ impl CityPass {
         Ok(Self {
             reversed,
             profile: Default::default(),
+            clock: device.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("snapshot seconds"),
+                contents: &[0; 16],
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
+            smoke: None,
             pollution: 0.,
             lot_faces: None,
             lot_eco: None,

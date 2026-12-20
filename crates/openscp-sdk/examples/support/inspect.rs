@@ -209,7 +209,7 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
     );
     drop((view, layer, day));
     let aa = Fxaa::new(&device, &output, config.format);
-    let draw = |enc: &mut CommandEncoder| {
+    let draw = |enc: &mut CommandEncoder, color_pass: bool| {
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
             label: Some("inspection city"),
             color_attachments: &[Some(attachment(&color, Color::BLACK))],
@@ -224,10 +224,15 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
             ..Default::default()
         });
         city.draw(&mut pass);
+        if color_pass {
+            city.draw_particles(&mut pass);
+        }
     };
     win.show();
-    let mut last = Instant::now();
+    let start = Instant::now();
+    let mut last = start;
     let mut previous = None;
+    let mut last_draw = start;
     let mut configured = None;
     let mut startup = true;
     while let Some([w, h]) = win.poll_with(|msg, w, l| flight.handle(msg, w, l))? {
@@ -259,7 +264,7 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
             .camera
             .reversed_matrix(w as f32 / h as f32, 1., 50000.)
             .ok_or("invalid view")?;
-        if previous == Some(m) {
+        if previous == Some(m) && now.duration_since(last_draw) < Duration::from_millis(33) {
             std::thread::sleep(Duration::from_millis(12));
             continue;
         }
@@ -285,6 +290,8 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
             }
             Image::Validation => return Err("surface validation".into()),
         };
+        last_draw = now;
+        city.set_effect_time(&queue, now.duration_since(start).as_secs_f32());
         city.set_camera(&queue, &m);
         let mut enc = device.create_command_encoder(&Default::default());
         drop(enc.begin_render_pass(&RenderPassDescriptor {
@@ -297,9 +304,9 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
             ))],
             ..Default::default()
         }));
-        draw(&mut enc);
+        draw(&mut enc, false);
         sun.gather(&queue, &mut enc, &light, &m, 1., 50000.);
-        draw(&mut enc);
+        draw(&mut enc, true);
         sun.encode(&queue, &mut enc, &output, &m, 1., 50000.);
         aa.encode(&mut enc, &image.texture.create_view(&Default::default()));
         queue.submit([enc.finish()]);
