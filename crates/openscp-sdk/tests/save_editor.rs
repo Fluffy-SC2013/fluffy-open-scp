@@ -16,8 +16,8 @@ fn resource_editor_brush_patch_and_wind_contract_remains_available() {
         units: vec![],
     };
     let mut bytes = legacy::write_state(&state).unwrap();
-    // Zone header: empty, version 3; global bins: WindDirection, two flags.
-    for w in [0, 0, 3, 1, editor::WIND_DIRECTION_ID, 45, 0, 0] {
+    // Zone header: empty, version 3; global bins: speed, direction, two flags.
+    for w in [0, 0, 3, 2, legacy::wind::WIND_SPEED_ID, 5, editor::WIND_DIRECTION_ID, 45, 0, 0] {
         bytes.extend_from_slice(&w.to_be_bytes());
     }
     let cells = editor::round_stamp(2, [0., 0., 32., 32.], [8., 24.], 9., 100).unwrap();
@@ -30,6 +30,7 @@ fn resource_editor_brush_patch_and_wind_contract_remains_available() {
     assert_eq!(editor::read_wind_direction(&patched).unwrap(), Some(45));
     editor::set_wind_direction(&mut patched, 135).unwrap();
     assert_eq!(editor::read_wind_direction(&patched).unwrap(), Some(135));
+    assert_eq!(legacy::wind::read_wind_speed(&patched).unwrap(), Some(5));
     assert_eq!(
         save::Snapshot::parse(&patched, Default::default())
             .unwrap()

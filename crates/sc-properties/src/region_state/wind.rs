@@ -5,7 +5,9 @@ use super::read_state_prefix;
 
 pub const WIND_DIRECTION_ID: u32 = 0x3136055A;
 
-fn direction_field(bytes: &[u8]) -> Result<Option<(usize, i32)>, String> {
+pub const WIND_SPEED_ID: u32 = 0x66E9B6BC;
+
+fn bin_field(bytes: &[u8], wanted: u32) -> Result<Option<(usize, i32)>, String> {
     let (_, mut r) = read_state_prefix(bytes)?;
     let zones = r.count(1_000_000)?;
     let max_zones = r.count(1_000_000)?;
@@ -40,23 +42,27 @@ fn direction_field(bytes: &[u8]) -> Result<Option<(usize, i32)>, String> {
         let id = r.u()?;
         let offset = r.pos;
         let amount = r.u()? as i32;
-        if id == WIND_DIRECTION_ID && direction.replace((offset, amount)).is_some() {
-            return Err("duplicate global WindDirection bin".into());
+        if id == wanted && direction.replace((offset, amount)).is_some() {
+            return Err("duplicate global wind bin".into());
         }
     }
     r.take(8)?; // global control flags
     Ok(direction)
 }
 
+pub fn read_wind_speed(bytes: &[u8]) -> Result<Option<i32>, String> {
+    Ok(bin_field(bytes, WIND_SPEED_ID)?.map(|(_, speed)| speed))
+}
+
 pub fn read_wind_direction(bytes: &[u8]) -> Result<Option<i32>, String> {
-    Ok(direction_field(bytes)?.map(|(_, angle)| angle.rem_euclid(360)))
+    Ok(bin_field(bytes, WIND_DIRECTION_ID)?.map(|(_, angle)| angle.rem_euclid(360)))
 }
 
 pub fn set_wind_direction(bytes: &mut [u8], angle: i32) -> Result<(), String> {
     if !(0..360).contains(&angle) {
         return Err("wind direction must be an angle from 0 through 359".into());
     }
-    let (offset, _) = direction_field(bytes)?.ok_or("city has no global WindDirection bin")?;
+    let (offset, _) = bin_field(bytes, WIND_DIRECTION_ID)?.ok_or("city has no global WindDirection bin")?;
     bytes[offset..offset + 4].copy_from_slice(&angle.to_be_bytes());
     Ok(())
 }
