@@ -25,7 +25,7 @@ fn chains(mut left: Vec<&StateCurve>) -> Vec<Vec<&StateCurve>> {
 struct Path {
     parts: Vec<(f32, ArcTable)>,
     length: f32,
-    clipped:Vec<(f32,f32)>,
+    clipped: Vec<(f32, f32)>,
 }
 impl Path {
     fn new(chain: &[&StateCurve]) -> Self {
@@ -38,7 +38,11 @@ impl Path {
                 length += parts.last().unwrap().1.lengths[200];
             }
         }
-        Self { parts, length, clipped:vec![] }
+        Self {
+            parts,
+            length,
+            clipped: vec![],
+        }
     }
     fn at(&self, d: f32) -> Point {
         let s = d.clamp(0., self.length);
@@ -200,7 +204,13 @@ fn append(
     let mut copies = 0;
     sections(s, path.length, tile, work, |d, len| {
         // Suppress caps and props within the space reserved for a junction.
-        if path.clipped.iter().any(|&(lo,hi)|d+len*0.5>=lo&&d+len*0.5<=hi){return Ok(())}
+        if path
+            .clipped
+            .iter()
+            .any(|&(lo, hi)| d + len * 0.5 >= lo && d + len * 0.5 <= hi)
+        {
+            return Ok(());
+        }
         let center = path.at(d + len * 0.5);
         if (0..2).any(|k| center[k] < ground.points[0][k] || center[k] >= -ground.points[0][k]) {
             return Ok(());
@@ -270,7 +280,8 @@ pub(super) fn build(
     curves: &[StateCurve],
     assets: &RoadAssets,
     terrain: &[Point],
-    budget: &mut usize,layout:&junctions::Layout,
+    budget: &mut usize,
+    layout: &junctions::Layout,
 ) -> Result<(), &'static str> {
     let side = terrain.len().isqrt();
     if side < 2 || side * side != terrain.len() {
@@ -293,12 +304,16 @@ pub(super) fn build(
     for ((_, id), group) in groups {
         for chain in chains(group) {
             let mut path = Path::new(&chain);
-            for &(start,ref arc) in &path.parts{
-                for (i,pos,sign) in [(0,start,1.),(3,start+arc.lengths[200],-1.)]{
-                    if let Some(ends)=layout.ends.get(&arc.controls[i].map(f32::to_bits))
-                        && let Some((_,cut))=ends.iter().find(|(idx,_)|curves[*idx].path==chain[0].path&&curves[*idx].controls==arc.controls){
-                        let edge=pos+sign*cut.distance;
-                        path.clipped.push((pos.min(edge),pos.max(edge)));
+            for &(start, ref arc) in &path.parts {
+                for (i, pos, sign) in [(0, start, 1.), (3, start + arc.lengths[200], -1.)] {
+                    if let Some(ends) = layout.ends.get(&arc.controls[i].map(f32::to_bits))
+                        && let Some((_, cut)) = ends.iter().find(|(idx, _)| {
+                            curves[*idx].path == chain[0].path
+                                && curves[*idx].controls == arc.controls
+                        })
+                    {
+                        let edge = pos + sign * cut.distance;
+                        path.clipped.push((pos.min(edge), pos.max(edge)));
                     }
                 }
             }

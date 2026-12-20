@@ -6,10 +6,10 @@ mod ao_volume;
 mod camera;
 pub use camera::PerspectiveCamera;
 mod biome;
-mod sunlight;
 mod sky_table;
-pub use sunlight::{Sunlight,light_target};
+mod sunlight;
 pub use biome::TerrainMaterial;
+pub use sunlight::{Sunlight, light_target};
 mod daylight;
 pub use daylight::terrain_sea_level;
 mod decal_projection;
@@ -17,23 +17,23 @@ mod decals;
 mod embedded;
 mod lot_albedo;
 mod lot_material;
-mod prop_bins;
 mod lot_props;
 mod lots;
+mod prop_bins;
 mod roads;
 pub use embedded::EmbeddedColors;
-pub use lots::{LotLayer,DecalState};
-mod lot_clip;
+pub use lots::{DecalState, LotLayer};
 mod forest;
 mod ground_mask;
+mod lot_clip;
 mod saved_units;
-pub use saved_units::{SavedBuildings,air_pollution};
 pub use roads::RoadLayer;
+pub use saved_units::{SavedBuildings, air_pollution};
 mod delta;
-mod terrain;
-mod water;
 mod effects;
+mod terrain;
 mod visibility;
+mod water;
 pub use delta::Changes;
 pub use visibility::Submission;
 pub use wgpu;
@@ -172,10 +172,33 @@ impl CityPass {
         });
         (pipeline, group)
     }
-    fn make_pipeline(device: &Device, format: TextureFormat, fragment: &str, reversed: bool) -> RenderPipeline {
+    fn make_pipeline(
+        device: &Device,
+        format: TextureFormat,
+        fragment: &str,
+        reversed: bool,
+    ) -> RenderPipeline {
         let shader = device.create_shader_module(match fragment {
-            "refined" => ShaderModuleDescriptor{label:Some("refined"),source:ShaderSource::Wgsl(concat!(include_str!("native_render/sky.wgsl"),include_str!("native_render/refined.wgsl")).into())},
-            "water" => ShaderModuleDescriptor{label:Some("water"),source:ShaderSource::Wgsl(concat!(include_str!("native_render/sky.wgsl"),include_str!("native_render/water.wgsl")).into())},
+            "refined" => ShaderModuleDescriptor {
+                label: Some("refined"),
+                source: ShaderSource::Wgsl(
+                    concat!(
+                        include_str!("native_render/sky.wgsl"),
+                        include_str!("native_render/refined.wgsl")
+                    )
+                    .into(),
+                ),
+            },
+            "water" => ShaderModuleDescriptor {
+                label: Some("water"),
+                source: ShaderSource::Wgsl(
+                    concat!(
+                        include_str!("native_render/sky.wgsl"),
+                        include_str!("native_render/water.wgsl")
+                    )
+                    .into(),
+                ),
+            },
             "region" | "terrain" | "facade" => include_wgsl!("native_render/daylight.wgsl"),
             _ => include_wgsl!("city.wgsl"),
         });
@@ -202,7 +225,13 @@ impl CityPass {
     /// A one-pixel scissor is valid. Submit before writing new camera data.
     pub fn draw_pick(&self, device: &Device, pass: &mut RenderPass<'_>) -> PickFrame {
         let (pipeline, group) = self.pick.get_or_init(|| {
-            Self::geometry_pipeline(device, &self.camera, TextureFormat::R32Uint, "pick", self.reversed)
+            Self::geometry_pipeline(
+                device,
+                &self.camera,
+                TextureFormat::R32Uint,
+                "pick",
+                self.reversed,
+            )
         });
         let mut view = self.view.lock().unwrap();
         pass.set_pipeline(pipeline);

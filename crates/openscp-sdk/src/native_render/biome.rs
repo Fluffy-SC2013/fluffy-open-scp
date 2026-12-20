@@ -106,13 +106,19 @@ impl TerrainMaterial {
             tree_models: super::forest::tree_models(&props, cubemap),
             foam: packs.iter().find_map(|pack| {
                 // cWaterTextureSet::Init, beach_foam
-                let raw = pack.read(pack.entry(ResourceId {
-                    type_id: 0x2f4e681b, group: 0, instance: 0xa8eaf18e,
-                })?).ok()?;
+                let raw = pack
+                    .read(pack.entry(ResourceId {
+                        type_id: 0x2f4e681b,
+                        group: 0,
+                        instance: 0xa8eaf18e,
+                    })?)
+                    .ok()?;
                 let file = Rw4File::parse(&raw).ok()?;
                 let section = file.sections_of_type(SectionType::TEXTURE).next()?;
                 let tex = file.decode_texture(&raw, section.number).ok()?;
-                if (tex.width, tex.height) != (256, 256) { return None; }
+                if (tex.width, tex.height) != (256, 256) {
+                    return None;
+                }
                 tex.decode_top_mip_rgba().ok()
             }),
             water: region_3d::region_water_params(map, region),
