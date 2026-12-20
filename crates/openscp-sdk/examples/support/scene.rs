@@ -138,6 +138,7 @@ pub fn load_scene(
                 openscp_sdk::native_render::air_pollution(&save.inspect()?, &packs)
                     .unwrap_or_default();
             let b = &day.saved;
+            eprintln!("reflection_cube={:?}", b.reflection_cube());
             eprintln!("air_pollution={}", b.air_pollution);
             eprintln!(
                 "occupancy={} active={} unresolved_capacity={} suppressed={} vacant={} damaged={}",

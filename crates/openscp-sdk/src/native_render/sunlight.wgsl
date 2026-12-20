@@ -98,13 +98,11 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
  let c=textureLoad(scene,pixel,0).rgb;
  let ndl=clamp(dot(n,sun),0.,1.);
  let visibility=shadow(world,ndl);
- // Cool sky fill, warm sunlight. Remove only the directional component.
- let ambient=mix(vec3f(.31,.315,.33),vec3f(.29,.36,.48),clamp(.5+.5*n.z,0.,1.));
- let light=ambient+visibility*vec3f(1.07,.99,.84)*ndl;
+ // The facade already contains colored illumination and reflection.
+ // Approximate shadow transfer on the combined target with scalar
+ // visibility, without applying a second colored light to the result.
  let p=frame.clip.w;
- // Approximate dusty daylight response on the LDR target.
- let dusty=vec3f(.29,.275,.238)+visibility*vec3f(.91,.82,.64)*ndl;
- let radiance=c*mix(light,dusty,p)/(.38+.62*ndl);
+ let radiance=c*(.38+.62*visibility*ndl)/(.38+.62*ndl);
  // Linear view depth, not the hardware perspective depth.
  let density=optical_depth(world,frame.clip.y/mix(frame.clip.x,frame.clip.y,z));
  let tau=exp(-density*density);

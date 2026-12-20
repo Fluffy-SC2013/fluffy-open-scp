@@ -145,6 +145,8 @@ impl CityPass {
             self.format,
             if refined { "refined" } else { "facade" },
         );
+        let reflection = refined
+            .then(|| super::biome::Reflection::upload(device, queue, saved.reflection.as_ref()));
         let layout = facade.get_bind_group_layout(0);
         let sampler = device.create_sampler(&SamplerDescriptor {
             min_filter: FilterMode::Linear,
@@ -281,8 +283,12 @@ impl CityPass {
                         resource: BindingResource::Sampler(&sampler),
                     },
                 ];
-                if let Some(features) = &features {
+                if let (Some(features), Some(reflection)) = (&features, &reflection) {
                     entries.extend([
+                        BindGroupEntry {
+                            binding: 10,
+                            resource: BindingResource::TextureView(reflection),
+                        },
                         BindGroupEntry {
                             binding: 11,
                             resource: BindingResource::TextureView(&images[&(normal, false)]),

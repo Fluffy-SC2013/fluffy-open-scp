@@ -8,6 +8,7 @@
 @group(0) @binding(5) var linear_filter:sampler;
 @group(0) @binding(6) var<uniform> sea:f32;
 
+@group(0) @binding(10) var reflection_cube:texture_cube<f32>;
 @group(0) @binding(11) var normals:texture_2d<f32>;
 @group(0) @binding(12) var windows:texture_2d<f32>;
 @group(0) @binding(13) var rooms:texture_2d<f32>;
@@ -53,8 +54,8 @@ fn tile(tex:texture_2d<f32>,uv:vec2f,r:vec4f,dx:vec2f,dy:vec2f)->vec4f{
 }
 fn pigment(u:f32,value:vec4f,row:f32)->vec4f{
  let at=fract(vec2f(u,row)+(value.rg+.5)/vec2f(512.,16.));
- let size=textureDimensions(palette);
- return textureLoad(palette,vec2i(clamp(at*vec2f(size),vec2f(0.),vec2f(size)-1.)),0);
+
+ return textureSampleLevel(palette,linear_filter,at,0.)*(2.*value.b);
 }
 // refinedRender.ts scFastNoise, scInteriorMap and per-window selection.
 fn room_noise(seed:vec3f)->f32{
@@ -109,8 +110,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    overlay=tile(tint,local,top,tx,ty);
  }
  let pigment_color=mix(pigment(pal.x,wall,0.),pigment(pal.y,overlay,0.),overlay.a);
- let intensity=mix(wall.b,overlay.b,overlay.a)*2.;
- let albedo=pigment_color.rgb*intensity;
+ let albedo=pigment_color.rgb;
  var color=albedo;
  var glow=vec3f(0.);
  var ao=1.;
@@ -140,30 +140,40 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    if dot(mapped,mapped)>1e-8 {normal=normalize(mapped);}
  }
  let inv=params[c+3u*stride].zw;
+ var illumination=vec3f(light(normal));
  var shine=vec3f(0.);
  if config.flags.z!=0u {
    var sm=tile(windows,uv,base,a,b);
    if overlay.a>.001 {sm=mix(sm,tile(windows,local,top,tx,ty),overlay.a);}
    let opacity=sm.a;
    let view=view_ray(v.projected,n);
-   // refinedRender.ts building4DeferredPS and analytic environment reflection.
+   // building4CombinePS: layer intensity precedes the coverage blend.
    let surface=mix(pigment(pal.x,wall,.875),pigment(pal.y,overlay,.875),overlay.a);
-   let strength=2.*select(sm.b,sm.g,opacity>=.5);
-   let spec_a=pigment_color.a*intensity;
+   let strength=2.*sm.b;
+   let spec_a=pigment_color.a;
    let exponent=spec_a*spec_a*spec_a*2048.+1.;
-   let gloss=clamp(spec_a*strength,0.,1.);
+   var bent=view;
+   bent.z+=2.*saturate(-bent.z)*(1.-saturate(normal.z));
+   bent=normalize(bent);
    let sun=normalize(vec3f(-.96,-.24,.70));
    let sun_color=vec3f(1.,.95,.85);
-   let half_dir=normalize(sun-view);
+   let half_dir=normalize(sun-bent);
    let spec=pow(clamp(dot(normal,half_dir),0.,1.),exponent)*(exponent+2.)/8.;
-   let schlick=mix(surface.a*intensity,1.,exp2(-8.65617*clamp(dot(sun,half_dir),0.,1.)));
+   let schlick=mix(surface.a,1.,exp2(-8.65617*clamp(dot(sun,half_dir),0.,1.)));
    shine=spec*schlick*strength*max(dot(sun,normal),0.)*sun_color;
-   var bent=view;
-   bent.z+=2.*max(-bent.z,0.)*(1.-clamp(normal.z,0.,1.));
-   let dir=normalize(mix(normal,reflect(normalize(bent),normal),gloss*.75));
-   let sky=atmosphere(max(0.,dir.z),dot(dir,sun),sun.z,bitcast<f32>(config.flags.w),config.sky);
-   let env=mix(vec3f(.13,.12,.11),sky,smoothstep(-.15,.05,dir.z));
-   shine+=env*(surface.g*intensity*.3*strength);
+   let reflected=reflect(bent,normal);
+   // EnvLighting uses SkyColorConv, not the tuned background. Use
+   // analytic Perez in place of the prefiltered theta/gamma tables.
+   let s=.75*saturate(spec_a*strength);
+   let sample_dir=mix(normal,reflected,s);
+   let sky=atmosphere(sample_dir.z,dot(sample_dir,sun),sun.z,
+                      bitcast<f32>(config.flags.w),vec4f(config.sky.xy,1.,1.));
+   // building4 adds shColorDiff and shColorSpec (weights 1-s and s).
+   illumination=sky+sun_color*saturate(dot(normal,sun));
+   // building4CombineFinalPS: s6 is independent of sky saturation,
+   // surface AO, and the interior/exterior opacity mix.
+   let env=textureSampleGrad(reflection_cube,linear_filter,reflected,dpdx(reflected),dpdy(reflected));
+   shine+=env.rgb*surface.g*strength;
    if opacity<.999 && pal.z>0. && all(abs(inv)>vec2f(1e-6)) {
      let eye=vec3f(dot(view,u),dot(view,w),dot(view,n));
      let room=interior(v.uv.xy*base.xy*inv,inv,pal.zw,eye,v.origin_seed,v.lights);
@@ -172,5 +182,5 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
      glow=min(glow,2.-1./max(glow,vec3f(1.)));
    }
  }
- return vec4f(color*light(normal)+glow+shine*ao,1.);
+ return vec4f(color*illumination+glow+shine,1.);
 }

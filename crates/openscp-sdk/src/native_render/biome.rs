@@ -16,7 +16,10 @@ pub struct TerrainMaterial {
     faces: Vec<u8>,
     eco: Vec<u8>,
 }
-fn cube(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+fn cube(bytes: &[u8], faces: &[usize]) -> Option<(u32, u32, Vec<u8>)> {
+    if faces.is_empty() || faces.iter().any(|&i| i >= 6) {
+        return None;
+    }
     let f = Rw4File::parse(bytes).ok()?;
     let section = f.sections_of_type(SectionType::TEXTURE).next()?;
     let h = f.payload(bytes, section.number).ok()?;
@@ -57,7 +60,7 @@ fn cube(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         return None;
     }
     let mut rgba = Vec::new();
-    for face in [0, 2, 4, 5, 3] {
+    for &face in faces {
         for (size, r) in &offsets {
             t.width = *size;
             t.height = *size;
@@ -87,7 +90,7 @@ impl TerrainMaterial {
             instance: cubemap,
         };
         let data = packs.iter().find_map(|p| p.read(p.entry(id)?).ok())?;
-        let (side, levels, faces) = cube(&data)?;
+        let (side, levels, faces) = cube(&data, &[0, 2, 4, 5, 3])?;
         let mut eco = vec![];
         if let Some((water, trees, soil)) = region_3d::assembled_ed(map, region) {
             eco.reserve(2048 * 2048 * 4);
@@ -266,4 +269,70 @@ fn pollution_is_centered_and_keeps_soil_forest_water() {
     );
     assert_eq!(&eco[20..28], &[1, 2, 3, 0, 1, 2, 3, 128]);
     assert_eq!(&eco[36..48], &[1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 0]);
+}
+
+pub(super) struct Reflection {
+    pub id: u32,
+    pub side: u32,
+    pub levels: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Reflection {
+    pub(super) fn read(packs: &[Package]) -> Option<Self> {
+        let src = super::lots::Sources(packs);
+        let props = PropertyFile::parse(&src.read(super::sunlight::DAY_PROFILE)?).ok()?;
+        let Value::Key(key) = props.get(0x0fbdc914)?.scalar()? else {
+            return None;
+        };
+        let id = ResourceId {
+            type_id: 0x2f4e681b,
+            group: key.group,
+            instance: key.instance,
+        };
+        let (side, levels, rgba) = cube(&src.read(id)?, &[0, 1, 2, 3, 4, 5])?;
+        Some(Self {
+            id: key.instance,
+            side,
+            levels,
+            rgba,
+        })
+    }
+    pub(super) fn upload(device: &Device, queue: &Queue, map: Option<&Self>) -> TextureView {
+        // Missing package: no additive reflection. Never substitute the
+        // color-graded atmosphere for the building reflection sampler.
+        let (width, levels, pixels) = map.map_or((1, 1, &[0u8; 24][..]), |m| {
+            (m.side, m.levels, m.rgba.as_slice())
+        });
+        device
+            .create_texture_with_data(
+                queue,
+                &TextureDescriptor {
+                    label: Some("building4 reflectionSampler"),
+                    size: Extent3d {
+                        width,
+                        height: width,
+                        depth_or_array_layers: 6,
+                    },
+                    mip_level_count: levels,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba8UnormSrgb,
+                    usage: TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                util::TextureDataOrder::LayerMajor,
+                pixels,
+            )
+            .create_view(&TextureViewDescriptor {
+                dimension: Some(TextureViewDimension::Cube),
+                ..Default::default()
+            })
+    }
+}
+
+#[test]
+fn missing_reflection_does_not_bind_terrain_or_sky() {
+    assert!(Reflection::read(&[]).is_none());
+    assert!(cube(&[], &[0, 1, 2, 3, 4, 5]).is_none());
 }

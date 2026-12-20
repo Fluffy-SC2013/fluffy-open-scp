@@ -66,13 +66,14 @@ impl Default for FilmProfile {
         }
     }
 }
+pub(super) const DAY_PROFILE: crate::ResourceId = crate::ResourceId {
+    type_id: 0xb1b104,
+    group: 0x40200100,
+    instance: 0x2c09938c,
+};
 impl FilmProfile {
     pub(super) fn read(packs: &[crate::package::Package]) -> Self {
-        let id = crate::ResourceId {
-            type_id: 0xb1b104,
-            group: 0x40200100,
-            instance: 0x2c09938c,
-        };
+        let id = DAY_PROFILE;
         let Some(doc) = super::lots::Sources(packs)
             .read(id)
             .and_then(|b| crate::properties::PropertyFile::parse(&b).ok())

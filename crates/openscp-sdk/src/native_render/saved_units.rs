@@ -29,6 +29,7 @@ struct Unit {
 }
 #[derive(Default)]
 pub struct SavedBuildings {
+    pub(super) reflection: Option<super::biome::Reflection>,
     pub(super) profile: super::sunlight::FilmProfile,
     pub(super) decals: HashMap<u64, DecalState>,
     pub(super) lights: HashMap<u64, [f32; 2]>,
@@ -61,6 +62,10 @@ fn settled(flags: u64, occupancy: Option<f32>, driven: bool, all_lit: bool) -> [
     [p, 1.]
 }
 impl SavedBuildings {
+    /// Profile texture, face width and mip count, if the source is available.
+    pub fn reflection_cube(&self) -> Option<(u32, u32, u32)> {
+        self.reflection.as_ref().map(|m| (m.id, m.side, m.levels))
+    }
     pub fn read(bytes: &[u8], view: &Overview, packs: &[Package]) -> Result<Self, String> {
         let mut units = HashMap::new();
         visit_unit_resources(bytes, 100000, 200000, |id, flags, bins| {
@@ -78,6 +83,7 @@ impl SavedBuildings {
         let src = Sources(packs);
         let mut cache = HashMap::new();
         let mut out = Self {
+            reflection: super::biome::Reflection::read(packs),
             profile: super::sunlight::FilmProfile::read(packs),
             ..Self::default()
         };
