@@ -62,6 +62,7 @@ pub struct Daylight {
     pub atlas: restoration::facade::Atlas,
     pub sea: f32,
     pub terrain: Option<openscp_sdk::native_render::TerrainMaterial>,
+    pub saved: openscp_sdk::native_render::SavedBuildings,
     pub lots: openscp_sdk::native_render::LotLayer,
 }
 pub fn load_scene(
@@ -125,7 +126,14 @@ pub fn load_scene(
         }
         use openscp_sdk::native_render::LotLayer;
         day.lots = if day.refined {
-            LotLayer::read_refined(&v, &packs, 512 << 20)?
+            day.saved =
+                openscp_sdk::native_render::SavedBuildings::read(save.decoded_bytes(), &v, &packs)?;
+            let b = &day.saved;
+            eprintln!(
+                "occupancy={} active={} unresolved_capacity={} suppressed={} vacant={} damaged={}",
+                b.occupancy, b.active_driven, b.unresolved, b.suppressed, b.vacant, b.damaged
+            );
+            LotLayer::read_with_decal_state(&v, &packs, 512 << 20, |k| b.decal(k))?
         } else {
             LotLayer::read(&v, &packs, 384 << 20)?
         };
@@ -206,7 +214,10 @@ pub fn load_scene(
         eprintln!("embedded_colors={} models={ids:X?}", ids.len());
         if let Some(day) = daylight.filter(|d| d.refined) {
             let (road, neighbor) = day.lots.clip_ground(&layer)?;
-            eprintln!("lots_cut_by_road={road} lots_cut_by_neighbor={neighbor}");
+            eprintln!(
+                "lots_cut_by_road={road} lots_cut_by_neighbor={neighbor} frontages={}",
+                day.lots.frontages
+            );
         }
         Some(Layers(layer, colors))
     } else {

@@ -12,7 +12,9 @@
 @group(0) @binding(12) var windows:texture_2d<f32>;
 @group(0) @binding(13) var rooms:texture_2d<f32>;
 @group(0) @binding(14) var<uniform> features:vec4u;
+@group(0) @binding(15) var<storage,read> room_states:array<vec2f>;
 struct Vertex {
+ @location(7) @interpolate(flat) lights:vec2f,
  @builtin(position) clip:vec4f,
  @location(0) world:vec3f,
  @location(1) uv:vec4f,
@@ -23,7 +25,7 @@ struct Vertex {
  @location(6) projected:vec4f,
 }
 @vertex fn building(@location(0) p:vec3f,@location(1) x:vec4f,@location(2) y:vec4f,
- @location(3) z:vec4f,@location(4) t:vec4f,@builtin(vertex_index) i:u32)->Vertex{
+ @location(3) z:vec4f,@location(4) t:vec4f,@builtin(instance_index) slot:u32,@builtin(vertex_index) i:u32)->Vertex{
  let world=mat4x4f(x,y,z,t)*vec4f(p,1.);
  let k=i*features.x;
  var n=vec3f(0.);
@@ -35,7 +37,7 @@ struct Vertex {
    tan=basis*vec3f(attributes[k+8u],attributes[k+9u],attributes[k+10u]);
    seed=attributes[k+11u];
  }
- return Vertex(camera*world,world.xyz,vec4f(attributes[k],attributes[k+1u],
+ return Vertex(room_states[slot],camera*world,world.xyz,vec4f(attributes[k],attributes[k+1u],
   attributes[k+2u],attributes[k+3u]),attributes[k+4u],n,tan,vec4f(t.xyz,seed),camera*world);
 }
 fn light(n:vec3f)->f32{
@@ -59,15 +61,12 @@ fn room_noise(seed:vec3f)->f32{
  let q=seed*scale+.819*scale;
  return fract(q.z*fract(q.x*fract(q.y)));
 }
-fn interior(grid:vec2f,scale:vec2f,origin:vec2f,eye:vec3f,model:vec4f)->vec4f{
+fn interior(grid:vec2f,scale:vec2f,origin:vec2f,eye:vec3f,model:vec4f,lights:vec2f)->vec4f{
  var seed=round(model.w*255.)/255.;
  if seed<.5 {seed=room_noise(vec3f(floor(model.xy*2.)+floor(model.zz*2.),seed));}
  let pick=room_noise(vec3f(floor(grid),seed))*4.;
- // cGraphicsUnitInteriors::GetInfo: day=1, nonAbandoned=1.
- // Without occupancy bins use the midpoint of Update's 0.15..0.85 range.
- // Equal first thresholds skip the night-only atlas column.
- let occupied=.5;
- let thresholds=vec3f(occupied,occupied,1.);
+ // GetInfo at daytimeAmount=1. The third threshold also gates emission.
+ let thresholds=vec3f(lights.xx,1.)*lights.y;
  let column=floor(pick)*4.+dot(step(thresholds,vec3f(fract(pick))),vec3f(1.));
  var ray=eye*scale.xyx;
  ray.z=max(abs(ray.z)*.5,1e-6);
@@ -165,9 +164,9 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    shine+=env*(surface.g*intensity*.3*strength);
    if opacity<.999 && pal.z>0. && all(abs(inv)>vec2f(1e-6)) {
      let eye=vec3f(dot(view,u),dot(view,w),dot(view,n));
-     let room=interior(v.uv.xy*base.xy*inv,inv,pal.zw,eye,v.origin_seed);
+     let room=interior(v.uv.xy*base.xy*inv,inv,pal.zw,eye,v.origin_seed,v.lights);
      color=mix(room.rgb,color,opacity);
-     glow=room.rgb*(room.a*16.*(1.-opacity));
+     glow=room.rgb*(room.a*16.*v.lights.y*(1.-opacity));
      glow=min(glow,2.-1./max(glow,vec3f(1.)));
    }
  }

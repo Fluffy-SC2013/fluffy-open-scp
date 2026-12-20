@@ -40,6 +40,7 @@ fn main() -> Result<()> {
             atlas: Default::default(),
             sea: 0.,
             terrain: None,
+            saved: Default::default(),
             lots: Default::default(),
         }
     });
@@ -125,7 +126,8 @@ fn main() -> Result<()> {
         }
         if let Some(day) = &daylight {
             pass.set_lots(&device, &queue, &day.lots)?;
-            let surfaces = pass.set_daylight(&device, &queue, &day.atlas, day.sea)?;
+            let surfaces =
+                pass.set_saved_daylight(&device, &queue, &day.atlas, day.sea, &day.saved)?;
             if let Some(t) = &day.terrain {
                 pass.set_terrain_material(&device, &queue, t, day.sea)?;
             }

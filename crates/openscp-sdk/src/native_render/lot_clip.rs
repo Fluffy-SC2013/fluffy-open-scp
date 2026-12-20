@@ -33,6 +33,27 @@ fn split(p: &[V], a: V, b: V, sign: f32) -> (Poly, Poly) {
     }
     (inside, outside)
 }
+fn distance_sq(a: V, b: V) -> f32 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
+}
+// PolyIntersectsParcel: nearest intersection to either front point.
+// Containment of a front point yields zero. Use the two side lengths
+// for the available depth (cZoningLot, 1076183-93).
+fn hit_depth_sq(p: &[V], cut: &[V]) -> Option<f32> {
+    let mut rest = p.to_vec();
+    let sign = side(cut[0], cut[1], cut[2]).signum();
+    for (a, b) in edges(cut) {
+        rest = split(&rest, a, b, sign).0;
+        if area(&rest) < 1e-5 {
+            return None;
+        }
+    }
+    Some(
+        rest.iter()
+            .map(|&v| distance_sq(v, p[2]).min(distance_sq(v, p[3])))
+            .fold(f32::INFINITY, f32::min),
+    )
+}
 fn subtract(p: Poly, cut: &[V], out: &mut Vec<Poly>) -> bool {
     let sign = side(cut[0], cut[1], cut[2]).signum();
     if edges(cut).any(|(a, b)| p.iter().all(|&v| side(a, b, v) * sign <= 0.)) {
@@ -99,6 +120,77 @@ impl Index {
         Ok(())
     }
 }
+// Reconstruct the +Y frontage from nearby ribbon triangles. The runtime
+// uses zoning path slots and mEdgeDirections (804540); the offline path
+// has tessellated edges and uses the same 0.8 direction cutoff.
+fn mix(a: V, b: V, t: f32) -> V {
+    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+}
+fn frontage(q: [V; 4], index: &Index, ids: &[usize], road_end: usize) -> Vec<Poly> {
+    let [bl, br, fr, fl] = q;
+    let width = (fr[0] - fl[0]).hypot(fr[1] - fl[1]);
+    let depth = (fl[0] - bl[0]).hypot(fl[1] - bl[1]);
+    let flat = || vec![q.to_vec()];
+    if width < 1. || !(8.0..=96.01).contains(&depth) {
+        return flat();
+    }
+    let axis = [(fr[0] - fl[0]) / width, (fr[1] - fl[1]) / width];
+    let local = |v: V| {
+        [
+            (v[0] - fl[0]) * axis[0] + (v[1] - fl[1]) * axis[1],
+            side(fl, fr, v) / width,
+        ]
+    };
+    // Search one road tessellation interval either side of the nominal edge.
+    let mut lines = vec![];
+    for &id in ids.iter().take_while(|&&n| n < road_end) {
+        let (r, tri) = &index.cuts[id];
+        if r[2] > fl[2] + 1. || r[5] < fl[2] - 1. {
+            continue;
+        }
+        for (a, b) in edges(tri) {
+            let [x, y] = local(a);
+            let [u, v] = local(b);
+            if x.max(u) < 0. || x.min(u) > width || y.min(v) > 8. || y.max(v) < -8. {
+                continue;
+            }
+            if (u - x).abs() > 0.8 * (u - x).hypot(v - y) {
+                lines.push((x, y, u, v));
+            }
+        }
+    }
+    if lines.is_empty() {
+        return flat();
+    }
+    let hit = |s: f32| {
+        lines
+            .iter()
+            .filter_map(|&(x, y, u, v)| {
+                let t = (s - x) / (u - x);
+                let d = y + t * (v - y);
+                ((-0.0001..=1.0001).contains(&t) && d.abs() <= 8. && d > -depth * 0.5).then_some(d)
+            })
+            .min_by(f32::total_cmp)
+    };
+    if hit(width * 0.5).is_none() {
+        return flat();
+    }
+    let count = (width / 8.).ceil().max(2.) as usize;
+    let mut strips = vec![];
+    let mut prev = None;
+    for j in 0..=count {
+        let t = j as f32 / count as f32;
+        let back = mix(bl, br, t);
+        let front = mix(fl, fr, t);
+        let d = hit(t * width).unwrap_or(0.);
+        let p = mix(back, front, 1. + d / depth);
+        if let Some((a, b)) = prev {
+            strips.push(vec![a, back, p, b]);
+        }
+        prev = Some((back, p));
+    }
+    strips
+}
 impl LotLayer {
     /// Visual approximation only. Smaller footprints take priority on overlap.
     /// Returns the numbers of lots cut by roads and by other lots respectively.
@@ -121,8 +213,13 @@ impl LotLayer {
         let mut meshes = vec![(Vec::new(), Vec::new()); self.batches.len()];
         let mut counts = [0, 0];
         let mut total = 0;
+        let mut adapted = 0;
         for (_, i, q) in lots {
-            let r = bounds(&q);
+            let mut r = bounds(&q);
+            for j in 0..2 {
+                r[j] -= 8.;
+                r[j + 3] += 8.;
+            }
             let mut ids = vec![];
             if (r[3] - r[0]).max(r[4] - r[1]) > 8192. {
                 return Err("lot extent budget");
@@ -134,7 +231,29 @@ impl LotLayer {
             }
             ids.sort_unstable();
             ids.dedup();
-            let mut pieces = vec![q.to_vec()];
+            let mut pieces = frontage(q, &index, &ids, road_end);
+            adapted += usize::from(pieces.len() > 1);
+            let claims = pieces.clone();
+            // Sort nearby blockers by the engine's distance from the front.
+            // Keep road cuts separate; an untyped snapshot lacks parcel flags.
+            let split_at = ids.partition_point(|&id| id < road_end);
+            let mut blockers = Vec::new();
+            for &id in &ids[split_at..] {
+                let (s, cut) = &index.cuts[id];
+                if r[2] > s[5] + 1. || r[5] < s[2] - 1. {
+                    continue;
+                }
+                let depth = claims
+                    .iter()
+                    .filter_map(|strip| hit_depth_sq(strip, cut))
+                    .min_by(f32::total_cmp);
+                if let Some(d) = depth {
+                    blockers.push((d, id));
+                }
+            }
+            blockers.sort_by(|a, b| a.0.total_cmp(&b.0));
+            ids.truncate(split_at);
+            ids.extend(blockers.into_iter().map(|(_, id)| id));
             let mut changed = [false, false];
             for id in ids {
                 let (s, cut) = &index.cuts[id];
@@ -163,7 +282,9 @@ impl LotLayer {
             for j in 0..2 {
                 counts[j] += usize::from(changed[j]);
             }
-            index.add(q.to_vec())?;
+            for claim in claims {
+                index.add(claim)?;
+            }
             let (verts, tris) = &mut meshes[i];
             for p in pieces {
                 total += p.len();
@@ -182,6 +303,7 @@ impl LotLayer {
             b.indices = t;
         }
         self.batches.retain(|b| !b.indices.is_empty());
+        self.frontages = adapted;
         Ok((counts[0], counts[1]))
     }
 }
@@ -236,4 +358,44 @@ fn small_lot_priority_is_independent_of_batch_order_and_respects_height() {
         areas.sort_by(f32::total_cmp);
         assert_eq!(areas, [4., 16., 60.]);
     }
+}
+
+#[test]
+fn parcel_depth_uses_front_corners() {
+    let rect = |x: f32, y: f32| {
+        vec![
+            [x, y, 0., 0., 0.],
+            [x + 8., y, 0., 0., 0.],
+            [x + 8., y + 8., 0., 0., 0.],
+            [x, y + 8., 0., 0., 0.],
+        ]
+    };
+    let p = rect(0., 0.);
+    assert_eq!(hit_depth_sq(&p, &rect(0., -4.)), Some(16.));
+    assert_eq!(hit_depth_sq(&p, &rect(1., 1.)), Some(0.));
+    assert_eq!(hit_depth_sq(&p, &rect(8., 0.)), None);
+}
+#[test]
+fn curved_front_preserves_rear_and_overlay_projection() {
+    let q = [
+        [0., 0., 0., 0., 1.],
+        [16., 0., 0., 1., 1.],
+        [16., 16., 0., 1., 0.],
+        [0., 16., 0., 0., 0.],
+    ];
+    let mut index = Index::default();
+    for (x, y, h) in [(0., 16., 18.), (8., 18., 16.)] {
+        index
+            .add(vec![
+                [x, y, 0., 0., 0.],
+                [x + 8., h, 0., 0., 0.],
+                [x + 4., 24., 0., 0., 0.],
+            ])
+            .unwrap();
+    }
+    let parts = frontage(q, &index, &[0, 1], 2);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0][0], q[0]);
+    assert_eq!(parts[0][2], parts[1][3]);
+    assert_eq!(parts[0][2], [8., 18., 0., 0.5, -0.125]);
 }

@@ -91,9 +91,10 @@ impl<'a> Dictionary<'a> {
                 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
             ];
             let c = model.local.center;
-            super::lots::append(
+            super::lots::append_parcel(
                 &mut b,
                 &transform(doc, &id),
+                doc,
                 size,
                 doc.lot_offset.unwrap_or([c[0], c[1]]),
             );

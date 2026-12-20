@@ -525,6 +525,15 @@ impl State {
     }
 }
 impl Resident {
+    pub(super) fn room_states(&self, saved: &super::SavedBuildings) -> Vec<[f32; 2]> {
+        let mut values = vec![[0.5, 1.]; self.state.matrices.len()];
+        for (key, (_, slot)) in &self.state.slots {
+            if let Some(light) = saved.lights.get(key) {
+                values[*slot] = *light;
+            }
+        }
+        values
+    }
     pub(super) fn key_for_index(&self, index: u32) -> Option<u64> {
         self.state
             .slots

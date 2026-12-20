@@ -18,6 +18,8 @@ mod roads;
 pub use embedded::EmbeddedColors;
 pub use lots::{LotLayer,DecalState};
 mod lot_clip;
+mod saved_units;
+pub use saved_units::SavedBuildings;
 pub use roads::RoadLayer;
 mod delta;
 mod terrain;

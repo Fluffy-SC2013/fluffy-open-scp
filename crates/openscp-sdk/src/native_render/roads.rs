@@ -282,6 +282,7 @@ impl CityPass {
     ) -> Result<(), &'static str> {
         self.roads = Some(
             self.upload_surfaces(
+                false,
                 None,
                 false,
                 device,
@@ -304,6 +305,7 @@ impl CityPass {
         layer: &LotLayer,
     ) -> Result<(), &'static str> {
         let lots = self.upload_surfaces(
+            true,
             None,
             false,
             device,
@@ -314,6 +316,7 @@ impl CityPass {
             None
         } else {
             Some(self.upload_surfaces(
+                false,
                 Some(&layer.decals),
                 false,
                 device,
@@ -326,6 +329,7 @@ impl CityPass {
         } else {
             Some(
                 self.upload_surfaces(
+                    false,
                     None,
                     true,
                     device,
@@ -343,6 +347,7 @@ impl CityPass {
     }
     fn upload_surfaces<'a>(
         &self,
+        ground: bool,
         decals: Option<&[super::decals::Decal]>,
         instanced: bool,
         device: &Device,
@@ -408,7 +413,17 @@ impl CityPass {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
+        // A curved frontage can extend past the overlay. Mirror the
+        // margin instead of smearing one edge texel across the sidewalk.
+        let margin = device.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::MirrorRepeat,
+            address_mode_v: AddressMode::MirrorRepeat,
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            ..Default::default()
+        });
         for (index, (model, b, matrices)) in batches.enumerate() {
+            let sampler = if ground { &margin } else { &sampler };
             let params = decals.map(|v| v[index].params);
             let [width, height] = b.size;
             if width.max(height) > limits.max_texture_dimension_2d {
@@ -449,7 +464,7 @@ impl CityPass {
                 },
                 BindGroupEntry {
                     binding: 2,
-                    resource: BindingResource::Sampler(&sampler),
+                    resource: BindingResource::Sampler(sampler),
                 },
             ];
             let layers = params.map(|data| {

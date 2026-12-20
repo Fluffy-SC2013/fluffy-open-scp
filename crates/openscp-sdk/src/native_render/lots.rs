@@ -25,6 +25,7 @@ pub struct LotLayer {
     pub decal_count: usize,
     pub missing_decals: usize,
     pub empty_projections: usize,
+    pub frontages: usize,
     pub placed: usize,
     pub missing_masks: usize,
     pub missing_atlases: usize,
@@ -55,7 +56,7 @@ impl Sources<'_> {
         }
         p.read(e).ok()
     }
-    fn document(&self, mut id: ResourceId) -> Option<LotEditorDocument> {
+    pub(super) fn document(&self, mut id: ResourceId) -> Option<LotEditorDocument> {
         let mut seen = HashSet::new();
         let mut out = PropertyFile::default();
         while seen.len() < 64 && seen.insert(id) {
@@ -130,6 +131,42 @@ pub(super) fn append(b: &mut Batch, m: &Mat4, [w, h]: [f32; 2], [cx, cy]: [f32; 
         b.vertices.push([at(0), at(1), at(2), u, 1. - v]);
     }
     b.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+}
+// GetUnitBoundingBoxInternal and cUnitLotEntry::FillFromProps
+// (SimCity-dev-ida.c 653168, 1058436). The overlay has its own frame.
+fn footprint(f: &PropertyFile) -> Option<[f32; 2]> {
+    use super::saved_units::{number, value};
+    let Value::BoundingBox { min, max } = value(f, 0xf9efba)? else {
+        return None;
+    };
+    let scale = number(f, 0xfba611).unwrap_or(1.);
+    lot_dimensions(
+        [(max[0] - min[0]) * scale, (max[1] - min[1]) * scale],
+        number(f, 0xbbbcded).unwrap_or(0.),
+        number(f, 0xbbbce2a).unwrap_or(0.),
+    )
+}
+fn lot_dimensions(extent: [f32; 2], frontage: f32, depth: f32) -> Option<[f32; 2]> {
+    let w = extent[0].max(frontage) - 1.;
+    let d = extent[1].max(depth);
+    (w > 0. && d > 0. && w.is_finite() && d.is_finite()).then_some([w, d])
+}
+pub(super) fn append_parcel(
+    b: &mut Batch,
+    m: &Mat4,
+    doc: &LotEditorDocument,
+    size: [f32; 2],
+    offset: [f32; 2],
+) {
+    let Some([w, h]) = footprint(&doc.properties) else {
+        return append(b, m, size, offset);
+    };
+    let start = b.vertices.len();
+    append(b, m, [w, h], [0., 0.]);
+    for v in &mut b.vertices[start..] {
+        v[3] = 0.5 + ((v[3] - 0.5) * w - offset[0]) / size[0];
+        v[4] = 0.5 + ((v[4] - 0.5) * h + offset[1]) / size[1];
+    }
 }
 impl LotLayer {
     /// Bake one default-mode albedo per distinct lot, then reuse for every placement.
@@ -260,12 +297,13 @@ impl LotLayer {
             project(true, &mut bytes)?;
             for (i, model) in instances {
                 let c = model.local.center;
-                append(
-                    &mut b,
-                    &transform(&doc, &i.matrix),
-                    size,
-                    doc.lot_offset.unwrap_or([c[0], c[1]]),
-                );
+                let m = transform(&doc, &i.matrix);
+                let offset = doc.lot_offset.unwrap_or([c[0], c[1]]);
+                if refined {
+                    append_parcel(&mut b, &m, &doc, size, offset);
+                } else {
+                    append(&mut b, &m, size, offset);
+                }
                 out.placed += 1;
             }
             out.batches.push(b);
@@ -306,4 +344,11 @@ fn ground_faces_north_and_tracks_rotated_lot() {
     );
     assert_eq!(b.vertices[0], [11., 19., 0.02, 0., 1.]);
     assert_eq!(b.vertices[2], [7., 25., 0.02, 1., 0.]);
+}
+
+#[test]
+fn zoning_width_is_not_overlay_width() {
+    assert_eq!(lot_dimensions([96., 64.], 120., 96.), Some([119., 96.]));
+    assert_eq!(lot_dimensions([64., 52.], 32., 48.), Some([63., 52.]));
+    assert_eq!(lot_dimensions([1., 1.], 0., 0.), None);
 }

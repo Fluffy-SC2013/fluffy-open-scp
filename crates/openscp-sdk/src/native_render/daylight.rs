@@ -100,6 +100,16 @@ impl CityPass {
         atlas: &Atlas,
         sea: f32,
     ) -> Result<usize, &'static str> {
+        self.set_saved_daylight(device, queue, atlas, sea, &SavedBuildings::default())
+    }
+    pub fn set_saved_daylight(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        atlas: &Atlas,
+        sea: f32,
+        saved: &SavedBuildings,
+    ) -> Result<usize, &'static str> {
         if !sea.is_finite() {
             return Err("invalid sea elevation");
         }
@@ -150,6 +160,7 @@ impl CityPass {
                 usage: BufferUsages::STORAGE,
             })
         };
+        let rooms = storage(bytemuck::cast_slice(&self.resident.room_states(saved)));
         let mut images = HashMap::new();
         let mut controls = HashMap::new();
         let mut models = HashMap::new();
@@ -275,6 +286,10 @@ impl CityPass {
                         BindGroupEntry {
                             binding: 13,
                             resource: BindingResource::TextureView(&images[&(room, true)]),
+                        },
+                        BindGroupEntry {
+                            binding: 15,
+                            resource: rooms.as_entire_binding(),
                         },
                         BindGroupEntry {
                             binding: 14,
