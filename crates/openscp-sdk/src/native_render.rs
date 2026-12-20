@@ -7,7 +7,7 @@ pub use camera::PerspectiveCamera;
 mod biome;
 mod sunlight;
 mod sky_table;
-pub use sunlight::Sunlight;
+pub use sunlight::{Sunlight,light_target};
 pub use biome::TerrainMaterial;
 mod daylight;
 pub use daylight::terrain_sea_level;

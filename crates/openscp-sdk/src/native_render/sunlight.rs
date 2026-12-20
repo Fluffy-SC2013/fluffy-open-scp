@@ -122,7 +122,28 @@ fn weather_scales_only_the_ground_density() {
     assert_eq!(profile.weather(1., [0.; 2]), [0.1875, 2.125, 2.5, 0.001]);
 }
 
+/// Linear RGB bounce and two packed 5-bit visibility factors.
+pub fn light_target(device: &Device, width: u32, height: u32) -> TextureView {
+    device
+        .create_texture(&TextureDescriptor {
+            label: Some("deferred lighting"),
+            size: Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba16Float,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
 pub struct Sunlight {
+    gather: Option<FullscreenPass>,
     reversed: bool,
     profile: FilmProfile,
     pass: FullscreenPass,
@@ -141,6 +162,17 @@ impl Sunlight {
         depth: &TextureView,
         last: &Matrix,
         _sea: f32,
+    ) -> Self {
+        Self::bake_lit(device, queue, city, input, depth, last, None)
+    }
+    pub fn bake_lit(
+        device: &Device,
+        queue: &Queue,
+        city: &CityPass,
+        input: &TextureView,
+        depth: &TextureView,
+        last: &Matrix,
+        lighting: Option<&TextureView>,
     ) -> Self {
         let center = frame(last)[3];
         let matrices = [shadow_matrix(center, 640.), shadow_matrix(center, 6000.)];
@@ -207,7 +239,12 @@ impl Sunlight {
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("sunlight"),
             source: ShaderSource::Wgsl(
-                concat!(include_str!("sky.wgsl"), include_str!("sunlight.wgsl")).into(),
+                concat!(
+                    include_str!("sky.wgsl"),
+                    include_str!("sunlight.wgsl"),
+                    include_str!("indirect.wgsl")
+                )
+                .into(),
             ),
         });
         let pipeline = fullscreen(device, &shader, city.format, "sun and atmosphere");
@@ -233,40 +270,64 @@ impl Sunlight {
             city.profile.sky[0] + 10. * city.pollution,
         );
         let [table, filter, ranges] = sky.entries();
-        let group = device.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                table,
-                filter,
-                ranges,
-                BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::TextureView(input),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::TextureView(depth),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: uniforms.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: BindingResource::TextureView(&shadows[0]),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: BindingResource::TextureView(&shadows[1]),
-                },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: BindingResource::Sampler(&sampler),
-                },
-            ],
+        let common = [
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(input),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::TextureView(depth),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: uniforms.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: BindingResource::TextureView(&shadows[0]),
+            },
+            BindGroupEntry {
+                binding: 4,
+                resource: BindingResource::TextureView(&shadows[1]),
+            },
+            BindGroupEntry {
+                binding: 5,
+                resource: BindingResource::Sampler(&sampler),
+            },
+        ];
+        let bind = |pipeline: &RenderPipeline, entries: &[BindGroupEntry]| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries,
+            })
+        };
+        let gather = lighting.map(|_| {
+            let pipeline = super::presentation::fullscreen_entry(
+                device,
+                &shader,
+                TextureFormat::Rgba16Float,
+                "directional occlusion",
+                "gather",
+            );
+            let group = bind(&pipeline, &common);
+            FullscreenPass { pipeline, group }
         });
+        let fallback = light_target(device, 1, 1);
+        let mut entries = common.to_vec();
+        entries.extend([
+            table,
+            filter,
+            ranges,
+            BindGroupEntry {
+                binding: 6,
+                resource: BindingResource::TextureView(lighting.unwrap_or(&fallback)),
+            },
+        ]);
+        let group = bind(&pipeline, &entries);
         Self {
+            gather,
             pass: FullscreenPass { pipeline, group },
             uniforms,
             matrices,
@@ -284,6 +345,26 @@ impl Sunlight {
         near: f32,
         far: f32,
     ) {
+        self.update(queue, camera, near, far);
+        self.pass.encode(encoder, output)
+    }
+    /// Gather from the opaque prepass, then redraw with the same camera.
+    pub fn gather(
+        &self,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        output: &TextureView,
+        camera: &Matrix,
+        near: f32,
+        far: f32,
+    ) {
+        self.update(queue, camera, near, far);
+        self.gather
+            .as_ref()
+            .expect("bake_lit requires lighting target")
+            .encode(encoder, output)
+    }
+    fn update(&self, queue: &Queue, camera: &Matrix, near: f32, far: f32) {
         let mut data = [0f32; 60];
         for (i, axis) in frame(camera).into_iter().enumerate() {
             data[i * 4..i * 4 + 3].copy_from_slice(&axis);
@@ -299,7 +380,6 @@ impl Sunlight {
         data[52..56].copy_from_slice(&self.profile.sky);
         data[56..60].copy_from_slice(&self.profile.weather(self.pollution, [0.; 2]));
         queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&data));
-        self.pass.encode(encoder, output)
     }
 }
 #[test]

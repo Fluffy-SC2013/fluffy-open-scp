@@ -126,14 +126,27 @@ fn main() -> Result<()> {
         scene::load_scene(egb, map, data, &extras, roads, daylight.as_mut())?;
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = CityPass::upload_depth(&device, format, &view, shot.is_some())?;
+    let size = Extent3d {
+        width: if uhd { 3840 } else { 1920 },
+        height: if uhd { 2160 } else { 1080 },
+        depth_or_array_layers: 1,
+    };
+    let lights = (refined && shot.is_some() && !timings)
+        .then(|| openscp_sdk::native_render::light_target(&device, size.width, size.height));
     let attach = |pass: &mut CityPass| -> Result<()> {
         if let Some(layer) = &layer {
             pass.set_roads(&device, &queue, &layer.0)?;
             pass.set_embedded_colors(&device, &queue, &layer.1)?;
         }
         if let Some(day) = &daylight {
-            let surfaces =
-                pass.set_saved_daylight(&device, &queue, &day.atlas, day.sea, &day.saved)?;
+            let surfaces = pass.set_lit_daylight(
+                &device,
+                &queue,
+                &day.atlas,
+                day.sea,
+                &day.saved,
+                lights.as_ref(),
+            )?;
             if let Some(t) = &day.terrain {
                 pass.set_terrain_material(&device, &queue, t, day.sea)?;
             }
@@ -191,11 +204,6 @@ fn main() -> Result<()> {
         renderer.set_command_replay(Some(&device));
     }
     scene::fit(&view, &renderer, &queue, [1920, 1080]);
-    let size = Extent3d {
-        width: if uhd { 3840 } else { 1920 },
-        height: if uhd { 2160 } else { 1080 },
-        depth_or_array_layers: 1,
-    };
     let target = |format, usage| {
         device.create_texture(&TextureDescriptor {
             label: None,
@@ -346,7 +354,7 @@ fn main() -> Result<()> {
         if !timings {
             std::fs::create_dir(dir)?;
         }
-        let ao = (refined && !timings).then(|| {
+        let sunlight = lights.as_ref().map(|light| {
             let texture = target(
                 format,
                 TextureUsages::RENDER_ATTACHMENT
@@ -355,28 +363,14 @@ fn main() -> Result<()> {
             );
             let view = texture.create_view(&Default::default());
             (
-                openscp_sdk::native_render::presentation::ContactAo::new(&device, &cv, &dv, format),
-                texture,
-                view,
-            )
-        });
-        let sunlight = ao.as_ref().map(|(_, _, input)| {
-            let texture = target(
-                format,
-                TextureUsages::RENDER_ATTACHMENT
-                    | TextureUsages::TEXTURE_BINDING
-                    | TextureUsages::COPY_SRC,
-            );
-            let view = texture.create_view(&Default::default());
-            (
-                openscp_sdk::native_render::Sunlight::bake(
+                openscp_sdk::native_render::Sunlight::bake_lit(
                     &device,
                     &queue,
                     &renderer,
-                    input,
+                    &cv,
                     &dv,
                     frames.last().unwrap(),
-                    daylight.as_ref().unwrap().sea,
+                    Some(light),
                 ),
                 texture,
                 view,
@@ -402,6 +396,23 @@ fn main() -> Result<()> {
         println!("frame,gpu_ms,cpu_encode_ms,submit_wait_ms");
         for (i, m) in frames.iter().enumerate() {
             renderer.set_camera(&queue, m);
+            if let Some(light) = &lights {
+                let mut enc = device.create_command_encoder(&Default::default());
+                drop(enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("clear deferred lighting"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: light,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::TRANSPARENT),
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                }));
+                queue.submit([enc.finish()]);
+            }
             let (a, b, elapsed) = render(&renderer)?;
             if b < a {
                 return Err("invalid GPU timestamps".into());
@@ -414,13 +425,13 @@ fn main() -> Result<()> {
             if timings {
                 continue;
             }
-            if let Some((pass, _, view)) = &ao {
+            if let (Some((pass, _, output)), Some(light)) = (&sunlight, &lights) {
                 let mut encoder = device.create_command_encoder(&Default::default());
-                // AO takes distances at device depths zero and one, respectively.
-                pass.encode(&queue, &mut encoder, view, m, 50000., 1.);
-                if let Some((pass, _, output)) = &sunlight {
-                    pass.encode(&queue, &mut encoder, output, m, 1., 50000.);
-                }
+                pass.gather(&queue, &mut encoder, light, m, 1., 50000.);
+                queue.submit([encoder.finish()]);
+                render(&renderer)?;
+                let mut encoder = device.create_command_encoder(&Default::default());
+                pass.encode(&queue, &mut encoder, output, m, 1., 50000.);
                 queue.submit([encoder.finish()]);
             }
             let pixels = if let Some((filter, output)) = &aa {

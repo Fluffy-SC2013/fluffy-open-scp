@@ -110,6 +110,20 @@ impl CityPass {
         sea: f32,
         saved: &SavedBuildings,
     ) -> Result<usize, &'static str> {
+        self.set_lit_daylight(device, queue, atlas, sea, saved, None)
+    }
+    /// Optional per-pixel lighting from Sunlight::gather. Clear before the first draw.
+    pub fn set_lit_daylight(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        atlas: &Atlas,
+        sea: f32,
+        saved: &SavedBuildings,
+        lighting: Option<&TextureView>,
+    ) -> Result<usize, &'static str> {
+        let fallback = super::sunlight::light_target(device, 1, 1);
+        let lighting = lighting.unwrap_or(&fallback);
         if !(0.0..=1.0).contains(&saved.air_pollution) {
             return Err("invalid air pollution");
         }
@@ -295,6 +309,10 @@ impl CityPass {
                     (&features, &reflection, &sky)
                 {
                     entries.extend(sky.entries());
+                    entries.push(BindGroupEntry {
+                        binding: 16,
+                        resource: BindingResource::TextureView(lighting),
+                    });
                     entries.extend([
                         BindGroupEntry {
                             binding: 10,

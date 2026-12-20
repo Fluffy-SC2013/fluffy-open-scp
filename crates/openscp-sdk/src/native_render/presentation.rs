@@ -357,6 +357,15 @@ pub(super) fn fullscreen(
     format: TextureFormat,
     label: &str,
 ) -> RenderPipeline {
+    fullscreen_entry(device, module, format, label, "fs")
+}
+pub(super) fn fullscreen_entry(
+    device: &Device,
+    module: &ShaderModule,
+    format: TextureFormat,
+    label: &str,
+    entry: &str,
+) -> RenderPipeline {
     device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(label),
         layout: None,
@@ -368,7 +377,7 @@ pub(super) fn fullscreen(
         },
         fragment: Some(FragmentState {
             module,
-            entry_point: Some("fs"),
+            entry_point: Some(entry),
             compilation_options: Default::default(),
             targets: &[Some(format.into())],
         }),

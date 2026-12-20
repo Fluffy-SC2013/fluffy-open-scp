@@ -98,14 +98,20 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
  if select(z>=1.,z<=0.,reversed){
    return vec4f(filmic(sky_color(dir,g,sun.z)),1.);
  }
- let c=textureLoad(scene,pixel,0).rgb;
+ let surface=textureLoad(scene,pixel,0);
+ let c=surface.rgb;
  let ndl=clamp(dot(n,sun),0.,1.);
  let visibility=shadow(world,ndl);
  // The facade already contains colored illumination and reflection.
  // Approximate shadow transfer on the combined target with scalar
  // visibility, without applying a second colored light to the result.
  let p=frame.clip.w;
- let radiance=c*(.38+.62*visibility*ndl)/(.38+.62*ndl);
+ var radiance=c*(.38+.62*visibility*ndl)/(.38+.62*ndl);
+ if textureDimensions(light_map).x>1u {
+   let light=textureLoad(light_map,pixel,0);
+   let ambient=f32(u32(max(0.,light.a-1.))>>5u)/31.;
+   radiance=select(c,c*(.38*ambient+.62*visibility*ndl+light.rgb)/(.38+.62*ndl),surface.a>.5);
+ }
  // Linear view depth, not the hardware perspective depth.
  let density=optical_depth(world,frame.clip.y/inv_depth);
  let tau=exp(-density*density);

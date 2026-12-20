@@ -15,6 +15,7 @@
 struct FacadeConfig { flags:vec4u, sky:vec4f }
 @group(0) @binding(14) var<uniform> config:FacadeConfig;
 @group(0) @binding(15) var<storage,read> room_states:array<vec2f>;
+@group(0) @binding(16) var lighting:texture_2d<f32>;
 struct Vertex {
  @location(7) @interpolate(flat) lights:vec2f,
  @builtin(position) clip:vec4f,
@@ -140,7 +141,13 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    if dot(mapped,mapped)>1e-8 {normal=normalize(mapped);}
  }
  let inv=params[c+3u*stride].zw;
- var illumination=vec3f(light(normal));
+ // Zero denotes a prepass. 1..1024 are exact in FP16.
+ var data=vec4f(0.);
+ if textureDimensions(lighting).x>1u {data=textureLoad(lighting,vec2i(v.clip.xy),0);}
+ let packed=u32(max(0.,data.w-1.));
+ let direct=select(1.,f32(packed&31u)/31.,data.w>0.);
+ let ambient=select(1.,f32(packed>>5u)/31.,data.w>0.);
+ var illumination=vec3f(.38*ambient+(light(normal)-.38)*direct)+data.rgb;
  var shine=vec3f(0.);
  if config.flags.z!=0u {
    var sm=tile(windows,uv,base,a,b);
@@ -160,7 +167,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    let half_dir=normalize(sun-bent);
    let spec=pow(clamp(dot(normal,half_dir),0.,1.),exponent)*(exponent+2.)/8.;
    let schlick=mix(surface.a,1.,exp2(-8.65617*clamp(dot(sun,half_dir),0.,1.)));
-   shine=spec*schlick*strength*max(dot(sun,normal),0.)*sun_color;
+   shine=direct*spec*schlick*strength*max(dot(sun,normal),0.)*sun_color;
    let reflected=reflect(bent,normal);
    // EnvLighting uses SkyColorConv, not the tuned background. Use
    // the ungraded prefiltered theta/gamma rows at roughness 1-s.
@@ -169,7 +176,7 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
    let sky=sky_conv(sample_dir.z,dot(sample_dir,sun),sun.z,
                       bitcast<f32>(config.flags.w),vec4f(config.sky.xy,1.,1.),1.-s);
    // building4 adds shColorDiff and shColorSpec (weights 1-s and s).
-   illumination=sky+sun_color*saturate(dot(normal,sun));
+   illumination=sky*ambient+sun_color*direct*saturate(dot(normal,sun))+data.rgb;
    // building4CombineFinalPS: s6 is independent of sky saturation,
    // surface AO, and the interior/exterior opacity mix.
    let env=textureSampleGrad(reflection_cube,linear_filter,reflected,dpdx(reflected),dpdy(reflected));
@@ -182,5 +189,5 @@ fn view_ray(clip:vec4f,n:vec3f)->vec3f{
      glow=min(glow,2.-1./max(glow,vec3f(1.)));
    }
  }
- return vec4f(color*illumination+glow+shine,1.);
+ return vec4f(color*illumination+glow+shine,select(1.,0.,data.w>0.));
 }
