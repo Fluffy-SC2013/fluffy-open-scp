@@ -32,8 +32,9 @@ fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
     let roads = scene::road_option(&mut args);
-    let shot = if args.first().is_some_and(|x| x == "--shot") {
-        let frames = shot::load(args.get(1).ok_or("expected shot JSON")?)?;
+    let dolly = args.first().is_some_and(|x| x == "--dolly");
+    let shot = if dolly || args.first().is_some_and(|x| x == "--shot") {
+        let frames = shot::load(args.get(1).ok_or("expected shot JSON")?, dolly)?;
         args.drain(..2);
         Some(frames)
     } else {
@@ -68,7 +69,7 @@ fn main() -> Result<()> {
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] [--roads] [--shot KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa]"
+            "city_gpu [--extra-package FILE] [--roads] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa]"
                 .into(),
         );
     };

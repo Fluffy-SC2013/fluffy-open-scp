@@ -467,6 +467,11 @@ cargo run --locked -p openscp-sdk --features native-render --example city_gpu --
 ffmpeg -framerate 24 -i frames/%06d.png -c:v libx264 -crf 16 -pix_fmt yuv420p city.mp4
 ```
 
+把上面的 `--shot` 换成 `--dolly`，可用相同的关键帧沿弧线推进或拉远。
+`PerspectiveCamera::dolly_to` 以注视点为中心，沿较短方向转动，按距离的对数插值，
+让远景移动快、近景收得慢。每段使用五次曲线，起止速度与加速度均为零。
+如需反向拉远，交换两个机位的参数并保持帧号递增。镜头不自动避障，需检查途经的建筑。
+
 输出目录必须尚不存在。示例一次加载场景，逐帧生成 1920×1080 PNG，近远裁面为 1 和 50000。
 视频编码由外部 FFmpeg 完成。镜头期间模拟时间冻结，现阶段只还原几何、部分贴图和道路，
 天空使用纯色背景，没有游戏的水体、大气或完整光照。

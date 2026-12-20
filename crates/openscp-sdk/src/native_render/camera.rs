@@ -19,6 +19,52 @@ fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
 }
 
 impl PerspectiveCamera {
+    /// Orbit a moving focus point along the shortest heading arc. Interpolate
+    /// log distance so the apparent size changes by a consistent ratio per
+    /// unit of progress. Quintic timing gives zero endpoint velocity and acceleration.
+    pub fn dolly_to(self, end: Self, progress: f32) -> Option<Self> {
+        if !(0.0..=1.0).contains(&progress) {
+            return None;
+        }
+        let polar = |cam: Self| {
+            let [x, y, z] = std::array::from_fn(|i| cam.eye[i] - cam.target[i]);
+            let horizontal = x.hypot(y);
+            (horizontal > 1e-6
+                && cam.vertical_fov_degrees > 0.
+                && cam.vertical_fov_degrees < 180.
+                && cam.roll_degrees.is_finite()
+                && horizontal.hypot(z).is_finite())
+            .then(|| (horizontal.hypot(z).ln(), y.atan2(x), z.atan2(horizontal)))
+        };
+        let (r0, a0, h0) = polar(self)?;
+        let (r1, a1, h1) = polar(end)?;
+        if progress == 0. {
+            return Some(self);
+        }
+        if progress == 1. {
+            return Some(end);
+        }
+        let ease = |x: f32| x * x * x * (10. + x * (6. * x - 15.));
+        let t = if progress <= 0.5 {
+            ease(progress)
+        } else {
+            1. - ease(1. - progress)
+        };
+        let mix = |x: f32, y: f32| x * (1. - t) + y * t;
+        let target = std::array::from_fn(|i| mix(self.target[i], end.target[i]));
+        let radius = mix(r0, r1).exp();
+        let delta = a1 - a0;
+        let (sa, ca) = (a0 + t * delta.sin().atan2(delta.cos())).sin_cos();
+        let (sh, ch) = mix(h0, h1).sin_cos();
+        let axis = [ch * ca, ch * sa, sh];
+        Some(Self {
+            eye: std::array::from_fn(|i| target[i] + radius * axis[i]),
+            target,
+            vertical_fov_degrees: mix(self.vertical_fov_degrees, end.vertical_fov_degrees),
+            roll_degrees: mix(self.roll_degrees, end.roll_degrees),
+        })
+    }
+
     /// Column-major CityPass matrix. WebGPU depth runs from 0 to 1.
     /// A vertical sightline has no defined heading and is rejected.
     pub fn matrix(self, aspect: f32, near: f32, far: f32) -> Option<[f32; 16]> {
@@ -88,4 +134,33 @@ fn projection() {
     assert!(cam.matrix(1., 2., 1.).is_none());
     cam.target = cam.eye;
     assert!(cam.matrix(1., 1., 10.).is_none());
+}
+
+#[test]
+fn dolly_is_reversible_and_crosses_heading_seam() {
+    let a = PerspectiveCamera {
+        eye: [-100., 1., 0.],
+        target: [0.; 3],
+        vertical_fov_degrees: 50.,
+        roll_degrees: 0.,
+    };
+    let b = PerspectiveCamera {
+        eye: [-1., -0.01, 0.],
+        ..a
+    };
+    let mid = a.dolly_to(b, 0.5).unwrap();
+    assert!((mid.eye[0] + 10.).abs() < 0.001 && mid.eye[1].abs() < 0.001);
+    for i in 0..=100 {
+        let t = i as f32 / 100.;
+        let forward = a.dolly_to(b, t).unwrap();
+        let back = b.dolly_to(a, 1. - t).unwrap();
+        for j in 0..3 {
+            assert!((forward.eye[j] - back.eye[j]).abs() < 0.0002);
+        }
+    }
+    assert!(a.dolly_to(b, 1.1).is_none());
+    assert!(
+        a.dolly_to(PerspectiveCamera { eye: [0.; 3], ..b }, 0.5)
+            .is_none()
+    );
 }
