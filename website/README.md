@@ -107,7 +107,7 @@ npm test
 
 ## 素材来源
 
-`docs/public/images/logo.png` 原样复制自 OpenSCP 的 `docs/assets/scp-logo.png`；新版截图来自用户提供的 `D:/rust/packages/openscp-assets/`，原样复制到 `docs/public/images/zh-CN/` 与 `en-US/`；包含资源总览、源文件解析、模型预览、地图和 Raster 五组。素材映射见 `docs/public/images/SOURCES.md`，运行时无需原素材目录。字体 Manrope 通过 npm 本地打包。SimCity 及相关游戏资产的权利归各自权利人，OpenSCP 为独立社区项目。
+网站配图与标志统一使用 WebP，首页、产品页和教程共用同一份资源。中英文快速上手使用 OpenSCP 1.0.0-beta.4 的全屏截图。素材映射见 `docs/public/images/SOURCES.md`，运行时无需原素材目录。字体 Manrope 通过 npm 本地打包。SimCity 及相关游戏资产的权利归各自权利人，OpenSCP 为独立社区项目。
 
 构建工具使用 Vite 6.4.4 或更新的 6.x 修复版本覆盖 VitePress 1.x 的旧间接依赖；升级 VitePress 后应重新评估此 override。
 

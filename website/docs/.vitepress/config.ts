@@ -22,7 +22,7 @@ export default defineConfig({
   srcExclude: ['public/**'],
   appearance: true,
   head: [
-    ['link', { rel: 'icon', type: 'image/png', href: `${base}images/logo.png` }],
+    ['link', { rel: 'icon', type: 'image/webp', href: `${base}images/logo.webp` }],
     ['meta', { name: 'theme-color', content: '#f6f9fc', media: '(prefers-color-scheme: light)' }],
     ['meta', { name: 'theme-color', content: '#0a1422', media: '(prefers-color-scheme: dark)' }],
     ...verification.filter(([, value]) => value).map(([name, content]) => ['meta', { name, content: content! }] as ['meta', { name: string; content: string }])

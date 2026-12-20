@@ -43,3 +43,5 @@ Add them to your system `PATH`, or use the application's `Tools/vgmstream/` and 
 ## Next steps
 
 Read the [workbench guide](./workbench) for asset browsing, map previews, Raster painting and Mod Studio. Check [development progress](../development) for current limitations.
+
+Ready to make a mod? [Quick Start](./quick-start).

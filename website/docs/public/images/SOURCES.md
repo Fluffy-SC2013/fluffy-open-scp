@@ -1,20 +1,13 @@
-# Screenshot sources
+# Website images
 
-Updated 2026-12-05 from user-provided `C:/Users/FluffyCHi_Xing/Desktop/assets/`.
-PNGs copied without cropping or recompression. `zhcn.png` and `en.png` map to Chinese and English respectively.
+All site images use WebP. The homepage, product pages and guides share assets.
+The language suffixes are `zhcn` for Simplified Chinese and `en` for English.
 
-- `images/openscp/**`: matching path under `assets/openscp/`.
-- `images/dawn/**`: matching path under `assets/dawn/`.
-- `images/logo.png`: `openscp/logo/scp-logo.png`.
-- `images/dawn-logo.png`: `dawn/logo/dawn-logo.png`.
-- `images/dawn-zh.png`, `dawn-en.png`: Dawn dashboard captures.
-
-Existing URLs refreshed to keep guide and homepage references current:
-
-| Website filename (zh-CN / en-US) | Source folder under openscp |
-| --- | --- |
-| source-parsing.png | source-viewer |
-| rendering.png | mod-studio/mod-develop-tab |
-| map-review.png | map-viewer |
-| raster-paint.png | raster-editor |
-| resource-overview.png | dashboard |
+- `openscp/mod-studio/` and `quick-start/` use full-screen 1707 × 960 captures
+  from OpenSCP 1.0.0-beta.4, taken on 2026-12-20. The building project shows
+  the model, Lot, ground layout, lights, decals, jobs, behavior and menu.
+  The road project shows the cross section and SCMod information.
+  The map project shows CityBox and transport. The picture filter project
+  shows the comparison, publishing settings and build history.
+- Other OpenSCP and Dawn screenshots and logos were converted losslessly from
+  the supplied December 5 asset set. Their content is unchanged.

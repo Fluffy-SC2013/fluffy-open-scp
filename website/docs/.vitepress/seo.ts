@@ -33,7 +33,7 @@ export function createSeoHead(page: Pick<PageData, 'relativePath' | 'title' | 'd
   const path = page.relativePath.replace(/index\.md$/, '').replace(/\.md$/, '')
   const neutralPath = path.replace(/^en\//, '')
   const canonical = `${siteUrl}${base}${path}`
-  const image = `${siteUrl}${base}images/logo.png`
+  const image = `${siteUrl}${base}images/logo.webp`
   head.push(
     ['link', { rel: 'canonical', href: canonical }],
     ['link', { rel: 'alternate', hreflang: 'zh-CN', href: `${siteUrl}${base}${neutralPath}` }],

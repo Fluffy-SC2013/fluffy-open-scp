@@ -70,15 +70,15 @@ test('workbench tabs support pointer and keyboard navigation', async ({ page }) 
   await expect(page.locator('h1')).toContainText('A SimCity (2013)')
   await expect(page.getByRole('link', { name: 'Join our Discord' })).toHaveAttribute('href', 'https://discord.gg/VuRDH8px2')
   await page.getByRole('tab', { name: 'Scene & components' }).click()
-  await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/en-US/rendering.png')
+  await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/openscp/mod-studio/mod-develop-tab/en.webp')
   await page.getByRole('tab', { name: 'Asset browser' }).press('End')
   await expect(page.getByRole('tab', { name: 'Resource overview' })).toBeFocused()
-  await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/en-US/resource-overview.png')
+  await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/openscp/dashboard/en.webp')
   await page.getByRole('link', { name: '切换为简体中文' }).click()
   await page.getByRole('tab', { name: '场景与组件' }).click()
-  await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/zh-CN/rendering.png')
+  await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/openscp/mod-studio/mod-develop-tab/zhcn.webp')
   await page.getByRole('tab', { name: '资源总览' }).click()
-  await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/zh-CN/resource-overview.png')
+  await expect(page.getByRole('tabpanel').locator('img')).toHaveAttribute('src', '/images/openscp/dashboard/zhcn.webp')
 })
 
 test('mobile navigation and layout', async ({ page }) => {
@@ -102,7 +102,7 @@ test('mobile navigation and layout', async ({ page }) => {
 })
 
 test('all pages, local links and images resolve', async ({ page, request }) => {
-  const paths = ['', 'about', 'dawn', 'guide/getting-started', 'guide/workbench', 'development', 'research/', 'research/glassbox', 'research/decals', 'research/formats']
+  const paths = ['', 'about', 'dawn', 'guide/quick-start', 'guide/getting-started', 'guide/workbench', 'development', 'research/', 'research/glassbox', 'research/decals', 'research/formats']
   const targets = new Set<string>()
   for (const locale of ['', 'en/']) {
     for (const path of paths) {
@@ -155,7 +155,7 @@ test('product pages link from home, switch language and fit mobile', async ({ pa
   await expect(page.locator('.prose img')).toHaveCount(4)
   await page.getByRole('link', { name: 'Switch to English' }).click()
   await expect(page).toHaveURL(/\/en\/dawn$/)
-  await expect(page.locator('.prose img').first()).toHaveAttribute('src', '/images/dawn/dashboard/en.png')
+  await expect(page.locator('.prose img').first()).toHaveAttribute('src', '/images/dawn/dashboard/en.webp')
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.screenshot({ path: '../tmp/product-pages-20261205/dawn-en.png', fullPage: true })
   for (const path of ['/about', '/en/about', '/dawn', '/en/dawn']) {
@@ -184,4 +184,29 @@ test('Blender layer and current progress are localized', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 })
   await page.goto('/')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('Quick Start changes language and loads all four guides on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.goto('/')
+  await page.getByRole('link', { name: '快速上手' }).click()
+  for (const prefix of ['', '/en']) {
+    await expect(page).toHaveURL(new RegExp(prefix + '/guide/quick-start$'))
+    await expect(page.locator('h1')).toHaveText(prefix ? 'Quick Start' : '快速上手')
+    for (const id of ['building', 'filter', 'road', 'map', 'metadata', 'build']) {
+      await expect(page.locator('h2#' + id)).toBeVisible()
+    }
+    const shots = page.locator('.guide-shot img')
+    await expect(shots).toHaveCount(15)
+    await shots.evaluateAll(nodes => Promise.all(nodes.map(node => {
+      const img = node as HTMLImageElement
+      img.loading = 'eager'
+      return img.decode().then(() => {
+        if (img.naturalWidth !== 1707 || img.naturalHeight !== 960) throw new Error(img.src)
+      })
+    })))
+    await expect(shots.first()).toHaveAttribute('src', prefix ? /\/en\.webp$/ : /\/zhcn\.webp$/)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    if (!prefix) await page.getByRole('link', { name: 'Switch to English' }).click()
+  }
 })

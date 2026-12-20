@@ -10,13 +10,13 @@ OpenSCP panels address different parts of the same asset pipeline. This page exp
 
 Open a package and find resources by type or TGI. Text uses syntax highlighting; unknown formats can be inspected in the hex view. Open packages, filters and pagination are retained when navigating between pages.
 
-![Asset browser](/images/en-US/source-parsing.png)
+![Asset browser](/images/openscp/source-viewer/en.webp)
 
 ### Resource overview
 
 Review scanned packages, resource counts and type and size distributions before choosing a package to inspect more closely.
 
-![Resource overview and type distributions](/images/en-US/resource-overview.png)
+![Resource overview and type distributions](/images/openscp/dashboard/en.webp)
 
 ## Models and materials
 
@@ -24,15 +24,15 @@ The RW4 viewport displays models, LODs and material channels. The Property edito
 
 Preview fidelity is evolving. Do not assume every preview exactly reproduces the original game.
 
-![Model and material preview](/images/en-US/rendering.png)
+![Model and material preview](/images/openscp/mod-studio/mod-develop-tab/en.webp)
 
 ## Maps and Raster
 
 The map panel places regional terrain, city lots and resource layers in a shared spatial context. Raster painting provides a four-channel LotMask canvas with brushes, fills and parking markings, plus overlay package exports.
 
-![Map preview](/images/en-US/map-review.png)
+![Map preview](/images/openscp/map-viewer/en.webp)
 
-![Four-channel Raster painting workbench](/images/en-US/raster-paint.png)
+![Four-channel Raster painting workbench](/images/openscp/raster-editor/en.webp)
 
 ## Mod Studio
 

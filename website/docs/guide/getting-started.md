@@ -43,3 +43,5 @@ description: 安装 OpenSCP，配置游戏目录并打开第一个资源包。
 ## 下一步
 
 阅读[工作台使用指南](./workbench)，了解资源浏览、地图预览、Raster 绘制与 Mod Studio 的区别；在[开发进度](../development)中确认当前能力边界。
+
+想制作自己的 Mod？阅读[快速上手](./quick-start)。
