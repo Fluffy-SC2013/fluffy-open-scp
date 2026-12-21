@@ -80,3 +80,35 @@ unsafe extern "C" fn sdk_mesh_io(raw: *mut Geometry, store: bool) -> bool {
         true
     }
 }
+
+static RELOAD: LazyLock<Mutex<native_load::ReloadCache>> = LazyLock::new(Default::default);
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_mesh_reload(raw: *mut Geometry, store: bool) -> bool {
+    let m = unsafe { &mut *raw };
+    if m.parts[..2]
+        .iter()
+        .chain([&m.key])
+        .any(|x| x.ptr.is_null() || x.len > 8 << 20)
+    {
+        return false;
+    }
+    let Ok(mut cache) = RELOAD.try_lock() else {
+        return false;
+    };
+    let bytes = |s: &Span| unsafe { slice::from_raw_parts(s.ptr, s.len as usize) };
+    let key = bytes(&m.key);
+    if store {
+        return cache.insert(m.epoch, key, bytes(&m.parts[0]), bytes(&m.parts[1]));
+    }
+    let Some((v, i)) = cache.get(m.epoch, key) else {
+        return false;
+    };
+    if v.len() > m.parts[0].len as usize || i.len() > m.parts[1].len as usize {
+        return false;
+    }
+    for (p, data) in m.parts.iter_mut().zip([v, i]) {
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), p.ptr, data.len()) };
+        p.len = data.len() as u32;
+    }
+    true
+}
