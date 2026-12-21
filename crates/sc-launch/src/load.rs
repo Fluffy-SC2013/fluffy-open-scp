@@ -98,3 +98,54 @@ pub fn completion_budget_ms(phase: u32, original: u32) -> u32 {
         original
     }
 }
+
+/// Bound the next native completion slice by the previous call's actual cost.
+/// One call per host update. Do not extend polling (zero) or shorten a
+/// caller-specified timeout. Reset history when leaving a load phase.
+#[derive(Default)]
+pub struct CompletionSlices {
+    phase: u32,
+    target: u32,
+}
+impl CompletionSlices {
+    pub fn next(&mut self, phase: u32, original: u32) -> u32 {
+        if self.phase != phase {
+            self.phase = phase;
+            self.target = 16;
+        }
+        if original == 0 || !matches!(phase, 2 | 6) {
+            return original;
+        }
+        original.max(self.target)
+    }
+    pub fn finish(&mut self, elapsed: Duration) {
+        if !matches!(self.phase, 2 | 6) {
+            return;
+        }
+        let ms = elapsed.as_millis();
+        self.target = if ms > 64 {
+            8
+        } else if ms >= self.target as u128 {
+            (self.target + 8).min(48)
+        } else if ms < 4 {
+            16
+        } else {
+            self.target
+        };
+    }
+}
+#[test]
+fn native_slices_preserve_poll_and_bound_backlog() {
+    let mut s = CompletionSlices::default();
+    assert_eq!(s.next(2, 0), 0);
+    assert_eq!(s.next(2, 1), 16);
+    for _ in 0..10 {
+        s.finish(Duration::from_millis(50));
+    }
+    assert_eq!(s.next(2, 1), 48);
+    s.finish(Duration::from_millis(90));
+    assert_eq!(s.next(2, 1), 8);
+    assert_eq!(s.next(6, 1), 16);
+    assert_eq!(s.next(6, 90), 90);
+    assert_eq!(s.next(3, 1), 1);
+}

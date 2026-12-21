@@ -9,11 +9,23 @@ use openscp_sdk::{
 };
 use std::{cell::RefCell, slice};
 
-thread_local! {static CURVES:RefCell<CurveCache>=RefCell::new(CurveCache::bounded());}
+thread_local! {
+    static CURVES:RefCell<CurveCache>=RefCell::new(CurveCache::bounded());
+    static SLICES:RefCell<openscp_sdk::launch::CompletionSlices>=RefCell::new(Default::default());
+}
 
 #[unsafe(no_mangle)]
 extern "C" fn sdk_completion_budget(phase: u32, budget: u32) -> u32 {
-    openscp_sdk::launch::completion_budget_ms(phase, budget)
+    SLICES
+        .try_with(|s| s.borrow_mut().next(phase, budget))
+        .unwrap_or(budget)
+}
+#[unsafe(no_mangle)]
+extern "C" fn sdk_completion_finish(ms: u32) {
+    let _ = SLICES.try_with(|s| {
+        s.borrow_mut()
+            .finish(std::time::Duration::from_millis(ms as u64))
+    });
 }
 
 #[unsafe(no_mangle)]
