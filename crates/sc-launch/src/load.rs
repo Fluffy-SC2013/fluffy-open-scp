@@ -25,6 +25,25 @@ pub trait LoadQueue {
 pub const LOAD_BURST: &str = "city.load.burst";
 const PUMP: Duration = Duration::from_millis(250);
 
+/// Shared by the cooperative loop and native hosts that keep callbacks
+/// entirely on their own stack. Check again after a potentially long pump.
+pub struct LoadBurst;
+impl LoadBurst {
+    pub const LIMIT: u32 = 512;
+    pub const DEADLINE: Duration = Duration::from_millis(160);
+    pub const SLEEP_AFTER: u32 = 160;
+
+    pub fn graphics(phase: u32) -> bool {
+        matches!(phase, 2 | 4 | 6)
+    }
+    pub fn allowed(phase: u32, round: u32, elapsed: Duration) -> bool {
+        Self::graphics(phase) && round < Self::LIMIT && elapsed < Self::DEADLINE
+    }
+    pub fn pump_due(stalled: u32) -> bool {
+        stalled % 16 == 0
+    }
+}
+
 impl<K: Eq, V: Clone> CooperativeRuntime<K, V> {
     /// Call instead of one ordinary completion pump. Never shorten a larger budget.
     pub fn pump_load<Q: LoadQueue>(
@@ -48,21 +67,21 @@ impl<K: Eq, V: Clone> CooperativeRuntime<K, V> {
             return queue.update(budget);
         }
         let phase = queue.state().phase;
-        if !matches!(phase, 2 | 4 | 6) {
+        if !LoadBurst::graphics(phase) {
             return queue.update(budget);
         }
         queue.update(Duration::from_millis(50))?;
         let start = Instant::now();
         let allowed = |runtime: &mut Self| {
-            start.elapsed() < Duration::from_millis(160) && runtime.active(LOAD_BURST)
+            start.elapsed() < LoadBurst::DEADLINE && runtime.active(LOAD_BURST)
         };
         let mut stalled = 0;
-        for _ in 0..512 {
+        for _ in 0..LoadBurst::LIMIT {
             let state = queue.state();
             if !state.pending || state.phase != phase || !allowed(self) {
                 break;
             }
-            if stalled % 16 == 0 {
+            if LoadBurst::pump_due(stalled) {
                 queue.pump(PUMP)?;
             }
             let before = queue.state();
@@ -78,7 +97,7 @@ impl<K: Eq, V: Clone> CooperativeRuntime<K, V> {
                 stalled = 0;
             } else {
                 stalled += 1;
-                if stalled >= 160 {
+                if stalled >= LoadBurst::SLEEP_AFTER {
                     std::thread::sleep(Duration::from_millis(1));
                 } else {
                     std::thread::yield_now();
@@ -148,4 +167,18 @@ fn native_slices_preserve_poll_and_bound_backlog() {
     assert_eq!(s.next(6, 1), 16);
     assert_eq!(s.next(6, 90), 90);
     assert_eq!(s.next(3, 1), 1);
+}
+
+#[test]
+fn burst_is_bounded_and_respects_handshake() {
+    for phase in 0..=7 {
+        assert_eq!(
+            LoadBurst::allowed(phase, 511, Duration::from_millis(159)),
+            matches!(phase, 2 | 4 | 6)
+        );
+    }
+    assert!(!LoadBurst::allowed(6, 512, Duration::ZERO));
+    assert!(!LoadBurst::allowed(6, 1, LoadBurst::DEADLINE));
+    assert!(LoadBurst::pump_due(0) && LoadBurst::pump_due(16));
+    assert!(!LoadBurst::pump_due(1));
 }

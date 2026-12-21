@@ -98,3 +98,18 @@ unsafe extern "C" fn sdk_take_decoded(window: *mut DecodedWindow, out: *mut u8, 
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
     bytes.len() as u32
 }
+
+// Return zero to stop, one for drain only, two to pump before draining.
+// The host owns the four slots, clock, manager locks and object lifetimes.
+#[unsafe(no_mangle)]
+extern "C" fn sdk_load_round(phase: u32, round: u32, ms: u32, stalled: u32) -> u32 {
+    use openscp_sdk::launch::LoadBurst;
+    if !LoadBurst::allowed(phase, round, std::time::Duration::from_millis(ms as u64)) {
+        return 0;
+    }
+    if LoadBurst::pump_due(stalled) { 2 } else { 1 }
+}
+#[unsafe(no_mangle)]
+extern "C" fn sdk_load_budget(phase: u32, ms: u32) -> u32 {
+    openscp_sdk::launch::completion_budget_ms(phase, ms)
+}
