@@ -1,0 +1,82 @@
+use openscp_sdk::resource::native_load::{self, GeometryCache};
+use std::{
+    slice,
+    sync::{LazyLock, Mutex},
+};
+#[unsafe(no_mangle)]
+extern "C" fn sdk_texture_slots() -> u32 {
+    native_load::TEXTURE_SLOTS
+}
+#[unsafe(no_mangle)]
+extern "C" fn sdk_file_window() -> u32 {
+    native_load::FILE_WINDOW
+}
+#[unsafe(no_mangle)]
+extern "C" fn sdk_file_offset(start: u32, size: u32, at: u32) -> u32 {
+    native_load::cursor(start, size, at).unwrap_or(u32::MAX)
+}
+static MESH: LazyLock<Mutex<GeometryCache>> = LazyLock::new(Default::default);
+#[unsafe(no_mangle)]
+extern "C" fn sdk_mesh_clear() {
+    if let Ok(mut cache) = MESH.lock() {
+        *cache = GeometryCache::default();
+    }
+}
+#[repr(C)]
+struct Span {
+    ptr: *mut u8,
+    len: u32,
+}
+#[repr(C)]
+struct Geometry {
+    epoch: u64,
+    object: usize,
+    kind: u32,
+    key: Span,
+    parts: [Span; 3],
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_mesh_io(raw: *mut Geometry, store: bool) -> bool {
+    let m = unsafe { &mut *raw };
+    if m.parts
+        .iter()
+        .chain([&m.key])
+        .any(|x| x.ptr.is_null() || x.len > 8 << 20)
+    {
+        return false;
+    }
+    let bytes = |s: &Span| unsafe { slice::from_raw_parts(s.ptr, s.len as usize) };
+    let id = (m.object, m.kind != 0);
+    {
+        let Ok(mut cache) = MESH.try_lock() else {
+            return false;
+        };
+        cache.reset(m.epoch);
+        let key = bytes(&m.key);
+        if store {
+            return cache.insert(
+                id,
+                key,
+                bytes(&m.parts[0]),
+                bytes(&m.parts[1]),
+                bytes(&m.parts[2]),
+            );
+        }
+        let Some((v, i, g)) = cache.get(id, key) else {
+            return false;
+        };
+        let parts = [v, i, g];
+        if m.parts
+            .iter()
+            .zip(parts)
+            .any(|(p, data)| data.len() > p.len as usize)
+        {
+            return false;
+        }
+        for (p, data) in m.parts.iter_mut().zip(parts) {
+            unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), p.ptr, data.len()) };
+            p.len = data.len() as u32;
+        }
+        true
+    }
+}

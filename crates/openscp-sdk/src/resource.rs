@@ -27,3 +27,4 @@ pub mod clip;
 mod source;
 pub use source::PackageSource;
 pub mod curve;
+pub mod native_load;
