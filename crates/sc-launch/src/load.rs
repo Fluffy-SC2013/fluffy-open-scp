@@ -88,3 +88,13 @@ impl<K: Eq, V: Clone> CooperativeRuntime<K, V> {
         Ok(())
     }
 }
+
+/// Native hosts supply the current loading phase and retain their ordinary
+/// pump outside resource publication, including control and shutdown phases.
+pub fn completion_budget_ms(phase: u32, original: u32) -> u32 {
+    if matches!(phase, 2 | 6) {
+        original.max(PUMP.as_millis() as u32)
+    } else {
+        original
+    }
+}

@@ -131,3 +131,22 @@ impl<R: Read> Read for SaveStream<R> {
         self.decoded.read(dst)
     }
 }
+
+/// Buffer of already-decoded bytes for native streams that own their CRC,
+/// compressed cursor and inflater. Only the owner may refill a drained window.
+#[repr(C)]
+pub struct DecodedWindow {
+    pub data: [u8; 65536],
+    pub start: u32,
+    pub end: u32,
+}
+impl DecodedWindow {
+    pub fn take(&mut self, limit: usize) -> &[u8] {
+        let Some(bytes) = self.data.get(self.start as usize..self.end as usize) else {
+            return &[];
+        };
+        let n = bytes.len().min(limit);
+        self.start += n as u32;
+        &bytes[..n]
+    }
+}

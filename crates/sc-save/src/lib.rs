@@ -295,3 +295,4 @@ impl<'a> Reader<'a> {
         Ok(u32::from_be_bytes(self.take(4)?.try_into().unwrap()))
     }
 }
+pub use stream::DecodedWindow;

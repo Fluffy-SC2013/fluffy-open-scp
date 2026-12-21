@@ -1,5 +1,5 @@
-//! Static x86 map-runtime adapter. One synchronous, bounded file-cache pass.
-//! No process inspection, game pointers, callbacks, save writes or telemetry.
+//! Static x86 map-runtime adapter. Bounded prefetch and numeric host operations.
+//! No retained game pointers, save writes or telemetry.
 use openscp_sdk::{launch::ReadAhead, package::parse_header, save::metadata::SnapshotName};
 use std::{
     fs::{self, File},
@@ -176,3 +176,4 @@ mod tests {
         assert_eq!(preload(&data, Some(&saves), Instant::now()), 0);
     }
 }
+mod host;

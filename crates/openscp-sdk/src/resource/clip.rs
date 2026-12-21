@@ -113,3 +113,72 @@ mod tests {
         }
     }
 }
+
+/// Crossing-number test. Keep the x86 subtract/multiply/divide/add order.
+pub fn contains_xy(polygon: &[[f32; 2]], [x, y]: [f32; 2]) -> bool {
+    let Some(mut prev) = polygon.last().copied() else {
+        return false;
+    };
+
+    let mut odd = false;
+    for &[u, v] in polygon {
+        if ((y >= v && prev[1] > y) || (y >= prev[1] && v > y))
+            && ((prev[0] - u) * (y - v) / (prev[1] - v) + u) > x
+        {
+            odd = !odd;
+        }
+        prev = [u, v];
+    }
+    odd
+}
+
+/// Parametric convex clipping. Even a rejected segment can update the two
+/// output parameters and the last entering edge. Preserve those partial writes.
+pub fn segment_xy(a: [f32; 2], b: [f32; 2], poly: &[[f32; 2]]) -> (bool, f32, f32, Option<usize>) {
+    const EPS: f32 = 1.0 / 65536.0;
+    if a == b {
+        return (contains_xy(poly, a), 0., 0., None);
+    }
+    let (mut lo, mut hi, mut edge) = (0., 1., None);
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    for (i, &[x, y]) in poly.iter().enumerate() {
+        let prev = poly[if i == 0 { poly.len() - 1 } else { i - 1 }];
+        let (u, v) = (prev[0] - x, prev[1] - y);
+        if v * v + u * u < EPS {
+            continue;
+        }
+        let denominator = -(dy * u - v * dx);
+        let numerator = (a[1] - y) * u - v * (a[0] - x);
+        if denominator.abs() < EPS {
+            if numerator < 0. {
+                return (false, lo, hi, edge);
+            }
+        } else {
+            let t = numerator / denominator;
+            if denominator < 0. {
+                if t > lo {
+                    lo = t;
+                    edge = Some(i);
+                }
+            } else if t < hi {
+                hi = t;
+            }
+            if lo > hi {
+                return (false, lo, hi, edge);
+            }
+        }
+    }
+    (poly.len() > 1, lo, hi, edge)
+}
+
+#[test]
+fn segment_entry_exit_and_parallel_rejection() {
+    let p = [[0., 0.], [0., 2.], [2., 2.], [2., 0.]];
+    assert_eq!(
+        segment_xy([-1., 1.], [3., 1.], &p),
+        (true, 0.25, 0.75, Some(1))
+    );
+    assert!(!segment_xy([-1., 3.], [3., 3.], &p).0);
+    assert!(segment_xy([1., 1.], [1., 1.], &p).0);
+    assert!(!contains_xy(&p, [3., 3.]));
+}

@@ -216,3 +216,4 @@ mod trace;
 pub use trace::LoadTrace;
 mod load;
 pub use load::{LOAD_BURST, LoadQueue, LoadState};
+pub use load::completion_budget_ms;
