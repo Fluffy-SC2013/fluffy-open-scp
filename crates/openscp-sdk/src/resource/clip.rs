@@ -121,15 +121,38 @@ pub fn contains_xy(polygon: &[[f32; 2]], [x, y]: [f32; 2]) -> bool {
     };
 
     let mut odd = false;
+    // Eight consecutive edges cannot cross the ray if all nine endpoints
+    // are on the same side. Keep the original rounding for candidate edges.
+    let polygon = if polygon.len() >= 16 && y.is_finite() {
+        let mut blocks = polygon.chunks_exact(8);
+        for block in &mut blocks {
+            let mut mask = 0;
+            for (i, p) in block.iter().enumerate() {
+                mask |= u32::from(p[1] > y) << i;
+            }
+            if (mask == 0 && prev[1] <= y) || (mask == 255 && prev[1] > y) {
+                prev = block[7];
+            } else {
+                cross_edges(block, x, y, &mut prev, &mut odd);
+            }
+        }
+        blocks.remainder()
+    } else {
+        polygon
+    };
+    cross_edges(polygon, x, y, &mut prev, &mut odd);
+    odd
+}
+#[inline(always)]
+fn cross_edges(polygon: &[[f32; 2]], x: f32, y: f32, prev: &mut [f32; 2], odd: &mut bool) {
     for &[u, v] in polygon {
         if ((y >= v && prev[1] > y) || (y >= prev[1] && v > y))
             && ((prev[0] - u) * (y - v) / (prev[1] - v) + u) > x
         {
-            odd = !odd;
+            *odd = !*odd;
         }
-        prev = [u, v];
+        *prev = [u, v];
     }
-    odd
 }
 
 /// Parametric convex clipping. Even a rejected segment can update the two
@@ -181,4 +204,20 @@ fn segment_entry_exit_and_parallel_rejection() {
     assert!(!segment_xy([-1., 3.], [3., 3.], &p).0);
     assert!(segment_xy([1., 1.], [1., 1.], &p).0);
     assert!(!contains_xy(&p, [3., 3.]));
+}
+
+#[test]
+fn block_ray_matches_scalar() {
+    for n in 3..130 {
+        let p: Vec<_> = (0..n)
+            .map(|i| [(i * 13 % 31) as f32, (i / 8 % 4) as f32])
+            .collect();
+        for x in [-1., 0., 1., 9., 30.] {
+            for y in [-1., 0., 0.5, 1., 2., 3., 4.] {
+                let mut odd = false;
+                cross_edges(&p, x, y, &mut p[n - 1].clone(), &mut odd);
+                assert_eq!(contains_xy(&p, [x, y]), odd);
+            }
+        }
+    }
 }

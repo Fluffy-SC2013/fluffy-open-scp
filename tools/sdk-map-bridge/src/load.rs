@@ -112,3 +112,34 @@ unsafe extern "C" fn sdk_mesh_reload(raw: *mut Geometry, store: bool) -> bool {
     }
     true
 }
+
+use openscp_sdk::resource::draw::{self, State};
+const _: () = assert!(std::mem::size_of::<State>() == 2856 * 4);
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_draw_clear(s: *mut State) {
+    unsafe { (*s).clear() }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_draw_scalar(s: *mut State, index: u32, value: u32, commit: bool) -> bool {
+    unsafe { (*s).scalar(index as usize, value, commit) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_draw_vectors(
+    s: *mut State,
+    offset: u32,
+    p: *const [u32; 4],
+    n: u32,
+    commit: bool,
+) -> bool {
+    unsafe {
+        (*s).vectors(
+            offset as usize,
+            slice::from_raw_parts(p, n as usize),
+            commit,
+        )
+    }
+}
+#[unsafe(no_mangle)]
+extern "C" fn sdk_texture_budget(phase: u32, pending: u32) -> u32 {
+    draw::texture_budget(phase, pending)
+}
