@@ -325,7 +325,13 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
     body.push_back(0x9d);branch(body,dest,site+length);patch(site,length,emit(body));
 }
 
+#ifdef OPENSCP_SDK_PRELOAD
+extern "C" void openscp_sdk_preload();
+#define OPENSCP_INSTALL_LABEL "installed map adaptations"
+#else
+#define OPENSCP_INSTALL_LABEL "installed 23 hooks"
 #include "traffic_observation.h"
+#endif
 #include "road_flattening.h"
 #include "ground_face.h"
 #include "terrain_surface_size.h"
@@ -389,7 +395,9 @@ static void prepare(Byte* capturedImage=nullptr) {
     surface(stamp+0x4f,6,{0xf3,0x0f,0x58,0xc0,0xf3,0x0f,0x58,0xc0});
     surface(stamp+0x155,6,{0xd8,0xc0,0xd8,0xc0});surface(stamp+0x18a,6,{0xd8,0xc0,0xd8,0xc0});
     prepareHeightSampling();
+#ifndef OPENSCP_SDK_PRELOAD
     prepareTrafficObservation();
+#endif
     prepareRoadFlattening();
     prepareGroundFace();
     prepareSurfacePair();
@@ -461,8 +469,8 @@ static void prepareAndInstall() {
         contourEnabled = tryInstallWithRetry();
         if (contourEnabled) {
             InterlockedExchange(&bootState, 2);
-            log("runtime: installed 23 hooks; disk EXE unchanged");
-            writeStatus("active", "installed 23 hooks; disk EXE unchanged");
+            log("runtime: " OPENSCP_INSTALL_LABEL "; disk EXE unchanged");
+            writeStatus("active", OPENSCP_INSTALL_LABEL "; disk EXE unchanged");
         } else {
             InterlockedExchange(&bootState, 1);
             log("runtime: installation deferred (thread or memory check failed)");
@@ -493,8 +501,8 @@ extern "C" void bootstrap() {
         contourEnabled = tryInstallWithRetry();
         if (contourEnabled) {
             InterlockedExchange(&bootState, 2);
-            log("runtime: installed 23 hooks after deferred retry; disk EXE unchanged");
-            writeStatus("active", "installed 23 hooks after deferred retry; disk EXE unchanged");
+            log("runtime: " OPENSCP_INSTALL_LABEL " after deferred retry; disk EXE unchanged");
+            writeStatus("active", OPENSCP_INSTALL_LABEL " after deferred retry; disk EXE unchanged");
         }
         ReleaseSRWLockExclusive(&bootLock);
         return;
@@ -534,6 +542,10 @@ extern "C" void bootstrap() {
     log((std::string("graphics: d3d9 backend = ") + d3d9BackendLabel).c_str());
     environment=GetPrivateProfileIntW(L"map",L"environment",0,configuration);
     configuredEnvironment=environment;
+#ifdef OPENSCP_SDK_PRELOAD
+    // Once on the existing factory path, outside DllMain, before map discovery.
+    openscp_sdk_preload();
+#endif
     if(!environment || GetPrivateProfileIntW(L"map",L"width",0,configuration)!=8192) {
         InterlockedExchange(&bootState,-1);
         log("runtime: no enabled 8K descriptor");

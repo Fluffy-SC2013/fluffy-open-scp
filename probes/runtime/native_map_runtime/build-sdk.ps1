@@ -1,0 +1,31 @@
+param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory)
+$ErrorActionPreference='Stop'
+$root=(Resolve-Path "$PSScriptRoot/../../..").Path
+$output=New-Item -ItemType Directory -Force (Join-Path $root ("tmp/sdk-x86-"+(Get-Date -Format yyyyMMdd)))
+$env:TMP=$env:TEMP=$output.FullName
+$bridgePath=(Resolve-Path $Bridge).Path
+$include=(Resolve-Path $RecipeDirectory).Path
+if(!(Test-Path "$include/recipe.h")){throw 'Missing verified map recipe'}
+$vswhere='C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe'
+$vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if(!$vs){throw 'x86 MSVC tools unavailable'}
+$vcvars=Join-Path $vs 'VC/Auxiliary/Build/vcvars32.bat'
+$batch=@"
+@echo off
+call "$vcvars" >nul
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD /DOPENSCP_SDK_PRELOAD /I"$include" "$PSScriptRoot/runtime.cpp" "$PSScriptRoot/proxy.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /link /DEF:"$PSScriptRoot/proxy.def" /OUT:d3d9.dll /DYNAMICBASE /NXCOMPAT /MAP:sdk.map
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT "$PSScriptRoot/proxy_smoke.cpp" /Fe:proxy-smoke.exe
+if errorlevel 1 exit /b 1
+proxy-smoke.exe "$output\d3d9.dll"
+"@
+$batchPath=Join-Path $output 'sdk.cmd'
+[IO.File]::WriteAllText($batchPath,$batch)
+Push-Location $output
+try {
+    & $env:ComSpec /d /c $batchPath
+    if($LASTEXITCODE -ne 0){throw 'Build or independent proxy test failed'}
+    if(!(Select-String -Path sdk.map -SimpleMatch '_openscp_sdk_preload')){throw 'Missing SDK bridge'}
+    Get-FileHash -Algorithm SHA256 d3d9.dll
+} finally {Pop-Location}
