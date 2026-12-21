@@ -18,3 +18,8 @@ mod composition;
 pub use composition::{
     CompositionError, Edit, ResourceChange, ResourceView, ScalarEdit, compose_resource,
 };
+
+#[cfg(feature = "launch")]
+mod queue;
+#[cfg(feature = "launch")]
+pub use queue::{LoadError, PackageSource, ResourceQueue};

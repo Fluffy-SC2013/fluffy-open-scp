@@ -201,3 +201,89 @@ fn lease_expiry_cannot_reactivate_a_cached_entry() {
     assert!(!short.active(READ));
     assert!(rt.active(READ));
 }
+
+#[derive(Default)]
+struct Jobs {
+    phase: u32,
+    left: u64,
+    updates: Vec<u64>,
+    pumps: Vec<u64>,
+    stop: bool,
+    fail: bool,
+}
+impl LoadQueue for Jobs {
+    type Error = &'static str;
+    fn state(&self) -> LoadState {
+        LoadState {
+            phase: self.phase,
+            pending: self.left != 0,
+            generation: self.left,
+        }
+    }
+    fn update(&mut self, budget: Duration) -> Result<(), Self::Error> {
+        self.updates.push(budget.as_millis() as u64);
+        Ok(())
+    }
+    fn pump(&mut self, budget: Duration) -> Result<(), Self::Error> {
+        self.pumps.push(budget.as_millis() as u64);
+        if self.stop {
+            self.phase = 7;
+        }
+        Ok(())
+    }
+    fn drain(&mut self) -> Result<(), Self::Error> {
+        self.left -= 1;
+        if self.fail {
+            return Err("publish");
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn loading_is_scoped_bounded_and_never_replays_a_failed_publish() {
+    const BURST: &str = "city.load.burst";
+    let raw = r#"{"session":"loading","capabilities":["city.load.burst"]}"#;
+    let mut facts = intent().inspect(evidence());
+    facts.evidence.set_adapter_revision(BURST, "r1");
+    let mut cap = offer(BURST);
+    cap.verified_for = Some(facts.clone());
+    let mut rt = Runtime::bind(raw, &facts, &[cap], deadline()).unwrap();
+    let small = Duration::from_millis(2);
+    for phase in [1, 2, 4, 6, 7] {
+        let mut q = Jobs {
+            phase,
+            left: 3,
+            ..Default::default()
+        };
+        rt.pump_load(&mut q, small).unwrap();
+        rt.pump_load(&mut q, Duration::from_millis(300)).unwrap();
+        assert_eq!(q.pumps, [if matches!(phase, 2 | 6) { 250 } else { 2 }, 300]);
+        rt.update_load(&mut q, small).unwrap();
+        let burst = matches!(phase, 2 | 4 | 6);
+        assert_eq!(q.updates, [if burst { 50 } else { 2 }]);
+        assert_eq!(q.left, if burst { 0 } else { 3 });
+        if burst {
+            assert_eq!(&q.pumps[2..], &[250; 3]);
+        }
+    }
+    let mut q = Jobs {
+        phase: 6,
+        left: 600,
+        ..Default::default()
+    };
+    rt.update_load(&mut q, small).unwrap();
+    assert_eq!(q.left, 88);
+    q.stop = true;
+    rt.update_load(&mut q, small).unwrap();
+    assert_eq!(q.left, 88);
+    q.phase = 6;
+    q.stop = false;
+    q.fail = true;
+    assert_eq!(rt.update_load(&mut q, small), Err("publish"));
+    assert_eq!(q.left, 87);
+    rt.disconnect();
+    rt.update_load(&mut q, small).unwrap();
+    assert_eq!(q.updates.last(), Some(&2));
+    assert_eq!(q.left, 87);
+}
