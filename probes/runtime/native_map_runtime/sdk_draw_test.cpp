@@ -1,0 +1,69 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include "contour_device.h"
+
+extern "C" bool authoredMapActive(){return true;}
+extern "C" void mapDiagnostic(const char*){}
+static unsigned calls;
+static DWORD submitted;
+static HRESULT send(DWORD x){
+    ++calls;submitted=x;
+    return D3D_OK;
+}
+int main(){
+    namespace g=contour::draw;
+    auto factory=Direct3DCreate9(D3D_SDK_VERSION);
+    assert(factory);
+    D3DPRESENT_PARAMETERS pp{};
+    pp.Windowed=TRUE;
+    pp.BackBufferWidth=pp.BackBufferHeight=1;
+    pp.SwapEffect=D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow=GetDesktopWindow();
+    IDirect3DDevice9* dev=nullptr;
+    assert(SUCCEEDED(factory->CreateDevice(0,D3DDEVTYPE_HAL,pp.hDeviceWindow,
+        D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_MULTITHREADED,&pp,&dev)));
+    g::install(dev);
+    assert(!g::disabled && SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
+    for(unsigned i=0;i<800000;i++){
+        DWORD value=i/8;
+        g::scalar(dev,200,value,[&](){return send(value);});
+        assert(submitted==value);
+    }
+    assert(calls==100000);
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)));
+    assert(SUCCEEDED(dev->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP)));
+    assert(SUCCEEDED(dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE)));
+    float data[12]={1,2,3,4,5,6,7,8,9,10,11,12},out[12]={};
+    for(unsigned i=0;i<2;++i){
+        assert(SUCCEEDED(dev->SetPixelShaderConstantF(0,data,3)));
+        assert(SUCCEEDED(dev->SetVertexShaderConstantF(0,data,3)));
+        assert(SUCCEEDED(dev->SetVertexShaderConstantF(1,data,1)));
+        assert(SUCCEEDED(dev->GetVertexShaderConstantF(0,out,3)));
+        assert(!memcmp(out+4,data,16) && !memcmp(out+8,data+8,16));
+        assert(SUCCEEDED(dev->GetPixelShaderConstantF(0,out,3)) && !memcmp(data,out,48));
+    }
+    IDirect3DStateBlock9* block=nullptr;
+    assert(SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL,&block)));
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
+    assert(SUCCEEDED(block->Apply()));
+    DWORD value;
+    assert(SUCCEEDED(dev->GetRenderState(D3DRS_ZWRITEENABLE,&value)) && value==TRUE);
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
+    assert(SUCCEEDED(dev->GetRenderState(D3DRS_ZWRITEENABLE,&value)) && value==FALSE);
+    block->Release();
+    assert(SUCCEEDED(dev->EndScene()) && SUCCEEDED(dev->BeginScene()));
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)));
+    assert(SUCCEEDED(dev->BeginStateBlock()));
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)));
+    assert(SUCCEEDED(dev->EndStateBlock(&block)));
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
+    assert(SUCCEEDED(block->Apply()));
+    assert(SUCCEEDED(dev->GetRenderState(D3DRS_ZWRITEENABLE,&value)) && value==TRUE);
+    block->Release();
+    assert(SUCCEEDED(dev->EndScene()));
+    dev->Release();factory->Release();
+    puts("PASS D3D9 device: scalar synthetic 800000 -> 100000, constants, captured and recorded blocks");
+}

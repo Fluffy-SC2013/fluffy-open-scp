@@ -35,7 +35,11 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,unsigned epoch,bool 
        !valid(vec[2],88,440) || vec[2].first!=obj+0x44)return false;
     Geometry io={};
     io.epoch=epoch;io.id=unsigned(obj);io.kind=junction;
-    Bytes key;
+    // Synchronous buffer-only bridge calls do not retain this key. Reuse
+    // scratch between adjacent roads, cap the capacity retained by each job.
+    static thread_local Bytes key;
+    if(key.capacity()>65536)Bytes{}.swap(key);
+    key.clear();
     key.reserve(junction?12000:2048);
     push(key,&phase,4);
     push(key,obj,16);
@@ -96,7 +100,7 @@ static void generate(Byte* obj,bool junction,Generator original){
     if(!inSdkCity())return original(obj);
     unsigned phase=retail::loadPhase();
     if(!phase || phase>7)return original(obj);
-    InterlockedExchange(&meshLive,1);
+    if(!meshLive)InterlockedExchange(&meshLive,1);
     unsigned epoch=unsigned(InterlockedCompareExchange(&meshEpoch,0,0));
     if(attempt(obj,junction,phase,epoch,false))return;
     original(obj);

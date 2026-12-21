@@ -278,6 +278,9 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     return hr;
 }
 
+#ifdef OPENSCP_SDK_PRELOAD
+#include "sdk_draw.h"
+#endif
 inline HRESULT WINAPI createDevice(IDirect3D9* factory, UINT adapter, D3DDEVTYPE type,
                                    HWND focus, DWORD flags, D3DPRESENT_PARAMETERS* params,
                                    IDirect3DDevice9** output) {
@@ -285,6 +288,9 @@ inline HRESULT WINAPI createDevice(IDirect3D9* factory, UINT adapter, D3DDEVTYPE
     if (SUCCEEDED(hr) && output && *output) {
         bind(*output, 106, createShader, originalShader);
         bind(*output, 107, setShader, originalSet);
+#ifdef OPENSCP_SDK_PRELOAD
+        draw::install(*output);
+#endif
     }
     return hr;
 }
@@ -299,6 +305,9 @@ inline HRESULT WINAPI createDeviceEx(IDirect3D9Ex* factory, UINT adapter, D3DDEV
         auto* device = static_cast<IDirect3DDevice9*>(*output);
         bind(device, 106, createShader, originalShader);
         bind(device, 107, setShader, originalSet);
+#ifdef OPENSCP_SDK_PRELOAD
+        draw::install(device);
+#endif
     }
     return hr;
 }

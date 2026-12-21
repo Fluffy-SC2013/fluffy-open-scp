@@ -37,8 +37,17 @@ static void streams(){
     assert(files::position(file,nullptr,2)==4096u-270000);
     assert(files::reposition(file,nullptr,-4,1));
     assert(files::consume(file,nullptr,out,4)==4 && out[0]==252 && reads==1);
+    assert(files::reposition(file,nullptr,265000,0));
+    assert(files::consume(file,nullptr,out,4)==4 && reads==2);
+    for(int k=0;k<50;++k){
+        assert(files::reposition(file,nullptr,128,0));
+        assert(files::consume(file,nullptr,out,4)==4 && out[0]==128);
+        assert(files::reposition(file,nullptr,265000,0));
+        assert(files::consume(file,nullptr,out,4)==4 && out[0]==Byte(265000u&255));
+    }
+    assert(reads==2);
     assert(files::reposition(file,nullptr,262140,0));
-    assert(files::consume(file,nullptr,out,8)==8 && reads==2 && tells==1);
+    assert(files::consume(file,nullptr,out,8)==8 && reads==3 && tells==2);
     for(unsigned i=0;i<8;i++)assert(out[i]==Byte(252+i));
     assert(files::reposition(file,nullptr,-3,2));
     assert(files::consume(file,nullptr,out,32)==3 && files::consume(file,nullptr,out,1)==0);
@@ -93,17 +102,23 @@ static void slots(){
     mock(textures::submit,submit);mock(textures::reset,reset);
     mock(textures::finish,finish);mock(textures::stockForce,force);
     mock(textures::status,status);
-    textures::feed(ring,mgr,true);
+    textures::feed(ring,mgr,12);
     assert(head==queue+2 && textures::mask(ring)==3);
     accepted=3;
     for(auto& s:textures::extra)if(s.texture)s.job=mgr;
-    textures::feed(ring,mgr,true);
+    textures::feed(ring,mgr,12);
     assert(head==queue+12 && textures::mask(ring)==4095);
     textures::force(ring,nullptr,queue+5);
     assert(!(textures::mask(ring)&32));
     for(auto& s:textures::extra)s.job=nullptr;
     textures::clear(ring);
     assert(!textures::mask(ring) && !textures::owner);
+    head=queue;
+    textures::feed(ring,mgr,textures::sdk_texture_budget(0,20));
+    assert(head==queue+4 && textures::mask(ring)==15);
+    textures::feed(ring,mgr,0);
+    assert(!textures::mask(ring));
+    textures::clear(ring);
 }
 static unsigned builds;
 static void __fastcall generate(Byte* obj,void*){
@@ -166,5 +181,5 @@ static void meshes(){
 }
 static void loadTests(){
     loadtest::streams();loadtest::windowBudget();loadtest::slots();loadtest::meshes();
-    puts("PASS SDK10 cross-load meshes, pooled windows, seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
+    puts("PASS SDK11 dual window, interactive texture budget, cross-load meshes, pooled windows, seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
 }

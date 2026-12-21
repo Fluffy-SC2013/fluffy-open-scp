@@ -4,6 +4,7 @@
 // submit, publication, force and cancellation just as for inline slots.
 namespace textures {
 extern "C" unsigned sdk_texture_slots();
+extern "C" unsigned sdk_texture_budget(unsigned,unsigned);
 struct Slot { Byte* texture; Byte* job; Byte* data; Byte* resource; };
 static_assert(sizeof(Slot)==16);
 static Slot extra[12];
@@ -64,13 +65,14 @@ static void __fastcall force(Byte* ring,void*,Byte** target){
     }
     stockForce(ring,target);
 }
-static void feed(Byte* ring,Byte* mgr,bool loading){
+static void feed(Byte* ring,Byte* mgr,unsigned budget){
     if(owner && owner!=ring)return;
     for(auto& s:extra){
         if(s.texture && (!s.job || status(s.job)-7u<=1u))finish(mgr,&s);
     }
-    if(!loading || sdk_texture_slots()!=16)return;
-    for(auto& s:extra){
+    if(!budget || budget>12 || sdk_texture_slots()!=16)return;
+    for(unsigned i=0;i<budget;i++){
+        auto& s=extra[i];
         if(s.texture)continue;
         auto& head=*reinterpret_cast<Byte***>(ring+0x4c);
         // Let the native consumer release deque blocks on a 64-entry boundary.
@@ -88,6 +90,8 @@ static void __fastcall drain(Byte* ring,void*){
     Byte* mgr=*reinterpret_cast<Byte**>(ring);
     if(!mgr || mgr+0xdc!=ring || word(mgr)!=retail::textureVtable)return;
     unsigned phase=inSdkCity()?retail::loadPhase():0;
-    feed(ring,mgr,phase==2 || phase==4 || phase==6);
+    const auto head=word(ring+0x4c),tail=word(ring+0x5c),limit=word(ring+0x54);
+    const unsigned queued=head && tail>=head && tail<=limit?(tail-head)/4:0;
+    feed(ring,mgr,inSdkCity()?sdk_texture_budget(phase,queued):0);
 }
 }

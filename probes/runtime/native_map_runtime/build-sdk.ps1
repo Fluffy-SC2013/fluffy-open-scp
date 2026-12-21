@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory,[string]$FixtureRoot)
+param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory,[string]$FixtureRoot,[switch]$DrawTest)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/../../..").Path
 $output=New-Item -ItemType Directory -Force (Join-Path $root ("tmp/sdk-x86-"+(Get-Date -Format yyyyMMdd)))
@@ -34,6 +34,25 @@ try {
     if($FixtureRoot){
         & ./sdk-test.exe (Resolve-Path $FixtureRoot).Path
         if($LASTEXITCODE -ne 0){throw "Offline retail fixture failed $LASTEXITCODE"}
+    }
+    if($DrawTest){
+        # Keep the standalone device test away from the proxy DLL.
+        $draw=New-Item -ItemType Directory -Force (Join-Path $output 'draw-test')
+        if(Test-Path "$draw/d3d9.dll"){throw 'Unexpected local D3D9 provider'}
+        $testBatch=@"
+@echo off
+call "$vcvars" >nul
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD "$PSScriptRoot/sdk_draw_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib user32.lib d3d9.lib /Fe:draw-test.exe
+if errorlevel 1 exit /b 1
+draw-test.exe
+"@
+        [IO.File]::WriteAllText("$draw/test.cmd",$testBatch)
+        Push-Location $draw
+        try {
+            & $env:ComSpec /d /c test.cmd
+            if($LASTEXITCODE){throw 'D3D9 submission test failed'}
+        } finally {Pop-Location}
     }
     Get-FileHash -Algorithm SHA256 d3d9.dll
 } finally {Pop-Location}
