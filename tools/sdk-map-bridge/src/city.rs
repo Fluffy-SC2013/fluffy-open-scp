@@ -58,3 +58,48 @@ unsafe extern "C" fn sdk_particle_expand(
         ) as u32
     }
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn sdk_agent_bucket(cache: &mut city::Divisor, id: u32, count: u32) -> u32 {
+    cache.split(id, count).1
+}
+#[unsafe(no_mangle)]
+extern "C" fn sdk_agent_share(
+    cache: &mut city::Divisor,
+    index: i32,
+    count: i32,
+    total: i32,
+) -> i32 {
+    cache.share(index, count, total)
+}
+
+// Consume a group in submission order. Stop exactly on the quad that
+// filled the destination, even when it cleared the final mask bit.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_particle_group(
+    input: *mut Particle,
+    count: u32,
+    ids: *const i32,
+    out: *mut [u32; 36],
+    capacity: u32,
+) -> u32 {
+    if count > 32 || capacity > 2046 || capacity == 0 {
+        return 0;
+    }
+    let mut used = 0;
+    for i in 0..count {
+        unsafe {
+            let particle = &mut *input.add(i as usize);
+            used += city::emit(
+                particle,
+                |bit| ids.add(bit).read(),
+                capacity as usize - used,
+                |j, q| out.add(used + j).write(q),
+            );
+        }
+        if used == capacity as usize {
+            return (i << 16) | capacity;
+        }
+    }
+    (count << 16) | used as u32
+}

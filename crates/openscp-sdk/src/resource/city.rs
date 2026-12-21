@@ -144,3 +144,59 @@ fn particles_split() {
     assert_eq!(q[0][8], 17f32.to_bits());
     assert_eq!(p.mask, 0);
 }
+
+// EA traffic distribution (83B6B0) and agent buckets (76FCD0).
+// floor(2^32 / d) can underestimate the quotient by at most one.
+#[derive(Default)]
+#[repr(C)]
+pub struct Divisor {
+    divisor: u32,
+    reciprocal: u32,
+}
+impl Divisor {
+    #[inline]
+    pub fn split(&mut self, x: u32, d: u32) -> (u32, u32) {
+        if d <= 1 {
+            return (x, 0);
+        }
+        if d != self.divisor {
+            self.reciprocal = u32::MAX / d + u32::from(d.is_power_of_two());
+            self.divisor = d;
+        }
+        let q = ((x as u64 * self.reciprocal as u64) >> 32) as u32;
+        let r = x - q * d;
+        if r >= d { (q + 1, r - d) } else { (q, r) }
+    }
+    pub fn share(&mut self, index: i32, count: i32, total: i32) -> i32 {
+        if count <= 1 {
+            return total;
+        }
+        let (q, r) = self.split(total.unsigned_abs(), count as u32);
+        let sign = if total < 0 { -1 } else { 1 };
+        sign * q as i32 + i32::from(sign * r as i32 > index)
+    }
+}
+
+#[test]
+fn traffic_divisions_match_native() {
+    let mut div = Divisor::default();
+    let mut x = 1u32;
+    for d in (1..=2048).chain([65537, i32::MAX as u32, u32::MAX]) {
+        for _ in 0..128 {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            for v in [x, 0, d - 1, d, u32::MAX, 1 << 31] {
+                assert_eq!(div.split(v, d), (v / d, v % d));
+                let n = d as i32;
+                let t = v as i32;
+                for i in [-1, 0, 1, 17, n] {
+                    let expected = if n <= 1 {
+                        t
+                    } else {
+                        t / n + i32::from(t % n > i)
+                    };
+                    assert_eq!(div.share(i, n, t), expected);
+                }
+            }
+        }
+    }
+}
