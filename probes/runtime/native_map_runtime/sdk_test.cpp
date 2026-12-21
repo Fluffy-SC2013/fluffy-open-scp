@@ -48,16 +48,29 @@ static void tests(){
     for(unsigned phase:{1u,2u,4u,6u}){
         state[0x78]=Byte(phase);
         retail::complete(state,nullptr,5);
-        assert(budget==((phase==2||phase==6)?250u:5u));
+        assert(budget==((phase==2||phase==6)?16u:5u));
+        retail::complete(state,nullptr,0);
+        assert(budget==0);
     }
     memcpy(&retail::readStream,&inflatePtr,sizeof(retail::readStream));
     assert(retail::begin(stream,nullptr,state));
     Byte out[70008]={};
-    for(unsigned i=0;i<65532;i+=4)assert(retail::read(stream,nullptr,out+i,4)==4);
-    assert(!stream[0x15] && calls==1);
+    for(unsigned i=0;i<65532;i+=4){
+        assert(retail::read(stream,nullptr,out+i,4)==4);
+        if(i==0)assert(pos==4096);
+        if(i==4096)assert(pos==20480);
+    }
+    assert(!stream[0x15] && calls==3);
     assert(retail::read(stream,nullptr,out+65532,4476)==4468);
-    assert(stream[0x15] && calls==2 && !retail::read(stream,nullptr,out,1));
+    assert(stream[0x15] && calls==3 && !retail::read(stream,nullptr,out,1));
     for(unsigned i=0;i<70000;i++)assert(out[i]==Byte(i));
+    assert(retail::finish(stream,nullptr));
+    calls=0;
+    assert(retail::begin(stream,nullptr,state));
+    assert(retail::read(stream,nullptr,out,4)==4);
+    assert(retail::read(stream,nullptr,out+4,60000)==60000 && pos==60004);
+    assert(calls==2);
+    for(unsigned i=0;i<60004;i++)assert(out[i]==Byte(i));
     assert(retail::finish(stream,nullptr));
     calls=0;
     retail::curve=sampleMock;
@@ -74,7 +87,7 @@ static void tests(){
     assert(retail::clip(a,b,poly,4,&lo,&hi,&edge));
     assert(lo==.25f && hi==.75f && edge==1);
     assert(retail::begin(stream,nullptr,state));
-    assert(retail::read(stream,nullptr,menu,4)==4 && pos==65536);
+    assert(retail::read(stream,nullptr,menu,4)==4 && pos==4096);
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     assert(retail::read(stream,nullptr,menu,4)==4 && menu[0]==4);
     assert(retail::finish(stream,nullptr));

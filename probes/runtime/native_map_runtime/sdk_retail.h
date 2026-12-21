@@ -1,12 +1,14 @@
 #pragma once
 #include <xmmintrin.h>
 #include <float.h>
+#include <atomic>
 
 // Retail Win32 adapter. The SDK only borrows numeric buffers for one call.
 namespace retail {
 struct Window { Byte data[65536]; unsigned start, end; };
 static_assert(sizeof(Window)==65544 && sizeof(void*)==4);
 extern "C" unsigned sdk_take_decoded(Window*,Byte*,unsigned);
+extern "C" void sdk_completion_finish(unsigned);
 extern "C" unsigned sdk_completion_budget(unsigned,unsigned);
 extern "C" bool sdk_curve8(const unsigned*,float*,bool);
 extern "C" bool sdk_clip_xy(const float*,const float*,const float*,unsigned,float*,float*,unsigned*);
@@ -22,13 +24,26 @@ static bool (__cdecl *segment)(const float*,const float*,const float*,int,float*
 
 // As with z_stream, a stream has a single owner at any instant. It can
 // migrate between jobs. Never hold the registry lock across native I/O.
-struct Stream { Byte* owner; bool eof; Window w; };
+struct Stream {
+    std::atomic<Byte*> owner{nullptr};
+    bool eof;
+    unsigned refill;
+    Window w;
+};
 static Stream slots[16];
 static SRWLOCK registry=SRWLOCK_INIT;
 // Bind only at open. An existing menu stream must not switch to read-ahead
 // mid-record. Keep unread bytes if a job outlives the terrain that opened it.
 enum class Action { Find, Release, Bind };
 static Stream* lookup(Byte* self,Action action) {
+    // An opened stream is exclusively consumed by its owner. A release
+    // store publishes initialized windows to jobs migrating across threads.
+    // Only bind/release writers need to serialize slot selection.
+    if(action==Action::Find) {
+        for(auto& s:slots)
+            if(s.owner.load(std::memory_order_acquire)==self)return &s;
+        return nullptr;
+    }
     AcquireSRWLockExclusive(&registry);
     Stream* found=nullptr;
     Stream* empty=nullptr;
@@ -38,9 +53,10 @@ static Stream* lookup(Byte* self,Action action) {
     }
     if(action==Action::Bind && !found)found=empty;
     if(found && action!=Action::Find) {
-        found->owner=action==Action::Bind?self:nullptr;
+        found->refill=4096;
         found->eof=false;
         found->w.start=found->w.end=0;
+        found->owner.store(action==Action::Bind?self:nullptr,std::memory_order_release);
     }
     ReleaseSRWLockExclusive(&registry);
     return found;
@@ -65,20 +81,26 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
     while(done<n) {
         if(w.start==w.end) {
             if(s->eof)break;
-            if(n-done>=sizeof(w.data)) {
+            if(n-done>=32768) {
                 unsigned got=readStream(self,dst+done,n-done);
                 s->eof=self[0x15]!=0;
                 return got==UINT_MAX?got:done+got;
             }
             // Native inflate retains ownership of compressed input and CRC.
-            unsigned got=readStream(self,w.data,sizeof(w.data));
-            if(got>sizeof(w.data))return UINT_MAX;
+            // Small metadata streams often close after one read. Grow only
+            // after consuming the preceding window. Large reads go direct.
+            unsigned request=(std::max)(s->refill,n-done);
+            unsigned got=readStream(self,w.data,request);
+            if(got>request)return UINT_MAX;
+            s->refill=(std::min)(request*4,65536u);
             s->eof=self[0x15]!=0;
             if(!got)break;
             w.start=0;w.end=got;
             self[0x15]=0; // expose EOF only when the consumer catches up
         }
-        done+=sdk_take_decoded(&w,dst+done,n-done);
+        unsigned copied=sdk_take_decoded(&w,dst+done,n-done);
+        if(!copied)return UINT_MAX;
+        done+=copied;
         if(w.start==w.end && s->eof)self[0x15]=1;
     }
     return done;
@@ -88,7 +110,11 @@ static void __fastcall complete(void* self,void*,unsigned budget) {
     Byte* state=ui();
     unsigned phase=0;
     if(state)memcpy(&phase,state+0x78,sizeof(phase));
-    pump(self,sdk_completion_budget(phase,budget));
+    unsigned slice=sdk_completion_budget(phase,budget);
+    if(!budget || (phase!=2 && phase!=6))return pump(self,budget);
+    DWORD started=GetTickCount();
+    pump(self,slice);
+    sdk_completion_finish(GetTickCount()-started);
 }
 static bool separate(const void* a,unsigned na,const void* b,unsigned nb) {
     auto x=uintptr_t(a),y=uintptr_t(b);
