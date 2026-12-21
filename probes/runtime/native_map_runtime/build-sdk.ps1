@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory)
+param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory,[string]$FixtureRoot)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/../../..").Path
 $output=New-Item -ItemType Directory -Force (Join-Path $root ("tmp/sdk-x86-"+(Get-Date -Format yyyyMMdd)))
@@ -19,6 +19,10 @@ if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT "$PSScriptRoot/proxy_smoke.cpp" /Fe:proxy-smoke.exe
 if errorlevel 1 exit /b 1
 proxy-smoke.exe "$output\d3d9.dll"
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD /I"$include" "$PSScriptRoot/sdk_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /Fe:sdk-test.exe /link /BASE:0x20000000
+if errorlevel 1 exit /b 1
+sdk-test.exe
 "@
 $batchPath=Join-Path $output 'sdk.cmd'
 [IO.File]::WriteAllText($batchPath,$batch)
@@ -27,5 +31,9 @@ try {
     & $env:ComSpec /d /c $batchPath
     if($LASTEXITCODE -ne 0){throw 'Build or independent proxy test failed'}
     if(!(Select-String -Path sdk.map -SimpleMatch '_openscp_sdk_preload')){throw 'Missing SDK bridge'}
+    if($FixtureRoot){
+        & ./sdk-test.exe (Resolve-Path $FixtureRoot).Path
+        if($LASTEXITCODE -ne 0){throw "Offline retail fixture failed $LASTEXITCODE"}
+    }
     Get-FileHash -Algorithm SHA256 d3d9.dll
 } finally {Pop-Location}

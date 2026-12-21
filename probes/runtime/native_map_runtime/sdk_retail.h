@@ -1,0 +1,119 @@
+#pragma once
+#include <xmmintrin.h>
+#include <float.h>
+
+// Retail Win32 adapter. The SDK only borrows numeric buffers for one call.
+namespace retail {
+struct Window { Byte data[65536]; unsigned start, end; };
+static_assert(sizeof(Window)==65544 && sizeof(void*)==4);
+extern "C" unsigned sdk_take_decoded(Window*,Byte*,unsigned);
+extern "C" unsigned sdk_completion_budget(unsigned,unsigned);
+extern "C" bool sdk_curve8(const unsigned*,float*,bool);
+extern "C" bool sdk_clip_xy(const float*,const float*,const float*,unsigned,float*,float*,unsigned*);
+
+static bool (__thiscall *openStream)(Byte*,void*);
+static bool (__thiscall *closeStream)(Byte*);
+static unsigned (__thiscall *readStream)(Byte*,Byte*,unsigned);
+static void (__thiscall *pump)(void*,unsigned);
+static Byte* (__cdecl *ui)();
+static void (__cdecl *curve)(const float*,float,float,float*,float*,int);
+static bool (__cdecl *contains)(const float*,int,const float*);
+static bool (__cdecl *segment)(const float*,const float*,const float*,int,float*,float*,unsigned*);
+
+// As with z_stream, a stream has a single owner at any instant. It can
+// migrate between jobs. Never hold the registry lock across native I/O.
+struct Stream { Byte* owner; bool eof; Window w; };
+static Stream slots[16];
+static SRWLOCK registry=SRWLOCK_INIT;
+static Stream* lookup(Byte* self,bool release) {
+    AcquireSRWLockExclusive(&registry);
+    Stream* found=nullptr;
+    for(auto& s:slots) {
+        if(s.owner==self){found=&s;break;}
+        if(!s.owner && !found)found=&s;
+    }
+    if(found && (release || !found->owner)) {
+        found->owner=release?nullptr:self;
+        found->eof=false;
+        found->w.start=found->w.end=0;
+    }
+    ReleaseSRWLockExclusive(&registry);
+    return found;
+}
+static bool __fastcall begin(Byte* self,void*,void* source) {
+    lookup(self,true);
+    return openStream(self,source);
+}
+static bool __fastcall finish(Byte* self,void*) {
+    lookup(self,true);
+    return closeStream(self);
+}
+static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
+    if(!self[0x14] || !n || !dst)return readStream(self,dst,n);
+    auto s=lookup(self,false);
+    if(!s)return readStream(self,dst,n);
+    auto& w=s->w;
+    unsigned done=0;
+    while(done<n) {
+        if(w.start==w.end) {
+            if(s->eof)break;
+            if(n-done>=sizeof(w.data)) {
+                unsigned got=readStream(self,dst+done,n-done);
+                s->eof=self[0x15]!=0;
+                return got==UINT_MAX?got:done+got;
+            }
+            // Native inflate retains ownership of compressed input and CRC.
+            unsigned got=readStream(self,w.data,sizeof(w.data));
+            if(got>sizeof(w.data))return UINT_MAX;
+            s->eof=self[0x15]!=0;
+            if(!got)break;
+            w.start=0;w.end=got;
+            self[0x15]=0; // expose EOF only when the consumer catches up
+        }
+        done+=sdk_take_decoded(&w,dst+done,n-done);
+        if(w.start==w.end && s->eof)self[0x15]=1;
+    }
+    return done;
+}
+static void __fastcall complete(void* self,void*,unsigned budget) {
+    Byte* state=ui();
+    unsigned phase=0;
+    if(state)memcpy(&phase,state+0x78,sizeof(phase));
+    pump(self,sdk_completion_budget(phase,budget));
+}
+static bool separate(const void* a,unsigned na,const void* b,unsigned nb) {
+    auto x=uintptr_t(a),y=uintptr_t(b);
+    return x<y ? y-x>=na : x-y>=nb;
+}
+static void __cdecl sample(const float* p,float length,float offset,float* dist,float* bend,int n) {
+    if(n!=8 || !p || !dist || !bend || !separate(dist,32,bend,32) ||
+       !separate(p,48,dist,32) || !separate(p,48,bend,32))
+        return curve(p,length,offset,dist,bend,n);
+    unsigned key[15]={};
+    memcpy(key,p,48);memcpy(key+12,&length,4);memcpy(key+13,&offset,4);
+    unsigned short cw;
+    __asm fnstcw cw
+    key[14]=(unsigned(cw)<<16)|(_mm_getcsr()&0xffc0);
+    float values[16]={};
+    if(sdk_curve8(key,values,false)) {
+        memcpy(dist,values,32);memcpy(bend,values+8,32);
+        return;
+    }
+    curve(p,length,offset,dist,bend,n);
+    memcpy(values,dist,32);memcpy(values+8,bend,32);
+    sdk_curve8(key,values,true);
+}
+static bool valid(const void* p) {return p && !(uintptr_t(p)&3);}
+static bool __cdecl inside(const float* poly,int n,const float* a) {
+    if(n<3 || n>65536 || !valid(poly) || !valid(a))return contains(poly,n,a);
+    return sdk_clip_xy(a,nullptr,poly,n,nullptr,nullptr,nullptr);
+}
+static bool __cdecl clip(const float* a,const float* b,const float* poly,int n,float* lo,float* hi,unsigned* edge) {
+    bool ok=n>=3 && n<=65536 && valid(a) && valid(b) && valid(poly);
+    for(const void* out:{static_cast<void*>(lo),static_cast<void*>(hi),static_cast<void*>(edge)})
+        ok=ok && valid(out) && separate(out,4,a,8) && separate(out,4,b,8) && separate(out,4,poly,n*8);
+    if(!ok || lo==hi || !separate(lo,4,edge,4) || !separate(hi,4,edge,4))
+        return segment(a,b,poly,n,lo,hi,edge);
+    return sdk_clip_xy(a,b,poly,n,lo,hi,edge);
+}
+}

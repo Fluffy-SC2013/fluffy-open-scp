@@ -1,0 +1,95 @@
+// Independent Win32 harness. Read the selected PE as data only, never execute
+// its code or call install(). Exercise the adapters using synthetic owners.
+#include "runtime.cpp"
+#include <cassert>
+#include <fstream>
+static Byte state[128],stream[32];
+static unsigned calls,pos,budget;
+static Byte* phaseState(){return state;}
+static void __fastcall dispatch(void*,void*,unsigned b){budget=b;}
+static unsigned __fastcall inflateMock(Byte* self,void*,Byte* dst,unsigned n){
+    ++calls;
+    unsigned got=(std::min)(n,70000u-pos);
+    for(unsigned i=0;i<got;i++)dst[i]=Byte(pos++);
+    self[0x15]=pos==70000;
+    return got;
+}
+static void sampleMock(const float*,float,float,float* a,float* b,int n){
+    ++calls;
+    for(int i=0;i<n;i++){a[i]=float(i);b[i]=float(i+10);}
+}
+static auto dispatchPtr=&dispatch;
+static auto inflatePtr=&inflateMock;
+static void tests(){
+    retail::ui=phaseState;
+    memcpy(&retail::pump,&dispatchPtr,sizeof(retail::pump));
+    for(unsigned phase:{1u,2u,4u,6u}){
+        state[0x78]=Byte(phase);
+        retail::complete(state,nullptr,5);
+        assert(budget==((phase==2||phase==6)?250u:5u));
+    }
+    memcpy(&retail::readStream,&inflatePtr,sizeof(retail::readStream));
+    stream[0x14]=1;
+    Byte out[70008]={};
+    for(unsigned i=0;i<65532;i+=4)assert(retail::read(stream,nullptr,out+i,4)==4);
+    assert(!stream[0x15] && calls==1);
+    assert(retail::read(stream,nullptr,out+65532,4476)==4468);
+    assert(stream[0x15] && calls==2 && !retail::read(stream,nullptr,out,1));
+    for(unsigned i=0;i<70000;i++)assert(out[i]==Byte(i));
+    retail::lookup(stream,true);
+    calls=0;
+    retail::curve=sampleMock;
+    float p[12]={},x[8]={},y[8]={};
+    retail::sample(p,1,2,x,y,8);
+    x[7]=y[7]=0;
+    retail::sample(p,1,2,x,y,8);
+    assert(calls==1 && x[7]==7 && y[7]==17);
+    retail::sample(p,1,3,x,y,8);
+    assert(calls==2);
+    float poly[]={0,0,0,2,2,2,2,0},a[]={-1,1},b[]={3,1},lo=0,hi=0;
+    unsigned edge=99;
+    assert(!retail::inside(poly,4,a));
+    assert(retail::clip(a,b,poly,4,&lo,&hi,&edge));
+    assert(lo==.25f && hi==.75f && edge==1);
+}
+int wmain(int argc,wchar_t** argv){
+    tests();
+    puts("PASS x86 stream, dispatch, road and clipping");
+    if(argc!=2)return 0;
+    try {
+        std::wstring dir=std::wstring(argv[1])+L"\\";
+        discoverMaps(dir+L"SimCityData\\");
+        if(mapEnvironments.empty())throw std::runtime_error("missing map");
+        std::ifstream f((dir+L"SimCity\\SimCity.exe").c_str(),std::ios::binary);
+        constexpr unsigned size=0xc6d000;
+        auto data=static_cast<Byte*>(VirtualAlloc(nullptr,size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+        if(!data || !f.read(reinterpret_cast<char*>(data),4096))return 2;
+        auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(data);
+        if(dos->e_magic!=IMAGE_DOS_SIGNATURE || unsigned(dos->e_lfanew)>3000)return 3;
+        auto nt=reinterpret_cast<IMAGE_NT_HEADERS32*>(data+dos->e_lfanew);
+        auto sec=IMAGE_FIRST_SECTION(nt);
+        if(nt->Signature!=IMAGE_NT_SIGNATURE || nt->OptionalHeader.SizeOfImage!=size ||
+           reinterpret_cast<Byte*>(sec+nt->FileHeader.NumberOfSections)>data+4096)return 4;
+        for(unsigned i=0;i<nt->FileHeader.NumberOfSections;++i,++sec){
+            if(sec->VirtualAddress>=size || sec->SizeOfRawData>size-sec->VirtualAddress)return 5;
+            f.seekg(sec->PointerToRawData);
+            if(!f.read(reinterpret_cast<char*>(data+sec->VirtualAddress),sec->SizeOfRawData))return 6;
+        }
+        // Only the six absolute constant operands dereferenced by map
+        // preparation need rebasing in the non-executable PE copy.
+        for(unsigned at:{0x280c23u+2,0x280c23u+32,0x803d3au+4,
+                         0x803d3au+0x157,0x803d3au+0x18c,0x7ec2a8u}){
+            unsigned rva=word(data+at)-0x400000;
+            if(rva>size-4)return 7;
+            Byte* address=data+rva;
+            memcpy(data+at,&address,4);
+        }
+        prepare(data);
+        assert(patches.size()==28);
+        for(size_t i=0;i<patches.size();++i)
+            for(size_t j=0;j<i;++j)
+                assert(retail::separate(patches[i].site,patches[i].before.size(),
+                                        patches[j].site,patches[j].before.size()));
+        printf("Offline maps=%u prepared=%u\n",unsigned(mapEnvironments.size()),unsigned(patches.size()));
+    }catch(const std::exception& e){puts(e.what());return 1;}
+}

@@ -327,7 +327,8 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 
 #ifdef OPENSCP_SDK_PRELOAD
 extern "C" void openscp_sdk_preload();
-#define OPENSCP_INSTALL_LABEL "installed map adaptations"
+#include "sdk_entries.h"
+#define OPENSCP_INSTALL_LABEL "installed map + SDK inflate window, completion budget, road samples, XY clipping"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"
 #include "traffic_observation.h"
@@ -397,6 +398,8 @@ static void prepare(Byte* capturedImage=nullptr) {
     prepareHeightSampling();
 #ifndef OPENSCP_SDK_PRELOAD
     prepareTrafficObservation();
+#else
+    prepareRetail(nt);
 #endif
     prepareRoadFlattening();
     prepareGroundFace();
