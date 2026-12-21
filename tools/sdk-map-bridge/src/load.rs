@@ -143,3 +143,14 @@ unsafe extern "C" fn sdk_draw_vectors(
 extern "C" fn sdk_texture_budget(phase: u32, pending: u32) -> u32 {
     draw::texture_budget(phase, pending)
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_draw_dirty(
+    s: *const State,
+    offset: u32,
+    p: *const [u32; 4],
+    n: u32,
+) -> u32 {
+    let range = unsafe { (*s).dirty(offset as usize, slice::from_raw_parts(p, n as usize)) };
+    ((range.start as u32) << 16) | range.len() as u32
+}

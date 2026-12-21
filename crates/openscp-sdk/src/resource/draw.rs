@@ -25,6 +25,24 @@ impl State {
         }
         self.valid(index) && self.scalar[index] == value
     }
+    /// Narrow one update without splitting it into multiple driver calls.
+    /// Unknown registers always count as dirty, even when the bits are zero.
+    pub fn dirty(&self, offset: usize, data: &[[u32; 4]]) -> std::ops::Range<usize> {
+        let n = data.len();
+        if offset >= 512 || n > 256 - offset % 256 {
+            return 0..n;
+        }
+        let same = |i: usize| self.valid(768 + offset + i) && self.constants[offset + i] == data[i];
+        let mut lo = 0;
+        while lo < n && same(lo) {
+            lo += 1;
+        }
+        let mut hi = n;
+        while hi > lo && same(hi - 1) {
+            hi -= 1;
+        }
+        lo..hi
+    }
     pub fn vectors(&mut self, offset: usize, data: &[[u32; 4]], commit: bool) -> bool {
         if data.is_empty() || offset >= 512 || data.len() > 256 - offset % 256 {
             return false;
@@ -77,4 +95,28 @@ fn exact_state_and_overlap() {
         ],
         [0, 4, 12, 0]
     );
+}
+
+#[test]
+fn partial_uploads() {
+    let mut s = State {
+        scalar: [0; 768],
+        constants: [[0; 4]; 512],
+        known: [0; 40],
+    };
+    let mut values = [[0; 4]; 96];
+    for base in [0, 256] {
+        values.fill([0; 4]);
+        assert_eq!(s.dirty(base, &values), 0..96);
+        assert!(s.vectors(base, &values, true));
+        assert!(s.dirty(base, &values).is_empty());
+        values[31][0] = 0x80000000;
+        assert_eq!(s.dirty(base, &values), 31..32);
+        values[65][3] = 1;
+        assert_eq!(s.dirty(base, &values), 31..66);
+        assert!(s.vectors(base + 31, &values[31..66], true));
+        assert!(s.dirty(base, &values).is_empty());
+        s.clear();
+        assert_eq!(s.dirty(base, &values), 0..96);
+    }
 }
