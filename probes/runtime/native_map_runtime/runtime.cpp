@@ -225,10 +225,21 @@ static void releaseGrid() {
     for(unsigned i=0;i<962;i++)reinterpret_cast<void(__thiscall*)(void*)>(bucketDestroy)(grid+i*36);
     memset(grid,0,gridSize);log("zoning: released private grid");
 }
+#ifdef OPENSCP_SDK_PRELOAD
+// Separate from the authored-map flag. Both stock and authored cities have
+// terrain. Startup, menus and teardown must keep the stock loading contract.
+static void* volatile sdkTerrain;
+static bool inSdkCity() {
+    return InterlockedCompareExchangePointer(&sdkTerrain,nullptr,nullptr)!=nullptr;
+}
+#endif
 static void __fastcall terrainInit(void* object,void*,void* config,void* envProps,void* game,
                                    unsigned newSystem,unsigned ecoSize,unsigned env) {
     InterlockedExchange(&active,0);
     terrain=object;
+#ifdef OPENSCP_SDK_PRELOAD
+    InterlockedExchangePointer(&sdkTerrain,object);
+#endif
     environment=knownMap(env)?env:0;
     if(environment)InterlockedExchange(&active,1);
     log(environment?"terrain: selected authored map":"terrain: stock map");
@@ -237,6 +248,9 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
 }
 static void __fastcall terrainEnd(void* object,void*) {
     if(reinterpret_cast<void**>(object)[6]==terrain) {
+#ifdef OPENSCP_SDK_PRELOAD
+        InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
+#endif
         InterlockedExchange(&active,0);terrain=nullptr;log("terrain: deactivated");
     }
     reinterpret_cast<void(__thiscall*)(void*)>(endOriginal)(object);
@@ -328,7 +342,7 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 #ifdef OPENSCP_SDK_PRELOAD
 extern "C" void openscp_sdk_preload();
 #include "sdk_entries.h"
-#define OPENSCP_INSTALL_LABEL "installed map + SDK inflate window, completion budget, road samples, XY clipping"
+#define OPENSCP_INSTALL_LABEL "installed map + terrain-gated SDK"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"
 #include "traffic_observation.h"

@@ -25,15 +25,20 @@ static bool (__cdecl *segment)(const float*,const float*,const float*,int,float*
 struct Stream { Byte* owner; bool eof; Window w; };
 static Stream slots[16];
 static SRWLOCK registry=SRWLOCK_INIT;
-static Stream* lookup(Byte* self,bool release) {
+// Bind only at open. An existing menu stream must not switch to read-ahead
+// mid-record. Keep unread bytes if a job outlives the terrain that opened it.
+enum class Action { Find, Release, Bind };
+static Stream* lookup(Byte* self,Action action) {
     AcquireSRWLockExclusive(&registry);
     Stream* found=nullptr;
+    Stream* empty=nullptr;
     for(auto& s:slots) {
         if(s.owner==self){found=&s;break;}
-        if(!s.owner && !found)found=&s;
+        if(!s.owner && !empty)empty=&s;
     }
-    if(found && (release || !found->owner)) {
-        found->owner=release?nullptr:self;
+    if(action==Action::Bind && !found)found=empty;
+    if(found && action!=Action::Find) {
+        found->owner=action==Action::Bind?self:nullptr;
         found->eof=false;
         found->w.start=found->w.end=0;
     }
@@ -41,16 +46,19 @@ static Stream* lookup(Byte* self,bool release) {
     return found;
 }
 static bool __fastcall begin(Byte* self,void*,void* source) {
-    lookup(self,true);
-    return openStream(self,source);
+    lookup(self,Action::Release);
+    const bool city=inSdkCity();
+    bool opened=openStream(self,source);
+    if(opened && city && inSdkCity())lookup(self,Action::Bind);
+    return opened;
 }
 static bool __fastcall finish(Byte* self,void*) {
-    lookup(self,true);
+    lookup(self,Action::Release);
     return closeStream(self);
 }
 static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
     if(!self[0x14] || !n || !dst)return readStream(self,dst,n);
-    auto s=lookup(self,false);
+    auto s=lookup(self,Action::Find);
     if(!s)return readStream(self,dst,n);
     auto& w=s->w;
     unsigned done=0;
@@ -76,6 +84,7 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
     return done;
 }
 static void __fastcall complete(void* self,void*,unsigned budget) {
+    if(!inSdkCity())return pump(self,budget);
     Byte* state=ui();
     unsigned phase=0;
     if(state)memcpy(&phase,state+0x78,sizeof(phase));
@@ -86,7 +95,7 @@ static bool separate(const void* a,unsigned na,const void* b,unsigned nb) {
     return x<y ? y-x>=na : x-y>=nb;
 }
 static void __cdecl sample(const float* p,float length,float offset,float* dist,float* bend,int n) {
-    if(n!=8 || !p || !dist || !bend || !separate(dist,32,bend,32) ||
+    if(!inSdkCity() || n!=8 || !p || !dist || !bend || !separate(dist,32,bend,32) ||
        !separate(p,48,dist,32) || !separate(p,48,bend,32))
         return curve(p,length,offset,dist,bend,n);
     unsigned key[15]={};
@@ -105,11 +114,11 @@ static void __cdecl sample(const float* p,float length,float offset,float* dist,
 }
 static bool valid(const void* p) {return p && !(uintptr_t(p)&3);}
 static bool __cdecl inside(const float* poly,int n,const float* a) {
-    if(n<3 || n>65536 || !valid(poly) || !valid(a))return contains(poly,n,a);
+    if(!inSdkCity() || n<3 || n>65536 || !valid(poly) || !valid(a))return contains(poly,n,a);
     return sdk_clip_xy(a,nullptr,poly,n,nullptr,nullptr,nullptr);
 }
 static bool __cdecl clip(const float* a,const float* b,const float* poly,int n,float* lo,float* hi,unsigned* edge) {
-    bool ok=n>=3 && n<=65536 && valid(a) && valid(b) && valid(poly);
+    bool ok=inSdkCity() && n>=3 && n<=65536 && valid(a) && valid(b) && valid(poly);
     for(const void* out:{static_cast<void*>(lo),static_cast<void*>(hi),static_cast<void*>(edge)})
         ok=ok && valid(out) && separate(out,4,a,8) && separate(out,4,b,8) && separate(out,4,poly,n*8);
     if(!ok || lo==hi || !separate(lo,4,edge,4) || !separate(hi,4,edge,4))

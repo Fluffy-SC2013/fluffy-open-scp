@@ -18,25 +18,47 @@ static void sampleMock(const float*,float,float,float* a,float* b,int n){
     ++calls;
     for(int i=0;i<n;i++){a[i]=float(i);b[i]=float(i+10);}
 }
+static bool __fastcall openMock(Byte* self,void*,void*) {
+    self[0x14]=1;self[0x15]=0;pos=0;
+    return true;
+}
+static bool __fastcall closeMock(Byte* self,void*) {
+    self[0x14]=0;return true;
+}
+static auto beginPtr=&openMock;
+static auto endPtr=&closeMock;
 static auto dispatchPtr=&dispatch;
 static auto inflatePtr=&inflateMock;
 static void tests(){
+    memcpy(&retail::openStream,&beginPtr,sizeof(retail::openStream));
+    memcpy(&retail::closeStream,&endPtr,sizeof(retail::closeStream));
+    memcpy(&retail::readStream,&inflatePtr,sizeof(retail::readStream));
+    Byte menu[4]={};
+    assert(retail::begin(stream,nullptr,state));
+    assert(retail::read(stream,nullptr,menu,4)==4 && pos==4);
     retail::ui=phaseState;
     memcpy(&retail::pump,&dispatchPtr,sizeof(retail::pump));
+    state[0x78]=2;
+    retail::complete(state,nullptr,5);
+    assert(budget==5);
+    InterlockedExchangePointer(&sdkTerrain,state);
+    assert(retail::read(stream,nullptr,menu,4)==4 && pos==8);
+    assert(retail::finish(stream,nullptr));
+    calls=0;
     for(unsigned phase:{1u,2u,4u,6u}){
         state[0x78]=Byte(phase);
         retail::complete(state,nullptr,5);
         assert(budget==((phase==2||phase==6)?250u:5u));
     }
     memcpy(&retail::readStream,&inflatePtr,sizeof(retail::readStream));
-    stream[0x14]=1;
+    assert(retail::begin(stream,nullptr,state));
     Byte out[70008]={};
     for(unsigned i=0;i<65532;i+=4)assert(retail::read(stream,nullptr,out+i,4)==4);
     assert(!stream[0x15] && calls==1);
     assert(retail::read(stream,nullptr,out+65532,4476)==4468);
     assert(stream[0x15] && calls==2 && !retail::read(stream,nullptr,out,1));
     for(unsigned i=0;i<70000;i++)assert(out[i]==Byte(i));
-    retail::lookup(stream,true);
+    assert(retail::finish(stream,nullptr));
     calls=0;
     retail::curve=sampleMock;
     float p[12]={},x[8]={},y[8]={};
@@ -51,6 +73,14 @@ static void tests(){
     assert(!retail::inside(poly,4,a));
     assert(retail::clip(a,b,poly,4,&lo,&hi,&edge));
     assert(lo==.25f && hi==.75f && edge==1);
+    assert(retail::begin(stream,nullptr,state));
+    assert(retail::read(stream,nullptr,menu,4)==4 && pos==65536);
+    InterlockedExchangePointer(&sdkTerrain,nullptr);
+    assert(retail::read(stream,nullptr,menu,4)==4 && menu[0]==4);
+    assert(retail::finish(stream,nullptr));
+    assert(retail::begin(stream,nullptr,state));
+    assert(retail::read(stream,nullptr,menu,4)==4 && pos==4);
+    assert(retail::finish(stream,nullptr));
 }
 int wmain(int argc,wchar_t** argv){
     tests();
