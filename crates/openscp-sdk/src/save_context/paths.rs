@@ -1,7 +1,6 @@
 use super::{Error, Result};
 use std::{
     fs,
-    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -26,10 +25,7 @@ pub(super) fn checked(path: &Path) -> Result<PathBuf> {
 }
 pub(super) fn read(path: &Path, max: usize) -> Result<Vec<u8>> {
     let path = checked(path)?;
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take((max as u64).saturating_add(1))
-        .read_to_end(&mut bytes)?;
+    let bytes = sc_save::read_save_bytes(fs::File::open(path)?, max)?;
     if bytes.len() > max {
         return Err(Error::Limit("file bytes"));
     }

@@ -12,8 +12,8 @@ impl Save {
         environment: u32,
         edits: &BTreeMap<u32, Vec<CellEdit>>,
     ) -> Result<Self, Error> {
-        let amended = patch_maps(&self.decoded, environment, edits, self.limits)?;
-        let packed = if amended == self.decoded {
+        let amended = patch_maps(self.decoded_bytes(), environment, edits, self.limits)?;
+        let packed = if amended == self.decoded_bytes() {
             self.original.clone()
         } else if self.encoding == Encoding::Gzip {
             let mut writer =
@@ -23,8 +23,8 @@ impl Save {
         } else {
             amended.clone()
         };
-        let result = Self::parse(&packed, self.limits)?;
-        if result.decoded != amended {
+        let result = Self::parse_owned(packed, self.limits)?;
+        if result.decoded_bytes() != amended {
             return Err(Error::Invalid("edited EGB readback differs"));
         }
         Ok(result)

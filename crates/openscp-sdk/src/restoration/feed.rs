@@ -4,7 +4,7 @@ use super::{City, Overview};
 use crate::save::{Header, Limits, Save, metadata::SnapshotName};
 use std::{
     fs::{self, File},
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -98,15 +98,12 @@ impl SavedCityFeed {
             }
         }
         let limits = Limits::default();
-        let mut input = Vec::new();
         let handle = File::open(&path)?;
         let before = handle.metadata()?;
         if before.len() > limits.max_input_bytes as u64 {
             return Err(Error::Invalid("save too large"));
         }
-        (&handle)
-            .take(limits.max_input_bytes as u64 + 1)
-            .read_to_end(&mut input)?;
+        let input = sc_save::read_save_bytes(&handle, limits.max_input_bytes)?;
         let after = handle.metadata()?;
         drop(handle);
         if before.len() != input.len() as u64
@@ -115,7 +112,7 @@ impl SavedCityFeed {
         {
             return Err(Error::Invalid("snapshot changed during read"));
         }
-        let save = Save::parse(&input, limits)?;
+        let save = Save::parse_owned(input, limits)?;
         let city = City::read(&save, 100_000, 200_000)?;
         let header = city.header;
         let revision = Revision { file, header };

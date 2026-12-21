@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-use std::io::Read;
+mod stream;
+pub use stream::{read_save_bytes, SaveStream};
 pub mod edit;
 pub mod inspection;
 pub mod metadata;
@@ -68,12 +69,20 @@ pub enum Encoding {
 /// Successful inspection validates only header/maps, not the opaque remainder.
 pub struct Save {
     original: Vec<u8>,
-    decoded: Vec<u8>,
+    decoded: Option<Vec<u8>>,
     encoding: Encoding,
     limits: Limits,
 }
 impl Save {
     pub fn parse(input: &[u8], limits: Limits) -> Result<Self, Error> {
+        if input.len() > limits.max_input_bytes {
+            return Err(Error::Limit("input bytes"));
+        }
+        Self::parse_owned(input.to_vec(), limits)
+    }
+
+    /// Consume the read buffer. Raw snapshots share their original storage.
+    pub fn parse_owned(input: Vec<u8>, limits: Limits) -> Result<Self, Error> {
         if input.len() > limits.max_input_bytes {
             return Err(Error::Limit("input bytes"));
         }
@@ -83,15 +92,8 @@ impl Save {
             Encoding::Raw
         };
         let decoded = if encoding == Encoding::Gzip {
-            let mut decoder = flate2::bufread::GzDecoder::new(input);
-            let mut bytes = Vec::new();
-            let cap = u64::try_from(limits.max_decoded_bytes)
-                .unwrap_or(u64::MAX)
-                .saturating_add(1);
-            decoder
-                .by_ref()
-                .take(cap)
-                .read_to_end(&mut bytes)
+            let mut decoder = flate2::bufread::GzDecoder::new(input.as_slice());
+            let bytes = stream::read_blocks(&mut decoder, limits.max_decoded_bytes, 64 * 1024)
                 .map_err(Error::Compression)?;
             if bytes.len() > limits.max_decoded_bytes {
                 return Err(Error::Limit("decoded bytes"));
@@ -101,16 +103,16 @@ impl Save {
             if !decoder.get_ref().is_empty() {
                 return Err(Error::Invalid("trailing gzip data"));
             }
-            bytes
+            Some(bytes)
         } else {
             if input.len() > limits.max_decoded_bytes {
                 return Err(Error::Limit("decoded bytes"));
             }
-            input.to_vec()
+            None
         };
-        Snapshot::parse(&decoded, limits)?;
+        Snapshot::parse(decoded.as_deref().unwrap_or(&input), limits)?;
         Ok(Self {
-            original: input.to_vec(),
+            original: input,
             decoded,
             encoding,
             limits,
@@ -120,13 +122,13 @@ impl Save {
         &self.original
     }
     pub fn decoded_bytes(&self) -> &[u8] {
-        &self.decoded
+        self.decoded.as_deref().unwrap_or(&self.original)
     }
     pub fn encoding(&self) -> Encoding {
         self.encoding
     }
     pub fn inspect(&self) -> Result<Snapshot<'_>, Error> {
-        Snapshot::parse(&self.decoded, self.limits)
+        Snapshot::parse(self.decoded_bytes(), self.limits)
     }
 }
 

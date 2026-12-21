@@ -273,3 +273,72 @@ fn single_egb_edits_are_lossless_outside_cells_and_checksums() {
         }
     }
 }
+
+#[test]
+fn owned_snapshot_keeps_one_raw_buffer_and_checks_gzip_boundary() {
+    let mut bytes = fixture(20, 4);
+    bytes.resize(256 * 1024, 0x75);
+    let ptr = bytes.as_ptr();
+    let save = Save::parse_owned(bytes, Limits::default()).unwrap();
+    assert_eq!(save.original_bytes().as_ptr(), ptr);
+    assert_eq!(save.decoded_bytes().as_ptr(), ptr);
+    let mut limits = Limits {
+        max_decoded_bytes: save.original_bytes().len(),
+        ..Limits::default()
+    };
+    let packed = gzip(save.original_bytes());
+    let from_gzip = Save::parse_owned(packed.clone(), limits).unwrap();
+    assert_eq!(from_gzip.decoded_bytes(), save.original_bytes());
+    limits.max_decoded_bytes -= 1;
+    assert!(matches!(
+        Save::parse_owned(packed, limits),
+        Err(Error::Limit("decoded bytes"))
+    ));
+}
+
+#[test]
+fn block_reads_preserve_short_reads_and_one_byte_limit_sentinel() {
+    use std::io::{self, Read};
+    struct Short(bool);
+    impl Read for Short {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if !self.0 {
+                self.0 = true;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let n = out.len().min(17);
+            out[..n].fill(5);
+            Ok(n)
+        }
+    }
+    for cap in [0, 3, 256 * 1024 - 1, 256 * 1024, 256 * 1024 + 1] {
+        assert_eq!(
+            sc_save::read_save_bytes(Short(false), cap).unwrap(),
+            vec![5; cap + 1]
+        );
+    }
+}
+
+#[test]
+fn zlib_words_cross_windows_and_reject_truncation_and_overflow() {
+    use std::io::Read;
+    let mut raw = vec![0; 65534];
+    raw.extend([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(&raw).unwrap();
+    let packed = encoder.finish().unwrap();
+    let max = raw.len() as u64;
+    let mut r = sc_save::SaveStream::zlib(&packed[..], max);
+    r.read_exact(&mut vec![0; 65534]).unwrap();
+    assert_eq!(r.read_u32(false).unwrap(), 0x01020304);
+    assert_eq!(r.read_u32(true).unwrap(), 0x08070605);
+    assert_eq!(r.read_u32(false).unwrap(), 0x090a0b0c);
+    assert_eq!(r.read(&mut [0]).unwrap(), 0);
+    for (src, cap) in [(&packed[..packed.len() - 1], max), (&packed[..], max - 1)] {
+        assert!(
+            sc_save::SaveStream::zlib(src, cap)
+                .read_to_end(&mut Vec::new())
+                .is_err()
+        );
+    }
+}

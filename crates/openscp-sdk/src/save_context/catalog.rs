@@ -157,8 +157,8 @@ impl Context {
         let name =
             SnapshotName::latest(names.iter().map(String::as_str), scan_limits.max_snapshots)?
                 .ok_or(Error::SelectionChanged)?;
-        let save = sc_save::Save::parse(
-            &paths::read(&directory.join(name), save_limits.max_input_bytes)?,
+        let save = sc_save::Save::parse_owned(
+            paths::read(&directory.join(name), save_limits.max_input_bytes)?,
             save_limits,
         )?;
         summary.bind_snapshot(city.summary.slot_uid, name, &save)?;
