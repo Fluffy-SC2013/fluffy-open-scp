@@ -85,12 +85,12 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
     auto& w=s->w;
     // L02B O3: avoid an FFI call for the common four-byte scalar.
     // Keep byte order conversion in the game's reader above this stream.
-    if(n<=16 && w.start<=w.end && w.end-w.start>=n){
+    if(w.start<=w.end && w.end-w.start>=n){
         if(n==4)memcpy(dst,w.data+w.start,4);
         else memcpy(dst,w.data+w.start,n);
         w.start+=n;
         if(w.start==w.end && s->eof)self[0x15]=1;
-        return 4;
+        return n;
     }
     unsigned done=0;
     while(done<n) {

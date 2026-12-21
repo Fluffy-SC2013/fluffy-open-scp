@@ -73,6 +73,21 @@ static void tests(){
     for(unsigned i=0;i<60004;i++)assert(out[i]==Byte(i));
     assert(retail::finish(stream,nullptr));
     calls=0;
+    assert(retail::begin(stream,nullptr,state));
+    for(unsigned at=0,k=0;at<70000;++k){
+        unsigned n=1+k%16;
+        unsigned expected=(std::min)(n,70000-at);
+        unsigned actual=retail::read(stream,nullptr,out+at,n);
+        if(actual!=expected){
+            fprintf(stderr,"short read at %u requested %u returned %u\n",at,n,actual);
+            exit(11);
+        }
+        at+=actual;
+    }
+    for(unsigned i=0;i<70000;i++)assert(out[i]==Byte(i));
+    assert(stream[0x15] && !retail::read(stream,nullptr,out,1));
+    assert(retail::finish(stream,nullptr));
+    calls=0;
     retail::curve=sampleMock;
     float p[12]={},x[8]={},y[8]={};
     retail::sample(p,1,2,x,y,8);

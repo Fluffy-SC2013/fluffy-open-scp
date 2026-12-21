@@ -1,5 +1,5 @@
 #pragma once
-// One window belongs to one exclusive, read-only EA FileStream. Do not
+// Both windows belong to one exclusive, read-only EA FileStream. Do not
 // virtualize a writable or write-shared file, even for a short read.
 namespace files {
 extern "C" unsigned sdk_file_window();
@@ -14,6 +14,8 @@ struct Slot {
     std::atomic<File> owner{nullptr};
     unsigned handle=0,start=0,size=0,cursor=0;
     Byte* data=nullptr;
+    Byte* previous=nullptr;
+    unsigned priorStart=0,priorSize=0;
 };
 // L02 has 512 stream indices. Keep metadata separate from the Win32
 // payload budget. Only streams actually doing small reads need a window.
@@ -67,6 +69,8 @@ static void detach(File file){
         auto& s=slot(file,i);
         if(s.owner.load(std::memory_order_relaxed)!=file)continue;
         if(s.data)freeWindows[freeCount++]=s.data;
+        if(s.previous)freeWindows[freeCount++]=s.previous;
+        s.previous=nullptr;s.priorSize=0;
         s.data=nullptr;
         s.owner.store(nullptr,std::memory_order_release);
         break;
@@ -110,6 +114,16 @@ static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
         if(at>=0 && at<=INT_MAX){
             auto index=sdk_file_offset(s->start,s->size,unsigned(at));
             if(index!=UINT_MAX){s->cursor=index;return true;}
+            if(s->previous && unsigned(at)>=s->priorStart &&
+               unsigned(at)-s->priorStart<s->priorSize){
+                // Physical position must track the end of the selected window.
+                if(!seek(file,int(s->priorStart+s->priorSize),0))return false;
+                std::swap(s->data,s->previous);
+                std::swap(s->start,s->priorStart);
+                std::swap(s->size,s->priorSize);
+                s->cursor=unsigned(at)-s->start;
+                return true;
+            }
             offset=int(at);origin=0;
         }else if(origin==1){
             // Restore physical position before forwarding out-of-range seeks.
@@ -118,6 +132,18 @@ static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
         }
     }
     if(!seek(file,offset,origin))return false;
+    // Preserve a displaced index window for metadata/payload alternation.
+    // Borrow from the same bounded pool, never allocate on sequential reads.
+    if(s->size){
+        if(!s->previous){
+            Slot spare;
+            if(acquireWindow(spare,sdk_file_window()))s->previous=spare.data;
+        }
+        if(s->previous){
+            s->priorStart=s->start;s->priorSize=s->size;
+            std::swap(s->data,s->previous);
+        }
+    }
     s->size=s->cursor=0;
     return true;
 }
