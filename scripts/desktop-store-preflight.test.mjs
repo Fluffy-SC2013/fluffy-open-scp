@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkDesktopStoreAccess, checkDesktopBuildIntegrity } from "./desktop-store-preflight.mjs";
+import { windowsDataRoot, checkDesktopStoreAccess, checkDesktopBuildIntegrity } from "./desktop-store-preflight.mjs";
 
 test("rejects inherited low target label even before an executable exists", () => {
   assert.throws(() => checkDesktopBuildIntegrity(["target", "target/debug/app.exe"],
@@ -45,4 +45,12 @@ test("recognizes low-integrity executable labels without flagging normal ACL ent
   assert.equal(hasLowIntegrityLabel("Mandatory Label\\Low Mandatory Level:(I)(NW)"),true);
   assert.equal(hasLowIntegrityLabel("Mandatory Label\\Medium Mandatory Level:(NW)"),false);
   assert.equal(hasLowIntegrityLabel("BUILTIN\\Users:(I)(RX)"),false);
+});
+
+test("fresh installs use local data and existing databases keep their location", () => {
+  const select = stat => windowsDataRoot("local", "legacy", stat);
+  assert.equal(select(() => undefined), "local");
+  assert.equal(select(path => path.startsWith("legacy")), "legacy");
+  assert.equal(select(() => true), "local");
+  assert.throws(() => select(() => { throw new Error("access denied"); }), /access denied/);
 });

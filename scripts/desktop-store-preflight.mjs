@@ -2,6 +2,18 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
+// Match internal_dirs::windows_data_root without creating a legacy directory.
+export function windowsDataRoot(local, legacy, stat = fs.statSync) {
+  const hasDatabase = root => stat(join(root, "openscp.db"), { throwIfNoEntry: false });
+  if (hasDatabase(local)) return local;
+  try {
+    return hasDatabase(legacy) ? legacy : local;
+  } catch (error) {
+    if (error.code === "ENODEV") return local;
+    throw error;
+  }
+}
+
 /** Non-destructive permission check: existing SQLite files are never written. */
 export function checkDesktopStoreAccess(root, io = fs) {
   for (const suffix of ["", "-wal", "-shm"]) {
