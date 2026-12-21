@@ -70,6 +70,9 @@ pub(super) fn collect(
     let mut budget = 256 * 1024 * 1024;
     let mut native = BTreeMap::new();
     let is_directory = input.is_dir();
+    let egb = input
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("egb"));
     if is_directory {
         folder(&input, &input, &mut native, &mut budget, 0)?;
         if !native.contains_key(Path::new("misc/MetaData")) {
@@ -82,7 +85,7 @@ pub(super) fn collect(
         if crate::mod_flow::digest(&serde_json::to_vec(&hashes).map_err(error)?) != result.sha256 {
             return Err(error("native_hash_mismatch"));
         }
-    } else {
+    } else if egb {
         let bytes = bounded(&input, &mut budget)?;
         if crate::mod_flow::digest(&bytes) != result.sha256 {
             return Err(error("native_hash_mismatch"));
@@ -92,9 +95,6 @@ pub(super) fn collect(
             bytes,
         );
     }
-    let egb = input
-        .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("egb"));
     let save = is_directory || egb;
     if !save
         && !input
@@ -125,46 +125,62 @@ pub(super) fn collect(
         kind: kind.to_owned(),
         package: (!save).then_some(input.clone()),
     };
+    if !save {
+        // DBPFs are streamed again by scmod::write. The in-memory save budget
+        // must not restrict multi-building packages.
+        let (size, digest) = package_digest(&input, &result.sha256)?;
+        let path = format!("payload/packages/{}", digest.package_name());
+        let priority = input
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("000_0_"));
+        out.files.push(json!({"path":path,"size":size,"sha256":digest,"kind":"dbpf-package","role":format!("{kind}-main"),"target":"game-data","install_policy":"resource-deploy","naming_policy":if priority{"priority:0"}else{"content-addressed"}}));
+        out.sources.insert(path, input);
+        return Ok(out);
+    }
     let mut members = vec![];
     for (relative, bytes) in native {
         let digest = scmod::Sha256Digest::of(&bytes);
-        let path = if save {
-            format!(
-                "payload/saves/export/{}",
-                relative.to_string_lossy().replace('\\', "/")
-            )
-        } else {
-            format!("payload/packages/{}", digest.package_name())
-        };
+        let path = format!(
+            "payload/saves/export/{}",
+            relative.to_string_lossy().replace('\\', "/")
+        );
         let source = if is_directory {
             input.join(&relative)
         } else {
             input.clone()
         };
-        if save {
-            let file_kind = if relative
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("egb"))
-            {
-                openscp_sdk::save::Save::parse(&bytes, Default::default()).map_err(error)?;
-                "egb"
-            } else if relative.file_name().is_some_and(|s| s == "MetaData") {
-                "save-metadata"
-            } else {
-                "opaque"
-            };
-            out.files.push(json!({"path":path,"size":bytes.len(),"sha256":digest,"kind":file_kind,"role":"save-member","target":"save-family","family_id":"export"}));
-            members.push(path.clone());
+        let file_kind = if relative
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("egb"))
+        {
+            openscp_sdk::save::Save::parse(&bytes, Default::default()).map_err(error)?;
+            "egb"
+        } else if relative.file_name().is_some_and(|s| s == "MetaData") {
+            "save-metadata"
         } else {
-            let priority = input.file_name().is_some_and(|n| n.to_string_lossy().starts_with("000_0_"));
-            out.files.push(json!({"path":path,"size":bytes.len(),"sha256":digest,"kind":"dbpf-package","role":format!("{kind}-main"),"target":"game-data","install_policy":"resource-deploy","naming_policy":if priority{"priority:0"}else{"content-addressed"}}));
-        }
+            "opaque"
+        };
+        out.files.push(json!({"path":path,"size":bytes.len(),"sha256":digest,"kind":file_kind,"role":"save-member","target":"save-family","family_id":"export"}));
+        members.push(path.clone());
         out.sources.insert(path, source);
     }
-    if save {
-        out.families.push(
-            json!({"family_id":"export","members":members,"install_policy":"new-save-import"}),
-        );
-    }
+    out.families
+        .push(json!({"family_id":"export","members":members,"install_policy":"new-save-import"}));
     Ok(out)
+}
+
+fn package_digest(path: &Path, expected: &str) -> Result<(u64, scmod::Sha256Digest), CommandError> {
+    use sha2::{Digest, Sha256};
+    let limit = scmod::Limits::default().max_file_bytes;
+    let mut input = fs::File::open(path).map_err(error)?.take(limit + 1);
+    let mut hash = Sha256::new();
+    let size = std::io::copy(&mut input, &mut hash).map_err(error)?;
+    if size > limit {
+        return Err(error("artifact_size_limit"));
+    }
+    let digest = scmod::Sha256Digest::try_from(format!("{:x}", hash.finalize())).map_err(error)?;
+    if digest.as_str() != expected {
+        return Err(error("native_hash_mismatch"));
+    }
+    Ok((size, digest))
 }

@@ -62,7 +62,3 @@ debug = false
 [profile.release]
 strip = true
 lto = true
-
-# Pin the SDK installer with R9 trust until the registry SDK includes it.
-[patch.crates-io]
-scmod-install = { path = "crates/scmod-install" }

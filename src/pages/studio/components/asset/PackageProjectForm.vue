@@ -46,6 +46,8 @@ const PanelProjectEditor = defineAsyncComponent(() => import("./panel-editor/Pan
  * 表单在每页明确标注数据位置，避免"改了但不知道写哪儿"。
  */
 const props = defineProps<{
+  hasAnnexes?: boolean;
+  annexPage?: "scene"|"menu"|"building"|"behavior";
   project: string;
   menu: WorkbenchMenuBinding;
   logic: LogicGraph;
@@ -79,13 +81,19 @@ const TABS: { id: TabId; icon: string; labelKey: string }[] = [
   { id: "dependencies", icon: "Network", labelKey: "studio.assetWorkbench.projectConfig.tabDependencies" },
   { id: "advanced", icon: "Braces", labelKey: "studio.assetWorkbench.projectConfig.tabAdvanced" },
 ];
-const activeTab = ref<TabId>("overview");
+const activeTab = ref<TabId>(props.annexPage === "scene" ? "menu" : props.annexPage ?? "overview");
+async function flush() {
+  if (saving.value) return false;
+  if (dirty.value) await save();
+  return !saveError.value && !dirty.value;
+}
+defineExpose({flush});
 const panelEditor = ref<InstanceType<typeof PanelProjectEditor>>();
 const panelVisited = ref(false);
 const panelDirty = ref(false);
 watch(activeTab, value => { if (value === "panel") panelVisited.value = true; });
 const isVanillaVariant = computed(() => manifest.value?.mod_type === "vanilla_variant");
-const tabs = computed(() => isVanillaVariant.value ? TABS.filter((tab) => tab.id !== "behavior" && tab.id !== "panel") : TABS);
+const tabs = computed(() => props.annexPage ? TABS.filter(tab => ["menu","building","behavior","dependencies"].includes(tab.id)) : isVanillaVariant.value ? TABS.filter((tab) => tab.id !== "behavior" && tab.id !== "panel") : TABS);
 
 // ---- package.json 读写 ----
 const manifest = ref<Record<string, unknown> | null>(null);
@@ -191,11 +199,11 @@ const variantFieldGroups = computed(() => {
   const groups = {
     costs: ["constructionCost", "maintenanceCost"],
     ...utilityGroups,
-    labor: ["minimumWorkers", "jobsW1", "jobsW2", "jobsW3", "workersW1", "workersW2", "workersW3"],
+    labor: ["jobsW1", "jobsW2", "jobsW3", "workersW1", "workersW2", "workersW3"],
     production: ["productionInterval", "productionAmount"],
     education: ["studentCapacity"],
   };
-  const fields = Object.entries(variant.value?.fields ?? {});
+  const fields = Object.entries(variant.value?.fields ?? {}).filter(([name]) => name !== "minimumWorkers");
   const assigned = new Set(Object.values(groups).flat());
   return [
     ...Object.entries(groups).map(([id, keys]) => ({ id, fields: fields.filter(([key]) => keys.includes(key)) })),
@@ -457,9 +465,14 @@ async function save(): Promise<void> {
 const tabHint = computed(() => {
   if (isVanillaVariant.value && activeTab.value === "building") return t("flow.variant.propertiesHint");
   if (isVanillaVariant.value && activeTab.value === "menu") return t("flow.variant.parkHint");
+  if (props.annexPage) {
+    if (activeTab.value === "building") return t("studio.lod.planner.moduleLabor");
+    if (activeTab.value === "behavior") return t("studio.lod.planner.moduleUtilities");
+    if (activeTab.value === "menu") return t("studio.lod.planner.modulePanel");
+  }
   switch (activeTab.value) {
     case "panel":
-      return t("panelEditor.hint");
+      return t(props.hasAnnexes ? "studio.lod.planner.campusPanel" : "panelEditor.hint");
     case "overview":
       return t("studio.assetWorkbench.overviewHint");
     case "menu":
@@ -519,7 +532,7 @@ const tabHint = computed(() => {
 
       <div class="ppf-content">
         <p class="ppf-hint">{{ tabHint }}</p>
-        <PanelProjectEditor v-if="panelVisited" v-show="activeTab === 'panel'" ref="panelEditor" :project="project" :logic="logic" :title="menu.label || stringField('name')" :active="activeTab === 'panel'" @dirty="panelDirty = $event" />
+        <PanelProjectEditor :has-annexes="hasAnnexes" v-if="panelVisited" v-show="activeTab === 'panel'" ref="panelEditor" :project="project" :logic="logic" :title="menu.label || stringField('name')" :active="activeTab === 'panel'" @dirty="panelDirty = $event" />
 
         <!-- 基础配置 -->
         <ProjectConfigOverview v-if="activeTab === 'overview'" :project="project" :manifest="manifest" :menu="menu" :logic="logic" :variant="isVanillaVariant" :advanced-text="advancedDirty ? advancedText : undefined" />
@@ -586,6 +599,7 @@ const tabHint = computed(() => {
           <p v-else class="ppf-empty">{{ t("flow.variant.sceneHint") }}</p>
         </div>
         <MenuBindingForm
+          :annex="!!annexPage"
           v-else-if="activeTab === 'menu'"
           :menu="menu"
           :project="project"
@@ -623,7 +637,7 @@ const tabHint = computed(() => {
           </template>
           <template v-else-if="infoParams && infoNode">
             <label
-              v-for="field in (['w1', 'w2', 'w3', 'minWorkers'] as const)"
+              v-for="field in (['w1', 'w2', 'w3'] as const)"
               :key="field"
               class="ppf-field"
             >
@@ -812,6 +826,7 @@ const tabHint = computed(() => {
       :key="editingLeaf.node.id"
       :node="editingLeaf.node"
       :params="editingLeaf.params"
+      :building-info="infoParams"
       :label-key="editingLeaf.labelKey"
       :trigger="editTrigger"
       @apply="applyLeafSettings"

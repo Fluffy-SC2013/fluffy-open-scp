@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { LotUnitDto } from "@/api/tauri";
 import { i18n } from "@/locales";
 import UnitInspector from "./UnitInspector.vue";
+import { createUnitEditLayer, mergeUnitOverrides } from "../property-editor/unitEditLayer";
+import { schemaUnitJson, unitsFromSchema } from "../property-editor/peSchemaDoc";
 import { anchorKey, fnv1NameId } from "./spawnerAnchor";
 
 vi.mock("@/api", () => ({
@@ -38,6 +40,67 @@ function mountInspector(unit: LotUnitDto | null, units: LotUnitDto[] = unit ? [u
     global: { plugins: [i18n] },
   });
 }
+
+describe("Decal metadata", () => {
+  const unit = {
+    kind: "decal", index: 8, category: 1, scale: 1.25, depth: 0.5,
+    transform: { matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 4, 5] },
+    materialData: [1, 0, 0], fields: [],
+  } satisfies import("@/api/tauri").DecalUnit;
+
+  it("scales one placement through edit history and scene JSON", async () => {
+    const wrapper = mountInspector(unit);
+    await wrapper.findAll('[role="tab"]')[2].trigger("click");
+    await wrapper.get(".presets button:nth-child(2)").trigger("click");
+    expect(wrapper.emitted("update-fields")).toEqual([["decal:1:8", { scale: 2.5 }]]);
+    const edit = createUnitEditLayer();
+    const units = [unit, { ...unit, index: 9 }];
+    const current = () => mergeUnitOverrides(units, edit.overrides, edit.fieldOverrides);
+    edit.setUnitFields("decal:1:8", { scale: 2.5 });
+    const scene = { $schema: "openscp.lot-asset/1", units: current().map(schemaUnitJson) };
+    expect(unitsFromSchema(JSON.parse(JSON.stringify(scene)))).toMatchObject([
+      { ...unit, scale: 2.5 }, units[1],
+    ]);
+    edit.undo();
+    expect(current()).toEqual(units);
+    edit.redo();
+    expect(current()[0]).toEqual({ ...unit, scale: 2.5 });
+    const decalSource = {
+      packagePath: "project:decal",
+      atlas: { typeId: 0, group: 0, instance: 1 },
+      artwork: { image: { width: 256, height: 64 } },
+    } as import("@/api/tauri").WorkbenchDecalSource;
+    await wrapper.setProps({ unit: { ...unit, scale: 2.5, decalSource } });
+    expect(wrapper.text()).toContain("20 × 5");
+    await wrapper.get(".presets button:first-child").trigger("click");
+    expect(wrapper.emitted("update-fields")?.at(-1)).toEqual(["decal:1:8", { scale: 1.25 }]);
+  });
+
+  it("localizes the height and rejects locked or invalid edits", async () => {
+    const wrapper = mountInspector(unit);
+    await wrapper.findAll('[role="tab"]')[2].trigger("click");
+    const locale = i18n.global.locale;
+    const initial = locale.value;
+    try {
+      locale.value = "zh-CN";
+      await wrapper.vm.$nextTick();
+      expect(wrapper.text()).toContain("投影高度 2.5 米");
+      locale.value = "en-US";
+      await wrapper.vm.$nextTick();
+      expect(wrapper.text()).toContain("Projection height 2.5 m");
+    } finally {
+      locale.value = initial;
+    }
+    const input = wrapper.get("input");
+    for (const value of ["", "-1", "0", "1e50", "1.25"]) await input.setValue(value);
+    expect(wrapper.emitted("update-fields")).toBeUndefined();
+    await input.setValue("3.75");
+    expect(wrapper.emitted("update-fields")).toEqual([["decal:1:8", { scale: 3.75 }]]);
+    await wrapper.setProps({ editEnabled: false });
+    expect(input.element.disabled).toBe(true);
+    expect(wrapper.findAll(".presets button:disabled")).toHaveLength(3);
+  });
+});
 
 describe("UnitInspector 生成器面板", () => {
   it("选中生成器单元时，属性页签先给生成器面板再给原始属性行", () => {

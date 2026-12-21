@@ -102,10 +102,13 @@ const phase = computed(() =>
 const events = computed(() =>
   Object.values(status.value.eventCounts).reduce((a, b) => a + b, 0),
 );
-const latestDataResult = (requestName: string) =>
-  [...status.value.recent]
-    .reverse()
-    .find((row) => row.requestName === requestName && row.channel === "result");
+function latestDataResult(requestName: string) {
+  const rows = status.value.recent;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.requestName === requestName && row.channel === "result") return row;
+  }
+}
 const gameState = computed(() => {
   if (status.value.gamePaused === true) return "paused";
   if (status.value.clockAdvancing === false) return "clockStopped";
@@ -176,6 +179,7 @@ async function refresh() {
         // A minimized or transitioning window can fail one frame; keep the last good frame.
       }
     }
+    if (!active || epoch !== captureEpoch.value || version !== pollVersion) return;
     if (!next.running) stopping.value = false;
     if (next.status?.error)
       error.value = JSON.stringify({

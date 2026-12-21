@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { useBuildFeedback } from "./useBuildFeedback";
+import { buildingNotice } from "./buildingFeedback";
+import SceneIssues from "./SceneIssues.vue";
+import { projectChecks, type SceneIssue } from "./sceneChecks";
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useToast } from "@/composables/useToast";
 import { useI18n } from "vue-i18n";
@@ -11,11 +15,8 @@ import type {
   StageEventDto,
 } from "@/api/tauri";
 import { useBuildActivityStore } from "@/stores/buildActivity";
-import { buildQueueErrorKey } from "@/lib/buildQueueError";
 import { buildStageLabel } from "@/lib/buildStageLabel";
 import PanelRuntimeNotice from './PanelRuntimeNotice.vue';
-import { unsupportedPanelItems } from './panel-editor/panelBuildDiagnostic';
-import { describeBehaviorConflict } from './behaviorBuildDiagnostics';
 
 /**
  * OpenSCP Actions：构建历史 + GitHub Actions 风格步骤耗时/详情日志。
@@ -23,13 +24,50 @@ import { describeBehaviorConflict } from './behaviorBuildDiagnostics';
  */
 const props = defineProps<{
   project: string;
+  projectRelPath?: string;
+  sceneProject?: string;
+  kind?: string;
   road?: boolean;
   camera?: boolean;
   pictureFilter?: boolean;
   /** 场景编辑器刚入队的任务；打开面板时自动展开详情。 */
   focusJobId?: string | null;
 }>();
-const { t, te } = useI18n();
+
+const { t, locale } = useI18n();
+const { buildError } = useBuildFeedback();
+defineEmits<{locate: [issue: SceneIssue]}>();
+const issues = ref<SceneIssue[]>([]);
+let scan = 0;
+async function preflight() {
+  const request = ++scan;
+  const project = props.sceneProject;
+  if (!project) { issues.value = []; return; }
+  const found = await projectChecks(project, async root => {
+    const doc = await tauriApi.workspace.codeReadText(root, "asset.lot.json");
+    return JSON.parse(doc.content);
+  }, async (root, path) => {
+    const {previewAsset} = await import("./previewBatch");
+    const {width, depth} = await previewAsset(root,path);
+    return [width, depth];
+  }).catch(() => []);
+  if (request === scan) issues.value = found;
+}
+watch(() => props.sceneProject, () => { void preflight(); }, {immediate:true});
+const messaging = computed(() => {
+  const kind = props.kind || (props.camera ? "camera" : props.pictureFilter ? "picture_filter" : props.road ? "road" : "");
+  const byKind: Record<string, [string,string]> = {
+    camera: ["studio.camera.actionsHint","studio.camera.compileStage"],
+    picture_filter: ["filterStudio.actionsHint","filterStudio.compileStage"],
+    road: ["roadAsset.actionsHint","roadAsset.compileStage"],
+    map: ["buildStages.mapHint","buildStages.map::saved_project"],
+    map_resources: ["buildStages.resourcesHint","mapResources.patch"],
+    numeric_tuning: ["buildStages.numericHint","buildStages.numeric::package"],
+    vanilla_variant: ["buildStages.variantHint","buildStages.vanilla-variant"],
+  };
+  const [hint,caption] = byKind[kind] ?? ["studio.assetWorkbench.actionsBuildProjectHint","studio.assetWorkbench.actionsBuildProjectCaption"];
+  return {hint:t(hint), caption:t(caption)};
+});
 const buildActivity = useBuildActivityStore();
 
 interface StepView {
@@ -137,6 +175,9 @@ async function refresh() {
 watch(
   () => props.project,
   () => {
+    projectLogic.value = null;
+    projectBuildError.value = "";
+    projectSchema.value = "";
     selectedId.value = props.focusJobId ?? null;
     expandedStage.value = null;
     void refresh();
@@ -192,12 +233,39 @@ function duration(job: BuildJobDto): string {
 
 function formatDuration(milliseconds: number | null): string {
   if (milliseconds === null) return "—";
-  if (milliseconds < 1000) return `${milliseconds}ms`;
-  if (milliseconds < 60_000) return `${(milliseconds / 1000).toFixed(2)}s`;
+  if (milliseconds < 1000) return t("buildStages.elapsedMs", { value: milliseconds });
+  if (milliseconds < 60_000) return t("buildStages.elapsedSec", { value: (milliseconds / 1000).toFixed(2) });
   const totalSeconds = Math.floor(milliseconds / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  return `${minutes}m ${seconds}s`;
+  return t("buildStages.elapsedMin", { minutes, seconds });
+}
+
+function artifactPath(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  // Older jobs store absolute native output paths, sometimes with a Windows
+  // extended prefix. Resolve only the build subtree of the active project.
+  const path = value.replaceAll("\\", "/");
+  const start = path.lastIndexOf("/.build/");
+  const relative = start < 0 ? path : path.slice(start + 1);
+  if (!relative.startsWith(".build/") || relative.split("/").some(part => !part || part === "." || part === "..")) return;
+  return relative;
+}
+
+async function revealArtifact(job: BuildJobDto) {
+  if (job.status !== "finished") return;
+  const project = props.projectRelPath;
+  const release = job.result?.distribution as { path?: unknown } | undefined;
+  for (const path of [artifactPath(release?.path), artifactPath(job.result?.path)]) {
+    if (!project || !path) continue;
+    try {
+      await tauriApi.workspace.codeOpenInExplorer(project, path);
+      return;
+    } catch {
+      // A cleaned release can still have a native output in the job cache.
+    }
+  }
+  useToast().error(t("buildStages.artifactUnavailable"));
 }
 
 function select(job: BuildJobDto) {
@@ -214,67 +282,8 @@ function toggleStep(stage: string) {
   expandedStage.value = expandedStage.value === stage ? null : stage;
 }
 
-function buildError(message: string): string {
-  if (message.includes("game_directory_required_to_build_runtime")) return t("distribution.runtimeSourceRequired");
-  const numericDiagnostic = message.match(/\bnumericStudio\.errors\.[a-zA-Z]+\b/);
-  if (numericDiagnostic && te(numericDiagnostic[0])) return t(numericDiagnostic[0]);
-  const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];
-  if (mapIssue) return t(mapIssue);
-  if (/\broad_frontage_donor_missing\b/.test(message)) return t("roadAsset.frontage.donorMissing");
-  if (/\broad_unit_cost_invalid\b/.test(message)) return t("roadAsset.project.unitCostInvalid");
-  if (/\broad_unit_cost_resource_missing\b/.test(message)) return t("roadAsset.project.unitCostResourceMissing");
-  if (/\broad_draft_end_cap_missing\b/.test(message)) return t("roadAsset.project.endCapMissing");
-  const roadDiagnostic = message.match(/\broad_draft_(layout_unsupported|empty|base_invalid)\b/);
-  if (roadDiagnostic?.[1] === "layout_unsupported") return t("roadAsset.draft.unsupported");
-  if (roadDiagnostic?.[1] === "empty") return t("roadAsset.draft.emptyBuild");
-  if (roadDiagnostic?.[1] === "base_invalid") return t("roadAsset.draft.chooseBase");
-  const pair = message.match(/\bBEHAVIOR_LEAF_CONFLICT:\s*([\w-]+)\/([\w-]+)/);
-  if (pair) return describeBehaviorConflict(pair[1], pair[2], t);
-  const behaviorDiagnostic = message.match(/\b(HOTEL_(?:ROOMS|WEALTH|ROAD_ACCESS|RESOURCE|BUNDLE|FIELD)|FUSION_(?:COMPOSITION|PARAMETER|EP1|MENU_REQUIRED|RESOURCE|BUNDLE|FIELD)|CONTROLNET_(?:COMPOSITION|PARAMETER|EP1|MENU_REQUIRED|RESOURCE|BUNDLE|FIELD)|BEHAVIOR_LEAF_(?:LIMIT|CONFLICT)|BEHAVIOR_COPAN_(?:BASE|SERVICES|RESIDENCE))\b/);
-  if (behaviorDiagnostic) return t(`studio.assetWorkbench.behaviorSheet.buildError.${behaviorDiagnostic[1]}`);
-  const missingTowerLayout = message.match(/\bPANEL_TOWER_LAYOUT_MISSING:([\w-]+):([\w:]+)/);
-  if (missingTowerLayout) {
-    const [, id, resource] = missingTowerLayout;
-    const key = `panelEditor.components.${id}`;
-    return t('panelEditor.towerLayoutMissing', { name: te(key) ? t(key) : id, resource });
-  }
-  if (/\bPANEL_TOWER_OPERATIONS_REQUIRE_COMPONENTS\b/.test(message)) return t('panelEditor.towerOperationsRequireComponents');
-  const runtimeDiagnostic = message.match(/\b(PANEL_RUNTIME_(?:PATCH_IDENTITY|COMPOSITION_CONFLICT|PATCH_DEPENDENCY|CONTRACT|CAPABILITY|SOURCE))\b/);
-  if (runtimeDiagnostic) return t(`panelEditor.runtimeErrors.${runtimeDiagnostic[1]}`);
-  const containerPanelDiagnostic = message.match(/\b(PANEL_CONTAINER_QUERY_UNSUPPORTED|PANEL_CONTAINER_BINDING|PANEL_CONTAINER_POWER_REQUIRED)\b/);
-  const unsupportedItems = unsupportedPanelItems(message);
-  if (unsupportedItems.length) {
-    const items = unsupportedItems.map(({ view, id }) => {
-      const key = `panelEditor.components.${id}`;
-      const name = te(key) ? t(key) : id;
-      return view ? t('panelEditor.controlLocation', { view: t(`panelEditor.${view}`), name }) : name;
-    });
-    return t('panelEditor.unsupportedControls', { items: items.join(t('panelEditor.controlSeparator')) });
-  }
-  if (containerPanelDiagnostic) return t(`studio.assetWorkbench.behaviorSheet.buildError.${containerPanelDiagnostic[1]}`);
-  const queueError = buildQueueErrorKey(message);
-  if (queueError) return t(queueError);
-  const vehicleDiagnostic = message.match(/\bVEHICLE_PATH_(RECEIVER|BINDING)\b/);
-  if (vehicleDiagnostic) {
-    return t(`studio.assetWorkbench.behaviorSheet.buildError.VEHICLE_PATH_${vehicleDiagnostic[1]}`);
-  }
-  const decalDiagnostic = message.match(/\bDECAL_(CATEGORY|FIELD|READBACK|SOURCE)\b(?:: ([^\r\n]+))?/);
-  if (decalDiagnostic) {
-    const [, code, detail] = decalDiagnostic;
-    const label = t(`studio.assetWorkbench.decalBuildError.${code}`);
-    return detail ? `${label} (${detail})` : label;
-  }
-  const templateDiagnostic = message.match(/\b(BEHAVIOR_TEMPLATE_(?:PROFILE|PARAMETER|RESOURCE|BUNDLE|FIELD)|RESIDENCE_(?:PATH|FILL_BUNDLE|FILL_INTAKE|GROUND_(?:PROFILE|CAPACITY|VACANT|BUNDLE|ALTERNATE))|OFFICE_(?:PARAMETER|CONFLICT|RESOURCE|FIELD|BUNDLE|LABOR)|COMMERCIAL_(?:PARAMETER|CONFLICT|RESOURCE|FIELD|BUNDLE|ROAD_ACCESS))\b(?:: ([^\r\n]+))?/);
-  if (templateDiagnostic) {
-    const [, code, detail] = templateDiagnostic;
-    const label = t(`studio.assetWorkbench.behaviorSheet.buildError.${code}`);
-    return detail ? `${label} (${detail})` : label;
-  }
-  const diagnostic = message.match(/\bTOURISM_(PROFILE|PARAMETER|QUOTA|MENU|RESOURCE|BUNDLE|ROAD_ACCESS)\b(?:: ([^\r\n]+))?/);
-  if (!diagnostic) return message;
-  const [, code, detail] = diagnostic;
-  const label = t(`studio.assetWorkbench.behaviorSheet.buildError.${code}`);
-  return detail ? `${label} (${detail})` : label;
+function jobFailure(job: BuildJobDto) {
+  return buildError(job.error ?? "", job.events.find(event => event.kind.type === "failed")?.stage);
 }
 
 const stepIcon = (status: StepView["status"]) =>
@@ -289,7 +298,10 @@ async function enqueueProject() {
   projectBuildBusy.value = true;
   projectBuildError.value = "";
   try {
-    const submitted = await tauriApi.buildQueue.enqueueProject(props.project);
+    const project = props.project;
+    await preflight();
+    if (project !== props.project) return;
+    const submitted = await tauriApi.buildQueue.enqueueProject(project);
     projectSchema.value = submitted.schema;
     projectLogic.value = submitted.logic ?? null;
     selectedId.value = submitted.jobId;
@@ -308,8 +320,7 @@ async function enqueueProject() {
         ? (cause as { message: string }).message
         : String(cause);
     projectBuildError.value = message;
-    const mapIssue = message.match(/mapEditor\.(?:highwayRequired|terrainRequired|cityRequired|invalidMaximumElevation|invalidForestField)/)?.[0];
-    if (mapIssue) useToast().error(t(mapIssue));
+    useToast().error(buildError(message));
     await refresh();
     const failed = jobs.value.filter(job => job.status === "failed" && job.error === message).at(-1);
     if (failed) {
@@ -333,18 +344,18 @@ async function enqueueProject() {
           }}</span>
           <p class="hero-note">
             {{
-              projectSchema
+              projectSchema && !projectSchema.startsWith("<")
                 ? t("studio.assetWorkbench.actionsBuildProjectSchema", {
                     path: projectSchema,
                   })
-                : t(pictureFilter ? "filterStudio.actionsHint" : camera ? "studio.camera.actionsHint" : road ? "roadAsset.actionsHint" : "studio.assetWorkbench.actionsBuildProjectHint")
+                : messaging.hint
             }}
           </p>
         </div>
         <button
           type="button"
           class="build-button"
-          :title="t(road ? 'roadAsset.compileStage' : 'studio.assetWorkbench.actionsBuildProjectCaption')"
+          :title="messaging.caption"
           :disabled="projectBuildBusy"
           @click="enqueueProject"
         >
@@ -362,11 +373,12 @@ async function enqueueProject() {
                 : t("studio.assetWorkbench.actionsBuildProject")
             }}</strong>
             <small>{{
-              t(pictureFilter ? "filterStudio.compileStage" : camera ? "studio.camera.compileStage" : road ? "roadAsset.compileStage" : "studio.assetWorkbench.actionsBuildProjectCaption")
+              messaging.caption
             }}</small>
           </span>
         </button>
       </div>
+      <SceneIssues :issues="issues" @locate="$emit('locate', $event)" />
       <div v-if="projectLogic || projectBuildError" class="hero-details">
         <p v-if="projectLogic" class="hero-logic">
           {{
@@ -377,13 +389,16 @@ async function enqueueProject() {
             })
           }}
         </p>
-        <p
+        <div
           v-for="warning in projectLogic?.warnings ?? []"
           :key="warning"
           class="hero-warning"
         >
-          {{ warning }}
-        </p>
+          {{ buildingNotice(warning, t, locale) }}
+          <details v-if="buildingNotice(warning, t, locale) !== warning">
+            <summary>{{ t("buildStages.raw") }}</summary>{{ warning }}
+          </details>
+        </div>
         <p v-if="projectBuildError" class="enqueue-error">
           {{ buildError(projectBuildError) }}
         </p>
@@ -412,26 +427,39 @@ async function enqueueProject() {
 
       <ul v-else class="run-list">
         <li v-for="job in jobs" :key="job.id" class="run-item">
-          <button
-            type="button"
-            class="run-row"
-            :class="[`status-${job.status}`, { selected: selectedId === job.id }]"
-            @click="select(job)"
-          >
-            <span class="status-dot" :data-status="job.status" aria-hidden="true">
-              <FIcon :name="statusIcon(job.status)" :size="12" aria-label="" />
-            </span>
-            <span class="run-main">
-              <span class="run-id">{{ job.label || job.id }}</span>
-              <span class="run-meta">
-                <span class="status-pill" :data-status="job.status">{{
-                  statusLabel(job.status)
-                }}</span>
-                <span>{{ new Date(job.submittedAtMs).toLocaleString() }}</span>
+          <div class="run-head">
+            <button
+              type="button"
+              class="run-row"
+              :aria-expanded="selectedId === job.id"
+              :class="[`status-${job.status}`, { selected: selectedId === job.id }]"
+              @click="select(job)"
+            >
+              <span class="status-dot" :data-status="job.status" aria-hidden="true">
+                <FIcon :name="statusIcon(job.status)" :size="12" aria-label="" />
               </span>
-            </span>
-            <span class="run-duration">{{ duration(job) }}</span>
-          </button>
+              <span class="run-main">
+                <span class="run-id">{{ job.label || job.id }}</span>
+                <span class="run-meta">
+                  <span class="status-pill" :data-status="job.status">{{
+                    statusLabel(job.status)
+                  }}</span>
+                  <span>{{ new Date(job.submittedAtMs).toLocaleString(locale) }}</span>
+                </span>
+              </span>
+              <span class="run-duration">{{ duration(job) }}</span>
+            </button>
+            <button
+              v-if="job.status === 'finished'"
+              type="button"
+              class="reveal-artifact"
+              :title="t('buildStages.revealArtifact')"
+              :aria-label="t('buildStages.revealArtifact')"
+              @click="revealArtifact(job)"
+            >
+              <FIcon name="FolderOpen" :size="16" aria-label="" />
+            </button>
+          </div>
 
           <div v-if="selectedId === job.id" class="job-detail">
             <header class="job-detail-head">
@@ -461,17 +489,20 @@ async function enqueueProject() {
                     formatDuration(step.durationMs)
                   }}</span>
                 </button>
-                <pre
-                  v-if="expandedStage === step.stage && formatDetail(step.detail)"
-                  class="stage-log"
-                  >{{ formatDetail(step.detail) }}</pre
-                >
+                <details v-if="expandedStage === step.stage && formatDetail(step.detail)" class="diagnostic">
+                  <summary>{{ t("buildStages.raw") }}</summary>
+                  <pre class="stage-log">{{ formatDetail(step.detail) }}</pre>
+                </details>
               </li>
             </ol>
-            <p v-if="job.error" class="stage-error">{{ buildError(job.error) }}</p>
-            <p v-else-if="job.result" class="stage-result">
+            <p v-if="job.error" class="stage-error">{{ jobFailure(job) }}</p>
+            <details v-if="job.error && jobFailure(job) !== job.error" class="diagnostic">
+              <summary>{{ t("buildStages.raw") }}</summary>
+              <pre class="diagnostic-body">{{ job.error }}</pre>
+            </details>
+            <p v-if="!job.error && job.result" class="stage-result">
               {{ t("studio.assetWorkbench.actionsResources") }}:
-              {{ job.result.resourceCount }} · sha256
+              {{ job.result.resourceCount }} · SHA-256
               {{ String(job.result.sha256 ?? "").slice(0, 12) }}…
               <template v-if="String(job.result.scope ?? '').startsWith('map_resources')">
                 <br />{{ t("mapResources.output") }} <code class="break-all">{{ job.result.path }}</code>
@@ -659,6 +690,32 @@ async function enqueueProject() {
 .run-item {
   display: flex;
   flex-direction: column;
+}
+.run-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.run-row.status-finished {
+  padding-inline-end: calc(var(--space-lg) + var(--control-height) + var(--space-md));
+}
+.reveal-artifact {
+  position: absolute;
+  inset-inline-end: var(--space-lg);
+  display: grid;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.reveal-artifact:hover, .reveal-artifact:focus-visible {
+  background: var(--accent);
+  color: var(--primary);
 }
 .run-row {
   align-items: center;

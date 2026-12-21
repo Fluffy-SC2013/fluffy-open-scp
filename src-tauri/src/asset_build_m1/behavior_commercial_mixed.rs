@@ -42,7 +42,8 @@ pub(super) fn split_staffing(capacities: [i32; 3], labor: LaborSpec) -> [LaborSp
         w1: w1[i],
         w2: w2[i],
         w3: w3[i],
-        min_workers: minimum[i],
+        // A small staffed tier can round down to zero during the split.
+        min_workers: minimum[i].max(i32::from(tier_jobs[i] > 0)),
         schedule: schedule.map(|values| values.map(|tiers| tiers[i])),
         slots: slots.map(|values| values.map(|tiers| tiers[i])),
     })

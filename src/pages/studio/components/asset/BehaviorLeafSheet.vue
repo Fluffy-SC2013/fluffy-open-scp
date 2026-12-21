@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { OFFICE_FIELDS, officeBudget, validOffice, type OfficeTier } from "./officeBehavior";
+import type { BuildingInfoParams } from "./logicGraph";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -33,6 +35,7 @@ import {
 const props = defineProps<{
   node: LogicNode;
   params: LeafParams;
+  buildingInfo?: BuildingInfoParams | null;
   labelKey: string;
   trigger: HTMLElement | null;
 }>();
@@ -46,6 +49,15 @@ const draft = ref<LeafParams>(cloneLogicParams(props.params));
 const tourism = computed(() =>
   draft.value.type === "tourism" ? draft.value : null,
 );
+const office = computed(() => draft.value.type === "office" ? draft.value : null);
+const budget = computed(() => officeBudget(props.buildingInfo));
+function setOffice(field: OfficeTier, event: Event) {
+  const input = event.target as HTMLInputElement;
+  const allocation = { ...office.value?.allocation };
+  if (!input.value && !input.validity.badInput) delete allocation[field];
+  else allocation[field] = input.valueAsNumber;
+  patchDraft({ allocation });
+}
 const fusion = computed(() => draft.value.type === "fusion-power" ? draft.value : null);
 const description = computed(() => {
   if (tourism.value) return "tourismTemplate";
@@ -67,6 +79,7 @@ const description = computed(() => {
 });
 const invalidTemplateValue = computed(() => {
   const current = draft.value;
+  if (current.type === "office" && !validOffice(current, props.buildingInfo)) return "officeInvalid";
   if (current.type === "park") return [current.residentCapacity, current.childrenCapacity, current.visitBudget].some(
     value => value != null && (!Number.isInteger(value) || value < 1 || value > 100_000),
   ) ? "parkInvalid" : null;
@@ -181,7 +194,23 @@ function restoreFocus(event: Event): void {
                 t(`${keys}.${description}`)
               }}
             </DialogDescription>
-            <template v-if="tourism">
+            <div v-if="office" class="behavior-sheet-fields">
+              <label v-for="field in OFFICE_FIELDS" :key="field" class="behavior-sheet-field">
+                <span>{{ t("studio.assetWorkbench.labor." + field) }}</span>
+                <input
+                  type="number" min="0" step="1" :max="budget[field]"
+                  :placeholder="String(budget[field])"
+                  :value="office.allocation?.[field] ?? ''"
+                  :aria-invalid="!!invalidTemplateValue"
+                  @input="setOffice(field, $event)"
+                />
+                <small>{{ t(`${keys}.officeRemaining`, {
+                  total: budget[field],
+                  remaining: budget[field] - (office.allocation?.[field] ?? budget[field]),
+                }) }}</small>
+              </label>
+            </div>
+            <template v-else-if="tourism">
               <div class="behavior-sheet-fields">
                 <label
                   v-for="field in fields"

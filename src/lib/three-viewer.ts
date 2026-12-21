@@ -1,5 +1,7 @@
+import { pickSurface, surfacePickers } from "./decalSurface";
 import type * as ThreeNamespace from "three";
 import { disposeObject } from "./viewerObjectDisposal";
+import { rememberRendererLut, releaseRendererLut } from "./rendererLut";
 export { disposeObject } from "./viewerObjectDisposal";
 import { createDepthOfFieldController } from "./viewerDepthOfField";
 import { DeferredDisposalQueue } from "./deferred-disposal";
@@ -57,6 +59,7 @@ const AMBIENT_LIGHT_INTENSITY = 0.38;
  * Shift+左键平移/滚轮缩放）、三灯白模布光、Z-up 世界根组、图层组、
  * Raycaster 轻点拾取。编辑器 Gizmo（M-PE2）在此之上叠加。
  */
+
 export class ThreeViewer {
   readonly THREE: Three;
   readonly scene: ThreeNamespace.Scene;
@@ -395,6 +398,9 @@ export class ThreeViewer {
     );
     framePerf.setGpuFromRenderer(this.renderer);
     container.appendChild(this.renderer.domElement);
+    surfacePickers.set(this.renderer.domElement, (x, y) => pickSurface(
+      new THREE.Raycaster(), this.camera, new THREE.Vector2(x, y), this.world, this.group("model"),
+    ));
 
     // 三灯白模布光：key 跟随滑杆，fill/rim 固定相对方向，保证无贴图也有立体感。
     // 基准强度供 setEnvironmentBrightness 按倍率缩放。key 用方向光（平行光）
@@ -461,6 +467,7 @@ export class ThreeViewer {
   clearGroup(name: string) {
     const group = this.groups.get(name);
     if (!group) return;
+    rememberRendererLut(this.renderer, group);
     for (const child of [...group.children]) {
       group.remove(child);
       this.deferredDisposals.enqueue(child);
@@ -983,10 +990,13 @@ export class ThreeViewer {
     this.container.removeEventListener("mousedown", this.onMouseDown);
     this.container.removeEventListener("contextmenu", this.onContextMenu);
     const roots = [...this.scene.children];
+    rememberRendererLut(this.renderer, this.scene);
+    releaseRendererLut(this.renderer);
     this.scene.clear();
     this.deferredDisposals.setPaused(false);
     for (const root of roots) this.deferredDisposals.enqueue(root);
     this.dof.dispose();
+    surfacePickers.delete(this.renderer.domElement);
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();

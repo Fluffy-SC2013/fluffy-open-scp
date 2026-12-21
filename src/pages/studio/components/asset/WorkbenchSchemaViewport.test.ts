@@ -1,5 +1,5 @@
 import { mount } from "@vue/test-utils";
-import { defineComponent } from "vue";
+import { defineComponent, shallowReactive } from "vue";
 import * as THREE from "three";
 import { expect, it } from "vitest";
 import type { DecalUnit, PathPointUnit } from "@/api/tauri";
@@ -179,4 +179,18 @@ it("updates dropped metadata when the scene schema is replaced", async () => {
     expect(unit.transform.matrix[9]).toBe(15);
     expect(wrapper.getComponent(Viewport).props("lotSize")).toEqual([32, 48]);
   } finally { wrapper.unmount(); }
+});
+
+it("admits a cold prop when its payload arrives without any further user edit", async () => {
+  const schema = document();
+  schema.units.push({ kind: "prop", index: 3, resourceId: 0x2f207d6b,
+    modelPackageId: 5, modelTgi: { typeId: 1, group: 2, instance: 3 } });
+  const pendingPropKeys = shallowReactive(new Set(["5:1:2:3"]));
+  const wrapper = mount(WorkbenchSchemaViewport, { props: { schema, pendingPropKeys }, global });
+  const viewport = wrapper.getComponent(Viewport);
+  expect(viewport.props("grouping").props).toHaveLength(0);
+  pendingPropKeys.clear();
+  await wrapper.vm.$nextTick();
+  expect(viewport.props("grouping").props).toMatchObject([{ index: 3, resourceId: 0x2f207d6b }]);
+  wrapper.unmount();
 });

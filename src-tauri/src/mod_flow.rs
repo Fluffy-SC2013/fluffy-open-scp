@@ -11,6 +11,8 @@ use std::{
 
 #[path = "mod_flow_assets.rs"]
 mod asset_inputs;
+#[path = "mod_flow_lod.rs"]
+mod lod;
 #[path = "mod_flow_map.rs"]
 pub(crate) mod map_project;
 #[path = "mod_flow_map_recipe.rs"]
@@ -113,6 +115,7 @@ pub fn dispatch(
         "map-project-save" => map_project::save(root, string("revision"), serde_json::from_value(payload["schemas"].clone()).map_err(|e| e.to_string())?),
         "map-resource-preview" => crate::map_resources::preview(&payload),
         "map-resource-save" => crate::map_resources::save(root, &payload),
+        "create-annex" => asset_inputs::create_annex(root, &payload),
         "import-asset" => asset_inputs::import(root, &payload, blend_atlas),
         "import-menu-image" => asset_inputs::import_menu_image(root, &payload),
         "import-map-image" => asset_inputs::import_map_image(root, &payload),
@@ -120,6 +123,7 @@ pub fn dispatch(
         "read-mod-image" => crate::distribution::presentation::read(root, &payload),
         "read-map-image" => asset_inputs::read_map_image(root, &payload),
         "read-menu-image" => asset_inputs::read_menu_image(root, &payload),
+        "save-generated-lod" => lod::save(root, &payload),
         "read-asset" => asset_inputs::describe(root, string("asset")),
         "write-asset" => asset_inputs::write_asset(root, &payload),
         "inspect" => serde_json::to_value(inspect(root)?).map_err(|e| e.to_string()),
@@ -1109,6 +1113,7 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
                 if is_8k {
                     native_8k = Some(map_8k::finalize(root, &recipe, &state.manifest, &mut built)?);
                 }
+                map_recipe::apply_region_totals(&state.manifest, &mut built)?;
                 has_map_recipe = true;
                 entries.extend(dbpf::memory::entries(&built.map).map_err(|e|e.to_string())?);
                 recipe_ui = built.ui;

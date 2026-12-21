@@ -90,7 +90,7 @@ export const filterStudioZh = {
     filter_preview_missing: "项目截图文件缺失，请重新载入截图。",
     filter_preview_invalid:
       "无法读取截图，请选择有效且不超过 16 MB、8192×8192 的图片。",
-    filter_readback_failed: "构建文件写盘回读校验失败。",
+    filter_readback_failed: "写入后的滤镜数据与项目设置不一致。请核对源包和菜单覆盖包，重新保存滤镜集合后构建。",
     filter_operation_failed: "操作未完成，请检查源文件后重试。",
   },
 };
@@ -201,7 +201,7 @@ export const filterStudioEn = {
     filter_preview_missing: "The project screenshot is missing. Load it again.",
     filter_preview_invalid:
       "Select a valid image up to 16 MB and 8192×8192 pixels.",
-    filter_readback_failed: "The written build failed readback verification.",
+    filter_readback_failed: "The written filter data differs from the project settings. Check the source and menu overlay packages, then save the filter collection and rebuild.",
     filter_operation_failed:
       "The operation failed. Check the source files and retry.",
   },

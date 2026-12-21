@@ -2,16 +2,14 @@
 import { storeToRefs } from "pinia";
 import { useI18n } from "vue-i18n";
 import { useBuildActivityStore } from "@/stores/buildActivity";
-import { buildQueueErrorKey } from "@/lib/buildQueueError";
+import { useBuildFeedback } from "@/pages/studio/components/asset/useBuildFeedback";
+const { buildError } = useBuildFeedback();
 
 const { t } = useI18n();
 const activity = useBuildActivityStore();
 const { notices } = storeToRefs(activity);
 
-function formatDetail(detail: string): string {
-  const key = buildQueueErrorKey(detail);
-  return key ? t(key) : detail;
-}
+
 
 function formatTime(ms: number): string {
   try {
@@ -58,8 +56,12 @@ function formatTime(ms: number): string {
             :value="item.totalStages ? item.completedStages?.length ?? 0 : undefined"
           />
           <small v-if="item.detail" class="notification-detail">{{
-            formatDetail(item.detail)
+            item.tone === "error" ? buildError(item.detail, item.failedStage) : item.detail
           }}</small>
+          <details v-if="item.detail && item.tone === 'error'">
+            <summary>{{ t("buildStages.raw") }}</summary>
+            <small class="notification-detail">{{ item.detail }}</small>
+          </details>
           <small>{{ formatTime(item.createdAtMs) }}</small>
         </div>
       </li>

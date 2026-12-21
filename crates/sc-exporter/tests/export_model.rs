@@ -610,9 +610,7 @@ fn perf_export_all_models_to_glb() {
         );
         assert!(meshes > 0, "[{label}] expected exported meshes");
     }
-    if !any_ran {
-        eprintln!("skipping perf_export_all_models_to_glb: no local retail packages present");
-    }
+    assert!(any_ran);
 }
 
 // ---- COLOR_0 顶点色（PE 精细渲染 GLB 通道） ----

@@ -1,6 +1,6 @@
 # Native 8K build processor
 
-Contract `openscp.native-8k/2026-12-13-r11`
+Contract `openscp.native-8k/2026-12-14-r12`
 
 Saved editor projects, untouched material drafts and legacy generated
 noise/grayscale graphs with one 8192 × 8192 city run through
@@ -25,14 +25,31 @@ archive members with target `none` for generic routing. The native 8K installer
 capability >=1.0.0 and <2.0.0 binds the verified pair to `SimCity/d3d9.dll` and
 `SimCity/OpenSCP-map-runtime.ini` relative to the selected installation root.
 The shared SDK validates these bindings at publication and installation.
-Dawn can review new contract and digest pairs with capability 1.0.0. Hosts without review support need a built-in R11 pin.
+Dawn can review new contract and digest pairs with capability 1.0.0. Hosts without review support need a built-in R12 pin.
 Each archive declares one environment. At launch the runtime discovers every installed content-addressed OpenSCP package matching the 1024-square city height field contract.
 
 The x86 runtime built from `probes/runtime/native_map_runtime` has SHA-256
-`266b7278565a0f46116baecd7647e2b163034d37b8863e86c056aa0b25d46880`.
+`5b4d509a5a6cabda138db1ae47ae83453c3b6b84c1f9326825d6a7c2409ef0ae`.
 It requests 1024-square height and normal targets while retaining 512-square
 physics and control grids. Road appearance improved in the Lanzhou playtest.
 Longer gameplay evaluation is ongoing. Earlier trials below are historical.
+
+## R12 external D3D9 wrapper chaining
+
+When a valid third-party x86 D3D9 wrapper or translator (such as dgVoodoo2
+paired with ReShade/DLSS via `dxgi.dll`, or DXVK) already occupies
+`SimCity/d3d9.dll`, deploying an R12 archive atomically preserves that module
+at `SimCity/OpenSCP-d3d9-backend.dll` inside the rollback boundary and installs
+the OpenSCP proxy at `SimCity/d3d9.dll`. At launch R12 chains to
+`OpenSCP-d3d9-backend.dll` (or an explicit single-segment `[runtime] backend=`
+filename in `OpenSCP-map-runtime.ini`, with `backend=system` forcing Windows
+`System32\d3d9.dll`), resolves only named exports so foreign ordinal tables are
+never misinterpreted as Windows unnamed ordinals 16..23, supplies stdcall-safe
+fallbacks for Windows appcompat shims (`Direct3D9EnableMaximizedWindowedModeShim`),
+hooks contour pixel-shader binding across distinct `IDirect3D9` and
+`IDirect3D9Ex` (`CreateDevice` / `CreateDeviceEx`) COM vtables, rejects
+accidental recursive copies of OpenSCP `d3d9.dll`, and records `"d3d9Backend"`
+in `SimCity/OpenSCP-map-runtime.status.json`.
 
 ## R11 startup diagnostics and offline installation resilience
 

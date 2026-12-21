@@ -1,4 +1,6 @@
 <script setup lang="ts">
+const decalLibrary = defineModel<import("./workbenchDecals").DecalSelection[]>("decalLibrary", { default: () => [] });
+import ProjectDecalShelf from "./ProjectDecalShelf.vue";
 import { computed, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { command, type Tgi } from "@/api/tauri";
@@ -7,7 +9,7 @@ import DecalDictionaryGallery from "@/pages/packages/components/preview/DecalDic
 import { useEditorPackageContext } from "@/composables/useEditorPackages";
 import type { DecalSelection } from "./workbenchDecals";
 
-defineProps<{ editEnabled?: boolean }>();
+defineProps<{ editEnabled?: boolean; units?: readonly import("@/api/tauri").LotUnitDto[] }>();
 const emit = defineEmits<{ place: [selection: DecalSelection] }>();
 
 import { decalLibraryGroups, type DecalPackage } from "./decalLibraryGroups";
@@ -60,6 +62,7 @@ function atlasLabel(tgi: Tgi): string {
 
 <template>
   <div ref="scrollRoot" class="decal-library">
+    <ProjectDecalShelf :units="units" v-model="decalLibrary" :enabled="editEnabled" @place="emit('place', $event)" />
     <p v-if="loading" class="decal-library-status">
       <FSpinner size="sm" :label="t('common.loading')" />
     </p>

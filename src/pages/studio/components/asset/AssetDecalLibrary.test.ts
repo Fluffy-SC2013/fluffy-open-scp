@@ -63,9 +63,11 @@ it("updates the empty catalog message when the locale changes", async () => {
   const wrapper = mount(AssetDecalLibrary, { global: { plugins: [i18n, createPinia()] } });
   try {
     await flushPromises();
+    expect(wrapper.text()).toContain("绘制霓虹招牌");
     expect(wrapper.text()).toContain("已打开的包中没有可预览的贴花。");
     i18n.global.locale.value = "en-US";
     await nextTick();
+    expect(wrapper.text()).toContain("Draw neon sign");
     expect(wrapper.text()).toContain("The open packages contain no decals to preview.");
   } finally {
     wrapper.unmount();

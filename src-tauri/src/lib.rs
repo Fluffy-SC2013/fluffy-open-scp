@@ -198,7 +198,7 @@ pub fn run() {
             let database_path = data_root.join("openscp.db");
             migrate_legacy_database(app, &database_path)?;
             let store = sc_store::Store::open(database_path)?;
-            // 目录治理（2026-10-29）：docs/mods 自动落在安装目录下，
+            // 目录治理（2026-10-29）：模组跟随数据库目录，
             // 未配置的工作区/模组根自动指向内部目录，无需手动指定。
             internal_dirs::ensure_internal_roots(app.handle(), &store)?;
             let build_queue = std::sync::Arc::new(build_queue::BuildQueueManager::new());
@@ -322,6 +322,7 @@ pub fn run() {
             read_resource_text_range,
             read_lot_editor_session,
             effect_service::read_effect_preview,
+            effect_service::directory::read_effect_directory,
             effect_service::read_effect_detail,
             build_pe_schema,
             list_model_catalog,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import type { Region3DData } from "@/lib/region-map";
-import { createVegetation } from "./map-vegetation";
+import { createVegetation, vegetationTiles } from "./map-vegetation";
 
 const data = { size: 16, metersPerPixel: 16, originWorld: [-128, -128], waterZ: 0 } as Region3DData;
 const eco = { width: 16, height: 16, data: new Uint8ClampedArray(16 * 16 * 4).fill(255) } as ImageData;
@@ -36,6 +36,20 @@ describe("forest preview LOD", () => {
     expect(position.z).toBeGreaterThanOrEqual(-128);
     expect(position.z).toBeLessThan(128);
     expect(position.y).toBeGreaterThan(20);
+  });
+
+  it("can pause between tiles without changing the completed forest", () => {
+    const region = { ...data, metersPerPixel: 256 };
+    const group = new THREE.Group();
+    const tiles = vegetationTiles(group, region, eco, new Uint8Array(256), () => 20);
+    tiles.next();
+    expect(group.children).toHaveLength(0);
+    tiles.next();
+    expect(group.children).toHaveLength(1);
+    Array.from(tiles);
+    const full = createVegetation(region, eco, new Uint8Array(256), () => 20);
+    expect(group.children).toHaveLength(4);
+    expect(group.children.map(o => o.position)).toEqual(full.children.map(o => o.position));
   });
 
   it("does not place trees underwater or in a cleared forest field", () => {

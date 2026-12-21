@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, defineAsyncComponent } from "vue";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FSkeleton from "@/components/ui/FSkeleton.vue";
 import FSpinner from "@/components/ui/FSpinner.vue";
@@ -27,6 +27,7 @@ import EcoGamePreviewView from "./EcoGamePreview.vue";
 import AudioPreviewView from "./AudioPreview.vue";
 import VideoPreviewView from "./VideoPreview.vue";
 import FontPreviewView from "./FontPreview.vue";
+const EffectDirectory = defineAsyncComponent(() => import("./EffectDirectory.vue"));
 
 interface Props {
   preview: ResourcePreview | null;
@@ -73,6 +74,7 @@ const fontPreview = computed(() =>
 const unsupported = computed(
   () =>
     props.preview !== null &&
+    props.preview.kind !== "effectDirectory" &&
     !textPreview.value &&
     !imagePreview.value &&
     !rasterPreview.value &&
@@ -114,6 +116,11 @@ const unsupported = computed(
     <AudioPreviewView v-else-if="audioPreview" :preview="audioPreview" />
     <VideoPreviewView v-else-if="videoPreview" :preview="videoPreview" />
     <FontPreviewView v-else-if="fontPreview" :preview="fontPreview" />
+    <EffectDirectory
+      v-else-if="preview?.kind === 'effectDirectory'"
+      :key="[preview.packageId, preview.tgi.group, preview.tgi.instance].join('/')"
+      :preview="preview"
+    />
     <div v-else-if="unsupported" class="preview-empty">
       <FIcon name="FileQuestion" :size="26" aria-label="" />
       <FTypography :header="4" spacing="none">{{

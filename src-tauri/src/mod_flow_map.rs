@@ -129,6 +129,7 @@ pub(super) fn validate(
             for (key, path) in paths {
                 inputs.insert(format!("map:native8k:{key}"), file_digest(&path)?);
             }
+            inputs.insert("map:isometric".into(), digest(sc_map::isometric::CONTRACT.as_bytes()));
             inputs.insert("map:automatic-shore".into(), digest(b"water-right-degree4-v2"));
             if is_8k {
                 inputs.insert("map:native8k:release".into(), digest(sc_map::native_8k::release::CONTRACT.as_bytes()));

@@ -1,6 +1,4 @@
-//! 内部工作目录（2026-10-29 目录治理）：文档工作区与模组工作台的
-//! 文档目录沿用应用管理逻辑；mod 项目唯一权威为 D:/openscp/mods，
-//! 数据库唯一权威为 D:/openscp/openscp.db。开发构建不得另建项目数据源。
+//! Keep user data independent of the MSI installation directory.
 
 use std::fs;
 use std::io;
@@ -11,13 +9,18 @@ use tauri::{AppHandle, Manager, Runtime};
 
 pub const DOCS_DIR_NAME: &str = "docs";
 pub const MODS_DIR_NAME: &str = "mods";
-/// User-mandated authority shared by development and installed builds on Windows.
 #[cfg(windows)]
-pub const MANAGED_APP_ROOT: &str = r"D:\openscp";
-
-#[cfg(windows)]
-fn managed_mods_path() -> PathBuf {
-    PathBuf::from(MANAGED_APP_ROOT).join(MODS_DIR_NAME)
+fn windows_data_root(local: PathBuf, legacy: &Path) -> io::Result<PathBuf> {
+    // Never switch databases on a permission error. D: may be an empty card reader.
+    if !local.join("openscp.db").try_exists()? {
+        match legacy.join("openscp.db").try_exists() {
+            Ok(true) => return Ok(legacy.to_owned()),
+            Ok(false) => {}
+            Err(e) if matches!(e.raw_os_error(), Some(15 | 21)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(local)
 }
 
 fn normalize_mod_root_to(store: &Store, root: &Path) -> Result<(), sc_store::StoreError> {
@@ -59,25 +62,16 @@ fn internal_base<R: Runtime>(app: &AppHandle<R>) -> io::Result<PathBuf> {
     Ok(data_dir)
 }
 
-/// All builds use the installed database on Windows (`MANAGED_APP_ROOT`);
-/// non-Windows platforms fall back to Tauri's standard `app_data_dir()`.
 pub fn persistent_root<R: Runtime>(app: &AppHandle<R>) -> io::Result<PathBuf> {
     #[cfg(windows)]
-    {
-        let _ = app;
-        let root = PathBuf::from(MANAGED_APP_ROOT);
-        fs::create_dir_all(&root)?;
-        Ok(root)
-    }
+    let root = windows_data_root(
+        app.path().app_local_data_dir().map_err(io::Error::other)?,
+        Path::new(r"D:\openscp"),
+    )?;
     #[cfg(not(windows))]
-    {
-        let root = app
-            .path()
-            .app_data_dir()
-            .map_err(|error| io::Error::other(error.to_string()))?;
-        fs::create_dir_all(&root)?;
-        Ok(root)
-    }
+    let root = app.path().app_data_dir().map_err(io::Error::other)?;
+    fs::create_dir_all(&root)?;
+    Ok(root)
 }
 
 fn ensure_subdir<R: Runtime>(app: &AppHandle<R>, name: &str) -> io::Result<PathBuf> {
@@ -118,12 +112,6 @@ pub fn docs_dir(app: &AppHandle) -> io::Result<PathBuf> {
 
 /// 唯一模组项目目录（不随可执行文件位置或历史配置改变）。
 pub fn mods_dir(app: &AppHandle) -> io::Result<PathBuf> {
-    #[cfg(windows)]
-    let root = {
-        let _ = app;
-        managed_mods_path()
-    };
-    #[cfg(not(windows))]
     let root = persistent_root(app)?.join(MODS_DIR_NAME);
     fs::create_dir_all(&root)?;
     Ok(root)
@@ -158,10 +146,7 @@ mod tests {
 
     #[test]
     fn managed_mod_root_repairs_debug_and_legacy_configuration_without_resetting_onboarding() {
-        #[cfg(windows)]
-        let expected = managed_mods_path();
-        #[cfg(not(windows))]
-        let expected = PathBuf::from("/var/tmp/openscp/mods");
+        let expected = PathBuf::from("user-data").join(MODS_DIR_NAME);
         let expected_str = expected.to_string_lossy().into_owned();
         for wrong in [
             r"D:\rust\packages\fluffy-open-scp\target\debug\mods",
@@ -176,6 +161,24 @@ mod tests {
             normalize_mod_root_to(&store, &expected).unwrap();
             assert_eq!(store.studio_config().unwrap().mod_root, config.mod_root);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fresh_install_and_upgrade_select_the_same_root_for_database_and_mods() {
+        let base = std::env::temp_dir().join(format!("openscp-root-{}", std::process::id()));
+        let local = base.join("用户 Data");
+        let legacy = base.join("legacy");
+        let select = || windows_data_root(local.clone(), &legacy).unwrap();
+        assert_eq!(select(), local);
+        assert!(!legacy.exists());
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("openscp.db"), b"existing").unwrap();
+        assert_eq!(select().join(MODS_DIR_NAME), legacy.join("mods"));
+        fs::create_dir_all(&local).unwrap();
+        fs::write(local.join("openscp.db"), b"current").unwrap();
+        assert_eq!(select(), local);
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

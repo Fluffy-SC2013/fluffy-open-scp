@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { shallowRef, useId } from "vue";
+import FColorPicker from "@/components/ui/FColorPicker.vue";
+import { useId } from "vue";
 import { useI18n } from "vue-i18n";
 import { Switch } from "@/components/ui/switch";
 import { canPaintDecalLayer, type DecalLayerState } from "@/lib/raster-editor/decalLayers";
@@ -10,7 +11,6 @@ const props = defineProps<{
   colors: string[];
   layers: readonly DecalLayerState[];
   disabled: boolean;
-  canLetter: boolean;
   graffiti?: boolean;
 }>();
 const layer = defineModel<number>("layer", { required: true });
@@ -18,12 +18,10 @@ const strength = defineModel<number>("strength", { default: 255 });
 const emit = defineEmits<{
   settings: [value: SignSettings];
   color: [index: number, color: string];
-  lettering: [text: string];
   layerState: [index: number, state: DecalLayerState];
 }>();
 const { t } = useI18n();
 const id = useId();
-const lettering = shallowRef("");
 const effects = ["steady", "marquee"] as const;
 const axes = ["horizontal", "vertical"] as const;
 function layerName(index: number) {
@@ -78,10 +76,10 @@ type="radio" :name="`${id}-axis`" :checked="settings.axis === axis"
           <button class="layer-select" type="button" :aria-pressed="layer === index" @click="layer = index">
             {{ layerName(index) }}
           </button>
-          <input
-            type="color" :value="colors[index]" :disabled="state.locked"
-            :aria-label="t('rasterEditor.decalColor', { n: index + 1 })"
-            @input="emit('color', index, ($event.target as HTMLInputElement).value)" />
+          <FColorPicker
+            :model-value="colors[index]" :disabled="state.locked"
+            :title="t('rasterEditor.decalColor', { n: index + 1 })"
+            @update:model-value="emit('color', index, $event)" />
           <Switch
             class="h-6"
             :model-value="state.visible" :aria-label="t('rasterEditor.decalLayers.visibilityOf', { layer: layerName(index) })"
@@ -104,15 +102,6 @@ type="radio" :name="`${id}-axis`" :checked="settings.axis === axis"
       <output>{{ $n(strength / 255, { style: "percent" }) }}</output>
       <input v-model.number="strength" type="range" min="128" max="255" step="1" :disabled="disabled" />
     </label>
-    <form v-if="canLetter" class="lettering" @submit.prevent="emit('lettering', lettering.trim())">
-      <label :for="`${id}-lettering`">{{ t(graffiti ? "rasterEditor.graffiti.lettering" : "rasterEditor.sign.lettering") }}</label>
-      <textarea
-        :id="`${id}-lettering`" v-model="lettering" class="sign-control" rows="3" maxlength="240"
-        :placeholder="t('rasterEditor.sign.letteringPlaceholder')"
-        :disabled="disabled || !canPaintDecalLayer(layers[layer])"
-      />
-      <button class="sign-control" type="submit" :disabled="disabled || !canPaintDecalLayer(layers[layer]) || !lettering.trim()">{{ t("rasterEditor.sign.addLettering") }}</button>
-    </form>
   </div>
 </template>
 
@@ -164,14 +153,7 @@ type="radio" :name="`${id}-axis`" :checked="settings.axis === axis"
   font-size: var(--text-caption);
   cursor: pointer;
 }
-.palette-row input[type="color"] { width: 28px; height: 26px; border: 0; background: transparent; cursor: pointer; }
-.layer-hidden :is(.layer-select, input[type="color"]) { opacity: 0.55; }
+.layer-hidden :is(.layer-select, :deep(.color-trigger)) { opacity: 0.55; }
 .layer-help { margin: 8px 0 0; color: var(--muted-foreground); font-size: var(--text-caption); line-height: 1.45; }
 .sign-field:disabled { opacity: 0.55; }
-.lettering { display: grid; gap: var(--sign-row-gap, 8px); }
-.lettering label { font-size: var(--text-caption); font-weight: 600; }
-.lettering textarea { inline-size: 100%; resize: vertical; }
-.lettering button { justify-self: end; }
-.lettering button:enabled { cursor: pointer; }
-.lettering button:disabled { opacity: 0.55; }
 </style>

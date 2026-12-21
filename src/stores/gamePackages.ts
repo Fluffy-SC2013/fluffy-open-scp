@@ -41,6 +41,10 @@ export const useGamePackagesStore = defineStore("gamePackages", () => {
   const loadingPackage = shallowRef(false);
   const filter = shallowRef("");
   const selectedFolder = shallowRef("");
+  let folderRequest = 0;
+  let fileRequest = 0;
+  let openRequest = 0;
+  const opening = new Map<string, Promise<OpenPackageResponse>>();
   let pageRequest = 0;
   let previewRequest = 0;
   const demo = shallowRef(
@@ -67,13 +71,16 @@ export const useGamePackagesStore = defineStore("gamePackages", () => {
   const canNext = computed(() => currentPage.value < totalPages.value);
 
   async function loadFolders(path = root.value) {
+    const ticket = ++folderRequest;
     loadingFolders.value = true;
     try {
-      folders.value = await source.listGameTree(path);
+      const next = await source.listGameTree(path);
+      if (ticket === folderRequest) folders.value = next;
     } catch {
+      if (ticket !== folderRequest) return;
       toast.error(i18n.global.t("directories.invalidData"));
     } finally {
-      loadingFolders.value = false;
+      if (ticket === folderRequest) loadingFolders.value = false;
     }
   }
   /** 首次进入资源页时按持久化设置初始化目录树（已加载过则跳过）。 */
@@ -93,20 +100,23 @@ export const useGamePackagesStore = defineStore("gamePackages", () => {
   }
   async function selectFolder(path: string) {
     selectedFolder.value = path;
+    const ticket = ++fileRequest;
     loadingFiles.value = true;
     try {
-      files.value = await source.listPackageFiles(path);
+      const next = await source.listPackageFiles(path);
+      if (ticket === fileRequest) files.value = next;
     } catch {
+      if (ticket !== fileRequest) return;
       files.value = [];
       toast.error("无法读取文件夹内容");
     } finally {
-      loadingFiles.value = false;
+      if (ticket === fileRequest) loadingFiles.value = false;
     }
   }
-  async function openFile(file: PackageFile) {
-    loadingPackage.value = true;
-    try {
-      const result = await source.openPackage(file.path).catch(async (error) => {
+  function acquireFile(file: PackageFile) {
+    let pending = opening.get(file.path);
+    if (!pending) {
+      pending = source.openPackage(file.path).catch(async (error) => {
         // EcoGame auto-registration shares the 32-package pool. Only evict it
         // when the open actually hits the cap; releasing on every open would
         // invalidate a property editor that is still using those packages.
@@ -119,26 +129,24 @@ export const useGamePackagesStore = defineStore("gamePackages", () => {
         }
         await source.releasePropModelPackages().catch(() => {});
         return source.openPackage(file.path);
-      });
-      const existing = opened.value.find(
-        (item) => item.package.path === file.path,
-      );
-      if (existing) {
-        activePackageId.value = existing.package.packageId;
-        activePage.value = existing.resources;
-      } else {
-        opened.value = [...opened.value, result];
-        activePackageId.value = result.package.packageId;
-        activePage.value = result.resources;
-      }
-      typeFilter.value = null;
-      selected.value = null;
-      void loadNames(activePackageId.value, activePage.value);
+      }).finally(() => opening.delete(file.path));
+      opening.set(file.path, pending);
+    }
+    return pending;
+  }
+  async function openFile(file: PackageFile) {
+    const request = ++openRequest;
+    loadingPackage.value = true;
+    try {
+      const existing = opened.value.find((item) => item.package.path === file.path);
+      const result = existing ?? await acquireFile(file);
+      if (!opened.value.includes(result)) opened.value = [...opened.value, result];
+      if (request === openRequest) activatePackage(result);
     } catch (error) {
       console.warn("[packages] open failed:", error);
       toast.error("Package 无法解析");
     } finally {
-      loadingPackage.value = false;
+      if (request === openRequest) loadingPackage.value = false;
     }
   }
   /** TGI 搜索：更新过滤词并回到第一页（空串清除）。 */
@@ -193,14 +201,24 @@ export const useGamePackagesStore = defineStore("gamePackages", () => {
     page: ResourcePage | null,
   ): Promise<void> {
     if (!page) return;
-    const missing = page.items.filter((item) => !names.value[tgiKey(item.tgi)]);
-    if (!missing.length) return;
+    // Only retain the current page, including negative lookups.
+    const current = names.value;
+    const next: Record<string, string> = {};
+    const missing = page.items.filter((item) => {
+      const key = tgiKey(item.tgi);
+      next[key] = current[key] ?? "";
+      return !Object.hasOwn(current, key);
+    });
+    if (!missing.length) {
+      names.value = next;
+      return;
+    }
     try {
       const resolved = await source.resolveNames(
         packageId,
         missing.map((item) => item.tgi),
       );
-      const next = { ...names.value };
+      if (packageId !== activePackageId.value || page !== activePage.value) return;
       for (const entry of resolved) {
         if (entry.displayName) next[tgiKey(entry.tgi)] = entry.displayName;
       }
@@ -263,8 +281,13 @@ export const useGamePackagesStore = defineStore("gamePackages", () => {
     }
   }
   function activatePackage(item: OpenPackageResponse | undefined) {
+    pageRequest++;
+    openRequest++;
+    loadingPackage.value = false;
+    if (activePackageId.value !== item?.package.packageId) names.value = {};
     activePackageId.value = item?.package.packageId ?? null;
     activePage.value = item?.resources ?? null;
+    if (item) void loadNames(item.package.packageId, item.resources);
     typeFilter.value = null;
     selected.value = null;
     previewRequest += 1;
@@ -284,7 +307,7 @@ export const useGamePackagesStore = defineStore("gamePackages", () => {
   }
   function resourceLabel(resource: ResourceSummary) {
     return (
-      names.value[tgiKey(resource.tgi)] ??
+      names.value[tgiKey(resource.tgi)] ||
       `0x${resource.tgi.instance.toString(16).padStart(8, "0")}`
     );
   }

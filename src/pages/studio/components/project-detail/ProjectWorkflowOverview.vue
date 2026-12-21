@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBuildFeedback } from "../asset/useBuildFeedback";
 import ProjectWorkflowSteps from "./ProjectWorkflowSteps.vue";
 import { projectAuthoringSteps } from "@/lib/studio/projectAuthoringSteps";
 import { computed, toRef } from "vue";
@@ -14,6 +15,7 @@ import { projectWorkflowAdapter } from "./projectWorkflowAdapter";
 const props = defineProps<{ project: ModProjectView; kind?: string }>();
 const emit = defineEmits<{ navigate: [target: WorkflowTarget] }>();
 const { t } = useI18n();
+const { buildError } = useBuildFeedback();
 const { authoring, summary, build, loading, issues, refresh } = useProjectWorkflow(toRef(props, "project"), projectWorkflowAdapter);
 const guidance = computed(() => projectAuthoringSteps(authoring.value, props.kind));
 const task = computed(() => isProjectTask(guidance.value.kind)
@@ -52,7 +54,8 @@ const visualState = computed(() => loading.value ? "loading" : issues.value.leng
     </div>
     <div v-if="build?.error" class="workflow-error" role="alert">
       <strong>{{ t('studioWorkflow.buildError') }}</strong>
-      <pre>{{ build.error }}</pre>
+      <p>{{ buildError(build.error, build.phase) }}</p>
+      <details><summary>{{ t('buildStages.raw') }}</summary><pre>{{ build.error }}</pre></details>
     </div>
     <footer>
       <FButton :disabled="summary.disabled" @click="emit('navigate', summary.primary)">{{ t(`studioWorkflow.primary.${summary.primary}`) }}</FButton>

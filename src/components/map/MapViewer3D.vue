@@ -8,6 +8,7 @@
  * 交互：中键旋转 / 右键平移 / 滚轮缩放。左键可旋转或落笔。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { resourceCache } from "@/lib/resourceCache";
 import { useI18n } from "vue-i18n";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -15,10 +16,11 @@ import FIcon from "@/components/extensions/FIcon.vue";
 
 import type { Region3DData } from "@/lib/region-map";
 import { liveTerrain, pickHeight, patchSurface, type TerrainBrush, type Bounds } from "./live-terrain";
-import { createTerrainMaterial } from "./terrain-material";
+import FStartupLoading from "@/components/ui/FStartupLoading.vue";
+import { createTerrainMaterial, createTerrainNormals } from "./terrain-material";
 import { createTerrainSkirtGeometry } from "./terrain-skirt";
 import { roadPreviewMask } from "./map-fields";
-import { createVegetation } from "./map-vegetation";
+import { createVegetation, vegetationTiles } from "./map-vegetation";
 import { nativeTreeAssets } from "./map-native-assets";
 import { createNativeRoads, hasNativeRoadNetwork } from "./map-native-roads";
 import { createMapWater } from "./map-water";
@@ -82,6 +84,7 @@ watch(locale, () => {
 
 const wrap = ref<HTMLDivElement | null>(null);
 const ready = ref(false);
+const painted = ref(false);
 const error = ref("");
 
 let renderer: THREE.WebGLRenderer | null = null;
@@ -97,6 +100,12 @@ let setResource: ((kind: string | null, opacity: number, edited?: Region3DData) 
 let updateWindArrows: ReturnType<typeof createWindArrows>["update"] | null = null;
 const scalarLayer = () => props.activeResource === "wind" ? null : props.activeResource ?? null;
 let buildGeneration = 0;
+// Height changes rebuild the scene but leave the other PNGs unchanged.
+// Never retain edited height buffers or GPU objects in the decoded image cache.
+const textures = resourceCache<ImageData>(64 * 1024 * 1024, 96, image => image.data.byteLength);
+function decodeTexture(png: string) {
+  return textures.get(png, () => decodePng(png));
+}
 let drawing = false;
 let resumeBuild: (()=>void) | undefined;
 let raf = 0;
@@ -208,6 +217,7 @@ function makeTerrainEngine(
   raw: Uint16Array,
   groundPx: ImageData,
   detailPixels: Partial<Record<"dirt" | "grass" | "cliff" | "sand", ImageData>>,
+  progressive: boolean,
   cameraRef: () => THREE.PerspectiveCamera | null,
   needsRender: () => void,
 ) {
@@ -295,8 +305,7 @@ function makeTerrainEngine(
       new THREE.Vector3(wx0 + CHUNK / 2, 0, wy0 + CHUNK / 2),
       CHUNK * 0.75 + 2048,
     );
-    const mat =
-      (chunk.mesh?.material as THREE.Material) ?? terrainMaterial;
+    const mat = terrainMaterial ?? preview!;
     if (chunk.mesh) {
       chunk.mesh.geometry.dispose();
       chunk.mesh.geometry = geo;
@@ -324,7 +333,19 @@ function makeTerrainEngine(
 
   const chunks: Chunk[] = [];
   const group = new THREE.Group();
-  const terrainMaterial = createTerrainMaterial(data, raw, groundPx.data, detailPixels);
+  // Keep the same geometry when switching to the full-resolution shader.
+  const prepared = progressive ? createTerrainNormals(data, raw) : undefined;
+  const preview = progressive ? new THREE.MeshLambertMaterial({ color: data.desert ? 0xc8aa79 : 0x799563 }) : null;
+  const fullMaterial = () => createTerrainMaterial(data, raw, groundPx.data, detailPixels, prepared);
+  let terrainMaterial = preview ? null : fullMaterial();
+  function finishSurface() {
+    if (!terrainMaterial) {
+      terrainMaterial = fullMaterial();
+      for (const ch of chunks) if (ch.mesh) ch.mesh.material = terrainMaterial;
+      preview?.dispose();
+    }
+    return terrainMaterial;
+  }
   const skirtMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
   for (let cy = 0; cy < N; cy++) {
     for (let cx = 0; cx < N; cx++) {
@@ -350,20 +371,29 @@ function makeTerrainEngine(
     return 2;
   }
 
-  function updateLods(): void {
+  function updateLods(target: THREE.Vector3): void {
     lodQueue.length = 0;
     for (const ch of chunks) {
       const want = desiredLod(ch);
       if (want !== ch.lod) lodQueue.push(ch);
     }
+    const focusX = (target.x - ORGX) / CHUNK - 0.5;
+    const focusY = (-target.z - ORGY) / CHUNK - 0.5;
+    const distance = (ch: Chunk) => (ch.cx - focusX) ** 2 + (ch.cy - focusY) ** 2;
+    lodQueue.sort((a, b) => distance(b) - distance(a));
   }
 
   /** 每帧限量处理重建队列（防卡顿尖峰）。 */
-  function processQueue(budget: number): boolean {
+  function processQueue(budget: number, ms = 6): boolean {
     if (!lodQueue.length) return false;
+    const deadline = performance.now() + ms;
     let n = 0;
-    while (lodQueue.length && n < budget) {
-      const ch = lodQueue.shift()!;
+    while (lodQueue.length && n < budget && (!n || performance.now() < deadline)) {
+      const ch = lodQueue.pop()!;
+      if (!terrainMaterial && prepared) {
+        const edge = (i: number) => Math.floor(i * S / N);
+        prepared.updateNormals(edge(ch.cx), edge(ch.cy), edge(ch.cx + 1) - 1, edge(ch.cy + 1) - 1);
+      }
       buildChunk(ch, desiredLod(ch));
       n++;
     }
@@ -371,20 +401,8 @@ function makeTerrainEngine(
     return true;
   }
 
-  function dispose(): void {
-    for (const ch of chunks) {
-      ch.mesh?.geometry.dispose();
-      ch.skirt?.geometry.dispose();
-    }
-    terrainMaterial.dispose();
-    skirtMaterial.dispose();
-    group.clear();
-    chunks.length = 0;
-    idxCache.clear();
-  }
-
   function patch(rect: Bounds) {
-    terrainMaterial.refreshNormals(...rect);
+    terrainMaterial?.refreshNormals(...rect);
     const bounds: Bounds = [
       ORGX + (rect[0] - 2) * dataMpp,
       ORGY + (rect[1] - 2) * dataMpp,
@@ -403,7 +421,7 @@ function makeTerrainEngine(
     }
     needsRender();
   }
-  return { group, updateLods, processQueue, dispose, heightWorld, patch, setResource: terrainMaterial.setResource };
+  return { group, updateLods, processQueue, finishSurface, heightWorld, patch };
 }
 
 async function build(data: Region3DData, preserveView = false) {
@@ -415,27 +433,45 @@ async function build(data: Region3DData, preserveView = false) {
   const container = wrap.value;
   if (!container) return;
   if (!renderer) ready.value = false;
+  const progressive = !ready.value && data.size * data.metersPerPixel >= 8192;
 
   // ── 数据解码 ──
   let heightPx: ImageData;
   let groundPx: ImageData;
   let foamPixels: ImageData | undefined;
-  let treePixels: ImageData[];
+  const treePixels: ImageData[] = [];
   const roadPixels: Record<string, ImageData> = {};
   const detailPixels: Partial<Record<"dirt" | "grass" | "cliff" | "sand", ImageData>> = {};
+  async function decodeLayers() {
+    const jobs: (() => Promise<void>)[] = [];
+    for (const slot of ["dirt", "grass", "cliff", "sand"] as const) {
+      const png = data.terrainTextures?.[slot];
+      if (png) jobs.push(async () => { detailPixels[slot] = await decodeTexture(png); });
+    }
+    const foam = data.waterFoamPngBase64;
+    if (foam) jobs.push(async () => { foamPixels = await decodeTexture(foam); });
+    data.forestModels?.forEach((model, index) => {
+      jobs.push(async () => { treePixels[index] = await decodeTexture(model.diffusePngBase64); });
+    });
+    for (const [id, png] of Object.entries(data.roadAssets?.textures ?? {})) {
+      jobs.push(async () => { roadPixels[id] = await decodeTexture(png); });
+    }
+    for (const [id, model] of Object.entries(data.roadAssets?.models ?? {})) {
+      jobs.push(async () => { roadPixels[`model:${id}`] = await decodeTexture(model.diffusePngBase64); });
+    }
+    let cursor = 0;
+    async function decodeNext() {
+      while (generation === buildGeneration && cursor < jobs.length) await jobs[cursor++]();
+    }
+    await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, decodeNext));
+  }
   try {
     [heightPx, groundPx] = await Promise.all([
       decodePng(props.editedHeight ?? data.heightPngBase64),
-      decodePng(data.groundPngBase64),
+      decodeTexture(data.groundPngBase64),
     ]);
-    await Promise.all((["dirt", "grass", "cliff", "sand"] as const).map(async (slot) => {
-      const png = data.terrainTextures?.[slot];
-      if (png) detailPixels[slot] = await decodePng(png);
-    }));
-    if (data.waterFoamPngBase64) foamPixels = await decodePng(data.waterFoamPngBase64);
-    treePixels = await Promise.all((data.forestModels ?? []).map(model => decodePng(model.diffusePngBase64)));
-    await Promise.all(Object.entries(data.roadAssets?.textures ?? {}).map(async ([id,png]) => {roadPixels[id]=await decodePng(png);}));
-    await Promise.all(Object.entries(data.roadAssets?.models ?? {}).map(async ([id,model]) => {roadPixels[`model:${id}`]=await decodePng(model.diffusePngBase64);}));
+    if (generation !== buildGeneration) return;
+    if (!progressive) await decodeLayers();
   } catch (e) {
     if (generation !== buildGeneration) return;
     error.value = String(e);
@@ -709,12 +745,44 @@ async function build(data: Region3DData, preserveView = false) {
     raw,
     groundPx,
     detailPixels,
+    progressive,
     () => camera,
     () => {
       needsRenderFlag = true;
     },
   );
   root.add(terrain.group);
+  terrain.updateLods(controls.target);
+  if (progressive) {
+    el.inert = true;
+    onResize();
+    const draw = renderer.render.bind(renderer, scene, camera);
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const paintTiles = async () => {
+      while (generation === buildGeneration && terrain.processQueue(32)) {
+        draw();
+        painted.value = true;
+        await frame();
+      }
+    };
+    try {
+      await Promise.all([paintTiles(), decodeLayers()]);
+      if (generation !== buildGeneration) return;
+      terrain.finishSurface();
+      draw();
+      await frame();
+      if (generation !== buildGeneration) return;
+    } catch (e) {
+      if (generation !== buildGeneration) return;
+      buildGeneration++;
+      disposeScene();
+      error.value = String(e);
+      return;
+    }
+    el.inert = false;
+  } else {
+    terrain.processQueue(256, Infinity);
+  }
   if (props.editorRoutes) {
     const routes = createEditorRoutes(data, props.editorRoutes, roadPixels, terrain.heightWorld);
     routes.visible = props.showRoads !== false;
@@ -788,16 +856,13 @@ async function build(data: Region3DData, preserveView = false) {
     }
     if (wasVisible || ring.visible) needsRenderFlag = true;
   }
-  setResource = terrain.setResource;
+  setResource = terrain.finishSurface().setResource;
   setResource(scalarLayer(), props.resourceOpacity ?? 0.75, props.resourceData);
   const wind = createWindArrows(Math.max(data.plots.length, data.windArrows?.length ?? 0), terrain.heightWorld, data.waterZ);
   root.add(wind.layer);
   updateWindArrows = wind.update;
   wind.update((props.resourceData ?? data).windArrows, props.activeResource === "wind");
   const roadMask = roadPreviewMask(groundPx.data, S);
-
-  terrain.updateLods();
-  terrain.processQueue(256); // 首帧一次成型（全图 LOD2 ≈ 1.3 万顶点）
 
   // ── 水面 ──
   const water = createMapWater(data, heightPx, foamPixels);
@@ -829,8 +894,11 @@ async function build(data: Region3DData, preserveView = false) {
   roads.visible = props.showRoads !== false;
   roadGroup = roads;
   root.add(roads);
-  vegetationGroup = createVegetation(data, groundPx, roadMask, terrain.heightWorld,
-    nativeTreeAssets(data.forestModels ?? [], treePixels, renderer));
+  const trees = nativeTreeAssets(data.forestModels ?? [], treePixels, renderer);
+  vegetationGroup = progressive ? new THREE.Group()
+    : createVegetation(data, groundPx, roadMask, terrain.heightWorld, trees);
+  let forest = progressive ? vegetationTiles(vegetationGroup, data, groundPx, roadMask, terrain.heightWorld, trees) : null;
+  let lastForestDraw = 0;
   vegetationGroup.visible = props.showVegetation !== false && !scalarLayer();
   root.add(vegetationGroup);
 
@@ -965,9 +1033,8 @@ async function build(data: Region3DData, preserveView = false) {
   // ── 按需渲染：相机动/重建队列动才进 GPU；LOD 升级限量 6 块/帧 ──
   controls.addEventListener("change", () => {
     needsRenderFlag = true;
-    terrain.updateLods();
+    if (controls) terrain.updateLods(controls.target);
   });
-  let lastLodTs = 0;
   let lastWaterTs = 0;
   let lastBrushRadius = 0;
   const loop = () => {
@@ -1001,9 +1068,20 @@ async function build(data: Region3DData, preserveView = false) {
       water.update(now / 1000);
       needsRenderFlag = true;
     }
-    if (now - lastLodTs > 120) {
-      lastLodTs = now;
-      terrain.processQueue(6);
+    const rebuilding = terrain.processQueue(6);
+    if (forest && vegetationGroup?.visible && !rebuilding && !drawing && !document.hidden) {
+      const deadline = performance.now() + (moved ? 2 : 6);
+      do {
+        if (forest.next().done) {
+          forest = null;
+          break;
+        }
+      } while (performance.now() < deadline);
+      // Avoid a full redraw per batch on dense, otherwise static maps.
+      if (!forest || now - lastForestDraw >= 100) {
+        needsRenderFlag = true;
+        lastForestDraw = now;
+      }
     }
     if (moved || needsRenderFlag) {
       needsRenderFlag = false;
@@ -1013,6 +1091,7 @@ async function build(data: Region3DData, preserveView = false) {
   };
   onResize();
   loop();
+  painted.value = true;
   ready.value = true;
 }
 
@@ -1024,10 +1103,12 @@ function onResize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   if (controls) controls.update();
+  if (renderer.domElement.inert && painted.value && scene) renderer.render(scene, camera);
   needsRenderFlag = true; // 首帧/尺寸变化后必须有一次重绘，否则黑屏到下次交互
 }
 
 function disposeScene() {
+  painted.value = false;
   drawing=false;
   resumeBuild?.();
   resumeBuild=undefined;
@@ -1077,6 +1158,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   buildGeneration++;
+  textures.clear();
   observer?.disconnect();
   disposeScene();
   scene = null;
@@ -1085,6 +1167,7 @@ onBeforeUnmount(() => {
 watch(
   () => [props.data, props.editedHeight] as const,
   ([d], [previous]) => {
+    if (d !== previous) textures.clear();
     if (d) void build(d, props.preserveView || d === previous);
     else { buildGeneration++; ready.value = false; disposeScene(); }
   },
@@ -1120,6 +1203,7 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
 
 <template>
   <div ref="wrap" class="viewer3d" :class="{ 'terrain-editing': terrainEditing }">
+    <FStartupLoading v-if="data && !painted && !error" :label="t('mapEditor.previewBusy')" />
     <div v-if="!data && !error" class="ph"></div>
     <div v-if="error" class="err">{{ error }}</div>
     <div v-if="ready" class="scene-toolbar" role="toolbar" :aria-label="t('studio.map.sceneTools')">

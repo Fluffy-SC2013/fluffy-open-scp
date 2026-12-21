@@ -902,6 +902,12 @@ async function tauriPreview(
   packageId: number,
   resource: ResourceSummary,
 ): Promise<ResourcePreview> {
+  if (resource.tgi.typeId === 0xea5118b0) {
+    return {
+      kind: "effectDirectory", packageId, tgi: resource.tgi,
+      offset: 0, totalLength: resource.decompressedSize, bytes: [],
+    };
+  }
   if (
     resource.tgi.typeId === AUDIO_TYPE_ID ||
     resource.tgi.typeId === WWISE_BANK_TYPE_ID ||

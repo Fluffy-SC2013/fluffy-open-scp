@@ -55,18 +55,6 @@ npm run dev     # 开发运行
 
 提交前请确保：`vue-tsc`、`vitest`、`cargo check`、`cargo test` 全部通过。
 
-#### Linux 构建依赖（Ubuntu 22.04+ / Debian 12+）
-
-```bash
-sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-pnpm install && pnpm tauri build --bundles deb,appimage
-```
-
-在 Linux/macOS 上运行 `cargo test` 前请先设置 `TMP`（Windows 默认已设置），部分测试夹具会写入该目录：`export TMP="$PWD/tmp/tests" && mkdir -p "$TMP"`。
-
-音视频预览依赖系统 `PATH` 中的 `ffmpeg` 与 `vgmstream-cli`（AppImage 下同样优先建议安装发行版版本）；游戏本体仍需通过 Proton/Wine 安装，在 **设置 → 游戏目录** 中手动指向 `SimCityData` 即可。
-
 ### 探针（probes）约定
 
 - 对游戏数据的逆向/验证结论请写成 `crates/sc-properties/examples/*.rs` 探针，
@@ -81,8 +69,7 @@ pnpm install && pnpm tauri build --bundles deb,appimage
 
 - Rust：跟随现有代码风格，`cargo fmt` 不作强制但命名/模块组织保持一致。
 - Vue/TS：`<script setup>` + Composition API；下拉一律 `FDropdown`，
-  所有开关类设置一律用共享 `Switch`（`@/components/ui/switch`），复选框只保留给
-  多选/半选场景；统计图用 lieflat-charts 手写方案，禁止原生 `<select>` 与 echarts。
+  开关用 `FCheckbox`，统计图用 lieflat-charts 手写方案，禁止原生 `<select>` 与 echarts。
 - 新 UI 文案必须同时补充 `src/locales/index.ts` 的 zh-CN 与 en-US 两份键。
 
 ### 数据与安全边界
@@ -142,18 +129,6 @@ npm run dev     # dev server
 
 Before committing: `vue-tsc`, `vitest`, `cargo check`, and `cargo test` must all pass.
 
-#### Linux Build Dependencies (Ubuntu 22.04+ / Debian 12+)
-
-```bash
-sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-pnpm install && pnpm tauri build --bundles deb,appimage
-```
-
-Before running `cargo test` on Linux or macOS, set `TMP` (Windows sets it by default), because some test fixtures write there: `export TMP="$PWD/tmp/tests" && mkdir -p "$TMP"`.
-
-Audio/video previews resolve `ffmpeg` and `vgmstream-cli` from `PATH` (recommended for AppImage builds as well). OpenSCP browses and edits `.package` files natively on Linux; point **Settings → Game Directory** at your Proton/Wine `SimCityData` folder.
-
 ### Probe Convention
 
 - Reverse-engineering/verification findings for game data go into
@@ -172,9 +147,8 @@ Audio/video previews resolve `ffmpeg` and `vgmstream-cli` from `PATH` (recommend
 
 - Rust: follow the existing style; keep naming and module layout consistent.
 - Vue/TS: `<script setup>` + Composition API; always use `FDropdown` for dropdowns,
-  the shared `Switch` (`@/components/ui/switch`) for every on/off setting
-  (checkboxes only for multi-select or indeterminate selection), hand-rolled
-  lieflat-charts for charts; no native `<select>`, no echarts.
+  `FCheckbox` for toggles, hand-rolled lieflat-charts for charts; no native
+  `<select>`, no echarts.
 - New UI strings must be added to both zh-CN and en-US in `src/locales/index.ts`.
 
 ### Data & Safety Boundaries

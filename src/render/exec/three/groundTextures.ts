@@ -15,6 +15,7 @@ type GroundTextures = {
 
 /** 会话级缓存：compose 输入在编辑操作中不变，命中 = 零合成零解码。 */
 const groundTextureCache = new Map<string, ThreeNamespace.Texture>();
+const pendingTextures = new Map<string, Promise<ThreeNamespace.Texture | null>>();
 const groundComposeCache = new Map<string, GroundTextures>();
 const GROUND_CACHE_CAP = 2;
 const pendingCompositions = new Map<string, Promise<GroundTextures | null>>();
@@ -40,6 +41,7 @@ function putGroundCache(key: string, texture: GroundTextures): void {
 /** 会话销毁/更换时清缓存（dispose 全部贴图）。 */
 export function releaseGroundTextureCache(): void {
   cacheGeneration += 1;
+  pendingTextures.clear();
   pendingCompositions.clear();
   for (const texture of groundComposeCache.values()) disposeGround(texture);
   groundComposeCache.clear();
@@ -50,13 +52,34 @@ export function releaseGroundTextureCache(): void {
 function loadGroundTexture(
   THREE: typeof ThreeNamespace,
   url: string,
-): Promise<ThreeNamespace.Texture> {
+): Promise<ThreeNamespace.Texture | null> {
   const cached = groundTextureCache.get(url);
-  if (cached) return Promise.resolve(cached);
-  return new THREE.TextureLoader().loadAsync(url).then((texture) => {
+  if (cached) {
+    groundTextureCache.delete(url);
+    groundTextureCache.set(url, cached);
+    return Promise.resolve(cached);
+  }
+  const loading = pendingTextures.get(url);
+  if (loading) return loading;
+  const generation = cacheGeneration;
+  const request = new THREE.TextureLoader().loadAsync(url).then((texture) => {
+    if (generation !== cacheGeneration) {
+      texture.dispose();
+      return null;
+    }
     groundTextureCache.set(url, texture);
+    // One scene can use both a mask and a flat albedo fallback.
+    if (groundTextureCache.size > GROUND_CACHE_CAP * 2) {
+      const oldest = groundTextureCache.keys().next().value!;
+      groundTextureCache.get(oldest)?.dispose();
+      groundTextureCache.delete(oldest);
+    }
     return texture;
+  }).finally(() => {
+    if (pendingTextures.get(url) === request) pendingTextures.delete(url);
   });
+  pendingTextures.set(url, request);
+  return request;
 }
 
 /** 与旧 groundComposeKey 完全同口径（任何输入变化都必须 miss）。 */
@@ -147,7 +170,7 @@ export async function applyGroundTextures(options: {
   const flatPng = refined ? maskPng : (albedoPng ?? maskPng);
   if (!flatPng) return;
   const texture = await loadGroundTexture(THREE, flatPng);
-  if (isStale()) return;
+  if (!texture || isStale()) return;
   texture.colorSpace = THREE.SRGBColorSpace;
   // 原始栅格行序：不翻 V，否则遮罩南北镜像。
   texture.flipY = false;
@@ -158,7 +181,7 @@ export async function applyGroundTextures(options: {
       refined && albedoPng
         ? await loadGroundTexture(THREE, albedoPng)
         : texture;
-    if (isStale()) return;
+    if (!fallback || isStale()) return;
     fallback.colorSpace = THREE.SRGBColorSpace;
     fallback.flipY = false;
     const material = fill.material as ThreeNamespace.MeshBasicMaterial;

@@ -11,13 +11,12 @@ Record a reproducible failed approach with `ctx deadend`; do not save routine ch
 Use `ctx import` to preview existing agent memories, and `ctx import --apply` to store candidates.
 <!-- fluffy-context:end -->
 
-## 工作分支（用户约定，2026-12-06）
+## 工作分支（用户约定，2026-12-19）
 
-每次开始工作先核对 `git branch --show-current`，按任务切到正确分支后再修改：
-- 应用、编辑器、构建与渲染等默认主开发任务：`dev/rendering-optimisation`。
-- SDK 开发与发布：`dev/native-sdk`，不在此分支开发应用界面。
-- 网站维护：`dev/website`，不承载 SDK 或桌面应用任务。
-不要用当前碰巧检出的分支代替任务所属分支。有未提交改动时保留改动，使用基于正确分支的隔离工作树；不覆盖其他任务。
+每次工作先核对 `git branch --show-current`。
+- `dev/rendering-optimisation`（rendering）就是本项目的 dev 分支。除 SDK 外，所有开发（含网站、应用、编辑器、构建、渲染、文档和测试）只在此分支进行。
+- 仅 SDK 开发与发布使用 `dev/native-sdk`。
+- 不自动新建分支或隔离工作树。保留已有未提交改动，只提交本次任务涉及的改动，不覆盖其他任务。
 
 ## 测试与草稿的唯一路径（user directive, 2026-12-02，死命令）
 
@@ -113,13 +112,10 @@ no hidden module state, side effects isolated at the edges. Frozen zones
 (e.g. `src/pages/packages/components/property-editor`, see its `FROZEN.md`)
 must not be modified in place; rework happens in a new parallel directory.
 
-## Runtime capture (user directive, 2026-12-09)
+## 禁止侵入式运行时探测（用户长期约定，2026-12-19）
 
-Never use Frida to attach to or instrument SimCity, including retail builds.
-Runtime capture remains available. Prefer external read-only process memory
-reads (ReadProcessMemory), bounded snapshots, agent sampling and existing
-native logs. Resolve process-specific addresses again after each restart.
-See probes/runtime/traffic_tick_watch.md and probes/runtime/map_runtime_snapshot.py.
+所有 SimCity 版本（正版、破解版、隔离副本）均禁止侵入式运行时探测。不得使用 Frida、附加调试器、注入 DLL、增加探测 Hook、在游戏内启动采样或回执线程、暂停游戏线程或改写进程内存来收集证据。不得借现有运行库、D3D9 代理或 SDK 接入探针，也不得要求用户代跑此类验证。
+默认只分析已有日志、回执、离线文件和源码，或使用独立模拟进程。不得自行启动游戏或改动现用运行库。旧任务的运行时验收要求与此冲突时，记录未验证项，不实施侵入式探测。
 
 ## Game-verification rules (user directive, 2026-10-31)
 In-game verification of built assets must NEVER overwrite an existing

@@ -1,16 +1,18 @@
 <script setup lang="ts">
+import { rgbaToBase64 } from "@/lib/raster-editor/encoders";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { isTauri } from "@/api";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FSheet from "@/components/ui/FSheet.vue";
 import FStartupLoading from "@/components/ui/FStartupLoading.vue";
+import LotDrawingShelf from "./LotDrawingShelf.vue";
 import RasterEditor from "@/components/raster/RasterEditor.vue";
 import RasterLotPreview from "@/components/raster/RasterLotPreview.vue";
 import {
   authoredAlbedoDataUrl,
   authoredFromSchema,
-  maskPngDataUrl,
+  maskPngDataUrl, renderedMask,
   schemaFromAuthored,
   type AuthoredLot,
 } from "@/lib/lot-ground/authored";
@@ -60,6 +62,7 @@ const preview = computed(() => {
   return {
     lot: current,
     png: maskPngDataUrl(lot),
+    raw: rgbaToBase64(renderedMask(lot)),
     albedo: authoredAlbedoDataUrl(lot),
     material: schemaFromAuthored(current).lot,
   };
@@ -67,7 +70,9 @@ const preview = computed(() => {
 const canApply = computed(() => props.editEnabled && props.editMode === "draft");
 const cardSize = computed(() => preview.value?.lot.meta.size);
 
-function openSheet(lot: AuthoredLot | null) {
+const fromShelf=ref(false);
+function openSheet(lot: AuthoredLot | null, copy=false) {
+  fromShelf.value=copy;
   if (sheetOpen.value) return;
   drawingSource.value = lot;
   initialSchema.value = undefined;
@@ -113,11 +118,11 @@ function editAuthored() {
 /** 关闭或点"完成绘制"：有改动就保存；保存失败则保持 sheet 打开，避免丢稿。 */
 async function finish(schema?: RasterSchema) {
   if (saving.value) return;
-  const value = editorDirty.value || (schema && !initialSchema.value)
+  const value = editorDirty.value || (schema && (!initialSchema.value || fromShelf.value))
     ? schema ?? editor.value?.snapshot()
     : null;
   if (value?.image) {
-    if (!drawingSource.value && authored.value &&
+    if ((!drawingSource.value || fromShelf.value) && authored.value &&
         !window.confirm(t("rasterEditor.ground.workbench.replaceConfirm"))) {
       if (!schema) sheetOpen.value = false;
       return;
@@ -181,7 +186,7 @@ function onStageKey(event: KeyboardEvent, action: () => void) {
           <RasterLotPreview
             v-if="!sheetOpen"
             class="authored-preview"
-            :raw="preview.lot.mask"
+            :raw="preview.raw"
             :png="preview.png"
             :width="preview.lot.meta.width"
             :height="preview.lot.meta.height"
@@ -225,6 +230,7 @@ function onStageKey(event: KeyboardEvent, action: () => void) {
       </div>
     </div>
 
+    <LotDrawingShelf :project="project" :current="authored" :disabled="!canApply || saving" @open="openSheet($event,true)" />
     <FSheet
       :open="sheetOpen"
       :label="t('rasterEditor.ground.workbench.sheetTitle')"

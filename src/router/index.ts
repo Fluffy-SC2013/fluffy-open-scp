@@ -17,6 +17,7 @@ const router = createRouter({
       component: DefaultLayout,
       children: [
         ...appRoutes.map(toRouteRecord),
+        { path: "studio/ui", redirect: { name: "studio" } },
         {
           path: "external/:key",
           name: "external-frame",

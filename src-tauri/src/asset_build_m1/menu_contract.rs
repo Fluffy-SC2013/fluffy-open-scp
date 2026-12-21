@@ -118,7 +118,7 @@ fn has_resource(resources: &Resources, type_id: u32, instance: u32) -> bool {
 
 /// locale 行查询：`Ok(None)` = 表不在包内（基础游戏全局表，跳过内容校验）；
 /// `Ok(Some(text))` = 行存在；`Err` = 表在包内但格式坏/行缺失/为空。
-fn locale_row(resources: &Resources, table_id: u32, row: u32) -> Result<Option<String>, String> {
+pub(super) fn locale_row(resources: &Resources, table_id: u32, row: u32) -> Result<Option<String>, String> {
     let Some(bytes) = resources.get(&ResourceId {
         type_id: LOCALE_TYPE,
         group: LOCALE_GROUP,

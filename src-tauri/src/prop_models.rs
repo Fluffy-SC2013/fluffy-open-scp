@@ -1153,6 +1153,75 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
+    #[test]
+    #[ignore = "requires ORACLE_PACKAGE and ORACLE_DATA with stock game and EcoGame packages"]
+    fn oracle_package_props_resolve_in_game_data() {
+        use sc_properties::lot_unit::{PROP_BINS, PROP_ID_BASE, PROP_TRANSFORM_BASE};
+        let manager = PackageManager::new();
+        let data = PathBuf::from(std::env::var_os("ORACLE_DATA").unwrap());
+        for name in ["SimCity_Game.package", "SimCity_Graphics.package"] {
+            manager
+                .insert(Package::open(data.join(name)).unwrap())
+                .unwrap();
+        }
+        let package = Package::open(std::env::var_os("ORACLE_PACKAGE").unwrap()).unwrap();
+        let mut ids = std::collections::BTreeSet::new();
+        let mut slots = std::collections::BTreeMap::new();
+        for entry in package
+            .entries()
+            .iter()
+            .filter(|e| e.id.type_id == PROPERTY_RESOURCE_TYPE && e.id.group == 0x40E1C000)
+        {
+            let file = PropertyFile::parse(&package.read(entry).unwrap()).unwrap();
+            // Parking uses a prototype array shared by all slots. The editor
+            // cycles prototypes for previews; only transforms count placements.
+            for bin in 0..PROP_BINS as u32 {
+                for key in values_of(&file, PROP_ID_BASE + bin) {
+                    let Value::Key(k) = key else {
+                        panic!("invalid prop key")
+                    };
+                    ids.insert(k.instance);
+                }
+                let count = values_of(&file, PROP_TRANSFORM_BASE + bin).len();
+                if count > 0 {
+                    assert!(slots.insert(bin, count).is_none());
+                }
+            }
+        }
+        assert_eq!(
+            slots,
+            std::collections::BTreeMap::from([(0, 13), (1, 2), (9, 8)])
+        );
+        let expected = [
+            (0x14984C6B, 0xC2FBD178_u32),
+            (0x0AB4DFE1, 0x315F77E8),
+            (0x0AB4DFE2, 0xCA265D8B),
+            (0x2F207D6B, 0x7210C215),
+            (0x0AB4DFE3, 0x821ADA65),
+        ];
+        assert_eq!(ids.len(), expected.len());
+        let resolved = resolve_all(&manager, &ids.into_iter().collect::<Vec<_>>()).unwrap();
+        for (id, instance) in expected {
+            let prop = resolved
+                .iter()
+                .find(|p| p.resource_id == id)
+                .unwrap_or_else(|| panic!("unresolved {id:08X}"));
+            println!(
+                "{id:08X} {} {:?}",
+                prop.source,
+                prop.models
+                    .iter()
+                    .map(|m| format!("{:08X}", m.instance))
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                prop.models
+                    .iter()
+                    .any(|m| m.instance == instance && m.group == 0 && m.type_id == RW4_MODEL_TYPE)
+            );
+        }
+    }
+
     /// 手动集成测试（需本机游戏包 + EcoGame 目录）：
     /// cargo test -p fluffy-open-scp --release prop_models -- --ignored
     #[test]

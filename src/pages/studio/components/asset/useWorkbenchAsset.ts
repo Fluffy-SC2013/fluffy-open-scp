@@ -1,4 +1,6 @@
-import { computed, nextTick, reactive, ref, shallowRef, watch } from "vue";
+import { lotProps, turnProp, type LayoutSettings } from "./propLayout";
+import { validAnnexes, type Annex } from "./annex";
+import { computed, nextTick, onScopeDispose, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import type { LotModelPayload, LotUnitDto, PropUnit, Tgi } from "@/api/tauri";
 import { tauriApi } from "@/api";
 import { command } from "@/api/tauri";
@@ -65,7 +67,9 @@ import { loadAuthoredLot } from "./authoredLotStore";
 import type { BlendSceneDocument } from "./blendSceneTypes";
 import { performancePreset, performancePlacements, writePerformanceBindings, restorePerformanceBindings } from "./performanceBindings";
 import { writeSceneLightControls, restoreSceneLightControls } from "./blendSceneProjection";
+import { surfaceOrigin, type DecalSurface } from "@/lib/decalSurface";
 import { createPlacedDecal, restoreDecalSources, useWorkbenchDecals, writeDecalSources, type DecalSelection } from "./workbenchDecals";
+import { readLod } from "./lodPreview";
 import { workbenchContentKey } from "./workbenchContent";
 import { draftPropResourceIds, emptyDraftPropModels, loadDraftPropModels, loadPlacedPropModel } from "./workbenchPropModels";
 import {
@@ -88,11 +92,19 @@ import {
 
 export type WorkbenchSourceKind = "none" | "glb" | "lotm" | "native";
 
-/** editor.workbench 扩展块：会话恢复所需的来源信息。 */
+function validLodPath(path: unknown): path is string {
+  return typeof path === "string" && /\.lotm$/i.test(path) &&
+    !path.includes(":") && path.split(/[\\/]/).every(part => part && part !== "." && part !== "..");
+}
+
 interface WorkbenchSourceBlock {
+  nearbyDraft?: Annex[];
+  decalLibrary?: DecalSelection[];
   source: WorkbenchSourceKind;
   modelRemoved?: boolean;
   assetPath?: string;
+  /** LOD2 through LOD4, in order. LOD1 stays in assetPath. */
+  lodModels?: string[];
   packagePath?: string;
   tgi?: Tgi;
   lotSize?: [number, number] | null;
@@ -121,6 +133,8 @@ interface WorkbenchSourceBlock {
     colorsAuthored: boolean[];
     borderColors: [number, number, number][];
     borderWidths: number[];
+    colorHeights?: number[];
+    borderHeights?: number[];
     borderPatternIndices: number[];
     baseTile: number;
     tilePeriod: [number, number] | null;
@@ -276,6 +290,52 @@ export function useWorkbenchAsset(
   /** True when the last draft came from the native Blender adapter. */
   const nativeBlender = ref(false);
   const nativeLotmPath = ref("");
+  const decalLibrary = ref<DecalSelection[]>([]);
+  const nearbyDraft = ref<Annex[]>([]);
+  const hasDependents = computed(() => !!(lodModels.value.length || nearbyDraft.value.length));
+
+  async function saveDecalLibrary(rows: DecalSelection[]) {
+    if (draftLoading.value || restoring.value) throw new Error("Scene unavailable");
+    const epoch = loadEpoch;
+    const previous = decalLibrary.value;
+    decalLibrary.value = rows;
+    try {
+      if (!await saveDocument() || epoch !== loadEpoch) throw new Error("Scene changed");
+    } catch (error) {
+      if (epoch === loadEpoch) decalLibrary.value = previous;
+      throw error;
+    }
+  }
+
+  async function saveNearby(rows: Annex[]) {
+    if (sourceKind.value !== "lotm" || !draftPayload.value || draftLoading.value ||
+        restoring.value || !validAnnexes(rows, validLodPath)) throw new Error("Invalid annex draft");
+    const epoch = loadEpoch;
+    const previous = nearbyDraft.value;
+    nearbyDraft.value = rows;
+    try {
+      if (!await saveDocument()) throw new Error("save");
+    } catch (error) {
+      if (epoch === loadEpoch) nearbyDraft.value = previous;
+      throw error;
+    }
+  }
+
+  const lodModels = ref<string[]>([]);
+
+  function setLodModel(level: 2 | 3 | 4, path: string | null): boolean {
+    const index = level - 2;
+    if (sourceKind.value !== "lotm" || !draftPayload.value || draftLoading.value ||
+        restoring.value || index < 0 || index > 2 || index > lodModels.value.length) return false;
+    if (path === null) {
+      if (index !== lodModels.value.length - 1) return false;
+      lodModels.value.pop();
+    } else {
+      if (!validLodPath(path)) return false;
+      lodModels.value[index] = path;
+    }
+    return true;
+  }
   const sourceLabel = ref("");
   const documentRevision = ref<string | undefined>(undefined);
   const savedDirty = ref(false);
@@ -299,6 +359,7 @@ export function useWorkbenchAsset(
    * 引用，恢复时经 applyLotPreset 重新拉取。 */
   const appliedLot = ref<LotPresetRef | null>(null);
   const appliedAuthoredLot = ref(false);
+  const placementLot = shallowRef<AuthoredLot | null>(null);
   const draftStyle = reactive({
     colors: DRAFT_LOT_DEFAULTS.lotColors.map(
       (color) => [...color] as [number, number, number, number],
@@ -503,6 +564,7 @@ export function useWorkbenchAsset(
   /** 模型放置原点平移：水平居中 + 底面坐到 y=0（世界空间；由导入时
    * bbox 推导，视口在模型装配时应用——地面恒在原点平面，模型永远坐在
    * 地块上，不再出现地面/尺寸落到模型下方（用户反馈 2026-10-25）。 */
+  const modelSpan = ref<[number, number] | undefined>();
   const draftModelOrigin = ref<[number, number, number] | null>(null);
   /** 六槽材质绑定（管线契约：params.json + slot1..5.png）；绑定后组装
    * LotMaterialTextures 走原生 tint 着色器（契约 GLB 的 TEXCOORD_1.x =
@@ -520,7 +582,8 @@ export function useWorkbenchAsset(
   const draftEdit = createUnitEditLayer();
 
   /** 放置 prop 的直挂模型载荷缓存（directModelKey → 载荷）。 */
-  const addedModelPayloads = ref(new Map<string, LotModelPayload>());
+  const addedModelPayloads = shallowRef(new Map<string, LotModelPayload>());
+  const pendingPropKeys = shallowReactive(new Set<string>());
   const placementSource = createDataSource();
 
   // ---- 来源信息（恢复用）----
@@ -565,6 +628,8 @@ export function useWorkbenchAsset(
 
   const sceneEpoch = ref(0);
   let loadEpoch = 0;
+  onScopeDispose(() => { loadEpoch++; pendingPropKeys.clear(); });
+  watch(sceneEpoch, () => pendingPropKeys.clear(), { flush: "sync" });
   const decalPreviews = useWorkbenchDecals();
   /** 六槽组装代数：连续绑定/解绑时旧组装不得覆盖新 payload。 */
   let slotComposeEpoch = 0;
@@ -626,7 +691,7 @@ export function useWorkbenchAsset(
         modelState: session.modelState.value,
         grouping: session.grouping.value,
         flatUnits: session.flatUnits.value,
-        selectedUnit: session.selectedUnit.value,
+        get selectedUnit() { return session.selectedUnit.value; },
         edit: session.edit,
         hiddenUnits: session.hiddenUnits.value,
         groupVisibility: session.groupVisibility,
@@ -636,6 +701,8 @@ export function useWorkbenchAsset(
         lotColors: ground?.colors ?? session.lotColors.value,
         lotColorsAuthored: ground?.colorsAuthored ?? session.lotColorsAuthored.value,
         lotBorderColors: ground?.borderColors ?? session.lotBorderColors.value,
+        lotColorHeights: ground?.colorHeights,
+        lotBorderHeights: ground?.borderHeights,
         lotBorderWidths: ground?.borderWidths ?? session.lotBorderWidths.value,
         lotBorderPatternIndices: ground?.borderPatternIndices ?? session.lotBorderPatternIndices.value,
         lotBaseTile: ground?.baseTile ?? session.lotBaseTile.value,
@@ -676,8 +743,9 @@ export function useWorkbenchAsset(
         modelState: draftModelState.value,
         grouping: groupUnits(viewUnits(units)),
         flatUnits: units,
-        selectedUnit:
-          units.find((unit) => unitId(unit) === draftSelectedId.value) ?? null,
+        get selectedUnit() {
+          return units.find((unit) => unitId(unit) === draftSelectedId.value) ?? null;
+        },
         edit: draftEdit,
         hiddenUnits: draftHiddenUnits.value,
         groupVisibility: draftGroupVisibility,
@@ -734,7 +802,8 @@ export function useWorkbenchAsset(
       return nativeTgi.value;
     return draftTgi(sourceLabel.value || "draft");
   });
-  const schemaDocument = computed<Record<string, unknown> | null>(() => {
+  // Keep view-only selection and nonvisual edits out of scene assembly.
+  const viewportSchema = computed<Record<string, unknown> | null>(() => {
     const current = ui.value;
     if (!current) return null;
     const document = buildSchemaDoc({
@@ -766,6 +835,14 @@ export function useWorkbenchAsset(
     writePerformanceBindings(document, current.flatUnits);
     writeDecalSources(document, current.flatUnits);
     const editor = document.editor as Record<string, unknown>;
+    editor.workbench = { source: sourceKind.value, paths: livePaths.value };
+    return document;
+  });
+  const schemaDocument = computed<Record<string, unknown> | null>(() => {
+    const scene = viewportSchema.value;
+    if (!scene) return null;
+    const editor: Record<string, unknown> = { ...(scene.editor as Record<string, unknown>) };
+    const document = { ...scene, editor };
     editor.workbench = {
       source: sourceKind.value as WorkbenchSourceBlock["source"],
       modelRemoved:
@@ -775,6 +852,9 @@ export function useWorkbenchAsset(
       nativeBlender: nativeBlender.value || undefined,
       nativeLotm: nativeLotmPath.value || undefined,
       assetPath: sourceAssetPath.value || undefined,
+      decalLibrary: decalLibrary.value.length ? decalLibrary.value : undefined,
+      nearbyDraft: nearbyDraft.value.length ? nearbyDraft.value : undefined,
+      lodModels: lodModels.value.length ? [...lodModels.value] : undefined,
       packagePath: sourcePackagePath.value || undefined,
       tgi:
         sourceKind.value === "native" && nativeTgi.value
@@ -798,6 +878,8 @@ export function useWorkbenchAsset(
                 (color) => [...color] as [number, number, number],
               ),
               borderWidths: [...draftStyle.borderWidths],
+              colorHeights: draftStyle.colorHeights?.slice(),
+              borderHeights: draftStyle.borderHeights?.slice(),
               borderPatternIndices: [...draftStyle.borderPatternIndices],
               baseTile: draftStyle.baseTile,
               tilePeriod: draftStyle.tilePeriod
@@ -850,8 +932,12 @@ export function useWorkbenchAsset(
   });
 
   function resetEditState() {
+    nearbyDraft.value = [];
+    decalLibrary.value = [];
+    lodModels.value = [];
     releaseLotModelCache();
     decalPreviews.reset();
+    generated.clear();
     draftEdit.reset();
     activePathId.value = null;
     focusedPathId.value = null;
@@ -890,6 +976,7 @@ export function useWorkbenchAsset(
     draftError.value = "";
     draftLotSize.value = null;
     streetFacingDegrees.value = DEFAULT_STREET_FACING;
+    modelSpan.value = undefined;
     draftModelOrigin.value = null;
     draftMaterialSlots.value = {};
     sourceKind.value = "none";
@@ -945,6 +1032,7 @@ export function useWorkbenchAsset(
       draftLotSize.value = null;
       streetFacingDegrees.value = DEFAULT_STREET_FACING;
     }
+    modelSpan.value = undefined;
     draftModelOrigin.value = null;
     draftMaterialSlots.value = {};
     sourceAssetPath.value = assetRelativePath;
@@ -1003,6 +1091,7 @@ export function useWorkbenchAsset(
       const footprint = await measureFootprint(payload);
       if (epoch !== loadEpoch) return;
       draftLotSize.value ??= footprint.size;
+      modelSpan.value = footprint.span;
       draftModelOrigin.value = footprint.origin;
       // 恢复已绑定的六槽材质（重开工作台/重载模型后仍生效）
       const binding = { ...draftMaterialSlots.value };
@@ -1029,6 +1118,7 @@ export function useWorkbenchAsset(
 
   /** 世界空间 bbox → 尺寸 + 放置原点（水平居中 + 底面坐 y=0）。 */
   async function measureFootprint(payload: LotModelPayload): Promise<{
+    span?: [number, number];
     size: [number, number];
     origin: [number, number, number];
   }> {
@@ -1068,6 +1158,7 @@ export function useWorkbenchAsset(
       Number((-box.min.z).toFixed(2)),
     ];
     return {
+      span: [size.x, size.y],
       size: [Math.max(4, Math.ceil(size.x)), Math.max(4, Math.ceil(size.y))],
       origin,
     };
@@ -1300,9 +1391,71 @@ export function useWorkbenchAsset(
     else if (nativeSession.value) nativeSession.value.selectedId.value = id;
   }
 
+  async function loadNewProp(unit: PropUnit) {
+    const key = directModelKey(unit);
+    if (addedModelPayloads.value.has(key) || pendingPropKeys.has(key)) return;
+    const epoch = loadEpoch;
+    pendingPropKeys.add(key);
+    try {
+      const model = await loadPlacedPropModel({
+        readLotModelMeshes: placementSource.readLotModelMeshes,
+        resolvePropModels: placementSource.resolvePropModels,
+        openPackage: (path) => gamePackages.openFile(path),
+      }, unit);
+      if (epoch !== loadEpoch || !model) return;
+      addedModelPayloads.value = new Map(addedModelPayloads.value).set(key, model.payload);
+    } catch (error) {
+      if (epoch === loadEpoch) console.warn("[workbench] prop model unavailable", key, error);
+    } finally {
+      if (epoch === loadEpoch) pendingPropKeys.delete(key);
+    }
+  }
+
+  // Only regenerate untouched members of this session's own batch.
+  const generated = new Map<string, string>();
+  const signature = (unit: LotUnitDto) => JSON.stringify(unit);
+  function applyLightPlan(plan: import("./structureLights").LightPlan) {
+    const current = ui.value;
+    if (!current?.edit || !(plan.added.length || plan.changes.length)) return;
+    for (const light of plan.added) current.edit.addUnit(light);
+    for (const { index, patch } of plan.changes)
+      current.edit.setUnitFields("light:" + index, patch);
+    markWrite("lights");
+  }
+
+  function arrangeProps(source: Awaited<ReturnType<typeof import("./placementMap").readPlacementMap>>,
+      options: LayoutSettings, catalog: PlacePayload[]) {
+    const current = ui.value;
+    if (!current?.edit || (current.editMode !== "draft" && !nativeGroundEditable)) return;
+    const { edit, flatUnits } = current;
+    const available = new Map(catalog.flatMap(p => p.resourceId != null && p.tgi && p.packageId != null ? [[p.resourceId,p] as const] : []));
+    const previous = flatUnits.filter(u => u.kind === "prop" && generated.get(unitId(u)) === signature(u));
+    const keep = flatUnits.filter(u=>!previous.includes(u));
+    const occupied = keep.flatMap(u=>u.kind==="prop" && u.transform ? [{x:u.transform.matrix[9],y:u.transform.matrix[10]}] : []);
+    const result=lotProps(source.map,options,[...available.keys()],occupied,source.bays);
+    let index=nextIndexOfKind(keep,"prop");
+    const batch=result.output.map(point=>{
+      const p=available.get(point.resourceId)!;
+      const matrix=placementMatrix([point.x,point.y,0]);
+      turnProp(matrix,point.angle);
+      return {kind:"prop",index:index++,bin:p.bin??0,resourceId:point.resourceId,transform:{matrix},slot:null,
+        scale:point.scale,displayName:p.name,modelTgi:p.tgi,modelPackageId:p.packageId,modelPackagePath:p.packagePath,fields:[]} as PropUnit;
+    });
+    for(const unit of previous) {markUnitFamily(unit); edit.removeUnit(unitId(unit))}
+    generated.clear();
+    if(previous.some(u=>unitId(u)===current.selectedId.value)) selectUnit(null);
+    for(const unit of batch){
+      edit.addUnit(unit); markUnitFamily(unit);
+      generated.set(unitId(unit),signature(unit));
+      void loadNewProp(unit)
+    }
+    return result;
+  }
+
   function placeUnit(
     payload: PlacePayload,
     position: [number, number, number],
+    angle = 0,
   ): string | null {
     const edit = ui.value?.edit;
     if (!edit) return null;
@@ -1319,6 +1472,15 @@ export function useWorkbenchAsset(
         nextIndexOf("prop"),
         position,
       );
+      // A cloned native template may only carry the semantic resource ID.
+      // Reuse its resolved model, or use the catalog binding on a cold miss.
+      const rid = unit.resourceId;
+      if (!unit.modelTgi && payload.tgi && payload.packageId != null &&
+          (rid == null || (!ui.value?.propModels.has(rid) && !ui.value?.propTreeIds.has(rid)))) {
+        unit.modelTgi = payload.tgi;
+        unit.modelPackageId = payload.packageId;
+        unit.modelPackagePath = payload.packagePath;
+      }
       unit.displayName = payload.name;
     } else if (payload.kind === "light") {
       const lightType = payload.lightType ?? "Point";
@@ -1412,33 +1574,11 @@ export function useWorkbenchAsset(
     } else {
       return null;
     }
+    if (angle && unit.kind === "prop" && unit.transform) turnProp(unit.transform.matrix, angle);
     edit.addUnit(unit);
     markUnitFamily(unit);
     selectUnit(unitId(unit));
-    // 直挂 prop：异步取 LOTM 载荷入缓存（渲染器从此读取）
-    if (
-      payload.kind === "prop" &&
-      !payload.template &&
-      payload.tgi &&
-      payload.packageId != null
-    ) {
-      const cacheKey = directModelKey({
-        modelTgi: payload.tgi,
-        modelPackageId: payload.packageId,
-      });
-      const epoch = loadEpoch;
-      placementSource
-        .readLotModelMeshes(payload.packageId, payload.tgi)
-        .then((buffer) => {
-          if (epoch !== loadEpoch) return;
-          const next = new Map(addedModelPayloads.value);
-          next.set(cacheKey, parseLotModelContainer(buffer));
-          addedModelPayloads.value = next;
-        })
-        .catch(() => {
-          // 载荷失败：标记锥兜底（渲染分支自处理）
-        });
-    }
+    if (unit.kind === "prop" && unit.modelTgi) void loadNewProp(unit);
     return unitId(unit);
   }
 
@@ -1446,6 +1586,7 @@ export function useWorkbenchAsset(
     decal: DecalSelection,
     position: Vec3,
     canPlace: () => boolean,
+    hit?: DecalSurface,
   ): Promise<string | null> {
     const epoch = loadEpoch;
     const edit = ui.value?.edit;
@@ -1453,7 +1594,15 @@ export function useWorkbenchAsset(
     const resolved = await decalPreviews.resolve(decal, true);
     const current = ui.value;
     if (!resolved.placement || !current || current.edit !== edit || epoch !== loadEpoch || !canPlace()) return null;
-    const unit = createPlacedDecal(decal.id, resolved.source, resolved.placement, nextIndexOf("decal"), position);
+    const placement = { ...resolved.placement };
+    const source = { ...resolved.source };
+    if (hit) {
+      source.surfaceAligned = true;
+      placement.basis = hit.basis;
+      if (!(placement.depth > 0)) placement.depth = 0.5;
+      position = surfaceOrigin(hit, placement.scale, placement.depth, resolved.texture.materialInstance === 0x73684efc);
+    }
+    const unit = createPlacedDecal(decal.id, source, placement, nextIndexOf("decal"), position);
     edit.addUnit(unit);
     current.groupVisibility.decals = true;
     markUnitFamily(unit);
@@ -1573,6 +1722,7 @@ export function useWorkbenchAsset(
       tgi: preset.tgi,
       packagePath: preset.packagePath,
     };
+    placementLot.value = null;
     appliedAuthoredLot.value = false;
     // 地面贴图标记为待快照:用户点击「保存」时才写入项目
     // (2026-11-04 用户指令:套用不落盘,保存才快照且仅变化时)。
@@ -1603,6 +1753,7 @@ export function useWorkbenchAsset(
     // 都需要 sourceLot.tgi——2026-11-11 在此清空 donor 曾让 authored 文档
     // 永远构建失败（sourceLot.tgi is required）。要脱离 donor 用
     // resetDraftStyle() 显式解除。
+    placementLot.value = lot;
     appliedAuthoredLot.value = true;
     if (!native) groundSnapshotDirty.value = true;
     return native ? (ui.value?.lotSize ?? lotSize) : lotSize;
@@ -1611,6 +1762,7 @@ export function useWorkbenchAsset(
   function resetDraftStyle() {
     importedLotOffset.value = null;
     appliedLot.value = null;
+    placementLot.value = null;
     appliedAuthoredLot.value = false;
     draftStyle.colors = DRAFT_LOT_DEFAULTS.lotColors.map(
       (color) => [...color] as [number, number, number, number],
@@ -1647,6 +1799,8 @@ export function useWorkbenchAsset(
     restoreSceneLightControls(document, restored);
     restorePerformanceBindings(document, restored);
     restoreDecalSources(document, restored);
+    const meta = (document.editor as { workbench?: WorkbenchSourceBlock } | undefined)?.workbench;
+    decalLibrary.value = meta?.decalLibrary ?? [];
     await decalPreviews.restore(restored);
     if (epoch !== loadEpoch || current.edit !== ui.value?.edit) return;
     const baseUnits: LotUnitDto[] =
@@ -1893,6 +2047,13 @@ export function useWorkbenchAsset(
       const workbench = (parsed.editor as Record<string, unknown> | undefined)
         ?.workbench as WorkbenchSourceBlock | undefined;
       if (!workbench) return false;
+      if (workbench.nearbyDraft !== undefined && (!validAnnexes(workbench.nearbyDraft, validLodPath) ||
+          workbench.source !== "lotm" || !workbench.assetPath || workbench.modelRemoved)) return false;
+      if (workbench.lodModels !== undefined && (!Array.isArray(workbench.lodModels) ||
+          workbench.lodModels.length > 3 || !workbench.lodModels.every(validLodPath) ||
+          (workbench.lodModels.length && (workbench.source !== "lotm" || !workbench.assetPath || workbench.modelRemoved)))) {
+        return false;
+      }
       // 菜单绑定 v2（含旧 {enabled,label,category} 形态迁移）。
       Object.assign(menu, normalizeMenuBinding(workbench.menu));
       // openNative/openDraftAsset 会把 streetFacing 重置为默认 +Y，
@@ -1945,6 +2106,8 @@ export function useWorkbenchAsset(
           if (epoch !== loadEpoch) return true;
         }
         streetFacingDegrees.value = restoredStreetFacing;
+        nearbyDraft.value = workbench.nearbyDraft ?? [];
+        lodModels.value = [...(workbench.lodModels ?? [])];
         // Older imported grounds saved their unrounded world bounds.
         const hasImportedGround = workbench.lotStyle?.authored &&
           (parsed.lot as { overlayBoxOffset?: unknown } | undefined)?.overlayBoxOffset != null;
@@ -2005,6 +2168,8 @@ export function useWorkbenchAsset(
       (color) => [...color] as [number, number, number],
     );
     draftStyle.borderWidths = [...style.borderWidths];
+    draftStyle.colorHeights = style.colorHeights?.slice();
+    draftStyle.borderHeights = style.borderHeights?.slice();
     draftStyle.borderPatternIndices = [...style.borderPatternIndices];
     draftStyle.baseTile = style.baseTile;
     draftStyle.tilePeriod = style.tilePeriod
@@ -2073,6 +2238,7 @@ export function useWorkbenchAsset(
     draftModelState.value = "pending";
     draftLotSize.value = null;
     streetFacingDegrees.value = DEFAULT_STREET_FACING;
+    modelSpan.value = undefined;
     draftModelOrigin.value = null;
     draftMaterialSlots.value = {};
     sourceKind.value = "none";
@@ -2100,6 +2266,8 @@ export function useWorkbenchAsset(
       if (workbench) {
         workbench.source = "none";
         delete workbench.modelRemoved;
+        delete workbench.nearbyDraft;
+        delete workbench.lodModels;
         delete workbench.assetPath;
         delete workbench.nativeLotm;
         delete workbench.nativeBlender;
@@ -2126,7 +2294,32 @@ export function useWorkbenchAsset(
     }
   }
 
+  async function replacePrimaryModel(path: string, blend: boolean) {
+    if (!validLodPath(path) || !hasDependents.value || draftLoading.value) throw new Error("LOD1");
+    const epoch = loadEpoch;
+    const payload = await readLod(project, path);
+    const footprint = await measureFootprint(payload);
+    if (epoch !== loadEpoch) throw new Error("Scene changed");
+    const document = schemaDocument.value;
+    if (!document) throw new Error("Missing scene");
+    const next = JSON.parse(JSON.stringify(document));
+    Object.assign(next.editor.workbench, {
+      assetPath: path, nativeBlender: blend || undefined, nativeLotm: blend ? path : undefined,
+    });
+    await persistDocument(next);
+    if (epoch !== loadEpoch) return;
+    draftPayload.value = payload;
+    sourceAssetPath.value = path;
+    modelSpan.value = footprint.span;
+    draftModelOrigin.value = footprint.origin;
+    nativeBlender.value = blend;
+    nativeLotmPath.value = blend ? path : "";
+    sourceLabel.value = path.split(/[\\/]/).pop()!.replace(/\.lotm$/i, "");
+    savedBaseline.value = workbenchContentKey(schemaDocument.value);
+  }
+
   async function removeModel(): Promise<void> {
+    if (hasDependents.value) throw new Error("LOD1 is referenced by lower detail levels");
     const current = schemaDocument.value;
     if (!current || !draftSceneOpen.value || !draftPayload.value || draftLoading.value) return;
     const epoch = loadEpoch;
@@ -2147,6 +2340,7 @@ export function useWorkbenchAsset(
     slotComposeEpoch += 1;
     slotMaterialsComposing.value = false;
     draftPayload.value = null;
+    modelSpan.value = undefined;
     draftModelOrigin.value = null;
     draftModelTransform.value = null;
     draftMaterialSlots.value = {};
@@ -2169,20 +2363,27 @@ export function useWorkbenchAsset(
     sourceKind,
     nativeBlender,
     nativeLotmPath,
+    saveDecalLibrary, decalLibrary, nearbyDraft, saveNearby, hasDependents,
+    lodModels: computed(() => [...lodModels.value]),
+    setLodModel,
+    replacePrimaryModel,
     sourceLabel,
     sourceAssetPath,
     sourcePackagePath,
     nativePackageId,
     ui: computed(() => restoring.value ? null : ui.value),
     schemaDocument,
+    viewportSchema,
     schemaJson,
     menu,
     addedModelPayloads,
+    pendingPropKeys,
     savedDirty,
     restoring,
     effectPreviewPackageId,
     groundSnapshotDirty,
     persistGroundTextures,
+    modelSpan,
     documentPath: DOCUMENT_PATH,
     draftLotSize,
     streetFacingDegrees,
@@ -2198,7 +2399,7 @@ export function useWorkbenchAsset(
       }
     },
     setImportedLotOffset: (offset: [number, number]) => { importedLotOffset.value = offset; },
-    placeUnit,
+    placeUnit, applyLightPlan, arrangeProps, placementLot,
     placeDecal,
     deleteUnit,
     selectUnit,

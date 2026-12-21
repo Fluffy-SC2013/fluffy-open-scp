@@ -3,7 +3,7 @@ use super::{unpack, verify_discovery};
 use dbpf::OverlayEntry;
 use sc_properties::{PropertyFile, Value};
 
-pub const CONTRACT: &str = "openscp.map-output/8k-20261214";
+pub const CONTRACT: &str = "openscp.map-output/8k-20261220";
 const BAD: &str = "mapEditor.invalidExpandedOutput";
 const SHALLOW: &str = "mapEditor.shallowExpandedWater";
 
@@ -96,6 +96,7 @@ pub fn verify(map: &[u8], env: u32) -> Result<(), String> {
         {
             return Err(BAD.into());
         }
+        crate::deposit_bins::verify(&raw)?;
         found = true;
         let script = u32::from_be_bytes(raw.get(4..8).ok_or(BAD)?.try_into().unwrap());
         let sim = single(&rows, |k| {

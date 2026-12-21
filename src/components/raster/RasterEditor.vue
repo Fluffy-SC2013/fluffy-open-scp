@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import FColorPicker from "@/components/ui/FColorPicker.vue";
 import { useI18n } from "vue-i18n";
 const { t } = useI18n();
-import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
 import { isTauri, tauriApi } from "@/api";
 import FSelect, { type SelectOption } from "@/components/ui/FSelect.vue";
 import { Switch } from "@/components/ui/switch";
@@ -10,7 +11,7 @@ import FTooltip from "@/components/ui/FTooltip.vue";
 import { inject, provide } from "vue";
 import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
 import { EDITOR_PACKAGES, useEditorPackages } from "@/composables/useEditorPackages";
-import { RasterDocument } from "@/lib/raster-editor/document";
+import { RasterDocument, type Rect } from "@/lib/raster-editor/document";
 import { base64ToRgba } from "@/lib/raster-editor/encoders";
 import {
   RASTER_PROFILES,
@@ -22,6 +23,9 @@ import {
 } from "@/lib/raster-editor/schema";
 import type { Rgba } from "@/lib/raster-editor/tools";
 import type { DecalEntryMeta, PropertyDocumentSummary } from "@/api/tauri";
+import LotAutoGround from "./LotAutoGround.vue";
+import { padGround } from "@/lib/raster-editor/autoGround";
+import type { LotSlots } from "@/lib/lot-ground/ground";
 import RasterCanvas from "./RasterCanvas.vue";
 import LotProjectionOverlay from "./LotProjectionOverlay.vue";
 import type { LotModelProjection } from "./lotModelProjection";
@@ -32,6 +36,11 @@ import RasterMaterialPanel from "./RasterMaterialPanel.vue";
 import LotEdgeControls from "./LotEdgeControls.vue";
 import RasterPreviewPanel from "./RasterPreviewPanel.vue";
 import { reverseMaskRows } from "@/lib/lot-ground/maskRows";
+import PixelMural from "./sign/PixelMural.vue";
+import { pixelMural, type MuralKind } from "@/lib/raster-editor/pixelMural";
+import SignComposer from "./sign/SignComposer.vue";
+import { reletterSign, signTitle, validRecipe } from "@/lib/raster-editor/signCaption";
+import { generateSign, signDimensions, type SignRecipe } from "@/lib/raster-editor/generateSign";
 import RasterDecalPreview from "./RasterDecalPreview.vue";
 import DecalTypeTabs from "./sign/DecalTypeTabs.vue";
 import RasterSignControls from "./sign/RasterSignControls.vue";
@@ -105,7 +114,7 @@ const {
 } = session;
 if (!props.initialSchema && props.initialProfile)
   profile.value = props.initialProfile;
-if (!props.initialSchema && props.mode === "standalone" && isDecalStudioProfile(profile.value))
+if (!props.initialSchema && (props.mode === "standalone" || props.lockedProfile) && isDecalStudioProfile(profile.value))
   decal.value = { ...decal.value, colors: [...(profile.value === "decal-sign" ? signPalette : graffitiPalette)] };
 const editorStarted = ref(!!props.initialSchema || !!props.initialProfile);
 const packages = inject(EDITOR_PACKAGES, null) ?? useEditorPackages("assets");
@@ -172,8 +181,10 @@ const profileOptions = computed(() => {
   return options;
 });
 const isLot = computed(() => profile.value === "lot-mask");
-const decalStudioProfile = computed(() => props.mode === "standalone" && isDecalStudioProfile(profile.value) ? profile.value : null);
+const decalStudioProfile = computed(() => (props.mode === "standalone" || props.lockedProfile) && isDecalStudioProfile(profile.value) ? profile.value : null);
 const isDecalStudio = computed(() => decalStudioProfile.value !== null);
+const projectLot = computed(() => isLot.value && props.mode === "flow" && props.lockedProfile);
+const projectPainting = computed(() => isDecalStudio.value && props.mode === "flow");
 const isSign = computed(() => decalStudioProfile.value === "decal-sign");
 const isGraffiti = computed(() => decalStudioProfile.value === "decal-graffiti");
 const sprayStrength = ref(255);
@@ -206,6 +217,11 @@ const graffitiSizes = [
   { name: "square", width: 64, height: 64 },
 ] as const;
 const decalSizes = computed(() => isGraffiti.value ? graffitiSizes : signSizes);
+if (props.mode === "flow" && isDecalStudio.value && !props.initialSchema) {
+  const { width, height } = decalSizes.value[0];
+  session.create(width, height);
+  dirty.value = false;
+}
 function setSignSettings(sign: SignSettings) {
   decal.value = { ...decal.value, sign };
   changed();
@@ -220,8 +236,65 @@ function updateDecalLayer(index: number, value: DecalLayerState) {
   decal.value.layers = decalLayers.value.map((current, i) => i === index ? value : current);
   changed();
 }
+const activeRecipe = computed(() => {
+  const recipe = validRecipe(decal.value.generator);
+  if (!recipe || !doc.value) return undefined;
+  const { width, height } = signDimensions(recipe.mode);
+  return doc.value.width === width && doc.value.height === height ? recipe : undefined;
+});
+const layersLocked = computed(() => decalLayers.value.some(item => item.locked));
+function applyMural(kind: MuralKind, seed: number) {
+  if (locked.value || layersLocked.value || !isGraffiti.value) return;
+  replace(() => {
+    const { width, height, pixels } = pixelMural(kind, seed);
+    const title = t("studio.assetWorkbench.decalArt." + kind) + " #" + seed;
+    session.install(new RasterDocument(width, height, pixels), null, title);
+    decal.value = { ...decal.value, colors: [...graffitiPalette], atlas: null };
+  });
+}
+function applyRecipe(recipe: SignRecipe) {
+  if (locked.value || layersLocked.value || !validRecipe(recipe)) return;
+  const previous = activeRecipe.value;
+  const image = doc.value;
+  const { width, height, pixels, colors } = generateSign(recipe);
+  if (previous && image && history.value && image.width === width && image.height === height) {
+    canvas.value?.cancelDraft();
+    const before = image.pixels.slice();
+    const sameStyle = previous.mode === recipe.mode && previous.seed === recipe.seed;
+    const after = sameStyle ? reletterSign(previous, before, pixels) : pixels;
+    const originalColors = decal.value.colors.slice();
+    const nextColors = recipe.palette === previous.palette ? originalColors : colors;
+    const restoreMetadata = (side: "before" | "after") => {
+      const from = side === "before" ? recipe : previous;
+      const to = side === "before" ? previous : recipe;
+      if (name.value === signTitle(from) || name.value === from.word + " " + from.sub)
+        name.value = signTitle(to);
+      const current = decal.value;
+      decal.value = { ...current, generator: to, colors: originalColors === nextColors
+        ? current.colors : side === "before" ? originalColors : nextColors };
+    };
+    image.pixels.set(after);
+    restoreMetadata("after");
+    history.value.push({ rect: image.fullRect(), before, after, restoreMetadata });
+    canvas.value?.render();
+    changed();
+    return;
+  }
+  replace(() => {
+    session.install(new RasterDocument(width, height, pixels), null, signTitle(recipe));
+    decal.value = { ...decal.value, generator: recipe, colors, atlas: null };
+  });
+}
+function surfaceMode(sign: boolean) {
+  if (locked.value || sign === isSign.value) return;
+  profile.value = sign ? "decal-sign" : "decal-graffiti";
+  delete decal.value.sign;
+  changed();
+}
 function createBlank(width: number, height: number) {
-  replace(() => session.create(width, height));
+  replace(() => {
+    session.create(width, height);
+  });
 }
 function addSignLettering(text: string) {
   const image = doc.value;
@@ -240,7 +313,7 @@ const ground = useLotGround({
   packages,
   metersPerPixel: computed(() => sampling.value.metersPerPixel),
   changed,
-  applyEdit: (mutate) => canvas.value?.applyEdit(mutate),
+  applyEdit: commitPaletteEdit,
   confirm: () => window.confirm(t("rasterEditor.ground.removeConfirm")),
 });
 function clearLotDrawing() {
@@ -250,6 +323,41 @@ function clearLotDrawing() {
     pixels.fill(0);
     return image.fullRect();
   }, true);
+}
+const autoGround = ref(false);
+const previewLayer = shallowRef<HTMLCanvasElement | null>(null);
+const projectionLayer = shallowRef<{ canvas: HTMLCanvasElement | null }>({ canvas: null });
+watch([doc, profile], () => { autoGround.value = false; });
+// Palette changes and the corresponding RGBA edit must travel through history together.
+function commitPaletteEdit(mutate: (pixels: Uint8ClampedArray) => Rect | null, slots: LotSlots) {
+  if (!canvas.value || !doc.value || locked.value || !isLot.value || lot.value.target) return;
+  function capture() {
+    const { colors, slots, outlineSlots, borderWidths, colorHeights, borderHeights } = lot.value;
+    return { active: ground.activeSlot.value, fields: { colors, slots, outlineSlots, borderWidths, colorHeights, borderHeights } };
+  }
+  const before = capture();
+  ground.setSlots(slots);
+  if (!slots[ground.activeSlot.value]) ground.activeSlot.value = Math.max(0, slots.findIndex(Boolean));
+  const after = capture();
+  canvas.value.applyEdit(mutate, true, side => {
+    const state = side === "before" ? before : after;
+    lot.value = { ...lot.value, ...state.fields };
+    ground.activeSlot.value = state.active;
+  });
+}
+function commitQuick(plan: import("@/lib/raster-editor/quickLot").QuickLayout) {
+  const image = doc.value;
+  if (!canvas.value || !image || locked.value || !isLot.value || image.pixels.length !== plan.pixels.length) return;
+  if ((image.pixels.some(Boolean) || ground.slots.value.some(Boolean)) &&
+      !window.confirm(t("rasterEditor.autoGround.replaceQuick"))) return;
+  const paint = (pixels: Uint8ClampedArray) => {
+    pixels.set(plan.pixels);
+    return image.fullRect();
+  };
+  if (lot.value.target) canvas.value.applyEdit(paint, true);
+  else commitPaletteEdit(paint, plan.slots);
+  tool.value = "brush";
+  autoGround.value = false;
 }
 const groundSlots = ground.slots;
 const groundActive = ground.activeSlot;
@@ -309,7 +417,12 @@ function resetLotLayers() {
   lotOverlayTouched.value = null;
   lotLastPixels.value = null;
 }
-function applyLotSize(size: [number, number]) {
+function extendLot(margin: number) {
+  const size = ground.size.value;
+  if (!size || locked.value || lot.value.target || !Number.isInteger(margin) || margin < 1 || margin > 100) return;
+  applyLotSize([size[0] + 2 * margin, size[1] + 2 * margin], size);
+}
+function applyLotSize(size: [number, number], original?: [number, number]) {
   const metersPerPixel = lotDrawingSampling(size, sampling.value.metersPerPixel);
   const next = maskSizeForLot(size, metersPerPixel);
   const image = doc.value;
@@ -321,11 +434,12 @@ function applyLotSize(size: [number, number]) {
     }
     return;
   }
-  if (image.width !== next.width || image.height !== next.height) {
-    if (!window.confirm(t("rasterEditor.ground.resizeConfirm"))) return;
-    const pixels = resampleNearest(image.pixels, image.width, image.height, next.width, next.height);
+  if (original || image.width !== next.width || image.height !== next.height) {
+    if (!window.confirm(t(original ? "rasterEditor.autoGround.confirm" : "rasterEditor.ground.resizeConfirm"))) return;
+    const pixels = original ? padGround(image, original, next, size) : resampleNearest(image.pixels, image.width, image.height, next.width, next.height);
     session.install(new RasterDocument(next.width, next.height, pixels), source.value, name.value);
     resetLotLayers();
+    if (original) void nextTick(() => { autoGround.value = true; });
   }
   sampling.value = { ...sampling.value, metersPerPixel };
   lot.value = { ...lot.value, size };
@@ -410,31 +524,36 @@ function composeLotLayers() {
   }
   lotLastPixels.value = doc.value.pixels.slice();
 }
-function onCanvasChange() {
+function onCanvasChange(region?: Rect, paletteEdit = false) {
   pixelVersion.value++;
-  if (isLot.value && tool.value !== "eraser") ground.ensureActiveUsed();
+  if (!paletteEdit && isLot.value && !autoGround.value && tool.value !== "eraser") ground.ensureActiveUsed();
   if (profile.value === "lot-mask" && baseLotPixels.value && lotOverlayPixels.value && lotOverlayTouched.value && doc.value) {
     if (!baseLotLocked.value) {
       baseLotPixels.value = doc.value.pixels.slice();
       lotOverlayPixels.value.fill(0);
       lotOverlayTouched.value.fill(0);
+      composeLotLayers();
     } else {
-      const previous = lotLastPixels.value ?? baseLotPixels.value;
-      for (let i = 0, pixel = 0; i < doc.value.pixels.length; i += 4, pixel += 1) {
-        const changed = doc.value.pixels[i] !== previous[i]
-          || doc.value.pixels[i + 1] !== previous[i + 1]
-          || doc.value.pixels[i + 2] !== previous[i + 2]
-          || doc.value.pixels[i + 3] !== previous[i + 3];
-        if (changed) {
-          lotOverlayPixels.value[i] = doc.value.pixels[i];
-          lotOverlayPixels.value[i + 1] = doc.value.pixels[i + 1];
-          lotOverlayPixels.value[i + 2] = doc.value.pixels[i + 2];
-          lotOverlayPixels.value[i + 3] = doc.value.pixels[i + 3];
-          lotOverlayTouched.value[pixel] = 1;
+      const image = doc.value;
+      const previous = lotLastPixels.value ?? baseLotPixels.value.slice();
+      const overlay = lotOverlayPixels.value;
+      const touched = lotOverlayTouched.value;
+      const {x,y,w,h} = region ?? image.fullRect();
+      // The canvas already contains the composite. Only copy new pixels into the locked overlay.
+      for (let row=y; row<y+h; row++) {
+        const end = row*image.width+x+w;
+        for (let pixel=row*image.width+x; pixel<end; pixel++) {
+          const i = pixel*4;
+          for (let c=0; c<4; c++) {
+            if (image.pixels[i+c] === previous[i+c]) continue;
+            touched[pixel] = 1;
+            for (let j=i; j<i+4; j++) overlay[j] = previous[j] = image.pixels[j];
+            break;
+          }
         }
       }
+      lotLastPixels.value = previous;
     }
-    composeLotLayers();
   }
   changed();
 }
@@ -609,9 +728,13 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
     :class="{ embedded: mode === 'flow' }"
     :aria-label="t('rasterEditor.text011')"
   >
-    <EditorPackagesBar :scope="packages" />
+    <EditorPackagesBar v-if="!projectPainting && !projectLot" :scope="packages" />
     <header class="editor-heading">
-      <div class="profile-control">
+      <label v-if="projectPainting" class="profile-control">
+        {{ t("rasterEditor.text022") }}
+        <input v-model="name" class="sign-control" :disabled="locked" @input="changed" />
+      </label>
+      <div v-else class="profile-control">
         <span class="control-label">{{ t("rasterEditor.text083") }}</span>
         <FSelect
           class="profile-select"
@@ -625,13 +748,13 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         <button v-if="isLot" :disabled="!doc || locked" @click="clearLotDrawing">
           {{ t("rasterEditor.ground.clear") }}
         </button>
-        <button :disabled="!ready || locked" @click="exportAsset">
+        <button v-if="!projectPainting" :disabled="!ready || locked" @click="exportAsset">
           {{
             profile === "slot0"
               ? t("rasterEditor.text015")
               : isDecalStudio ? t("rasterEditor.sign.exportMask") : t("rasterEditor.text016")
           }}</button
-        ><button :disabled="!ready || locked" @click="output(true)">
+        ><button v-if="!projectPainting" :disabled="!ready || locked" @click="output(true)">
           {{ t("rasterEditor.text017") }}</button
         ><button
           v-if="mode === 'flow'"
@@ -675,8 +798,29 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         </button>
       </div>
     </header>
-    <div class="editor-layout" :class="{ 'is-empty': !editorStarted, 'sign-layout': isDecalStudio, 'sign-inspector-closed': isDecalStudio && !signInspectorOpen }">
-      <aside v-if="editorStarted && !isDecalStudio" class="left-rail">
+    <div class="editor-layout" :class="{ 'is-empty': !editorStarted, 'project-lot': projectLot && !baseLotPixels, 'sign-layout': isDecalStudio, 'sign-inspector-closed': isDecalStudio && !signInspectorOpen }">
+        <aside v-if="isDecalStudio && signInspectorOpen" class="sign-live" :class="{ building: !!$slots.decalPreview }">
+          <PixelMural v-if="isGraffiti" :disabled="locked || layersLocked" @apply="applyMural" />
+          <SignComposer
+:recipe="activeRecipe" :image="doc" :graffiti="isGraffiti"
+            :disabled="locked" :layers-locked="layersLocked"
+            :can-paint="canPaintDecalLayer(decalLayers[layer])"
+            @apply="applyRecipe" @paint="addSignLettering" />
+          <template v-if="previewDoc">
+          <h2>{{ t($slots.decalPreview ? "studio.assetWorkbench.decalArt.building" : isGraffiti ? "rasterEditor.graffiti.preview" : "rasterEditor.sign.preview") }}</h2>
+          <slot name="decalPreview" :snapshot="session.snapshot" :version="version">
+          <GraffitiProjectionPreview
+            v-if="isGraffiti" :doc="previewDoc" :version="version"
+            :colors="decal.colors" :aspect-ratio="decal.aspectRatio"
+          />
+          <RasterDecalPreview
+            v-else :doc="previewDoc" :version="version" :profile="profile"
+            :colors="decal.colors" :aspect-ratio="decal.aspectRatio" :sign="signSettings"
+          />
+          </slot>
+          </template>
+        </aside>
+      <aside v-if="editorStarted && !isDecalStudio && (!projectLot || baseLotPixels)" class="left-rail">
         <div v-if="profile === 'lot-mask' && doc" class="layer-section">
           <h2>{{ t("rasterEditor.baseLayer") }}</h2>
           <div v-if="baseLotPixels" class="base-layer-row">
@@ -694,7 +838,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
             <span class="base-layer-name">{{ t("rasterEditor.drawingLayer") }}</span>
           </div>
         </div>
-        <div class="rail-section source-section">
+        <div v-if="!projectLot" class="rail-section source-section">
           <RasterSourcePanel
             :image-width="doc?.width"
             :image-height="doc?.height"
@@ -719,8 +863,8 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         class="workspace"
         :inert="locked"
         :id="isDecalStudio ? `${signId}-panel` : undefined"
-        :role="isDecalStudio ? 'tabpanel' : undefined"
-        :aria-labelledby="isDecalStudio ? `${signId}-tab-${profile}` : undefined"
+        :role="isDecalStudio && !projectPainting ? 'tabpanel' : undefined"
+        :aria-labelledby="isDecalStudio && !projectPainting ? `${signId}-tab-${profile}` : undefined"
       >
         <div v-if="editorStarted && !isDecalStudio" class="document-heading">
           <div>
@@ -745,6 +889,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         <template v-else-if="doc && history">
           <div class="canvas-stage">
             <RasterToolbar
+              v-if="!autoGround"
               v-model:tool="tool"
               :lot="profile === 'lot-mask'"
               :can-undo="canUndo"
@@ -759,6 +904,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               :doc="doc"
               :history="history"
               :tool="tool"
+              :region-mode="autoGround"
               :color="brushColor"
               :brush-size="Math.max(1, Math.min(256, size || 1))"
               :circle-radius="effectiveCircleRadius"
@@ -772,6 +918,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               display-channel="rgba"
               :lot-layer="isLot ? ground.canvasLayer.value : null"
               :lot-border-widths="lot.borderWidths"
+              :lot-edge-radius="ground.edgeRadius.value"
               :data-channels="PROFILE_BEHAVIOR[profile].dataChannels"
               :meters-per-pixel="isLot ? sampling.metersPerPixel : null"
               :lot-size="isLot ? lot.size : null"
@@ -787,15 +934,17 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
             >
               <LotProjectionOverlay
                 v-if="isLot && lotProjection && lot.size"
-                v-show="showLotProjection"
+                v-show="showLotProjection || autoGround"
+                @projection-drawn="element => projectionLayer = { canvas: element }"
                 :projection="lotProjection"
                 :size="lot.size"
                 :width="doc.width"
                 :height="doc.height"
               />
+              <canvas v-if="autoGround" ref="previewLayer" class="ground-plan" :width="doc.width" :height="doc.height" />
             </RasterCanvas>
           </div>
-          <div class="editor-guidance">
+          <div v-if="!autoGround" class="editor-guidance">
             <p v-if="profile === 'lot-mask'">{{ t("rasterEditor.lotGuide") }}</p>
             <p v-if="isCircleTool">{{ t("rasterEditor.circleHint") }}</p>
             <p v-else-if="isDecalStudio && tool === 'fill'">{{ t("rasterEditor.decalLayers.fillHint") }}</p>
@@ -860,7 +1009,11 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         :class="{ 'sign-inspector': isDecalStudio }"
         class="inspector"
       >
-        <details v-if="isDecalStudio" class="sign-document-settings">
+        <div v-if="projectPainting" class="decal-mode">
+          <button type="button" :disabled="locked" :aria-pressed="isGraffiti" @click="surfaceMode(false)">{{ t("studio.assetWorkbench.decalArt.paper") }}</button>
+          <button type="button" :disabled="locked" :aria-pressed="isSign" @click="surfaceMode(true)">{{ t("studio.assetWorkbench.decalArt.light") }}</button>
+        </div>
+        <details v-if="isDecalStudio && !projectPainting" class="sign-document-settings">
           <summary class="sign-disclosure">
             {{ t("rasterEditor.sign.documentSettings") }}
             <small>{{ dirty ? t("rasterEditor.text020") : t("rasterEditor.text021") }}</small>
@@ -871,7 +1024,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               <input v-model="name" class="sign-control" :disabled="locked" @input="changed" />
             </label>
             <DecalTypeTabs
-              v-if="decalStudioProfile" :tab-id="`${signId}-tab`" :panel-id="`${signId}-panel`"
+              v-if="decalStudioProfile && !projectPainting" :tab-id="`${signId}-tab`" :panel-id="`${signId}-panel`"
               :profile="decalStudioProfile" :disabled="!!(locked || lockedProfile)" @select="changeProfile"
             />
           </div>
@@ -895,7 +1048,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               <small>{{ preset.width }} × {{ preset.height }}</small>
             </button>
           </div>
-          <details class="sign-import source-section">
+          <details v-if="!projectPainting" class="sign-import source-section">
             <summary class="sign-disclosure">{{ t("rasterEditor.sign.sources") }}</summary>
             <RasterSourcePanel
               :image-width="doc?.width"
@@ -910,12 +1063,28 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
           </details>
         </details>
         <RasterSignControls
-v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colors"
+          v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colors"
           :layers="decalLayers"
           :graffiti="isGraffiti" v-model:strength="sprayStrength"
-          :disabled="locked" :can-letter="!!doc" @update:layer="onPickLayer" @settings="setSignSettings"
-          @color="setSignColor" @lettering="addSignLettering" @layer-state="updateDecalLayer" />
-        <section class="editor-controls">
+          :disabled="locked" @update:layer="onPickLayer" @settings="setSignSettings"
+          @color="setSignColor" @layer-state="updateDecalLayer" />
+        <nav v-if="isLot && doc" class="ground-tabs" :aria-label="t('rasterEditor.autoGround.title')">
+          <button type="button" :aria-pressed="!autoGround" @click="autoGround = false">{{ t('rasterEditor.autoGround.manual') }}</button>
+          <button type="button" :aria-pressed="autoGround" @click="autoGround = true">{{ t('rasterEditor.autoGround.title') }}</button>
+        </nav>
+        <LotAutoGround
+          v-if="autoGround && doc && ground.size.value"
+          :overlay="previewLayer"
+          :footprint="projectionLayer"
+          :facing="lotProjection?.streetFacingDegrees ?? 0" @quick="commitQuick"
+          :expandable="!lot.target"
+          @expand="extendLot"
+          :has-model="!!lotProjection"
+          :width="doc.width" :height="doc.height" :size="ground.size.value"
+          :lot="lot"
+          :materials="groundSlots" :locked="!!locked"
+        />
+        <section v-if="!autoGround" class="editor-controls">
           <h2>{{ t("rasterEditor.text171") }}</h2>
           <label v-if="isCircleTool">
             {{ t("rasterEditor.circleRadius") }}
@@ -940,13 +1109,13 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
             <label>{{ t("rasterEditor.text116") }}<input v-model.number="parkingSpacing" type="number" min="1" max="256" /></label>
           </template>
           <template v-if="!isLot && !isDecalStudio">
-            <label v-if="!mask && channel === 'rgba'">RGB <input v-model="color" type="color" /></label>
+            <label v-if="!mask && channel === 'rgba'">RGB <FColorPicker v-model="color" /></label>
             <label v-if="channel === 'rgba' && (!mask || profile === 'decal-graffiti')">{{ t("rasterEditor.channelStrength") }}<input v-model.number="alpha" type="number" min="0" max="255" /></label>
             <label v-if="channel !== 'rgba'">{{ t("rasterEditor.channelValue", { channel: channel.toUpperCase() }) }}<input v-model.number="channelValue" type="number" min="0" max="255" /></label>
             <label>{{ t("rasterEditor.text122") }}<FSelect :model-value="channel" :options="['rgba','r','g','b','a'].map((value) => ({ value, label: value.toUpperCase() }))" @update:model-value="channel = $event as Channel" /></label>
           </template>
         </section>
-        <section v-if="isLot" class="ground-inspector">
+        <section v-if="isLot && !autoGround" class="ground-inspector">
           <LotGroundSize
             :size="ground.size.value"
             :meters-per-pixel="sampling.metersPerPixel"
@@ -977,19 +1146,8 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
             @change="changed"
           />
         </section>
-        <section v-if="isDecalStudio && signInspectorOpen && previewDoc" class="sign-live">
-          <h2>{{ t(isGraffiti ? "rasterEditor.graffiti.preview" : "rasterEditor.sign.preview") }}</h2>
-          <GraffitiProjectionPreview
-            v-if="isGraffiti" :doc="previewDoc" :version="version"
-            :colors="decal.colors" :aspect-ratio="decal.aspectRatio"
-          />
-          <RasterDecalPreview
-            v-else :doc="previewDoc" :version="version" :profile="profile"
-            :colors="decal.colors" :aspect-ratio="decal.aspectRatio" :sign="signSettings"
-          />
-        </section>
-        <p v-if="signAnimated" class="sign-export-note">{{ t("rasterEditor.sign.animatedExport") }}</p>
-        <component v-if="profile !== 'slot0' && !signAnimated" :is="isDecalStudio ? 'details' : 'div'">
+        <p v-if="signAnimated && !projectPainting" class="sign-export-note">{{ t("rasterEditor.sign.animatedExport") }}</p>
+        <component v-if="profile !== 'slot0' && !signAnimated && !autoGround && !projectPainting" :is="isDecalStudio ? 'details' : 'div'">
           <summary v-if="isDecalStudio" class="sign-disclosure">{{ t("rasterEditor.sign.advanced") }}</summary>
           <RasterMaterialPanel
           v-model:lot="lot"
@@ -1004,7 +1162,7 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
           />
         </component>
         <RasterPreviewPanel
-          v-if="doc && profile !== 'slot0' && !isDecalStudio"
+          v-if="doc && profile !== 'slot0' && !isDecalStudio && !autoGround"
           :doc="doc"
           :version="isLot ? pixelVersion : version"
           :profile="profile"
@@ -1105,14 +1263,17 @@ button:disabled {
 .sign-layout {
   --sign-stage: #171f2c;
   --sign-grid: #8390ad18;
-  grid-template-columns: minmax(0, 1fr) clamp(260px, 22%, 304px);
+  grid-template-columns: clamp(224px, 21%, 320px) minmax(0, 1fr) clamp(260px, 22%, 304px);
+}
+@media (min-width: 1101px) {
+  .sign-layout:has(.sign-live.building) { grid-template-columns: minmax(310px, 31%) minmax(0, 1fr) clamp(260px,22%,304px); }
 }
 .sign-layout.sign-inspector-closed { grid-template-columns: minmax(0, 1fr); }
 .sign-layout .workspace {
   border-inline: 0;
   overflow: auto;
 }
-.sign-inspector {
+.sign-live, .sign-inspector {
   --sign-inset: 16px;
   --sign-section-padding: var(--space-lg);
   --sign-group-gap: var(--space-xl);
@@ -1121,6 +1282,7 @@ button:disabled {
   --sign-control-radius: 6px;
   border-inline-start: 1px solid var(--border);
 }
+.sign-live :deep(.sign-control),
 .sign-inspector :deep(.sign-control),
 .sign-inspector :deep(.source-panel :is(input:not([type="file"]), button, .f-select)),
 .sign-inspector :deep(.material-panel :is(input:not([type="checkbox"]), button, .f-select)) {
@@ -1171,7 +1333,17 @@ button:disabled {
   font-size: var(--text-caption);
   font-weight: 600;
 }
-.sign-live { padding: var(--sign-section-padding) var(--sign-inset); }
+.sign-live {
+  overflow: auto;
+  min-height: 0;
+  border-inline-start:0; border-inline-end:1px solid var(--border);
+  padding: var(--sign-section-padding) var(--sign-inset);
+}
+.sign-live > :deep(.graffiti-preview) { height: 215px; }
+.decal-mode { display:flex; gap:4px; padding: 10px var(--sign-inset); }
+.decal-mode button { flex:1; }
+.decal-mode button[aria-pressed=true] { border-color:var(--primary); background:var(--accent); }
+.profile-control input { color:inherit; background:var(--surface); border:1px solid var(--border); padding:7px; border-radius:5px; }
 .sign-live h2 { margin: 0 0 var(--sign-row-gap); font-size: var(--text-caption); font-weight: 600; }
 .sign-sizes {
   display: grid;
@@ -1345,6 +1517,10 @@ button:disabled {
   padding: var(--space-sm);
   font-size: var(--text-caption);
 }
+.ground-plan { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.ground-tabs { display:flex; border-bottom:1px solid var(--border); }
+.ground-tabs button { border-radius:0; flex:1; border:0; border-bottom:2px solid transparent; background:none; color:var(--muted-foreground); font-size:var(--text-caption); padding:12px 2px; cursor:pointer; }
+.ground-tabs button[aria-pressed=true] { color:var(--primary); border-bottom-color:currentColor; }
 .canvas-stage {
   flex: 1;
   min-height: 0;
@@ -1480,7 +1656,6 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
-.editor-controls input[type="color"] { width: 34px; padding: var(--space-2xs); }
 .editor-controls :deep(.f-select) { min-height: var(--control-height); font-size: var(--text-caption); }
 .sign-inspector .editor-controls {
   gap: var(--sign-row-gap);
@@ -1560,7 +1735,7 @@ pre {
 @media (max-width: 760px) {
   .editor-layout.sign-layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(440px, 1fr) auto;
+    grid-template-rows: auto minmax(440px, 1fr) auto;
     overflow: auto;
   }
   .sign-inspector {
@@ -1593,5 +1768,11 @@ pre {
     bottom: 42px;
     max-width: calc(100% - 24px);
   }
+}
+.editor-layout.project-lot:not(.sign-layout) {
+  grid-template-columns: minmax(0, 1fr) 304px;
+}
+@media (max-width: 1100px) {
+  .editor-layout.project-lot:not(.sign-layout) { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

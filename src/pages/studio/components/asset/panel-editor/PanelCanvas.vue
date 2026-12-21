@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed,onBeforeUnmount,onMounted,shallowRef,watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { clipSlot,nameHash,resolvePanelItems,type PanelSchema,type PanelLibrary as Library,type PanelMode,type PreviewReport,type Rect } from './model';
+import { clipSlot,nameHash,popupIds,resolvePanelItems,type PanelSchema,type PanelLibrary as Library,type PanelMode,type PreviewReport,type Rect } from './model';
 import { previewDocument } from './previewDocument';
-const props=defineProps<{schema:PanelSchema;library:Library;mode:PanelMode;closed:boolean;title:string;selected?:string;requiresControlNet?:boolean}>();
+const props=defineProps<{hasAnnexes?:boolean;schema:PanelSchema;library:Library;mode:PanelMode;closed:boolean;title:string;selected?:string;requiresControlNet?:boolean}>();
 const emit=defineEmits<{insert:[id:string,index:number];remove:[id:string];error:[message:string];select:[id:string|undefined]}>();
 const {t,locale}=useI18n();const viewport=shallowRef<HTMLDivElement>(),frame=shallowRef<HTMLIFrameElement>();
 const document=shallowRef(''),report=shallowRef<PreviewReport>(),ready=shallowRef(false);
@@ -38,7 +38,7 @@ function send(){
  const {hover,click}=previewItems.value;
  const names=Object.fromEntries([...hover,...click,{name:'OpenSCPPanel_empty'}].map(item=>[nameHash(item.name),item.name]));
  const state=props.closed?'closed':fusionPreview.value?'fusion-'+fusionStage.value:'normal';
- frame.value.contentWindow.postMessage({type:'panel-render',revision:++revision,mode:props.mode==='hover'?'base':'extended',options:{__compose:true,__panel:{layout:{type_id:shell[0],group:shell[1],instance:shell[2]},icon:props.library.contexts.park?.[212579023],key:'panel-preview',names:[props.title],base:ids(hover),extended:ids(click),popup:schema.power?[nameHash('kOnOffToggle')]:[],flat:props.library.contexts[context]??{}},__names:names,__state:state,__nativeLocale:props.library.nativeLocales?.[locale.value]??(locale.value==='en-US'?'en-us':'zh-cn')}},'*');
+ frame.value.contentWindow.postMessage({type:'panel-render',revision:++revision,mode:props.mode==='hover'?'base':'extended',options:{__compose:true,__panel:{layout:{type_id:shell[0],group:shell[1],instance:shell[2]},icon:props.library.contexts.park?.[212579023],key:'panel-preview',names:[props.title],base:ids(hover),extended:ids(click),popup:popupIds(schema.power,props.hasAnnexes),flat:props.library.contexts[context]??{}},__names:names,__state:state,__nativeLocale:props.library.nativeLocales?.[locale.value]??(locale.value==='en-US'?'en-us':'zh-cn')}},'*');
 }
 function fit(){if(!viewport.value||!report.value)return;const [w,h]=report.value.dimensions;zoom.value=Math.max(.25,Math.min(1.25,(viewport.value.clientWidth-80)/w,(viewport.value.clientHeight-90)/h));pan.value={x:(viewport.value.clientWidth-w*zoom.value)/2,y:Math.max(36,(viewport.value.clientHeight-h*zoom.value)/2)};}
 function zoomAt(next:number,x=(viewport.value?.clientWidth??0)/2,y=(viewport.value?.clientHeight??0)/2){const z=Math.max(.25,Math.min(3,next));pan.value={x:x-(x-pan.value.x)*z/zoom.value,y:y-(y-pan.value.y)*z/zoom.value};zoom.value=z;}
@@ -51,7 +51,7 @@ function drop(e:DragEvent){const id=e.dataTransfer?.getData('application/openscp
 function key(e:KeyboardEvent,id:string){if(e.target!==e.currentTarget)return;if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();emit('remove',id);}else if(e.key==='Enter'||e.key===' '){e.preventDefault();emit('select',id);}else if(['ArrowUp','ArrowDown'].includes(e.key)&&id!=='power'){e.preventDefault();const at=props.schema[props.mode].indexOf(id);emit('insert',id,e.key==='ArrowUp'?Math.max(0,at-1):Math.min(props.schema[props.mode].length,at+2));}}
 function message(e:MessageEvent){if(e.source!==frame.value?.contentWindow)return;if(e.data?.type==='panel-ready'){ready.value=true;send();}if(e.data?.type==='panel-report'&&e.data.revision===revision){const r=e.data.report as PreviewReport;const failure=r.error||r.items?.find(i=>i.error)?.error;if(failure){emit('error',failure);return;}const first=!report.value;report.value=r;if(first)fit();}}
 watch(()=>props.library,value=>{ready.value=false;report.value=undefined;document.value=previewDocument(value);},{immediate:true});
-watch(()=>[props.schema,props.mode,props.closed,props.title,props.requiresControlNet,fusionStage.value,locale.value],send);
+watch(()=>[props.schema,props.mode,props.closed,props.hasAnnexes,props.title,props.requiresControlNet,fusionStage.value,locale.value],send);
 onMounted(()=>{window.addEventListener('message',message);window.addEventListener('pointermove',pointerMove);window.addEventListener('pointerup',pointerUp);});
 onBeforeUnmount(()=>{window.removeEventListener('message',message);window.removeEventListener('pointermove',pointerMove);window.removeEventListener('pointerup',pointerUp);});
 </script>

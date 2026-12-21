@@ -81,6 +81,7 @@ export function useRasterSession(initial?: RasterSchema) {
     decal.value.replaceInstance = "";
     delete decal.value.entryTgi;
     delete decal.value.layers;
+    delete decal.value.generator;
     decal.value.aspectRatio = image.width / image.height;
     changed();
   }
@@ -154,6 +155,7 @@ export function useRasterSession(initial?: RasterSchema) {
     lot.value.target = null;
     decal.value.atlas = null;
     delete decal.value.layers;
+    delete decal.value.generator;
     sampling.value.generateMips = false;
     changed();
   }

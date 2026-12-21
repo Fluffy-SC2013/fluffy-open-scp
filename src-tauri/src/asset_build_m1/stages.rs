@@ -54,6 +54,8 @@ pub(crate) struct BuildContext {
     pub build_hash: String,
     pub plan_bytes: Vec<u8>,
     pub lowered_units: usize,
+    decal_resources: connector::Resources,
+    pub(super) annexes: Vec<super::annex::Built>,
     pub menu_instance: Option<u32>,
     pub game_data: Option<PathBuf>,
     pub targets: Vec<ResourceId>,
@@ -100,6 +102,8 @@ impl BuildContext {
             build_hash: String::new(),
             plan_bytes: Vec::new(),
             lowered_units: 0,
+            decal_resources: Default::default(),
+            annexes: Vec::new(),
             menu_instance: None,
             game_data: None,
             targets: Vec::new(),
@@ -158,7 +162,10 @@ pub(crate) fn run_chain(ctx: &mut BuildContext) -> Result<(), String> {
             "compute-identity" => compute_identity(ctx),
             "property-patches" => apply_property_patches(ctx),
             "scene-semantics" => apply_scene_semantics(ctx),
-            "behavior-bind" => bind_behavior(ctx),
+            "behavior-bind" => bind_behavior(ctx).and_then(|detail| {
+                super::annex::compile(ctx)?;
+                Ok(detail)
+            }),
             "vanilla-shadow-strip" => vanilla_shadow_strip(ctx),
             "material-binding-contract" => material_binding_contract(ctx),
             "identity-closure" => identity_closure(ctx),
@@ -435,7 +442,7 @@ pub(super) fn authored_ground_snapshot(
 /// The editor samples at texel centers before emitting a power-of-two
 /// raster (SC5 Asset Editor lot_native.py::native_spec and raster_bytes).
 /// A workbench drawing uses meters per pixel, so its input grid can be odd.
-fn normalize_authored_ground_mask(width: u32, height: u32, rgba: &[u8]) -> image::RgbaImage {
+pub(super) fn normalize_authored_ground_mask(width: u32, height: u32, rgba: &[u8]) -> image::RgbaImage {
     let out_width = width.next_power_of_two().clamp(16, 2048);
     let out_height = height.next_power_of_two().clamp(16, 2048);
     let source = rgba.as_chunks::<4>().0;
@@ -461,7 +468,7 @@ fn scratch_instance(domain: &[u8], bytes: &[u8]) -> u32 {
 /// written-contract 同一编码：颜色 ColorRgba sRGB→linear、宽度 Float、
 /// 高度 Vector4），加 LotSize/LotOffset 与两个键——LotMask→authored
 /// raster、surface→游戏共享规范实例。
-fn synthesized_ground_exemplar(
+pub(super) fn synthesized_ground_exemplar(
     document: &SceneDocument,
     mask_id: ResourceId,
 ) -> Result<Vec<u8>, String> {
@@ -1058,11 +1065,13 @@ fn insert_model(ctx: &mut BuildContext) -> Result<serde_json::Value, String> {
             "slot5Interior": ctx.texture_instances[5],
         });
     }
+    let additional_lods = super::multi_lod::compile(ctx, rotation)?;
     // Record the interpreter decision separately from the author-facing field.
     let shape_declared = ctx.plan.intermediate.scene.model_shape.clone();
     let warnings: Vec<String> = Vec::new();
     Ok(serde_json::json!({
-        "materialResources": material_resource_count,
+        "materialResources": ctx.material_resource_count,
+        "additionalLods": additional_lods,
         "materialContract": material_contract,
         "materialGate": gate_json,
         "materialCache": cache_state,
@@ -1241,6 +1250,7 @@ fn compute_identity(ctx: &mut BuildContext) -> Result<serde_json::Value, String>
             connector::fingerprint(ground)
         );
     }
+    super::annex::fingerprint(ctx)?;
     let plan_bytes = serde_json::to_vec_pretty(&ctx.plan).map_err(|e| e.to_string())?;
     ctx.build_hash = digest(
         &serde_json::to_vec(&(
@@ -1763,7 +1773,9 @@ fn golden_shape(ctx: &BuildContext) -> Result<serde_json::Value, String> {
             let declared_path_entry =
                 (id.group & 0xFFFF) == 0xC400 && declared_path_entries.contains(&id.instance);
             if id.instance != instance && !declared_path_entry && construction_bundle != Some(*id)
-                && fusion_readiness != Some(*id) && !independent_resources.contains(id) {
+                && fusion_readiness != Some(*id) && !independent_resources.contains(id)
+                && !ctx.decal_resources.contains_key(id)
+                && !ctx.annexes.iter().any(|b| b.roots.contains(id)) {
                 violations.push(format!(
                     "foreign property {:08X}:{:08X}:{:08X} (identity is {instance:08X})",
                     id.type_id, id.group, id.instance
@@ -1777,7 +1789,8 @@ fn golden_shape(ctx: &BuildContext) -> Result<serde_json::Value, String> {
         .filter(|(id, _)| id.type_id == RASTER)
         .map(|(id, _)| *id)
         .collect();
-    if rasters.len() > 6 {
+    // Each module separately enforces the same cap. Shared host rasters stay in the host count.
+    if rasters.iter().filter(|id| !ctx.decal_resources.contains_key(*id) && !ctx.annexes.iter().any(|b| b.rasters.contains(*id))).count() > 6 {
         violations.push(format!(
             "{} rasters in package (s31 GOLDEN carries 4: atlas pages + lot mask) —              textures must bake into atlas pages, not ship per-material rasters: {:08X?}",
             rasters.len(),
@@ -1845,13 +1858,30 @@ fn golden_shape(ctx: &BuildContext) -> Result<serde_json::Value, String> {
 /// raster）全部丢弃。产出 = s31 形状的包：property 文件只有身份自己的。
 /// 丢弃清单进台账——每一件被丢的东西都可见、可追溯。
 fn identity_closure(ctx: &mut BuildContext) -> Result<serde_json::Value, String> {
+    if let Some(document) = &ctx.scene_document {
+        ctx.decal_resources = super::decal_art::resources(document)?;
+        if !ctx.decal_resources.is_empty() {
+            if ctx.menu_instance.is_none() || !(ctx.plan.scene_writes.decals || ctx.plan.scene_writes.authoritative) {
+                return Err("DECAL_ART: requires a new menu asset with authored decals".into());
+            }
+            super::decal_art::check_game(&ctx.decal_resources, ctx.game_data.as_deref())?;
+            for (id, bytes) in &ctx.decal_resources {
+                if ctx.resources.contains_key(id) {
+                    return Err(format!("DECAL_ART: asset resource collision {id:?}"));
+                }
+                ctx.resources.insert(*id, bytes.clone());
+            }
+        }
+    }
     let Some(instance) = ctx.menu_instance else {
         return Ok(serde_json::json!({
             "status": "skipped",
             "reason": "no menu identity (not a menu asset)",
         }));
     };
-    let dropped = ctx.resources.retain_identity_closure(instance);
+    let roots: Vec<_> = ctx.annexes.iter().flat_map(|b| b.roots.iter().copied())
+        .chain(ctx.decal_resources.keys().copied()).collect();
+    let dropped = ctx.resources.retain_building_closure(instance, &roots);
     let preview: Vec<String> = dropped.iter().take(16).cloned().collect();
     Ok(serde_json::json!({
         "status": "ok",
@@ -2457,6 +2487,9 @@ fn materialize_and_link(ctx: &mut BuildContext) -> Result<serde_json::Value, Str
         && let (Some(instance), Some(menu)) = (ctx.menu_instance, ctx.plan.menu.as_ref())
     {
         super::behavior_plop::verify_written(&final_resources, instance, menu)?;
+    }
+    if !ctx.annexes.is_empty() {
+        final_contract.detail["annexes"] = super::annex::verify(ctx, &final_resources)?;
     }
     staging.write(
         "reports/written-contract.json",

@@ -114,6 +114,10 @@ pub struct SceneDocument {
     pub lot_mask: Option<SceneLotMaskKind>,
     pub ground_source: Option<SceneGroundSource>,
     pub ground_style: SceneGroundStyle,
+    /// Player-built extensions, distinct from the host model detail levels.
+    pub(super) annexes: Vec<super::annex::Annex>,
+    /// Additional model paths ordered from LOD2 to LOD4.
+    pub lod_models: Vec<String>,
     /// Model pseudo-unit transform (`editor.workbench.modelTransform`,
     /// WPF row-major 12 floats) baked into the compiled model vertices.
     pub model_transform: Option<[f32; 12]>,
@@ -266,6 +270,8 @@ pub fn parse_document(json: &Json) -> Result<SceneDocument, String> {
             .map(str::to_string);
         document.ground_source = Some(SceneGroundSource { lot, package_path });
     }
+    document.annexes = super::annex::parse(json)?;
+    document.lod_models = super::multi_lod::paths(json)?;
     document.model_transform = json
         .pointer("/editor/workbench/modelTransform")
         .and_then(Json::as_array)

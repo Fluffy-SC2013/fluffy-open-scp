@@ -5,9 +5,7 @@ import { expect, it, vi } from 'vitest';
 
 it('reads connected retail bins and shows the authored retail capacity without using tourist bins', () => {
   const update = vi.fn();
-  const native: { update: typeof update; updateQueries: (unit: string) => object; minimize: boolean } = {
-    update, updateQueries: () => ({}), minimize: false,
-  };
+  const native = { update, updateQueries: (_unit: string) => ({}), minimize: false };
   const items: Record<string, typeof native> = { OpenSCPPanel_shoppers: native };
   const source = readFileSync(resolve('src/pages/studio/components/asset/panel-editor/native/container-shoppers.js'), 'utf8');
   runInNewContext(source, { simcity: {

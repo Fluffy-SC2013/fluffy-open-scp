@@ -9,26 +9,64 @@ namespace contour {
 using CreateShader = HRESULT (WINAPI*)(IDirect3DDevice9*, const DWORD*, IDirect3DPixelShader9**);
 using CreateDevice = HRESULT (WINAPI*)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD,
                                       D3DPRESENT_PARAMETERS*, IDirect3DDevice9**);
+using CreateDeviceEx = HRESULT (WINAPI*)(IDirect3D9Ex*, UINT, D3DDEVTYPE, HWND, DWORD,
+                                        D3DPRESENT_PARAMETERS*, D3DDISPLAYMODEEX*,
+                                        IDirect3DDevice9Ex**);
 using SetShader = HRESULT (WINAPI*)(IDirect3DDevice9*, IDirect3DPixelShader9*);
 using ReleaseShader = ULONG (WINAPI*)(IDirect3DPixelShader9*);
 
-static CreateShader originalShader;
-static CreateDevice originalDevice;
-static SetShader originalSet;
-static ReleaseShader originalShaderRelease;
+// Map each distinct COM vtable to its own original slot so IDirect3D9 vs
+// IDirect3D9Ex or probe vs hardware devices in wrappers like dgVoodoo2/DXVK
+// never cross-dispatch another class's method pointer.
+template<class Fn, unsigned Capacity = 8>
+struct SlotTable {
+    struct Entry {
+        const void* vtable;
+        Fn original;
+    };
+    Entry entries[Capacity];
+    volatile LONG count;
 
-// Only install once for a shared system vtable. Leave foreign implementations alone.
+    Fn get(const void* object) const {
+        const void* vtable = *reinterpret_cast<const void* const*>(object);
+        const LONG n = InterlockedCompareExchange(const_cast<volatile LONG*>(&count), 0, 0);
+        for (LONG i = 0; i < n; ++i) {
+            if (entries[i].vtable == vtable) return entries[i].original;
+        }
+        return n > 0 ? entries[0].original : nullptr;
+    }
+};
+
+static SlotTable<CreateShader> originalShader;
+static SlotTable<CreateDevice> originalDevice;
+static SlotTable<CreateDeviceEx> originalDeviceEx;
+static SlotTable<SetShader> originalSet;
+static SlotTable<ReleaseShader> originalShaderRelease;
+
 template<class Fn>
-void bind(void* object, unsigned index, Fn replacement, Fn& original) {
+void bind(void* object, unsigned index, Fn replacement, SlotTable<Fn>& table) {
     static SRWLOCK lock = SRWLOCK_INIT;
-    auto slot = *reinterpret_cast<void***>(object) + index;
+    void** vtable = *reinterpret_cast<void***>(object);
+    void** slot = vtable + index;
     AcquireSRWLockExclusive(&lock);
+    bool known = (*slot == reinterpret_cast<void*>(replacement));
+    for (LONG i = 0; !known && i < table.count; ++i) {
+        if (table.entries[i].vtable == vtable) known = true;
+    }
     DWORD protection;
-    if (!original && VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &protection)) {
-        original = reinterpret_cast<Fn>(*slot);
+    if (!known && table.count < 8 && VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &protection)) {
+        Fn current = reinterpret_cast<Fn>(*slot);
+        const LONG idx = table.count;
+        table.entries[idx].vtable = vtable;
+        table.entries[idx].original = current;
+        InterlockedExchange(&table.count, idx + 1);
         void* prior = InterlockedCompareExchangePointer(slot, reinterpret_cast<void*>(replacement),
-                                                        reinterpret_cast<void*>(original));
-        if (prior != reinterpret_cast<void*>(original)) original = nullptr;
+                                                        reinterpret_cast<void*>(current));
+        if (prior != reinterpret_cast<void*>(current)) {
+            InterlockedExchange(&table.count, idx);
+            table.entries[idx].vtable = nullptr;
+            table.entries[idx].original = nullptr;
+        }
         DWORD ignored;
         VirtualProtect(slot, sizeof(void*), protection, &ignored);
     }
@@ -62,7 +100,7 @@ static SRWLOCK variantLock = SRWLOCK_INIT;
 static unsigned nextVariant;
 
 static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
-    const ULONG remaining = originalShaderRelease(shader);
+    const ULONG remaining = originalShaderRelease.get(shader)(shader);
     if (remaining != 0 || !shader) return remaining;
     IDirect3DPixelShader9* toRelease[64] = {};
     unsigned relCount = 0;
@@ -141,7 +179,7 @@ inline void evictCreationCache() {
 
 static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                                    IDirect3DPixelShader9** result) {
-    const HRESULT hr = originalShader(device, code, result);
+    const HRESULT hr = originalShader.get(device)(device, code, result);
     if (FAILED(hr) || !result || !*result) return hr;
     bind(*result, 2, releaseShader, originalShaderRelease);
     DWORD candidate[SHADER_WORDS] = {};
@@ -188,7 +226,8 @@ static void checkBinding(IDirect3DDevice9* device, IDirect3DPixelShader9* correc
 }
 
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
-    if (!shader || !authoredMapActive()) return originalSet(device, shader);
+    const auto origSet = originalSet.get(device);
+    if (!shader || !authoredMapActive()) return origSet(device, shader);
     IDirect3DPixelShader9* cached = nullptr;
     DWORD code[SHADER_WORDS];
     bool found = false;
@@ -196,7 +235,7 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     const auto& set = unrelated[bucket(shader)];
     if (set[0] == shader || set[1] == shader || set[2] == shader || set[3] == shader) {
         ReleaseSRWLockShared(&variantLock);
-        return originalSet(device, shader);
+        return origSet(device, shader);
     }
     for (auto& v : variants) if (v.key == shader) {
         if (v.device == device && v.compiled) {
@@ -210,17 +249,17 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     }
     ReleaseSRWLockShared(&variantLock);
     if (cached) {
-        const HRESULT hr = originalSet(device, cached);
+        const HRESULT hr = origSet(device, cached);
         if (SUCCEEDED(hr)) checkBinding(device, cached, false);
         cached->Release();
         return hr;
     }
     if (!found) {
         memset(code, 0, sizeof(code));
-        if (!recover(shader, code)) return originalSet(device, shader);
+        if (!recover(shader, code)) return origSet(device, shader);
     }
     IDirect3DPixelShader9* corrected = nullptr;
-    HRESULT hr = originalShader(device, code, &corrected);
+    HRESULT hr = originalShader.get(device)(device, code, &corrected);
     if (FAILED(hr) || !corrected) return FAILED(hr) ? hr : E_FAIL;
     IDirect3DPixelShader9* displaced = nullptr;
     AcquireSRWLockExclusive(&variantLock);
@@ -233,19 +272,33 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     }
     ReleaseSRWLockExclusive(&variantLock);
     if (displaced) displaced->Release();
-    hr = originalSet(device, corrected);
+    hr = origSet(device, corrected);
     if (SUCCEEDED(hr)) checkBinding(device, corrected, !found);
     corrected->Release();
     return hr;
 }
 
-static HRESULT WINAPI createDevice(IDirect3D9* factory, UINT adapter, D3DDEVTYPE type,
+inline HRESULT WINAPI createDevice(IDirect3D9* factory, UINT adapter, D3DDEVTYPE type,
                                    HWND focus, DWORD flags, D3DPRESENT_PARAMETERS* params,
                                    IDirect3DDevice9** output) {
-    HRESULT hr = originalDevice(factory, adapter, type, focus, flags, params, output);
+    HRESULT hr = originalDevice.get(factory)(factory, adapter, type, focus, flags, params, output);
     if (SUCCEEDED(hr) && output && *output) {
         bind(*output, 106, createShader, originalShader);
         bind(*output, 107, setShader, originalSet);
+    }
+    return hr;
+}
+
+inline HRESULT WINAPI createDeviceEx(IDirect3D9Ex* factory, UINT adapter, D3DDEVTYPE type,
+                                     HWND focus, DWORD flags, D3DPRESENT_PARAMETERS* params,
+                                     D3DDISPLAYMODEEX* fullscreenMode,
+                                     IDirect3DDevice9Ex** output) {
+    HRESULT hr = originalDeviceEx.get(factory)(factory, adapter, type, focus, flags, params,
+                                               fullscreenMode, output);
+    if (SUCCEEDED(hr) && output && *output) {
+        auto* device = static_cast<IDirect3DDevice9*>(*output);
+        bind(device, 106, createShader, originalShader);
+        bind(device, 107, setShader, originalSet);
     }
     return hr;
 }

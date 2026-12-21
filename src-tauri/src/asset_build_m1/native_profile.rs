@@ -585,7 +585,7 @@ fn alloc_raster_instance(resources: &connector::Resources, bytes: &[u8]) -> u32 
 
 /// Model bounds from the compiled model's BBox section (author passes
 /// `model_bounds` through; the compiled RW4 carries the same values).
-fn model_bounds(
+pub(super) fn model_bounds(
     resources: &connector::Resources,
     model_ids: &LodModelIds,
 ) -> Result<[f32; 6], String> {
@@ -829,7 +829,7 @@ struct LightRow {
 }
 
 /// `light_contract.compile_fields` driven by the workbench light units.
-fn compile_light_fields(
+pub(super) fn compile_light_fields(
     scene: Option<&SceneDocument>,
     degrees: u32,
 ) -> Result<Vec<Property>, String> {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const decalLibrary = defineModel<import("./workbenchDecals").DecalSelection[]>("decalLibrary", { default: () => [] });
 import { computed, onMounted, ref, watch } from "vue";
 import { useEditorPackageContext } from "@/composables/useEditorPackages";
 import { useI18n } from "vue-i18n";
@@ -14,6 +15,8 @@ import type {
 } from "@/api/tauri";
 import SpawnerLibraryPanel from "./PerformanceLibraryPanel.vue";
 import AssetDecalLibrary from "./AssetDecalLibrary.vue";
+
+import type { LayoutSettings } from "./propLayout";
 import type { PlacePayload } from "./useWorkbenchAsset";
 
 /**
@@ -24,6 +27,10 @@ import type { PlacePayload } from "./useWorkbenchAsset";
  */
 const props = defineProps<{
   editEnabled: boolean;
+  layoutStatus?:string;
+  lightsBusy?: boolean;
+  lightStatus?: string;
+  settings:LayoutSettings;
   /** 当前资产引用的模型条目（native 会话解析；draft 为空）。 */
   referencedModels: {
     packageId: number;
@@ -42,6 +49,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   place: [payload: PlacePayload];
+  lights: [task: import("./structureLights").LightTask | "selected"];
+  arrange:[settings:LayoutSettings,catalog:PlacePayload[]];
   select: [unitId: string];
 }>();
 
@@ -170,7 +179,7 @@ interface CatalogEntry {
   group: number;
   name: string;
   size: number;
-  template?: PropUnit;
+  typeId: number;
   /** prop bin 语义类别（语义目录条目携带；旧命名目录条目为空）。 */
   binCategory?: PropBinCatalogEntry["category"];
   /** 语义目录 resourceId（放置继承引擎参数）。 */
@@ -215,7 +224,7 @@ const propGroups = computed<{ name: string; entries: CatalogEntry[] }[]>(() => {
       group: bin.model.group,
       name: bin.name,
       size: 0,
-      template: props.templateOf(bin.resourceId),
+      typeId: bin.model.typeId,
       binCategory: bin.category,
       binResourceId: bin.resourceId,
     }))
@@ -237,14 +246,16 @@ const propGroups = computed<{ name: string; entries: CatalogEntry[] }[]>(() => {
   return groups;
 });
 
+const lightKey = "studio.assetWorkbench.autoLight.";
+const lightCount = computed(() => props.units?.filter(u => u.kind === "light").length ?? 0);
 const LIGHT_PRESETS: {
   lightType: "Point" | "Spot" | "Line";
   icon: string;
   label: string;
 }[] = [
-  { lightType: "Point", icon: "Lightbulb", label: "package.lightPoint" },
-  { lightType: "Spot", icon: "Flashlight", label: "package.lightSpot" },
-  { lightType: "Line", icon: "Minus", label: "package.lightLine" },
+  { lightType: "Point", icon: "Lightbulb", label: "package.unitCategory.lightPoint" },
+  { lightType: "Spot", icon: "Flashlight", label: "package.unitCategory.lightSpot" },
+  { lightType: "Line", icon: "Minus", label: "package.unitCategory.lightLine" },
 ];
 
 function toggleCollapse(name: string) {
@@ -254,15 +265,25 @@ function toggleCollapse(name: string) {
   collapsed.value = next;
 }
 
-function beginPropDrag(event: PointerEvent, entry: CatalogEntry) {
-  if (!props.editEnabled) return;
-  event.preventDefault();
-  emit("place", {
+const layoutKey = "studio.assetWorkbench.propLayout.";
+const form=ref({...props.settings});
+function arrange() {
+ if(!props.editEnabled||loading.value)return;
+ const {seed,density,trees,spacing}=form.value;
+ if(![seed,density,trees,spacing].every(Number.isFinite))return;
+ emit("arrange",{seed:seed>>>0,density,trees,spacing},binCatalog.value
+  .filter(b=>b.category==="trees"||b.category==="vehicles")
+  .map(b=>({kind:"prop",packageId:b.modelPackageId,packagePath:b.modelPackagePath,
+   tgi:b.model,resourceId:b.resourceId,bin:CENSUS_PROP_BINS[b.resourceId],name:b.name})));
+}
+
+function propPayload(entry: CatalogEntry): PlacePayload {
+  return {
     kind: "prop",
     packageId: entry.packageId,
     packagePath: entry.packagePath,
     tgi: {
-      typeId: 0x2f4e681b,
+      typeId: entry.typeId,
       group: entry.group,
       instance: entry.instance,
     } satisfies Tgi,
@@ -275,8 +296,8 @@ function beginPropDrag(event: PointerEvent, entry: CatalogEntry) {
         ? CENSUS_PROP_BINS[entry.binResourceId]
         : undefined,
     name: entry.name,
-    template: entry.template,
-  });
+    template: entry.binResourceId == null ? undefined : props.templateOf(entry.binResourceId),
+  };
 }
 
 function beginLightDrag(event: PointerEvent, lightType: "Point" | "Spot" | "Line") {
@@ -331,6 +352,7 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
     </div>
 
     <AssetDecalLibrary
+:units="units" v-model:decal-library="decalLibrary"
       v-if="activeTab === 'decals'"
       :edit-enabled="editEnabled"
       @place="decal => emit('place', { kind: 'decal', decal })"
@@ -360,6 +382,20 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
       </p>
 
       <div v-if="activeTab === 'props'" class="library-groups">
+        <div class="prop-layout">
+          <strong>{{ t(layoutKey+'title') }}</strong>
+          <button :disabled="!editEnabled || loading" type="button" @click="form.seed=(form.seed+1)>>>0;arrange()">{{ t(layoutKey+'next') }}</button>
+          <label>{{t(layoutKey+'density')}} · {{ form.density }}%
+            <input v-model.number="form.density" type="range" min="0" max="100" @input="arrange"/>
+          </label>
+          <label>{{t(layoutKey+'trees')}} · {{form.trees}}
+            <input v-model.number="form.trees" type="range" min="0" max="100" @input="arrange"/>
+          </label>
+          <label>{{t(layoutKey+'seed')}}<input v-model.number="form.seed" type="number" step="1" @input="arrange"/></label>
+          <label>{{t(layoutKey+'spacing')}} · {{form.spacing}} m<input v-model.number="form.spacing" type="range" min="2" max="20" step=".5" @input="arrange"/></label>
+          <button type="button" style="grid-column:1/-1" :disabled="!editEnabled || loading" @click="arrange">{{ t(layoutKey+'run') }}</button>
+          <small role="status">{{layoutStatus || t(layoutKey+'hint')}}</small>
+        </div>
         <div v-for="group in propGroups" :key="group.name" class="library-group">
           <button
             type="button"
@@ -375,7 +411,7 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
               :key="`${entry.binResourceId}:${entry.packageId}:${entry.group}:${entry.instance}`"
               class="library-entry"
               :title="entry.name"
-              @pointerdown.stop.prevent="beginPropDrag($event, entry)"
+              @pointerdown.stop.prevent="editEnabled && emit('place', propPayload(entry))"
             >
               <FIcon name="Box" :size="18" aria-label="" />
               <span>{{ entry.name }}</span>
@@ -388,6 +424,23 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
       </div>
 
       <div v-else-if="activeTab === 'lights'" class="library-groups">
+        <section class="light-actions" :aria-busy="lightsBusy">
+          <strong>{{ t(lightKey + "title", { count: lightCount }) }}</strong>
+          <div>
+            <button type="button" :disabled="lightsBusy" @click="emit('lights', 'add')">
+              {{ t(lightKey + "add") }}
+            </button>
+            <button type="button" :disabled="lightsBusy || !lightCount" @click="emit('lights', 'tune')">
+              {{ t(lightKey + "tune") }}
+            </button>
+          </div>
+          <button v-if="selectedUnitId?.startsWith('light:')" type="button" :disabled="lightsBusy" @click="emit('lights', 'selected')">
+            {{ t(lightKey + "selected") }}
+          </button>
+          <small>{{ t(lightKey + "hint") }}</small>
+          <output v-if="lightStatus" role="status">{{ lightStatus }}</output>
+          <strong>{{ t(lightKey + "manual") }}</strong>
+        </section>
         <div class="library-grid">
           <div
             v-for="preset in LIGHT_PRESETS"
@@ -471,6 +524,34 @@ function onSpawnerPlace(selection: { performancePreset?: string }) {
 </template>
 
 <style scoped>
+.light-actions { display:grid; gap:8px; padding:8px 0; font-size:var(--text-caption); }
+.light-actions div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.light-actions button { padding:8px 4px; border-radius:var(--radius-sm); background:var(--surface-elevated); color:inherit; border:1px solid var(--border); cursor:pointer; }
+.light-actions div button:first-child { background:var(--primary); color:var(--primary-foreground); }
+.light-actions button:disabled { opacity:.5; cursor:default; }
+.light-actions small { color:var(--muted-foreground); line-height:1.5; }
+.light-actions output { line-height:1.5; }
+.prop-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px;
+  font-size: var(--text-caption);
+}
+.prop-layout label { display: grid; gap: 4px; min-width: 0; }
+.prop-layout label:first-child, .prop-layout small { grid-column: 1 / -1; }
+.prop-layout input, .prop-layout button {
+  align-self: end;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px;
+  min-width: 0;
+}
+.prop-layout button { cursor: pointer; }
+.prop-layout small { color: var(--muted-foreground); }
+
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .library {
   display: flex;

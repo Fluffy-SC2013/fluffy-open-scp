@@ -4,14 +4,14 @@ import { cellRandom, fieldIndex } from "./map-fields";
 import type { TreeAsset } from "./map-native-assets";
 
 /** Density-driven preview trees; species and placements are not saved game instances. */
-export function createVegetation(
+export function* vegetationTiles(
+  group: THREE.Group,
   data: Region3DData,
   eco: ImageData,
   roadMask: Uint8Array,
   height: (x: number, y: number) => number,
   native: TreeAsset[] = [],
-): THREE.Group {
-  const group = new THREE.Group();
+): Generator<void> {
   group.name = "vegetation";
   const span = data.size * data.metersPerPixel;
   const step = 32;
@@ -23,6 +23,7 @@ export function createVegetation(
   const transform = new THREE.Object3D();
   // Spatial batches allow frustum culling without one draw call per tree.
   for (let ty = 0; ty < span; ty += 2048) for (let tx = 0; tx < span; tx += 2048) {
+    yield; // Even empty or underwater tiles consume CPU time.
     const positions: Array<[number, number, number, number]> = [];
     for (let y = ty; y < Math.min(ty + 2048, span); y += step) {
       for (let x = tx; x < Math.min(tx + 2048, span); x += step) {
@@ -101,6 +102,19 @@ export function createVegetation(
   // The caller disposes shared geometries/materials once using a Set.
   if (!group.children.length || native.length) {
     canopyGeometry.dispose(); distantCanopyGeometry.dispose(); trunkGeometry.dispose(); canopyMaterial.dispose(); trunkMaterial.dispose();
+  }
+}
+
+export function createVegetation(
+  data: Region3DData,
+  eco: ImageData,
+  roadMask: Uint8Array,
+  height: (x: number, y: number) => number,
+  native: TreeAsset[] = [],
+): THREE.Group {
+  const group = new THREE.Group();
+  for (const _ of vegetationTiles(group, data, eco, roadMask, height, native)) {
+    // Small previews and brush rebuilds replace the scene atomically.
   }
   return group;
 }

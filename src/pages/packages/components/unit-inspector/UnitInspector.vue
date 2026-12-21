@@ -9,6 +9,7 @@ import PropertyEditorMetadataPanel from "@/pages/packages/components/property-ed
 import PropertyEditorRenderTelemetry from "@/pages/packages/components/property-editor/PropertyEditorRenderTelemetry.vue";
 import { unitId } from "@/pages/packages/components/property-editor/unitGizmos";
 import SpawnerUnitPanel from "./SpawnerUnitPanel.vue";
+import DecalScalePanel from "./DecalScalePanel.vue";
 
 /**
  * 检查器外壳（平行实现，不复用冻结的 PropertyEditorInspector 实例）。
@@ -105,6 +106,13 @@ const TABS: { id: TabId; icon: string; label: string }[] = [
         :unit="unit"
         :live="unitLive"
         @update-transform="(id, matrix) => emit('update-transform', id, matrix)"
+      />
+      <DecalScalePanel
+        v-else-if="activeTab === 'metadata' && unit?.kind === 'decal'"
+        :key="unitId(unit)"
+        :unit="unit"
+        :edit-enabled="editEnabled"
+        @update-fields="(id, patch) => emit('update-fields', id, patch)"
       />
       <PropertyEditorMetadataPanel
         v-else-if="activeTab === 'metadata'"

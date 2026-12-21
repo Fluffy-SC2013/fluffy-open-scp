@@ -2,6 +2,7 @@
 export type WorkflowTarget = "develop" | "actions" | "settings";
 export type WorkflowState = "unknown" | "editing" | "none" | "queued" | "running" | "finished" | "failed" | "disabled" | "needsSave" | "blocked" | "ready";
 export interface WorkflowBuild {
+  phase?: string;
   status: "queued" | "running" | "finished" | "failed";
   error: string | null;
 }

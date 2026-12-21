@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { edgeMask } from "@/lib/lot-ground/relief";
 import { useI18n } from "vue-i18n";
 import RasterPreviewCard from "./RasterPreviewCard.vue";
 import RasterLotPreview from "./RasterLotPreview.vue";
@@ -59,7 +60,8 @@ type LotSnapshot = {
 };
 const lotSnapshot = shallowRef<LotSnapshot | null>(null);
 function refreshLotPreview() {
-  const raw = rgbaToBase64(props.doc.pixels);
+  const raw = rgbaToBase64(props.profile === "lot-mask" && props.material
+    ? edgeMask(props.doc.pixels, props.doc.width, props.material) : props.doc.pixels);
   lotSnapshot.value = {
     material: props.material ? JSON.parse(JSON.stringify(props.material)) : undefined,
     raw,
@@ -170,7 +172,7 @@ const currentLotAlbedoPng = computed(() => {
         :aspect-ratio="decalAspectRatio"
       />
       <RasterDecalPreview
-        v-else
+        v-else :key="profile"
         :doc="decalPreviewDoc ?? doc"
         :version="version"
         :profile="profile"

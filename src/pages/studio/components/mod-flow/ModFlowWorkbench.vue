@@ -10,6 +10,7 @@ import {
 import { Background } from "@vue-flow/background";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
+import { useBuildFeedback } from "../asset/useBuildFeedback";
 import { useModFlow } from "./useModFlow";
 import FlowNodeEditor from "./FlowNodeEditor.vue";
 import WorkflowNode from "./WorkflowNode.vue";
@@ -22,10 +23,12 @@ import FIcon from "@/components/extensions/FIcon.vue";
 const props = defineProps<{ project: string; selectedPath?: string }>();
 const emit = defineEmits<{ status: [ready: boolean]; saved: []; focus: [] }>();
 const { t } = useI18n();
+const { buildError } = useBuildFeedback();
 const {
   state,
   busy,
   error,
+  failedAction,
   artifact,
   canBuild,
   refresh,
@@ -297,7 +300,11 @@ defineExpose({
     <footer class="flow-result" aria-live="polite">
       <p v-if="generation.visible.value">{{ t("mapGraph.hint") }}</p>
       <p v-if="generation.error.value" role="alert">{{ t(`mapGraph.errors.${generation.error.value}`) }}</p>
-      <p v-if="error && !generation.visible.value" role="alert">{{ error }}</p>
+      <div v-if="error && !generation.visible.value" role="alert">
+        {{ failedAction === 'build' ? buildError(error)
+          : t(failedAction === 'inspect' ? 'buildStages.flowRead' : 'buildStages.flowSave') }}
+        <details><summary>{{ t("buildStages.raw") }}</summary><pre>{{ error }}</pre></details>
+      </div>
       <p v-if="!generation.visible.value">
         {{
           t(
@@ -316,7 +323,8 @@ defineExpose({
           <button v-if="diagnostic.node" @click="edit(diagnostic.node)">
             {{ diagnostic.node }}
           </button>
-          {{ diagnostic.detail === 'rasterEditor.buildUnsupported' ? t('rasterEditor.buildUnsupported') : diagnostic.detail }}
+          {{ buildError(diagnostic.code + ": " + diagnostic.detail, "project-preflight") }}
+          <details><summary>{{ t("buildStages.raw") }}</summary><pre>{{ diagnostic.code }} · {{ diagnostic.detail }}</pre></details>
         </li>
       </ul>
       <p v-if="artifact">

@@ -358,19 +358,66 @@ pub(crate) fn prepare_archive_graph(
             }
             let previous = if destination.exists() {
                 let old = fs::read(&destination).map_err(error)?;
+                let old_hash = digest(&old);
                 if old != bytes {
+                    let mut restage = true;
                     if member == crate::native_8k::DLL {
-                        if crate::native_8k::keep_existing_runtime(&digest(&old), &digest(&bytes))? {
-                            bytes = old.clone();
+                        let incoming_hash = digest(&bytes);
+                        if crate::native_8k::runtime_rank(&old_hash).is_some() {
+                            if crate::native_8k::keep_existing_runtime(&old_hash, &incoming_hash)? {
+                                bytes = old.clone();
+                            }
+                        } else if crate::native_8k::supports_backend_chaining(&incoming_hash)
+                            && crate::native_8k::is_external_x86_d3d9_dll(&old)
+                        {
+                            // Atomically preserve a valid third-party x86 D3D9 wrapper (such as
+                            // dgVoodoo2 or DXVK) as OpenSCP-d3d9-backend.dll before replacing
+                            // SimCity/d3d9.dll with the chaining R12+ OpenSCP proxy.
+                            let backend_dest = root.join(crate::native_8k::BACKEND_DLL);
+                            safe_destination(root, &backend_dest)?;
+                            let previous_backend = if backend_dest.exists() {
+                                if !backend_dest.is_file() {
+                                    return Err("Existing OpenSCP-d3d9-backend.dll is not a file".into());
+                                }
+                                Some(digest(&fs::read(&backend_dest).map_err(error)?))
+                            } else {
+                                None
+                            };
+                            let backend_source = staging.join("native-8k-backend.dll");
+                            let mut out = fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .open(&backend_source)
+                                .map_err(error)?;
+                            std::io::Write::write_all(&mut out, &old).map_err(error)?;
+                            backups.push(backup(
+                                backend_dest,
+                                previous_backend.as_deref(),
+                                &old_hash,
+                            )?);
+                            staged.push(backend_source);
+                            restage = false;
+                        } else {
+                            return Err("Existing SimCity/d3d9.dll belongs to a different runtime".into());
                         }
                     } else {
                         bytes = crate::native_8k::switch_config(&old, &bytes)?;
                     }
-                    source = staging.join(if member == crate::native_8k::DLL { "native-8k-local.dll" } else { "native-8k-local.ini" });
-                    let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&source).map_err(error)?;
-                    std::io::Write::write_all(&mut output, &bytes).map_err(error)?;
+                    if restage {
+                        source = staging.join(if member == crate::native_8k::DLL {
+                            "native-8k-local.dll"
+                        } else {
+                            "native-8k-local.ini"
+                        });
+                        let mut output = fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&source)
+                            .map_err(error)?;
+                        std::io::Write::write_all(&mut output, &bytes).map_err(error)?;
+                    }
                 }
-                Some(digest(&old))
+                Some(old_hash)
             } else { None };
             let sha256 = digest(&bytes);
             backups.push(backup(destination.clone(), previous.as_deref(), &sha256)?);

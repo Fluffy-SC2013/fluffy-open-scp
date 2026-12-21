@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 // produced model or six-slot resources.  Reusing a pre-migration cache can
 // silently restore an old RW4/texture binding and present as missing windows.
 pub(super) const CACHE_VERSION: &str = "g3-12-physical-room-relief";
-pub(super) const SCENE_OUTPUT_VERSION: &str = "lot-mask-locations-menu-attachments-copan-plop-v23-native-mall-default";
+pub(super) const SCENE_OUTPUT_VERSION: &str = "lot-mask-locations-menu-attachments-copan-plop-v25-automatic-staffing";
 
 fn digest_bytes(bytes: &[u8]) -> String {
     let digest = sha2::Sha256::digest(bytes);
@@ -106,6 +106,21 @@ pub(crate) fn input_fingerprint(
     }
     if let Ok(bytes) = std::fs::read(root.join(scene_document)) {
         if let Ok(document) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            if let Some(rows) = document.pointer("/editor/workbench/nearbyDraft") {
+                parts.push("annex-v6".into());
+                for path in rows.as_array().into_iter().flatten().flat_map(|r| [r["model"].as_str(), r["scene"].as_str()].into_iter().flatten()) {
+                    let hash = super::filesystem::project_file(root, path)
+                        .ok().and_then(|file| digest_file(&file)).unwrap_or_default();
+                    parts.push(format!("annex/{path}={hash}"));
+                }
+            }
+            if let Ok(paths) = super::multi_lod::paths(&document) {
+                for (index, path) in paths.iter().enumerate() {
+                    let hash = super::filesystem::project_file(root, path)
+                        .ok().and_then(|file| digest_file(&file)).unwrap_or_default();
+                    parts.push(format!("lod{}={hash}", index + 2));
+                }
+            }
             if let Some(path) = document
                 .pointer("/editor/workbench/lotStyle/sourceLot/packagePath")
                 .and_then(serde_json::Value::as_str)
@@ -272,6 +287,27 @@ mod tests {
         std::fs::write(&mask, [1, 0, 0, 0]).unwrap();
         let before = input_fingerprint(&root, &plan, "asset.lot.json");
         std::fs::write(&mask, [0, 1, 0, 0]).unwrap();
+        assert_ne!(before, input_fingerprint(&root, &plan, "asset.lot.json"));
+    }
+
+    #[test]
+    fn annex_model_bytes_invalidate_run_cache() {
+        // Match build_from_schema_inner before the project-relative path check.
+        let root = temp_root("annex-cache").canonicalize().unwrap();
+        let plan = super::super::plan::plan_from_schema(
+            r#"{"$schema":"openscp.asset","schema_version":2,"id":"annex",
+                "kind":"building-asset","reference":{"package":"reference.package"},
+                "scene":{"document":"asset.lot.json","authoredGround":true},
+                "outputs":{"package":"annex.package","mode":"full"}}"#,
+        ).unwrap();
+        std::fs::write(root.join("asset.lot.json"),
+            r#"{"editor":{"workbench":{"nearbyDraft":[{"model":"wing.lotm","scene":"wing.json"}]}}}"#).unwrap();
+        std::fs::write(root.join("wing.lotm"), b"first").unwrap();
+        let before = input_fingerprint(&root, &plan, "asset.lot.json");
+        std::fs::write(root.join("wing.json"), b"lights").unwrap();
+        assert_ne!(before, input_fingerprint(&root, &plan, "asset.lot.json"));
+        let before = input_fingerprint(&root, &plan, "asset.lot.json");
+        std::fs::write(root.join("wing.lotm"), b"second").unwrap();
         assert_ne!(before, input_fingerprint(&root, &plan, "asset.lot.json"));
     }
 

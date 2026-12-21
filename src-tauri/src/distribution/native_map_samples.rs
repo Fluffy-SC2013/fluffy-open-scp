@@ -99,7 +99,15 @@ fn sample(name: &str) {
         assert!(plan.runtime().is_null());
         consumer::install_archive(&plan, &stage, |_| Ok(())).unwrap();
         assert!(target.join("000_LauncherTweak.package").is_file());
-        assert!(target.join("openscp-panel-runtime-v1.package").is_file());
+        // Map-only installs own the priority UI overlay, never the building panel.
+        assert!(!target.join("openscp-panel-runtime-v1.package").exists());
+        let ui = dbpf::Package::open(target.join("000_00000_000_000_OpenSCP_MapUI.package")).unwrap();
+        let id = dbpf::ResourceId { type_id: 0x67771f5c, group: 0x40464200, instance: 0x7ccc548c };
+        let script = String::from_utf8(ui.read(ui.entry(id).unwrap()).unwrap()).unwrap();
+        assert!(script.contains(card));
+        let template = manifest.extensions["org.openscp.map-ui"]["cards"][0]["template"].as_str().unwrap();
+        assert!(script.contains(&format!(r#"openSCPRegionTemplates=["{template}"]"#)));
+        assert!(script.contains("simcity.GetFudgedPopulation(rows[1].amount)"));
         let bin = target.parent().unwrap().join("SimCity");
         assert_eq!(fs::read(bin.join("d3d9.dll")).unwrap(), sc_map::native_8k::RUNTIME);
         assert_eq!(fs::read(bin.join("OpenSCP-map-runtime.ini")).unwrap(), ini.as_bytes());

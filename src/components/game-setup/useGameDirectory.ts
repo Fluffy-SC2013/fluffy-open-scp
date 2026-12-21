@@ -1,3 +1,4 @@
+import { clearGameAssets } from "@/lib/game-assets";
 import { computed, onScopeDispose, shallowRef } from "vue";
 import { isTauri, tauriApi } from "@/api";
 import type { SettingsStatus } from "@/api/tauri";
@@ -42,6 +43,7 @@ export function useGameDirectory() {
     saved.value = false;
     try {
       const result = await tauriApi.settings.setGameDirectory(path.trim());
+      clearGameAssets();
       if (ticket !== generation) return false;
       settings.value = result;
       saved.value = true;

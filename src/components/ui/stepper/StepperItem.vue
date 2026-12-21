@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import type { StepperItemProps } from 'reka-ui'
 import { StepperItem, useForwardProps } from 'reka-ui'
-import { reactiveOmit } from '@vueuse/core'
 import { computed } from 'vue'
 import { cn } from '@/lib/utils'
 
 const props = withDefaults(defineProps<StepperItemProps & { class?: string }>(), {
   step: 1,
 })
-const delegatedProps = reactiveOmit(props, 'class')
+const delegatedProps = computed(() => {
+  const { class: _, ...delegated } = props
+  return delegated
+})
 const forwarded = useForwardProps(delegatedProps)
 const classes = computed(() =>
   cn(

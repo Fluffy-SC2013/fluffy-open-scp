@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FEmpty from "@/components/extensions/FEmpty.vue";
@@ -50,6 +50,7 @@ const probeKey = computed(
     `${props.preview.packageId}:${props.preview.tgi.typeId}:${props.preview.tgi.group}:${props.preview.tgi.instance}`,
 );
 let probeRequest = 0;
+onScopeDispose(() => { probeRequest++; });
 async function probeSixSlotTextures() {
   const request = ++probeRequest;
   sixSlotProbe.value = { state: "probing" };
@@ -58,6 +59,7 @@ async function probeSixSlotTextures() {
       props.preview.packageId,
       props.preview.tgi,
     );
+    if (request !== probeRequest) return;
     const lod = session?.modelLods?.find((entry) => entry !== null);
     if (!lod) {
       if (request === probeRequest) sixSlotProbe.value = { state: "absent" };
@@ -67,6 +69,7 @@ async function probeSixSlotTextures() {
       lod.packageId,
       lod.tgi,
     );
+    if (request !== probeRequest) return;
     const payload = parseLotModelContainer(buffer);
     const hasSlots = payload.materials.some(
       (material) =>

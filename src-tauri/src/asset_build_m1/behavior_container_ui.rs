@@ -54,8 +54,8 @@ pub(super) fn verify_presentation(resources: &Resources, host: u32,
     if let Some(panel) = panel {
         super::panel::container_contract::verify(resources, host, &asset, panel, program)?;
     } else {
-        let toggle = Value::UInt32(super::panel::hash("kOnOffToggle"));
-        if asset.get(0x0CD4_E49C).map(|p| &p.kind) != Some(&Kind::Array(vec![toggle])) {
+        let controls = super::annex::controls(true, program.annex_category.is_some());
+        if asset.get(0x0CD4_E49C).map(|p| &p.kind) != Some(&Kind::Array(controls)) {
             return Err("CONTAINER_UI: expected exactly one whole-building toggle".into());
         }
         for hash in [HOVER, CLICK] {

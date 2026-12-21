@@ -120,6 +120,25 @@ pub(super) fn project_identity(schema:&Schema, manifest:&Value, built:sc_map::ha
         &open("shared_launcher")?, &open("shared_panel")?)
 }
 
+/// Keep the exported Game.js consistent with the installer, including the
+/// shared panel receipt. Only the native prefix is editable by map projects.
+pub(super) fn apply_region_totals(manifest: &Value, built: &mut sc_map::half_coast::Build) -> Result<(), String> {
+    use openscp_sdk::distribution::install::{map_ui, panel::runtime_bundle};
+    let template = manifest["map_identity"]["template"].as_str().unwrap_or("OpenSCPHalfCoast");
+    let panel = built.ui.iter_mut().find(|row| row.id.instance == 0x7ccc548c)
+        .ok_or("mapEditor.runtimeUiInvalid")?;
+    let normalized = runtime_bundle::normalize_native_prefix_edit(&panel.data)?;
+    let base = runtime_bundle::base(&normalized)?;
+    let text = std::str::from_utf8(&base).map_err(|_| "mapEditor.runtimeUiInvalid")?;
+    let updated = map_ui::region_totals(text, template)?;
+    panel.data = if normalized.len() == base.len() {
+        updated.into_bytes()
+    } else {
+        runtime_bundle::replace_base(&normalized, updated.as_bytes())?
+    };
+    Ok(())
+}
+
 /// Persist once at new-project initialization; moving/renaming a saved project
 /// never changes its region, terrain, bootstrap or localization namespace.
 pub(super) fn new_identity(manifest:&Value)->Value {
@@ -138,6 +157,43 @@ pub(super) fn new_identity(manifest:&Value)->Value {
         assert_ne!(super::new_identity(&a),super::new_identity(&b));
         assert_ne!(super::new_identity(&a)["region"],"1840525230");
     }
+}
+
+/// Work on the loaded build copy before smoothing, roadbeds, exits and
+/// bootstrap generation. Keep interior junctions and authored elevations exact.
+fn snap_route_ends(draft: &mut super::map_editor::Draft) -> Result<(), String> {
+    let half = (draft.side_meters / 2.) as f32;
+    for route in &mut draft.routes {
+        let points = &mut route.vertices;
+        if points.len() < 2 {
+            continue;
+        }
+        for first in [true, false] {
+            let i = if first { 0 } else { points.len() - 1 };
+            let [x, y, z] = points[i];
+            if x.abs() < half && y.abs() < half {
+                continue;
+            }
+            let snapped = [x.clamp(-half, half).trunc(), y.clamp(-half, half).trunc(), z];
+            if points[i] == snapped {
+                continue;
+            }
+            points[i] = snapped;
+            // A stroke drawn past an existing border point must not create
+            // a zero-length segment. Keep the endpoint's height.
+            loop {
+                let neighbor = if first { 1 } else { points.len() - 2 };
+                if points[neighbor][..2] != snapped[..2] {
+                    break;
+                }
+                if points.len() == 2 {
+                    return Err(format!("map.routes.zeroLength: {}", route.id));
+                }
+                points.remove(neighbor);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Build from the saved draft: authored terrain, resources, lanes and city box,
@@ -163,6 +219,7 @@ pub(super) fn build_draft(
         }
     }
     super::map_editor::ensure_buildable(&draft)?;
+    snap_route_ends(&mut draft)?;
     let paths = input_paths(&schema.config)?;
     let open = |key: &str| dbpf::Package::open(&paths[key]).map_err(|e| e.to_string());
     let terrain = open("terrain")?;
@@ -259,10 +316,6 @@ pub(super) fn build_draft(
             region_labels: labels,
             cities: &city_specs,
         };
-        let mut built = sc_map::multi_city::build(&sources, &region_spec)?;
-        built.map = sc_map::authored_environment::sea_level(&built.map, draft.sea_level as f32)?;
-        built.map = sc_map::authored_environment::apply_biome(&built.map, biome)?;
-        built.map = sc_map::authored_forest_bounds::apply(&built.map)?;
         let mut uploads = std::collections::BTreeMap::new();
         for (key, slot) in [
             ("loadingBackdrop", sc_map::authored_artwork::LOADING_BACKDROP_SLOT),
@@ -276,26 +329,10 @@ pub(super) fn build_draft(
             let bytes = std::fs::read(&path).map_err(|e| format!("Missing map image {key}: {e}"))?;
             uploads.insert(slot.to_string(), sc_map::authored_artwork::normalize_png(&bytes)?);
         }
-        let preview = sc_map::authored_artwork::png_for_biome(
-            &heights,
-            width,
-            draft.sea_level,
-            super::map_editor_terrain::raw_per_meter(&draft),
-            biome,
-        )?;
-        uploads.insert(
-            sc_map::authored_artwork::ISOMETRIC_SLOT.into(),
-            sc_map::artwork_routes::overlay(&preview, &routes, draft.side_meters)?,
-        );
-        built.map = sc_map::authored_artwork::replace_for_biome(
-            &built.map,
-            &heights,
-            width,
-            draft.sea_level,
-            super::map_editor_terrain::raw_per_meter(&draft),
-            &uploads,
-            biome,
-        )?;
+        let mut built = sc_map::multi_city::build_with_artwork(&sources, &region_spec, biome, &uploads)?;
+        built.map = sc_map::authored_environment::sea_level(&built.map, draft.sea_level as f32)?;
+        built.map = sc_map::authored_environment::apply_biome(&built.map, biome)?;
+        built.map = sc_map::authored_forest_bounds::apply(&built.map)?;
         add_exits(&mut built)?;
         return shared_ui(built, &paths);
     }
@@ -366,9 +403,12 @@ pub(super) fn build_draft(
         let bytes=std::fs::read(&path).map_err(|e|format!("Missing map image {key}: {e}"))?;
         uploads.insert(slot.to_string(),sc_map::authored_artwork::normalize_png(&bytes)?);
     }
-    let preview=sc_map::authored_artwork::png_for_biome(&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),biome)?;
-    uploads.insert(sc_map::authored_artwork::ISOMETRIC_SLOT.into(),
-        sc_map::artwork_routes::overlay(&preview,&routes,draft.side_meters)?);
+    let preview = sc_map::isometric::Scene {
+        heights: &compiled.heights, side: width, sea: draft.sea_level,
+        raw_per_meter: super::map_editor_terrain::raw_per_meter(&draft),
+        biome, meters: draft.side_meters, resources: &maps,
+    }.render(&routes)?;
+    uploads.insert(sc_map::authored_artwork::ISOMETRIC_SLOT.into(), preview);
     built.map=sc_map::authored_artwork::replace_for_biome(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),&uploads,biome)?;
     add_exits(&mut built)?;
     shared_ui(built,&paths)
@@ -401,6 +441,34 @@ pub(super) fn default_config() -> Value {
 mod tests {
     use super::*;
     use crate::mod_flow::{digest, initialize, save_node};
+    #[test]
+    fn border_endpoints_are_clamped_before_route_compilation() {
+        let mut draft = super::super::map_editor::defaults(523);
+        draft.routes.truncate(1);
+        for (input, expected) in [
+            ([4096.01, -1023.93], [4096., -1023.]),
+            ([-1e20, 55.8], [-4096., 55.]),
+            ([27.7, 9000.], [27., 4096.]),
+            ([-3.9, -4096.], [-3., -4096.]),
+            ([5500., -8300.], [4096., -4096.]),
+            ([4095.75, 11.8], [4095.75, 11.8]),
+        ] {
+            let middle = [5.25, 10.75, 1.5];
+            draft.routes[0].vertices = vec![
+                [input[0], input[1], 12.75], middle, [-input[0], -input[1], 5.5],
+            ];
+            snap_route_ends(&mut draft).unwrap();
+            assert_eq!(draft.routes[0].vertices, [
+                [expected[0], expected[1], 12.75], middle, [-expected[0], -expected[1], 5.5],
+            ]);
+        }
+        draft.routes[0].vertices = vec![[0., 0., 1.], [4096., 0., 2.], [5000., 0., 3.]];
+        snap_route_ends(&mut draft).unwrap();
+        assert_eq!(draft.routes[0].vertices, [[0., 0., 1.], [4096., 0., 3.]]);
+        draft.routes[0].vertices = vec![[4096., 0., 1.], [5100., 0., 2.]];
+        assert!(snap_route_ends(&mut draft).unwrap_err().contains("map.routes.zeroLength"));
+    }
+
     #[test]
     fn recipe_preserves_bilingual_labels_and_rejects_contract_bypasses() {
         let mut config = default_config();
@@ -487,7 +555,21 @@ mod tests {
                 .find(|r| r["tgi"].as_str().unwrap().ends_with(&format!(":{instance:08X}"))).unwrap();
             let sidecar = std::fs::read(root.join(row["path"].as_str().unwrap())).unwrap();
             assert_eq!(digest(&sidecar), row["sha256"]);
-            // The native processor regenerates the map card. Everything around it is frozen.
+            // Only the generated card, single-city totals and the panel receipt may change.
+            use openscp_sdk::distribution::install::{map_ui, panel::runtime_bundle};
+            let expected = if instance == 0x7ccc548c {
+                let original = runtime_bundle::normalize_native_prefix_edit(&expected).unwrap();
+                let base = runtime_bundle::base(&original).unwrap();
+                let text = std::str::from_utf8(&base).unwrap();
+                let updated = map_ui::region_totals(text, "OpenSCPHalfCoast").unwrap();
+                let panel = runtime_bundle::base(&sidecar).unwrap();
+                assert!(std::str::from_utf8(&panel).unwrap().contains("openSCPRegionTemplates"));
+                if original.len() != base.len() {
+                    assert_eq!(runtime_bundle::replace_base(&original, &panel).unwrap(), sidecar);
+                }
+                updated.into_bytes()
+            } else { expected };
+            let sidecar = runtime_bundle::base(&sidecar).unwrap();
             let surrounding = |bytes: &[u8]| {
                 let text = std::str::from_utf8(bytes).unwrap();
                 let marker = "OpenSCPHalfCoast:{Enabled:1,";
@@ -497,7 +579,7 @@ mod tests {
                 assert!(start < end);
                 format!("{}{}", &text[..start], &text[end..])
             };
-            assert_eq!(surrounding(&sidecar), surrounding(&expected));
+            assert_eq!(digest(surrounding(&sidecar).as_bytes()), digest(surrounding(&expected).as_bytes()));
         }
         let built = dbpf::memory::entries(&actual).unwrap();
         assert_eq!(built.len(), 740);

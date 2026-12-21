@@ -1436,6 +1436,60 @@ mod tests {
 mod recipe_acceptance {
     use super::*;
     #[test]
+    #[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR and a new OPENSCP_MAP_EDITOR_REPRO"]
+    fn saved_8k_highway_readback_across_terrain_modes() {
+        let source =
+            std::path::PathBuf::from(std::env::var_os("OPENSCP_HALF_COAST_SOURCE_DIR").unwrap());
+        let root = std::path::PathBuf::from(std::env::var_os("OPENSCP_MAP_EDITOR_REPRO").unwrap());
+        std::fs::create_dir(&root).unwrap();
+        save_json(&root,"package.json",&json!({"format":"openscp.mod","mod_type":"map","name":"8K highway readback","author":"OpenSCP","description":"Highway readback"}),false).unwrap();
+        super::super::initialize_workflow(&root,"Map sample","OpenSCP","Acceptance","map","half-coast",Some(read_json(&root.join("package.json")).unwrap())).unwrap();
+        let initial = open(&root).unwrap();
+        let mut recipe = initial["recipe"].clone();
+        for (key, file) in [
+            ("terrain", "SimCity_RegionTerrain0.package"),
+            ("ep1", "SimCityDataEP1.package"),
+            ("app", "SimCity_App.package"),
+            ("game", "SimCity_Game.package"),
+            ("locale", "Locale/en-us/Data.package"),
+        ] {
+            recipe["sources"][key] = json!(source.join(file));
+        }
+        recipe["shared_sources"]["launcher"] = json!(source.join("000_LauncherTweak.package"));
+        recipe["shared_sources"]["panel"] = json!(source.join("openscp-panel-runtime-v1.package"));
+        let gray = root.join("slope.png");
+        image::GrayImage::from_fn(128, 128, |x, y| image::Luma([((x + y) / 4 + 160) as u8]))
+            .save(&gray).unwrap();
+        let asset = import_height(&root, &json!({"path":gray})).unwrap()["asset"].clone();
+        let mut failures = vec![];
+        for mode in ["noise", "grayscale"] {
+            for drawn in [false, true] {
+                let mut draft = defaults(523);
+                draft.generation.mode = mode.into();
+                draft.generation.base = -820.;
+                if mode == "grayscale" {
+                    draft.generation.asset = asset.as_str().unwrap().to_owned();
+                }
+                draft.routes.retain(|route| route.kind == "highway");
+                if drawn {
+                    draft.routes[0].vertices = vec![
+                        [-4096.25, -1023.93, -800.], [0., -1023.93, -800.], [9500., -1023.93, -800.],
+                    ];
+                }
+                let revision = open(&root).unwrap()["revision"].clone();
+                save(&root, &json!({"revision":revision,"draft":draft,"recipe":recipe})).unwrap();
+                let ticket = super::super::map_project::project_schema(&root).unwrap().unwrap();
+                let (tx, _) = std::sync::mpsc::channel();
+                match super::super::map_project::build_saved(&root, &ticket, tx) {
+                    Ok(result) => println!("{mode} hand-drawn={drawn} SHA256 {}", result.sha256),
+                    Err(error) => failures.push(format!("{mode} hand-drawn={drawn} {error}")),
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    #[test]
     #[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR and OPENSCP_MAP_EDITOR_REPRO"]
     fn a_sixteen_kilometre_map_packages_at_the_same_precision() {
         let source =

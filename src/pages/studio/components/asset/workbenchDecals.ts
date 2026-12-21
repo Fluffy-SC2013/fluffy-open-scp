@@ -1,3 +1,4 @@
+import { resolveArtwork } from "./projectDecals";
 import { shallowRef } from "vue";
 import { command, type DecalUnit, type DecalUnitTexture, type LotUnitDto, type Tgi, type WorkbenchDecalSource } from "@/api/tauri";
 import { unitId } from "@/pages/packages/components/property-editor/unitGizmos";
@@ -87,6 +88,8 @@ export function restoreDecalSources(document: Record<string, unknown>, units: Lo
       unit.decalSource = {
         packagePath: source.packagePath,
         atlas: source.atlas,
+        ...(source.artwork ? { artwork: source.artwork } : {}),
+        ...(source.surfaceAligned ? { surfaceAligned: true } : {}),
         rasterPackagePath: typeof source.rasterPackagePath === "string" ? source.rasterPackagePath : undefined,
       };
     }
@@ -109,7 +112,7 @@ export function useWorkbenchDecals() {
     const cached = placement && placements.get(key);
     if (cached) return cached;
     const current = generation;
-    const result = await command<ResolvedDecal>("resolve_workbench_decal", {
+    const result = decal.source.artwork ? resolveArtwork(decal) : await command<ResolvedDecal>("resolve_workbench_decal", {
       request: { ...decal, placement },
     });
     if (current === generation) {

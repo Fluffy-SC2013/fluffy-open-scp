@@ -84,6 +84,8 @@ pub async fn list_decal_library(
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DecalSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artwork: Option<serde_json::Value>,
     pub package_path: String,
     pub atlas: TgiDto,
     pub raster_package_path: Option<String>,
@@ -366,6 +368,7 @@ mod tests {
             &manager,
             ResolveWorkbenchDecal {
                 source: DecalSource {
+                    artwork: None,
                     package_path: atlas.to_string_lossy().into_owned(),
                     atlas: TgiDto {
                         type_id: PROPERTY_RESOURCE_TYPE,

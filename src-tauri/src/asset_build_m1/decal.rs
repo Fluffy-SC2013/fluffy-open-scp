@@ -116,11 +116,22 @@ pub(super) fn native_columns(
         .filter(|column| transforms.contains(&column.hash))
     {
         if let Kind::Array(values) = &mut column.kind {
+            let category = (column.hash - DECAL_TRANSFORM_BASE) as usize;
+            let mut placements = document.units.iter().filter_map(|unit| match unit {
+                SceneUnit::Decal { category: c, source, .. } if *c == category => Some(source.is_some()),
+                _ => None,
+            });
             for value in values {
+                let authored = placements.next().ok_or("DECAL_FIELD: unmatched transform")?;
                 if let Value::Transform(transform) = value {
                     let matrix = super::native_profile::rotate_matrix(&transform.matrix, degrees)?;
-                    transform.matrix =
-                        super::native_profile::apply_model_translation(matrix, document).to_vec();
+                    // Library drops are already in Lot space. Legacy model-local rows
+                    // without a source still need the model's translation.
+                    transform.matrix = if authored {
+                        matrix
+                    } else {
+                        super::native_profile::apply_model_translation(matrix, document)
+                    }.to_vec();
                 }
             }
         }
@@ -151,6 +162,7 @@ pub(super) fn validate_sources(document: &SceneDocument) -> Result<Vec<String>, 
         {
             return Err(error("decal ID selected from different atlases"));
         }
+        if source.artwork.is_some() { continue; }
         let atlas_key = (&source.package_path, atlas_id);
         let dictionary = match dictionaries.entry(atlas_key) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -193,8 +205,11 @@ fn open_source<'a>(
     })
 }
 
-pub(super) fn verify(lot: &PropertyFile, document: &SceneDocument) -> Result<(), String> {
-    let expected = columns(document)?;
+pub(super) fn verify(lot: &PropertyFile, document: &SceneDocument, rotation: Option<u32>) -> Result<(), String> {
+    let expected = match rotation {
+        Some(degrees) => native_columns(document, degrees)?,
+        None => columns(document)?,
+    };
     for category in 0..DECAL_CATEGORIES as u32 {
         for base in [
             DECAL_ID_BASE,
@@ -221,6 +236,7 @@ pub(super) fn verify(lot: &PropertyFile, document: &SceneDocument) -> Result<(),
                         && left.iter().zip(right).any(|(before, after)| {
                             !matches!((before, after), (Value::Transform(expected), Value::Transform(actual))
                                 if actual.unknown == expected.unknown
+                                    && actual.matrix == expected.matrix
                                     && actual.matrix.len() == 12
                                     && actual.matrix.iter().all(|value| value.is_finite()))
                         })
@@ -267,7 +283,7 @@ mod tests {
         let mut file = PropertyFile::default();
         apply_units(&mut file, &document, &writes).unwrap();
         let mut written = PropertyFile::parse(&file.encode_canonical().unwrap()).unwrap();
-        verify(&written, &document).unwrap();
+        verify(&written, &document, None).unwrap();
         assert_eq!(
             written.get(DECAL_ID_BASE + 1).unwrap().kind,
             Kind::Array(vec![Value::Key(Key {
@@ -277,8 +293,33 @@ mod tests {
             }),])
         );
         apply_units(&mut written, &SceneDocument::default(), &writes).unwrap();
-        verify(&written, &SceneDocument::default()).unwrap();
+        verify(&written, &SceneDocument::default(), None).unwrap();
         assert!(written.values.is_empty());
+    }
+
+    #[test]
+    fn library_decals_rotate_in_lot_space_without_double_model_translation() {
+        let mut authored = row();
+        authored["decalSource"] = json!({
+            "packagePath":"SimCity_Game.package",
+            "atlas":{"typeId":0x00B1_B104,"group":0xC67F_B185u32,"instance":0xEEFD_390Cu32},
+            "rasterPackagePath":"SimCity_Graphics.package"
+        });
+        let mut doc = parse_document(&json!({"units":[row(),authored]})).unwrap();
+        doc.model_transform = Some([1.,0.,0.,0.,1.,0.,0.,0.,1.,10.,-5.,2.]);
+        for (angle, xyz) in [(0,[0.,2.,3.]),(90,[-2.,0.,3.]),(180,[0.,-2.,3.]),(270,[2.,0.,3.])] {
+            let mut lot = PropertyFile::default();
+            lot.values = native_columns(&doc,angle).unwrap();
+            verify(&lot,&doc,Some(angle)).unwrap();
+            let prop = lot.values.iter_mut().find(|p|p.hash == DECAL_TRANSFORM_BASE+1).unwrap();
+            let Kind::Array(rows) = &mut prop.kind else { panic!() };
+            let Value::Transform(legacy) = &rows[0] else { panic!() };
+            assert_eq!(&legacy.matrix[9..], &[xyz[0]+10.,xyz[1]-5.,5.]);
+            let Value::Transform(placed) = &mut rows[1] else { panic!() };
+            assert_eq!(&placed.matrix[9..], &xyz);
+            placed.matrix[9] += 10.;
+            assert!(verify(&lot,&doc,Some(angle)).is_err());
+        }
     }
 
     #[test]
@@ -321,7 +362,7 @@ mod tests {
         std::fs::write(&output, connector::link(&resources).unwrap()).unwrap();
         let reread = connector::read_source(&output).unwrap();
         assert_eq!(reread.len(), 1);
-        verify(&PropertyFile::parse(&reread[&lot_id]).unwrap(), &document).unwrap();
+        verify(&PropertyFile::parse(&reread[&lot_id]).unwrap(), &document, None).unwrap();
         let _ = std::fs::remove_dir_all(root);
 
         input["decalSource"]["rasterPackagePath"] = json!(game.join("SimCity_Game.package"));

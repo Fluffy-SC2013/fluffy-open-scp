@@ -32,7 +32,7 @@ use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 
-pub const CONTRACT: &str = "openscp.retail-region/2026-12-11-r1";
+pub const CONTRACT: &str = "openscp.retail-region/2026-12-20-r2";
 pub const RETAIL_REGION_SIZES: [u32; 5] = [2048, 4096, 8192, 16384, 32768];
 pub const RETAIL_CITY_METERS: u32 = 2048;
 pub const MAX_RETAIL_CITIES: usize = 16;
@@ -849,11 +849,14 @@ fn serialize_bootstrap(
     out.extend_from_slice(&donor_raw[end_pos..]);
 
     let check = read_state(&out).map_err(|e| format!("Bootstrap readback failed: {e}"))?;
-    if check.environment != environment
-        || check.units.len() != units.len()
-        || check.maps.len() != maps.len()
-    {
-        return Err("Multi-city bootstrap readback mismatch".into());
+    for (field, expected, actual) in [
+        ("environment", environment as usize, check.environment as usize),
+        ("units", units.len(), check.units.len()),
+        ("count", maps.len(), check.maps.len()),
+    ] {
+        if actual != expected {
+            return Err(format!("Multi-city bootstrap readback mismatch [{field}] expected={expected} actual={actual}"));
+        }
     }
     Ok(out)
 }
@@ -960,6 +963,15 @@ fn validate_spec(spec: &RegionSpec<'_>) -> Result<(usize, usize), String> {
 }
 
 pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build, String> {
+    build_with_artwork(sources, spec, crate::authored_environment::Biome::Temperate, &BTreeMap::new())
+}
+
+pub fn build_with_artwork(
+    sources: &RetailSources<'_>,
+    spec: &RegionSpec<'_>,
+    biome: crate::authored_environment::Biome,
+    uploads: &BTreeMap<String, Vec<u8>>,
+) -> Result<Build, String> {
     let (width, map_eco) = validate_spec(spec)?;
     if sources
         .game
@@ -1502,7 +1514,7 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
         &reg_units,
         reg_next_uid,
         &reg_paths,
-    )?;
+    ).map_err(|e| format!("Region bootstrap: {e}"))?;
     let reg_boot_id = id(0x0806_8aed, catalog_group(), 0x7439_cb9c);
     entries.push(OverlayEntry::new(
         reg_boot_id,
@@ -1865,12 +1877,13 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
             &c_units,
             c_next_uid,
             &local_paths,
-        )?;
+        ).map_err(|e| format!("City bootstrap uid={}: {e}", city.uid))?;
         if let Some(deg) = city.wind_angle_deg {
             let angle = (deg.round() as i32).rem_euclid(360);
             set_wind_direction(&mut city_boot_raw, angle)?;
         }
 
+        crate::deposit_bins::apply(&mut city_boot_raw)?;
         let boot_id = id(
             0x0806_8aed,
             catalog_group(),
@@ -2009,22 +2022,22 @@ pub fn build(sources: &RetailSources<'_>, spec: &RegionSpec<'_>) -> Result<Build
     locale_text.push_str("}\r\n");
     entries.push(OverlayEntry::new(locale_id, locale_text.into_bytes()));
 
-    let placeholder_png = crate::authored_artwork::png(
-        spec.heights,
-        width,
-        f64::from(spec.sea_level),
-        spec.raw_per_meter,
-    )?;
+    let preview = crate::isometric::Scene {
+        heights: spec.heights, side: width, sea: f64::from(spec.sea_level),
+        raw_per_meter: spec.raw_per_meter, biome, meters: f64::from(spec.side_meters),
+        resources: spec.resources,
+    }.render(spec.routes)?;
+    entries.push(OverlayEntry::new(
+        id(0x2f7d_0004, 0, fnv1_lower(crate::authored_artwork::ISOMETRIC_SLOT)), preview,
+    ));
     for name in [
-        crate::authored_artwork::ISOMETRIC_SLOT,
         crate::authored_artwork::LOADING_BACKDROP_SLOT,
         crate::authored_artwork::BROWSE_SHELL_SLOT,
         crate::authored_artwork::THUMB_SLOT,
     ] {
-        entries.push(OverlayEntry::new(
-            id(0x2f7d_0004, 0, fnv1_lower(name)),
-            placeholder_png.clone(),
-        ));
+        if let Some(bytes) = uploads.get(name) {
+            entries.push(OverlayEntry::new(id(0x2f7d_0004, 0, fnv1_lower(name)), bytes.clone()));
+        }
     }
 
     for entry in &entries {
@@ -2279,6 +2292,7 @@ mod tests {
                     "Region 0 must carry 6 directed TCC units for 3 cities"
                 );
             } else {
+                crate::deposit_bins::verify(&raw).unwrap();
                 assert!(
                     st.units.iter().filter(|u| u.id == 0x22dd_0345).count() == 2,
                     "Each city crossed by the E-W highway must carry 2 border edge markers"

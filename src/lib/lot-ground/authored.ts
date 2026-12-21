@@ -1,3 +1,4 @@
+import { edgeMask } from "./relief";
 import { base64ToRgba, rgbaToBase64 } from "@/lib/raster-editor/encoders";
 import { encodeRgbaPng } from "@/lib/raster-editor/png";
 import type { RasterSchema } from "@/lib/raster-editor/schema";
@@ -30,6 +31,7 @@ export interface AuthoredLotMeta {
   slots: boolean[];
   borderColors: Rgb3[];
   borderWidths: number[];
+  outlineSlots?: boolean[];
   colorHeights?: number[];
   borderHeights?: number[];
   borderPatternIndices: number[];
@@ -84,6 +86,8 @@ export function parseAuthoredLotMeta(text: string): AuthoredLotMeta | null {
       Array.isArray(value.borderColors) && value.borderColors.length === LOT_SLOT_COUNT
         ? value.borderColors
         : Array.from({ length: LOT_SLOT_COUNT }, () => [...DEFAULT_BORDER] as Rgb3),
+    outlineSlots: Array.isArray(value.outlineSlots) && value.outlineSlots.length === 4 &&
+      value.outlineSlots.every(v => typeof v === "boolean") ? value.outlineSlots : undefined,
     colorHeights: finiteArray(value.colorHeights, 4) ? value.colorHeights : undefined,
     borderHeights: finiteArray(value.borderHeights, 4) ? value.borderHeights : undefined,
     borderWidths: finiteArray(value.borderWidths, 4) ? value.borderWidths : [0, 0, 0, 0],
@@ -121,6 +125,7 @@ export function authoredFromSchema(schema: RasterSchema): AuthoredLot {
       borderColors: (lot.borderColors ?? []).length === LOT_SLOT_COUNT
         ? lot.borderColors!.map((color) => [...color] as Rgb3)
         : Array.from({ length: LOT_SLOT_COUNT }, () => [...DEFAULT_BORDER] as Rgb3),
+      outlineSlots: lot.outlineSlots?.slice(),
       colorHeights: lot.colorHeights?.slice(),
       borderHeights: lot.borderHeights?.slice(),
       borderWidths: lot.borderWidths ? [...lot.borderWidths] : [0, 0, 0, 0],
@@ -151,6 +156,7 @@ export function schemaFromAuthored(lot: AuthoredLot): RasterSchema {
       size: [...meta.size] as [number, number],
       borderColors: meta.borderColors.map((color) => [...color] as Rgb3),
       borderPatternIndices: [...meta.borderPatternIndices],
+      outlineSlots: meta.outlineSlots?.slice(),
       colorHeights: meta.colorHeights?.slice(),
       borderHeights: meta.borderHeights?.slice(),
       borderWidths: [...meta.borderWidths],
@@ -167,8 +173,12 @@ export function schemaFromAuthored(lot: AuthoredLot): RasterSchema {
   };
 }
 
-export function maskPngDataUrl(lot: AuthoredLot): string {
-  const png = encodeRgbaPng(lot.meta.width, lot.meta.height, base64ToRgba(lot.mask));
+export function renderedMask(lot: AuthoredLot) {
+  return edgeMask(base64ToRgba(lot.mask), lot.meta.width, lot.meta);
+}
+
+export function maskPngDataUrl(lot: AuthoredLot, pixels = renderedMask(lot)): string {
+  const png = encodeRgbaPng(lot.meta.width, lot.meta.height, pixels);
   return `data:image/png;base64,${rgbaToBase64(new Uint8ClampedArray(png.buffer, png.byteOffset, png.byteLength))}`;
 }
 
@@ -178,7 +188,7 @@ export function maskPngDataUrl(lot: AuthoredLot): string {
  * alphaTest 后整面被镂空，只剩边框——绘制器右侧预览走的是这条合成。
  */
 export function authoredAlbedoDataUrl(lot: AuthoredLot): string {
-  const pixels = base64ToRgba(lot.mask);
+  const pixels = renderedMask(lot);
   const image = { data: pixels, width: lot.meta.width, height: lot.meta.height };
   const output = composeGroundPixels({
     mask: image,
@@ -188,6 +198,8 @@ export function authoredAlbedoDataUrl(lot: AuthoredLot): string {
     lotBorderColors: lot.meta.borderColors,
     lotBorderPatternIndices: lot.meta.borderPatternIndices,
     lotBorderWidths: lot.meta.borderWidths,
+    lotColorHeights: lot.meta.colorHeights,
+    lotBorderHeights: lot.meta.borderHeights,
     normalAtlas: null,
     tilesX: 1,
     tilesY: 1,
@@ -203,6 +215,7 @@ export function authoredAlbedoDataUrl(lot: AuthoredLot): string {
 
 /** 绑定到工作台草稿地块时写入的 Lot 样式（贴图图集由调用方补齐）。 */
 export function authoredLotStyle(lot: AuthoredLot) {
+  const pixels = renderedMask(lot);
   const { meta } = lot;
   return {
     lotSize: [...meta.size] as [number, number],
@@ -215,7 +228,7 @@ export function authoredLotStyle(lot: AuthoredLot) {
     borderPatternIndices: [...meta.borderPatternIndices],
     baseTile: meta.baseTile,
     tilePeriod: meta.tilePeriod ? ([...meta.tilePeriod] as [number, number]) : null,
-    maskRawRgba: lot.mask,
-    maskPng: maskPngDataUrl(lot),
+    maskRawRgba: rgbaToBase64(pixels),
+    maskPng: maskPngDataUrl(lot, pixels),
   };
 }

@@ -11,14 +11,8 @@ use std::os::windows::process::CommandExt;
 
 use serde::Serialize;
 
-#[cfg(windows)]
 pub const VGMSTREAM_RELATIVE_PATH: &str = "Tools/vgmstream/vgmstream-cli.exe";
-#[cfg(not(windows))]
-pub const VGMSTREAM_RELATIVE_PATH: &str = "Tools/vgmstream/vgmstream-cli";
-#[cfg(windows)]
 pub const FFMPEG_RELATIVE_PATH: &str = "Tools/ffmpeg/ffmpeg.exe";
-#[cfg(not(windows))]
-pub const FFMPEG_RELATIVE_PATH: &str = "Tools/ffmpeg/ffmpeg";
 pub const MEDIA_PROCESS_LIMIT: usize = 2;
 pub const MEDIA_PROCESS_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_STDERR_BYTES: usize = 64 * 1024;
@@ -268,7 +262,7 @@ mod tests {
         fs::write(&bundled, b"bundled").unwrap();
         let path_dir = root.join("path");
         fs::create_dir_all(&path_dir).unwrap();
-        fs::write(path_dir.join(executable_name("ffmpeg")), b"path").unwrap();
+        fs::write(path_dir.join("ffmpeg.exe"), b"path").unwrap();
         let tools = resolve_tools(&root, Some(path_dir.as_os_str()));
         assert_eq!(tools.ffmpeg.source.as_deref(), Some("bundled"));
         assert_eq!(
@@ -284,8 +278,7 @@ mod tests {
         let first = root.join("first");
         let second = root.join("second");
         fs::create_dir_all(&second).unwrap();
-        let ffmpeg_bin = second.join(executable_name("ffmpeg"));
-        fs::write(&ffmpeg_bin, b"ffmpeg").unwrap();
+        fs::write(second.join("ffmpeg.exe"), b"ffmpeg").unwrap();
         let path = std::env::join_paths([
             OsString::new(),
             first.as_os_str().to_owned(),
@@ -296,7 +289,7 @@ mod tests {
         assert_eq!(tools.ffmpeg.source.as_deref(), Some("path"));
         assert_eq!(
             tools.ffmpeg.path.as_deref(),
-            Some(ffmpeg_bin.to_string_lossy().as_ref())
+            Some(second.join("ffmpeg.exe").to_string_lossy().as_ref())
         );
         assert!(!tools.vgmstream.available);
         let _ = fs::remove_dir_all(root);

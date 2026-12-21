@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, provide, ref, watch } from "vue";
+import { childProject, type AnnexEdit } from "./annexProject";
+import { useLightLayout } from "./useLightLayout";
+import SceneIssues from "./SceneIssues.vue";
+import { sceneChecks, type SceneIssue } from "./sceneChecks";
+import { computed, inject, onMounted, onScopeDispose, shallowRef, provide, ref, watch } from "vue";
 import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
 import { EDITOR_PACKAGES, useEditorPackages } from "@/composables/useEditorPackages";
 import { useI18n } from "vue-i18n";
@@ -35,16 +39,20 @@ import { directModelKey } from "@/pages/packages/components/property-editor/asse
 import { exportLotModel } from "@/composables/useModelExport";
 import AssetSourceTree from "./AssetSourceTree.vue";
 import { useUnitClipboard } from "./clipboard/useUnitClipboard";
+import { surfaceAt } from "@/lib/decalSurface";
+import { decalWorkspaceKey } from "./decalWorkspace";
 import AssetComponentLibrary from "./AssetComponentLibrary.vue";
 import AssetLotPanel from "./AssetLotPanel.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
-import AssetBlueprintCanvas from "./AssetBlueprintCanvas.vue";
 import {
   useWorkbenchAsset,
-  type LotPresetRef,
+
   type MaterialSlotBinding,
   type PlacePayload,
 } from "./useWorkbenchAsset";
+import AssetLodGrid from "./AssetLodGrid.vue";
+import {readPlacementMap} from "./placementMap";
+import type { LayoutSettings } from "./propLayout";
 import AssetLotLibrary from "./AssetLotLibrary.vue";
 import type { AuthoredLot } from "@/lib/lot-ground/authored";
 import AssetMaterialSlotsPanel from "./AssetMaterialSlotsPanel.vue";
@@ -61,6 +69,7 @@ import VanillaVariantPicker from "./VanillaVariantPicker.vue";
  */
 const props = defineProps<{
   project: string;
+  annexEdit?: AnnexEdit;
   variantSchemaPath?: string;
   variantSource?: { packagePath: string; lot: string };
 }>();
@@ -74,6 +83,48 @@ const ui = asset.ui;
 const pathDrawing = computed(() => asset.activePathId.value !== null);
 const variantPickerOpen = ref(false);
 const variantProject = computed(() => Boolean(props.variantSchemaPath));
+
+const overview = ref(!props.variantSchemaPath && !props.annexEdit);
+const editing = ref<AnnexEdit>();
+const returnToAnnex = ref(false);
+const configForm = ref<InstanceType<typeof PackageProjectForm>>();
+const emit = defineEmits<{finish:[title:string]}>();
+async function closeChild(title:string) {
+  const row = editing.value?.row;
+  if (!row) return;
+  if (title && title !== row.name && !asset.nearbyDraft.value.some(r=>r.name===title)) {
+    try { await asset.saveNearby(asset.nearbyDraft.value.map(r=>r.slot===row.slot?{...r,name:title}:r)); }
+    catch { toast.error(t("studio.lod.saveFailed")); return; }
+  }
+  returnToAnnex.value = true;
+  editing.value = undefined;
+}
+const initializing = ref(true);
+const hasDependents = asset.hasDependents;
+
+async function showOverview() {
+  if (saving.value || removing.value || ui.value?.loading) return;
+  try {
+    if (props.annexEdit && configForm.value && !await configForm.value.flush()) return;
+    if (asset.savedDirty.value && !await asset.saveDocument()) throw new Error("save");
+    selectedFile.value = null;
+    if (props.annexEdit) { emit("finish",asset.menu.label.trim()); return; }
+    overview.value = true;
+  } catch {
+    toast.error(t("studio.lod.saveFailed"));
+  }
+}
+
+async function commitLod(level: 2 | 3 | 4, path: string | null) {
+  const previous = asset.lodModels.value[level - 2] ?? null;
+  if (!asset.setLodModel(level, path)) throw new Error("Invalid LOD");
+  try {
+    if (!await asset.saveDocument()) throw new Error("save");
+  } catch (cause) {
+    asset.setLodModel(level, previous);
+    throw cause;
+  }
+}
 
 async function selectVariant(input: { gameData: string; scripts: string; unit: string; lot: string }) {
   if (asset.savedDirty.value && !window.confirm(t("flow.variant.replaceScene"))) return false;
@@ -100,6 +151,7 @@ defineExpose({ saveVariantScene });
 
 // ---- 顶部工具条状态（与 PropertyEditor 渲染控制同口径）----
 const editEnabled = ref(true);
+const { run: runLights, busy: lightsBusy, status: lightStatus } = useLightLayout(asset, editEnabled);
 const tool = ref<"select" | "translate" | "rotate" | "scale">("select");
 // 渲染模式自由切换：进入编辑模式时默认落在"默认渲染"（白模+标记更利于
 // 摆放组件），用户随时可切"精细"看贴图效果——两种模式在编辑态都可用
@@ -203,7 +255,7 @@ const viewportBindings = computed(() => {
   // pathPairs=[] → 视口回退全点串线；显式从 draftPaths 换算闭区间对。
   const pathPairs = workbenchPathsToPathPairs(asset.draftPaths.value);
   return {
-    schema: asset.schemaDocument.value,
+    schema: asset.viewportSchema.value,
     pathPairs,
     modelPayload: current.modelPayload,
     modelLods: current.modelLods,
@@ -220,6 +272,7 @@ const viewportBindings = computed(() => {
     treeModelPayloads: current.treeModelPayloads,
     treeAtlasPng: current.treeAtlasPng,
     addedModelPayloads: asset.addedModelPayloads.value,
+    pendingPropKeys: effectiveRenderMode.value === "refined" ? asset.pendingPropKeys : undefined,
     decalTextures: current.decalTextures,
     decalLight: current.decalLight,
     selectedId: current.selectedId.value,
@@ -242,6 +295,10 @@ const viewportBindings = computed(() => {
         ? ("glb" as const)
         : ("native" as const),
   };
+});
+provide(decalWorkspaceKey, {
+  save: asset.saveDecalLibrary,
+  viewport: () => viewportBindings.value,
 });
 const pendingSelectId = ref<string | null>(null);
 watch(
@@ -268,21 +325,31 @@ useEventListener(window, "pointerup", async (event: PointerEvent) => {
     const target = document.elementFromPoint(event.clientX, event.clientY);
     if (!target || !placementViewport.value?.contains(target)) return;
   }
-  const position = viewportRef.value?.groundPointAt(
-    event.clientX,
-    event.clientY,
-  );
-  if (!position) return; // 落点不在地面平面（视线朝天）→ 取消
   if (payload.kind === "decal" && payload.decal) {
+    const hit = !event.shiftKey && placementViewport.value
+      ? surfaceAt(placementViewport.value, event.clientX, event.clientY) : null;
+    const position = event.shiftKey
+      ? viewportRef.value?.groundPointAt(event.clientX, event.clientY) : hit?.point;
+    if (!position) return toast.error(t("studio.assetWorkbench.decalMiss"));
     try {
-      const id = await asset.placeDecal(payload.decal, position, () => editEnabled.value);
-      if (id) pendingSelectId.value = id;
+      const ground = payload.decal.source.artwork && event.shiftKey ? {
+        point: position, inward: [0, 0, -1] as [number, number, number], basis: [-1, 0, 0, 0, 1, 0, 0, 0, -1],
+      } : undefined;
+      const id = await asset.placeDecal(payload.decal, position, () => editEnabled.value, hit ?? ground);
+      if (id) {
+        pendingSelectId.value = id;
+        renderMode.value = "refined";
+      }
     } catch {
       toast.error(t("studio.assetWorkbench.decalPlaceError"));
     }
     return;
   }
-  pendingSelectId.value = asset.placeUnit(payload, position);
+  const position = viewportRef.value?.groundPointAt(event.clientX, event.clientY);
+  if (position) {
+    pendingSelectId.value = asset.placeUnit(payload, position);
+
+  }
 });
 
 // ---- 路径绘制（2026-10-27 路径规划 P1/P2）：Draw 模式点击续画 ----
@@ -350,7 +417,7 @@ const unitClipboard = useUnitClipboard({
 
 // ---- 热键（sheet 级作用域同 PE）----
 useEditorHotkeys(
-  computed(() => ui.value !== null),
+  computed(() => !overview.value && ui.value !== null),
   () => [
     ...(pathDrawing.value ? [{ combo: "enter", handler: finishPathDraw }] : []),
     { combo: "g", handler: () => (tool.value = "translate") },
@@ -397,6 +464,29 @@ useEditorHotkeys(
 // ---- 右栏页签 ----
 type RightTab = "tree" | "library" | "lot" | "lotlib" | "slots" | "schema";
 const rightTab = ref<RightTab>("tree");
+const focusIssue = inject<{value: SceneIssue | undefined} | null>("buildingIssue", null);
+const liveIssues = computed(() => {
+  if (!ui.value || ui.value.editMode !== "draft") return [];
+  return sceneChecks(asset.schemaDocument.value ?? {}, props.annexEdit?.row.name ?? "", asset.modelSpan.value);
+});
+function repairPerformance(issue: SceneIssue) {
+  if (!editEnabled.value || !issue.rebind || !liveIssues.value.includes(issue)) return;
+  if (!window.confirm(t("buildStages.confirmPerformance",issue.values))) return;
+  for (const {index, instance} of issue.rebind) {
+    commitFields("spawner:" + index, {id:{typeId:0,group:0,instance}});
+  }
+  locateIssue(issue);
+}
+function locateIssue(issue: SceneIssue) {
+  selectedFile.value = null;
+  overview.value = false;
+  rightTab.value = issue.key === "edge" ? "lot" : "tree";
+  if (issue.key !== "edge") {
+    const point = ui.value?.flatUnits.find(unit => unit.kind === "spawner" &&
+      (issue.owner == null || unit.index === issue.owner));
+    if (point) asset.selectUnit("spawner:" + point.index);
+  }
+}
 const ALL_RIGHT_TABS: { id: RightTab; icon: string; label: string }[] = [
   { id: "tree", icon: "ListTree", label: "package.componentTree" },
   { id: "library", icon: "Boxes", label: "package.materialsPanel" },
@@ -430,17 +520,68 @@ async function onBindMaterialSlots(binding: MaterialSlotBinding) {
 }
 const lotModelProjection = computed<LotModelProjection | null>(() => {
   const current = ui.value;
-  if (current?.editMode !== "draft" || !current.modelPayload) return null;
+  if (!current?.modelPayload || (current.editMode !== "draft" && !variantProject.value)) return null;
   return {
     payload: current.modelPayload,
     origin: current.modelOrigin,
     transform: current.modelTransform,
     center: current.lotOverlayBoxOffset,
+    streetFacingDegrees: current.streetFacingDegrees,
   };
 });
+const propSettings = ref<LayoutSettings>({seed:2076,density:60,trees:12,spacing:5});
+const propStatus = shallowRef<() => string>(() => "");
+const propKey = "studio.assetWorkbench.propLayout.";
+let schedule = 0;
+let mapCache: {key:string;lot:AuthoredLot;model:unknown;promise:ReturnType<typeof readPlacementMap>} | undefined;
+onScopeDispose(() => { schedule++; });
+watch(() => asset.placementLot.value, () => {
+  schedule++;
+  mapCache = undefined;
+  propStatus.value = () => "";
+});
+function scheduleProps(settings: LayoutSettings, catalog: PlacePayload[]) {
+  propSettings.value = settings;
+  const revision = ++schedule;
+  propStatus.value = () => t(propKey+"busy");
+  window.setTimeout(async () => {
+    if (revision !== schedule) return;
+    const lot = asset.placementLot.value, size = ui.value?.lotSize, projection = lotModelProjection.value;
+    if (!lot || !size || !asset.appliedAuthoredLot.value) {
+      propStatus.value = () => t(propKey+"needLot");
+      return;
+    }
+    if (!catalog.length) {
+      propStatus.value = () => t(propKey+"noCatalog");
+      return;
+    }
+    try {
+      const key = JSON.stringify([size,projection?.transform,projection?.origin,projection?.center]);
+      if (!mapCache || mapCache.lot !== lot || mapCache.key !== key || mapCache.model !== projection?.payload) {
+        mapCache = { key, lot, model:projection?.payload, promise:readPlacementMap(lot,size,projection) };
+      }
+      const source = await mapCache.promise;
+      if (revision !== schedule || lot !== asset.placementLot.value) return;
+      const result = editEnabled.value && asset.arrangeProps(source,settings,catalog);
+      propStatus.value = result
+        ? () => t(propKey+"result",{cars:result.vehicles,trees:result.trees,stalls:result.stalls})
+            + (!result.stalls ? t(propKey+"noParking") : "")
+        : () => t(propKey+"needLot");
+    } catch (error) {
+      if (revision === schedule) {
+        mapCache = undefined;
+        propStatus.value = () => t(propKey+"failed",{error:String(error)});
+      }
+    }
+  },180);
+}
 const importedSceneRevision = ref(0);
 async function onBlendImported(result: NativeBlendImport) {
   const lotm = result.asset;
+  if (hasDependents.value) {
+    await replacePrimary(lotm, true);
+    return;
+  }
   try {
     await asset.openDraftAsset(lotm, {
       nativeBlender: true,
@@ -495,30 +636,6 @@ async function onBlendImported(result: NativeBlendImport) {
   }
 }
 const applyingLot = ref(false);
-async function onApplyLotPreset(preset: LotPresetRef) {
-  if (applyingLot.value) return;
-  applyingLot.value = true;
-  try {
-    const size = await asset.applyLotPreset(preset);
-    toast.success(
-      size
-        ? t("studio.assetWorkbench.lotAppliedToast", {
-            width: size[0],
-            depth: size[1],
-          })
-        : t("studio.assetWorkbench.lotApplied"),
-    );
-  } catch (cause) {
-    const message = (cause as { message?: string }).message ?? String(cause);
-    toast.error(
-      message === "lot_apply_native"
-        ? t("studio.assetWorkbench.lotApplyNativeHint")
-        : message,
-    );
-  } finally {
-    applyingLot.value = false;
-  }
-}
 async function onApplyAuthoredLot(lot: AuthoredLot, silent = false) {
   if (applyingLot.value) return;
   applyingLot.value = true;
@@ -551,14 +668,31 @@ const treeRef = ref<InstanceType<typeof AssetSourceTree> | null>(null);
  * 左栏当前选中的文件：点击 package.json 时中栏切换成项目配置表单
  * （HBuilderX manifest.json 式分类表单）；打开模型/包时自动回到场景。
  */
-const selectedFile = ref<string | null>(null);
+const selectedFile = ref<string | null>(props.annexEdit && props.annexEdit.page!=="scene" ? "package.json" : null);
 const isProjectConfig = computed(() => selectedFile.value === "package.json");
-function onTreeSelect(relativePath: string): void {
+async function onTreeSelect(relativePath: string | null) {
+  if (props.annexEdit && configForm.value && relativePath !== "package.json" &&
+      !await configForm.value.flush()) return;
   selectedFile.value = relativePath;
 }
+async function replacePrimary(path: string, blend: boolean) {
+  if (path === asset.sourceAssetPath.value) return;
+  if (!path.toLowerCase().endsWith(".lotm")) {
+    toast.error(t("studio.lod.requiresLotm"));
+    return;
+  }
+  if (!window.confirm(t("studio.lod.replacePrimary"))) return;
+  try {
+    await asset.replacePrimaryModel(path, blend);
+    selectedFile.value = null;
+  } catch {
+    toast.error(t("studio.lod.importFailed"));
+  }
+}
 async function onOpenAsset(relativePath: string): Promise<void> {
-  if (variantProject.value) return;
+  if (variantProject.value || props.annexEdit) return;
   selectedFile.value = null;
+  if (hasDependents.value) return replacePrimary(relativePath, false);
   await asset.openDraftAsset(relativePath);
   // 导入/打开后立刻落盘 assetPath，避免「视口已是新 LOTM、构建仍读旧 schema.model」
   if (asset.schemaDocument.value) {
@@ -572,7 +706,8 @@ const tgiBusy = ref(false);
 const packageCandidates = ref<Tgi[]>([]);
 /** 树 .package 点击 → 读资源表 → 列出 Lot property 候选并打开选择页。 */
 async function onOpenPackage(relativePath: string) {
-  if (variantProject.value) return;
+  if (props.annexEdit || hasDependents.value) return;
+  if (variantProject.value || props.annexEdit) return;
   selectedFile.value = null;
   packageCandidates.value = [];
   tgiPackagePath.value = relativePath;
@@ -736,23 +871,11 @@ async function exportMesh(mode: "white" | "textured") {
   }
 }
 
-// ---- 蓝图画布数据 ----
-const unitCounts = computed(() => {
-  const grouping = ui.value?.grouping;
-  return {
-    lights: grouping?.lights.length ?? 0,
-    props: grouping?.props.length ?? 0,
-    effects: grouping?.effects.length ?? 0,
-    spawners: grouping?.spawners.length ?? 0,
-    paths: grouping?.pathPoints.length ?? 0,
-  };
-});
-
 const modelSelectable = computed(() => viewportBindings.value?.modelSelectable === true);
 const modelSelected = computed(() => modelSelectable.value && ui.value?.selectedId.value === "model");
 
 async function onRemoveModel() {
-  if (!modelSelected.value || removing.value || saving.value) return;
+  if (hasDependents.value || !modelSelected.value || removing.value || saving.value) return;
   if (!window.confirm(t("studio.assetWorkbench.removeModelConfirm"))) return;
   removing.value = true;
   try {
@@ -789,6 +912,22 @@ async function onRemoveAsset() {
 }
 
 onMounted(async () => {
+  try {
+    await initializeScene();
+    const issue = focusIssue?.value;
+    if (issue && focusIssue && !variantProject.value) {
+      const row = asset.nearbyDraft.value.find(r => r.name === issue.name);
+      if (row && !props.annexEdit) editing.value = {row, page:"scene"};
+      else {
+        focusIssue.value = undefined;
+        locateIssue(issue);
+      }
+    }
+  } finally {
+    initializing.value = false;
+  }
+});
+async function initializeScene() {
   await dependencies.ready;
   if (await asset.restoreFromProject()) return;
   const source = props.variantSource;
@@ -807,7 +946,7 @@ onMounted(async () => {
       ? String(cause.message) : String(cause);
     toast.error(t("flow.variant.registerFailedDetail", { reason }));
   }
-});
+}
 
 function templateOf(resourceId: number) {
   const reference = ui.value?.referencedModels.find(
@@ -822,9 +961,47 @@ function templateOf(resourceId: number) {
 </script>
 
 <template>
-  <section class="maw" :aria-label="t('studio.assetWorkbench.title')">
+  <ModAssetWorkbench
+v-if="editing" :key="editing.row.project"
+    :project="childProject(project,editing.row)" :annex-edit="editing" @finish="closeChild" />
+  <section v-else class="maw" :aria-label="t('studio.assetWorkbench.title')">
     <EditorPackagesBar :scope="dependencies" />
+    <FStartupLoading v-if="(overview || annexEdit) && initializing" :label="t('common.loading')" />
+    <AssetLodGrid
+      v-else-if="overview"
+      :project="project"
+      :primary="ui?.modelPayload ?? null"
+      :primary-path="asset.sourceAssetPath.value"
+      :paths="asset.lodModels.value"
+      :can-add="asset.sourceKind.value === 'lotm'"
+      :has-scene="!!ui"
+      :commit="commitLod"
+      :annexes="asset.nearbyDraft.value"
+      :save-nearby="asset.saveNearby"
+      :start-annex="returnToAnnex"
+      @edit-annex="editing = $event"
+      @edit="overview = false"
+    >
+      <template #default="{ payload }">
+        <SchemaPropertyViewport
+          v-if="viewportBindings"
+          v-bind="{ ...viewportBindings, modelPayload: payload, editEnabled: false,
+            modelSelectable: false, tool: 'select', selectedId: null, renderMode: 'refined' }"
+        />
+      </template>
+    </AssetLodGrid>
+    <template v-else>
     <header class="maw-toolbar">
+      <button v-if="!variantProject" type="button" class="maw-btn" :disabled="saving || removing || ui?.loading" @click="showOverview">
+        <FIcon name="ArrowLeft" :size="14" aria-label="" />
+        {{ t(annexEdit ? "studio.lod.planner.manage" : "studio.lod.overview") }}
+      </button>
+      <template v-if="annexEdit">
+        <strong>{{ asset.menu.label || annexEdit.row.name }}</strong>
+        <button type="button" class="maw-btn" @click="onTreeSelect(isProjectConfig?null:'package.json')">
+          {{ t(isProjectConfig ? "studio.lod.planner.scene" : "studio.lod.planner.configure") }}
+        </button>
+      </template>
       <div class="maw-title">
         <span class="maw-badge" :data-kind="asset.sourceKind.value">
           <FIcon
@@ -859,7 +1036,7 @@ function templateOf(resourceId: number) {
           <FIcon name="Search" :size="13" aria-label="" />
           {{ t("flow.variant.choose") }}
         </button>
-        <button v-else type="button" class="maw-btn" @click="tgiSheetOpen = true">
+        <button v-else-if="!annexEdit && !hasDependents" type="button" class="maw-btn" @click="tgiSheetOpen = true">
           <FIcon name="Hash" :size="13" aria-label="" />
           {{ t("studio.assetWorkbench.tgiParse") }}
         </button>
@@ -1072,7 +1249,7 @@ function templateOf(resourceId: number) {
                 :key="modelSelected ? 'remove-model' : 'remove-asset'"
                 type="button"
                 class="maw-icon"
-                :disabled="removing || saving"
+                :disabled="!!annexEdit || hasDependents || removing || saving"
                 :aria-label="t(modelSelected ? 'studio.assetWorkbench.removeModel' : 'studio.assetWorkbench.removeAsset')"
                 @click="modelSelected ? onRemoveModel() : onRemoveAsset()"
               >
@@ -1088,7 +1265,8 @@ function templateOf(resourceId: number) {
       </div>
     </header>
 
-    <SceneWorkbenchLayout :hide-lower="variantProject">
+    <SceneIssues :issues="liveIssues" :editable="editEnabled" @repair="repairPerformance" @locate="locateIssue" />
+    <SceneWorkbenchLayout hide-lower>
       <template #files>
         <div class="maw-scroll-pane maw-tree-pane">
           <AssetSourceTree
@@ -1096,7 +1274,7 @@ function templateOf(resourceId: number) {
             :project="props.project"
             :active-asset="asset.sourceAssetPath.value"
             :selected-path="selectedFile"
-            :read-only="variantProject"
+            :read-only="variantProject || !!annexEdit"
             @select="onTreeSelect"
             @open-asset="onOpenAsset"
             @open-package="onOpenPackage"
@@ -1107,6 +1285,9 @@ function templateOf(resourceId: number) {
       <template #center v-if="isProjectConfig">
         <div class="maw-scroll-pane maw-config-pane">
           <PackageProjectForm
+ref="configForm"
+            :annex-page="annexEdit?.page"
+            :has-annexes="asset.nearbyDraft.value.length > 0"
             :project="props.project"
             :menu="asset.menu"
             :logic="asset.draftLogic.value"
@@ -1117,7 +1298,7 @@ function templateOf(resourceId: number) {
             @update:menu="asset.setMenuBinding($event)"
             @update:logic="asset.setLogicGraph($event)"
             @update:mega-tower="asset.setMegaTower($event)"
-            @close="selectedFile = null"
+            @close="onTreeSelect(null)"
           />
         </div>
       </template>
@@ -1191,24 +1372,6 @@ function templateOf(resourceId: number) {
               </div>
             </div>
       </template>
-      <template v-if="!variantProject" #lower>
-            <AssetBlueprintCanvas
-              :source-kind="asset.sourceKind.value"
-              :source-label="asset.sourceLabel.value"
-              :unit-counts="unitCounts"
-              :lot-size="ui?.lotSize ?? null"
-              :project="props.project"
-              :project-root="asset.projectRoot.value"
-              :menu="asset.menu"
-              :logic="asset.draftLogic.value"
-              :saved-dirty="asset.savedDirty.value"
-              :document-saved="Boolean(asset.schemaDocument.value)"
-              @update:menu="asset.setMenuBinding($event)"
-              @update:logic="asset.setLogicGraph($event)"
-              @import-model="treeRef?.refresh()"
-              @open-tgi="tgiSheetOpen = true"
-            />
-      </template>
       <template #library>
             <div class="maw-right-panel maw-scroll-pane">
               <div class="maw-tabs" role="tablist">
@@ -1242,6 +1405,7 @@ function templateOf(resourceId: number) {
                   <AssetComponentLibrary
                     v-else-if="rightTab === 'library'"
                     :edit-enabled="editEnabled"
+                    v-model:decal-library="asset.decalLibrary.value"
                     :referenced-models="ui.referencedModels"
                     :prop-tree-ids="ui.propTreeIds"
                     :template-of="templateOf"
@@ -1249,6 +1413,12 @@ function templateOf(resourceId: number) {
                     :selected-unit-id="
                       ui.selectedUnit ? unitId(ui.selectedUnit) : null
                     "
+                    :settings="propSettings"
+                    :layout-status="propStatus()"
+                    @arrange="scheduleProps"
+                    :lights-busy="lightsBusy"
+                    :light-status="lightStatus"
+                    @lights="runLights"
                     @place="placementPayload = $event"
                     @select="asset.selectUnit"
                   >
@@ -1287,7 +1457,6 @@ function templateOf(resourceId: number) {
                     :lot-size="ui.lotSize"
                     :projection="lotModelProjection"
                     :allow-native-ground="variantProject"
-                    @apply="onApplyLotPreset"
                     @apply-authored="onApplyAuthoredLot"
                     @authored-saved="onAuthoredLotSaved"
                   />
@@ -1335,6 +1504,7 @@ function templateOf(resourceId: number) {
             </div>
       </template>
     </SceneWorkbenchLayout>
+    </template>
 
     <VanillaVariantPicker
       v-if="variantSchemaPath"

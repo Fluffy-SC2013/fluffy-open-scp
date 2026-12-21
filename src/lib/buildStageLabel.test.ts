@@ -27,6 +27,16 @@ describe('build stage display names', () => {
     }
   });
 
+  it('keeps build messages and their interpolation parameters aligned', () => {
+    expect(Object.keys(buildStagesZh).sort()).toEqual(Object.keys(buildStagesEn).sort());
+    const params = (line: string) => (line.match(/\{\w+\}/g) ?? []).sort();
+    for (const key of Object.keys(buildStagesZh) as (keyof typeof buildStagesZh)[]) {
+      expect(params(buildStagesZh[key]), key).toEqual(params(buildStagesEn[key]));
+      expect(buildStagesEn[key], key).not.toMatch(/[一-龥]/);
+      expect(buildStagesZh[key], key).toMatch(/[一-龥]/);
+    }
+  });
+
   it('updates an active label when the language changes', async () => {
     const translator = i18n();
     const label = computed(() => buildStageLabel('load-inputs', translator.global.t));

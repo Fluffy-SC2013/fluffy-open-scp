@@ -22,7 +22,7 @@ pub(super) fn write_asset(root: &Path, payload: &Value) -> Result<Value, String>
     // lot_paint.py::export_resolution reaches 2048: RGBA selectors need 16MiB.
     // Keep the existing limit for all other assets, including alternate paths.
     let limit_mib = match relative {
-        "assets/lot/authored/mask.rgba" | "assets/lot/mask.rgba" => 16,
+        "assets/lot/authored/mask.rgba" | "assets/lot/authored/edit.rgba" | "assets/lot/mask.rgba" => 16,
         // Lossless PNG encoder uses stored DEFLATE: allow scanlines/headers.
         "assets/lot/mask.png" | "assets/lot/albedo.png" => 17,
         _ => 8,
@@ -303,7 +303,7 @@ fn import_blend(root: &Path, source: &Path, blend_atlas: Option<&Path>) -> Resul
 }
 
 // Older exports could flatten authored cutout faces into opaque walls.
-const BLEND_CACHE_VERSION: &str = "openscp.blender.2026-12-04.physical-room-relief";
+const BLEND_CACHE_VERSION: &str = "openscp.blender.2026-12-17.native-lights";
 
 fn blend_cache_key(source: &Path) -> Result<String, String> {
     let bytes = fs::read(source).map_err(|error| error.to_string())?;
@@ -495,12 +495,14 @@ mod raster_draft_tests {
         })).unwrap();
         assert_eq!(result["bytes"], bytes.len());
         assert_eq!(fs::read(root.join("assets/lot/authored/mask.rgba")).unwrap(), bytes);
-        for asset in ["assets/lot/mask.rgba", "assets/lot/mask.png", "assets/lot/albedo.png"] {
+        for asset in ["assets/lot/authored/edit.rgba", "assets/lot/mask.rgba", "assets/lot/mask.png", "assets/lot/albedo.png"] {
             write_asset(&root, &json!({"asset":asset, "data":data})).unwrap();
         }
         assert!(write_asset(&root, &json!({"asset":"other.rgba", "data":data}))
             .unwrap_err().contains("8 MiB"));
         let oversized = base64::engine::general_purpose::STANDARD.encode(vec![0u8; bytes.len() + 1]);
+        assert!(write_asset(&root, &json!({"asset":"assets/lot/authored/edit.rgba", "data":oversized}))
+            .unwrap_err().contains("16 MiB"));
         assert!(write_asset(&root, &json!({"asset":"assets/lot/authored/mask.rgba", "data":oversized}))
             .unwrap_err().contains("16 MiB"));
         fs::remove_dir_all(&root).unwrap();
@@ -581,6 +583,33 @@ mod native_import_tests {
 mod full_scene_acceptance {
     use super::*;
     #[test]
+    #[ignore = "requires Blender, staged atlas and OPENSCP_TEST_BLEND pointing to Oracle v006 site"]
+    fn oracle_native_lights() {
+        let root = std::env::temp_dir().join(format!("oracle-lights-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let atlas = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/blend-atlas");
+        let payload = json!({"path": std::env::var("OPENSCP_TEST_BLEND").unwrap()});
+        let result = import(&root, &payload, Some(&atlas)).unwrap();
+        assert_eq!(result["sceneError"], Value::Null);
+        let scene = &result["scene"]["document"];
+        assert_eq!(scene["errors"], json!([]));
+        let units = scene["units"].as_array().unwrap();
+        assert_eq!(units.len(), 14);
+        for (kind, count) in [("Line", 10), ("Spot", 4)] {
+            assert_eq!(units.iter().filter(|u| u["lightType"] == kind).count(), count);
+        }
+        assert!(units.iter().all(|u| u["cullDistance"] == "Max"));
+        assert_eq!(scene["lot"]["meta"]["format"], "openscp.lot-ground");
+        assert_eq!(scene["lot"]["meta"]["width"], 512);
+        let bytes = fs::read(root.join(result["asset"].as_str().unwrap())).unwrap();
+        crate::asset_build_m1::lotm::parse(&bytes).unwrap();
+        let cached = import(&root, &payload, Some(&atlas)).unwrap();
+        assert_eq!(cached["cache"], "hit");
+        assert_eq!(cached["scene"]["asset"], result["scene"]["asset"]);
+        println!("Oracle scene: {}", root.display());
+    }
+
+    #[test]
     #[ignore = "requires Blender and user acceptance blend"]
     fn full_elements_blend_scene() {
         let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/full-elements-acceptance");
@@ -611,4 +640,74 @@ mod full_scene_acceptance {
         }
         println!("ACCEPTANCE {} lights=31 props=8 effects=1 lot=1 cache=hit",root.display());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn annex_import_set() {
+    let Some(directory) = std::env::var_os("OPENSCP_ANNEX_BLEND_DIR") else { return };
+    let root = PathBuf::from(std::env::var_os("OPENSCP_ANNEX_IMPORT_ROOT").unwrap());
+    fs::create_dir_all(&root).unwrap();
+    let atlas = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/blend-atlas");
+    let mut paths = Vec::new();
+    for item in fs::read_dir(directory).unwrap() {
+        let source = item.unwrap().path();
+        if source.extension().is_some_and(|s| s.eq_ignore_ascii_case("blend")) {
+            paths.push(source);
+        }
+    }
+    paths.sort();
+    assert!(!paths.is_empty());
+    let mut catalog = serde_json::Map::new();
+    for source in paths {
+        let name = source.file_stem().unwrap().to_str().unwrap();
+        let result = import(&root, &json!({"path": source}), Some(&atlas)).unwrap();
+        assert_eq!(result["sceneError"], Value::Null, "{name}");
+        assert_eq!(result["scene"]["document"]["errors"], json!([]), "{name}");
+        let bytes = fs::read(root.join(result["asset"].as_str().unwrap())).unwrap();
+        crate::asset_build_m1::lotm::parse(&bytes).unwrap();
+        println!("{} {} {}", name, result["asset"], result["scene"]["asset"]);
+        catalog.insert(name.to_owned(), json!({"model": result["asset"], "scene":result["scene"]["asset"]}));
+        fs::write(root.join("imported.json"), serde_json::to_vec_pretty(&catalog).unwrap()).unwrap();
+    }
+}
+
+pub(super) fn create_annex(root: &Path, payload: &Value) -> Result<Value, String> {
+    let id = payload["id"].as_str().ok_or("Missing annex id")?;
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid annex id".into());
+    }
+    let relative = payload["model"].as_str().ok_or("Missing annex model")?;
+    if !relative.starts_with("assets/models/") || !relative.ends_with(".lotm") {
+        return Err("Invalid annex model".into());
+    }
+    let name = payload["name"].as_str().ok_or("Missing title")?;
+    let bytes = fs::read(safe_path(root, relative)?).map_err(|e| e.to_string())?;
+    let dir = safe_path(root, &format!("annexes/{id}"))?;
+    fs::create_dir_all(dir.parent().unwrap()).map_err(|e| e.to_string())?;
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    initialize_new_asset_project(&dir, name, "", "")?;
+    let model = import_native_bundle(&dir, bytes)?;
+    Ok(json!({"asset":model["asset"]}))
+}
+
+#[cfg(test)]
+#[test]
+fn annex_project_creation_is_isolated() {
+    let Some(project) = std::env::var_os("OPENSCP_ANNEX_PROJECT") else { return };
+    let source = PathBuf::from(project);
+    let doc = read_json(&source.join("asset.lot.json")).unwrap();
+    let model = doc["editor"]["workbench"]["assetPath"].as_str().unwrap();
+    let root = crate::test_scratch::scratch_base().join(format!("annex-init-{}",std::process::id()));
+    fs::create_dir_all(root.join("assets/models")).unwrap();
+    fs::copy(source.join(model),root.join(model)).unwrap();
+    let id = "c".repeat(32);
+    let payload = json!({"name":"B","id":id,"model":model});
+    let created = create_annex(&root,&payload).unwrap();
+    let child = root.join("annexes").join(id);
+    assert!(child.join("package.json").is_file());
+    assert!(!root.join("package.json").exists());
+    assert_eq!(fs::read(child.join(created["asset"].as_str().unwrap())).unwrap(),fs::read(root.join(model)).unwrap());
+    assert!(create_annex(&root,&payload).is_err());
+    assert!(create_annex(&root,&json!({"id":"../bad","model":model})).is_err());
 }

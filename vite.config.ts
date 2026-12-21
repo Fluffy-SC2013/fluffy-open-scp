@@ -60,6 +60,7 @@ export default defineConfig(({ mode }) => {
       entries: ['./index.html'],
       include: [
         'three',
+        'meshoptimizer',
         'three/examples/jsm/controls/TransformControls.js',
         '@vue-flow/core',
         '@vue-flow/background',

@@ -1,7 +1,10 @@
+import { i18n } from '@/locales'
 import { defineComponent, nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import FDropdown from '@/components/ui/FDropdown.vue'
+import FSelect from './FSelect.vue'
+import FColorPicker from './FColorPicker.vue'
 
 const Host = defineComponent({
   components: { FDropdown },
@@ -17,6 +20,28 @@ afterEach(() => {
 })
 
 describe('FDropdown', () => {
+  it.each([
+    '<FDropdown><template #trigger><button><span>Open</span></button></template></FDropdown>',
+    '<FSelect :options="[]" />',
+    '<FColorPicker model-value="#ff0000" />',
+  ])('only opens from the visible trigger in a label row: %s', async (widget) => {
+    const wrapper = mount({
+      components: { FDropdown, FSelect, FColorPicker },
+      template: `<label><span class="caption">Name</span>${widget}</label>`,
+    }, { attachTo: document.body, global: { plugins: [i18n] } })
+    await nextTick()
+    const panel = () => document.querySelector('.f-dropdown-panel, .f-popover-panel')
+    for (const selector of ['.caption', 'label', '.f-dropdown-anchor, .f-popover-anchor']) {
+      wrapper.get<HTMLElement>(selector).element.click()
+      await nextTick()
+      expect(panel()).toBeNull()
+    }
+    wrapper.get<HTMLElement>('button span').element.click()
+    await nextTick()
+    expect(panel()).not.toBeNull()
+    wrapper.unmount()
+  })
+
   it('opens and toggles via the trigger', async () => {
     const wrapper = mount(Host)
     expect(document.body.querySelector('.f-dropdown-panel')).toBeNull()
@@ -25,7 +50,6 @@ describe('FDropdown', () => {
     await nextTick()
     const panel = document.body.querySelector('.f-dropdown-panel')
     expect(panel).not.toBeNull()
-    expect(panel!.parentElement).toBe(document.body)
     expect(panel!.textContent).toContain('Profile')
 
     await wrapper.find('.trigger').trigger('click')

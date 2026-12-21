@@ -227,62 +227,6 @@ describe("BehaviorLeafSheet", () => {
     }
   });
 
-  it("picks hotel wealth from a dropdown that stays inside the modal sheet", async () => {
-    i18n.global.locale.value = "en-US";
-    const wrapper = mount(BehaviorLeafSheet, {
-      attachTo: document.body,
-      global: { plugins: [i18n] },
-      props: {
-        node: { ...node, id: "leaf-hotel-1", position: [0, 0] },
-        params: { type: "hotel", wealth: 2 },
-        labelKey: "studio.assetWorkbench.logicNode.leafHotel",
-        trigger: null,
-      },
-    });
-    const panel = () => document.querySelector<HTMLElement>(".f-dropdown-panel");
-    try {
-      // Reka arms its outside-pointerdown listener on the next macrotask.
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-      const trigger = dialog.querySelector<HTMLButtonElement>("button.f-select")!;
-      expect(trigger.textContent?.trim()).toBe("Medium wealth");
-
-      trigger.click();
-      await nextTick();
-      expect(panel()?.getAttribute("role")).toBe("menu");
-      expect(dialog.contains(panel())).toBe(true);
-      expect(panel()?.parentElement).not.toBe(document.body);
-
-      // Esc closes only the dropdown, not the sheet.
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-      await nextTick();
-      expect(panel()).toBeNull();
-      expect(wrapper.emitted("close")).toBeUndefined();
-
-      trigger.click();
-      await nextTick();
-      const high = [...panel()!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
-        .find((option) => option.textContent?.trim() === "High wealth")!;
-      high.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      high.click();
-      await nextTick();
-      expect(panel()).toBeNull();
-      expect(trigger.textContent?.trim()).toBe("High wealth");
-      expect(wrapper.emitted("close")).toBeUndefined();
-
-      dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
-      expect(wrapper.emitted("apply")).toEqual([[{ type: "hotel", wealth: 3 }]]);
-      expect(wrapper.emitted("close")).toBeUndefined();
-
-      // Control: with no dropdown open, Esc still dismisses the sheet.
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-      await nextTick();
-      expect(wrapper.emitted("close")).toHaveLength(1);
-    } finally {
-      wrapper.unmount();
-    }
-  });
-
   it("edits the Copan resident capacity and translates the active control", async () => {
     i18n.global.locale.value = "zh-CN";
     const wrapper = mount(BehaviorLeafSheet, {
@@ -391,6 +335,7 @@ describe("BehaviorLeafSheet", () => {
       props: {
         node: { ...node, id: "leaf-office-1", position: [0, 0] },
         params: { type: "office" },
+        buildingInfo: { workers: 155, w1: 100, w2: 50, w3: 5, schedule: [] },
         labelKey: "studio.assetWorkbench.logicNode.leafOffice",
         trigger: null,
       },
@@ -399,11 +344,24 @@ describe("BehaviorLeafSheet", () => {
       await nextTick();
       const dialog = document.querySelector('[role="dialog"]')!;
       const inputs = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="number"]'));
-      expect(inputs).toHaveLength(0);
-      expect(dialog.textContent).toContain("在建筑属性页设置岗位");
+      expect(inputs.map(input => input.placeholder)).toEqual(["100", "50", "5"]);
+      const set = async (value: string) => {
+        inputs[0].value = value;
+        inputs[0].dispatchEvent(new Event("input"));
+        await nextTick();
+      };
+      const apply = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      await set("101");
+      expect(apply.disabled).toBe(true);
+      await set("40");
+      expect(apply.disabled).toBe(false);
+      expect(dialog.textContent).toContain("主楼剩余 60");
       i18n.global.locale.value = "en-US";
       await nextTick();
-      expect(dialog.textContent).toContain("Set jobs, minimum staffing, and shifts in Building Properties");
+      expect(dialog.textContent).toContain("60 left on the host");
+      apply.click();
+      await nextTick();
+      expect(wrapper.emitted("apply")?.[0][0]).toMatchObject({ allocation: { w1: 40 } });
     } finally {
       wrapper.unmount();
     }

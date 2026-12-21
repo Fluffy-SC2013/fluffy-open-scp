@@ -1,3 +1,5 @@
+import { decalAppearance } from "@/lib/raster-editor/decalAppearance";
+import type { SignSettings } from "@/lib/raster-editor/signPaint";
 import type * as Three from "three";
 import type { DecalUnit, DecalUnitTexture } from "@/api/tauri";
 import { decalPreviewPixels } from "@/lib/raster-editor/decalPreview";
@@ -28,6 +30,8 @@ export async function createGraffitiProjection(
   aspect: number,
   anisotropy: number,
   isStale: () => boolean,
+  sign?: SignSettings,
+  powered = true,
 ) {
   const env = createSunEnv(THREE);
   const scene = new THREE.Scene();
@@ -48,8 +52,14 @@ export async function createGraffitiProjection(
   raster.anisotropy = anisotropy;
   raster.needsUpdate = true;
 
+  const appearance = decalAppearance(colors, sign);
+  const unit: DecalUnit = {
+    ...projector, category: appearance.category, materialData: appearance.materialData,
+    transform: { matrix: [-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, sign ? 0.26 : 0.25] },
+    depth: 0.5,
+  };
   const texture: DecalUnitTexture = {
-    category: projector.category,
+    category: appearance.category,
     index: projector.index,
     idInstance: 0,
     atlasInstance: null,
@@ -58,14 +68,11 @@ export async function createGraffitiProjection(
     height: doc.height,
     png: null,
     error: null,
-    materialInstance: 0xe5390a98,
+    materialInstance: appearance.materialInstance,
     shaderDefInstance: null,
     variant: null,
     quantized: false,
-    colors: colors.map((hex) => {
-      const { r, g, b } = new THREE.Color(hex);
-      return [r, g, b, 0];
-    }),
+    colors: appearance.colors,
   };
   const receivers = createDecalReceiverIndex();
   const state = { projected: 0, fallback: 0, holeLightCount: 0, neonAnimated: false };
@@ -83,9 +90,9 @@ export async function createGraffitiProjection(
 
   try {
     const decal = await buildDecodedDecalBody({
-      THREE, unit: projector, texture, decoded: raster, proxies: [wall],
+      THREE, unit, texture, decoded: raster, proxies: [wall],
       env, receiverIndex: receivers, engineMaterials: true, decalLight: null,
-      powered: true, isStale, state,
+      powered, isStale, state,
     });
     if (!decal) {
       dispose();
@@ -105,8 +112,12 @@ export async function createGraffitiProjection(
       pixels.set(decalPreviewPixels(document));
       raster.needsUpdate = true;
     },
+    setClock(seconds: number) {
+      env.animEnabled.value = sign?.effect === "marquee" ? 1 : 0;
+      env.time.value = seconds;
+    },
     setTime(time: number) {
-      applySunEnv(env, time, true);
+      applySunEnv(env, time, powered);
       wall.material.color.copy(wallColor).multiplyScalar(env.nightBoost.value);
     },
     dispose,

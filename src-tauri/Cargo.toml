@@ -2,7 +2,7 @@
 name = "fluffy-open-scp"
 description = "OpenSCP — SimCity (2013) package explorer, Tauri app shell"
 edition.workspace = true
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.5"
 license.workspace = true
 autobins = false
 default-run = "fluffy-open-scp"
@@ -34,8 +34,8 @@ dbpf = { path = "../crates/dbpf" }
 rw4 = { path = "../crates/rw4" }
 sc-properties = { path = "../crates/sc-properties" }
 sc-map = { path = "../crates/sc-map" }
-scmod = { version = "=0.2.2" }
-openscp-sdk = { version = "=0.3.10", default-features = false, features = ["save", "distribution"] }
+scmod = { version = "=0.2.3" }
+openscp-sdk = { version = "=0.3.15", default-features = false, features = ["save", "distribution"] }
 # Share the in-development identity implementation with the SDK source tree.
 # Keep the released save/distribution integration unchanged.
 openscp-building-sdk = { package = "openscp-sdk", path = "../crates/openscp-sdk", default-features = false, features = ["package", "properties"] }

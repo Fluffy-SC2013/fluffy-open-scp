@@ -1,5 +1,7 @@
 //! On-demand Swarm effect resolution for the property editor.
 
+pub mod directory;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

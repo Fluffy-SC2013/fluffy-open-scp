@@ -126,6 +126,10 @@ impl BuildResources {
     /// （s31 实证：包内无任何模板/父链条目）。返回被丢弃清单（审计用）。
     /// 这一步产出 s31 形状的包：property 文件只有身份自己的。
     pub(crate) fn retain_identity_closure(&mut self, identity: u32) -> Vec<String> {
+        self.retain_building_closure(identity, &[])
+    }
+
+    pub(super) fn retain_building_closure(&mut self, identity: u32, roots: &[ResourceId]) -> Vec<String> {
         const PROPERTY: u32 = 0x00B1_B104;
         const MODEL: u32 = 0x2F4E_681B;
         const RASTER: u32 = 0x2F4E_681C;
@@ -137,7 +141,7 @@ impl BuildResources {
         };
         let mut reachable: std::collections::HashSet<ResourceId> = Default::default();
         let mut queue: Vec<ResourceId> =
-            self.all.keys().filter(|id| is_root(id)).cloned().collect();
+            self.all.keys().filter(|id| is_root(id)).chain(roots).cloned().collect();
         while let Some(id) = queue.pop() {
             if !self.all.contains_key(&id) || !reachable.insert(id) {
                 continue;
@@ -308,7 +312,11 @@ fn build_from_schema_inner(
     if !root.is_dir() {
         return Err("project root must be a directory".into());
     }
-    super::panel::attach(&root, &mut plan)?;
+    // Preserve legacy child panel files without compiling a second panel.
+    // The final annex link supplies the native university module queries.
+    if super::annex::project_identity(&root).is_none() {
+        super::panel::attach(&root, &mut plan)?;
+    }
     // G3a 全链复用（用户指令 2026-11-05）："已确认的无变更流程，跑通
     // 构建器自检就能保证结果正确"。输入指纹命中 + 产物包 sha256 自检
     // 通过 → 直接回放上次结果；任何不一致都走全量链重建缓存。
@@ -318,7 +326,7 @@ fn build_from_schema_inner(
         fingerprint = digest(format!("{fingerprint}:{}", panel.fingerprint).as_bytes());
     }
     let controlnet = plan.behavior_program.as_ref().is_some_and(|program| program.controlnet.is_some());
-    if let Some(entry) = (plan.panel.is_none() && !controlnet && fusion.is_none()).then(|| super::build_cache::lookup_run(&root, &fingerprint)).flatten() {
+    if let Some(entry) = (!super::annex::has_projects(&root, &plan.intermediate.scene.document) && plan.panel.is_none() && !controlnet && fusion.is_none()).then(|| super::build_cache::lookup_run(&root, &fingerprint)).flatten() {
         super::filesystem::prune_previous_builds_for_root(&root, &entry.build_hash)?;
         let reuse_detail = serde_json::json!({
             "buildHash": entry.build_hash,
@@ -519,45 +527,8 @@ pub(crate) fn insert_scene_model(
         let route = super::geometry_route::derive(model_shape, &doc)?;
         let effective_shape = route.name;
         if effective_shape == "building40" {
-            let author_model = super::author_building40::compile_model_with_transform(
-                &doc,
-                rotation_degrees,
-                transform,
-                include_bytes!("../../resources/sc5/175EFB4E.research-template.rw4"),
-                include_bytes!("../../resources/sc5/collision-source.rw4"),
-            )?;
-            // 夜景发光策略（照抄 `backend_compile.py:28-31`，缺口审计 M1）：
-            // 缺省 night-only；preserve-source 保留源 alpha。非法值 fail-closed。
-            let night_only = match night_emission_policy {
-                None => true,
-                Some("night-only") => true,
-                Some("preserve-source") => false,
-                Some(other) => {
-                    return Err(format!(
-                        "scene.nightEmissionPolicy: unsupported {other:?};                          expected \"night-only\" or \"preserve-source\""
-                    ))
-                }
-            };
-            let author_materials = super::author_materials::compile_materials(&doc, night_only)?;
-            let mut texture_instances = [0u32; 6];
-            for (slot, payload) in author_materials.slots.iter().enumerate() {
-                let type_id = if matches!(slot, 0 | 4 | 5) {
-                    materials::rw4_model_type()
-                } else {
-                    materials::raster_type()
-                };
-                let instance = alloc_free_instance(resources, type_id, payload);
-                let id = ResourceId {
-                    type_id,
-                    group: 0,
-                    instance,
-                };
-                resources.insert(id, payload.clone());
-                texture_instances[slot] = instance;
-            }
-            let rw4 = super::template_material::rewrite_texture_instances(
-                &author_model.compiled.rw4,
-                &texture_instances,
+            let (rw4, _) = compile_building_lod(
+                &doc, rotation_degrees, transform, night_emission_policy, resources, false,
             )?;
             let model_ids = insert_compiled_model(resources, &rw4);
             materials::validate_model_resource_closure(&rw4, resources)
@@ -880,7 +851,7 @@ pub(crate) fn scene_model_transform(document: Option<&SceneDocument>) -> Option<
 /// Native building assets carry four independent LOD resources, even when
 /// their bytes are identical. Reuse the same bytes but allocate four
 /// instances so the game's LOD ownership matches NightHouse/retail.
-fn insert_compiled_model(resources: &mut BuildResources, rw4: &[u8]) -> LodModelIds {
+pub(super) fn insert_compiled_model(resources: &mut BuildResources, rw4: &[u8]) -> LodModelIds {
     let mut ids = [ResourceId {
         type_id: materials::rw4_model_type(),
         group: 0,
@@ -1462,4 +1433,66 @@ mod night_interior_tests {
             Some(Value::Bool(true))
         ));
     }
+}
+
+pub(super) fn compile_building_lod(
+    doc: &lotm::LotmDocument,
+    rotation_degrees: u32,
+    transform: Option<[f32; 12]>,
+    night_emission_policy: Option<&str>,
+    resources: &mut BuildResources,
+    reuse_lod_slots: bool,
+) -> Result<(Vec<u8>, [ResourceId; 6]), String> {
+    let author_model = super::author_building40::compile_model_with_transform(
+        doc,
+        rotation_degrees,
+        transform,
+        include_bytes!("../../resources/sc5/175EFB4E.research-template.rw4"),
+        include_bytes!("../../resources/sc5/collision-source.rw4"),
+    )?;
+    // 夜景发光策略（照抄 `backend_compile.py:28-31`，缺口审计 M1）：
+    // 缺省 night-only；preserve-source 保留源 alpha。非法值 fail-closed。
+    let night_only = match night_emission_policy {
+        None => true,
+        Some("night-only") => true,
+        Some("preserve-source") => false,
+        Some(other) => {
+            return Err(format!(
+                "scene.nightEmissionPolicy: unsupported {other:?};                          expected \"night-only\" or \"preserve-source\""
+            ))
+        }
+    };
+    let author_materials = super::author_materials::compile_materials(doc, night_only)?;
+    let ids = std::array::from_fn(|slot| {
+        let payload = &author_materials.slots[slot];
+        let type_id = if matches!(slot, 0 | 4 | 5) {
+            materials::rw4_model_type()
+        } else {
+            materials::raster_type()
+        };
+        // Only reuse a resource already emitted by this build. A donor
+        // match alone would leave a delta package without its texture.
+        if reuse_lod_slots {
+            if let Some(id) = resources.touched.iter()
+                .filter(|id| id.type_id == type_id && id.group == 0)
+                .filter(|id| resources.get(id) == Some(payload))
+                .min_by_key(|id| id.instance)
+            {
+                return *id;
+            }
+        }
+        let instance = alloc_free_instance(resources, type_id, payload);
+        let id = ResourceId {
+            type_id,
+            group: 0,
+            instance,
+        };
+        resources.insert(id, payload.clone());
+        id
+    });
+    let rw4 = super::template_material::rewrite_texture_instances(
+        &author_model.compiled.rw4,
+        &ids.map(|id| id.instance),
+    )?;
+    Ok((rw4, ids))
 }

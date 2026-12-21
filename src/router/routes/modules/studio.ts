@@ -59,17 +59,6 @@ export default {
       },
     },
     {
-      name: "studio-ui",
-      path: "studio/ui",
-      component: () => import("@/pages/studio/panels/ui.vue"),
-      meta: {
-        titleKey: "navigation.studioUI",
-        icon: "panelTop",
-        groupKey: "navigation.modding",
-        order: 45,
-      },
-    },
-    {
       name: "studio-camera",
       path: "studio/camera",
       component: () => import("@/pages/studio/panels/camera.vue"),
