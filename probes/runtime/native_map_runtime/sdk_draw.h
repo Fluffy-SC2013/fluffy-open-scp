@@ -21,6 +21,8 @@ static SlotTable<Stage> stage;
 static SlotTable<Sampler> sampler;
 static SlotTable<Constants> vertex,pixel;
 struct State { unsigned data[2856]; };
+extern "C" bool sdkCityActive();
+extern "C" unsigned sdk_draw_dirty(const State*,unsigned,const float*,unsigned);
 extern "C" void sdk_draw_clear(State*);
 extern "C" bool sdk_draw_scalar(State*,unsigned,unsigned,bool);
 extern "C" bool sdk_draw_vectors(State*,unsigned,const float*,unsigned,bool);
@@ -39,7 +41,7 @@ static HRESULT WINAPI begin(Device* d){
     current=nullptr;
     invalidate();
     HRESULT hr=start.get(d)(d);
-    if(hr==D3D_OK && !disabled && !recording && authoredMapActive()){
+    if(hr==D3D_OK && !disabled && !recording && sdkCityActive()){
         sdk_draw_clear(&state);
         stamp=generation;
         current=d;
@@ -130,7 +132,13 @@ template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const 
     }
     if(!eligible(d))return send();
     unsigned index=first+(ps?256:0);
-    if(sdk_draw_vectors(&state,index,p,n,false))return D3D_OK;
+    if(n>=4){
+        const unsigned span=sdk_draw_dirty(&state,index,p,n);
+        const unsigned skip=span>>16;
+        n=span&0xffff;
+        if(!n)return D3D_OK;
+        p+=4*skip;first+=skip;index+=skip;
+    }else if(sdk_draw_vectors(&state,index,p,n,false))return D3D_OK;
     HRESULT hr=send();
     if(hr==D3D_OK && eligible(d))sdk_draw_vectors(&state,index,p,n,true);
     else invalidate();

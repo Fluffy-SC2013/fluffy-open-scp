@@ -62,11 +62,14 @@ static void check(){
     loadtest::mock(shadowStock,update);
     for(int i=0;i<7;i++)shadow(object,nullptr,view,0,0,0,1024);
     assert(shadows==2 && publications==5);
+    InterlockedExchange(&active,0);
     view[0]++;
     shadow(object,nullptr,view,0,0,0,1024);
     object[0x19c]++;
     shadow(object,nullptr,view,0,0,0,1024);
     assert(shadows==4);
+    shadow(object,nullptr,view,0,0,0,1024);
+    assert(shadows==4 && publications==6);
     float coords[]={1,2,3,4,5,6},axis[]={1,0,0,1,0,0},size[]={4,5},threshold[16]={};
     unsigned color[]={0x11223344,0xff001122},v[36]={},w[108]={};
     int ids[64]={};ids[0]=101;

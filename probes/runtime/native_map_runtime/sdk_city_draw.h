@@ -15,7 +15,7 @@ static void __fastcall shadow(Byte* obj,void*,Byte* view,unsigned a,unsigned b,u
     static thread_local ShadowKey saved;
     static thread_local unsigned left;
     auto camera=reinterpret_cast<Byte*>(word(obj+0x4c));
-    if(!view || !camera || !inSdkCity() || !authoredMapActive()){
+    if(!view || !camera || !inSdkCity()){
         left=0;
         return shadowStock(obj,view,a,b,c,d);
     }

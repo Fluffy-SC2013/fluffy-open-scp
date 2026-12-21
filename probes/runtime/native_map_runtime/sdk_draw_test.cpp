@@ -5,7 +5,9 @@
 #include <cstring>
 #include "contour_device.h"
 
-extern "C" bool authoredMapActive(){return true;}
+static bool city;
+extern "C" bool authoredMapActive(){return false;}
+extern "C" bool sdkCityActive(){return city;}
 extern "C" void mapDiagnostic(const char*){}
 static unsigned calls;
 static DWORD submitted;
@@ -26,6 +28,9 @@ int main(){
     assert(SUCCEEDED(factory->CreateDevice(0,D3DDEVTYPE_HAL,pp.hDeviceWindow,
         D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_MULTITHREADED,&pp,&dev)));
     g::install(dev);
+    assert(SUCCEEDED(dev->BeginScene()) && !g::eligible(dev));
+    assert(SUCCEEDED(dev->EndScene()));
+    city=true;
     assert(!g::disabled && SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
     for(unsigned i=0;i<800000;i++){
         DWORD value=i/8;
@@ -44,6 +49,13 @@ int main(){
         assert(SUCCEEDED(dev->GetVertexShaderConstantF(0,out,3)));
         assert(!memcmp(out+4,data,16) && !memcmp(out+8,data+8,16));
         assert(SUCCEEDED(dev->GetPixelShaderConstantF(0,out,3)) && !memcmp(data,out,48));
+    }
+    float big[384]={},readback[384]={};
+    for(unsigned k=0;k<96;k++){
+        big[k*4]=float(k+1);
+        assert(SUCCEEDED(dev->SetVertexShaderConstantF(0,big,96)));
+        assert(SUCCEEDED(dev->GetVertexShaderConstantF(0,readback,96)));
+        assert(!memcmp(readback,big,sizeof(big)));
     }
     IDirect3DStateBlock9* block=nullptr;
     assert(SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL,&block)));
