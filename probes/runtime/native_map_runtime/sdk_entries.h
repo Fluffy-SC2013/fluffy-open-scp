@@ -1,6 +1,8 @@
 #include "sdk_retail.h"
 #include "sdk_files.h"
 #include "sdk_mesh.h"
+#include "sdk_route.h"
+#include "sdk_city_draw.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     // Keep the EA and offline layouts paired at each SDK operation.
     const bool ea=nt->FileHeader.TimeDateStamp==0x69ebfe4d && imageSize==0xc6e000;
@@ -74,4 +76,23 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     bindEntry((ea ? 0x4b8720 : 0x4b2d10),{0xf3,0x0f,0x10,0x44,0x24,0x08},retail::curve,retail::sample);
     bindEntry((ea ? 0x11e550 : 0x11dcb0),{0x51,0x8b,0x4c,0x24,0x10},retail::contains,retail::inside);
     bindEntry((ea ? 0x11f1d0 : 0x11e930),{0x0f,0x57,0xc0,0x8b,0x54,0x24,0x04},retail::segment,retail::clip);
+    if(ea){
+        using namespace city12;
+        expect(image+0x1621e0,{0x56,0x8b,0xf1,0x8b,0x46,4});
+        expect(image+0x25160,{0x56,0x8b,0x74,0x24,8});
+        if(target(image+0x49f2cd)!=image+0x162150 || target(image+0x49f0d5)!=image+0x20a2a0 ||
+           target(image+0x82c3aa)!=image+0x162110 || target(image+0x39f42e)!=image+0x25160 ||
+           target(image+0x3ec349)!=image+0x3ec250 || word(image+0x39f3e6)!=0xfe27f0)
+            throw std::runtime_error("EA city operation mismatch");
+        insertStock=reinterpret_cast<decltype(insertStock)>(image+0x1621e0);
+        routeCaller=image+0x49f0da;
+        publish=reinterpret_cast<decltype(publish)>(image+0x25160);
+        shadowMatrix=image+0xbe27f0;
+        bindEntry(0x162110,{0x8b,1,0x3b,0x41,4},popStock,city12::pop);
+        bindEntry(0x162150,{0x56,0x8b,0x74,0x24,8},removeStock,city12::remove);
+        bindEntry(0x162190,{0x8b,0x54,0x24,4,0xf3,0x0f,0x10,0x0a},changeStock,change);
+        bindEntry(0x20a2a0,{0x8b,0x81,0x30,1,0,0},neighborsStock,neighbors);
+        bindEntry(0x39eb40,{0x81,0xec,0x94,1,0,0},shadowStock,shadow);
+        bindEntry(0x3ec250,{0x56,0x57,0x8d,0x71,0x10},particleStock,batch);
+    }
 }

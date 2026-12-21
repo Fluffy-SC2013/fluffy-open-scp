@@ -176,10 +176,12 @@ static void frameTests(){
 }
 
 #include "sdk_load_tests.h"
+#include "sdk_city_test.h"
 int wmain(int argc,wchar_t** argv){
     tests();
     frameTests();
     loadTests();
+    verify12::check();
     puts("PASS x86 stream, dispatch, locked texture rounds, phase exit, road and clipping");
     if(argc==1)return 0;
     if(argc>4)return 9;
@@ -222,10 +224,10 @@ int wmain(int argc,wchar_t** argv){
             memcpy(data+at,&address,4);
         }
         const bool mismatch=argc==4;
-        if(mismatch)data[0x11f1d0]^=1; // Last SDK entry, private test buffer only.
+        if(mismatch)data[0x3ec250]^=1; // Last SDK entry, private test buffer only.
         prepare(data);
         assert(sdkReady==!mismatch);
-        assert(patches.size()==(mismatch?21u:41u));
+        assert(patches.size()==(mismatch?21u:(ea?47u:41u)));
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

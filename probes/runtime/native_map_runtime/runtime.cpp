@@ -358,7 +358,7 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 extern "C" void openscp_sdk_preload();
 #include "sdk_entries.h"
 static bool sdkReady;
-#define OPENSCP_INSTALL_LABEL "installed map + SDK 11 file windows, texture slots, native meshes"
+#define OPENSCP_INSTALL_LABEL "installed map + SDK 12 city runtime"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"
 #include "traffic_observation.h"
@@ -512,7 +512,7 @@ static void reportInstalled(bool deferred) {
     const char* detail=deferred ? OPENSCP_INSTALL_LABEL " after deferred retry; disk EXE unchanged"
                                 : OPENSCP_INSTALL_LABEL "; disk EXE unchanged";
 #ifdef OPENSCP_SDK_PRELOAD
-    if(!sdkReady)detail="installed map only; SDK 11 profile mismatch; disk EXE unchanged";
+    if(!sdkReady)detail="installed map only; SDK 12 profile mismatch; disk EXE unchanged";
 #endif
     log(detail);
     writeStatus("active",detail);
