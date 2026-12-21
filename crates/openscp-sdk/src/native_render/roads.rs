@@ -112,6 +112,8 @@ impl Batch {
     }
 }
 
+mod cache;
+pub use cache::{RoadCache, CacheOutcome};
 mod junctions;
 mod sweeps;
 

@@ -22,5 +22,7 @@ pub use composition::{
 #[cfg(feature = "launch")]
 mod queue;
 #[cfg(feature = "launch")]
-pub use queue::{LoadError, PackageSource, ResourceQueue};
+pub use queue::{LoadError, ResourceQueue};
 pub mod clip;
+mod source;
+pub use source::PackageSource;

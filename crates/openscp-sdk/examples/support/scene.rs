@@ -228,8 +228,23 @@ pub fn load_scene(
             &ids.iter().copied().collect::<Vec<_>>(),
         );
         RoadLayer::supplement(&mut assets, &packs, &ids);
-        let layer =
-            RoadLayer::with_junctions(&city.curves, &assets, &view.terrain, game, 2_000_000)?;
+        let layer = if let Some(dir) =
+            std::env::var_os("OPENSCP_ROAD_CACHE_DIR").filter(|v| !v.is_empty())
+        {
+            let cache = openscp_sdk::native_render::RoadCache::new(dir);
+            let (layer, outcome) = cache.load(
+                &city.curves,
+                &assets,
+                &view.terrain,
+                game,
+                save.decoded_bytes(),
+                2_000_000,
+            )?;
+            eprintln!("road_cache={outcome:?}");
+            layer
+        } else {
+            RoadLayer::with_junctions(&city.curves, &assets, &view.terrain, game, 2_000_000)?
+        };
         eprintln!(
             "junctions={} unmatched_nodes={}",
             layer.junctions, layer.unmatched_nodes
