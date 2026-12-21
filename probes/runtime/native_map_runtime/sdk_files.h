@@ -136,11 +136,13 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
         memcpy(dst,s->data+s->cursor,done);s->cursor+=done;
         if(done==n)return done;
     }
-    // A drained window has the same physical and logical position.
+    // An exhausted read-only window already gives the physical position.
+    // A successful external seek drops size, forcing a fresh native tell.
+    unsigned next=s->size?s->start+s->size:UINT_MAX;
     s->size=s->cursor=0;
     unsigned cap=sdk_file_window();
     if(n-done<cap && acquireWindow(*s,cap)){
-        unsigned start=tell(file,0);
+        unsigned start=next==UINT_MAX?tell(file,0):next;
         if(start<=INT_MAX-cap){
             unsigned got=read(file,s->data,cap);
             if(got>cap)return UINT_MAX;

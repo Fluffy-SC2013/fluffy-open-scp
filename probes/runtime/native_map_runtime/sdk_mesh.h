@@ -1,7 +1,7 @@
 #pragma once
 // The retail generators own their allocations, prop registrations and
-// material bindings. Reuse the CPU mesh only inside the same live owner,
-// city and load phase. Never deserialize game pointers into a new object.
+// material bindings. Only the local tier may restore groups. Cross-load
+// reuse requires current material bindings and never writes game pointers.
 namespace mesh {
 using Generator=void (__thiscall *)(Byte*);
 static Generator path,intersection;
@@ -9,6 +9,7 @@ struct Span {Byte* ptr; unsigned size;};
 struct Geometry {uint64_t epoch;unsigned id,kind;Span key,parts[3];};
 static_assert(sizeof(Geometry)==48);
 extern "C" bool sdk_mesh_io(Geometry*,bool);
+extern "C" bool sdk_mesh_reload(Geometry*,bool);
 struct Vector {Byte* first;Byte* end;Byte* limit;unsigned allocator;};
 static_assert(sizeof(Vector)==16);
 static bool valid(const Vector& v,unsigned stride,unsigned cap){
@@ -38,6 +39,8 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,unsigned epoch,bool 
     key.reserve(junction?12000:2048);
     push(key,&phase,4);
     push(key,obj,16);
+    const auto allocStart=key.size();
+    bool reusable=true;
     for(unsigned i=0;i<3;i++){
         auto& v=vec[i];
         if(!v.first)return false;
@@ -45,6 +48,7 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,unsigned epoch,bool 
         push(key,&v.first,4);push(key,&v.limit,8);
         io.parts[i]={v.first,unsigned(store?v.end:v.limit)-unsigned(v.first)};
     }
+    const auto allocEnd=key.size();
     if(junction){
         push(key,obj+0x200,0x2a98-0x200);
         if(!nested(key,obj+0x2944,12))return false;
@@ -55,6 +59,7 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,unsigned epoch,bool 
         Vector props;
         memcpy(&props,obj+0x314,sizeof(props));
         if(!valid(props,0x5c,0x5c*4096) || !nested(key,obj+0x314,0x5c))return false;
+        reusable=props.first==props.end;
         for(Byte* p=props.first;p!=props.end;p+=0x5c){
             for(unsigned off:{0x18u,0x28u,0x38u,0x48u})
                 if(!nested(key,p+off,off==0x28?0x88:1))return false;
@@ -62,8 +67,25 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,unsigned epoch,bool 
         if(!nested(key,obj+0x3cc,1) || !nested(key,obj+0x3dc,1))return false;
     }
     io.key={key.data(),key.size()};
-    if(!sdk_mesh_io(&io,store))return false;
-    if(!store)for(unsigned i=0;i<3;i++)vec[i].end=vec[i].first+io.parts[i].size;
+    const bool local=sdk_mesh_io(&io,store);
+    if(!store && local){
+        for(unsigned i=0;i<3;i++)vec[i].end=vec[i].first+io.parts[i].size;
+        return true;
+    }
+    // A new owner must already have its own bindings. A fresh, empty
+    // object or a road with registered props still needs native generation.
+    const unsigned groups=unsigned(vec[2].end)-unsigned(vec[2].first);
+    if(!reusable || !groups)return local;
+    key.erase(key.begin()+allocStart,key.begin()+allocEnd);
+    const unsigned context[]={io.kind,unsigned(InterlockedCompareExchange(&meshMap,0,0)),
+        unsigned(InterlockedCompareExchange(&meshScale,0,0)),groups};
+    push(key,context,sizeof(context));
+    push(key,vec[2].first,groups);
+    io.key={key.data(),key.size()};
+    if(!sdk_mesh_reload(&io,store))return local;
+    if(!store){
+        for(unsigned i=0;i<2;i++)vec[i].end=vec[i].first+io.parts[i].size;
+    }
     return true;
 }
 static bool attempt(Byte* obj,bool junction,unsigned phase,unsigned epoch,bool store){

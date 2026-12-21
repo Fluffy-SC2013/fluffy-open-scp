@@ -6,7 +6,7 @@ static void mock(Fn& dst,Mock src){
     static_assert(sizeof(dst)==sizeof(src));
     memcpy(&dst,&src,sizeof(src));
 }
-static unsigned physical,reads;
+static unsigned physical,reads,tells;
 static unsigned __fastcall fileRead(Byte*,void*,Byte* dst,unsigned n){
     ++reads;
     unsigned count=(std::min)(n,270000u-physical);
@@ -14,6 +14,7 @@ static unsigned __fastcall fileRead(Byte*,void*,Byte* dst,unsigned n){
     return count;
 }
 static unsigned __fastcall fileTell(Byte*,void*,unsigned mode){
+    if(!mode)++tells;
     return mode==2?physical-270000:mode?0:physical;
 }
 static bool __fastcall fileSeek(Byte*,void*,int offset,unsigned mode){
@@ -37,7 +38,7 @@ static void streams(){
     assert(files::reposition(file,nullptr,-4,1));
     assert(files::consume(file,nullptr,out,4)==4 && out[0]==252 && reads==1);
     assert(files::reposition(file,nullptr,262140,0));
-    assert(files::consume(file,nullptr,out,8)==8 && reads==2);
+    assert(files::consume(file,nullptr,out,8)==8 && reads==2 && tells==1);
     for(unsigned i=0;i<8;i++)assert(out[i]==Byte(252+i));
     assert(files::reposition(file,nullptr,-3,2));
     assert(files::consume(file,nullptr,out,32)==3 && files::consume(file,nullptr,out,1)==0);
@@ -110,7 +111,7 @@ static void __fastcall generate(Byte* obj,void*){
     auto vec=reinterpret_cast<mesh::Vector*>(obj+16);
     for(unsigned i=0;i<3;i++){
         vec[i].end=vec[i].limit;
-        memset(vec[i].first,int(10+i),vec[i].end-vec[i].first);
+        memset(vec[i].first,i==1?0:int(10+i),vec[i].end-vec[i].first);
     }
 }
 static void meshes(){
@@ -127,16 +128,36 @@ static void meshes(){
         mesh::generate(obj,junction,original);
         for(int i=0;i<3;i++){vec[i].end=vec[i].first;vec[i].first[0]=0;}
         mesh::generate(obj,junction,original);
-        assert(builds==1 && v[0]==10 && idx[0]==11 && obj[0x44]==12);
+        assert(builds==1 && v[0]==10 && idx[0]==0 && obj[0x44]==12);
         obj[0x390]++;
         mesh::generate(obj,junction,original);
         assert(builds==2);
         releaseMeshes();
         mesh::generate(obj,junction,original);
+        assert(builds==2);
+        // Same geometry, different owner and backing allocations.
+        alignas(8) Byte other[0x2b00]={},v2[168]={},i2[6]={};
+        auto dst=reinterpret_cast<mesh::Vector*>(other+16);
+        dst[0]={v2,v2,v2+168,0};dst[1]={i2,i2,i2+6,0};
+        dst[2]={other+0x44,other+0x44+88,other+0x44+88,0};
+        memset(other+0x44,12,88);
+        other[0x390]=1;
+        mesh::generate(other,junction,original);
+        assert(builds==2 && v2[0]==10 && dst[1].end==i2+6);
+        dst[2].first[0]=9;
+        mesh::generate(other,junction,original);
         assert(builds==3);
+        releaseMeshes();
+        InterlockedIncrement(&meshMap);
+        mesh::generate(other,junction,original);
+        assert(builds==4);
+        releaseMeshes();
+        dst[2].end=dst[2].first;
+        mesh::generate(other,junction,original);
+        assert(builds==5);
         state[0x78]=0;
         mesh::generate(obj,junction,original);
-        assert(builds==4);
+        assert(builds==6);
         state[0x78]=7;
     }
     releaseMeshes();
@@ -145,5 +166,5 @@ static void meshes(){
 }
 static void loadTests(){
     loadtest::streams();loadtest::windowBudget();loadtest::slots();loadtest::meshes();
-    puts("PASS SDK09 pooled windows, seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
+    puts("PASS SDK10 cross-load meshes, pooled windows, seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
 }

@@ -229,7 +229,7 @@ static void releaseGrid() {
 // Separate from the authored-map flag. Both stock and authored cities have
 // terrain. Startup, menus and teardown must keep the stock loading contract.
 static void* volatile sdkTerrain;
-static volatile LONG meshEpoch;
+static volatile LONG meshEpoch,meshMap,meshScale;
 static volatile LONG meshLive;
 extern "C" void sdk_mesh_clear();
 static void releaseMeshes(){
@@ -249,6 +249,8 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
 #ifdef OPENSCP_SDK_PRELOAD
     InterlockedIncrement(&meshEpoch);
     releaseMeshes();
+    InterlockedExchange(&meshMap,LONG(env));
+    InterlockedExchange(&meshScale,LONG(ecoSize));
     InterlockedExchangePointer(&sdkTerrain,object);
 #endif
     environment=knownMap(env)?env:0;
@@ -355,7 +357,7 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 extern "C" void openscp_sdk_preload();
 #include "sdk_entries.h"
 static bool sdkReady;
-#define OPENSCP_INSTALL_LABEL "installed map + SDK 09 file windows, texture slots, native meshes"
+#define OPENSCP_INSTALL_LABEL "installed map + SDK 10 file windows, texture slots, native meshes"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"
 #include "traffic_observation.h"
@@ -509,7 +511,7 @@ static void reportInstalled(bool deferred) {
     const char* detail=deferred ? OPENSCP_INSTALL_LABEL " after deferred retry; disk EXE unchanged"
                                 : OPENSCP_INSTALL_LABEL "; disk EXE unchanged";
 #ifdef OPENSCP_SDK_PRELOAD
-    if(!sdkReady)detail="installed map only; SDK 09 profile mismatch; disk EXE unchanged";
+    if(!sdkReady)detail="installed map only; SDK 10 profile mismatch; disk EXE unchanged";
 #endif
     log(detail);
     writeStatus("active",detail);
