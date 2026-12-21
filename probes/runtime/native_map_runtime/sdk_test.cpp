@@ -166,13 +166,15 @@ int wmain(int argc,wchar_t** argv){
     frameTests();
     loadTests();
     puts("PASS x86 stream, dispatch, locked texture rounds, phase exit, road and clipping");
-    if(argc!=2)return 0;
+    if(argc==1)return 0;
+    if(argc>4)return 9;
     try {
         std::wstring dir=std::wstring(argv[1])+L"\\";
         discoverMaps(dir+L"SimCityData\\");
         if(mapEnvironments.empty())throw std::runtime_error("missing map");
         std::ifstream f((dir+L"SimCity\\SimCity.exe").c_str(),std::ios::binary);
-        constexpr unsigned size=0xc6d000;
+        const bool ea=argc>=3;
+        const unsigned size=ea?0xc6e000:0xc6d000;
         auto data=static_cast<Byte*>(VirtualAlloc(nullptr,size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
         if(!data || !f.read(reinterpret_cast<char*>(data),4096))return 2;
         auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(data);
@@ -181,22 +183,34 @@ int wmain(int argc,wchar_t** argv){
         auto sec=IMAGE_FIRST_SECTION(nt);
         if(nt->Signature!=IMAGE_NT_SIGNATURE || nt->OptionalHeader.SizeOfImage!=size ||
            reinterpret_cast<Byte*>(sec+nt->FileHeader.NumberOfSections)>data+4096)return 4;
-        for(unsigned i=0;i<nt->FileHeader.NumberOfSections;++i,++sec){
+        if(ea){
+            // Use only the offline reference code and constants as data.
+            std::ifstream fixture(argv[2],std::ios::binary);
+            for(unsigned i=0;i<2;++i){
+                const unsigned start=i?9363456:4096, length=i?973891:9355511;
+                fixture.seekg(start);
+                if(!fixture.read(reinterpret_cast<char*>(data+start),length))return 8;
+            }
+        }else for(unsigned i=0;i<nt->FileHeader.NumberOfSections;++i,++sec){
             if(sec->VirtualAddress>=size || sec->SizeOfRawData>size-sec->VirtualAddress)return 5;
             f.seekg(sec->PointerToRawData);
             if(!f.read(reinterpret_cast<char*>(data+sec->VirtualAddress),sec->SizeOfRawData))return 6;
         }
         // Only the six absolute constant operands dereferenced by map
         // preparation need rebasing in the non-executable PE copy.
-        for(unsigned at:{0x280c23u+2,0x280c23u+32,0x803d3au+4,
-                         0x803d3au+0x157,0x803d3au+0x18c,0x7ec2a8u}){
+        const unsigned projection=ea?0x2824e3u:0x280c23u, stamp=ea?0x80a68au:0x803d3au;
+        for(unsigned at:{projection+2,projection+32,stamp+4,
+                         stamp+0x157,stamp+0x18c,ea?0x7f2d98u:0x7ec2a8u}){
             unsigned rva=word(data+at)-0x400000;
             if(rva>size-4)return 7;
             Byte* address=data+rva;
             memcpy(data+at,&address,4);
         }
+        const bool mismatch=argc==4;
+        if(mismatch)data[0x11f1d0]^=1; // Last SDK entry, private test buffer only.
         prepare(data);
-        assert(patches.size()==41);
+        assert(sdkReady==!mismatch);
+        assert(patches.size()==(mismatch?21u:41u));
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

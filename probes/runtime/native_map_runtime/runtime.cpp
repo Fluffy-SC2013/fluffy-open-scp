@@ -354,6 +354,7 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 #ifdef OPENSCP_SDK_PRELOAD
 extern "C" void openscp_sdk_preload();
 #include "sdk_entries.h"
+static bool sdkReady;
 #define OPENSCP_INSTALL_LABEL "installed map + SDK 08 file windows, texture slots, native meshes"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"
@@ -424,12 +425,24 @@ static void prepare(Byte* capturedImage=nullptr) {
     prepareHeightSampling();
 #ifndef OPENSCP_SDK_PRELOAD
     prepareTrafficObservation();
-#else
-    prepareRetail(nt);
 #endif
     prepareRoadFlattening();
     prepareGroundFace();
     prepareSurfacePair();
+#ifdef OPENSCP_SDK_PRELOAD
+    // No sites are installed until prepare finishes. Keep the full map plan
+    // if any SDK entry fails validation, even after other entries matched.
+    const auto mapCount=patches.size(), mapBytes=codeUsed;
+    sdkReady=false;
+    try {
+        prepareRetail(nt);
+        sdkReady=true;
+    } catch(const std::runtime_error& error) {
+        patches.resize(mapCount);
+        codeUsed=mapBytes;
+        log(error.what());
+    }
+#endif
     DWORD old;
     if(!VirtualProtect(codeMemory,65536,PAGE_EXECUTE_READ,&old))throw std::runtime_error("cannot protect private code");
     FlushInstructionCache(GetCurrentProcess(),codeMemory,codeUsed);
@@ -492,14 +505,23 @@ static bool tryInstallWithRetry() {
     return false;
 }
 
+static void reportInstalled(bool deferred) {
+    const char* detail=deferred ? OPENSCP_INSTALL_LABEL " after deferred retry; disk EXE unchanged"
+                                : OPENSCP_INSTALL_LABEL "; disk EXE unchanged";
+#ifdef OPENSCP_SDK_PRELOAD
+    if(!sdkReady)detail="installed map only; SDK 08 profile mismatch; disk EXE unchanged";
+#endif
+    log(detail);
+    writeStatus("active",detail);
+}
+
 static void prepareAndInstall() {
     try {
         prepare();
         contourEnabled = tryInstallWithRetry();
         if (contourEnabled) {
             InterlockedExchange(&bootState, 2);
-            log("runtime: " OPENSCP_INSTALL_LABEL "; disk EXE unchanged");
-            writeStatus("active", OPENSCP_INSTALL_LABEL "; disk EXE unchanged");
+            reportInstalled(false);
         } else {
             InterlockedExchange(&bootState, 1);
             log("runtime: installation deferred (thread or memory check failed)");
@@ -530,8 +552,7 @@ extern "C" void bootstrap() {
         contourEnabled = tryInstallWithRetry();
         if (contourEnabled) {
             InterlockedExchange(&bootState, 2);
-            log("runtime: " OPENSCP_INSTALL_LABEL " after deferred retry; disk EXE unchanged");
-            writeStatus("active", OPENSCP_INSTALL_LABEL " after deferred retry; disk EXE unchanged");
+            reportInstalled(true);
         }
         ReleaseSRWLockExclusive(&bootLock);
         return;
