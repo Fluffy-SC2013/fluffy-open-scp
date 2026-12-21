@@ -32,15 +32,18 @@ static void __fastcall graphics(void* self,void*,float dt,float seconds){
     updating=false;
 }
 
+} // retail
+#include "sdk_textures.h"
+namespace retail {
 struct Pending {
-    unsigned head,tail,slots[4];
+    unsigned head,tail,slots[4],extra;
     bool any() const {
-        return head!=tail || slots[0] || slots[1] || slots[2] || slots[3];
+        return extra || head!=tail || slots[0] || slots[1] || slots[2] || slots[3];
     }
 };
 static Pending pending(Byte* ring){
     return {word(ring+0x4c),word(ring+0x5c),
-            {word(ring+4),word(ring+20),word(ring+36),word(ring+52)}};
+            {word(ring+4),word(ring+20),word(ring+36),word(ring+52)},textures::mask(ring)};
 }
 
 // Lock only while visiting the native queue. Neither a job callback nor
@@ -70,7 +73,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
         // This is the same mutex and timeout as the stock texture update.
         enterTextures(mgr+0x38,lockTimeout);
         Pending before=pending(ring);
-        if(before.any())drainTextures(ring);
+        if(before.any())textures::drain(ring,nullptr);
         Pending after=pending(ring);
         leaveTextures(mgr+0x38);
         if(!before.any() || !after.any() || !current())break;

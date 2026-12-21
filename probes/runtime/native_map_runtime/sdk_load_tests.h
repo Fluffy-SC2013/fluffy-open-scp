@@ -1,0 +1,127 @@
+#pragma once
+// Synthetic single-owner objects; no game code is executed.
+namespace loadtest {
+template<class Fn,class Mock>
+static void mock(Fn& dst,Mock src){
+    static_assert(sizeof(dst)==sizeof(src));
+    memcpy(&dst,&src,sizeof(src));
+}
+static unsigned physical,reads;
+static unsigned __fastcall fileRead(Byte*,void*,Byte* dst,unsigned n){
+    ++reads;
+    unsigned count=(std::min)(n,270000u-physical);
+    for(unsigned i=0;i<count;i++)dst[i]=Byte(physical++);
+    return count;
+}
+static unsigned __fastcall fileTell(Byte*,void*,unsigned mode){
+    return mode==2?physical-270000:mode?0:physical;
+}
+static bool __fastcall fileSeek(Byte*,void*,int offset,unsigned mode){
+    unsigned next=(mode==2?270000:mode?physical:0)+offset;
+    if(next>270000)return false;
+    physical=next;
+    return true;
+}
+static void streams(){
+    mock(files::read,fileRead);
+    mock(files::tell,fileTell);
+    mock(files::seek,fileSeek);
+    Byte file[0x22c]={},out[32]={};
+    Bytes buffer(files::sdk_file_window());
+    auto& s=files::slot(file);
+    s.owner=file;s.data=buffer.data();
+    for(unsigned i=0;i<1024;i++){
+        assert(files::consume(file,nullptr,out,4)==4 && out[0]==Byte(i*4));
+    }
+    assert(reads==1 && physical==262144);
+    assert(files::position(file,nullptr,0)==4096);
+    assert(files::position(file,nullptr,2)==4096u-270000);
+    assert(files::reposition(file,nullptr,-4,1));
+    assert(files::consume(file,nullptr,out,4)==4 && out[0]==252 && reads==1);
+    assert(files::reposition(file,nullptr,262140,0));
+    assert(files::consume(file,nullptr,out,8)==8 && reads==2);
+    for(unsigned i=0;i<8;i++)assert(out[i]==Byte(252+i));
+    assert(files::reposition(file,nullptr,-3,2));
+    assert(files::consume(file,nullptr,out,32)==3 && files::consume(file,nullptr,out,1)==0);
+    files::detach(file);s.data=nullptr;
+    assert(!files::find(file));
+}
+static unsigned accepted;
+static bool __fastcall submit(textures::Slot* s,void*,Byte** head){
+    if(accepted==2)return false;
+    ++accepted;s->texture=*head;return true;
+}
+static void __fastcall reset(textures::Slot* s,void*){*s={};}
+static void __fastcall finish(Byte*,void*,textures::Slot* s){*s={};}
+static void __fastcall force(Byte*,void*,Byte** target){
+    for(auto& s:textures::extra)assert(s.texture!=*target);
+}
+static unsigned __fastcall status(Byte*,void*){return 1;}
+static void slots(){
+    Byte mgr[0x160]={},items[24]={};
+    Byte* ring=mgr+0xdc;
+    Byte* queue[24];
+    for(unsigned i=0;i<24;i++)queue[i]=items+i;
+    auto& head=*reinterpret_cast<Byte***>(ring+0x4c);
+    head=queue;
+    *reinterpret_cast<Byte***>(ring+0x5c)=queue+20;
+    *reinterpret_cast<Byte***>(ring+0x54)=queue+24;
+    *reinterpret_cast<Byte**>(ring)=mgr;
+    mock(textures::submit,submit);mock(textures::reset,reset);
+    mock(textures::finish,finish);mock(textures::stockForce,force);
+    mock(textures::status,status);
+    textures::feed(ring,mgr,true);
+    assert(head==queue+2 && textures::mask(ring)==3);
+    accepted=3;
+    for(auto& s:textures::extra)if(s.texture)s.job=mgr;
+    textures::feed(ring,mgr,true);
+    assert(head==queue+12 && textures::mask(ring)==4095);
+    textures::force(ring,nullptr,queue+5);
+    assert(!(textures::mask(ring)&32));
+    for(auto& s:textures::extra)s.job=nullptr;
+    textures::clear(ring);
+    assert(!textures::mask(ring) && !textures::owner);
+}
+static unsigned builds;
+static void __fastcall generate(Byte* obj,void*){
+    ++builds;
+    auto vec=reinterpret_cast<mesh::Vector*>(obj+16);
+    for(unsigned i=0;i<3;i++){
+        vec[i].end=vec[i].limit;
+        memset(vec[i].first,int(10+i),vec[i].end-vec[i].first);
+    }
+}
+static void meshes(){
+    InterlockedExchangePointer(&sdkTerrain,state);
+    state[0x78]=7;
+    mesh::Generator original;
+    mock(original,generate);
+    for(bool junction:{true,false}){
+        alignas(8) Byte obj[0x2b00]={},v[168]={},idx[6]={};
+        auto vec=reinterpret_cast<mesh::Vector*>(obj+16);
+        vec[0]={v,v,v+168,0};vec[1]={idx,idx,idx+6,0};
+        vec[2]={obj+0x44,obj+0x44,obj+0x44+88,0};
+        builds=0;
+        mesh::generate(obj,junction,original);
+        for(int i=0;i<3;i++){vec[i].end=vec[i].first;vec[i].first[0]=0;}
+        mesh::generate(obj,junction,original);
+        assert(builds==1 && v[0]==10 && idx[0]==11 && obj[0x44]==12);
+        obj[0x390]++;
+        mesh::generate(obj,junction,original);
+        assert(builds==2);
+        releaseMeshes();
+        mesh::generate(obj,junction,original);
+        assert(builds==3);
+        state[0x78]=0;
+        mesh::generate(obj,junction,original);
+        assert(builds==4);
+        state[0x78]=7;
+    }
+    releaseMeshes();
+    InterlockedExchangePointer(&sdkTerrain,nullptr);
+}
+}
+static void loadTests(){
+    loadtest::streams();loadtest::slots();loadtest::meshes();
+    puts("PASS SDK08 seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
+}

@@ -229,6 +229,15 @@ static void releaseGrid() {
 // Separate from the authored-map flag. Both stock and authored cities have
 // terrain. Startup, menus and teardown must keep the stock loading contract.
 static void* volatile sdkTerrain;
+static volatile LONG meshEpoch;
+static volatile LONG meshLive;
+extern "C" void sdk_mesh_clear();
+static void releaseMeshes(){
+    if(InterlockedExchange(&meshLive,0)){
+        InterlockedIncrement(&meshEpoch);
+        sdk_mesh_clear();
+    }
+}
 static bool inSdkCity() {
     return InterlockedCompareExchangePointer(&sdkTerrain,nullptr,nullptr)!=nullptr;
 }
@@ -238,6 +247,8 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
     InterlockedExchange(&active,0);
     terrain=object;
 #ifdef OPENSCP_SDK_PRELOAD
+    InterlockedIncrement(&meshEpoch);
+    releaseMeshes();
     InterlockedExchangePointer(&sdkTerrain,object);
 #endif
     environment=knownMap(env)?env:0;
@@ -250,6 +261,7 @@ static void __fastcall terrainEnd(void* object,void*) {
     if(reinterpret_cast<void**>(object)[6]==terrain) {
 #ifdef OPENSCP_SDK_PRELOAD
         InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
+        releaseMeshes();
 #endif
         InterlockedExchange(&active,0);terrain=nullptr;log("terrain: deactivated");
     }
@@ -342,7 +354,7 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 #ifdef OPENSCP_SDK_PRELOAD
 extern "C" void openscp_sdk_preload();
 #include "sdk_entries.h"
-#define OPENSCP_INSTALL_LABEL "installed map + SDK frame pump and texture drain"
+#define OPENSCP_INSTALL_LABEL "installed map + SDK 08 file windows, texture slots, native meshes"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"
 #include "traffic_observation.h"

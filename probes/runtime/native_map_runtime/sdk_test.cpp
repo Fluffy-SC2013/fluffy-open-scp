@@ -160,9 +160,11 @@ static void frameTests(){
     InterlockedExchangePointer(&sdkTerrain,nullptr);
 }
 
+#include "sdk_load_tests.h"
 int wmain(int argc,wchar_t** argv){
     tests();
     frameTests();
+    loadTests();
     puts("PASS x86 stream, dispatch, locked texture rounds, phase exit, road and clipping");
     if(argc!=2)return 0;
     try {
@@ -194,7 +196,7 @@ int wmain(int argc,wchar_t** argv){
             memcpy(data+at,&address,4);
         }
         prepare(data);
-        assert(patches.size()==29);
+        assert(patches.size()==41);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

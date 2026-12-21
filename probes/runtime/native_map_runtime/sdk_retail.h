@@ -125,6 +125,7 @@ static void __fastcall complete(void* self,void*,unsigned budget) {
     if(state)memcpy(&phase,state+0x78,sizeof(phase));
     if(frame && budget && sdk_load_round(phase,0,0,0))
         return publishFrame(self,phase,budget);
+    if(frame && !phase)releaseMeshes();
     unsigned slice=sdk_completion_budget(phase,budget);
     if(!budget || (phase!=2 && phase!=6))return pump(self,budget);
     DWORD started=GetTickCount();
