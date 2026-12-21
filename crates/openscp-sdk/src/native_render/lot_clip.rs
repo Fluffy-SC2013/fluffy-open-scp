@@ -4,9 +4,7 @@ use super::{LotLayer, RoadLayer};
 use std::collections::HashMap;
 type V = [f32; 5];
 type Poly = Vec<V>;
-fn side(a: V, b: V, p: V) -> f32 {
-    (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
-}
+use crate::resource::clip::{side, split_half_plane};
 fn edges(p: &[V]) -> impl Iterator<Item = (V, V)> + '_ {
     p.iter().copied().zip(p.iter().copied().cycle().skip(1))
 }
@@ -15,22 +13,7 @@ fn area(p: &[V]) -> f32 {
 }
 pub(super) fn split(p: &[V], a: V, b: V, sign: f32) -> (Poly, Poly) {
     let (mut inside, mut outside) = (vec![], vec![]);
-    for (v, w) in edges(p) {
-        let x = side(a, b, v) * sign;
-        let y = side(a, b, w) * sign;
-        if x >= 0. {
-            inside.push(v);
-        }
-        if x <= 0. {
-            outside.push(v);
-        }
-        if x * y < 0. {
-            let t = x / (x - y);
-            let hit = std::array::from_fn(|k| v[k] + t * (w[k] - v[k]));
-            inside.push(hit);
-            outside.push(hit);
-        }
-    }
+    split_half_plane(p, a, b, sign, |v| inside.push(v), |v| outside.push(v));
     (inside, outside)
 }
 fn distance_sq(a: V, b: V) -> f32 {
@@ -42,8 +25,11 @@ fn distance_sq(a: V, b: V) -> f32 {
 fn hit_depth_sq(p: &[V], cut: &[V]) -> Option<f32> {
     let mut rest = p.to_vec();
     let sign = side(cut[0], cut[1], cut[2]).signum();
+    let mut next = Vec::with_capacity(p.len() + cut.len());
     for (a, b) in edges(cut) {
-        rest = split(&rest, a, b, sign).0;
+        next.clear();
+        split_half_plane(&rest, a, b, sign, |v| next.push(v), |_| {});
+        std::mem::swap(&mut next, &mut rest);
         if area(&rest) < 1e-5 {
             return None;
         }

@@ -1,5 +1,5 @@
 //! Snapshot equivalent of the overlay height mask on the inspection grid.
-use super::{LotLayer, RoadLayer, lot_clip::split};
+use super::{LotLayer, RoadLayer};
 type V = [f32; 5];
 
 impl LotLayer {
@@ -74,13 +74,9 @@ fn project(grid: &[[f32; 3]], n: usize, cuts: &mut [[f32; 2]], t: [V; 3], kind: 
                     let [x, y, z] = grid[j];
                     [x, y, z, 0., 0.]
                 });
-                let mut poly = t.to_vec();
-                for (u, v) in [(a, b), (b, c), (c, a)] {
-                    poly = split(&poly, u, v, 1.).0;
-                    if poly.len() < 3 {
-                        break;
-                    }
-                }
+                let mut vertices = [[0.; 5]; 24];
+                let count = crate::resource::clip::clip_triangle(t, [a, b, c], &mut vertices);
+                let poly = &vertices[..count];
                 if poly.len() < 3 {
                     continue;
                 }

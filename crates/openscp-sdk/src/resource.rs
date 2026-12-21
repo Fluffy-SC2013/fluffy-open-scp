@@ -23,3 +23,4 @@ pub use composition::{
 mod queue;
 #[cfg(feature = "launch")]
 pub use queue::{LoadError, PackageSource, ResourceQueue};
+pub mod clip;
