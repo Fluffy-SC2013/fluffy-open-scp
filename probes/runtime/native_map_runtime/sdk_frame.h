@@ -1,0 +1,86 @@
+#pragma once
+
+
+
+// Included inside retail. Borrow the app only during its normal frame pump.
+// No game pointer is kept across frames. The caller has already acquired
+// the main thread before entering App::PumpMainThreadJobs.
+extern "C" unsigned sdk_load_round(unsigned,unsigned,unsigned,unsigned);
+extern "C" unsigned sdk_load_budget(unsigned,unsigned);
+static void (__thiscall *graphicsUpdate)(void*,float,float);
+static Byte* (__cdecl *textureManager)();
+static void (__thiscall *drainTextures)(Byte*);
+static unsigned (__thiscall *enterTextures)(Byte*,const void*);
+static unsigned (__thiscall *leaveTextures)(Byte*);
+static const void* lockTimeout;
+static const void* frameReturn;
+static unsigned textureVtable;
+static thread_local bool publishing;
+static thread_local bool updating;
+static thread_local bool frameThread;
+
+static unsigned loadPhase(){
+    Byte* state=ui();
+    return state?word(state+0x78):0;
+}
+static void __fastcall graphics(void* self,void*,float dt,float seconds){
+    if(!frameThread || updating || publishing || !inSdkCity() ||
+       !sdk_load_round(loadPhase(),0,0,0))
+        return graphicsUpdate(self,dt,seconds);
+    updating=true;
+    graphicsUpdate(self,dt,(std::max)(seconds,0.050f));
+    updating=false;
+}
+
+struct Pending {
+    unsigned head,tail,slots[4];
+    bool any() const {
+        return head!=tail || slots[0] || slots[1] || slots[2] || slots[3];
+    }
+};
+static Pending pending(Byte* ring){
+    return {word(ring+0x4c),word(ring+0x5c),
+            {word(ring+4),word(ring+20),word(ring+36),word(ring+52)}};
+}
+
+// Lock only while visiting the native queue. Neither a job callback nor
+// a scheduler yield may be issued while this wrapper holds the manager lock.
+static void publishFrame(void* self,unsigned phase,unsigned budget){
+    using Clock=std::chrono::steady_clock;
+    const auto start=Clock::now();
+    auto elapsed=[&](){
+        return unsigned(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count());
+    };
+    auto city=InterlockedCompareExchangePointer(&sdkTerrain,nullptr,nullptr);
+    auto current=[&](){
+        return city && city==InterlockedCompareExchangePointer(&sdkTerrain,nullptr,nullptr)
+            && loadPhase()==phase;
+    };
+    publishing=true;
+    struct Reset { ~Reset(){publishing=false;} } reset;
+    pump(self,sdk_load_budget(phase,budget));
+    if(!current())return;
+    Byte* mgr=textureManager();
+    if(!mgr || word(mgr)!=textureVtable)return;
+    Byte* ring=mgr+0xdc;
+    unsigned stalled=0;
+    for(unsigned round=0;current();++round){
+        const unsigned action=sdk_load_round(phase,round,elapsed(),stalled);
+        if(!action || textureManager()!=mgr)break;
+        // This is the same mutex and timeout as the stock texture update.
+        enterTextures(mgr+0x38,lockTimeout);
+        Pending before=pending(ring);
+        if(before.any())drainTextures(ring);
+        Pending after=pending(ring);
+        leaveTextures(mgr+0x38);
+        if(!before.any() || !after.any() || !current())break;
+        if(!memcmp(&before,&after,sizeof(before))){
+            ++stalled;
+            if(stalled>=160)Sleep(1);else SwitchToThread();
+        }else stalled=0;
+        unsigned next=sdk_load_round(phase,round+1,elapsed(),stalled);
+        if(!next)break;
+        if(next==2 && current() && textureManager()==mgr)
+            pump(self,sdk_load_budget(phase,budget));
+    }
+}

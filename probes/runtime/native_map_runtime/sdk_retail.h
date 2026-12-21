@@ -2,6 +2,8 @@
 #include <xmmintrin.h>
 #include <float.h>
 #include <atomic>
+#include <chrono>
+#include <intrin.h>
 
 // Retail Win32 adapter. The SDK only borrows numeric buffers for one call.
 namespace retail {
@@ -77,6 +79,14 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
     auto s=lookup(self,Action::Find);
     if(!s)return readStream(self,dst,n);
     auto& w=s->w;
+    // L02B O3: avoid an FFI call for the common four-byte scalar.
+    // Keep byte order conversion in the game's reader above this stream.
+    if(n==4 && w.start<=w.end && w.end-w.start>=4){
+        memcpy(dst,w.data+w.start,4);
+        w.start+=4;
+        if(w.start==w.end && s->eof)self[0x15]=1;
+        return 4;
+    }
     unsigned done=0;
     while(done<n) {
         if(w.start==w.end) {
@@ -105,11 +115,16 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
     }
     return done;
 }
+#include "sdk_frame.h"
 static void __fastcall complete(void* self,void*,unsigned budget) {
-    if(!inSdkCity())return pump(self,budget);
+    bool frame=_ReturnAddress()==frameReturn;
+    if(frame)frameThread=true;
+    if(!inSdkCity() || publishing || updating)return pump(self,budget);
     Byte* state=ui();
     unsigned phase=0;
     if(state)memcpy(&phase,state+0x78,sizeof(phase));
+    if(frame && budget && sdk_load_round(phase,0,0,0))
+        return publishFrame(self,phase,budget);
     unsigned slice=sdk_completion_budget(phase,budget);
     if(!budget || (phase!=2 && phase!=6))return pump(self,budget);
     DWORD started=GetTickCount();

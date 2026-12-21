@@ -95,9 +95,75 @@ static void tests(){
     assert(retail::read(stream,nullptr,menu,4)==4 && pos==4);
     assert(retail::finish(stream,nullptr));
 }
+static Byte fakeManager[0x150];
+static unsigned pumped,drained;
+static bool locked,stopOnPump;
+static float graphicsSeconds;
+static Byte* managerMock(){return fakeManager;}
+static unsigned __fastcall enterMock(Byte* lock,void*,const void*){
+    assert(!locked && lock==fakeManager+0x38);
+    locked=true;return 1;
+}
+static unsigned __fastcall leaveMock(Byte* lock,void*){
+    assert(locked && lock==fakeManager+0x38);
+    locked=false;return 0;
+}
+static void __fastcall graphicMock(void*,void*,float dt,float seconds){
+    assert(dt==0.125f);
+    graphicsSeconds=seconds;
+}
+static void __fastcall pumpMock(void*,void*,unsigned ms){
+    assert(!locked && ms==250);
+    ++pumped;
+    if(stopOnPump)state[0x78]=0;
+}
+static void __fastcall drainMock(Byte* r,void*){
+    assert(locked && r==fakeManager+0xdc);
+    ++drained;
+    unsigned head=word(r+0x4c)+4;
+    memcpy(r+0x4c,&head,4);
+}
+static void frameTests(){
+    auto enter=&enterMock;
+    auto leave=&leaveMock;
+    auto run=&pumpMock;
+    auto drain=&drainMock;
+    auto update=&graphicMock;
+    memcpy(&retail::enterTextures,&enter,sizeof(enter));
+    memcpy(&retail::leaveTextures,&leave,sizeof(leave));
+    memcpy(&retail::drainTextures,&drain,sizeof(drain));
+    memcpy(&retail::pump,&run,sizeof(run));
+    memcpy(&retail::graphicsUpdate,&update,sizeof(update));
+    retail::textureManager=managerMock;
+    retail::textureVtable=123;
+    memcpy(fakeManager,&retail::textureVtable,4);
+    InterlockedExchangePointer(&sdkTerrain,state);
+    state[0x78]=6;
+    retail::graphics(state,nullptr,0.125f,0.002f);
+    assert(graphicsSeconds==0.002f);
+    retail::frameThread=true;
+    retail::graphics(state,nullptr,0.125f,0.002f);
+    assert(graphicsSeconds==0.05f);
+    retail::publishFrame(state,6,2);
+    assert(pumped==1 && !drained && !locked);
+    unsigned tail=20;
+    memcpy(fakeManager+0xdc+0x5c,&tail,4);
+    pumped=0;
+    retail::publishFrame(state,6,2);
+    assert(pumped==5 && drained==5 && !locked);
+    tail+=4;
+    memcpy(fakeManager+0xdc+0x5c,&tail,4);
+    stopOnPump=true;
+    retail::publishFrame(state,6,2);
+    assert(pumped==6 && drained==5 && !locked && !retail::publishing);
+    assert(!retail::sdk_load_round(6,0,160,0) && !retail::sdk_load_round(6,512,0,0));
+    InterlockedExchangePointer(&sdkTerrain,nullptr);
+}
+
 int wmain(int argc,wchar_t** argv){
     tests();
-    puts("PASS x86 stream, dispatch, road and clipping");
+    frameTests();
+    puts("PASS x86 stream, dispatch, locked texture rounds, phase exit, road and clipping");
     if(argc!=2)return 0;
     try {
         std::wstring dir=std::wstring(argv[1])+L"\\";
@@ -128,7 +194,7 @@ int wmain(int argc,wchar_t** argv){
             memcpy(data+at,&address,4);
         }
         prepare(data);
-        assert(patches.size()==28);
+        assert(patches.size()==29);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

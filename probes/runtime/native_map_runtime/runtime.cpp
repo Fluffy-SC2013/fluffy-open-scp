@@ -342,7 +342,7 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 #ifdef OPENSCP_SDK_PRELOAD
 extern "C" void openscp_sdk_preload();
 #include "sdk_entries.h"
-#define OPENSCP_INSTALL_LABEL "installed map + terrain-gated SDK"
+#define OPENSCP_INSTALL_LABEL "installed map + SDK frame pump and texture drain"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"
 #include "traffic_observation.h"
