@@ -2,6 +2,7 @@
 #include "sdk_files.h"
 #include "sdk_mesh.h"
 #include "sdk_route.h"
+#include "sdk_agents.h"
 #include "sdk_road_edit.h"
 #include "sdk_city_draw.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
@@ -85,7 +86,14 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
            target(image+0x82c3aa)!=image+0x162110 || target(image+0x39f42e)!=image+0x25160 ||
            target(image+0x3ec349)!=image+0x3ec250 || word(image+0x39f3e6)!=0xfe27f0)
             throw std::runtime_error("EA city operation mismatch");
-        insertStock=reinterpret_cast<decltype(insertStock)>(image+0x1621e0);
+        if(target(image+0x162227)!=image+0x1620b0 || target(image+0x3241f0)!=image+0x36fcd0 ||
+           target(image+0x324243)!=image+0x43b6b0)
+            throw std::runtime_error("EA traffic contract mismatch");
+        expect(image+0x36fcf5,{0x8b,0x40,0x14});
+        expect(image+0x43b6cb,{0xc2,0x0c,0});
+        bindEntry(0x1621e0,{0x56,0x8b,0xf1,0x8b,0x46,4},insertStock,city14::enqueue);
+        bindEntry(0x36fcd0,{0x8b,0x44,0x24,8,0x83,0xec,8},city14::findStock,city14::findAgent);
+        bindEntry(0x43b6b0,{0x8b,0x4c,0x24,8,0x83,0xf9,1},city14::shareStock,city14::share);
         routeCaller=image+0x49f0da;
         routeAlternate=image+0x49ef02;
         if(target(image+0x49eefd)!=image+0x20a2a0 ||

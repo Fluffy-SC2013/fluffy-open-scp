@@ -68,7 +68,11 @@ static void CALLBACK buildGraph(PTP_CALLBACK_INSTANCE instance,void* arg){
     auto snap=static_cast<GraphSnapshot*>(arg);
     if(instance)FreeLibraryWhenCallbackReturns(instance,snap->module);
     if(snap->epoch==epoch()){
+        // Allocate and touch output pages off the simulation thread.
+        try{snap->rings.resize(2*snap->roads);}
+        catch(const std::bad_alloc&){delete snap;InterlockedExchange(&busy,0);return;}
         sdk_route_snapshot(snap->links.data(),snap->rings.data(),snap->roads);
+        std::vector<Links>().swap(snap->links);
         AcquireSRWLockExclusive(&graphLock);
         if(snap->epoch==epoch())std::swap(snap,published);
         ReleaseSRWLockExclusive(&graphLock);
@@ -82,7 +86,7 @@ static void schedule(const Road* roads,unsigned count,unsigned version){
     try{
         snap=new GraphSnapshot{};
         snap->epoch=version;snap->roads=count;
-        snap->links.resize(count);snap->rings.resize(2*count);
+        snap->links.resize(count);
         for(unsigned i=0;i<count;++i)memcpy(&snap->links[i],roads[i].links,8);
         if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
             reinterpret_cast<LPCWSTR>(&buildGraph),&snap->module)){
@@ -98,11 +102,21 @@ static void schedule(const Road* roads,unsigned count,unsigned version){
 static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* out,bool async){
     if((first>>1)>=n)return 0;
     unsigned version=epoch();
+    // Numeric thread-local L1. Verify the full chain below even on a hit.
+    // A single simulation worker never holds a shared lock across queries.
+    struct Recent {unsigned version,count; Ring ring;};
+    static thread_local Recent recent[256];
+    auto& entry=recent[(first*2654435761u)>>24];
+    bool ready=entry.count==n && entry.version==version && entry.ring.edge[0]==first;
     Ring ring={};
-    AcquireSRWLockShared(&graphLock);
-    bool ready=published && published->epoch==version && published->roads==n;
-    if(ready)ring=published->rings[first];
-    ReleaseSRWLockShared(&graphLock);
+    if(ready)ring=entry.ring;
+    else{
+        AcquireSRWLockShared(&graphLock);
+        ready=published && published->epoch==version && published->roads==n;
+        if(ready)ring=published->rings[first];
+        ReleaseSRWLockShared(&graphLock);
+        if(ready)entry={version,n,ring};
+    }
     if(ready){
         // Independent loads from the precomputed fan-out avoid the chain
         // of dependent reads. Reject a changed road before using the result.
@@ -124,6 +138,12 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
         unsigned next=roads[edge>>1].links[edge&1];
         if((next>>1)==(first>>1))break;
         edge=next;
+    }
+    if(ready){
+        // A same-size road edit can leave the published snapshot stale.
+        Ring fixed={{UINT_MAX,UINT_MAX,UINT_MAX,UINT_MAX}};
+        memcpy(fixed.edge,out,count*4);
+        entry={version,n,fixed};
     }
     if(async){
         // Coalesce topology edits; never spin up work for each road placed.
