@@ -27,9 +27,7 @@ static void streams(){
     mock(files::tell,fileTell);
     mock(files::seek,fileSeek);
     Byte file[0x22c]={},out[32]={};
-    Bytes buffer(files::sdk_file_window());
-    auto& s=files::slot(file);
-    s.owner=file;s.data=buffer.data();
+    assert(files::bind(file));
     for(unsigned i=0;i<1024;i++){
         assert(files::consume(file,nullptr,out,4)==4 && out[0]==Byte(i*4));
     }
@@ -43,8 +41,32 @@ static void streams(){
     for(unsigned i=0;i<8;i++)assert(out[i]==Byte(252+i));
     assert(files::reposition(file,nullptr,-3,2));
     assert(files::consume(file,nullptr,out,32)==3 && files::consume(file,nullptr,out,1)==0);
-    files::detach(file);s.data=nullptr;
+    files::detach(file);
     assert(!files::find(file));
+}
+static void windowBudget(){
+    Byte owners[65][8]={};
+    for(auto& f:owners)assert(files::bind(f));
+    for(unsigned i=0;i<64;++i)
+        assert(files::acquireWindow(*files::find(owners[i]),files::sdk_file_window()));
+    auto last=files::find(owners[64]);
+    assert(!files::acquireWindow(*last,files::sdk_file_window()));
+    files::detach(owners[0]);
+    assert(files::acquireWindow(*last,files::sdk_file_window()));
+    for(auto& f:owners)files::detach(f);
+    assert(files::allocated==64 && files::freeCount==64);
+    Byte entries[513][8]={};
+    Byte* seen[512]={};
+    for(auto& f:entries){
+        auto& old=seen[&files::slot(f)-files::slots];
+        if(!old){old=f;continue;}
+        assert(files::bind(old) && files::bind(f));
+        files::detach(old);
+        assert(files::find(f) && !files::find(old));
+        files::detach(f);
+        return;
+    }
+    assert(false);
 }
 static unsigned accepted;
 static bool __fastcall submit(textures::Slot* s,void*,Byte** head){
@@ -122,6 +144,6 @@ static void meshes(){
 }
 }
 static void loadTests(){
-    loadtest::streams();loadtest::slots();loadtest::meshes();
-    puts("PASS SDK08 seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
+    loadtest::streams();loadtest::windowBudget();loadtest::slots();loadtest::meshes();
+    puts("PASS SDK09 pooled windows, seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
 }

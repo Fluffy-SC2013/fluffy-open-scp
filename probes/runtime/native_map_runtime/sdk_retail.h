@@ -42,8 +42,12 @@ static Stream* lookup(Byte* self,Action action) {
     // store publishes initialized windows to jobs migrating across threads.
     // Only bind/release writers need to serialize slot selection.
     if(action==Action::Find) {
+        // The address is stable, ownership is not. Recheck on every hit
+        // so closing or migrating the stream cannot reuse a stale cursor.
+        static thread_local Stream* last=nullptr;
+        if(last && last->owner.load(std::memory_order_acquire)==self)return last;
         for(auto& s:slots)
-            if(s.owner.load(std::memory_order_acquire)==self)return &s;
+            if(s.owner.load(std::memory_order_acquire)==self){last=&s;return last;}
         return nullptr;
     }
     AcquireSRWLockExclusive(&registry);
@@ -81,9 +85,10 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
     auto& w=s->w;
     // L02B O3: avoid an FFI call for the common four-byte scalar.
     // Keep byte order conversion in the game's reader above this stream.
-    if(n==4 && w.start<=w.end && w.end-w.start>=4){
-        memcpy(dst,w.data+w.start,4);
-        w.start+=4;
+    if(n<=16 && w.start<=w.end && w.end-w.start>=n){
+        if(n==4)memcpy(dst,w.data+w.start,4);
+        else memcpy(dst,w.data+w.start,n);
+        w.start+=n;
         if(w.start==w.end && s->eof)self[0x15]=1;
         return 4;
     }
@@ -102,7 +107,9 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
             unsigned request=(std::max)(s->refill,n-done);
             unsigned got=readStream(self,w.data,request);
             if(got>request)return UINT_MAX;
-            s->refill=(std::min)(request*4,65536u);
+            // Once sequential demand is established, use the full L02B
+            // 64 KiB refill. Short metadata streams keep their small first read.
+            s->refill=65536;
             s->eof=self[0x15]!=0;
             if(!got)break;
             w.start=0;w.end=got;

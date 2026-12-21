@@ -15,18 +15,63 @@ struct Slot {
     unsigned handle=0,start=0,size=0,cursor=0;
     Byte* data=nullptr;
 };
-static Slot slots[64]; // at most 16 MiB committed in the 32-bit process
-static Slot& slot(File file){
+// L02 has 512 stream indices. Keep metadata separate from the Win32
+// payload budget. Only streams actually doing small reads need a window.
+static Slot slots[512];
+static SRWLOCK poolLock=SRWLOCK_INIT;
+static Byte* freeWindows[64];
+static unsigned allocated,freeCount;
+static Slot& slot(File file,unsigned probe=0){
     unsigned hash=unsigned(file)>>3;
-    return slots[(hash^(hash>>6)^(hash>>12))&63];
+    return slots[((hash^(hash>>9)^(hash>>18))+probe)&511];
 }
 static Slot* find(File file){
-    auto& s=slot(file);
-    return s.owner.load(std::memory_order_acquire)==file && s.handle==word(file+4)?&s:nullptr;
+    for(unsigned i=0;i<8;++i){
+        auto& s=slot(file,i);
+        if(s.owner.load(std::memory_order_acquire)==file)
+            return s.handle==word(file+4)?&s:nullptr;
+    }
+    return nullptr;
+}
+// Native FileStream calls on the same object are serialized by its owner.
+// Publish only initialized metadata. Never evict an unread virtual cursor.
+static Slot* bind(File file){
+    AcquireSRWLockExclusive(&poolLock);
+    Slot* result=nullptr;
+    for(unsigned i=0;i<8;++i){
+        auto& s=slot(file,i);
+        if(s.owner.load(std::memory_order_relaxed))continue;
+        s.handle=word(file+4);
+        s.start=s.size=s.cursor=0;
+        s.owner.store(file,std::memory_order_release);
+        result=&s;
+        break;
+    }
+    ReleaseSRWLockExclusive(&poolLock);
+    return result;
+}
+static bool acquireWindow(Slot& s,unsigned cap){
+    if(s.data)return true;
+    AcquireSRWLockExclusive(&poolLock);
+    if(freeCount)s.data=freeWindows[--freeCount];
+    else if(allocated<64 && cap<=262144){
+        s.data=static_cast<Byte*>(VirtualAlloc(nullptr,cap,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+        if(s.data)++allocated;
+    }
+    ReleaseSRWLockExclusive(&poolLock);
+    return s.data!=nullptr;
 }
 static void detach(File file){
-    File expected=file;
-    slot(file).owner.compare_exchange_strong(expected,nullptr);
+    AcquireSRWLockExclusive(&poolLock);
+    for(unsigned i=0;i<8;++i){
+        auto& s=slot(file,i);
+        if(s.owner.load(std::memory_order_relaxed)!=file)continue;
+        if(s.data)freeWindows[freeCount++]=s.data;
+        s.data=nullptr;
+        s.owner.store(nullptr,std::memory_order_release);
+        break;
+    }
+    ReleaseSRWLockExclusive(&poolLock);
 }
 static bool __fastcall begin(File file,void*,unsigned access,unsigned create,unsigned share,unsigned hints){
     if(word(file+4)!=UINT_MAX)return open(file,access,create,share,hints);
@@ -42,13 +87,7 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
     LARGE_INTEGER size;
     if(GetFileType(h)!=FILE_TYPE_DISK || !GetFileSizeEx(h,&size) ||
        size.QuadPart<=0 || size.QuadPart>INT_MAX)return true;
-    auto& s=slot(file);
-    File empty=nullptr;
-    if(!s.owner.compare_exchange_strong(empty,file))return true;
-    if(!s.data)s.data=static_cast<Byte*>(VirtualAlloc(nullptr,sdk_file_window(),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
-    if(!s.data){detach(file);return true;}
-    s.handle=word(file+4);
-    s.start=s.size=s.cursor=0;
+    bind(file);
     return true;
 }
 static bool __fastcall end(File file,void*){
@@ -87,6 +126,11 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     if(!s || !n)return read(file,dst,n);
     if(!dst)return UINT_MAX;
     unsigned available=s->size-s->cursor;
+    if(n==4 && available>=4){
+        memcpy(dst,s->data+s->cursor,4);
+        s->cursor+=4;
+        return 4;
+    }
     unsigned done=(std::min)(n,available);
     if(done){
         memcpy(dst,s->data+s->cursor,done);s->cursor+=done;
@@ -95,7 +139,7 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     // A drained window has the same physical and logical position.
     s->size=s->cursor=0;
     unsigned cap=sdk_file_window();
-    if(n-done<cap){
+    if(n-done<cap && acquireWindow(*s,cap)){
         unsigned start=tell(file,0);
         if(start<=INT_MAX-cap){
             unsigned got=read(file,s->data,cap);

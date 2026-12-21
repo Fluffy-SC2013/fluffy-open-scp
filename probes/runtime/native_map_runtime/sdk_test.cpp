@@ -58,9 +58,9 @@ static void tests(){
     for(unsigned i=0;i<65532;i+=4){
         assert(retail::read(stream,nullptr,out+i,4)==4);
         if(i==0)assert(pos==4096);
-        if(i==4096)assert(pos==20480);
+        if(i==4096)assert(pos==69632);
     }
-    assert(!stream[0x15] && calls==3);
+    assert(!stream[0x15] && calls==2);
     assert(retail::read(stream,nullptr,out+65532,4476)==4468);
     assert(stream[0x15] && calls==3 && !retail::read(stream,nullptr,out,1));
     for(unsigned i=0;i<70000;i++)assert(out[i]==Byte(i));
