@@ -1,0 +1,178 @@
+//! Static x86 map-runtime adapter. One synchronous, bounded file-cache pass.
+//! No process inspection, game pointers, callbacks, save writes or telemetry.
+use openscp_sdk::{launch::ReadAhead, package::parse_header, save::metadata::SnapshotName};
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const CAP: u64 = 32 << 20;
+const TIME: Duration = Duration::from_millis(160);
+
+fn regular(path: &Path, dir: bool) -> bool {
+    let Ok(m) = path.symlink_metadata() else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if m.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    !m.is_symlink() && if dir { m.is_dir() } else { m.is_file() }
+}
+
+// Only consider the game's Games/account/region/slot layout. Skip the
+// regional slot (0) and retain only the latest city by persisted timestamp.
+fn latest(root: &Path, until: Instant) -> Option<PathBuf> {
+    let mut dirs = vec![root.to_owned()];
+    let mut best = None;
+    let mut remaining = 4096usize;
+    for depth in 0..=3 {
+        let mut children = Vec::new();
+        for dir in dirs {
+            if Instant::now() >= until || !regular(&dir, true) {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(dir) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                if remaining == 0 || Instant::now() >= until {
+                    return None;
+                }
+                remaining -= 1;
+                let name = e.file_name();
+                let Some(name) = name.to_str() else { continue };
+                if depth < 3 {
+                    if depth == 2 && !matches!(name.parse::<u32>(), Ok(1..)) {
+                        continue;
+                    }
+                    if depth == 1 && name.parse::<u32>().is_err() {
+                        continue;
+                    }
+                    if depth == 0 && !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        continue;
+                    }
+                    children.push(e.path());
+                } else if let Ok(s) = SnapshotName::parse(name) {
+                    let candidate = (s.saved_unix_ms, s.ticks, e.path());
+                    if regular(&candidate.2, false) && best.as_ref().is_none_or(|b| b < &candidate)
+                    {
+                        best = Some(candidate);
+                    }
+                }
+            }
+        }
+        dirs = children;
+    }
+    best.map(|(_, _, p)| p)
+}
+
+fn warm(path: &Path, index: bool, left: u64, until: Instant, window: &mut [u8]) -> Option<u64> {
+    if left == 0 || Instant::now() >= until || !regular(path, false) {
+        return None;
+    }
+    let mut f = File::open(path).ok()?;
+    let m = f.metadata().ok()?;
+    let len = m.len();
+    let range = if index {
+        let mut raw = [0; 120];
+        f.read_exact(&mut raw).ok()?;
+        let h = parse_header(&raw).ok()?;
+        h.index_offset..h.index_offset.checked_add(h.index_size)?
+    } else {
+        0..len
+    };
+    let rev = format!("{}:{:?}", len, m.modified().ok()?);
+    let plan = ReadAhead::from_observations(rev.clone(), len, vec![range]).ok()?;
+    let time = until.checked_duration_since(Instant::now())?;
+    plan.run_with_buffer(f, &rev, left, time, || Instant::now() >= until, window)
+        .ok()
+        .map(|r| r.bytes)
+}
+
+fn preload(data: &Path, saves: Option<&Path>, until: Instant) -> u64 {
+    let mut left = CAP;
+    let mut window = vec![0; 256 * 1024];
+    if let Some(city) = saves.and_then(|p| latest(p, until)) {
+        left -= warm(&city, false, left.min(24 << 20), until, &mut window).unwrap_or(0);
+    }
+    if regular(data, true) {
+        for name in [
+            "SimCity_Game.package",
+            "SimCity_Graphics.package",
+            "SimCity_App.package",
+            "SimCityDataEP1.package",
+        ] {
+            if left == 0 || Instant::now() >= until {
+                break;
+            }
+            left -= warm(&data.join(name), true, left, until, &mut window).unwrap_or(0);
+        }
+    }
+    CAP - left
+}
+
+// Called once by the host outside DllMain. Failures leave the ordinary loader intact.
+#[unsafe(no_mangle)]
+pub extern "C" fn openscp_sdk_preload() {
+    let _ = std::panic::catch_unwind(|| {
+        if !enabled(std::env::var_os("OPENSCP_X86_PRELOAD").as_deref()) {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let Some(root) = exe.parent().and_then(Path::parent) else {
+            return;
+        };
+        let saves = std::env::var_os("OPENSCP_X86_SAVES")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute());
+        preload(
+            &root.join("SimCityData"),
+            saves.as_deref(),
+            Instant::now() + TIME,
+        );
+    });
+}
+
+fn enabled(value: Option<&std::ffi::OsStr>) -> bool {
+    value == Some(std::ffi::OsStr::new("1"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn disabled_by_default() {
+        assert!(!enabled(None));
+        assert!(!enabled(Some("0".as_ref())));
+        assert!(enabled(Some("1".as_ref())));
+    }
+    #[test]
+    #[ignore = "requires a local read-only game data and saves directory"]
+    fn local_files_only() {
+        let data = PathBuf::from(std::env::var_os("TEST_DATA").unwrap());
+        let saves = PathBuf::from(std::env::var_os("TEST_SAVES").unwrap());
+        let until = Instant::now() + Duration::from_secs(15);
+        let city = latest(&saves, until).unwrap();
+        assert_ne!(city.parent().unwrap().file_name().unwrap(), "0");
+        let mut buffer = vec![0; 256 * 1024];
+        let len = city.metadata().unwrap().len();
+        assert_eq!(
+            warm(&city, false, 4096, until, &mut buffer),
+            Some(len.min(4096))
+        );
+        assert_eq!(warm(&city, false, CAP, Instant::now(), &mut buffer), None);
+        let game = data.join("SimCity_Game.package");
+        assert!(warm(&game, true, CAP, until, &mut buffer).unwrap() > 0);
+        let bytes = preload(&data, Some(&saves), until);
+        assert!(bytes > len.min(24 << 20) && bytes <= CAP);
+        assert_eq!(preload(&data, Some(&saves), Instant::now()), 0);
+    }
+}

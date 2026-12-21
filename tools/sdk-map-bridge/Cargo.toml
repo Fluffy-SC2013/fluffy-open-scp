@@ -1,0 +1,12 @@
+[package]
+name = "openscp-map-bridge"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[workspace]
+[lib]
+crate-type = ["staticlib"]
+[dependencies]
+openscp-sdk = { path = "../../crates/openscp-sdk", default-features = false, features = ["save","package","launch"] }
+[profile.release]
+opt-level = 2

@@ -49,3 +49,4 @@ pub use writer::{
     OverlayEntry, WriterError, WriterResult, write_uncompressed_overlay,
     write_uncompressed_overlay_to_path,
 };
+pub use header::parse as parse_header;

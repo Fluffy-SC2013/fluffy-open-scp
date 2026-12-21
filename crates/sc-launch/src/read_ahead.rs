@@ -67,12 +67,35 @@ impl ReadAhead {
     /// cancellation are checked between reads and cannot interrupt an OS read.
     pub fn run(
         &self,
+        file: File,
+        current_revision: &str,
+        limit: u64,
+        time: Duration,
+        cancel: impl FnMut() -> bool,
+    ) -> io::Result<WarmupReport> {
+        self.run_with_buffer(
+            file,
+            current_revision,
+            limit,
+            time,
+            cancel,
+            &mut vec![0; 64 * 1024],
+        )
+    }
+
+    /// Reuse one host-owned window across files without retaining any file handles.
+    pub fn run_with_buffer(
+        &self,
         mut file: File,
         current_revision: &str,
         limit: u64,
         time: Duration,
         mut cancel: impl FnMut() -> bool,
+        buffer: &mut [u8],
     ) -> io::Result<WarmupReport> {
+        if buffer.is_empty() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let start = Instant::now();
         let report = |bytes, stop| {
             Ok(WarmupReport {
@@ -87,7 +110,6 @@ impl ReadAhead {
             return report(0, WarmupStop::Stale);
         }
         let mut bytes = 0;
-        let mut buffer = vec![0u8; 64 * 1024];
         for range in &self.ranges {
             let mut position = range.start;
             while position < range.end {
