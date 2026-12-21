@@ -56,14 +56,14 @@ struct Job {
     unsigned stride,blocks;
 };
 static_assert(sizeof(Particle)==40 && sizeof(Job)==0x50 && offsetof(Job,remaining)==0x38);
-extern "C" unsigned sdk_particle_expand(Particle*,const int*,unsigned*,unsigned);
+extern "C" unsigned sdk_particle_group(Particle*,unsigned,const int*,unsigned*,unsigned);
 static bool (__thiscall *particleStock)(Byte*,void*);
-static float direction(const Job& j){
-    float x=j.axis[0],y=j.axis[1];
+static float direction(const Job& j,unsigned i){
+    float x=j.axis[3*i],y=j.axis[3*i+1];
     float t=y/(y*y+x*x+0.00001f)+1.f;
     if(x<0)t=-t;
     unsigned low=0,high=j.bins;
-    for(unsigned i=0;i<4;i++){
+    for(unsigned step=0;step<4;step++){
         unsigned mid=(low+high)/2;
         if(t>j.thresholds[mid])low=mid+1;else high=mid;
     }
@@ -79,17 +79,32 @@ static bool particles(Job& j,Batch* batches){
         auto out=batches[b].dst;
         unsigned room=batches[b].count;
         while(room && j.cursor<j.total){
-            if(j.remaining){
-                Particle p={{j.pos[0],j.pos[1],j.pos[2]},*j.size*j.scale,*j.color,
-                            direction(j),j.remaining,j.previous};
-                unsigned used=sdk_particle_expand(&p,j.ids,out,room);
-                j.previous=p.previous;j.remaining=p.mask;
-                room-=used;out+=used*36;
-                if(j.remaining || !room)break;
+            // Group up to 32 one-quad sources per bridge crossing. Stop
+            // gathering at a multi-quad source: it can span buffer locks.
+            Particle group[32];
+            unsigned count=0;
+            while(count<32 && count<room && j.cursor+count<j.total){
+                const unsigned i=count++;
+                const auto mask=i?(j.masks[i]&j.filter):j.remaining;
+                auto& p=group[i];
+                p.mask=mask;
+                if(!mask){p={};continue;}
+                memcpy(p.xyz,j.pos+3*i,12);
+                p.size=j.size[i]*j.scale;p.color=j.color[i];
+                p.angle=direction(j,i);p.previous=i?-1:j.previous;
+                if(mask&(mask-1))break;
             }
-            j.pos+=3;j.axis+=3;++j.size;++j.color;++j.masks;
+            unsigned result=sdk_particle_group(group,count,j.ids,out,room);
+            unsigned advance=result>>16,used=result&0xffff;
+            room-=used;out+=used*36;
+            j.pos+=3*advance;j.axis+=3*advance;j.size+=advance;
+            j.color+=advance;j.masks+=advance;j.cursor+=advance;
+            if(advance<count){
+                j.previous=group[advance].previous;j.remaining=group[advance].mask;
+                break;
+            }
             j.previous=-1;
-            if(++j.cursor<j.total)j.remaining=*j.masks&j.filter;
+            j.remaining=j.cursor<j.total?(*j.masks&j.filter):0;
         }
         if(room)memset(out,0,room*144);
     }

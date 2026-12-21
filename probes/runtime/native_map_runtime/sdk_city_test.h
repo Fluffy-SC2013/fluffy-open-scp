@@ -12,6 +12,20 @@ static void check(){
     InterlockedExchange(&active,1);
     Node* storage[256]={};
     Heap h{storage,storage,storage+256};
+    city14::Agent tail{10,{},nullptr},head{3,{},&tail},sentinel{};
+    city14::Agent* buckets[8]={};buckets[3]=&head;buckets[7]=&sentinel;
+    city14::Table table{0,buckets,7};
+    city14::Cursor cursor{};
+    for(unsigned key:{10u,3u,17u}){
+        assert(city14::findAgent(&table,nullptr,&cursor,&key)==&cursor);
+        assert(cursor.slot==buckets+(key==17?7:3));
+        assert(cursor.entry==(key==17?&sentinel:key==3?&head:&tail));
+    }
+    assert(city14::share(nullptr,nullptr,1,3,11)==4);
+    assert(city14::share(nullptr,nullptr,2,3,11)==3);
+    Node sequence[256]={};
+    for(int k=255;k>=0;--k)city14::enqueue(&h,nullptr,sequence+k,float(k));
+    for(int k=0;k<256;++k)assert(pop(&h,nullptr)==sequence+k);
     Node stale{1,79,0,0};
     city12::remove(&h,nullptr,&stale);
     assert(h.end==storage && stale.rank==-1);
@@ -80,6 +94,17 @@ static void check(){
     assert(v[6]==color[0] && w[8]==0x42ca0000 && w[42]==color[1] && !w[78]);
     batches[1].count=2047;
     assert(!particles(j,batches));
+    float xyz[300]={},sizes[100]={};
+    unsigned colors[100]={},quads[100*36]={};
+    uint64_t groupMasks[100]={};
+    for(unsigned i=0;i<100;i++){colors[i]=i+1;groupMasks[i]=(i%4)?1:0;}
+    Job group={xyz,xyz,sizes,colors,1,15,0,100,0,threshold,-1,ids,groupMasks,0,0,~uint64_t(0),36,3};
+    Batch split[]={{quads,31},{quads+31*36,32},{quads+63*36,37}};
+    assert(particles(group,split) && group.cursor==100);
+    unsigned rendered=0;
+    for(unsigned i=0;i<100;i++)if(groupMasks[i])assert(quads[36*(rendered++)+6]==colors[i]);
+    assert(rendered==75 && !quads[75*36+6]);
+    puts("PASS SDK14 traffic buckets, share, queue insert and split particle groups");
     InterlockedExchange(&active,0);
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     puts("PASS SDK12 stale rank 79, route order, 65536-road async snapshot, edits, shadows, quad batches");
