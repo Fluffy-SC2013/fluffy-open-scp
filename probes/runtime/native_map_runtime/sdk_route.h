@@ -134,9 +134,10 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
     return count;
 }
 static unsigned (__thiscall *neighborsStock)(Byte*,unsigned,int,unsigned*);
-static Byte* routeCaller;
+static Byte *routeCaller,*routeAlternate;
 static unsigned __fastcall neighbors(Byte* graph,void*,unsigned id,int capacity,unsigned* out){
-    if(_ReturnAddress()!=routeCaller || capacity!=4 || !out || !inSdkCity())
+    auto caller=_ReturnAddress();
+    if((caller!=routeCaller && caller!=routeAlternate) || capacity!=4 || !out || !inSdkCity())
         return neighborsStock(graph,id,capacity,out);
     auto first=word(graph+0x7c),last=word(graph+0x80);
     auto heads=word(graph+0x130),end=word(graph+0x134);
