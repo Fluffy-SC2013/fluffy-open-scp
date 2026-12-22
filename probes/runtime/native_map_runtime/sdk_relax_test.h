@@ -3,6 +3,8 @@ namespace verify18 {
 using namespace city12;
 using verify13::setRange;
 static bool reverse;
+static unsigned visits;
+static void __fastcall visitJunction(Byte*,void*,unsigned j){assert(!j);++visits;}
 static void* owner(){return state;}
 static bool __fastcall allowed(void* o,void*,unsigned id){assert(o==state && !id);return reverse;}
 static void check(){
@@ -62,6 +64,28 @@ static void check(){
     puts("PASS SDK19 one-way reversal, heap repair and rollback");
     assert(!routes18::solve(route,1,0,0));
     assert(!routes18::solve(route,0,4,0));
+    using namespace routes18;
+    Flag marks[36]={},mark=257;
+    construct(marks+1,34,&mark);
+    mark=1;fill(marks+2,marks+34,&mark);
+    assert(!marks[0] && marks[1]==257 && marks[33]==1 && marks[34]==257 && !marks[35]);
+    assert(choice(route,nullptr,0,0,0)==1);
+    flags[0]=0;
+    assert(choice(route,nullptr,0,0,0)==2);
+    pairUpdate(route,nullptr,0);
+    demandUpdate(route,nullptr,0,0,7);
+    assert(v.rhs==-7 && word(route+0x30)==7);
+    demandUpdate(route,nullptr,0,0,-9);
+    assert(!word(route+0x30));
+    unsigned live[4]={},table[4]={0,0,0,unsigned(&visitJunction)};
+    sim16::put(route,unsigned(table));setRange(graph,0x6c,live,16);
+    frontier(route,nullptr,1);
+    assert(visits==1 && choice(route,nullptr,0,0,0)!=2);
+    frontier(route,nullptr,10);
+    assert(visits==2 && heap->begin==heap->end);
+    junctionUpdate(route,nullptr,0);
+    assert(nodes[0][1].rank>=0);
+    puts("PASS SDK20 directional choice, paired demand, budget, junction and flag vectors");
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     puts("PASS SDK18 directional filtering, route cost, reversal, enqueue, change and remove");
 }

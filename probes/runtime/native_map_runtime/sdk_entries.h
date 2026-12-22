@@ -7,6 +7,7 @@
 #include "sdk_relax.h"
 #include "sdk_city_draw.h"
 #include "sdk_simulation.h"
+#include "sdk_frontier.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     // Keep the EA and offline layouts paired at each SDK operation.
     const bool ea=nt->FileHeader.TimeDateStamp==0x69ebfe4d && imageSize==0xc6e000;
@@ -143,6 +144,18 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         expect(image+0x49efdb,{0xd9,0x44,0x11,8});
         method(0x49f0ec,0x238300,routes18::manager);
         method(0x49f0f3,0x2c79b0,routes18::returnAllowed);
+        if(target(image+0x49f332)!=image+0x49f020 || target(image+0x49f69c)!=image+0x49f020 ||
+           target(image+0x49f85e)!=image+0x49ee80 || target(image+0x49f877)!=image+0x49eea0 ||
+           word(image+0x926b44)!=0x89f480 || word(image+0x926b48)!=0x89f5e0 ||
+           word(image+0x926b50)!=0x89f300 || word(image+0x926b54)!=0x89ee20)
+            throw std::runtime_error("EA route frontier mismatch");
+        bindEntry(0x49ee20,{0x8b,0x91,0xec,0,0,0},routes18::choiceStock,routes18::choice);
+        bindEntry(0x49ee80,{0x8b,0x44,0x24,4,0x8b,0x4c,0x24,8},routes18::fillStock,routes18::fill);
+        bindEntry(0x49eea0,{0x8b,0x4c,0x24,8,0x8b,0x44,0x24,4},routes18::constructStock,routes18::construct);
+        bindEntry(0x49f300,{0x53,0x56,0x57,0x8b,0x7c,0x24,0x10},routes18::pairStock,routes18::pairUpdate);
+        bindEntry(0x49f410,{0x8b,0x44,0x24,8,0x8b,0x54,0x24,4},routes18::demandStock,routes18::demandUpdate);
+        bindEntry(0x49f480,{0x83,0xec,0x10,0x83,0x7c,0x24,0x14,0},routes18::budgetStock,routes18::frontier);
+        bindEntry(0x49f5e0,{0x83,0xec,0x14,0x53,0x57},routes18::junctionStock,routes18::junctionUpdate);
         bindEntry(0x49eed0,{0x83,0xec,0x18,0x8b,0x44,0x24,0x1c},routes18::filterStock,routes18::filter);
         bindEntry(0x49f020,{0x83,0xec,0x24,0x8b,0x54,0x24,0x30},routes18::relaxStock,routes18::relax);
         if(word(image+0x9208d8)!=0x5e9b90 || target(image+0x1e9c66)!=image+0x1e6450 ||
@@ -151,6 +164,8 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         expect(image+0x1e9c46,{0xd9,0x44,0x24,0x10});
         method(0x1e56d9,0x1e1d30,sim16::spend);
         bindEntry(0x1e9b90,{0x56,0x8b,0xf1,0x80,0xbe,6,4,0,0,0},sim16::gameUpdate,sim16::beginFrame);
+        bindEntry(0x1e6450,{0x56,0x8b,0xf1,0x8b,0x8e,0x80,0x18,0,0},sim16::commitStock,sim16::commitTransactions);
+        bindEntry(0x1e76a0,{0x83,0xec,0x38,0x53,0x55},sim16::tradeStock,sim16::tradeTransactions);
         bindEntry(0x1e54d0,{0x51,0xf3,0x0f,0x10,0x64,0x24,8},sim16::original,sim16::update);
     }
 }

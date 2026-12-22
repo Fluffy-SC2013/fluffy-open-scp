@@ -42,7 +42,13 @@ static void __fastcall transport(Byte* g,void*,float dt,float real){
     assert(real==0.25f && ticket);
     checkThread();
     waitProgram(ticket);
-    advance(g,dt);
+    unsigned prior=ownerID;
+    ownerID=GetThreadId(sim17::lane::thread);
+    assert(prior!=ownerID);
+    barrier(g,setClock);
+    nativeStep(g,dt);
+    barrier(g,setClock);
+    ownerID=prior;
 }
 static void check(){
     ownerID=GetCurrentThreadId();
@@ -176,6 +182,14 @@ static void check(){
         assert(!consume(seq,input,program));
     }
     assert(GetThreadId(thread)==first);
+    unsigned before=callsMade;
+    for(unsigned j=0;j<128;j++){
+        beginFrame(game,nullptr,(j%4+1)*0.25f,0.25f);
+        waitIdle();
+        assert(!ticket && !activeFrame && GetThreadId(thread)==first);
+    }
+    assert(ends==459 && logs==459 && callsMade==before+1280 && !remainder);
+    puts("PASS SDK20 128 native handoffs, 320 ticks, 1280 ordered rule calls");
     auto input=clockInput(game,0.25f);
     Program program{};
     auto seq=offer(input);
@@ -192,6 +206,7 @@ static void check(){
     assert(consume(seq,input,program) && program.count==2);
     sim17::stop();
     InterlockedExchangePointer(&sdkTerrain,nullptr);
+    puts("PASS SDK20 handoff of native drain, rules, logs, commit and period callbacks");
     puts("PASS SDK19 dedicated worker, pre-transport, fractional, rate change, 128 frames, teardown and restart");
     puts("PASS SDK18 variable resource bands, 768 to 256 bins, entire band removed");
     sim17::reset();
