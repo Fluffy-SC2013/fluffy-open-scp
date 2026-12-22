@@ -86,6 +86,21 @@ int main(){
         assert(SUCCEEDED(dev->GetVertexShaderConstantB(0,got,4)) && !memcmp(got,flags,16));
         assert(SUCCEEDED(dev->GetPixelShaderConstantB(0,got,2)) && !memcmp(got,flags+1,8));
     }
+    D3DMATRIX identity={},shift={},gotMatrix={};
+    identity._11=identity._22=identity._33=identity._44=1.f;
+    shift=identity;shift._41=42.f;
+    for(auto kind:{D3DTS_WORLD,D3DTS_VIEW,D3DTS_PROJECTION,D3DTS_TEXTURE7}){
+        assert(SUCCEEDED(dev->SetTransform(kind,&identity)));
+        assert(SUCCEEDED(dev->SetTransform(kind,&identity)));
+        assert(SUCCEEDED(dev->MultiplyTransform(kind,&shift)));
+        assert(SUCCEEDED(dev->GetTransform(kind,&gotMatrix)) && gotMatrix._41==42.f);
+        assert(SUCCEEDED(dev->SetTransform(kind,&identity)));
+        assert(SUCCEEDED(dev->GetTransform(kind,&gotMatrix)) && gotMatrix._41==0.f);
+    }
+    D3DMATERIAL9 mat={},gotMaterial={};mat.Diffuse.r=0.5f;mat.Power=4.f;
+    assert(SUCCEEDED(dev->SetMaterial(&mat)) && SUCCEEDED(dev->SetMaterial(&mat)));
+    assert(SUCCEEDED(dev->GetMaterial(&gotMaterial)) && !memcmp(&mat,&gotMaterial,sizeof(mat)));
+    puts("PASS SDK18 fixed transforms, relative multiply and material");
     IDirect3DStateBlock9* block=nullptr;
     assert(SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL,&block)));
     assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));

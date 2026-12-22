@@ -24,6 +24,14 @@ using DiscreteSend=HRESULT(WINAPI*)(Device*,UINT,const int*,UINT);
 static SlotTable<DiscreteSend> bank[4];
 struct Discrete {unsigned words[165];};
 static thread_local Discrete discrete;
+using MatrixWrite=HRESULT(WINAPI*)(Device*,D3DTRANSFORMSTATETYPE,const D3DMATRIX*);
+using MaterialWrite=HRESULT(WINAPI*)(Device*,const D3DMATERIAL9*);
+static SlotTable<MatrixWrite> transform,multiply;
+static SlotTable<MaterialWrite> material;
+struct Fixed {unsigned words[205];};
+static thread_local Fixed fixedCache;
+static_assert(sizeof(D3DMATRIX)==64 && sizeof(D3DMATERIAL9)==68);
+extern "C" bool sdk_draw_fixed(Fixed*,unsigned,const void*,unsigned,bool);
 extern "C" bool sdk_draw_discrete(Discrete*,unsigned,const int*,unsigned,bool);
 struct State { unsigned data[2856]; };
 extern "C" bool sdkCityActive();
@@ -50,6 +58,7 @@ static HRESULT WINAPI begin(Device* d){
     if(hr==D3D_OK && !disabled && !recording && sdkCityActive()){
         sdk_draw_clear(&state);
         memset(&discrete,0,sizeof(discrete));
+        memset(&fixedCache,0,sizeof(fixedCache));
         stamp=generation;
         current=d;
     }
@@ -65,6 +74,7 @@ static void resume(){
     if(current && !recording && !disabled){
         sdk_draw_clear(&state);
         memset(&discrete,0,sizeof(discrete));
+        memset(&fixedCache,0,sizeof(fixedCache));
         stamp=generation;
     }
 }
@@ -186,11 +196,38 @@ template<unsigned slot> static HRESULT WINAPI setDiscrete(Device* d,UINT first,c
     else invalidate();
     return hr;
 }
+template<class F> static HRESULT numeric(Device* d,unsigned key,const void* p,unsigned n,F send){
+    if(!p || (unsigned(p)&3)){invalidate();return send();}
+    if(!eligible(d))return send();
+    if(sdk_draw_fixed(&fixedCache,key,p,n,false))return D3D_OK;
+    HRESULT hr=send();
+    if(hr==D3D_OK && eligible(d))sdk_draw_fixed(&fixedCache,key,p,n,true);
+    else invalidate();
+    return hr;
+}
+static HRESULT WINAPI setMatrix(Device* d,D3DTRANSFORMSTATETYPE type,const D3DMATRIX* p){
+    auto send=[&](){return transform.get(d)(d,type,p);};
+    if(type==D3DTS_WORLD)return numeric(d,0,p,16,send);
+    if(type==D3DTS_VIEW)return numeric(d,1,p,16,send);
+    if(type==D3DTS_PROJECTION)return numeric(d,2,p,16,send);
+    if(type>=D3DTS_TEXTURE0 && type<=D3DTS_TEXTURE7)
+        return numeric(d,3+unsigned(type)-D3DTS_TEXTURE0,p,16,send);
+    return send();
+}
+static HRESULT WINAPI multiplyMatrix(Device* d,D3DTRANSFORMSTATETYPE type,const D3DMATRIX* p){
+    // Multiplication is relative to driver state and cannot be deduplicated.
+    if(eligible(d))memset(&fixedCache,0,sizeof(fixedCache));
+    return multiply.get(d)(d,type,p);
+}
+static HRESULT WINAPI setMaterial(Device* d,const D3DMATERIAL9* p){
+    return numeric(d,11,p,17,[&](){return material.get(d)(d,p);});
+}
 static void install(Device* d){
     invalidate();
     if(!attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
        !attach(d,61,endRecord,finish) || !attach(d,42,end,stop) ||
-       !attach(d,57,setRender,render) || !attach(d,67,setStage,stage) ||
+       !attach(d,44,setMatrix,transform) || !attach(d,46,multiplyMatrix,multiply) ||
+       !attach(d,49,setMaterial,material) || !attach(d,57,setRender,render) || !attach(d,67,setStage,stage) ||
        !attach(d,69,setSampler,sampler) || !attach(d,94,setConstants<false>,vertex) ||
        !attach(d,96,setDiscrete<0>,bank[0]) || !attach(d,111,setDiscrete<1>,bank[1]) ||
        !attach(d,98,setDiscrete<2>,bank[2]) || !attach(d,113,setDiscrete<3>,bank[3]) ||
