@@ -53,6 +53,14 @@ static void check(){
         nodes[k].rank=k;
         *h.end++=nodes+k;
     }
+    for(int k=0;k<256;k++){
+        nodes[k].rank=999;
+        assert(locate(&h,nodes+k)==k);
+    }
+    change(&h,nullptr,nodes+120,119.5f);
+    assert(nodes[120].rank==120 && nodes[120].cost==119.5f);
+    change(&h,nullptr,nodes+120,121.5f);
+    assert(nodes[120].rank==120 && nodes[120].cost==121.5f);
     nodes[7].rank=79;
     city12::remove(&h,nullptr,nodes+7);
     assert(nodes[7].rank==-1 && nodes[79].rank>=0);

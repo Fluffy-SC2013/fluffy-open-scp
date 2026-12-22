@@ -1,5 +1,6 @@
 #pragma once
 #include <memory>
+#include <emmintrin.h>
 // EA cPathRouteInfo and the road update path share a 16-byte queue node.
 namespace city12 {
 struct Node {float cost;int rank;float g,rhs;};
@@ -20,7 +21,20 @@ static int locate(Heap* h,Node* v){
     if(v->rank<0)return -1;
     if(h->begin!=h->end){
         if(unsigned(v->rank)<unsigned(h->end-h->begin) && h->begin[v->rank]==v)return v->rank;
-        for(auto p=h->begin;p!=h->end;++p)if(*p==v)return v->rank=int(p-h->begin);
+        // Recover identities four pointers at a time after a road edit.
+        // No dereference of any candidate until its identity matches.
+        auto p=h->begin;
+        const auto needle=_mm_set1_epi32(int(v));
+        for(;h->end-p>=4;p+=4){
+            auto group=_mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+            int bits=_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(group,needle)));
+            if(bits){
+                unsigned long bit;
+                _BitScanForward(&bit,unsigned(bits));
+                return v->rank=int(p-h->begin)+int(bit);
+            }
+        }
+        for(;p!=h->end;++p)if(*p==v)return v->rank=int(p-h->begin);
     }
     return v->rank=-1;
 }
@@ -47,8 +61,18 @@ static void __fastcall change(Heap* h,void*,Node* v,float cost){
     int i=locate(h,v);
     if(i<0)return insertStock(h,v,cost);
     if(v->cost==cost)return;
+    const float prior=v->cost;
     v->cost=cost;
-    sdk_route_sift(h->begin,unsigned(h->end-h->begin),unsigned(i),v);
+    unsigned n=unsigned(h->end-h->begin),at=unsigned(i);
+    // Decreases can only move toward the root, increases toward a child.
+    // Avoid the FFI call and repeated rank stores for unchanged placement.
+    if(cost<prior && (!at || h->begin[(at-1)/2]->cost<=cost))return;
+    if(cost>prior){
+        unsigned left=2*at+1;
+        if(left>=n || (cost<=h->begin[left]->cost &&
+            (left+1==n || cost<=h->begin[left+1]->cost)))return;
+    }
+    sdk_route_sift(h->begin,n,at,v);
 }
 
 struct Road {unsigned ends[2],reserved[2],links[2],index;};
@@ -130,7 +154,7 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
     bool ready=entry.count==n && entry.version==version && entry.ring.edge[0]==first;
     Ring ring={};
     if(ready)ring=entry.ring;
-    else{
+    else if(n>=512){
         AcquireSRWLockShared(&graphLock);
         ready=published && published->epoch==version && published->roads==n;
         if(ready)ring=published->rings[first];

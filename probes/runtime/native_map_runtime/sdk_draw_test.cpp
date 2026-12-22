@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <cassert>
+#include <initializer_list>
 #include <cstdio>
 #include <cstring>
 #include "contour_device.h"
@@ -38,6 +39,14 @@ int main(){
         assert(submitted==value);
     }
     assert(calls==100000);
+    for(auto kind:{D3DRS_STENCILMASK,D3DRS_STENCILWRITEMASK,D3DRS_COLORWRITEENABLE1,
+                   D3DRS_BLENDFACTOR,D3DRS_DEPTHBIAS,D3DRS_SLOPESCALEDEPTHBIAS}){
+        for(DWORD dataWord:{0u,1u,1u,0u}){
+            DWORD back=0;
+            assert(SUCCEEDED(dev->SetRenderState(kind,dataWord)));
+            assert(SUCCEEDED(dev->GetRenderState(kind,&back)) && back==dataWord);
+        }
+    }
     assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)));
     assert(SUCCEEDED(dev->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP)));
     assert(SUCCEEDED(dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE)));
