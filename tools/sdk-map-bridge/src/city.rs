@@ -116,3 +116,24 @@ unsafe extern "C" fn sdk_capture_links(
         out.add(i).write(links.read_unaligned());
     }) as u32
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_route_relax(
+    arcs: *const city::Arc,
+    count: u32,
+    base: f32,
+    current: f32,
+    demand: i32,
+    result: *mut city::Relaxed,
+) {
+    if count <= 4 {
+        unsafe {
+            result.write(city::relax(
+                std::slice::from_raw_parts(arcs, count as usize),
+                base,
+                current,
+                demand,
+            ));
+        }
+    }
+}

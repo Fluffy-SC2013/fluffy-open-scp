@@ -226,3 +226,67 @@ fn bounded_snapshot_copy() {
         assert_eq!(visits, count);
     }
 }
+
+// EA route relaxation 89F1CF..89F2F8. Preserve ADDSS order, strict
+// comparisons, and the native 0x358637bd consistency threshold.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Arc {
+    pub travel: f32,
+    pub penalty: f32,
+    pub downstream: f32,
+}
+#[repr(C)]
+pub struct Relaxed {
+    pub rhs: f32,
+    pub key: f32,
+    pub dirty: u32,
+}
+pub fn relax(arcs: &[Arc], base: f32, current: f32, demand: i32) -> Relaxed {
+    let mut rhs = if demand > 0 {
+        -(demand as f32)
+    } else {
+        f32::MAX
+    };
+    for edge in arcs {
+        if edge.downstream < f32::MAX {
+            let candidate = ((edge.travel + edge.penalty) + edge.downstream) + base;
+            if candidate < rhs {
+                rhs = candidate;
+            }
+        }
+    }
+    Relaxed {
+        rhs,
+        key: if current > rhs { rhs } else { current },
+        dirty: u32::from((rhs - current).abs() > f32::from_bits(0x358637bd)),
+    }
+}
+#[test]
+fn route_order_and_threshold() {
+    let arc = Arc {
+        travel: 1e12,
+        penalty: -1e12,
+        downstream: 1.0,
+    };
+    let r = relax(&[arc], 2., 10., 0);
+    assert_eq!((r.rhs, r.key, r.dirty), (3., 3., 1));
+    assert_eq!(relax(&[arc], 2., 10., 8).rhs, -8.);
+    let eps = f32::from_bits(0x358637bd);
+    assert_eq!(relax(&[arc], -1., eps, 0).dirty, 0);
+    assert_eq!(relax(&[arc], -1., eps * 2., 0).dirty, 1);
+    assert_eq!(relax(&[], 0., f32::MAX, 0).dirty, 0);
+    assert_eq!(
+        relax(
+            &[Arc {
+                downstream: f32::MAX,
+                ..arc
+            }],
+            0.,
+            1.,
+            0
+        )
+        .key,
+        1.
+    );
+}

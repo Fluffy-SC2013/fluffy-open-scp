@@ -184,3 +184,21 @@ unsafe extern "C" fn sdk_draw_discrete(
         )
     }
 }
+
+const _: () = assert!(std::mem::size_of::<draw::Fixed>() == 205 * 4);
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_draw_fixed(
+    state: *mut draw::Fixed,
+    key: u32,
+    data: *const u32,
+    n: u32,
+    commit: bool,
+) -> bool {
+    unsafe {
+        (*state).submit(
+            key as usize,
+            slice::from_raw_parts(data, n as usize),
+            commit,
+        )
+    }
+}

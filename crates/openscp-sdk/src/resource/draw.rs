@@ -214,3 +214,40 @@ fn integer_and_bool_banks() {
     }
     assert!(!s.update(159, &[1, 2], true));
 }
+
+// World, view, projection, eight texture transforms and one material.
+// Numeric storage only. No D3D object survives a bind.
+#[repr(C)]
+pub struct Fixed {
+    data: [[u32; 17]; 12],
+    valid: u32,
+}
+impl Fixed {
+    pub fn submit(&mut self, key: usize, bits: &[u32], commit: bool) -> bool {
+        if key >= 12 || bits.len() != if key == 11 { 17 } else { 16 } {
+            return false;
+        }
+        let dst = &mut self.data[key][..bits.len()];
+        if commit {
+            dst.copy_from_slice(bits);
+            self.valid |= 1 << key;
+            return true;
+        }
+        self.valid & (1 << key) != 0 && dst == bits
+    }
+}
+#[test]
+fn independent_fixed_transforms() {
+    let mut state = Fixed {
+        data: [[0; 17]; 12],
+        valid: 0,
+    };
+    for key in 0..11 {
+        assert!(!state.submit(key, &[0; 16], false));
+        assert!(state.submit(key, &[0; 16], true));
+        assert!(state.submit(key, &[0; 16], false));
+        assert!(!state.submit(key, &[0x80000000; 16], false));
+    }
+    assert!(state.submit(11, &[0; 17], true));
+    assert!(!state.submit(11, &[0; 16], true));
+}
