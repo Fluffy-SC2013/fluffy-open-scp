@@ -20,11 +20,18 @@ template<class Sink> static bool visit(const View& v,Sink& sink,unsigned first,u
         }
         return true;
     };
-    if(!first && !push(v.globals,true))return false;
+    if(!first && (!push(v.globals,true) || !sink.boundary()))return false;
     for(unsigned i=first;i<end;i++){
+        if(i+8<end){
+            auto next=reinterpret_cast<const char*>(v.units.start+(i+8)*896);
+            _mm_prefetch(next,_MM_HINT_T0);
+            _mm_prefetch(next+0x210,_MM_HINT_T0);
+        }
         auto unit=reinterpret_cast<Byte*>(v.units.start+i*896);
         if(word(unit+12) && !unit[101] && !push(range(unit,0x210)))return false;
+        if((i&127)==127 && !sink.boundary())return false;
     }
+    if(final && (end&127) && !sink.boundary())return false;
     if(final)for(unsigned i=0;i<(v.stamps.end-v.stamps.start)/4;i++)
         if(!(word(reinterpret_cast<Byte*>(v.stamps.start+4*i))&1) &&
            !push(range(reinterpret_cast<Byte*>(v.slots.start+i*200),28)))return false;
@@ -32,6 +39,10 @@ template<class Sink> static bool visit(const View& v,Sink& sink,unsigned first,u
 }
 struct Input {
     std::vector<Bin> rows;
+    // An edit shifts only its 128-unit band. A single inserted resource
+    // must not force every subsequent unit to be subtracted and re-added.
+    std::vector<unsigned> cuts;
+    bool boundary(){cuts.push_back(unsigned(rows.size()));return true;}
     bool add(Bin b){
         if(rows.size()>=1048576)return false;
         rows.push_back(b);
@@ -44,16 +55,20 @@ struct Correction {
     const Input& old;
     std::vector<unsigned>& sum;
     Bin block[256];
-    unsigned pos,used;
-    bool flush(bool final){
-        unsigned size=unsigned(old.rows.size());
-        unsigned start=(std::min)(pos,size);
-        unsigned count=final?size-start:(std::min)(used,size-start);
-        if(count!=used || (count && memcmp(old.rows.data()+start,block,count*sizeof(Bin)))){
-            if(!sdk_frame_reconcile(sum.data(),unsigned(sum.size()),count?old.rows.data()+start:nullptr,
+    unsigned pos=0,used=0,band=0,prior=0;
+    bool flush(bool final,bool boundaryReached=false){
+        unsigned end=final || band>=old.cuts.size()?unsigned(old.rows.size()):old.cuts[band];
+        unsigned count=(final || boundaryReached)?end-prior:(std::min)(used,end-prior);
+        if(count!=used || (count && memcmp(old.rows.data()+prior,block,count*sizeof(Bin)))){
+            if(!sdk_frame_reconcile(sum.data(),unsigned(sum.size()),count?old.rows.data()+prior:nullptr,
                                     count,block,used))return false;
         }
-        pos+=used;used=0;
+        pos+=used;prior+=count;used=0;
+        return true;
+    }
+    bool boundary(){
+        if(!flush(false,true))return false;
+        ++band;
         return true;
     }
     bool add(Bin b){
@@ -89,7 +104,7 @@ struct Solve {
     bool commit(Byte* game){
         View live;
         if(!live.init(game) || size!=live.size)return false;
-        Correction correction{input,sum,{},0,0};
+        Correction correction{input,sum,{}};
         if(!visit(live,correction,0,(live.units.end-live.units.start)/896,true) ||
             !correction.flush(true))return false;
         memcpy(reinterpret_cast<void*>(live.output.start),sum.data(),size*4);
@@ -147,6 +162,7 @@ static void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
                 job=std::make_unique<Solve>();
                 job->generation=version;job->size=view.size;job->plan.base=base;
                 job->input.rows.reserve(count);
+                job->input.cuts.reserve(count/128+2);
             }
             job->predicted=predicted;
             unsigned end=(std::min)(count,job->copied+budget);

@@ -118,6 +118,20 @@ static void check(){
         if(n>8192)--activeUnits;
         assert(changed && changed->commit(game) && result[1]==activeUnits*item[1]);
     }
+    // Multiple flushes within the first band; change length at the exact
+    // boundary, then delete a whole band while the preview is in flight.
+    std::vector<unsigned> many(3*768,0);
+    for(unsigned i=0;i<768;i++)many[i*3+1]=2;
+    setRange(units.data()+127*896,0x210,many.data(),768*12);
+    sim17::submit(game,1,129);
+    sim17::submit(game,1);
+    waitIdle();
+    auto banded=sim17::take(138);
+    setRange(units.data()+127*896,0x210,many.data(),256*12);
+    for(unsigned i=128;i<256;i++)units[896*i+101]=1;
+    assert(banded && banded->commit(game));
+    assert(result[0]==99+512 && result[1]==(16382u-129)*item[1]);
+    puts("PASS SDK18 variable resource bands, 768 to 256 bins, entire band removed");
     assert(fallbacks==2 && ends==138 && logs==138);
     sim17::reset();
     puts("PASS SDK17 frame solve, rebase, pause, teardown, stale, busy and 64 commits");
