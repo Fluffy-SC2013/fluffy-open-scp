@@ -59,12 +59,23 @@ static unsigned __fastcall filter(Byte* route,void*,unsigned id,unsigned dir,uns
 static bool solve(Byte* route,unsigned junction,unsigned id,unsigned dir){
     Network net(route);
     if(!net.load(id,dir) || !net.heads.has(junction,4))return false;
-    // Native reverse recursion also changes the opposite node. Preserve
-    // that whole path, including its write order, in the trampoline.
     const bool oneWay=net.oneWay(id);
-    if(oneWay && dir==(word(route+0x100)^1))return false;
+    if(oneWay && word(route+0x100)>1)return false;
     auto heap=reinterpret_cast<Heap*>(route+0x58);
     if(!valid(heap))return false;
+    if(oneWay && dir==(word(route+0x100)^1)){
+        // 89F22B: block this edge before evaluating the opposite side.
+        // A rejected solve must leave the stock caller its original input.
+        Node* blocked=net.node(id,dir);
+        const float g=blocked->g,rhs=blocked->rhs;
+        blocked->g=blocked->rhs=FLT_MAX;
+        if(!solve(route,net.roads()[id].ends[dir],id,dir^1)){
+            blocked->g=g;blocked->rhs=rhs;
+            return false;
+        }
+        if(blocked->rank>=0)city12::remove(heap,nullptr,blocked);
+        return true;
+    }
     auto list=range(route,0xac+16*dir);
     if(!list.has(id,20))return false;
     int demand=int(word(reinterpret_cast<Byte*>(list.start)+20*id));

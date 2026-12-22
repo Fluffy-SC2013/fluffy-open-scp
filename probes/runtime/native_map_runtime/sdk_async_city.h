@@ -92,15 +92,9 @@ struct Plan {
 };
 struct Solve {
     unsigned generation,size,predicted,copied;
-    HMODULE module;
     Input input;
     Plan plan;
     std::vector<unsigned> sum;
-    bool compute(){
-        if(!plan.build(plan.base,predicted))return false;
-        sum.assign(size,0);
-        return sdk_frame_reconcile(sum.data(),size,nullptr,0,input.rows.data(),unsigned(input.rows.size()));
-    }
     bool commit(Byte* game){
         View live;
         if(!live.init(game) || size!=live.size)return false;
@@ -121,17 +115,7 @@ static void reset(){
     discard.swap(ready);unfinished.swap(partial);
     ReleaseSRWLockExclusive(&lock);
 }
-static void CALLBACK work(PTP_CALLBACK_INSTANCE instance,void* data){
-    std::unique_ptr<Solve> job(static_cast<Solve*>(data));
-    FreeLibraryWhenCallbackReturns(instance,job->module);
-    bool valid=false;
-    try{valid=job->generation==unsigned(generation) && job->compute();}
-    catch(const std::bad_alloc&){}
-    AcquireSRWLockExclusive(&lock);
-    if(valid && job->generation==unsigned(generation))ready.swap(job);
-    InterlockedExchange(&running,0);
-    ReleaseSRWLockExclusive(&lock);
-}
+#include "sdk_city_thread.h"
 static std::unique_ptr<Solve> take(unsigned tick){
     std::unique_ptr<Solve> result;
     if(TryAcquireSRWLockExclusive(&lock)){
@@ -178,13 +162,7 @@ static void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
                 ReleaseSRWLockExclusive(&lock);
                 return;
             }
-            if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                reinterpret_cast<LPCWSTR>(&work),&job->module)){
-                auto raw=job.release();
-                if(TrySubmitThreadpoolCallback(work,raw,nullptr))return;
-                FreeLibrary(raw->module);
-                delete raw;
-            }
+            if(lane::enqueue(job))return;
         }
     }catch(const std::bad_alloc&){}
     InterlockedExchange(&running,0);

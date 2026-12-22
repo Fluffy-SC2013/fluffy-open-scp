@@ -24,6 +24,25 @@ static void __fastcall nativeFrame(Byte* g,void*,float delta){
 static void waitIdle(){
     for(unsigned i=0;sim17::running && i<5000;i++)Sleep(1);
     assert(!sim17::running);
+    AcquireSRWLockShared(&sim17::lock);
+    ReleaseSRWLockShared(&sim17::lock);
+}
+static void waitProgram(unsigned seq){
+    assert(seq);
+    for(unsigned i=0;i<2000;i++){
+        AcquireSRWLockShared(&sim17::lock);
+        bool done=sim17::lane::completed.serial==seq;
+        ReleaseSRWLockShared(&sim17::lock);
+        if(done)return;
+        Sleep(1);
+    }
+    assert(false);
+}
+static void __fastcall transport(Byte* g,void*,float dt,float real){
+    assert(real==0.25f && ticket);
+    checkThread();
+    waitProgram(ticket);
+    advance(g,dt);
 }
 static void check(){
     ownerID=GetCurrentThreadId();
@@ -131,8 +150,50 @@ static void check(){
     for(unsigned i=128;i<256;i++)units[896*i+101]=1;
     assert(banded && banded->commit(game));
     assert(result[0]==99+512 && result[1]==(16382u-129)*item[1]);
-    puts("PASS SDK18 variable resource bands, 768 to 256 bins, entire band removed");
     assert(fallbacks==2 && ends==138 && logs==138);
+    loadtest::mock(gameUpdate,transport);
+    loadtest::mock(spend,pending);
+    InterlockedExchangePointer(&sdkTerrain,state);
+    using namespace sim17::lane;
+    auto first=GetThreadId(thread);
+    assert(first && first!=ownerID);
+    unsigned priorCalls=nativeCalls;
+    beginFrame(game,nullptr,0.0625f,0.25f);
+    assert(!ticket && ends==138 && remainder==0.25f && number(game+0x179c)==0.5f);
+    assert(word(game+0x1890)==2);
+    waitIdle();
+    beginFrame(game,nullptr,0.125f,0.25f);
+    assert(ends==139 && remainder==0 && nativeCalls==priorCalls);
+    waitIdle();
+    assert(ends==139 && logs==139 && fallbacks==3);
+    for(unsigned j=0;j<128;j++){
+        auto input=clockInput(game,(j%16+1)*0.25f);
+        unsigned seq=offer(input);
+        waitProgram(seq);
+        Program program{};
+        assert(consume(seq,input,program) && program.count==1+j%16);
+        assert(program.ticks[program.count-1]==139+program.count);
+        assert(!consume(seq,input,program));
+    }
+    assert(GetThreadId(thread)==first);
+    auto input=clockInput(game,0.25f);
+    Program program{};
+    auto seq=offer(input);
+    waitProgram(seq);
+    input.rate*=2;
+    assert(!consume(seq,input,program));
+    seq=offer(input);waitProgram(seq);
+    sim17::reset();
+    assert(!consume(seq,input,program));
+    sim17::submit(game,1);
+    sim17::stop();
+    assert(!thread && !sim17::running && !sim17::ready);
+    seq=offer(input);waitProgram(seq);
+    assert(consume(seq,input,program) && program.count==2);
+    sim17::stop();
+    InterlockedExchangePointer(&sdkTerrain,nullptr);
+    puts("PASS SDK19 dedicated worker, pre-transport, fractional, rate change, 128 frames, teardown and restart");
+    puts("PASS SDK18 variable resource bands, 768 to 256 bins, entire band removed");
     sim17::reset();
     puts("PASS SDK17 frame solve, rebase, pause, teardown, stale, busy and 64 commits");
     puts("PASS SDK16 tick order, 16385 units, globals, trades, owner callbacks, fallback");

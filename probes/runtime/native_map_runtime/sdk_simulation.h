@@ -8,7 +8,9 @@ using GameFn=void(__thiscall*)(Byte*);
 using Rules=unsigned(__thiscall*)(Byte*);
 using Timed=void(__thiscall*)(Byte*,float);
 static Timed original,periods;
-static Rules drain,rules[4];
+static Rules drain,rules[4],spend;
+static void (__thiscall *gameUpdate)(Byte*,float,float);
+static thread_local unsigned ticket;
 static GameFn totals,setClock;
 static void (__cdecl *logTicks)(unsigned,unsigned,unsigned,unsigned);
 extern "C" bool sdk_sim_frame(unsigned,void*,bool(*)(void*,unsigned,bool));
@@ -54,15 +56,31 @@ struct View {
 namespace sim16 {
 static float number(Byte* p){float v;memcpy(&v,p,4);return v;}
 template<class T> static void put(Byte* p,T v){static_assert(sizeof(v)==4);memcpy(p,&v,4);}
-static void finishTick(Byte* g,bool last){
-    put(g+0x17a0,word(g+0x17a0)+1);
+using sim17::lane::Program;
+static sim17::lane::Input clockInput(Byte* g,float delta){
+    return {word(g+0x17a0),number(g+0x1798),number(g+0x179c),delta,number(g+0x17c4)};
+}
+// EA 5E9B90 enters before transport and pending transactions. The matching
+// 5E54D0 call checks every input again, including rate and accumulated time.
+static void __fastcall beginFrame(Byte* g,void*,float elapsed,float real){
+    unsigned saved=ticket;
+    ticket=0;
+    if(inSdkCity() && !g[0x406] && word(g+0x10) && elapsed>0 && !(_mm_getcsr()&0x6000))
+        ticket=sim17::lane::offer(clockInput(g,elapsed));
+    struct Restore {unsigned previous;~Restore(){ticket=previous;}} restore{saved};
+    gameUpdate(g,elapsed,real);
+}
+static void finishTick(Byte* g,bool last,const Program* frame){
+    unsigned next=word(g+0x17a0)+1;
+    put(g+0x17a0,next);
     setClock(g);
     put(g+0x17b0,0u);
     unsigned work=0;
     for(auto fn:rules)work+=fn(g);
     if(last){
         float samples=number(g+0x17c4)-1.f-1.f;
-        float frames=samples>=1.f && samples<8388608.f?float(int(samples)):1.f;
+        float frames=frame && frame->samples==number(g+0x17c4)?frame->divisor:
+            (samples>=1.f && samples<8388608.f?float(int(samples)):1.f);
         put(g+0x17b4,number(g+0x17b0)/frames);
         put(g+0x17b8,0u);put(g+0x17c4,0u);
     }
@@ -76,23 +94,33 @@ static void finishTick(Byte* g,bool last){
 }
 // The worker issues the next batch. A speed change rebuilds only its
 // schedule. Every native callback and delta write remains on the owner.
-static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr){
-    float pending=number(g+0x1798)*delta+number(g+0x179c);
-    if(!(delta>0 && pending>=1.f && pending<65.f))return false;
-    unsigned n=unsigned(pending),base=word(g+0x17a0);
+static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr,const Program* frame=nullptr){
+    float pending=frame?frame->pending:number(g+0x1798)*delta+number(g+0x179c);
+    if(!(delta>0 && pending>=0 && pending<65.f))return false;
+    unsigned n=frame?frame->count:unsigned(pending),base=word(g+0x17a0);
+    if(!frame && !n)return false;
     sim17::Plan local{};
     auto& plan=solved?solved->plan:local;
-    if((plan.count!=n || plan.base!=base) && !plan.build(base,n))return false;
+    if(!frame && (plan.count!=n || plan.base!=base) && !plan.build(base,n))return false;
     put(g+0x179c,pending);put(g+0x1890,0u);
-    put(g+0x17c4,number(g+0x17c4)+1.f);
+    put(g+0x17c4,frame?frame->samples:number(g+0x17c4)+1.f);
+    if(!n){
+        unsigned used=spend(g);
+        put(g+0x1890,word(g+0x1890)+used);
+        periods(g,frame->period);
+        return true;
+    }
     for(unsigned i=0;i<n;++i){
+        unsigned targetTick=frame?frame->ticks[i]:plan.tick[i];
         unsigned done=drain(g);
         put(g+0x1890,word(g+0x1890)+done);
         bool last=i+1==n;
         if(last){
             if(solved){
                 if(solved->generation!=unsigned(sim17::generation) ||
-                   plan.tick[i]!=word(g+0x17a0)+1 || !solved->commit(g))totals(g);
+                   targetTick!=word(g+0x17a0)+1 || !solved->commit(g))totals(g);
+            }else if(frame){
+                totals(g);
             }else{
                 View v;
                 bool ok=false;
@@ -104,9 +132,9 @@ static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr){
                 if(!ok)totals(g);
             }
         }
-        finishTick(g,last);
+        finishTick(g,last,frame);
     }
-    float remainder=number(g+0x179c)-float(n);
+    float remainder=frame && number(g+0x179c)==pending?frame->period:number(g+0x179c)-float(n);
     put(g+0x179c,remainder);
     periods(g,remainder);
     return true;
@@ -114,14 +142,18 @@ static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr){
 static thread_local bool executing;
 static void advance(Byte* g,float dt){
     const unsigned version=unsigned(sim17::generation);
-    float rate=number(g+0x1798);
-    float pending=rate*dt+number(g+0x179c);
+    Program program{};
+    const auto input=clockInput(g,dt);
+    bool prepared=sim17::lane::consume(ticket,input,program);
+    float rate=input.rate;
+    float pending=prepared?program.pending:rate*dt+input.carry;
     if(!(dt>0 && rate>0 && pending>=0 && pending<65.f) || (_mm_getcsr()&0x6000)){
         sim17::reset();
         return original(g,dt);
     }
     auto result=pending>=1.f?sim17::take(word(g+0x17a0)):nullptr;
-    if(!result || !dispatch(g,dt,result.get()))original(g,dt);
+    if((!prepared && !result) || !dispatch(g,dt,result.get(),prepared?&program:nullptr))
+        original(g,dt);
     result.reset();
     if(version!=unsigned(sim17::generation))return;
     float upcoming=number(g+0x1798)*dt+number(g+0x179c);
