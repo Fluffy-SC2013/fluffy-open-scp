@@ -22,6 +22,7 @@ static SlotTable<Sampler> sampler;
 static SlotTable<Constants> vertex,pixel;
 struct State { unsigned data[2856]; };
 extern "C" bool sdkCityActive();
+extern "C" unsigned long long sdk_draw_uploads(const State*,unsigned,const float*,unsigned);
 extern "C" unsigned sdk_draw_dirty(const State*,unsigned,const float*,unsigned);
 extern "C" void sdk_draw_clear(State*);
 extern "C" bool sdk_draw_scalar(State*,unsigned,unsigned,bool);
@@ -133,7 +134,16 @@ template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const 
     if(!eligible(d))return send();
     unsigned index=first+(ps?256:0);
     if(n>=4){
-        const unsigned span=sdk_draw_dirty(&state,index,p,n);
+        const auto pair=n>=34?sdk_draw_uploads(&state,index,p,n):sdk_draw_dirty(&state,index,p,n);
+        unsigned span=unsigned(pair);
+        if(pair>>32){
+            unsigned startAt=span>>16,length=span&0xffff;
+            HRESULT partial=(ps?pixel:vertex).get(d)(d,first+startAt,p+4*startAt,length);
+            if(partial!=D3D_OK){invalidate();return partial;}
+            if(!eligible(d))return send();
+            sdk_draw_vectors(&state,index+startAt,p+4*startAt,length,true);
+            span=unsigned(pair>>32);
+        }
         const unsigned skip=span>>16;
         n=span&0xffff;
         if(!n)return D3D_OK;

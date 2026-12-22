@@ -57,6 +57,14 @@ int main(){
         assert(SUCCEEDED(dev->GetVertexShaderConstantF(0,readback,96)));
         assert(!memcmp(readback,big,sizeof(big)));
     }
+    for(unsigned k=0;k<32;k++){
+        big[k*4+1]=float(100+k);
+        big[(95-k)*4+2]=float(200+k);
+        assert(SUCCEEDED(dev->SetVertexShaderConstantF(0,big,96)));
+        assert(SUCCEEDED(dev->GetVertexShaderConstantF(0,readback,96)));
+        assert(!memcmp(readback,big,sizeof(big)));
+    }
+    puts("PASS SDK15 sparse two-ended constant updates");
     IDirect3DStateBlock9* block=nullptr;
     assert(SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL,&block)));
     assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
