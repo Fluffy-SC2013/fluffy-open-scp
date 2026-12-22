@@ -23,6 +23,15 @@ static void check(){
     }
     assert(city14::share(nullptr,nullptr,1,3,11)==4);
     assert(city14::share(nullptr,nullptr,2,3,11)==3);
+    for(int n:{2,3,4,34,35,36,2,3,4})
+        for(int value:{-111,0,111}){
+            int sum=0;
+            for(int i=0;i<n;i++){
+                int part=city14::share(nullptr,nullptr,i,n,value);
+                assert(part==value/n+(value%n>i));sum+=part;
+            }
+            if(value>=0)assert(sum==value);
+        }
     Node sequence[256]={};
     for(int k=255;k>=0;--k)city14::enqueue(&h,nullptr,sequence+k,float(k));
     for(int k=0;k<256;++k)assert(pop(&h,nullptr)==sequence+k);
@@ -61,6 +70,14 @@ static void check(){
     for(unsigned i=0;i<roads.size();++i)roads[i].links[0]=(i+1)%5*2;
     unsigned out[5]={0,0,0,0,123};
     assert(adjacent(roads.data(),65536,0,out,true)==4 && out[4]==123);
+    assert(staging && staging->copied==512 && !busy);
+    // Interrupt mid-copy with a new city, then complete a fresh graph.
+    InterlockedIncrement(&meshEpoch);
+    Sleep(501);
+    adjacent(roads.data(),65536,0,out,true);
+    assert(staging && staging->copied==512 && staging->epoch==epoch());
+    for(unsigned i=1;i<128;i++)adjacent(roads.data(),65536,0,out,true);
+    assert(!staging);
     for(int i=0;busy && i<5000;i++)Sleep(1);
     assert(!busy && published && published->rings[0].edge[3]==6);
     assert(adjacent(roads.data(),65536,0,out,false)==4 && out[3]==6);
@@ -69,6 +86,11 @@ static void check(){
     roads[1].links[0]=UINT_MAX;
     assert(adjacent(roads.data(),65536,0,out,false)==2);
     delete published;published=nullptr;
+    roads[0].links[0]=2;roads[1].links[0]=0;
+    assert(adjacent(roads.data(),16,0,out,true)==2);
+    roads[0].links[0]=0;
+    assert(adjacent(roads.data(),16,0,out,true)==1);
+    puts("PASS SDK15 interrupted capture, 128 stripes and small-city edit");
     Byte object[512]={},camera[512]={},view[64]={},matrix[64]={};
     auto ptr=camera;
     memcpy(object+0x4c,&ptr,4);

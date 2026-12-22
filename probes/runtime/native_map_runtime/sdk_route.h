@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 // EA cPathRouteInfo and the road update path share a 16-byte queue node.
 namespace city12 {
 struct Node {float cost;int rank;float g,rhs;};
@@ -55,7 +56,8 @@ struct Links {unsigned next[2];};
 struct Ring {unsigned edge[4];};
 struct GraphSnapshot {
     unsigned epoch,roads;
-    std::vector<Links> links;
+    std::unique_ptr<Links[]> links;
+    unsigned copied;
     std::vector<Ring> rings;
     HMODULE module;
 };
@@ -71,8 +73,8 @@ static void CALLBACK buildGraph(PTP_CALLBACK_INSTANCE instance,void* arg){
         // Allocate and touch output pages off the simulation thread.
         try{snap->rings.resize(2*snap->roads);}
         catch(const std::bad_alloc&){delete snap;InterlockedExchange(&busy,0);return;}
-        sdk_route_snapshot(snap->links.data(),snap->rings.data(),snap->roads);
-        std::vector<Links>().swap(snap->links);
+        sdk_route_snapshot(snap->links.get(),snap->rings.data(),snap->roads);
+        snap->links.reset();
         AcquireSRWLockExclusive(&graphLock);
         if(snap->epoch==epoch())std::swap(snap,published);
         ReleaseSRWLockExclusive(&graphLock);
@@ -80,22 +82,40 @@ static void CALLBACK buildGraph(PTP_CALLBACK_INSTANCE instance,void* arg){
     delete snap;
     InterlockedExchange(&busy,0);
 }
+extern "C" unsigned sdk_capture_links(const Road*,Links*,unsigned,unsigned);
+static std::unique_ptr<GraphSnapshot> staging;
+static SRWLOCK copyLock=SRWLOCK_INIT;
 static void schedule(const Road* roads,unsigned count,unsigned version){
-    if(count<512 || count>262144 || InterlockedCompareExchange(&busy,1,0))return;
-    GraphSnapshot* snap=nullptr;
-    try{
-        snap=new GraphSnapshot{};
-        snap->epoch=version;snap->roads=count;
-        snap->links.resize(count);
-        for(unsigned i=0;i<count;++i)memcpy(&snap->links[i],roads[i].links,8);
-        if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-            reinterpret_cast<LPCWSTR>(&buildGraph),&snap->module)){
-            if(TrySubmitThreadpoolCallback(buildGraph,snap,nullptr))return;
-            FreeLibrary(snap->module);
-        }
-    }catch(const std::bad_alloc&){}
+    if(count<512 || count>262144 || busy || !TryAcquireSRWLockExclusive(&copyLock))return;
+    struct Unlock {~Unlock(){ReleaseSRWLockExclusive(&copyLock);}} unlock;
+    if(busy || version!=epoch())return;
+    if(staging && (staging->epoch!=version || staging->roads!=count))staging.reset();
+    if(!staging){
+        // Coalesce changes between builds, never between stripes of one build.
+        static DWORD last;
+        DWORD now=GetTickCount();
+        if(last && now-last<500)return;
+        last=now;
+        try{
+            auto next=std::make_unique<GraphSnapshot>();
+            next->epoch=version;next->roads=count;
+            // Deliberately avoid zeroing every page during the first query.
+            next->links.reset(new Links[count]);
+            staging=std::move(next);
+        }catch(const std::bad_alloc&){return;}
+    }
+    auto& s=*staging;
+    s.copied=sdk_capture_links(roads,s.links.get(),s.copied,count);
+    if(s.copied!=count)return;
+    auto snap=staging.release();
+    if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+        reinterpret_cast<LPCWSTR>(&buildGraph),&snap->module)){
+        InterlockedExchange(&busy,1);
+        if(TrySubmitThreadpoolCallback(buildGraph,snap,nullptr))return;
+        InterlockedExchange(&busy,0);
+        FreeLibrary(snap->module);
+    }
     delete snap;
-    InterlockedExchange(&busy,0);
 }
 // A snapshot is a candidate only. Check every link against today's live
 // topology, preserving direction and order, including edits in the same tick.
@@ -139,18 +159,14 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
         if((next>>1)==(first>>1))break;
         edge=next;
     }
-    if(ready){
-        // A same-size road edit can leave the published snapshot stale.
+    // Small cities also benefit from local reuse. For larger graphs,
+    // keep missing queries driving capture until the worker publishes.
+    if(ready || n<512){
         Ring fixed={{UINT_MAX,UINT_MAX,UINT_MAX,UINT_MAX}};
         memcpy(fixed.edge,out,count*4);
         entry={version,n,fixed};
     }
-    if(async){
-        // Coalesce topology edits; never spin up work for each road placed.
-        static thread_local DWORD last;
-        DWORD now=GetTickCount();
-        if(!last || now-last>=500){last=now;schedule(roads,n,version);}
-    }
+    if(async && !ready)schedule(roads,n,version);
     return count;
 }
 static unsigned (__thiscall *neighborsStock)(Byte*,unsigned,int,unsigned*);

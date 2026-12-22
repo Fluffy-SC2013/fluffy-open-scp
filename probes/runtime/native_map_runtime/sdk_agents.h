@@ -13,7 +13,9 @@ static Cursor* (__thiscall *findStock)(Table*,Cursor*,const unsigned*);
 static int (__thiscall *shareStock)(void*,int,int,int);
 static Cursor* __fastcall findAgent(Table* t,void*,Cursor* out,const unsigned* id){
     if(!inSdkCity() || !t->count || !t->slots)return findStock(t,out,id);
-    static thread_local Divisor divisor;
+    // Alternating agent tables need independent reciprocal histories.
+    static thread_local Divisor buckets[16];
+    auto& divisor=buckets[(t->count^(t->count>>4))&15];
     unsigned key=*id;
     auto slot=t->slots+sdk_agent_bucket(&divisor,key,t->count);
     Agent* p=*slot;
@@ -26,8 +28,10 @@ static Cursor* __fastcall findAgent(Table* t,void*,Cursor* out,const unsigned* i
 static int __fastcall share(void* obj,void*,int i,int n,int total){
     if(!inSdkCity())return shareStock(obj,i,n,total);
     if(n<=1)return total;
-    static thread_local Divisor divisor;
-    return sdk_agent_share(&divisor,i,n,total);
+    // Each road fans out over successive indices for the same load.
+    // Keep reciprocal state for common degrees across intervening roads.
+    static thread_local Divisor degrees[32];
+    return sdk_agent_share(&degrees[unsigned(n)&31],i,n,total);
 }
 static void __fastcall enqueue(city12::Heap* h,void*,city12::Node* node,float cost){
     // Leave allocation, including capacity changes, with the original vector.
