@@ -1,5 +1,6 @@
 #pragma once
-// EA cEcoGame::UpdateSimulator 5E54D0. Transfer exclusive access through the native call boundary.
+// EA cEcoGame::UpdateSimulator 5E54D0. Never run rule handlers, logging,
+// transaction callbacks or engine allocators on the numerical worker.
 namespace sim16 {
 using city12::road_edit::Range;
 using city12::road_edit::range;
@@ -10,8 +11,7 @@ static Timed original,periods;
 static Rules drain,rules[4],spend;
 static void (__thiscall *gameUpdate)(Byte*,float,float);
 static thread_local unsigned ticket;
-static GameFn totals,setClock,commitStock,tradeStock;
-static thread_local Byte* activeFrame;
+static GameFn totals,setClock;
 static void (__cdecl *logTicks)(unsigned,unsigned,unsigned,unsigned);
 extern "C" bool sdk_sim_frame(unsigned,void*,bool(*)(void*,unsigned,bool));
 extern "C" bool sdk_sim_bins(unsigned*,unsigned,const Byte*,unsigned,bool);
@@ -68,8 +68,6 @@ static void __fastcall beginFrame(Byte* g,void*,float elapsed,float real){
     if(inSdkCity() && !g[0x406] && word(g+0x10) && elapsed>0 && !(_mm_getcsr()&0x6000))
         ticket=sim17::lane::offer(clockInput(g,elapsed));
     struct Restore {unsigned previous;~Restore(){ticket=previous;}} restore{saved};
-    struct Scope {Byte* old;~Scope(){activeFrame=old;}} scope{activeFrame};
-    activeFrame=ticket?g:nullptr;
     gameUpdate(g,elapsed,real);
 }
 static void finishTick(Byte* g,bool last,const Program* frame){
@@ -95,7 +93,7 @@ static void finishTick(Byte* g,bool last,const Program* frame){
     reinterpret_cast<void(__thiscall*)(Byte*,unsigned)>(word(table+0x260))(g,word(g+0x1760));
 }
 // The worker issues the next batch. A speed change rebuilds only its
-// schedule. All writes and callbacks stay on the same thread for the batch.
+// schedule. Every native callback and delta write remains on the owner.
 static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr,const Program* frame=nullptr){
     float pending=frame?frame->pending:number(g+0x1798)*delta+number(g+0x179c);
     if(!(delta>0 && pending>=0 && pending<65.f))return false;
@@ -107,6 +105,8 @@ static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr,const Prog
     put(g+0x179c,pending);put(g+0x1890,0u);
     put(g+0x17c4,frame?frame->samples:number(g+0x17c4)+1.f);
     if(!n){
+        // EA 005E1D30 can reach EAWebKit even without a complete tick.
+        // Never queue this call or its period notification to the worker.
         unsigned used=spend(g);
         put(g+0x1890,word(g+0x1890)+used);
         periods(g,frame->period);
@@ -165,36 +165,11 @@ static void advance(Byte* g,float dt){
         sim17::submit(g,(std::max)(1u,unsigned(upcoming)),upcoming<1.f?8192u:1048576u);
     }
 }
-static void nativeStep(Byte* g,float dt){
-    unsigned seq=ticket;
-    if(g!=activeFrame || !seq || !(dt>0))return advance(g,dt);
-    sim17::lane::transfer([g,dt,seq](){
-        auto prior=ticket;
-        bool nested=executing;
-        executing=true;ticket=seq;
-        advance(g,dt);
-        ticket=prior;executing=nested;
-    });
-}
-static void barrier(Byte* g,GameFn fn){
-    if(g!=activeFrame || !inSdkCity())return fn(g);
-    sim17::lane::transfer([g,fn](){fn(g);});
-}
-static void __fastcall commitTransactions(Byte* g,void*){
-    auto caller=_ReturnAddress();
-    if((caller!=image+0x1e9c6b && caller!=image+0x1e9c88) ||
-       word(g+0x187c)==word(g+0x1880))return commitStock(g);
-    barrier(g,commitStock);
-}
-static void __fastcall tradeTransactions(Byte* g,void*){
-    if(_ReturnAddress()!=image+0x1e9c72)return tradeStock(g);
-    barrier(g,tradeStock);
-}
 static void __fastcall update(Byte* g,void*,float dt){
     if(executing || !inSdkCity() || _ReturnAddress()!=image+0x1e9c81)
         return original(g,dt);
     executing=true;
     struct Reset {~Reset(){executing=false;}} reset;
-    nativeStep(g,dt);
+    advance(g,dt);
 }
 }

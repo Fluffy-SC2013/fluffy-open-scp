@@ -164,8 +164,8 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         expect(image+0x1e9c46,{0xd9,0x44,0x24,0x10});
         method(0x1e56d9,0x1e1d30,sim16::spend);
         bindEntry(0x1e9b90,{0x56,0x8b,0xf1,0x80,0xbe,6,4,0,0,0},sim16::gameUpdate,sim16::beginFrame);
-        bindEntry(0x1e6450,{0x56,0x8b,0xf1,0x8b,0x8e,0x80,0x18,0,0},sim16::commitStock,sim16::commitTransactions);
-        bindEntry(0x1e76a0,{0x83,0xec,0x38,0x53,0x55},sim16::tradeStock,sim16::tradeTransactions);
+        // Keep both transaction barriers and trade processing native.
+        // Their call targets are verified above, but never redirected.
         bindEntry(0x1e54d0,{0x51,0xf3,0x0f,0x10,0x64,0x24,8},sim16::original,sim16::update);
     }
 }

@@ -1,6 +1,6 @@
 #pragma once
 // Included inside sim17. One city worker, one replaceable clock request,
-// one bounded resource job. Engine access requires a synchronous handoff.
+// one bounded resource job. No engine addresses are handed to the worker.
 namespace lane {
 struct Input {unsigned tick;float rate,carry,elapsed,samples;};
 struct Program {float pending,samples,period,divisor;unsigned count,ticks[64];};
@@ -31,44 +31,16 @@ static void serviceClock(){
     }
     ReleaseSRWLockExclusive(&lock);
 }
-// A borrowed command lives on the caller stack until completion. Never
-// time out and replay a partially executed transaction on another thread.
-struct Command {
-    void (*invoke)(void*);
-    void* context;
-    unsigned mxcsr;
-    bool done;
-};
-static Command* pendingCommand;
-static thread_local bool onLane;
-static CONDITION_VARIABLE returned=CONDITION_VARIABLE_INIT;
-static void serviceCommand(){
-    AcquireSRWLockExclusive(&lock);
-    auto job=pendingCommand;
-    ReleaseSRWLockExclusive(&lock);
-    if(!job)return;
-    unsigned saved=_mm_getcsr();
-    _mm_setcsr(job->mxcsr);
-    job->invoke(job->context);
-    _mm_setcsr(saved);
-    AcquireSRWLockExclusive(&lock);
-    pendingCommand=nullptr;
-    job->done=true;
-    WakeAllConditionVariable(&returned);
-    ReleaseSRWLockExclusive(&lock);
-}
 static void loop(){
-    onLane=true;
     for(;;){
         std::unique_ptr<Solve> job;
         AcquireSRWLockExclusive(&lock);
-        while(!exiting && !waiting && !queued && !pendingCommand)
+        while(!exiting && !waiting && !queued)
             SleepConditionVariableSRW(&wake,&lock,INFINITE,0);
-        if(exiting && !pendingCommand){ReleaseSRWLockExclusive(&lock);return;}
+        if(exiting){ReleaseSRWLockExclusive(&lock);return;}
         job.swap(queued);
         ReleaseSRWLockExclusive(&lock);
         serviceClock();
-        serviceCommand();
         if(!job)continue;
         bool valid=job->generation==unsigned(generation);
         try{
@@ -77,7 +49,6 @@ static void loop(){
             unsigned n=unsigned(job->input.rows.size());
             for(unsigned i=0;valid && i<n;i+=16384){
                 serviceClock();
-                serviceCommand();
                 valid=job->generation==unsigned(generation) &&
                     sdk_frame_reconcile(job->sum.data(),job->size,nullptr,0,
                                         job->input.rows.data()+i,(std::min)(16384u,n-i));
@@ -103,19 +74,6 @@ static bool start(){
     thread=CreateThread(nullptr,0,entry,module,0,nullptr);
     if(!thread)FreeLibrary(module);
     return thread!=nullptr;
-}
-template<class F> static void transfer(F fn){
-    if(onLane){fn();return;}
-    Command command{[](void* p){(*static_cast<F*>(p))();},&fn,_mm_getcsr(),false};
-    AcquireSRWLockExclusive(&lock);
-    if(pendingCommand || !start()){
-        ReleaseSRWLockExclusive(&lock);
-        fn();return;
-    }
-    pendingCommand=&command;
-    WakeConditionVariable(&wake);
-    while(!command.done)SleepConditionVariableSRW(&returned,&lock,INFINITE,0);
-    ReleaseSRWLockExclusive(&lock);
 }
 static unsigned offer(Input input){
     if(!TryAcquireSRWLockExclusive(&lock))return 0;
@@ -151,7 +109,6 @@ static bool enqueue(std::unique_ptr<Solve>& job){
 }
 static void stop(){
     reset();
-    if(lane::onLane)return;
     AcquireSRWLockExclusive(&lock);
     if(lane::exiting || !lane::thread){ReleaseSRWLockExclusive(&lock);return;}
     lane::exiting=true;

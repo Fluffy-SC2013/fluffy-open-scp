@@ -235,7 +235,7 @@ int wmain(int argc,wchar_t** argv){
         if(mismatch)data[0x1e54d0]^=1; // Last SDK entry, private test buffer only.
         prepare(data);
         assert(sdkReady==!mismatch);
-        assert(patches.size()==(stock?46u:(mismatch?21u:(ea?65u:41u))));
+        assert(patches.size()==(stock?44u:(mismatch?21u:(ea?63u:41u))));
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

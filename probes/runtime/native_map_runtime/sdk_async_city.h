@@ -1,6 +1,6 @@
 #pragma once
 // A single in-flight solve and a single completed result. Both own only
-// numbers. Native commands use a separate synchronous handoff.
+// numbers. Native callbacks stay on the game thread.
 namespace sim17 {
 struct Bin {unsigned id,amount;};
 extern "C" bool sdk_frame_reconcile(unsigned*,unsigned,const Bin*,unsigned,const Bin*,unsigned);

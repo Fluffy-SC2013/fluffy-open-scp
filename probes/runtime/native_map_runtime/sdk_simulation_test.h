@@ -16,7 +16,12 @@ static void __fastcall finish(Byte*,void*,unsigned arg){checkThread();assert(arg
 static void __cdecl record(unsigned,unsigned type,unsigned n,unsigned flag){
     checkThread();assert(!type && !flag && n==1);++logs;
 }
-static unsigned nativeCalls;
+static unsigned nativeCalls,fractionalCalls;
+static unsigned __fastcall fractionalRules(Byte*,void*){
+    checkThread();
+    ++fractionalCalls;
+    return 2;
+}
 static void __fastcall nativeFrame(Byte* g,void*,float delta){
     ++nativeCalls;
     if(delta>0)dispatch(g,delta);
@@ -42,13 +47,9 @@ static void __fastcall transport(Byte* g,void*,float dt,float real){
     assert(real==0.25f && ticket);
     checkThread();
     waitProgram(ticket);
-    unsigned prior=ownerID;
-    ownerID=GetThreadId(sim17::lane::thread);
-    assert(prior!=ownerID);
-    barrier(g,setClock);
-    nativeStep(g,dt);
-    barrier(g,setClock);
-    ownerID=prior;
+    assert(GetThreadId(sim17::lane::thread)!=ownerID);
+    advance(g,dt);
+    checkThread();
 }
 static void check(){
     ownerID=GetCurrentThreadId();
@@ -158,7 +159,7 @@ static void check(){
     assert(result[0]==99+512 && result[1]==(16382u-129)*item[1]);
     assert(fallbacks==2 && ends==138 && logs==138);
     loadtest::mock(gameUpdate,transport);
-    loadtest::mock(spend,pending);
+    loadtest::mock(spend,fractionalRules);
     InterlockedExchangePointer(&sdkTerrain,state);
     using namespace sim17::lane;
     auto first=GetThreadId(thread);
@@ -186,10 +187,20 @@ static void check(){
     for(unsigned j=0;j<128;j++){
         beginFrame(game,nullptr,(j%4+1)*0.25f,0.25f);
         waitIdle();
-        assert(!ticket && !activeFrame && GetThreadId(thread)==first);
+        assert(!ticket && GetThreadId(thread)==first);
     }
     assert(ends==459 && logs==459 && callsMade==before+1280 && !remainder);
-    puts("PASS SDK20 128 native handoffs, 320 ticks, 1280 ordered rule calls");
+    assert(fractionalCalls==1);
+    for(unsigned j=0;j<64;j++){
+        beginFrame(game,nullptr,0.0625f,0.25f);
+        waitIdle();
+        // Partial periods report the delta, while the clock accumulates carry.
+        assert(remainder==((j%4==3)?0.f:0.25f));
+        assert(number(game+0x179c)==float((j+1)%4)*0.25f);
+    }
+    assert(fractionalCalls==49 && ends==475 && logs==475 && callsMade==before+1344);
+    assert(nativeCalls==priorCalls && ownerID==GetCurrentThreadId() && GetThreadId(thread)==first);
+    puts("PASS SDK21 49 fractional rule calls and 336 full ticks on original thread");
     auto input=clockInput(game,0.25f);
     Program program{};
     auto seq=offer(input);
@@ -206,7 +217,6 @@ static void check(){
     assert(consume(seq,input,program) && program.count==2);
     sim17::stop();
     InterlockedExchangePointer(&sdkTerrain,nullptr);
-    puts("PASS SDK20 handoff of native drain, rules, logs, commit and period callbacks");
     puts("PASS SDK19 dedicated worker, pre-transport, fractional, rate change, 128 frames, teardown and restart");
     puts("PASS SDK18 variable resource bands, 768 to 256 bins, entire band removed");
     sim17::reset();
