@@ -175,3 +175,42 @@ fn split_known_sparse_constants() {
         }
     }
 }
+
+// Independent vertex/pixel banks for int4 and BOOL.
+#[repr(C)]
+pub struct Discrete {
+    banks: [u32; 160],
+    known: [u32; 5],
+}
+impl Discrete {
+    pub fn update(&mut self, base: usize, data: &[u32], commit: bool) -> bool {
+        if base >= 160 || data.is_empty() || data.len() > 160 - base {
+            return false;
+        }
+        let target = &mut self.banks[base..base + data.len()];
+        if commit {
+            target.copy_from_slice(data);
+            for i in base..base + data.len() {
+                self.known[i / 32] |= 1 << (i % 32);
+            }
+            return true;
+        }
+        target == data
+            && (base..base + data.len()).all(|i| self.known[i / 32] & (1 << (i % 32)) != 0)
+    }
+}
+#[test]
+fn integer_and_bool_banks() {
+    let mut s = Discrete {
+        banks: [0; 160],
+        known: [0; 5],
+    };
+    for i in [0, 64, 128, 144] {
+        assert!(!s.update(i, &[0; 16], false));
+        assert!(s.update(i, &[0; 16], true));
+        assert!(s.update(i, &[0; 16], false));
+        assert!(s.update(i + 4, &[1], true));
+        assert!(!s.update(i, &[0; 16], false));
+    }
+    assert!(!s.update(159, &[1, 2], true));
+}

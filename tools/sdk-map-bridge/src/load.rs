@@ -166,3 +166,21 @@ unsafe extern "C" fn sdk_draw_uploads(
     let pack = |r: std::ops::Range<usize>| ((r.start as u64) << 16) | r.len() as u64;
     pack(a) | (pack(b) << 32)
 }
+
+const _: () = assert!(std::mem::size_of::<draw::Discrete>() == 165 * 4);
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_draw_discrete(
+    s: *mut draw::Discrete,
+    base: u32,
+    data: *const u32,
+    n: u32,
+    commit: bool,
+) -> bool {
+    unsafe {
+        (*s).update(
+            base as usize,
+            slice::from_raw_parts(data, n as usize),
+            commit,
+        )
+    }
+}

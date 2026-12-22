@@ -30,3 +30,34 @@ unsafe extern "C" fn sdk_sim_bins(
         global,
     )
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_frame_reconcile(
+    out: *mut u32,
+    size: u32,
+    old: *const simulation::Contribution,
+    n: u32,
+    live: *const simulation::Contribution,
+    m: u32,
+) -> bool {
+    if size == 0 || size > 32768 || n > 1048576 || m > 1048576 {
+        return false;
+    }
+    unsafe {
+        let before = if n == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(old, n as usize)
+        };
+        let now = if m == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(live, m as usize)
+        };
+        simulation::reconcile(
+            std::slice::from_raw_parts_mut(out, size as usize),
+            before,
+            now,
+        )
+    }
+}
