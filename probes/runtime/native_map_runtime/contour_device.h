@@ -180,7 +180,7 @@ inline void evictCreationCache() {
 #ifdef OPENSCP_SDK_PRELOAD
 extern "C" unsigned sdk_material(const DWORD*,unsigned,DWORD*,unsigned);
 extern "C" bool sdkMaterialsEnabled();
-static bool materialCode(const DWORD* code,DWORD (&out)[1536]){
+static bool materialCode(const DWORD* code,DWORD (&out)[2048]){
     if(!code || (uintptr_t(code)&3) || *code!=0xffff0300)return false;
     const DWORD* body=code+1;
     while((*body&65535)==65534){
@@ -189,9 +189,9 @@ static bool materialCode(const DWORD* code,DWORD (&out)[1536]){
     }
     unsigned n=0;
     while(n<1496 && body[n]!=65535)n+=1+((body[n]>>24)&15);
-    return n<1496 && sdk_material(body,n+1,out,1536)!=0;
+    return n<1496 && sdk_material(body,n+1,out,2048)!=0;
 }
-static bool tryMaterial(const DWORD* code,DWORD (&out)[1536]){
+static bool tryMaterial(const DWORD* code,DWORD (&out)[2048]){
     __try{return materialCode(code,out);}
     __except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
@@ -199,7 +199,7 @@ static bool tryMaterial(const DWORD* code,DWORD (&out)[1536]){
 static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                                    IDirect3DPixelShader9** result) {
 #ifdef OPENSCP_SDK_PRELOAD
-    DWORD material[1536];
+    DWORD material[2048];
     if(result && sdkMaterialsEnabled() && tryMaterial(code,material)){
         auto created=originalShader.get(device)(device,material,result);
         if(SUCCEEDED(created) && *result){

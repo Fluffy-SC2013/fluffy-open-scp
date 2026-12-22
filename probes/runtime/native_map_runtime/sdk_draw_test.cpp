@@ -16,20 +16,20 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst)
     while((*src&65535)==65534)src+=1+((*src>>16)&32767);
     unsigned depth=0,hdr=0,reads=0;
     auto words=unsigned(end-src);
-    for(unsigned j=1;j<1536;){
+    for(unsigned j=1;j<2048;){
         DWORD token=dst[j];
         if(token==65535){
             assert(src+1==end && *src==65535);
-            assert(words==688?(depth==4 && hdr==1 && reads==5):!reads);
+            assert(words==688?(depth==6 && hdr==1 && reads==7):!reads);
             return;
         }
         unsigned n=1+((token>>24)&15);
-        assert(j+n<1536);
+        assert(j+n<2048);
         if(unsigned(end-src)>=n && !memcmp(src,dst+j,n*4))src+=n;
         else {
             unsigned op=token&65535;
             assert(n>1 && op!=31);
-            if(op==81)assert((dst[j+1]&2047)>=220 && (dst[j+1]&2047)<=223);
+            if(op==81)assert((dst[j+1]&2047)>=218 && (dst[j+1]&2047)<=223);
             else assert((dst[j+1]&0x70001800)==0);
             if(op==66){
                 ++reads;
@@ -47,7 +47,7 @@ static void checkMaterials(IDirect3DDevice9* dev){
     if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
     FILE* file=nullptr;
     assert(!_wfopen_s(&file,path,L"rb") && file);
-    DWORD data[65536],output[1536],bytes=0;
+    DWORD data[65536],output[2048],bytes=0;
     unsigned count=0;
     while(fread(&bytes,4,1,file)==1){
         assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
@@ -71,7 +71,7 @@ static void checkMaterials(IDirect3DDevice9* dev){
     }
     fclose(file);
     assert(count==75);
-    puts("PASS SDK23 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants and mismatch");
+    puts("PASS SDK24 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants and mismatch");
 }
 extern "C" bool authoredMapActive(){return false;}
 extern "C" bool sdkCityActive(){return city;}
