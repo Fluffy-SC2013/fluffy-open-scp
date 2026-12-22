@@ -1,0 +1,116 @@
+#pragma once
+// EA cPathRouteInfo 89EED0 and 89F020. Only read game addresses on the
+// simulation owner. The numerical bridge sees at most four value triples.
+namespace routes18 {
+using namespace city12;
+using road_edit::range;
+using road_edit::Range;
+struct Arc {float travel,penalty,downstream;};
+struct Relaxed {float rhs,key;unsigned dirty;};
+extern "C" void sdk_route_relax(const Arc*,unsigned,float,float,int,Relaxed*);
+static void (__thiscall *relaxStock)(Byte*,unsigned,unsigned,unsigned);
+static unsigned (__thiscall *filterStock)(Byte*,unsigned,unsigned,unsigned*,float*);
+static void* (__cdecl *manager)();
+static bool (__thiscall *returnAllowed)(void*,unsigned);
+struct Network {
+    Byte* route;
+    Byte* graph;
+    Range segments,heads,stamps,types,flags,side[2];
+    explicit Network(Byte* r):route(r),graph(reinterpret_cast<Byte*>(word(r+4))){}
+    bool load(unsigned id,unsigned dir){
+        if(!graph || dir>1)return false;
+        segments=range(graph,0x7c);heads=range(graph,0x130);
+        stamps=range(graph,0xc0);types=range(graph,0xd0);
+        flags=range(route,0xec);
+        side[0]=range(route,0xcc);side[1]=range(route,0xdc);
+        return segments.has(id,28) && heads.validFor(4) && stamps.validFor(4) &&
+               types.validFor(24) && flags.has(id,2) && side[dir].has(id,16);
+    }
+    const Road* roads()const{return reinterpret_cast<const Road*>(segments.start);}
+    unsigned count()const{return (segments.end-segments.start)/28;}
+    bool oneWay(unsigned i)const{return reinterpret_cast<Byte*>(flags.start)[2*i+1]!=0;}
+    Node* node(unsigned i,unsigned dir)const{return reinterpret_cast<Node*>(side[dir].start)+i;}
+    bool enabled(unsigned i)const{
+        unsigned t=roads()[i].index;
+        if(t>=(stamps.end-stamps.start)/4 || t>=(types.end-types.start)/24 ||
+           (reinterpret_cast<unsigned*>(stamps.start)[t]&1))return false;
+        unsigned kind=reinterpret_cast<unsigned*>(types.start)[6*t];
+        return kind<256 && (word(route+0x38+4*(kind>>5))&(1u<<(kind&31)));
+    }
+    unsigned exits(unsigned junction,unsigned* ids)const{
+        if(junction>=(heads.end-heads.start)/4)return 0;
+        return adjacent(roads(),count(),reinterpret_cast<unsigned*>(heads.start)[junction],ids,true);
+    }
+};
+static unsigned __fastcall filter(Byte* route,void*,unsigned id,unsigned dir,unsigned* ids,float* costs){
+    Network net(route);
+    if(!inSdkCity() || !ids || !costs || !net.load(id,dir))return filterStock(route,id,dir,ids,costs);
+    unsigned edges[4],used=0;
+    unsigned n=net.exits(net.roads()[id].ends[dir^1],edges);
+    for(unsigned j=0;j<n;j++){
+        unsigned edge=edges[j],i=edge>>1,d=edge&1;
+        if(!net.flags.has(i,2) || !net.side[d].has(i,16))continue;
+        if(net.oneWay(i) && d==(word(route+0x100)^1))continue;
+        if(!net.enabled(i))continue;
+        ids[used]=edge;costs[used++]=net.node(i,d)->g;
+    }
+    return used;
+}
+static bool solve(Byte* route,unsigned junction,unsigned id,unsigned dir){
+    Network net(route);
+    if(!net.load(id,dir) || !net.heads.has(junction,4))return false;
+    // Native reverse recursion also changes the opposite node. Preserve
+    // that whole path, including its write order, in the trampoline.
+    const bool oneWay=net.oneWay(id);
+    if(oneWay && dir==(word(route+0x100)^1))return false;
+    auto heap=reinterpret_cast<Heap*>(route+0x58);
+    if(!valid(heap))return false;
+    auto list=range(route,0xac+16*dir);
+    if(!list.has(id,20))return false;
+    int demand=int(word(reinterpret_cast<Byte*>(list.start)+20*id));
+    if(!demand && ((!route[0x104] && reinterpret_cast<Byte*>(net.flags.start)[2*id]==1) ||
+                    (oneWay && dir==word(route+0x100)))){
+        auto opposite=range(route,0xac+16*(dir^1));
+        if(!opposite.has(id,20))return false;
+        demand=int(word(reinterpret_cast<Byte*>(opposite.start)+20*id));
+    }
+    Range travel[2];
+    for(unsigned d=0;d<2;d++){
+        auto v=reinterpret_cast<Byte*>(word(route+8+4*d));
+        if(!v)return false;
+        travel[d]=range(v,0);
+        if(!travel[d].validFor(4))return false;
+    }
+    if(!travel[dir].has(id,4))return false;
+    auto penalties=range(net.graph,0x90);
+    if(!penalties.validFor(4))return false;
+    unsigned edges[4],used=0;
+    unsigned n=net.exits(junction,edges);
+    bool reverse=n==1;
+    if(!reverse){
+        auto routeManager=manager();
+        if(!routeManager)return false;
+        reverse=returnAllowed(routeManager,junction);
+    }
+    Arc arcs[4];
+    for(unsigned j=0;j<n;j++){
+        unsigned i=edges[j]>>1,d=edges[j]&1;
+        if((i==id && !reverse) || !net.enabled(i))continue;
+        if(!net.side[d].has(i,16) || !travel[d].has(i,4) || !penalties.has(i,4))return false;
+        arcs[used++]={reinterpret_cast<float*>(travel[d].start)[i],
+                      reinterpret_cast<float*>(penalties.start)[i],net.node(i,d)->g};
+    }
+    Node* v=net.node(id,dir);
+    Relaxed next;
+    sdk_route_relax(arcs,used,reinterpret_cast<float*>(travel[dir].start)[id],v->g,demand,&next);
+    v->rhs=next.rhs;
+    if(v->rank>=0){
+        if(next.dirty)change(heap,nullptr,v,next.key);
+        else city12::remove(heap,nullptr,v);
+    }else if(next.dirty)city14::enqueue(heap,nullptr,v,next.key);
+    return true;
+}
+static void __fastcall relax(Byte* route,void*,unsigned junction,unsigned id,unsigned dir){
+    if(!inSdkCity() || _ReturnAddress()==image+0x49f260 || !solve(route,junction,id,dir))relaxStock(route,junction,id,dir);
+}
+}

@@ -4,6 +4,7 @@
 #include "sdk_route.h"
 #include "sdk_agents.h"
 #include "sdk_road_edit.h"
+#include "sdk_relax.h"
 #include "sdk_city_draw.h"
 #include "sdk_simulation.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
@@ -134,6 +135,16 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         method(0x1e55d8,0x1dd340,sim16::rules[3]);
         method(0x1e5680,0x1cce20,sim16::logTicks);
         method(0x1e5704,0x1d01d0,sim16::periods);
+        if(target(image+0x49f325)!=image+0x49f020 || target(image+0x49f469)!=image+0x49f020 ||
+           word(image+0x926b58)!=0x89eed0 || word(image+0x92cd58)!=0x7f7fffff ||
+           word(image+0x9024d4)!=0x358637bd)
+            throw std::runtime_error("EA directional route mismatch");
+        expect(image+0x49f1cf,{0xf3,0x0f,0x10,4,0xb9,0xf3,0x0f,0x58,4,0xba,0xf3,0x0f,0x58,0xc1});
+        expect(image+0x49efdb,{0xd9,0x44,0x11,8});
+        method(0x49f0ec,0x238300,routes18::manager);
+        method(0x49f0f3,0x2c79b0,routes18::returnAllowed);
+        bindEntry(0x49eed0,{0x83,0xec,0x18,0x8b,0x44,0x24,0x1c},routes18::filterStock,routes18::filter);
+        bindEntry(0x49f020,{0x83,0xec,0x24,0x8b,0x54,0x24,0x30},routes18::relaxStock,routes18::relax);
         bindEntry(0x1e54d0,{0x51,0xf3,0x0f,0x10,0x64,0x24,8},sim16::original,sim16::update);
     }
 }

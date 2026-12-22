@@ -179,6 +179,7 @@ static void frameTests(){
 #include "sdk_city_test.h"
 #include "sdk_road_edit_test.h"
 #include "sdk_simulation_test.h"
+#include "sdk_relax_test.h"
 int wmain(int argc,wchar_t** argv){
     tests();
     frameTests();
@@ -186,6 +187,7 @@ int wmain(int argc,wchar_t** argv){
     verify12::check();
     verify13::check();
     verify16::check();
+    verify18::check();
     puts("PASS x86 stream, dispatch, locked texture rounds, phase exit, road and clipping");
     if(argc==1)return 0;
     if(argc>4)return 9;
@@ -233,7 +235,7 @@ int wmain(int argc,wchar_t** argv){
         if(mismatch)data[0x1e54d0]^=1; // Last SDK entry, private test buffer only.
         prepare(data);
         assert(sdkReady==!mismatch);
-        assert(patches.size()==(stock?34u:(mismatch?21u:(ea?53u:41u))));
+        assert(patches.size()==(stock?36u:(mismatch?21u:(ea?55u:41u))));
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),
