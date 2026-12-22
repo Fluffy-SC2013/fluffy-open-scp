@@ -1,6 +1,6 @@
 // Retail 0469a3f7 / 40212004. Match complete instruction streams after
 // leading comments. Offsets in profiles are DWORD boundaries, never RVAs.
-// r26..31 and c220..223 are unused across all matched permutations.
+// r26..31 and c218..223 are unused across all matched permutations.
 mod patch;
 mod profiles;
 mod water;
@@ -123,6 +123,32 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
                 p.asm(&format!("mul {s} {base} {color}"))?;
             }
             if eye != NONE {
+                // The last three native color ops form I + mask*(E-I) + spec.
+                // Lift dim room illumination before both uses of I. Preserve
+                // the alpha/emission channel and both coverage endpoints.
+                let (mask, spec) = match gloss.0 {
+                    831 => ("r5.y", "r0.w"),
+                    869 => ("r5.w", "r0.w"),
+                    839 | 790 => ("r5.y", "r1.x"),
+                    804 => ("r5.y", "r1.z"),
+                    842 => ("r4.y", "r1.z"),
+                    877 => ("r4.y", "r1.x"),
+                    828 | 834 => ("r5.w", "r1.x"),
+                    _ => return None,
+                };
+                p.at(n - 38)?;
+                p.asm(&format!(
+                    "add_sat r28.xyz c220.x -r2
+                    mul r28.xyz r28 c221.y
+                    mad r2.xyz r2 r28 r2
+                    add_sat r27.x c220.x -{mask}
+                    mul r27.y r27.x c221.z
+                    mad {mask} -r27.y {mask} {mask}
+                    mad {spec} -r27.y {spec} {spec}
+                    mul r27.z r27.y c221.w
+                    add r27.z r27.y -r27.z
+                    mad r30.z -r27.z r30.z r30.z"
+                ))?;
                 // The final native MAD still applies the artist mask. At
                 // grazing angles reduce the backing layer only on glass.
                 p.at(n - 6)?;
@@ -139,11 +165,24 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
         }
         Glass => {
             p.def(220, [1., 0.957, 0.043, 0.12])?;
-            p.def(221, [1.42, 0.58, 0., 0.])?;
+            p.def(221, [1.10, 0.26, 0.74, 0.46])?;
             p.at(247)?;
             fresnel(p, "r0.w")?;
+            // Native room lookup is complete at 337. Modulate only RGB
+            // before the two uses of the room sample, never output alpha.
+            p.at(354)?;
+            p.asm(
+                "add_sat r28.xyz c220.x -r8
+                mul r28.xyz r28 c221.w
+                mad r8.xyz r8 r28 r8
+                add_sat r27.x c220.x -r10.z
+                mul r27.y r27.x c221.z
+                mad r10.z -r27.y r10.z r10.z",
+            )?;
             p.at(380)?;
             p.asm("mul_sat r2.w r2.w r30.z")?;
+            p.at(605)?;
+            p.asm("mad r0.x -r27.y r0.x r0.x")?;
         }
         Water => water::ocean(p)?,
         Shallow => {
@@ -156,7 +195,21 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
         Shadow => {
             // Four-tap light visibility is squared by the native final MUL.
             // Steepen partial cover but keep fully lit and unlit endpoints.
-            p.def(220, [0.32, 0.68, 0., 0.])?;
+            p.def(220, [0.10, 0.90, 0.65, 0.00016])?;
+            // Receiver slope in projected depth, bounded at silhouettes.
+            // Apply the same correction to all four comparison coordinates.
+            p.at(64)?;
+            p.asm(
+                "rcp r28.x r1.w
+                mul r28.x r28.x r1.z
+                dsx r29.x r28.x
+                dsy r29.y r28.x
+                abs r29.xy r29
+                max r29.x r29.x r29.y
+                mul r29.x r29.x c220.z
+                min r29.x r29.x c220.w
+                mad r1.z -r29.x r1.w r1.z",
+            )?;
             p.at(116)?;
             p.asm(
                 "mad r30.x r0.x c220.x c220.y

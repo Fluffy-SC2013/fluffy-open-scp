@@ -97,6 +97,8 @@ impl<'a> Patch<'a> {
                 "abs" => (35, 1),
                 "texld" => (66, 2),
                 "cmp" => (88, 3),
+                "dsx" => (91, 1),
+                "dsy" => (92, 1),
                 _ => return None,
             };
             let sat = if op.ends_with("_sat") { 0x100000 } else { 0 };

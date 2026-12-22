@@ -2,9 +2,11 @@
 // opaque HDR s12. No history, extra surfaces, or readback.
 use super::Patch;
 pub(super) fn ocean(p: &mut Patch) -> Option<()> {
+    p.def(218, [0.225, 0.34, 0.11, 0.67])?;
+    p.def(219, [0.47, 0.74, 0.92, 0.58])?;
     p.def(220, [0.020, 0.980, 0.68, 0.32])?;
     p.def(221, [0.012, 0.032, 0.072, 0.148])?;
-    p.def(222, [0.002, 0.022, 22., 0.39])?;
+    p.def(222, [0.002, 0.038, 22., 0.68])?;
     p.def(223, [-0.127, -0.055, -0.036, 0.085])?;
     p.at(134)?;
     p.asm("mov r26.xy r0")?;
@@ -13,7 +15,11 @@ pub(super) fn ocean(p: &mut Patch) -> Option<()> {
     // Save the incidence angle before the legacy Fresnel approximation.
     p.at(271)?;
     p.asm(
-        "abs_sat r27.w r0.w
+        "add r26.z r2.x r2.y
+        mul r26.z r26.z c9.x
+        add_sat r26.z r26.z c5.x
+        add r26.z r26.z -c5.x
+        abs_sat r27.w r0.w
         add r27.w c7.z -r27.w
         mul r28.x r27.w r27.w
         mul r28.x r28.x r28.x
@@ -56,20 +62,26 @@ pub(super) fn ocean(p: &mut Patch) -> Option<()> {
     // of distorted background samples in front of the water.
     p.at(559)?;
     p.asm(
-        "mad r28.x r26.w c220.w c220.w
+        "mov r27.w r26.z
+        mad r28.x r26.w c220.w c220.w
         lrp r2.xy r28.x r2 r26",
     )?;
     p.at(580)?;
     p.asm("mov r26.z r2.x")?;
-    // Preserve the engine's distance fade for SSR. Suppress bright,
-    // yellow sky reflections in the distance without tinting the foam.
+    // Compress hot sky/specular light before the reflection mix. Keep
+    // the native distance fade on foam only, never on a valid ray hit.
     p.at(606)?;
     p.asm(
-        "mov_sat r27.w r2.y
-           mad r28.y r27.w c220.w c220.z
-           mul r1.xzw r1 r28.y
-           mul r28.x r1.x c222.w
-           mad r1.x r28.x -c220.w r1.x",
+        "max r28.x r1.x r1.z
+        max r28.x r28.x r1.w
+        mul r28.y r28.x c219.w
+        add r28.y r28.y c7.z
+        rcp r28.y r28.y
+        mul r1.xzw r1 r28.y
+        mul_sat r28.z r28.x c219.x
+        mul r29.xyz r1.xzww c219
+        lrp r30.xyz r28.z r29 r1.xzww
+        mov r1.xzw r30.xxyz",
     )?;
     p.asm(
         "mul r28.x r26.w c220.w
@@ -91,18 +103,23 @@ pub(super) fn ocean(p: &mut Patch) -> Option<()> {
         mov r31.xy r26
         mov r31.z c5.w
         max r27.z r27.z -c7.z
-        max r27.w r27.w c5.w
+        mul r28.x r27.w c220.w
+        add_sat r28.x r28.x c218.z
+        max r1.y r1.y r28.x
+        min r1.y r1.y c218.w
+        mul r28.x r27.w c220.w
+        mad r3.xyz r3 r28.x r3
         max r30.w r26.z c222.x
         rcp r31.w r30.w",
     )?;
     // Score continuous depth agreement, preferring nearer hits on ties.
     // Reject background, self and thick intersections. Sample HDR once.
-    for t in ["w", "z", "y", "x"] {
+    for t in ["c218.y", "c218.x", "c221.w", "c221.z", "c221.y", "c221.x"] {
         p.asm(&format!(
-            "mul r28.z r27.z c221.{t}
+            "mul r28.z r27.z {t}
             add r28.z r28.z c7.z
             rcp r28.w r28.z
-            mul r28.w r28.w c221.{t}
+            mul r28.w r28.w {t}
             mad r28.xy r27 r28.w r26
             texld r29 r28 s15
             dp3 r29.x r29 c27.yzww
@@ -130,7 +147,11 @@ pub(super) fn ocean(p: &mut Patch) -> Option<()> {
         "texld r29 r31 s12
         mul r31.z r31.z c222.w
         mul r31.z r31.z r26.w
-        mul r31.z r31.z r27.w
+        add_sat r30.x c7.z -r1.z
+        mul r30.x r30.x c219.w
+        mad r29.xyz r29 r30.x r29
+        mul r30.y r31.z c220.w
+        max r1.y r1.y r30.y
         lrp r29.xyz r31.z r29 r1.xzww
         mov r1.xzw r29.xxyz",
     )?;
