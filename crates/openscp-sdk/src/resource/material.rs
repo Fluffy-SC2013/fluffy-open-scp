@@ -14,6 +14,7 @@ enum Pass {
     Film,
     Atmosphere,
     Cloud,
+    Shadow,
     Bloom,
     // Tint RGB, gloss, sun diffuse, tangent normal, signed view dot normal.
     Building(Site, Site, Site, Site, Site),
@@ -54,8 +55,8 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
     match pass {
         Building(tint, gloss, sun, normal, eye) => {
             p.def(220, [1., 0.957, 0.043, 0.12])?;
-            p.def(221, [1.72, 0.73, 0.85, 0.15])?;
-            p.def(222, [1.035, 1., 0.958, 1.09])?;
+            p.def(221, [1.76, 0.49, 0.79, 0.21])?;
+            p.def(222, [1.004, 1., 0.997, 1.09])?;
             p.def(223, [0.2126, 0.7152, 0.0722, 0.075])?;
             // A mild contrast curve on the wall palette before emissives
             // and interior compositing. Do not touch mixed alpha channels.
@@ -91,6 +92,22 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
                 ))?;
             }
             if eye != NONE {
+                // The profiled facades sample direct visibility in x and
+                // sky fill in y immediately after gloss. Attenuate only
+                // the indirect component behind occluders, before adding
+                // deferred lights, interiors, emissives and reflections.
+                let light = match gloss.0 {
+                    831 | 834 | 828 => "r6",
+                    869 => "r7",
+                    839 | 877 | 804 | 790 | 842 => "r8",
+                    _ => return None,
+                };
+                p.at(gloss.0 + 4)?;
+                p.asm(&format!(
+                    "mov_sat r31.x {light}.x
+                    mad r31.x r31.x c221.w c221.z
+                    mul {light}.y {light}.y r31.x"
+                ))?;
                 p.at(eye.0)?;
                 fresnel(p, eye.1)?;
             }
@@ -113,13 +130,16 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
                     "mul r0.w r0.w r30.z
                     mul_sat r30.w r0.w r30.y
                     mul r30.w r30.w c220.w
+                    dp3_sat r31.x r2 c223
+                    lrp r29.xyz c221.z r2 r31.x
+                    mov r2.xyz r29
                     mad r0.xyz r0 -r30.w r0",
                 )?;
             }
         }
         Glass => {
             p.def(220, [1., 0.957, 0.043, 0.12])?;
-            p.def(221, [1.25, 0.82, 0., 0.])?;
+            p.def(221, [1.42, 0.58, 0., 0.])?;
             p.at(247)?;
             fresnel(p, "r0.w")?;
             p.at(380)?;
@@ -127,16 +147,26 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
         }
         Water => water::ocean(p)?,
         Shallow => {
-            p.def(220, [0.74, 0.965, 1.09, 0.85])?;
+            p.def(220, [0.75, 0.91, 0.97, 0.76])?;
             p.at(314)?;
             p.asm("mul r0.x r0.x c220.w")?;
             p.at(328)?;
             p.asm("mul r0.xyz r0 c220")?;
         }
+        Shadow => {
+            // Four-tap light visibility is squared by the native final MUL.
+            // Steepen partial cover but keep fully lit and unlit endpoints.
+            p.def(220, [0.32, 0.68, 0., 0.])?;
+            p.at(116)?;
+            p.asm(
+                "mad r30.x r0.x c220.x c220.y
+                   mul r0.x r0.x r30.x",
+            )?;
+        }
         Atmosphere => {
             // Scale optical density before exp(-density^2); preserve
             // depth, height, weather and the native sky/terrain split.
-            p.def(220, [0.93, 0.987, 1.055, 0.86])?;
+            p.def(220, [0.926, 0.944, 0.964, 0.74])?;
             p.at(154)?;
             p.asm("mul r0.x r0.x c220.w")?;
             p.at(318)?;
@@ -155,8 +185,8 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
         }
         Bloom => {
             // Reduce bright spill more than the soft halo around lamps.
-            p.def(220, [0.2126, 0.7152, 0.0722, 0.18])?;
-            p.def(221, [0.96, 0., 0., 0.])?;
+            p.def(220, [0.2126, 0.7152, 0.0722, 0.30])?;
+            p.def(221, [0.94, 0., 0., 0.])?;
             p.at(n - 9)?;
             p.asm(
                 "dp3_sat r30.x r1 c220
@@ -168,8 +198,8 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
         Film => {
             // Linear light, before the game's gamma curve. Preserve
             // faint lights with a multiplicative toe and a soft shoulder.
-            p.def(220, [0.2126, 0.7152, 0.0722, 0.89])?;
-            p.def(221, [1.06, 0.12, 0.54, -0.35])?;
+            p.def(220, [0.2126, 0.7152, 0.0722, 0.80])?;
+            p.def(221, [1.013, 0.26, 0.49, -0.38])?;
             p.at(92)?;
             p.asm(
                 "dp3_sat r30.xyz r0 c220

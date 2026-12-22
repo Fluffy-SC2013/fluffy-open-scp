@@ -5,6 +5,7 @@ use super::{
 #[rustfmt::skip]
 pub(super) fn lookup(words:usize,hash:u64)->Option<Pass>{
     Some(match (words,hash){
+        (121,0x968bde2a1f449835) => Shadow,
         (942,0x082556beec8a7e7c) => Building((523,"r4"),(537,"r1.x"),(845,"r3.xzw"),NONE,NONE),
         (412,0x0c952ac94eb7d853) => Building((261,"r3.xyz"),NONE,NONE,(304,"r1.xyz"),NONE),
         (1107,0x19ec793e692ef587) => Building((714,"r6"),(790,"r3.w"),(968,"r8.xzw"),NONE,(802,"r5.z")),

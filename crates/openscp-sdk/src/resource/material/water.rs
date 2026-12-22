@@ -3,8 +3,8 @@
 use super::Patch;
 pub(super) fn ocean(p: &mut Patch) -> Option<()> {
     p.def(220, [0.020, 0.980, 0.68, 0.32])?;
-    p.def(221, [0.018, 0.046, 0.097, 0.19])?;
-    p.def(222, [0.002, 0.022, 32., 0.52])?;
+    p.def(221, [0.012, 0.032, 0.072, 0.148])?;
+    p.def(222, [0.002, 0.022, 22., 0.39])?;
     p.def(223, [-0.127, -0.055, -0.036, 0.085])?;
     p.at(134)?;
     p.asm("mov r26.xy r0")?;
@@ -61,7 +61,16 @@ pub(super) fn ocean(p: &mut Patch) -> Option<()> {
     )?;
     p.at(580)?;
     p.asm("mov r26.z r2.x")?;
+    // Preserve the engine's distance fade for SSR. Suppress bright,
+    // yellow sky reflections in the distance without tinting the foam.
     p.at(606)?;
+    p.asm(
+        "mov_sat r27.w r2.y
+           mad r28.y r27.w c220.w c220.z
+           mul r1.xzw r1 r28.y
+           mul r28.x r1.x c222.w
+           mad r1.x r28.x -c220.w r1.x",
+    )?;
     p.asm(
         "mul r28.x r26.w c220.w
         add r28.x c7.z -r28.x
@@ -80,9 +89,13 @@ pub(super) fn ocean(p: &mut Patch) -> Option<()> {
         lrp r28.xyz c220.z r29 r3
         mov r3.xyz r28
         mov r31.xy r26
-        mov r31.z c5.w",
+        mov r31.z c5.w
+        max r27.z r27.z -c7.z
+        max r27.w r27.w c5.w
+        max r30.w r26.z c222.x
+        rcp r31.w r30.w",
     )?;
-    // Four depth tests, back to front so the nearest valid sample wins.
+    // Score continuous depth agreement, preferring nearer hits on ties.
     // Reject background, self and thick intersections. Sample HDR once.
     for t in ["w", "z", "y", "x"] {
         p.asm(&format!(
@@ -106,13 +119,18 @@ pub(super) fn ocean(p: &mut Patch) -> Option<()> {
             min r30.x r30.x r30.y
             min r29.w r29.w r30.x
             mul_sat r28.z r30.x c222.z
-            cmp r31.xyz r29.w r28 r31"
+            mul_sat r29.w r29.w r31.w
+            mul_sat r29.w r29.w c8.w
+            mul r28.z r28.z r29.w
+            add r30.x r28.z -r31.z
+            cmp r31.xyz r30.x r28 r31"
         ))?;
     }
     p.asm(
         "texld r29 r31 s12
         mul r31.z r31.z c222.w
         mul r31.z r31.z r26.w
+        mul r31.z r31.z r27.w
         lrp r29.xyz r31.z r29 r1.xzww
         mov r1.xzw r29.xxyz",
     )?;
