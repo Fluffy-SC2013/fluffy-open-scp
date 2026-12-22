@@ -8,6 +8,40 @@
 
 static bool city;
 extern "C" bool sdkMaterialsEnabled(){return true;}
+// Every retail instruction must survive in order, including alpha, light,
+// interior, sampler declarations and all output writes. Only the full
+// water profile can add texture reads (four depth taps, one HDR sample).
+static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst){
+    assert(*src++==0xffff0300 && *dst==0xffff0300);
+    while((*src&65535)==65534)src+=1+((*src>>16)&32767);
+    unsigned depth=0,hdr=0,reads=0;
+    auto words=unsigned(end-src);
+    for(unsigned j=1;j<1536;){
+        DWORD token=dst[j];
+        if(token==65535){
+            assert(src+1==end && *src==65535);
+            assert(words==688?(depth==4 && hdr==1 && reads==5):!reads);
+            return;
+        }
+        unsigned n=1+((token>>24)&15);
+        assert(j+n<1536);
+        if(unsigned(end-src)>=n && !memcmp(src,dst+j,n*4))src+=n;
+        else {
+            unsigned op=token&65535;
+            assert(n>1 && op!=31);
+            if(op==81)assert((dst[j+1]&2047)>=220 && (dst[j+1]&2047)<=223);
+            else assert((dst[j+1]&0x70001800)==0);
+            if(op==66){
+                ++reads;
+                auto sampler=dst[j+3]&2047;
+                if(sampler==15)++depth;
+                if(sampler==12)++hdr;
+            }
+        }
+        j+=n;
+    }
+    assert(false);
+}
 static void checkMaterials(IDirect3DDevice9* dev){
     wchar_t path[MAX_PATH]={};
     if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
@@ -17,9 +51,17 @@ static void checkMaterials(IDirect3DDevice9* dev){
     unsigned count=0;
     while(fread(&bytes,4,1,file)==1){
         assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
-        assert(contour::tryMaterial(data,output));
+        if(!contour::tryMaterial(data,output)){
+            fprintf(stderr,"Material mismatch at record %u\n",count);
+            assert(false);
+        }
+        verifyInsertions(data,data+bytes/4,output);
         IDirect3DPixelShader9* ps=nullptr;
-        assert(SUCCEEDED(dev->CreatePixelShader(output,&ps)) && ps);
+        HRESULT hr=dev->CreatePixelShader(output,&ps);
+        if(FAILED(hr) || !ps){
+            fprintf(stderr,"D3D9 shader %u failed %08lx\n",count,hr);
+            assert(false);
+        }
         assert(SUCCEEDED(dev->SetPixelShader(ps)));
         assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
         ps->Release();
@@ -28,8 +70,8 @@ static void checkMaterials(IDirect3DDevice9* dev){
         ++count;
     }
     fclose(file);
-    assert(count==29);
-    puts("PASS SDK20 retail water, glass, film, 29 shader variants and mismatch");
+    assert(count==73);
+    puts("PASS SDK22 water SSR, facade, walls, light, clouds, air, bloom, film, 73 variants and mismatch");
 }
 extern "C" bool authoredMapActive(){return false;}
 extern "C" bool sdkCityActive(){return city;}
