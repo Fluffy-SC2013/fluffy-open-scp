@@ -40,6 +40,11 @@ static void __fastcall enqueue(city12::Heap* h,void*,city12::Node* node,float co
         return city12::insertStock(h,node,cost);
     unsigned i=unsigned(h->end-h->begin);
     node->cost=cost;
+    if(!i || h->begin[(i-1)/2]->cost<=cost){
+        *h->end++=node;
+        node->rank=int(i);
+        return;
+    }
     ++h->end;
     city12::sdk_route_sift(h->begin,i+1,i,node);
 }

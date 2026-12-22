@@ -79,6 +79,16 @@ static bool particles(Job& j,Batch* batches){
         auto out=batches[b].dst;
         unsigned room=batches[b].count;
         while(room && j.cursor<j.total){
+            // A filtered run should not build a group of zero masks or
+            // read any position, orientation or colour data.
+            if(!j.remaining){
+                unsigned skip=1;
+                while(skip<j.total-j.cursor && !(j.masks[skip]&j.filter))++skip;
+                j.pos+=3*skip;j.axis+=3*skip;j.size+=skip;j.color+=skip;
+                j.masks+=skip;j.cursor+=skip;j.previous=-1;
+                if(j.cursor==j.total)break;
+                j.remaining=*j.masks&j.filter;
+            }
             // Group up to 32 one-quad sources per bridge crossing. Stop
             // gathering at a multi-quad source: it can span buffer locks.
             Particle group[32];

@@ -20,6 +20,11 @@ static SlotTable<Render> render;
 static SlotTable<Stage> stage;
 static SlotTable<Sampler> sampler;
 static SlotTable<Constants> vertex,pixel;
+using DiscreteSend=HRESULT(WINAPI*)(Device*,UINT,const int*,UINT);
+static SlotTable<DiscreteSend> bank[4];
+struct Discrete {unsigned words[165];};
+static thread_local Discrete discrete;
+extern "C" bool sdk_draw_discrete(Discrete*,unsigned,const int*,unsigned,bool);
 struct State { unsigned data[2856]; };
 extern "C" bool sdkCityActive();
 extern "C" unsigned long long sdk_draw_uploads(const State*,unsigned,const float*,unsigned);
@@ -44,6 +49,7 @@ static HRESULT WINAPI begin(Device* d){
     HRESULT hr=start.get(d)(d);
     if(hr==D3D_OK && !disabled && !recording && sdkCityActive()){
         sdk_draw_clear(&state);
+        memset(&discrete,0,sizeof(discrete));
         stamp=generation;
         current=d;
     }
@@ -58,6 +64,7 @@ static void resume(){
     invalidate();
     if(current && !recording && !disabled){
         sdk_draw_clear(&state);
+        memset(&discrete,0,sizeof(discrete));
         stamp=generation;
     }
 }
@@ -162,12 +169,31 @@ template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const 
     else invalidate();
     return hr;
 }
+// D3D9 Set{Vertex,Pixel}ShaderConstant{I,B}. Keep BOOL bit patterns
+// intact and do not poison the shadow after invalid or failed writes.
+template<unsigned slot> static HRESULT WINAPI setDiscrete(Device* d,UINT first,const int* p,UINT n){
+    auto send=[&](){return bank[slot].get(d)(d,first,p,n);};
+    if(!p || (unsigned(p)&3) || first>=16 || !n || n>16-first){
+        invalidate();
+        return send();
+    }
+    if(!eligible(d))return send();
+    constexpr unsigned width=slot<2?4:1;
+    unsigned base=(slot<2?64*slot:128+16*(slot-2))+first*width;
+    if(sdk_draw_discrete(&discrete,base,p,n*width,false))return D3D_OK;
+    HRESULT hr=send();
+    if(hr==D3D_OK && eligible(d))sdk_draw_discrete(&discrete,base,p,n*width,true);
+    else invalidate();
+    return hr;
+}
 static void install(Device* d){
     invalidate();
     if(!attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
        !attach(d,61,endRecord,finish) || !attach(d,42,end,stop) ||
        !attach(d,57,setRender,render) || !attach(d,67,setStage,stage) ||
        !attach(d,69,setSampler,sampler) || !attach(d,94,setConstants<false>,vertex) ||
+       !attach(d,96,setDiscrete<0>,bank[0]) || !attach(d,111,setDiscrete<1>,bank[1]) ||
+       !attach(d,98,setDiscrete<2>,bank[2]) || !attach(d,113,setDiscrete<3>,bank[3]) ||
        !attach(d,109,setConstants<true>,pixel) || !attach(d,41,begin,start))
         InterlockedExchange(&disabled,1);
 }

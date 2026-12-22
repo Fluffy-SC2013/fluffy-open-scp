@@ -154,12 +154,28 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
     bool ready=entry.count==n && entry.version==version && entry.ring.edge[0]==first;
     Ring ring={};
     if(ready)ring=entry.ring;
-    else if(n>=512){
-        AcquireSRWLockShared(&graphLock);
-        ready=published && published->epoch==version && published->roads==n;
-        if(ready)ring=published->rings[first];
-        ReleaseSRWLockShared(&graphLock);
-        if(ready)entry={version,n,ring};
+    else if(n>=512 && n<=262144){
+        // Copy one neighbourhood of consecutive directional IDs under
+        // a single shared acquisition. No game or snapshot pointers escape.
+        struct Page {unsigned version,roads,start,end;Ring rings[16];};
+        static thread_local Page pages[8];
+        unsigned start=first&~15u;
+        auto& page=pages[(start>>4)&7];
+        if(page.version!=version || page.roads!=n || page.start!=start || first>=page.end){
+            if(TryAcquireSRWLockShared(&graphLock)){
+                if(published && published->epoch==version && published->roads==n){
+                    unsigned end=(std::min)(start+16,2*n);
+                    memcpy(page.rings,published->rings.data()+start,(end-start)*sizeof(Ring));
+                    page.version=version;page.roads=n;page.start=start;page.end=end;
+                }
+                ReleaseSRWLockShared(&graphLock);
+            }
+        }
+        ready=page.version==version && page.roads==n && page.start==start && first<page.end;
+        if(ready){
+            ring=page.rings[first-start];
+            entry={version,n,ring};
+        }
     }
     if(ready){
         // Independent loads from the precomputed fan-out avoid the chain
@@ -168,8 +184,8 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
         bool ok=true;
         for(;k<4 && ring.edge[k]!=UINT_MAX;++k){
             unsigned e=ring.edge[k];
-            unsigned next=roads[e>>1].links[e&1];
             if(k<3){
+                unsigned next=roads[e>>1].links[e&1];
                 unsigned want=ring.edge[k+1];
                 ok&=want==UINT_MAX?(next>>1)==(first>>1):next==want;
             }
@@ -185,7 +201,7 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
     }
     // Small cities also benefit from local reuse. For larger graphs,
     // keep missing queries driving capture until the worker publishes.
-    if(ready || n<512){
+    if(ready || n<512 || n>262144){
         Ring fixed={{UINT_MAX,UINT_MAX,UINT_MAX,UINT_MAX}};
         memcpy(fixed.edge,out,count*4);
         entry={version,n,fixed};

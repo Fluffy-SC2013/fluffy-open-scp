@@ -93,6 +93,21 @@ static void check(){
     assert(adjacent(roads.data(),65536,0,out,false)==2);
     roads[1].links[0]=UINT_MAX;
     assert(adjacent(roads.data(),65536,0,out,false)==2);
+    // Compare against a live walk on both sides, including edits that
+    // leave the road count unchanged and the last ID in the snapshot.
+    for(unsigned j=0;j<131072;j++){
+        unsigned first=(j*65537u)&131071u;
+        if(j%11==0)roads[first>>1].links[first&1]=(first+5)&131071;
+        unsigned used=adjacent(roads.data(),65536,first,out,false);
+        unsigned liveEdge=first,count=0;
+        while(count<4 && (liveEdge>>1)<65536){
+            assert(count<used && out[count]==liveEdge);
+            ++count;
+            liveEdge=roads[liveEdge>>1].links[liveEdge&1];
+            if((liveEdge>>1)==(first>>1))break;
+        }
+        assert(count==used && out[4]==123);
+    }
     delete published;published=nullptr;
     roads[0].links[0]=2;roads[1].links[0]=0;
     assert(adjacent(roads.data(),16,0,out,true)==2);
@@ -134,6 +149,11 @@ static void check(){
     unsigned rendered=0;
     for(unsigned i=0;i<100;i++)if(groupMasks[i])assert(quads[36*(rendered++)+6]==colors[i]);
     assert(rendered==75 && !quads[75*36+6]);
+    memset(quads,0xff,sizeof(quads));
+    Job filtered={xyz,xyz,sizes,colors,1,15,0,100,0,threshold,-1,ids,groupMasks,0,0,2,36,3};
+    assert(particles(filtered,split) && filtered.cursor==100 && filtered.masks==groupMasks+100);
+    for(auto x:quads)assert(!x);
+    puts("PASS SDK17 131072 directional queries and filtered particle batches");
     puts("PASS SDK14 traffic buckets, share, queue insert and split particle groups");
     InterlockedExchange(&active,0);
     InterlockedExchangePointer(&sdkTerrain,nullptr);

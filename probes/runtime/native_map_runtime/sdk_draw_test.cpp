@@ -74,10 +74,25 @@ int main(){
         assert(!memcmp(readback,big,sizeof(big)));
     }
     puts("PASS SDK15 sparse two-ended constant updates");
+    int ints[16]={1,2,3,4,5,6,7,8},got[16]={};
+    BOOL flags[4]={TRUE,FALSE,TRUE,FALSE};
+    for(unsigned i=0;i<3;i++){
+        assert(SUCCEEDED(dev->SetVertexShaderConstantI(0,ints,4)));
+        assert(SUCCEEDED(dev->SetPixelShaderConstantI(0,ints+4,2)));
+        assert(SUCCEEDED(dev->SetVertexShaderConstantB(0,flags,4)));
+        assert(SUCCEEDED(dev->SetPixelShaderConstantB(0,flags+1,2)));
+        assert(SUCCEEDED(dev->GetVertexShaderConstantI(0,got,4)) && !memcmp(got,ints,64));
+        assert(SUCCEEDED(dev->GetPixelShaderConstantI(0,got,2)) && !memcmp(got,ints+4,32));
+        assert(SUCCEEDED(dev->GetVertexShaderConstantB(0,got,4)) && !memcmp(got,flags,16));
+        assert(SUCCEEDED(dev->GetPixelShaderConstantB(0,got,2)) && !memcmp(got,flags+1,8));
+    }
     IDirect3DStateBlock9* block=nullptr;
     assert(SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL,&block)));
     assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
+    assert(SUCCEEDED(dev->SetVertexShaderConstantI(0,ints+4,1)));
     assert(SUCCEEDED(block->Apply()));
+    assert(SUCCEEDED(dev->SetVertexShaderConstantI(0,ints+4,1)));
+    assert(SUCCEEDED(dev->GetVertexShaderConstantI(0,got,1)) && !memcmp(got,ints+4,16));
     DWORD value;
     assert(SUCCEEDED(dev->GetRenderState(D3DRS_ZWRITEENABLE,&value)) && value==TRUE);
     assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
