@@ -219,3 +219,18 @@ unsafe extern "C" fn sdk_draw_raster(
         )
     }
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_material(
+    body: *const u32,
+    n: u32,
+    out: *mut u32,
+    capacity: u32,
+) -> u32 {
+    unsafe {
+        openscp_sdk::resource::material::material(
+            slice::from_raw_parts(body, n as usize),
+            slice::from_raw_parts_mut(out, capacity as usize),
+        ) as u32
+    }
+}
