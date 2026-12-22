@@ -7,6 +7,30 @@
 #include "contour_device.h"
 
 static bool city;
+extern "C" bool sdkMaterialsEnabled(){return true;}
+static void checkMaterials(IDirect3DDevice9* dev){
+    wchar_t path[MAX_PATH]={};
+    if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
+    FILE* file=nullptr;
+    assert(!_wfopen_s(&file,path,L"rb") && file);
+    DWORD data[65536],output[1536],bytes=0;
+    unsigned count=0;
+    while(fread(&bytes,4,1,file)==1){
+        assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
+        assert(contour::tryMaterial(data,output));
+        IDirect3DPixelShader9* ps=nullptr;
+        assert(SUCCEEDED(dev->CreatePixelShader(output,&ps)) && ps);
+        assert(SUCCEEDED(dev->SetPixelShader(ps)));
+        assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+        ps->Release();
+        data[bytes/4-2]^=1;
+        assert(!contour::tryMaterial(data,output));
+        ++count;
+    }
+    fclose(file);
+    assert(count==29);
+    puts("PASS SDK20 retail water, glass, film, 29 shader variants and mismatch");
+}
 extern "C" bool authoredMapActive(){return false;}
 extern "C" bool sdkCityActive(){return city;}
 extern "C" void mapDiagnostic(const char*){}
@@ -28,6 +52,7 @@ int main(){
     IDirect3DDevice9* dev=nullptr;
     assert(SUCCEEDED(factory->CreateDevice(0,D3DDEVTYPE_HAL,pp.hDeviceWindow,
         D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_MULTITHREADED,&pp,&dev)));
+    checkMaterials(dev);
     g::install(dev);
     assert(SUCCEEDED(dev->BeginScene()) && !g::eligible(dev));
     assert(SUCCEEDED(dev->EndScene()));
