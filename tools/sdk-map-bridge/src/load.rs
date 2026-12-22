@@ -202,3 +202,20 @@ unsafe extern "C" fn sdk_draw_fixed(
         )
     }
 }
+
+const _: () = assert!(std::mem::size_of::<draw::Raster>() == 44);
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_draw_raster(
+    state: *mut draw::Raster,
+    rect: bool,
+    data: *const u32,
+    commit: bool,
+) -> bool {
+    unsafe {
+        (*state).update(
+            rect,
+            slice::from_raw_parts(data, if rect { 4 } else { 6 }),
+            commit,
+        )
+    }
+}

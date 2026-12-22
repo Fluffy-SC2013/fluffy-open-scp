@@ -128,3 +128,76 @@ fn frame_rebase_after_growth_deletion_and_reorder() {
         &[Contribution { id: 29, amount: 1 }]
     ));
 }
+
+/// Clock input for one real cEcoGame update. Game time, never wall time.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct FrameInput {
+    pub tick: u32,
+    pub rate: f32,
+    pub carry: f32,
+    pub elapsed: f32,
+    pub samples: f32,
+}
+#[repr(C)]
+pub struct FrameProgram {
+    pub pending: f32,
+    pub samples: f32,
+    pub period: f32,
+    pub divisor: f32,
+    pub count: u32,
+    pub ticks: [u32; 64],
+}
+/// Retail 5E54D0. A fractional frame spends the rule budget and advances
+/// periods by the delta. A whole frame publishes the residual fraction.
+pub fn frame(i: FrameInput) -> Option<FrameProgram> {
+    let delta = i.rate * i.elapsed;
+    let pending = delta + i.carry;
+    if !(i.elapsed > 0.
+        && i.rate > 0.
+        && (0.0..1.0).contains(&i.carry)
+        && (0.0..65.0).contains(&pending)
+        && (0.0..8388607.).contains(&i.samples))
+    {
+        return None;
+    }
+    let count = pending as u32;
+    let samples = i.samples + 1.;
+    let mut p = FrameProgram {
+        pending,
+        samples,
+        period: if count == 0 {
+            delta
+        } else {
+            pending - count as f32
+        },
+        divisor: ((samples - 1.) - 1.).floor().max(1.),
+        count,
+        ticks: [0; 64],
+    };
+    for j in 0..count {
+        p.ticks[j as usize] = i.tick.wrapping_add(j + 1);
+    }
+    Some(p)
+}
+#[test]
+fn real_elapsed_clock() {
+    let mut i = FrameInput {
+        tick: u32::MAX - 2,
+        rate: 4.,
+        carry: 0.25,
+        elapsed: 0.0625,
+        samples: 4.,
+    };
+    let first = frame(i).unwrap();
+    assert_eq!((first.count, first.period, first.pending), (0, 0.25, 0.5));
+    i.carry = first.pending;
+    i.elapsed = 1.;
+    let next = frame(i).unwrap();
+    assert_eq!(&next.ticks[..4], &[u32::MAX - 1, u32::MAX, 0, 1]);
+    assert_eq!((next.period, next.divisor), (0.5, 3.));
+    for bad in [0., -1., f32::INFINITY, f32::NAN, 17.] {
+        i.elapsed = bad;
+        assert!(frame(i).is_none());
+    }
+}

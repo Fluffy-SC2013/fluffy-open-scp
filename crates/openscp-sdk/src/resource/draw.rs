@@ -251,3 +251,40 @@ fn independent_fixed_transforms() {
     assert!(state.submit(11, &[0; 17], true));
     assert!(!state.submit(11, &[0; 16], true));
 }
+
+// A target change implicitly resets viewport and scissor. Cache only the
+// individually accepted numeric fields, never the render target itself.
+#[repr(C)]
+pub struct Raster {
+    fields: [u32; 10],
+    valid: u32,
+}
+impl Raster {
+    pub fn update(&mut self, rect: bool, words: &[u32], commit: bool) -> bool {
+        let slot = if rect { 6..10 } else { 0..6 };
+        let flag = 1 << u32::from(rect);
+        if slot.len() != words.len() {
+            return false;
+        }
+        if commit {
+            self.fields[slot].copy_from_slice(words);
+            self.valid |= flag;
+            true
+        } else {
+            self.valid & flag != 0 && self.fields[slot] == *words
+        }
+    }
+}
+#[test]
+fn viewport_and_scissor_are_independent() {
+    let mut state = Raster {
+        fields: [0; 10],
+        valid: 0,
+    };
+    assert!(state.update(true, &[1; 4], true));
+    assert!(!state.update(false, &[1; 6], false));
+    assert!(state.update(false, &[1; 6], true));
+    assert!(state.update(true, &[1; 4], false));
+    state.valid = 0;
+    assert!(!state.update(false, &[1; 6], false));
+}

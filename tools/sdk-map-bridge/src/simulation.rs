@@ -61,3 +61,17 @@ unsafe extern "C" fn sdk_frame_reconcile(
         )
     }
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_clock_frame(
+    input: &simulation::FrameInput,
+    out: *mut simulation::FrameProgram,
+) -> bool {
+    let Some(program) = simulation::frame(*input) else {
+        return false;
+    };
+    unsafe {
+        out.write(program);
+    }
+    true
+}
