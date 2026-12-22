@@ -5,6 +5,7 @@
 #include "sdk_agents.h"
 #include "sdk_road_edit.h"
 #include "sdk_city_draw.h"
+#include "sdk_simulation.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     // Keep the EA and offline layouts paired at each SDK operation.
     const bool ea=nt->FileHeader.TimeDateStamp==0x69ebfe4d && imageSize==0xc6e000;
@@ -111,5 +112,28 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         bindEntry(0x3ec250,{0x56,0x57,0x8d,0x71,0x10},particleStock,batch);
         bindEntry(0x49ffb0,{0x53,0x55,0x56,0x8b,0x74,0x24,0x10},road_edit::resizeStock,road_edit::resize);
         bindEntry(0x3240a0,{0x83,0xec,0x34,0x53,0x8b,0x5c,0x24,0x40},road_edit::refreshStock,road_edit::refresh);
+        // Retail updater: check the owner, the transaction barrier and every
+        // direct call used by the frame adapter before installing its entry.
+        auto method=[](unsigned site,unsigned destination,auto& fn){
+            if(image[site]!=0xe8 || target(image+site)!=image+destination)
+                throw std::runtime_error("EA simulation contract mismatch");
+            fn=reinterpret_cast<std::remove_reference_t<decltype(fn)>>(image+destination);
+        };
+        if(target(image+0x1e9c7c)!=image+0x1e54d0 || target(image+0x1e9c83)!=image+0x1e6450)
+            throw std::runtime_error("EA tick barrier mismatch");
+        expect(image+0x1de987,{0x81,0xc6,0x80,3,0,0});
+        expect(image+0x1de934,{0x8b,0x8e,0x14,2,0,0,0x2b,0x8e,0x10,2,0,0});
+        expect(image+0x1dea38,{0x81,0x44,0x24,0x10,0xc8,0,0,0});
+        expect(image+0x1e569c,{0x8b,0x92,0x60,2,0,0});
+        method(0x1e5586,0x1e1dd0,sim16::drain);
+        method(0x1e559e,0x1de850,sim16::totals);
+        method(0x1e55ab,0x1d0110,sim16::setClock);
+        method(0x1e55bd,0x1dcc40,sim16::rules[0]);
+        method(0x1e55c6,0x1dcf80,sim16::rules[1]);
+        method(0x1e55cf,0x1dea60,sim16::rules[2]);
+        method(0x1e55d8,0x1dd340,sim16::rules[3]);
+        method(0x1e5680,0x1cce20,sim16::logTicks);
+        method(0x1e5704,0x1d01d0,sim16::periods);
+        bindEntry(0x1e54d0,{0x51,0xf3,0x0f,0x10,0x64,0x24,8},sim16::original,sim16::update);
     }
 }
