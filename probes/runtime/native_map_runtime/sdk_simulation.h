@@ -49,62 +49,9 @@ struct View {
         return true;
     }
 };
-struct Frame {
-    unsigned ticks,scheduled;
-    bool parallel,valid;
-    HANDLE request,reply;
-    volatile LONG cancelled;
-    View view;
-    std::vector<unsigned> owner,worker;
-    bool prepare(Byte* game){
-        if(!view.init(game))return false;
-        try{
-            owner.assign(view.size,0);
-            return true;
-        }catch(const std::bad_alloc&){return false;}
-    }
-    void commit(Byte* game,bool local){
-        if(!parallel || !local || !valid)return totals(game);
-        auto dst=reinterpret_cast<unsigned*>(view.output.start);
-        for(unsigned i=0;i<view.size;i++)dst[i]=owner[i]+worker[i];
-    }
-};
-static bool step(void* ctx,unsigned i,bool last){
-    auto& f=*static_cast<Frame*>(ctx);
-    // Issue the entire catch-up batch before handing off. One owner
-    // rendezvous per frame, regardless of how many ticks are outstanding.
-    f.scheduled=i+1;
-    if(!last)return true;
-    SetEvent(f.request);
-    WaitForSingleObject(f.reply,INFINITE);
-    if(f.cancelled)return false;
-    if(f.parallel){
-        try{f.worker.assign(f.view.size,0);}
-        catch(const std::bad_alloc&){return false;}
-        f.valid=f.view.reduce(f.worker.data(),true);
-    }
-    return true;
 }
-static void CALLBACK run(PTP_CALLBACK_INSTANCE,void* ctx,PTP_WORK){
-    auto f=static_cast<Frame*>(ctx);
-    sdk_sim_frame(f->ticks,ctx,step);
-}
-// Native callbacks never cross thread boundaries. A queued job can be
-// cancelled before the first tick. Once started, drain before returning.
-struct Scope {
-    Frame& f;
-    PTP_WORK work;
-    ~Scope(){
-        if(work){
-            InterlockedExchange(&f.cancelled,1);
-            SetEvent(f.reply);
-            WaitForThreadpoolWorkCallbacks(work,TRUE);
-            CloseThreadpoolWork(work);
-        }
-        if(f.request)CloseHandle(f.request);
-        if(f.reply)CloseHandle(f.reply);
-    }
-};
+#include "sdk_async_city.h"
+namespace sim16 {
 static float number(Byte* p){float v;memcpy(&v,p,4);return v;}
 template<class T> static void put(Byte* p,T v){static_assert(sizeof(v)==4);memcpy(p,&v,4);}
 static void finishTick(Byte* g,bool last){
@@ -127,46 +74,68 @@ static void finishTick(Byte* g,bool last){
     auto table=reinterpret_cast<Byte*>(word(g));
     reinterpret_cast<void(__thiscall*)(Byte*,unsigned)>(word(table+0x260))(g,word(g+0x1760));
 }
-static bool dispatch(Byte* g,float delta){
+// The worker issues the next batch. A speed change rebuilds only its
+// schedule. Every native callback and delta write remains on the owner.
+static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr){
     float pending=number(g+0x1798)*delta+number(g+0x179c);
     if(!(delta>0 && pending>=1.f && pending<65.f))return false;
-    Frame f{};
-    f.ticks=unsigned(pending);
-    Scope guard{f,nullptr};
-    f.request=CreateEventW(nullptr,FALSE,FALSE,nullptr);
-    f.reply=CreateEventW(nullptr,FALSE,FALSE,nullptr);
-    if(!f.request || !f.reply)return false;
-    guard.work=CreateThreadpoolWork(run,&f,nullptr);
-    if(!guard.work)return false;
-    SubmitThreadpoolWork(guard.work);
-    if(WaitForSingleObject(f.request,4)!=WAIT_OBJECT_0 || f.scheduled!=f.ticks)return false;
+    unsigned n=unsigned(pending),base=word(g+0x17a0);
+    sim17::Plan local{};
+    auto& plan=solved?solved->plan:local;
+    if((plan.count!=n || plan.base!=base) && !plan.build(base,n))return false;
     put(g+0x179c,pending);put(g+0x1890,0u);
     put(g+0x17c4,number(g+0x17c4)+1.f);
-    for(unsigned i=0;i<f.scheduled;++i){
+    for(unsigned i=0;i<n;++i){
         unsigned done=drain(g);
         put(g+0x1890,word(g+0x1890)+done);
-        if(i+1==f.scheduled){
-            f.parallel=f.prepare(g);
-            SetEvent(f.reply);
-            bool local=f.parallel && f.view.reduce(f.owner.data(),false);
-            WaitForThreadpoolWorkCallbacks(guard.work,FALSE);
-            f.commit(g,local);
-            finishTick(g,true);
-            break;
+        bool last=i+1==n;
+        if(last){
+            if(solved){
+                if(solved->generation!=unsigned(sim17::generation) ||
+                   plan.tick[i]!=word(g+0x17a0)+1 || !solved->commit(g))totals(g);
+            }else{
+                View v;
+                bool ok=false;
+                if(v.init(g))try{
+                    std::vector<unsigned> sum(v.size);
+                    ok=v.reduce(sum.data(),true) && v.reduce(sum.data(),false);
+                    if(ok)memcpy(reinterpret_cast<void*>(v.output.start),sum.data(),v.size*4);
+                }catch(const std::bad_alloc&){}
+                if(!ok)totals(g);
+            }
         }
-        finishTick(g,false);
+        finishTick(g,last);
     }
-    float remainder=number(g+0x179c)-float(f.ticks);
+    float remainder=number(g+0x179c)-float(n);
     put(g+0x179c,remainder);
     periods(g,remainder);
     return true;
 }
 static thread_local bool executing;
+static void advance(Byte* g,float dt){
+    const unsigned version=unsigned(sim17::generation);
+    float rate=number(g+0x1798);
+    float pending=rate*dt+number(g+0x179c);
+    if(!(dt>0 && rate>0 && pending>=0 && pending<65.f) || (_mm_getcsr()&0x6000)){
+        sim17::reset();
+        return original(g,dt);
+    }
+    auto result=pending>=1.f?sim17::take(word(g+0x17a0)):nullptr;
+    if(!result || !dispatch(g,dt,result.get()))original(g,dt);
+    result.reset();
+    if(version!=unsigned(sim17::generation))return;
+    float upcoming=number(g+0x1798)*dt+number(g+0x179c);
+    if(upcoming>=0.f && upcoming<65.f){
+        // Spread input capture over fractional frames. Accelerated time
+        // gets a complete snapshot when the next frame is due to tick.
+        sim17::submit(g,(std::max)(1u,unsigned(upcoming)),upcoming<1.f?8192u:1048576u);
+    }
+}
 static void __fastcall update(Byte* g,void*,float dt){
-    if(executing || !inSdkCity() || _ReturnAddress()!=image+0x1e9c81 || (_mm_getcsr()&0x6000))
+    if(executing || !inSdkCity() || _ReturnAddress()!=image+0x1e9c81)
         return original(g,dt);
     executing=true;
     struct Reset {~Reset(){executing=false;}} reset;
-    if(!dispatch(g,dt))original(g,dt);
+    advance(g,dt);
 }
 }

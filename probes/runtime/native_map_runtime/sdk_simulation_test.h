@@ -16,6 +16,15 @@ static void __fastcall finish(Byte*,void*,unsigned arg){checkThread();assert(arg
 static void __cdecl record(unsigned,unsigned type,unsigned n,unsigned flag){
     checkThread();assert(!type && !flag && n==1);++logs;
 }
+static unsigned nativeCalls;
+static void __fastcall nativeFrame(Byte* g,void*,float delta){
+    ++nativeCalls;
+    if(delta>0)dispatch(g,delta);
+}
+static void waitIdle(){
+    for(unsigned i=0;sim17::running && i<5000;i++)Sleep(1);
+    assert(!sim17::running);
+}
 static void check(){
     ownerID=GetCurrentThreadId();
     loadtest::mock(drain,pending);loadtest::mock(setClock,clockStep);
@@ -52,6 +61,66 @@ static void check(){
     assert(result[1]==7*16383);
     setRange(game,0x464,result,4);
     assert(dispatch(game,0.25f) && fallbacks==2 && ends==69);
+    loadtest::mock(original,nativeFrame);
+    setRange(game,0x464,result,sizeof(result));item[0]=1;
+    sim17::reset();
+    advance(game,0.25f);
+    assert(nativeCalls==1 && ends==70 && result[1]==7*16383);
+    waitIdle();
+    // The worker must own a copy, including transactions and globals.
+    item[1]=9;global[1]=99;stamps[0]=1;units[896+101]=1;
+    advance(game,0.75f);
+    assert(nativeCalls==1 && ends==73 && logs==73 && fallbacks==2);
+    assert(result[0]==99 && result[1]==9*16382 && result[2]==0);
+    waitIdle();
+    advance(game,0.f);
+    assert(!sim17::take(73) && nativeCalls==2 && ends==73);
+    sim17::submit(game,1);
+    sim17::reset();
+    waitIdle();
+    assert(!sim17::take(73));
+    sim17::submit(game,1);
+    waitIdle();
+    assert(!sim17::take(74));
+    sim17::submit(game,1,8192);
+    assert(sim17::partial && sim17::partial->copied==8192 && !sim17::running);
+    item[1]=17;
+    sim17::submit(game,1,8192);
+    assert(sim17::partial && sim17::partial->copied==16384);
+    sim17::submit(game,1,8192);
+    waitIdle();
+    auto divided=sim17::take(73);
+    assert(divided && divided->commit(game) && result[1]==17*16382u);
+    sim17::submit(game,1,8192);
+    sim17::reset();
+    assert(!sim17::partial);
+    // A locked publication slot must never delay a native tick.
+    AcquireSRWLockExclusive(&sim17::lock);
+    advance(game,0.25f);
+    ReleaseSRWLockExclusive(&sim17::lock);
+    assert(nativeCalls==3 && ends==74);
+    for(unsigned i=0;i<64;i++){
+        sim17::submit(game,1);
+        waitIdle();
+        auto readyJob=sim17::take(word(game+0x17a0));
+        assert(readyJob);
+        item[1]=0xffffffffu-i;
+        stamps[0]=i&1;
+        assert(dispatch(game,0.25f,readyJob.get()));
+        assert(result[1]==item[1]*16382u && result[2]==((i&1)?0u:11u));
+    }
+    for(unsigned n:{0u,1u,255u,256u,257u,16385u}){
+        sim17::submit(game,1);
+        waitIdle();
+        auto changed=sim17::take(138);
+        setRange(game,0x554,units.data(),n*896);
+        unsigned activeUnits=n>2?n-2:0;
+        if(n>8192)--activeUnits;
+        assert(changed && changed->commit(game) && result[1]==activeUnits*item[1]);
+    }
+    assert(fallbacks==2 && ends==138 && logs==138);
+    sim17::reset();
+    puts("PASS SDK17 frame solve, rebase, pause, teardown, stale, busy and 64 commits");
     puts("PASS SDK16 tick order, 16385 units, globals, trades, owner callbacks, fallback");
 }
 }

@@ -228,6 +228,7 @@ static void releaseGrid() {
 #ifdef OPENSCP_SDK_PRELOAD
 // Separate from the authored-map flag. Both stock and authored cities have
 // terrain. Startup, menus and teardown must keep the stock loading contract.
+namespace sim17 {static void reset();}
 static void* volatile sdkTerrain;
 static volatile LONG meshEpoch,meshMap,meshScale;
 static volatile LONG meshLive;
@@ -248,6 +249,7 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
     InterlockedExchange(&active,0);
     terrain=object;
 #ifdef OPENSCP_SDK_PRELOAD
+    sim17::reset();
     InterlockedIncrement(&meshEpoch);
     releaseMeshes();
     InterlockedExchange(&meshMap,LONG(env));
@@ -263,6 +265,7 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
 static void __fastcall terrainEnd(void* object,void*) {
     if(reinterpret_cast<void**>(object)[6]==terrain) {
 #ifdef OPENSCP_SDK_PRELOAD
+        sim17::reset();
         InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
         releaseMeshes();
 #endif
@@ -359,7 +362,7 @@ extern "C" void openscp_sdk_preload();
 #include "sdk_entries.h"
 static bool sdkReady;
 extern "C" bool sdkCityActive(){return sdkReady && inSdkCity();}
-#define OPENSCP_INSTALL_LABEL "installed map + SDK 16 city runtime"
+#define OPENSCP_INSTALL_LABEL "installed map + SDK 17 city runtime"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"
 #include "traffic_observation.h"
@@ -530,8 +533,8 @@ static void reportInstalled(bool deferred) {
     const char* detail=deferred ? OPENSCP_INSTALL_LABEL " after deferred retry; disk EXE unchanged"
                                 : OPENSCP_INSTALL_LABEL "; disk EXE unchanged";
 #ifdef OPENSCP_SDK_PRELOAD
-    if(mapEnvironments.empty())detail="installed stock city SDK 16; disk EXE unchanged";
-    if(!sdkReady)detail="installed map only; SDK 16 profile mismatch; disk EXE unchanged";
+    if(mapEnvironments.empty())detail="installed stock city SDK 17; disk EXE unchanged";
+    if(!sdkReady)detail="installed map only; SDK 17 profile mismatch; disk EXE unchanged";
 #endif
     log(detail);
     writeStatus("active",detail);
