@@ -70,8 +70,8 @@ static void checkMaterials(IDirect3DDevice9* dev){
         ++count;
     }
     fclose(file);
-    assert(count==73);
-    puts("PASS SDK22 water SSR, facade, walls, light, clouds, air, bloom, film, 73 variants and mismatch");
+    assert(count==75);
+    puts("PASS SDK23 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants and mismatch");
 }
 extern "C" bool authoredMapActive(){return false;}
 extern "C" bool sdkCityActive(){return city;}
