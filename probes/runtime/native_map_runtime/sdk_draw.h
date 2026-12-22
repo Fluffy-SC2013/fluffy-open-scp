@@ -30,6 +30,16 @@ static SlotTable<MatrixWrite> transform,multiply;
 static SlotTable<MaterialWrite> material;
 struct Fixed {unsigned words[205];};
 static thread_local Fixed fixedCache;
+using ViewWrite=HRESULT(WINAPI*)(Device*,const D3DVIEWPORT9*);
+using RectWrite=HRESULT(WINAPI*)(Device*,const RECT*);
+using TargetWrite=HRESULT(WINAPI*)(Device*,DWORD,IDirect3DSurface9*);
+static SlotTable<ViewWrite> views;
+static SlotTable<RectWrite> scissors;
+static SlotTable<TargetWrite> targets;
+struct Raster {unsigned words[11];};
+static thread_local Raster raster;
+static_assert(sizeof(D3DVIEWPORT9)==24 && sizeof(RECT)==16);
+extern "C" bool sdk_draw_raster(Raster*,bool,const void*,bool);
 static_assert(sizeof(D3DMATRIX)==64 && sizeof(D3DMATERIAL9)==68);
 extern "C" bool sdk_draw_fixed(Fixed*,unsigned,const void*,unsigned,bool);
 extern "C" bool sdk_draw_discrete(Discrete*,unsigned,const int*,unsigned,bool);
@@ -59,6 +69,7 @@ static HRESULT WINAPI begin(Device* d){
         sdk_draw_clear(&state);
         memset(&discrete,0,sizeof(discrete));
         memset(&fixedCache,0,sizeof(fixedCache));
+        raster={};
         stamp=generation;
         current=d;
     }
@@ -75,6 +86,7 @@ static void resume(){
         sdk_draw_clear(&state);
         memset(&discrete,0,sizeof(discrete));
         memset(&fixedCache,0,sizeof(fixedCache));
+        raster={};
         stamp=generation;
     }
 }
@@ -222,11 +234,34 @@ static HRESULT WINAPI multiplyMatrix(Device* d,D3DTRANSFORMSTATETYPE type,const 
 static HRESULT WINAPI setMaterial(Device* d,const D3DMATERIAL9* p){
     return numeric(d,11,p,17,[&](){return material.get(d)(d,p);});
 }
+template<class T,class F> static HRESULT rasterWrite(Device* d,bool rect,const T* p,F send){
+    if(!p || (unsigned(p)&3)){invalidate();return send(d,p);}
+    if(!eligible(d))return send(d,p);
+    if(sdk_draw_raster(&raster,rect,p,false))return D3D_OK;
+    HRESULT hr=send(d,p);
+    if(hr==D3D_OK && eligible(d))sdk_draw_raster(&raster,rect,p,true);
+    else invalidate();
+    return hr;
+}
+static HRESULT WINAPI setView(Device* d,const D3DVIEWPORT9* p){
+    return rasterWrite(d,false,p,views.get(d));
+}
+static HRESULT WINAPI setRect(Device* d,const RECT* p){
+    return rasterWrite(d,true,p,scissors.get(d));
+}
+static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface){
+    // A target switch can implicitly reset viewport and scissor.
+    if(!slot && eligible(d))raster={};
+    HRESULT hr=targets.get(d)(d,slot,surface);
+    if(!slot && eligible(d))raster={};
+    return hr;
+}
 static void install(Device* d){
     invalidate();
     if(!attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
        !attach(d,61,endRecord,finish) || !attach(d,42,end,stop) ||
-       !attach(d,44,setMatrix,transform) || !attach(d,46,multiplyMatrix,multiply) ||
+       !attach(d,37,setTarget,targets) || !attach(d,47,setView,views) ||
+       !attach(d,75,setRect,scissors) || !attach(d,44,setMatrix,transform) || !attach(d,46,multiplyMatrix,multiply) ||
        !attach(d,49,setMaterial,material) || !attach(d,57,setRender,render) || !attach(d,67,setStage,stage) ||
        !attach(d,69,setSampler,sampler) || !attach(d,94,setConstants<false>,vertex) ||
        !attach(d,96,setDiscrete<0>,bank[0]) || !attach(d,111,setDiscrete<1>,bank[1]) ||

@@ -101,6 +101,26 @@ int main(){
     assert(SUCCEEDED(dev->SetMaterial(&mat)) && SUCCEEDED(dev->SetMaterial(&mat)));
     assert(SUCCEEDED(dev->GetMaterial(&gotMaterial)) && !memcmp(&mat,&gotMaterial,sizeof(mat)));
     puts("PASS SDK18 fixed transforms, relative multiply and material");
+    D3DVIEWPORT9 vp={0,0,1,1,0.f,1.f},actualVp={};
+    RECT rect={0,0,1,1},actualRect={};
+    IDirect3DSurface9 *original=nullptr,*other=nullptr;
+    assert(SUCCEEDED(dev->GetRenderTarget(0,&original)));
+    assert(SUCCEEDED(dev->CreateRenderTarget(4,4,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&other,nullptr)));
+    for(unsigned round=0;round<2;round++){
+        for(unsigned k=0;k<2;k++){
+            assert(SUCCEEDED(dev->SetViewport(&vp)));
+            assert(SUCCEEDED(dev->SetScissorRect(&rect)));
+        }
+        assert(SUCCEEDED(dev->GetViewport(&actualVp)) && !memcmp(&vp,&actualVp,sizeof(vp)));
+        assert(SUCCEEDED(dev->GetScissorRect(&actualRect)) && EqualRect(&rect,&actualRect));
+        if(!round){
+            assert(SUCCEEDED(dev->SetRenderTarget(0,other)));
+            assert(SUCCEEDED(dev->GetViewport(&actualVp)) && actualVp.Width==4);
+        }
+    }
+    assert(SUCCEEDED(dev->SetRenderTarget(0,original)));
+    other->Release();original->Release();
+    puts("PASS SDK19 viewport, scissor, render target reset");
     IDirect3DStateBlock9* block=nullptr;
     assert(SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL,&block)));
     assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
