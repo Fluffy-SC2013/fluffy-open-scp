@@ -103,3 +103,16 @@ unsafe extern "C" fn sdk_particle_group(
     }
     (count << 16) | used as u32
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_capture_links(
+    roads: *const [u32; 7],
+    out: *mut [u32; 2],
+    start: u32,
+    count: u32,
+) -> u32 {
+    city::capture_links(start as usize, count as usize, |i| unsafe {
+        let links = roads.add(i).cast::<u32>().add(4).cast::<[u32; 2]>();
+        out.add(i).write(links.read_unaligned());
+    }) as u32
+}

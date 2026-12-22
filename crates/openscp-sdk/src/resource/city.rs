@@ -200,3 +200,29 @@ fn traffic_divisions_match_native() {
         }
     }
 }
+
+// Keep live road storage on the calling thread. One invocation copies a
+// bounded stripe into a private buffer, including the final partial stripe.
+pub fn capture_links(start: usize, count: usize, mut copy: impl FnMut(usize)) -> usize {
+    let end = start.saturating_add(512).min(count);
+    for i in start..end {
+        copy(i);
+    }
+    end
+}
+#[test]
+fn bounded_snapshot_copy() {
+    for count in [1, 511, 512, 513, 65536, 262143] {
+        let mut pos = 0;
+        let mut visits = 0;
+        while pos < count {
+            let next = capture_links(pos, count, |i| {
+                assert_eq!(i, visits);
+                visits += 1;
+            });
+            assert!(next > pos && next - pos <= 512);
+            pos = next;
+        }
+        assert_eq!(visits, count);
+    }
+}

@@ -120,3 +120,58 @@ fn partial_uploads() {
         assert_eq!(s.dirty(base, &values), 0..96);
     }
 }
+
+// Split at most once. Both edges must already have been accepted by the
+// device so a short constant bank cannot turn an invalid call into a partial write.
+impl State {
+    pub fn uploads(&self, offset: usize, data: &[[u32; 4]]) -> [std::ops::Range<usize>; 2] {
+        let span = self.dirty(offset, data);
+        if span.len() < 34
+            || offset >= 512
+            || data.len() > 256 - offset % 256
+            || !(offset + span.start..offset + span.end).all(|i| self.valid(768 + i))
+        {
+            return [span, 0..0];
+        }
+        let mut gap = 0..0;
+        let mut start = span.start;
+        for i in span.clone() {
+            if self.constants[offset + i] != data[i] {
+                if i - start > gap.len() {
+                    gap = start..i;
+                }
+                start = i + 1;
+            }
+        }
+        // Avoid a second driver call unless it saves at least 512 bytes.
+        if gap.len() < 32 {
+            return [span, 0..0];
+        }
+        [span.start..gap.start, gap.end..span.end]
+    }
+}
+#[test]
+fn split_known_sparse_constants() {
+    let mut s = State {
+        scalar: [0; 768],
+        constants: [[0; 4]; 512],
+        known: [0; 40],
+    };
+    for offset in [0, 256] {
+        let mut src = [[0; 4]; 128];
+        assert_eq!(s.uploads(offset, &src), [0..128, 0..0]);
+        s.vectors(offset, &src, true);
+        src[2][2] = 1;
+        src[119][0] = 0x80000000;
+        assert_eq!(s.uploads(offset, &src), [2..3, 119..120]);
+        for i in 0..128 {
+            src[(i * 53) % 128][1] = i as u32;
+            for part in s.uploads(offset, &src) {
+                if !part.is_empty() {
+                    s.vectors(offset + part.start, &src[part], true);
+                }
+            }
+            assert!(s.vectors(offset, &src, false));
+        }
+    }
+}

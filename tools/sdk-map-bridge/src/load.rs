@@ -154,3 +154,15 @@ unsafe extern "C" fn sdk_draw_dirty(
     let range = unsafe { (*s).dirty(offset as usize, slice::from_raw_parts(p, n as usize)) };
     ((range.start as u32) << 16) | range.len() as u32
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_draw_uploads(
+    s: *const State,
+    offset: u32,
+    p: *const [u32; 4],
+    n: u32,
+) -> u64 {
+    let [a, b] = unsafe { (*s).uploads(offset as usize, slice::from_raw_parts(p, n as usize)) };
+    let pack = |r: std::ops::Range<usize>| ((r.start as u64) << 16) | r.len() as u64;
+    pack(a) | (pack(b) << 32)
+}
