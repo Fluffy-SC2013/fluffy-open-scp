@@ -43,6 +43,19 @@ static void waitProgram(unsigned seq){
     }
     assert(false);
 }
+// The worker briefly takes the same lock again to go to sleep after
+// publication. A nonblocking miss leaves the ticket live. Only the
+// independent harness retries, and only for that exact published ticket.
+static bool consumeReady(unsigned seq,const sim17::lane::Input& in,Program& program){
+    using namespace sim17::lane;
+    if(consume(seq,in,program))return true;
+    AcquireSRWLockShared(&sim17::lock);
+    bool stillReady=serial==seq && completed.serial==seq && completed.version==unsigned(sim17::generation);
+    ReleaseSRWLockShared(&sim17::lock);
+    if(!stillReady)return false;
+    Sleep(1);
+    return consume(seq,in,program);
+}
 static void __fastcall transport(Byte* g,void*,float dt,float real){
     assert(real==0.25f && ticket);
     checkThread();
@@ -178,7 +191,12 @@ static void check(){
         unsigned seq=offer(input);
         waitProgram(seq);
         Program program{};
-        assert(consume(seq,input,program) && program.count==1+j%16);
+        if(j==0){
+            AcquireSRWLockShared(&sim17::lock);
+            assert(!consume(seq,input,program) && completed.serial==seq && serial==seq);
+            ReleaseSRWLockShared(&sim17::lock);
+        }
+        assert(consumeReady(seq,input,program) && program.count==1+j%16);
         assert(program.ticks[program.count-1]==139+program.count);
         assert(!consume(seq,input,program));
     }
@@ -214,7 +232,7 @@ static void check(){
     sim17::stop();
     assert(!thread && !sim17::running && !sim17::ready);
     seq=offer(input);waitProgram(seq);
-    assert(consume(seq,input,program) && program.count==2);
+    assert(consumeReady(seq,input,program) && program.count==2);
     sim17::stop();
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     puts("PASS SDK19 dedicated worker, pre-transport, fractional, rate change, 128 frames, teardown and restart");
