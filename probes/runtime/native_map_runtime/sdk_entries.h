@@ -9,6 +9,7 @@
 #include "sdk_city_draw.h"
 #include "sdk_transport_pose.h"
 #include "sdk_scene.h"
+#include "sdk_traffic_frame.h"
 #include "sdk_vertex_pool.h"
 #include "sdk_vertex_growth.h"
 #include "sdk_web_composition.h"
@@ -102,6 +103,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     bindEntry((ea ? 0x11f1d0 : 0x11e930),{0x0f,0x57,0xc0,0x8b,0x54,0x24,0x04},retail::segment,retail::clip);
     if(ea){
         transportPose::prepare();
+        trafficFrame::prepare();
         scene::prepare();
         vertexGrowth::prepare();
         if(webComposition::matches(image)){

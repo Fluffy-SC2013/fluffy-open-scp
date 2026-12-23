@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <vector>
