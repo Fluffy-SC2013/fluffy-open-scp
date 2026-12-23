@@ -37,6 +37,16 @@ struct IndexRange {
         if(begin && w.start<=begin && begin-w.start<w.size && w.size-(begin-w.start)>=8)
             known=word(w.data+(begin-w.start))==4;
     }
+    // Pin at most the two natural pages of a verified index. A
+    // partial read starting somewhere in the tail must not displace
+    // a page that covers the whole tail.
+    unsigned priority(const Window& w)const{
+        if(!known || !w.size)return 0;
+        if(containsHeader(w))return 2;
+        const unsigned cap=sdk_file_window();
+        return end-begin>cap && end-begin<=2*cap &&
+               w.start==begin+cap && w.size>=end-w.start ? 1u:0u;
+    }
     bool containsHeader(const Window& w)const{
         return known && w.start<=begin && begin-w.start<w.size && w.size-(begin-w.start)>=8;
     }
@@ -188,11 +198,16 @@ static void park(Slot& s){
         else if(last)--last;
         else return;
     }
-    // Let the hot DBPF index header survive a burst of unrelated
-    // payloads, leaving the remaining pages available for normal LRU.
-    if(s.index.containsHeader(s.history[last]) && !s.index.containsHeader(s)){
-        if(!last)return;
-        --last;
+    // Evict the least recent window of the lowest priority. At full
+    // pressure compare the outgoing page too, including the case where
+    // only one history page is available.
+    if(s.index.known && s.history[last].size){
+        unsigned victim=last;
+        for(unsigned i=last;i;--i)
+            if(s.index.priority(s.history[i-1])<s.index.priority(s.history[victim]))
+                victim=i-1;
+        if(s.index.priority(s.history[victim])>s.index.priority(s))return;
+        last=victim;
     }
     Byte* buffer=s.history[last].data;
     for(;last;--last)s.history[last]=s.history[last-1];
@@ -284,6 +299,9 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     }
     if(s->size && s->physicalEnd!=next && !seek(file,int(next),0))
         return done?done:UINT_MAX;
+    // A sequential refill normally recycles the active buffer. Keep
+    // the first page when the next entry crosses the page boundary.
+    if(s->index.containsHeader(*s) && next<s->index.end)park(*s);
     s->size=s->cursor=0;
     unsigned cap=sdk_file_window();
     if(n-done<cap && acquireWindow(*s,cap)){

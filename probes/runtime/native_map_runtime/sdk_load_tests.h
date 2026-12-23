@@ -174,9 +174,86 @@ static void packageReplay(const wchar_t* path){
     assert(files::bind(f,size) && !files::find(f)->index.known);
     check(int(index),36,0);
     assert(fetches==afterBurst+1);
+    // Remount cold and read the entire index sequentially. In the
+    // 17512-entry base package this crosses the 256 KiB window in the
+    // middle of an entry. A payload burst must not evict either half.
+    files::detach(f);
+    assert(files::bind(f,size));
+    check(0,96,0);
+    auto& table=files::find(f)->index;
+    const unsigned bytes=table.end-table.begin;
+    assert(table.begin==index && bytes>36 && bytes<=2*files::sdk_file_window());
+    check(int(index),8,0);
+    for(unsigned at=8;at<bytes;at+=28)check(0,28,1);
+    for(unsigned i=0;i<32;++i)check(int(1048576+i*524288),44,0);
+    afterBurst=fetches;
+    for(unsigned at=bytes;at>8;at-=28)check(int(index+at-28),28,0);
+    check(int(index),8,0);
+    fprintf(stderr,"DBPF %u entries, reverse traversal after displacement: %u extra reads\n",
+            (bytes-8)/28,fetches-afterBurst);
+    assert(fetches==afterBurst);
     files::detach(f);CloseHandle(actual);CloseHandle(reference);
     puts("PASS DBPF v3 index survives 32 displaced payloads, same handle remount rereads bytes");
     puts("PASS real package 2048 warm switches (0 seeks, 0 reads on buffered handle), 261 cross-window, direct, random and EOF comparisons");
+}
+// Reuse the exact same object and simulated handle after each close.
+// Delta 1 changes bytes in place; delta 2 redirects just one TGI.
+// The adapter must deliver even malformed data unchanged to EA.
+static void remountDeltas(){
+    constexpr unsigned first=96,second=300000,redirect=600000,index=910000;
+    static Bytes source(index+64);
+    static unsigned at;
+    struct Source {
+        static bool __fastcall seek(Byte*,void*,int offset,unsigned origin){
+            long long next=origin==2?unsigned(source.size()):origin==1?at:0;
+            next+=offset;
+            if(next<0 || next>int(source.size()))return false;
+            at=unsigned(next);
+            return true;
+        }
+        static unsigned __fastcall tell(Byte*,void*,unsigned origin){
+            return origin==2?at-unsigned(source.size()):origin==1?0:at;
+        }
+        static unsigned __fastcall read(Byte*,void*,Byte* dst,unsigned n){
+            n=(std::min)(n,unsigned(source.size())-at);
+            memcpy(dst,source.data()+at,n);at+=n;return n;
+        }
+    };
+    mock(files::read,Source::read);mock(files::tell,Source::tell);mock(files::seek,Source::seek);
+    const unsigned header[]={0x46504244,3,0,0,0,0,0,0,0,2,0,64,0,0,0,3,index};
+    const unsigned entries[]={4,0,1,0,1,first,0x80000020,32,0x10000,
+                                 1,0,2,second,0x80000020,32,0x10000};
+    memcpy(source.data(),header,sizeof(header));
+    memcpy(source.data()+index,entries,sizeof(entries));
+    memset(source.data()+first,0x11,32);
+    memset(source.data()+second,0x22,32);
+    memset(source.data()+redirect,0x33,32);
+    Byte file[0x22c]={},out[96]={};
+    for(unsigned variant=0;variant<6;variant++){
+        if(variant==1)source[second+7]^=0x55;
+        if(variant==2)sim16::put(source.data()+index+48,redirect);
+        if(variant==3)source[index]=0xff;
+        if(variant==4){source[index]=4;source[4]=9;}
+        if(variant==5){source[4]=3;sim16::put(source.data()+64,UINT_MAX);}
+        at=0;
+        auto slot=files::bind(file,unsigned(source.size()));
+        assert(slot && !slot->index.known);
+        auto check=[&](unsigned offset,unsigned n){
+            assert(files::reposition(file,nullptr,int(offset),0));
+            assert(files::consume(file,nullptr,out,n)==n);
+            assert(!memcmp(out,source.data()+offset,n));
+            assert(files::position(file,nullptr,0)==offset+n);
+        };
+        check(0,96);check(index,64);
+        assert(slot->index.known==(variant<3));
+        const unsigned changed=word(out+48);
+        assert(changed==(variant<2?second:redirect));
+        for(unsigned k=0;k<64;k++){
+            check(changed,32);check(index,64);check(first,32);
+        }
+        files::detach(file);
+    }
+    puts("PASS DBPF same-handle deltas, changed bytes and offsets, corrupt flags, version and wrap");
 }
 static void indexVersions(){
     unsigned h[26]={};
@@ -341,6 +418,6 @@ static void meshes(){
 }
 }
 static void loadTests(){
-    loadtest::indexVersions();loadtest::streams();loadtest::windowBudget();loadtest::slots();loadtest::meshes();
+    loadtest::indexVersions();loadtest::streams();loadtest::remountDeltas();loadtest::windowBudget();loadtest::slots();loadtest::meshes();
     puts("PASS SDK26 bound materials, duplicate texture heads, contiguous dual window, interactive texture budget, cross-load meshes, pooled windows, seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
 }
