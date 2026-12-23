@@ -3,6 +3,10 @@
 // material bindings. Only the local tier may restore groups. Cross-load
 // reuse requires current material bindings and never writes game pointers.
 namespace mesh {
+extern "C" unsigned sdk_mesh_revision();
+static uint64_t binding(){
+    return (uint64_t(sdk_mesh_revision())<<32)|unsigned(InterlockedCompareExchange(&meshEpoch,0,0));
+}
 using Generator=void (__thiscall *)(Byte*);
 static Generator path,intersection;
 struct Span {Byte* ptr; unsigned size;};
@@ -29,7 +33,7 @@ static bool nested(Bytes& key,Byte* address,unsigned stride){
     push(key,&len,4);push(key,v.first,len);
     return true;
 }
-static bool transfer(Byte* obj,bool junction,unsigned phase,unsigned epoch,bool store){
+static bool transfer(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool store){
     auto vec=reinterpret_cast<Vector*>(obj+0x10);
     if(!valid(vec[0],56,6<<20) || !valid(vec[1],2,2<<20) ||
        !valid(vec[2],88,440) || vec[2].first!=obj+0x44)return false;
@@ -92,7 +96,7 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,unsigned epoch,bool 
     }
     return true;
 }
-static bool attempt(Byte* obj,bool junction,unsigned phase,unsigned epoch,bool store){
+static bool attempt(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool store){
     try{return transfer(obj,junction,phase,epoch,store);}
     catch(const std::bad_alloc&){return false;}
 }
@@ -101,11 +105,11 @@ static void generate(Byte* obj,bool junction,Generator original){
     unsigned phase=retail::loadPhase();
     if(!phase || phase>7)return original(obj);
     if(!meshLive)InterlockedExchange(&meshLive,1);
-    unsigned epoch=unsigned(InterlockedCompareExchange(&meshEpoch,0,0));
+    const auto epoch=binding();
     if(attempt(obj,junction,phase,epoch,false))return;
     original(obj);
     if(inSdkCity() && phase==retail::loadPhase() &&
-       epoch==unsigned(InterlockedCompareExchange(&meshEpoch,0,0)))
+       epoch==binding())
         attempt(obj,junction,phase,epoch,true);
 }
 static void __fastcall road(Byte* obj,void*){generate(obj,false,path);}

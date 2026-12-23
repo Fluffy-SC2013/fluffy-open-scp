@@ -217,7 +217,7 @@ static void meshes(){
         const unsigned baseline=builds;
         obj[0x44]=19;
         v[0]=77;
-        assert(!mesh::attempt(obj,junction,7,unsigned(meshEpoch),false));
+        assert(!mesh::attempt(obj,junction,7,mesh::binding(),false));
         assert(v[0]==77 && obj[0x44]==19);
         mesh::generate(obj,junction,original);
         assert(builds==baseline+1 && obj[0x44]==12);

@@ -81,10 +81,13 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
         const unsigned action=sdk_load_round(phase,round,elapsed(),stalled);
         if(!action || textureManager()!=mgr || yieldToInput())break;
         // This is the same mutex and timeout as the stock texture update.
-        enterTextures(mgr+0x38,lockTimeout);
+        // EA 008EE110 returns recursion depth or -1/-2 on failure.
+        // A failed acquisition owns neither the queue nor an unlock.
+        if(int(enterTextures(mgr+0x38,lockTimeout))<=0)break;
         // The native lock may consume the rest of the burst. Do not start
         // another job after the deadline; leave the queue for the next frame.
-        if(!sdk_load_round(phase,round,elapsed(),stalled)){
+        if(city!=ReadPointerAcquire(&sdkTerrain) ||
+           !sdk_load_round(phase,round,elapsed(),stalled)){
             leaveTextures(mgr+0x38);
             break;
         }

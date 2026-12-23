@@ -129,12 +129,15 @@ static bool inputMock(){
     assert(!locked);
     return inputQueued || drained==interruptAt;
 }
-static unsigned fakeTime;
+static unsigned fakeTime,lockFailure;
+static bool leaveCityOnLock;
 static unsigned delayedLock(){return locked?fakeTime+160:fakeTime;}
 static float graphicsSeconds;
 static Byte* managerMock(){return fakeManager;}
 static unsigned __fastcall enterMock(Byte* lock,void*,const void*){
     assert(!locked && lock==fakeManager+0x38);
+    if(lockFailure)return lockFailure;
+    if(leaveCityOnLock)InterlockedExchangePointer(&sdkTerrain,nullptr);
     locked=true;return 1;
 }
 static unsigned __fastcall leaveMock(Byte* lock,void*){
@@ -208,6 +211,16 @@ static void frameTests(){
     retail::publishFrame(state,6,2);
     assert(pumped==10 && drained==7 && !locked && !retail::publishing);
     retail::loadTime=retail::loadMillis;
+    for(unsigned failure:{UINT_MAX,UINT_MAX-1}){
+        lockFailure=failure;
+        retail::publishFrame(state,6,2);
+        assert(!locked && !retail::publishing && drained==7);
+    }
+    lockFailure=0;leaveCityOnLock=true;
+    retail::publishFrame(state,6,2);
+    assert(!locked && !retail::publishing && drained==7 && !inSdkCity());
+    leaveCityOnLock=false;
+    puts("PASS SDK32 failed lock and terrain exit never drain the texture queue");
     puts("PASS SDK30 texture lock consumed burst, timer rollover, no extra drain");
     puts("PASS SDK29 input before boost, between rounds and resume");
     for(unsigned phase:{2u,4u,6u}){
@@ -225,19 +238,139 @@ static void frameTests(){
 #include "sdk_simulation_test.h"
 #include "sdk_relax_test.h"
 #include "sdk_vehicle_test.h"
+// Exercise the same file-open -> geometry binding path with two existing
+// save files. Read metadata only. All generated meshes stay in test storage.
+static void bindSave(const wchar_t* name){
+    Byte file[0x22c]={};
+    assert(wcslen(name)<260);
+    wcscpy_s(reinterpret_cast<wchar_t*>(file+8),260,name);
+    sim16::put(file+4,UINT_MAX);
+    sim16::put(file+0x214,1u);
+    static HANDLE handle;
+    handle=CreateFileW(name,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                       nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    assert(handle!=INVALID_HANDLE_VALUE);
+    struct Adapter {
+        static bool __fastcall opened(Byte* f,void*,unsigned,unsigned,unsigned,unsigned){
+            sim16::put(f+4,unsigned(handle));
+            return true;
+        }
+    };
+    loadtest::mock(files::open,Adapter::opened);
+    assert(files::begin(file,nullptr,1,0,1,0));
+    assert(files::find(file));
+    files::detach(file);
+    CloseHandle(handle);
+}
+static void saveSwitch(const wchar_t* a,const wchar_t* b){
+    bindSave(a);
+    auto first=mesh::binding();
+    bindSave(a);
+    assert(first==mesh::binding() && (first>>32));
+    Byte key[]={1,2,3},v[56]={},i[2]={},group[88]={};
+    mesh::Geometry io={first,7,0,{key,3},{{v,56},{i,2},{group,88}}};
+    v[4]=91;
+    assert(mesh::sdk_mesh_reload(&io,true));
+    ++io.epoch;
+    assert(mesh::sdk_mesh_reload(&io,false));
+    assert(mesh::sdk_mesh_bound(&io,true,88));
+    bindSave(b);
+    assert(first!=mesh::binding());
+    assert(!mesh::sdk_mesh_reload(&io,true) && !mesh::sdk_mesh_bound(&io,true,88));
+    io.epoch=mesh::binding()+1;
+    v[4]=17;
+    assert(!mesh::sdk_mesh_bound(&io,false,88) && !mesh::sdk_mesh_reload(&io,false) && v[4]==17);
+    bindSave(a);
+    io.epoch=mesh::binding()+2;
+    assert(mesh::sdk_mesh_reload(&io,false) && v[4]==91);
+    puts("PASS SDK32 A-B-A save isolation, late store rejection and disk readback");
+}
+// Inspect the detached plan as data. A matching total alone cannot tell
+// whether the intended dispatch targets were selected.
+static void verifyP0Entries(Byte* base,bool enabled){
+    auto entry=[&](unsigned rva,auto handler,bool selected=true){
+        unsigned matches=0;
+        for(const auto& p:patches)if(p.site==base+rva){
+            assert(p.after.size()>=5 && p.after[0]==0xe9);
+            assert(unsigned(p.site)+5+word(p.after.data()+1)==unsigned(handler));
+            ++matches;
+        }
+        assert(matches==unsigned(enabled && selected));
+    };
+    entry(0x1e9b90,sim16::beginFrame);
+    entry(0x1e54d0,sim16::update);
+    entry(0x1621e0,city14::enqueue);
+    entry(0x162110,city12::pop);
+    entry(0x162150,city12::remove);
+    entry(0x162190,city12::change);
+    entry(0x20a2a0,city12::neighbors);
+    entry(0x49ffb0,city12::road_edit::resize);
+    entry(0x49ee20,routes18::choice);
+    entry(0x49ee80,routes18::fill);
+    entry(0x49eea0,routes18::construct);
+    entry(0x49f300,routes18::pairUpdate);
+    entry(0x49f410,routes18::demandUpdate);
+    entry(0x49f480,routes18::frontier);
+    entry(0x49f5e0,routes18::junctionUpdate);
+    entry(0x49eed0,routes18::filter);
+    entry(0x49f020,routes18::relax);
+    entry(0x3240a0,city12::road_edit::refresh);
+    entry(0x36fcd0,city14::findAgent);
+    entry(0x43b6b0,city14::share);
+    entry(0x320a60,vehicles30::nextLane,vehicles30::enabled());
+    entry(0x334b80,vehicles30::prepass,vehicles30::enabled());
+    entry(0x4076d0,mesh::road);
+    entry(0x409bb0,mesh::junction);
+    entry(0x5bf60,retail::graphics);
+    entry(0x16cd0,retail::complete);
+    entry(0xfb0f0,textures::drain);
+    entry(0xfa260,textures::hasPending);
+    entry(0xfa7a0,textures::cancelAll);
+    entry(0xfa730,textures::destroy);
+    entry(0xfbf80,textures::force);
+    entry(0x4e9260,files::begin);
+    entry(0x4e93a0,files::end);
+    entry(0x4e9630,files::consume);
+    entry(0x4e9510,files::position);
+    entry(0x4e95a0,files::reposition);
+    entry(0x103910,retail::begin);
+    entry(0x103a10,retail::read);
+    entry(0x103ac0,retail::finish);
+    entry(0x4b8720,retail::sample);
+    entry(0x11e550,retail::inside);
+    entry(0x11f1d0,retail::clip);
+    if(enabled){
+        assert(unsigned(sim16::totals)==unsigned(base+0x1de850));
+        assert(unsigned(sim16::setClock)==unsigned(base+0x1d0110));
+        assert(retail::frameReturn==base+0x1b695);
+    }
+    puts("PASS SDK32 P0 EA dispatch destinations and fallback selection");
+}
 int wmain(int argc,wchar_t** argv){
+    if(argc==4 && !wcscmp(argv[1],L"--save-switch")){
+        wchar_t root[MAX_PATH]={};
+        const auto len=GetEnvironmentVariableW(L"OPENSCP_MESH_TEST_ROOT",root,MAX_PATH);
+        if(!len || len>=MAX_PATH || !SetEnvironmentVariableW(L"LOCALAPPDATA",root))return 10;
+        saveSwitch(argv[2],argv[3]);
+        return 0;
+    }
     if(argc==3 && !wcscmp(argv[1],L"--mesh-test")){
         const wchar_t name[]=LR"(Games\abcd\1\1026\state_file_36553_1797867742090.egb)";
         unsigned info[]={1,2,3,4,5,6};
         sdk_mesh_source(name,_countof(name)-1,info);
         Byte key[]={7,8,9},v[56]={},i[2]={};
-        mesh::Geometry io={1,0,0,{key,3},{{v,56},{i,2},{}}};
+        mesh::Geometry io={mesh::binding(),0,0,{key,3},{{v,56},{i,2},{}}};
         if(!wcscmp(argv[2],L"write")){
             v[4]=88;
             assert(mesh::sdk_mesh_reload(&io,true));
         }else{
             assert(mesh::sdk_mesh_reload(&io,false) && v[4]==88);
+            assert(mesh::sdk_mesh_reload(&io,true));
+            auto old=io.epoch;
             ++info[1];sdk_mesh_source(name,_countof(name)-1,info);
+            assert(!mesh::sdk_mesh_reload(&io,true));
+            io.epoch=mesh::binding()+1;
+            assert((io.epoch>>32)!=(old>>32));
             assert(!mesh::sdk_mesh_reload(&io,false));
         }
         return 0;
@@ -298,6 +431,7 @@ int wmain(int argc,wchar_t** argv){
         sim17::ruleClockCompatible=false;
         city12::road_edit::transport=nullptr;
         prepare(data);
+        if(ea)verifyP0Entries(data,!mismatch);
         if(ea && !mismatch){
             assert(sim17::ruleClockCompatible && city12::road_edit::transport);
             data[0x1d0160]^=1;
