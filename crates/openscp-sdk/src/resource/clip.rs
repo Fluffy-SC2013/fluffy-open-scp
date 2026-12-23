@@ -124,14 +124,16 @@ pub fn contains_xy(polygon: &[[f32; 2]], [x, y]: [f32; 2]) -> bool {
     // Bit i changes at an edge that can cross the ray. Include the closing
     // edge and the preceding block endpoint. Recheck candidates with the
     // scalar predicate (unordered coordinates need both comparisons).
-    let polygon = if polygon.len() >= 16 && y.is_finite() {
-        let mut blocks = polygon.chunks_exact(16);
+    let polygon = if polygon.len() >= 32 && y.is_finite() {
+        // One transition mask covers 32 edges. No shift by the word size:
+        // the carry from the last vertex enters the next mask at bit zero.
+        let mut blocks = polygon.chunks_exact(32);
         for block in &mut blocks {
             let mut mask = 0u32;
             for (i, p) in block.iter().enumerate() {
                 mask |= u32::from(p[1] > y) << i;
             }
-            let mut changes = (mask ^ ((mask << 1) | u32::from(prev[1] > y))) & 0xffff;
+            let mut changes = mask ^ ((mask << 1) | u32::from(prev[1] > y));
             if changes.count_ones() > 4 {
                 cross_edges(block, x, y, &mut prev, &mut odd);
                 continue;
@@ -144,7 +146,7 @@ pub fn contains_xy(polygon: &[[f32; 2]], [x, y]: [f32; 2]) -> bool {
                 cross_edges(&block[i..=i], x, y, &mut prev, &mut odd);
                 changes &= changes - 1;
             }
-            prev = block[15];
+            prev = block[31];
         }
         blocks.remainder()
     } else {
@@ -248,6 +250,28 @@ fn ray_transitions_match_scalar_at_seams() {
                 }
             }
             p[i][1] = f32::NAN;
+        }
+    }
+}
+
+#[test]
+fn long_runs_match_scalar_and_preserve_segment_outputs() {
+    for n in [32, 63, 64, 127, 1024, 65536] {
+        let mut poly = vec![[0., 0.]; n];
+        for (i, p) in poly.iter_mut().enumerate() {
+            *p = [(i % 53) as f32, (i / 64 % 2) as f32];
+        }
+        for point in [[0., 0.], [3., 0.5], [0., 1.], [-1., -0.]] {
+            let mut expected = false;
+            cross_edges(
+                &poly,
+                point[0],
+                point[1],
+                &mut poly[n - 1].clone(),
+                &mut expected,
+            );
+            assert_eq!(contains_xy(&poly, point), expected);
+            assert_eq!(segment_xy(point, point, &poly), (expected, 0., 0., None));
         }
     }
 }
