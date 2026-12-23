@@ -265,6 +265,7 @@ static void frameTests(){
 #include "sdk_city_test.h"
 #include "sdk_transport_pose_test.h"
 #include "sdk_scene_test.h"
+#include "sdk_save_view_test.h"
 #include "sdk_web_composition_test.h"
 #include "sdk_road_edit_test.h"
 #include "sdk_simulation_test.h"
@@ -296,6 +297,7 @@ static void bindSave(const wchar_t* name,unsigned share=1){
     CloseHandle(handle);
 }
 static void saveSwitch(const wchar_t* a,const wchar_t* b){
+    saveViewTest::check(a,b);
     bindSave(a);
     auto first=mesh::binding();
     bindSave(a);

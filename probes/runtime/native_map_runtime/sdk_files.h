@@ -5,6 +5,7 @@ namespace files {
 extern "C" unsigned sdk_file_window();
 extern "C" unsigned sdk_file_offset(unsigned,unsigned,unsigned);
 using File=Byte*;
+#include "sdk_save_view.h"
 static bool (__thiscall *open)(File,unsigned,unsigned,unsigned,unsigned);
 static bool (__thiscall *close)(File);
 static unsigned (__thiscall *read)(File,Byte*,unsigned);
@@ -42,6 +43,7 @@ struct IndexRange {
 };
 struct Slot : Window {
     IndexRange index;
+    SaveView archive;
     std::atomic<File> owner{nullptr};
     unsigned handle=0,cursor=0,physicalEnd=0;
     Window history[3];
@@ -111,6 +113,7 @@ static void detach(File file){
     for(unsigned i=0;i<8;++i){
         auto& s=slot(file,i);
         if(s.owner.load(std::memory_order_relaxed)!=file)continue;
+        s.archive.release();
         if(s.data)freeWindows[freeCount++]=s.data;
         for(auto& w:s.history){
             if(w.data)freeWindows[freeCount++]=w.data;
@@ -150,7 +153,12 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
             sdk_mesh_source(name,unsigned(wcslen(name)),identity);
         }else sdk_mesh_source(nullptr,0,nullptr);
     }
-    bind(file,!_wcsicmp(ext,L".package")?size.LowPart:0);
+    auto slotForFile=bind(file,!_wcsicmp(ext,L".package")?size.LowPart:0);
+    if(save && slotForFile){
+        MEMORYSTATUSEX info={};info.dwLength=sizeof(info);
+        if(GlobalMemoryStatusEx(&info))
+            slotForFile->archive.attach(h,size.LowPart,unsigned(info.ullAvailVirtual>>20));
+    }
     return true;
 }
 static bool __fastcall end(File file,void*){
@@ -159,6 +167,10 @@ static bool __fastcall end(File file,void*){
 }
 static unsigned __fastcall position(File file,void*,unsigned origin){
     auto s=find(file);
+    if(s && s->archive.data){
+        if(origin==0)return s->archive.at;
+        if(origin==2)return s->archive.at-s->archive.length;
+    }
     if(!s || !s->size)return tell(file,origin);
     if(origin==0)return s->start+s->cursor;
     unsigned raw=tell(file,origin);
@@ -189,6 +201,12 @@ static void park(Slot& s){
 }
 static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
     auto s=find(file);
+    if(s && s->archive.data){
+        if(s->archive.move(offset,origin))return true;
+        if(!seek(file,int(s->archive.at),0))return false;
+        s->archive.release();
+        return seek(file,offset,origin);
+    }
     // A direct payload read or EOF can leave only the index window.
     // Its absolute positions are still valid on this exclusive handle.
     // Relative seeks with no active window must use the native cursor.
@@ -224,6 +242,14 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     auto s=find(file);
     if(!s || !n)return read(file,dst,n);
     if(!dst)return UINT_MAX;
+    if(s->archive.data){
+        auto& archive=s->archive;
+        unsigned bytes=(std::min)(n,archive.length-archive.at);
+        if(!bytes || archive.copy(dst,bytes))return bytes;
+        if(!seek(file,int(archive.at),0))return UINT_MAX;
+        archive.release();
+        return read(file,dst,n);
+    }
     unsigned available=s->size-s->cursor;
     if(n==4 && available>=4){
         memcpy(dst,s->data+s->cursor,4);
