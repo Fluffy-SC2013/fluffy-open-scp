@@ -104,6 +104,62 @@ unsafe extern "C" fn sdk_particle_group(
     (count << 16) | used as u32
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ParticleSpan {
+    base: *mut [u32; 36],
+    count: u32,
+}
+
+// Spans describe already locked buffers in draw order. They need not be
+// adjacent or share an allocation. Borrow only until this call returns.
+// The caller validates the job once and passes the remaining suffix.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_particle_spans(
+    input: *mut Particle,
+    count: u32,
+    ids: *const i32,
+    spans: *const ParticleSpan,
+    len: u32,
+    first_offset: u32,
+) -> u32 {
+    if count > 32 || !(1..=1024).contains(&len) {
+        return 0;
+    }
+    let mut next = 0;
+    let mut offset = first_offset;
+    let mut used = 0;
+    for i in 0..count {
+        let particle = unsafe { &mut *input.add(i as usize) };
+        while particle.mask != 0 {
+            if next == len {
+                return (i << 16) | used;
+            }
+            let span = unsafe { spans.add(next as usize).read() };
+            if span.count > 2046 || offset > span.count || span.base.is_null() {
+                return (i << 16) | used;
+            }
+            let n = city::emit(
+                particle,
+                |bit| unsafe { ids.add(bit).read() },
+                (span.count - offset) as usize,
+                |j, q| unsafe { span.base.add(offset as usize + j).write(q) },
+            ) as u32;
+            used += n;
+            offset += n;
+            if offset == span.count {
+                next += 1;
+                offset = 0;
+                // Preserve the native resume position even on an exact fit.
+                if next == len {
+                    return (i << 16) | used;
+                }
+            }
+        }
+    }
+    (count << 16) | used
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_capture_links(
     roads: *const [u32; 7],
