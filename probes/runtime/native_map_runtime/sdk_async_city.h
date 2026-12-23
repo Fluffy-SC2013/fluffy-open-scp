@@ -96,7 +96,9 @@ struct Plan {
         return sim16::sdk_sim_frame(n,this,append);
     }
 };
+#include "sdk_rule_clock.h"
 struct Solve {
+    RuleClock clock;
     unsigned generation,size,predicted,copied;
     Input input;
     Plan plan;
@@ -136,13 +138,14 @@ static std::unique_ptr<Solve> take(unsigned tick){
 }
 // Transfer a validated numeric snapshot once, without a second scan of
 // the city's 896-byte units. No rule/transaction callback leaves the owner.
-static bool recycle(std::unique_ptr<Solve>& job,unsigned tick,unsigned predicted){
+static bool recycle(std::unique_ptr<Solve>& job,unsigned tick,unsigned predicted,Byte* game){
     if(!job || !job->reusable || !TryAcquireSRWLockExclusive(&lock))return false;
     bool ok=!running && !ready && !partial && job->generation==unsigned(generation);
     if(ok)InterlockedExchange(&running,1);
     ReleaseSRWLockExclusive(&lock);
     if(!ok)return false;
     job->reusable=false;
+    job->clock.capture(game);
     job->plan.base=tick;
     job->predicted=predicted;
     if(lane::enqueue(job))return true;
@@ -186,6 +189,7 @@ static void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
                 ReleaseSRWLockExclusive(&lock);
                 return;
             }
+            job->clock.capture(g);
             if(lane::enqueue(job))return;
         }
     }catch(const std::bad_alloc&){}

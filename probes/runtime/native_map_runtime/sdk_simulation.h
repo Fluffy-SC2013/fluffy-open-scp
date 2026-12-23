@@ -70,10 +70,11 @@ static void __fastcall beginFrame(Byte* g,void*,float elapsed,float real){
     struct Restore {unsigned previous;~Restore(){ticket=previous;}} restore{saved};
     gameUpdate(g,elapsed,real);
 }
-static void finishTick(Byte* g,bool last,const Program* frame){
+static void finishTick(Byte* g,bool last,const Program* frame,const sim17::Solve* solved){
     unsigned next=word(g+0x17a0)+1;
     put(g+0x17a0,next);
-    setClock(g);
+    if(!solved || solved->generation!=unsigned(sim17::generation) ||
+       !solved->clock.publish(g,next))setClock(g);
     put(g+0x17b0,0u);
     unsigned work=0;
     for(auto fn:rules)work+=fn(g);
@@ -134,7 +135,7 @@ static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr,const Prog
                 if(!ok)totals(g);
             }
         }
-        finishTick(g,last,frame);
+        finishTick(g,last,frame,solved);
     }
     float remainder=frame && number(g+0x179c)==pending?frame->period:number(g+0x179c)-float(n);
     put(g+0x179c,remainder);
@@ -162,7 +163,7 @@ static void advance(Byte* g,float dt){
         // Spread input capture over fractional frames. Accelerated time
         // gets a complete snapshot when the next frame is due to tick.
         unsigned predicted=(std::max)(1u,unsigned(upcoming));
-        if(sim17::recycle(result,word(g+0x17a0),predicted))return;
+        if(sim17::recycle(result,word(g+0x17a0),predicted,g))return;
         result.reset();
         sim17::submit(g,predicted,upcoming<1.f?8192u:1048576u);
     }

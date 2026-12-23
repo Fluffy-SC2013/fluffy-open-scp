@@ -49,6 +49,7 @@ static void loop(){
         bool valid=job->generation==unsigned(generation);
         try{
             valid=valid && job->plan.build(job->plan.base,job->predicted);
+            if(valid)job->clock.prepare(job->plan.base,job->predicted);
             unsigned lanes=sdk_city_workers(unsigned(job->input.rows.size()),job->size,
                                             info.dwNumberOfProcessors,limit);
             if(valid)valid=reduceCity(*job,lanes);

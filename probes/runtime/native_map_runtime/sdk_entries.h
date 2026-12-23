@@ -130,6 +130,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         method(0x1e5586,0x1e1dd0,sim16::drain);
         method(0x1e559e,0x1de850,sim16::totals);
         method(0x1e55ab,0x1d0110,sim16::setClock);
+        sim17::ruleClockCompatible=sim17::matchesRuleClock(image);
         method(0x1e55bd,0x1dcc40,sim16::rules[0]);
         method(0x1e55c6,0x1dcf80,sim16::rules[1]);
         method(0x1e55cf,0x1dea60,sim16::rules[2]);

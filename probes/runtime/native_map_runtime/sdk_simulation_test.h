@@ -9,7 +9,8 @@ static unsigned __fastcall pending(Byte*,void*){checkThread();return 2;}
 static unsigned __fastcall apply(Byte* g,void*){
     checkThread();++callsMade;put(g+0x17b0,number(g+0x17b0)+1.f);return 1;
 }
-static void __fastcall clockStep(Byte*,void*){checkThread();}
+static unsigned clockFallback;
+static void __fastcall clockStep(Byte*,void*){checkThread();++clockFallback;}
 static void __fastcall fallback(Byte*,void*){checkThread();++fallbacks;}
 static void __fastcall period(Byte*,void*,float v){checkThread();remainder=v;}
 static void __fastcall finish(Byte*,void*,unsigned arg){checkThread();assert(arg==25);++ends;}
@@ -149,7 +150,7 @@ static void check(){
     auto divided=sim17::take(73);
     assert(divided && divided->commit(game) && result[1]==17*16382u);
     auto storage=divided->input.rows.data();
-    assert(sim17::recycle(divided,73,1));
+    assert(sim17::recycle(divided,73,1,game));
     waitIdle();
     item[1]=19;
     divided=sim17::take(73);
@@ -196,7 +197,7 @@ static void check(){
     setRange(units.data()+127*896,0x210,many.data(),256*12);
     for(unsigned i=128;i<256;i++)units[896*i+101]=1;
     assert(banded && banded->commit(game));
-    assert(!banded->reusable && !sim17::recycle(banded,138,1));
+    assert(!banded->reusable && !sim17::recycle(banded,138,1,game));
     assert(result[0]==99+512 && result[1]==(16382u-129)*item[1]);
     assert(fallbacks==2 && ends==138 && logs==138);
     loadtest::mock(gameUpdate,transport);
@@ -261,6 +262,55 @@ static void check(){
     assert(!thread && !sim17::running && !sim17::ready);
     seq=offer(input);waitProgram(seq);
     assert(consumeReady(seq,input,program) && program.count==2);
+    float rates[]={0.125f,-0.25f,0.5f},offsets[]={0.25f,0.125f,-0.5f};
+    float phases[3]={},whole[3]={};
+    setRange(game,0x18b4,rates,12);setRange(game,0x18c4,offsets,12);
+    setRange(game,0x18d4,phases,12);setRange(game,0x18e4,whole,12);
+    sim17::RuleClock probe;
+    sim17::ruleClockCompatible=false;
+    probe.capture(game);
+    assert(!probe.n);
+    sim17::ruleClockCompatible=true;
+    sim17::submit(game,1);
+    waitIdle();
+    // Worker may briefly reacquire the publication lock to sleep after waitIdle.
+    auto takeClock=[&](){
+        std::unique_ptr<sim17::Solve> owned;
+        for(unsigned k=0;k<100 && !owned;k++){
+            owned=sim17::take(word(game+0x17a0));
+            if(!owned)Sleep(1);
+        }
+        assert(owned && owned->clock.count==1);
+        return owned;
+    };
+    unsigned missed=clockFallback;
+    for(unsigned i=0;i<128;++i){
+        auto job=takeClock();
+        assert(job && job->clock.count==1);
+        assert(dispatch(game,0.25f,job.get()));
+        for(unsigned j=0;j<3;j++){
+            float v=float(word(game+0x17a0))*rates[j]+offsets[j];
+            int floorInt=int(v)-(v<float(int(v)));
+            assert(whole[j]==float(floorInt) && phases[j]==v-float(floorInt));
+        }
+        assert(sim17::recycle(job,word(game+0x17a0),1,game));
+        waitIdle();
+    }
+    assert(clockFallback==missed);
+    auto stale=takeClock();
+    assert(stale);
+    offsets[1]=0;
+    assert(dispatch(game,0.25f,stale.get()) && clockFallback==missed+1);
+    offsets[1]=0.125f;
+    assert(!stale->clock.publish(game,stale->clock.base+2));
+    setRange(game,0x18e4,phases,12);
+    assert(!stale->clock.publish(game,stale->clock.base+1));
+    setRange(game,0x18e4,whole,12);
+    sim17::reset();
+    put(game+0x17a0,stale->clock.base);
+    put(game+0x1904,stale->clock.base);
+    assert(dispatch(game,0.25f,stale.get()) && clockFallback==missed+2);
+    puts("PASS SDK30 rule phases 128 ticks, changed coefficients, alias, prediction and reload");
     sim17::stop();
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     puts("PASS SDK19 dedicated worker, pre-transport, fractional, rate change, 128 frames, teardown and restart");
