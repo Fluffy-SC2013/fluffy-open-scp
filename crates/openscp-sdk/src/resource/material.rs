@@ -21,6 +21,11 @@ enum Pass {
     // Tint RGB, gloss, sun diffuse, tangent normal, signed view dot normal.
     Building(Site, Site, Site, Site, Site),
 }
+/// Conservative rejection only. A possible size still needs the full body match.
+pub fn material_candidate(words: usize) -> bool {
+    profiles::candidate(words)
+}
+
 pub fn material(body: &[u32], out: &mut [u32]) -> usize {
     material_profile(body, out, false)
 }

@@ -42,18 +42,23 @@ impl ShaderCache {
             return build(body, out, compact);
         }
         self.trim(budget);
-        for entry in self.entries.iter().rev() {
-            if entry.input == body.len()
+        if let Some(index) = self.entries.iter().rposition(|entry| {
+            entry.input == body.len()
                 && entry.compact == compact
                 && &entry.words[..entry.input] == body
-            {
-                let result = &entry.words[entry.input..];
-                if result.len() > out.len() {
-                    return 0;
-                }
-                out[..result.len()].copy_from_slice(result);
-                return result.len();
+        }) {
+            // A frequent pass must survive a stream of one-off permutations.
+            // Move the Vec handle only. The allocated bytecode stays in place.
+            if index + 1 < self.entries.len() {
+                let entry = self.entries.remove(index).unwrap();
+                self.entries.push_back(entry);
             }
+            let result = &self.entries.back().unwrap().words[body.len()..];
+            if result.len() > out.len() {
+                return 0;
+            }
+            out[..result.len()].copy_from_slice(result);
+            return result.len();
         }
         let n = build(body, out, compact);
         if n == 0 || body.len() + n > budget || self.entries.try_reserve(1).is_err() {
@@ -82,6 +87,22 @@ impl ShaderCache {
             self.used -= self.entries.pop_front().unwrap().words.capacity();
         }
     }
+}
+#[test]
+fn hot_pass_survives_streaming_replacements() {
+    let mut cache = ShaderCache::default();
+    let mut out = [0; 16];
+    let fill = |input: &[u32], out: &mut [u32], _: bool| {
+        out[0] = input[0];
+        1
+    };
+    cache.resolve(&[0], &mut out, false, 512, fill);
+    for n in 1..=512 {
+        cache.resolve(&[n], &mut out, false, 512, fill);
+        assert_eq!(cache.resolve(&[0], &mut out, false, 512, |_, _, _| panic!()), 1);
+        assert_eq!(out[0], 0);
+    }
+    assert_eq!(cache.entries.len(), 128);
 }
 #[test]
 fn cold_warm_profile_change_and_pressure() {

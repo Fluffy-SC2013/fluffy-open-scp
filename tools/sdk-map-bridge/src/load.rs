@@ -289,6 +289,10 @@ unsafe extern "C" fn sdk_material(
 }
 
 use openscp_sdk::resource::material::{ShaderCache, material_profile};
+#[unsafe(no_mangle)]
+extern "C" fn sdk_material_candidate(n: u32) -> bool {
+    openscp_sdk::resource::material::material_candidate(n as usize)
+}
 static SHADERS: LazyLock<Mutex<ShaderCache>> = LazyLock::new(Default::default);
 
 #[unsafe(no_mangle)]

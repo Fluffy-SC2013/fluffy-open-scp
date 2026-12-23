@@ -2,9 +2,22 @@ use super::{
     NONE,
     Pass::{self, *},
 };
-#[rustfmt::skip]
-pub(super) fn lookup(words:usize,hash:u64)->Option<Pass>{
-    Some(match (words,hash){
+// Keep the prefilter and full identity match on the same source table.
+macro_rules! profiles {
+    ($(($size:literal,$hash:literal) => $pass:expr,)*) => {
+        pub(super) fn lookup(words: usize, hash: u64) -> Option<Pass> {
+            match (words, hash) {
+                $(($size, $hash) => Some($pass),)*
+                _ => None,
+            }
+        }
+        pub(super) fn candidate(words: usize) -> bool {
+            const SIZES: &[usize] = &[$($size,)*];
+            SIZES.contains(&words)
+        }
+    };
+}
+profiles! {
         (121,0x968bde2a1f449835) => Shadow,
         (942,0x082556beec8a7e7c) => Building((523,"r4"),(537,"r1.x"),(845,"r3.xzw"),NONE,NONE),
         (412,0x0c952ac94eb7d853) => Building((261,"r3.xyz"),NONE,NONE,(304,"r1.xyz"),NONE),
@@ -55,6 +68,4 @@ pub(super) fn lookup(words:usize,hash:u64)->Option<Pass>{
         (875,0xe313e599fda192bc) => Building((552,"r6"),(604,"r0.y"),NONE,NONE,NONE),
         (690,0xef5649051d8cccda) => Building((639,"r2.yzw"),NONE,NONE,NONE,NONE),
         (511,0xf4fe1dbafa1891d6) => Building((491,"r1.xyz"),NONE,NONE,NONE,NONE),
-        _=>return None,
-    })
 }
