@@ -84,6 +84,38 @@ static void multiQuads(){
         assert(particles(j,dest) && j.cursor==n && !j.remaining);
         assert(!memcmp(actual,expected,sizeof(expected)));
     }
+    // Simulate 168 separately locked quads in reverse address order.
+    // Empty spans must not consume a bit. Canary words catch any overrun.
+    unsigned padded[168][38];
+    Batch parts[336]={};
+    for(unsigned i=0;i<168;i++){
+        parts[i*2]={padded[167-i]+1,1};
+        parts[i*2+1]={padded[167-i]+1,0};
+    }
+    for(unsigned cut=1;cut<=168;++cut){
+        memset(padded,0xcd,sizeof(padded));
+        Job j={xyz,xyz,size,colors,1,15,0,n,0,threshold,-1,ids,quadMasks,0,0,~uint64_t(0),36,cut*2};
+        assert(particles(j,parts));
+        const unsigned source=(cut-1)/3;
+        assert(j.cursor==source+1+source/4);
+        assert(j.remaining==(cut%3==1?((uint64_t(1)<<63)|4):cut%3==2?uint64_t(1)<<63:0));
+        assert(j.previous==ids[cut%3==1?0:cut%3==2?2:63]);
+        if(cut<168){
+            assert(padded[167-cut][1]==0xcdcdcdcd);
+            j.blocks=2*(168-cut);
+            assert(particles(j,parts+cut*2));
+        }
+        for(unsigned i=0;i<168;++i){
+            auto p=padded[167-i];
+            assert(p[0]==0xcdcdcdcd && p[37]==0xcdcdcdcd);
+            assert(!memcmp(p+1,expected+36*i,144));
+        }
+    }
+    Job invalid={xyz,xyz,size,colors,1,15,0,n,0,threshold,-1,ids,quadMasks,0,0,~uint64_t(0),36,336};
+    parts[335].count=2047;
+    memset(padded,0xcd,sizeof(padded));
+    assert(!particles(invalid,parts) && !invalid.cursor && padded[167][1]==0xcdcdcdcd);
+    puts("PASS ordered scatter, 168 cut/resume points, reversed spans, empty spans, guards and invalid tail");
     assert(reserveQuads(~uint64_t(0),63)==0 && reserveQuads(5,5)==3);
     puts("PASS SDK27 alternating shadows, camera/light/epoch changes, 168 ordered quads, six lock splits");
 }

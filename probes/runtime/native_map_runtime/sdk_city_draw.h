@@ -72,6 +72,8 @@ struct Job {
 };
 static_assert(sizeof(Particle)==40 && sizeof(Job)==0x50 && offsetof(Job,remaining)==0x38);
 extern "C" unsigned sdk_particle_group(Particle*,unsigned,const int*,unsigned*,unsigned);
+static_assert(sizeof(Batch)==8 && offsetof(Batch,count)==4);
+extern "C" unsigned sdk_particle_spans(Particle*,unsigned,const int*,const Batch*,unsigned,unsigned);
 static bool (__thiscall *particleStock)(Byte*,void*);
 static float direction(const Job& j,unsigned i){
     float x=j.axis[3*i],y=j.axis[3*i+1];
@@ -115,50 +117,65 @@ static bool particles(Job& j,Batch* batches){
     if(!j.blocks || j.blocks>1024 || j.stride!=36 || j.cursor>j.total || j.total>1048576 ||
        !j.pos || !j.axis || !j.size || !j.color || !j.thresholds || !j.ids || !j.masks ||
        !j.bins || j.bins>1024 || (unsigned(j.ids)&3))return false;
-    for(unsigned b=0;b<j.blocks;++b)
-        if(!batches[b].dst || (unsigned(batches[b].dst)&3) || batches[b].count>2046)return false;
-    const bool sorted=orderedBins(j);
+    unsigned room=0,limit=0;
     for(unsigned b=0;b<j.blocks;++b){
-        auto out=batches[b].dst;
-        unsigned room=batches[b].count;
-        while(room && j.cursor<j.total){
-            // A filtered run should not build a group of zero masks or
-            // read any position, orientation or colour data.
-            if(!j.remaining){
-                unsigned skip=1;
-                while(skip<j.total-j.cursor && !(j.masks[skip]&j.filter))++skip;
-                j.pos+=3*skip;j.axis+=3*skip;j.size+=skip;j.color+=skip;
-                j.masks+=skip;j.cursor+=skip;j.previous=-1;
-                if(j.cursor==j.total)break;
-                j.remaining=*j.masks&j.filter;
-            }
-            // Group compatible sources within a single existing lock.
-            Particle group[32];
-            unsigned count=0,space=room;
-            while(count<32 && space && j.cursor+count<j.total){
-                const unsigned i=count++;
-                const auto mask=i?(j.masks[i]&j.filter):j.remaining;
-                auto& p=group[i];
-                p.mask=mask;
-                if(!mask){p={};continue;}
-                memcpy(p.xyz,j.pos+3*i,12);
-                p.size=j.size[i]*j.scale;p.color=j.color[i];
-                p.angle=sorted?direction15(j,i):direction(j,i);p.previous=i?-1:j.previous;
-                space=reserveQuads(mask,space);
-            }
-            unsigned result=sdk_particle_group(group,count,j.ids,out,room);
-            unsigned advance=result>>16,used=result&0xffff;
-            room-=used;out+=used*36;
-            j.pos+=3*advance;j.axis+=3*advance;j.size+=advance;
-            j.color+=advance;j.masks+=advance;j.cursor+=advance;
-            if(advance<count){
-                j.previous=group[advance].previous;j.remaining=group[advance].mask;
-                break;
-            }
-            j.previous=-1;
-            j.remaining=j.cursor<j.total?(*j.masks&j.filter):0;
+        if(!batches[b].dst || (unsigned(batches[b].dst)&3) || batches[b].count>2046)return false;
+        room+=batches[b].count;
+        if(batches[b].count)limit=b+1;
+    }
+    const bool sorted=orderedBins(j);
+    unsigned block=0,offset=0;
+    while(room && j.cursor<j.total){
+        while(offset==batches[block].count){++block;offset=0;}
+        // A filtered run should not build a group of zero masks or
+        // read any position, orientation or colour data.
+        if(!j.remaining){
+            unsigned skip=1;
+            while(skip<j.total-j.cursor && !(j.masks[skip]&j.filter))++skip;
+            j.pos+=3*skip;j.axis+=3*skip;j.size+=skip;j.color+=skip;
+            j.masks+=skip;j.cursor+=skip;j.previous=-1;
+            if(j.cursor==j.total)break;
+            j.remaining=*j.masks&j.filter;
         }
-        if(room)memset(out,0,room*144);
+        Particle group[32];
+        unsigned count=0,space=room;
+        while(count<32 && space && j.cursor+count<j.total){
+            const unsigned i=count++;
+            const auto mask=i?(j.masks[i]&j.filter):j.remaining;
+            auto& p=group[i];
+            p.mask=mask;
+            if(!mask){p={};continue;}
+            memcpy(p.xyz,j.pos+3*i,12);
+            p.size=j.size[i]*j.scale;p.color=j.color[i];
+            p.angle=sorted?direction15(j,i):direction(j,i);p.previous=i?-1:j.previous;
+            space=reserveQuads(mask,space);
+        }
+        // Only the tail of a group crossing a lock needs scatter. Do
+        // not assume consecutive GPU mappings are one writable range.
+        auto& span=batches[block];
+        unsigned capacity=span.count-offset;
+        const unsigned result=room-space<=capacity
+            ?sdk_particle_group(group,count,j.ids,span.dst+offset*36,capacity)
+            :sdk_particle_spans(group,count,j.ids,batches+block,limit-block,offset);
+        unsigned advance=result>>16,used=result&0xffff;
+        room-=used;
+        offset+=used;
+        while(offset>batches[block].count){
+            offset-=batches[block].count;
+            ++block;
+        }
+        j.pos+=3*advance;j.axis+=3*advance;j.size+=advance;
+        j.color+=advance;j.masks+=advance;j.cursor+=advance;
+        if(advance<count){
+            j.previous=group[advance].previous;j.remaining=group[advance].mask;
+            continue;
+        }
+        j.previous=-1;
+        j.remaining=j.cursor<j.total?(*j.masks&j.filter):0;
+    }
+    for(;block<limit;++block,offset=0){
+        const auto& span=batches[block];
+        if(offset<span.count)memset(span.dst+offset*36,0,(span.count-offset)*144);
     }
     return true;
 }
