@@ -5,6 +5,10 @@ using verify13::setRange;
 static bool reverse;
 static unsigned visits;
 static void __fastcall visitJunction(Byte*,void*,unsigned j){assert(!j);++visits;}
+static void __fastcall replaceRoad(Byte* r,void*,unsigned){
+    auto graph=reinterpret_cast<Byte*>(word(r+4));
+    reinterpret_cast<unsigned*>(road_edit::range(graph,0x6c).start)[0]+=2;
+}
 static void* owner(){return state;}
 static bool __fastcall allowed(void* o,void*,unsigned id){assert(o==state && !id);return reverse;}
 static void check(){
@@ -151,6 +155,14 @@ static void check(){
     assert(visits==2 && heap->begin==heap->end);
     junctionUpdate(route,nullptr,0);
     assert(nodes[0][1].rank>=0);
+    for(auto& side:nodes)for(auto& node:side)node.rank=-1;
+    heap->end=queue;
+    table[3]=unsigned(&replaceRoad);
+    v.g=1;v.rhs=99;
+    city14::enqueue(heap,nullptr,&v,1);
+    frontier(route,nullptr,1);
+    assert(live[0]==2 && heap->begin==heap->end && v.rhs==99 && v.rank==-1);
+    puts("PASS SDK32 frontier skips stale relaxation after same-ID replacement");
     puts("PASS SDK20 directional choice, paired demand, budget, junction and flag vectors");
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     puts("PASS SDK18 directional filtering, route cost, reversal, enqueue, change and remove");
