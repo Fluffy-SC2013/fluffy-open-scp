@@ -81,17 +81,22 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
     if(word(file+4)!=UINT_MAX)return open(file,access,create,share,hints);
     detach(file);
     if(!open(file,access,create,share,hints))return false;
-    if(access!=1 || (share&2) || word(file+0x214)!=1)return true;
+    if(access!=1)return true;
     const wchar_t* name=reinterpret_cast<const wchar_t*>(file+8);
     if(wcsnlen(name,260)==260)return true;
     const wchar_t* ext=wcsrchr(name,L'.');
     if(!ext || (_wcsicmp(ext,L".egb") && _wcsicmp(ext,L".mfs") &&
                 _wcsicmp(ext,L".package")))return true;
+    // A native-only save read must not inherit the previous city's key.
+    const bool save=!_wcsicmp(ext,L".egb");
     HANDLE h=reinterpret_cast<HANDLE>(word(file+4));
     LARGE_INTEGER size;
-    if(GetFileType(h)!=FILE_TYPE_DISK || !GetFileSizeEx(h,&size) ||
-       size.QuadPart<=0 || size.QuadPart>INT_MAX)return true;
-    if(!_wcsicmp(ext,L".egb")){
+    if((share&2) || word(file+0x214)!=1 || GetFileType(h)!=FILE_TYPE_DISK ||
+       !GetFileSizeEx(h,&size) || size.QuadPart<=0 || size.QuadPart>INT_MAX){
+        if(save)sdk_mesh_source(nullptr,0,nullptr);
+        return true;
+    }
+    if(save){
         BY_HANDLE_FILE_INFORMATION meta{};
         if(GetFileInformationByHandle(h,&meta)){
             const unsigned identity[]={meta.dwVolumeSerialNumber,meta.nFileIndexHigh,

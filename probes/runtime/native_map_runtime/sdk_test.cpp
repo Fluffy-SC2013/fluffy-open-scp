@@ -241,7 +241,7 @@ static void frameTests(){
 #include "sdk_vehicle_test.h"
 // Exercise the same file-open -> geometry binding path with two existing
 // save files. Read metadata only. All generated meshes stay in test storage.
-static void bindSave(const wchar_t* name){
+static void bindSave(const wchar_t* name,unsigned share=1){
     Byte file[0x22c]={};
     assert(wcslen(name)<260);
     wcscpy_s(reinterpret_cast<wchar_t*>(file+8),260,name);
@@ -258,8 +258,8 @@ static void bindSave(const wchar_t* name){
         }
     };
     loadtest::mock(files::open,Adapter::opened);
-    assert(files::begin(file,nullptr,1,0,1,0));
-    assert(files::find(file));
+    assert(files::begin(file,nullptr,1,0,share,0));
+    assert(bool(files::find(file))==!(share&2));
     files::detach(file);
     CloseHandle(handle);
 }
@@ -275,7 +275,12 @@ static void saveSwitch(const wchar_t* a,const wchar_t* b){
     ++io.epoch;
     assert(mesh::sdk_mesh_reload(&io,false));
     assert(mesh::sdk_mesh_bound(&io,true,88));
+    bindSave(b,3);
+    assert(first!=mesh::binding() && !mesh::sdk_mesh_reload(&io,true));
+    auto unbound=mesh::binding();
     bindSave(b);
+    assert(unbound!=mesh::binding());
+    puts("PASS P0 native-only save read retires previous geometry binding");
     assert(first!=mesh::binding());
     assert(!mesh::sdk_mesh_reload(&io,true) && !mesh::sdk_mesh_bound(&io,true,88));
     io.epoch=mesh::binding()+1;
@@ -289,7 +294,12 @@ static void saveSwitch(const wchar_t* a,const wchar_t* b){
 // Inspect the detached plan as data. A matching total alone cannot tell
 // whether the intended dispatch targets were selected.
 static void verifyP0Entries(Byte* base,bool enabled){
-    auto entry=[&](unsigned rva,auto handler,bool selected=true){
+    auto entry=[&](unsigned rva,unsigned source,auto handler,bool selected=true){
+        // Check the incoming EA call or vtable slot before the adapter jump.
+        // The detached fixture uses the preferred image base for table slots.
+        if(source<9363456){
+            assert(base[source]==0xe8 && target(base+source)==base+rva);
+        }else assert(word(base+source)==0x400000+rva);
         unsigned matches=0;
         for(const auto& p:patches)if(p.site==base+rva){
             assert(p.after.size()>=5 && p.after[0]==0xe9);
@@ -298,56 +308,56 @@ static void verifyP0Entries(Byte* base,bool enabled){
         }
         assert(matches==unsigned(enabled && selected));
     };
-    entry(0x1e9b90,sim16::beginFrame);
-    entry(0x1e54d0,sim16::update);
-    entry(0x1621e0,city14::enqueue);
-    entry(0x162110,city12::pop);
-    entry(0x162150,city12::remove);
-    entry(0x162190,city12::change);
-    entry(0x20a2a0,city12::neighbors);
-    entry(0x49ffb0,city12::road_edit::resize);
-    entry(0x43b630,pools32::regular);
-    entry(0x3203a0,pools32::all);
-    entry(0x49ee20,routes18::choice);
-    entry(0x49ee80,routes18::fill);
-    entry(0x49eea0,routes18::construct);
-    entry(0x49f300,routes18::pairUpdate);
-    entry(0x49f410,routes18::demandUpdate);
-    entry(0x49f480,routes18::frontier);
-    entry(0x49f5e0,routes18::junctionUpdate);
-    entry(0x49eed0,routes18::filter);
-    entry(0x49f020,routes18::relax);
-    entry(0x3240a0,city12::road_edit::refresh);
-    entry(0x36fcd0,city14::findAgent);
-    entry(0x43b6b0,city14::share);
-    entry(0x320a60,vehicles30::nextLane,vehicles30::enabled());
-    entry(0x334b80,vehicles30::prepass,vehicles30::enabled());
-    entry(0x4076d0,mesh::road);
-    entry(0x409bb0,mesh::junction);
-    entry(0x5bf60,retail::graphics);
-    entry(0x16cd0,retail::complete);
-    entry(0xfb0f0,textures::drain);
-    entry(0xfa260,textures::hasPending);
-    entry(0xfa7a0,textures::cancelAll);
-    entry(0xfa730,textures::destroy);
-    entry(0xfbf80,textures::force);
-    entry(0x4e9260,files::begin);
-    entry(0x4e93a0,files::end);
-    entry(0x4e9630,files::consume);
-    entry(0x4e9510,files::position);
-    entry(0x4e95a0,files::reposition);
-    entry(0x103910,retail::begin);
-    entry(0x103a10,retail::read);
-    entry(0x103ac0,retail::finish);
-    entry(0x4b8720,retail::sample);
-    entry(0x11e550,retail::inside);
-    entry(0x11f1d0,retail::clip);
+    entry(0x1e9b90,0x9208d8,sim16::beginFrame);
+    entry(0x1e54d0,0x1e9c7c,sim16::update);
+    entry(0x1621e0,0x49f2ec,city14::enqueue);
+    entry(0x162110,0x49f4b7,city12::pop);
+    entry(0x162150,0x49f2cd,city12::remove);
+    entry(0x162190,0x49f2ba,city12::change);
+    entry(0x20a2a0,0x49f0d5,city12::neighbors);
+    entry(0x49ffb0,0x926b5c,city12::road_edit::resize);
+    entry(0x43b630,0x43e654,pools32::regular);
+    entry(0x3203a0,0x926b98,pools32::all);
+    entry(0x49ee20,0x926b54,routes18::choice);
+    entry(0x49ee80,0x49f85e,routes18::fill);
+    entry(0x49eea0,0x49f877,routes18::construct);
+    entry(0x49f300,0x926b50,routes18::pairUpdate);
+    entry(0x49f410,0x32429a,routes18::demandUpdate);
+    entry(0x49f480,0x926b44,routes18::frontier);
+    entry(0x49f5e0,0x926b48,routes18::junctionUpdate);
+    entry(0x49eed0,0x926b58,routes18::filter);
+    entry(0x49f020,0x49f325,routes18::relax);
+    entry(0x3240a0,0x926c2c,city12::road_edit::refresh);
+    entry(0x36fcd0,0x324329,city14::findAgent);
+    entry(0x43b6b0,0x324243,city14::share);
+    entry(0x320a60,0x32e570,vehicles30::nextLane,vehicles30::enabled());
+    entry(0x334b80,0x33604c,vehicles30::prepass,vehicles30::enabled());
+    entry(0x4076d0,0x92a8bc,mesh::road);
+    entry(0x409bb0,0x92a8ec,mesh::junction);
+    entry(0x5bf60,0x8fdae4,retail::graphics);
+    entry(0x16cd0,0x8f9800,retail::complete);
+    entry(0xfb0f0,0xfb52e,textures::drain);
+    entry(0xfa260,0x9058e8,textures::hasPending);
+    entry(0xfa7a0,0xfab21,textures::cancelAll);
+    entry(0xfa730,0xfa92e,textures::destroy);
+    entry(0xfbf80,0xfc3db,textures::force);
+    entry(0x4e9260,0x92f464,files::begin);
+    entry(0x4e93a0,0x92f430,files::end);
+    entry(0x4e9630,0x92f448,files::consume);
+    entry(0x4e9510,0x92f43c,files::position);
+    entry(0x4e95a0,0x92f440,files::reposition);
+    entry(0x103910,0x905c44,retail::begin);
+    entry(0x103a10,0x905c30,retail::read);
+    entry(0x103ac0,0x905c18,retail::finish);
+    entry(0x4b8720,0x4b95fc,retail::sample);
+    entry(0x11e550,0x11f217,retail::inside);
+    entry(0x11f1d0,0x11f3c5,retail::clip);
     if(enabled){
         assert(unsigned(sim16::totals)==unsigned(base+0x1de850));
         assert(unsigned(sim16::setClock)==unsigned(base+0x1d0110));
         assert(retail::frameReturn==base+0x1b695);
     }
-    puts("PASS SDK32 P0 EA dispatch destinations and fallback selection");
+    puts("PASS P0 44 EA callers or table slots, adapter destinations and fallback selection");
 }
 int wmain(int argc,wchar_t** argv){
     if(argc==4 && !wcscmp(argv[1],L"--save-switch")){
