@@ -7,33 +7,59 @@ using Shadow=void(__thiscall*)(Byte*,Byte*,unsigned,unsigned,unsigned,unsigned);
 static Shadow shadowStock;
 static void (__cdecl *publish)(unsigned,Byte*,unsigned);
 static Byte* shadowMatrix;
+// 79EEDF gets the viewport from the input viewer. 79F3EF converts
+// argument five (cascade section) to a float and publishes it at +90.
+static bool shadowLayout(const Byte* base){
+    auto digest=[&](unsigned start,unsigned length){
+        unsigned hash=2166136261u;
+        for(unsigned i=0;i<length;++i)hash=(hash^base[start+i])*16777619u;
+        return hash;
+    };
+    return digest(0x39eb40,0x901)==0x2b0b7775 && digest(0x380e0,0x3c)==0xb74d78fc &&
+           digest(0x37d80,10)==0xbbf31a8f && digest(0x392b0,0x1bb)==0xf15a28ed;
+}
 struct ShadowKey {
-    unsigned renderer,view,epoch,params[4];
-    Byte camera[64],settings[28],direction[12],matrix[64],projection[64],published[16];
+    unsigned renderer,view,epoch,params[4],viewport;
+    Byte camera[64],settings[28],direction[12],matrix[64],projection[64],published[20];
+    Byte inverse[64],clipRect[20],frustum[44];
 };
 static void __fastcall shadow(Byte* obj,void*,Byte* view,unsigned a,unsigned b,unsigned c,unsigned d){
-    // Keep one current view per renderer. Never restore a matrix or a
-    // constant from another owner. The engine owns all output storage.
     struct Slot { ShadowKey saved; unsigned left; };
-    static thread_local Slot slots[4];
+    struct Owner { unsigned renderer; Slot sections[4]; };
+    static thread_local Owner owners[4];
     static thread_local unsigned next;
     auto camera=reinterpret_cast<Byte*>(word(obj+0x4c));
-    if(!view || !camera || !inSdkCity()){
-        for(auto& slot:slots)slot.left=0;
+    auto viewport=view && camera && d<4 && inSdkCity()
+        ?reinterpret_cast<Byte*>(word(view+0x2a4)):nullptr;
+    unsigned width=viewport?word(viewport+0x80)&65535:0;
+    unsigned height=viewport?word(viewport+0x84)&65535:0;
+    if(!width || !height){
+        for(auto& item:owners)for(auto& slot:item.sections)slot.left=0;
         return shadowStock(obj,view,a,b,c,d);
     }
-    Slot* entry=nullptr;
-    for(auto& slot:slots)if(slot.saved.renderer==unsigned(obj)){entry=&slot;break;}
-    if(!entry)entry=&slots[next++%4];
-    auto& saved=entry->saved;
-    auto& left=entry->left;
-    ShadowKey key={unsigned(obj),unsigned(view),epoch(),{a,b,c,d},{},{},{},{},{},{}};
+    Owner* group=nullptr;
+    for(auto& item:owners)if(item.renderer==unsigned(obj)){group=&item;break;}
+    if(!group){
+        group=&owners[next++%4];
+        group->renderer=unsigned(obj);
+        for(auto& slot:group->sections)slot.left=0;
+    }
+    auto& entry=group->sections[d];
+    auto& saved=entry.saved;
+    auto& left=entry.left;
+    ShadowKey key={unsigned(obj),unsigned(view),epoch(),{a,b,c,d},unsigned(viewport)};
     memcpy(key.camera,view,64);
-    memcpy(key.settings,obj+0x44,28);
+    memcpy(key.inverse,view+0x100,64);
+    memcpy(key.clipRect,viewport+0x74,20);
     memcpy(key.direction,obj+0x19c,12);
-    memcpy(key.matrix,shadowMatrix,64);
-    memcpy(key.projection,camera+0xc0,64);
-    memcpy(key.published,obj+0x80,16);
+    auto outputs=[&](){
+        memcpy(key.settings,obj+0x44,28);
+        memcpy(key.matrix,shadowMatrix,64);
+        memcpy(key.projection,camera+0xc0,64);
+        memcpy(key.published,obj+0x80,20);
+        memcpy(key.frustum,obj+0x124,44);
+    };
+    outputs();
     if(left && !memcmp(&key,&saved,sizeof(key))){
         --left;
         publish(0x223,obj+0x80,1);
@@ -43,15 +69,14 @@ static void __fastcall shadow(Byte* obj,void*,Byte* view,unsigned a,unsigned b,u
     left=0;
     shadowStock(obj,view,a,b,c,d);
     if(unsigned(camera)!=word(obj+0x4c))return;
-    memcpy(key.settings,obj+0x44,28);
-    memcpy(key.matrix,shadowMatrix,64);
-    memcpy(key.projection,camera+0xc0,64);
-    memcpy(key.published,obj+0x80,16);
+    // A non-first section consumes the previous frustum and near corner.
+    // Never treat its new output as if it were the preceding input.
+    if(!(a&255) && (memcmp(key.frustum,obj+0x124,16) ||
+                   memcmp(key.frustum+32,obj+0x144,12)))return;
+    outputs();
     saved=key;
-    // Shorten only the initial interval to spread otherwise coincident
-    // refreshes. No projection change ever waits for a cadence deadline.
-    const unsigned period=sdk_shadow_period(d);
-    const unsigned offset=first?unsigned(entry-slots):0;
+    const unsigned period=sdk_shadow_period((std::max)(width,height));
+    const unsigned offset=first?(unsigned(group-owners)+d)%4:0;
     left=period>offset?period-offset-1:0;
 }
 

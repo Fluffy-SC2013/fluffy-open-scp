@@ -14,7 +14,7 @@ static void staggeredShadows(Byte* first,Byte* view,Byte* camera){
     for(unsigned frame=0;frame<12;frame++){
         for(unsigned i=0;i<2;i++){
             unsigned before=shadows;
-            shadow(i?second:first,nullptr,view,0,0,0,1024);
+            shadow(i?second:first,nullptr,view,0,0,0,0);
             updates[i]+=shadows-before;
         }
     }
@@ -22,12 +22,43 @@ static void staggeredShadows(Byte* first,Byte* view,Byte* camera){
     const unsigned before=shadows;
     for(auto ptr:{view+48,view+4,camera+0xc0,first+0x19c,first+0x80}){
         ++*ptr;
-        shadow(first,nullptr,view,0,0,0,1024);
+        shadow(first,nullptr,view,0,0,0,0);
     }
     assert(shadows==before+5);
     InterlockedIncrement(&meshEpoch);
-    shadow(first,nullptr,view,0,0,0,1024);
+    shadow(first,nullptr,view,0,0,0,0);
     assert(shadows==before+6);
+}
+static void shadowSections(Byte* object,Byte* view,Byte* viewport,Byte* matrix){
+    // Four section numbers on a single renderer. Emulate a caller
+    // rebinding the corresponding output before visiting each section.
+    for(unsigned width:{1024u,2048u,4096u}){
+        sim16::put(viewport+0x80,width);
+        InterlockedIncrement(&meshEpoch);
+        unsigned updates[4]={};
+        const unsigned period=width==1024?6:width==2048?8:12;
+        for(unsigned frame=0;frame<2*period;++frame){
+            for(unsigned section=0;section<4;++section){
+                sim16::put(object+0x90,float(section));
+                unsigned before=shadows;
+                shadow(object,nullptr,view,section==0,section==3,0,section);
+                updates[section]+=shadows-before;
+            }
+        }
+        assert(updates[0]==2 && updates[1]==3 && updates[2]==3 && updates[3]==3);
+    }
+    const unsigned prior=shadows;
+    for(auto ptr:{object+0x90,view+0x138,viewport+0x74,viewport+0x84,
+                  object+0x124,object+0x144,matrix+16}){
+        ++*ptr;
+        shadow(object,nullptr,view,0,1,0,3);
+    }
+    assert(shadows==prior+7);
+    shadow(object,nullptr,view,0,1,0,4);
+    sim16::put(viewport+0x84,0u);
+    shadow(object,nullptr,view,0,1,0,3);
+    assert(shadows==prior+9);
+    puts("PASS 4 shadow sections x 3 viewport sizes, output, zoom, sun, frustum and invalid viewport fallback");
 }
 static void particleDirections(){
     constexpr unsigned n=4096;
@@ -236,22 +267,26 @@ static void check(){
     roads[0].links[0]=0;
     assert(adjacent(roads.data(),16,0,out,true)==1);
     puts("PASS SDK15 interrupted capture, 128 stripes and small-city edit");
-    Byte object[512]={},camera[512]={},view[64]={},matrix[64]={};
+    Byte object[512]={},camera[512]={},view[0x2a8]={},matrix[64]={},viewport[0x88]={};
+    auto raster=viewport;
+    memcpy(view+0x2a4,&raster,4);
+    sim16::put(viewport+0x80,1024u);sim16::put(viewport+0x84,1024u);
     auto ptr=camera;
     memcpy(object+0x4c,&ptr,4);
     shadowMatrix=matrix;publish=send;
     loadtest::mock(shadowStock,update);
-    for(int i=0;i<7;i++)shadow(object,nullptr,view,0,0,0,1024);
+    for(int i=0;i<7;i++)shadow(object,nullptr,view,0,0,0,0);
     assert(shadows==2 && publications==5);
     InterlockedExchange(&active,0);
     view[0]++;
-    shadow(object,nullptr,view,0,0,0,1024);
+    shadow(object,nullptr,view,0,0,0,0);
     object[0x19c]++;
-    shadow(object,nullptr,view,0,0,0,1024);
+    shadow(object,nullptr,view,0,0,0,0);
     assert(shadows==4);
-    shadow(object,nullptr,view,0,0,0,1024);
+    shadow(object,nullptr,view,0,0,0,0);
     assert(shadows==4 && publications==6);
     staggeredShadows(object,view,camera);
+    shadowSections(object,view,viewport,matrix);
     particleDirections();
     multiQuads();
     float coords[]={1,2,3,4,5,6},axis[]={1,0,0,1,0,0},size[]={4,5},threshold[16]={};

@@ -485,6 +485,10 @@ int wmain(int argc,wchar_t** argv){
         if(ea)verifyP0Entries(data,!mismatch);
         if(ea)poseTest::verify(data,!mismatch);
         if(ea && !mismatch){
+            assert(city12::shadowLayout(data));
+            for(unsigned at:{0x39f41du,0x380e0u,0x37d80u,0x392b0u}){
+                data[at]^=1;assert(!city12::shadowLayout(data));data[at]^=1;
+            }
             assert(sim17::ruleClockCompatible && city12::road_edit::transport);
             for(unsigned at:{0x43b688u,0x320461u}){
                 data[at]^=1;
