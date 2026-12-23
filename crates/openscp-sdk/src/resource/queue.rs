@@ -31,7 +31,7 @@ pub enum LoadError<E> {
 
 /// Ordered, byte-bounded publication. Duplicate TGIs remain distinct by ordinal.
 /// Stored payloads borrow the source, compressed payloads own one RefPack result.
-/// Drop the queue on revision changes. No decoded data survives across mounts.
+/// Drop the queue on revision changes. Only an explicit cache can reuse exact stored bytes.
 pub struct ResourceQueue<'a, F> {
     source: &'a dyn PackageSource,
     publish: F,
@@ -42,6 +42,7 @@ pub struct ResourceQueue<'a, F> {
     limit: usize,
     slots: usize,
     stopped: bool,
+    cache: Option<&'a mut super::DecodedCache>,
 }
 
 impl<'a, F> ResourceQueue<'a, F> {
@@ -56,7 +57,13 @@ impl<'a, F> ResourceQueue<'a, F> {
             limit,
             slots: 16,
             stopped: false,
+            cache: None,
         }
+    }
+
+    pub fn with_cache(mut self, cache: &'a mut super::DecodedCache) -> Self {
+        self.cache = Some(cache);
+        self
     }
 
     pub fn with_slots(mut self, slots: usize) -> Self {
@@ -114,7 +121,11 @@ impl<E, F: FnMut(usize, &IndexEntry, &[u8]) -> Result<(), E>> LoadQueue for Reso
             let decode = |source| LoadError::Decode { index, source };
             let raw = self.source.stored(entry).map_err(decode)?;
             let data = if entry.compressed {
-                Cow::Owned(package::refpack_decompress(raw, size).map_err(decode)?)
+                let decoded = match self.cache.as_deref_mut() {
+                    Some(cache) => cache.decode(raw, size),
+                    None => package::refpack_decompress(raw, size),
+                };
+                Cow::Owned(decoded.map_err(decode)?)
             } else {
                 Cow::Borrowed(raw)
             };

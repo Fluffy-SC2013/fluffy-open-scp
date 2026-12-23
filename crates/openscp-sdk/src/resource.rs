@@ -23,6 +23,12 @@ pub use composition::{
 mod queue;
 #[cfg(feature = "launch")]
 pub use queue::{LoadError, ResourceQueue};
+#[cfg(feature = "launch")]
+mod reuse;
+#[cfg(feature = "launch")]
+pub use reuse::DecodedCache;
+#[cfg(feature = "save")]
+pub mod city_preview;
 pub mod clip;
 mod source;
 pub use source::PackageSource;
