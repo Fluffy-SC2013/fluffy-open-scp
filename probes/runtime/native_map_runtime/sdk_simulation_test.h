@@ -66,6 +66,24 @@ static void __fastcall transport(Byte* g,void*,float dt,float real){
 }
 static void check(){
     ownerID=GetCurrentThreadId();
+    {
+        sim17::Solve work{};
+        work.size=257;work.generation=unsigned(sim17::generation);
+        std::vector<unsigned> expected(work.size);
+        for(unsigned i=0;i<800000;++i){
+            unsigned amount=i*271828183u;
+            work.input.rows.push_back({i%257,amount});
+            expected[i%257]+=amount;
+        }
+        for(unsigned lanes:{1u,2u,4u}){
+            assert(sim17::lane::reduceCity(work,lanes) && work.sum==expected);
+        }
+        work.input.rows.back().id=257;
+        assert(!sim17::lane::reduceCity(work,4));
+        work.generation--;
+        assert(!sim17::lane::reduceCity(work,4));
+        puts("PASS SDK25 800000 contributions, 1/2/4 lanes, wrapping, stale and invalid shard");
+    }
     loadtest::mock(drain,pending);loadtest::mock(setClock,clockStep);
     loadtest::mock(totals,fallback);loadtest::mock(periods,period);logTicks=record;
     for(auto& fn:rules)loadtest::mock(fn,apply);
@@ -130,6 +148,15 @@ static void check(){
     waitIdle();
     auto divided=sim17::take(73);
     assert(divided && divided->commit(game) && result[1]==17*16382u);
+    auto storage=divided->input.rows.data();
+    assert(sim17::recycle(divided,73,1));
+    waitIdle();
+    item[1]=19;
+    divided=sim17::take(73);
+    assert(divided && divided->input.rows.data()==storage && divided->commit(game));
+    assert(result[1]==19*16382u);
+    item[1]=17;
+    puts("PASS SDK25 cross-frame snapshot transfer with live transaction correction");
     sim17::submit(game,1,8192);
     sim17::reset();
     assert(!sim17::partial);
@@ -169,6 +196,7 @@ static void check(){
     setRange(units.data()+127*896,0x210,many.data(),256*12);
     for(unsigned i=128;i<256;i++)units[896*i+101]=1;
     assert(banded && banded->commit(game));
+    assert(!banded->reusable && !sim17::recycle(banded,138,1));
     assert(result[0]==99+512 && result[1]==(16382u-129)*item[1]);
     assert(fallbacks==2 && ends==138 && logs==138);
     loadtest::mock(gameUpdate,transport);

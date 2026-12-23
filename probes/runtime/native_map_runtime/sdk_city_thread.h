@@ -31,7 +31,11 @@ static void serviceClock(){
     }
     ReleaseSRWLockExclusive(&lock);
 }
+#include "sdk_reduction.h"
 static void loop(){
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    const unsigned limit=workerLimit();
     for(;;){
         std::unique_ptr<Solve> job;
         AcquireSRWLockExclusive(&lock);
@@ -45,14 +49,9 @@ static void loop(){
         bool valid=job->generation==unsigned(generation);
         try{
             valid=valid && job->plan.build(job->plan.base,job->predicted);
-            if(valid)job->sum.assign(job->size,0);
-            unsigned n=unsigned(job->input.rows.size());
-            for(unsigned i=0;valid && i<n;i+=16384){
-                serviceClock();
-                valid=job->generation==unsigned(generation) &&
-                    sdk_frame_reconcile(job->sum.data(),job->size,nullptr,0,
-                                        job->input.rows.data()+i,(std::min)(16384u,n-i));
-            }
+            unsigned lanes=sdk_city_workers(unsigned(job->input.rows.size()),job->size,
+                                            info.dwNumberOfProcessors,limit);
+            if(valid)valid=reduceCity(*job,lanes);
         }catch(const std::bad_alloc&){valid=false;}
         AcquireSRWLockExclusive(&lock);
         if(!exiting && valid && job->generation==unsigned(generation))ready.swap(job);

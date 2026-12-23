@@ -156,13 +156,15 @@ static void advance(Byte* g,float dt){
     auto result=pending>=1.f?sim17::take(word(g+0x17a0)):nullptr;
     if((!prepared && !result) || !dispatch(g,dt,result.get(),prepared?&program:nullptr))
         original(g,dt);
-    result.reset();
     if(version!=unsigned(sim17::generation))return;
     float upcoming=number(g+0x1798)*dt+number(g+0x179c);
     if(upcoming>=0.f && upcoming<65.f){
         // Spread input capture over fractional frames. Accelerated time
         // gets a complete snapshot when the next frame is due to tick.
-        sim17::submit(g,(std::max)(1u,unsigned(upcoming)),upcoming<1.f?8192u:1048576u);
+        unsigned predicted=(std::max)(1u,unsigned(upcoming));
+        if(sim17::recycle(result,word(g+0x17a0),predicted))return;
+        result.reset();
+        sim17::submit(g,predicted,upcoming<1.f?8192u:1048576u);
     }
 }
 static void __fastcall update(Byte* g,void*,float dt){

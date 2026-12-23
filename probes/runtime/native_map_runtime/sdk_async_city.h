@@ -52,17 +52,23 @@ struct Input {
 // No second full frame allocation. Feed changed blocks into private totals
 // and publish only after checking the last unit and transaction.
 struct Correction {
-    const Input& old;
+    Input& old;
     std::vector<unsigned>& sum;
     Bin block[256];
     unsigned pos=0,used=0,band=0,prior=0;
+    bool reusable=true;
     bool flush(bool final,bool boundaryReached=false){
         unsigned end=final || band>=old.cuts.size()?unsigned(old.rows.size()):old.cuts[band];
         unsigned count=(final || boundaryReached)?end-prior:(std::min)(used,end-prior);
         if(count!=used || (count && memcmp(old.rows.data()+prior,block,count*sizeof(Bin)))){
             if(!sdk_frame_reconcile(sum.data(),unsigned(sum.size()),count?old.rows.data()+prior:nullptr,
                                     count,block,used))return false;
+            if(count==used && reusable && used)
+                memcpy(old.rows.data()+prior,block,used*sizeof(Bin));
         }
+        // Carry the verified input forward only when band offsets still
+        // agree. The next tick corrects mutations from rules and transport.
+        if(count!=used)reusable=false;
         pos+=used;prior+=count;used=0;
         return true;
     }
@@ -95,12 +101,15 @@ struct Solve {
     Input input;
     Plan plan;
     std::vector<unsigned> sum;
+    bool reusable=false;
     bool commit(Byte* game){
+        reusable=false;
         View live;
         if(!live.init(game) || size!=live.size)return false;
         Correction correction{input,sum,{}};
         if(!visit(live,correction,0,(live.units.end-live.units.start)/896,true) ||
             !correction.flush(true))return false;
+        reusable=correction.reusable && correction.band==input.cuts.size();
         memcpy(reinterpret_cast<void*>(live.output.start),sum.data(),size*4);
         return true;
     }
@@ -124,6 +133,21 @@ static std::unique_ptr<Solve> take(unsigned tick){
     }
     if(result && (result->generation!=unsigned(generation) || result->plan.base!=tick))result.reset();
     return result;
+}
+// Transfer a validated numeric snapshot once, without a second scan of
+// the city's 896-byte units. No rule/transaction callback leaves the owner.
+static bool recycle(std::unique_ptr<Solve>& job,unsigned tick,unsigned predicted){
+    if(!job || !job->reusable || !TryAcquireSRWLockExclusive(&lock))return false;
+    bool ok=!running && !ready && !partial && job->generation==unsigned(generation);
+    if(ok)InterlockedExchange(&running,1);
+    ReleaseSRWLockExclusive(&lock);
+    if(!ok)return false;
+    job->reusable=false;
+    job->plan.base=tick;
+    job->predicted=predicted;
+    if(lane::enqueue(job))return true;
+    InterlockedExchange(&running,0);
+    return false;
 }
 static void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
     if(running || !TryAcquireSRWLockExclusive(&lock))return;
