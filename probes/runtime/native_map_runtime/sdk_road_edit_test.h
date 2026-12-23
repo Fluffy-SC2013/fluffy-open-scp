@@ -20,10 +20,11 @@ static void __fastcall moveBuffers(Byte* route,void*,unsigned count){
     }
 }
 static unsigned* removeDuringQuery;
+static unsigned replacementStamp=1;
 static unsigned service[4]={0,0,0,11},sequence;
 static Byte* __fastcall getCapacity(Byte*,void*,unsigned key){
     assert(key==7);
-    if(removeDuringQuery)*removeDuringQuery=1;
+    if(removeDuringQuery)*removeDuringQuery=replacementStamp;
     return reinterpret_cast<Byte*>(service);
 }
 static void __fastcall submitFlow(Byte*,void*,unsigned id,unsigned dir,int delta){
@@ -58,7 +59,11 @@ static void checkFlow(){
     assert(distribute(transportOwner,route,0,submitFlow) && sequence==2);
     removeDuringQuery=&stamp;
     assert(distribute(transportOwner,route,0,submitFlow) && sequence==2 && stamp==1);
+    stamp=0;replacementStamp=2;
+    assert(distribute(transportOwner,route,0,submitFlow) && sequence==2 && stamp==2);
+    stamp=1;replacementStamp=1;
     removeDuringQuery=nullptr;
+    puts("PASS SDK32 same-ID road replacement cancels both stale demand directions");
     assert(distribute(transportOwner,route,0,submitFlow) && sequence==2);
     for(unsigned n=1;n<=3;++n)for(int capacity=0;capacity<400;++capacity){
         unsigned sum=0;

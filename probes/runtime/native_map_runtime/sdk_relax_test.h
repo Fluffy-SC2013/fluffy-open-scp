@@ -137,6 +137,12 @@ static void check(){
         published=nullptr;
         setRange(graph,0x7c,roads,sizeof(roads));
         setRange(graph,0x130,heads,4);
+        batch.gather(route,pending,2);
+        assert(batch.used==2 && batch.read(roads,4,0,ids)==4 && ids[3]==7);
+        roads[0].links[0]=0;
+        assert(!batch.read(roads,4,0,ids));
+        roads[0].links[0]=3;
+        puts("PASS SDK32 small and cold frontier before snapshot publication");
         puts("PASS SDK30 multi-junction frontier budget, local edit and epoch cancellation");
     }
     frontier(route,nullptr,1);

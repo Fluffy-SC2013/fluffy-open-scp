@@ -33,6 +33,10 @@ static bool distribute(Byte* transportOwner,Byte* route,unsigned id,SubmitDemand
     auto live=range(graph,0x6c);
     if(!live.validFor(4))return false;
     if(!live.has(id,4) || (reinterpret_cast<unsigned*>(live.start)[id]&1))return true;
+    // A callback can remove and recreate the same road before returning.
+    // Keep the full live stamp, not just the low deletion bit.
+    const unsigned roadStamp=reinterpret_cast<unsigned*>(live.start)[id];
+    const auto version=epoch();
     auto segments=range(graph,0x7c);
     if(!segments.has(id,28))return false;
     auto type=reinterpret_cast<Road*>(segments.start)[id].index;
@@ -47,10 +51,10 @@ static bool distribute(Byte* transportOwner,Byte* route,unsigned id,SubmitDemand
     auto agents=reinterpret_cast<city14::Table*>(transportOwner+0x64);
     if(!agents->slots || !agents->count || !word(transportOwner+0x44))return false;
     auto current=[&](){
-        if(!inSdkCity() || word(transportOwner+0xa4)!=unsigned(graph) ||
+        if(!inSdkCity() || version!=epoch() || word(transportOwner+0xa4)!=unsigned(graph) ||
            word(route+4)!=unsigned(graph))return false;
         auto stamps=range(graph,0x6c);
-        return stamps.has(id,4) && !(reinterpret_cast<unsigned*>(stamps.start)[id]&1);
+        return stamps.has(id,4) && reinterpret_cast<unsigned*>(stamps.start)[id]==roadStamp;
     };
     // Do not replay callbacks or the first direction on a mid-cycle edit.
     for(unsigned dir=0;dir<2;++dir){

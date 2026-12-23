@@ -321,6 +321,39 @@ static void check(){
     put(game+0x17a0,stale->clock.base);
     put(game+0x1904,stale->clock.base);
     assert(dispatch(game,0.25f,stale.get()) && clockFallback==missed+2);
+    // Neither an invalid totals layout nor a malformed resource cancels the clock.
+    for(unsigned bad=0;bad<2;bad++){
+        if(!bad)setRange(game,0x464,result,4);
+        else global[0]=3;
+        auto nativeBefore=fallbacks,clockBefore=clockFallback;
+        sim17::submit(game,1);
+        waitIdle();
+        auto independent=takeClock();
+        assert(!independent->size && independent->input.rows.empty());
+        global[0]=0;setRange(game,0x464,result,sizeof(result));
+        assert(dispatch(game,0.25f,independent.get()));
+        assert(fallbacks==nativeBefore+1 && clockFallback==clockBefore && !independent->reusable);
+    }
+    {
+        std::vector<unsigned> globals(800000*3,0);
+        unsigned expected[3]={};
+        for(unsigned k=0;k<800000;++k){
+            globals[k*3]=k%3;
+            globals[k*3+1]=k*137u;
+            expected[k%3]+=k*137u;
+        }
+        setRange(game,0x478,globals.data(),unsigned(globals.size()*4));
+        setRange(game,0x554,units.data(),0);
+        setRange(game,0x165c,stamps,0);
+        sim17::submit(game,1);
+        waitIdle();
+        auto queuedJob=takeClock();
+        assert(queuedJob->input.rows.size()==800000 && queuedJob->sum.size()==3);
+        globals[4]+=11;expected[1]+=11;
+        assert(queuedJob->commit(game) && !memcmp(result,expected,sizeof(result)));
+        setRange(game,0x478,global,sizeof(global));
+    }
+    puts("PASS SDK32 independent rule clock, native totals fallback, queued 800000-row correction");
     puts("PASS SDK30 rule phases 128 ticks, changed coefficients, alias, prediction and reload");
     sim17::stop();
     InterlockedExchangePointer(&sdkTerrain,nullptr);

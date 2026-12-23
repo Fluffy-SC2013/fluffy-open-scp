@@ -166,6 +166,17 @@ static void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
     ReleaseSRWLockExclusive(&lock);
     if(!start)return;
     try{
+        // Independent period work remains valid when totals need the engine.
+        auto clockOnly=[&](){
+            if(!ruleClockCompatible || version!=unsigned(generation))return false;
+            job=std::make_unique<Solve>();
+            job->generation=version;
+            job->size=0; // never commit totals, even if the layout recovers
+            job->plan.base=base;
+            job->predicted=predicted;
+            job->clock.capture(g);
+            return job->clock.n && lane::enqueue(job);
+        };
         View view;
         if(view.init(g)){
             unsigned count=(view.units.end-view.units.start)/896;
@@ -178,6 +189,7 @@ static void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
             job->predicted=predicted;
             unsigned end=(std::min)(count,job->copied+budget);
             if(!visit(view,job->input,job->copied,end,end==count)){
+                if(clockOnly())return;
                 InterlockedExchange(&running,0);
                 return;
             }
@@ -191,7 +203,7 @@ static void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
             }
             job->clock.capture(g);
             if(lane::enqueue(job))return;
-        }
+        }else if(clockOnly())return;
     }catch(const std::bad_alloc&){}
     InterlockedExchange(&running,0);
 }

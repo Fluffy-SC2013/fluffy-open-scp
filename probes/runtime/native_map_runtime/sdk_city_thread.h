@@ -50,9 +50,11 @@ static void loop(){
         try{
             valid=valid && job->plan.build(job->plan.base,job->predicted);
             if(valid)job->clock.prepare(job->plan.base,job->predicted);
-            unsigned lanes=sdk_city_workers(unsigned(job->input.rows.size()),job->size,
-                                            info.dwNumberOfProcessors,limit);
-            if(valid)valid=reduceCity(*job,lanes);
+            if(valid && job->size){
+                unsigned lanes=sdk_city_workers(unsigned(job->input.rows.size()),job->size,
+                                                info.dwNumberOfProcessors,limit);
+                valid=reduceCity(*job,lanes);
+            }else if(!job->clock.count)valid=false;
         }catch(const std::bad_alloc&){valid=false;}
         AcquireSRWLockExclusive(&lock);
         if(!exiting && valid && job->generation==unsigned(generation))ready.swap(job);

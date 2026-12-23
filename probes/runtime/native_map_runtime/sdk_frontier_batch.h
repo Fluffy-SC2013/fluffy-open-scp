@@ -10,7 +10,7 @@ struct FrontierBatch {
         Network net(route);
         if(!net.load(0,0) || !net.side[1].validFor(16))return;
         roads=net.count();
-        if(roads<512 || roads>262144)return;
+        if(!roads || roads>262144)return;
         version=epoch();
         const unsigned n=(std::min)(unsigned(heap.end-heap.begin),(std::min)(8u,unsigned(remaining)));
         for(unsigned k=0;k<n;++k){
@@ -25,12 +25,32 @@ struct FrontierBatch {
                 break;
             }
         }
-        if(!used || !TryAcquireSRWLockShared(&graphLock)){used=0;return;}
-        if(published && published->epoch==version && published->roads==roads){
-            for(unsigned k=0;k<used;++k)
-                prepared[k].ring=published->rings[prepared[k].first];
-        }else used=0;
-        ReleaseSRWLockShared(&graphLock);
+        if(!used)return;
+        if(roads>=512 && TryAcquireSRWLockShared(&graphLock)){
+            const bool found=published && published->epoch==version && published->roads==roads;
+            if(found){
+                for(unsigned k=0;k<used;++k)
+                    prepared[k].ring=published->rings[prepared[k].first];
+            }
+            ReleaseSRWLockShared(&graphLock);
+            if(found)return;
+        }
+        // Cold loads and small networks have no published graph. Gather
+        // one hop for each independent frontier entry before the next hop.
+        // Dynamic costs, ordering and the pop budget remain owner-only.
+        for(unsigned k=0;k<used;k++)
+            prepared[k].ring={{prepared[k].first,UINT_MAX,UINT_MAX,UINT_MAX}};
+        const Road* live=net.roads();
+        for(unsigned hop=1;hop<4;hop++){
+            for(unsigned k=0;k<used;k++){
+                auto& entry=prepared[k];
+                unsigned previous=entry.ring.edge[hop-1];
+                if(previous==UINT_MAX)continue;
+                unsigned next=live[previous/2].links[previous&1];
+                if(next/2<roads && next/2!=entry.first/2)entry.ring.edge[hop]=next;
+            }
+        }
+        if(roads>=512)schedule(live,roads,version);
     }
     unsigned read(const Road* live,unsigned size,unsigned first,unsigned* out)const{
         if(!used || size!=roads || version!=epoch())return 0;
