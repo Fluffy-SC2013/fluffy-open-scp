@@ -62,6 +62,18 @@ static void streams(){
     }
     assert(files::reposition(file,nullptr,-3,2));
     assert(files::consume(file,nullptr,out,32)==3 && files::consume(file,nullptr,out,1)==0);
+    // A large direct read has no active window. Returning to the last
+    // index page should only restore its physical cursor, never reread it.
+    assert(files::reposition(file,nullptr,0,0));
+    assert(files::consume(file,nullptr,out,4)==4);
+    assert(files::reposition(file,nullptr,262145,0));
+    Bytes payload(262144);
+    assert(files::consume(file,nullptr,payload.data(),262144)==7855);
+    assert(files::reposition(file,nullptr,-2,1) && physical==269998);
+    const unsigned directReads=reads;
+    assert(files::reposition(file,nullptr,128,0));
+    assert(files::consume(file,nullptr,out,4)==4 && out[0]==128 && reads==directReads);
+    assert(files::position(file,nullptr,0)==132 && physical==262144);
     files::detach(file);
     assert(!files::find(file));
 }

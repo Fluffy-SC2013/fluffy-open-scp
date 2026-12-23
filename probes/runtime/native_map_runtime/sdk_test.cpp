@@ -123,7 +123,12 @@ static void tests(){
 }
 static Byte fakeManager[0x150];
 static unsigned pumped,drained;
-static bool locked,stopOnPump;
+static bool locked,stopOnPump,inputQueued;
+static unsigned interruptAt=UINT_MAX,expectedBudget=250;
+static bool inputMock(){
+    assert(!locked);
+    return inputQueued || drained==interruptAt;
+}
 static float graphicsSeconds;
 static Byte* managerMock(){return fakeManager;}
 static unsigned __fastcall enterMock(Byte* lock,void*,const void*){
@@ -139,7 +144,7 @@ static void __fastcall graphicMock(void*,void*,float dt,float seconds){
     graphicsSeconds=seconds;
 }
 static void __fastcall pumpMock(void*,void*,unsigned ms){
-    assert(!locked && ms==250);
+    assert(!locked && ms==expectedBudget);
     ++pumped;
     if(stopOnPump)state[0x78]=0;
 }
@@ -150,6 +155,7 @@ static void __fastcall drainMock(Byte* r,void*){
     memcpy(r+0x4c,&head,4);
 }
 static void frameTests(){
+    retail::yieldToInput=inputMock;
     auto enter=&enterMock;
     auto leave=&leaveMock;
     auto run=&pumpMock;
@@ -182,6 +188,20 @@ static void frameTests(){
     stopOnPump=true;
     retail::publishFrame(state,6,2);
     assert(pumped==6 && drained==5 && !locked && !retail::publishing);
+    stopOnPump=false;state[0x78]=6;
+    inputQueued=true;expectedBudget=2;
+    retail::graphics(state,nullptr,0.125f,0.002f);
+    assert(graphicsSeconds==0.002f);
+    retail::publishFrame(state,6,2);
+    assert(pumped==7 && drained==5 && !locked && !retail::publishing);
+    inputQueued=false;expectedBudget=250;interruptAt=6;
+    tail+=4;memcpy(fakeManager+0xdc+0x5c,&tail,4);
+    retail::publishFrame(state,6,2);
+    assert(pumped==8 && drained==6 && !locked && !retail::publishing);
+    interruptAt=UINT_MAX;
+    retail::publishFrame(state,6,2);
+    assert(pumped==9 && drained==7 && !locked && !retail::publishing);
+    puts("PASS SDK29 input before boost, between rounds and resume");
     for(unsigned phase:{2u,4u,6u}){
         assert(retail::sdk_load_budget(phase,2)==(phase==4?2u:250u));
         assert(retail::sdk_load_budget(phase,300)==300);

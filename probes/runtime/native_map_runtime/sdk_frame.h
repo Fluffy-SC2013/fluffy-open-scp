@@ -19,13 +19,20 @@ static thread_local bool publishing;
 static thread_local bool updating;
 static thread_local bool frameThread;
 
+#pragma comment(lib,"user32.lib")
+// Check outstanding input without removing, translating or dispatching it.
+// Only the extra load rounds yield. The owner's normal pump still runs.
+static bool pendingInput(){
+    return MsgWaitForMultipleObjectsEx(0,nullptr,0,QS_INPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0;
+}
+static bool (*yieldToInput)()=pendingInput;
 static unsigned loadPhase(){
     Byte* state=ui();
     return state?word(state+0x78):0;
 }
 static void __fastcall graphics(void* self,void*,float dt,float seconds){
     if(!frameThread || updating || publishing || !inSdkCity() ||
-       !sdk_load_round(loadPhase(),0,0,0))
+       !sdk_load_round(loadPhase(),0,0,0) || yieldToInput())
         return graphicsUpdate(self,dt,seconds);
     updating=true;
     graphicsUpdate(self,dt,(std::max)(seconds,0.050f));
@@ -61,6 +68,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     };
     publishing=true;
     struct Reset { ~Reset(){publishing=false;} } reset;
+    if(yieldToInput())return pump(self,budget);
     pump(self,sdk_load_budget(phase,budget));
     if(!current())return;
     Byte* mgr=textureManager();
@@ -69,7 +77,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     unsigned stalled=0;
     for(unsigned round=0;current();++round){
         const unsigned action=sdk_load_round(phase,round,elapsed(),stalled);
-        if(!action || textureManager()!=mgr)break;
+        if(!action || textureManager()!=mgr || yieldToInput())break;
         // This is the same mutex and timeout as the stock texture update.
         enterTextures(mgr+0x38,lockTimeout);
         Pending before=pending(ring);
@@ -82,7 +90,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             if(stalled>=160)Sleep(1);else SwitchToThread();
         }else stalled=0;
         unsigned next=sdk_load_round(phase,round+1,elapsed(),stalled);
-        if(!next)break;
+        if(!next || yieldToInput())break;
         if(next==2 && current() && textureManager()==mgr)
             pump(self,sdk_load_budget(phase,budget));
     }

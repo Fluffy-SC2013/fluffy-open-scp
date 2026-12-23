@@ -107,13 +107,16 @@ static unsigned __fastcall position(File file,void*,unsigned origin){
 }
 static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
     auto s=find(file);
-    if(!s || !s->size)return seek(file,offset,origin);
+    // A direct payload read or EOF can leave only the index window.
+    // Its absolute positions are still valid on this exclusive handle.
+    // Relative seeks with no active window must use the native cursor.
+    if(!s || (!s->size && (origin!=0 || !s->priorSize)))return seek(file,offset,origin);
     if(origin<2){
         long long at=offset;
         if(origin==1)at+=s->start+s->cursor;
         if(at>=0 && at<=INT_MAX){
             auto index=sdk_file_offset(s->start,s->size,unsigned(at));
-            if(index!=UINT_MAX){s->cursor=index;return true;}
+            if(s->size && index!=UINT_MAX){s->cursor=index;return true;}
             if(s->previous && unsigned(at)>=s->priorStart &&
                unsigned(at)-s->priorStart<s->priorSize){
                 // Physical position must track the end of the selected window.
