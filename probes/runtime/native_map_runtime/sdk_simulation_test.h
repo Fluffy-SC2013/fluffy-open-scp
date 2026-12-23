@@ -226,9 +226,23 @@ static void check(){
     assert(ends==139 && remainder==0 && nativeCalls==priorCalls);
     waitIdle();
     assert(ends==139 && logs==139 && fallbacks==3);
+    // Direct lane tests require a published ticket. A busy worker is a
+    // supported nonblocking miss. Exercise it explicitly before waiting
+    // for an idle slot, without retrying real beginFrame submissions.
+    auto offerReady=[](const sim17::lane::Input& in){
+        for(unsigned attempt=0;attempt<100;++attempt){
+            if(auto id=sim17::lane::offer(in))return id;
+            Sleep(1);
+        }
+        return 0u;
+    };
+    AcquireSRWLockShared(&sim17::lock);
+    const unsigned beforeBusy=serial;
+    assert(!offer(clockInput(game,0.25f)) && serial==beforeBusy);
+    ReleaseSRWLockShared(&sim17::lock);
     for(unsigned j=0;j<128;j++){
         auto input=clockInput(game,(j%16+1)*0.25f);
-        unsigned seq=offer(input);
+        unsigned seq=offerReady(input);
         waitProgram(seq);
         Program program{};
         if(j==0){
@@ -261,17 +275,17 @@ static void check(){
     puts("PASS SDK21 49 fractional rule calls and 336 full ticks on original thread");
     auto input=clockInput(game,0.25f);
     Program program{};
-    auto seq=offer(input);
+    auto seq=offerReady(input);
     waitProgram(seq);
     input.rate*=2;
     assert(!consume(seq,input,program));
-    seq=offer(input);waitProgram(seq);
+    seq=offerReady(input);waitProgram(seq);
     sim17::reset();
     assert(!consume(seq,input,program));
     sim17::submit(game,1);
     sim17::stop();
     assert(!thread && !sim17::running && !sim17::ready);
-    seq=offer(input);waitProgram(seq);
+    seq=offerReady(input);waitProgram(seq);
     assert(consumeReady(seq,input,program) && program.count==2);
     float rates[]={0.125f,-0.25f,0.5f},offsets[]={0.25f,0.125f,-0.5f};
     float phases[3]={},whole[3]={};
