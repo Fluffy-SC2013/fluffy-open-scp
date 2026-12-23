@@ -233,6 +233,7 @@ static void* volatile sdkTerrain;
 static volatile LONG meshEpoch,meshMap,meshScale;
 static volatile LONG meshLive;
 extern "C" void sdk_mesh_clear();
+extern "C" void sdk_mesh_source(const wchar_t*,unsigned,const unsigned*);
 static void releaseMeshes(){
     if(InterlockedExchange(&meshLive,0)){
         InterlockedIncrement(&meshEpoch);
@@ -266,6 +267,7 @@ static void __fastcall terrainEnd(void* object,void*) {
     if(reinterpret_cast<void**>(object)[6]==terrain) {
 #ifdef OPENSCP_SDK_PRELOAD
         sim17::stop();
+        sdk_mesh_source(nullptr,0,nullptr);
         InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
         releaseMeshes();
 #endif

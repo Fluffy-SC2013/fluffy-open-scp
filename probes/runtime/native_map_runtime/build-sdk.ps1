@@ -23,6 +23,13 @@ if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD /I"$include" "$PSScriptRoot/sdk_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /Fe:sdk-test.exe /link /BASE:0x20000000
 if errorlevel 1 exit /b 1
 sdk-test.exe
+if errorlevel 1 exit /b 1
+set "LOCALAPPDATA=$output"
+sdk-test.exe --mesh-test write
+if errorlevel 1 exit /b 1
+sdk-test.exe --mesh-test read
+if errorlevel 1 exit /b 1
+echo PASS SDK30 cross-process geometry and save isolation
 "@
 $batchPath=Join-Path $output 'sdk.cmd'
 [IO.File]::WriteAllText($batchPath,$batch)

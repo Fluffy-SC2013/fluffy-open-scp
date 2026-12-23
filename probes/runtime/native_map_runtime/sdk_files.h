@@ -91,6 +91,15 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
     LARGE_INTEGER size;
     if(GetFileType(h)!=FILE_TYPE_DISK || !GetFileSizeEx(h,&size) ||
        size.QuadPart<=0 || size.QuadPart>INT_MAX)return true;
+    if(!_wcsicmp(ext,L".egb")){
+        BY_HANDLE_FILE_INFORMATION meta{};
+        if(GetFileInformationByHandle(h,&meta)){
+            const unsigned identity[]={meta.dwVolumeSerialNumber,meta.nFileIndexHigh,
+                meta.nFileIndexLow,meta.ftLastWriteTime.dwHighDateTime,
+                meta.ftLastWriteTime.dwLowDateTime,meta.nFileSizeLow};
+            sdk_mesh_source(name,unsigned(wcslen(name)),identity);
+        }else sdk_mesh_source(nullptr,0,nullptr);
+    }
     bind(file);
     return true;
 }

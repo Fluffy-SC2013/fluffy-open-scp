@@ -217,6 +217,22 @@ static void frameTests(){
 #include "sdk_simulation_test.h"
 #include "sdk_relax_test.h"
 int wmain(int argc,wchar_t** argv){
+    if(argc==3 && !wcscmp(argv[1],L"--mesh-test")){
+        const wchar_t name[]=LR"(Games\abcd\1\1026\state_file_36553_1797867742090.egb)";
+        unsigned info[]={1,2,3,4,5,6};
+        sdk_mesh_source(name,_countof(name)-1,info);
+        Byte key[]={7,8,9},v[56]={},i[2]={};
+        mesh::Geometry io={1,0,0,{key,3},{{v,56},{i,2},{}}};
+        if(!wcscmp(argv[2],L"write")){
+            v[4]=88;
+            assert(mesh::sdk_mesh_reload(&io,true));
+        }else{
+            assert(mesh::sdk_mesh_reload(&io,false) && v[4]==88);
+            ++info[1];sdk_mesh_source(name,_countof(name)-1,info);
+            assert(!mesh::sdk_mesh_reload(&io,false));
+        }
+        return 0;
+    }
     tests();
     frameTests();
     loadTests();
