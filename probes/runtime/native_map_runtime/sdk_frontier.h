@@ -1,6 +1,7 @@
 #pragma once
 // cPathRouteInfo retail directional graph, EA 89EE20..89F6B3.
 namespace routes18 {
+#include "sdk_frontier_batch.h"
 using Flag=unsigned short;
 static void (__cdecl *fillStock)(Flag*,Flag*,const Flag*);
 static void (__cdecl *constructStock)(Flag*,unsigned,const Flag*);
@@ -117,7 +118,9 @@ static void __fastcall junctionUpdate(Byte* r,void*,unsigned j){
     Network net(r);
     if(!inSdkCity() || !net.load(0,0) || !net.heads.has(j,4))return junctionStock(r,j);
     unsigned edges[4];
-    unsigned n=net.exits(j,edges);
+    unsigned n=currentBatch?currentBatch->read(net.roads(),net.count(),
+        reinterpret_cast<unsigned*>(net.heads.start)[j],edges):0;
+    if(!n)n=net.exits(j,edges);
     if(n>=2){
         if(batchJunction(net,j,edges,n))return;
         net=Network(r);
@@ -138,9 +141,12 @@ static void __fastcall junctionUpdate(Byte* r,void*,unsigned j){
 static void __fastcall frontier(Byte* r,void*,int budget){
     if(!inSdkCity())return budgetStock(r,budget);
     auto heap=reinterpret_cast<Heap*>(r+0x58);
+    FrontierBatch batch;
+    unsigned stripe=0;
     for(;budget>0;--budget){
         if(!valid(heap))return budgetStock(r,budget);
         if(heap->begin==heap->end)return;
+        if(!(stripe++&7))batch.gather(r,*heap,budget);
         auto v=*heap->begin;
         road_edit::Directions sides(r);
         if(!sides.valid())return budgetStock(r,budget);
@@ -163,7 +169,10 @@ static void __fastcall frontier(Byte* r,void*,int budget){
         bool lower=v->g>v->rhs;
         v->g=lower?v->rhs:FLT_MAX;
         auto table=reinterpret_cast<Byte*>(word(r));
-        reinterpret_cast<RouteFn>(word(table+12))(r,road.ends[d]);
+        {
+            BatchScope scope(batch);
+            reinterpret_cast<RouteFn>(word(table+12))(r,road.ends[d]);
+        }
         if(!lower){
             auto now=range(reinterpret_cast<Byte*>(word(r+4)),0x7c);
             if(now.has(id,28))refreshSide(r,reinterpret_cast<Road*>(now.start)[id].ends[d^1],id,d);

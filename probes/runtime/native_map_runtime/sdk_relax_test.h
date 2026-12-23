@@ -107,6 +107,38 @@ static void check(){
     assert(!word(route+0x30));
     unsigned live[4]={},table[4]={0,0,0,unsigned(&visitJunction)};
     sim16::put(route,unsigned(table));setRange(graph,0x6c,live,16);
+    {
+        std::vector<Road> large(512);
+        unsigned starts[2]={0,4};
+        large[0].links[0]=2;large[1].links[0]=0;
+        large[2].links[0]=6;large[3].links[0]=4;
+        large[2].ends[0]=1;
+        setRange(graph,0x7c,large.data(),512*28);
+        setRange(graph,0x130,starts,8);
+        GraphSnapshot snapshot{};
+        snapshot.roads=512;snapshot.epoch=epoch();snapshot.rings.resize(1024);
+        snapshot.rings[0]={{0,2,UINT_MAX,UINT_MAX}};
+        snapshot.rings[4]={{4,6,UINT_MAX,UINT_MAX}};
+        assert(!published);published=&snapshot;
+        Node* pool[]={nodes[0],nodes[0]+2};
+        Heap pending{pool,pool+2,pool+2};
+        FrontierBatch batch;
+        batch.gather(route,pending,1);
+        assert(!batch.used);
+        batch.gather(route,pending,2);
+        assert(batch.used==2);
+        assert(batch.read(large.data(),512,0,ids)==2 && ids[1]==2);
+        assert(batch.read(large.data(),512,4,ids)==2 && ids[1]==6);
+        large[0].links[0]=0;
+        assert(!batch.read(large.data(),512,0,ids));
+        assert(batch.read(large.data(),512,4,ids)==2);
+        InterlockedIncrement(&meshEpoch);
+        assert(!batch.read(large.data(),512,4,ids));
+        published=nullptr;
+        setRange(graph,0x7c,roads,sizeof(roads));
+        setRange(graph,0x130,heads,4);
+        puts("PASS SDK30 multi-junction frontier budget, local edit and epoch cancellation");
+    }
     frontier(route,nullptr,1);
     assert(visits==1 && choice(route,nullptr,0,0,0)!=2);
     frontier(route,nullptr,10);
