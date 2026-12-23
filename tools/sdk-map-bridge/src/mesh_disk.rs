@@ -19,18 +19,33 @@ struct Disk {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_mesh_source(name: *const u16, len: u32, info: *const u32) {
-    let Ok(mut current) = CITY.lock() else { return };
-    *current = None;
-    if name.is_null() || info.is_null() || !(1..260).contains(&len) {
+    let incoming = unsafe { source(name, len, info) };
+    // Never change a save while a cache lookup/write is in flight.
+    let Ok(mut scope) = super::load::SOURCE.write() else {
         return;
+    };
+    let Ok(mut current) = CITY.lock() else { return };
+    if let (Some(old), Some(new)) = (&*current, &incoming) {
+        if old.identity == new.identity && old.root == new.root {
+            return;
+        }
+    }
+    *current = incoming;
+    *scope = scope.wrapping_add(1);
+    super::load::forget_source();
+}
+
+unsafe fn source(name: *const u16, len: u32, info: *const u32) -> Option<Disk> {
+    if name.is_null() || info.is_null() || !(1..260).contains(&len) {
+        return None;
     }
     let Ok(path) = String::from_utf16(unsafe { std::slice::from_raw_parts(name, len as usize) })
     else {
-        return;
+        return None;
     };
     let path = Path::new(&path);
     let Some(file) = path.file_name().and_then(|s| s.to_str()) else {
-        return;
+        return None;
     };
     if SnapshotName::parse(file).is_err()
         || !path
@@ -39,28 +54,28 @@ unsafe extern "C" fn sdk_mesh_source(name: *const u16, len: u32, info: *const u3
             .and_then(|v| v.to_str())
             .is_some_and(|v| matches!(v.parse::<u32>(), Ok(1..)))
     {
-        return;
+        return None;
     }
     let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
-        return;
+        return None;
     };
     if !local.is_absolute() {
-        return;
+        return None;
     }
     let root = local.join("OpenSCP-Roads-v1");
     if fs::create_dir_all(&root).is_err() || !super::regular(&root, true) {
-        return;
+        return None;
     }
     let meta = unsafe { std::slice::from_raw_parts(info, 6) };
     let mut hash = Sha256::new().chain_update(path.as_os_str().as_encoded_bytes());
     for value in meta {
         hash.update(value.to_le_bytes());
     }
-    *current = Some(Disk {
+    Some(Disk {
         root,
         identity: hash.finalize().into(),
         writes: 0,
-    });
+    })
 }
 
 fn valid(v: &[u8], i: &[u8]) -> bool {

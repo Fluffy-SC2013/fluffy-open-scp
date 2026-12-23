@@ -15,6 +15,19 @@ extern "C" fn sdk_file_window() -> u32 {
 extern "C" fn sdk_file_offset(start: u32, size: u32, at: u32) -> u32 {
     native_load::cursor(start, size, at).unwrap_or(u32::MAX)
 }
+// The high word of the existing geometry epoch identifies the save binding.
+// Keep a read guard through the final copy, including the disk fallback.
+pub(super) static SOURCE: std::sync::RwLock<u32> = std::sync::RwLock::new(0);
+#[unsafe(no_mangle)]
+extern "C" fn sdk_mesh_revision() -> u32 {
+    SOURCE.read().map(|v| *v).unwrap_or(u32::MAX)
+}
+pub(super) fn forget_source() {
+    sdk_mesh_clear();
+    if let Ok(mut cache) = RELOAD.lock() {
+        *cache = Default::default();
+    }
+}
 static MESH: LazyLock<Mutex<GeometryCache>> = LazyLock::new(Default::default);
 #[unsafe(no_mangle)]
 extern "C" fn sdk_mesh_clear() {
@@ -43,6 +56,12 @@ unsafe extern "C" fn sdk_mesh_io(raw: *mut Geometry, store: bool) -> bool {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_mesh_bound(raw: *mut Geometry, store: bool, bound: u32) -> bool {
     let m = unsafe { &mut *raw };
+    let Ok(scope) = SOURCE.try_read() else {
+        return false;
+    };
+    if m.epoch >> 32 != u64::from(*scope) {
+        return false;
+    }
     if m.parts
         .iter()
         .chain([&m.key])
@@ -99,6 +118,12 @@ static RELOAD: LazyLock<Mutex<native_load::ReloadCache>> = LazyLock::new(Default
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_mesh_reload(raw: *mut Geometry, store: bool) -> bool {
     let m = unsafe { &mut *raw };
+    let Ok(scope) = SOURCE.try_read() else {
+        return false;
+    };
+    if m.epoch >> 32 != u64::from(*scope) {
+        return false;
+    }
     if m.parts[..2]
         .iter()
         .chain([&m.key])
