@@ -224,6 +224,7 @@ static void frameTests(){
 #include "sdk_road_edit_test.h"
 #include "sdk_simulation_test.h"
 #include "sdk_relax_test.h"
+#include "sdk_vehicle_test.h"
 int wmain(int argc,wchar_t** argv){
     if(argc==3 && !wcscmp(argv[1],L"--mesh-test")){
         const wchar_t name[]=LR"(Games\abcd\1\1026\state_file_36553_1797867742090.egb)";
@@ -248,6 +249,7 @@ int wmain(int argc,wchar_t** argv){
     verify13::check();
     verify16::check();
     verify18::check();
+    verifyVehicles::run();
     puts("PASS x86 stream, dispatch, locked texture rounds, phase exit, road and clipping");
     if(argc==1)return 0;
     if(argc>4)return 9;
@@ -307,7 +309,8 @@ int wmain(int argc,wchar_t** argv){
             puts("PASS SDK30 offline EA clock and transport selection, altered bodies rejected");
         }
         assert(sdkReady==!mismatch);
-        assert(patches.size()==(stock?44u:(mismatch?21u:(ea?63u:41u))));
+        const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
+        assert(patches.size()==(stock?44u:(mismatch?21u:(ea?63u:41u)))+laneEntry);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

@@ -9,6 +9,8 @@
 #include "sdk_simulation.h"
 #include "sdk_frontier.h"
 #include "sdk_transport.h"
+#include "sdk_vehicle_lanes.h"
+#include "sdk_lane_choice.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     // Keep the EA and offline layouts paired at each SDK operation.
     const bool ea=nt->FileHeader.TimeDateStamp==0x69ebfe4d && imageSize==0xc6e000;
@@ -170,6 +172,20 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         expect(image+0x1e9c46,{0xd9,0x44,0x24,0x10});
         method(0x1e56d9,0x1e1d30,sim16::spend);
         bindEntry(0x1e9b90,{0x56,0x8b,0xf1,0x80,0xbe,6,4,0,0,0},sim16::gameUpdate,sim16::beginFrame);
+        if(vehicles30::enabled()){
+            // DoChangeLanePrePass and its existing check, movement and collision routines.
+            method(0x334e1d,0x331dc0,vehicles30::check);
+            method(0x334fc5,0x2c6810,vehicles30::distance);
+            method(0x334ffd,0x32e6d0,vehicles30::blocker);
+            method(0x334deb,0x320ff0,vehicles30::left);
+            method(0x334e2e,0x321050,vehicles30::right);
+            expect(image+0x3352f6,{0xc2,0x10,0});
+            expect(image+0x331eaf,{0xc2,0x18,0});
+            expect(image+0x32e86b,{0xc2,0x1c,0});
+            expect(image+0x320c63,{0xc2,0x0c,0});
+            bindEntry(0x320a60,{0x53,0x55,0x56,0x57,0x8b,0x7c,0x24,0x14},vehicles30::nextStock,vehicles30::nextLane);
+            bindEntry(0x334b80,{0x83,0xec,0x68,0x56,0x8b,0xd1},vehicles30::original,vehicles30::prepass);
+        }
         // Keep both transaction barriers and trade processing native.
         // Their call targets are verified above, but never redirected.
         bindEntry(0x1e54d0,{0x51,0xf3,0x0f,0x10,0x64,0x24,8},sim16::original,sim16::update);

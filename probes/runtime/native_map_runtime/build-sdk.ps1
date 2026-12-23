@@ -13,22 +13,22 @@ $vcvars=Join-Path $vs 'VC/Auxiliary/Build/vcvars32.bat'
 $batch=@"
 @echo off
 call "$vcvars" >nul
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD /DOPENSCP_SDK_PRELOAD /I"$include" "$PSScriptRoot/runtime.cpp" "$PSScriptRoot/proxy.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /link /DEF:"$PSScriptRoot/proxy.def" /OUT:d3d9.dll /DYNAMICBASE /NXCOMPAT /MAP:sdk.map
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT "$PSScriptRoot/proxy_smoke.cpp" /Fe:proxy-smoke.exe
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 proxy-smoke.exe "$output\d3d9.dll"
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD /I"$include" "$PSScriptRoot/sdk_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /Fe:sdk-test.exe /link /BASE:0x20000000
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 sdk-test.exe
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 set "LOCALAPPDATA=$output"
 sdk-test.exe --mesh-test write
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 sdk-test.exe --mesh-test read
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 echo PASS SDK30 cross-process geometry and save isolation
 "@
 $batchPath=Join-Path $output 'sdk.cmd'
@@ -49,9 +49,9 @@ try {
         $testBatch=@"
 @echo off
 call "$vcvars" >nul
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD "$PSScriptRoot/sdk_draw_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib user32.lib d3d9.lib /Fe:draw-test.exe
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 draw-test.exe
 "@
         [IO.File]::WriteAllText("$draw/test.cmd",$testBatch)
