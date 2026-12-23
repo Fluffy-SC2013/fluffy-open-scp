@@ -210,3 +210,40 @@ fn jitter_pause_and_recovery_never_predict_motion() {
     }
     assert!(saw_gap);
 }
+
+#[test]
+fn presentation_independent_clocks_pause_jump_and_camera() {
+    use openscp_sdk::visual::presentation::{Clocks, Layer::*};
+    let world = |x| (0..4).map(|i| instance(i, x)).collect();
+    let (mut tx, rx) = channel(sample(0, world(0.)));
+    tx.publish(sample(100, world(100.))).unwrap();
+    let mut clocks = Clocks::new([ms(50), ms(25), ms(100), ms(0)]);
+    let mut poses = [0.; 4];
+    for (t, expected) in [
+        (0, [1; 4]),
+        (25, [0, 1, 0, 1]),
+        (25, [0; 4]),
+        (10, [0; 4]),
+        (50, [1, 1, 0, 1]),
+        (900, [1; 4]),
+    ] {
+        let f = rx.frame(ms(t), GAP);
+        let counts = clocks.update(
+            ms(t),
+            &f,
+            |e| [Pedestrian, Vehicle, Light, Swarm][e.id as usize],
+            |_| false,
+            |e| {
+                let x = &mut poses[e.id as usize];
+                assert!(e.pose.position()[0] >= *x);
+                *x = e.pose.position()[0];
+            },
+        );
+        assert_eq!(counts, expected);
+        if t == 50 {
+            assert_eq!(poses, [50., 50., 0., 50.]);
+        }
+        assert_eq!(f.camera(Some(pose(200.))), pose(200.));
+    }
+    assert_eq!(poses, [100.; 4]);
+}

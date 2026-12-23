@@ -3,6 +3,7 @@
 #[cfg(all(feature = "save", feature = "properties"))]
 pub mod city;
 pub mod playback;
+pub mod presentation;
 pub mod timeline;
 use crate::{
     ResourceId,

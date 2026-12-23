@@ -260,9 +260,20 @@ impl Frame {
     /// Linear merge, no per-frame allocation. Spawn, despawn, teleport and
     /// model changes become visible at their source timestamp. The callback
     /// runs without a publication lock.
-    pub fn visit(&self, mut draw: impl FnMut(Instance)) {
+    pub fn visit(&self, draw: impl FnMut(Instance)) {
+        self.visit_if(|_| true, draw);
+    }
+
+    pub(super) fn visit_if(
+        &self,
+        mut due: impl FnMut(&Instance) -> bool,
+        mut draw: impl FnMut(Instance),
+    ) {
         let mut next = self.to.value.entities.iter().peekable();
         for mut entity in self.from.value.entities.iter().copied() {
+            if !due(&entity) {
+                continue;
+            }
             if self.phase == Phase::Interpolated {
                 while next.peek().is_some_and(|e| e.id < entity.id) {
                     next.next();
