@@ -87,8 +87,10 @@ static bool ready(Byte* route,unsigned id){
     }
     return range(route,0xec).has(id,2);
 }
+static bool (*transport)(Byte*,Byte*,unsigned);
 static void __fastcall refresh(Byte* manager,void*,Byte* route,int id){
     if(id<0 || !ready(route,unsigned(id)))return;
+    if(transport && inSdkCity() && transport(manager,route,unsigned(id)))return;
     refreshStock(manager,route,id);
 }
 }

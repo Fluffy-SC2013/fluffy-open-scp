@@ -8,6 +8,7 @@
 #include "sdk_city_draw.h"
 #include "sdk_simulation.h"
 #include "sdk_frontier.h"
+#include "sdk_transport.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     // Keep the EA and offline layouts paired at each SDK operation.
     const bool ea=nt->FileHeader.TimeDateStamp==0x69ebfe4d && imageSize==0xc6e000;
@@ -113,6 +114,10 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         bindEntry(0x39eb40,{0x81,0xec,0x94,1,0,0},shadowStock,shadow);
         bindEntry(0x3ec250,{0x56,0x57,0x8d,0x71,0x10},particleStock,batch);
         bindEntry(0x49ffb0,{0x53,0x55,0x56,0x8b,0x74,0x24,0x10},road_edit::resizeStock,road_edit::resize);
+        if(road_edit::compatibleTransport(image))
+            road_edit::transport=[](Byte* transportOwner,Byte* route,unsigned id){
+                return road_edit::distribute(transportOwner,route,id,routes18::demandUpdate);
+            };
         bindEntry(0x3240a0,{0x83,0xec,0x34,0x53,0x8b,0x5c,0x24,0x40},road_edit::refreshStock,road_edit::refresh);
         // Retail updater: check the owner, the transaction barrier and every
         // direct call used by the frame adapter before installing its entry.
