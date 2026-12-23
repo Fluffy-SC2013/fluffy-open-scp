@@ -170,16 +170,16 @@ static void __fastcall frontier(Byte* r,void*,int budget){
         if(key>v->cost){city14::enqueue(heap,nullptr,v,key);continue;}
         bool lower=v->g>v->rhs;
         v->g=lower?v->rhs:FLT_MAX;
-        const unsigned version=epoch();
+        const unsigned version=routeEpoch();
         auto table=reinterpret_cast<Byte*>(word(r));
         {
             BatchScope scope(batch);
             reinterpret_cast<RouteFn>(word(table+12))(r,road.ends[d]);
         }
-        if(!inSdkCity() || word(r+4)!=unsigned(graph))return;
+        if(!inSdkCity() || version!=routeEpoch() || word(r+4)!=unsigned(graph))return;
         if(!lower){
             auto current=range(graph,0x6c);
-            if(version!=epoch() || !current.has(id,4) ||
+            if(!current.has(id,4) ||
                reinterpret_cast<unsigned*>(current.start)[id]!=stamp)continue;
             auto now=range(graph,0x7c);
             if(now.has(id,28))refreshSide(r,reinterpret_cast<Road*>(now.start)[id].ends[d^1],id,d);

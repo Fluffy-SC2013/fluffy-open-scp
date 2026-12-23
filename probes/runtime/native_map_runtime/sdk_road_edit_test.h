@@ -97,7 +97,9 @@ static void check(){
     loadtest::mock(resizeStock,moveBuffers);
     InterlockedExchangePointer(&sdkTerrain,route);
     checkFlow();
+    const auto version=routeEpoch();
     resize(route,nullptr,count);
+    assert(routeEpoch()==version+1);
     for(unsigned i=0;i<oldSize;++i){
         assert(slots[i*2]==&c[i] && slots[i*2+1]==&d[i]);
         assert(c[i].rank==int(i*2) && d[i].rank==int(i*2+1));
@@ -135,6 +137,7 @@ static void check(){
     assert(updates==count);
     nextBase[0]=a.data();nextBase[1]=b.data();
     resize(route,nullptr,1000);
+    assert(routeEpoch()==version+2);
     assert(heap->end-heap->begin==2000);
     for(int i=0;i<2000;i++){
         auto n=pop(heap,nullptr);

@@ -89,18 +89,21 @@ static SRWLOCK graphLock=SRWLOCK_INIT;
 static GraphSnapshot* published;
 static volatile LONG busy;
 static unsigned epoch(){return unsigned(InterlockedCompareExchange(&meshEpoch,0,0));}
+// A route array can move while the terrain and render caches stay live.
+static volatile LONG routeRevision;
+static unsigned routeEpoch(){return epoch()+unsigned(ReadAcquire(&routeRevision));}
 extern "C" void sdk_route_snapshot(const Links*,Ring*,unsigned);
 static void CALLBACK buildGraph(PTP_CALLBACK_INSTANCE instance,void* arg){
     auto snap=static_cast<GraphSnapshot*>(arg);
     if(instance)FreeLibraryWhenCallbackReturns(instance,snap->module);
-    if(snap->epoch==epoch()){
+    if(snap->epoch==routeEpoch()){
         // Allocate and touch output pages off the simulation thread.
         try{snap->rings.resize(2*snap->roads);}
         catch(const std::bad_alloc&){delete snap;InterlockedExchange(&busy,0);return;}
         sdk_route_snapshot(snap->links.get(),snap->rings.data(),snap->roads);
         snap->links.reset();
         AcquireSRWLockExclusive(&graphLock);
-        if(snap->epoch==epoch())std::swap(snap,published);
+        if(snap->epoch==routeEpoch())std::swap(snap,published);
         ReleaseSRWLockExclusive(&graphLock);
     }
     delete snap;
@@ -112,7 +115,7 @@ static SRWLOCK copyLock=SRWLOCK_INIT;
 static void schedule(const Road* roads,unsigned count,unsigned version){
     if(count<512 || count>262144 || busy || !TryAcquireSRWLockExclusive(&copyLock))return;
     struct Unlock {~Unlock(){ReleaseSRWLockExclusive(&copyLock);}} unlock;
-    if(busy || version!=epoch())return;
+    if(busy || version!=routeEpoch())return;
     if(staging && (staging->epoch!=version || staging->roads!=count))staging.reset();
     if(!staging){
         // Coalesce changes between builds, never between stripes of one build.
@@ -145,7 +148,7 @@ static void schedule(const Road* roads,unsigned count,unsigned version){
 // topology, preserving direction and order, including edits in the same tick.
 static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* out,bool async){
     if((first>>1)>=n)return 0;
-    unsigned version=epoch();
+    unsigned version=routeEpoch();
     // Numeric thread-local L1. Verify the full chain below even on a hit.
     // A single simulation worker never holds a shared lock across queries.
     struct Recent {unsigned version,count; Ring ring;};

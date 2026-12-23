@@ -12,9 +12,13 @@ static Byte* __fastcall next(Byte*,void*,unsigned* index){
     *index=(*index+1)%count;
     return pools[*index];
 }
+static void __fastcall shrink(Byte* pool,void*,unsigned n){
+    auto side=road_edit::range(pool,0xcc);
+    setRange(pool,0xcc,reinterpret_cast<void*>(side.start),n*16);
+}
 static void __fastcall capacity(Byte*,void*,Byte* pool){
     events[used++]=word(pool+0x34);
-    if(edit)InterlockedIncrement(&meshEpoch);
+    if(edit)road_edit::resize(pool,nullptr,1);
 }
 static void __fastcall visit(Byte* pool,void*,unsigned j){
     routes18::Network net(pool);
@@ -71,8 +75,18 @@ static void check(){
     assert(nodes[0][0].g==99 && nodes[1][0].g==2 && nodes[2][1].g==3 && nodes[3][0].g==99);
     reset();count=1;*cursor=0;run();assert(used==2 && visits==2);
     reset();count=0;run();assert(!used);
-    reset();count=5;edit=true;run();assert(used==1 && !visits);
+    auto previous=road_edit::resizeStock;
+    loadtest::mock(road_edit::resizeStock,shrink);
+    const unsigned city=epoch(),version=routeEpoch();
+    reset();count=5;
+    road_edit::resize(pools[0],nullptr,2);
+    assert(routeEpoch()==version);
+    edit=true;run();assert(used==1 && !visits);
+    assert(routeEpoch()==version+1 && city==epoch());
     reset();pools32::all(traffic,nullptr);assert(used==1 && !visits);edit=false;
+    assert(routeEpoch()==version+2 && city==epoch());
+    road_edit::resizeStock=previous;
+    puts("PASS P0 native resize cancels regular and full pool dispatch without changing terrain");
     reset();pools32::all(traffic,nullptr);
     assert(used==10 && visits==10 && !routes18::activePools);
     Node batched[5][2];unsigned sequence[10];

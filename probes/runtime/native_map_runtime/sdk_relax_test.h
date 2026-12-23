@@ -120,7 +120,7 @@ static void check(){
         setRange(graph,0x7c,large.data(),512*28);
         setRange(graph,0x130,starts,8);
         GraphSnapshot snapshot{};
-        snapshot.roads=512;snapshot.epoch=epoch();snapshot.rings.resize(1024);
+        snapshot.roads=512;snapshot.epoch=routeEpoch();snapshot.rings.resize(1024);
         snapshot.rings[0]={{0,2,UINT_MAX,UINT_MAX}};
         snapshot.rings[4]={{4,6,UINT_MAX,UINT_MAX}};
         assert(!published);published=&snapshot;

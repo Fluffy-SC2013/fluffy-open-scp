@@ -46,15 +46,15 @@ struct Directory {
     }
 };
 static bool run(Byte* traffic,Byte* pool,unsigned index=UINT_MAX){
-    const auto before=city12::epoch();
+    const auto before=city12::routeEpoch();
     method<Capacity>(traffic,0xa4)(traffic,pool);
-    if(!inSdkCity() || before!=city12::epoch())return false;
+    if(!inSdkCity() || before!=city12::routeEpoch())return false;
     if(index!=UINT_MAX){
         Directory now;
         if(!now.load(traffic) || index>=now.count || now.at(index)!=pool)return false;
     }
     method<Propagate>(pool,8)(pool,1000);
-    return inSdkCity() && before==city12::epoch();
+    return inSdkCity() && before==city12::routeEpoch();
 }
 static void __fastcall regular(Byte* traffic,void*){
     if(!inSdkCity())return regularStock(traffic);
@@ -63,9 +63,9 @@ static void __fastcall regular(Byte* traffic,void*){
     const unsigned initial=*cursor;
     unsigned remaining=2;
     do{
-        const auto before=city12::epoch();
+        const auto before=city12::routeEpoch();
         auto pool=method<Next>(traffic,0xb8)(traffic,cursor);
-        if(!pool || !inSdkCity() || before!=city12::epoch())return;
+        if(!pool || !inSdkCity() || before!=city12::routeEpoch())return;
         if(pool[0x88])pool[0x88]=0;
         else{
             if(!run(traffic,pool))return;

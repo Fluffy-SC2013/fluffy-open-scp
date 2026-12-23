@@ -12,10 +12,10 @@ struct Reservations {
     Entry slots[4097]; // one-based handles, zero terminates a directed link
     unsigned short heads[32768];
     unsigned short counts[32768][4];
-    LONG epoch;
+    unsigned epoch;
     unsigned network;
     void reset(unsigned id){
-        LONG current=InterlockedCompareExchange(&meshEpoch,0,0);
+        unsigned current=city12::routeEpoch();
         if(current==epoch && network==id)return;
         memset(slots,0,sizeof slots);
         memset(heads,0,sizeof heads);

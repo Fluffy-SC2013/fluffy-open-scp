@@ -6,7 +6,7 @@ struct PoolScope;
 static thread_local PoolScope* activePools;
 struct PoolScope {
     PoolScope* prior=activePools;
-    unsigned version=epoch(),roads=0;
+    unsigned version=routeEpoch(),roads=0;
     struct Slot {unsigned key;Ring ring;} slots[128]={};
     PoolScope(){activePools=this;}
     ~PoolScope(){activePools=prior;}
@@ -23,7 +23,7 @@ struct FrontierBatch {
         if(!net.load(0,0) || !net.side[1].validFor(16))return;
         roads=net.count();
         if(!roads || roads>262144)return;
-        version=epoch();
+        version=routeEpoch();
         const unsigned n=(std::min)(unsigned(heap.end-heap.begin),(std::min)(8u,unsigned(remaining)));
         for(unsigned k=0;k<n;++k){
             for(unsigned dir=0;dir<2;++dir){
@@ -74,7 +74,7 @@ struct FrontierBatch {
         if(roads>=512)schedule(live,roads,version);
     }
     unsigned read(const Road* live,unsigned size,unsigned first,unsigned* out)const{
-        if(!used || size!=roads || version!=epoch())return 0;
+        if(!used || size!=roads || version!=routeEpoch())return 0;
         for(unsigned k=0;k<used;++k){
             if(prepared[k].first!=first)continue;
             auto edges=prepared[k].ring.edge;

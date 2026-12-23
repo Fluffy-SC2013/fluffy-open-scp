@@ -142,7 +142,7 @@ static void check(){
     InterlockedIncrement(&meshEpoch);
     Sleep(501);
     adjacent(roads.data(),65536,0,out,true);
-    assert(staging && staging->copied==512 && staging->epoch==epoch());
+    assert(staging && staging->copied==512 && staging->epoch==routeEpoch());
     for(unsigned i=1;i<128;i++)adjacent(roads.data(),65536,0,out,true);
     assert(!staging);
     for(int i=0;busy && i<5000;i++)Sleep(1);

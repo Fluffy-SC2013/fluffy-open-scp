@@ -72,6 +72,7 @@ static void __fastcall resize(Byte* obj,void*,unsigned n){
     resizeStock(obj,n);
     Directions after(obj);
     if(!memcmp(&before,&after,sizeof(before)))return;
+    if(inSdkCity())InterlockedIncrement(&routeRevision);
     rebind(reinterpret_cast<Heap*>(obj+0x58),before,after);
 }
 
