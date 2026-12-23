@@ -1,5 +1,17 @@
-param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory,[string]$FixtureRoot,[switch]$DrawTest)
+param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory,[string]$FixtureRoot,[switch]$DrawTest,
+      [string]$EaImage,[string[]]$SavePair)
 $ErrorActionPreference='Stop'
+if($EaImage){
+    if(!$FixtureRoot -or $SavePair.Count -ne 2 -or !$env:OPENSCP_MATERIAL_FIXTURE){
+        throw 'EA batch requires FixtureRoot, two saves and OPENSCP_MATERIAL_FIXTURE'
+    }
+    $FixtureRoot=(Resolve-Path -LiteralPath $FixtureRoot).Path
+    $EaImage=(Resolve-Path -LiteralPath $EaImage).Path
+    $SavePair=@($SavePair | ForEach-Object {(Resolve-Path -LiteralPath $_).Path})
+    if($SavePair[0] -eq $SavePair[1]){throw 'Expected two distinct saves'}
+    $env:OPENSCP_MATERIAL_FIXTURE=(Resolve-Path -LiteralPath $env:OPENSCP_MATERIAL_FIXTURE).Path
+    $DrawTest=$true
+}
 $root=(Resolve-Path "$PSScriptRoot/../../..").Path
 $output=New-Item -ItemType Directory -Force (Join-Path $root ("tmp/sdk-x86-"+(Get-Date -Format yyyyMMdd)))
 $env:TMP=$env:TEMP=$output.FullName
@@ -38,7 +50,30 @@ try {
     & $env:ComSpec /d /c $batchPath
     if($LASTEXITCODE -ne 0){throw 'Build or independent proxy test failed'}
     if(!(Select-String -Path sdk.map -SimpleMatch '_openscp_sdk_preload')){throw 'Missing SDK bridge'}
-    if($FixtureRoot){
+    if($EaImage){
+        # Detached PE reference and read-only files only. Never run SimCity.
+        $priorLane=$env:OPENSCP_LANE_BALANCE
+        $priorMesh=$env:OPENSCP_MESH_TEST_ROOT
+        try {
+            $env:OPENSCP_MESH_TEST_ROOT=(New-Item -Type Directory -Force "$output/save-replay").FullName
+            & ./sdk-test.exe --save-switch @SavePair
+            if($LASTEXITCODE){throw "Save isolation failed $LASTEXITCODE"}
+            foreach($name in 'SimCity_Game.package','SimCityDataEP1.package'){
+                & ./sdk-test.exe --package-replay "$FixtureRoot/SimCityData/$name"
+                if($LASTEXITCODE){throw "Package replay failed $name $LASTEXITCODE"}
+            }
+            foreach($mode in 'normal','stock','mismatch','disabled'){
+                $env:OPENSCP_LANE_BALANCE=if($mode -eq 'disabled'){'0'}else{'1'}
+                $options=@()
+                if($mode -in 'stock','mismatch'){$options+=@($mode)}
+                & ./sdk-test.exe $FixtureRoot $EaImage @options
+                if($LASTEXITCODE){throw "EA replay failed $mode $LASTEXITCODE"}
+            }
+        } finally {
+            $env:OPENSCP_LANE_BALANCE=$priorLane
+            $env:OPENSCP_MESH_TEST_ROOT=$priorMesh
+        }
+    } elseif($FixtureRoot){
         & ./sdk-test.exe (Resolve-Path $FixtureRoot).Path
         if($LASTEXITCODE -ne 0){throw "Offline retail fixture failed $LASTEXITCODE"}
     }
@@ -59,6 +94,17 @@ draw-test.exe
         try {
             & $env:ComSpec /d /c test.cmd
             if($LASTEXITCODE){throw 'D3D9 submission test failed'}
+            if($EaImage){
+                # Fresh executable paths exercise the first-run compatibility table.
+                foreach($i in 1..3){
+                    $fresh=Join-Path $draw ("draw-"+[guid]::NewGuid().ToString('N')+".exe")
+                    [IO.File]::Copy("$draw/draw-test.exe",$fresh)
+                    try {
+                        & $fresh
+                        if($LASTEXITCODE){throw "Cold device replay $i failed $LASTEXITCODE"}
+                    } finally { Remove-Item -LiteralPath $fresh }
+                }
+            }
         } finally {Pop-Location}
     }
     Get-FileHash -Algorithm SHA256 d3d9.dll
