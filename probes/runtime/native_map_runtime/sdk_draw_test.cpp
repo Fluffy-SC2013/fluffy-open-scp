@@ -95,7 +95,95 @@ static void checkMaterials(IDirect3DDevice9* dev){
     assert(count==75);
     puts("PASS PR42 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants x 2 profiles, cold/warm/low memory and mismatch");
 }
-extern "C" bool authoredMapActive(){return false;}
+static bool authored;
+extern "C" bool authoredMapActive(){return authored;}
+static unsigned bindings;
+static HRESULT WINAPI countBinding(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
+    ++bindings;
+    return contour::originalSet.get(d)(d,ps);
+}
+static HRESULT WINAPI rejectBinding(IDirect3DDevice9*,IDirect3DPixelShader9*){
+    return D3DERR_INVALIDCALL;
+}
+static void checkTerrain(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
+    namespace g=contour::draw;
+    wchar_t path[MAX_PATH]={};
+    if(!GetEnvironmentVariableW(L"OPENSCP_CONTOUR_FIXTURE",path,MAX_PATH))return;
+    FILE* file=nullptr;
+    assert(!_wfopen_s(&file,path,L"rb") && file);
+    IDirect3DPixelShader9* retained[16]={};
+    DWORD lengths[2],before[8192],after[contour::SHADER_WORDS];
+    unsigned count=0;
+    assert(contour::twinBudget(127)==0 && contour::twinBudget(128)==8);
+    assert(contour::twinBudget(255)==8 && contour::twinBudget(256)==64);
+    authored=true;
+    while(fread(lengths,4,2,file)==2){
+        assert(lengths[0]<=8192 && lengths[1]<=contour::SHADER_WORDS);
+        assert(fread(before,4,lengths[0],file)==lengths[0]);
+        assert(fread(after,4,lengths[1],file)==lengths[1]);
+        assert(!contour::warmVariant(dev,after,127));
+        IDirect3DPixelShader9* ps=nullptr;
+        assert(SUCCEEDED(dev->CreatePixelShader(before,&ps)) && ps);
+        auto twin=[&]()->IDirect3DPixelShader9*{
+            for(auto& v:contour::variants)if(v.key==ps && v.device==dev)return v.compiled;
+            return nullptr;
+        };
+        if(contour::availableMB()>=256)assert(twin());
+        if(!count){
+            assert(SUCCEEDED(dev->Reset(&pp)) && !twin());
+        }
+        assert(SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
+        for(bool active:{true,true,false,false,true}){
+            authored=active;
+            assert(SUCCEEDED(dev->SetPixelShader(ps)));
+            IDirect3DPixelShader9* actual=nullptr;
+            assert(SUCCEEDED(dev->GetPixelShader(&actual)) && actual && actual==(active?twin():ps));
+            DWORD code[8192];UINT bytes=sizeof(code);
+            assert(SUCCEEDED(actual->GetFunction(code,&bytes)) && bytes==lengths[active]*4);
+            assert(!memcmp(code,active?after:before,bytes));
+            actual->Release();
+        }
+        assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+        bindings=0;
+        for(unsigned i=0;i<256;++i)assert(g::submitShader(dev,ps,countBinding)==D3D_OK);
+        assert(bindings==1);
+        assert(FAILED(g::submitShader(dev,nullptr,rejectBinding)));
+        assert(g::submitShader(dev,ps,countBinding)==D3D_OK && bindings==2);
+        IDirect3DStateBlock9* block=nullptr;
+        assert(SUCCEEDED(dev->BeginStateBlock()));
+        assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+        assert(SUCCEEDED(dev->EndStateBlock(&block)) && block);
+        assert(g::submitShader(dev,ps,countBinding)==D3D_OK && bindings==3);
+        assert(SUCCEEDED(block->Apply()));
+        assert(g::submitShader(dev,ps,countBinding)==D3D_OK && bindings==4);
+        block->Release();
+        assert(SUCCEEDED(dev->SetPixelShader(nullptr)) && SUCCEEDED(dev->EndScene()));
+        if(count<16)retained[count]=ps;
+        else ps->Release();
+        ++count;
+    }
+    fclose(file);
+    assert(count>=16);
+    auto resident=[&](){
+        unsigned total=0;
+        for(auto& v:contour::variants)if(v.device==dev && v.compiled)++total;
+        return total;
+    };
+    assert(resident()==16);
+    contour::trimCompiled(dev,contour::twinBudget(200));
+    assert(resident()==8);
+    contour::trimCompiled(dev,contour::twinBudget(96));
+    assert(!resident());
+    for(auto ps:retained){
+        assert(SUCCEEDED(dev->SetPixelShader(ps)) && resident()==1);
+        assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+        ps->Release();
+        assert(!resident());
+    }
+    puts("PASS device-local terrain residency 16 to 8 to 0, lazy rebuild and final release");
+    authored=false;
+    printf("PASS %u terrain shader pairs, warm/reset/release, 256 identical bindings to 1, failure and state blocks\n",count);
+}
 extern "C" bool sdkCityActive(){return city;}
 extern "C" void mapDiagnostic(const char*){}
 static unsigned calls;
@@ -118,10 +206,13 @@ int main(){
         D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_MULTITHREADED,&pp,&dev)));
     assert(!contour::sdk_material_candidate(1) && !contour::sdk_material_candidate(2048));
     checkMaterials(dev);
+    contour::bind(dev,106,contour::createShader,contour::originalShader);
+    contour::bind(dev,107,contour::setShader,contour::originalSet);
     g::install(dev);
     assert(SUCCEEDED(dev->BeginScene()) && !g::eligible(dev));
     assert(SUCCEEDED(dev->EndScene()));
     city=true;
+    checkTerrain(dev,pp);
     assert(!g::disabled && SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
     for(unsigned i=0;i<800000;i++){
         DWORD value=i/8;

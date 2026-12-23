@@ -54,12 +54,31 @@ static thread_local State state;
 static thread_local Device* current;
 static thread_local LONG stamp;
 static volatile LONG generation,disabled,recording;
+// Compare the effective binding after contour selection, never the
+// caller's shader. Keep only the numeric identity for the current scene.
+struct PixelBinding {uintptr_t address;LONG epoch;bool known;};
+static thread_local PixelBinding boundPixel;
 static void invalidate(){InterlockedIncrement(&generation);}
 static bool eligible(Device* d){
     if(current==d && stamp==generation && !disabled && !recording)return true;
     // Foreign-thread writes invalidate the render thread's state.
     if(!current && !disabled)invalidate();
     return false;
+}
+static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader method){
+    if(!eligible(d)){
+        InterlockedIncrement(&shaderEpoch);
+        return method(d,value);
+    }
+    const LONG revision=shaderEpoch;
+    const auto address=reinterpret_cast<uintptr_t>(value);
+    if(boundPixel.known && boundPixel.epoch==revision && boundPixel.address==address)
+        return D3D_OK;
+    boundPixel={};
+    const HRESULT hr=method(d,value);
+    if(hr==D3D_OK && eligible(d) && revision==shaderEpoch)
+        boundPixel={address,revision,true};
+    return hr;
 }
 static HRESULT WINAPI begin(Device* d){
     current=nullptr;
@@ -70,6 +89,7 @@ static HRESULT WINAPI begin(Device* d){
         memset(&discrete,0,sizeof(discrete));
         memset(&fixedCache,0,sizeof(fixedCache));
         raster={};
+        boundPixel={};
         stamp=generation;
         current=d;
     }
@@ -87,6 +107,7 @@ static void resume(){
         memset(&discrete,0,sizeof(discrete));
         memset(&fixedCache,0,sizeof(fixedCache));
         raster={};
+        boundPixel={};
         stamp=generation;
     }
 }
@@ -121,6 +142,7 @@ static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
     current=nullptr;
     invalidate();
+    trimCompiled(d,0);
     HRESULT hr=resets.get(d)(d,params);
     if(SUCCEEDED(hr))restoreBindings(d);
     return hr;

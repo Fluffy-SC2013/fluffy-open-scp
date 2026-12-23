@@ -104,7 +104,7 @@ void bind(void* object, unsigned index, Fn replacement, SlotTable<Fn>& table, bo
 }
 
 // D3D caches shaders across cities. Always return the unmodified shader to the
-// game, cache the compiled 8K twin lazily per (device, shader) so TileCache
+// game, cache the compiled 8K twin per (device, shader) so TileCache
 // terrain updates during road dragging never re-run CreatePixelShader, and
 // release the twin immediately when the game's pixel shader reaches refcount 0.
 struct Variant {
@@ -128,10 +128,19 @@ static unsigned bucket(IDirect3DPixelShader9* shader) {
 }
 static SRWLOCK variantLock = SRWLOCK_INIT;
 static unsigned nextVariant;
+#ifdef OPENSCP_SDK_PRELOAD
+static volatile LONG shaderEpoch;
+namespace draw {
+static HRESULT submitShader(IDirect3DDevice9*,IDirect3DPixelShader9*,SetShader);
+}
+#endif
 
 static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
     const ULONG remaining = originalShaderRelease.get(shader)(shader);
     if (remaining != 0 || !shader) return remaining;
+#ifdef OPENSCP_SDK_PRELOAD
+    InterlockedIncrement(&shaderEpoch);
+#endif
     IDirect3DPixelShader9* toRelease[64] = {};
     unsigned relCount = 0;
     AcquireSRWLockExclusive(&variantLock);
@@ -149,7 +158,8 @@ static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
     return 0;
 }
 
-static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate) {
+static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
+                     IDirect3DDevice9* owner=nullptr, IDirect3DPixelShader9* warm=nullptr) {
     IDirect3DPixelShader9* toRelease[65] = {};
     unsigned relCount = 0;
     AcquireSRWLockExclusive(&variantLock);
@@ -172,7 +182,8 @@ static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate) {
             v.compiled = nullptr;
         }
         v.key = shader;
-        v.device = nullptr;
+        v.device = warm ? owner : nullptr;
+        v.compiled = warm; // adopt the creation reference
         memcpy(v.code, candidate, sizeof(v.code));
     } else {
         bool placed = false;
@@ -212,6 +223,43 @@ extern "C" unsigned sdk_material(const DWORD*,unsigned,DWORD*,unsigned);
 extern "C" bool sdkMaterialsEnabled();
 extern "C" bool sdk_material_candidate(unsigned);
 extern "C" unsigned sdk_material_cached(const DWORD*,unsigned,DWORD*,bool,unsigned);
+// Corrected terrain shaders are immutable and device-local. Prepare
+// only known variants, only for authored maps with ample address space.
+// On pressure or compilation failure retain the existing lazy path.
+static IDirect3DPixelShader9* warmVariant(IDirect3DDevice9* device,const DWORD* code,
+                                        unsigned available){
+    if(available<256 || !sdkMaterialsEnabled() || !authoredMapActive())return nullptr;
+    IDirect3DPixelShader9* warm=nullptr;
+    auto create=originalShader.get(device);
+    if(!create || FAILED(create(device,code,&warm)))return nullptr;
+    return warm;
+}
+// Evict older twins first. Their exact source-specific bytecode remains
+// available for lazy compilation. Never call Release under variantLock.
+static void trimCompiled(IDirect3DDevice9* device,unsigned keep){
+    IDirect3DPixelShader9* release[64];
+    unsigned count=0;
+    AcquireSRWLockExclusive(&variantLock);
+    for(unsigned i=0;i<64;++i){
+        auto& v=variants[(nextVariant-1-i)%64];
+        if(v.device!=device || !v.compiled)continue;
+        if(keep){--keep;continue;}
+        release[count++]=v.compiled;
+        v.compiled=nullptr;
+        v.device=nullptr;
+    }
+    ReleaseSRWLockExclusive(&variantLock);
+    if(count)InterlockedIncrement(&shaderEpoch);
+    for(unsigned i=0;i<count;++i)release[i]->Release();
+}
+static unsigned availableMB(){
+    MEMORYSTATUSEX info={};
+    info.dwLength=sizeof(info);
+    return GlobalMemoryStatusEx(&info)?unsigned(info.ullAvailVirtual>>20):0;
+}
+static unsigned twinBudget(unsigned available){
+    return available>=256?64u:available>=128?8u:0u;
+}
 static bool compactWater(){
     char value[16]={};
     return GetEnvironmentVariableA("OPENSCP_WATER_SSR",value,sizeof(value))==7 &&
@@ -230,10 +278,7 @@ static bool materialCode(const DWORD* code,DWORD (&out)[2048],bool compact){
     // Copy under the adapter exception guard before taking any cache lock.
     DWORD input[1496];
     memcpy(input,body,(n+1)*sizeof(DWORD));
-    MEMORYSTATUSEX info={};
-    info.dwLength=sizeof(info);
-    unsigned available=GlobalMemoryStatusEx(&info)?unsigned(info.ullAvailVirtual>>20):0;
-    return sdk_material_cached(input,n+1,out,compact,available)!=0;
+    return sdk_material_cached(input,n+1,out,compact,availableMB())!=0;
 }
 static bool tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=compactWater()){
     __try{return materialCode(code,out,compact);}
@@ -243,6 +288,7 @@ static bool tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=compac
 static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                                    IDirect3DPixelShader9** result) {
 #ifdef OPENSCP_SDK_PRELOAD
+    InterlockedIncrement(&shaderEpoch);
     DWORD material[2048];
     if(result && sdkMaterialsEnabled() && tryMaterial(code,material)){
         auto created=originalShader.get(device)(device,material,result);
@@ -260,7 +306,16 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
     bool changed = false;
     __try { changed = rewrite(code, candidate); }
     __except(EXCEPTION_EXECUTE_HANDLER) { changed = false; }
-    remember(*result, changed ? candidate : nullptr);
+    IDirect3DPixelShader9* warm=nullptr;
+#ifdef OPENSCP_SDK_PRELOAD
+    if(changed && sdkMaterialsEnabled()){
+        const auto available=availableMB();
+        if(available<256)trimCompiled(device,twinBudget(available));
+        if((*reinterpret_cast<void***>(*result))[2]==reinterpret_cast<void*>(releaseShader))
+            warm=warmVariant(device,candidate,available);
+    }
+#endif
+    remember(*result, changed ? candidate : nullptr,device,warm);
     return hr;
 }
 
@@ -300,7 +355,14 @@ static void checkBinding(IDirect3DDevice9* device, IDirect3DPixelShader9* correc
 }
 
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
-    const auto origSet = originalSet.get(device);
+    const auto method = originalSet.get(device);
+    auto origSet=[method](IDirect3DDevice9* d,IDirect3DPixelShader9* value){
+#ifdef OPENSCP_SDK_PRELOAD
+        return draw::submitShader(d,value,method);
+#else
+        return method(d,value);
+#endif
+    };
     if (!shader || !authoredMapActive()) return origSet(device, shader);
     IDirect3DPixelShader9* cached = nullptr;
     DWORD code[SHADER_WORDS];
@@ -336,8 +398,15 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     HRESULT hr = originalShader.get(device)(device, code, &corrected);
     if (FAILED(hr) || !corrected) return FAILED(hr) ? hr : E_FAIL;
     IDirect3DPixelShader9* displaced = nullptr;
+    unsigned budget=64;
+#ifdef OPENSCP_SDK_PRELOAD
+    if(sdkMaterialsEnabled()){
+        budget=twinBudget(availableMB());
+        if(budget<64)trimCompiled(device,budget?budget-1:0);
+    }
+#endif
     AcquireSRWLockExclusive(&variantLock);
-    for (auto& v : variants) if (v.key == shader) {
+    for (auto& v : variants) if (budget && v.key == shader) {
         displaced = v.compiled;
         v.device = device;
         v.compiled = corrected;
