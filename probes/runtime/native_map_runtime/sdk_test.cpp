@@ -268,6 +268,7 @@ static void frameTests(){
 #include "sdk_outline_test.h"
 #include "sdk_volume_visibility_test.h"
 #include "sdk_terrain_band_test.h"
+#include "sdk_swarm_test.h"
 #include "sdk_scene_test.h"
 #include "sdk_vertex_growth_test.h"
 #include "sdk_save_view_test.h"
@@ -443,6 +444,7 @@ int wmain(int argc,wchar_t** argv){
     outlineTest::check();
     volumeTest::check();
     bandTest::check();
+    swarmTest::check();
     verify12::check();
     verify13::check();
     verify16::check();
@@ -503,6 +505,7 @@ int wmain(int argc,wchar_t** argv){
         if(ea)outlineTest::verify(data,!mismatch);
         if(ea)volumeTest::verify(data,!mismatch);
         if(ea)bandTest::verify(data,!mismatch);
+        if(ea)swarmTest::verify(data,!mismatch);
         if(ea)sceneTest::verify(data,!mismatch);
         if(ea)vertexTest::verify(data,!mismatch);
         if(ea)compositionTest::verify(data,!mismatch);
@@ -527,7 +530,7 @@ int wmain(int argc,wchar_t** argv){
         }
         assert(sdkReady==!mismatch);
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
-        assert(patches.size()==(stock?68u:(mismatch?21u:(ea?87u:41u)))+laneEntry);
+        assert(patches.size()==(stock?70u:(mismatch?21u:(ea?89u:41u)))+laneEntry);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),
