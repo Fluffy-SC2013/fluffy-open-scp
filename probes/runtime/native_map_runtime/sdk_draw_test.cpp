@@ -69,6 +69,7 @@ static void checkMaterials(IDirect3DDevice9* dev){
         const DWORD* body=data+1;
         while((*body&65535)==65534)body+=1+((*body>>16)&32767);
         unsigned n=unsigned(data+bytes/4-body);
+        assert(contour::sdk_material_candidate(n));
         DWORD baseline[2048]={};
         unsigned size=contour::sdk_material(body,n,baseline,2048);
         assert(size && size<=2048);
@@ -115,6 +116,7 @@ int main(){
     IDirect3DDevice9* dev=nullptr;
     assert(SUCCEEDED(factory->CreateDevice(0,D3DDEVTYPE_HAL,pp.hDeviceWindow,
         D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_MULTITHREADED,&pp,&dev)));
+    assert(!contour::sdk_material_candidate(1) && !contour::sdk_material_candidate(2048));
     checkMaterials(dev);
     g::install(dev);
     assert(SUCCEEDED(dev->BeginScene()) && !g::eligible(dev));
@@ -132,6 +134,20 @@ int main(){
         assert(SUCCEEDED(dev->SetTextureStageState(i,D3DTSS_CONSTANT,0xff123400+i)));
         assert(SUCCEEDED(dev->GetTextureStageState(i,D3DTSS_CONSTANT,&read)) && read==0xff123400+i);
     }
+    for(auto kind:{D3DRS_FILLMODE,D3DRS_SHADEMODE,D3DRS_DITHERENABLE,D3DRS_LASTPIXEL,
+                    D3DRS_CLIPPING,D3DRS_CLIPPLANEENABLE,D3DRS_MULTISAMPLEMASK,
+                    D3DRS_MULTISAMPLEANTIALIAS,D3DRS_DIFFUSEMATERIALSOURCE,
+                    D3DRS_SPECULARMATERIALSOURCE,D3DRS_AMBIENTMATERIALSOURCE,
+                    D3DRS_EMISSIVEMATERIALSOURCE,D3DRS_LOCALVIEWER,D3DRS_ANTIALIASEDLINEENABLE}){
+        DWORD oldValue=0,actual=0;
+        assert(SUCCEEDED(dev->GetRenderState(kind,&oldValue)));
+        for(auto v:{oldValue,oldValue}){
+            assert(SUCCEEDED(dev->SetRenderState(kind,v)));
+            assert(g::sdk_draw_scalar(&g::state,unsigned(kind),v,false));
+            assert(SUCCEEDED(dev->GetRenderState(kind,&actual)) && actual==v);
+        }
+    }
+    puts("PASS 14 additional state keys cached with D3D9 readback");
     for(auto kind:{D3DRS_FOGCOLOR,D3DRS_TEXTUREFACTOR,D3DRS_AMBIENT,D3DRS_STENCILMASK,D3DRS_STENCILWRITEMASK,D3DRS_COLORWRITEENABLE1,
                    D3DRS_BLENDFACTOR,D3DRS_DEPTHBIAS,D3DRS_SLOPESCALEDEPTHBIAS}){
         for(DWORD dataWord:{0u,1u,1u,0u}){
