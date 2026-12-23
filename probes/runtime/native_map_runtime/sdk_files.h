@@ -1,5 +1,5 @@
 #pragma once
-// Both windows belong to one exclusive, read-only EA FileStream. Do not
+// All windows belong to one exclusive, read-only EA FileStream. Do not
 // virtualize a writable or write-shared file, even for a short read.
 namespace files {
 extern "C" unsigned sdk_file_window();
@@ -10,15 +10,27 @@ static bool (__thiscall *close)(File);
 static unsigned (__thiscall *read)(File,Byte*,unsigned);
 static unsigned (__thiscall *tell)(File,unsigned);
 static bool (__thiscall *seek)(File,int,unsigned);
-struct Slot {
-    std::atomic<File> owner{nullptr};
-    unsigned handle=0,start=0,size=0,cursor=0;
+struct Window {
+    unsigned start=0,size=0;
     Byte* data=nullptr;
-    Byte* previous=nullptr;
-    unsigned priorStart=0,priorSize=0;
-    // With two cached windows, the kernel cursor can remain at the
-    // other window's end until the next uncached read.
-    bool deferred=false;
+};
+struct Slot : Window {
+    std::atomic<File> owner{nullptr};
+    unsigned handle=0,cursor=0,physicalEnd=0;
+    Window history[3];
+    // Use the most recent containing range. A direct read can leave
+    // valid history without an active window or a known native cursor.
+    Window* containing(unsigned at){
+        for(auto& w:history)if(at>=w.start && at-w.start<w.size)return &w;
+        return nullptr;
+    }
+    void activate(Window* w,unsigned at){
+        Window hit=*w;
+        while(w!=history){*w=*(w-1);--w;}
+        history[0]=*this;
+        static_cast<Window&>(*this)=hit;
+        cursor=at-start;
+    }
 };
 // L02 has 512 stream indices. Keep metadata separate from the Win32
 // payload budget. Only streams actually doing small reads need a window.
@@ -47,7 +59,7 @@ static Slot* bind(File file){
         auto& s=slot(file,i);
         if(s.owner.load(std::memory_order_relaxed))continue;
         s.handle=word(file+4);
-        s.start=s.size=s.cursor=0;s.deferred=false;
+        s.start=s.size=s.cursor=s.physicalEnd=0;
         s.owner.store(file,std::memory_order_release);
         result=&s;
         break;
@@ -72,8 +84,10 @@ static void detach(File file){
         auto& s=slot(file,i);
         if(s.owner.load(std::memory_order_relaxed)!=file)continue;
         if(s.data)freeWindows[freeCount++]=s.data;
-        if(s.previous)freeWindows[freeCount++]=s.previous;
-        s.previous=nullptr;s.priorSize=0;
+        for(auto& w:s.history){
+            if(w.data)freeWindows[freeCount++]=w.data;
+            w={};
+        }
         s.data=nullptr;
         s.owner.store(nullptr,std::memory_order_release);
         break;
@@ -120,54 +134,55 @@ static unsigned __fastcall position(File file,void*,unsigned origin){
     if(!s || !s->size)return tell(file,origin);
     if(origin==0)return s->start+s->cursor;
     unsigned raw=tell(file,origin);
-    const unsigned physicalEnd=s->deferred?s->priorStart+s->priorSize:s->start+s->size;
-    return origin==2?raw+s->start+s->cursor-physicalEnd:raw;
+    return origin==2?raw+s->start+s->cursor-s->physicalEnd:raw;
+}
+// Retain displaced index, metadata and payload ranges. Grow only on
+// nonsequential misses and never exceed the shared 64-window limit.
+static void park(Slot& s){
+    unsigned last=0;
+    while(last<3 && s.history[last].size)++last;
+    if(last==3)--last;
+    if(!s.history[last].data){
+        Slot spare;
+        if(acquireWindow(spare,sdk_file_window()))s.history[last].data=spare.data;
+        else if(last)--last;
+        else return;
+    }
+    Byte* buffer=s.history[last].data;
+    for(;last;--last)s.history[last]=s.history[last-1];
+    s.history[0]=s;
+    s.data=buffer;
 }
 static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
     auto s=find(file);
     // A direct payload read or EOF can leave only the index window.
     // Its absolute positions are still valid on this exclusive handle.
     // Relative seeks with no active window must use the native cursor.
-    if(!s || (!s->size && (origin!=0 || !s->priorSize)))return seek(file,offset,origin);
+    if(!s || (!s->size && origin!=0))return seek(file,offset,origin);
     if(origin<2){
         long long at=offset;
         if(origin==1)at+=s->start+s->cursor;
         if(at>=0 && at<=INT_MAX){
             auto index=sdk_file_offset(s->start,s->size,unsigned(at));
             if(s->size && index!=UINT_MAX){s->cursor=index;return true;}
-            if(s->previous && unsigned(at)>=s->priorStart &&
-               unsigned(at)-s->priorStart<s->priorSize){
-                // An index/payload ping-pong needs no kernel seeks. A direct
-                // read has no tracked end, so synchronize it immediately.
-                if(!s->size && !seek(file,int(s->priorStart+s->priorSize),0))return false;
-                s->deferred=s->size && !s->deferred;
-                std::swap(s->data,s->previous);
-                std::swap(s->start,s->priorStart);
-                std::swap(s->size,s->priorSize);
-                s->cursor=unsigned(at)-s->start;
+            if(auto w=s->containing(unsigned(at))){
+                if(!s->size){
+                    const unsigned endAt=w->start+w->size;
+                    if(!seek(file,int(endAt),0))return false;
+                    s->physicalEnd=endAt;
+                }
+                s->activate(w,unsigned(at));
                 return true;
             }
             offset=int(at);origin=0;
         }else if(origin==1){
             // Restore physical position before forwarding out-of-range seeks.
             if(!seek(file,int(s->start+s->cursor),0))return false;
-            s->size=s->cursor=0;s->deferred=false;
+            s->size=s->cursor=0;
         }
     }
     if(!seek(file,offset,origin))return false;
-    s->deferred=false;
-    // Preserve a displaced index window for metadata/payload alternation.
-    // Borrow from the same bounded pool, never allocate on sequential reads.
-    if(s->size){
-        if(!s->previous){
-            Slot spare;
-            if(acquireWindow(spare,sdk_file_window()))s->previous=spare.data;
-        }
-        if(s->previous){
-            s->priorStart=s->start;s->priorSize=s->size;
-            std::swap(s->data,s->previous);
-        }
-    }
+    if(s->size)park(*s);
     s->size=s->cursor=0;
     return true;
 }
@@ -189,15 +204,17 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     // The logical window end may differ from the physical position.
     // A successful external seek drops size, forcing a fresh native tell.
     unsigned next=s->size?s->start+s->size:UINT_MAX;
-    // Consume the contiguous prefix of the second read-only window.
-    // Keep the physical cursor at the active window end, even at EOF.
-    if(s->previous && next>=s->priorStart && next-s->priorStart<s->priorSize &&
-       (s->deferred || seek(file,int(s->priorStart+s->priorSize),0))){
-        s->deferred=false;
-        std::swap(s->data,s->previous);
-        std::swap(s->start,s->priorStart);
-        std::swap(s->size,s->priorSize);
-        s->cursor=next-s->start;
+    // Each hit strictly advances next. Never overwrite a cached prefix
+    // on a failed cursor synchronization.
+    while(auto w=s->containing(next)){
+        // Keep the native EOF position for a short final window.
+        // Full cached ranges can defer seeking until an actual refill.
+        unsigned endAt=w->start+w->size;
+        if(w->size<sdk_file_window() && s->physicalEnd!=endAt){
+            if(!seek(file,int(endAt),0))return done?done:UINT_MAX;
+            s->physicalEnd=endAt;
+        }
+        s->activate(w,next);
         const unsigned cached=(std::min)(n-done,s->size-s->cursor);
         memcpy(dst+done,s->data+s->cursor,cached);
         s->cursor+=cached;
@@ -205,10 +222,8 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
         if(done==n)return n;
         next=s->start+s->size;
     }
-    if(s->deferred){
-        if(!seek(file,int(next),0))return done?done:UINT_MAX;
-        s->deferred=false;
-    }
+    if(s->size && s->physicalEnd!=next && !seek(file,int(next),0))
+        return done?done:UINT_MAX;
     s->size=s->cursor=0;
     unsigned cap=sdk_file_window();
     if(n-done<cap && acquireWindow(*s,cap)){
@@ -216,7 +231,7 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
         if(start<=INT_MAX-cap){
             unsigned got=read(file,s->data,cap);
             if(got>cap)return UINT_MAX;
-            s->start=start;s->size=got;
+            s->start=start;s->size=got;s->physicalEnd=start+got;
             s->cursor=(std::min)(got,n-done);
             memcpy(dst+done,s->data,s->cursor);
             return done+s->cursor;

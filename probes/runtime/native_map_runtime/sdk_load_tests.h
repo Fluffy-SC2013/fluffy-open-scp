@@ -142,6 +142,18 @@ static void packageReplay(const wchar_t* path){
         check(int(size-262144+(i*101)%220000),32,0);
     }
     assert(moves==2 && fetches==2);
+    // Visit the index between payloads. Reading the active window's
+    // exact end is sequential and deliberately reuses its storage.
+    check(262144,8,0);check(int(size-262144),8,0);check(524288,8,0);
+    assert(moves==4 && fetches==4);
+    const int bases[]={0,262144,524288,int(size-262144)};
+    for(unsigned k=0;k<1024;++k){
+        for(int base:bases)check(base+int((k*313)%220000),24,0);
+        check(262140,280000,0);
+        check(-279999,12,1);
+    }
+    assert(moves==4 && fetches==4);
+    puts("PASS real package 6144 warm reads across four ranges, including three-window spans, no extra native reads or seeks");
     check(262133,48,0);check(-24,12,1);check(1000000,280000,0);
     check(-17,512,2);check(0,1,1);
     unsigned seed=137;
