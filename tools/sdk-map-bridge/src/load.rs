@@ -37,6 +37,11 @@ struct Geometry {
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_mesh_io(raw: *mut Geometry, store: bool) -> bool {
+    unsafe { sdk_mesh_bound(raw, store, 0) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_mesh_bound(raw: *mut Geometry, store: bool, bound: u32) -> bool {
     let m = unsafe { &mut *raw };
     if m.parts
         .iter()
@@ -65,6 +70,15 @@ unsafe extern "C" fn sdk_mesh_io(raw: *mut Geometry, store: bool) -> bool {
         let Some((v, i, g)) = cache.get(id, key) else {
             return false;
         };
+        // The group span reports capacity. Compare only initialized bindings,
+        // before touching any destination, including vertices and indices.
+        if bound != 0
+            && (bound > m.parts[2].len
+                || bound as usize != g.len()
+                || unsafe { slice::from_raw_parts(m.parts[2].ptr, bound as usize) } != g)
+        {
+            return false;
+        }
         let parts = [v, i, g];
         if m.parts
             .iter()

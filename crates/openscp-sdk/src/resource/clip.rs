@@ -121,20 +121,30 @@ pub fn contains_xy(polygon: &[[f32; 2]], [x, y]: [f32; 2]) -> bool {
     };
 
     let mut odd = false;
-    // Eight consecutive edges cannot cross the ray if all nine endpoints
-    // are on the same side. Keep the original rounding for candidate edges.
+    // Bit i changes at an edge that can cross the ray. Include the closing
+    // edge and the preceding block endpoint. Recheck candidates with the
+    // scalar predicate (unordered coordinates need both comparisons).
     let polygon = if polygon.len() >= 16 && y.is_finite() {
-        let mut blocks = polygon.chunks_exact(8);
+        let mut blocks = polygon.chunks_exact(16);
         for block in &mut blocks {
-            let mut mask = 0;
+            let mut mask = 0u32;
             for (i, p) in block.iter().enumerate() {
                 mask |= u32::from(p[1] > y) << i;
             }
-            if (mask == 0 && prev[1] <= y) || (mask == 255 && prev[1] > y) {
-                prev = block[7];
-            } else {
+            let mut changes = (mask ^ ((mask << 1) | u32::from(prev[1] > y))) & 0xffff;
+            if changes.count_ones() > 4 {
                 cross_edges(block, x, y, &mut prev, &mut odd);
+                continue;
             }
+            while changes != 0 {
+                let i = changes.trailing_zeros() as usize;
+                if i != 0 {
+                    prev = block[i - 1];
+                }
+                cross_edges(&block[i..=i], x, y, &mut prev, &mut odd);
+                changes &= changes - 1;
+            }
+            prev = block[15];
         }
         blocks.remainder()
     } else {
@@ -218,6 +228,26 @@ fn block_ray_matches_scalar() {
                 cross_edges(&p, x, y, &mut p[n - 1].clone(), &mut odd);
                 assert_eq!(contains_xy(&p, [x, y]), odd);
             }
+        }
+    }
+}
+
+#[test]
+fn ray_transitions_match_scalar_at_seams() {
+    for stride in [1, 2, 5, 16, 31] {
+        let mut p: Vec<_> = (0..67)
+            .map(|i| [(i % 13) as f32, ((i / stride) % 2) as f32])
+            .collect();
+        for i in [0, 15, 16, 31, 32, 64, 66] {
+            p[i] = p[(i + 66) % 67];
+            for y in [-0., 0.5, 1., f32::NAN] {
+                for x in 0..14 {
+                    let mut odd = false;
+                    cross_edges(&p, x as f32, y, &mut p[66].clone(), &mut odd);
+                    assert_eq!(contains_xy(&p, [x as f32, y]), odd);
+                }
+            }
+            p[i][1] = f32::NAN;
         }
     }
 }
