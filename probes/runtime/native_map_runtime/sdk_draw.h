@@ -97,7 +97,7 @@ static HRESULT WINAPI apply(Block* b){
     return hr;
 }
 template<class F> static bool attach(void* obj,unsigned index,F handler,SlotTable<F>& table){
-    bind(obj,index,handler,table);
+    bind(obj,index,handler,table,true);
     return (*reinterpret_cast<void***>(obj))[index]==reinterpret_cast<void*>(handler);
 }
 static void watch(Block** out){
@@ -108,16 +108,38 @@ static HRESULT WINAPI create(Device* d,D3DSTATEBLOCKTYPE kind,Block** out){
     if(SUCCEEDED(hr))watch(out);
     return hr;
 }
+static void install(Device*);
+static void restoreBindings(Device* d){
+    install(d);
+    if(originalShader.count && originalSet.count){
+        bind(d,106,createShader,originalShader,true);
+        bind(d,107,setShader,originalSet,true);
+    }
+}
+using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
+static SlotTable<Reset> resets;
+static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
+    current=nullptr;
+    invalidate();
+    HRESULT hr=resets.get(d)(d,params);
+    if(SUCCEEDED(hr))restoreBindings(d);
+    return hr;
+}
+static HRESULT WINAPI endRecord(Device*,Block**);
 static HRESULT WINAPI beginRecord(Device* d){
     invalidate();
     InterlockedIncrement(&recording);
     HRESULT hr=record.get(d)(d);
     if(FAILED(hr))InterlockedDecrement(&recording);
+    // The system runtime can switch to a separate dispatch table while
+    // recording. EndStateBlock must run through the matching original.
+    else if(!attach(d,61,endRecord,finish))InterlockedExchange(&disabled,1);
     return hr;
 }
 static HRESULT WINAPI endRecord(Device* d,Block** out){
     HRESULT hr=finish.get(d)(d,out);
     if(SUCCEEDED(hr)){
+        restoreBindings(d);
         watch(out);
         InterlockedDecrement(&recording);
     }
@@ -136,6 +158,11 @@ static HRESULT WINAPI setRender(Device* d,D3DRENDERSTATETYPE k,DWORD v){
     auto send=[&](){return render.get(d)(d,k,v);};
     // Leave vendor command channels (RESZ, A2M, etc.) untouched.
     switch(k){
+        case D3DRS_FOGENABLE: case D3DRS_FOGCOLOR: case D3DRS_FOGTABLEMODE:
+        case D3DRS_FOGSTART: case D3DRS_FOGEND: case D3DRS_FOGDENSITY:
+        case D3DRS_FOGVERTEXMODE: case D3DRS_RANGEFOGENABLE:
+        case D3DRS_LIGHTING: case D3DRS_AMBIENT: case D3DRS_SPECULARENABLE:
+        case D3DRS_COLORVERTEX: case D3DRS_NORMALIZENORMALS: case D3DRS_TEXTUREFACTOR:
         case D3DRS_ZENABLE: case D3DRS_ZWRITEENABLE: case D3DRS_ZFUNC:
         case D3DRS_ALPHATESTENABLE: case D3DRS_ALPHAFUNC: case D3DRS_ALPHAREF:
         case D3DRS_ALPHABLENDENABLE: case D3DRS_SRCBLEND: case D3DRS_DESTBLEND:
@@ -160,6 +187,9 @@ static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v
 }
 static HRESULT WINAPI setStage(Device* d,DWORD i,D3DTEXTURESTAGESTATETYPE k,DWORD v){
     auto send=[&](){return stage.get(d)(d,i,k,v);};
+    // CONSTANT is stage type 32, outside the packed 32-wide stage bank.
+    // Use unused scalar slots above the D3D9 render state range (0..209).
+    if(i<8 && k==D3DTSS_CONSTANT)return scalar(d,224+i,v,send);
     return i<8 && unsigned(k)<32?scalar(d,512+i*32+unsigned(k),v,send):send();
 }
 template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const float* p,UINT n){
@@ -258,7 +288,7 @@ static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface)
 }
 static void install(Device* d){
     invalidate();
-    if(!attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
+    if(!attach(d,16,resetDevice,resets) || !attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
        !attach(d,61,endRecord,finish) || !attach(d,42,end,stop) ||
        !attach(d,37,setTarget,targets) || !attach(d,47,setView,views) ||
        !attach(d,75,setRect,scissors) || !attach(d,44,setMatrix,transform) || !attach(d,46,multiplyMatrix,multiply) ||

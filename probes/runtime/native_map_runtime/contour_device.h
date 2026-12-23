@@ -44,14 +44,24 @@ static SlotTable<SetShader> originalSet;
 static SlotTable<ReleaseShader> originalShaderRelease;
 
 template<class Fn>
-void bind(void* object, unsigned index, Fn replacement, SlotTable<Fn>& table) {
+void bind(void* object, unsigned index, Fn replacement, SlotTable<Fn>& table, bool rearm = false) {
     static SRWLOCK lock = SRWLOCK_INIT;
     void** vtable = *reinterpret_cast<void***>(object);
     void** slot = vtable + index;
     AcquireSRWLockExclusive(&lock);
     bool known = (*slot == reinterpret_cast<void*>(replacement));
     for (LONG i = 0; !known && i < table.count; ++i) {
-        if (table.entries[i].vtable == vtable) known = true;
+        if (table.entries[i].vtable != vtable) continue;
+        known = true;
+        // A mutable D3D9 device table may restore its original slots in
+        // place. Never displace a different provider or record our wrapper.
+        void* original = reinterpret_cast<void*>(table.entries[i].original);
+        DWORD oldProtect;
+        if (rearm && *slot == original && VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &oldProtect)) {
+            InterlockedCompareExchangePointer(slot, reinterpret_cast<void*>(replacement), original);
+            DWORD ignored;
+            VirtualProtect(slot, sizeof(void*), oldProtect, &ignored);
+        }
     }
     DWORD protection;
     if (!known && table.count < 8 && VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &protection)) {
@@ -180,7 +190,13 @@ inline void evictCreationCache() {
 #ifdef OPENSCP_SDK_PRELOAD
 extern "C" unsigned sdk_material(const DWORD*,unsigned,DWORD*,unsigned);
 extern "C" bool sdkMaterialsEnabled();
-static bool materialCode(const DWORD* code,DWORD (&out)[2048]){
+extern "C" unsigned sdk_material_cached(const DWORD*,unsigned,DWORD*,bool,unsigned);
+static bool compactWater(){
+    char value[16]={};
+    return GetEnvironmentVariableA("OPENSCP_WATER_SSR",value,sizeof(value))==7 &&
+        !strcmp(value,"compact");
+}
+static bool materialCode(const DWORD* code,DWORD (&out)[2048],bool compact){
     if(!code || (uintptr_t(code)&3) || *code!=0xffff0300)return false;
     const DWORD* body=code+1;
     while((*body&65535)==65534){
@@ -189,10 +205,17 @@ static bool materialCode(const DWORD* code,DWORD (&out)[2048]){
     }
     unsigned n=0;
     while(n<1496 && body[n]!=65535)n+=1+((body[n]>>24)&15);
-    return n<1496 && sdk_material(body,n+1,out,2048)!=0;
+    if(n>=1496)return false;
+    // Copy under the adapter exception guard before taking any cache lock.
+    DWORD input[1496];
+    memcpy(input,body,(n+1)*sizeof(DWORD));
+    MEMORYSTATUSEX info={};
+    info.dwLength=sizeof(info);
+    unsigned available=GlobalMemoryStatusEx(&info)?unsigned(info.ullAvailVirtual>>20):0;
+    return sdk_material_cached(input,n+1,out,compact,available)!=0;
 }
-static bool tryMaterial(const DWORD* code,DWORD (&out)[2048]){
-    __try{return materialCode(code,out);}
+static bool tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=compactWater()){
+    __try{return materialCode(code,out,compact);}
     __except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 #endif

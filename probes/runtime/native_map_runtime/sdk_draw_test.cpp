@@ -11,7 +11,7 @@ extern "C" bool sdkMaterialsEnabled(){return true;}
 // Every retail instruction must survive in order, including alpha, light,
 // interior, sampler declarations and all output writes. Only the full
 // water profile can add texture reads (four depth taps, one HDR sample).
-static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst){
+static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,unsigned refine){
     assert(*src++==0xffff0300 && *dst==0xffff0300);
     while((*src&65535)==65534)src+=1+((*src>>16)&32767);
     unsigned depth=0,hdr=0,reads=0,defs=0,loops=0,repeat=1;
@@ -21,7 +21,7 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst)
         if(token==65535){
             assert(src+1==end && *src==65535);
             assert(repeat==1);
-            assert(words==688?(defs==2 && loops==2 && depth==19 && hdr==1 && reads==4):(!reads && !defs && !loops));
+            assert(words==688?(defs==2 && loops==2 && depth==15+refine && hdr==1 && reads==4):(!reads && !defs && !loops));
             return;
         }
         unsigned n=1+((token>>24)&15);
@@ -32,11 +32,11 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst)
             // PR 42 marches 14 steps, refines four times, then verifies depth.
             if(op==48){
                 assert(words==688 && n==6 && defs<2);
-                assert(dst[j+1]==0xf00f0001u+defs && dst[j+2]==(defs?4u:14u));
+                assert(dst[j+1]==0xf00f0001u+defs && dst[j+2]==(defs?refine:14u));
                 ++defs;
             }else if(op==38){
                 assert(n==2 && repeat==1 && loops<defs && dst[j+1]==0xf0e40001u+loops);
-                repeat=loops?4:14;
+                repeat=loops?refine:14;
                 ++loops;
             }else if(op==39){
                 assert(n==1 && repeat>1);
@@ -66,27 +66,33 @@ static void checkMaterials(IDirect3DDevice9* dev){
     unsigned count=0;
     while(fread(&bytes,4,1,file)==1){
         assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
-        if(!contour::tryMaterial(data,output)){
-            fprintf(stderr,"Material mismatch at record %u\n",count);
-            assert(false);
+        const DWORD* body=data+1;
+        while((*body&65535)==65534)body+=1+((*body>>16)&32767);
+        unsigned n=unsigned(data+bytes/4-body);
+        DWORD baseline[2048]={};
+        unsigned size=contour::sdk_material(body,n,baseline,2048);
+        assert(size && size<=2048);
+        for(bool compact:{false,true}){
+            for(unsigned mb:{512u,512u,64u}){
+                assert(contour::sdk_material_cached(body,n,output,compact,mb)==size);
+                if(!compact || n!=688)assert(!memcmp(output,baseline,size*4));
+            }
+            assert(contour::tryMaterial(data,output,compact));
+            verifyInsertions(data,data+bytes/4,output,compact?2:4);
+            IDirect3DPixelShader9* ps=nullptr;
+            assert(SUCCEEDED(dev->CreatePixelShader(output,&ps)) && ps);
+            assert(SUCCEEDED(dev->SetPixelShader(ps)));
+            assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+            ps->Release();
+            data[bytes/4-2]^=1;
+            assert(!contour::tryMaterial(data,output,compact));
+            data[bytes/4-2]^=1;
         }
-        verifyInsertions(data,data+bytes/4,output);
-        IDirect3DPixelShader9* ps=nullptr;
-        HRESULT hr=dev->CreatePixelShader(output,&ps);
-        if(FAILED(hr) || !ps){
-            fprintf(stderr,"D3D9 shader %u failed %08lx\n",count,hr);
-            assert(false);
-        }
-        assert(SUCCEEDED(dev->SetPixelShader(ps)));
-        assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
-        ps->Release();
-        data[bytes/4-2]^=1;
-        assert(!contour::tryMaterial(data,output));
         ++count;
     }
     fclose(file);
     assert(count==75);
-    puts("PASS PR42 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants and mismatch");
+    puts("PASS PR42 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants x 2 profiles, cold/warm/low memory and mismatch");
 }
 extern "C" bool authoredMapActive(){return false;}
 extern "C" bool sdkCityActive(){return city;}
@@ -121,7 +127,12 @@ int main(){
         assert(submitted==value);
     }
     assert(calls==100000);
-    for(auto kind:{D3DRS_STENCILMASK,D3DRS_STENCILWRITEMASK,D3DRS_COLORWRITEENABLE1,
+    for(unsigned i=0;i<8;i++){
+        DWORD read=0;
+        assert(SUCCEEDED(dev->SetTextureStageState(i,D3DTSS_CONSTANT,0xff123400+i)));
+        assert(SUCCEEDED(dev->GetTextureStageState(i,D3DTSS_CONSTANT,&read)) && read==0xff123400+i);
+    }
+    for(auto kind:{D3DRS_FOGCOLOR,D3DRS_TEXTUREFACTOR,D3DRS_AMBIENT,D3DRS_STENCILMASK,D3DRS_STENCILWRITEMASK,D3DRS_COLORWRITEENABLE1,
                    D3DRS_BLENDFACTOR,D3DRS_DEPTHBIAS,D3DRS_SLOPESCALEDEPTHBIAS}){
         for(DWORD dataWord:{0u,1u,1u,0u}){
             DWORD back=0;
@@ -220,11 +231,30 @@ int main(){
     assert(SUCCEEDED(dev->BeginStateBlock()));
     assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)));
     assert(SUCCEEDED(dev->EndStateBlock(&block)));
+    assert(!g::recording && g::eligible(dev));
     assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
     assert(SUCCEEDED(block->Apply()));
     assert(SUCCEEDED(dev->GetRenderState(D3DRS_ZWRITEENABLE,&value)) && value==TRUE);
     block->Release();
     assert(SUCCEEDED(dev->EndScene()));
+    for(int cycle=0;cycle<3;cycle++){
+        assert(SUCCEEDED(dev->Reset(&pp)));
+        assert(SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
+        assert(SUCCEEDED(dev->BeginStateBlock()));
+        assert(SUCCEEDED(dev->SetRenderState(D3DRS_FOGCOLOR,42)));
+        assert(SUCCEEDED(dev->EndStateBlock(&block)) && g::eligible(dev));
+        assert(SUCCEEDED(dev->SetRenderState(D3DRS_FOGCOLOR,1)));
+        assert(SUCCEEDED(block->Apply()) && g::eligible(dev));
+        assert(SUCCEEDED(dev->GetRenderState(D3DRS_FOGCOLOR,&value)) && value==42);
+        block->Release();
+        assert(SUCCEEDED(dev->EndScene()));
+    }
+    assert(SUCCEEDED(dev->Reset(&pp)));
+    assert(SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_FOGCOLOR,1)));
+    assert(SUCCEEDED(dev->GetRenderState(D3DRS_FOGCOLOR,&value)) && value==1);
+    assert(SUCCEEDED(dev->EndScene()));
+    puts("PASS SDK28 device reset, fog, lighting and stage constants");
     dev->Release();factory->Release();
     puts("PASS D3D9 device: scalar synthetic 800000 -> 100000, constants, captured and recorded blocks");
 }
