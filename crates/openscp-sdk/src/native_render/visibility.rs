@@ -107,12 +107,73 @@ impl Planes {
     }
 }
 
+/// Borrow a single immutable frame. Only numeric ranges cross the thread
+/// boundary. Workers finish before the caller builds any GPU commands.
+pub(super) fn trim(p: &Planes, matrices: &[Mat4], b: Box3, mut range: Range<u32>) -> Range<u32> {
+    let visible = |i: u32| p.visible(b, &matrices[i as usize]);
+    let Some(first) = range.clone().find(|&i| visible(i)) else {
+        return range.end..range.end;
+    };
+    range.start = first;
+    while range.end > first + 1 && !visible(range.end - 1) {
+        range.end -= 1;
+    }
+    range
+}
+
+pub(super) fn prepare_ranges(p: &Planes, matrices: &[Mat4], rows: &mut [(Box3, Range<u32>)]) {
+    let run = |slice: &mut [(Box3, Range<u32>)]| {
+        for (bounds, range) in slice {
+            *range = trim(p, matrices, *bounds, range.clone());
+        }
+    };
+    let (left, right) = rows.split_at_mut(rows.len() / 2);
+    let spawned = std::thread::scope(|scope| {
+        // A failed spawn must leave the entire frame available for serial work.
+        let worker = std::thread::Builder::new().spawn_scoped(scope, || run(left));
+        run(right);
+        if let Ok(handle) = worker {
+            handle.join().expect("visibility worker");
+            true
+        } else {
+            false
+        }
+    });
+    if !spawned {
+        run(left);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     const I: Mat4 = [
         1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
     ];
+    #[test]
+    fn parallel_ranges_keep_order_and_reject_stale_transforms() {
+        let p = Planes::new(&I);
+        let b = Box3::new(&[[-0.25; 3], [0.25; 3]]);
+        let mut matrices = vec![I; 4097 * 3];
+        for frame in 0..2 {
+            let mut rows = Vec::new();
+            for i in 0..4097u32 {
+                let start = i * 3;
+                for j in 0..3 {
+                    matrices[(start + j) as usize][12] =
+                        if (i + j + frame) % 4 == 0 { 0. } else { 4. };
+                }
+                rows.push((b, start..start + 3));
+            }
+            let expected: Vec<_> = rows
+                .iter()
+                .map(|(b, r)| trim(&p, &matrices, *b, r.clone()))
+                .collect();
+            prepare_ranges(&p, &matrices, &mut rows);
+            assert!(rows.iter().map(|(_, r)| r).eq(expected.iter()));
+            assert_eq!(rows[0].1, if frame == 0 { 0..1 } else { 3..3 });
+        }
+    }
     #[test]
     fn clip_edges_and_depth() {
         let p = Planes::new(&I);

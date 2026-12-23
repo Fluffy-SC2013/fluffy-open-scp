@@ -245,19 +245,32 @@ impl Resident {
                 .as_ref()
                 .filter(|_| !view.disabled)
                 .map(Planes::new);
+            let mut ranges = Vec::new();
+            if let Some(p) = &planes
+                && self.draws.len() >= 4096
+                && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4)
+                && ranges.try_reserve_exact(self.draws.len()).is_ok()
+            {
+                ranges.extend(
+                    self.draws.iter().filter_map(|d| {
+                        d.mesh.bounds.map(|bounds| (bounds, d.range.clone()))
+                    }),
+                );
+                super::visibility::prepare_ranges(p, &self.state.matrices, &mut ranges);
+            }
+            let mut prepared = ranges.into_iter();
             let mut runs = Vec::with_capacity(self.draws.len());
             let mut stats = Submission::default();
             for (id, d) in self.draws.iter().enumerate() {
                 let mut range = d.range.clone();
                 if let (Some(p), Some(b)) = (&planes, d.mesh.bounds) {
                     // Trim both ends only. Fragmented batches never cost extra draws.
-                    let visible = |i: u32| p.visible(b, &self.state.matrices[i as usize]);
-                    let Some(first) = range.clone().find(|&i| visible(i)) else {
-                        continue;
+                    range = match prepared.next() {
+                        Some((_, range)) => range,
+                        None => super::visibility::trim(p, &self.state.matrices, b, range),
                     };
-                    range.start = first;
-                    while range.end > first + 1 && !visible(range.end - 1) {
-                        range.end -= 1;
+                    if range.is_empty() {
+                        continue;
                     }
                 }
                 let mut indices = 0..d.mesh.count;
