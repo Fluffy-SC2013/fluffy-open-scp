@@ -16,6 +16,9 @@ struct Slot {
     Byte* data=nullptr;
     Byte* previous=nullptr;
     unsigned priorStart=0,priorSize=0;
+    // With two cached windows, the kernel cursor can remain at the
+    // other window's end until the next uncached read.
+    bool deferred=false;
 };
 // L02 has 512 stream indices. Keep metadata separate from the Win32
 // payload budget. Only streams actually doing small reads need a window.
@@ -44,7 +47,7 @@ static Slot* bind(File file){
         auto& s=slot(file,i);
         if(s.owner.load(std::memory_order_relaxed))continue;
         s.handle=word(file+4);
-        s.start=s.size=s.cursor=0;
+        s.start=s.size=s.cursor=0;s.deferred=false;
         s.owner.store(file,std::memory_order_release);
         result=&s;
         break;
@@ -117,7 +120,8 @@ static unsigned __fastcall position(File file,void*,unsigned origin){
     if(!s || !s->size)return tell(file,origin);
     if(origin==0)return s->start+s->cursor;
     unsigned raw=tell(file,origin);
-    return origin==2?raw-(s->size-s->cursor):raw;
+    const unsigned physicalEnd=s->deferred?s->priorStart+s->priorSize:s->start+s->size;
+    return origin==2?raw+s->start+s->cursor-physicalEnd:raw;
 }
 static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
     auto s=find(file);
@@ -133,8 +137,10 @@ static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
             if(s->size && index!=UINT_MAX){s->cursor=index;return true;}
             if(s->previous && unsigned(at)>=s->priorStart &&
                unsigned(at)-s->priorStart<s->priorSize){
-                // Physical position must track the end of the selected window.
-                if(!seek(file,int(s->priorStart+s->priorSize),0))return false;
+                // An index/payload ping-pong needs no kernel seeks. A direct
+                // read has no tracked end, so synchronize it immediately.
+                if(!s->size && !seek(file,int(s->priorStart+s->priorSize),0))return false;
+                s->deferred=s->size && !s->deferred;
                 std::swap(s->data,s->previous);
                 std::swap(s->start,s->priorStart);
                 std::swap(s->size,s->priorSize);
@@ -145,10 +151,11 @@ static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
         }else if(origin==1){
             // Restore physical position before forwarding out-of-range seeks.
             if(!seek(file,int(s->start+s->cursor),0))return false;
-            s->size=s->cursor=0;
+            s->size=s->cursor=0;s->deferred=false;
         }
     }
     if(!seek(file,offset,origin))return false;
+    s->deferred=false;
     // Preserve a displaced index window for metadata/payload alternation.
     // Borrow from the same bounded pool, never allocate on sequential reads.
     if(s->size){
@@ -179,13 +186,14 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
         memcpy(dst,s->data+s->cursor,done);s->cursor+=done;
         if(done==n)return done;
     }
-    // An exhausted read-only window already gives the physical position.
+    // The logical window end may differ from the physical position.
     // A successful external seek drops size, forcing a fresh native tell.
     unsigned next=s->size?s->start+s->size:UINT_MAX;
     // Consume the contiguous prefix of the second read-only window.
     // Keep the physical cursor at the active window end, even at EOF.
     if(s->previous && next>=s->priorStart && next-s->priorStart<s->priorSize &&
-       seek(file,int(s->priorStart+s->priorSize),0)){
+       (s->deferred || seek(file,int(s->priorStart+s->priorSize),0))){
+        s->deferred=false;
         std::swap(s->data,s->previous);
         std::swap(s->start,s->priorStart);
         std::swap(s->size,s->priorSize);
@@ -196,6 +204,10 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
         done+=cached;
         if(done==n)return n;
         next=s->start+s->size;
+    }
+    if(s->deferred){
+        if(!seek(file,int(next),0))return done?done:UINT_MAX;
+        s->deferred=false;
     }
     s->size=s->cursor=0;
     unsigned cap=sdk_file_window();

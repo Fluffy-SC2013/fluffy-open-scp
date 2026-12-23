@@ -33,6 +33,32 @@ static bool aliasFallback(const float*,const float*,const float*,int,float*,floa
     ++calls;
     return false;
 }
+static void compareQuad(){
+    unsigned seed=17;
+    auto random=[&](){seed=seed*1664525u+1013904223u;return float(int(seed>>16)-32768)/1024.f;};
+    float poly[8]={},point[2]={};
+    for(unsigned i=0;i<65536;++i){
+        for(auto& v:poly)v=random();
+        if(i%3==0)poly[1]=poly[3];
+        if(i%7==0)memcpy(poly+6,poly,8);
+        point[0]=i%4?random():poly[0];
+        point[1]=i%2?random():poly[1];
+        assert(retail::insideQuad(poly,point)==retail::sdk_clip_xy(point,nullptr,poly,4,nullptr,nullptr,nullptr));
+    }
+    float box[]={0,0,0,2,2,2,2,0};
+    unsigned sums[2]={};
+    auto run=[&](bool packed){
+        auto start=std::chrono::steady_clock::now();
+        for(unsigned i=0;i<262144;++i){
+            float p[]={float(i%37)*0.1f,float(i%29)*0.1f};
+            sums[packed]+=packed?retail::inside(box,4,p):retail::sdk_clip_xy(p,nullptr,box,4,nullptr,nullptr,nullptr);
+        }
+        return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
+    };
+    auto scalar=run(false),packed=run(true);
+    assert(sums[0] && sums[0]==sums[1]);
+    printf("PASS 65536 boundary comparisons, 262144 quad queries scalar=%lldus packed=%lldus\n",scalar,packed);
+}
 static void tests(){
     memcpy(&retail::openStream,&beginPtr,sizeof(retail::openStream));
     memcpy(&retail::closeStream,&endPtr,sizeof(retail::closeStream));
@@ -102,6 +128,7 @@ static void tests(){
     assert(calls==2);
     float poly[]={0,0,0,2,2,2,2,0},a[]={-1,1},b[]={3,1},lo=0,hi=0;
     unsigned edge=99;
+    compareQuad();
     assert(!retail::inside(poly,4,a));
     assert(retail::clip(a,b,poly,4,&lo,&hi,&edge));
     assert(lo==.25f && hi==.75f && edge==1);
@@ -360,6 +387,10 @@ static void verifyP0Entries(Byte* base,bool enabled){
     puts("PASS P0 44 EA callers or table slots, adapter destinations and fallback selection");
 }
 int wmain(int argc,wchar_t** argv){
+    if(argc==3 && !wcscmp(argv[1],L"--package-replay")){
+        loadtest::packageReplay(argv[2]);
+        return 0;
+    }
     if(argc==4 && !wcscmp(argv[1],L"--save-switch")){
         wchar_t root[MAX_PATH]={};
         const auto len=GetEnvironmentVariableW(L"OPENSCP_MESH_TEST_ROOT",root,MAX_PATH);

@@ -6,7 +6,7 @@ static void mock(Fn& dst,Mock src){
     static_assert(sizeof(dst)==sizeof(src));
     memcpy(&dst,&src,sizeof(src));
 }
-static unsigned physical,reads,tells;
+static unsigned physical,reads,tells,seeks;
 static unsigned __fastcall fileRead(Byte*,void*,Byte* dst,unsigned n){
     ++reads;
     unsigned count=(std::min)(n,270000u-physical);
@@ -18,6 +18,7 @@ static unsigned __fastcall fileTell(Byte*,void*,unsigned mode){
     return mode==2?physical-270000:mode?0:physical;
 }
 static bool __fastcall fileSeek(Byte*,void*,int offset,unsigned mode){
+    ++seeks;
     unsigned next=(mode==2?270000:mode?physical:0)+offset;
     if(next>270000)return false;
     physical=next;
@@ -39,13 +40,16 @@ static void streams(){
     assert(files::consume(file,nullptr,out,4)==4 && out[0]==252 && reads==1);
     assert(files::reposition(file,nullptr,262145,0));
     assert(files::consume(file,nullptr,out,4)==4 && reads==2);
+    const unsigned warmSeeks=seeks;
     for(int k=0;k<50;++k){
         assert(files::reposition(file,nullptr,128,0));
         assert(files::consume(file,nullptr,out,4)==4 && out[0]==128);
+        assert(files::position(file,nullptr,2)==132u-270000);
         assert(files::reposition(file,nullptr,265000,0));
         assert(files::consume(file,nullptr,out,4)==4 && out[0]==Byte(265000u&255));
     }
-    assert(reads==2);
+    assert(reads==2 && seeks==warmSeeks);
+    puts("PASS 100 warm index/payload switches, zero additional native reads or seeks");
     assert(files::reposition(file,nullptr,262140,0));
     assert(files::consume(file,nullptr,out,8)==8 && reads==3 && tells==2);
     for(unsigned i=0;i<8;i++)assert(out[i]==Byte(252+i));
@@ -83,6 +87,70 @@ static void streams(){
     assert(files::position(file,nullptr,0)==132 && physical==262144);
     files::detach(file);
     assert(!files::find(file));
+}
+// Read an existing package through two independent handles. Only the
+// adapter handle is buffered. Do not open the package for writing.
+static void packageReplay(const wchar_t* path){
+    auto openInput=[&](){
+        HANDLE h=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        assert(h!=INVALID_HANDLE_VALUE);
+        return h;
+    };
+    static HANDLE actual;
+    static unsigned moves,fetches;
+    actual=openInput();
+    HANDLE reference=openInput();
+    struct Native {
+        static bool __fastcall seek(Byte*,void*,int at,unsigned mode){
+            ++moves;
+            LARGE_INTEGER off={};off.QuadPart=at;
+            return SetFilePointerEx(actual,off,nullptr,mode)!=0;
+        }
+        static unsigned __fastcall tell(Byte*,void*,unsigned mode){
+            LARGE_INTEGER off={},cur={},len={};
+            assert(SetFilePointerEx(actual,off,&cur,FILE_CURRENT) && GetFileSizeEx(actual,&len));
+            return mode==2?cur.LowPart-len.LowPart:cur.LowPart;
+        }
+        static unsigned __fastcall read(Byte*,void*,Byte* data,unsigned n){
+            ++fetches;
+            DWORD got=0;
+            assert(ReadFile(actual,data,n,&got,nullptr));
+            return got;
+        }
+    };
+    mock(files::seek,Native::seek);mock(files::tell,Native::tell);mock(files::read,Native::read);
+    Byte f[0x22c]={};sim16::put(f+4,unsigned(actual));
+    assert(files::bind(f));
+    DWORD size=GetFileSize(actual,nullptr);
+    assert(size>1024*1024 && size<INT_MAX);
+    Bytes expected(280000),got(280000);
+    auto check=[&](int at,unsigned n,unsigned mode){
+        LARGE_INTEGER off={},cur={};off.QuadPart=at;
+        assert(SetFilePointerEx(reference,off,&cur,mode));
+        assert(files::reposition(f,nullptr,at,mode));
+        DWORD bytes=0;
+        assert(ReadFile(reference,expected.data(),n,&bytes,nullptr));
+        assert(files::consume(f,nullptr,got.data(),n)==bytes);
+        assert(!memcmp(expected.data(),got.data(),bytes));
+        assert(files::position(f,nullptr,0)==cur.LowPart+bytes);
+        assert(files::position(f,nullptr,2)==cur.LowPart+bytes-size);
+    };
+    check(0,4,0);check(int(size-262144),4,0);
+    assert(moves==2 && fetches==2);
+    for(unsigned i=0;i<1024;i++){
+        check(int((i*211)%200000),16,0);
+        check(int(size-262144+(i*101)%220000),32,0);
+    }
+    assert(moves==2 && fetches==2);
+    check(262133,48,0);check(-24,12,1);check(1000000,280000,0);
+    check(-17,512,2);check(0,1,1);
+    unsigned seed=137;
+    for(unsigned i=0;i<256;++i){
+        seed=seed*1664525u+1013904223u;
+        check(int(seed%size),1+(seed>>20),0);
+    }
+    files::detach(f);CloseHandle(actual);CloseHandle(reference);
+    puts("PASS real package 2048 warm switches (0 seeks, 0 reads on buffered handle), 261 cross-window, direct, random and EOF comparisons");
 }
 static void windowBudget(){
     Byte owners[65][8]={};

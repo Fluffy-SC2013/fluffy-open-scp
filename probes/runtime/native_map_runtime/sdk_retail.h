@@ -162,8 +162,31 @@ static void __cdecl sample(const float* p,float length,float offset,float* dist,
     sdk_curve8(key,values,true);
 }
 static bool valid(const void* p) {return p && !(uintptr_t(p)&3);}
+// Four directed edges in the order (3,0),(0,1),(1,2),(2,3).
+// Mask non-crossing lanes before arithmetic, keeping the scalar predicate
+// and its exact subtract, multiply, divide, add sequence for the others.
+static bool insideQuad(const float* poly,const float* point){
+    const auto a=_mm_loadu_ps(poly),b=_mm_loadu_ps(poly+4);
+    const auto x=_mm_shuffle_ps(a,b,_MM_SHUFFLE(2,0,2,0));
+    const auto y=_mm_shuffle_ps(a,b,_MM_SHUFFLE(3,1,3,1));
+    const auto lastY=_mm_shuffle_ps(y,y,_MM_SHUFFLE(2,1,0,3));
+    const auto py=_mm_set1_ps(point[1]);
+    const auto hit=_mm_or_ps(_mm_and_ps(_mm_cmple_ps(y,py),_mm_cmpgt_ps(lastY,py)),
+                             _mm_and_ps(_mm_cmple_ps(lastY,py),_mm_cmpgt_ps(y,py)));
+    if(!_mm_movemask_ps(hit))return false;
+    const auto lastX=_mm_shuffle_ps(x,x,_MM_SHUFFLE(2,1,0,3));
+    const auto u=_mm_and_ps(hit,x),v=_mm_and_ps(hit,y);
+    const auto dx=_mm_sub_ps(_mm_and_ps(hit,lastX),u);
+    const auto dy=_mm_sub_ps(_mm_and_ps(hit,py),v);
+    const auto divisor=_mm_or_ps(_mm_sub_ps(_mm_and_ps(hit,lastY),v),
+                                 _mm_andnot_ps(hit,_mm_set1_ps(1.f)));
+    const auto ray=_mm_add_ps(_mm_div_ps(_mm_mul_ps(dx,dy),divisor),u);
+    unsigned bits=unsigned(_mm_movemask_ps(_mm_and_ps(hit,_mm_cmpgt_ps(ray,_mm_set1_ps(point[0])))));
+    return ((0x6996u>>bits)&1)!=0;
+}
 static bool __cdecl inside(const float* poly,int n,const float* a) {
     if(!inSdkCity() || n<3 || n>65536 || !valid(poly) || !valid(a))return contains(poly,n,a);
+    if(n==4 && (_mm_getcsr()&0xffc0u)==0x1f80u)return insideQuad(poly,a);
     return sdk_clip_xy(a,nullptr,poly,n,nullptr,nullptr,nullptr);
 }
 static bool __cdecl clip(const float* a,const float* b,const float* poly,int n,float* lo,float* hi,unsigned* edge) {
