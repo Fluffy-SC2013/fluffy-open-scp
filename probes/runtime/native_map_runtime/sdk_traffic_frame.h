@@ -1,11 +1,13 @@
 #pragma once
 // M09. EA 68C338 is the presentation boundary. The simulation, transaction
-// updates, vehicle brake callback and the audio copy at 83C3E2 stay native.
+// updates, vehicle brake callback and the volume manager stay native.
 namespace trafficFrame {
 using Update=void(__thiscall*)(Byte*,float);
 using Submit=void(__cdecl*)(unsigned,const Byte*);
 using Align=void(__cdecl*)(const float*,float*);
 using Light=void(__thiscall*)(Byte*,Byte*,float);
+using Volume=void(__thiscall*)(Byte*,const Byte*,unsigned);
+static Volume nativeVolume;
 static Update nativeUpdate;
 static Submit nativeVehicle;
 static Align nativeAlign;
@@ -46,6 +48,8 @@ struct Frame {
     Byte* graphics;
     Byte* game;
     bool refreshLights;
+    const Byte* pending=nullptr;
+    Position location{};
 };
 static thread_local Frame* current;
 static thread_local bool inside;
@@ -177,11 +181,26 @@ static bool sample(Frame& f,unsigned slot,const Byte* pose,Position& result){
 }
 static void __cdecl vehicle(unsigned slot,const Byte* pose){
     Position p;
+    if(current)current->pending=nullptr;
     if(!current || !sample(*current,slot,pose,p))return nativeVehicle(slot,pose);
     alignas(16) Byte shown[56];
     memcpy(shown,pose,sizeof(shown));
     memcpy(shown+4,&p,sizeof(p));
     nativeVehicle(slot,shown);
+    // 83C3E2 immediately forwards the stack-local transform to the
+    // volume manager. Keep its contact shadow on the same visual pose.
+    current->pending=pose;
+    current->location=p;
+}
+static void __fastcall volume(Byte* manager,void*,const Byte* pose,unsigned entry){
+    if(!current || !current->pending)return nativeVolume(manager,pose,entry);
+    const bool paired=current->pending==pose;
+    current->pending=nullptr;
+    if(!paired)return nativeVolume(manager,pose,entry);
+    alignas(16) Byte shown[56];
+    memcpy(shown,pose,sizeof(shown));
+    memcpy(shown+4,&current->location,12);
+    nativeVolume(manager,shown,entry);
 }
 // Only the two normal model callbacks have this light path. SetTransform
 // still runs every frame. A pending on/off transition or uninitialized
@@ -211,10 +230,12 @@ static bool matches(const Byte* base){
            dig(0x28c31e,0x26,0x460d2ea1) && dig(0x28ae40,0xabd,0x9f3b4f2c) &&
            dig(0x43c260,0x198,0x33e1b8bc) && dig(0x1e4900,0x41,0xe4395444) &&
            dig(0x321bc0,0x377,0xa7800c61) && dig(0x33da40,0x2dd,0xd2d100d2) &&
+           dig(0x2ffd80,0x50,0x06bec770) && dig(0x2ff840,0x27,0x459220be) &&
            dig(0x64adc0,0xd9,0x3557a044) && dig(0x41efb0,0x17a,0x33749165);
 }
 static void prepare(){
     if(!matches(image))return;
+    nativeVolume=reinterpret_cast<Volume>(image+0x2ffd80);
     nativeUpdate=reinterpret_cast<Update>(image+0x28ae40);
     nativeVehicle=reinterpret_cast<Submit>(image+0x27fda0);
     nativeLight=reinterpret_cast<Light>(image+0x41efb0);
@@ -225,6 +246,7 @@ static void prepare(){
         branch(code,site,dest,0xe8);
         patches.push_back({site,Bytes(site,site+5),code});
     };
+    add(0x43c3e2,reinterpret_cast<Byte*>(volume));
     add(0x28c338,reinterpret_cast<Byte*>(update));
     add(0x321d3a,reinterpret_cast<Byte*>(orient<false>));
     add(0x33dbda,reinterpret_cast<Byte*>(orient<true>));
