@@ -218,6 +218,7 @@ impl SessionPlan {
     /// No retry on launch error. The command inherits the caller's normal environment.
     pub fn spawn(mut self) -> Result<LaunchedSession, Error> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
+        let _guard = crate::ea::prepare(&self.intent.executable)?;
         let mut cmd = self.intent.command();
         let mut session = None;
         let reason = if std::env::var_os(KEY).is_some() {

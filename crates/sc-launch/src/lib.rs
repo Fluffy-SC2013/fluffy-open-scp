@@ -8,6 +8,7 @@ use std::{
 };
 
 pub mod process;
+pub mod ea;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -172,6 +173,7 @@ impl LaunchPlan {
         if !self.executable.is_file() {
             return Err(Error::MissingExecutable(self.executable.clone()));
         }
+        let _guard = ea::prepare(&self.executable)?;
         Ok(self.command().spawn()?)
     }
 }

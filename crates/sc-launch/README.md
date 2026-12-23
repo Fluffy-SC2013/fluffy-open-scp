@@ -202,3 +202,29 @@ The two cooperative test executables exercise different compiled implementations
 and interface versions. Their live process receipts are offline SDK evidence.
 Use these contracts only in the consuming application or its own standalone workers.
 Do not instrument SimCity. Worker activity cannot establish game readiness or performance.
+
+## EA service preflight on Windows
+
+Both SDK spawn paths call `ea::prepare` immediately before dispatch. This applies
+to SimCity.exe with SHA-256
+`4e5f136a7bf58a52c4b97ed9c9a615a118d4a696e13aa8caa6a0a51fd4516d35`.
+For custom launchers that call ShellExecute or construct a raw Command, keep
+the guard alive through dispatch on the launch worker. Plan previews stay pure.
+
+```rust
+fn dispatch<T>(exe: &std::path::Path, send: impl FnOnce() -> std::io::Result<T>)
+    -> std::io::Result<T> {
+    let _guard = sc_launch::ea::prepare(exe)?;
+    send()
+}
+```
+
+Preflight checks the local EA service, starts it if stopped, and can restart it
+once after a matching helper timeout or sustained desktop disconnect. A recovered
+service with a running client needs a new IPC connection record. An absent
+desktop client can still start through EA's normal handoff. A missing history
+alone cannot trigger a restart. A busy launcher, denied service access or
+reconnection timeout returns an error. Surface the error and skip dispatch.
+The worker polls for up to 30 seconds. Starting or restarting a shared service
+can affect other EA activity. No network settings change. No launch is retried.
+A successful preflight cannot predict how quickly a future helper will connect.
