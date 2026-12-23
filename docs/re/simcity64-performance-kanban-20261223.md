@@ -1,0 +1,199 @@
+# SimCity64 v5.6.1 性能迁移清单 · 2026-12-23
+
+Kanban 项目 SCP，汇总 SCP-89。22 项中核心代码接入 3 项，部分接入 9 项，待迁移 7 项，待核实 1 项，架构评估 2 项。按工作包统计，工作量不同，不推算完成百分比。
+
+以 24-EA 为已打包基线。[PR #42](https://github.com/Fluffy-SC2013/fluffy-open-scp/pull/42) 已合入 SDK，未进入 24-EA。安装回执不能证明每条路径在城市中执行。下列项目均未完成统一的 2K 与 80 万人口 8K 对照验收。
+
+首批 M01–04 合并验证模拟与交通，第二批 M05–08 验证进城。按同一存档分别列冷启动、同进程重载、重启重载、改路后重载，区分首图与可交互。持续运行记录模拟推进、帧时间尾部和内存峰值。保留主线程回调、8K 功能与原版回退。仅使用离线回放、已有回执与用户实机反馈。
+
+[样本指纹与反汇编依据](simcity64-portable-561-20261221.md)。从 bin 下 SimCity64.exe 与 DLL 提取 SC2013_ 后连续至少三个大写字母、数字或下划线的 ASCII 串，去重共 400 条。下方省略前缀。按名称归类仅供定位，含诊断与配置，不能证明默认启用、性能收益或所有内部算法。M13、M14 为相近目标，未证明位级对应。
+
+## P0
+
+### SCP-90 · M01 模拟线程与事务边界（部分）
+
+sdk_city_thread.h、9555f3e8 已有常驻数值线程，20-EA 跨线程回调崩溃后 21-EA 恢复主线程规则和事务。
+
+下一步须对纯规则按依赖拆批并跨帧计算，主线程有序提交。验收时检查128 帧逐 tick 比对，暂停、重载和退出无迟到写入，EAWebKit 始终在主线程。
+
+相关字段 `RB_ASYNC_SIM`、`RB_DRAIN_SLICES`、`RB_DRAIN_SPILL_MAX`、`RB_SIM_IMP_CADENCE`、`RB_SIM_SLICE_MS`、`T10_1_SIM_DECOUPLE`、`T10_1_SIM_HZ`
+
+### SCP-91 · M02 交通寻路全链路与帧预算（部分）
+
+afa571c0、fe8a1422 已接堆、邻接、转向与松弛，尚非整批路径求解。
+
+下一步须批量路由请求共享只读路网，变更时取消过期结果。验收时检查单行、逆行、断路、同权路径及修路回放逐条同成本同顺序，列出队列尾延迟。
+
+相关字段 `RB_NATIVE_ROUTE`、`RB_ROUTE_BUDGET`、`RB_ROUTE_FRAME_MS`
+
+### SCP-92 · M03 交通分配与原生运输更新（部分）
+
+f69ea57d、c9e084b3 已有流量分桶、分配与代理查询，未确认车道均衡语义。
+
+下一步须按路口批处理需求与运力，独立核对车道策略。验收时检查拥堵和路口删除回放保持总量、余数、队列顺序，车道策略单独开关。
+
+相关字段 `RB_NATIVE_TRANSPORT`、`RB_TRANSPORT_HZ`、`T12_LANE_BALANCE`、`T12_LANE_LOG`
+
+### SCP-93 · M04 城市汇总与并行作业调度（部分）
+
+e23c3dc3、a1e9fb13 已有并行汇总与分段校正。
+
+下一步须引入可调工人数、渲染预留、空闲让出和确定性归并，核实 P02 发射路径。验收时检查1/2/4 工人同输入逐帧结果一致，报告主线程等待与峰值占用。
+
+相关字段 `GB_THREADS`、`GB_WORKERS`、`JOBS_AVOID_ECORES`、`JOBS_PIN`、`JOBS_RENDER_RESERVE`、`JOBS_SPIN_US`、`JOBS_WORKERS`、`RB_NATIVE_SUM`、`RB_SIM_WORKERS`、`T10_P02A`、`T10_P02B`、`T10_P02B_ARM_FILE`、`T10_P02B_CHECK_PAUSED`、`T10_P02B_DEFER`、`T10_P02B_INJECT_FRAME`、`T10_P02B_INJECT_RNG`、`T10_P02B_LOCKSTEP`、`T10_P02B_LOCKSTEP_KEEP_VANILLA`、`T10_P02B_LOCKSTEP_MAX_FRAMES`、`T10_P02B_LOCKSTEP_MAX_PAUSED`、`T10_P02B_MEM_LOG`、`T10_P02B_NO_FAST_EMIT`、`T10_P02B_PAR_HASH`、`T10_P02B_PAR_MAX_FRAMES`、`T10_P02B_PAR_REPS`、`T10_P02B_PROBE`、`T10_P02B_PROBE_MAX_FRAMES`、`T10_P02B_PROFILE_S1`、`T10_P02B_THREADS`、`T10_P02B_TIMING`、`T10_P02B_TIMING_MAX_FRAMES`
+
+### SCP-94 · M05 道路路口持久几何缓存与修路失效（部分）
+
+3a56fa6b、sdk_mesh.h 仅兼容几何跨载入复用，材质与道具归游戏持有，未证实跨进程磁盘命中。
+
+下一步须按存档及路网内容分键持久化，重绑材质，局部修路按预算失效。验收时检查冷启、重启、换城、损坏、首次修路和撤销逐项验证顶点索引及材质，禁止持久化指针。
+
+相关字段 `T10_L02B_LIVE_ROAD_BUDGET_US`、`T10_L02B_P1`、`T10_L02B_P1_DIR`、`T10_L02B_P1_FILE`、`T10_L02B_P1_ISECS`、`T10_L02B_P1_KEY_SALT`、`T10_L02B_P1_OUT`、`T10_L02B_P1_PATHS`、`T10_L02B_P1_READONLY`、`T10_L02B_P1_SAVE_DIR`、`T10_L02B_P1_SHADOW`
+
+### SCP-95 · M06 进城调度与纹理完成队列（部分）
+
+9a9e698e、050ac51a 已接有界收割及 16 槽，默认 16 不等于可安全扩至 64。
+
+下一步须核对 UI 2/4/6 分支、250ms 预算、512 次与 160ms 上限、在途去重及分配回退。验收时检查回放空队列、慢任务、重复请求与分配失败，不提前就绪，分别记录冷载和热载。
+
+相关字段 `T10_L02`、`T10_L02B`、`T10_L02B_MASK`、`T10_L02B_O6`、`T10_L02B_O6_OUT`、`T10_L02B_O6_PROF`、`T10_L02B_O6_SLOTS`、`T10_L02B_PROF`、`T10_L02_MASK`、`T10_L02_PROF`、`T10_L02_PROF_OUT`、`T10_L02_SHADOW`、`T10_L02_SHADOW_OUT`
+
+### SCP-96 · M07 文件预读、小读与分块解压（已接入）
+
+2475aeee、d375dd1a、ee8b3388 已接流窗口、连续 inflate、元数据和负载复用。
+
+下一步须补齐压缩写出开关语义核对，减少跨窗口拷贝。验收时检查4 字节读、跨块、字节序、定位、短读和截断逐字节一致，列底层读取和解压调用数。
+
+相关字段 `T10_L02B_O3`、`T10_L02B_O3_COMP`、`T10_L02B_O3_OUT`、`T10_L02B_O3_SHADOW`
+
+### SCP-97 · M08 几何裁剪与退化边界（已接入）
+
+e00d8aac、d8fa0cb7 已接裁剪与不相交块跳过。
+
+下一步须扩大连续多边形批次，维持浮点顺序与别名规则。验收时检查三入口逐位比对重叠缓冲、退化边和边界点，记录跳过块数。
+
+相关字段 `T10_L02B_O1`、`T10_L02B_O1_OUT`、`T10_L02B_O1_SHADOW`
+
+## P1
+
+### SCP-98 · M09 行人、车辆与群组更新分频（待迁移）
+
+已有模拟时钟，不代表各类对象已分频。
+
+下一步须独立设置行人、车、灯光和群组时钟，限制补帧并插值。验收时检查快进、暂停、旋转和跳帧下无倒退或重复更新，统计各类每帧工作量。
+
+相关字段 `RB_LIGHT_HZ`、`RB_LIGHT_MAX_DT`、`RB_PED_HZ`、`RB_PED_MAX_DT`、`RB_VEH_INTERP`、`RB_VEH_INTERP_MAX_SKIP`、`RB_VEH_INTERP_SKIP_FULL`、`RB_VEH_MAX_DT`、`T10_1_AGENT_HZ`、`T10_2_SWARM_HZ`、`T10_2_SWARM_SPLIT`
+
+### SCP-99 · M10 阴影级联错峰与辅助通道分频（部分）
+
+sdk_city_draw.h 已按投影输入复用静态阴影。
+
+下一步须按平移、旋转、缩放和日照变化分级刷新。验收时检查静止复用，镜头跳变立即刷新，日夜切换不残影，列各级更新次数。
+
+相关字段 `T10_1_SHADOW_CADENCE`、`T10_1_SHADOW_STAGGER`、`T10_1_SHADOW_STAGGER_SPEC`、`T10_2_AUX_CADENCE`、`T10_2_FORCE_ALL_SHADOWS`、`T10_2_GUEST_SHADOW_SKIP`、`T10_2_SHADOW_CADENCE`、`T10_2_SHADOW_CAM_EPS`、`T10_2_SHADOW_PAN_DZ_M`、`T10_2_SHADOW_PAN_JUMP_M`、`T10_2_SHADOW_PAN_STAGGER`、`T10_2_SHADOW_ROT_EPS`、`T10_2_SHADOW_SUN_DEG`、`T10_2_SHADOW_ZOOM_EPS`
+
+### SCP-100 · M11 粒子批次与动态顶点缓冲（部分）
+
+ed6acdc8、30508482 已做分组过滤与展开。
+
+下一步须合并兼容上传，缓存动态顶点缓冲，设备重置时清理。验收时检查烟雾、车流和透明叠加保持绘制顺序，记录锁定次数和上传字节。
+
+相关字段 `T10_2_PARTICLE_BATCH`、`T10_2_PARTICLE_VB_FAST`、`T10_2_PVB_CACHE`
+
+### SCP-101 · M12 建筑地形 LOD、AO 与空轮廓剔除（待迁移）
+
+已有地形热点优化，尚无整套可见性策略证据。
+
+下一步须按屏幕面积和视距剔除，加入切换滞回及近景保护。验收时检查2K 和 8K 缩放回放比较提交量，保留近景窗灯、内景及选中轮廓。
+
+相关字段 `RB_AO_CULL_V2`、`RB_AO_MIN_AREA`、`RB_EMPTY_OUTLINE_SKIP`、`RB_FIX_IMPOSTOR_SWAP`、`RB_TERRAIN_DIAG`、`T10_2_AO_CULL`、`T10_2_AO_MIN_AREA`、`T10_2_BLDG_LOD_SCALE`、`T10_2_LOD0_DIST_SCALE`、`T10_2_LOD0_SCALE_BIAS`、`T10_2_TERRAIN_LOD_MULT`
+
+### SCP-102 · M13 D3D9 状态去重与稀疏常量提交（已接入）
+
+c062fe6a、ff8b1c0c、sdk_draw.h 已接常量、混合、深度、变换及视口复用。
+
+下一步须复核剩余重复写入及无效化范围。验收时检查状态块、目标切换和设备重置后回放一致，保留调用数对比。
+
+相关字段 `RB_ZC_MASK`、`T10_1_GPU_OPT`、`T10_1_GPU_OPT_MASK`、`T10_1_GPU_PASS_OUT`、`T10_1_GPU_PASS_PROF`、`T10_1_GPU_TS`
+
+### SCP-103 · M14 后处理去重与水面 SSR 成本控制（部分）
+
+#42 合并 774aae69，1da9aea2 验证 SSR 14+4+1 次深度读取，未实现完整后处理去重。
+
+下一步须独立划分水面质量档、重复通道消除、纹理过滤与目标分级。验收时检查各档 75 材质回放通过，比较水面覆盖率与采样成本，保留玻璃假内景、夜间倒影和 UI。
+
+相关字段 `RB_AF_MAX`、`RB_AF_SEC`、`RB_POST_DEDUP`、`RB_POST_V3`、`RB_SMART_AF`、`T10_1_FAST_POST`、`T10_2_POST_V2`、`T10_2_RT_TIER`、`T10_2_SKIP_DUP_POST`
+
+### SCP-104 · M15 资源驻留、预热与着色器缓存（待迁移）
+
+已有 DBPF 预读，未确认显存资源驻留策略。
+
+下一步须按 x86 可用地址空间限制驻留并实现版本化预热失效。验收时检查冷暖启动、资源替换和低内存回退不串版本，列峰值与淘汰数。
+
+相关字段 `DISABLE_WARM_CACHE`、`NO_SHADER_CACHE`、`RESIDENT`、`RESMGR_STATS_OUT`、`T10_RESMGR`
+
+### SCP-105 · M16 场景发布、可见集和多线程绘制准备（待迁移）
+
+样本含 cull_stats、publish_cost、live_reader 和跳过回读字段，具体阶段待核。
+
+下一步须先做只读场景快照和并行剔除，主线程提交，核对离屏与免回读条件。验收时检查同帧可见集和透明排序一致，设备丢失不消费旧快照，统计回读次数。
+
+相关字段 `RCQ_DUMP`、`RCQ_DUMP_FRAMES`、`RCQ_DUMP_INLINE_EXT`、`RCQ_DUMP_WAIT_CMD`、`RESPACK_DUMP`、`RESPACK_FRAMES`、`RESPACK_PASSES`、`RESPACK_WAIT_CMD`、`T10_1_NATIVE_SCENE`、`T10_NR_COMPARE_DIR`、`T10_NR_MT`、`T10_NR_MT_SPIN_US`、`T10_NR_SHADOW`、`T10_R05A`、`T10_R05A_CHECKSUM`、`T10_R05A_LA01_MODE`、`T10_R05A_LA02`、`T10_R05A_LA03`、`T10_R05A_LA03_QUEUE`、`T10_R05A_LA03_STRIDE`、`T10_R05A_LA04_MODE`、`T10_R05A_NEAR_PLANE`、`T10_R05A_READER_TEST`、`T10_R05A_SKIP`、`T10_R05A_SKIP_HARD_ZONE`、`T10_R05A_SKIP_MASK`、`T10_R05B`、`T10_R07`、`T10_R07_SKIP`、`T10_R08`、`T10_R09`、`T10_R09_CHECKSUM`、`T10_R10`、`T10_R10_CHECKSUM`、`T10_R10_NEAR_PLANE`、`T10_R11`、`T10_R11_CHECKSUM`、`T10_R12`、`T10_R14B`、`T10_R16_COLD_WARMUP`、`T10_R16_DECOUPLED`、`T10_R16_DECOUPLED_OFFSCREEN`、`T10_R16_NEG_`、`T10_R16_NO_MAIN`、`T10_R16_NO_SKIP`、`T10_R16_PUB_ALL`、`T10_R16_ROUNDTRIP_DIR`、`T10_R16_ROUNDTRIP_EVERY_FRAMES`、`T10_R16_ROUNDTRIP_EVERY_SEC`、`T10_R16_ROUNDTRIP_MAX`、`T10_R16_ROUNDTRIP_WARMUP`、`T10_R16_RT_DIR`、`T10_R16_SKIP_READBACK`、`T10_R16_SUPPRESS_D3D9`、`T10_R16_VERIFY_SKEL`、`T10_R16_WARMUP`
+
+## P2
+
+### SCP-106 · M17 城市快照、区域切换与常驻上限（待迁移）
+
+样本有城市数和 RAM/VRAM 闸门，未验证快照是否包含可运行模拟状态。
+
+下一步须区分展示快照与可交互城市，先在离线副本验证分块读取及内存回退。验收时检查换城、版本变化、内存不足和损坏时回原读档，分别报告首图和可操作时间，不改用户存档。
+
+相关字段 `T10_L03`、`T10_L04`、`T10_L04_ALLOW_REGION_VSNAP`、`T10_L04_AUTO_RESIGN`、`T10_L04_AUTO_SAVE_ON_EXIT`、`T10_L04_DISABLE_MASK`、`T10_L04_MAX_PATH`、`T10_L04_MAX_RESIDENT_CITIES`、`T10_L04_MIN_SNAP_AVAIL_MB`、`T10_L04_MIN_SYS_AVAIL_MB`、`T10_L04_RESIDENT_RAM_MB`、`T10_L04_RESIDENT_VRAM_MB`、`T10_L04_UNBUFFERED`、`VSNAP_AUTO_CLICK`、`VSNAP_AUTO_SAVE`、`VSNAP_BAKE_ON_SAVE`、`VSNAP_BOX_ID`、`VSNAP_DLL`、`VSNAP_DUMP_BMP`、`VSNAP_IO_CHUNK_MB`、`VSNAP_IO_QD`、`VSNAP_PREBUILD`、`VSNAP_PRESENT`、`VSNAP_PRESENT_H`、`VSNAP_PRESENT_MODE`、`VSNAP_PRESENT_W`、`VSNAP_SHADER_DIR`、`VSNAP_SHADER_PACK`、`VSNAP_STAGING_MB`、`VSNAP_THREADS`、`VSNAP_UNBUFFERED`、`VSNAP_VALIDATION`
+
+### SCP-107 · M18 UI 合成、输入延迟与帧节奏（待迁移）
+
+样本含 UI 与延迟字段，S03/S04 归属需离线核对。
+
+下一步须分离 UI 重绘、输入与呈现节奏，限制等待和重复合成。验收时检查菜单、拖动、暂停、失焦恢复回放无输入丢失，WebKit 不跨线程。
+
+相关字段 `DISABLE_PDR`、`EAW64`、`EAW64_DEBUG_LOG`、`EAW64_DLL`、`EAW64_UNIMPL_OUT`、`EAW_DUMP_EXIT_AFTER`、`EAW_DUMP_FIRST_SURFACE`、`EAW_DUMP_MIN_NONBG`、`EAW_DUMP_SKIP_COUNT`、`EAW_LOG`、`EAW_SEQ_TRACE`、`EAW_SEQ_TRACE_MAX`、`EAW_SEQ_TRACE_SKIP_HOT_TEXT`、`EAW_SEQ_TRACE_SKIP_NATIVE`、`EAW_UI_WALL`、`FORCE_NO_VSYNC`、`MAX_FPS`、`PDR_FXAA`、`PDR_MAX_HZ`、`PDR_SAMPLER_AA`、`PDR_TAA`、`PDR_WARP`、`SLEEP_CAP_MS`、`T10_1_UI`、`T10_INPUT_STAMPS`、`T10_S03`、`T10_S03_LATLOG`、`T10_S03_MODE`、`T10_S03_SHADOW`、`T10_S03_SHADOW_OUT`、`T10_S03_SHADOW_TOL`、`T10_S04`、`T10_S04_TRACE`、`T10_S04_TRACE_MOVES`、`T10_U04`、`T10_U04_ALLOW_MIDFRAME_CLICK`、`T10_U04_HOST_MASK`、`T10_U04_KEEP_ORIG_DLL`、`T10_U04_OPT_MASK`、`T10_U04_PROF`、`T10_U04_PX_PROF`、`UI_CLICK_DIAG`、`VSYNC`、`WAIT_CAP_MS`
+
+### SCP-108 · M19 下一代 DBPF 与增量数据复用（待迁移）
+
+只有字段和分歧报告线索，未确认默认开启或实际用途。
+
+下一步须离线确认读路径、脏块与内容索引关系，再实现兼容只读缓存。验收时检查原包、增量包、损坏索引和回绕读取与原结果一致，未知版本回退。
+
+相关字段 `T12_DEEP_MERKLE`、`T12_NEXTGEN_DBPF`、`T12_OBSERVE_DEEP`、`USE_WRITE_WATCH`
+
+### SCP-109 · M20 未归类的原生层与调度开关（待核实）
+
+仅识别到符号、统计模板及开关名。
+
+下一步须逐项核对调用点、线程归属、默认值和 x86 是否已有等价路径。验收时检查每个编号给出静态依据和移植或排除结论，翻译器专属成本不得计为 x86 收益。
+
+相关字段 `T10_1_FAST_STALLS`、`T10_1_NATIVE_SIM`、`T10_1_V4_HOT`、`T10_C03_FCW_FIX`、`T10_J01`、`T10_NATIVE`、`T10_NATIVE_LAYERS`、`T10_NATIVE_STANDBY`、`T10_P05`、`T10_P05_PROBE`、`T10_P05_PROBE_OUT`、`T10_P05_STATS`、`T10_P05_STATS_OUT`
+
+## P3
+
+### SCP-110 · M21 Vulkan 世界与 UI 呈现、管线缓存（架构评估）
+
+64 位独立世界和 UI 后端，现有 32 位为 D3D9。
+
+下一步须评估独立兼容后端、管线缓存及帧同步边界。验收时检查列出 x86 依赖与回退矩阵，缺后端时 D3D9 正常，禁止直接加载 64 位 DLL。
+
+相关字段 `DXVK_HIDDEN_PRESENT_CADENCE`、`KMT_TRY_R32F`、`T10_2_KMT_PIPELINE`、`VK_HDR_PIPE`、`VK_PRESENT`、`VK_PRESENT_MODE`、`VK_REC_DIR`、`VK_REC_MAX_FRAMES`、`VK_REC_STRIDE`
+
+### SCP-111 · M22 超分辨率、帧生成与低延迟（架构评估）
+
+样本有相关配置和 shim，未核实 x86 支持。
+
+下一步须核对运动矢量、深度、UI 分离与硬件依赖，HDR 只作为组合兼容项。验收时检查明确支持或排除依据，区分真实模拟帧与生成帧，硬件不支持时回原呈现。
+
+相关字段 `DLAA_JITTER_DISABLE`、`DLAA_JITTER_EXPERIMENTAL`、`DLAA_JITTER_INVERT`、`DLAA_NO_JITTER`、`DLSS_AA`、`DLSS_MFG`、`DLSS_PRESET`、`HDR`、`HDR_AGX_KNEE`、`HDR_DIAG_DUMP`、`HDR_DIAG_FRAME`、`HDR_FORCE`、`HDR_LINEAGE_DUMP`、`HDR_PEAK_NITS`、`HDR_UI_NITS`、`MFG_FORCE_PACING`、`REFLEX`、`REFLEX_FPS_CAP`、`SL_LOG_STDERR`、`SL_TEST_UI_SPLIT`、`SL_VEH_MV`
+
+## 其他字段
+
+包括诊断、兼容、画质、启动设置和未明确归属的符号，暂不作为独立性能收益计数。
+
+`ALLOW_CLIP_CURSOR`、`ALLOW_RESHADE_WITH_SL`、`AUDIO_BG_MUTE`、`AUDIO_DIAG`、`AUDIO_GLOBAL`、`CINE_LOCKSTEP`、`CINE_RAIL`、`CMDLINE`、`CMD_FILE`、`COM_LOG`、`DISABLE_PROFILER`、`FALLBACK_HARDFAIL`、`FALLBACK_WHITELIST`、`FILE_LOG`、`GAME_DATA_DIR`、`HARDFAIL_DIR`、`HARDFAIL_INJECT`、`HARDFAIL_INJECT_FRAME`、`HARDFAIL_OBSERVE_LOG`、`HARDFAIL_SCENARIO`、`HARDFAIL_SCENARIO_FILE`、`HIDE_HUD`、`ISOLATE_MUTEX`、`JIT_FULL_FLUSH`、`KEEP_ACTIVE`、`KEEP_SNAP_PREFS`、`MOTION_BLUR`、`MSG_LOG`、`MUTE_AUDIO`、`NO_SCC_SEED`、`OPCODE_MODES`、`PROFILE_OUT`、`R09B_TRACE_ALLOCS`、`RAW_ADAPTER_ID`、`SHADOW_BURST`、`SHADOW_INJECT`、`SHADOW_LOCKSTEP`、`SHADOW_MAX_SAMPLES`、`SHADOW_MISMATCH_DIR`、`SHADOW_ON_MISMATCH`、`SHADOW_QUIESCE_US`、`SHADOW_REPORT_OUT`、`SHADOW_SAMPLE_EVERY`、`SHADOW_TARGET`、`SHADOW_VERIFY`、`SHOT_DIR`、`SHOT_EVERY`、`SHOW_CONSOLE`、`STATUS_FILE`、`T10_1_HOST_PROF`、`T10_1_TRACE`、`T10_1_TRACE_OUT`、`T10_2`、`T10_2_CHECK_NAN`、`T10_2_DLL_DIR`、`T10_2_TOD_HOUR`、`T10_2_TOD_RATE`、`T10_3`、`T10_3_V3_DETACH_INSTALLED__`、`T10_3_W1_P`、`T10_3_W4_F`、`T10_3_W4_I`、`T10_3_W4_W`、`T10_LEGACY_EAW_ATAN2`、`T10_LEGACY_GL_NEAR_PLANE`、`T10_LEGACY_PIXMAN_SWAP`、`T11_DEBUG`、`T11_PRESET`、`T12_1_109_INJECTED`、`T12_1_INJECTED`、`T12_1_UI_PATCHES`、`T12_EDITION`、`T12_EDITION__`、`T12_MODE`、`T12_MODE__`、`T12_ORACLE_LOG`、`T12_UI_PATCH_DIR`、`UC_HIST`、`URI_LOG`、`VEH_LOG`、`VIRTUAL_INPUT`、`VISUAL_PROFILE`、`VISUAL_STYLE`、`VIZ_MODE`、`VKCAP_GATE_FILE`、`WALL_MS`
