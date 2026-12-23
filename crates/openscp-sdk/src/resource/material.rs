@@ -2,6 +2,8 @@
 // leading comments. Offsets in profiles are DWORD boundaries, never RVAs.
 // r26..31 and c218..223 are unused across all matched permutations.
 mod patch;
+mod cache;
+pub use cache::ShaderCache;
 mod profiles;
 mod water;
 use patch::Patch;
@@ -20,6 +22,11 @@ enum Pass {
     Building(Site, Site, Site, Site, Site),
 }
 pub fn material(body: &[u32], out: &mut [u32]) -> usize {
+    material_profile(body, out, false)
+}
+
+/// The compact profile changes only the refinement count of the ocean pass.
+pub fn material_profile(body: &[u32], out: &mut [u32], compact: bool) -> usize {
     let mut hash = 14695981039346656037u64;
     for word in body {
         for byte in word.to_le_bytes() {
@@ -30,7 +37,7 @@ pub fn material(body: &[u32], out: &mut [u32]) -> usize {
         return 0;
     };
     let mut p = Patch::new(body, out);
-    if apply(&mut p, pass, body.len()).is_none() {
+    if apply_profile(&mut p, pass, body.len(), compact).is_none() {
         return 0;
     }
     p.len
@@ -49,7 +56,11 @@ fn fresnel(p: &mut Patch, dot: &str) -> Option<()> {
         mad r30.z r30.y c221.x c221.y"
     ))
 }
+#[cfg(test)]
 fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
+    apply_profile(p, pass, n, false)
+}
+fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<()> {
     use Pass::*;
     p.put(&[0xffff0300])?;
     match pass {
@@ -203,7 +214,7 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
                 mul r0.x r0.x r28.x",
             )?;
         }
-        Water => water::ocean(p)?,
+        Water => water::ocean(p, compact)?,
         Shallow => {
             p.def(220, [0.75, 0.91, 0.97, 0.76])?;
             p.at(314)?;

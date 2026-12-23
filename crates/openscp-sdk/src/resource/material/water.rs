@@ -1,7 +1,7 @@
 // Water pass 0xc1fc03f06bc14219. Screen normal s14, packed depth s15,
 // opaque HDR s12. No history, extra surfaces, or readback.
 use super::Patch;
-pub(super) fn ocean(p: &mut Patch) -> Option<()> {
+pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
     // c218: coarse SSR t0, geometric step ratio, shoreline ramp (1/1.8m), max reflection cap.
     // c219: Fresnel floor, Fresnel span (0.055..0.92), calm SSR normal XY scale, upward R.z floor.
     // c220: shore refraction min/span, Beer-Lambert mix weight, SSR Fresnel floor / highlight shoulder slope.
@@ -15,7 +15,7 @@ pub(super) fn ocean(p: &mut Patch) -> Option<()> {
     p.def(222, [0.12, 0.03, 12., 1.5])?;
     p.def(223, [-0.55, -0.20, -0.10, 0.05])?;
     p.defi(1, [14, 0, 0, 0])?;
-    p.defi(2, [4, 0, 0, 0])?;
+    p.defi(2, [if compact { 2 } else { 4 }, 0, 0, 0])?;
     p.at(134)?;
     p.asm("mov r26.xy r0")?;
     p.at(214)?;

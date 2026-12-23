@@ -248,3 +248,23 @@ unsafe extern "C" fn sdk_material(
         ) as u32
     }
 }
+
+use openscp_sdk::resource::material::{ShaderCache, material_profile};
+static SHADERS: LazyLock<Mutex<ShaderCache>> = LazyLock::new(Default::default);
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_material_cached(
+    body: *const u32, n: u32, out: *mut u32, compact: bool, available_mb: u32,
+) -> u32 {
+    if n == 0 || n > 1496 { return 0; }
+    let body = unsafe { slice::from_raw_parts(body, n as usize) };
+    let mut words = [0u32; 2048];
+    let size = match SHADERS.try_lock() {
+        Ok(mut cache) => cache.compile(body, &mut words, compact, available_mb),
+        Err(_) => material_profile(body, &mut words, compact),
+    };
+    if size != 0 {
+        unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), out, size) };
+    }
+    size as u32
+}
