@@ -11,6 +11,7 @@
 #include "sdk_scene.h"
 #include "sdk_traffic_frame.h"
 #include "sdk_outline.h"
+#include "sdk_volume_visibility.h"
 #include "sdk_vertex_pool.h"
 #include "sdk_vertex_growth.h"
 #include "sdk_web_composition.h"
@@ -106,6 +107,10 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         transportPose::prepare();
         trafficFrame::prepare();
         outline::prepare();
+        if(unitAO::matches(image)){
+            bindEntry(0x2ffdd0,{0x83,0xec,0x10,0x53,0x55},unitAO::nativeLayer,unitAO::layer);
+            unitAO::prepare();
+        }
         scene::prepare();
         vertexGrowth::prepare();
         if(webComposition::matches(image)){
