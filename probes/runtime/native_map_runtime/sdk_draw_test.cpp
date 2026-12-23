@@ -14,13 +14,14 @@ extern "C" bool sdkMaterialsEnabled(){return true;}
 static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst){
     assert(*src++==0xffff0300 && *dst==0xffff0300);
     while((*src&65535)==65534)src+=1+((*src>>16)&32767);
-    unsigned depth=0,hdr=0,reads=0;
+    unsigned depth=0,hdr=0,reads=0,defs=0,loops=0,repeat=1;
     auto words=unsigned(end-src);
     for(unsigned j=1;j<2048;){
         DWORD token=dst[j];
         if(token==65535){
             assert(src+1==end && *src==65535);
-            assert(words==688?(depth==6 && hdr==1 && reads==7):!reads);
+            assert(repeat==1);
+            assert(words==688?(defs==2 && loops==2 && depth==19 && hdr==1 && reads==4):(!reads && !defs && !loops));
             return;
         }
         unsigned n=1+((token>>24)&15);
@@ -28,14 +29,28 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst)
         if(unsigned(end-src)>=n && !memcmp(src,dst+j,n*4))src+=n;
         else {
             unsigned op=token&65535;
-            assert(n>1 && op!=31);
-            if(op==81)assert((dst[j+1]&2047)>=218 && (dst[j+1]&2047)<=223);
-            else assert((dst[j+1]&0x70001800)==0);
+            // PR 42 marches 14 steps, refines four times, then verifies depth.
+            if(op==48){
+                assert(words==688 && n==6 && defs<2);
+                assert(dst[j+1]==0xf00f0001u+defs && dst[j+2]==(defs?4u:14u));
+                ++defs;
+            }else if(op==38){
+                assert(n==2 && repeat==1 && loops<defs && dst[j+1]==0xf0e40001u+loops);
+                repeat=loops?4:14;
+                ++loops;
+            }else if(op==39){
+                assert(n==1 && repeat>1);
+                repeat=1;
+            }else {
+                assert(n>1 && op!=31);
+                if(op==81)assert((dst[j+1]&2047)>=218 && (dst[j+1]&2047)<=223);
+                else assert((dst[j+1]&0x70001800)==0);
+            }
             if(op==66){
                 ++reads;
                 auto sampler=dst[j+3]&2047;
-                if(sampler==15)++depth;
-                if(sampler==12)++hdr;
+                if(sampler==15)depth+=repeat;
+                if(sampler==12)hdr+=repeat;
             }
         }
         j+=n;
@@ -71,7 +86,7 @@ static void checkMaterials(IDirect3DDevice9* dev){
     }
     fclose(file);
     assert(count==75);
-    puts("PASS SDK24 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants and mismatch");
+    puts("PASS PR42 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants and mismatch");
 }
 extern "C" bool authoredMapActive(){return false;}
 extern "C" bool sdkCityActive(){return city;}
