@@ -27,7 +27,7 @@ mod forest;
 mod ground_mask;
 mod lot_clip;
 mod saved_units;
-pub use roads::{RoadCache, CacheOutcome as RoadCacheOutcome, RoadLayer};
+pub use roads::{CacheOutcome as RoadCacheOutcome, RoadCache, RoadLayer};
 pub use saved_units::{SavedBuildings, air_pollution};
 mod delta;
 mod effects;
