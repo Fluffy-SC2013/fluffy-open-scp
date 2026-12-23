@@ -5,6 +5,35 @@
 #include <cstdio>
 #include <cstring>
 #include "contour_device.h"
+#include "sdk_vertex_pool.h"
+
+static void checkDynamicUpload(IDirect3DDevice9* dev){
+    // Reproduce the two EA ring lock modes using real DEFAULT buffers.
+    IDirect3DVertexBuffer9 *largerBuffer=nullptr,*smallerBuffer=nullptr;
+    constexpr DWORD usage=D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY;
+    assert(SUCCEEDED(dev->CreateVertexBuffer(8192,usage,0,D3DPOOL_DEFAULT,&largerBuffer,nullptr)));
+    assert(SUCCEEDED(dev->CreateVertexBuffer(4096,usage,0,D3DPOOL_DEFAULT,&smallerBuffer,nullptr)));
+    vertexPool::Entry low{smallerBuffer,4096,0,nullptr,nullptr};
+    vertexPool::Entry high{largerBuffer,8192,0,nullptr,&low};
+    unsigned bytes=0,locks=0;
+    for(unsigned i=0;i<32;i++){
+        low.busy=i&1;
+        const unsigned n=vertexPool::request(&high,3600);
+        assert(n==(low.busy?8192u:4096u));
+        auto vb=n==8192?largerBuffer:smallerBuffer;
+        for(unsigned offset:{0u,2160u}){
+            unsigned length=offset?1440:2160;
+            void* dst=nullptr;
+            assert(SUCCEEDED(vb->Lock(offset,length,&dst,offset?D3DLOCK_NOOVERWRITE:D3DLOCK_DISCARD)));
+            memset(dst,int(i),length);
+            assert(SUCCEEDED(vb->Unlock()));
+            bytes+=length;++locks;
+        }
+    }
+    assert(bytes==115200 && locks==64);
+    smallerBuffer->Release();largerBuffer->Release();
+    puts("PASS D3D9 dynamic ring 32 selections, 64 locks, 115200 bytes");
+}
 
 static bool city;
 extern "C" bool sdkMaterialsEnabled(){return true;}
@@ -345,6 +374,7 @@ int main(){
     block->Release();
     assert(SUCCEEDED(dev->EndScene()));
     for(int cycle=0;cycle<3;cycle++){
+        checkDynamicUpload(dev);
         unsigned version=sceneDevice::current();
         assert(!(version&1) && SUCCEEDED(dev->Reset(&pp)));
         assert(sceneDevice::current()==version+2);

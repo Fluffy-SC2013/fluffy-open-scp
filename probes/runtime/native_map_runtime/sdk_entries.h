@@ -9,6 +9,8 @@
 #include "sdk_city_draw.h"
 #include "sdk_transport_pose.h"
 #include "sdk_scene.h"
+#include "sdk_vertex_pool.h"
+#include "sdk_vertex_growth.h"
 #include "sdk_web_composition.h"
 #include "sdk_simulation.h"
 #include "sdk_frontier.h"
@@ -101,6 +103,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     if(ea){
         transportPose::prepare();
         scene::prepare();
+        vertexGrowth::prepare();
         if(webComposition::matches(image)){
             webComposition::draw=reinterpret_cast<webComposition::Draw>(image+0x6442a0);
             webComposition::end=reinterpret_cast<webComposition::End>(image+0x37cf0);
