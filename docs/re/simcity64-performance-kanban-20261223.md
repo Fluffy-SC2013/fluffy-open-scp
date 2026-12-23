@@ -142,7 +142,7 @@ c062fe6a、ff8b1c0c、sdk_draw.h 已接常量、混合、深度、变换及视�
 
 ## P2
 
-### SCP-106 · M17 城市快照、区域切换与常驻上限（待迁移）
+### SCP-106 · M17 城市快照、区域切换与常驻上限（29-EA 部分迁移）
 
 样本有城市数和 RAM/VRAM 闸门，未验证快照是否包含可运行模拟状态。
 
@@ -150,7 +150,7 @@ c062fe6a、ff8b1c0c、sdk_draw.h 已接常量、混合、深度、变换及视�
 
 相关字段 `T10_L03`、`T10_L04`、`T10_L04_ALLOW_REGION_VSNAP`、`T10_L04_AUTO_RESIGN`、`T10_L04_AUTO_SAVE_ON_EXIT`、`T10_L04_DISABLE_MASK`、`T10_L04_MAX_PATH`、`T10_L04_MAX_RESIDENT_CITIES`、`T10_L04_MIN_SNAP_AVAIL_MB`、`T10_L04_MIN_SYS_AVAIL_MB`、`T10_L04_RESIDENT_RAM_MB`、`T10_L04_RESIDENT_VRAM_MB`、`T10_L04_UNBUFFERED`、`VSNAP_AUTO_CLICK`、`VSNAP_AUTO_SAVE`、`VSNAP_BAKE_ON_SAVE`、`VSNAP_BOX_ID`、`VSNAP_DLL`、`VSNAP_DUMP_BMP`、`VSNAP_IO_CHUNK_MB`、`VSNAP_IO_QD`、`VSNAP_PREBUILD`、`VSNAP_PRESENT`、`VSNAP_PRESENT_H`、`VSNAP_PRESENT_MODE`、`VSNAP_PRESENT_W`、`VSNAP_SHADER_DIR`、`VSNAP_SHADER_PACK`、`VSNAP_STAGING_MB`、`VSNAP_THREADS`、`VSNAP_UNBUFFERED`、`VSNAP_VALIDATION`
 
-### SCP-107 · M18 UI 合成、输入延迟与帧节奏（待迁移）
+### SCP-107 · M18 UI 合成、输入延迟与帧节奏（29-EA 部分迁移）
 
 样本含 UI 与延迟字段，S03/S04 归属需离线核对。
 
@@ -158,7 +158,7 @@ c062fe6a、ff8b1c0c、sdk_draw.h 已接常量、混合、深度、变换及视�
 
 相关字段 `DISABLE_PDR`、`EAW64`、`EAW64_DEBUG_LOG`、`EAW64_DLL`、`EAW64_UNIMPL_OUT`、`EAW_DUMP_EXIT_AFTER`、`EAW_DUMP_FIRST_SURFACE`、`EAW_DUMP_MIN_NONBG`、`EAW_DUMP_SKIP_COUNT`、`EAW_LOG`、`EAW_SEQ_TRACE`、`EAW_SEQ_TRACE_MAX`、`EAW_SEQ_TRACE_SKIP_HOT_TEXT`、`EAW_SEQ_TRACE_SKIP_NATIVE`、`EAW_UI_WALL`、`FORCE_NO_VSYNC`、`MAX_FPS`、`PDR_FXAA`、`PDR_MAX_HZ`、`PDR_SAMPLER_AA`、`PDR_TAA`、`PDR_WARP`、`SLEEP_CAP_MS`、`T10_1_UI`、`T10_INPUT_STAMPS`、`T10_S03`、`T10_S03_LATLOG`、`T10_S03_MODE`、`T10_S03_SHADOW`、`T10_S03_SHADOW_OUT`、`T10_S03_SHADOW_TOL`、`T10_S04`、`T10_S04_TRACE`、`T10_S04_TRACE_MOVES`、`T10_U04`、`T10_U04_ALLOW_MIDFRAME_CLICK`、`T10_U04_HOST_MASK`、`T10_U04_KEEP_ORIG_DLL`、`T10_U04_OPT_MASK`、`T10_U04_PROF`、`T10_U04_PX_PROF`、`UI_CLICK_DIAG`、`VSYNC`、`WAIT_CAP_MS`
 
-### SCP-108 · M19 下一代 DBPF 与增量数据复用（待迁移）
+### SCP-108 · M19 下一代 DBPF 与增量数据复用（29-EA 部分迁移）
 
 只有字段和分歧报告线索，未确认默认开启或实际用途。
 
@@ -249,3 +249,21 @@ SDK 618b2a15、cf9132a6，运行库 9177158a，Dawn a8f463c。Win32 DLL SHA-256 
 - SCP-105 独立 SDK 渲染器在至少四个可用逻辑核、4096 批次时并行准备可见范围，按原序提交。4097 批次两帧与串行一致。独立渲染测试 63 项通过，默认忽略本机道路夹具 1 项。未接入零售游戏的场景提交。
 
 副本 28→28→27→28、启动器配对和配置哈希通过。Start-28-EA、Dawn-28-EA、Restore-27-EA 已核验并登记，现用 27-EA 保留。未启动游戏，EA 权限助手超时是否恢复及实际帧率待实机确认。DW-12 看板拒绝提交验收。
+
+## 29-EA · 2026-12-23
+
+运行库 682746ec，SDK d3563c9b，Dawn 0c051ea。x86 DLL SHA-256 为 60f04164c3bc77861ddb1334c86055301eaca268ab79b8c28e8f15b273b1ea79。系统 D3D9 与默认水面路径不变。
+
+- SCP-106 SDK 按预算只读校验城市预览，按版本、身份和校验值区分数据。尚未接入游戏换城或恢复模拟。
+- SCP-107 加载时若有输入等待，跳过额外处理轮次，保留常规处理，不消费消息，不迁移 WebKit 线程。
+- SCP-108 大块直读后允许绝对定位复用保留的索引页。SDK 可选缓存重新读取源数据，压缩内容与解码长度一致才复用。尚未实现增量写包。
+- SCP-109 离线检查 SimCity64.exe（SHA-256 8d38d457c22053a215a3ab37dafacbfc1aa17e83bc78484b252a8de326b8ed4c）。下表是 SC2013_T10_ 字符串的 RIP 相对 LEA 指令 RVA，未证明执行线程、程序内部默认值或 x86 等价性。
+
+| 后缀与示例 RVA（十六进制） | Compat / RTX 脚本未指定时 | 本批处理 |
+|---|---|---|
+| NATIVE 23c53148、S03 30e15、S04 23b809dd | 0 | 保持关闭，不推断 UI 归属 |
+| J01 23aa7954、P05 23b8ba20、1_V4_HOT 2bde7dc4、1_NATIVE_SIM 244f6c34、1_FAST_STALLS 244fe184 | 1 | 暂缓移植，未确认 x86 收益 |
+| C03_FCW_FIX 7ac4935、NATIVE_LAYERS 23c5325d、NATIVE_STANDBY 23c539a8 | 未设置 | 保留原生路径，不改浮点环境 |
+| P05_PROBE 23b8ba59、P05_PROBE_OUT 23b8bac8、P05_STATS 23b8ba92、P05_STATS_OUT 23b8bb0d | 未设置 | 排除诊断开关 |
+
+33 项 SDK 资源测试、x86 独立测试、两档各 75 个材质变体以及副本 29→29→28→29、配置和启动配对通过。Start-29-EA、Dawn-29-EA、Restore-28-EA 已核验登记，现用 28-EA 保留。未启动游戏，平台启动、输入响应及换城表现待实机验证。SCP-89 至 109 已回读为 doing。DW-13 已创建，领取返回 INVALID_TRANSITION，提交返回 FORBIDDEN。
