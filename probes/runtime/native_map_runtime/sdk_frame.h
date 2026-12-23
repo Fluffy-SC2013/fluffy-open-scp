@@ -13,6 +13,8 @@ static void (__thiscall *drainTextures)(Byte*);
 static unsigned (__thiscall *enterTextures)(Byte*,const void*);
 static unsigned (__thiscall *leaveTextures)(Byte*);
 static const void* lockTimeout;
+static const unsigned noWait=0;
+static const void* burstTimeout;
 static const void* frameReturn;
 static unsigned textureVtable;
 static thread_local bool publishing;
@@ -80,10 +82,10 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     for(unsigned round=0;current();++round){
         const unsigned action=sdk_load_round(phase,round,elapsed(),stalled);
         if(!action || textureManager()!=mgr || yieldToInput())break;
-        // This is the same mutex and timeout as the stock texture update.
-        // EA 008EE110 returns recursion depth or -1/-2 on failure.
-        // A failed acquisition owns neither the queue nor an unlock.
-        if(int(enterTextures(mgr+0x38,lockTimeout))<=0)break;
+        // Optional bursts must not block input behind a busy texture worker.
+        // Only EA's verified try-once path accepts a zero absolute deadline.
+        // The mandatory synchronous texture handoff retains its own timeout.
+        if(int(enterTextures(mgr+0x38,burstTimeout))<=0)break;
         // The native lock may consume the rest of the burst. Do not start
         // another job after the deadline; leave the queue for the next frame.
         if(city!=ReadPointerAcquire(&sdkTerrain) ||

@@ -161,7 +161,8 @@ static bool leaveCityOnLock;
 static unsigned delayedLock(){return locked?fakeTime+160:fakeTime;}
 static float graphicsSeconds;
 static Byte* managerMock(){return fakeManager;}
-static unsigned __fastcall enterMock(Byte* lock,void*,const void*){
+static unsigned __fastcall enterMock(Byte* lock,void*,const void* wait){
+    assert(wait==&retail::noWait && word(wait)==0);
     assert(!locked && lock==fakeManager+0x38);
     if(lockFailure)return lockFailure;
     if(leaveCityOnLock)InterlockedExchangePointer(&sdkTerrain,nullptr);
@@ -188,6 +189,7 @@ static void __fastcall drainMock(Byte* r,void*){
 }
 static void frameTests(){
     retail::yieldToInput=inputMock;
+    retail::burstTimeout=&retail::noWait;
     auto enter=&enterMock;
     auto leave=&leaveMock;
     auto run=&pumpMock;
@@ -383,6 +385,8 @@ static void verifyP0Entries(Byte* base,bool enabled){
         assert(unsigned(sim16::totals)==unsigned(base+0x1de850));
         assert(unsigned(sim16::setClock)==unsigned(base+0x1d0110));
         assert(retail::frameReturn==base+0x1b695);
+        assert(retail::burstTimeout==&retail::noWait && word(retail::burstTimeout)==0);
+        assert(word(retail::lockTimeout)==UINT_MAX);
     }
     puts("PASS P0 44 EA callers or table slots, adapter destinations and fallback selection");
 }

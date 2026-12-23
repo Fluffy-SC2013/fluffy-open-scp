@@ -44,6 +44,15 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     retail::frameReturn=image+(ea ? 0x1b695 : 0x1b505);
     retail::textureVtable=unsigned(image+(ea ? 0x9058c8 : 0x9003a0));
     retail::lockTimeout=image+(ea ? 0x90580c : 0x9002e4);
+    // 8EE120 checks the infinite sentinel. The other path tries once
+    // before comparing the unsigned clock with the supplied deadline.
+    retail::burstTimeout=retail::lockTimeout;
+    if(ea){
+        expect(image+0x4ee120,{0x83,0x7d,0,0xff,0x56,0x75,0x13});
+        expect(image+0x4ee140,{0xff,0xd7,0x85,0xc0,0x75,0xe7});
+        expect(image+0x4ee155,{0x3b,0x45,0,0x73,0x18});
+        retail::burstTimeout=&retail::noWait;
+    }
     retail::textureManager=reinterpret_cast<decltype(retail::textureManager)>(image+(ea ? 0x5cf0 : 0x5d30));
     retail::enterTextures=reinterpret_cast<decltype(retail::enterTextures)>(image+(ea ? 0x4ee110 : 0x4e8300));
     retail::leaveTextures=reinterpret_cast<decltype(retail::leaveTextures)>(image+(ea ? 0x4ee1d0 : 0x4e83c0));
