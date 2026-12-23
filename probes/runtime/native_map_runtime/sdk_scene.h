@@ -101,7 +101,8 @@ static bool update(Byte* set,const float* eye,float cull,float lod,Snapshot& sna
                    Classify classifyPoints=classify){
     auto city=ReadPointerAcquire(&sdkTerrain);
     if(!city || !eye || snap.busy || (_mm_getcsr()&0x7f80)!=0x1f80)return false;
-    const unsigned version=city12::epoch();
+    const unsigned version=city12::epoch(),device=sceneDevice::current();
+    if(device&1)return false;
     Policy p={};
     p.levels=word(set+0x188);p.splits=word(set+0x190);
     if(!p.levels || p.levels>4 || p.splits>4)return false;
@@ -160,7 +161,8 @@ static bool update(Byte* set,const float* eye,float cull,float lod,Snapshot& sna
     const unsigned retained=count;
     for(unsigned i=0;i<now.size;i++)memcpy(&snap.points[count++],now.begin+56*i+4,16);
     if(!classifyPoints(p,snap.points.data(),snap.levels.data(),count,parallelism(count)) ||
-       city!=ReadPointerAcquire(&sdkTerrain) || version!=city12::epoch())return false;
+       city!=ReadPointerAcquire(&sdkTerrain) || version!=city12::epoch() ||
+       device!=sceneDevice::current())return false;
     // Publish only on the original caller, in slot order, keeping the
     // transform revision and RGBA attached to the same instance.
     for(unsigned i=0;i<count;i++){

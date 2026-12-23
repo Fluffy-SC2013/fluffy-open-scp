@@ -101,6 +101,18 @@ static void check(){
     poses[0][0]=0xab;
     assert(!scene::update(model,eye,1,1,snap,stale));
     assert(!memcmp(model,saved.data(),sizeof(model)) && poses[0][0]==0xab && !snap.busy);
+    auto reset=[](const scene::Policy& policy,const scene::Point* points,Byte* out,unsigned size,unsigned lanes){
+        bool done=scene::classify(policy,points,out,size,lanes);
+        sceneDevice::lost();
+        sceneDevice::restored();
+        return done;
+    };
+    assert(!scene::update(model,eye,1,1,snap,reset));
+    sceneDevice::lost();
+    assert(!scene::update(model,eye,1,1,snap));
+    assert(!memcmp(model,saved.data(),sizeof(model)) && poses[0][0]==0xab && !snap.busy);
+    sceneDevice::restored();
+    puts("PASS device loss and reset during visibility preparation reject stale output before publication");
     // A growth request must reach the native owner with all vectors intact.
     range(model+0x1c8,immediate,m*56);range(model+0x1d8,tints,m*16);
     sim16::put(model+0x20,poses[0].data());

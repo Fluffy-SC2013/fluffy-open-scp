@@ -25,7 +25,7 @@ static bool matches(const Byte* base){
 }
 static void __fastcall render(Byte* web,void*,Byte* viewer,Byte* stats,unsigned flags){
     auto native=[&](){original(web,viewer,stats,flags);};
-    if(!inSdkCity() || !viewer || !web[0x3c])return native();
+    if(!inSdkCity() || (sceneDevice::current()&1) || !viewer || !web[0x3c])return native();
     auto renderer=reinterpret_cast<Byte*>(word(web+0x154));
     if(!renderer)return native();
     auto camera=reinterpret_cast<Byte*>(word(viewer+0x2a4));

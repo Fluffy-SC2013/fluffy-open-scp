@@ -55,6 +55,10 @@ static void check(){
     sim16::put(renderer+28,points+44);frame();
     sim16::put(renderer+12,commands+3);frame();
     assert(originals==6);
+    sim16::put(renderer+12,commands+28);
+    sim16::put(renderer+28,points+0);
+    sceneDevice::lost();frame();assert(originals==7 && draws==256);
+    sceneDevice::restored();frame();assert(draws==257);
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     puts("PASS EA WebKit hardware 256 lists and 256 idle frames, clear-only, 2D/3D, target loss and software fallback");
 }

@@ -19,7 +19,7 @@ static bool shadowLayout(const Byte* base){
            digest(0x37d80,10)==0xbbf31a8f && digest(0x392b0,0x1bb)==0xf15a28ed;
 }
 struct ShadowKey {
-    unsigned renderer,view,epoch,params[4],viewport;
+    unsigned renderer,view,epoch,params[4],viewport,device;
     Byte camera[64],settings[28],direction[12],matrix[64],projection[64],published[20];
     Byte inverse[64],clipRect[20],frustum[44];
 };
@@ -29,7 +29,8 @@ static void __fastcall shadow(Byte* obj,void*,Byte* view,unsigned a,unsigned b,u
     static thread_local Owner owners[4];
     static thread_local unsigned next;
     auto camera=reinterpret_cast<Byte*>(word(obj+0x4c));
-    auto viewport=view && camera && d<4 && inSdkCity()
+    const unsigned device=sceneDevice::current();
+    auto viewport=view && camera && d<4 && !(device&1) && inSdkCity()
         ?reinterpret_cast<Byte*>(word(view+0x2a4)):nullptr;
     unsigned width=viewport?word(viewport+0x80)&65535:0;
     unsigned height=viewport?word(viewport+0x84)&65535:0;
@@ -47,7 +48,7 @@ static void __fastcall shadow(Byte* obj,void*,Byte* view,unsigned a,unsigned b,u
     auto& entry=group->sections[d];
     auto& saved=entry.saved;
     auto& left=entry.left;
-    ShadowKey key={unsigned(obj),unsigned(view),epoch(),{a,b,c,d},unsigned(viewport)};
+    ShadowKey key={unsigned(obj),unsigned(view),epoch(),{a,b,c,d},unsigned(viewport),device};
     memcpy(key.camera,view,64);
     memcpy(key.inverse,view+0x100,64);
     memcpy(key.clipRect,viewport+0x74,20);

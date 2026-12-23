@@ -2,6 +2,9 @@
 #include <d3d9.h>
 #include <atomic>
 #include "contour_shader.h"
+#ifdef OPENSCP_SDK_PRELOAD
+#include "sdk_device_generation.h"
+#endif
 
 extern "C" bool authoredMapActive();
 extern "C" void mapDiagnostic(const char*);

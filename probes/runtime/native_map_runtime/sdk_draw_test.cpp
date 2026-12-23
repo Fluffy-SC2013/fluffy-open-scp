@@ -345,7 +345,9 @@ int main(){
     block->Release();
     assert(SUCCEEDED(dev->EndScene()));
     for(int cycle=0;cycle<3;cycle++){
-        assert(SUCCEEDED(dev->Reset(&pp)));
+        unsigned version=sceneDevice::current();
+        assert(!(version&1) && SUCCEEDED(dev->Reset(&pp)));
+        assert(sceneDevice::current()==version+2);
         assert(SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
         assert(SUCCEEDED(dev->BeginStateBlock()));
         assert(SUCCEEDED(dev->SetRenderState(D3DRS_FOGCOLOR,42)));

@@ -84,6 +84,7 @@ static HRESULT WINAPI begin(Device* d){
     current=nullptr;
     invalidate();
     HRESULT hr=start.get(d)(d);
+    if(hr==D3DERR_DEVICELOST)sceneDevice::lost();
     if(hr==D3D_OK && !disabled && !recording && sdkCityActive()){
         sdk_draw_clear(&state);
         memset(&discrete,0,sizeof(discrete));
@@ -98,7 +99,9 @@ static HRESULT WINAPI begin(Device* d){
 static HRESULT WINAPI end(Device* d){
     current=nullptr;
     invalidate();
-    return stop.get(d)(d);
+    HRESULT hr=stop.get(d)(d);
+    if(hr==D3DERR_DEVICELOST)sceneDevice::lost();
+    return hr;
 }
 static void resume(){
     invalidate();
@@ -142,9 +145,13 @@ static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
     current=nullptr;
     invalidate();
+    sceneDevice::lost();
     trimCompiled(d,0);
     HRESULT hr=resets.get(d)(d,params);
-    if(SUCCEEDED(hr))restoreBindings(d);
+    if(SUCCEEDED(hr)){
+        restoreBindings(d);
+        sceneDevice::restored();
+    }
     return hr;
 }
 static HRESULT WINAPI endRecord(Device*,Block**);
