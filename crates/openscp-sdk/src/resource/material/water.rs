@@ -2,52 +2,76 @@
 // opaque HDR s12. No history, extra surfaces, or readback.
 use super::Patch;
 pub(super) fn ocean(p: &mut Patch) -> Option<()> {
-    p.def(218, [0.225, 0.34, 0.11, 0.67])?;
-    p.def(219, [0.47, 0.74, 0.92, 0.58])?;
-    p.def(220, [0.020, 0.980, 0.68, 0.32])?;
-    p.def(221, [0.012, 0.032, 0.072, 0.148])?;
-    p.def(222, [0.002, 0.038, 22., 0.68])?;
-    p.def(223, [-0.127, -0.055, -0.036, 0.085])?;
+    // c218: coarse SSR t0, geometric step ratio, shoreline ramp (1/1.8m), max reflection cap.
+    // c219: Fresnel floor, Fresnel span (0.055..0.92), calm SSR normal XY scale, upward R.z floor.
+    // c220: shore refraction min/span, Beer-Lambert mix weight, SSR Fresnel floor / highlight shoulder slope.
+    // c221: SSR min rel_diff, coarse thickness slope/bias, sky depth cutoff.
+    // c222: refined thickness slope/bias, screen-edge fade rate, highlight shoulder threshold.
+    // c223: Beer-Lambert base-2 extinction RGB, minimum positive ray_z factor (near-plane guard).
+    p.def(218, [0.015, 1.50, 0.55, 0.92])?;
+    p.def(219, [0.055, 0.865, 0.12, 0.015])?;
+    p.def(220, [0.20, 0.55, 0.85, 0.25])?;
+    p.def(221, [0.001, 0.65, 0.15, 0.996])?;
+    p.def(222, [0.12, 0.03, 12., 1.5])?;
+    p.def(223, [-0.55, -0.20, -0.10, 0.05])?;
+    p.defi(1, [14, 0, 0, 0])?;
+    p.defi(2, [4, 0, 0, 0])?;
     p.at(134)?;
     p.asm("mov r26.xy r0")?;
     p.at(214)?;
-    p.asm("mul_sat r26.w r0.z c223.w")?;
-    // Save the incidence angle before the legacy Fresnel approximation.
+    p.asm("mul_sat r26.w r0.z c218.z")?;
+    // Save physical Schlick Fresnel from abs(N.V) into r27.w before the
+    // legacy approximation overwrites r0.w.
     p.at(271)?;
     p.asm(
-        "add r26.z r2.x r2.y
-        mul r26.z r26.z c9.x
-        add_sat r26.z r26.z c5.x
-        add r26.z r26.z -c5.x
-        abs_sat r27.w r0.w
+        "abs_sat r27.w r0.w
         add r27.w c7.z -r27.w
         mul r28.x r27.w r27.w
         mul r28.x r28.x r28.x
         mul r28.x r28.x r27.w
-        mad r27.w r28.x c220.y c220.x",
+        mad r27.w r28.x c219.y c219.x",
     )?;
+    // Keep r1.x = 1 so the native waterColor (r1.xzw = sky^2 * r1.x + spec)
+    // stays un-premultiplied in the same HDR radiance units as s12 SSR hits.
+    // The final native LRP then applies Fresnel (r1.y) once instead of twice.
     p.at(299)?;
-    p.asm("lrp r1.x c220.x r1.x r27.w")?;
+    p.asm("mov r1.x c7.z")?;
     p.at(312)?;
-    // r4 points from the reflected scene to the eye. Project its inverse
-    // into the native far plane basis. For relative ray distance t,
-    // projected uv = uv0 + t * derivative / (1 + t * axial).
+    // Stock r4 = reflect(-r3, N) points downward (-R_reflect), clamping
+    // cosTheta = sat(r4.z) to 0 (pink/yellow horizon haze) and inverting
+    // cosGamma. Flip r4 to true upward +R_reflect for the Perez sky lookup.
+    // For SSR, reflect r3 across a calm rippled normal and clamp R.z >= 0.015
+    // so reflected rays stay strictly above the water plane (no seabed hits).
     p.asm(
-        "mov r27.xyz -r4
+        "mov r4.xyz -r4
+        mul r28.xy r2 c219.z
+        mov r28.z r2.z
+        dp3 r28.w r28 r28
+        max r28.w r28.w c221.x
+        rsq r28.w r28.w
+        mul r28.xyz r28 r28.w
+        dp3 r28.w r3 r28
+        add r28.w r28.w r28.w
+        mad r27.xyz r28 -r28.w r3
+        max r27.z r27.z c219.w
+        dp3 r28.w r27 r27
+        max r28.w r28.w c221.x
+        rsq r28.w r28.w
+        mul r27.xyz r27 r28.w
         mov r28.xyz c2
         add r29.xyz c4 -r28
         add r30.xyz c1 -r28
         add r31.xyz c3 r28
         mul r31.xyz r31 c5.x
         dp3 r28.x r31 r31
-        max r28.x r28.x c222.x
+        max r28.x r28.x c221.x
         rsq r28.x r28.x
         dp3 r28.y r27 r31
         mul r28.z r28.x r28.y
         rcp r28.w r28.x
         dp3 r31.x r29 r29
         dp3 r31.y r30 r30
-        max r31.xy r31 c222.x
+        max r31.xy r31 c221.x
         rcp r31.x r31.x
         rcp r31.y r31.y
         dp3 r28.x r27 r29
@@ -58,39 +82,35 @@ pub(super) fn ocean(p: &mut Patch) -> Option<()> {
         mad r27.xy r28 r28.w -r27
         mov r27.z r28.z",
     )?;
-    // Restrict UV displacement near shore. Retain the native rejection
-    // of distorted background samples in front of the water.
+    // Restrict refraction UV displacement near shore while keeping the
+    // native rejection of foreground samples in front of the water.
     p.at(559)?;
     p.asm(
-        "mov r27.w r26.z
-        mad r28.x r26.w c220.w c220.w
+        "mad r28.x r26.w c220.y c220.x
         lrp r2.xy r28.x r2 r26",
     )?;
     p.at(580)?;
     p.asm("mov r26.z r2.x")?;
-    // Compress hot sky/specular light before the reflection mix. Keep
-    // the native distance fade on foam only, never on a valid ray hit.
+    // Softly shoulder only extreme specular fireflies (> 1.5) without
+    // darkening or color-tinting the true sky reflection.
     p.at(606)?;
     p.asm(
         "max r28.x r1.x r1.z
         max r28.x r28.x r1.w
-        mul r28.y r28.x c219.w
+        add r28.y r28.x -c222.w
+        max r28.y r28.y c5.w
+        mul r28.y r28.y c220.w
         add r28.y r28.y c7.z
         rcp r28.y r28.y
         mul r1.xzw r1 r28.y
-        mul_sat r28.z r28.x c219.x
-        mul r29.xyz r1.xzww c219
-        lrp r30.xyz r28.z r29 r1.xzww
-        mov r1.xzw r30.xxyz",
-    )?;
-    p.asm(
-        "mul r28.x r26.w c220.w
+        mul r28.x r26.w c220.w
         add r28.x c7.z -r28.x
         mul_sat r0.z r0.z r28.x",
     )?;
     p.at(660)?;
-    // Per-channel Beer transmission through the positive water column.
-    // Preserve a base contribution from the native basin and sky lighting.
+    // Physical coastal Beer-Lambert transmission through the positive water
+    // column, followed by 14-step geometric coarse SSR + 4-step binary search
+    // in dimensionless relative depth (immune to 1/z_water collapse).
     p.asm(
         "max r28.w r2.w c5.w
         mul r28.xyz r28.w c223
@@ -100,60 +120,90 @@ pub(super) fn ocean(p: &mut Patch) -> Option<()> {
         lrp r29.xyz r28 r2 -c31
         lrp r28.xyz c220.z r29 r3
         mov r3.xyz r28
-        mov r31.xy r26
-        mov r31.z c5.w
-        max r27.z r27.z -c7.z
-        mul r28.x r27.w c220.w
-        add_sat r28.x r28.x c218.z
-        max r1.y r1.y r28.x
-        min r1.y r1.y c218.w
-        mul r28.x r27.w c220.w
-        mad r3.xyz r3 r28.x r3
-        max r30.w r26.z c222.x
-        rcp r31.w r30.w",
-    )?;
-    // Score continuous depth agreement, preferring nearer hits on ties.
-    // Reject background, self and thick intersections. Sample HDR once.
-    for t in ["c218.y", "c218.x", "c221.w", "c221.z", "c221.y", "c221.x"] {
-        p.asm(&format!(
-            "mul r28.z r27.z {t}
-            add r28.z r28.z c7.z
-            rcp r28.w r28.z
-            mul r28.w r28.w {t}
-            mad r28.xy r27 r28.w r26
-            texld r29 r28 s15
-            dp3 r29.x r29 c27.yzww
-            mul r29.y r29.x c22.y
-            mad r29.z r28.z r26.z -r29.y
-            mad r29.w r26.z -c222.x r29.z
-            mad r30.w r26.z c222.y -r29.z
-            min r29.w r29.w r30.w
-            add r30.w c7.z -r29.x
-            add r30.w r30.w -c222.x
-            min r29.w r29.w r30.w
-            add r30.xy c7.z -r28
-            min r30.xy r30 r28
-            min r30.x r30.x r30.y
-            min r29.w r29.w r30.x
-            mul_sat r28.z r30.x c222.z
-            mul_sat r29.w r29.w r31.w
-            mul_sat r29.w r29.w c8.w
-            mul r28.z r28.z r29.w
-            add r30.x r28.z -r31.z
-            cmp r31.xyz r30.x r28 r31"
-        ))?;
-    }
-    p.asm(
-        "texld r29 r31 s12
-        mul r31.z r31.z c222.w
+        mov r31.xyz c5.w
+        max r28.x r26.z c9.w
+        rcp r28.x r28.x
+        mul r31.w c22.y r28.x
+        mov r30.x c218.x
+        mov r30.y c5.w
+        rep i1
+          mad r28.z r27.z r30.x c7.z
+          max r28.w r28.z c223.w
+          rcp r28.w r28.w
+          mul r28.w r28.w r30.x
+          mad r28.xy r27 r28.w r26
+          texld r29 r28 s15
+          dp3 r29.x r29 c27.yzww
+          mad r29.y -r29.x r31.w r28.z
+          add r29.z r29.y -c221.x
+          mad r29.w r28.z c221.y c221.z
+          add r29.w r29.w -r29.y
+          min r29.z r29.z r29.w
+          add r29.w c221.w -r29.x
+          min r29.z r29.z r29.w
+          add r29.w r28.z -c223.w
+          min r29.z r29.z r29.w
+          add r28.zw c7.z -r28.xyxy
+          min r28.xy r28 r28.zwzw
+          min r28.x r28.x r28.y
+          min r29.z r29.z r28.x
+          add r29.w c5.x -r31.z
+          min r29.z r29.z r29.w
+          cmp r31.x r29.z r30.y r31.x
+          cmp r31.y r29.z r30.x r31.y
+          cmp r31.z r29.z c7.z r31.z
+          mov r30.y r30.x
+          mul r30.x r30.x c218.y
+        endrep
+        rep i2
+          add r30.x r31.x r31.y
+          mul r30.x r30.x c5.x
+          mad r28.z r27.z r30.x c7.z
+          max r28.w r28.z c223.w
+          rcp r28.w r28.w
+          mul r28.w r28.w r30.x
+          mad r28.xy r27 r28.w r26
+          texld r29 r28 s15
+          dp3 r29.x r29 c27.yzww
+          mad r29.y -r29.x r31.w r28.z
+          add r29.z r29.y -c221.x
+          add r29.w c221.w -r29.x
+          min r29.z r29.z r29.w
+          cmp r31.y r29.z r30.x r31.y
+          cmp r31.x r29.z r31.x r30.x
+        endrep
+        mad r28.z r27.z r31.y c7.z
+        max r28.w r28.z c223.w
+        rcp r28.w r28.w
+        mul r28.w r28.w r31.y
+        mad r28.xy r27 r28.w r26
+        texld r29 r28 s15
+        dp3 r29.x r29 c27.yzww
+        mad r29.y -r29.x r31.w r28.z
+        mad r29.z r28.z c222.x c222.y
+        add r29.w r29.z -r29.y
+        rcp r29.z r29.z
+        mul r29.w r29.w r29.z
+        mul_sat r29.w r29.w c9.x
+        mul_sat r29.z r29.y c8.w
+        mul r29.w r29.w r29.z
+        add r29.z c221.w -r29.x
+        mul_sat r29.z r29.z c8.w
+        mul r29.w r29.w r29.z
+        add r28.zw c7.z -r28.xyxy
+        min r30.xy r28 r28.zwzw
+        min r30.x r30.x r30.y
+        mul_sat r30.x r30.x c222.z
+        mul r29.w r29.w r30.x
+        mul r31.z r31.z r29.w
         mul r31.z r31.z r26.w
-        add_sat r30.x c7.z -r1.z
-        mul r30.x r30.x c219.w
-        mad r29.xyz r29 r30.x r29
-        mul r30.y r31.z c220.w
-        max r1.y r1.y r30.y
+        mul r31.z r31.z c218.w
+        texld r29 r28 s12
         lrp r29.xyz r31.z r29 r1.xzww
-        mov r1.xzw r29.xxyz",
+        mov r1.xzw r29.xxyz
+        mul r30.y r31.z c220.w
+        max r1.y r27.w r30.y
+        min r1.y r1.y c218.w",
     )?;
     Some(())
 }
