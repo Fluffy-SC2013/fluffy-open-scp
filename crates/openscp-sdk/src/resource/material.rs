@@ -54,8 +54,14 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
     p.put(&[0xffff0300])?;
     match pass {
         Building(tint, gloss, sun, normal, eye) => {
+            if eye != NONE {
+                // c218: glass spec boost, cubemap saturation lift, envMapStrength ceiling, zero floor.
+                // c219: glass Fresnel reflection boost (base, slope), glass backing attenuation (base, slope).
+                p.def(218, [0.18, 0.10, 1.40, 0.])?;
+                p.def(219, [0.55, 1.10, 0.14, 0.52])?;
+            }
             p.def(220, [1., 0.957, 0.043, 0.12])?;
-            p.def(221, [1.76, 0.49, 0.79, 0.21])?;
+            p.def(221, [1.45, 0.55, 0.79, 0.21])?;
             p.def(222, [1.004, 1., 0.997, 1.09])?;
             p.def(223, [0.2126, 0.7152, 0.0722, 0.075])?;
             // A mild contrast curve on the wall palette before emissives
@@ -123,9 +129,10 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
                 p.asm(&format!("mul {s} {base} {color}"))?;
             }
             if eye != NONE {
-                // The last three native color ops form I + mask*(E-I) + spec.
-                // Lift dim room illumination before both uses of I. Preserve
-                // the alpha/emission channel and both coverage endpoints.
+                // Capture glassMask = saturate(1 - wallMask) before the
+                // final composite. Keep dim interiors crisp (no flat washout)
+                // and preserve full sun specular on glass panes with subtle
+                // Fresnel crispness instead of crushing specular/reflection.
                 let (mask, spec) = match gloss.0 {
                     831 => ("r5.y", "r0.w"),
                     869 => ("r5.w", "r0.w"),
@@ -138,51 +145,63 @@ fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
                 };
                 p.at(n - 38)?;
                 p.asm(&format!(
-                    "add_sat r28.xyz c220.x -r2
-                    mul r28.xyz r28 c221.y
-                    mad r2.xyz r2 r28 r2
-                    add_sat r27.x c220.x -{mask}
-                    mul r27.y r27.x c221.z
-                    mad {mask} -r27.y {mask} {mask}
-                    mad {spec} -r27.y {spec} {spec}
-                    mul r27.z r27.y c221.w
-                    add r27.z r27.y -r27.z
-                    mad r30.z -r27.z r30.z r30.z"
+                    "add_sat r27.x c220.x -{mask}
+                    mad r27.y r30.y c219.y c219.x
+                    mad r27.y r27.x r27.y c220.x
+                    mul r30.z r30.z r27.y
+                    add r27.z r30.y c221.y
+                    mul r27.z r27.z c218.x
+                    mad r27.z r27.x r27.z c220.x
+                    mul {spec} {spec} r27.z"
                 ))?;
-                // The final native MAD still applies the artist mask. At
-                // grazing angles reduce the backing layer only on glass.
+                // Apply Fresnel reflection response (strong on glass, subtle
+                // on walls), conserve energy by deepening glass backing as
+                // Fresnel rises, and keep the reflected cubemap vivid.
                 p.at(n - 6)?;
                 p.asm(
                     "mul r0.w r0.w r30.z
-                    mul_sat r30.w r0.w r30.y
-                    mul r30.w r30.w c220.w
-                    dp3_sat r31.x r2 c223
-                    lrp r29.xyz c221.z r2 r31.x
-                    mov r2.xyz r29
+                    min r0.w r0.w c218.z
+                    mad_sat r30.w r30.y c219.w c219.z
+                    mul r30.w r30.w r27.x
+                    dp3 r31.x r2 c223
+                    add r29.xyz r2 -r31.x
+                    mul r31.y r27.x c218.y
+                    mad r29.xyz r29 r31.y r2
+                    max r2.xyz r29 c218.w
                     mad r0.xyz r0 -r30.w r0",
                 )?;
             }
         }
         Glass => {
+            // c219: cubemap blend cap, hotspot Fresnel slope/base, zero floor.
+            // c221: Fresnel reflection slope/base (0.95..2.7x), glass backing depth slope/base.
+            p.def(219, [0.85, 0.70, 0.80, 0.])?;
             p.def(220, [1., 0.957, 0.043, 0.12])?;
-            p.def(221, [1.10, 0.26, 0.74, 0.46])?;
+            p.def(221, [2.25, 0.85, 0.36, 0.14])?;
             p.at(247)?;
             fresnel(p, "r0.w")?;
-            // Native room lookup is complete at 337. Modulate only RGB
-            // before the two uses of the room sample, never output alpha.
-            p.at(354)?;
-            p.asm(
-                "add_sat r28.xyz c220.x -r8
-                mul r28.xyz r28 c221.w
-                mad r8.xyz r8 r28 r8
-                add_sat r27.x c220.x -r10.z
-                mul r27.y r27.x c221.z
-                mad r10.z -r27.y r10.z r10.z",
-            )?;
+            // Sample s3 (selfIllumMask) completes at offset 367: r10.z is 0
+            // on glass panes and 1 on opaque mullions/frames.
+            p.at(367)?;
+            p.asm("add_sat r27.x c220.x -r10.z")?;
+            // Deepen glass interior backing and apply physical Fresnel
+            // scaling to cubemap blend weight on glass panes only.
             p.at(380)?;
-            p.asm("mul_sat r2.w r2.w r30.z")?;
+            p.asm(
+                "mad_sat r28.x r30.y c221.z c221.w
+                mul r28.x r28.x r27.x
+                mad r8.xyz r8 -r28.x r8
+                lrp r28.y r27.x r30.z c220.x
+                mul_sat r2.w r2.w r28.y
+                min r2.w r2.w c219.x",
+            )?;
+            // Scale sun hotspot physically with Fresnel on glass panes.
             p.at(605)?;
-            p.asm("mad r0.x -r27.y r0.x r0.x")?;
+            p.asm(
+                "mad r28.x r30.y c219.y c219.z
+                lrp r28.x r27.x r28.x c220.x
+                mul r0.x r0.x r28.x",
+            )?;
         }
         Water => water::ocean(p)?,
         Shallow => {
@@ -273,4 +292,112 @@ fn unknown_material_is_untouched() {
     let mut out = [1; 64];
     assert_eq!(material(&[0x0000ffff], &mut out), 0);
     assert_eq!(out, [1; 64]);
+}
+#[test]
+fn water_glass_and_building_passes_assemble_within_budget() {
+    let dummy = vec![0u32; 1400];
+    let mut out = vec![0u32; 2048];
+    // Water pass: compact loop-based SSR must fit well within 1400 words and balance rep/endrep.
+    {
+        let mut p = Patch::new(&dummy[..688], &mut out);
+        assert!(apply(&mut p, Pass::Water, 688).is_some());
+        let len = p.len;
+        assert!(len > 688 && len <= 1400, "unexpected water len {len}");
+        let reps = out[..len].iter().filter(|&&w| w == 0x01000026).count();
+        let endreps = out[..len].iter().filter(|&&w| w == 0x00000027).count();
+        assert_eq!(reps, 2);
+        assert_eq!(endreps, 2);
+    }
+    // Undersized output buffer fails cleanly without panicking.
+    {
+        let mut tiny = [0u32; 64];
+        let mut p = Patch::new(&dummy[..688], &mut tiny);
+        assert!(apply(&mut p, Pass::Water, 688).is_none());
+    }
+    // Glass pass: reads s3 selfIllumMask at offset 367 (after texld s3).
+    {
+        let mut p = Patch::new(&dummy[..653], &mut out);
+        assert!(apply(&mut p, Pass::Glass, 653).is_some());
+        assert!(
+            p.len > 653 && p.len <= 800,
+            "unexpected glass len {}",
+            p.len
+        );
+    }
+    // All nine reflective Building register layouts assemble cleanly.
+    let layouts: &[(usize, Site, Site, Site, Site)] = &[
+        (
+            1107,
+            (714, "r6"),
+            (790, "r3.w"),
+            (968, "r8.xzw"),
+            (802, "r5.z"),
+        ),
+        (
+            1145,
+            (752, "r7"),
+            (828, "r3.w"),
+            (1006, "r10.xyz"),
+            (840, "r6.w"),
+        ),
+        (
+            1148,
+            (726, "r6"),
+            (831, "r2.z"),
+            (1009, "r10.xyz"),
+            (843, "r6.w"),
+        ),
+        (
+            1151,
+            (758, "r7"),
+            (834, "r3.w"),
+            (1012, "r10.xyz"),
+            (846, "r6.w"),
+        ),
+        (
+            1186,
+            (764, "r7"),
+            (869, "r2.z"),
+            (1047, "r10.xyz"),
+            (881, "r7.z"),
+        ),
+        (
+            1233,
+            (732, "r6"),
+            (804, "r5.x"),
+            (982, "r8.xzw"),
+            (816, "r5.w"),
+        ),
+        (
+            1268,
+            (738, "r6"),
+            (839, "r5.z"),
+            (1017, "r8.xzw"),
+            (851, "r6.w"),
+        ),
+        (
+            1268,
+            (770, "r7"),
+            (842, "r4.x"),
+            (1020, "r8.xzw"),
+            (854, "r6.w"),
+        ),
+        (
+            1303,
+            (776, "r7"),
+            (877, "r4.z"),
+            (1055, "r8.xzw"),
+            (889, "r7.w"),
+        ),
+    ];
+    for &(n, tint, gloss, sun, eye) in layouts {
+        let mut p = Patch::new(&dummy[..n], &mut out);
+        assert!(apply(&mut p, Pass::Building(tint, gloss, sun, NONE, eye), n).is_some());
+        assert!(
+            p.len > n && p.len <= n + 220,
+            "unexpected building len {} for {}",
+            p.len,
+            n
+        );
+    }
 }

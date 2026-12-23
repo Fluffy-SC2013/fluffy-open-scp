@@ -14,6 +14,7 @@ fn operand(text: &str, dest: bool) -> Option<u32> {
         b'r' => 0x80000000,
         b'c' => 0xa0000000,
         b's' => 0xa0000800,
+        b'i' => 0xf0000000,
         _ => return None,
     };
     let id = r.get(1..)?.parse::<u32>().ok()?;
@@ -78,10 +79,32 @@ impl<'a> Patch<'a> {
         self.put(&[0x05000051, 0xa00f0000 | n])?;
         self.put(&v.map(f32::to_bits))
     }
+    pub fn defi(&mut self, n: u32, v: [i32; 4]) -> Option<()> {
+        if n >= 16 {
+            return None;
+        }
+        self.put(&[0x05000030, 0xf00f0000 | n])?;
+        self.put(&v.map(|x| x as u32))
+    }
     pub fn asm(&mut self, code: &str) -> Option<()> {
         for line in code.lines() {
             let mut words = line.split_ascii_whitespace();
             let Some(op) = words.next() else { continue };
+            if op == "rep" {
+                let src = operand(words.next()?, false)?;
+                if (src & 0xf0000000) != 0xf0000000 || words.next().is_some() {
+                    return None;
+                }
+                self.put(&[0x01000026, src])?;
+                continue;
+            }
+            if op == "endrep" {
+                if words.next().is_some() {
+                    return None;
+                }
+                self.put(&[0x00000027])?;
+                continue;
+            }
             let (opcode, n) = match op.trim_end_matches("_sat") {
                 "mov" => (1, 1),
                 "add" => (2, 2),
@@ -106,8 +129,19 @@ impl<'a> Patch<'a> {
                 opcode | ((n + 1) << 24),
                 operand(words.next()?, true)? | sat,
             ])?;
+            let mut const_reg = None;
             for _ in 0..n {
-                self.put(&[operand(words.next()?, false)?])?;
+                let tok = operand(words.next()?, false)?;
+                if (tok & 0xf0000800) == 0xa0000000 {
+                    let id = tok & 0x7ff;
+                    if let Some(prev) = const_reg
+                        && prev != id
+                    {
+                        return None;
+                    }
+                    const_reg = Some(id);
+                }
+                self.put(&[tok])?;
             }
             if words.next().is_some() {
                 return None;
@@ -121,5 +155,26 @@ fn retail_tokens() {
     assert_eq!(operand("r0.xyw", true), Some(0x800b0000));
     assert_eq!(operand("-c27.yzww", false), Some(0xa1f9001b));
     assert_eq!(operand("s15", false), Some(0xa0e4080f));
+    assert_eq!(operand("i0", false), Some(0xf0e40000));
+    assert_eq!(operand("i16", false), None);
     assert_eq!(operand("r32", false), None);
+    let mut out = [0u32; 16];
+    let mut p = Patch::new(&[], &mut out);
+    p.defi(0, [5, 0, 0, 0]).unwrap();
+    p.asm("rep i0\nendrep").unwrap();
+    let len = p.len;
+    assert_eq!(
+        &out[..len],
+        &[
+            0x05000030, 0xf00f0000, 5, 0, 0, 0, 0x01000026, 0xf0e40000, 0x00000027
+        ]
+    );
+}
+#[test]
+fn enforces_single_constant_register_per_instruction() {
+    let mut out = [0u32; 32];
+    let mut ok = Patch::new(&[], &mut out);
+    assert!(ok.asm("mad r0.x r1.x c221.y c221.z").is_some());
+    let mut bad = Patch::new(&[], &mut out);
+    assert!(bad.asm("mad r0.x r1.x c220.w c7.z").is_none());
 }
