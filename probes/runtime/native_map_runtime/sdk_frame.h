@@ -55,12 +55,14 @@ static Pending pending(Byte* ring){
 
 // Lock only while visiting the native queue. Neither a job callback nor
 // a scheduler yield may be issued while this wrapper holds the manager lock.
+static unsigned loadMillis(){
+    using namespace std::chrono;
+    return unsigned(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+static unsigned (*loadTime)()=loadMillis;
 static void publishFrame(void* self,unsigned phase,unsigned budget){
-    using Clock=std::chrono::steady_clock;
-    const auto start=Clock::now();
-    auto elapsed=[&](){
-        return unsigned(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count());
-    };
+    const unsigned start=loadTime();
+    auto elapsed=[&](){return loadTime()-start;};
     auto city=InterlockedCompareExchangePointer(&sdkTerrain,nullptr,nullptr);
     auto current=[&](){
         return city && city==InterlockedCompareExchangePointer(&sdkTerrain,nullptr,nullptr)
@@ -80,6 +82,12 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
         if(!action || textureManager()!=mgr || yieldToInput())break;
         // This is the same mutex and timeout as the stock texture update.
         enterTextures(mgr+0x38,lockTimeout);
+        // The native lock may consume the rest of the burst. Do not start
+        // another job after the deadline; leave the queue for the next frame.
+        if(!sdk_load_round(phase,round,elapsed(),stalled)){
+            leaveTextures(mgr+0x38);
+            break;
+        }
         Pending before=pending(ring);
         if(before.any())textures::drain(ring,nullptr);
         Pending after=pending(ring);

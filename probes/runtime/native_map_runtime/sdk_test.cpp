@@ -129,6 +129,8 @@ static bool inputMock(){
     assert(!locked);
     return inputQueued || drained==interruptAt;
 }
+static unsigned fakeTime;
+static unsigned delayedLock(){return locked?fakeTime+160:fakeTime;}
 static float graphicsSeconds;
 static Byte* managerMock(){return fakeManager;}
 static unsigned __fastcall enterMock(Byte* lock,void*,const void*){
@@ -201,6 +203,12 @@ static void frameTests(){
     interruptAt=UINT_MAX;
     retail::publishFrame(state,6,2);
     assert(pumped==9 && drained==7 && !locked && !retail::publishing);
+    retail::loadTime=delayedLock;
+    fakeTime=UINT_MAX-80;
+    retail::publishFrame(state,6,2);
+    assert(pumped==10 && drained==7 && !locked && !retail::publishing);
+    retail::loadTime=retail::loadMillis;
+    puts("PASS SDK30 texture lock consumed burst, timer rollover, no extra drain");
     puts("PASS SDK29 input before boost, between rounds and resume");
     for(unsigned phase:{2u,4u,6u}){
         assert(retail::sdk_load_budget(phase,2)==(phase==4?2u:250u));

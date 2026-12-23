@@ -60,6 +60,13 @@ static void streams(){
         assert(files::position(file,nullptr,0)==262148-i && physical==270000);
         for(unsigned j=0;j<4;j++)assert(out[j]==Byte(j-i));
     }
+    assert(files::reposition(file,nullptr,262142,0));
+    Bytes crossing(7864);
+    unsigned priorReads=reads;
+    assert(files::consume(file,nullptr,crossing.data(),7864)==7858);
+    assert(reads==priorReads+1 && physical==270000);
+    for(unsigned i=0;i<7858;++i)assert(crossing[i]==Byte(i-2));
+    puts("PASS SDK30 cross-window short tail and EOF");
     assert(files::reposition(file,nullptr,-3,2));
     assert(files::consume(file,nullptr,out,32)==3 && files::consume(file,nullptr,out,1)==0);
     // A large direct read has no active window. Returning to the last
