@@ -6,6 +6,8 @@ using Update=void(__thiscall*)(Byte*,float);
 using Submit=void(__cdecl*)(unsigned,const Byte*);
 using Align=void(__cdecl*)(const float*,float*);
 using Light=void(__thiscall*)(Byte*,Byte*,float);
+using Source=bool(__cdecl*)(Byte*,unsigned,Byte*,unsigned);
+static Source nativeSource;
 using Volume=void(__thiscall*)(Byte*,const Byte*,unsigned);
 static Volume nativeVolume;
 static Update nativeUpdate;
@@ -41,7 +43,7 @@ struct History {
     std::vector<Sample> slots;
     unsigned frame=0,epoch=0,device=0,tick=0;
     float rate=0,alpha=0;
-    bool valid=false;
+    bool valid=false,effects=false;
 };
 struct Frame {
     History* history;
@@ -53,6 +55,10 @@ struct Frame {
 };
 static thread_local Frame* current;
 static thread_local bool inside;
+static History& history(){
+    static thread_local History h;
+    return h;
+}
 
 static bool finite3(const float* v){
     return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
@@ -108,7 +114,8 @@ static bool start(History& h,Byte* graphics,Byte* game,float dt,unsigned epoch,u
     return true;
 }
 static void __fastcall update(Byte* graphics,void*,float dt){
-    static thread_local History h;
+    History& h=history();
+    if(!inside)h.effects=false;
     Frame f{};
     Frame* saved=current;
     bool nested=inside;
@@ -126,6 +133,7 @@ static void __fastcall update(Byte* graphics,void*,float dt){
         ~Restore(){current=prior;inside=reentered;}
     } restore{saved,nested};
     nativeUpdate(graphics,dt);
+    if(!nested)h.effects=current && h.valid;
 }
 // Only bracket consecutive, observed simulation samples. A changing
 // sub-tick pose is already animated by EA. Never extrapolate it.
@@ -218,6 +226,27 @@ static void __fastcall light(Byte* object,void*,Byte* game,float dt){
     }
     nativeLight(object,game,dt);
 }
+// 68C33F is the only caller of UpdateAgentEffects, immediately after
+// the transport pass. Apply the same translation delta to its temporary
+// effect source. Maintain the original rotation, local offsets and timing.
+static bool __cdecl source(Byte* pose,unsigned slot,Byte* game,unsigned arg){
+    if(!nativeSource(pose,slot,game,arg))return false;
+    auto& h=history();
+    if(inside || !h.effects || slot>=h.slots.size() || !inSdkCity() ||
+       h.epoch!=city12::epoch() || h.device!=sceneDevice::current() ||
+       word(game)!=0xd20888 || word(game+0x17a0)!=h.tick)return true;
+    const auto& s=h.slots[slot];
+    if(!s.bracket || s.frame!=h.frame || s.tick!=h.tick)return true;
+    auto stamps=city12::road_edit::range(game,0x165c);
+    if(!stamps.has(slot,4) || word(reinterpret_cast<Byte*>(stamps.start+4*slot))!=s.stamp)return true;
+    Position p;memcpy(&p,pose+4,12);
+    const float back=1-h.alpha;
+    p.x+=(s.before.x-s.now.x)*back;
+    p.y+=(s.before.y-s.now.y)*back;
+    p.z+=(s.before.z-s.now.z)*back;
+    memcpy(pose+4,&p,12);
+    return true;
+}
 static bool matches(const Byte* base){
     auto dig=[&](unsigned rva,unsigned n,unsigned expected){
         unsigned v=2166136261u;
@@ -230,11 +259,13 @@ static bool matches(const Byte* base){
            dig(0x28c31e,0x26,0x460d2ea1) && dig(0x28ae40,0xabd,0x9f3b4f2c) &&
            dig(0x43c260,0x198,0x33e1b8bc) && dig(0x1e4900,0x41,0xe4395444) &&
            dig(0x321bc0,0x377,0xa7800c61) && dig(0x33da40,0x2dd,0xd2d100d2) &&
+           dig(0x281400,0x7f,0xf044d581) && dig(0x2838c0,0x537,0xfa05cfd0) &&
            dig(0x2ffd80,0x50,0x06bec770) && dig(0x2ff840,0x27,0x459220be) &&
            dig(0x64adc0,0xd9,0x3557a044) && dig(0x41efb0,0x17a,0x33749165);
 }
 static void prepare(){
     if(!matches(image))return;
+    nativeSource=reinterpret_cast<Source>(image+0x281400);
     nativeVolume=reinterpret_cast<Volume>(image+0x2ffd80);
     nativeUpdate=reinterpret_cast<Update>(image+0x28ae40);
     nativeVehicle=reinterpret_cast<Submit>(image+0x27fda0);
@@ -246,6 +277,7 @@ static void prepare(){
         branch(code,site,dest,0xe8);
         patches.push_back({site,Bytes(site,site+5),code});
     };
+    add(0x2839f2,reinterpret_cast<Byte*>(source));
     add(0x43c3e2,reinterpret_cast<Byte*>(volume));
     add(0x28c338,reinterpret_cast<Byte*>(update));
     add(0x321d3a,reinterpret_cast<Byte*>(orient<false>));

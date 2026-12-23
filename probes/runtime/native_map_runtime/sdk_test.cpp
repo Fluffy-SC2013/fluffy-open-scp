@@ -524,7 +524,7 @@ int wmain(int argc,wchar_t** argv){
         }
         assert(sdkReady==!mismatch);
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
-        assert(patches.size()==(stock?65u:(mismatch?21u:(ea?84u:41u)))+laneEntry);
+        assert(patches.size()==(stock?66u:(mismatch?21u:(ea?85u:41u)))+laneEntry);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

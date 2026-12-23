@@ -32,6 +32,13 @@ struct World {
     }
 };
 static World* world;
+static bool __cdecl effect(Byte* out,unsigned slot,Byte* game,unsigned arg){
+    assert(slot==0 && game==world->game);
+    if(!arg)return false;
+    memcpy(out,world->pose,56);
+    sim16::put(out+4,scene::scalar(out+4)+2.f);
+    return true;
+}
 static void __fastcall decal(Byte* manager,void*,const Byte* pose,unsigned entry){
     assert(manager==world->shared && entry==9 && scene::scalar(pose+4)==shown);
     assert(word(pose+52)==0x3f800000);
@@ -50,6 +57,7 @@ static void __fastcall frame(Byte* graphics,void*,float dt){
 static void check(){
     World w{};world=&w;
     loadtest::mock(nativeVolume,decal);
+    nativeSource=effect;
     nativeVehicle=showVehicle;nativeAlign=direction;
     loadtest::mock(nativeLight,lighting);loadtest::mock(nativeUpdate,frame);
     auto prior=InterlockedExchangePointer(&sdkTerrain,w.game);
@@ -59,6 +67,10 @@ static void check(){
         sim16::put(w.pose+4,x);
         update(w.graphics,nullptr,dt);
         assert(!current && !inside);
+        Byte copy[56]={};
+        assert(!source(copy,0,w.game,0) && !word(copy));
+        assert(source(copy,0,w.game,1) && scene::scalar(copy+4)==shown+2);
+        assert(word(copy+52)==word(w.pose+52));
         return shown;
     };
     assert(run(99,0,1)==1 && alignCalls==2 && lightsSent==1);
@@ -108,7 +120,7 @@ static void check(){
 static void verify(Byte* base,bool enabled){
     assert(matches(base));
     for(unsigned i:{0x920a60u,0x926ca8u,0x926ed8u,0x926bccu,0x28c338u,0x28b22cu,
-                    0x43c260u,0x1e4900u,0x321d3au,0x33dbdau,0x64adc0u,0x41efb0u,0x2ffd80u,0x2ff840u}){
+                    0x43c260u,0x1e4900u,0x321d3au,0x33dbdau,0x64adc0u,0x41efb0u,0x2ffd80u,0x2ff840u,0x281400u,0x2839f2u}){
         base[i]^=1;assert(!matches(base));base[i]^=1;
     }
     auto site=[&](unsigned at,unsigned from,unsigned to){
@@ -123,10 +135,11 @@ static void verify(Byte* base,bool enabled){
         }
         assert(hits==unsigned(enabled));
     };
+    site(0x2839f2,0x281400,unsigned(source));
     site(0x43c3e2,0x2ffd80,unsigned(volume));
     site(0x28c338,0x28ae40,unsigned(update));site(0x28b22c,0x27fda0,unsigned(vehicle));
     site(0x321d3a,0x64adc0,unsigned(orient<false>));site(0x33dbda,0x64adc0,unsigned(orient<true>));
     site(0x27fd82,0x41efb0,unsigned(light));site(0x27fe43,0x41efb0,unsigned(light));
-    puts("PASS EA transport seven destinations and fourteen mismatch guards");
+    puts("PASS EA transport eight destinations and sixteen mismatch guards");
 }
 }
