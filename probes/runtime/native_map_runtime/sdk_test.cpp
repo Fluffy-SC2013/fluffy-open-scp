@@ -293,7 +293,19 @@ int wmain(int argc,wchar_t** argv){
         if(stock)mapEnvironments.clear();
         const bool mismatch=argc==4 && !stock;
         if(mismatch)data[0x1e54d0]^=1; // Last SDK entry, private test buffer only.
+        sim17::ruleClockCompatible=false;
+        city12::road_edit::transport=nullptr;
         prepare(data);
+        if(ea && !mismatch){
+            assert(sim17::ruleClockCompatible && city12::road_edit::transport);
+            data[0x1d0160]^=1;
+            assert(!sim17::matchesRuleClock(data));
+            data[0x1d0160]^=1;
+            data[0x324243]^=1;
+            assert(!city12::road_edit::compatibleTransport(data));
+            data[0x324243]^=1;
+            puts("PASS SDK30 offline EA clock and transport selection, altered bodies rejected");
+        }
         assert(sdkReady==!mismatch);
         assert(patches.size()==(stock?44u:(mismatch?21u:(ea?63u:41u))));
         for(size_t i=0;i<patches.size();++i)
