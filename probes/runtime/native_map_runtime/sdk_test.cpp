@@ -265,6 +265,7 @@ static void frameTests(){
 #include "sdk_city_test.h"
 #include "sdk_transport_pose_test.h"
 #include "sdk_scene_test.h"
+#include "sdk_web_composition_test.h"
 #include "sdk_road_edit_test.h"
 #include "sdk_simulation_test.h"
 #include "sdk_relax_test.h"
@@ -428,6 +429,7 @@ int wmain(int argc,wchar_t** argv){
     tests();
     frameTests();
     loadTests();
+    compositionTest::check();
     sceneTest::check();
     poseTest::check();
     verify12::check();
@@ -487,6 +489,7 @@ int wmain(int argc,wchar_t** argv){
         if(ea)verifyP0Entries(data,!mismatch);
         if(ea)poseTest::verify(data,!mismatch);
         if(ea)sceneTest::verify(data,!mismatch);
+        if(ea)compositionTest::verify(data,!mismatch);
         if(ea && !mismatch){
             assert(city12::shadowLayout(data));
             for(unsigned at:{0x39f41du,0x380e0u,0x37d80u,0x392b0u}){
@@ -508,7 +511,7 @@ int wmain(int argc,wchar_t** argv){
         }
         assert(sdkReady==!mismatch);
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
-        assert(patches.size()==(stock?50u:(mismatch?21u:(ea?69u:41u)))+laneEntry);
+        assert(patches.size()==(stock?51u:(mismatch?21u:(ea?70u:41u)))+laneEntry);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

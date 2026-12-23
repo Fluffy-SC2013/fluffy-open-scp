@@ -8,6 +8,7 @@
 #include "sdk_city_draw.h"
 #include "sdk_transport_pose.h"
 #include "sdk_scene.h"
+#include "sdk_web_composition.h"
 #include "sdk_simulation.h"
 #include "sdk_frontier.h"
 #include "sdk_pools.h"
@@ -99,6 +100,13 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     if(ea){
         transportPose::prepare();
         scene::prepare();
+        if(webComposition::matches(image)){
+            webComposition::draw=reinterpret_cast<webComposition::Draw>(image+0x6442a0);
+            webComposition::end=reinterpret_cast<webComposition::End>(image+0x37cf0);
+            webComposition::begin=reinterpret_cast<webComposition::Begin>(image+0x3a370);
+            bindEntry(0x6356d0,{0x56,0x8b,0xf1,0x80,0x7e,0x3c,0},
+                      webComposition::original,webComposition::render);
+        }
         using namespace city12;
         expect(image+0x1621e0,{0x56,0x8b,0xf1,0x8b,0x46,4});
         expect(image+0x25160,{0x56,0x8b,0x74,0x24,8});
