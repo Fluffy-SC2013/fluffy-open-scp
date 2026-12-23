@@ -178,5 +178,6 @@ mod tests {
 }
 mod host;
 mod load;
+mod mesh_disk;
 mod city;
 mod simulation;

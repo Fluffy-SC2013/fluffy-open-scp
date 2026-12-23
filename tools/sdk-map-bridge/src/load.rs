@@ -112,10 +112,24 @@ unsafe extern "C" fn sdk_mesh_reload(raw: *mut Geometry, store: bool) -> bool {
     let bytes = |s: &Span| unsafe { slice::from_raw_parts(s.ptr, s.len as usize) };
     let key = bytes(&m.key);
     if store {
-        return cache.insert(m.epoch, key, bytes(&m.parts[0]), bytes(&m.parts[1]));
+        let (v, i) = (bytes(&m.parts[0]), bytes(&m.parts[1]));
+        let inserted = cache.insert(m.epoch, key, v, i);
+        drop(cache);
+        if inserted {
+            crate::mesh_disk::store(key, v, i);
+        }
+        return inserted;
     }
-    let Some((v, i)) = cache.get(m.epoch, key) else {
-        return false;
+    let record;
+    let (v, i) = if let Some(pair) = cache.get(m.epoch, key) {
+        pair
+    } else {
+        drop(cache);
+        let Some((data, split)) = crate::mesh_disk::load(key) else {
+            return false;
+        };
+        record = data;
+        (&record[36..split], &record[split..])
     };
     if v.len() > m.parts[0].len as usize || i.len() > m.parts[1].len as usize {
         return false;
