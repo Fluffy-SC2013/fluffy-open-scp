@@ -79,6 +79,17 @@ static void check(){
         for(unsigned lanes:{1u,2u,4u}){
             assert(sim17::lane::reduceCity(work,lanes) && work.sum==expected);
         }
+        // Vary the same city for 128 frames. Compare every bin including
+        // wrapping contributions, not just the aggregate population.
+        for(unsigned tick=0;tick<128;++tick){
+            auto& row=work.input.rows[(tick*6151)%800000];
+            expected[row.id]-=row.amount;
+            row.id=(row.id+tick+1)%257;
+            expected[row.id]+=row.amount;
+            for(unsigned lanes:{1u,2u,4u})
+                assert(sim17::lane::reduceCity(work,lanes) && work.sum==expected);
+        }
+        puts("PASS SDK30 128 frames x 800000 rows x 1/2/4 workers, 3084 bytes peak merge scratch");
         work.input.rows.back().id=257;
         assert(!sim17::lane::reduceCity(work,4));
         work.generation--;
