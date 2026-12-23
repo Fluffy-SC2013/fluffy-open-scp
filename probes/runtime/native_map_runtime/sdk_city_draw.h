@@ -84,6 +84,27 @@ static float direction(const Job& j,unsigned i){
     }
     return low==j.bins?0.f:float(low);
 }
+// For the common 15 sorted boundaries the four binary-search decisions
+// are exactly the count of thresholds strictly below t. Use overlapping
+// loads so even the final vector stays within the 15-element array.
+static bool orderedBins(const Job& j){
+    if(j.bins!=15 || j.total-j.cursor<32)return false;
+    for(unsigned i=1;i<15;i++)if(!(j.thresholds[i-1]<=j.thresholds[i]))return false;
+    return true;
+}
+static float direction15(const Job& j,unsigned i){
+    float x=j.axis[3*i],y=j.axis[3*i+1];
+    float t=y/(y*y+x*x+0.00001f)+1.f;
+    if(x<0)t=-t;
+    auto sample=_mm_set1_ps(t);
+    auto mask=[&](unsigned at){
+        return unsigned(_mm_movemask_ps(_mm_cmplt_ps(_mm_loadu_ps(j.thresholds+at),sample)));
+    };
+    unsigned below=mask(0)|(mask(4)<<4)|(mask(8)<<8)|(mask(11)<<11);
+    unsigned long first;
+    _BitScanForward(&first,~below);
+    return first==15?0.f:float(first);
+}
 // Count only until the current destination is full. Never gather a
 // following source past the last writable quad, even on a split mask.
 static unsigned reserveQuads(uint64_t mask,unsigned room){
@@ -96,6 +117,7 @@ static bool particles(Job& j,Batch* batches){
        !j.bins || j.bins>1024 || (unsigned(j.ids)&3))return false;
     for(unsigned b=0;b<j.blocks;++b)
         if(!batches[b].dst || (unsigned(batches[b].dst)&3) || batches[b].count>2046)return false;
+    const bool sorted=orderedBins(j);
     for(unsigned b=0;b<j.blocks;++b){
         auto out=batches[b].dst;
         unsigned room=batches[b].count;
@@ -121,7 +143,7 @@ static bool particles(Job& j,Batch* batches){
                 if(!mask){p={};continue;}
                 memcpy(p.xyz,j.pos+3*i,12);
                 p.size=j.size[i]*j.scale;p.color=j.color[i];
-                p.angle=direction(j,i);p.previous=i?-1:j.previous;
+                p.angle=sorted?direction15(j,i):direction(j,i);p.previous=i?-1:j.previous;
                 space=reserveQuads(mask,space);
             }
             unsigned result=sdk_particle_group(group,count,j.ids,out,room);

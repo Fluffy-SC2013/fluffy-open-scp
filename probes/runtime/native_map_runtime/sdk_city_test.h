@@ -29,6 +29,37 @@ static void staggeredShadows(Byte* first,Byte* view,Byte* camera){
     shadow(first,nullptr,view,0,0,0,1024);
     assert(shadows==before+6);
 }
+static void particleDirections(){
+    constexpr unsigned n=4096;
+    float axis[3*n]={},threshold[15]={};
+    for(int i=0;i<15;i++)threshold[i]=float(i-7)*0.25f;
+    Job j={};j.axis=axis;j.bins=15;j.thresholds=threshold;j.total=n;
+    assert(orderedBins(j));
+    unsigned seed=91;
+    for(unsigned i=0;i<3*n;++i){
+        seed=seed*1664525u+1013904223u;
+        axis[i]=float(int(seed>>16)-32768)/8192.f;
+    }
+    for(unsigned k=0;k<2;k++){
+        for(unsigned i=0;i<n;++i)assert(direction15(j,i)==direction(j,i));
+        threshold[9]=threshold[8];
+    }
+    threshold[4]=100;
+    assert(!orderedBins(j));
+    threshold[4]=-0.75f;
+    volatile unsigned total[2]={};
+    auto micros=[&](bool packed){
+        auto t=std::chrono::steady_clock::now();
+        unsigned sum=0;
+        for(unsigned pass=0;pass<64;pass++)
+            for(unsigned i=0;i<n;i++)sum+=unsigned(packed?direction15(j,i):direction(j,i));
+        total[packed]=sum;
+        return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-t).count();
+    };
+    const auto baseline=micros(false),packed=micros(true);
+    assert(total[0]==total[1]);
+    printf("PASS 262144 particle directions scalar=%lldus packed=%lldus same bins\n",baseline,packed);
+}
 static void multiQuads(){
     constexpr unsigned n=70;
     float xyz[n*3]={},size[n]={},threshold[16]={};
@@ -189,6 +220,7 @@ static void check(){
     shadow(object,nullptr,view,0,0,0,1024);
     assert(shadows==4 && publications==6);
     staggeredShadows(object,view,camera);
+    particleDirections();
     multiQuads();
     float coords[]={1,2,3,4,5,6},axis[]={1,0,0,1,0,0},size[]={4,5},threshold[16]={};
     unsigned color[]={0x11223344,0xff001122},v[36]={},w[108]={};
