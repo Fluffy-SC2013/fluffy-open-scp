@@ -54,11 +54,76 @@ static void __fastcall demandUpdate(Byte* r,void*,unsigned id,unsigned dir,int d
     sim16::put(r+0x30,word(r+0x30)+changeBy);
     refreshSide(r,net.roads()[id].ends[dir^1],id,dir);
 }
+// A normal junction changes rhs and queue ranks only. Share its outgoing
+// costs across approaches, then publish in the exact original edge order.
+// One-way reversal mutates g and therefore stays on the sequential path.
+struct Approach {Arc arc;float base,current;int demand;};
+static_assert(sizeof(Approach)==24 && sizeof(Relaxed)==12);
+extern "C" bool sdk_junction(const Approach*,unsigned,bool,Relaxed*);
+static bool batchJunction(Network& net,unsigned j,const unsigned* edges,unsigned n){
+    if(n<2 || n>4)return false;
+    auto r=net.route;
+    auto routeManager=manager();
+    if(!routeManager)return false;
+    const bool reverse=returnAllowed(routeManager,j);
+    // Recheck after the native query. Storage may have moved on a road edit.
+    Network live(r);
+    unsigned currentEdges[4];
+    if(!live.load(0,0) || live.exits(j,currentEdges)!=n ||
+       memcmp(edges,currentEdges,n*sizeof(unsigned)))return false;
+    net=live;
+    auto heap=reinterpret_cast<Heap*>(r+0x58);
+    if(!valid(heap) || unsigned(heap->limit)-unsigned(heap->end)<4*n ||
+       unsigned(heap->end)-unsigned(heap->begin)>0x4000000-4*n)return false;
+    Range travel[2],lists[2];
+    auto penalties=range(net.graph,0x90);
+    for(unsigned d=0;d<2;++d){
+        auto ptr=reinterpret_cast<Byte*>(word(r+8+4*d));
+        if(!ptr)return false;
+        travel[d]=range(ptr,0);
+        lists[d]=range(r,0xac+d*16);
+    }
+    Approach rows[4]={};
+    unsigned used=0,ids[4]={};
+    Node* nodes[4]={};
+    for(unsigned k=0;k<n;++k){
+        unsigned id=edges[k]>>1,d=edges[k]&1,in=d^1;
+        if(!net.segments.has(id,28))return false;
+        if(!net.enabled(id))continue;
+        if(!net.flags.has(id,2) || net.oneWay(id) || !net.side[0].has(id,16) ||
+           !net.side[1].has(id,16) || !penalties.has(id,4) || !lists[in].has(id,20) ||
+           !travel[0].has(id,4) || !travel[1].has(id,4))return false;
+        for(unsigned a=0;a<used;a++)if(ids[a]==id)return false;
+        auto demand=int(reinterpret_cast<unsigned*>(lists[in].start)[5*id]);
+        if(!demand && !r[0x104] && reinterpret_cast<Byte*>(net.flags.start)[2*id]==1){
+            if(!lists[d].has(id,20))return false;
+            demand=int(reinterpret_cast<unsigned*>(lists[d].start)[5*id]);
+        }
+        auto node=net.node(id,in);
+        if(node->rank>=0 && (unsigned(node->rank)>=unsigned(heap->end-heap->begin)
+            || heap->begin[node->rank]!=node))return false;
+        ids[used]=id; nodes[used]=node;
+        rows[used++]={{reinterpret_cast<float*>(travel[d].start)[id],
+            reinterpret_cast<float*>(penalties.start)[id],net.node(id,d)->g},
+            reinterpret_cast<float*>(travel[in].start)[id],node->g,demand};
+    }
+    if(used<2)return false;
+    Relaxed out[4]={};
+    if(!sdk_junction(rows,used,reverse,out))return false;
+    for(unsigned k=0;k<used;++k)commitCost(heap,nodes[k],out[k]);
+    return true;
+}
 static void __fastcall junctionUpdate(Byte* r,void*,unsigned j){
     Network net(r);
     if(!inSdkCity() || !net.load(0,0) || !net.heads.has(j,4))return junctionStock(r,j);
     unsigned edges[4];
     unsigned n=net.exits(j,edges);
+    if(n>=2){
+        if(batchJunction(net,j,edges,n))return;
+        net=Network(r);
+        if(!net.load(0,0) || !net.heads.has(j,4))return junctionStock(r,j);
+        n=net.exits(j,edges);
+    }
     for(unsigned k=0;k<n;k++){
         unsigned id=edges[k]>>1,dir=(edges[k]&1)^1;
         if(net.side[dir].has(id,16))_mm_prefetch(reinterpret_cast<const char*>(net.node(id,dir)),_MM_HINT_T0);

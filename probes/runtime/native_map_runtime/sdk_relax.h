@@ -56,6 +56,13 @@ static unsigned __fastcall filter(Byte* route,void*,unsigned id,unsigned dir,uns
     }
     return used;
 }
+static void commitCost(Heap* heap,Node* v,const Relaxed& next){
+    v->rhs=next.rhs;
+    if(v->rank>=0){
+        if(next.dirty)change(heap,nullptr,v,next.key);
+        else city12::remove(heap,nullptr,v);
+    }else if(next.dirty)city14::enqueue(heap,nullptr,v,next.key);
+}
 static bool solve(Byte* route,unsigned junction,unsigned id,unsigned dir){
     Network net(route);
     if(!net.load(id,dir) || !net.heads.has(junction,4))return false;
@@ -114,11 +121,7 @@ static bool solve(Byte* route,unsigned junction,unsigned id,unsigned dir){
     Node* v=net.node(id,dir);
     Relaxed next;
     sdk_route_relax(arcs,used,reinterpret_cast<float*>(travel[dir].start)[id],v->g,demand,&next);
-    v->rhs=next.rhs;
-    if(v->rank>=0){
-        if(next.dirty)change(heap,nullptr,v,next.key);
-        else city12::remove(heap,nullptr,v);
-    }else if(next.dirty)city14::enqueue(heap,nullptr,v,next.key);
+    commitCost(heap,v,next);
     return true;
 }
 static void __fastcall relax(Byte* route,void*,unsigned junction,unsigned id,unsigned dir){

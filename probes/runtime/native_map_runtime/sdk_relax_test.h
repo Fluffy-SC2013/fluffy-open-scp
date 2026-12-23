@@ -33,6 +33,34 @@ static void check(){
     routes18::manager=owner;loadtest::mock(routes18::returnAllowed,allowed);
     roads[0].links[0]=3;roads[1].links[1]=4;roads[2].links[0]=7;roads[3].links[1]=0;
     nodes[1][1].g=3;nodes[0][2].g=4;nodes[1][3].g=11;
+    // Compare queue order and every node with sequential relaxation.
+    for(bool back:{false,true}){
+        reverse=back;
+        unsigned edges[]={0,3,4,7};
+        Node initial[2][4],expected[2][4];
+        memcpy(initial,nodes,sizeof(nodes));
+        for(auto e:edges)assert(routes18::solve(route,0,e>>1,(e&1)^1));
+        memcpy(expected,nodes,sizeof(nodes));
+        Node* order[4];
+        // Without U-turns road 1 remains consistent (9+11 == 20).
+        unsigned queuedCount=back?4u:3u;
+        assert(heap->end==queue+queuedCount);
+        memcpy(order,queue,sizeof(order));
+        heap->end=queue;
+        memcpy(nodes,initial,sizeof(nodes));
+        routes18::Network network(route);
+        assert(network.load(0,0));
+        flags[2]=256;
+        assert(!routes18::batchJunction(network,0,edges,4) && heap->end==queue);
+        flags[2]=0;
+        assert(routes18::batchJunction(network,0,edges,4));
+        assert(heap->end==queue+queuedCount && !memcmp(order,queue,queuedCount*sizeof(Node*)));
+        assert(!memcmp(nodes,expected,sizeof(nodes)));
+        heap->end=queue;
+        memcpy(nodes,initial,sizeof(nodes));
+    }
+    reverse=false;
+    puts("PASS SDK25 junction batch, reverse policy, one-way fallback and ordered heap");
     auto& v=nodes[0][0];
     assert(routes18::filter(route,nullptr,0,0,ids,scores)==4 && ids[1]==3 && scores[1]==3.f);
     flags[1]=256;

@@ -32,6 +32,16 @@ static void check(){
             }
             if(value>=0)assert(sum==value);
         }
+    for(int t:{INT_MIN,-100,0,100,INT_MAX}){
+        for(int n:{2,3,65,66,129,257}){
+            for(int i=-1;i<=n;++i){
+                int value=city14::share(nullptr,nullptr,i,n,t);
+                assert(value==t/n+int(t%n>i));
+                assert(city14::share(nullptr,nullptr,i,n+64,t)==t/(n+64)+int(t%(n+64)>i));
+            }
+        }
+    }
+    puts("PASS SDK25 interleaved traffic splits including collisions and signed extrema");
     Node sequence[256]={};
     for(int k=255;k>=0;--k)city14::enqueue(&h,nullptr,sequence+k,float(k));
     for(int k=0;k<256;++k)assert(pop(&h,nullptr)==sequence+k);
