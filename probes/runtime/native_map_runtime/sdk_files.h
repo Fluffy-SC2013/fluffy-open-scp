@@ -14,7 +14,34 @@ struct Window {
     unsigned start=0,size=0;
     Byte* data=nullptr;
 };
+// Use the verified v3.0 28-byte entry layout only to choose an eviction
+// victim. EA still parses every entry and owns all validation and errors.
+// Never carry an index range across a close, reopen or write-shared mount.
+struct IndexRange {
+    unsigned length=0,begin=0,end=0;
+    bool known=false;
+    void observe(const Window& w){
+        if(!length)return;
+        if(!w.start && w.size>=96){
+            const Byte* h=w.data;
+            const unsigned count=word(h+0x24),offset=word(h+0x40),bytes=word(h+0x2c);
+            if(word(h)!=0x46504244 || word(h+4)!=3 || word(h+8) || word(h+0x3c)!=3 ||
+               !count || offset<96 || offset>length || bytes>length-offset ||
+               8ull+28ull*count!=bytes){
+                begin=end=0;known=false;
+                return;
+            }
+            begin=offset;end=offset+bytes;
+        }
+        if(begin && w.start<=begin && begin-w.start<w.size && w.size-(begin-w.start)>=8)
+            known=word(w.data+(begin-w.start))==4;
+    }
+    bool containsHeader(const Window& w)const{
+        return known && w.start<=begin && begin-w.start<w.size && w.size-(begin-w.start)>=8;
+    }
+};
 struct Slot : Window {
+    IndexRange index;
     std::atomic<File> owner{nullptr};
     unsigned handle=0,cursor=0,physicalEnd=0;
     Window history[3];
@@ -52,13 +79,14 @@ static Slot* find(File file){
 }
 // Native FileStream calls on the same object are serialized by its owner.
 // Publish only initialized metadata. Never evict an unread virtual cursor.
-static Slot* bind(File file){
+static Slot* bind(File file,unsigned packageLength=0){
     AcquireSRWLockExclusive(&poolLock);
     Slot* result=nullptr;
     for(unsigned i=0;i<8;++i){
         auto& s=slot(file,i);
         if(s.owner.load(std::memory_order_relaxed))continue;
         s.handle=word(file+4);
+        s.index={packageLength};
         s.start=s.size=s.cursor=s.physicalEnd=0;
         s.owner.store(file,std::memory_order_release);
         result=&s;
@@ -122,7 +150,7 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
             sdk_mesh_source(name,unsigned(wcslen(name)),identity);
         }else sdk_mesh_source(nullptr,0,nullptr);
     }
-    bind(file);
+    bind(file,!_wcsicmp(ext,L".package")?size.LowPart:0);
     return true;
 }
 static bool __fastcall end(File file,void*){
@@ -147,6 +175,12 @@ static void park(Slot& s){
         if(acquireWindow(spare,sdk_file_window()))s.history[last].data=spare.data;
         else if(last)--last;
         else return;
+    }
+    // Let the hot DBPF index header survive a burst of unrelated
+    // payloads, leaving the remaining pages available for normal LRU.
+    if(s.index.containsHeader(s.history[last]) && !s.index.containsHeader(s)){
+        if(!last)return;
+        --last;
     }
     Byte* buffer=s.history[last].data;
     for(;last;--last)s.history[last]=s.history[last-1];
@@ -232,6 +266,7 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
             unsigned got=read(file,s->data,cap);
             if(got>cap)return UINT_MAX;
             s->start=start;s->size=got;s->physicalEnd=start+got;
+            s->index.observe(*s);
             s->cursor=(std::min)(got,n-done);
             memcpy(dst+done,s->data,s->cursor);
             return done+s->cursor;

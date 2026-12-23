@@ -120,8 +120,8 @@ static void packageReplay(const wchar_t* path){
     };
     mock(files::seek,Native::seek);mock(files::tell,Native::tell);mock(files::read,Native::read);
     Byte f[0x22c]={};sim16::put(f+4,unsigned(actual));
-    assert(files::bind(f));
     DWORD size=GetFileSize(actual,nullptr);
+    assert(files::bind(f,size));
     assert(size>1024*1024 && size<INT_MAX);
     Bytes expected(280000),got(280000);
     auto check=[&](int at,unsigned n,unsigned mode){
@@ -161,8 +161,42 @@ static void packageReplay(const wchar_t* path){
         seed=seed*1664525u+1013904223u;
         check(int(seed%size),1+(seed>>20),0);
     }
+    auto s=files::find(f);
+    assert(s && s->index.begin>=96);
+    const unsigned index=s->index.begin;
+    check(int(index),36,0);
+    assert(s->index.known);
+    for(unsigned i=0;i<32;++i)check(int(1048576+i*524288),44,0);
+    unsigned afterBurst=fetches;
+    check(int(index),36,0);
+    assert(fetches==afterBurst);
+    files::detach(f);
+    assert(files::bind(f,size) && !files::find(f)->index.known);
+    check(int(index),36,0);
+    assert(fetches==afterBurst+1);
     files::detach(f);CloseHandle(actual);CloseHandle(reference);
+    puts("PASS DBPF v3 index survives 32 displaced payloads, same handle remount rereads bytes");
     puts("PASS real package 2048 warm switches (0 seeks, 0 reads on buffered handle), 261 cross-window, direct, random and EOF comparisons");
+}
+static void indexVersions(){
+    unsigned h[26]={};
+    h[0]=0x46504244;h[1]=3;h[9]=1;h[11]=36;h[15]=3;h[16]=96;h[24]=4;
+    files::Window w{0,sizeof(h),reinterpret_cast<Byte*>(h)};
+    files::IndexRange idx{132};idx.observe(w);
+    assert(idx.known && idx.begin==96 && idx.end==132 && idx.containsHeader(w));
+    for(unsigned field:{0u,1u,2u,9u,11u,15u,16u,24u}){
+        auto saved=h[field];
+        h[field]=UINT_MAX;
+        idx.observe(w);
+        assert(!idx.known && !idx.containsHeader(w));
+        h[field]=saved;
+        idx.observe(w);
+        assert(idx.known);
+    }
+    files::IndexRange shortFile{131},other{};
+    shortFile.observe(w);other.observe(w);
+    assert(!shortFile.known && !other.known);
+    puts("PASS DBPF unknown version, bad count, offset wrap, truncation and unsupported index shape use ordinary eviction");
 }
 static void windowBudget(){
     Byte owners[65][8]={};
@@ -307,6 +341,6 @@ static void meshes(){
 }
 }
 static void loadTests(){
-    loadtest::streams();loadtest::windowBudget();loadtest::slots();loadtest::meshes();
+    loadtest::indexVersions();loadtest::streams();loadtest::windowBudget();loadtest::slots();loadtest::meshes();
     puts("PASS SDK26 bound materials, duplicate texture heads, contiguous dual window, interactive texture budget, cross-load meshes, pooled windows, seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
 }
