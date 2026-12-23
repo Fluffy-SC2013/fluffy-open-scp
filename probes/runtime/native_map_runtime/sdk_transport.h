@@ -46,17 +46,31 @@ static bool distribute(Byte* transportOwner,Byte* route,unsigned id,SubmitDemand
                                 reinterpret_cast<Byte*>(b.start)[12*id+8]);
     auto agents=reinterpret_cast<city14::Table*>(transportOwner+0x64);
     if(!agents->slots || !agents->count || !word(transportOwner+0x44))return false;
+    auto current=[&](){
+        if(!inSdkCity() || word(transportOwner+0xa4)!=unsigned(graph) ||
+           word(route+4)!=unsigned(graph))return false;
+        auto stamps=range(graph,0x6c);
+        return stamps.has(id,4) && !(reinterpret_cast<unsigned*>(stamps.start)[id]&1);
+    };
     // Do not replay callbacks or the first direction on a mid-cycle edit.
     for(unsigned dir=0;dir<2;++dir){
-        if(!ready(route,id))return true;
+        if(!current() || !ready(route,id))return true;
         auto row=reinterpret_cast<Byte*>(range(route,0xac+16*dir).start+20*id);
         auto entries=range(row,4);
         unsigned total=0;
         for(unsigned p=entries.start;p<entries.end;p+=8){
             unsigned key=word(reinterpret_cast<Byte*>(p)+4);
             auto provider=reinterpret_cast<Byte*>(word(transportOwner+0x44));
+            if(!provider)return true;
             auto providerTable=reinterpret_cast<Byte*>(word(provider));
+            if(!providerTable || !word(providerTable+0x1f8))return true;
             auto capacity=reinterpret_cast<Capacity>(word(providerTable+0x1f8))(provider,key);
+            if(!current() || !agents->slots || !agents->count)return true;
+            auto latest=range(route,0xac+16*dir);
+            if(!latest.has(id,20) || latest.start+20*id!=unsigned(row))return true;
+            auto outstanding=range(row,4);
+            if(outstanding.start!=entries.start || outstanding.end!=entries.end ||
+               word(reinterpret_cast<Byte*>(p)+4)!=key)return true;
             city14::Cursor found{};
             city14::findAgent(agents,nullptr,&found,&key);
             if(found.entry==agents->slots[agents->count])continue;

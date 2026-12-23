@@ -6,7 +6,7 @@ struct FrontierBatch {
     unsigned used=0,version=0,roads=0;
     void gather(Byte* route,const Heap& heap,int remaining){
         used=0;
-        if(remaining<2 || heap.end-heap.begin<2)return;
+        if(remaining<2 || !heap.begin || heap.end-heap.begin<2)return;
         Network net(route);
         if(!net.load(0,0) || !net.side[1].validFor(16))return;
         roads=net.count();

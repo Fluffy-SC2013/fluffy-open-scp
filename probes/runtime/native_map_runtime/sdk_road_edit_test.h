@@ -19,9 +19,11 @@ static void __fastcall moveBuffers(Byte* route,void*,unsigned count){
         setRange(route,0xcc+d*16,nextBase[d],count*16);
     }
 }
+static unsigned* removeDuringQuery;
 static unsigned service[4]={0,0,0,11},sequence;
 static Byte* __fastcall getCapacity(Byte*,void*,unsigned key){
     assert(key==7);
+    if(removeDuringQuery)*removeDuringQuery=1;
     return reinterpret_cast<Byte*>(service);
 }
 static void __fastcall submitFlow(Byte*,void*,unsigned id,unsigned dir,int delta){
@@ -54,7 +56,9 @@ static void checkFlow(){
         setRange(route,0xcc+16*d,nodes+d,16);
     }
     assert(distribute(transportOwner,route,0,submitFlow) && sequence==2);
-    stamp=1;
+    removeDuringQuery=&stamp;
+    assert(distribute(transportOwner,route,0,submitFlow) && sequence==2 && stamp==1);
+    removeDuringQuery=nullptr;
     assert(distribute(transportOwner,route,0,submitFlow) && sequence==2);
     for(unsigned n=1;n<=3;++n)for(int capacity=0;capacity<400;++capacity){
         unsigned sum=0;
