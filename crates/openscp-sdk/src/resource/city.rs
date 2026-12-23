@@ -171,9 +171,16 @@ impl Divisor {
         if count <= 1 {
             return total;
         }
+        let (base, extra) = self.distribution(count, total);
+        base + i32::from(extra > index)
+    }
+    pub fn distribution(&mut self, count: i32, total: i32) -> (i32, i32) {
+        if count <= 1 {
+            return (total, 0);
+        }
         let (q, r) = self.split(total.unsigned_abs(), count as u32);
         let sign = if total < 0 { -1 } else { 1 };
-        sign * q as i32 + i32::from(sign * r as i32 > index)
+        (sign * q as i32, sign * r as i32)
     }
 }
 
@@ -256,6 +263,9 @@ pub fn relax(arcs: &[Arc], base: f32, current: f32, demand: i32) -> Relaxed {
             }
         }
     }
+    consistent(rhs, current)
+}
+fn consistent(rhs: f32, current: f32) -> Relaxed {
     Relaxed {
         rhs,
         key: if current > rhs { rhs } else { current },
@@ -289,4 +299,85 @@ fn route_order_and_threshold() {
         .key,
         1.
     );
+}
+
+/// One bidirectional junction, in native adjacency order. The outbound
+/// traversal cost is common to all incoming roads. No graph pointers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Approach {
+    pub arc: Arc,
+    pub base: f32,
+    pub current: f32,
+    pub demand: i32,
+}
+
+pub fn junction(rows: &[Approach], reverse: bool, out: &mut [Relaxed]) -> bool {
+    if !(1..=4).contains(&rows.len()) || rows.len() != out.len() {
+        return false;
+    }
+    let mut costs = [0.; 4];
+    for (cost, row) in costs.iter_mut().zip(rows) {
+        let a = row.arc;
+        *cost = (a.travel + a.penalty) + a.downstream;
+    }
+    for (i, row) in rows.iter().enumerate() {
+        let mut rhs = if row.demand > 0 {
+            -(row.demand as f32)
+        } else {
+            f32::MAX
+        };
+        for (k, other) in rows.iter().enumerate() {
+            if (reverse || k != i) && other.arc.downstream < f32::MAX {
+                let value = costs[k] + row.base;
+                if value < rhs {
+                    rhs = value;
+                }
+            }
+        }
+        out[i] = consistent(rhs, row.current);
+    }
+    true
+}
+
+#[test]
+fn junction_matches_ordered_scalar() {
+    let mut rows = [Approach {
+        arc: Arc {
+            travel: 0.,
+            penalty: 0.,
+            downstream: 0.,
+        },
+        base: 0.,
+        current: 0.,
+        demand: 0,
+    }; 4];
+    let mut out = std::array::from_fn::<_, 4, _>(|_| consistent(0., 0.));
+    for k in 0..4096 {
+        for (i, r) in rows.iter_mut().enumerate() {
+            r.arc.travel = (k % 13 + i) as f32;
+            r.arc.penalty = (k % 7) as f32 * 0.375;
+            r.arc.downstream = [f32::MAX, 3., 3., -1.][(k + i) % 4];
+            r.base = i as f32 * 0.125;
+            r.current = (k % 11) as f32;
+            r.demand = if k % 5 == i { k as i32 } else { 0 };
+        }
+        let n = k % 4 + 1;
+        for reverse in [true, false] {
+            assert!(junction(&rows[..n], reverse, &mut out[..n]));
+            for (i, r) in rows[..n].iter().enumerate() {
+                let arcs: Vec<_> = rows[..n]
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| reverse || *j != i)
+                    .map(|(_, r)| r.arc)
+                    .collect();
+                let want = relax(&arcs, r.base, r.current, r.demand);
+                assert_eq!(
+                    (out[i].rhs.to_bits(), out[i].key.to_bits(), out[i].dirty),
+                    (want.rhs.to_bits(), want.key.to_bits(), want.dirty)
+                );
+            }
+        }
+    }
 }

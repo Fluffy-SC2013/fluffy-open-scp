@@ -137,3 +137,34 @@ unsafe extern "C" fn sdk_route_relax(
         }
     }
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_junction(
+    rows: *const city::Approach,
+    n: u32,
+    reverse: bool,
+    out: *mut city::Relaxed,
+) -> bool {
+    if !(1..=4).contains(&n) {
+        return false;
+    }
+    unsafe {
+        city::junction(
+            std::slice::from_raw_parts(rows, n as usize),
+            reverse,
+            std::slice::from_raw_parts_mut(out, n as usize),
+        )
+    }
+}
+
+// Signed quotient and remainder retain the retail comparison for negative flows.
+#[unsafe(no_mangle)]
+extern "C" fn sdk_distribution(
+    div: &mut city::Divisor,
+    count: i32,
+    total: i32,
+    q: &mut i32,
+    r: &mut i32,
+) {
+    (*q, *r) = div.distribution(count, total);
+}

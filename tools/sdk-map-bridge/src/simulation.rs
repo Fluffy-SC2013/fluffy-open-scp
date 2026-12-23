@@ -75,3 +75,17 @@ unsafe extern "C" fn sdk_clock_frame(
     }
     true
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn sdk_city_workers(rows: u32, bins: u32, cores: u32, limit: u32) -> u32 {
+    simulation::workers(rows, bins, cores, limit)
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_city_merge(out: *mut u32, part: *const u32, n: u32) {
+    unsafe {
+        simulation::merge_totals(
+            std::slice::from_raw_parts_mut(out, n as usize),
+            std::slice::from_raw_parts(part, n as usize),
+        );
+    }
+}

@@ -201,3 +201,28 @@ fn real_elapsed_clock() {
         assert!(frame(i).is_none());
     }
 }
+
+/// Leave one logical processor each for the owner and graphics when
+/// available. Small frames stay on the dedicated city lane.
+pub fn workers(rows: u32, bins: u32, cores: u32, limit: u32) -> u32 {
+    let useful = rows / (bins.saturating_mul(4).max(32768));
+    useful.min(cores.saturating_sub(2)).min(limit).clamp(1, 4)
+}
+
+pub fn merge_totals(dst: &mut [u32], partial: &[u32]) {
+    for (sum, value) in dst.iter_mut().zip(partial) {
+        *sum = sum.wrapping_add(*value);
+    }
+}
+
+#[test]
+fn parallel_city_budget() {
+    assert_eq!(workers(800000, 128, 16, 4), 4);
+    assert_eq!(workers(800000, 128, 4, 4), 2);
+    assert_eq!(workers(800000, 128, 1, 4), 1);
+    assert_eq!(workers(8192, 128, 16, 4), 1);
+    assert_eq!(workers(65536, 32768, 16, 4), 1);
+    let mut sum = [u32::MAX, 0];
+    merge_totals(&mut sum, &[3, 7]);
+    assert_eq!(sum, [2, 7]);
+}
