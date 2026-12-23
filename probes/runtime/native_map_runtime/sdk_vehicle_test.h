@@ -65,6 +65,7 @@ static void run(){
     setRange(obj,0x21c,roads,152);
     put(paths+56+20,0u);
     setRange(paths+56,24,queue,20);
+    setRange(paths,24,entries,60);
     for(unsigned i=0;i<3;i++)put(roads+76+16+i*4,1.f);
     put(queue,0.3f);put(queue+8,1.5f);
     put(agent+0xa0,2u);agent[0x1d2]=1;
@@ -100,8 +101,22 @@ static void run(){
     assert(selectLane(obj,agent,0x72e575,1)==0);
     assert(selectLane(obj,third,0x72e575,1)==2);
     assert(!book.counts[2][0] && !book.counts[2][2]);
+    assert(selectLane(obj,agent,0x733c37,1)==0);
+    assert(selectLane(obj,other,0x733c37,1)==0);
+    buckets[1]=nullptr;
+    assert(selectLane(obj,third,0x733c37,1)==0 && book.counts[2][0]==2);
+    buckets[1]=rows[1];
+    other[0xa3]=3;
+    third[0x1d2]=2;
+    assert(selectLane(obj,agent,0x733c37,1)==0 && book.counts[2][0]==1);
+    put(agent+0xa0,0xffffu);
+    book.prune(obj,2);
+    assert(!book.heads[2] && !book.counts[2][0]);
+    setRange(paths,24,entries,0);
+    put(agent+0xa0,2u);
+    assert(selectLane(obj,agent,0x733c37,1)==0 && !book.heads[2]);
     put(obj+0x30,0u);replay(1);
     InterlockedExchangePointer(&sdkTerrain,nullptr);
-    puts("PASS SDK30 owner order, adjacent lanes, veto, escape, turn retention, reservations, consume, epoch and non-car fallback");
+    puts("PASS SDK30 owner order, adjacent lanes, veto, escape, turn retention, reservations, consume, despawn, turn cancellation, epoch and non-car fallback");
 }
 }

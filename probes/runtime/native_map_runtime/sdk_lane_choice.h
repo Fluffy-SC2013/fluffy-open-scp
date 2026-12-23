@@ -3,7 +3,14 @@ namespace vehicles30 {
 // GetNextLane, T12 24A1A780. Cache numeric identities only. Never follow a
 // vehicle pointer from an earlier call after a despawn or a map change.
 struct Reservations {
-    unsigned long long slots[512][8];
+    struct Entry {
+        unsigned long long key;
+        unsigned vehicle;
+        unsigned short prev,next;
+        Byte turn;
+    };
+    Entry slots[4097]; // one-based handles, zero terminates a directed link
+    unsigned short heads[32768];
     unsigned short counts[32768][4];
     LONG epoch;
     unsigned network;
@@ -11,12 +18,40 @@ struct Reservations {
         LONG current=InterlockedCompareExchange(&meshEpoch,0,0);
         if(current==epoch && network==id)return;
         memset(slots,0,sizeof slots);
+        memset(heads,0,sizeof heads);
         memset(counts,0,sizeof counts);
         network=id;epoch=current;
     }
-    void discard(unsigned long long& slot){
-        if(slot)--counts[(slot>>4)&32767][slot&3];
-        slot=0;
+    void discard(Entry& item){
+        if(!item.key)return;
+        unsigned link=(item.key>>4)&32767;
+        --counts[link][item.key&3];
+        if(item.prev)slots[item.prev].next=item.next;
+        else heads[link]=item.next;
+        if(item.next)slots[item.next].prev=item.prev;
+        item={};
+    }
+    void reserve(Entry& item,unsigned long long key,unsigned vehicle,Byte turn){
+        discard(item);
+        unsigned link=(key>>4)&32767;
+        auto index=static_cast<unsigned short>(&item-slots);
+        item={key,vehicle,0,heads[link],turn};
+        if(item.next)slots[item.next].prev=index;
+        heads[link]=index;
+        ++counts[link][key&3];
+    }
+    // Resolve IDs through the live table before using any vehicle fields.
+    // Only contenders for this directed link can affect the current score.
+    void prune(Byte* obj,unsigned link){
+        for(auto i=heads[link];i;){
+            auto& item=slots[i];
+            i=item.next;
+            auto v=lookup(obj,item.vehicle);
+            if(!v || (unsigned(v)>>2)!=(item.key>>34) ||
+               (word(v+0x9c)&65535)!=((item.key>>19)&32767) ||
+               (word(v+0xa0)&65535)!=link || v[0x1d2]!=((item.key>>2)&3) ||
+               v[0xa3]!=item.turn || (word(v+0x40)&0x20000))discard(item);
+        }
     }
 };
 static Reservations book;
@@ -58,6 +93,16 @@ static bool spaces(Network net,unsigned link,unsigned count,unsigned mask,float*
     }
     return true;
 }
+static bool vehicleId(Byte* obj,Byte* agent,unsigned from,unsigned& id){
+    auto path=reinterpret_cast<Byte*>(range(obj,0x110).start)+56*(from>>1);
+    auto list=range(path,24+16*(from&1));
+    if(!list.validFor(20) || list.end-list.start>4096*20)return false;
+    for(unsigned cursor=list.start;cursor<list.end;cursor+=20){
+        unsigned candidate=word(reinterpret_cast<Byte*>(cursor)+16);
+        if(candidate<=INT_MAX && lookup(obj,candidate)==agent){id=candidate;return true;}
+    }
+    return false;
+}
 static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockLane){
     if(!obj || !agent || stockLane>3 || word(obj)!=0xd26b84 || word(obj+0x30)!=0x54abdf8c)return stockLane;
     unsigned flags=word(agent+0x40),from=word(agent+0x9c)&65535,to=word(agent+0xa0)&65535;
@@ -70,12 +115,14 @@ static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockL
     ReservationGuard guard;
     book.reset(unsigned(obj));
     unsigned id=unsigned(agent)>>2;
-    auto& bucket=book.slots[(id*0x9e3779b1u)>>23];
+    book.prune(obj,to);
+    auto bucket=book.slots+1+8*((id*0x9e3779b1u)>>23);
     auto key=(static_cast<unsigned long long>(id)<<34)|(from<<19)|(to<<4)|(current<<2);
     unsigned cached=4;
-    for(auto& slot:bucket){
-        if((slot&~3ull)==key)cached=unsigned(slot&3);
-        if(consume && slot>>34==id)book.discard(slot);
+    for(unsigned i=0;i<8;i++){
+        auto& slot=bucket[i];
+        if((slot.key&~3ull)==key)cached=unsigned(slot.key&3);
+        if(consume && slot.key>>34==id)book.discard(slot);
     }
     if(cached<after)return cached;
     if(consume){
@@ -90,7 +137,7 @@ static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockL
     if(stockLane && (both || turn==3 || (!consume && turn==1 && before<after)))mask|=1u<<(stockLane-1);
     if(stockLane+1<after && (both || turn==2))mask|=1u<<(stockLane+1);
     unsigned best=stockLane;
-    for(auto& slot:bucket)if(slot>>34==id)book.discard(slot);
+    for(unsigned i=0;i<8;i++)if(bucket[i].key>>34==id)book.discard(bucket[i]);
     float score[4]={};
     if((mask&(mask-1)) && spaces(net,to,after,mask,score)){
         for(unsigned i=0;i<after;i++)score[i]-=8.f*book.counts[to][i];
@@ -100,10 +147,9 @@ static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockL
     if(!consume){
         // 24A12146: an overflowing bucket replaces the route-hashed slot.
         auto place=bucket+(((key>>4)*0x9e3779b97f4a7c15ull)>>61);
-        for(auto& slot:bucket)if(!slot){place=&slot;break;}
-        book.discard(*place);
-        *place=key|best;
-        ++book.counts[to][best];
+        for(unsigned i=0;i<8;i++)if(!bucket[i].key){place=bucket+i;break;}
+        unsigned vehicle;
+        if(vehicleId(obj,agent,from,vehicle))book.reserve(*place,key|best,vehicle,Byte(turn));
     }
     return best;
 }
