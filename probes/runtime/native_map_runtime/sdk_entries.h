@@ -7,6 +7,7 @@
 #include "sdk_relax.h"
 #include "sdk_city_draw.h"
 #include "sdk_transport_pose.h"
+#include "sdk_scene.h"
 #include "sdk_simulation.h"
 #include "sdk_frontier.h"
 #include "sdk_pools.h"
@@ -97,6 +98,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     bindEntry((ea ? 0x11f1d0 : 0x11e930),{0x0f,0x57,0xc0,0x8b,0x54,0x24,0x04},retail::segment,retail::clip);
     if(ea){
         transportPose::prepare();
+        scene::prepare();
         using namespace city12;
         expect(image+0x1621e0,{0x56,0x8b,0xf1,0x8b,0x46,4});
         expect(image+0x25160,{0x56,0x8b,0x74,0x24,8});
