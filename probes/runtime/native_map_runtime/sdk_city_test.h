@@ -7,6 +7,55 @@ static void __cdecl send(unsigned slot,Byte*,unsigned count){assert(slot==0x223 
 static void __fastcall insert(Heap* h,void*,Node* n,float key){
     n->rank=int(h->end-h->begin);n->cost=key;*h->end++=n;
 }
+static void staggeredShadows(Byte* first,Byte* view,Byte* camera){
+    Byte second[512]={};
+    memcpy(second+0x4c,&camera,4);
+    unsigned updates[2]={};
+    for(unsigned frame=0;frame<12;frame++){
+        for(unsigned i=0;i<2;i++){
+            unsigned before=shadows;
+            shadow(i?second:first,nullptr,view,0,0,0,1024);
+            updates[i]+=shadows-before;
+        }
+    }
+    assert(updates[0]==2 && updates[1]==3);
+    const unsigned before=shadows;
+    for(auto ptr:{view+48,view+4,camera+0xc0,first+0x19c,first+0x80}){
+        ++*ptr;
+        shadow(first,nullptr,view,0,0,0,1024);
+    }
+    assert(shadows==before+5);
+    InterlockedIncrement(&meshEpoch);
+    shadow(first,nullptr,view,0,0,0,1024);
+    assert(shadows==before+6);
+}
+static void multiQuads(){
+    constexpr unsigned n=70;
+    float xyz[n*3]={},size[n]={},threshold[16]={};
+    unsigned colors[n]={},expected[n*4*36]={},actual[n*4*36]={};
+    int ids[64]={};
+    uint64_t quadMasks[n]={};
+    for(unsigned i=0;i<64;i++)ids[i]=900+i;
+    unsigned used=0;
+    for(unsigned i=0;i<n;i++){
+        colors[i]=0x80000000+i;
+        size[i]=float(i+1);
+        quadMasks[i]=i%5?(uint64_t(1)<<63)|5:0;
+        Particle p={{},size[i],colors[i],0,quadMasks[i],-1};
+        // axis=(0,0), thresholds all zero, final bin wraps to zero.
+        used+=sdk_particle_group(&p,1,ids,expected+36*used,4)&65535;
+    }
+    assert(used==168);
+    for(unsigned split:{1u,2u,3u,32u,95u,167u}){
+        Job j={xyz,xyz,size,colors,1,15,0,n,0,threshold,-1,ids,quadMasks,0,0,~uint64_t(0),36,2};
+        memset(actual,0xff,sizeof(actual));
+        Batch dest[]={{actual,split},{actual+36*split,n*4-split}};
+        assert(particles(j,dest) && j.cursor==n && !j.remaining);
+        assert(!memcmp(actual,expected,sizeof(expected)));
+    }
+    assert(reserveQuads(~uint64_t(0),63)==0 && reserveQuads(5,5)==3);
+    puts("PASS SDK27 alternating shadows, camera/light/epoch changes, 168 ordered quads, six lock splits");
+}
 static void check(){
     InterlockedExchangePointer(&sdkTerrain,state);
     InterlockedExchange(&active,1);
@@ -139,6 +188,8 @@ static void check(){
     assert(shadows==4);
     shadow(object,nullptr,view,0,0,0,1024);
     assert(shadows==4 && publications==6);
+    staggeredShadows(object,view,camera);
+    multiQuads();
     float coords[]={1,2,3,4,5,6},axis[]={1,0,0,1,0,0},size[]={4,5},threshold[16]={};
     unsigned color[]={0x11223344,0xff001122},v[36]={},w[108]={};
     int ids[64]={};ids[0]=101;
