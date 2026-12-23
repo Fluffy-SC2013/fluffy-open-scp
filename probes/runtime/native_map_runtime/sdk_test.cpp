@@ -29,6 +29,10 @@ static auto beginPtr=&openMock;
 static auto endPtr=&closeMock;
 static auto dispatchPtr=&dispatch;
 static auto inflatePtr=&inflateMock;
+static bool aliasFallback(const float*,const float*,const float*,int,float*,float*,unsigned*){
+    ++calls;
+    return false;
+}
 static void tests(){
     memcpy(&retail::openStream,&beginPtr,sizeof(retail::openStream));
     memcpy(&retail::closeStream,&endPtr,sizeof(retail::closeStream));
@@ -101,6 +105,13 @@ static void tests(){
     assert(!retail::inside(poly,4,a));
     assert(retail::clip(a,b,poly,4,&lo,&hi,&edge));
     assert(lo==.25f && hi==.75f && edge==1);
+    retail::segment=aliasFallback;
+    calls=0;
+    assert(!retail::clip(a,b,poly,4,poly,&hi,&edge));
+    assert(!retail::clip(a,b,poly,4,&lo,&lo,&edge) && calls==2);
+    float center[]={1,1};
+    assert(retail::clip(center,center,poly,4,&lo,&hi,&edge));
+    assert(lo==0 && hi==0 && edge==1 && calls==2);
     assert(retail::begin(stream,nullptr,state));
     assert(retail::read(stream,nullptr,menu,4)==4 && pos==4096);
     InterlockedExchangePointer(&sdkTerrain,nullptr);
@@ -171,7 +182,12 @@ static void frameTests(){
     stopOnPump=true;
     retail::publishFrame(state,6,2);
     assert(pumped==6 && drained==5 && !locked && !retail::publishing);
-    assert(!retail::sdk_load_round(6,0,160,0) && !retail::sdk_load_round(6,512,0,0));
+    for(unsigned phase:{2u,4u,6u}){
+        assert(retail::sdk_load_budget(phase,2)==(phase==4?2u:250u));
+        assert(retail::sdk_load_budget(phase,300)==300);
+        assert(retail::sdk_load_round(phase,511,159,1)==1);
+        assert(!retail::sdk_load_round(phase,0,160,0) && !retail::sdk_load_round(phase,512,0,0));
+    }
     InterlockedExchangePointer(&sdkTerrain,nullptr);
 }
 

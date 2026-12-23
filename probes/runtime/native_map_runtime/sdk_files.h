@@ -165,6 +165,19 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     // An exhausted read-only window already gives the physical position.
     // A successful external seek drops size, forcing a fresh native tell.
     unsigned next=s->size?s->start+s->size:UINT_MAX;
+    // Use the second read-only window only if it covers the entire tail.
+    // Keep the physical cursor at the active window end, even at EOF.
+    if(s->previous && next>=s->priorStart && next-s->priorStart<s->priorSize &&
+       n-done<=s->priorSize-(next-s->priorStart) &&
+       seek(file,int(s->priorStart+s->priorSize),0)){
+        std::swap(s->data,s->previous);
+        std::swap(s->start,s->priorStart);
+        std::swap(s->size,s->priorSize);
+        s->cursor=next-s->start;
+        memcpy(dst+done,s->data+s->cursor,n-done);
+        s->cursor+=n-done;
+        return n;
+    }
     s->size=s->cursor=0;
     unsigned cap=sdk_file_window();
     if(n-done<cap && acquireWindow(*s,cap)){

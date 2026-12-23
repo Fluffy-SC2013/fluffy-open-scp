@@ -363,7 +363,7 @@ extern "C" void openscp_sdk_preload();
 static bool sdkReady;
 extern "C" bool sdkMaterialsEnabled(){return sdkReady;}
 extern "C" bool sdkCityActive(){return sdkReady && inSdkCity();}
-#define OPENSCP_INSTALL_LABEL "installed map + SDK 25 city runtime"
+#define OPENSCP_INSTALL_LABEL "installed map + SDK 26 city runtime"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"
 #include "traffic_observation.h"
@@ -534,8 +534,8 @@ static void reportInstalled(bool deferred) {
     const char* detail=deferred ? OPENSCP_INSTALL_LABEL " after deferred retry; disk EXE unchanged"
                                 : OPENSCP_INSTALL_LABEL "; disk EXE unchanged";
 #ifdef OPENSCP_SDK_PRELOAD
-    if(mapEnvironments.empty())detail="installed stock city SDK 25; disk EXE unchanged";
-    if(!sdkReady)detail="installed map only; SDK 25 profile mismatch; disk EXE unchanged";
+    if(mapEnvironments.empty())detail="installed stock city SDK 26; disk EXE unchanged";
+    if(!sdkReady)detail="installed map only; SDK 26 profile mismatch; disk EXE unchanged";
 #endif
     log(detail);
     writeStatus("active",detail);

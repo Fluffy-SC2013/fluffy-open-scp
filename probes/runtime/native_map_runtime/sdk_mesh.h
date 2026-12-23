@@ -8,7 +8,7 @@ static Generator path,intersection;
 struct Span {Byte* ptr; unsigned size;};
 struct Geometry {uint64_t epoch;unsigned id,kind;Span key,parts[3];};
 static_assert(sizeof(Geometry)==48);
-extern "C" bool sdk_mesh_io(Geometry*,bool);
+extern "C" bool sdk_mesh_bound(Geometry*,bool,unsigned);
 extern "C" bool sdk_mesh_reload(Geometry*,bool);
 struct Vector {Byte* first;Byte* end;Byte* limit;unsigned allocator;};
 static_assert(sizeof(Vector)==16);
@@ -71,14 +71,14 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,unsigned epoch,bool 
         if(!nested(key,obj+0x3cc,1) || !nested(key,obj+0x3dc,1))return false;
     }
     io.key={key.data(),key.size()};
-    const bool local=sdk_mesh_io(&io,store);
+    const unsigned groups=unsigned(vec[2].end)-unsigned(vec[2].first);
+    const bool local=sdk_mesh_bound(&io,store,groups);
     if(!store && local){
         for(unsigned i=0;i<3;i++)vec[i].end=vec[i].first+io.parts[i].size;
         return true;
     }
     // A new owner must already have its own bindings. A fresh, empty
     // object or a road with registered props still needs native generation.
-    const unsigned groups=unsigned(vec[2].end)-unsigned(vec[2].first);
     if(!reusable || !groups)return local;
     key.erase(key.begin()+allocStart,key.begin()+allocEnd);
     const unsigned context[]={io.kind,unsigned(InterlockedCompareExchange(&meshMap,0,0)),

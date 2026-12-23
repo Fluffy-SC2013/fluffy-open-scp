@@ -65,6 +65,12 @@ static void __fastcall force(Byte* ring,void*,Byte** target){
     }
     stockForce(ring,target);
 }
+static bool inFlight(Byte* ring,Byte* texture){
+    for(unsigned i=0;i<4;++i)
+        if(word(ring+4+i*sizeof(Slot))==unsigned(texture))return true;
+    for(const auto& s:extra)if(s.texture==texture)return true;
+    return false;
+}
 static void feed(Byte* ring,Byte* mgr,unsigned budget){
     if(owner && owner!=ring)return;
     for(auto& s:extra){
@@ -78,7 +84,8 @@ static void feed(Byte* ring,Byte* mgr,unsigned budget){
         // Let the native consumer release deque blocks on a 64-entry boundary.
         if(!head || unsigned(head)==word(ring+0x5c) ||
            unsigned(head)+4>=word(ring+0x54))break;
-        if(!*head)break;
+        // Leave duplicate references in FIFO order for native ownership.
+        if(!*head || inFlight(ring,*head))break;
         owner=ring;
         if(!submit(&s,head))break; // full job pool: retain head for retry
         ++head;

@@ -37,7 +37,7 @@ static void streams(){
     assert(files::position(file,nullptr,2)==4096u-270000);
     assert(files::reposition(file,nullptr,-4,1));
     assert(files::consume(file,nullptr,out,4)==4 && out[0]==252 && reads==1);
-    assert(files::reposition(file,nullptr,265000,0));
+    assert(files::reposition(file,nullptr,262145,0));
     assert(files::consume(file,nullptr,out,4)==4 && reads==2);
     for(int k=0;k<50;++k){
         assert(files::reposition(file,nullptr,128,0));
@@ -49,6 +49,17 @@ static void streams(){
     assert(files::reposition(file,nullptr,262140,0));
     assert(files::consume(file,nullptr,out,8)==8 && reads==3 && tells==2);
     for(unsigned i=0;i<8;i++)assert(out[i]==Byte(252+i));
+    // Previous window started one byte late. The gap above required a read.
+    // Prime a contiguous pair, then repeatedly span it with a scalar.
+    assert(files::reposition(file,nullptr,0,0));
+    assert(files::consume(file,nullptr,out,4)==4);
+    const unsigned before=reads;
+    for(unsigned i=1;i<4;++i){
+        assert(files::reposition(file,nullptr,262144-i,0));
+        assert(files::consume(file,nullptr,out,4)==4 && reads==before);
+        assert(files::position(file,nullptr,0)==262148-i && physical==270000);
+        for(unsigned j=0;j<4;j++)assert(out[j]==Byte(j-i));
+    }
     assert(files::reposition(file,nullptr,-3,2));
     assert(files::consume(file,nullptr,out,32)==3 && files::consume(file,nullptr,out,1)==0);
     files::detach(file);
@@ -102,6 +113,15 @@ static void slots(){
     mock(textures::submit,submit);mock(textures::reset,reset);
     mock(textures::finish,finish);mock(textures::stockForce,force);
     mock(textures::status,status);
+    memcpy(ring+4,queue,4);
+    textures::feed(ring,mgr,12);
+    assert(!accepted && head==queue);
+    memset(ring+4,0,4);
+    queue[1]=queue[0];
+    textures::feed(ring,mgr,12);
+    assert(accepted==1 && head==queue+1 && textures::mask(ring)==1);
+    textures::extra[0].job=mgr;
+    queue[1]=items+1;
     textures::feed(ring,mgr,12);
     assert(head==queue+2 && textures::mask(ring)==3);
     accepted=3;
@@ -174,6 +194,14 @@ static void meshes(){
         mesh::generate(obj,junction,original);
         assert(builds==6);
         state[0x78]=7;
+        mesh::generate(obj,junction,original);
+        const unsigned baseline=builds;
+        obj[0x44]=19;
+        v[0]=77;
+        assert(!mesh::attempt(obj,junction,7,unsigned(meshEpoch),false));
+        assert(v[0]==77 && obj[0x44]==19);
+        mesh::generate(obj,junction,original);
+        assert(builds==baseline+1 && obj[0x44]==12);
     }
     releaseMeshes();
     InterlockedExchangePointer(&sdkTerrain,nullptr);
@@ -181,5 +209,5 @@ static void meshes(){
 }
 static void loadTests(){
     loadtest::streams();loadtest::windowBudget();loadtest::slots();loadtest::meshes();
-    puts("PASS SDK11 dual window, interactive texture budget, cross-load meshes, pooled windows, seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
+    puts("PASS SDK26 bound materials, duplicate texture heads, contiguous dual window, interactive texture budget, cross-load meshes, pooled windows, seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
 }
