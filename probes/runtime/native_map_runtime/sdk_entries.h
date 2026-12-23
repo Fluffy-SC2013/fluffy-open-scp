@@ -8,6 +8,7 @@
 #include "sdk_city_draw.h"
 #include "sdk_simulation.h"
 #include "sdk_frontier.h"
+#include "sdk_pools.h"
 #include "sdk_transport.h"
 #include "sdk_vehicle_lanes.h"
 #include "sdk_lane_choice.h"
@@ -157,6 +158,11 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
            word(image+0x926b44)!=0x89f480 || word(image+0x926b48)!=0x89f5e0 ||
            word(image+0x926b50)!=0x89f300 || word(image+0x926b54)!=0x89ee20)
             throw std::runtime_error("EA route frontier mismatch");
+        if(!pools32::matches(image) || image[0x43e654]!=0xe8 ||
+           target(image+0x43e654)!=image+0x43b630)
+            throw std::runtime_error("EA path pool dispatch mismatch");
+        bindEntry(0x43b630,{0x51,0x53,0x55,0x56,0x57},pools32::regularStock,pools32::regular);
+        bindEntry(0x3203a0,{0x53,0x55,0x56,0x8b,0xf1},pools32::allStock,pools32::all);
         bindEntry(0x49ee20,{0x8b,0x91,0xec,0,0,0},routes18::choiceStock,routes18::choice);
         bindEntry(0x49ee80,{0x8b,0x44,0x24,4,0x8b,0x4c,0x24,8},routes18::fillStock,routes18::fill);
         bindEntry(0x49eea0,{0x8b,0x4c,0x24,8,0x8b,0x44,0x24,4},routes18::constructStock,routes18::construct);

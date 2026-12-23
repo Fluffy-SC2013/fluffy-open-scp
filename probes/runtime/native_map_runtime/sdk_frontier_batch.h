@@ -1,5 +1,17 @@
 // EA 89F480 must pop exactly one live minimum per iteration. Gather only
 // immutable neighbourhoods ahead of it. Never speculate costs or ranks.
+// One owner dispatch shares only numeric adjacency across its pools.
+// The consumer still validates every link. Nested updates get a fresh set.
+struct PoolScope;
+static thread_local PoolScope* activePools;
+struct PoolScope {
+    PoolScope* prior=activePools;
+    unsigned version=epoch(),roads=0;
+    struct Slot {unsigned key;Ring ring;} slots[128]={};
+    PoolScope(){activePools=this;}
+    ~PoolScope(){activePools=prior;}
+    Slot& slot(unsigned first){return slots[(first*2654435761u)>>25];}
+};
 struct FrontierBatch {
     struct Entry {unsigned first;Ring ring;};
     Entry prepared[8];
@@ -26,6 +38,15 @@ struct FrontierBatch {
             }
         }
         if(!used)return;
+        if(activePools && activePools->version==version && activePools->roads==roads){
+            unsigned k=0;
+            for(;k<used;++k){
+                auto& slot=activePools->slot(prepared[k].first);
+                if(slot.key!=prepared[k].first+1)break;
+                prepared[k].ring=slot.ring;
+            }
+            if(k==used)return;
+        }
         if(roads>=512 && TryAcquireSRWLockShared(&graphLock)){
             const bool found=published && published->epoch==version && published->roads==roads;
             if(found){
@@ -68,6 +89,11 @@ struct FrontierBatch {
                     break;
                 }
                 if(next!=edges[n] || next/2>=size)return 0;
+            }
+            if(n && activePools && activePools->version==version){
+                if(!activePools->roads)activePools->roads=size;
+                if(activePools->roads==size)
+                    activePools->slot(first)={first+1,prepared[k].ring};
             }
             if(n)memcpy(out,edges,n*4);
             return n;

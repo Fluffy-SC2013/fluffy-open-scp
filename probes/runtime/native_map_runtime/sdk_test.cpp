@@ -237,6 +237,7 @@ static void frameTests(){
 #include "sdk_road_edit_test.h"
 #include "sdk_simulation_test.h"
 #include "sdk_relax_test.h"
+#include "sdk_pools_test.h"
 #include "sdk_vehicle_test.h"
 // Exercise the same file-open -> geometry binding path with two existing
 // save files. Read metadata only. All generated meshes stay in test storage.
@@ -305,6 +306,8 @@ static void verifyP0Entries(Byte* base,bool enabled){
     entry(0x162190,city12::change);
     entry(0x20a2a0,city12::neighbors);
     entry(0x49ffb0,city12::road_edit::resize);
+    entry(0x43b630,pools32::regular);
+    entry(0x3203a0,pools32::all);
     entry(0x49ee20,routes18::choice);
     entry(0x49ee80,routes18::fill);
     entry(0x49eea0,routes18::construct);
@@ -382,6 +385,7 @@ int wmain(int argc,wchar_t** argv){
     verify13::check();
     verify16::check();
     verify18::check();
+    verifyPools::check();
     verifyVehicles::run();
     puts("PASS x86 stream, dispatch, locked texture rounds, phase exit, road and clipping");
     if(argc==1)return 0;
@@ -434,6 +438,11 @@ int wmain(int argc,wchar_t** argv){
         if(ea)verifyP0Entries(data,!mismatch);
         if(ea && !mismatch){
             assert(sim17::ruleClockCompatible && city12::road_edit::transport);
+            for(unsigned at:{0x43b688u,0x320461u}){
+                data[at]^=1;
+                assert(!pools32::matches(data));
+                data[at]^=1;
+            }
             data[0x1d0160]^=1;
             assert(!sim17::matchesRuleClock(data));
             data[0x1d0160]^=1;
@@ -444,7 +453,7 @@ int wmain(int argc,wchar_t** argv){
         }
         assert(sdkReady==!mismatch);
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
-        assert(patches.size()==(stock?44u:(mismatch?21u:(ea?63u:41u)))+laneEntry);
+        assert(patches.size()==(stock?46u:(mismatch?21u:(ea?65u:41u)))+laneEntry);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),
