@@ -1,4 +1,27 @@
 use openscp_sdk::resource::city::{self, Particle};
+use openscp_sdk::resource::instance_lod::Policy;
+#[path = "instance_lod.rs"]
+mod instance_lod;
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_instance_lod(
+    policy: &Policy,
+    points: *const [f32; 4],
+    out: *mut u8,
+    count: u32,
+) -> bool {
+    if count == 0 || count > 262144 || points.is_null() || out.is_null() {
+        return false;
+    }
+    unsafe {
+        instance_lod::classify(
+            policy,
+            std::slice::from_raw_parts(points, count as usize),
+            std::slice::from_raw_parts_mut(out, count as usize),
+        )
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn sdk_shadow_period(size: u32) -> u32 {
     city::shadow_period(size)

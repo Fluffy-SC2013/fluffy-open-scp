@@ -33,6 +33,7 @@ pub mod clip;
 mod source;
 pub use source::PackageSource;
 pub mod city;
+pub mod instance_lod;
 pub mod curve;
 pub mod draw;
 pub mod material;
