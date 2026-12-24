@@ -50,8 +50,8 @@ impl Graph {
 }
 
 pub struct Node {
-    rank: Cell<u32>,
-    key: f32,
+    pub(super) rank: Cell<u32>,
+    pub(super) key: f32,
     pub g: f32,
     pub rhs: f32,
     pub travel: f32,
@@ -79,6 +79,30 @@ pub struct Frontier(Vec<Cell<u32>>);
 impl Frontier {
     pub fn len(&self) -> usize {
         self.0.len()
+    }
+    // A warm pool already has a tie order. Insertion/heapify could change the
+    // next pop, even with identical g/rhs. Require a dense, bijective rank map.
+    pub(super) fn restore(nodes: &[Node], depth: usize) -> Option<Self> {
+        if depth > nodes.len() {
+            return None;
+        }
+        let ids: Vec<_> = (0..depth).map(|_| Cell::new(NO_EDGE)).collect();
+        for (id, node) in nodes.iter().enumerate() {
+            let rank = node.rank.get();
+            if rank == NO_EDGE {
+                continue;
+            }
+            if !node.enabled() || ids.get(rank as usize)?.replace(id as u32) != NO_EDGE {
+                return None;
+            }
+        }
+        for (i, edge) in ids.iter().enumerate() {
+            let node = nodes.get(edge.get() as usize)?;
+            if i > 0 && nodes[ids[(i - 1) / 2].get() as usize].key > node.key {
+                return None;
+            }
+        }
+        Some(Self(ids))
     }
     // The same tie order as sdk_route_sift. Back references are indices.
     fn place(&self, nodes: &[Node], at: usize, id: u32) {
@@ -199,7 +223,18 @@ impl Frontier {
         while used < budget && !self.0.is_empty() {
             let id = self.0[0].get() as usize;
             self.remove(nodes, 0);
+            // An imported heap may carry an older, lower key. The native
+            // dispatch charges this requeue against the same pop budget.
             let lower = nodes[id].g > nodes[id].rhs;
+            let key = if lower { nodes[id].rhs } else { nodes[id].g };
+            if key > nodes[id].key {
+                nodes[id].key = key;
+                let at = self.len();
+                self.0.push(Cell::new(id as u32));
+                self.place(nodes, at, id as u32);
+                used += 1;
+                continue;
+            }
             nodes[id].g = if lower { nodes[id].rhs } else { f32::MAX };
             self.junction(graph, nodes, graph.starts[id] as usize);
             if !lower {

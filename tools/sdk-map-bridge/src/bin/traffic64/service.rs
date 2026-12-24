@@ -45,6 +45,7 @@ pub struct Service {
 }
 struct Pool {
     generation: u64,
+    revision: u64,
     queue: Frontier,
     // A compact index of edges with validated nonempty sink lists. Keys are
     // consumed at import, never dereferenced or returned to the owner.
@@ -100,6 +101,7 @@ impl World {
     fn request(&mut self, op: u32, seq: u64, mut r: Reader) -> Option<Vec<u32>> {
         let count = self.graph.starts.len();
         match op {
+            10..=12 => self.transfer(op, seq, r),
             2 => {
                 let slot = r.n()?;
                 if r.remaining() != count * 12 || self.pools.contains_key(&slot) {
@@ -122,6 +124,7 @@ impl World {
                     slot,
                     Pool {
                         generation: seq,
+                        revision: seq,
                         queue,
                         sinks: Default::default(),
                     },
@@ -167,6 +170,9 @@ impl World {
                     queue.update(&self.graph, nodes, id, time, demand)
                 }
                 let used = queue.step(&self.graph, nodes, budget);
+                if edits > 0 || budget > 0 {
+                    pool.revision = seq;
+                }
                 let mut out = vec![used, queue.len() as u32];
                 for id in ids {
                     out.extend([nodes[id].g.to_bits(), nodes[id].rhs.to_bits()])
@@ -285,6 +291,8 @@ impl World {
         }
     }
 }
+#[path = "handoff.rs"]
+mod handoff;
 impl Service {
     pub fn apply(&mut self, op: u32, epoch: u64, seq: u64, data: &[u8]) -> Option<Vec<u32>> {
         // Epoch advances on city or topology replacement. Never allow an old
