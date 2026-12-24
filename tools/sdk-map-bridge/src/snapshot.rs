@@ -1,0 +1,24 @@
+//! Validate the immutable EA source only. Never transplant a simulation.
+use openscp_sdk::save::{Limits, Save};
+
+/// The host owns a stable, private copy, never a faultable file mapping.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_snapshot_supported(bytes: *const u8, length: u32) -> bool {
+    if bytes.is_null() || !(262144..=8 << 20).contains(&length) {
+        return false;
+    }
+    std::panic::catch_unwind(|| {
+        let src = unsafe { std::slice::from_raw_parts(bytes, length as usize) };
+        src.starts_with(&[31, 139, 8, 0])
+            && Save::parse(
+                src,
+                Limits {
+                    max_input_bytes: 8 << 20,
+                    max_decoded_bytes: 32 << 20,
+                    ..Limits::default()
+                },
+            )
+            .is_ok()
+    })
+    .unwrap_or(false)
+}
