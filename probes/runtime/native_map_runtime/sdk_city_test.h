@@ -91,7 +91,50 @@ static void particleDirections(){
     assert(total[0]==total[1]);
     printf("PASS 262144 particle directions scalar=%lldus packed=%lldus same bins\n",baseline,packed);
 }
+static void quadSites(Byte* base,bool enabled){
+    assert(quadUpload::matches(base));
+    for(unsigned at:{0xa7b2d4u,0xa7b2d0u,0x123651u,0x1236aeu,0x3ef6afu,0x3ef6b8u,
+                     0x3ef956u,0xae259u,0xb1ff4u,0x3ec261u,0x8308du}){
+        base[at]^=1;assert(!quadUpload::matches(base));base[at]^=1;
+    }
+    for(const auto& f:quadUpload::fields){
+        unsigned hits=0;
+        for(const auto& patch:patches)if(patch.site==base+f.rva){
+            assert(patch.before.size()==4 && patch.after.size()==4);
+            assert(word(patch.before.data())==f.prior && word(patch.after.data())==f.next);
+            ++hits;
+        }
+        assert(hits==unsigned(enabled));
+    }
+}
+static void mergedQuads(){
+    constexpr unsigned n=4093;
+    std::vector<float> axes(3*n),sizes(n);
+    std::vector<unsigned> rgba(n);
+    std::vector<uint64_t> mergedMasks(n,7);
+    for(unsigned i=0;i<n;i++){sizes[i]=float(i+1);rgba[i]=0x80000000u+i;axes[3*i]=float(i);}
+    float cuts[15]={};int ids[64]={1,2,3};
+    for(unsigned count:{2045u,2046u,2047u,4091u,4092u,4093u,12279u}){
+        std::vector<unsigned> original(36*count+2,0xdadadada),merged=original;
+        Job input={axes.data(),axes.data(),sizes.data(),rgba.data(),1,15,0,n,0,cuts,-1,ids,mergedMasks.data(),0,7,7,36,0};
+        auto run=[&](unsigned step,unsigned* dst){
+            Job job=input;
+            Batch list[8];
+            for(unsigned i=0;i<count;i+=step)list[job.blocks++]={dst+1+36*i,(std::min)(step,count-i)};
+            assert(mappedParticles(job,list));
+            assert(job.blocks==(count+step-1)/step);
+            return job;
+        };
+        Job a=run(2046,original.data()),b=run(4092,merged.data());
+        assert(a.cursor==b.cursor && a.remaining==b.remaining && a.previous==b.previous);
+        assert(original==merged && merged.front()==0xdadadada && merged.back()==0xdadadada);
+        Batch bad={merged.data(),4093};input.blocks=1;
+        assert(!mappedParticles(input,&bad) && !input.cursor);
+    }
+    puts("PASS EA impostor batch order, alpha and resume across 2046 and 4092, invalid size rejected");
+}
 static void multiQuads(){
+    mergedQuads();
     constexpr unsigned n=70;
     float xyz[n*3]={},size[n]={},threshold[16]={};
     unsigned colors[n]={},expected[n*4*36]={},actual[n*4*36]={};

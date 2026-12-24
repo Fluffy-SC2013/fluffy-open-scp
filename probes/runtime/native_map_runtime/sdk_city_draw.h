@@ -1,4 +1,5 @@
 #pragma once
+#include "sdk_quad_upload.h"
 namespace city12 {
 // cGlobalShadowRenderer::update. Reuse only unchanged projection inputs.
 // The engine still owns the pass, shadow texture, and constant publication.
@@ -205,9 +206,34 @@ static bool particles(Job& j,Batch* batches){
     }
     return true;
 }
+// The bridge accepts at most 2046 quads per span. Subdivide a single
+// larger mapping without locking again or crossing a GPU allocation.
+static bool mappedParticles(Job& j,Batch* mappings){
+    if(!j.blocks || j.blocks>1024)return false;
+    unsigned spans=0;
+    for(unsigned i=0;i<j.blocks;i++){
+        if(mappings[i].count>quadUpload::capacity || !mappings[i].dst)return false;
+        spans+=1+unsigned(mappings[i].count>quadUpload::span);
+    }
+    if(spans==j.blocks)return particles(j,mappings);
+    if(spans>1024)return false;
+    Batch slices[1024];
+    unsigned used=0;
+    for(unsigned i=0;i<j.blocks;i++){
+        const auto& m=mappings[i];
+        unsigned n=(std::min)(m.count,quadUpload::span);
+        slices[used++]={m.dst,n};
+        if(n<m.count)slices[used++]={m.dst+n*36,m.count-n};
+    }
+    const unsigned blocks=j.blocks;
+    j.blocks=used;
+    bool ok=particles(j,slices);
+    j.blocks=blocks;
+    return ok;
+}
 static bool __fastcall batch(Byte* self,void*,void* argument){
     auto j=reinterpret_cast<Job*>(self+16);
-    if(!inSdkCity() || !particles(*j,reinterpret_cast<Batch*>(j+1)))
+    if(!inSdkCity() || !mappedParticles(*j,reinterpret_cast<Batch*>(j+1)))
         return particleStock(self,argument);
     return true;
 }

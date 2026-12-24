@@ -508,6 +508,7 @@ int wmain(int argc,wchar_t** argv){
         if(ea)swarmTest::verify(data,!mismatch);
         if(ea)sceneTest::verify(data,!mismatch);
         if(ea)vertexTest::verify(data,!mismatch);
+        if(ea)verify12::quadSites(data,!mismatch);
         if(ea)compositionTest::verify(data,!mismatch);
         if(ea && !mismatch){
             assert(city12::shadowLayout(data));
@@ -530,7 +531,7 @@ int wmain(int argc,wchar_t** argv){
         }
         assert(sdkReady==!mismatch);
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
-        assert(patches.size()==(stock?70u:(mismatch?21u:(ea?89u:41u)))+laneEntry);
+        assert(patches.size()==(stock?74u:(mismatch?21u:(ea?93u:41u)))+laneEntry);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

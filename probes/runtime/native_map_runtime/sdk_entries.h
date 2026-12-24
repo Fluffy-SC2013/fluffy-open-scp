@@ -120,6 +120,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         }
         scene::prepare();
         vertexGrowth::prepare();
+        quadUpload::prepare();
         if(webComposition::matches(image)){
             webComposition::draw=reinterpret_cast<webComposition::Draw>(image+0x6442a0);
             webComposition::end=reinterpret_cast<webComposition::End>(image+0x37cf0);

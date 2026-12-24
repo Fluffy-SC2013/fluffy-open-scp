@@ -7,7 +7,38 @@
 #include "contour_device.h"
 #include "sdk_vertex_pool.h"
 
+static void checkImpostorUpload(IDirect3DDevice9* dev){
+    // Reproduce the original two-triangle order and the counts passed to
+    // SP::Draw. Every mapping has its own lifetime. No lock crosses a draw.
+    constexpr unsigned total=12279;
+    for(unsigned capacity:{2046u,4092u}){
+        IDirect3DIndexBuffer9* indices=nullptr;
+        assert(SUCCEEDED(dev->CreateIndexBuffer(capacity*12,D3DUSAGE_WRITEONLY,
+            D3DFMT_INDEX16,D3DPOOL_DEFAULT,&indices,nullptr)));
+        void* dst=nullptr;
+        assert(SUCCEEDED(indices->Lock(0,0,&dst,0)));
+        auto out=static_cast<unsigned short*>(dst);
+        for(unsigned v=0;v<4*capacity;v+=4)
+            for(unsigned k:{0u,1u,2u,0u,2u,3u})*out++=static_cast<unsigned short>(v+k);
+        assert(out==static_cast<unsigned short*>(dst)+6*capacity);
+        assert(SUCCEEDED(indices->Unlock()));
+        unsigned locks=0,bytes=0;
+        for(unsigned i=0;i<total;i+=capacity){
+            IDirect3DVertexBuffer9* vb=nullptr;
+            unsigned n=(total-i<capacity?total-i:capacity)*144;
+            assert(SUCCEEDED(dev->CreateVertexBuffer(n,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&vb,nullptr)));
+            assert(SUCCEEDED(vb->Lock(0,n,&dst,0)));
+            memset(dst,0,n);
+            assert(SUCCEEDED(vb->Unlock()));
+            vb->Release();bytes+=n;++locks;
+        }
+        indices->Release();
+        assert(bytes==total*144 && locks==(capacity==2046?7u:4u));
+        printf("PASS D3D9 impostor %u quads per lock, %u locks, %u bytes\n",capacity,locks,bytes);
+    }
+}
 static void checkDynamicUpload(IDirect3DDevice9* dev){
+    checkImpostorUpload(dev);
     // Reproduce the two EA ring lock modes using real DEFAULT buffers.
     IDirect3DVertexBuffer9 *largerBuffer=nullptr,*smallerBuffer=nullptr;
     constexpr DWORD usage=D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY;
