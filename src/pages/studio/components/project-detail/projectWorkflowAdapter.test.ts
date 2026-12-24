@@ -25,3 +25,11 @@ it("follows saved schema paths and distinguishes first-save absence from unreada
   api.readText.mockResolvedValueOnce({ content: '{"mod_type":"picture_filter"}' }).mockResolvedValueOnce({ content: "invalid JSON" });
   await expect(projectWorkflowAdapter.readAuthoring!("Broken")).rejects.toThrow();
 });
+
+it("keeps the failed event text and its phase together when the queue omitted the final error", async () => {
+  const error = "Missing retail shader library";
+  api.list.mockResolvedValue([{ status: "failed", error: null, events: [
+    { stage: "map::saved_project", kind: { type: "failed" }, detail: error },
+  ] }]);
+  expect(await projectWorkflowAdapter.readBuild("Map")).toEqual({ status: "failed", phase: "map::saved_project", error });
+});

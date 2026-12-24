@@ -1,3 +1,4 @@
+import { buildDiagnosticsZh, buildDiagnosticsEn } from "./build-diagnostics";
 import { studioWorkflowZh, studioWorkflowEn } from "./studio-workflow";
 import { studioSetupZh, studioSetupEn } from "./studio-setup";
 import { filterStudioZh, filterStudioEn } from "./picture-filter";
@@ -40,6 +41,7 @@ const messages = {
     panelEditor: panelEditorZh,
     panelRuntime: panelRuntimeZh,
     panelMetrics: panelMetrics['zh-CN'],
+    buildDiagnostics: buildDiagnosticsZh,
     buildStages: buildStagesZh,
     observerMenu: {
       buildings: "建筑观测", menu: "菜单", category: "类别", city: "城市", development: "城市发展",
@@ -3117,6 +3119,7 @@ const messages = {
     panelEditor: panelEditorEn,
     panelRuntime: panelRuntimeEn,
     panelMetrics: panelMetrics['en-US'],
+    buildDiagnostics: buildDiagnosticsEn,
     buildStages: buildStagesEn,
     observerMenu: {
       buildings: "Building watch", menu: "Menu", category: "Category", city: "City", development: "City development",

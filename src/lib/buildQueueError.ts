@@ -1,9 +1,9 @@
 export function buildQueueErrorKey(error: string): string | undefined {
   const filterCode = error.match(/\bfilter_[a-z_]+\b/)?.[0];
   if (filterCode) return `filterStudio.errors.${filterCode}`;
-  if (/camera_project_save_required/.test(error))
+  if (/\bcamera_project_save_required\b/.test(error))
     return "studio.camera.saveRequired";
-  if (/camera_source_changed|camera_project_snapshot_changed/.test(error))
+  if (/\b(?:camera_source_changed|camera_project_snapshot_changed)\b/.test(error))
     return "studio.camera.sourceChanged";
   if (/\broad_mesh_raster_invalid\b/.test(error)) {
     return "roadAsset.project.meshRasterInvalid";
@@ -12,72 +12,63 @@ export function buildQueueErrorKey(error: string): string | undefined {
     return "roadAsset.project.pieceVariantMissing";
   }
   const known: [RegExp, string][] = [
-    [/camera_project_changed/, "studio.camera.projectChanged"],
+    [/\bcamera_project_changed\b/, "studio.camera.projectChanged"],
     [
-      /camera_(project_readback_failed|project_output_changed)/,
+      /\bcamera_project_readback_failed\b/,
       "buildStages.cameraVerify",
     ],
+    [/\bcamera_curve_order\b/, "studio.camera.invalidCurveOrder"],
+    [/\bcamera_(?:focus_table|edit_invalid)\b/, "studio.camera.invalidDraft"],
     [
-      /camera_(source_invalid|project_type_invalid)/,
-      "studio.camera.openFailed",
-    ],
-    [/camera_curve_order/, "studio.camera.invalidCurveOrder"],
-    [/camera_(focus_table|edit_invalid)/, "studio.camera.invalidDraft"],
-    [
-      /camera_(project_game_folder|export_game_folder)/,
+      /\bcamera_(?:project_game_folder|export_game_folder)\b/,
       "studio.camera.exportGameFolder",
     ],
-    [/camera_export_permission/, "studio.camera.exportPermission"],
-    [/camera_export_failed/, "studio.camera.exportFailed"],
-    [/camera_project_/, "studio.camera.projectReadFailed"],
+    [/\bcamera_export_permission\b/, "studio.camera.exportPermission"],
+    [/\bcamera_export_failed\b/, "studio.camera.exportFailed"],
     [/Map source changed on disk/, "mapResources.sourceChanged"],
     [
       /Save a resource edit|No resource cells changed/,
       "buildStages.resourcesEmpty",
     ],
     [
-      /WindDirection verification failed|Resource package verification failed/,
+      /Resource package verification failed/,
       "buildStages.resourcesVerify",
     ],
+    [/WindDirection verification failed/, "buildStages.windVerify"],
+    [/Missing city bootstrap/, "buildStages.cityBootstrapMissing"],
+    [/Missing city slot table/, "buildStages.slotsMissing"],
+    [/Region has no local template/, "buildStages.localTemplateMissing"],
+    [/Missing region save/, "buildStages.saveMissing"],
+    [/Unknown city UID|Unrecognized city UID/, "buildStages.cityIdUnknown"],
+    [/Edit references absent state map/, "buildStages.stateMapMissing"],
+    [/Unsupported map resources schema or too many strokes/, "buildStages.resourceSchema"],
     [/Invalid city wind arrow/, "buildStages.windInvalid"],
     [
-      /Invalid resource, brush|Resource brush cell limit|too many strokes/,
+      /Invalid resource, brush|Resource brush cell limit/,
       "buildStages.brushInvalid",
     ],
     [
-      /Save region differs|City slot table does not match|Missing city slot table|Region has no local template|Missing region save|Missing city bootstrap|Unknown city UID|Unrecognized city UID|Edit references absent state map/,
+      /Save region differs|City slot table does not match/,
       "buildStages.regionMismatch",
     ],
     [
       /Saved map project changed|Map input changed after enqueue|map resource schema changed/,
       "buildStages.mapChanged",
     ],
-    [/native_hash_mismatch/, "buildStages.hashMismatch"],
-    [/artifact_size_limit/, "buildStages.sizeLimit"],
-    [/invalid_distribution_version/, "buildStages.badVersion"],
+    [/\bnative_hash_mismatch\b/, "buildStages.hashMismatch"],
+    [/\bartifact_size_limit\b/, "buildStages.sizeLimit"],
+    [/\binvalid_distribution_version\b/, "buildStages.badVersion"],
     [
       /invalid_mod_gallery|Invalid mod image|Mod image (must|exceeds)/,
       "buildStages.badArt",
     ],
-    [/road_readback_mismatch/, "buildStages.roadVerify"],
-    [/road_menu_/, "buildStages.roadMenu"],
-    [/road_appearance_|road_recipe_appearance/, "buildStages.roadAppearance"],
-    [/road_bridge_/, "buildStages.roadBridge"],
-    [/road_streetlight/, "buildStages.roadLights"],
+    [/\broad_readback_mismatch\b/, "buildStages.roadVerify"],
     [
-      /road_(sources_|assets_|donor_text_|empty_component_|component_|lane_|graphics_|simulation_|game_package_|tree_|tram_|draft_(?:lane|junction|component|ribbon))/,
-      "buildStages.roadSources",
-    ],
-    [
-      /road_(schema_|series_|manifest_|identity_|density_|composition_|draft_width)/,
-      "buildStages.roadConfig",
-    ],
-    [
-      /numeric_project_invalid|map_resources_schema_invalid|vanilla_variant_schema_invalid|Schema revision content differs/,
+      /\b(?:numeric_project_invalid|map_resources_schema_invalid|vanilla_variant_schema_invalid)\b|Schema revision content differs/,
       "buildStages.schemaChanged",
     ],
-    [/BUILD_QUEUE_TIMEOUT/, "studio.assetWorkbench.buildQueueTimeout"],
-    [/BUILD_QUEUE_INTERRUPTED/, "studio.assetWorkbench.buildQueueInterrupted"],
+    [/\bBUILD_QUEUE_TIMEOUT\b/, "studio.assetWorkbench.buildQueueTimeout"],
+    [/\bBUILD_QUEUE_INTERRUPTED\b/, "studio.assetWorkbench.buildQueueInterrupted"],
   ];
   return known.find(([pattern]) => pattern.test(error))?.[1];
 }

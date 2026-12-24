@@ -52,10 +52,10 @@ const visualState = computed(() => loading.value ? "loading" : issues.value.leng
       <p>{{ t('studioWorkflow.readFailed', { phase: t(`studioWorkflow.row.${issue.phase}`) }) }}</p>
       <pre>{{ issue.detail }}</pre>
     </div>
-    <div v-if="build?.error" class="workflow-error" role="alert">
+    <div v-if="build?.error || build?.status === 'failed'" class="workflow-error" role="alert">
       <strong>{{ t('studioWorkflow.buildError') }}</strong>
-      <p>{{ buildError(build.error, build.phase) }}</p>
-      <details><summary>{{ t('buildStages.raw') }}</summary><pre>{{ build.error }}</pre></details>
+      <p>{{ buildError(build.error ?? '', build.phase) }}</p>
+      <details v-if="build.error"><summary>{{ t('buildStages.raw') }}</summary><pre>{{ build.error }}</pre></details>
     </div>
     <footer>
       <FButton :disabled="summary.disabled" @click="emit('navigate', summary.primary)">{{ t(`studioWorkflow.primary.${summary.primary}`) }}</FButton>

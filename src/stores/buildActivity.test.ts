@@ -89,11 +89,27 @@ describe("buildActivity store", () => {
     } });
     publish({ jobId: "map", status: "failed", error: "unknown backend failure" });
     const panel = mount(NotificationsPanel, { global: { plugins: [getActivePinia()!, i18n] } });
-    expect(panel.get(".notification-detail").text()).toContain("高速公路");
+    expect(panel.get(".notification-detail").text()).toContain("未知构建错误");
+    expect(panel.text()).not.toContain("高速公路");
     expect(panel.get("details").text()).toContain("unknown backend failure");
     i18n.global.locale.value = "en-US";
     await nextTick();
-    expect(panel.get(".notification-detail").text()).toContain("highway");
+    expect(panel.get(".notification-detail").text()).toContain("Unknown build error");
+    expect(panel.text()).not.toContain("highway");
+    panel.unmount();
+  });
+
+  it("uses the failed event when the terminal notification has no error text", async () => {
+    const store = useBuildActivityStore();
+    await store.startListening();
+    const raw = "Unsupported retail shader library 0469A3F7: abc";
+    bus.listener!({ jobId: "shader", event: {
+      stage: "map::saved_project", kind: { type: "failed" }, timestampMs: 1, durationMs: 1, detail: raw,
+    } });
+    bus.listener!({ jobId: "shader", status: "failed" });
+    const panel = mount(NotificationsPanel, { global: { plugins: [getActivePinia()!, i18n] } });
+    expect(panel.get(".notification-detail").text()).toContain("着色器库");
+    expect(panel.get("details").text()).toContain(raw);
     panel.unmount();
   });
 

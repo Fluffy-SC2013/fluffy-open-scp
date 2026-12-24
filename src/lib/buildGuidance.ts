@@ -27,7 +27,20 @@ export function mapReadback(message: string, t: Translate): string | undefined {
   return t("buildStages.readback", { scope, reason: t("buildStages." + (field === "size" ? "gridSize" : field), values) });
 }
 
+// Detect the actual resource failure before any enclosing map or workflow diagnostic.
 const common: [RegExp, Key][] = [
+  [/\bUnsupport(?:ed)? retail shader lib(?:rary)?\b/i, "shaderUnsupported"],
+  [/\bMissing retail shader library\b/i, "shaderMissing"],
+  [/\b(?:Unsupported retail RenderScript|Unsupported runtime RenderScript revision)\b/i, "renderScriptUnsupported"],
+  [/\bMissing retail (?:RenderScript resource|runtime RT family)\b/i, "renderScriptMissing"],
+  [/copyControlMapToHeightMap|controlDecalPS|Unexpected shader UV patch counts|(?:stamp|contour) shader|(?:stamp|contour) instruction|contour bindings|Reserved contour|Missing stamp CTAB/i, "shaderPatch"],
+  [/Runtime surface readback failed/, "surfaceReadback"],
+  [/Runtime RT patch conflict/, "surfaceConflict"],
+  [/Truncated RenderScript RT record|Truncated RT size|bindCurrentHeightMapAsTarget/, "renderScriptLayout"],
+  [/Runtime control \/ physics sampling stride is invalid/, "surfaceStride"],
+  [/Unsupported expanded city size/, "cityExtentUnsupported"],
+  [/Unsupported generation mode/, "generationMode"],
+  [/Unsupported map language/, "mapLanguageUnsupported"],
   [/Map build host has no game source directory/, "mapDirectory"],
   [/Missing open highway approach/, "openEnd"],
   [/Ambiguous highway exit/, "ambiguousEnd"],
@@ -40,11 +53,11 @@ const common: [RegExp, Key][] = [
   [/map\.routes\.limitExceeded/, "routeCount"],
   [/map\.routes\.(?:zeroLength|invalidTangent)/, "routePoint"],
   [/map\.routes\.splitAtJunction/, "junction"],
-  [/map\.terrain\.invalidNoise|Unsupported generation mode/, "noise"],
+  [/map\.terrain\.invalidNoise/, "noise"],
   [/map\.terrain\.invalidHeightRange/, "heightRange"],
   [/map\.terrain\.invalidImageDimensions/, "heightImage"],
   [/map\.artwork\.invalidDimensions|(?:Invalid|Missing|Unsupported) map image/, "image"],
-  [/map\.document\.missingTranslation|map labels|Unsupported map language/, "labels"],
+  [/map\.document\.missingTranslation|map labels/, "labels"],
   [/map\.ecology\.duplicateLayer/, "ecoDuplicate"],
   [/map\.ecology\.invalidValue/, "ecoValue"],
   [/map\.ecology\.desertRequiresSurfaceWriter/, "desert"],
@@ -56,60 +69,38 @@ const common: [RegExp, Key][] = [
   [/os error (?:112|39)\b|disk full|no space left|ENOSPC/i, "space"],
   [/os error 5\b|permission denied|access is denied|EACCES/i, "permission"],
   [/os error (?:2|3)\b|no such file or directory|ENOENT/i, "missing"],
-  [/Cape Trinity|bootstrap donor|Donor parse failed|Truncated bootstrap|Bootstrap exceeds|stock resource maps|stock city F0|City F0 header|city tax controller|Empty EcoMap|Highway PathEntry missing|Stock locale table missing/i, "template"],
+  [/Cape Trinity (?:template|city table)|bootstrap donor|Donor parse failed|Truncated bootstrap|Bootstrap exceeds|stock resource maps|stock city F0|City F0 header|city tax controller|Empty EcoMap|Highway PathEntry missing|Stock locale table missing/i, "template"],
   [/authored city (?:grid|fields)|city wind field/i, "grid"],
   [/ED (?:mip )?tiles?|F0 tile length/i, "tiles"],
-  [/map_registry|Map recipe requires package registration|Map package registry/i, "registry"],
-  [/map_dependency/, "dependency"],
+  [/Map recipe requires package registration|Map package registry/i, "registry"],
   [/Map source must precede|one map source|requires map source/i, "mapSource"],
-  [/map_recipe|height writers conflict|Missing saved generation settings/i, "mapRecipe"],
-  [/\b(?:cycle|dependency|disconnected|output|duplicate):|[Dd]ependencies contain a cycle|Every node must|one output is required/, "graph"],
+  [/A complete map recipe cannot be mixed|height writers conflict|Missing saved generation settings/i, "mapRecipe"],
+  [/Duplicate node or schema/, "nodeDuplicate"],
+  [/Source nodes cannot have inputs/, "nodeDirection"],
+  [/Unknown, duplicate or self dependency/, "nodeDependency"],
+  [/Every node must declare dependencies/, "nodeDeclaration"],
+  [/Dependencies contain a cycle or missing node/i, "nodeCycle"],
+  [/Exactly one output is required/i, "nodeOutput"],
+  [/Every node must reach the output/, "nodeDisconnected"],
   [/No resource-producing node/, "emptyGraph"],
-  [/Schema identity\/version mismatch|Map schema identities|Project changed; refresh|\bschema:/, "schemaChanged"],
+  [/Schema identity\/version mismatch|Map schema identities|Project changed; refresh/, "schemaChanged"],
 ];
 
 export function buildIssue(message: string): Key | undefined {
   return common.find(([pattern]) => pattern.test(message))?.[1];
 }
 
-const byStage: Record<string, Key> = {
-  "camera::package": "cameraGuide", "filter::package": "filterGuide", "numeric::package": "numericGuide",
-  "insert-textures": "textureGuide", "material-binding-contract": "textureGuide",
-  "insert-model": "modelGuide", "validate-paths": "pathGuide",
-  "behavior-bind": "behaviorGuide", "panel-bind": "panelGuide", "menu-contract": "menuGuide",
-  "road::compile": "roadSources",
-  "map_resources::preflight": "regionMismatch", "map_resources::patch": "brushInvalid",
-  "map_resources::verify": "resourcesVerify",
-  "distribution::clean": "outputGuide", "distribution::package": "outputGuide",
-  "materialize-and-link": "outputGuide", "delta-audit": "internalGuide",
-  "identity-closure": "internalGuide", "layout-contract": "internalGuide",
-  "golden-shape": "internalGuide", "vanilla-shadow-strip": "internalGuide",
+const assetCodes: Record<string, Key> = {
+  PANEL_LAYOUT: "panelLayout",
+  PANEL_NEW_MENU_IDENTITY_REQUIRED: "panelMenu",
+  PANEL_VARIANT_BUILD_UNSUPPORTED: "panelVariant",
+  BEHAVIOR_UNIT_STAFF: "staff",
+  BEHAVIOR_GEOMETRY_DRIFT: "geometry",
+  BEHAVIOR_UTILITY_STATE: "services",
+  BEHAVIOR_CONTAINER_LIGHTING: "lighting",
+  DECAL_ART: "decalArt",
 };
 
-export function stageAction(stage: string): Key {
-  return Object.hasOwn(byStage, stage) ? byStage[stage] : "inputGuide";
-}
-
-// Only used after checking more specific behavior and panel translations.
-const assetFamilies: [RegExp, Key][] = [
-  [/^PANEL_(ASSET|GAME_DATA|RESOURCE|SOURCE|SOURCES|SHELL|LOCALE)/, "panelSources"],
-  [/^PANEL_(RUNTIME|DEPENDENCY|MANIFEST)/, "panelRuntime"],
-  [/^PANEL_(LAYOUT|COMPONENT_DUPLICATE|CONTEXT|SLOT)/, "panelLayout"],
-  [/^PANEL_(SCHEMA|REVISION)/, "schemaChanged"],
-  [/^PANEL_NEW_MENU/, "panelMenu"],
-  [/^PANEL_VARIANT/, "panelVariant"],
-  [/^PANEL_(PROFIT|BEHAVIOR|UNIT)/, "panelBehavior"],
-  [/^PANEL_EXPORT/, "outputGuide"],
-  [/^PANEL_/, "panelGuide"],
-  [/^BEHAVIOR_UNIT_STAFF$/, "staff"],
-  [/^BEHAVIOR_GEOMETRY_DRIFT$/, "geometry"],
-  [/^BEHAVIOR_(UTILITY|CONTAINER_UTILITIES|CONTAINER_GARBAGE)/, "services"],
-  [/^BEHAVIOR_CONTAINER_LIGHTING$/, "lighting"],
-  [/^(BEHAVIOR_CONTAINER_COMMUTE|VEHICLE_PATH|TOURISM_TRANSPORT)/, "pathGuide"],
-  [/^(BEHAVIOR|CONTAINER|RESIDENCE|TOURISM|MEGA_TOWER)_/, "behaviorGuide"],
-  [/^DECAL_ART$/, "decalArt"],
-];
-
 export function assetGuidance(code: string): Key | undefined {
-  return assetFamilies.find(([pattern]) => pattern.test(code))?.[1];
+  return Object.hasOwn(assetCodes, code) ? assetCodes[code] : undefined;
 }

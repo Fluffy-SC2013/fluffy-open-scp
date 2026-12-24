@@ -5,6 +5,7 @@ import { createPinia } from "pinia";
 import { defineComponent, h, nextTick } from "vue";
 import { expect, it, vi, afterEach } from "vitest";
 import { i18n } from "@/locales";
+import { buildDiagnosticsZh, buildDiagnosticsEn } from "@/locales/build-diagnostics";
 import { buildStageLabel } from "@/lib/buildStageLabel";
 import { useBuildFeedback } from "./useBuildFeedback";
 import BuildActionsPanel from "./BuildActionsPanel.vue";
@@ -201,6 +202,7 @@ it("resolves backend asset, map, tuning, camera, filter and road error codes in 
       const text = view.vm.buildError(code);
       expect(text, code).not.toBe(i18n.global.t("buildStages.failed"));
       expect(text, code).not.toContain(code);
+      expect(text, code).not.toMatch(/未知构建错误|Unknown build error/);
       expect(/[一-龥]/.test(text), code).toBe(locale === "zh-CN");
     }
   }
@@ -258,5 +260,57 @@ it("keeps map causes visible across language changes, including unknown writer e
   expect(view.text()).toContain("Multiple highway ends");
   expect(view.text()).toContain("Unexpected record 417");
   expect(view.text()).not.toMatch(/[一-龥]|map::saved_project|buildStages\./);
+  view.unmount();
+});
+
+it("pairs the Actions summary with the actual shader failure in both languages", async () => {
+  const raw = "map_dependency: Unsupported retail shader library 0469A3F7:40212004:00000001: " + "a".repeat(64);
+  api.list.mockResolvedValueOnce([{ id: "shader", status: "failed", submittedAtMs: 1, error: null,
+    events: [{ stage: "map::saved_project", kind: { type: "failed" }, detail: raw }] }]);
+  i18n.global.locale.value = "zh-CN";
+  const view = mount(BuildActionsPanel, { props: { project: "demo", kind: "map" },
+    global: { plugins: [i18n, createPinia()], stubs: { FIcon: true } } });
+  try {
+    await flushPromises();
+    if (!view.find(".stage-error").exists()) await view.get(".run-row").trigger("click");
+    for (const language of ["zh-CN", "en-US"] as const) {
+      i18n.global.locale.value = language;
+      await nextTick();
+      const summary = view.get(".stage-error").text();
+      expect(summary).toContain(language === "zh-CN" ? "不支持此着色器库" : "Unsupported shader library");
+      expect(summary).toContain("SimCity_App.package");
+      expect(summary).toContain("SHA-256");
+      expect(summary).not.toMatch(/高速|尺寸|highway|city size/i);
+      expect(view.get(".diagnostic-body").text()).toBe(raw);
+    }
+  } finally { view.unmount(); }
+});
+
+it("never diagnoses an unknown error from the stage, wrapper or code prefix", () => {
+  const view = mount(defineComponent({
+    setup: useBuildFeedback, render: () => null,
+  }), { global: { plugins: [i18n] } });
+  for (const locale of ["zh-CN", "en-US"] as const) {
+    i18n.global.locale.value = locale;
+    for (const stage of new Set(cases.map(([stage]) => stage))) {
+      for (const reason of ["map_recipe: unrecognized", "PANEL_RUNTIME_FUTURE", "road_bridge_future", "camera_project_future", "unrecognized 427"]) {
+        expect(view.vm.buildError(reason, stage)).toBe(i18n.global.t("buildStages.unknownFailure", { reason }));
+      }
+    }
+    const messages = locale === "zh-CN" ? buildDiagnosticsZh : buildDiagnosticsEn;
+    for (const [code, expected] of Object.entries(messages)) {
+      expect(view.vm.buildError(code), code).toBe(expected);
+      expect(/[一-龥]/.test(expected), code).toBe(locale === "zh-CN");
+    }
+    expect(view.vm.buildError("output: unknown 427")).toContain("unknown 427");
+    expect(view.vm.buildError("output: Exactly one output is required")).toBe(i18n.global.t("buildStages.nodeOutput"));
+    expect(view.vm.buildError("unsupport retail shader lib")).toBe(i18n.global.t("buildStages.shaderUnsupported"));
+    const text = view.vm.buildError("Missing retail shader library\nUnsupported retail RenderScript 0469\nopaque 411", "map::saved_project");
+    expect(text).toContain(i18n.global.t("buildStages.shaderMissing"));
+    expect(text).toContain(i18n.global.t("buildStages.renderScriptUnsupported"));
+    expect(text).toContain("opaque 411");
+    expect(view.vm.buildError("road_identity_collision")).toContain(locale === "zh-CN" ? "编号冲突" : "IDs collide");
+    expect(view.vm.buildError("PANEL_PROPERTY_READBACK")).toContain(locale === "zh-CN" ? "属性回读" : "property readback");
+  }
   view.unmount();
 });
