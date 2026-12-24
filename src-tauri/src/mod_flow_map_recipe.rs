@@ -247,6 +247,7 @@ pub(super) fn build_draft(
         let side = super::map_editor_terrain::dims(&draft)?.0;
         sc_map::gray_coast::condition(&mut heights, side, draft.side_meters, draft.sea_level, 32., 100);
     }
+    super::map_boundary::connect_shipping(&mut draft, &heights);
     super::map_editor_terrain::apply_coastal_freeboard(&draft, &mut heights)?;
     let mut compiled_routes = super::map_ground_routes::compile(&draft, &heights)?;
     super::map_ground_routes::roadbed_compiled(&draft, &mut compiled_routes, &mut heights);

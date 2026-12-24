@@ -57,17 +57,11 @@ pub(super) fn through(kind: &str) -> bool {
 pub(super) fn resolve(draft: &mut Draft) -> Result<(), String> {
     let half = (draft.side_meters / 2.) as f32;
     // A railway crossing a highway is not a shared junction.
-    let network = |kind: &str| match kind {
-        "highway" | "road" => 0,
-        "shipping" | "shore" => 1,
-        "rail" => 2,
-        _ => 3,
-    };
     let mut hits = HashMap::new();
     for route in &draft.routes {
-        if route.vertices.len() >= 2 {
+        if matches!(route.kind.as_str(), "highway" | "road") && route.vertices.len() >= 2 {
             for &p in &route.vertices {
-                *hits.entry((network(&route.kind), key(p))).or_insert(0usize) += 1;
+                *hits.entry(key(p)).or_insert(0usize) += 1;
             }
         }
     }
@@ -76,7 +70,10 @@ pub(super) fn resolve(draft: &mut Draft) -> Result<(), String> {
             continue;
         }
         let points = &route.vertices;
-        let open = |p: Point| hits[&(network(&route.kind), key(p))] == 1 && p[0].abs().max(p[1].abs()) < half;
+        // Only highways require through traffic. Clip overshoot for every kind.
+        let open = |p: Point| {
+            route.kind == "highway" && hits[&key(p)] == 1 && p[0].abs().max(p[1].abs()) < half
+        };
         let mut result: Vec<Point> = Vec::with_capacity(points.len());
         for (i, pair) in points.windows(2).enumerate() {
             let (a, b) = (pair[0], pair[1]);
@@ -114,7 +111,78 @@ pub(super) fn resolve(draft: &mut Draft) -> Result<(), String> {
         result.last_mut().unwrap()[2] = points.last().unwrap()[2];
         route.vertices = result;
     }
+    connect_portal(draft, "rail", |_, _, _, _| true);
     Ok(())
+}
+
+/// connected_city assigns one portal per transport kind. Keep city-side
+/// termini intact once that network reaches the boundary, in either order.
+fn connect_portal(
+    draft: &mut Draft,
+    kind: &str,
+    reachable: impl Fn(&Draft, Point, Point, f32) -> bool,
+) {
+    let half = (draft.side_meters / 2.) as f32;
+    let mut hits = HashMap::new();
+    let mut candidates = Vec::new();
+    for (index, route) in draft.routes.iter().enumerate() {
+        let points = &route.vertices;
+        if points.len() < 2
+            || (route.kind != kind && !(kind == "shipping" && route.kind == "shore"))
+        {
+            continue;
+        }
+        for &p in points {
+            *hits.entry(key(p)).or_insert(0usize) += 1;
+        }
+        if route.kind != kind {
+            continue;
+        }
+        let last = points.len() - 1;
+        for (i, j) in [(0, 1), (last, last - 1)] {
+            let p = points[i];
+            if p[0].abs().max(p[1].abs()) >= half {
+                return;
+            }
+            if let Some((edge, _)) = clip(p, points[j], half, true, false) {
+                let distance = (edge[0] - p[0]).hypot(edge[1] - p[1]);
+                candidates.push((distance, index, i, p, edge));
+            }
+        }
+    }
+    candidates.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then_with(|| a.3[0].total_cmp(&b.3[0]))
+            .then_with(|| a.3[1].total_cmp(&b.3[1]))
+    });
+    for (distance, index, i, p, edge) in candidates {
+        if hits[&key(p)] == 1 && reachable(draft, p, edge, distance) {
+            draft.routes[index].vertices[i] = edge;
+            break;
+        }
+    }
+}
+
+pub(super) fn connect_shipping(draft: &mut Draft, heights: &[u16]) {
+    if !super::map_editor::is_expanded_8k(draft) {
+        return;
+    }
+    let half = (draft.side_meters / 2.) as f32;
+    let side = heights.len().isqrt();
+    if side == 0 || side * side != heights.len() {
+        return;
+    }
+    connect_portal(draft, "shipping", |draft, p, edge, distance| {
+        // Check only the added segment, at half-cell intervals. Never reroute
+        // the author's path around land or move a shared shipping junction.
+        let steps = (distance * side as f32 / half).ceil().max(1.) as usize;
+        (0..=steps).all(|k| {
+            let t = k as f32 / steps as f32;
+            let xy = |axis: usize| p[axis] + (edge[axis] - p[axis]) * t;
+            super::map_ground_routes::sample_height(draft, heights, side, xy(0), xy(1))
+                < draft.sea_level as f32
+        })
+    });
 }
 
 #[cfg(test)]
@@ -125,6 +193,55 @@ mod tests {
         d.routes.truncate(1);
         d.routes[0].vertices = points;
         d
+    }
+
+    #[test]
+    fn rail_boundary_preserves_city_terminus_and_clips_only_the_outside_end() {
+        let inner = [-1700., 300., 6.];
+        for x in [-3900., -4096., -9000.] {
+            for reverse in [true, false] {
+                let mut d = highway(vec![inner, [x, 300., 12.]]);
+                d.routes[0].kind = "rail".into();
+                if reverse {
+                    d.routes[0].vertices.reverse();
+                }
+                resolve(&mut d).unwrap();
+                if reverse {
+                    d.routes[0].vertices.reverse();
+                }
+                assert_eq!(d.routes[0].vertices, [inner, [-4096., 300., 12.]]);
+            }
+        }
+    }
+
+    #[test]
+    fn shipping_boundary_keeps_the_interior_end_in_both_directions() {
+        let inner = [-3116.574, -1822.6149, -863.];
+        let edge = [-4096., -2996.2988, -863.];
+        for points in [vec![inner, edge], vec![edge, inner]] {
+            let mut d = highway(points.clone());
+            d.routes[0].kind = "shipping".into();
+            resolve(&mut d).unwrap();
+            connect_shipping(&mut d, &[0; 64]);
+            assert_eq!(d.routes[0].vertices, points);
+        }
+    }
+
+    #[test]
+    fn shipping_boundary_extends_only_one_open_end_over_water() {
+        let mut d = highway(vec![[-3500., 0., -863.], [-3000., 0., -863.]]);
+        d.routes[0].kind = "shipping".into();
+        resolve(&mut d).unwrap();
+        let original = d.routes[0].vertices.clone();
+        let mut heights = [0; 256];
+        for row in heights.chunks_mut(16) {
+            row[0] = 6000;
+            row[5] = 6000;
+        }
+        connect_shipping(&mut d, &heights);
+        assert_eq!(d.routes[0].vertices, original);
+        connect_shipping(&mut d, &[0; 256]);
+        assert_eq!(d.routes[0].vertices, [[-4096., 0., -863.], original[1]]);
     }
 
     #[test]
@@ -139,7 +256,7 @@ mod tests {
             d.routes.push(route);
         }
         resolve(&mut d).unwrap();
-        assert_eq!(d.routes[1].vertices, [[-4096., 0., 7.], [4096., 0., 7.]]);
+        assert_eq!(d.routes[1].vertices, [[0., 0., 7.], [4096., 0., 7.]]);
         assert_eq!(d.routes[2].vertices, [[0., 0., 7.], [4096., 0., 7.]]);
         assert_eq!(d.routes[3].vertices[1], [0., 128., 7.]);
     }

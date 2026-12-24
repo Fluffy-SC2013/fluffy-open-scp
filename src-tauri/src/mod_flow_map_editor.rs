@@ -714,8 +714,9 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         }
     }
     let generated = prepared.is_some() || matches!(d.generation.mode.as_str(), "noise" | "grayscale");
-    let (resolved_routes, resolved_route_spans) = if !d.highway_exits.is_empty() || d.auto_shore == Some(true) || generated || d.generation.coast() > 0 || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
+    let (resolved_routes, resolved_route_spans) = if !d.highway_exits.is_empty() || d.auto_shore == Some(true) || generated || d.generation.coast() > 0 || d.routes.iter().any(|r| r.kind == "shipping" || r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
         let mut heights=match prepared {Some(h)=>h,None=>super::map_editor_terrain::height_field(root,&d)?};
+        super::map_boundary::connect_shipping(&mut d, &heights);
         // Keep the authoring height preview independent of build-only freeboard.
         let shore_field = (d.auto_shore == Some(true) && d.routes.iter().any(|r| r.kind == "shipping" && r.vertices.len() > 1))
             .then(|| heights.clone());
@@ -1064,6 +1065,24 @@ mod tests {
     }
 
     #[test]
+    fn shipping_boundary_preview_matches_two_authored_points() {
+        let root = project();
+        let mut d = defaults(523);
+        d.routes.truncate(1);
+        let route = &mut d.routes[0];
+        route.kind = "shipping".into();
+        route.smooth = Some(true);
+        route.snap_to_ground = None;
+        route.vertices = vec![[-3116.574, -1822.6149, -863.], [-4096., -2996.2988, -863.]];
+        let points = json!(route.vertices);
+        let result = preview(&root, &json!({"draft":d})).unwrap();
+        let line = result["resolvedRoutes"][0]["vertices"].as_array().unwrap();
+        assert_eq!(line.first().unwrap(), &points[0]);
+        assert_eq!(line.last().unwrap(), &points[1]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn preview_keeps_authored_control_points_for_resampled_water_routes() {
         let root = project();
         let mut draft = defaults(523);
@@ -1086,8 +1105,8 @@ mod tests {
             .find(|route| route["id"] == "shipping")
             .unwrap();
         assert_eq!(shipping["controls"].as_array().unwrap().len(), 3);
-        assert_eq!(shipping["vertices"][0][0], json!(-4096.0));
-        assert_eq!(shipping["vertices"].as_array().unwrap().last().unwrap()[0], json!(4096.0));
+        assert_eq!(shipping["vertices"][0], shipping["controls"][0]);
+        assert_eq!(shipping["vertices"].as_array().unwrap().last().unwrap(), &shipping["controls"][2]);
         assert!(shipping["vertices"].as_array().unwrap().len() > 3);
         std::fs::remove_dir_all(root).unwrap();
     }

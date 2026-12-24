@@ -177,6 +177,8 @@ export const mapEditorZh = {
   exitReady: "已可放置出口。点击「沿线放置出口」，再点击高速的地面直线段。",
   exitAligning: "正在计算高速边界和路面，完成后即可点击高速添加出口。",
   exitNeedsRoad: "已有 {count}/2 个路径点。在地图上拖动并松开，满两个点即可解锁「沿线放置出口」。",
+  railBoundary: "铁路只需一端接到地图边界。已有一端接边时，另一端可停在城内。否则只延伸距离边界较近的自由端点。",
+  shippingBoundary: "主航道只需一端接到地图边界。已有一端到达边界时，另一端保留在落点。否则只沿水面延伸一个未连接的端点。",
   routeBoundary: "绘制时实时显示草图。点击「完成路径」后，预览和构建会沿首尾线段将自由端点延伸或裁切到地图边界，保留原始控制点。",
   routeHint: "选中路线后点击地形追加控制点，也可以在下方输入坐标。",
   finishRoute: "完成路径",
@@ -439,6 +441,8 @@ export const mapEditorEn = {
   exitReady: "Exits are available. Select Place exits along highway, then click a straight ground segment.",
   exitAligning: "Calculating the highway boundary and road surface. Click the highway once it is ready.",
   exitNeedsRoad: "{count}/2 points. Drag and release on the map to reach two points and unlock Place exits along highway.",
+  railBoundary: "Rail needs one connection to the map edge. The other end can stop in the city. If neither reaches the edge, only the shorter extension is added.",
+  shippingBoundary: "Shipping needs one connection to the map edge. Once an end reaches it, the other stays where you placed it. Otherwise, only one open end extends across water.",
   routeBoundary: "Sketch the path, then click Finish path. Preview and build extend or clip open ends along the first and last segments to the map boundary. Your control points stay unchanged.",
   routeHint:
     "Select a route and click the terrain to append points, or edit coordinates below.",

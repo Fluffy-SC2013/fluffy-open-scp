@@ -264,6 +264,13 @@ describe("map project workbench", () => {
       const viewer = wrapper.getComponent({ name: "MapViewer3D" });
       await button(wrapper, "组件库").trigger("click");
       await button(wrapper, kind).trigger("click");
+      const inspector = wrapper.getComponent({ name: "MapEditorInspector" });
+      expect(inspector.text()).toContain(kind === "高速公路" ? "首尾线段" : kind + "只需一端");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(inspector.text()).toContain(kind === "高速公路" ? "first and last segments" : "one connection");
+      i18n.global.locale.value = "zh-CN";
+      await nextTick();
       for (const x of [10, 100, 200]) {
         viewer.vm.$emit("terrainPoint", x, 200);
         await nextTick();

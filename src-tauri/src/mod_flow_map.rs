@@ -131,6 +131,7 @@ pub(super) fn validate(
             }
             inputs.insert("map:city-zoom".into(), digest(b"city-zoom-v1"));
             inputs.insert("map:isometric".into(), digest(sc_map::isometric::CONTRACT.as_bytes()));
+            inputs.insert("map:transport-boundary".into(), digest(b"single-rail-and-water-portal-v1"));
             inputs.insert("map:automatic-shore".into(), digest(b"water-right-degree4-v2"));
             if is_8k {
                 inputs.insert("map:native8k:release".into(), digest(sc_map::native_8k::release::CONTRACT.as_bytes()));
