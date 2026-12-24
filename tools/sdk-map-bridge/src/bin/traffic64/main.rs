@@ -1,6 +1,8 @@
-//! Windows x64 private, pipe-only worker. No game access, polling or rendering.
+//! Windows x64 private worker (offline pipe or EA37 anonymous section). No game access, polling or rendering.
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod lanes;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod live;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod route;
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -14,6 +16,9 @@ fn main() {
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn main() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
+    if std::env::args().nth(1).as_deref() == Some("--ea37") {
+        return live::run();
+    }
     let mut input = std::io::stdin().lock();
     let mut output = std::io::BufWriter::new(std::io::stdout().lock());
     let mut state = service::Service::default();

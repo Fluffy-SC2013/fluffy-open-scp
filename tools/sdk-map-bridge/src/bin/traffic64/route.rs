@@ -210,3 +210,126 @@ impl Frontier {
         used
     }
 }
+
+// A compact, closed star for the supported (two-way) junctions. The
+// incoming directions are the only mutable nodes. All outgoing g values
+// are boundary conditions. EA keeps the global queue and its tie order.
+pub(super) struct PendingPool {
+    graph: Graph,
+    nodes: [Node; 8],
+    frontier: Frontier,
+}
+impl Default for PendingPool {
+    fn default() -> Self {
+        Self {
+            graph: Graph {
+                starts: vec![0; 8],
+                penalty: vec![0.; 4],
+                exits: vec![[NO_EDGE; 4]],
+                reverse: vec![false],
+            },
+            nodes: std::array::from_fn(|_| Node::new(0., 0, 1)),
+            frontier: Frontier::default(),
+        }
+    }
+}
+impl PendingPool {
+    pub(super) fn solve(&mut self, slot: &mut [u32]) -> bool {
+        let n = slot[3] as usize;
+        if !(2..=4).contains(&n) {
+            return false;
+        }
+        self.graph.exits[0].fill(NO_EDGE);
+        for (i, src) in slot[8..32].as_chunks::<6>().0.iter().take(n).enumerate() {
+            let f = |k: usize| f32::from_bits(src[k]);
+            if !(0..5).all(|k| f(k).is_finite()) {
+                return false;
+            }
+            self.graph.exits[0][i] = (2 * i) as u32;
+            self.graph.penalty[i] = f(1);
+            self.nodes[i * 2] = Node::new(f(0), 0, 1);
+            self.nodes[i * 2].g = f(2);
+            self.nodes[i * 2 + 1] = Node::new(f(3), src[5] as i32, 1);
+            self.nodes[i * 2 + 1].g = f(4);
+        }
+        for reverse in [false, true] {
+            self.graph.reverse[0] = reverse;
+            self.frontier.0.clear();
+            for i in 0..n {
+                self.nodes[2 * i + 1].rank.set(NO_EDGE);
+            }
+            self.frontier.junction(&self.graph, &mut self.nodes, 0);
+            let offset = 32 + 12 * usize::from(reverse);
+            for i in 0..n {
+                let v = &self.nodes[2 * i + 1];
+                let key = if v.g > v.rhs { v.rhs } else { v.g };
+                let at = offset + 3 * i;
+                slot[at..at + 3].copy_from_slice(&[
+                    v.rhs.to_bits(),
+                    key.to_bits(),
+                    u32::from(v.rank.get() != NO_EDGE),
+                ]);
+            }
+        }
+        true
+    }
+}
+
+#[test]
+fn pending_pool_matches_exact_junction_after_reuse() {
+    let mut pool = PendingPool::default();
+    for seed in 0..512 {
+        let mut packet = [0; 64];
+        let n = 2 + seed % 3;
+        packet[3] = n as u32;
+        let rows = std::array::from_fn::<_, 4, _>(|i| {
+            let travel = (seed % 7 + i) as f32;
+            let penalty = (i as f32 - 1.) * 0.25;
+            let downstream = if (seed + i) % 9 == 0 {
+                f32::MAX
+            } else {
+                i as f32
+            };
+            let base = (i + 2) as f32;
+            let current = (seed % 13) as f32;
+            let demand = (seed % 5) as i32 - 3;
+            let a = 8 + 6 * i;
+            packet[a..a + 6].copy_from_slice(&[
+                travel.to_bits(),
+                penalty.to_bits(),
+                downstream.to_bits(),
+                base.to_bits(),
+                current.to_bits(),
+                demand as u32,
+            ]);
+            city::Approach {
+                arc: Arc {
+                    travel,
+                    penalty,
+                    downstream,
+                },
+                base,
+                current,
+                demand,
+            }
+        });
+        assert!(pool.solve(&mut packet));
+        for reverse in [false, true] {
+            let mut out = std::array::from_fn::<_, 4, _>(|_| city::Relaxed {
+                rhs: 0.,
+                key: 0.,
+                dirty: 0,
+            });
+            assert!(city::junction(&rows[..n], reverse, &mut out[..n]));
+            for (i, v) in out.iter().take(n).enumerate() {
+                let at = 32 + 12 * usize::from(reverse) + i * 3;
+                assert_eq!(
+                    packet[at..at + 3],
+                    [v.rhs.to_bits(), v.key.to_bits(), v.dirty]
+                );
+            }
+        }
+        packet[8] = f32::NAN.to_bits();
+        assert!(!pool.solve(&mut packet));
+    }
+}

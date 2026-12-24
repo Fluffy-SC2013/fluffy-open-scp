@@ -150,3 +150,9 @@ impl Traffic {
         Some(out)
     }
 }
+
+impl Traffic {
+    pub(super) fn spaces(&self, edge: u32) -> Option<[f32; 4]> {
+        self.lanes.get(&edge).map(|row| row.space)
+    }
+}
