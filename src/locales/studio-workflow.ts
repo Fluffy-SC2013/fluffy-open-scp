@@ -2,6 +2,13 @@ import { workflowStepsZh, workflowStepsEn } from "./studio-workflow-steps";
 export const studioWorkflowZh = {
   steps: workflowStepsZh,
   check: {
+    modelFile: "模型文件缺失或为空。请在主建筑中重新导入对应精度的模型并保存。",
+    textureFile: "材质文件缺失或为空。请在材质槽中重新选择文件并保存。",
+    incompleteTree: "项目文件列表不完整，无法确认以下文件。",
+    needsModel: "先在主建筑中恢复模型并保存，再检查外观。",
+    blender: "材质随 Blender 模型导入，无需单独填写材质槽。",
+    native: "外观沿用原版资源包中的材质。",
+    manualAppearance: "未记录单独的材质绑定，请在主建筑预览中确认外观。",
     attention: "待处理项 · {items}", error: "未能检测地图环境，部分项目未验证。{error}",
     title: "构建配置检测", refresh: "重新检测", running: "正在检测…", unavailable: "未能读取已保存的配置",
     summary: "必填项已配置 {ready} / {total}", note: "按已保存内容检测。点击路径进入对应页面，修改并保存后可重新检测。实际打包结果以构建记录为准。",
@@ -36,6 +43,13 @@ export const studioWorkflowZh = {
 export const studioWorkflowEn = {
   steps: workflowStepsEn,
   check: {
+    modelFile: "Model file missing or empty. Reimport the affected LOD under Main building and save.",
+    textureFile: "Material file missing or empty. Reselect it in Slots and save.",
+    incompleteTree: "The project listing is incomplete. These files could not be verified.",
+    needsModel: "Restore and save the main model before reviewing its appearance.",
+    blender: "Materials come from the Blender model. No separate slot setup is needed.",
+    native: "Uses materials from the original package.",
+    manualAppearance: "No separate material bindings were saved. Check the main building preview.",
     attention: "Needs attention · {items}", error: "Map environment check failed. Some items remain unverified. {error}",
     title: "Build configuration", refresh: "Check again", running: "Checking…", unavailable: "Saved settings could not be read",
     summary: "{ready} / {total} required items configured", note: "Checks saved settings. Select a path to open its page, then save changes and check again. Build history shows actual packaging results.",

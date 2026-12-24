@@ -27,7 +27,7 @@ it("follows saved schema paths and distinguishes first-save absence from unreada
   api.readText.mockResolvedValueOnce({ content: '{"mod_type":"picture_filter"}' }).mockRejectedValueOnce({ code: "not_found" });
   expect(await projectWorkflowAdapter.readAuthoring!("New")).toEqual({ manifest: { mod_type: "picture_filter" } });
   api.readText.mockResolvedValueOnce({ content: '{"mod_type":"picture_filter"}' }).mockResolvedValueOnce({ content: "invalid JSON" });
-  await expect(projectWorkflowAdapter.readAuthoring!("Broken")).rejects.toThrow();
+  expect((await projectWorkflowAdapter.readAuthoring!("Broken")).readError).toContain("schemas/picture_filter/filters.json");
 });
 
 it("keeps the failed event text and its phase together when the queue omitted the final error", async () => {

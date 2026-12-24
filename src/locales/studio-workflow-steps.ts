@@ -1,5 +1,6 @@
 export const workflowStepsZh = {
   label: "项目创作步骤", required: "必需", optional: "可选", saved: "已有保存配置",
+  filterSource: { title: "滤镜源文件", hint: "在编辑页读取原版滤镜并保存源文件。" },
   addFilter: { title: "添加自定义滤镜", hint: "在编辑页添加滤镜，并填写中英文名称。" },
   filterBase: { title: "选择基底滤镜", hint: "为每个自定义滤镜选择原版基底。" },
   filterParameters: { title: "调整参数", hint: "调整色彩与强度，预览后保存；也可保留默认参数。" },
@@ -27,6 +28,7 @@ export const workflowStepsZh = {
   publication: { title: "配置发布信息", hint: "位于“发布与安装”页；按需填写版本、封面与介绍。构建必填项见配置检测。" },
 };
 export const workflowStepsEn = {
+  filterSource: { title: "Filter source", hint: "Load the original filters in Edit and save the source file." },
   label: "Project authoring steps", required: "Required", optional: "Optional", saved: "Saved configuration",
   addFilter: { title: "Add a custom filter", hint: "Add a filter in Edit and enter its Chinese and English names." },
   filterBase: { title: "Choose a base filter", hint: "Select a stock base for each custom filter." },

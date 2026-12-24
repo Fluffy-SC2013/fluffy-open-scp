@@ -42,11 +42,11 @@ it("renders the filter steps with optional publishing, supports keyboard activat
   mock.distribution.mockResolvedValue({ enabled: true, hasArtifact: false, installable: false, needsSaveDirectory: false });
   const view = setup(); await flushPromises();
   const steps = view.findAll("[data-step]");
-  expect(steps.map(step => step.attributes("data-step"))).toEqual(["addFilter", "filterBase", "filterParameters", "publication"]);
-  expect(steps[3]!.text()).toContain("可选");
-  expect(steps[3]!.text()).toContain("发布与安装");
+  expect(steps.map(step => step.attributes("data-step"))).toEqual(["filterSource", "addFilter", "filterBase", "filterParameters", "publication"]);
+  expect(steps[4]!.text()).toContain("可选");
+  expect(steps[4]!.text()).toContain("发布与安装");
   await steps[0]!.get("button").trigger("click");
-  await steps[3]!.get("button").trigger("keydown", { key: "Enter" });
+  await steps[4]!.get("button").trigger("keydown", { key: "Enter" });
   expect(view.emitted("navigate")).toEqual([["develop"], ["settings"]]);
   i18n.global.locale.value = "en-US"; await flushPromises();
   expect(view.text()).toContain("Choose a base filter");

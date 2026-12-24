@@ -33,11 +33,11 @@ const groups = computed(() => {
   const edit = t("studioWorkflow.develop");
   const panel = (key: string) => [edit, "package.json", t(key)].join(" → ");
   const map = props.kind === "map";
-  if (map || props.kind === "assets") {
+  if (map || props.kind === "assets" || data.graph) {
     group(panel(map ? "mapEditor.basic" : "studio.assetWorkbench.projectConfig.tabBasic"),
       ["name", "version", "author", "description"].map(key => {
         const value = data.manifest[key];
-        const optional = map && key === "description";
+        const optional = (map || props.kind === "legacyMap") && key === "description";
         return { label: t("mapEditor." + key), optional,
           state: filled(value) ? "ready" : optional ? "unused" : "missing" };
       }));
@@ -45,15 +45,17 @@ const groups = computed(() => {
   const saved = (id: string) => !!props.steps.find(step => step.id === id)?.saved;
   const check = data.mapChecks;
   if (map) {
-    const generation = data.document?.generation as { mode?: string } | undefined;
+    const generation = data.document?.generation as { mode?: string; asset?: string } | undefined;
     const fileMode = ["grayscale", "baked"].includes(generation?.mode ?? "");
-    const terrain = fileMode && !check ? "unknown" : state(saved("mapTerrain"));
+    const unreadable = !!data.readError || !!check?.draftError;
+    const terrain = unreadable || (fileMode && check?.terrainAsset == null) ? "unknown" : state(saved("mapTerrain"));
     group(panel("mapEditor.generation"), [
-      { label: t("mapEditor.terrain"), state: terrain },
+      { label: t("mapEditor.terrain"), state: terrain,
+        detail: fileMode && terrain === "missing" ? generation?.asset : undefined },
     ]);
     group(panel("mapEditor.cities"), [{
-      label: t("studioWorkflow.check.city"), state: state(saved("mapCities")),
-      detail: data.document && !saved("mapCities") && Array.isArray(data.document.cities) && data.document.cities.length
+      label: t("studioWorkflow.check.city"), state: unreadable ? "unknown" : state(saved("mapCities")),
+      detail: !unreadable && data.document && !saved("mapCities") && Array.isArray(data.document.cities) && data.document.cities.length
         ? t(data.document.sideMeters !== 8192 ? "mapEditor.unsupportedRegionSize"
           : data.document.cities.length > 1 ? "mapEditor.tooManyCities" : "mapEditor.unsupportedCitySize")
         : undefined,
@@ -63,17 +65,17 @@ const groups = computed(() => {
     const failedId = check?.routeError?.split(": ").slice(1).join(": ");
     const failedKind = failedId && Array.isArray(routes) && routes.find(r => r?.id === failedId)?.kind;
     const otherRoute = failedKind === "shipping" || failedKind === "rail";
-    const highwayError = !otherRoute && check?.routeError;
-    const highway = otherRoute && Array.isArray(routes)
+    const highwayError = failedKind === "highway" && check?.routeError;
+    const highway = !highwayError && Array.isArray(routes)
       ? routes.some(r => r?.kind === "highway" && r.vertices?.length >= 2)
       : saved("mapRoads");
     group([edit, t("mapEditor.components"), t("mapEditor.routeKinds.highway")].join(" → "), [{
       label: t("studioWorkflow.check.highway"),
-      state: highwayError ? "invalid" : highway && !check ? "unknown" : state(highway),
+      state: highwayError ? "invalid" : unreadable || (highway && !check) ? "unknown" : state(highway),
       detail: highwayError ? buildError(highwayError) : undefined,
     }]);
-    if (otherRoute && check?.routeError) group([edit, t("mapEditor.tree")].join(" → "), [{
-      label: t("mapEditor.routeKinds." + failedKind), state: "invalid", detail: buildError(check.routeError),
+    if (!highwayError && check?.routeError) group([edit, t("mapEditor.tree")].join(" → "), [{
+      label: otherRoute ? t("mapEditor.routeKinds." + failedKind) : t("studioWorkflow.steps.mapRoads.title"), state: "invalid", detail: buildError(check.routeError),
     }]);
     if (shipping) group([edit, t("mapEditor.size")].join(" → "), [{
       label: t("mapEditor.autoShore"), optional: true,
@@ -111,12 +113,14 @@ const groups = computed(() => {
   }
   for (const step of props.steps) {
     if (map && step.id !== "publication") continue;
-    const manual = ["sourceCode", "projectConfiguration"].includes(step.id);
-    group(t("studioWorkflow." + step.target), [{
+    const location = step.id === "assetModel" ? [edit, t("studio.lod.main"), t("studio.lod.levels")]
+      : step.id === "assetAppearance" ? [edit, t("studio.lod.main")] : [t("studioWorkflow." + step.target)];
+    const detail = step.hint ? t("studioWorkflow.check." + step.hint) : t("studioWorkflow.steps." + step.id + ".hint");
+    group(location.join(" → "), [{
       label: t("studioWorkflow.steps." + step.id + ".title"),
       optional: step.optional,
-      state: manual ? "unknown" : step.saved ? "ready" : step.optional ? "unused" : "missing",
-      detail: t("studioWorkflow.steps." + step.id + ".hint"),
+      state: step.check?.state ?? (step.saved ? "ready" : step.optional ? "unused" : "missing"),
+      detail: [detail, ...(step.check?.files ?? [])].join(" · "),
     }], step.target);
   }
   return result;
@@ -141,6 +145,7 @@ const attention = computed(() => groups.value.flatMap(group => group.items)
     </div>
     <p class="check-note">{{ t("studioWorkflow.check.note") }}</p>
     <p v-if="attention" class="check-attention">{{ t("studioWorkflow.check.attention", { items: attention }) }}</p>
+    <p v-if="evidence?.readError" role="alert">{{ t("studioWorkflow.check.unavailable") }} · {{ evidence.readError }}</p>
     <p v-if="evidence?.mapCheckError" role="alert">{{ t("studioWorkflow.check.error", { error: evidence.mapCheckError }) }}</p>
     <p v-if="evidence?.mapChecks?.draftError" role="alert">{{ buildError(evidence.mapChecks.draftError) }}</p>
     <div class="check-groups">
