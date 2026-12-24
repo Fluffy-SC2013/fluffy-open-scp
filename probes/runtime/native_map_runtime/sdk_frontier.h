@@ -61,6 +61,43 @@ static void __fastcall demandUpdate(Byte* r,void*,unsigned id,unsigned dir,int d
 struct Approach {Arc arc;float base,current;int demand;};
 static_assert(sizeof(Approach)==24 && sizeof(Relaxed)==12);
 extern "C" bool sdk_junction(const Approach*,unsigned,bool,Relaxed*);
+static unsigned gatherRows(Network& net,Heap* heap,const unsigned* edges,unsigned n,Approach* rows,Node** nodes){
+    auto r=net.route;
+    Range travel[2],lists[2];
+    auto penalties=range(net.graph,0x90);
+    for(unsigned d=0;d<2;++d){
+        auto ptr=reinterpret_cast<Byte*>(word(r+8+4*d));
+        if(!ptr)return 0;
+        travel[d]=range(ptr,0);
+        lists[d]=range(r,0xac+d*16);
+    }
+    unsigned used=0,ids[4]={};
+    for(unsigned k=0;k<n;++k){
+        unsigned id=edges[k]>>1,d=edges[k]&1,in=d^1;
+        if(!net.segments.has(id,28))return 0;
+        if(!net.enabled(id))continue;
+        if(!net.flags.has(id,2) || net.oneWay(id) || !net.side[0].has(id,16) ||
+           !net.side[1].has(id,16) || !penalties.has(id,4) || !lists[in].has(id,20) ||
+           !travel[0].has(id,4) || !travel[1].has(id,4))return 0;
+        for(unsigned a=0;a<used;a++)if(ids[a]==id)return 0;
+        auto demand=int(reinterpret_cast<unsigned*>(lists[in].start)[5*id]);
+        if(!demand && !r[0x104] && reinterpret_cast<Byte*>(net.flags.start)[2*id]==1){
+            if(!lists[d].has(id,20))return 0;
+            demand=int(reinterpret_cast<unsigned*>(lists[d].start)[5*id]);
+        }
+        auto node=net.node(id,in);
+        if(node->rank>=0 && (unsigned(node->rank)>=unsigned(heap->end-heap->begin)
+            || heap->begin[node->rank]!=node))return 0;
+        ids[used]=id; nodes[used]=node;
+        rows[used++]={{reinterpret_cast<float*>(travel[d].start)[id],
+            reinterpret_cast<float*>(penalties.start)[id],net.node(id,d)->g},
+            reinterpret_cast<float*>(travel[in].start)[id],node->g,demand};
+    }
+    return used;
+}
+#ifdef OPENSCP_TRAFFIC64
+#include "sdk_pending64.h"
+#endif
 static bool batchJunction(Network& net,unsigned j,const unsigned* edges,unsigned n){
     if(n<2 || n>4)return false;
     auto r=net.route;
@@ -76,41 +113,17 @@ static bool batchJunction(Network& net,unsigned j,const unsigned* edges,unsigned
     auto heap=reinterpret_cast<Heap*>(r+0x58);
     if(!valid(heap) || unsigned(heap->limit)-unsigned(heap->end)<4*n ||
        unsigned(heap->end)-unsigned(heap->begin)>0x4000000-4*n)return false;
-    Range travel[2],lists[2];
-    auto penalties=range(net.graph,0x90);
-    for(unsigned d=0;d<2;++d){
-        auto ptr=reinterpret_cast<Byte*>(word(r+8+4*d));
-        if(!ptr)return false;
-        travel[d]=range(ptr,0);
-        lists[d]=range(r,0xac+d*16);
-    }
-    Approach rows[4]={};
-    unsigned used=0,ids[4]={};
     Node* nodes[4]={};
-    for(unsigned k=0;k<n;++k){
-        unsigned id=edges[k]>>1,d=edges[k]&1,in=d^1;
-        if(!net.segments.has(id,28))return false;
-        if(!net.enabled(id))continue;
-        if(!net.flags.has(id,2) || net.oneWay(id) || !net.side[0].has(id,16) ||
-           !net.side[1].has(id,16) || !penalties.has(id,4) || !lists[in].has(id,20) ||
-           !travel[0].has(id,4) || !travel[1].has(id,4))return false;
-        for(unsigned a=0;a<used;a++)if(ids[a]==id)return false;
-        auto demand=int(reinterpret_cast<unsigned*>(lists[in].start)[5*id]);
-        if(!demand && !r[0x104] && reinterpret_cast<Byte*>(net.flags.start)[2*id]==1){
-            if(!lists[d].has(id,20))return false;
-            demand=int(reinterpret_cast<unsigned*>(lists[d].start)[5*id]);
-        }
-        auto node=net.node(id,in);
-        if(node->rank>=0 && (unsigned(node->rank)>=unsigned(heap->end-heap->begin)
-            || heap->begin[node->rank]!=node))return false;
-        ids[used]=id; nodes[used]=node;
-        rows[used++]={{reinterpret_cast<float*>(travel[d].start)[id],
-            reinterpret_cast<float*>(penalties.start)[id],net.node(id,d)->g},
-            reinterpret_cast<float*>(travel[in].start)[id],node->g,demand};
-    }
+    Approach rows[4]={};
+    unsigned used=gatherRows(net,heap,edges,n,rows,nodes);
     if(used<2)return false;
     Relaxed out[4]={};
-    if(!sdk_junction(rows,used,reverse,out))return false;
+#ifdef OPENSCP_TRAFFIC64
+    if(!consumePending(j,rows,used,reverse,out))
+#endif
+    {
+        if(!sdk_junction(rows,used,reverse,out))return false;
+    }
     for(unsigned k=0;k<used;++k)commitCost(heap,nodes[k],out[k]);
     return true;
 }
@@ -143,9 +156,16 @@ static void __fastcall frontier(Byte* r,void*,int budget){
     auto heap=reinterpret_cast<Heap*>(r+0x58);
     FrontierBatch batch;
     unsigned stripe=0;
+#ifdef OPENSCP_TRAFFIC64
+    // Check the four projected roots only during the first stripe.
+    PendingScope pending;
+#endif
     for(;budget>0;--budget){
         if(!valid(heap))return budgetStock(r,budget);
         if(heap->begin==heap->end)return;
+#ifdef OPENSCP_TRAFFIC64
+        if(stripe==8)pending.allow=false;
+#endif
         if(!(stripe++&7))batch.gather(r,*heap,budget);
         auto v=*heap->begin;
         road_edit::Directions sides(r);
@@ -185,5 +205,8 @@ static void __fastcall frontier(Byte* r,void*,int budget){
             if(now.has(id,28))refreshSide(r,reinterpret_cast<Road*>(now.start)[id].ends[d^1],id,d);
         }
     }
+#ifdef OPENSCP_TRAFFIC64
+    if(stripe>=8 && inSdkCity() && ReadAcquire(&traffic37::enabled))offerPending(r,heap);
+#endif
 }
 }

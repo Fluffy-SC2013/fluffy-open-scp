@@ -297,6 +297,9 @@ static void frameTests(){
 #include "sdk_scan_test.h"
 #include "sdk_vehicle_test.h"
 #include "traffic64_replay.h"
+#ifdef OPENSCP_TRAFFIC64
+#include "sdk_traffic64_test.h"
+#endif
 // Exercise the same file-open -> geometry binding path with two existing
 // save files. Read metadata only. All generated meshes stay in test storage.
 static void bindSave(const wchar_t* name,unsigned share=1){
@@ -423,6 +426,9 @@ static void verifyP0Entries(Byte* base,bool enabled){
     puts("PASS P0 45 EA callers or table slots, adapter destinations and fallback selection");
 }
 int wmain(int argc,wchar_t** argv){
+#ifdef OPENSCP_TRAFFIC64
+    if(argc==3 && !wcscmp(argv[1],L"--ea37-test"))return test37::run(argv[2]);
+#endif
     if(argc==2 && !wcscmp(argv[1],L"--traffic64-replay"))return runTraffic64Replay();
     if(argc==2 && !wcscmp(argv[1],L"--traffic-bench")){verifyScan36::run(true);return 0;}
     if(argc==3 && !wcscmp(argv[1],L"--package-replay")){

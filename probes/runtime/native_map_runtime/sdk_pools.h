@@ -57,6 +57,9 @@ static bool run(Byte* traffic,Byte* pool,unsigned index){
     // Re-resolve the slot before touching the old pointer on BOTH schedules.
     Directory now;
     if(!now.owns(traffic,index,pool) || graph!=word(pool+4))return false;
+#ifdef OPENSCP_TRAFFIC64
+    routes18::PoolIndex scope(index);
+#endif
     method<Propagate>(pool,8)(pool,1000);
     return inSdkCity() && before==city12::routeEpoch() &&
            now.owns(traffic,index,pool) && graph==word(pool+4);

@@ -47,6 +47,18 @@ struct FrontierBatch {
             }
             if(k==used)return;
         }
+#ifdef OPENSCP_TRAFFIC64
+        if(roads>=512 && ReadAcquire(&traffic37::enabled)){
+            unsigned k=0;
+            for(;k<used;++k){
+                Ring page[16];
+                unsigned first=prepared[k].first;
+                if(!remotePage(version,roads,first&~15u,page))break;
+                prepared[k].ring=page[first&15];
+            }
+            if(k==used)return;
+        }else
+#endif
         if(roads>=512 && TryAcquireSRWLockShared(&graphLock)){
             const bool found=published && published->epoch==version && published->roads==roads;
             if(found){

@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory,[string]$FixtureRoot,[switch]$DrawTest,
-      [string]$EaImage,[string[]]$SavePair)
+      [string]$EaImage,[string[]]$SavePair,[string]$TrafficWorker)
 $ErrorActionPreference='Stop'
 if($EaImage){
     if(!$FixtureRoot -or $SavePair.Count -ne 2 -or !$env:OPENSCP_MATERIAL_FIXTURE){
@@ -22,17 +22,24 @@ $vswhere='C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe'
 $vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if(!$vs){throw 'x86 MSVC tools unavailable'}
 $vcvars=Join-Path $vs 'VC/Auxiliary/Build/vcvars32.bat'
+$pairHeader=''
+if($TrafficWorker){
+    $TrafficWorker=(Resolve-Path -LiteralPath $TrafficWorker).Path
+    $digest=(Get-FileHash -LiteralPath $TrafficWorker).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText("$output/traffic-pair.h",('#define OPENSCP_TRAFFIC64 "'+$digest+'"'))
+    $pairHeader='/FI"'+$output.FullName+'\traffic-pair.h"'
+}
 $batch=@"
 @echo off
 call "$vcvars" >nul
 if not "%errorlevel%"=="0" exit /b 1
-cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD /DOPENSCP_SDK_PRELOAD /I"$include" "$PSScriptRoot/runtime.cpp" "$PSScriptRoot/proxy.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /link /DEF:"$PSScriptRoot/proxy.def" /OUT:d3d9.dll /DYNAMICBASE /NXCOMPAT /MAP:sdk.map
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD /DOPENSCP_SDK_PRELOAD $pairHeader /I"$include" "$PSScriptRoot/runtime.cpp" "$PSScriptRoot/proxy.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /link /DEF:"$PSScriptRoot/proxy.def" /OUT:d3d9.dll /DYNAMICBASE /NXCOMPAT /MAP:sdk.map
 if not "%errorlevel%"=="0" exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT "$PSScriptRoot/proxy_smoke.cpp" /Fe:proxy-smoke.exe
 if not "%errorlevel%"=="0" exit /b 1
 proxy-smoke.exe "$output\d3d9.dll"
 if not "%errorlevel%"=="0" exit /b 1
-cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD /I"$include" "$PSScriptRoot/sdk_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /Fe:sdk-test.exe /link /BASE:0x20000000
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD $pairHeader /I"$include" "$PSScriptRoot/sdk_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /Fe:sdk-test.exe /link /BASE:0x20000000
 if not "%errorlevel%"=="0" exit /b 1
 sdk-test.exe
 if not "%errorlevel%"=="0" exit /b 1
@@ -50,6 +57,10 @@ try {
     & $env:ComSpec /d /c $batchPath
     if($LASTEXITCODE -ne 0){throw 'Build or independent proxy test failed'}
     if(!(Select-String -Path sdk.map -SimpleMatch '_openscp_sdk_preload')){throw 'Missing SDK bridge'}
+    if($TrafficWorker){
+        & ./sdk-test.exe --ea37-test $TrafficWorker
+        if($LASTEXITCODE){throw 'EA37 worker handoff or fallback failed'}
+    }
     if($EaImage){
         # Detached PE reference and read-only files only. Never run SimCity.
         $priorLane=$env:OPENSCP_LANE_BALANCE

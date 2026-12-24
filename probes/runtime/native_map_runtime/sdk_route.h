@@ -112,10 +112,80 @@ static void CALLBACK buildGraph(PTP_CALLBACK_INSTANCE instance,void* arg){
 extern "C" unsigned sdk_capture_links(const Road*,Links*,unsigned,unsigned);
 static std::unique_ptr<GraphSnapshot> staging;
 static SRWLOCK copyLock=SRWLOCK_INIT;
+#ifdef OPENSCP_TRAFFIC64
+static bool handedOff; // guarded by copyLock
+static void clearGraphs(){
+    InterlockedIncrement(&routeRevision);
+    AcquireSRWLockExclusive(&copyLock);
+    handedOff=false;staging.reset();
+    AcquireSRWLockExclusive(&graphLock);
+    auto was=published;published=nullptr;
+    ReleaseSRWLockExclusive(&graphLock);
+    ReleaseSRWLockExclusive(&copyLock);
+    delete was;
+}
+// A single ordered upload is sufficient. Never read an old game's pointer
+// from the worker or wait for the next stripe on the simulation thread.
+static bool remoteGraph(const Road* roads,unsigned count,unsigned version){
+    traffic37::Access access;
+    auto s=access.s;
+    if(!s)return ReadAcquire(&traffic37::enabled)!=0;
+    auto& part=s->memory->uploads[0];
+    auto& h=part.h;
+    LONG state=s->status(h);
+    if(state==1)return true;
+    if(state==3){s->failed=true;return false;}
+    if(s->version!=version || s->total!=count){
+        s->version=version;s->total=count;s->uploaded=0;
+    }
+    if(state==2){
+        if(h.epoch==version && h.key==count && h.count==s->uploaded)
+            s->uploaded=(std::min)(count,s->uploaded+512);
+        InterlockedExchange(&h.state,0);
+    }
+    if(s->uploaded<count){
+        const unsigned base=s->uploaded;
+        const unsigned n=(std::min)(512u,count-base);
+        for(unsigned i=0;i<n;i++)memcpy(part.links[i],roads[base+i].links,8);
+        s->post(h,version,count,base);
+    }
+    return true;
+}
+static bool remotePage(unsigned version,unsigned count,unsigned start,Ring* out){
+    if(!ReadAcquire(&traffic37::enabled) || start>=count*2)return false;
+    traffic37::Access access;
+    auto s=access.s;
+    if(!s || s->total!=count || s->version!=version || s->uploaded!=count)return false;
+    auto& page=s->memory->pages[(start>>4)&31];
+    auto& h=page.h;
+    LONG state=s->status(h);
+    if(state==1)return false;
+    if(state==2 && h.epoch==version && h.key==count && h.count==start){
+        memcpy(out,page.edges,((std::min)(16u,count*2-start))*sizeof(Ring));
+        return true;
+    }
+    if(traffic37::Session::permit(s->pageTick,s->pagesLeft))s->post(h,version,count,start);
+    return false;
+}
+#endif
 static void schedule(const Road* roads,unsigned count,unsigned version){
     if(count<512 || count>262144 || busy || !TryAcquireSRWLockExclusive(&copyLock))return;
     struct Unlock {~Unlock(){ReleaseSRWLockExclusive(&copyLock);}} unlock;
     if(busy || version!=routeEpoch())return;
+#ifdef OPENSCP_TRAFFIC64
+    if(ReadAcquire(&traffic37::enabled) && remoteGraph(roads,count,version)){
+        if(handedOff)return;
+        staging.reset();
+        if(TryAcquireSRWLockExclusive(&graphLock)){
+            handedOff=true;
+            auto was=published;published=nullptr;
+            ReleaseSRWLockExclusive(&graphLock);
+            delete was;
+        }
+        return;
+    }
+    handedOff=false;
+#endif
     if(staging && (staging->epoch!=version || staging->roads!=count))staging.reset();
     if(!staging){
         // Coalesce changes between builds, never between stripes of one build.
@@ -165,6 +235,11 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
         unsigned start=first&~15u;
         auto& page=pages[(start>>4)&7];
         if(page.version!=version || page.roads!=n || page.start!=start || first>=page.end){
+#ifdef OPENSCP_TRAFFIC64
+            if(remotePage(version,n,start,page.rings)){
+                page.version=version;page.roads=n;page.start=start;page.end=(std::min)(start+16,2*n);
+            }else if(traffic37::localGraph())
+#endif
             if(TryAcquireSRWLockShared(&graphLock)){
                 if(published && published->epoch==version && published->roads==n){
                     unsigned end=(std::min)(start+16,2*n);
@@ -187,6 +262,7 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
         bool ok=true;
         for(;k<4 && ring.edge[k]!=UINT_MAX;++k){
             unsigned e=ring.edge[k];
+            if(e/2>=n || (!k && e!=first)){ok=false;break;}
             if(k<3){
                 unsigned next=roads[e>>1].links[e&1];
                 unsigned want=ring.edge[k+1];
@@ -204,7 +280,11 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
     }
     // Small cities also benefit from local reuse. For larger graphs,
     // keep missing queries driving capture until the worker publishes.
-    if(ready || n<512 || n>262144){
+    if(ready || n<512 || n>262144
+#ifdef OPENSCP_TRAFFIC64
+        || !traffic37::localGraph()
+#endif
+    ){
         Ring fixed={{UINT_MAX,UINT_MAX,UINT_MAX,UINT_MAX}};
         memcpy(fixed.edge,out,count*4);
         entry={version,n,fixed};

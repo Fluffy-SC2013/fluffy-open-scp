@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cstdio>
 #include <vector>
+#include <array>
 #include <string>
 #include <stdexcept>
 #include "recipe.h"
@@ -229,6 +230,10 @@ static void releaseGrid() {
 #ifdef OPENSCP_SDK_PRELOAD
 // Separate from the authored-map flag. Both stock and authored cities have
 // terrain. Startup, menus and teardown must keep the stock loading contract.
+#ifdef OPENSCP_TRAFFIC64
+#include "sdk_traffic64.h"
+namespace city12 {static void clearGraphs();}
+#endif
 namespace sim17 {static void stop();}
 static void* volatile sdkTerrain;
 static volatile LONG meshEpoch,meshMap,meshScale;
@@ -257,6 +262,10 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
     InterlockedExchange(&meshMap,LONG(env));
     InterlockedExchange(&meshScale,LONG(ecoSize));
     InterlockedExchangePointer(&sdkTerrain,object);
+#ifdef OPENSCP_TRAFFIC64
+    city12::clearGraphs();
+    if(hostPeTimestamp==0x69ebfe4d && hostImageSize==0xc6e000)traffic37::begin(selfModule);
+#endif
 #endif
     environment=knownMap(env)?env:0;
     if(environment)InterlockedExchange(&active,1);
@@ -270,6 +279,10 @@ static void __fastcall terrainEnd(void* object,void*) {
         sim17::stop();
         sdk_mesh_source(nullptr,0,nullptr);
         InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
+#ifdef OPENSCP_TRAFFIC64
+        traffic37::retire();
+        city12::clearGraphs();
+#endif
         releaseMeshes();
 #endif
         InterlockedExchange(&active,0);terrain=nullptr;log("terrain: deactivated");

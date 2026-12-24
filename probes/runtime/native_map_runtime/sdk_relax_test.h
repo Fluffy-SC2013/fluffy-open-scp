@@ -12,6 +12,7 @@ static void __fastcall replaceRoad(Byte* r,void*,unsigned){
 static void* owner(){return state;}
 static bool __fastcall allowed(void* o,void*,unsigned id){assert(o==state && !id);return reverse;}
 static void check(){
+    visits=0;reverse=false;
     InterlockedExchangePointer(&sdkTerrain,state);
     Byte route[0x120]={},graph[0x140]={},lists[2][80]={},types[24]={};
     unsigned heads[1]={0},stamps[1]={0},ids[4]={};
@@ -37,6 +38,46 @@ static void check(){
     routes18::manager=owner;loadtest::mock(routes18::returnAllowed,allowed);
     roads[0].links[0]=3;roads[1].links[1]=4;roads[2].links[0]=7;roads[3].links[1]=0;
     nodes[1][1].g=3;nodes[0][2].g=4;nodes[1][3].g=11;
+#ifdef OPENSCP_TRAFFIC64
+    if(traffic37::activeSession){
+        unsigned live[4]={},table[4]={0,0,0,unsigned(&routes18::junctionUpdate)};
+        sim16::put(route,unsigned(table));setRange(graph,0x6c,live,16);
+        routes18::PoolIndex pool(9);
+        auto& h=traffic37::activeSession->memory->pending[9].h;
+        Node saved[2][4],ref[2][4];
+        memcpy(saved,nodes,sizeof(nodes));
+        for(bool back:{false,true})for(bool changed:{false,true}){
+            reverse=back;
+            for(bool offload:{false,true}){
+                memcpy(nodes,saved,sizeof(nodes));heap->end=queue;
+                auto& root=nodes[0][0];
+                root.rhs=2;city14::enqueue(heap,nullptr,&root,2.f);
+                if(offload){
+                    routes18::offerPending(route,heap);
+                    DWORD start=GetTickCount();
+                    while(ReadAcquire(&h.state)==1 && GetTickCount()-start<3000)Sleep(1);
+                    assert(ReadAcquire(&h.state)==2);
+                }else InterlockedExchange(&h.state,0);
+                if(changed)weights[0][0]+=3;
+                routes18::frontier(route,nullptr,1);
+                if(changed)weights[0][0]-=3;
+                if(!offload)memcpy(ref,nodes,sizeof(nodes));
+                else{
+                    assert(!memcmp(ref,nodes,sizeof(nodes)));
+                    // A hit consumes the packet. A stale weight leaves it unused.
+                    assert(ReadAcquire(&h.state)==(changed?2:0));
+                }
+                // Discard any continuation issued by this synthetic dispatch.
+                DWORD start=GetTickCount();
+                while(ReadAcquire(&h.state)==1 && GetTickCount()-start<3000)Sleep(1);
+                assert(ReadAcquire(&h.state)!=1);
+                InterlockedExchange(&h.state,0);
+            }
+        }
+        memcpy(nodes,saved,sizeof(nodes));heap->end=queue;
+        puts("PASS EA37 continuation, both U-turn policies, stale travel and rank order");
+    }
+#endif
     // Compare queue order and every node with sequential relaxation.
     for(bool back:{false,true}){
         reverse=back;
