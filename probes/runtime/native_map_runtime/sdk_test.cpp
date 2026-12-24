@@ -512,6 +512,9 @@ int wmain(int argc,wchar_t** argv){
         if(ea)compositionTest::verify(data,!mismatch);
         if(ea && !mismatch){
             assert(city12::shadowLayout(data));
+            for(unsigned at:{0x39e3b0u,0x3ad60u,0x38540u}){
+                data[at]^=1;assert(!city12::shadowLayout(data));data[at]^=1;
+            }
             for(unsigned at:{0x39f41du,0x380e0u,0x37d80u,0x392b0u}){
                 data[at]^=1;assert(!city12::shadowLayout(data));data[at]^=1;
             }

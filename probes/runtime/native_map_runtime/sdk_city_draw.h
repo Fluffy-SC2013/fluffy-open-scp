@@ -17,12 +17,18 @@ static bool shadowLayout(const Byte* base){
         return hash;
     };
     return digest(0x39eb40,0x901)==0x2b0b7775 && digest(0x380e0,0x3c)==0xb74d78fc &&
-           digest(0x37d80,10)==0xbbf31a8f && digest(0x392b0,0x1bb)==0xf15a28ed;
+           digest(0x37d80,10)==0xbbf31a8f && digest(0x392b0,0x1bb)==0xf15a28ed &&
+           digest(0x39e3a0,0x18)==0x5b044767 && digest(0x3ac40,0x2ab)==0x23317246 &&
+           digest(0x38540,0x6c)==0xf7cc9d88;
 }
 struct ShadowKey {
     unsigned renderer,view,epoch,params[4],viewport,device;
     Byte camera[64],settings[28],direction[12],matrix[64],projection[64],published[20];
     Byte inverse[64],clipRect[20],frustum[44];
+    // 79E3A0 -> 43AC40 also transfers the view, render attachments and
+    // auxiliary clip parameters. A camera can keep its address on resize.
+    Byte source[0x44],attachments[0x88],output[0x44],basis[64],targets[0x90];
+
 };
 static void __fastcall shadow(Byte* obj,void*,Byte* view,unsigned a,unsigned b,unsigned c,unsigned d){
     struct Slot { ShadowKey saved; unsigned left; };
@@ -54,8 +60,15 @@ static void __fastcall shadow(Byte* obj,void*,Byte* view,unsigned a,unsigned b,u
     memcpy(key.inverse,view+0x100,64);
     memcpy(key.clipRect,viewport+0x74,20);
     memcpy(key.direction,obj+0x19c,12);
+    memcpy(key.source,view+0x270,sizeof(key.source));
+    memcpy(key.attachments,viewport,sizeof(key.attachments));
     auto outputs=[&](){
         memcpy(key.settings,obj+0x44,28);
+        memcpy(key.output,camera+0x270,sizeof(key.output));
+        memcpy(key.basis,camera,sizeof(key.basis));
+        auto port=reinterpret_cast<Byte*>(word(camera+0x2a4));
+        if(port)memcpy(key.targets,port,sizeof(key.targets));
+        else memset(key.targets,0,sizeof(key.targets));
         memcpy(key.matrix,shadowMatrix,64);
         memcpy(key.projection,camera+0xc0,64);
         memcpy(key.published,obj+0x80,20);
@@ -67,7 +80,10 @@ static void __fastcall shadow(Byte* obj,void*,Byte* view,unsigned a,unsigned b,u
         publish(0x223,obj+0x80,1);
         return;
     }
-    const bool first=saved.renderer!=unsigned(obj) || saved.epoch!=key.epoch;
+    // Re-phase all four sections after motion or an auxiliary target
+    // change. A changed key always refreshes immediately, including slow
+    // pans and a one-bit change of sun direction. Auxiliary cadence is 1.
+    const bool restart=memcmp(&key,&saved,sizeof(key))!=0;
     left=0;
     shadowStock(obj,view,a,b,c,d);
     if(unsigned(camera)!=word(obj+0x4c))return;
@@ -78,7 +94,7 @@ static void __fastcall shadow(Byte* obj,void*,Byte* view,unsigned a,unsigned b,u
     outputs();
     saved=key;
     const unsigned period=sdk_shadow_period((std::max)(width,height));
-    const unsigned offset=first?(unsigned(group-owners)+d)%4:0;
+    const unsigned offset=restart?(unsigned(group-owners)+d)%4:0;
     left=period>offset?period-offset-1:0;
 }
 

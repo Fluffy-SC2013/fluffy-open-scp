@@ -310,7 +310,7 @@ static void check(){
     roads[0].links[0]=0;
     assert(adjacent(roads.data(),16,0,out,true)==1);
     puts("PASS SDK15 interrupted capture, 128 stripes and small-city edit");
-    Byte object[512]={},camera[512]={},view[0x2a8]={},matrix[64]={},viewport[0x88]={};
+    Byte object[512]={},camera[0x2b4]={},view[0x2b4]={},matrix[64]={},viewport[0x88]={};
     auto raster=viewport;
     memcpy(view+0x2a4,&raster,4);
     sim16::put(viewport+0x80,1024u);sim16::put(viewport+0x84,1024u);
@@ -330,6 +330,24 @@ static void check(){
     assert(shadows==4 && publications==6);
     staggeredShadows(object,view,camera);
     shadowSections(object,view,viewport,matrix);
+    Byte aux[0x90]={};
+    sim16::put(camera+0x2a4,aux+0);
+    sim16::put(viewport+0x84,1024u);sim16::put(viewport+0x80,1024u);
+    // The first renderer occupies slot zero. Force synchronized camera
+    // changes, then verify that the four sections separate again.
+    for(auto field:{view+48,view+4,view+0x290,object+0x19c,viewport+0x40,viewport+0x5c,
+                    viewport+0x70,aux+0x40,camera+0x290,camera+8}){
+        ++*field;
+        for(unsigned k=0;k<4;k++){
+            const unsigned begin=shadows;
+            sim16::put(object+0x90,float(k));
+            for(unsigned i=0;i<=6-k;i++){
+                shadow(object,nullptr,view,k==0,k==3,0,k);
+                assert(shadows==begin+(i==6-k?2u:1u));
+            }
+        }
+    }
+    puts("PASS shadow pan, rotation, zoom, sun and auxiliary targets, immediately dirty then 6/5/4/3 refresh offsets");
     particleDirections();
     multiQuads();
     float coords[]={1,2,3,4,5,6},axis[]={1,0,0,1,0,0},size[]={4,5},threshold[16]={};
