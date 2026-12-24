@@ -1,4 +1,4 @@
-//! Resolve open highway ends on a working copy, shared by preview and packaging.
+//! Resolve open through-route ends on a working copy, shared by preview and packaging.
 use super::map_editor::Draft;
 use std::collections::HashMap;
 
@@ -50,23 +50,33 @@ fn clip(a: Point, b: Point, h: f32, extend_a: bool, extend_b: bool) -> Option<(P
     Some((project(lo, a, lo == 0.), project(hi, b, hi == 1.)))
 }
 
+pub(super) fn through(kind: &str) -> bool {
+    matches!(kind, "highway" | "rail" | "shipping")
+}
+
 pub(super) fn resolve(draft: &mut Draft) -> Result<(), String> {
     let half = (draft.side_meters / 2.) as f32;
-    let roads = |kind: &str| matches!(kind, "highway" | "road");
+    // A railway crossing a highway is not a shared junction.
+    let network = |kind: &str| match kind {
+        "highway" | "road" => 0,
+        "shipping" | "shore" => 1,
+        "rail" => 2,
+        _ => 3,
+    };
     let mut hits = HashMap::new();
     for route in &draft.routes {
-        if roads(&route.kind) && route.vertices.len() >= 2 {
+        if route.vertices.len() >= 2 {
             for &p in &route.vertices {
-                *hits.entry(key(p)).or_insert(0usize) += 1;
+                *hits.entry((network(&route.kind), key(p))).or_insert(0usize) += 1;
             }
         }
     }
     for route in &mut draft.routes {
-        if route.kind != "highway" || route.vertices.len() < 2 {
+        if !through(&route.kind) || route.vertices.len() < 2 {
             continue;
         }
         let points = &route.vertices;
-        let open = |p: Point| hits[&key(p)] == 1 && p[0].abs().max(p[1].abs()) < half;
+        let open = |p: Point| hits[&(network(&route.kind), key(p))] == 1 && p[0].abs().max(p[1].abs()) < half;
         let mut result: Vec<Point> = Vec::with_capacity(points.len());
         for (i, pair) in points.windows(2).enumerate() {
             let (a, b) = (pair[0], pair[1]);
@@ -115,6 +125,23 @@ mod tests {
         d.routes.truncate(1);
         d.routes[0].vertices = points;
         d
+    }
+
+    #[test]
+    fn highway_boundary_separates_rail_water_and_road_networks() {
+        let mut d = highway(vec![[0., 0., 7.], [5000., 0., 7.]]);
+        for kind in ["rail", "shipping", "shore"] {
+            let mut route = d.routes[0].clone();
+            route.kind = kind.into();
+            if kind == "shore" {
+                route.vertices = vec![[0., 0., 7.], [0., 128., 7.]];
+            }
+            d.routes.push(route);
+        }
+        resolve(&mut d).unwrap();
+        assert_eq!(d.routes[1].vertices, [[-4096., 0., 7.], [4096., 0., 7.]]);
+        assert_eq!(d.routes[2].vertices, [[0., 0., 7.], [4096., 0., 7.]]);
+        assert_eq!(d.routes[3].vertices[1], [0., 128., 7.]);
     }
 
     #[test]

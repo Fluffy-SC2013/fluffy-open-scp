@@ -1086,6 +1086,8 @@ mod tests {
             .find(|route| route["id"] == "shipping")
             .unwrap();
         assert_eq!(shipping["controls"].as_array().unwrap().len(), 3);
+        assert_eq!(shipping["vertices"][0][0], json!(-4096.0));
+        assert_eq!(shipping["vertices"].as_array().unwrap().last().unwrap()[0], json!(4096.0));
         assert!(shipping["vertices"].as_array().unwrap().len() > 3);
         std::fs::remove_dir_all(root).unwrap();
     }

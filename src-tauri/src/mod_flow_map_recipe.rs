@@ -166,7 +166,7 @@ pub(super) fn snap_route_ends(draft: &mut super::map_editor::Draft) -> Result<()
     if expanded { super::map_boundary::resolve(draft)?; }
     let half = (draft.side_meters / 2.) as f32;
     for route in &mut draft.routes {
-        if expanded && route.kind == "highway" { continue; }
+        if expanded && super::map_boundary::through(&route.kind) { continue; }
         let points = &mut route.vertices;
         if points.len() < 2 {
             continue;
@@ -448,7 +448,7 @@ mod tests {
     fn border_endpoints_are_clamped_before_route_compilation() {
         let mut draft = super::super::map_editor::defaults(523);
         draft.routes.truncate(1);
-        draft.routes[0].kind = "rail".into();
+        draft.routes[0].kind = "road".into();
         for (input, expected) in [
             ([4096.01, -1023.93], [4096., -1023.]),
             ([-1e20, 55.8], [-4096., 55.]),

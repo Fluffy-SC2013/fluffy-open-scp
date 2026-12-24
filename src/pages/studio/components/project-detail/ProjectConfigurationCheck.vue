@@ -60,10 +60,20 @@ const groups = computed(() => {
     }]);
     const routes = data.document?.routes;
     const shipping = Array.isArray(routes) && routes.some(r => r?.kind === "shipping");
+    const failedId = check?.routeError?.split(": ").slice(1).join(": ");
+    const failedKind = failedId && Array.isArray(routes) && routes.find(r => r?.id === failedId)?.kind;
+    const otherRoute = failedKind === "shipping" || failedKind === "rail";
+    const highwayError = !otherRoute && check?.routeError;
+    const highway = otherRoute && Array.isArray(routes)
+      ? routes.some(r => r?.kind === "highway" && r.vertices?.length >= 2)
+      : saved("mapRoads");
     group([edit, t("mapEditor.components"), t("mapEditor.routeKinds.highway")].join(" → "), [{
       label: t("studioWorkflow.check.highway"),
-      state: check?.routeError ? "invalid" : saved("mapRoads") && !check ? "unknown" : state(saved("mapRoads")),
-      detail: check?.routeError ? buildError(check.routeError) : undefined,
+      state: highwayError ? "invalid" : highway && !check ? "unknown" : state(highway),
+      detail: highwayError ? buildError(highwayError) : undefined,
+    }]);
+    if (otherRoute && check?.routeError) group([edit, t("mapEditor.tree")].join(" → "), [{
+      label: t("mapEditor.routeKinds." + failedKind), state: "invalid", detail: buildError(check.routeError),
     }]);
     if (shipping) group([edit, t("mapEditor.size")].join(" → "), [{
       label: t("mapEditor.autoShore"), optional: true,
