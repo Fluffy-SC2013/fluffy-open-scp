@@ -18,6 +18,7 @@ import FStartupLoading from "@/components/ui/FStartupLoading.vue";
 import MonacoEditor from "@/components/ui/MonacoEditor.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
 import AssetSourceTree from "../asset/AssetSourceTree.vue";
+import { mapBuildIssues, mapIssueLocation } from "./mapBuildLimits";
 import MapEditorSidebar from "./MapEditorSidebar.vue";
 import MapEditorInspector from "./MapEditorInspector.vue";
 import MapHighwayExits from "./MapHighwayExits.vue";
@@ -151,6 +152,13 @@ const resourcePreviewOptions = computed(() => {
       label: t(`mapEditor.brush.${kind}`),
     })),
   ];
+});
+const buildIssues = computed(() => {
+  const doc = draft.value;
+  if (!doc) return [];
+  return mapBuildIssues(doc).map(key =>
+    [mapIssueLocation(doc, key), t(key)].filter(Boolean).join(" · "),
+  );
 });
 const displayError = computed(() =>
   te(error.value) ? t(error.value) : error.value,
@@ -492,6 +500,9 @@ useEventListener(window, "beforeunload", (event) => {
     </div>
     <div v-if="appearance.error.value" role="status" class="map-error">
       {{ t(appearance.error.value) }}
+    </div>
+    <div v-if="buildIssues.length" role="status" class="map-preparation">
+      {{ t("buildStages.mapPreparation", { issues: buildIssues.join(" ") }) }}
     </div>
     <SceneWorkbenchLayout
       :key="file === 'package.json' ? 'config' : 'scene'"
@@ -837,6 +848,12 @@ useEventListener(window, "beforeunload", (event) => {
 .preview-tools-action:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+.map-preparation {
+  padding: var(--space-xs) var(--space-lg);
+  font-size: var(--text-caption);
+  line-height: 1.6;
+  background: var(--surface-hover);
 }
 .map-error {
   font-size: var(--text-caption);

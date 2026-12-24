@@ -195,7 +195,7 @@ async function buildM1InBackground(): Promise<boolean> {
       projectRoot: root,
       projectLabel: props.project.name,
     });
-    toast.error(t("studio.assetWorkbench.buildEnqueueFailed", { error: buildError(message) }));
+    toast.error(t("studio.assetWorkbench.buildEnqueueFailed", { error: buildError(message, isMapEditorProject.value ? "map::saved_project" : undefined) }));
     return false;
   } finally {
     buildBusy.value = false;

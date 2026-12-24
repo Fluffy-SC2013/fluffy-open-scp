@@ -35,7 +35,11 @@ const props = defineProps<{
 }>();
 
 const { t, locale } = useI18n();
-const { buildError } = useBuildFeedback();
+const { buildError: formatBuildError } = useBuildFeedback();
+function buildError(message: string, phase?: string) {
+  const mapPreflight = props.kind === "map" && (!phase || phase === "project-preflight");
+  return formatBuildError(message, mapPreflight ? "map::saved_project" : phase);
+}
 defineEmits<{locate: [issue: SceneIssue]}>();
 const issues = ref<SceneIssue[]>([]);
 let scan = 0;

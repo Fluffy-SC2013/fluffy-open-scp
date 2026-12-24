@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { mapSizeIssue } from "./mapBuildLimits";
+import { mapBuildIssues, mapIssueLocation, mapSizeIssue } from "./mapBuildLimits";
 import type { MapDraft } from "./mapProject";
 
 it("validates power-of-two regional dimensions, retail multi-city 2048 m boxes, and 8K single-city mode", () => {
@@ -54,4 +54,25 @@ it("validates power-of-two regional dimensions, retail multi-city 2048 m boxes, 
       ],
     } as MapDraft),
   ).toBe("mapEditor.cityOverlap");
+});
+
+it("updates missing build requirements as the draft changes", () => {
+  const draft = {
+    generation: { mode: "empty" }, sideMeters: 8192, cities: [], routes: [],
+  } as unknown as MapDraft;
+  expect(mapBuildIssues(draft)).toEqual([
+    "mapEditor.terrainRequired", "mapEditor.cityRequired", "mapEditor.highwayRequired",
+  ]);
+  draft.generation.mode = "noise";
+  draft.cities.push({ size: 4096 } as MapDraft["cities"][number]);
+  draft.routes.push({ id: "h", kind: "highway", vertices: [[0, 0, 0]] });
+  expect(mapBuildIssues(draft)).toEqual(["mapEditor.unsupportedCitySize", "mapEditor.highwayRequired"]);
+  draft.cities[0]!.nameEn = "Hill";
+  expect(mapIssueLocation(draft, "mapEditor.unsupportedCitySize")).toBe("Hill (4096 × 4096 m)");
+  draft.cities[0]!.size = 8192;
+  draft.routes[0]!.vertices.push([50, 0, 0]);
+  expect(mapBuildIssues(draft)).toEqual([]);
+  draft.cities[0]!.size = 2048;
+  draft.cities.push({ ...draft.cities[0]!, nameEn: "Bay" });
+  expect(mapIssueLocation(draft, mapBuildIssues(draft)[0]!)).toBe("Hill ↔ Bay");
 });

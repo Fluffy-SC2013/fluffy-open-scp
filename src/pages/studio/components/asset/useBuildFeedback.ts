@@ -9,6 +9,15 @@ import { buildStageLabel } from "@/lib/buildStageLabel";
 export function useBuildFeedback() {
   const { t, te } = useI18n();
   function buildError(message: string, phase?: string): string {
+    const phaseId = phase ?? message.match(/^\[([\w:-]+)\]/)?.[1];
+    const detail = message.replace(/^\[map::saved_project\]\s*/, "").trim();
+    if ((phaseId === "map::saved_project" || /^map_(dependency|registry|recipe):/.test(detail)) && detail.includes("\n")) {
+      return detail.split(/\r?\n/).filter(Boolean).map(line => buildError(line, phaseId)).join(" ");
+    }
+    const path = detail.match(/Missing map (?:source|build dependency) (.+)/)?.[1];
+    if (path) return t("buildStages.missingSource", { path });
+    const id = detail.match(/map\.routes\.zeroLength: (.+)/)?.[1];
+    if (id) return t("buildStages.routeDetail", { id });
     const readback = mapReadback(message, t);
     if (readback) return readback;
     const building = buildingFailure(message, t);
@@ -85,7 +94,9 @@ export function useBuildFeedback() {
       const guide = assetGuidance(code);
       if (guide) return t("buildStages." + guide);
     }
-    const phaseId = phase ?? message.match(/^\[([\w:-]+)\]/)?.[1];
+    if (phaseId === "map::saved_project") {
+      return detail ? t("buildStages.mapFailure", { reason: detail }) : t("buildStages.mapNoReason");
+    }
     if (!phaseId) return t("buildStages.failed");
     return t("buildStages.stageFailed", {
       stage: buildStageLabel(phaseId, t),

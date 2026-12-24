@@ -226,3 +226,30 @@ it("explains a missing performance position in the job and preserves the raw dia
     expect(view.get(".stage-error").text()).toContain("Willis Tower");
   } finally {view.unmount()}
 });
+
+it("keeps map causes visible across language changes, including unknown writer errors", async () => {
+  i18n.global.locale.value = "zh-CN";
+  const view = mount(defineComponent({
+    setup() {
+      const { buildError } = useBuildFeedback();
+      return () => h("div", [
+        h("p", buildError("[map::saved_project] Missing open highway approach")),
+        h("p", buildError("Ambiguous highway exit", "map::saved_project")),
+        h("p", buildError("map_dependency: Missing map source D:/My Game/terrain.package\nmap.routes.zeroLength: h-12", "map::saved_project")),
+        h("p", buildError("[map::saved_project] Unexpected record 417")),
+      ]);
+    },
+  }), { global: { plugins: [i18n] } });
+  expect(view.text()).toContain("80 米内没有");
+  expect(view.text()).toContain("多个可用端点");
+  expect(view.text()).toContain("D:/My Game/terrain.package");
+  expect(view.text()).toContain("h-12");
+  expect(view.text()).toContain("构建器返回「Unexpected record 417」");
+  i18n.global.locale.value = "en-US";
+  await nextTick();
+  expect(view.text()).toContain("within 80 m");
+  expect(view.text()).toContain("Multiple highway ends");
+  expect(view.text()).toContain("Unexpected record 417");
+  expect(view.text()).not.toMatch(/[一-龥]|map::saved_project|buildStages\./);
+  view.unmount();
+});

@@ -11,7 +11,6 @@ import type { GenerationPreviews } from "./mapGeneration";
 import MapProjectOverview from "./MapProjectOverview.vue";
 import MapImagesPanel from "./MapImagesPanel.vue";
 import MapProjectFields from "./MapProjectFields.vue";
-import { mapSizeIssue } from "./mapBuildLimits";
 import {
   configTabs,
   type ConfigTab,
@@ -96,9 +95,6 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
         role="tabpanel"
         :aria-label="t(configTabs.find((item) => item.id === tab)!.labelKey)"
       >
-        <p v-if="mapSizeIssue(draft)" role="alert" class="mapui-hint">
-          {{ t(mapSizeIssue(draft)!) }}
-        </p>
         <div v-if="tab !== 'advanced'" class="config-context">
           <strong>{{
             t(configTabs.find((item) => item.id === tab)!.labelKey)
