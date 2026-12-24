@@ -1,5 +1,6 @@
 //! Deterministic coastal-region authoring, independent of the desktop and saves.
 mod bootstrap;
+pub mod city_zoom;
 mod preview;
 mod retail;
 mod water_bounds;

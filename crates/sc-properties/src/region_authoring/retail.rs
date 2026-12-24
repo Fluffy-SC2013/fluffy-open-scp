@@ -552,6 +552,9 @@ fn ui_entries(
     locale.push_str("}\r\n");
     entries.push(OverlayEntry::new(table, locale.into_bytes()));
 
+    entries.push(super::city_zoom::render(
+        TEMPLATE, &SITE.to_string(), &generated.heights, f64::from(SEA), 32., false,
+    )?);
     let preview = super::preview::isometric_png(generated)?;
     let landscape = super::preview::landscape_png(generated)?;
     for (name, png) in [
@@ -641,6 +644,7 @@ pub fn verify_coastal_region(
     spec: CoastalRegionSpec,
 ) -> Result<RegionBuildReport, String> {
     let generated = generate_coastal_region(spec);
+    super::city_zoom::verify(package, TEMPLATE, &SITE.to_string())?;
     let templates = region_3d::parse_region_templates(package);
     let template = templates
         .iter()
