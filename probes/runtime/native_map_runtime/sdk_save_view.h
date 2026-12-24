@@ -1,45 +1,110 @@
 #pragma once
-// Included in files. Map only the compressed source for the lifetime
-// of an exclusive reader. EA remains the owner of inflate, CRC, game
-// version checks and creation of the interactive city.
+// Keep only compressed EA input, never decoded game objects, handles or
+// graphics resources. Two slots including borrowers, 16 MiB total. Compare
+// all bytes on reopen even when a replacement preserves the file timestamp.
+extern "C" bool sdk_snapshot_supported(const Byte*,unsigned);
 struct SaveView {
     static constexpr unsigned maxBytes=8u<<20;
+    struct Snapshot {Byte* bytes;unsigned size,users;};
+    static inline Snapshot slots[2]={};
+    static inline SRWLOCK guard=SRWLOCK_INIT;
+    static inline unsigned victim=0;
     static inline volatile LONG readers=0;
+    Snapshot* owner=nullptr;
     const Byte* data=nullptr;
     unsigned length=0,at=0;
-    static bool supported(unsigned size,unsigned available){
-        return size>=262144 && size<=maxBytes && available>=256;
+    static bool supported(unsigned size,unsigned available,unsigned ram=1024){
+        return size>=262144 && size<=maxBytes && available>=256 && ram>=512;
     }
-    static bool validHeader(const Byte* p){
+    static void discard(Snapshot& entry){
+        if(entry.bytes)VirtualFree(entry.bytes,0,MEM_RELEASE);
+        entry={};
+    }
+    static void trim(){
+        AcquireSRWLockExclusive(&guard);
+        for(auto& item:slots)if(!item.users)discard(item);
+        ReleaseSRWLockExclusive(&guard);
+    }
+    static bool validHeader(const Byte* p){return word(p)==0x00088b1f;}
+    static bool transfer(const Byte* src,Byte* dst,unsigned size,bool compare){
         __try{
-            // The two EA samples use gzip deflate, no optional fields.
-            return word(p)==0x00088b1f;
+            for(unsigned offset=0;offset<size;){
+                unsigned n=(std::min)(size-offset,262144u);
+                if(compare){
+                    if(memcmp(src+offset,dst+offset,n))return false;
+                }else memcpy(dst+offset,src+offset,n);
+                offset+=n;
+            }
+            return true;
         }__except(GetExceptionCode()==EXCEPTION_IN_PAGE_ERROR ?
                    EXCEPTION_EXECUTE_HANDLER:EXCEPTION_CONTINUE_SEARCH){return false;}
     }
     void release(){
-        if(!data)return;
-        UnmapViewOfFile(data);
-        data=nullptr;length=at=0;
+        if(!owner)return;
+        AcquireSRWLockExclusive(&guard);
+        --owner->users;
+        owner=nullptr;data=nullptr;length=at=0;
         InterlockedDecrement(&readers);
+        ReleaseSRWLockExclusive(&guard);
     }
-    bool attach(HANDLE source,unsigned size,unsigned available){
-        if(data || !supported(size,available))return false;
+    bool acquire(const Byte* source,unsigned size){
+        // No file reads, allocations or validation while holding guard.
         if(InterlockedIncrement(&readers)>2){
             InterlockedDecrement(&readers);return false;
         }
-        LARGE_INTEGER zero={},pos={};
-        if(SetFilePointerEx(source,zero,&pos,FILE_CURRENT) && !pos.QuadPart){
-            HANDLE mapping=CreateFileMappingW(source,nullptr,PAGE_READONLY,0,0,nullptr);
-            if(mapping){
-                data=static_cast<const Byte*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,size));
-                CloseHandle(mapping);
+        for(auto& item:slots){
+            AcquireSRWLockExclusive(&guard);
+            bool candidate=item.size==size;
+            if(candidate)++item.users;
+            ReleaseSRWLockExclusive(&guard);
+            if(!candidate)continue;
+            if(transfer(source,item.bytes,size,true)){
+                owner=&item;data=item.bytes;length=size;return true;
             }
+            AcquireSRWLockExclusive(&guard);
+            --item.users;
+            ReleaseSRWLockExclusive(&guard);
         }
-        if(!data){InterlockedDecrement(&readers);return false;}
-        if(!validHeader(data)){release();return false;}
-        length=size;at=0;
-        return true;
+        AcquireSRWLockExclusive(&guard);
+        unsigned index=slots[victim].users?1-victim:victim;
+        auto& item=slots[index];
+        if(item.users){
+            ReleaseSRWLockExclusive(&guard);
+            InterlockedDecrement(&readers);return false;
+        }
+        discard(item);
+        item.users=1;victim=1-index;
+        ReleaseSRWLockExclusive(&guard);
+        auto bytes=static_cast<Byte*>(VirtualAlloc(nullptr,size,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+        bool ok=bytes && transfer(source,bytes,size,false) && validHeader(bytes) &&
+                sdk_snapshot_supported(bytes,size);
+        AcquireSRWLockExclusive(&guard);
+        if(ok){
+            item.bytes=bytes;item.size=size;
+            owner=&item;data=bytes;length=size;
+        }else{
+            if(bytes)VirtualFree(bytes,0,MEM_RELEASE);
+            item.users=0;InterlockedDecrement(&readers);
+        }
+        ReleaseSRWLockExclusive(&guard);
+        return ok;
+    }
+    bool attach(HANDLE source,unsigned size,unsigned available,unsigned ram=1024){
+        if(data)return false;
+        if(!supported(size,available,ram)){
+            if(available<256 || ram<512)trim();
+            return false;
+        }
+        LARGE_INTEGER zero={},pos={};
+        if(!SetFilePointerEx(source,zero,&pos,FILE_CURRENT) || pos.QuadPart)return false;
+        HANDLE mapping=CreateFileMappingW(source,nullptr,PAGE_READONLY,0,0,nullptr);
+        if(!mapping)return false;
+        auto view=static_cast<const Byte*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,size));
+        CloseHandle(mapping);
+        if(!view)return false;
+        bool ok=acquire(view,size);
+        UnmapViewOfFile(view);
+        return ok;
     }
     bool move(int offset,unsigned origin){
         if(origin>2)return false;
@@ -49,12 +114,6 @@ struct SaveView {
         return true;
     }
     bool copy(Byte* dst,unsigned n){
-        // The caller retries with native ReadFile at the previous offset
-        // on storage faults. Do not swallow unrelated access violations.
-        __try{memcpy(dst,data+at,n);}
-        __except(GetExceptionCode()==EXCEPTION_IN_PAGE_ERROR ?
-                 EXCEPTION_EXECUTE_HANDLER:EXCEPTION_CONTINUE_SEARCH){return false;}
-        at+=n;
-        return true;
+        memcpy(dst,data+at,n);at+=n;return true;
     }
 };

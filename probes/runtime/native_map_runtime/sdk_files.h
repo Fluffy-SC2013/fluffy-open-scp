@@ -167,7 +167,8 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
     if(save && slotForFile){
         MEMORYSTATUSEX info={};info.dwLength=sizeof(info);
         if(GlobalMemoryStatusEx(&info))
-            slotForFile->archive.attach(h,size.LowPart,unsigned(info.ullAvailVirtual>>20));
+            slotForFile->archive.attach(h,size.LowPart,unsigned(info.ullAvailVirtual>>20),
+                                        unsigned(info.ullAvailPhys>>20));
     }
     return true;
 }

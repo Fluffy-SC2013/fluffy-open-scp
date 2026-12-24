@@ -37,17 +37,25 @@ static void check(const wchar_t* a,const wchar_t* b){
     bad[3]=0;bad[2]=1;
     assert(!SaveView::validHeader(bad));
     Byte f[0x22c]={};
+    assert(!SaveView::supported(262144,512,511));
+    auto started=std::chrono::steady_clock::now();
+    unsigned pass=0;
     for(auto path:{a,b,a}){
+        started=std::chrono::steady_clock::now();
         sim16::put(f+4,UINT_MAX);sim16::put(f+0x214,1u);
         assert(!wcscpy_s(reinterpret_cast<wchar_t*>(f+8),260,path));
         assert(files::begin(f,nullptr,1,0,1,0));
         auto entry=files::find(f);
         assert(entry && entry->archive.data && SaveView::readers==1);
+        auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count();
+        printf("PASS verified compressed source %u open %lldus (not interactive time)\n",pass,us);
+        if(pass==2)assert(entry->archive.owner==SaveView::slots && SaveView::victim==0);
+        ++pass;
         auto h=Reader::handle(f);
         unsigned length=GetFileSize(h,nullptr);
         assert(length==entry->archive.length);
         SaveView other,overflow;
-        assert(!other.attach(h,length,128) && other.attach(h,length,512));
+        assert(other.attach(h,length,512) && other.data==entry->archive.data);
         assert(!overflow.attach(h,length,512) && SaveView::readers==2);
         other.release();
         std::ifstream in(path,std::ios::binary);
@@ -89,6 +97,24 @@ static void check(const wchar_t* a,const wchar_t* b){
         assert(files::begin(f,nullptr,1,0,1,0) && SaveView::readers==1);
         assert(files::end(f,nullptr) && !SaveView::readers);
     }
+    SaveView corrupt;
+    auto& cached=SaveView::slots[0];
+    Bytes changed(cached.bytes,cached.bytes+cached.size);
+    changed[changed.size()-8]^=1;
+    assert(!corrupt.acquire(changed.data(),unsigned(changed.size())) && !SaveView::readers);
+    changed[changed.size()-8]^=1;
+    assert(!corrupt.acquire(changed.data(),unsigned(changed.size()-1)) && !SaveView::readers);
+    changed.push_back(0);
+    assert(!corrupt.acquire(changed.data(),unsigned(changed.size())) && !SaveView::readers);
+    changed.pop_back();
+    assert(corrupt.acquire(changed.data(),unsigned(changed.size())));
+    SaveView low;
+    assert(!low.attach(INVALID_HANDLE_VALUE,262144,128));
+    assert(!memcmp(corrupt.data,changed.data(),changed.size()));
+    corrupt.release();
+    assert(!low.attach(INVALID_HANDLE_VALUE,262144,512,511));
+    for(auto& item:SaveView::slots)assert(!item.users && !item.bytes);
+    puts("PASS verified EcoGame cold/warm, concurrent share, CRC, truncation, trailing byte and pressure trim");
     puts("PASS A-B-A read-only save views, complete bytes, 1536 random ranges, EOF, pressure, close and native fallback");
 }
 }
