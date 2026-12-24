@@ -4,6 +4,7 @@ import { useEventListener } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { open } from "@tauri-apps/plugin-dialog";
 import { tauriApi } from "@/api";
+import { useBuildFeedback } from "../asset/useBuildFeedback";
 import { useToast } from "@/composables/useToast";
 import { command } from "@/api/tauri";
 import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
@@ -43,6 +44,7 @@ const props = defineProps<{
 const emit = defineEmits<{ saved: []; ready: [] }>();
 const { t, te } = useI18n();
 const toast = useToast();
+const { buildError } = useBuildFeedback();
 const packages = useEditorPackages("terrain");
 provide(EDITOR_PACKAGES, packages);
 const editor = useMapProject(toRef(props, "project"));
@@ -172,7 +174,7 @@ const buildIssues = computed(() => {
   return issues;
 });
 const displayError = computed(() =>
-  te(error.value) ? t(error.value) : error.value,
+  error.value.startsWith("map.routes.") ? buildError(error.value) : te(error.value) ? t(error.value) : error.value,
 );
 let fileRequest = 0;
 let ready = false;

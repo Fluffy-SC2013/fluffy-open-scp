@@ -27,6 +27,8 @@ export function useBuildFeedback() {
     if (language) return t("buildStages.mapLanguage", { language });
     const path = detail.match(/Missing map (?:source|build dependency) (.+)/)?.[1];
     if (path) return t("buildStages.missingSource", { path });
+    const boundary = detail.match(/map\.routes\.(outside|reentry): (.+)/);
+    if (boundary) return t("buildStages." + boundary[1], { id: boundary[2] });
     const id = detail.match(/map\.routes\.zeroLength: (.+)/)?.[1];
     if (id) return t("buildStages.routeDetail", { id });
     const readback = mapReadback(message, t);

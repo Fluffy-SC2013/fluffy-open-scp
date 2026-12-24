@@ -168,6 +168,7 @@ export const mapEditorZh = {
   convertRoad: "清除自动桥隧，改为手动贴地",
   routeHeightHint: "高程、桥隧与贴地由构建器按地形自动求解；这里只规划走向。",
   snapToGroundHint: "随地形调整路线高度。关闭后使用控制点 Z 坐标。",
+  highwayBoundary: "预览和构建会沿首尾路段方向，将未连接的高速端点延伸或裁切至地图边界。原始控制点保持不变。",
   routeHint: "选中路线后点击地形追加控制点，也可以在下方输入坐标。",
   finishRoute: "完成路径",
   removeRoute: "删除道路",
@@ -420,6 +421,7 @@ export const mapEditorEn = {
   convertRoad: "Clear automatic spans and start at ground level",
   routeHeightHint: "Heights, bridges and tunnels are solved from the terrain by the builder; plan the alignment here.",
   snapToGroundHint: "Follow terrain height. Turn off to use control point Z coordinates.",
+  highwayBoundary: "Preview and build extend or clip open highway ends to the map boundary along the first and last segments. Your control points stay unchanged.",
   routeHint:
     "Select a route and click the terrain to append points, or edit coordinates below.",
   finishRoute: "Finish path",

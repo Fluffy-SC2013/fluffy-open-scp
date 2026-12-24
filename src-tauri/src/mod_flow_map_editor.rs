@@ -570,9 +570,11 @@ pub(super) fn png(image: image::RgbaImage) -> Result<String, String> {
 }
 pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     let d: Draft = serde_json::from_value(payload["draft"].clone()).map_err(|e| e.to_string())?;
-    let d = super::map_shore::migrate(d);
+    let mut d = super::map_shore::migrate(d);
     validate(&d)?;
     if d.generation.mode == "empty" { return Ok(json!({"empty":true})); }
+    let controls_before_snap = d.routes.clone();
+    if is_expanded_8k(&d) { super::map_boundary::resolve(&mut d)?; }
     let side = 512usize;
     // Terrain is absolute world height; only Terrain.sea_level and waterZ follow the draft.
     let center = d.generation.base;
@@ -737,8 +739,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
                 // Compiled routes may be resampled (smooth lanes, graded roads). Keep the
                 // authored control points so the editor draws the polyline between the
                 // points the map author placed, not one marker per generated sample.
-                let controls = d
-                    .routes
+                let controls = controls_before_snap
                     .iter()
                     .find(|r| r.id == c.route.id)
                     .filter(|r| r.vertices != c.route.vertices)
@@ -780,12 +781,11 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         let spans_json: Vec<Value> = d
             .routes
             .iter()
-            .map(|r| {
-                json!({
-                    "id": r.id,
-                    "kind": r.kind,
-                    "vertices": r.vertices,
-                })
+            .zip(&controls_before_snap)
+            .map(|(r, original)| {
+                let mut row = json!({"id":r.id,"kind":r.kind,"vertices":r.vertices});
+                if r.vertices != original.vertices { row["controls"] = json!(original.vertices); }
+                row
             })
             .collect();
         (d.routes.clone(), spans_json)
@@ -1048,6 +1048,21 @@ mod tests {
         assert!(validate(&draft).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn highway_boundary_preview_matches_build_without_rewriting_controls() {
+        let root = project();
+        let mut draft = defaults(523);
+        draft.routes.truncate(1);
+        draft.routes[0].vertices = vec![[-4.,-2.,-846.], [4.,2.,-846.]];
+        let original = json!(draft.routes[0].vertices);
+        let result = preview(&root,&json!({"draft":draft})).unwrap();
+        super::super::map_recipe::snap_route_ends(&mut draft).unwrap();
+        assert_eq!(result["resolvedRouteSpans"][0]["controls"], original);
+        assert_eq!(result["resolvedRoutes"][0]["vertices"],json!(draft.routes[0].vertices));
+        assert_eq!(draft.routes[0].vertices[0][0], -4096.);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn preview_keeps_authored_control_points_for_resampled_water_routes() {
         let root = project();
