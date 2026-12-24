@@ -177,6 +177,43 @@ export function editorRoadData(
 }
 
 /** Same path-point spheres and cyan polyline as Property Viewer, in map-local axes. */
+export interface RouteSketch extends EditorRoute {
+  manualElevation?: boolean;
+  snapToGround?: boolean;
+}
+
+/** Reuse the same buffers and materials while the author adds or moves points. */
+export function createRouteSketch(height: (x: number, y: number) => number, water: number) {
+  const group = new THREE.Group();
+  group.name = "editor-route-network";
+  const geometry = new THREE.BufferGeometry();
+  const style = { transparent: true, depthTest: false, depthWrite: false, toneMapped: false };
+  const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ ...style, color: 0x43ebff }));
+  const markers = new THREE.Points(geometry, new THREE.PointsMaterial({ ...style, color: 0xffda72, size: 7, sizeAttenuation: false }));
+  line.renderOrder = 21;
+  markers.renderOrder = 22;
+  group.add(line, markers);
+  function update(route?: RouteSketch) {
+    const points = route?.vertices ?? [];
+    let positions = geometry.getAttribute("position");
+    if (!positions || positions.count < points.length) {
+      geometry.dispose();
+      positions = new THREE.Float32BufferAttribute(new Float32Array(Math.max(32, points.length * 2) * 3), 3);
+      geometry.setAttribute("position", positions);
+    }
+    points.forEach(([x, y, z], i) => {
+      const ground = height(x, y);
+      const level = route?.manualElevation && z ? Math.max(ground, water) + z
+        : route?.snapToGround ? ground : z;
+      positions.setXYZ(i, x, level + 2, y);
+    });
+    positions.needsUpdate = true;
+    geometry.setDrawRange(0, points.length);
+    geometry.boundingSphere = null;
+  }
+  return { group, update };
+}
+
 export function createEditorRoutes(
   data: Region3DData,
   routes: EditorRoute[],
@@ -220,7 +257,11 @@ export function createEditorRoutes(
       continue;
     const routeGroup = new THREE.Group();
     routeGroup.name = `editor-route-${route.id}`;
-    const line = buildPathLine(THREE, points);
+    // Show the snapped alignment while retaining only authored point handles.
+    const path = route.controls?.length && ["shipping", "rail", "highway"].includes(route.kind)
+      ? route.vertices.map(([x, y, z]) => new THREE.Vector3(x, z + 2, y))
+      : points;
+    const line = buildPathLine(THREE, path);
     if (line) routeGroup.add(line);
     for (const [index, point] of (derived ? [] : points).entries()) {
       const marker = buildUnitObject(THREE, {

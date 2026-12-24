@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { createEditorRoutes, editorRoadData } from "./map-editor-routes";
+import { createRouteSketch, createEditorRoutes, editorRoadData } from "./map-editor-routes";
 import { PATH_LINE_COLOR } from "@/render/exec/three/overlays";
 import type { Region3DData } from "@/lib/region-map";
 
@@ -10,6 +10,20 @@ const data = {
   originWorld: [-4096, -4096],
 } as Region3DData;
 describe("authored map routes", () => {
+  it("keeps the sketch buffers while adding points and respects road lifts and water", () => {
+    const sketch = createRouteSketch(() => -30, -10);
+    const line = sketch.group.children[0] as THREE.Line;
+    sketch.update({id:"r", kind:"rail", manualElevation:true, snapToGround:true, vertices:[[0,0,0],[100,0,12]]});
+    const positions = line.geometry.getAttribute("position");
+    expect(positions.getY(0)).toBe(-28);
+    expect(positions.getY(1)).toBe(4);
+    sketch.update({id:"s", kind:"shipping", vertices:[[0,0,-10]]});
+    expect(line.geometry.getAttribute("position")).toBe(positions);
+    expect(positions.getY(0)).toBe(-8);
+    expect(line.geometry.drawRange.count).toBe(1);
+    sketch.update();
+    expect(line.geometry.drawRange.count).toBe(0);
+  });
   it("shows derived nearshore lines without editable control handles", () => {
     const group = createEditorRoutes(data, [{
       id: "auto-shore-0", kind: "shore", controls: [],

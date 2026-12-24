@@ -97,6 +97,15 @@ const route = computed(() =>
   draft.value?.routes.find((item) => `route:${item.id}` === selected.value),
 );
 const pickingExits = shallowRef(false);
+watch([route, pickingExits], ([current, picking]) => {
+  editor.editingRoute.value = picking ? undefined : current?.id;
+});
+const editedRoute = computed(() => {
+  const current = route.value;
+  if (!current) return;
+  const previous = editor.renderedDraft.value?.routes.find(r => r.id === current.id);
+  return JSON.stringify(previous) === JSON.stringify(current) ? undefined : current;
+});
 const lift = shallowRef(0);
 const drawingRoad = computed(() => route.value?.manualElevation && !pickingExits.value && !busy.value);
 watch([selected, () => route.value?.vertices.at(-1)], ([,last]) => {
@@ -343,6 +352,7 @@ function stamp(x: number, y: number) {
     return;
   if (route.value) {
     if (pickingExits.value && route.value.kind === "highway") {
+      if (editedRoute.value) return;
       const highway = route.value;
       const vertices = previewRoutes.value.find(r => r.id === highway.id)?.vertices ?? highway.vertices;
       const fraction = nearestFraction(vertices, x, y);
@@ -621,6 +631,7 @@ useEventListener(window, "beforeunload", (event) => {
             :show-roads="layers.roads"
             :show-vegetation="layers.vegetation"
             :editor-routes="editorRoutes"
+            :route-sketch="editedRoute"
             :active-resource="activeResource"
             :resource-data="preview"
             :terrain-brush="terrainBrush"
@@ -714,11 +725,12 @@ useEventListener(window, "beforeunload", (event) => {
         >
           <template #exits>
             <MapHighwayExits
-              v-if="route?.kind === 'highway' && route.vertices.length >= 2"
+              v-if="route?.kind === 'highway'"
               v-model="draft"
               v-model:picking="pickingExits"
               :route-id="route.id"
-              :disabled="busy || !draft.cities.length"
+              :disabled="busy"
+              :point-count="route.vertices.length"
             />
           </template>
         </MapEditorInspector>

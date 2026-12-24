@@ -7,7 +7,7 @@ import type { MapDraft } from "./mapProject";
 import type { HighwayExit } from "./highwayExits";
 const draft = defineModel<MapDraft>({ required: true });
 const picking = defineModel<boolean>("picking", { required: true });
-const props = defineProps<{ routeId: string; disabled: boolean }>();
+const props = defineProps<{ routeId: string; disabled: boolean; pointCount: number }>();
 const { t } = useI18n();
 const rows = computed(() =>
   (draft.value.highwayExits ?? [])
@@ -38,13 +38,19 @@ const sideOptions = computed(() => [
     <legend>{{ t("mapEditor.exits") }}</legend>
     <button
       type="button"
-      class="mapui-button mapui-span"
+      class="mapui-button mapui-button-primary mapui-span"
+      :disabled="disabled || pointCount < 2 || !draft.cities.length"
       :aria-pressed="picking"
       @click="picking = !picking"
     >
       {{ t(picking ? "mapEditor.finishExits" : "mapEditor.placeExits") }}
     </button>
-    <p v-if="picking" class="mapui-hint mapui-span">
+    <p v-if="disabled" class="mapui-hint mapui-span">{{ t("mapEditor.exitBusy") }}</p>
+    <p v-else-if="!draft.cities.length" class="mapui-hint mapui-span">
+      {{ t(draft.sideMeters === 8192 ? "mapEditor.cityRequired" : "mapEditor.unsupportedRegionSize") }}
+    </p>
+    <p v-else-if="pointCount < 2" class="mapui-hint mapui-span">{{ t("mapEditor.exitNeedsRoad") }}</p>
+    <p v-else-if="picking" class="mapui-hint mapui-span">
       {{ t("mapEditor.exitHint") }}
     </p>
     <fieldset

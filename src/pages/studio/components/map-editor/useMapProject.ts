@@ -42,6 +42,8 @@ export function useMapProject(project: Ref<string>) {
     author: "",
     description: "",
   });
+  const editingRoute = shallowRef<string>();
+  const renderedDraft = shallowRef<MapDraft>();
   const preview = shallowRef<Region3DData | null>(null);
   const busy = shallowRef(false),
     previewBusy = shallowRef(false),
@@ -77,6 +79,7 @@ export function useMapProject(project: Ref<string>) {
     busy.value = true;
     error.value = "";
     preview.value = null;
+    renderedDraft.value = undefined;
     draft.value = undefined;
     state.value = null;
     try {
@@ -124,11 +127,12 @@ export function useMapProject(project: Ref<string>) {
     previewBusy.value = true;
     error.value = "";
     try {
-      const result = await action<Region3DData>("map-editor-preview", {
-        draft: clone(draft.value),
-      });
-      if (token === previewGeneration && current === generation)
+      const input = clone(draft.value);
+      const result = await action<Region3DData>("map-editor-preview", { draft: input });
+      if (token === previewGeneration && current === generation) {
+        renderedDraft.value = input;
         preview.value = result;
+      }
     } catch (cause) {
       if (token === previewGeneration && current === generation) {
         preview.value = null;
@@ -178,9 +182,22 @@ export function useMapProject(project: Ref<string>) {
   }
   watch(project, load, { immediate: true });
   watch(
-    draft,
+    [draft, editingRoute],
     (_, __, onCleanup) => {
       ++previewGeneration;
+      previewBusy.value = false;
+      const previous = renderedDraft.value;
+      const next = draft.value;
+      if (!next) return;
+      // Keep the last terrain while sketching. Terrain and exit changes still
+      // require a full preview, as does leaving the route tool with edits.
+      if (previous && preview.value) {
+        const input = editingRoute.value
+          ? { ...next, routes: previous.routes }
+          : next;
+        if (JSON.stringify(input) === JSON.stringify(previous)) return;
+      }
+      previewBusy.value = true;
       const timer = setTimeout(() => void render(), 180);
       onCleanup(() => clearTimeout(timer));
     },
@@ -196,6 +213,8 @@ export function useMapProject(project: Ref<string>) {
     recipe,
     metadata,
     preview,
+    editingRoute,
+    renderedDraft,
     busy,
     previewBusy,
     error,

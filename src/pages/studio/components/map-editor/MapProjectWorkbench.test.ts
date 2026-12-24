@@ -90,6 +90,7 @@ const viewer = defineComponent({
   props: {
     data: Object,
     editorRoutes: Array,
+    routeSketch: Object,
     selectedPlotUid: String,
     terrainEditing: Boolean,
     terrainBrush: Object,
@@ -252,6 +253,57 @@ describe("map project workbench", () => {
         vertices:[[0,-200,0],[0,-40,6],[0,40,6],[0,200,0]]});
     } finally { wrapper.unmount(); }
   });
+  it.each(["主航道", "铁路", "高速公路"])("sketches %s locally until Finish path", async (kind) => {
+    const wrapper = start();
+    const previews = () => vi.mocked(invoke).mock.calls.filter(([,args]) =>
+      (args as {request?: {action: string}})?.request?.action === "map-editor-preview").length;
+    try {
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      const initialCount = previews();
+      const viewer = wrapper.getComponent({ name: "MapViewer3D" });
+      await button(wrapper, "组件库").trigger("click");
+      await button(wrapper, kind).trigger("click");
+      for (const x of [10, 100, 200]) {
+        viewer.vm.$emit("terrainPoint", x, 200);
+        await nextTick();
+        if (kind === "高速公路")
+          expect(button(wrapper, "沿线放置出口").element.matches(":disabled")).toBe(x === 10);
+      }
+      expect(viewer.props("routeSketch").vertices).toHaveLength(3);
+      await new Promise(resolve => setTimeout(resolve, 260));
+      expect(previews()).toBe(initialCount);
+      await button(wrapper, "完成路径").trigger("click");
+      await vi.waitFor(() => expect(previews()).toBe(initialCount + 1));
+      expect(viewer.props("routeSketch")).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+      useToast().clear();
+    }
+  });
+
+  it("explains the missing CityBox and enables exits once it is restored", async () => {
+    const wrapper = start();
+    try {
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      const sidebar = wrapper.getComponent({ name: "MapEditorSidebar" });
+      sidebar.vm.$emit("update:modelValue", { ...sidebar.props("modelValue"), cities: [] });
+      sidebar.vm.$emit("update:selected", "route:route-0");
+      await nextTick();
+      expect(button(wrapper, "沿线放置出口").element.matches(":disabled")).toBe(true);
+      expect(wrapper.getComponent({ name: "MapHighwayExits" }).text()).toContain("新增 CityBox");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(wrapper.getComponent({ name: "MapHighwayExits" }).text()).toContain("Add CityBox");
+      sidebar.vm.$emit("addCity");
+      await nextTick();
+      sidebar.vm.$emit("update:selected", "route:route-0");
+      await nextTick();
+      expect(button(wrapper, "Place exits along highway").element.matches(":disabled")).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("places two exits on one highway, moves and flips them independently and saves the draft", async () => {
     const wrapper = start();
     try {

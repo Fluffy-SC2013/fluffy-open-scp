@@ -25,7 +25,7 @@ import { nativeTreeAssets } from "./map-native-assets";
 import { createNativeRoads, hasNativeRoadNetwork } from "./map-native-roads";
 import { createMapWater } from "./map-water";
 import { createMapSceneRoot, mapToScene, sceneToMap } from "./map-coordinates";
-import { createEditorRoutes } from "./map-editor-routes";
+import { createEditorRoutes, createRouteSketch, type RouteSketch } from "./map-editor-routes";
 import { routeBoundaryPoint } from "./map-route-boundary";
 import { createWindArrows } from "./wind-arrows";
 
@@ -39,6 +39,7 @@ const props = defineProps<{
     spans?: { entryId: number; vertices: [number, number, number][] }[];
   }[];
   routeEditing?: boolean;
+  routeSketch?: RouteSketch;
   roadTool?: { id: string; last?: [number,number,number]; lift: number; rail: boolean };
   /** 地块框层开关（默认开）。 */
   showPlots?: boolean;
@@ -91,6 +92,7 @@ let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
 let controls: OrbitControls | null = null;
+let updateSketch: ((route?: RouteSketch) => void) | undefined;
 let root: THREE.Group | null = null;
 let plotGroup: THREE.Group | null = null;
 let vegetationGroup: THREE.Group | null = null;
@@ -787,6 +789,11 @@ async function build(data: Region3DData, preserveView = false) {
     const routes = createEditorRoutes(data, props.editorRoutes, roadPixels, terrain.heightWorld);
     routes.visible = props.showRoads !== false;
     root.add(routes);
+    const sketch = createRouteSketch(terrain.heightWorld, data.waterZ);
+    sketch.group.visible = routes.visible;
+    root.add(sketch.group);
+    updateSketch = sketch.update;
+    updateSketch(props.routeSketch);
   }
   const ringPositions = new THREE.BufferAttribute(new Float32Array(96 * 3), 3);
   ringPositions.setUsage(THREE.DynamicDrawUsage);
@@ -1107,7 +1114,13 @@ function onResize() {
   needsRenderFlag = true; // 首帧/尺寸变化后必须有一次重绘，否则黑屏到下次交互
 }
 
+watch(() => props.routeSketch, (route) => {
+  updateSketch?.(route);
+  needsRenderFlag = true;
+}, { deep: true });
+
 function disposeScene() {
+  updateSketch = undefined;
   painted.value = false;
   drawing=false;
   resumeBuild?.();

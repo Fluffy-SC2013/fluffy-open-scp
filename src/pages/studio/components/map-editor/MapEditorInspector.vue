@@ -189,7 +189,7 @@ function removeVertex(index: number) {
         <strong class="mapui-card-title">{{
           t(`mapEditor.routeKinds.${route.kind}`)
         }}</strong>
-        <p v-if="route.kind === 'highway'" class="mapui-hint">{{ t("mapEditor.highwayBoundary") }}</p>
+        <p v-if="['highway', 'shipping', 'rail'].includes(route.kind) && draft.sideMeters === 8192" class="mapui-hint">{{ t("mapEditor.routeBoundary") }}</p>
         <p v-if="route.manualElevation" class="mapui-hint">{{ t("mapEditor.manualRoad") }}</p>
         <template v-else>
           <p class="mapui-hint">{{ t("mapEditor.routeHint") }}</p>
