@@ -1,5 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
 import { buildFailureRecord } from "@/lib/buildFailureRecord";
-import { authoringSchema } from "@/lib/studio/projectAuthoringSteps";
+import { authoringSchema, type AuthoringEvidence, type MapChecks } from "@/lib/studio/projectAuthoringSteps";
 import { tauriApi } from "@/api";
 import { distributionApi } from "@/api/distribution";
 import type { ProjectWorkflowPort } from "@/lib/studio/projectWorkflow";
@@ -9,14 +10,25 @@ export const projectWorkflowAdapter: ProjectWorkflowPort = {
   async readAuthoring(project) {
     const file = await tauriApi.workspace.codeReadText(project, "package.json");
     const manifest = JSON.parse(file.content);
+    const evidence: AuthoringEvidence = { manifest };
+    if (manifest.mod_type === "map") {
+      try {
+        evidence.mapChecks = await invoke<MapChecks>("code_flow", {
+          request: { project, action: "map-editor-check-saved" },
+        });
+      } catch (error) {
+        evidence.mapCheckError = error && typeof error === "object" && "message" in error
+          ? String(error.message) : String(error);
+      }
+    }
     const schema = authoringSchema(manifest);
-    if (!schema) return { manifest };
+    if (!schema) return evidence;
     try {
       const source = await tauriApi.workspace.codeReadText(project, schema);
-      return { manifest, document: JSON.parse(source.content) };
+      return { ...evidence, document: JSON.parse(source.content) };
     } catch (error) {
       // An authoring schema is created on first save. Preserve other failures.
-      if (error && typeof error === "object" && "code" in error && error.code === "not_found") return { manifest };
+      if (error && typeof error === "object" && "code" in error && error.code === "not_found") return evidence;
       throw error;
     }
   },

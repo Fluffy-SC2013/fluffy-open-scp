@@ -14,8 +14,8 @@ export const workflowStepsZh = {
   variantSource: { title: "选择原版资产", hint: "在编辑页选取要制作变体的原版建筑。" },
   variantValues: { title: "编辑变体", hint: "修改支持的属性并保存，保留原版资源来源。" },
   mapTerrain: { title: "配置地形", hint: "导入高度图或生成地形，区域范围使用 8K。" },
-  mapCities: { title: "配置 CityBox", hint: "设置 8K 城市边界与名称，检查位置。" },
-  mapRoads: { title: "配置区域连接", hint: "绘制有效高速公路连接，检查城市出入口。" },
+  mapCities: { title: "配置 CityBox", hint: "单城地块固定占满 8K 区域，可编辑城市名称。" },
+  mapRoads: { title: "配置区域连接", hint: "绘制高速公路，未连接的端点自动延伸或裁切至区域边界。" },
   mapImages: { title: "上传地图图片", hint: "在地图项目配置中按用途上传封面等图片。" },
   mapSource: { title: "选择地图源", hint: "在编辑页选择已有地图及要修改的城市。" },
   mapResources: { title: "编辑资源分布", hint: "选择资源层，绘制分布并保存。" },
@@ -24,7 +24,7 @@ export const workflowStepsZh = {
   roadMenu: { title: "配置道路菜单", hint: "按需调整菜单顺序、图标与成本。" },
   sourceCode: { title: "编辑项目内容", hint: "在编辑页编写或导入此项目的源文件。" },
   projectConfiguration: { title: "检查项目配置", hint: "核对 package.json 与内容引用，保存后继续。" },
-  publication: { title: "配置打包信息", hint: "位于“发布与安装”页；按需填写版本、封面与介绍。默认配置也可打包。" },
+  publication: { title: "配置发布信息", hint: "位于“发布与安装”页；按需填写版本、封面与介绍。构建必填项见配置检测。" },
 };
 export const workflowStepsEn = {
   label: "Project authoring steps", required: "Required", optional: "Optional", saved: "Saved configuration",
@@ -42,8 +42,8 @@ export const workflowStepsEn = {
   variantSource: { title: "Choose a stock asset", hint: "Select the stock building to use for this variant in Edit." },
   variantValues: { title: "Edit the variant", hint: "Save supported property edits while retaining the stock resource source." },
   mapTerrain: { title: "Configure terrain", hint: "Import a heightmap or generate terrain in an 8K region." },
-  mapCities: { title: "Configure CityBox", hint: "Set 8K city boundaries and names, then check their positions." },
-  mapRoads: { title: "Connect the region", hint: "Draw valid highway connections and check city entrances." },
+  mapCities: { title: "Configure CityBox", hint: "The single CityBox fills the 8K region. Edit the city names here." },
+  mapRoads: { title: "Connect the region", hint: "Draw a highway. Open ends extend or clip to the region boundary." },
   mapImages: { title: "Upload map images", hint: "Upload covers and other images by purpose in map project settings." },
   mapSource: { title: "Choose a map source", hint: "Select an existing map and the city to edit." },
   mapResources: { title: "Edit resource distribution", hint: "Choose a resource layer, paint its distribution, then save." },
@@ -52,5 +52,5 @@ export const workflowStepsEn = {
   roadMenu: { title: "Configure the road menu", hint: "Adjust menu order, icons and costs as needed." },
   sourceCode: { title: "Edit project content", hint: "Write or import this project's source files in Edit." },
   projectConfiguration: { title: "Review project settings", hint: "Check package.json and content references, then save." },
-  publication: { title: "Configure archive details", hint: "In Publish & install, optionally set the version, cover and description. Defaults can be packaged too." },
+  publication: { title: "Configure publication", hint: "In Publish & install, optionally set the version, cover and description. See Build configuration for required fields." },
 };

@@ -1,6 +1,14 @@
 import { workflowStepsZh, workflowStepsEn } from "./studio-workflow-steps";
 export const studioWorkflowZh = {
   steps: workflowStepsZh,
+  check: {
+    attention: "待处理项 · {items}", error: "未能检测地图环境，部分项目未验证。{error}",
+    title: "构建配置检测", refresh: "重新检测", running: "正在检测…", unavailable: "未能读取已保存的配置",
+    summary: "必填项已配置 {ready} / {total}", note: "按已保存内容检测。点击路径进入对应页面，修改并保存后可重新检测。实际打包结果以构建记录为准。",
+    ready: "已配置", missing: "缺失", unknown: "未验证", invalid: "异常", unused: "未配置",
+    city: "单城 · 区域与 CityBox 均为 8K", highway: "高速公路 · 至少两个控制点",
+    scripts: "城市模拟脚本", render: "着色器库与渲染脚本",
+  },
   overview: "概览", develop: "编辑", actions: "构建", settings: "发布与安装",
   title: "接下来做什么", refresh: "刷新状态", loading: "正在读取项目状态…",
   savedOnly: "这里显示已保存项目的构建与分发状态；编辑器中尚未保存的修改不包含在内。",
@@ -27,6 +35,14 @@ export const studioWorkflowZh = {
 };
 export const studioWorkflowEn = {
   steps: workflowStepsEn,
+  check: {
+    attention: "Needs attention · {items}", error: "Map environment check failed. Some items remain unverified. {error}",
+    title: "Build configuration", refresh: "Check again", running: "Checking…", unavailable: "Saved settings could not be read",
+    summary: "{ready} / {total} required items configured", note: "Checks saved settings. Select a path to open its page, then save changes and check again. Build history shows actual packaging results.",
+    ready: "Configured", missing: "Missing", unknown: "Not verified", invalid: "Invalid", unused: "Not set",
+    city: "One city · 8K region and CityBox", highway: "Highway · at least two points",
+    scripts: "City simulation scripts", render: "Shader library and RenderScript",
+  },
   overview: "Overview", develop: "Edit", actions: "Build", settings: "Publish & install",
   title: "What to do next", refresh: "Refresh status", loading: "Reading project status…",
   savedOnly: "These build and distribution states describe the saved project. Unsaved editor changes are not included.",

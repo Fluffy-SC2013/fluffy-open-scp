@@ -2,8 +2,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import { i18n } from "@/locales";
 import Overview from "./ProjectWorkflowOverview.vue";
-const mock = vi.hoisted(() => ({ builds: vi.fn(), distribution: vi.fn() }));
-vi.mock("./projectWorkflowAdapter", () => ({ projectWorkflowAdapter: { readBuild: mock.builds, readDistribution: mock.distribution } }));
+const mock = vi.hoisted(() => ({ builds: vi.fn(), distribution: vi.fn(), saved: vi.fn() }));
+vi.mock("./projectWorkflowAdapter", () => ({ projectWorkflowAdapter: { readBuild: mock.builds, readDistribution: mock.distribution, readAuthoring: mock.saved } }));
 const views: ReturnType<typeof mount>[] = [];
 const project = { id: 1, name: "Filter", relPath: "Filter", folderPath: "D:/mods/Filter", folderExists: true, status: "active" as const, createdAt: 0, updatedAt: 0 };
 function setup() {
@@ -51,4 +51,48 @@ it("renders the filter steps with optional publishing, supports keyboard activat
   i18n.global.locale.value = "en-US"; await flushPromises();
   expect(view.text()).toContain("Choose a base filter");
   expect(view.text()).toContain("Optional");
+});
+
+it("rechecks saved map fields, labels, render sources and terrain without building", async () => {
+  mock.builds.mockResolvedValue(null);
+  mock.distribution.mockResolvedValue({ enabled: true, hasArtifact: false });
+  const evidence = {
+    manifest: { mod_type: "map", name: "Bay", version: "1.0", author: " " },
+    document: { generation: { mode: "empty" }, sideMeters: 8192,
+      cities: [{ size: 8192, x: 0, y: 0 }], routes: [{ kind: "highway", vertices: [[0,0,0], [20,10,0]] }] },
+    mapChecks: {
+      labels: { "zh-CN": ["湾", "地图", "东", "城市"], "en-US": ["Bay", "", "East", "City"] },
+      language: "en-US", sources: { app: "app", game: "game", terrain: "terrain", ep1: "ep1", locale: "locale" },
+      scripts: true, render: "Unsupported retail shader library TGI: hash", images: { thumb: true },
+    },
+  };
+  mock.saved.mockResolvedValue(evidence);
+  const view = setup();
+  await flushPromises();
+  const card = () => view.get(".config-check");
+  const missing = () => card().findAll('[data-check="missing"]').map(row => row.text()).join(" ");
+  expect(missing()).toMatch(/作者.*地形.*en-US.*地区说明/);
+  expect(card().text()).toContain("package.json → 基础配置");
+  expect(card().text()).toContain("package.json → 游戏资源准备");
+  expect(card().text()).toContain("不支持此着色器库");
+  expect(card().text()).not.toContain("高速公路连接，保存后重试");
+  expect(view.get('[data-step="mapTerrain"]').text()).not.toContain("已有保存配置");
+  expect(view.get('[data-step="mapImages"]').text()).toContain("已有保存配置");
+  await card().get(".check-group button").trigger("click");
+  expect(view.emitted("navigate")).toEqual([["develop"]]);
+  evidence.manifest.author = "Editor";
+  evidence.document.generation.mode = "noise";
+  evidence.mapChecks.labels["en-US"][1] = "Map";
+  evidence.mapChecks.render = "";
+  await card().get(".check-head button").trigger("click");
+  await flushPromises();
+  expect(mock.saved).toHaveBeenCalledTimes(2);
+  expect(missing()).toBe("");
+  expect(card().find('[data-check="invalid"]').exists()).toBe(false);
+  expect(card().find('[data-check="unused"]').exists()).toBe(true);
+  i18n.global.locale.value = "en-US";
+  await flushPromises();
+  expect(card().text()).toContain("Check again");
+  expect(card().text()).toContain("package.json → General");
+  expect(card().text()).not.toMatch(/[一-龥]|mapEditor\.|studioWorkflow\./);
 });

@@ -108,6 +108,7 @@ pub fn dispatch(
         "road-project-read" => crate::road_asset::read_project(root),
         "road-project-save" => crate::road_asset::save_project(root, &payload),
         "map-editor-open" => map_editor::open(root),
+        "map-editor-check-saved" => map_discovery::check_saved(root),
         "map-editor-discover-sources" => map_discovery::discover(&payload),
         "map-editor-save" => map_editor::save(root,&payload),
         "map-editor-preview" => map_editor::preview(root,&payload),

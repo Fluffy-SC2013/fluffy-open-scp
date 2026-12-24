@@ -1,6 +1,22 @@
 import type { WorkflowTarget } from "./projectWorkflow";
 import { projectCapabilities } from "./projectCapabilities";
-export interface AuthoringEvidence { manifest: Record<string, unknown>; document?: Record<string, unknown> }
+export interface MapChecks {
+  language: string | null;
+  labels: Record<string, string[]> | null;
+  sources: Record<string, string>;
+  scripts: boolean | null;
+  render: string | null;
+  images: Record<string, boolean | null>;
+  terrainAsset: boolean | null;
+  routeError: string | null;
+  draftError: string | null;
+}
+export interface AuthoringEvidence {
+  manifest: Record<string, unknown>;
+  document?: Record<string, unknown>;
+  mapChecks?: MapChecks;
+  mapCheckError?: string;
+}
 export interface AuthoringStep { id: string; optional: boolean; saved: boolean; target: WorkflowTarget }
 const flows: Record<string, string[]> = {
   picture_filter: ["addFilter", "filterBase", "filterParameters"],
@@ -23,6 +39,9 @@ export function projectAuthoringSteps(evidence?: AuthoringEvidence, fallbackKind
   const doc = evidence?.document ?? {};
   const entries = list(doc.entries), assets = list(doc.assets);
   const workbench = record(record(doc.editor).workbench);
+  const city = list(doc.cities)[0];
+  const generation = record(doc.generation);
+  const checks = evidence?.mapChecks;
   const saved: Record<string, boolean> = {
     assetModel: workbench.modelRemoved !== true && Boolean(workbench.assetPath || workbench.nativeLotm || workbench.nativeBlender || workbench.tgi),
     assetAppearance: list(workbench.materialSlots).length > 0,
@@ -39,8 +58,12 @@ export function projectAuthoringSteps(evidence?: AuthoringEvidence, fallbackKind
     numericValues: assets.some(a => Object.keys(record(a.edits)).length > 0),
     cameraSource: Boolean(doc.source), cameraParameters: list(doc.edits).length > 0,
     variantSource: Boolean(record(manifest.vanillaVariant).packagePath && record(manifest.vanillaVariant).lot),
-    mapTerrain: Boolean(doc.generation), mapCities: list(doc.cities).length > 0,
-    mapRoads: list(doc.routes).some(r => r.kind === "highway" && Array.isArray(r.vertices) && r.vertices.length >= 2),
+    mapTerrain: ["noise", "coastal"].includes(String(generation.mode))
+      || (["grayscale", "baked"].includes(String(generation.mode)) && checks?.terrainAsset === true),
+    mapCities: doc.sideMeters === 8192 && list(doc.cities).length === 1
+      && (city.width ?? city.size) === 8192 && (city.height ?? city.size) === 8192 && city.x === 0 && city.y === 0,
+    mapImages: Object.values(checks?.images ?? {}).some(value => value === true),
+    mapRoads: !checks?.routeError && list(doc.routes).some(r => r.kind === "highway" && Array.isArray(r.vertices) && r.vertices.length >= 2),
   };
   const steps: AuthoringStep[] = (flows[kind] ?? ["sourceCode", "projectConfiguration"]).map(raw => {
     const id = raw.replace("?", "");

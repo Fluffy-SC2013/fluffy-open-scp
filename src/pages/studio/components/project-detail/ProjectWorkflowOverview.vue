@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useBuildFeedback } from "../asset/useBuildFeedback";
+import ProjectConfigurationCheck from "./ProjectConfigurationCheck.vue";
 import ProjectWorkflowSteps from "./ProjectWorkflowSteps.vue";
 import { projectAuthoringSteps } from "@/lib/studio/projectAuthoringSteps";
 import { computed, toRef } from "vue";
@@ -38,6 +39,10 @@ const visualState = computed(() => loading.value ? "loading" : issues.value.leng
     <p class="workflow-note">{{ t('studioWorkflow.savedOnly') }}</p>
     <p v-if="loading" role="status">{{ t('studioWorkflow.loading') }}</p>
     <p v-if="!project.folderExists || !project.folderPath" class="workflow-error" role="alert">{{ t('studioWorkflow.unavailable') }}</p>
+    <ProjectConfigurationCheck
+v-if="project.folderExists && project.folderPath"
+      :evidence="authoring" :kind="guidance.kind" :steps="guidance.steps" :loading="loading"
+      @refresh="refresh" @navigate="emit('navigate', $event)" />
     <ol class="workflow-rows">
       <li v-for="row in summary.rows" :key="row.id" :data-state="row.state">
         <div class="workflow-content">
