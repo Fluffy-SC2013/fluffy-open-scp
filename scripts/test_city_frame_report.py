@@ -1,4 +1,5 @@
 import unittest
+from city_frame_scenes import compare
 from city_frame_report import analyze, intervals
 
 
@@ -32,6 +33,23 @@ class FrameReportTests(unittest.TestCase):
         self.assertEqual(result["present"]["mean_fps"], 100)
         self.assertEqual(result["display"]["mean_fps"], 50)
         self.assertEqual(result["dropped"], 1)
+
+    def test_comparable_windows(self):
+        data = [self.header]
+        for start, ms in enumerate((10, 20, 25, 40, 10)):
+            for i in range(0, 1000, ms):
+                data.append(f"SimCity.exe,1,a,{start+i/1000},{ms}")
+        csv = "\n".join(data)
+        result = compare(csv, [0, 1, 2, 3, 4], 1)
+        self.assertEqual(result["delta_ms"]["present"]["running_minus_paused_traffic"], 15)
+        self.assertEqual(result["delta_ms"]["present"]["traffic_minus_empty_paused"], 15)
+        self.assertIsNone(result["delta_ms"]["display"]["traffic_minus_empty_paused"])
+        self.assertEqual(result["scenes"]["traffic_running"]["present"]["over_16_67ms"], 24)
+        for invalid in ([0, 0, 1, 2], [0, 1, 2, 4.5], [0, 1, 2, float("nan")]):
+            with self.assertRaises(ValueError):
+                compare(csv, invalid, 1)
+        with self.assertRaises(ValueError):
+            compare(csv.replace(",1,a,3", ",2,a,3"), [0, 1, 2, 3], 1)
 
     def test_invalid_samples_are_not_a_pass(self):
         for lines in [[], [self.header], [self.header, "SimCity.exe,2,1,1,1", "SimCity.exe,2,1,2,nan"]]:

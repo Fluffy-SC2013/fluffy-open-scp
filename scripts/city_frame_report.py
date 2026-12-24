@@ -12,6 +12,9 @@ def intervals(samples):
     slow = values[-math.ceil(n / 100):]
     return {
         "samples": n,
+        "duration_s": round(math.fsum(values) / 1000, 6),
+        "mean_ms": round(math.fsum(values) / n, 4),
+        "over_16_67ms": sum(ms > 1000 / 60 for ms in values),
         "mean_fps": round(1000 * n / math.fsum(values), 2),
         "slowest_1pct_fps": round(1000 * len(slow) / math.fsum(slow), 2) if n >= 100 else None,
         "p95_ms": values[math.ceil(.95 * n) - 1],
