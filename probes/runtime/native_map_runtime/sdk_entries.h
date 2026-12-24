@@ -15,6 +15,7 @@
 #include "sdk_terrain_band.h"
 #include "sdk_swarm.h"
 #include "sdk_post_commands.h"
+#include "sdk_particle_state.h"
 #include "sdk_vertex_pool.h"
 #include "sdk_vertex_growth.h"
 #include "sdk_web_composition.h"
@@ -122,6 +123,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         scene::prepare();
         vertexGrowth::prepare();
         quadUpload::prepare();
+        particleState::prepare();
         if(postCommands::matches(image)){
             bindEntry(0x7a7a0,{0x51,0x8b,0x01,0x8b,0x50,4},postCommands::blit,postCommands::play<18>);
             bindEntry(0x7a880,{0x8b,0x01,0x8b,0x50,4},postCommands::targetSet,postCommands::play<20>);

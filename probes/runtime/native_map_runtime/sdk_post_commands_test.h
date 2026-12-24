@@ -35,6 +35,18 @@ static void check(){
     using namespace postCommands;
     auto prior=InterlockedExchangePointer(&sdkTerrain,state);
     loadtest::mock(blit,step);loadtest::mock(targetSet,step);loadtest::mock(depthSet,step);
+    unsigned skipped=0;
+    for(unsigned bits=0;bits<64;++bits){
+        unsigned id=bits&1?0x226:0x225,ptr=bits&2?0xe77484:0x10;
+        unsigned force=(bits>>2)&1,slot=bits&8?0xe77484:0;
+        unsigned mask=bits&16?0x41:1,aggregate=bits&32?9:1;
+        if(particleState::redundant(id,ptr,force,slot,mask,aggregate)){
+            assert(slot==ptr && id==0x226 && force && (mask|64)==mask && (aggregate|8)==aggregate);
+            ++skipped;
+        }
+    }
+    assert(skipped==1);
+    puts("PASS P05 particle 226 only already dirty same slot, 64 state combinations");
     exercise<18>({18,1,0,2,0,2});
     exercise<18>({18,1,UINT_MAX,0,0,2048,2048,2,0,1});
     exercise<18>({18,1,0,2,UINT_MAX,0,0,8192,8192,2});
@@ -47,6 +59,17 @@ static void check(){
 }
 static void verify(Byte* base,bool enabled){
     using namespace postCommands;
+    assert(particleState::matches(base));
+    for(unsigned offset:{0xbd1cbu,0x2519fu}){
+        base[offset]^=1;assert(!particleState::matches(base));base[offset]^=1;
+    }
+    unsigned bound=0;
+    for(const auto& p:patches)if(p.site==base+0xbd1cb){
+        assert(p.after[0]==0xe8 && unsigned(p.site)+5+word(p.after.data()+1)==unsigned(particleState::publish));
+        assert(unsigned(particleState::native)==unsigned(base+0x25160));
+        ++bound;
+    }
+    assert(bound==unsigned(enabled));
     assert(matches(base));
     for(unsigned at:{0x9e5680u,0x7a54bu,0x4c402u,0x4c647u,0x7a819u,0x7a89du,0x7a8cbu}){
         base[at]^=1;assert(!matches(base));base[at]^=1;
