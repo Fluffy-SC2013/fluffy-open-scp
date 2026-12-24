@@ -17,6 +17,8 @@ export interface AuthoringEvidence {
   manifest: Record<string, unknown>;
   document?: Record<string, unknown>;
   tree?: CodeTreeResponse;
+  ground?: { required: boolean; configured?: boolean };
+  groundError?: string;
   readError?: string;
   graph?: { nodes: { id: string; kind: string }[]; diagnostics: { node: string | null; detail: string }[] };
   mapChecks?: MapChecks;

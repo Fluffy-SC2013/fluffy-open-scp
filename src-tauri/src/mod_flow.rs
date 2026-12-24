@@ -108,6 +108,24 @@ pub fn dispatch(
         "road-project-read" => crate::road_asset::read_project(root),
         "road-project-save" => crate::road_asset::save_project(root, &payload),
         "map-editor-open" => map_editor::open(root),
+        // Never call discover_or_adapt here: it can install build/reference.package.
+        "asset-editor-check-ground" => {
+            match crate::asset_build_m1::schema_discovery::discover(root) {
+                Ok(_) => Ok(json!({"required": false})),
+                Err(error) if error.starts_with("no asset schema found") => {
+                    let doc = read_json(&safe_path(root, "asset.lot.json")?)?;
+                    let wb = &doc["editor"]["workbench"];
+                    let style = &wb["lotStyle"];
+                    Ok(json!({
+                        "required": wb["modelRemoved"] != true && wb["source"] != "native"
+                            && wb.get("assetPath").or_else(|| wb.get("nativeLotm"))
+                                .and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty()),
+                        "configured": style["authored"] == true || !style["sourceLot"].is_null()
+                    }))
+                }
+                Err(error) => Err(error),
+            }
+        }
         "map-editor-check-saved" => map_discovery::check_saved(root),
         "map-editor-discover-sources" => map_discovery::discover(&payload),
         "map-editor-save" => map_editor::save(root,&payload),

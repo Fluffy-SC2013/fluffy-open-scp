@@ -2,6 +2,8 @@ import { workflowStepsZh, workflowStepsEn } from "./studio-workflow-steps";
 export const studioWorkflowZh = {
   steps: workflowStepsZh,
   check: {
+    ground: "地块地面",
+    applyGround: "在地面绘制中应用自绘地面，或从 Lot 库选择原版地块并点击「应用到地块」，然后保存。",
     modelFile: "模型文件缺失或为空。请在主建筑中重新导入对应精度的模型并保存。",
     textureFile: "材质文件缺失或为空。请在材质槽中重新选择文件并保存。",
     incompleteTree: "项目文件列表不完整，无法确认以下文件。",
@@ -43,6 +45,8 @@ export const studioWorkflowZh = {
 export const studioWorkflowEn = {
   steps: workflowStepsEn,
   check: {
+    ground: "Lot ground",
+    applyGround: "Apply a custom ground in the ground editor, or select a stock lot in the Lot library and choose Apply to lot. Save the project.",
     modelFile: "Model file missing or empty. Reimport the affected LOD under Main building and save.",
     textureFile: "Material file missing or empty. Reselect it in Slots and save.",
     incompleteTree: "The project listing is incomplete. These files could not be verified.",

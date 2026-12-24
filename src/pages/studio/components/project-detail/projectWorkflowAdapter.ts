@@ -50,6 +50,14 @@ export const projectWorkflowAdapter: ProjectWorkflowPort = {
         evidence.tree = await tauriApi.workspace.codeTree(project);
       } catch (error) { return failed(project, error); }
     }
+    if (kind === "assets") {
+      try {
+        evidence.ground = await invoke("code_flow", { request: { project, action: "asset-editor-check-ground" } });
+      } catch (error) {
+        evidence.groundError = error && typeof error === "object" && "message" in error
+          ? String(error.message) : String(error);
+      }
+    }
     return evidence;
   },
   async readBuild(projectRoot) {

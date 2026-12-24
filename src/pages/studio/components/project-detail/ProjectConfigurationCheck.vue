@@ -113,6 +113,13 @@ const groups = computed(() => {
   }
   for (const step of props.steps) {
     if (map && step.id !== "publication") continue;
+    if (step.id === "assetAppearance" && (data.ground?.required || data.groundError)) {
+      group([edit, t("studio.lod.main"), t("studioWorkflow.check.ground")].join(" → "), [{
+        label: t("studioWorkflow.check.ground"),
+        state: state(data.ground?.configured),
+        detail: data.groundError || (data.ground?.configured ? undefined : t("studioWorkflow.check.applyGround")),
+      }]);
+    }
     const location = step.id === "assetModel" ? [edit, t("studio.lod.main"), t("studio.lod.levels")]
       : step.id === "assetAppearance" ? [edit, t("studio.lod.main")] : [t("studioWorkflow." + step.target)];
     const detail = step.hint ? t("studioWorkflow.check." + step.hint) : t("studioWorkflow.steps." + step.id + ".hint");

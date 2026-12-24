@@ -49,7 +49,7 @@ async function read(kind: ProjectTask, document = fixtures[kind][1]) {
     terrainAsset: true, sources: { app: "a", game: "g", terrain: "t", ep1: "e", locale: "l" },
     language: "en-US", labels: { "en-US": ["a","b","c","d"], "zh-CN": ["a","b","c","d"] },
     images: {}, scripts: true, render: "",
-  } : graph);
+  } : kind === "assets" ? { required: true, configured: true } : graph);
   const evidence = await projectWorkflowAdapter.readAuthoring!("project");
   return { evidence, ...projectAuthoringSteps(evidence), loading: false };
 }
@@ -61,7 +61,7 @@ it.each(projectTasks)("reads %s through the overview port and renders both langu
   expect(view.find(".check-attention").exists()).toBe(false);
   expect(view.find('[data-check="unknown"]').exists()).toBe(false);
   if (kind === "assets") {
-    expect(view.text()).toContain("6 / 6");
+    expect(view.text()).toContain("7 / 7");
     expect(view.text()).toContain("Blender");
     expect(props.steps[2]?.saved).toBe(true);
   }
@@ -137,4 +137,20 @@ it("handles legacy maps via their saved graph and keeps nonstandard projects out
   expect(legacy.steps[0]?.id).toBe("sourceCode");
   const imported = projectAuthoringSteps({ manifest: { type: "nonstandard" } });
   expect(imported.steps[0]?.check?.state).toBe("unknown");
+});
+
+it("reports a missing ground separately from the model and honors standalone asset schemas", async () => {
+  api.invoke.mockResolvedValueOnce({ required: true, configured: false });
+  const view = mount(Check, { props: await read("assets"), global: { plugins: [i18n] } });
+  expect(api.invoke).toHaveBeenCalledWith("code_flow", { request: { project: "project", action: "asset-editor-check-ground" } });
+  expect(view.get(".check-attention").text()).toBe("待处理项 · 地块地面");
+  expect(view.get('[data-check="missing"]').text()).toContain("应用到地块");
+  i18n.global.locale.value = "en-US";
+  await flushPromises();
+  expect(view.get('[data-check="missing"]').text()).toContain("Lot library");
+  api.invoke.mockResolvedValueOnce({ required: false });
+  await view.setProps(await read("assets"));
+  expect(view.find(".check-attention").exists()).toBe(false);
+  expect(view.text()).toContain("6 / 6");
+  view.unmount();
 });
