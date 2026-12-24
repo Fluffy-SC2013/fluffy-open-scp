@@ -227,6 +227,11 @@ alone cannot trigger a restart. A busy launcher, denied service access or
 reconnection timeout returns an error. Surface the error and skip dispatch.
 The worker polls for up to 30 seconds. Starting or restarting a shared service
 can affect other EA activity. No network settings change. No launch is retried.
+The default also checks for two earlier service processes with timeouts for
+this installation and a completed 3.0–3.6 second handoff on the current
+process. It requires a connected desktop, an idle launch path and existing
+service restart rights. A fresh service skips this precaution. An explicit
+`ea::prepare_with_policy(exe, false)` keeps only the reactive checks.
 A successful preflight cannot predict how quickly a future helper will connect.
 
 On Windows, a launcher that tracks unconfirmed starts can call

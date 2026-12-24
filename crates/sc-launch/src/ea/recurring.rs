@@ -1,4 +1,4 @@
-//! Opt-in only. A previous launch can succeed with very little headroom.
+//! A previous launch can succeed with very little headroom.
 //! Never infer a late handoff from log size, service age or exit alone.
 
 fn timestamp(line: &str) -> Option<(&str, u32)> {

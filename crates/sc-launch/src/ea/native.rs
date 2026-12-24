@@ -135,7 +135,10 @@ fn history(pid: u32, exe: &Path, preventive: bool) -> History {
     let log = String::from_utf8_lossy(&bytes);
     let mut h = History::parse(&log, pid, path);
     if preventive && !h.timeout && h.connected == Some(true) {
-        h.reuse_risk = super::recurring::risky(&log, pid, path);
+        // Never turn a still-healthy handoff into a mandatory elevation.
+        // Confirmed failures and disconnections retain their own error path.
+        h.reuse_risk = super::recurring::risky(&log, pid, path)
+            && service(SERVICE_STOP | SERVICE_START).is_ok();
     }
     h
 }

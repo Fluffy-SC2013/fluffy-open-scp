@@ -37,12 +37,17 @@ fn retail(exe: &Path) -> io::Result<bool> {
         == "4e5f136a7bf58a52c4b97ed9c9a615a118d4a696e13aa8caa6a0a51fd4516d35")
 }
 
+/// Shared default for direct launches, session launches and EA hosts.
+pub const DEFAULT_PREVENTIVE: bool = true;
+
+/// Check the verified retail installation before dispatch. A healthy first
+/// launch does not restart the service.
 pub fn prepare(exe: &Path) -> io::Result<Option<Guard>> {
-    prepare_with_policy(exe, false)
+    prepare_with_policy(exe, DEFAULT_PREVENTIVE)
 }
 
-/// Opt in to a preventive EA service restart after repeated timeouts and
-/// a completed near-timeout on this service. Never dispatches the game.
+/// Hosts can explicitly disable the recurring-timeout precaution. Recovery
+/// from a confirmed failure remains available. Never dispatches the game.
 pub fn prepare_with_policy(exe: &Path, preventive: bool) -> io::Result<Option<Guard>> {
     #[cfg(windows)]
     if retail(exe)? {
@@ -171,6 +176,26 @@ mod tests {
         assert!(!parse(&newer).timeout);
         assert!(!parse(exit).timeout);
     }
+    #[test]
+    fn default_recovers_only_documented_reuse_risk() {
+        let h = History {
+            connected: Some(true),
+            reuse_risk: DEFAULT_PREVENTIVE,
+            ..History::default()
+        };
+        assert_eq!(decide(false, false, true, &h, false), Action::Restart);
+        let fresh = History {
+            connected: Some(true),
+            ..History::default()
+        };
+        assert_eq!(decide(false, false, true, &fresh, false), Action::Ready);
+        assert_eq!(
+            decide(false, false, true, &History::default(), false),
+            Action::Ready
+        );
+        assert!(prepare(Path::new("not-a-game.exe")).unwrap().is_none());
+    }
+
     #[test]
     fn handoff() {
         let start = "PID: 42 Got exePath=[D:\\SimCity.exe]\nPID: 42 exe=[C:\\EAGEP.exe], args=[]\n";
