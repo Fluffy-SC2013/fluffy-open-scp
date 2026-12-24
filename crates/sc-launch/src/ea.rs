@@ -5,6 +5,8 @@ use std::{io, path::Path};
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod native;
+#[cfg(any(windows, test))]
+mod recurring;
 #[cfg(windows)]
 pub use native::{Guard, Watch};
 
@@ -36,11 +38,17 @@ fn retail(exe: &Path) -> io::Result<bool> {
 }
 
 pub fn prepare(exe: &Path) -> io::Result<Option<Guard>> {
+    prepare_with_policy(exe, false)
+}
+
+/// Opt in to a preventive EA service restart after repeated timeouts and
+/// a completed near-timeout on this service. Never dispatches the game.
+pub fn prepare_with_policy(exe: &Path, preventive: bool) -> io::Result<Option<Guard>> {
     #[cfg(windows)]
     if retail(exe)? {
-        return native::run(exe).map(Some);
+        return native::run(exe, preventive).map(Some);
     }
-    let _ = exe;
+    let _ = (exe, preventive);
     Ok(None)
 }
 
@@ -50,6 +58,7 @@ struct History {
     connected: Option<bool>,
     timeout: bool,
     helper_exited: bool,
+    reuse_risk: bool,
 }
 #[cfg(any(windows, test))]
 impl History {
@@ -86,7 +95,9 @@ impl History {
             } else if tail.contains("EAGEP.exe : Connected") {
                 pending = false;
                 state.helper_exited = false;
-            } else if state.timeout && tail.contains("EAGEP.exe : Disconnected") {
+            } else if state.timeout && !pending && tail.contains("EAGEP.exe : Disconnected") {
+                // The previous helper may exit after this timeout, but
+                // before the delayed connection of the current helper.
                 state.helper_exited = true;
             }
         }
@@ -113,7 +124,7 @@ fn decide(stopped: bool, busy: bool, desktop: bool, h: &History, repaired: bool)
         } else {
             Action::Start
         }
-    } else if h.timeout && !repaired {
+    } else if !repaired && (h.timeout || desktop && h.connected == Some(true) && h.reuse_risk) {
         Action::Restart
     } else if desktop && (h.connected == Some(false) || repaired && h.connected != Some(true)) {
         Action::Wait
@@ -149,6 +160,11 @@ mod tests {
         let parse = |s: &str| History::parse(s, 30656, r"D:\real-ea\SimCity\SimCity\SimCity.exe");
         let overlap = format!("{start}{late}{start}{exit}{late}");
         assert!(!parse(&overlap).helper_exited);
+        let delayed =
+            format!("{start}{late}{start}PID: 30656 EAGEP didn't respond in time\n{exit}");
+        assert!(!parse(&delayed).helper_exited);
+        let drained = format!("{delayed}PID: 30656 EAGEP.exe : Connected\n{exit}");
+        assert!(parse(&drained).helper_exited);
         let complete = format!("{overlap}{exit}");
         assert!(parse(&complete).helper_exited);
         let newer = format!("{complete}{start}PID: 30656 EAGEP.exe : Connected\n{exit}");
@@ -188,6 +204,15 @@ mod tests {
         );
         assert_eq!(decide(false, false, true, &stale, false), Action::Wait);
         assert_eq!(decide(false, false, false, &stale, false), Action::Ready);
+        let risk = History {
+            reuse_risk: true,
+            connected: Some(true),
+            ..History::default()
+        };
+        assert_eq!(decide(false, false, true, &risk, false), Action::Restart);
+        assert_eq!(decide(false, false, true, &risk, true), Action::Ready);
+        assert_eq!(decide(false, true, true, &risk, false), Action::Busy);
+        assert_eq!(decide(false, false, false, &risk, false), Action::Ready);
         assert!(prepare(Path::new("Other.exe")).unwrap().is_none());
     }
 }

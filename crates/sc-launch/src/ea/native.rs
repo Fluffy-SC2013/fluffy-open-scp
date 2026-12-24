@@ -109,7 +109,7 @@ fn processes() -> io::Result<(bool, bool)> {
         }
     }
 }
-fn history(pid: u32, exe: &Path) -> History {
+fn history(pid: u32, exe: &Path, preventive: bool) -> History {
     let Some(base) = std::env::var_os("ProgramData") else {
         return History::default();
     };
@@ -131,11 +131,13 @@ fn history(pid: u32, exe: &Path) -> History {
         return History::default();
     }
     let path = exe.to_string_lossy().replace('/', r"\");
-    History::parse(
-        &String::from_utf8_lossy(&bytes),
-        pid,
-        path.trim_start_matches(r"\\?\"),
-    )
+    let path = path.trim_start_matches(r"\\?\");
+    let log = String::from_utf8_lossy(&bytes);
+    let mut h = History::parse(&log, pid, path);
+    if preventive && !h.timeout && h.connected == Some(true) {
+        h.reuse_risk = super::recurring::risky(&log, pid, path);
+    }
+    h
 }
 fn warm() {
     let Some(base) = std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles"))
@@ -161,10 +163,10 @@ fn busy() -> io::Error {
         "EA launch or maintenance already in progress",
     )
 }
-pub(super) fn run(exe: &Path) -> io::Result<Guard> {
-    preflight(exe, None)
+pub(super) fn run(exe: &Path, preventive: bool) -> io::Result<Guard> {
+    preflight(exe, None, preventive)
 }
-fn preflight(exe: &Path, failed: Option<&Watch>) -> io::Result<Guard> {
+fn preflight(exe: &Path, failed: Option<&Watch>, preventive: bool) -> io::Result<Guard> {
     // SAFETY: a named object with a fixed name, default security, no thread ownership.
     let gate = unsafe {
         let raw = CreateMutexW(null(), 0, windows_sys::w!("Local\\OpenSCP-EA-preflight"));
@@ -212,7 +214,11 @@ fn preflight(exe: &Path, failed: Option<&Watch>) -> io::Result<Guard> {
         let action = match state.dwCurrentState {
             SERVICE_STOPPED => decide(true, false, desktop, &History::default(), started),
             SERVICE_RUNNING => {
-                let h = history(state.dwProcessId, exe);
+                let h = history(
+                    state.dwProcessId,
+                    exe,
+                    preventive && desktop && !stopped && !started,
+                );
                 if desktop && h.connected == Some(false) && !stopped && !started {
                     let since = disconnected.get_or_insert_with(Instant::now);
                     if since.elapsed() >= Duration::from_secs(5) {
@@ -263,7 +269,7 @@ fn preflight(exe: &Path, failed: Option<&Watch>) -> io::Result<Guard> {
                 if failed.is_some()
                     && (!started
                         || !desktop
-                        || history(state.dwProcessId, exe).connected != Some(true))
+                        || history(state.dwProcessId, exe, false).connected != Some(true))
                 {
                     return Err(io::Error::other("EA reconnection unconfirmed"));
                 }
@@ -350,7 +356,7 @@ impl Watch {
         if self.quiet.get_or_insert_with(Instant::now).elapsed() < Duration::from_secs(2) {
             return Waiting;
         }
-        let recovered = preflight(&self.exe, Some(self)).is_ok();
+        let recovered = preflight(&self.exe, Some(self), false).is_ok();
         self.pid = 0;
         if recovered { Reconnected } else { Unconfirmed }
     }
