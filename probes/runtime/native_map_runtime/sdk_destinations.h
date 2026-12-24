@@ -27,6 +27,27 @@ static bool matches(const Byte* base){
            word(base+0x920a80)==0x5e4a80;
 }
 static Choices* (__thiscall *stock)(Byte*,unsigned,Byte*);
+// Scan only this request's common extent. Most rows in a destination pool
+// have zero capacity. In that case avoid reading the road and node arrays.
+static unsigned firstReachable(unsigned n,city12::road_edit::Range roads,city12::road_edit::Range rows,city12::road_edit::Range nodes,const Sinks& sinks){
+    unsigned id=0;
+    while(id<n){
+        auto row=reinterpret_cast<const Byte*>(rows.start+id*20);
+        if(n-id>=8 && !(word(row)|word(row+20)|word(row+40)|word(row+60)|
+                       word(row+80)|word(row+100)|word(row+120)|word(row+140))){
+            id+=8;
+            continue;
+        }
+        const unsigned stop=(std::min)(id+8,n);
+        for(;id<stop;++id,row+=20){
+            if(int(word(row))<=0 || (word(reinterpret_cast<Byte*>(roads.start+id*4))&1) ||
+               word(reinterpret_cast<Byte*>(nodes.start+id*16+8))==0x7f7fffff)continue;
+            auto entries=range(row,4);
+            if(entries.start!=entries.end && sinks.accepts(entries))return id;
+        }
+    }
+    return n;
+}
 static Choices* __fastcall current(Byte* trafficOwner,void*,unsigned entry,Byte* pool){
     // No allocator, callbacks, or game pointers in the returned storage.
     // The sole reader runs synchronously on this simulation thread.
@@ -51,15 +72,8 @@ static Choices* __fastcall current(Byte* trafficOwner,void*,unsigned entry,Byte*
         if(!rows.validFor(20) || !nodes.validFor(16))continue;
         unsigned n=(std::min)((roads.end-roads.start)/4,
                    (std::min)((rows.end-rows.start)/20,(nodes.end-nodes.start)/16));
-        for(unsigned id=0;id<n;id++){
-            auto row=reinterpret_cast<Byte*>(rows.start+id*20);
-            if((word(reinterpret_cast<Byte*>(roads.start+id*4))&1) || int(word(row))<=0 ||
-               word(reinterpret_cast<Byte*>(nodes.start+id*16+8))==0x7f7fffff)continue;
-            auto entries=range(row,4);
-            if(entries.start==entries.end || !sinks.accepts(entries))continue;
-            *out.end++=id*2+dir;
-            break;
-        }
+        unsigned id=firstReachable(n,roads,rows,nodes,sinks);
+        if(id!=n)*out.end++=id*2+dir;
     }
     if(!inSdkCity() || version!=city12::routeEpoch())out.end=out.begin;
     return &out;
