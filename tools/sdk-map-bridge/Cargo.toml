@@ -11,3 +11,7 @@ sha2 = "0.10"
 openscp-sdk = { path = "../../crates/openscp-sdk", default-features = false, features = ["save","package","launch"] }
 [profile.release]
 opt-level = 2
+
+# The optional binary is never linked into the i686 static library.
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Memory"] }
