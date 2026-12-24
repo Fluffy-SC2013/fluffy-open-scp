@@ -1178,6 +1178,10 @@ pub fn build_with_artwork(
             id(F0, c_env, donor_city_f0.id.instance),
             f0_payload,
         ));
+        entries.push(sc_properties::region_authoring::city_zoom::render(
+            "OpenSCPHalfCoast", &city.uid.to_string(), &cropped_h,
+            f64::from(spec.sea_level), spec.raw_per_meter, biome == crate::authored_environment::Biome::Desert,
+        )?);
         per_city_heights.push(cropped_h);
     }
 

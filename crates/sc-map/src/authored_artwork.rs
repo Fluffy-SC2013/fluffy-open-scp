@@ -37,6 +37,16 @@ pub fn replace(map:&[u8],heights:&[u16],side:usize,sea:f64,raw_per_meter:f64,upl
 pub fn replace_for_biome(map:&[u8],heights:&[u16],side:usize,sea:f64,raw_per_meter:f64,uploads:&std::collections::BTreeMap<String,Vec<u8>>,biome:Biome)->Result<Vec<u8>,String> {
 
     let mut rows=dbpf::memory::entries(map).map_err(|e|e.to_string())?;
+    // The expanded recipe binds its single full-region CityBox to site 1026.
+    // Use the final graded heights and the authored sea, including native scaling.
+    let zoom = sc_properties::region_authoring::city_zoom::render(
+        "OpenSCPHalfCoast", "1026", heights, sea, raw_per_meter, biome == Biome::Desert,
+    )?;
+    if let Some(existing) = rows.iter_mut().find(|r| r.id == zoom.id) {
+        existing.data = zoom.data;
+    } else {
+        rows.push(zoom);
+    }
     for name in [ISOMETRIC_SLOT,LOADING_BACKDROP_SLOT,BROWSE_SHELL_SLOT,THUMB_SLOT] {
         let Some(data)=uploads.get(name) else {
             if name==ISOMETRIC_SLOT {

@@ -834,6 +834,11 @@ pub fn build_region_with_resources(
             return Err(format!("New region collides with stock TGI {:?}", entry.id));
         }
     }
+    if resources.is_none() {
+        entries.push(super::city_zoom::render(
+            TEMPLATE, &SITE.to_string(), &generated.heights, f64::from(SEA), 32., false,
+        )?);
+    }
     entries.extend(ui_entries(sources, generated)?);
     if entries
         .iter()

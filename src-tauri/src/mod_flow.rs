@@ -1242,6 +1242,13 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
         sc_map::identity::verify(&check,
             identity["template"].as_str().ok_or("mapEditor.invalidMapIdentity")?,
             identity["region"].as_str().ok_or("mapEditor.invalidMapIdentity")?)?;
+    } else if has_map_recipe {
+        let templates = sc_properties::region_3d::parse_region_templates(&check);
+        let region = templates.iter().find(|t| t.name == "OpenSCPHalfCoast")
+            .ok_or("mapEditor.invalidMapIdentity")?;
+        for (uid, _, _, _) in &region.cities {
+            sc_properties::region_authoring::city_zoom::verify(&check, &region.name, uid)?;
+        }
     }
     if check.entries().len() != entries.len() {
         return Err("Output readback failed".into());
