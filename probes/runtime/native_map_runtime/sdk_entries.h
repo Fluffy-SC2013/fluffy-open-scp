@@ -14,6 +14,7 @@
 #include "sdk_volume_visibility.h"
 #include "sdk_terrain_band.h"
 #include "sdk_swarm.h"
+#include "sdk_post_commands.h"
 #include "sdk_vertex_pool.h"
 #include "sdk_vertex_growth.h"
 #include "sdk_web_composition.h"
@@ -121,6 +122,11 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         scene::prepare();
         vertexGrowth::prepare();
         quadUpload::prepare();
+        if(postCommands::matches(image)){
+            bindEntry(0x7a7a0,{0x51,0x8b,0x01,0x8b,0x50,4},postCommands::blit,postCommands::play<18>);
+            bindEntry(0x7a880,{0x8b,0x01,0x8b,0x50,4},postCommands::targetSet,postCommands::play<20>);
+            bindEntry(0x7a8b0,{0x8b,0x01,0x8b,0x50,4},postCommands::depthSet,postCommands::play<21>);
+        }
         if(webComposition::matches(image)){
             webComposition::draw=reinterpret_cast<webComposition::Draw>(image+0x6442a0);
             webComposition::end=reinterpret_cast<webComposition::End>(image+0x37cf0);

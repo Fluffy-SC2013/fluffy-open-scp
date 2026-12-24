@@ -269,6 +269,7 @@ static void frameTests(){
 #include "sdk_volume_visibility_test.h"
 #include "sdk_terrain_band_test.h"
 #include "sdk_swarm_test.h"
+#include "sdk_post_commands_test.h"
 #include "sdk_scene_test.h"
 #include "sdk_vertex_growth_test.h"
 #include "sdk_save_view_test.h"
@@ -445,6 +446,7 @@ int wmain(int argc,wchar_t** argv){
     volumeTest::check();
     bandTest::check();
     swarmTest::check();
+    postTest::check();
     verify12::check();
     verify13::check();
     verify16::check();
@@ -472,6 +474,8 @@ int wmain(int argc,wchar_t** argv){
         if(ea){
             // Use only the offline reference code and constants as data.
             std::ifstream fixture(argv[2],std::ios::binary);
+            fixture.seekg(0x9e5680);
+            if(!fixture.read(reinterpret_cast<char*>(data+0x9e5680),16))return 8;
             fixture.seekg(0xa00254);
             if(!fixture.read(reinterpret_cast<char*>(data+0xa00254),12))return 8;
             for(unsigned i=0;i<2;++i){
@@ -508,6 +512,7 @@ int wmain(int argc,wchar_t** argv){
         if(ea)volumeTest::verify(data,!mismatch);
         if(ea)bandTest::verify(data,!mismatch);
         if(ea)swarmTest::verify(data,!mismatch);
+        if(ea)postTest::verify(data,!mismatch);
         if(ea)sceneTest::verify(data,!mismatch);
         if(ea)vertexTest::verify(data,!mismatch);
         if(ea)verify12::quadSites(data,!mismatch);
@@ -536,7 +541,7 @@ int wmain(int argc,wchar_t** argv){
         }
         assert(sdkReady==!mismatch);
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
-        assert(patches.size()==(stock?75u:(mismatch?21u:(ea?94u:41u)))+laneEntry);
+        assert(patches.size()==(stock?78u:(mismatch?21u:(ea?97u:41u)))+laneEntry);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),
