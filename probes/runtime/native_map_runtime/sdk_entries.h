@@ -22,6 +22,7 @@
 #include "sdk_simulation.h"
 #include "sdk_frontier.h"
 #include "sdk_pools.h"
+#include "sdk_destinations.h"
 #include "sdk_transport.h"
 #include "sdk_vehicle_lanes.h"
 #include "sdk_lane_choice.h"
@@ -167,6 +168,9 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         if(shadowLayout(image))bindEntry(0x39eb40,{0x81,0xec,0x94,1,0,0},shadowStock,shadow);
         bindEntry(0x3ec250,{0x56,0x57,0x8d,0x71,0x10},particleStock,batch);
         bindEntry(0x49ffb0,{0x53,0x55,0x56,0x8b,0x74,0x24,0x10},road_edit::resizeStock,road_edit::resize);
+        if(!destinations35::matches(image) || target(image+0x3291cc)!=image+0x3275a0)
+            throw std::runtime_error("EA destination layout mismatch");
+        bindEntry(0x3275a0,{0x83,0xec,0x1c,0x56,0x57},destinations35::stock,destinations35::current);
         if(road_edit::compatibleTransport(image))
             road_edit::transport=[](Byte* transportOwner,Byte* route,unsigned id){
                 return road_edit::distribute(transportOwner,route,id,routes18::demandUpdate);

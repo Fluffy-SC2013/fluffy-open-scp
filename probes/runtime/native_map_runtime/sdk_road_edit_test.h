@@ -114,26 +114,36 @@ static void check(){
     setRange(route,0xbc,back.data(),count*20);
     setRange(route,0xec,flags.data(),count*2);
     loadtest::mock(refreshStock,refreshed);
-    refresh(nullptr,nullptr,route,int(count));
-    refresh(nullptr,nullptr,route,-1);
+    alignas(8) Byte manager[0x48]={},game[0x2e0]={},vt[0x200]={},sink[32]={};
+    sim16::put(manager+0x44,unsigned(game));sim16::put(game,unsigned(vt));
+    sim16::put(vt+0x1f0,0x5e43f0u);sim16::put(vt+0x1f8,0x5e4a80u);
+    sim16::put(game+0x2d8,1u);sim16::put(game+0x2dc,unsigned(sink));
+    refresh(manager,nullptr,route,int(count));
+    refresh(manager,nullptr,route,-1);
     assert(!updates);
     for(auto list:{&forward,&back}){
         auto row=list->data()+id*20;
         // 2026-12-22 01:56:15. start=0, end=22, native loop computed two entries.
         road_edit::Range damaged{0,0x16,0};
         memcpy(row+4,&damaged,12);
-        refresh(nullptr,nullptr,route,id);
+        refresh(manager,nullptr,route,id);
         assert(!updates);
         // 2026-12-19 02:36:03. The loop believed it had 0x802a5c3 entries.
         damaged={0xbfead1e0u,0xbfead1e0u+0x802a5c3u*8,0xffffffffu};
         memcpy(row+4,&damaged,12);
-        refresh(nullptr,nullptr,route,id);
+        refresh(manager,nullptr,route,id);
         assert(!updates);
         memset(row+4,0,12);
     }
     unsigned pairs[4]={};
     setRange(forward.data()+id*20,4,pairs,sizeof(pairs));
-    for(unsigned i=0;i<count;++i)refresh(nullptr,nullptr,route,i);
+    for(unsigned key:{0xffff8080u,1u}){
+        pairs[3]=key;
+        refresh(manager,nullptr,route,id);
+        assert(!updates);
+    }
+    pairs[3]=0;
+    for(unsigned i=0;i<count;++i)refresh(manager,nullptr,route,i);
     assert(updates==count);
     nextBase[0]=a.data();nextBase[1]=b.data();
     resize(route,nullptr,1000);

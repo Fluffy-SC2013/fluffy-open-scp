@@ -76,21 +76,45 @@ static void __fastcall resize(Byte* obj,void*,unsigned n){
     rebind(reinterpret_cast<Heap*>(obj+0x58),before,after);
 }
 
+// EA 5D2711 iterates count (+2D8) records at +2DC, stride 32.
+// SinkInfo (5E4A80) itself does no range check before shifting the key.
+struct Sinks {
+    unsigned count=0;
+    bool load(Byte* trafficOwner){
+        auto game=reinterpret_cast<Byte*>(word(trafficOwner+0x44));
+        if(!game)return false;
+        auto table=reinterpret_cast<Byte*>(word(game));
+        if(!table || word(table+0x1f0)!=0x5e43f0 || word(table+0x1f8)!=0x5e4a80)return false;
+        unsigned start=word(game+0x2dc);
+        count=word(game+0x2d8);
+        return !count || (start>=65536 && !(start&3) && count<=(UINT_MAX-start)/32);
+    }
+    bool accepts(Range entries)const{
+        if(!entries.validFor(8) || entries.end-entries.start>0x1000000)return false;
+        for(unsigned p=entries.start;p<entries.end;p+=8)
+            if(word(reinterpret_cast<Byte*>(p+4))>=count)return false;
+        return true;
+    }
+};
 // 71EC00 iterates the +AC vector only. 7240A0 uses both directions and
 // indexes a nested vector of eight-byte entries without checking its bounds.
-static bool ready(Byte* route,unsigned id){
+static bool ready(Byte* route,unsigned id,const Sinks* sinks=nullptr){
     for(unsigned d:{0u,16u}){
         auto list=range(route,0xac+d);
         if(!list.has(id,20) || !range(route,0xcc+d).has(id,16))return false;
         auto row=reinterpret_cast<Byte*>(list.start+id*20);
         auto entries=range(row,4);
-        if(!entries.validFor(8) || entries.end-entries.start>0x1000000)return false;
+        if(sinks){
+            if(!sinks->accepts(entries))return false;
+        }else if(!entries.validFor(8) || entries.end-entries.start>0x1000000)return false;
     }
     return range(route,0xec).has(id,2);
 }
 static bool (*transport)(Byte*,Byte*,unsigned);
 static void __fastcall refresh(Byte* manager,void*,Byte* route,int id){
-    if(id<0 || !ready(route,unsigned(id)))return;
+    Sinks sinks;
+    if(id<0 || !manager || !route || !sinks.load(manager) ||
+       !ready(route,unsigned(id),&sinks))return;
     if(transport && inSdkCity() && transport(manager,route,unsigned(id)))return;
     refreshStock(manager,route,id);
 }

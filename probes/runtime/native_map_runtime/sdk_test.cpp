@@ -293,6 +293,7 @@ static void frameTests(){
 #include "sdk_simulation_test.h"
 #include "sdk_relax_test.h"
 #include "sdk_pools_test.h"
+#include "sdk_destinations_test.h"
 #include "sdk_vehicle_test.h"
 // Exercise the same file-open -> geometry binding path with two existing
 // save files. Read metadata only. All generated meshes stay in test storage.
@@ -318,8 +319,9 @@ static void bindSave(const wchar_t* name,unsigned share=1){
     files::detach(file);
     CloseHandle(handle);
 }
-static void saveSwitch(const wchar_t* a,const wchar_t* b){
-    saveViewTest::check(a,b);
+static void saveSwitch(const wchar_t* a,const wchar_t* b,bool mixed){
+    if(mixed)saveViewTest::mixed(a,b);
+    else saveViewTest::check(a,b);
     bindSave(a);
     auto first=mesh::binding();
     bindSave(a);
@@ -384,6 +386,7 @@ static void verifyP0Entries(Byte* base,bool enabled){
     entry(0x49eed0,0x926b58,routes18::filter);
     entry(0x49f020,0x49f325,routes18::relax);
     entry(0x3240a0,0x926c2c,city12::road_edit::refresh);
+    entry(0x3275a0,0x3291cc,destinations35::current);
     entry(0x36fcd0,0x324329,city14::findAgent);
     entry(0x43b6b0,0x324243,city14::share);
     entry(0x320a60,0x32e570,vehicles30::nextLane,vehicles30::enabled());
@@ -415,18 +418,18 @@ static void verifyP0Entries(Byte* base,bool enabled){
         assert(retail::burstTimeout==&retail::noWait && word(retail::burstTimeout)==0);
         assert(word(retail::lockTimeout)==UINT_MAX);
     }
-    puts("PASS P0 44 EA callers or table slots, adapter destinations and fallback selection");
+    puts("PASS P0 45 EA callers or table slots, adapter destinations and fallback selection");
 }
 int wmain(int argc,wchar_t** argv){
     if(argc==3 && !wcscmp(argv[1],L"--package-replay")){
         loadtest::packageReplay(argv[2]);
         return 0;
     }
-    if(argc==4 && !wcscmp(argv[1],L"--save-switch")){
+    if(argc==4 && (!wcscmp(argv[1],L"--save-switch") || !wcscmp(argv[1],L"--mixed-switch"))){
         wchar_t root[MAX_PATH]={};
         const auto len=GetEnvironmentVariableW(L"OPENSCP_MESH_TEST_ROOT",root,MAX_PATH);
         if(!len || len>=MAX_PATH || !SetEnvironmentVariableW(L"LOCALAPPDATA",root))return 10;
-        saveSwitch(argv[2],argv[3]);
+        saveSwitch(argv[2],argv[3],!wcscmp(argv[1],L"--mixed-switch"));
         return 0;
     }
     if(argc==3 && !wcscmp(argv[1],L"--mesh-test")){
@@ -467,6 +470,7 @@ int wmain(int argc,wchar_t** argv){
     verify16::check();
     verify18::check();
     verifyPools::check();
+    verifyDestinations::check();
     verifyVehicles::run();
     puts("PASS x86 stream, dispatch, locked texture rounds, phase exit, road and clipping");
     if(argc==1)return 0;
@@ -541,6 +545,12 @@ int wmain(int argc,wchar_t** argv){
                 data[at]^=1;assert(!city12::shadowLayout(data));data[at]^=1;
             }
             assert(sim17::ruleClockCompatible && city12::road_edit::transport);
+            assert(destinations35::matches(data));
+            for(unsigned at:{0x3275b2u,0x32924du,0x333980u,0x1e4a87u,0x920a78u}){
+                data[at]^=1;
+                assert(!destinations35::matches(data));
+                data[at]^=1;
+            }
             for(unsigned at:{0x43b688u,0x320461u}){
                 data[at]^=1;
                 assert(!pools32::matches(data));
@@ -556,7 +566,7 @@ int wmain(int argc,wchar_t** argv){
         }
         assert(sdkReady==!mismatch);
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
-        assert(patches.size()==(stock?79u:(mismatch?21u:(ea?98u:41u)))+laneEntry);
+        assert(patches.size()==(stock?80u:(mismatch?21u:(ea?99u:41u)))+laneEntry);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

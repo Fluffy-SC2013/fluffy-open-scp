@@ -25,11 +25,42 @@ struct Reader {
         return got;
     }
 };
-static void check(const wchar_t* a,const wchar_t* b){
-    using files::SaveView;
+static void bindReader(){
     loadtest::mock(files::open,Reader::open);loadtest::mock(files::close,Reader::close);
     loadtest::mock(files::seek,Reader::seek);loadtest::mock(files::read,Reader::read);
     loadtest::mock(files::tell,Reader::tell);
+}
+// Reuse one FileStream across the 32 MiB decoded-size boundary. A native
+// read must neither borrow the last snapshot nor leave its cursor behind.
+static void mixed(const wchar_t* nativeFile,const wchar_t* cachedFile){
+    bindReader();
+    Byte f[0x22c]={};
+    for(unsigned cycle=0;cycle<8;cycle++){
+        for(auto path:{nativeFile,cachedFile}){
+            bool cache=path==cachedFile;
+            sim16::put(f+4,UINT_MAX);sim16::put(f+0x214,1u);
+            assert(!wcscpy_s(reinterpret_cast<wchar_t*>(f+8),260,path));
+            assert(files::begin(f,nullptr,1,0,1,0));
+            auto s=files::find(f);
+            assert(s && bool(s->archive.data)==cache && files::SaveView::readers==int(cache));
+            assert(Reader::tell(f,nullptr,0)==0);
+            unsigned length=GetFileSize(Reader::handle(f),nullptr),before=nativeReads;
+            Bytes expected(length),got(length);
+            std::ifstream raw(path,std::ios::binary);
+            assert(raw.read(reinterpret_cast<char*>(expected.data()),length));
+            assert(files::consume(f,nullptr,got.data(),length)==length && expected==got);
+            assert(files::reposition(f,nullptr,-32,2));
+            assert(files::consume(f,nullptr,got.data(),32)==32);
+            assert(!memcmp(got.data(),expected.data()+length-32,32));
+            assert((nativeReads==before)==cache);
+            assert(files::end(f,nullptr) && !files::find(f) && !files::SaveView::readers);
+        }
+    }
+    puts("PASS SDK35 8 native/cached save cycles, exact bytes, cursor, slot and reader release");
+}
+static void check(const wchar_t* a,const wchar_t* b){
+    using files::SaveView;
+    bindReader();
     assert(!SaveView::supported(262143,512) && !SaveView::supported(262144,255));
     assert(!SaveView::supported(SaveView::maxBytes+1,512));
     Byte bad[]={0x1f,0x8b,0x08,0x04};

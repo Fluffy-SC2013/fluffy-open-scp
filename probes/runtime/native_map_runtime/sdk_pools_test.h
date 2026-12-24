@@ -6,6 +6,7 @@ using sim16::put;
 static Byte* pools[5];
 static unsigned count,events[32],used,visits;
 static bool edit;
+static Byte** replacePage;
 static unsigned trace[32];
 static Byte* __fastcall next(Byte*,void*,unsigned* index){
     if(!count)return nullptr;
@@ -18,6 +19,7 @@ static void __fastcall shrink(Byte* pool,void*,unsigned n){
 }
 static void __fastcall capacity(Byte*,void*,Byte* pool){
     events[used++]=word(pool+0x34);
+    if(replacePage)*replacePage=nullptr;
     if(edit)road_edit::resize(pool,nullptr,1);
 }
 static void __fastcall visit(Byte* pool,void*,unsigned j){
@@ -86,6 +88,13 @@ static void check(){
     reset();pools32::all(traffic,nullptr);assert(used==1 && !visits);edit=false;
     assert(routeEpoch()==version+2 && city==epoch());
     road_edit::resizeStock=previous;
+    // No route resize and no epoch bump. The page disappears inside
+    // the capacity callback, before propagation through the old address.
+    replacePage=pages;
+    reset();*cursor=4;run();assert(used==1 && !visits);
+    pages[0]=blocks[0];
+    reset();pools32::all(traffic,nullptr);assert(used==1 && !visits);
+    pages[0]=blocks[0];replacePage=nullptr;
     puts("PASS P0 native resize cancels regular and full pool dispatch without changing terrain");
     reset();pools32::all(traffic,nullptr);
     assert(used==10 && visits==10 && !routes18::activePools);

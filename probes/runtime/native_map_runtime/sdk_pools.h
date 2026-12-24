@@ -44,17 +44,22 @@ struct Directory {
         auto page=reinterpret_cast<Byte**>(table)[slot/4];
         return page?page+0x108*(slot%4):nullptr;
     }
+    bool owns(Byte* traffic,unsigned i,Byte* pool){
+        return pool && load(traffic) && i<count && at(i)==pool;
+    }
 };
-static bool run(Byte* traffic,Byte* pool,unsigned index=UINT_MAX){
+static bool run(Byte* traffic,Byte* pool,unsigned index){
     const auto before=city12::routeEpoch();
+    const auto graph=word(pool+4);
     method<Capacity>(traffic,0xa4)(traffic,pool);
     if(!inSdkCity() || before!=city12::routeEpoch())return false;
-    if(index!=UINT_MAX){
-        Directory now;
-        if(!now.load(traffic) || index>=now.count || now.at(index)!=pool)return false;
-    }
+    // Capacity callbacks can replace the deque without resizing a route.
+    // Re-resolve the slot before touching the old pointer on BOTH schedules.
+    Directory now;
+    if(!now.owns(traffic,index,pool) || graph!=word(pool+4))return false;
     method<Propagate>(pool,8)(pool,1000);
-    return inSdkCity() && before==city12::routeEpoch();
+    return inSdkCity() && before==city12::routeEpoch() &&
+           now.owns(traffic,index,pool) && graph==word(pool+4);
 }
 static void __fastcall regular(Byte* traffic,void*){
     if(!inSdkCity())return regularStock(traffic);
@@ -66,9 +71,11 @@ static void __fastcall regular(Byte* traffic,void*){
         const auto before=city12::routeEpoch();
         auto pool=method<Next>(traffic,0xb8)(traffic,cursor);
         if(!pool || !inSdkCity() || before!=city12::routeEpoch())return;
+        Directory live;
+        if(!live.owns(traffic,*cursor,pool))return;
         if(pool[0x88])pool[0x88]=0;
         else{
-            if(!run(traffic,pool))return;
+            if(!run(traffic,pool,*cursor))return;
             --remaining;
         }
     }while(remaining && *cursor!=initial);
