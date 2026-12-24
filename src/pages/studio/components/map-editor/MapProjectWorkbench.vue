@@ -260,6 +260,16 @@ function newCity() {
     selected.value = `city:${city.uid}`;
   }
 }
+let shoreToast: number | undefined;
+function showShoreReminder() {
+  if (shoreToast !== undefined) toast.dismiss(shoreToast);
+  shoreToast = toast.warning(t("mapEditor.shoreReminder"), { duration: 6500 });
+}
+watch([() => draft.value?.autoShore, () => t("mapEditor.shoreReminder")], ([enabled]) => {
+  if (!toast.toasts.value.some(item => item.id === shoreToast)) return;
+  if (enabled || !draft.value) toast.dismiss(shoreToast!);
+  else showShoreReminder();
+});
 function newRoute(kind: RouteKind) {
   if (kind === "shore") return;
   if (draft.value) {
@@ -267,6 +277,7 @@ function newRoute(kind: RouteKind) {
     const route = appendRoute(next, kind);
     draft.value = next;
     selected.value = `route:${route.id}`;
+    if (kind === "shipping" && !next.autoShore) showShoreReminder();
   }
 }
 function removeSelection() {

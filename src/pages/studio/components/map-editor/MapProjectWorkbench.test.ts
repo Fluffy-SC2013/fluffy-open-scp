@@ -2,6 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { defineComponent, nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { useToast } from "@/composables/useToast";
 import { i18n } from "@/locales";
 import MapProjectWorkbench from "./MapProjectWorkbench.vue";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -654,6 +655,38 @@ describe("map project workbench", () => {
       expect(wrapper.text()).not.toContain("未保存");
     } finally {
       wrapper.unmount();
+    }
+  });
+  it("reminds authors about nearshore lanes only when adding shipping with the switch off", async () => {
+    const wrapper = start();
+    const toast = useToast();
+    toast.clear();
+    try {
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      const add = async (kind: string) => {
+        await button(wrapper, "组件库").trigger("click");
+        await button(wrapper, kind).trigger("click");
+      };
+      await add("铁路");
+      expect(toast.toasts.value).toHaveLength(0);
+      await add("主航道");
+      wrapper.getComponent({ name: "MapViewer3D" }).vm.$emit("terrainPoint", 100, 200);
+      await nextTick();
+      expect(toast.toasts.value).toHaveLength(1);
+      expect(toast.toasts.value[0]?.message).toContain("「地图尺寸」中开启「自动近岸航线」");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(toast.toasts.value[0]?.message).toContain("“Automatic nearshore lanes” in “Map size”");
+      i18n.global.locale.value = "zh-CN";
+      await nextTick();
+      await button(wrapper, "地图尺寸").trigger("click");
+      await wrapper.get('[aria-label="自动近岸航线"]').trigger("click");
+      expect(toast.toasts.value).toHaveLength(0);
+      await add("主航道");
+      expect(toast.toasts.value).toHaveLength(0);
+    } finally {
+      wrapper.unmount();
+      toast.clear();
     }
   });
   it("moves ship lanes with the water surface when the sea level changes", async () => {
