@@ -16,12 +16,12 @@ def check_machine(path, expected):
             raise ValueError(f"Unexpected PE target for {path}")
 
 
-def replay(owner, worker):
+def replay(owner, worker, mode="--traffic64-replay"):
     check_machine(owner, 0x14c)
     check_machine(worker, 0x8664)
     child = subprocess.Popen([worker], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
-        with subprocess.Popen([owner, "--traffic64-replay"], stdin=child.stdout,
+        with subprocess.Popen([owner, mode], stdin=child.stdout,
                               stdout=child.stdin) as harness:
             child.stdout.close()
             child.stdin.close()
@@ -105,5 +105,6 @@ if __name__ == "__main__":
     parser.add_argument("--traffic-fixture", type=Path)
     args = parser.parse_args()
     replay(args.owner.resolve(), args.worker.resolve())
+    replay(args.owner.resolve(), args.worker.resolve(), "--traffic64-handoff")
     if args.traffic_fixture:
         replay_sizes(args.worker.resolve(), args.traffic_fixture)

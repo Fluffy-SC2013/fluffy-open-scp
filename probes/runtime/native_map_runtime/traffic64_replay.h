@@ -22,10 +22,11 @@ struct Pipe {
             bytes-=done;data+=done;
         }
     }
-    Words request(unsigned op,const Words& payload,bool reject=false,unsigned prior=0){
-        unsigned header[]={0x34365452,op,prior?prior:epoch,1,++seq,2,unsigned(payload.size()*4)};
+    template<class Send>
+    Words stream(unsigned op,unsigned bytes,Send send,bool reject=false,unsigned prior=0){
+        unsigned header[]={0x34365452,op,prior?prior:epoch,1,++seq,2,bytes};
         transfer(true,header,sizeof(header));
-        transfer(true,const_cast<unsigned*>(payload.data()),header[6]);
+        send();
         unsigned reply[7];
         transfer(false,reply,sizeof(reply));
         assert(reply[0]==header[0] && reply[1]==unsigned(reject) && !memcmp(reply+2,header+2,16));
@@ -33,6 +34,10 @@ struct Pipe {
         Words out(reply[6]/4);
         transfer(false,out.data(),reply[6]);
         return out;
+    }
+    Words request(unsigned op,const Words& payload,bool reject=false,unsigned prior=0){
+        unsigned bytes=unsigned(payload.size()*4);
+        return stream(op,bytes,[&]{transfer(true,const_cast<unsigned*>(payload.data()),bytes);},reject,prior);
     }
 };
 static bool __fastcall allowed(void*,void*,unsigned){return false;}

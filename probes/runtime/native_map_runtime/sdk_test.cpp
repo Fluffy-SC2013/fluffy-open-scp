@@ -297,6 +297,7 @@ static void frameTests(){
 #include "sdk_scan_test.h"
 #include "sdk_vehicle_test.h"
 #include "traffic64_replay.h"
+#include "traffic64_handoff_test.h"
 #ifdef OPENSCP_TRAFFIC64
 #include "sdk_traffic64_test.h"
 #endif
@@ -429,6 +430,7 @@ int wmain(int argc,wchar_t** argv){
 #ifdef OPENSCP_TRAFFIC64
     if(argc==3 && !wcscmp(argv[1],L"--ea37-test"))return test37::run(argv[2]);
 #endif
+    if(argc==2 && !wcscmp(argv[1],L"--traffic64-handoff"))return handoff64::run();
     if(argc==2 && !wcscmp(argv[1],L"--traffic64-replay"))return runTraffic64Replay();
     if(argc==2 && !wcscmp(argv[1],L"--traffic-bench")){verifyScan36::run(true);return 0;}
     if(argc==3 && !wcscmp(argv[1],L"--package-replay")){
