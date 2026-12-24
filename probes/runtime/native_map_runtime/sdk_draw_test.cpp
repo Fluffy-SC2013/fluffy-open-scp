@@ -163,11 +163,14 @@ static void checkResidency(IDirect3DDevice9* dev){
     assert(!_wfopen_s(&file,path,L"rb") && file);
     assert(SUCCEEDED(dev->BeginScene()));
     DWORD data[65536],body[2048],bytes=0;
-    unsigned entries=0;
+    unsigned entries=0,evictions=0;
     while(fread(&bytes,4,1,file)==1){
         assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
         auto count=contour::tryMaterial(data,body);
         assert(count && count<=2048);
+        auto existing=cache::lookup(dev,body,count,512);
+        if(existing)existing->Release();
+        else if(cache::store && cache::store->live==16)++evictions;
         IDirect3DPixelShader9 *a=nullptr,*b=nullptr;
         assert(dev->CreatePixelShader(data,&a)==D3D_OK && a);
         assert(dev->CreatePixelShader(data,&b)==D3D_OK && a==b);
@@ -181,6 +184,8 @@ static void checkResidency(IDirect3DDevice9* dev){
     }
     fclose(file);
     assert(entries==75 && cache::store && cache::store->live==16);
+    assert(evictions>0 && evictions<=59);
+    printf("PASS paired shader creations: peak %u evictions %u\n",cache::store->live,evictions);
     cache::trim(cache::budget(192));assert(cache::store->live==4);
     cache::trim(cache::budget(64));assert(!cache::store);
     IDirect3DPixelShader9* last=nullptr;
@@ -315,6 +320,20 @@ int main(){
     checkTerrain(dev,pp);
     checkResidency(dev);
     assert(!g::disabled && SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
+    D3DCAPS9 caps{};
+    assert(SUCCEEDED(dev->GetDeviceCaps(&caps)));
+    for(unsigned stage:{0u,1u,15u}){
+        for(auto key:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_MIPFILTER,D3DSAMP_MAXANISOTROPY}){
+            DWORD saved=0,read=0;
+            assert(SUCCEEDED(dev->GetSamplerState(stage,key,&saved)));
+            DWORD high=key==D3DSAMP_MAXANISOTROPY?caps.MaxAnisotropy:DWORD(D3DTEXF_LINEAR);
+            for(DWORD v:{1ul,high,high,saved}){
+                assert(SUCCEEDED(dev->SetSamplerState(stage,key,v)));
+                assert(SUCCEEDED(dev->GetSamplerState(stage,key,&read)) && read==v);
+            }
+        }
+    }
+    printf("PASS primary/secondary/depth filter readback incl AF %lu\n",caps.MaxAnisotropy);
     for(unsigned i=0;i<800000;i++){
         DWORD value=i/8;
         g::scalar(dev,200,value,[&](){return send(value);});
