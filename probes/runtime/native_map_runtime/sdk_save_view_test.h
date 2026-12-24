@@ -131,6 +131,18 @@ static void check(const wchar_t* a,const wchar_t* b){
     SaveView corrupt;
     auto& cached=SaveView::slots[0];
     Bytes changed(cached.bytes,cached.bytes+cached.size);
+    auto first=SaveView::slots[0].bytes,second=SaveView::slots[1].bytes;
+    unsigned priorVictim=SaveView::victim;
+    auto trailer=changed.data()+changed.size()-4;
+    unsigned original=word(trailer);
+    for(unsigned oversize:{SaveView::maxDecoded+1,49996182u,UINT_MAX}){
+        sim16::put(trailer,oversize);
+        assert(!corrupt.acquire(changed.data(),unsigned(changed.size())));
+        assert(SaveView::slots[0].bytes==first && SaveView::slots[1].bytes==second &&
+               SaveView::victim==priorVictim && !SaveView::readers);
+    }
+    assert(!corrupt.acquire(nullptr,0) && !corrupt.acquire(changed.data(),3));
+    sim16::put(trailer,original);
     changed[changed.size()-8]^=1;
     assert(!corrupt.acquire(changed.data(),unsigned(changed.size())) && !SaveView::readers);
     changed[changed.size()-8]^=1;

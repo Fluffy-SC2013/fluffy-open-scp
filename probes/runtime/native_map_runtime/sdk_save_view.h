@@ -5,6 +5,9 @@
 extern "C" bool sdk_snapshot_supported(const Byte*,unsigned);
 struct SaveView {
     static constexpr unsigned maxBytes=8u<<20;
+    // Same decoded limit as sdk-map-bridge/src/snapshot.rs. Only a
+    // rejection hint: small or wrapped ISIZE never bypasses Save::parse.
+    static constexpr unsigned maxDecoded=32u<<20;
     struct Snapshot {Byte* bytes;unsigned size,users;};
     static inline Snapshot slots[2]={};
     static inline SRWLOCK guard=SRWLOCK_INIT;
@@ -48,6 +51,13 @@ struct SaveView {
         ReleaseSRWLockExclusive(&guard);
     }
     bool acquire(const Byte* source,unsigned size){
+        // An EA snapshot contains one gzip member. Decline oversized
+        // sources before evicting a borrowed city's neighbour or growing
+        // a 32 MiB decode buffer just to fall back to the native stream.
+        unsigned decoded=0;
+        if(!source || size<18 || size>maxBytes ||
+           !transfer(source+size-4,reinterpret_cast<Byte*>(&decoded),4,false) ||
+           decoded>maxDecoded)return false;
         // No file reads, allocations or validation while holding guard.
         if(InterlockedIncrement(&readers)>2){
             InterlockedDecrement(&readers);return false;
