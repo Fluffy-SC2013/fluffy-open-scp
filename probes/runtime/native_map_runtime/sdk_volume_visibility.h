@@ -9,11 +9,16 @@ using Draw=void(__cdecl*)(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,
                           unsigned,unsigned,unsigned,unsigned,unsigned,void*);
 static Layer nativeLayer;
 static Draw nativeDraw;
+using SubDraw=void(__cdecl*)(unsigned,unsigned,unsigned,void*,unsigned,unsigned);
+static SubDraw nativeSub;
+static const Byte* singleMatrix;
+static const Byte* singleBinding;
 static Byte** graphics;
 struct Context {
     Byte* manager;
     Byte* viewer;
     unsigned device,epoch;
+    bool single=false;
 };
 static thread_local Context* activeLayer;
 struct Projection {
@@ -90,18 +95,47 @@ static void __cdecl draw(unsigned type,unsigned format,unsigned vb,unsigned star
     unsigned vertexCount,unsigned ib,unsigned startIndex,unsigned indexCount,unsigned instanceVB,
     unsigned first,unsigned count,void* stats){
     auto ctx=activeLayer;
-    if(ctx && type==4 && !startVertex && vertexCount==8 && !startIndex && indexCount==36 &&
+    if(ctx && !ctx->single && type==4 && !startVertex && vertexCount==8 && !startIndex && indexCount==36 &&
        instanceVB && instanceVB==word(ctx->manager+0x7508) &&
        format==word(ctx->manager+0x74fc) && vb==word(ctx->manager+0x74f8) &&
        ib==word(ctx->manager+0x74f4) && omit(*ctx,*graphics,first,count))return;
     nativeDraw(type,format,vb,startVertex,vertexCount,ib,startIndex,indexCount,instanceVB,first,count,stats);
 }
+// The uninstanced pass reuses a box across many units. 6FF345 is
+// after conversion of this unit's world matrix, before DrawSubBuffer.
+// A skipped box must not suppress its siblings or terminate their buffer.
+static bool smallSingle(const Context& c,const Byte* matrix){
+    if(!inSdkCity() || c.epoch!=city12::epoch() || (c.device&1) ||
+       c.device!=sceneDevice::current() || !matrix)return false;
+    Projection p{};
+    p.width=word(c.viewer+0x2ac);p.height=word(c.viewer+0x2b0);
+    if(!p.width || !p.height)return false;
+    memcpy(p.clip,c.viewer+0xc0,64);
+    float bounds[6],world[12];
+    // 6FF0EB..6FF178 publishes minimum and reciprocal extent for
+    // the material shared by the current run. Round the box outwards.
+    for(unsigned i=0;i<3;i++){
+        const float lo=scene::scalar(c.manager+0x7548+i*4);
+        const float inv=scene::scalar(c.manager+0x7558+i*4);
+        if(!std::isfinite(lo) || !std::isnormal(inv) || !(inv>0))return false;
+        bounds[i]=lo;
+        bounds[i+3]=std::nextafter(lo+1.f/std::nextafter(inv,0.f),FLT_MAX);
+    }
+    for(unsigned i=0;i<4;i++)memcpy(world+3*i,matrix+16*i,12);
+    return p.tiny(bounds,world);
+}
+static void __cdecl single(unsigned primitive,unsigned pass,unsigned texture,void* stats,unsigned a,unsigned b){
+    auto c=activeLayer;
+    if(c && c->single && primitive==2 && !pass && texture && !a && !b &&
+       word(singleBinding)==unsigned(singleMatrix) && smallSingle(*c,singleMatrix))return;
+    nativeSub(primitive,pass,texture,stats,a,b);
+}
 static void __fastcall layer(Byte* sub,void*,unsigned flags,unsigned id,Byte** views,void* stats){
     struct Restore {Context* old;~Restore(){activeLayer=old;}} restore{activeLayer};
     activeLayer=nullptr;
     Context c{};
-    if((flags&15)==2 && inSdkCity() && views && *views && !restore.old){
-        c={sub-24,*views,sceneDevice::current(),city12::epoch()};
+    if(((flags&15)==2 || (flags&15)==1) && inSdkCity() && views && *views && !restore.old){
+        c={sub-24,*views,sceneDevice::current(),city12::epoch(),(flags&15)==1};
         activeLayer=&c;
     }
     nativeLayer(sub,flags,id,views,stats);
@@ -113,7 +147,9 @@ static bool matches(const Byte* base){
         return v==expected;
     };
     return word(base+0x926464)==0x6ffdd0 && word(base+0x2382a1)==0xfe13f0 &&
-        dig(0x2ffdd0,0x17c,0x724231a1) && dig(0x2fec70,0x390,0x698245c7) &&
+        word(base+0xa00254)==0x3f800000 && word(base+0xa00258)==0x3f800000 &&
+        word(base+0xa0025c)==0x3f800000 && dig(0x2ff000,0x383,0x2a63d531) &&
+        dig(0xae660,0x50,0xf5ebab8a) && dig(0x2ffdd0,0x17c,0x724231a1) && dig(0x2fec70,0x390,0x698245c7) &&
         dig(0x2ff390,0x4a7,0x24a597e0) && dig(0x373e0,0x110,0xe0ffbb1a) &&
         dig(0x38420,0x115,0x8f7afd7f) && dig(0xa7850,0x130,0x1bef7300);
 }
@@ -123,6 +159,11 @@ static void prepare(){
     auto site=image+0x2ff808;
     Bytes code;
     branch(code,site,reinterpret_cast<Byte*>(draw),0xe8);
+    patches.push_back({site,Bytes(site,site+5),code});
+    nativeSub=reinterpret_cast<SubDraw>(image+0xae660);
+    singleMatrix=image+0xa68240;singleBinding=image+0xa66ff4;
+    site=image+0x2ff345;code.clear();
+    branch(code,site,reinterpret_cast<Byte*>(single),0xe8);
     patches.push_back({site,Bytes(site,site+5),code});
 }
 }

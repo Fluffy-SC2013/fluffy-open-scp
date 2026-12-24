@@ -73,6 +73,50 @@ struct Model {
     Range transforms,colors;
     unsigned used;
 };
+// Retain one view per model set, never an instance or a transform.
+// A slot recycled at the same address is evaluated at its current pose
+// against both eyes, so it cannot inherit the old occupant's selection.
+struct LastView {
+    unsigned set,rows,revision,device;
+    Policy policy;
+};
+static LastView& lastView(Byte* set){
+    static thread_local LastView views[512];
+    return views[((unsigned(set)>>4)*0x9e3779b9u)>>23];
+}
+static float distanceSq(const Policy& p,const Point& pt){
+    const float x=p.eye[0]-pt.xyzs[0],y=p.eye[1]-pt.xyzs[1],z=p.eye[2]-pt.xyzs[2];
+    return (y*y+z*z)+x*x;
+}
+static void settle(Byte* set,Byte* rows,unsigned revision,unsigned device,const Policy& p,
+                   const Point* pts,Byte* levels,unsigned retained){
+    auto& history=lastView(set);
+    const auto old=history;
+    history={unsigned(set),unsigned(rows),revision,device,p};
+    const auto& prev=old.policy;
+    if(!p.splits || !retained || old.set!=unsigned(set) || old.rows!=unsigned(rows) ||
+       old.revision!=revision || old.device!=device || prev.levels!=p.levels ||
+       prev.splits!=p.splits || prev.cullSq!=p.cullSq || memcmp(prev.cuts,p.cuts,sizeof(p.cuts)) ||
+       (prev.lodSq==p.lodSq && !memcmp(prev.eye,p.eye,12)) ||
+       !(p.lodSq>0 && prev.lodSq>0))return;
+    // One update of hysteresis only on a retreat across one adjacent
+    // split. Both samples must lie within one scaled model unit of it.
+    // Approaches, culling, large jumps and immediate/overlay draws retain
+    // EA's decision. Keep the original material and publication order.
+    for(unsigned i=0;i<retained;i++){
+        unsigned level=levels[i];
+        if(!level || level>=p.levels || level>p.splits)continue;
+        float s=pts[i].xyzs[3];
+        if(!(s>0 && std::isfinite(s)))continue;
+        float cut=p.cuts[level-1],now=distanceSq(p,pts[i])*p.lodSq;
+        float extent=s*s*p.lodSq;
+        if(!(cut>extent && now>=cut && (now-cut)*(now-cut)<=4*cut*extent))continue;
+        float before=distanceSq(prev,pts[i]);
+        float prior=before*prev.lodSq;
+        if(before<prev.cullSq && prior<cut && (level==1 || prior>=p.cuts[level-2]) &&
+           (cut-prior)*(cut-prior)<=4*prior*(s*s*prev.lodSq))levels[i]=Byte(level-1);
+    }
+}
 struct Snapshot {
     std::vector<Point> points;
     std::vector<unsigned> slots;
@@ -163,6 +207,7 @@ static bool update(Byte* set,const float* eye,float cull,float lod,Snapshot& sna
     if(!classifyPoints(p,snap.points.data(),snap.levels.data(),count,parallelism(count)) ||
        city!=ReadPointerAcquire(&sdkTerrain) || version!=city12::epoch() ||
        device!=sceneDevice::current())return false;
+    settle(set,rows.begin,version,device,p,snap.points.data(),snap.levels.data(),retained);
     // Publish only on the original caller, in slot order, keeping the
     // transform revision and RGBA attached to the same instance.
     for(unsigned i=0;i<count;i++){
@@ -191,7 +236,10 @@ static bool update(Byte* set,const float* eye,float cull,float lod,Snapshot& sna
 }
 static void __fastcall submit(Byte* set,void*,const float* eye,float cull,float lod){
     static thread_local Snapshot scratch;
-    if(!update(set,eye,cull,lod,scratch))stock(set,eye,cull,lod);
+    if(!update(set,eye,cull,lod,scratch)){
+        lastView(set)={};
+        stock(set,eye,cull,lod);
+    }
 }
 static bool matches(const Byte* base){
     auto digest=[&](unsigned start,unsigned length){

@@ -472,6 +472,8 @@ int wmain(int argc,wchar_t** argv){
         if(ea){
             // Use only the offline reference code and constants as data.
             std::ifstream fixture(argv[2],std::ios::binary);
+            fixture.seekg(0xa00254);
+            if(!fixture.read(reinterpret_cast<char*>(data+0xa00254),12))return 8;
             for(unsigned i=0;i<2;++i){
                 const unsigned start=i?9363456:4096, length=i?973891:9355511;
                 fixture.seekg(start);
@@ -534,7 +536,7 @@ int wmain(int argc,wchar_t** argv){
         }
         assert(sdkReady==!mismatch);
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
-        assert(patches.size()==(stock?74u:(mismatch?21u:(ea?93u:41u)))+laneEntry);
+        assert(patches.size()==(stock?75u:(mismatch?21u:(ea?94u:41u)))+laneEntry);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

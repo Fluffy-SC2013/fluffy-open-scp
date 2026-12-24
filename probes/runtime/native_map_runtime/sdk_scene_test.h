@@ -17,7 +17,32 @@ static void range(Byte* field,Bytes& array,unsigned end){
     sim16::put(field+4,array.data()+end);
     sim16::put(field+8,array.data()+array.size());
 }
+static void zoom(){
+    Byte key[4]={},rows[4]={};
+    for(float span:{2048.f,8192.f}){
+        float at=span*.5f;
+        scene::Point sample={{at,0,0,1}};
+        scene::Policy p={{},span*span,1,{at*at,0,0,0},1,2};
+        scene::lastView(key)={};
+        unsigned swapped=0,last=0;
+        auto run=[&](float shift,unsigned expected,unsigned epoch=1,unsigned device=2){
+            p.eye[0]=shift;
+            Byte level;
+            assert(scene::classify(p,&sample,&level,1,1));
+            scene::settle(key,rows,epoch,device,p,&sample,&level,1);
+            assert(level==expected);
+            swapped+=unsigned(last!=level);last=level;
+        };
+        for(unsigned i=0;i<32;i++){run(.125f,0);run(-.125f,0);}
+        assert(!swapped);
+        run(-.125f,1);run(.125f,0);run(-4,1);run(at,0);run(-span,255);
+        run(.125f,0);run(-.125f,1,2);run(.125f,0);run(-.125f,1,1,4);
+        sample.xyzs[3]=0;run(.125f,0);run(-.125f,1);
+    }
+    puts("PASS 2K/8K retained LOD 63 alternating crossings to 0 switches, retreat, near, cull, jump, city and device");
+}
 static void check(){
+    zoom();
     loadtest::mock(scene::publish,finish);
     loadtest::mock(scene::stock,fallback);
     threadId=GetCurrentThreadId();
