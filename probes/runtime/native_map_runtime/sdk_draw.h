@@ -81,6 +81,7 @@ static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader met
     return hr;
 }
 static HRESULT WINAPI begin(Device* d){
+    resident::drop();
     current=nullptr;
     invalidate();
     HRESULT hr=start.get(d)(d);
@@ -97,6 +98,7 @@ static HRESULT WINAPI begin(Device* d){
     return hr;
 }
 static HRESULT WINAPI end(Device* d){
+    resident::drop();
     current=nullptr;
     invalidate();
     HRESULT hr=stop.get(d)(d);
@@ -143,6 +145,7 @@ static void restoreBindings(Device* d){
 using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
 static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
+    resident::drop();
     current=nullptr;
     invalidate();
     sceneDevice::lost();

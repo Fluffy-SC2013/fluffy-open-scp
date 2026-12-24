@@ -268,7 +268,8 @@ static bool compactWater(){
     return GetEnvironmentVariableA("OPENSCP_WATER_SSR",value,sizeof(value))==7 &&
         !strcmp(value,"compact");
 }
-static bool materialCode(const DWORD* code,DWORD (&out)[2048],bool compact){
+#include "sdk_material_residency.h"
+static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,unsigned available){
     if(!code || (uintptr_t(code)&3) || *code!=0xffff0300)return false;
     const DWORD* body=code+1;
     while((*body&65535)==65534){
@@ -281,10 +282,11 @@ static bool materialCode(const DWORD* code,DWORD (&out)[2048],bool compact){
     // Copy under the adapter exception guard before taking any cache lock.
     DWORD input[1496];
     memcpy(input,body,(n+1)*sizeof(DWORD));
-    return sdk_material_cached(input,n+1,out,compact,availableMB())!=0;
+    return sdk_material_cached(input,n+1,out,compact,available);
 }
-static bool tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=compactWater()){
-    __try{return materialCode(code,out,compact);}
+static unsigned tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=compactWater(),
+                            unsigned available=availableMB()){
+    __try{return materialCode(code,out,compact,available);}
     __except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 #endif
@@ -293,11 +295,21 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
 #ifdef OPENSCP_SDK_PRELOAD
     InterlockedIncrement(&shaderEpoch);
     DWORD material[2048];
-    if(result && sdkMaterialsEnabled() && tryMaterial(code,material)){
+    unsigned count=0,headroom=0;
+    if(result && sdkMaterialsEnabled()){
+        headroom=availableMB();
+        count=tryMaterial(code,material,compactWater(),headroom);
+    }
+    if(count && count<=2048){
+        if(auto warm=resident::lookup(device,material,count,headroom)){
+            *result=warm;
+            return D3D_OK;
+        }
         auto created=originalShader.get(device)(device,material,result);
         if(SUCCEEDED(created) && *result){
             bind(*result,2,releaseShader,originalShaderRelease);
             remember(*result,nullptr);
+            if(created==D3D_OK)resident::keep(device,*result,material,count,headroom);
             return created;
         }
     }

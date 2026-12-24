@@ -155,6 +155,46 @@ static void checkMaterials(IDirect3DDevice9* dev){
     assert(count==75);
     puts("PASS PR42 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants x 2 profiles, cold/warm/low memory and mismatch");
 }
+static void checkResidency(IDirect3DDevice9* dev){
+    namespace cache=contour::resident;
+    wchar_t path[MAX_PATH]={};
+    if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
+    FILE* file=nullptr;
+    assert(!_wfopen_s(&file,path,L"rb") && file);
+    assert(SUCCEEDED(dev->BeginScene()));
+    DWORD data[65536],body[2048],bytes=0;
+    unsigned entries=0;
+    while(fread(&bytes,4,1,file)==1){
+        assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
+        auto count=contour::tryMaterial(data,body);
+        assert(count && count<=2048);
+        IDirect3DPixelShader9 *a=nullptr,*b=nullptr;
+        assert(dev->CreatePixelShader(data,&a)==D3D_OK && a);
+        assert(dev->CreatePixelShader(data,&b)==D3D_OK && a==b);
+        a->Release();b->Release();
+        auto hit=cache::lookup(dev,body,count,512);
+        assert(hit && hit==a);hit->Release();
+        body[count-2]^=1;
+        assert(!cache::lookup(dev,body,count,512));body[count-2]^=1;
+        assert(cache::store && cache::store->live<=16);
+        ++entries;
+    }
+    fclose(file);
+    assert(entries==75 && cache::store && cache::store->live==16);
+    cache::trim(cache::budget(192));assert(cache::store->live==4);
+    cache::trim(cache::budget(64));assert(!cache::store);
+    IDirect3DPixelShader9* last=nullptr;
+    assert(dev->CreatePixelShader(data,&last)==D3D_OK && cache::store);
+    sceneDevice::lost();
+    assert(!cache::lookup(dev,body,1,512) && !cache::store);
+    sceneDevice::restored();last->Release();
+    assert(dev->CreatePixelShader(data,&last)==D3D_OK && cache::store);
+    assert(SUCCEEDED(dev->EndScene()) && !cache::store);
+    assert(SUCCEEDED(dev->SetPixelShader(last)));
+    assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+    last->Release();
+    puts("PASS nonterrain shader residency 75 paired creations, exact revision, cap 16/4/0, lost and scene release");
+}
 static bool authored;
 extern "C" bool authoredMapActive(){return authored;}
 static unsigned bindings;
@@ -273,6 +313,7 @@ int main(){
     assert(SUCCEEDED(dev->EndScene()));
     city=true;
     checkTerrain(dev,pp);
+    checkResidency(dev);
     assert(!g::disabled && SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
     for(unsigned i=0;i<800000;i++){
         DWORD value=i/8;
