@@ -6,29 +6,39 @@ use std::{io, path::Path};
 #[allow(unsafe_code)]
 mod native;
 #[cfg(windows)]
-pub use native::Guard;
+pub use native::{Guard, Watch};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handoff {
+    Waiting,
+    Finished,
+    Reconnected,
+    Unconfirmed,
+}
 #[cfg(not(windows))]
 pub struct Guard;
 
 /// No network operations, elevation, game retries or child processes.
+#[cfg(windows)]
+fn retail(exe: &Path) -> io::Result<bool> {
+    use sha2::{Digest, Sha256};
+    if !exe
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("SimCity.exe"))
+        || !exe.is_file()
+    {
+        return Ok(false);
+    }
+    let mut hash = Sha256::new();
+    io::copy(&mut std::fs::File::open(exe)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize())
+        == "4e5f136a7bf58a52c4b97ed9c9a615a118d4a696e13aa8caa6a0a51fd4516d35")
+}
+
 pub fn prepare(exe: &Path) -> io::Result<Option<Guard>> {
     #[cfg(windows)]
-    {
-        use sha2::{Digest, Sha256};
-        if !exe
-            .file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("SimCity.exe"))
-            || !exe.is_file()
-        {
-            return Ok(None);
-        }
-        let mut hash = Sha256::new();
-        io::copy(&mut std::fs::File::open(exe)?, &mut hash)?;
-        if format!("{:x}", hash.finalize())
-            == "4e5f136a7bf58a52c4b97ed9c9a615a118d4a696e13aa8caa6a0a51fd4516d35"
-        {
-            return native::run(exe).map(Some);
-        }
+    if retail(exe)? {
+        return native::run(exe).map(Some);
     }
     let _ = exe;
     Ok(None)
@@ -39,6 +49,7 @@ pub fn prepare(exe: &Path) -> io::Result<Option<Guard>> {
 struct History {
     connected: Option<bool>,
     timeout: bool,
+    helper_exited: bool,
 }
 #[cfg(any(windows, test))]
 impl History {
@@ -64,14 +75,19 @@ impl History {
                     .split_once(']')
                     .is_some_and(|(p, _)| p.eq_ignore_ascii_case(exe));
                 pending = false;
+                state.helper_exited = false;
                 state.timeout = false;
             } else if game && tail.contains(r"\EAGEP.exe], args=") {
                 pending = true;
+                state.helper_exited = false;
                 state.timeout = false;
             } else if pending && tail.contains("EAGEP didn't respond in time") {
                 state.timeout = true;
             } else if tail.contains("EAGEP.exe : Connected") {
                 pending = false;
+                state.helper_exited = false;
+            } else if state.timeout && tail.contains("EAGEP.exe : Disconnected") {
+                state.helper_exited = true;
             }
         }
         state
@@ -110,12 +126,49 @@ fn decide(stopped: bool, busy: bool, desktop: bool, h: &History, repaired: bool)
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "local read-only service log replay with explicit entry and boundaries"]
+    fn replay_service_log() {
+        let arg = |name: &str| std::env::var(name).unwrap();
+        let log = std::fs::read(arg("EA_REPLAY_LOG")).unwrap();
+        let log = String::from_utf8_lossy(&log);
+        let start = log.find(&arg("EA_REPLAY_START")).unwrap();
+        let end = log.find(&arg("EA_REPLAY_END")).unwrap();
+        let h = History::parse(
+            &log[start..end],
+            arg("EA_REPLAY_PID").parse().unwrap(),
+            &arg("EA_REPLAY_EXE"),
+        );
+        assert_eq!(h.timeout, arg("EA_REPLAY_TIMEOUT") == "1");
+        assert_eq!(h.helper_exited, arg("EA_REPLAY_EXIT") == "1");
+    }
+    #[test]
+    fn timeout_during_overlapping_helpers() {
+        let start = "PID: 30656 Got exePath=[D:\\real-ea\\SimCity\\SimCity\\SimCity.exe]\nPID: 30656 exe=[C:\\EA\\EAGEP.exe], args=[]\n";
+        let late = "PID: 30656 EAGEP didn't respond in time\nPID: 30656 IPC - Connection Changed: EAGEP.exe : Connected\n";
+        let exit = "PID: 30656 IPC - Connection Changed: EAGEP.exe : Disconnected\n";
+        let parse = |s: &str| History::parse(s, 30656, r"D:\real-ea\SimCity\SimCity\SimCity.exe");
+        let overlap = format!("{start}{late}{start}{exit}{late}");
+        assert!(!parse(&overlap).helper_exited);
+        let complete = format!("{overlap}{exit}");
+        assert!(parse(&complete).helper_exited);
+        let newer = format!("{complete}{start}PID: 30656 EAGEP.exe : Connected\n{exit}");
+        assert!(!parse(&newer).timeout);
+        assert!(!parse(exit).timeout);
+    }
+    #[test]
     fn handoff() {
         let start = "PID: 42 Got exePath=[D:\\SimCity.exe]\nPID: 42 exe=[C:\\EAGEP.exe], args=[]\n";
         let log =
             format!("{start}PID: 42 EAGEP didn't respond in time\nPID: 42 EAGEP.exe : Connected\n");
         let parse = |s: &str, id| History::parse(s, id, r"d:\SimCity.exe");
         let h = parse(&log, 42);
+        assert!(!h.helper_exited);
+        let drained = format!("{log}PID: 42 EAGEP.exe : Disconnected\n");
+        let late = parse(&drained, 42);
+        assert!(late.timeout && late.helper_exited);
+        assert!(!parse(&format!("{drained}{start}"), 42).helper_exited);
+        assert!(!parse(&format!("{drained}PID: 42 Got exePath=[D:\\Other.exe]"), 42).timeout);
+        assert!(!parse(&format!("{start}PID: 42 EAGEP.exe : Disconnected\nPID: 42 EAGEP didn't respond in time\n"),42).helper_exited);
         assert_eq!(decide(false, false, true, &h, false), Action::Restart);
         assert_eq!(decide(false, false, true, &h, true), Action::Wait);
         assert_eq!(decide(false, true, true, &h, false), Action::Busy);

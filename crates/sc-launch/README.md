@@ -228,3 +228,15 @@ reconnection timeout returns an error. Surface the error and skip dispatch.
 The worker polls for up to 30 seconds. Starting or restarting a shared service
 can affect other EA activity. No network settings change. No launch is retried.
 A successful preflight cannot predict how quickly a future helper will connect.
+
+On Windows, a launcher that tracks unconfirmed starts can call
+`ea::Watch::after_dispatch(exe)` immediately after dispatch. Keep this cursor
+only for that request. Poll it on a background executor every two seconds
+until the game is confirmed, the request changes or the result is terminal.
+The cursor examines only new service records for the same process and game.
+After a logged timeout and helper disconnection, two quiet observations at
+least two seconds apart permit one recovery attempt. The observation window
+is 90 seconds, followed by up to 30 seconds for service recovery. A rotated
+or unavailable log can leave the result unknown. Continue ordinary process
+detection on `Finished`. On `Reconnected` or `Unconfirmed`, end the pending
+request, show the outcome and leave the next launch to the user.
