@@ -7,7 +7,7 @@ import type { MapDraft } from "./mapProject";
 import type { HighwayExit } from "./highwayExits";
 const draft = defineModel<MapDraft>({ required: true });
 const picking = defineModel<boolean>("picking", { required: true });
-const props = defineProps<{ routeId: string; disabled: boolean; pointCount: number }>();
+const props = defineProps<{ routeId: string; disabled: boolean; pointCount: number; aligning: boolean }>();
 const { t } = useI18n();
 const rows = computed(() =>
   (draft.value.highwayExits ?? [])
@@ -15,6 +15,8 @@ const rows = computed(() =>
     .filter((row) => row.exit.routeId === props.routeId),
 );
 function update(index: number, patch: Partial<HighwayExit> | null) {
+  if (props.disabled || props.aligning) return;
+  picking.value = true;
   draft.value = {
     ...draft.value,
     highwayExits: (draft.value.highwayExits ?? []).flatMap((e, i) =>
@@ -36,6 +38,13 @@ const sideOptions = computed(() => [
 <template>
   <fieldset class="mapui-form" :disabled="disabled">
     <legend>{{ t("mapEditor.exits") }}</legend>
+    <p class="mapui-hint mapui-span" role="status">
+      {{ t(disabled ? "mapEditor.exitBusy"
+        : !draft.cities.length ? (draft.sideMeters === 8192 ? "mapEditor.cityRequired" : "mapEditor.unsupportedRegionSize")
+        : pointCount < 2 ? "mapEditor.exitNeedsRoad"
+        : aligning ? "mapEditor.exitAligning"
+        : picking ? "mapEditor.exitHint" : "mapEditor.exitReady", { count: pointCount }) }}
+    </p>
     <button
       type="button"
       class="mapui-button mapui-button-primary mapui-span"
@@ -45,17 +54,10 @@ const sideOptions = computed(() => [
     >
       {{ t(picking ? "mapEditor.finishExits" : "mapEditor.placeExits") }}
     </button>
-    <p v-if="disabled" class="mapui-hint mapui-span">{{ t("mapEditor.exitBusy") }}</p>
-    <p v-else-if="!draft.cities.length" class="mapui-hint mapui-span">
-      {{ t(draft.sideMeters === 8192 ? "mapEditor.cityRequired" : "mapEditor.unsupportedRegionSize") }}
-    </p>
-    <p v-else-if="pointCount < 2" class="mapui-hint mapui-span">{{ t("mapEditor.exitNeedsRoad") }}</p>
-    <p v-else-if="picking" class="mapui-hint mapui-span">
-      {{ t("mapEditor.exitHint") }}
-    </p>
     <fieldset
       v-for="({ exit, index }, i) in rows"
       :key="index"
+      :disabled="aligning"
       class="mapui-form mapui-span"
     >
       <legend>{{ t("mapEditor.numberedExit", { n: i + 1 }) }}</legend>

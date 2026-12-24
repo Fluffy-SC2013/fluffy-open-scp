@@ -96,7 +96,7 @@ const brush = computed(() =>
 const route = computed(() =>
   draft.value?.routes.find((item) => `route:${item.id}` === selected.value),
 );
-const pickingExits = shallowRef(false);
+const { pickingExits } = editor;
 watch([route, pickingExits], ([current, picking]) => {
   editor.editingRoute.value = picking ? undefined : current?.id;
 });
@@ -129,9 +129,12 @@ watch([selected, () => (route.value?.vertices.length ?? 0) >= 2], () => {
   pickingExits.value = false;
 });
 const previewRoutes = computed(() => preview.value?.resolvedRouteSpans ?? preview.value?.resolvedRoutes ?? draft.value?.routes ?? []);
+const exitSketch = computed(() => pickingExits.value
+  ? exitPreviews(previewRoutes.value, draft.value?.highwayExits ?? [], draft.value?.cities ?? [])
+  : undefined);
 const editorRoutes = computed(() => [
   ...previewRoutes.value,
-  ...exitPreviews(previewRoutes.value, draft.value?.highwayExits ?? [], draft.value?.cities ?? []),
+  ...exitPreviews(previewRoutes.value, editor.renderedDraft.value?.highwayExits ?? [], draft.value?.cities ?? []),
 ]);
 const selectedCity = computed(() =>
   selected.value.startsWith("city:") ? selected.value.slice(5) : null,
@@ -599,6 +602,7 @@ useEventListener(window, "beforeunload", (event) => {
             /></span>
             <h2>{{ t("mapEditor.emptyTitle") }}</h2>
             <p class="mapui-hint">{{ t("mapGeneration.sourceHint") }}</p>
+            <p class="mapui-hint">{{ t("mapEditor.unlockRoads") }}</p>
             <button
               type="button"
               class="mapui-button mapui-button-primary map-empty-action"
@@ -632,6 +636,7 @@ useEventListener(window, "beforeunload", (event) => {
             :show-vegetation="layers.vegetation"
             :editor-routes="editorRoutes"
             :route-sketch="editedRoute"
+            :exit-sketch="exitSketch"
             :active-resource="activeResource"
             :resource-data="preview"
             :terrain-brush="terrainBrush"
@@ -731,6 +736,7 @@ useEventListener(window, "beforeunload", (event) => {
               :route-id="route.id"
               :disabled="busy"
               :point-count="route.vertices.length"
+              :aligning="pickingExits && !!editedRoute"
             />
           </template>
         </MapEditorInspector>

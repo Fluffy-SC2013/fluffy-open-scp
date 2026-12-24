@@ -42,6 +42,7 @@ export function useMapProject(project: Ref<string>) {
     author: "",
     description: "",
   });
+  const pickingExits = shallowRef(false);
   const editingRoute = shallowRef<string>();
   const renderedDraft = shallowRef<MapDraft>();
   const preview = shallowRef<Region3DData | null>(null);
@@ -182,19 +183,19 @@ export function useMapProject(project: Ref<string>) {
   }
   watch(project, load, { immediate: true });
   watch(
-    [draft, editingRoute],
+    [draft, editingRoute, pickingExits],
     (_, __, onCleanup) => {
       ++previewGeneration;
       previewBusy.value = false;
       const previous = renderedDraft.value;
       const next = draft.value;
       if (!next) return;
-      // Keep the last terrain while sketching. Terrain and exit changes still
-      // require a full preview, as does leaving the route tool with edits.
+      // Exit placement uses the already resolved highway. Ignore only its
+      // pending exits, so changing tools still resolves a newly drawn road.
       if (previous && preview.value) {
-        const input = editingRoute.value
-          ? { ...next, routes: previous.routes }
-          : next;
+        const input = { ...next };
+        if (pickingExits.value) input.highwayExits = previous.highwayExits;
+        else if (editingRoute.value) input.routes = previous.routes;
         if (JSON.stringify(input) === JSON.stringify(previous)) return;
       }
       previewBusy.value = true;
@@ -214,6 +215,7 @@ export function useMapProject(project: Ref<string>) {
     metadata,
     preview,
     editingRoute,
+    pickingExits,
     renderedDraft,
     busy,
     previewBusy,

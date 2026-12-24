@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { createRouteSketch, createEditorRoutes, editorRoadData } from "./map-editor-routes";
+import { createExitSketch, createRouteSketch, createEditorRoutes, editorRoadData } from "./map-editor-routes";
 import { PATH_LINE_COLOR } from "@/render/exec/three/overlays";
 import type { Region3DData } from "@/lib/region-map";
 
@@ -10,8 +10,24 @@ const data = {
   originWorld: [-4096, -4096],
 } as Region3DData;
 describe("authored map routes", () => {
+  const colors = { line: "blue", marker: "yellow" };
+  it("moves independent exit arrows without rebuilding the geometry", () => {
+    const sketch = createExitSketch(colors);
+    const arrow = (x: number) => ({ id: String(x), kind: "exit", vertices: [[x,0,1],[x,50,1]] as [number,number,number][] });
+    sketch.update([arrow(5), arrow(90)]);
+    const geometry = sketch.arrows.geometry;
+    const positions = geometry.getAttribute("position");
+    expect(geometry.drawRange.count).toBe(4);
+    expect(positions.getX(2)).toBe(90);
+    sketch.update([arrow(20)]);
+    expect(geometry.getAttribute("position")).toBe(positions);
+    expect(positions.getX(0)).toBe(20);
+    expect(geometry.drawRange.count).toBe(2);
+    sketch.update([]);
+    expect(geometry.drawRange.count).toBe(0);
+  });
   it("keeps the sketch buffers while adding points and respects road lifts and water", () => {
-    const sketch = createRouteSketch(() => -30, -10);
+    const sketch = createRouteSketch(() => -30, -10, colors);
     const line = sketch.group.children[0] as THREE.Line;
     sketch.update({id:"r", kind:"rail", manualElevation:true, snapToGround:true, vertices:[[0,0,0],[100,0,12]]});
     const positions = line.geometry.getAttribute("position");

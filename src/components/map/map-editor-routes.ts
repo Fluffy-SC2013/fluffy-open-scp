@@ -176,20 +176,53 @@ export function editorRoadData(
   };
 }
 
-/** Same path-point spheres and cyan polyline as Property Viewer, in map-local axes. */
+export interface SketchColors {
+  line: string;
+  marker: string;
+}
+
+/** A separate set of arrow segments avoids connecting adjacent exits. */
+export function createExitSketch(colors: SketchColors) {
+  const geometry = new THREE.BufferGeometry();
+  const arrows = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+    color: colors.marker, depthTest: false, depthWrite: false, transparent: true, toneMapped: false,
+  }));
+  arrows.renderOrder = 23;
+  function update(exits: EditorRoute[]) {
+    const count = exits.reduce((sum, r) => sum + 2 * Math.max(0, r.vertices.length - 1), 0);
+    let positions = geometry.getAttribute("position");
+    if (!positions || positions.count < count) {
+      geometry.dispose();
+      positions = new THREE.Float32BufferAttribute(new Float32Array(Math.max(24, count * 2) * 3), 3);
+      geometry.setAttribute("position", positions);
+    }
+    let index = 0;
+    for (const { vertices } of exits) {
+      for (let i = 1; i < vertices.length; i++) {
+        for (const [x, y, z] of [vertices[i - 1]!, vertices[i]!])
+          positions.setXYZ(index++, x, z + 2, y);
+      }
+    }
+    positions.needsUpdate = true;
+    geometry.setDrawRange(0, count);
+    geometry.boundingSphere = null;
+  }
+  return { arrows, update };
+}
+
 export interface RouteSketch extends EditorRoute {
   manualElevation?: boolean;
   snapToGround?: boolean;
 }
 
 /** Reuse the same buffers and materials while the author adds or moves points. */
-export function createRouteSketch(height: (x: number, y: number) => number, water: number) {
+export function createRouteSketch(height: (x: number, y: number) => number, water: number, colors: SketchColors) {
   const group = new THREE.Group();
   group.name = "editor-route-network";
   const geometry = new THREE.BufferGeometry();
   const style = { transparent: true, depthTest: false, depthWrite: false, toneMapped: false };
-  const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ ...style, color: 0x43ebff }));
-  const markers = new THREE.Points(geometry, new THREE.PointsMaterial({ ...style, color: 0xffda72, size: 7, sizeAttenuation: false }));
+  const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ ...style, color: colors.line }));
+  const markers = new THREE.Points(geometry, new THREE.PointsMaterial({ ...style, color: colors.marker, size: 7, sizeAttenuation: false }));
   line.renderOrder = 21;
   markers.renderOrder = 22;
   group.add(line, markers);

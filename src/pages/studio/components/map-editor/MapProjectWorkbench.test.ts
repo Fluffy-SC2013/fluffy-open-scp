@@ -91,6 +91,7 @@ const viewer = defineComponent({
     data: Object,
     editorRoutes: Array,
     routeSketch: Object,
+    exitSketch: Array,
     selectedPlotUid: String,
     terrainEditing: Boolean,
     terrainBrush: Object,
@@ -281,6 +282,25 @@ describe("map project workbench", () => {
     }
   });
 
+  it("shows highway prerequisites in the library and explains the route cap in both locales", async () => {
+    const wrapper = start();
+    try {
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      await button(wrapper, "组件库").trigger("click");
+      const sidebar = wrapper.getComponent({ name: "MapEditorSidebar" });
+      expect(sidebar.text()).toContain("满两个路径点");
+      const model = sidebar.props("modelValue");
+      sidebar.vm.$emit("update:modelValue", { ...model, routes: Array.from({ length: 256 },
+        (_, i) => ({ ...model.routes[0], id: String(i) })) });
+      await nextTick();
+      expect(button(wrapper, "高速公路").element.matches(":disabled")).toBe(true);
+      expect(sidebar.text()).toContain("已达 256 条路线的上限");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(sidebar.text()).toContain("remove an unused route");
+    } finally { wrapper.unmount(); }
+  });
+
   it("explains the missing CityBox and enables exits once it is restored", async () => {
     const wrapper = start();
     try {
@@ -311,6 +331,9 @@ describe("map project workbench", () => {
       await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
       await wrapper.getComponent({ name: "MapEditorSidebar" }).vm.$emit("update:selected", "route:route-0");
       await nextTick();
+      const previews = () => vi.mocked(invoke).mock.calls.filter(([,args]) =>
+        (args as {request?: {action: string}})?.request?.action === "map-editor-preview").length;
+      const initialCount = previews();
       await button(wrapper, "沿线放置出口").trigger("click");
       const viewer = wrapper.getComponent({ name: "MapViewer3D" });
       viewer.vm.$emit("terrainPoint", 2040, -2048);
@@ -331,14 +354,26 @@ describe("map project workbench", () => {
         { routeId:"route-0", cityUid:"1026", fraction:0.65, side:"right" },
       ]);
       expect(draft.routes[0].vertices).toHaveLength(2);
-      expect(viewer.props("editorRoutes").filter((r: { kind: string })=>r.kind==="exit")).toHaveLength(2);
+      expect(viewer.props("exitSketch")).toHaveLength(2);
+      expect(viewer.props("exitSketch")[1].junction.mouth[0]).toBeGreaterThan(2048);
+      await new Promise(resolve => setTimeout(resolve, 260));
+      expect(previews()).toBe(initialCount);
       await button(wrapper, "结束放置").trigger("click");
+      await vi.waitFor(() => expect(previews()).toBe(initialCount + 1));
+      expect(viewer.props("editorRoutes").filter((r: { kind: string })=>r.kind==="exit")).toHaveLength(2);
+      sliders[1]!.vm.$emit("update:modelValue", 0.6);
+      await nextTick();
+      expect(viewer.props("exitSketch")[1].junction.center[1]).toBeCloseTo(819.2);
+      await new Promise(resolve => setTimeout(resolve, 260));
+      expect(previews()).toBe(initialCount + 1);
+      await button(wrapper, "结束放置").trigger("click");
+      await vi.waitFor(() => expect(previews()).toBe(initialCount + 2));
       const save = wrapper.findAll("button").find(b=>b.text().includes("保存") && !b.attributes("disabled"));
       expect(save).toBeDefined();
       await save!.trigger("click");
       await flushPromises();
       const requests = vi.mocked(invoke).mock.calls.map(([,args])=>(args as {request?:{action:string;payload?:{draft?:MapDraft}}})?.request);
-      expect(requests.find(r=>r?.action==="map-editor-save")?.payload?.draft?.highwayExits).toEqual(draft.highwayExits);
+      expect(requests.find(r=>r?.action==="map-editor-save")?.payload?.draft?.highwayExits).toEqual(panel.props("modelValue").highwayExits);
     } finally { wrapper.unmount(); }
   });
   it("offers every resource even without generator layers and places biome in basic config", async () => {

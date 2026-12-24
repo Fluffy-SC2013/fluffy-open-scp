@@ -139,6 +139,9 @@ function addToScene(add: () => void) {
           <strong class="mapui-section-title">{{
             t("mapEditor.roadLayers")
           }}</strong>
+          <p v-if="!draft.routes.some(r => r.kind === 'highway')" class="mapui-hint">
+            {{ t(draft.routes.length >= 256 ? "mapEditor.routeLimit" : "mapEditor.highwayRequired") }}
+          </p>
           <button
             v-for="route in draft.routes.filter((r) => r.kind !== 'shore')"
             :key="route.id"
@@ -188,10 +191,15 @@ function addToScene(add: () => void) {
           <strong class="mapui-section-title">{{
             t("mapEditor.roadLayers")
           }}</strong>
+          <p class="mapui-hint" role="status">
+            {{ t(disabled ? "mapEditor.routesBusy" : draft.routes.length >= 256
+              ? "mapEditor.routeLimit" : "mapEditor.highwayStart") }}
+          </p>
           <div class="tile-grid">
             <button
               v-for="kind in routeKinds"
               :key="kind"
+              :class="{ available: kind === 'highway' }"
               type="button"
               class="tile"
               :disabled="disabled || draft.routes.length >= 256"
@@ -340,9 +348,10 @@ function addToScene(add: () => void) {
   cursor: not-allowed;
   opacity: 0.5;
 }
+.tile.available:enabled,
 .tile.selected {
   border-color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  background: var(--accent);
   color: var(--primary);
 }
 .display-layers {
