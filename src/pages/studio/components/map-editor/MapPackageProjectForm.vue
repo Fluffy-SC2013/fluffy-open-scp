@@ -125,7 +125,8 @@ function setBasic(key: (typeof basicFields)[number], event: Event) {
                 'mapui-from-second': key === 'description',
               }"
               >{{ t(`mapEditor.${key}`)
-              }}<input :value="basicValue(key)" @input="setBasic(key, $event)"
+              }} {{ t(key === "description" ? "studioSetup.creation.optional" : "studioSetup.creation.required") }}
+              <input :aria-required="key !== 'description'" :aria-invalid="key !== 'description' && !basicValue(key).trim()" :value="basicValue(key)" @input="setBasic(key, $event)"
             /></label>
             <div class="mapui-span">
               <MapProjectFields

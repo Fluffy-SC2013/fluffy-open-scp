@@ -237,9 +237,15 @@ it("keeps map causes visible across language changes, including unknown writer e
         h("p", buildError("Ambiguous highway exit", "map::saved_project")),
         h("p", buildError("map_dependency: Missing map source D:/My Game/terrain.package\nmap.routes.zeroLength: h-12", "map::saved_project")),
         h("p", buildError("[map::saved_project] Unexpected record 417")),
+        h("p", buildError("metadata: Missing author", "map::saved_project")),
+        h("p", buildError("Missing version", "map::saved_project")),
+        h("p", buildError("map_recipe: Expected four nonempty map labels for zh-TW")),
       ]);
     },
   }), { global: { plugins: [i18n] } });
+  expect(view.text()).toContain("缺少「作者」。请打开 package.json → 基础配置");
+  expect(view.text()).toContain("缺少「版本」");
+  expect(view.text()).toContain("package.json → 词条 → zh-TW");
   expect(view.text()).toContain("80 米内没有");
   expect(view.text()).toContain("多个可用端点");
   expect(view.text()).toContain("D:/My Game/terrain.package");
@@ -247,6 +253,7 @@ it("keeps map causes visible across language changes, including unknown writer e
   expect(view.text()).toContain("构建器返回「Unexpected record 417」");
   i18n.global.locale.value = "en-US";
   await nextTick();
+  expect(view.text()).toContain("Missing Author. Open package.json → General");
   expect(view.text()).toContain("within 80 m");
   expect(view.text()).toContain("Multiple highway ends");
   expect(view.text()).toContain("Unexpected record 417");

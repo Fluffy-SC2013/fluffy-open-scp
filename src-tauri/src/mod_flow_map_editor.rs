@@ -435,7 +435,7 @@ pub(super) fn open(root: &Path) -> Result<Value, String> {
         blank.generation.mode = "empty".into();
         blank.generation.native_heights = true;
         blank.generation.processing = Some(Processing::default());
-        blank.cities.clear();
+        // Keep the single centered 8192 m CityBox from defaults.
         blank.routes.clear();
         blank.air = false;
         return save(root, &json!({"revision":state.revision,"draft":blank,"recipe":recipe}));
@@ -949,7 +949,9 @@ mod tests {
         assert_eq!(initial["draft"]["generation"]["mode"],"empty");
         assert_eq!(initial["draft"]["generation"]["processing"],json!({"coast":100,"leveling":85,"erosion":40}));
         assert_eq!(initial["draft"]["routes"],json!([]));
-        assert_eq!(initial["draft"]["cities"],json!([]));
+        assert!(is_expanded_8k(&serde_json::from_value(initial["draft"].clone()).unwrap()));
+        assert_eq!(initial["draft"]["cities"][0]["x"], json!(0.0));
+        assert_eq!(initial["draft"]["cities"][0]["y"], json!(0.0));
         assert_eq!(preview(&root,&json!({"draft":initial["draft"]})).unwrap()["empty"],true);
         let mut draft: Draft = serde_json::from_value(initial["draft"].clone()).unwrap();
         assert_eq!(ensure_buildable(&draft).unwrap_err(),"mapEditor.terrainRequired");
@@ -959,7 +961,7 @@ mod tests {
         image.save(&input).unwrap();
         draft.generation.mode = "grayscale".into();
         draft.generation.asset = import_height(&root,&json!({"path":input})).unwrap()["asset"].as_str().unwrap().into();
-        // A remaining snapped rail must also preview without a highway or CityBox.
+        // A remaining snapped rail must also preview without a highway.
         draft.routes.push(Route {smooth: None,id:"rail".into(),kind:"rail".into(),manual_elevation: None, snap_to_ground:Some(true),vertices:vec![[0.,0.,0.],[64.,64.,0.]]});
         for sea in [-870.,-1000.,-800.] {
             draft.sea_level = sea;

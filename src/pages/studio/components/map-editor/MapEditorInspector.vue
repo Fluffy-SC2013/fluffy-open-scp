@@ -184,14 +184,6 @@ function removeVertex(index: number) {
           section="cities"
           :disabled="disabled"
         />
-        <button
-          type="button"
-          class="mapui-button mapui-button-danger remove"
-          :disabled="disabled"
-          @click="emit('remove')"
-        >
-          {{ t("mapEditor.remove") }}
-        </button>
       </template>
       <section v-else-if="route" class="mapui-panel route-properties">
         <strong class="mapui-card-title">{{

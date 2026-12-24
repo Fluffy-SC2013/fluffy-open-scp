@@ -14,6 +14,14 @@ export function useBuildFeedback() {
     if ((phaseId === "map::saved_project" || /^map_(dependency|registry|recipe):/.test(detail)) && detail.includes("\n")) {
       return detail.split(/\r?\n/).filter(Boolean).map(line => buildError(line, phaseId)).join(" ");
     }
+    const fields = Array.from(detail.matchAll(/(?:^|metadata:\s*|\]\s*)Missing (author|description|version|name)\b/gi),
+      match => t("mapEditor." + match[1]!.toLowerCase()));
+    if (fields.length) return t("buildStages.metadata", {
+      fields: fields.join(" / "),
+      panel: t(phaseId === "map::saved_project" ? "mapEditor.basic" : "studio.assetWorkbench.projectConfig.tabBasic"),
+    });
+    const language = detail.match(/(?:Missing|Expected four nonempty) map labels for ([\w-]+)/)?.[1];
+    if (language) return t("buildStages.mapLanguage", { language });
     const path = detail.match(/Missing map (?:source|build dependency) (.+)/)?.[1];
     if (path) return t("buildStages.missingSource", { path });
     const id = detail.match(/map\.routes\.zeroLength: (.+)/)?.[1];

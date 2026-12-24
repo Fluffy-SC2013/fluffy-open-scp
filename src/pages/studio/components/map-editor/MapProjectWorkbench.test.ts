@@ -527,8 +527,16 @@ describe("map project workbench", () => {
       expect(
         wrapper.get(".project-tabs button[aria-selected=true]").text(),
       ).toBe("词条");
+      const regionName = wrapper.findAll(".field-group input")[0]!;
+      expect(regionName.attributes("aria-required")).toBe("true");
+      await regionName.setValue(" ");
+      expect(wrapper.get(".map-preparation").text()).toContain("package.json → 词条 → zh-CN 补齐「地区名称」");
+      await regionName.setValue("半水湾");
+      expect(wrapper.get(".map-preparation").text()).not.toContain("词条 → zh-CN");
       await wrapper.get(".project-tabs").trigger("keydown", { key: "ArrowUp" });
       const inputs = wrapper.findAll("fieldset input");
+      expect(inputs[2]!.attributes("aria-required")).toBe("true");
+      expect(inputs[3]!.attributes("aria-required")).toBe("false");
       await inputs[2]!.setValue("New author");
       await wrapper.get(".map-toolbar .save").trigger("click");
       await flushPromises();
@@ -549,6 +557,11 @@ describe("map project workbench", () => {
       await button(wrapper, "地图尺寸").trigger("click");
       const size = wrapper.findAllComponents(FSelect).find(select => select.props("options").some(option => option.value === "8192"))!;
       expect(size.props("modelValue")).toBe("8192");
+      expect(size.props("disabled")).toBe(true);
+      expect(size.props("options")).toHaveLength(1);
+      size.vm.$emit("update:modelValue", "16384");
+      await nextTick();
+      expect(size.props("modelValue")).toBe("8192");
       const sea = wrapper.get(".map-fields input[type=number]");
       await sea.setValue("-865");
       await sea.trigger("change");
@@ -568,7 +581,7 @@ describe("map project workbench", () => {
       wrapper.unmount();
     }
   });
-  it("selects a CityBox in the viewport and edits its position through the shared inspector", async () => {
+  it("keeps legacy dimensions visible but locks size and position in the inspector", async () => {
     const wrapper = start(16384);
     try {
       await vi.waitFor(() =>
@@ -582,24 +595,15 @@ describe("map project workbench", () => {
         wrapper.getComponent({ name: "MapViewer3D" }).props("selectedPlotUid"),
       ).toBe("1026");
       const fields = wrapper.findAll(".map-inspector input[type=number]");
-      await fields[0]!.setValue("512");
-      await fields[0]!.trigger("change");
-      await wrapper.get(".map-toolbar .save").trigger("click");
-      await flushPromises();
-      const save = vi
-        .mocked(invoke)
-        .mock.calls.find(
-          ([, args]) =>
-            (args as { request: { action: string } }).request?.action ===
-            "map-editor-save",
-        )!;
-      expect(
-        (
-          save[1] as {
-            request: { payload: { draft: MapProjectState["draft"] } };
-          }
-        ).request.payload.draft.cities[0],
-      ).toMatchObject({ size: 8192, x: 512 });
+      expect(fields).toHaveLength(2);
+      expect(fields.every(field => field.attributes("disabled") !== undefined)).toBe(true);
+      const size = wrapper.getComponent({ name: "MapEditorInspector" }).getComponent(FSelect);
+      expect(size.props("disabled")).toBe(true);
+      expect(wrapper.text()).toContain("16384 m");
+      expect(wrapper.text()).toContain("package.json → 地图尺寸");
+      expect(wrapper.text()).toContain("package.json → 基础配置");
+      expect(wrapper.text()).toContain("作者");
+      expect(wrapper.get(".map-toolbar .save").attributes("disabled")).toBeDefined();
     } finally {
       wrapper.unmount();
     }
@@ -789,17 +793,15 @@ describe("map project workbench", () => {
       expect(activeTab()).toBe("组件树");
       expect(sidebar().get(".mapui-row.selected").text()).toContain("铁路");
       await button(wrapper, "组件库").trigger("click");
-      await button(wrapper, "新增 CityBox").trigger("click");
-      expect(activeTab()).toBe("组件树");
-      expect(sidebar().get(".mapui-row.selected").text()).toBe("城市 1027");
-      await button(wrapper, "组件库").trigger("click");
+      expect(button(wrapper, "新增 CityBox").attributes("disabled")).toBeDefined();
       await button(wrapper, "添加算法层").trigger("click");
       expect(activeTab()).toBe("生成层");
       // Layer visibility is a map setting and stays on the shared Switch.
       await button(wrapper, "地图尺寸").trigger("click");
       expect(sidebar().text()).toContain("显示图层");
       expect(sidebar().text()).toContain("航空（机场门户）");
-      expect(sidebar().findAll("[role=switch]")).toHaveLength(6);
+      expect(sidebar().findAll("[role=switch]:not([disabled])")).toHaveLength(6);
+      expect(sidebar().get('[aria-label="' + i18n.global.t("mapEditor.autoClearAbandonedRci") + '"]').attributes("disabled")).toBeDefined();
       expect(sidebar().text()).not.toContain("自动海岸高程");
       const auto = sidebar().get('[aria-label="自动近岸航线"]');
       await auto.trigger("click");

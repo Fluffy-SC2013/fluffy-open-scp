@@ -64,7 +64,6 @@ const common: [RegExp, Key][] = [
   [/Map source must precede|one map source|requires map source/i, "mapSource"],
   [/map_recipe|height writers conflict|Missing saved generation settings/i, "mapRecipe"],
   [/\b(?:cycle|dependency|disconnected|output|duplicate):|[Dd]ependencies contain a cycle|Every node must|one output is required/, "graph"],
-  [/\bmetadata: Missing /, "metadata"],
   [/No resource-producing node/, "emptyGraph"],
   [/Schema identity\/version mismatch|Map schema identities|Project changed; refresh|\bschema:/, "schemaChanged"],
 ];

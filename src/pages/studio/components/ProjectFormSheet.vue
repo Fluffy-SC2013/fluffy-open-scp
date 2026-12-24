@@ -48,6 +48,12 @@ const groupMenuOpen = ref(false);
 const description = ref("");
 const author = ref("");
 const modType = ref("");
+const authorRequired = computed(() => !isEdit.value && ["map", "assets"].includes(modType.value));
+const descriptionRequired = computed(() => !isEdit.value && modType.value === "assets");
+const canSubmit = computed(() => !busy.value && !!name.value.trim()
+  && (isEdit.value || isProjectTask(modType.value))
+  && (!authorRequired.value || !!author.value.trim())
+  && (!descriptionRequired.value || !!description.value.trim()));
 const status = ref("active");
 const error = ref("");
 const busy = ref(false);
@@ -77,8 +83,7 @@ watch(open, (value) => {
 const statuses = ["active", "released", "archived"] as const;
 
 async function submit() {
-  if (busy.value || !name.value.trim()) return;
-  if (!isEdit.value && !isProjectTask(modType.value)) return;
+  if (!canSubmit.value) return;
   busy.value = true;
   error.value = "";
   try {
@@ -141,7 +146,7 @@ async function submit() {
       <ProjectTaskPicker v-if="!isEdit" v-model="modType" :disabled="busy" />
 
       <label class="field">
-        <span>{{ $t("studio.projects.form.nameLabel") }}</span>
+        <span>{{ $t("studio.projects.form.nameLabel") }} {{ $t("studioSetup.creation.required") }}</span>
         <input
           v-model="name"
           type="text"
@@ -152,12 +157,21 @@ async function submit() {
         <small>{{ $t("studio.projects.form.nameHint") }}</small>
       </label>
 
-      <details :open="isEdit" class="optional-fields">
-      <summary>{{ $t('studioSetup.creation.optional') }}</summary>
       <label v-if="!isEdit" class="field">
-        <span>{{ $t('studioSetup.creation.author') }}</span>
-        <input v-model="author" :disabled="busy" />
+        <span>{{ $t('studioSetup.creation.author') }} {{ $t(authorRequired ? 'studioSetup.creation.required' : 'studioSetup.creation.optional') }}</span>
+        <input v-model="author" :required="authorRequired" :disabled="busy" />
       </label>
+      <label class="field">
+        <span>{{ $t("studio.projects.form.descLabel") }} {{ $t(descriptionRequired ? "studioSetup.creation.required" : "studioSetup.creation.optional") }}</span>
+        <textarea
+          v-model="description"
+          :required="descriptionRequired"
+          rows="2"
+          :disabled="busy"
+          :placeholder="$t('studioSetup.creation.description')"
+        ></textarea>
+      </label>
+      <p v-if="!isEdit && ['code', 'gameplay'].includes(modType)" class="task-required">{{ t('studioSetup.creation.workflowHint') }}</p>
       <div class="field">
         <span>{{ $t("studio.projects.form.groupLabel") }}</span>
         <FDropdown v-model:open="groupMenuOpen" :width="220">
@@ -208,16 +222,8 @@ async function submit() {
         </div>
       </label>
 
-      <label class="field">
-        <span>{{ $t("studio.projects.form.descLabel") }}</span>
-        <textarea
-          v-model="description"
-          rows="3"
-          :disabled="busy"
-          :placeholder="$t('studio.projects.form.descPlaceholder')"
-        ></textarea>
-      </label>
-      </details>
+
+
 
       <p v-if="error" class="error" role="alert">{{ t(isEdit ? 'studioSetup.creation.saveFailed' : 'studioSetup.creation.createFailed', { detail: error }) }}</p>
       <p v-if="!isEdit && !modType" class="task-required">{{ t('studioSetup.creation.requiredTask') }}</p>
@@ -226,7 +232,7 @@ async function submit() {
         <button class="ghost" type="button" :disabled="busy" @click="open = false">
           {{ $t("studio.projects.form.cancel") }}
         </button>
-        <button class="primary" type="submit" :disabled="busy || !name.trim() || (!isEdit && !isProjectTask(modType))">
+        <button class="primary" type="submit" :disabled="!canSubmit">
           <FIcon :name="busy ? 'Loader2' : 'Check'" :size="14" aria-label="" />
           {{ busy ? $t('common.loading') : isEdit ? $t("studio.projects.form.save") : $t('studioSetup.creation.create') }}
         </button>
@@ -242,9 +248,6 @@ async function submit() {
   gap: var(--space-xl);
   padding: var(--space-xl) var(--space-xl);
 }
-.optional-fields { display: grid; gap: var(--space-md); }
-.optional-fields summary { cursor: pointer; padding-block: var(--space-sm); }
-.optional-fields .field { margin-block-start: var(--space-md); }
 .task-required { margin: 0; color: var(--muted-foreground); font-size: var(--text-caption); }
 .form-header {
   align-items: center;

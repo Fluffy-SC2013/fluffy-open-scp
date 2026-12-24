@@ -3,10 +3,8 @@ import { useI18n } from "vue-i18n";
 import { Switch } from "@/components/ui/switch";
 import FSelect from "@/components/ui/FSelect.vue";
 import MapSourceSetup from "./MapSourceSetup.vue";
-import { isExpanded8kDraft, regionSizes } from "./mapBuildLimits";
+import { isExpanded8kDraft, cityExtent, isRequiredLanguage, entryFields } from "./mapBuildLimits";
 import {
-  arrangeRetailCities,
-  resizeMap,
   setSeaLevel,
   setBiome,
   mapBiomes,
@@ -28,54 +26,16 @@ const emit = defineEmits<{
 }>();
 const { t } = useI18n();
 const languages = ["zh-CN", "en-US", "zh-TW"];
-const entryFields = [
-  "regionName",
-  "regionDescription",
-  "cityName",
-  "cityDescription",
-];
 function number(event: Event) {
   return Number((event.target as HTMLInputElement).value);
 }
 function updateCity(key: keyof MapCity, value: number | string) {
   if (city.value) city.value = { ...city.value, [key]: value };
 }
-function citySizeOptions(currentCity: MapCity) {
-  const allow8k =
-    (draft.value.sideMeters === 8192 && draft.value.cities.length <= 1) ||
-    (currentCity.width ?? currentCity.size) === 8192;
-  return allow8k
-    ? [
-        { value: "2048", label: "2048 × 2048 m" },
-        { value: "8192", label: "8192 × 8192 m" },
-      ]
-    : [{ value: "2048", label: "2048 × 2048 m" }];
-}
-function updateCitySize(nextSize: number) {
-  if (!city.value || !Number.isFinite(nextSize)) return;
-  const limit = Math.max(0, (draft.value.sideMeters - nextSize) / 2);
-  const next: MapCity = {
-    ...city.value,
-    size: nextSize,
-    x: Math.max(-limit, Math.min(limit, city.value.x)),
-    y: Math.max(-limit, Math.min(limit, city.value.y)),
-  };
-  delete next.width;
-  delete next.height;
-  city.value = next;
-}
-function applyRetailArrangement() {
-  const next = clone(draft.value);
-  arrangeRetailCities(next);
-  draft.value = next;
-  if (city.value) {
-    const matched = next.cities.find((c) => c.uid === city.value?.uid);
-    if (matched) city.value = clone(matched);
-  }
-}
 function label(language: string, index: number, event: Event) {
   if (!recipe.value) return;
   const next = clone(recipe.value);
+  next.labels[language] ??= ["", "", "", ""];
   next.labels[language]![index] = (event.target as HTMLInputElement).value;
   recipe.value = next;
   if (
@@ -128,16 +88,9 @@ function label(language: string, index: number, event: Event) {
         >{{ t("mapEditor.meters")
         }}<FSelect
           :model-value="String(draft.sideMeters)"
-          :options="regionSizes.map(value => ({ value: String(value), label: `${value} × ${value} m` }))"
-          :disabled="disabled"
+          :options="[{ value: String(draft.sideMeters), label: `${draft.sideMeters} × ${draft.sideMeters} m` }]"
+          disabled
           :aria-label="t('mapEditor.meters')"
-          @update:model-value="
-            (value) => {
-              const next = clone(draft);
-              resizeMap(next, Number(value));
-              draft = next;
-            }
-          "
       /></label>
       <label class="mapui-field"
         >{{ t("mapEditor.seaLevel")
@@ -191,10 +144,9 @@ function label(language: string, index: number, event: Event) {
         {{ t('mapEditor.citySize') }}
         <FSelect
           :model-value="String(city.width ?? city.size)"
-          :options="citySizeOptions(city)"
-          :disabled="disabled"
+          :options="[{ value: String(city.width ?? city.size), label: cityExtent(city).join(' × ') + ' m' }]"
+          disabled
           :aria-label="t('mapEditor.citySize')"
-          @update:model-value="(val) => updateCitySize(Number(val))"
         />
       </label>
       <label
@@ -213,21 +165,9 @@ function label(language: string, index: number, event: Event) {
         >{{ t(`mapEditor.${field}`)
         }}<input
           type="number"
-          :min="-(draft.sideMeters - city.size) / 2"
-          :max="(draft.sideMeters - city.size) / 2"
-          step="16"
+          disabled
           :value="city[field]"
-          @change="updateCity(field, number($event))"
       /></label>
-      <button
-        v-if="draft.cities.length > 1 || (city.width ?? city.size) !== 2048"
-        type="button"
-        class="mapui-button city-arrange"
-        :disabled="disabled"
-        @click="applyRetailArrangement"
-      >
-        {{ t("mapEditor.arrangeRetailCities") }}
-      </button>
       <p class="mapui-hint mapui-span">{{ t('mapEditor.citySizeSupportHint') }}</p>
     </template>
     <template v-else-if="section === 'entries' && recipe">
@@ -252,7 +192,9 @@ function label(language: string, index: number, event: Event) {
         :key="language"
         class="mapui-card mapui-span field-group"
       >
-        <strong class="mapui-card-title">{{ language }}</strong>
+        <strong class="mapui-card-title">{{ language }}
+          {{ t(isRequiredLanguage(language, recipe.language) ? "studioSetup.creation.required" : "studioSetup.creation.optional") }}
+        </strong>
         <div class="mapui-form">
           <label
             v-for="(field, index) in entryFields"
@@ -261,6 +203,7 @@ function label(language: string, index: number, event: Event) {
             :class="{ 'mapui-from-second': index % 2 === 1 }"
             >{{ t(`mapEditor.${field}`)
             }}<input
+              :aria-required="isRequiredLanguage(language, recipe.language)"
               :value="recipe.labels[language]?.[index] ?? ''"
               @input="label(language, index, $event)"
           /></label>
@@ -276,10 +219,6 @@ function label(language: string, index: number, event: Event) {
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .mapui-card-title {
   cursor: default;
-}
-.city-arrange {
-  grid-column: 1;
-  width: 100%;
 }
 .field-group > .mapui-form {
   margin-top: 10px;

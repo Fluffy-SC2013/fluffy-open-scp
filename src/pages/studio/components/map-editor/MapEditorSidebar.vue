@@ -174,7 +174,8 @@ function addToScene(add: () => void) {
             <button
               type="button"
               class="tile"
-              :disabled="disabled || draft.cities.length >= 64"
+              :disabled="disabled || draft.cities.length !== 0 || draft.sideMeters !== 8192"
+              :title="t('mapEditor.sizeSupportHint')"
               @click="addToScene(() => emit('addCity'))"
             >
               <FIcon name="MapPin" :size="20" aria-label="" /><span>{{

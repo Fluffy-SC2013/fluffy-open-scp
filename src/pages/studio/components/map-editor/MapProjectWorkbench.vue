@@ -18,7 +18,7 @@ import FStartupLoading from "@/components/ui/FStartupLoading.vue";
 import MonacoEditor from "@/components/ui/MonacoEditor.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
 import AssetSourceTree from "../asset/AssetSourceTree.vue";
-import { mapBuildIssues, mapIssueLocation } from "./mapBuildLimits";
+import { entryFields, mapBuildIssues, mapIssueLocation } from "./mapBuildLimits";
 import MapEditorSidebar from "./MapEditorSidebar.vue";
 import MapEditorInspector from "./MapEditorInspector.vue";
 import MapHighwayExits from "./MapHighwayExits.vue";
@@ -156,9 +156,20 @@ const resourcePreviewOptions = computed(() => {
 const buildIssues = computed(() => {
   const doc = draft.value;
   if (!doc) return [];
-  return mapBuildIssues(doc).map(key =>
+  const issues = mapBuildIssues(doc).map(key =>
     [mapIssueLocation(doc, key), t(key)].filter(Boolean).join(" · "),
   );
+  const missing = (["name", "version", "author"] as const)
+    .filter(key => !metadata.value[key].trim()).map(key => t("mapEditor." + key));
+  if (missing.length) issues.unshift(t("buildStages.metadata", { fields: missing.join(" / "), panel: t("mapEditor.basic") }));
+  if (recipe.value) {
+    for (const language of new Set(["zh-CN", "en-US", recipe.value.language])) {
+      const labels = recipe.value.labels[language];
+      const fields = entryFields.filter((_, i) => !labels?.[i]?.trim()).map(key => t("mapEditor." + key));
+      if (fields.length) issues.push(t("buildStages.mapLabelFields", { language, fields: fields.join(" / ") }));
+    }
+  }
+  return issues;
 });
 const displayError = computed(() =>
   te(error.value) ? t(error.value) : error.value,
@@ -253,7 +264,7 @@ async function chooseSource(group: "sources" | "shared_sources", key: string) {
     };
 }
 function newCity() {
-  if (draft.value) {
+  if (draft.value?.sideMeters === 8192 && !draft.value.cities.length) {
     const next = clone(draft.value);
     const city = addCity(next);
     draft.value = next;
@@ -281,13 +292,10 @@ function newRoute(kind: RouteKind) {
   }
 }
 function removeSelection() {
-  if (!draft.value) return;
+  if (!draft.value || !selected.value.startsWith("route:")) return;
   draft.value = {
     ...draft.value,
-    highwayExits: draft.value.highwayExits?.filter(e => `route:${e.routeId}`!==selected.value && `city:${e.cityUid}`!==selected.value),
-    cities: draft.value.cities.filter(
-      (city) => `city:${city.uid}` !== selected.value,
-    ),
+    highwayExits: draft.value.highwayExits?.filter(e => `route:${e.routeId}` !== selected.value),
     routes: draft.value.routes.filter(
       (route) => `route:${route.id}` !== selected.value,
     ),
