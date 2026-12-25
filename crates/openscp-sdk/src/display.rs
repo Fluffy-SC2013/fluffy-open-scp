@@ -1,5 +1,6 @@
 //! Host-reported display routes for frame diagnostics. An output adapter is
 //! not necessarily the adapter rendering the scene.
+pub use crate::infra::{Evidence, MetricLog, MetricWindow, Stage, WorkBatch, WorkCounters};
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,16 +94,16 @@ impl FrameTracker {
             self.last = None;
             return None;
         }
-        if let Some((prev, t)) = &mut self.last {
-            if prev == state {
-                if now <= *t {
-                    self.last = None;
-                    return None;
-                }
-                let elapsed = now - *t;
-                *t = now;
-                return Some(elapsed);
+        if let Some((prev, t)) = &mut self.last
+            && prev == state
+        {
+            if now <= *t {
+                self.last = None;
+                return None;
             }
+            let elapsed = now - *t;
+            *t = now;
+            return Some(elapsed);
         }
         self.last = Some((state.clone(), now));
         None

@@ -12,6 +12,7 @@
 //! ```
 
 mod error;
+mod infra;
 #[cfg(feature = "map")]
 pub mod map;
 #[cfg(feature = "save-context")]
