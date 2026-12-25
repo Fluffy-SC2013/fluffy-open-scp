@@ -83,6 +83,12 @@ impl Frontier {
     // A warm pool already has a tie order. Insertion/heapify could change the
     // next pop, even with identical g/rhs. Require a dense, bijective rank map.
     pub(super) fn restore(nodes: &[Node], depth: usize) -> Option<Self> {
+        Self::restore_mode::<false>(nodes, depth)
+    }
+    pub(super) fn restore_partial(nodes: &[Node], depth: usize) -> Option<Self> {
+        Self::restore_mode::<true>(nodes, depth)
+    }
+    fn restore_mode<const ALLOW_BARRIER: bool>(nodes: &[Node], depth: usize) -> Option<Self> {
         if depth > nodes.len() {
             return None;
         }
@@ -92,7 +98,9 @@ impl Frontier {
             if rank == NO_EDGE {
                 continue;
             }
-            if !node.enabled() || ids.get(rank as usize)?.replace(id as u32) != NO_EDGE {
+            if (!ALLOW_BARRIER && !node.enabled())
+                || ids.get(rank as usize)?.replace(id as u32) != NO_EDGE
+            {
                 return None;
             }
         }

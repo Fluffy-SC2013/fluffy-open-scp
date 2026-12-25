@@ -68,6 +68,7 @@ static bool __cdecl readU32(Byte* stream,unsigned* out,unsigned endian){
         if(retail::readU32Fast(stream,v)){
             if(endian!=1u)v=_byteswap_ulong(v);
             *out=v;
+            perf::add(perf::counters.streamR32Fast);
             return true;
         }
         return readU32Stock(stream,out,endian);
@@ -123,7 +124,10 @@ static bool __cdecl readU32(Byte* stream,unsigned* out,unsigned endian){
 static unsigned __cdecl readLine(Byte* stream,char* dst,unsigned cap){
     if(stream && isFileStreamVtbl(word(stream))){
         unsigned result=0;
-        if(files::readLineFast(stream,dst,cap,result))return result;
+        if(files::readLineFast(stream,dst,cap,result)){
+            perf::add(perf::counters.streamRlFast);
+            return result;
+        }
     }
     return readLineStock(stream,dst,cap);
 }

@@ -82,6 +82,7 @@ static __forceinline void copyMatchFast(Byte* d,unsigned dist,unsigned len,const
 }
 
 static unsigned __stdcall decompress(const Byte* src,unsigned bytes,Byte* dst,unsigned cap,unsigned){
+    perf::Timer timer(perf::counters.tRefpack);
     if(!src || bytes<2)return UINT_MAX;
     const unsigned hdr=(unsigned(src[0])<<8)|src[1];
     if((hdr&0x1fffu)!=0x10fbu)return UINT_MAX;
@@ -124,7 +125,12 @@ static unsigned __stdcall decompress(const Byte* src,unsigned bytes,Byte* dst,un
         else {memcpy(d,s,lit);s+=lit;d+=lit;}
         bytes-=lit;
         left-=lit;
-        if(op>=0xfc)return left?UINT_MAX:size;
+        if(op>=0xfc){
+            if(left)return UINT_MAX;
+            perf::add(perf::counters.refpackCalls);
+            perf::add(perf::counters.refpackBytes,size);
+            return size;
+        }
         if(len){
             copyMatchFast(d,dist,len,safeEnd);
             d+=len;left-=len;

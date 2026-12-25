@@ -112,10 +112,19 @@ static bool ready(Byte* route,unsigned id,const Sinks* sinks=nullptr){
 }
 static bool (*transport)(Byte*,Byte*,unsigned);
 static void __fastcall refresh(Byte* manager,void*,Byte* route,int id){
+    perf::Timer timer(perf::counters.tRefresh);
+    perf::add(perf::counters.refreshCalls);
     Sinks sinks;
     if(id<0 || !manager || !route || !sinks.load(manager) ||
-       !ready(route,unsigned(id),&sinks))return;
-    if(transport && inSdkCity() && transport(manager,route,unsigned(id)))return;
+       !ready(route,unsigned(id),&sinks)){
+        perf::add(perf::counters.refreshGuardSkip);
+        return;
+    }
+    if(transport && inSdkCity() && !perf::bypassTraffic() && transport(manager,route,unsigned(id))){
+        perf::add(perf::counters.refreshFast);
+        return;
+    }
+    perf::add(perf::counters.refreshStock);
     refreshStock(manager,route,id);
 }
 }

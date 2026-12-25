@@ -74,7 +74,13 @@ static bool dual(unsigned type){return type==2 || type==34 || type==36 || type==
 static bool remoteSpaces(unsigned link,unsigned count,float length,const Byte* row,
                          city12::road_edit::Range list,unsigned mask,float* score){
     unsigned cars=(list.end-list.start)/20;
-    if(cars<4 || cars>64 || count>4 || (_mm_getcsr()&0xffc0)!=0x1f80)return false;
+    if(cars<4 || cars>64 || count>4)return false;
+    const unsigned mx=_mm_getcsr();
+    if(!retail::supportedMxcsr(mx)){
+        perf::add(perf::counters.laneRejMxcsr);
+        return false;
+    }
+    const unsigned ftz=retail::mxcsrFtzBit(mx);
     traffic37::Access access;
     auto s=access.s;
     if(!s)return false;
@@ -83,7 +89,7 @@ static bool remoteSpaces(unsigned link,unsigned count,float length,const Byte* r
     LONG status=s->status(h);
     if(status==1)return false;
     unsigned version=city12::routeEpoch(),dir=link&1;
-    bool match=status==2 && h.key==link && h.epoch==version;
+    bool match=status==2 && h.key==link && h.epoch==version && h.reserved==ftz;
     if(!match && !traffic37::Session::permit(s->laneTick,s->lanesLeft))return false;
     unsigned values[148]={1,link,count,word(&length)};
     unsigned used=4;
@@ -99,11 +105,14 @@ static bool remoteSpaces(unsigned link,unsigned count,float length,const Byte* r
     }
     if(match && h.count==used && !memcmp(q.values,values,used*4)){
         for(unsigned i=0;i<count;++i)if(mask&(1u<<i))score[i]=q.result[i];
+        perf::add(perf::counters.laneRemoteHits);
         return true;
     }
     if(match && !traffic37::Session::permit(s->laneTick,s->lanesLeft))return false;
     memcpy(q.values,values,used*4);
+    h.reserved=ftz;
     s->post(h,version,link,used);
+    perf::add(perf::counters.laneRemotePosts);
     return false;
 }
 #endif
@@ -204,8 +213,13 @@ static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockL
 }
 static unsigned (__thiscall *nextStock)(Byte*,Byte*,unsigned,unsigned);
 static unsigned __fastcall nextLane(Byte* obj,void*,Byte* agent,unsigned path,unsigned offset){
+    perf::Timer timer(perf::counters.tLanes);
     unsigned caller=unsigned(_ReturnAddress())-unsigned(image)+0x400000;
     unsigned result=nextStock(obj,agent,path,offset);
-    return offset || !inSdkCity()?result:selectLane(obj,agent,caller,result);
+    if(offset || !inSdkCity() || perf::bypassTraffic())return result;
+    perf::add(perf::counters.laneNext);
+    unsigned chosen=selectLane(obj,agent,caller,result);
+    if(chosen!=result)perf::add(perf::counters.laneOverrides);
+    return chosen;
 }
 }

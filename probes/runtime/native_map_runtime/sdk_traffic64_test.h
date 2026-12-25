@@ -67,7 +67,16 @@ static int run(const wchar_t* file){
     assert(score[0]==32 && score[1]==.3f*100.f-8.f);
     cars[3][0]=.5f;
     assert(!gaps());until(gaps);assert(score[0]==42);
-    puts("PASS EA37 split lane, cached gap and stale vehicle rejection");
+    // Exercise live EA FTZ (0x9f80) and verify DAZ (0x1fc0) rejection on remoteSpaces.
+    {
+        const unsigned savedMx=_mm_getcsr();
+        _mm_setcsr(0x9f80u);
+        assert(!gaps());until(gaps);assert(score[0]==42);
+        _mm_setcsr(0x1fc0u);
+        assert(!gaps());
+        _mm_setcsr(savedMx);
+    }
+    puts("PASS EA37 split lane, cached gap, FTZ parity, DAZ rejection and stale vehicle rejection");
     verify18::check();
     check39(*s);
     // One invalid request, then one queued at shutdown without a wake.

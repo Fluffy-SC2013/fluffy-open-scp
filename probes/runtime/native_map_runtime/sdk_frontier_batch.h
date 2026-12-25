@@ -48,13 +48,13 @@ struct FrontierBatch {
             if(k==used)return;
         }
 #ifdef OPENSCP_TRAFFIC64
+        // Never issue cross-process SetEvent page requests from the 8-pop
+        // frontier stripe: check the thread-local page cache first, then fall
+        // straight through to the L1-hot local 4-hop walk below.
         if(roads>=512 && ReadAcquire(&traffic37::enabled)){
             unsigned k=0;
             for(;k<used;++k){
-                Ring page[16];
-                unsigned first=prepared[k].first;
-                if(!remotePage(version,roads,first&~15u,page))break;
-                prepared[k].ring=page[first&15];
+                if(!lookupLocalPage(version,roads,prepared[k].first,prepared[k].ring))break;
             }
             if(k==used)return;
         }else

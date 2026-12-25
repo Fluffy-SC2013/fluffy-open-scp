@@ -27,7 +27,7 @@ struct Cadence {
     }
 };
 struct Heading {
-    unsigned revision;
+    unsigned revision,ftz;
     float axis[9];
 };
 struct Position {float x,y,z;};
@@ -68,21 +68,24 @@ static bool finite3(const float* v){
 // Changed directions always compute immediately, even between deadlines.
 template<bool pedestrian>
 static void __cdecl orient(const float* v,float* axis){
-    if(!current || (_mm_getcsr()&0xffc0)!=0x1f80 || !finite3(v))
+    const unsigned mx=_mm_getcsr();
+    if(!current || !retail::supportedMxcsr(mx) || !finite3(v))
         return nativeAlign(v,axis);
     History& h=*current->history;
     const unsigned generation=(pedestrian?h.people:h.vehicles).generation;
+    const unsigned ftz=retail::mxcsrFtzBit(mx);
     unsigned k=word(reinterpret_cast<const Byte*>(v)) * 0x9e3779b9u;
     k^=word(reinterpret_cast<const Byte*>(v+1))*0x85ebca6bu;
     k^=word(reinterpret_cast<const Byte*>(v+2))*0xc2b2ae35u;
     auto& item=h.headings[pedestrian?1:0][k>>24];
-    if(item.revision==generation && !memcmp(v,item.axis+3,12)){
+    if(item.revision==generation && item.ftz==ftz && !memcmp(v,item.axis+3,12)){
         memcpy(axis,item.axis,36);
         return;
     }
     nativeAlign(v,axis);
     if(memcmp(v,axis+3,12))return;
     memcpy(item.axis,axis,36);
+    item.ftz=ftz;
     item.revision=generation;
 }
 static bool start(History& h,Byte* graphics,Byte* game,float dt,unsigned epoch,unsigned device,Frame& f){

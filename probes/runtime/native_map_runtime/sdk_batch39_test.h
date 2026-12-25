@@ -72,6 +72,10 @@ template<unsigned width> static void grid39(Session& session){
     put(traffic+0x204,&page);put(traffic+0x208,route+0x108);
     put(traffic+0x20c,route);put(traffic+0x214,&page);
     for(unsigned turn=0;turn<8;turn++){
+        const unsigned savedMx=_mm_getcsr();
+        // Exercise live EA FTZ (0x9f80) on odd turns and default (0x1f80) on even turns.
+        const unsigned turnMx=(turn&1u)?0x9f80u:0x1f80u;
+        _mm_setcsr(turnMx);
         unsigned id=turn/2*79;
         put(lists[0]+20*id,turn%2?0u:13u);
         assert(routes18::solve(route,roads[id].ends[1],id,0));
@@ -80,16 +84,39 @@ template<unsigned width> static void grid39(Session& session){
         Node* initial[2*M+16],*ordered[2*M+16];
         auto depth=heap->end-queue;
         memcpy(saved,nodes,sizeof(nodes));memcpy(initial,queue,depth*4);
+        if(!turn){
+            // Reject DAZ (0x1fc0), FTZ+DAZ (0x9fc0) and non-RN rounding (0x3f80) before posting.
+            for(unsigned badMx:{0x1fc0u,0x9fc0u,0x3f80u}){
+                _mm_setcsr(badMx);
+                assert(!remote::eligible(route,heap));
+            }
+            _mm_setcsr(turnMx);
+        }
         offer();
         if(!turn){
             auto root=unsigned(queue[0]-nodes[0]);
             assert(root==id);
+            // Switching FTZ between offer (0x1f80) and take (0x9f80) must reject stale batch.
+            _mm_setcsr(0x9f80u);
+            assert(!remote::take(route,heap));
+            _mm_setcsr(turnMx);
             travel[0][id]+=1;
             assert(!remote::take(route,heap));
             travel[0][id]-=1;
             flags[id]=256;
             assert(!remote::take(route,heap));
             flags[id]=0;
+            // A one-way barrier road sitting deeper in the heap (non-root) must still gather!
+            if(depth==1 && M>2){
+                unsigned other=(id+1)%M;
+                flags[other]=256;
+                nodes[0][other].cost=9999.f;nodes[0][other].rhs=9999.f;nodes[0][other].rank=1;
+                queue[1]=&nodes[0][other];heap->end=queue+2;
+                auto probe=std::make_unique<remote::Input>();
+                assert(probe->gather(route,heap));
+                assert(probe->roads[1].side[0].policy==0u);
+                heap->end=queue+1;nodes[0][other]={0,-1,FLT_MAX,FLT_MAX};flags[other]=0;
+            }
             auto rank=b.out[0].rank;b.out[0].rank=INT_MAX;
             assert(!remote::take(route,heap));b.out[0].rank=rank;
             {
@@ -134,6 +161,7 @@ template<unsigned width> static void grid39(Session& session){
         total+=used;
         assert(heap->end==end && !memcmp(queue,ordered,(end-queue)*4));
         assert(!memcmp(nodes,expected,sizeof(nodes)));
+        _mm_setcsr(savedMx);
     }
     assert(width==21?total==8000:total>0 && total<8000);
     printf("PASS EA39 %u roads, %u x64 + %u local pops budget, exact ranks/costs/order, stale inputs rejected\n",M,total,8000-total);

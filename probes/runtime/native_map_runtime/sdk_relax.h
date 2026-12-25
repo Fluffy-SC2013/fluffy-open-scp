@@ -44,7 +44,7 @@ struct Network {
 };
 static unsigned __fastcall filter(Byte* route,void*,unsigned id,unsigned dir,unsigned* ids,float* costs){
     Network net(route);
-    if(!inSdkCity() || !ids || !costs || !net.load(id,dir))return filterStock(route,id,dir,ids,costs);
+    if(!inSdkCity() || perf::bypassTraffic() || !ids || !costs || !net.load(id,dir))return filterStock(route,id,dir,ids,costs);
     unsigned edges[4],used=0;
     unsigned n=net.exits(net.roads()[id].ends[dir^1],edges);
     for(unsigned j=0;j<n;j++){
@@ -125,6 +125,6 @@ static bool solve(Byte* route,unsigned junction,unsigned id,unsigned dir){
     return true;
 }
 static void __fastcall relax(Byte* route,void*,unsigned junction,unsigned id,unsigned dir){
-    if(!inSdkCity() || _ReturnAddress()==image+0x49f260 || !solve(route,junction,id,dir))relaxStock(route,junction,id,dir);
+    if(!inSdkCity() || perf::bypassTraffic() || _ReturnAddress()==image+0x49f260 || !solve(route,junction,id,dir))relaxStock(route,junction,id,dir);
 }
 }

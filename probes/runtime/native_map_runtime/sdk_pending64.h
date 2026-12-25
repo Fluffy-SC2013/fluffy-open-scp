@@ -16,7 +16,13 @@ struct PendingScope {
 };
 static bool consumePending(unsigned j,const Approach* rows,unsigned used,bool reverse,Relaxed* out){
     if(!pendingScope || !pendingScope->allow || pendingIndex==UINT_MAX ||
-       !ReadAcquire(&traffic37::enabled) || (_mm_getcsr()&0xffc0)!=0x1f80)return false;
+       !ReadAcquire(&traffic37::enabled))return false;
+    const unsigned mx=_mm_getcsr();
+    if(!retail::supportedMxcsr(mx)){
+        perf::add(perf::counters.pendingRejMxcsr);
+        return false;
+    }
+    const unsigned ftz=retail::mxcsrFtzBit(mx);
     traffic37::Access access;
     auto s=access.s;
     if(!s)return false;
@@ -24,9 +30,11 @@ static bool consumePending(unsigned j,const Approach* rows,unsigned used,bool re
         auto& q=s->memory->pending[(pendingIndex%32)+32*k];
         auto& h=q.h;
         if(s->status(h)!=2 || h.tag!=pendingIndex || h.epoch!=routeEpoch() ||
-           h.key!=j || h.count!=used || memcmp(rows,q.values,used*sizeof(Approach)))continue;
+           h.key!=j || h.count!=used || h.reserved!=ftz ||
+           memcmp(rows,q.values,used*sizeof(Approach)))continue;
         memcpy(out,q.result[reverse?1:0],used*sizeof(Relaxed));
         InterlockedExchange(&h.state,4); // accepted, distinct from discarded
+        perf::add(perf::counters.pendingHits);
         return true;
     }
     return false;
@@ -57,8 +65,13 @@ static void prepareCandidate(Network& net,Heap* heap,unsigned rank,Candidate& jo
     }
 }
 static void offerPending(Byte* r,Heap* heap){
-    if(pendingIndex==UINT_MAX || !valid(heap) || heap->begin==heap->end ||
-       (_mm_getcsr()&0xffc0)!=0x1f80)return;
+    if(pendingIndex==UINT_MAX || !valid(heap) || heap->begin==heap->end)return;
+    const unsigned mx=_mm_getcsr();
+    if(!retail::supportedMxcsr(mx)){
+        perf::add(perf::counters.pendingRejMxcsr);
+        return;
+    }
+    const unsigned ftz=retail::mxcsrFtzBit(mx);
     Network net(r);
     if(!net.load(0,0) || !net.side[1].validFor(16))return;
     Candidate jobs[4]={};
@@ -74,7 +87,9 @@ static void offerPending(Byte* r,Heap* heap){
         auto& q=s->memory->pending[(pendingIndex%32)+32*i];
         if(s->status(q.h)==1)continue;
         memcpy(q.values,job.rows,job.used*sizeof(Approach));
+        q.h.reserved=ftz;
         s->post(q.h,routeEpoch(),job.junction,job.used,pendingIndex,false);
+        perf::add(perf::counters.pendingOffers);
         queued=true;
     }
     if(queued && !SetEvent(s->wake.value))s->failed=true;

@@ -234,6 +234,10 @@ static void releaseGrid() {
 #include "sdk_traffic64.h"
 namespace city12 {static void clearGraphs();}
 #endif
+namespace perf {
+static void configure(const wchar_t*);
+static void flushExit(unsigned,bool,bool,unsigned);
+}
 namespace sim17 {static void stop();}
 static void* volatile sdkTerrain;
 static volatile LONG meshEpoch,meshMap,meshScale;
@@ -276,6 +280,14 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
 static void __fastcall terrainEnd(void* object,void*) {
     if(reinterpret_cast<void**>(object)[6]==terrain) {
 #ifdef OPENSCP_SDK_PRELOAD
+        {
+#ifdef OPENSCP_TRAFFIC64
+            const bool t64=ReadAcquire(&traffic37::enabled)!=0;
+#else
+            const bool t64=false;
+#endif
+            perf::flushExit(0u,true,t64,unsigned(InterlockedCompareExchange(&meshEpoch,0,0)));
+        }
         sim17::stop();
         sdk_mesh_source(nullptr,0,nullptr);
         InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
@@ -379,6 +391,16 @@ extern "C" void openscp_sdk_preload();
 static bool sdkReady;
 extern "C" bool sdkMaterialsEnabled(){return sdkReady;}
 extern "C" bool sdkCityActive(){return sdkReady && inSdkCity();}
+extern "C" void sdkPerfOnPresent(unsigned long long presentTicks,unsigned long long frameUs){
+    if(!perf::isActive())return;
+    const unsigned phase=retail::ui?retail::loadPhase():0u;
+#ifdef OPENSCP_TRAFFIC64
+    const bool t64=ReadAcquire(&traffic37::enabled)!=0;
+#else
+    const bool t64=false;
+#endif
+    perf::recordPresentSample(presentTicks,frameUs,phase,inSdkCity(),t64,city12::routeEpoch());
+}
 #define OPENSCP_INSTALL_LABEL "installed map + SDK city runtime"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"
@@ -637,6 +659,7 @@ extern "C" void bootstrap() {
 #ifdef OPENSCP_SDK_PRELOAD
     // Once on the existing factory path, outside DllMain, before map discovery.
     openscp_sdk_preload();
+    perf::configure(configuration);
 #endif
 #ifndef OPENSCP_SDK_PRELOAD
     if(!environment || GetPrivateProfileIntW(L"map",L"width",0,configuration)!=8192) {

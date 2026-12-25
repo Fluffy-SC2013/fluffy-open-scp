@@ -46,6 +46,7 @@ static bool __fastcall initWorkers(Byte* self,void*,unsigned mask,unsigned arg2)
     if(mask==0x7u && want>3u && want<=12u){
         mask=(1u<<want)-1u;
     }
+    perf::recordJobInit(mask);
     return initStock(self,mask,arg2);
 }
 }

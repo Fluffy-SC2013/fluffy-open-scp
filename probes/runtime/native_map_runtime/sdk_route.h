@@ -162,9 +162,13 @@ static bool remotePage(unsigned version,unsigned count,unsigned start,Ring* out)
     if(state==1)return false;
     if(state==2 && h.epoch==version && h.key==count && h.count==start){
         memcpy(out,page.edges,((std::min)(16u,count*2-start))*sizeof(Ring));
+        perf::add(perf::counters.pageRemoteHits);
         return true;
     }
-    if(traffic37::Session::permit(s->pageTick,s->pagesLeft))s->post(h,version,count,start);
+    if(traffic37::Session::permit(s->pageTick,s->pagesLeft)){
+        s->post(h,version,count,start);
+        perf::add(perf::counters.pageRemotePosts);
+    }
     return false;
 }
 #endif
@@ -214,45 +218,67 @@ static void schedule(const Road* roads,unsigned count,unsigned version){
     }
     delete snap;
 }
+// Thread-local ring page cache (256 x 16 = 4,096 directed edges = 64 KiB).
+// Keeps scattered 8K queries out of the 32-slot cross-process page mailbox.
+struct LocalPage {unsigned version,roads,start,end;Ring rings[16];};
+static LocalPage* localPages(){
+    static thread_local std::unique_ptr<LocalPage[]> cache;
+    if(!cache)cache.reset(new(std::nothrow) LocalPage[256]{});
+    return cache.get();
+}
+static bool lookupLocalPage(unsigned version,unsigned n,unsigned first,Ring& out){
+    auto cache=localPages();
+    if(!cache)return false;
+    const unsigned start=first&~15u;
+    const auto& page=cache[(start>>4)&255u];
+    if(page.version!=version || page.roads!=n || page.start!=start || first>=page.end)return false;
+    out=page.rings[first-start];
+    perf::add(perf::counters.pageLocalHits);
+    return true;
+}
 // A snapshot is a candidate only. Check every link against today's live
 // topology, preserving direction and order, including edits in the same tick.
 static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* out,bool async){
     if((first>>1)>=n)return 0;
     unsigned version=routeEpoch();
-    // Numeric thread-local L1. Verify the full chain below even on a hit.
-    // A single simulation worker never holds a shared lock across queries.
+    // Numeric thread-local L1 (1,024 entries = 24 KiB). Verify the full chain
+    // below even on a hit. Never hold a shared lock across queries.
     struct Recent {unsigned version,count; Ring ring;};
-    static thread_local Recent recent[256];
-    auto& entry=recent[(first*2654435761u)>>24];
+    static thread_local Recent recent[1024];
+    auto& entry=recent[(first*2654435761u)>>22];
     bool ready=entry.count==n && entry.version==version && entry.ring.edge[0]==first;
     Ring ring={};
-    if(ready)ring=entry.ring;
-    else if(n>=512 && n<=262144){
+    if(ready){
+        ring=entry.ring;
+        perf::add(perf::counters.pageLocalHits);
+    }else if(n>=512 && n<=262144){
         // Copy one neighbourhood of consecutive directional IDs under
         // a single shared acquisition. No game or snapshot pointers escape.
-        struct Page {unsigned version,roads,start,end;Ring rings[16];};
-        static thread_local Page pages[8];
+        auto cache=localPages();
         unsigned start=first&~15u;
-        auto& page=pages[(start>>4)&7];
-        if(page.version!=version || page.roads!=n || page.start!=start || first>=page.end){
+        if(cache){
+            auto& page=cache[(start>>4)&255u];
+            if(page.version!=version || page.roads!=n || page.start!=start || first>=page.end){
 #ifdef OPENSCP_TRAFFIC64
-            if(remotePage(version,n,start,page.rings)){
-                page.version=version;page.roads=n;page.start=start;page.end=(std::min)(start+16,2*n);
-            }else if(traffic37::localGraph())
+                if(remotePage(version,n,start,page.rings)){
+                    page.version=version;page.roads=n;page.start=start;page.end=(std::min)(start+16,2*n);
+                }else if(traffic37::localGraph())
 #endif
-            if(TryAcquireSRWLockShared(&graphLock)){
-                if(published && published->epoch==version && published->roads==n){
-                    unsigned end=(std::min)(start+16,2*n);
-                    memcpy(page.rings,published->rings.data()+start,(end-start)*sizeof(Ring));
-                    page.version=version;page.roads=n;page.start=start;page.end=end;
+                if(TryAcquireSRWLockShared(&graphLock)){
+                    if(published && published->epoch==version && published->roads==n){
+                        unsigned end=(std::min)(start+16,2*n);
+                        memcpy(page.rings,published->rings.data()+start,(end-start)*sizeof(Ring));
+                        page.version=version;page.roads=n;page.start=start;page.end=end;
+                    }
+                    ReleaseSRWLockShared(&graphLock);
                 }
-                ReleaseSRWLockShared(&graphLock);
             }
-        }
-        ready=page.version==version && page.roads==n && page.start==start && first<page.end;
-        if(ready){
-            ring=page.rings[first-start];
-            entry={version,n,ring};
+            ready=page.version==version && page.roads==n && page.start==start && first<page.end;
+            if(ready){
+                ring=page.rings[first-start];
+                entry={version,n,ring};
+                perf::add(perf::counters.pageLocalHits);
+            }
         }
     }
     if(ready){
@@ -272,6 +298,7 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
         if(ok && k){memcpy(out,ring.edge,k*4);return k;}
     }
     unsigned edge=first,count=0;
+    perf::add(perf::counters.pageWalkFallbacks);
     while(count<4 && (edge>>1)<n){
         out[count++]=edge;
         unsigned next=roads[edge>>1].links[edge&1];
@@ -296,7 +323,8 @@ static unsigned (__thiscall *neighborsStock)(Byte*,unsigned,int,unsigned*);
 static Byte *routeCaller,*routeAlternate;
 static unsigned __fastcall neighbors(Byte* graph,void*,unsigned id,int capacity,unsigned* out){
     auto caller=_ReturnAddress();
-    if((caller!=routeCaller && caller!=routeAlternate) || capacity!=4 || !out || !inSdkCity())
+    if((caller!=routeCaller && caller!=routeAlternate) || capacity!=4 || !out || !inSdkCity() ||
+       perf::bypassTraffic())
         return neighborsStock(graph,id,capacity,out);
     auto first=word(graph+0x7c),last=word(graph+0x80);
     auto heads=word(graph+0x130),end=word(graph+0x134);

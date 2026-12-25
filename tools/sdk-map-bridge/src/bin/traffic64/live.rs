@@ -21,6 +21,45 @@ use windows_sys::Win32::{
 
 const WORDS: usize = 16 + 4 * 1032 + 32 * 72 + 128 * 64 + 32 * 160;
 const READY: u32 = 0x37365452;
+const MXCSR_BASE: u32 = 0x1f80;
+const MXCSR_FTZ: u32 = 0x8000;
+
+// Match the caller's exact SSE FTZ bit (0x1f80 default or 0x9f80 live EA)
+// while keeping RN-even, masked exceptions and DAZ=0, then restore on drop.
+pub(super) struct MxcsrScope(u32);
+impl MxcsrScope {
+    pub(super) fn enter(ftz: u32) -> Option<Self> {
+        if ftz != 0 && ftz != MXCSR_FTZ {
+            return None;
+        }
+        let mut prior = 0u32;
+        let next = MXCSR_BASE | ftz;
+        // SAFETY: x86_64 always supports SSE stmxcsr/ldmxcsr on this thread.
+        unsafe {
+            std::arch::asm!(
+                "stmxcsr [{prior}]",
+                "ldmxcsr [{next}]",
+                prior = in(reg) &mut prior,
+                next = in(reg) &next,
+                options(nostack, preserves_flags)
+            );
+        }
+        Some(Self(prior))
+    }
+}
+impl Drop for MxcsrScope {
+    fn drop(&mut self) {
+        let prior = self.0;
+        // SAFETY: restores the thread's prior MXCSR value.
+        unsafe {
+            std::arch::asm!(
+                "ldmxcsr [{prior}]",
+                prior = in(reg) &prior,
+                options(nostack, preserves_flags)
+            );
+        }
+    }
+}
 #[derive(Default)]
 struct Network {
     epoch: u32,
@@ -74,6 +113,9 @@ impl Network {
     }
 }
 fn lanes(slot: &mut [u32]) -> bool {
+    let Some(_fp) = MxcsrScope::enter(slot[7]) else {
+        return false;
+    };
     let n = slot[3] as usize;
     if !(6..=148).contains(&n) {
         return false;
@@ -189,6 +231,9 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
         }
         batch.drain(batches, audit.as_mut());
         drain::<64>(pools, audit.as_mut(), 2, |job| {
+            let Some(_fp) = MxcsrScope::enter(job[7]) else {
+                return false;
+            };
             work[job[4] as usize % 128].solve(job)
         });
         drain::<160>(traffic, audit.as_mut(), 3, lanes);
