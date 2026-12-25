@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { edgeMask } from "@/lib/lot-ground/relief";
 import { useI18n } from "vue-i18n";
 import RasterPreviewCard from "./RasterPreviewCard.vue";
 import RasterLotPreview from "./RasterLotPreview.vue";
@@ -59,7 +60,8 @@ type LotSnapshot = {
 };
 const lotSnapshot = shallowRef<LotSnapshot | null>(null);
 function refreshLotPreview() {
-  const raw = rgbaToBase64(props.doc.pixels);
+  const raw = rgbaToBase64(props.profile === "lot-mask" && props.material
+    ? edgeMask(props.doc.pixels, props.doc.width, props.material) : props.doc.pixels);
   lotSnapshot.value = {
     material: props.material ? JSON.parse(JSON.stringify(props.material)) : undefined,
     raw,
@@ -122,10 +124,10 @@ const currentLotAlbedoPng = computed(() => {
       height: props.doc.height,
     },
     baseTile: null,
-    lotColors: props.colors,
-    lotBorderColors: props.material?.borderColors ?? null,
-    lotBorderPatternIndices: props.material?.borderPatternIndices ?? null,
-    lotBorderWidths: props.material?.borderWidths ?? null,
+    lotColors: props.colors.map(color => [...color]),
+    lotBorderColors: props.material?.borderColors?.map(color => [...color]) ?? null,
+    lotBorderPatternIndices: props.material?.borderPatternIndices?.slice() ?? null,
+    lotBorderWidths: props.material?.borderWidths?.slice() ?? null,
     normalAtlas: null,
     tilesX: 1,
     tilesY: 1,
@@ -170,7 +172,7 @@ const currentLotAlbedoPng = computed(() => {
         :aspect-ratio="decalAspectRatio"
       />
       <RasterDecalPreview
-        v-else
+        v-else :key="profile"
         :doc="decalPreviewDoc ?? doc"
         :version="version"
         :profile="profile"
@@ -223,7 +225,7 @@ const currentLotAlbedoPng = computed(() => {
 </template>
 <style scoped>
 .preview-panel {
-  padding: 16px;
+  padding: var(--space-xl);
   border-top: 1px solid var(--border);
 }
 img {
@@ -239,9 +241,9 @@ img {
   place-items: center;
   height: 100%;
   margin: 0;
-  padding: 16px;
+  padding: var(--space-xl);
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   text-align: center;
 }
 </style>

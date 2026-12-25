@@ -50,31 +50,32 @@ import FResult from "@/components/ui/FResult.vue";
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .page {
   display: grid;
-  gap: 24px;
+  gap: var(--space-2xl);
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
   text-transform: uppercase;
 }
 .page h1 {
-  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-size: var(--text-title);
   letter-spacing: -0.045em;
   margin: 0;
 }
 .page > header > p:not(.eyebrow) {
   color: var(--muted-foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 10px 0 0;
 }
 .result-grid {
   display: grid;
-  gap: 18px;
+  gap: var(--space-xl);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .result-grid :deep(.f-result) {

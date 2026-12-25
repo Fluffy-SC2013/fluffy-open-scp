@@ -21,15 +21,16 @@ defineProps<{
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .port-row {
   align-items: center;
   color: var(--flow-text, #e6e6e6);
   display: flex;
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   margin-inline: calc(0px - var(--blueprint-port-inset, 0px));
   min-height: 24px;
   overflow-wrap: anywhere;
-  padding: 2px 11px;
+  padding: var(--space-2xs) 11px;
   position: relative;
 }
 .port-row.output {

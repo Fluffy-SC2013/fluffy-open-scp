@@ -144,9 +144,10 @@ async function copyInstallCommand() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .media-preview {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .media-toolbar {
@@ -156,9 +157,9 @@ async function copyInstallCommand() {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   display: flex;
-  font-size: 12px;
+  font-size: var(--text-caption);
   gap: 7px;
-  min-height: 38px;
+  min-height: var(--control-height);
   padding: 5px 9px;
 }
 .toolbar-spacer {
@@ -166,7 +167,7 @@ async function copyInstallCommand() {
 }
 .tool-status {
   color: var(--warning);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .tool-status.available {
   color: var(--success);
@@ -180,7 +181,7 @@ async function copyInstallCommand() {
   justify-content: center;
   min-height: 220px;
   overflow: hidden;
-  padding: 20px;
+  padding: var(--space-xl);
 }
 .video-viewport {
   background: #090b0f;
@@ -195,16 +196,16 @@ async function copyInstallCommand() {
 .media-unavailable {
   color: var(--muted-foreground);
   flex-direction: column;
-  gap: 10px;
-  padding: 34px 24px;
+  gap: var(--space-md);
+  padding: 34px var(--space-2xl);
   text-align: center;
 }
 .media-unavailable strong {
   color: var(--foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .media-unavailable p {
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   margin: 0;
   max-width: 420px;
@@ -217,7 +218,7 @@ async function copyInstallCommand() {
   font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   max-width: 100%;
   overflow: auto;
-  padding: 9px 10px;
+  padding: 9px var(--space-md);
   user-select: all;
 }
 .install-copy {
@@ -229,10 +230,10 @@ async function copyInstallCommand() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 30px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
 }
 .install-copy:hover,
 .install-copy:focus-visible {
@@ -240,7 +241,7 @@ async function copyInstallCommand() {
 }
 .video-frame {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .video-controls {
@@ -250,8 +251,8 @@ async function copyInstallCommand() {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   display: flex;
-  gap: 12px;
-  padding: 8px 12px;
+  gap: var(--space-lg);
+  padding: var(--space-md) var(--space-lg);
 }
 .video-button {
   align-items: center;
@@ -261,7 +262,7 @@ async function copyInstallCommand() {
   color: var(--foreground);
   cursor: pointer;
   display: inline-flex;
-  height: 30px;
+  height: var(--control-height);
   justify-content: center;
   width: 30px;
   flex: none;
@@ -274,7 +275,7 @@ async function copyInstallCommand() {
 }
 .video-time {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   flex: none;
 }
@@ -287,7 +288,7 @@ async function copyInstallCommand() {
   color: var(--muted-foreground);
   display: flex;
   flex-wrap: wrap;
-  font-size: 11px;
-  gap: 10px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
 }
 </style>

@@ -1,0 +1,581 @@
+/* ==========================================================================
+   Shared form surfaces — the single source for cards, buttons, inputs and
+   fields on Settings and distribution screens. Pages compose these classes
+   and never restyle a control locally.
+
+   Visual grammar:
+     recessed (page background, no lift)  = type or choose here
+     raised    (elevated surface + border) = click here
+     card      = one responsibility; head → body → foot always in that order
+   ========================================================================== */
+
+/* ---- Card skeleton ------------------------------------------------------ */
+.ui-card {
+  backdrop-filter: var(--card-filter);
+  background: var(--card-material);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  container-type: inline-size;
+  display: grid;
+  min-width: 0;
+}
+.ui-card-head {
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md) var(--space-xl);
+  justify-content: space-between;
+  padding: var(--space-xl) var(--space-xl);
+}
+.ui-card-title {
+  align-items: center;
+  display: flex;
+  gap: var(--space-lg);
+  min-width: 0;
+}
+.ui-card-title > div {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.ui-card-title h2,
+.ui-card-title h3 {
+  font-size: var(--text-section);
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 0;
+}
+.ui-card-title p {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  margin: 0;
+}
+.ui-card-mark {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);
+  border-radius: 10px;
+  color: var(--primary);
+  display: grid;
+  flex-shrink: 0;
+  height: var(--control-height);
+  place-items: center;
+  width: var(--control-height);
+}
+.ui-card-body {
+  display: grid;
+  gap: var(--space-xl);
+  min-width: 0;
+  padding: var(--space-xl);
+}
+.ui-card-foot {
+  align-items: center;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md) var(--space-lg);
+  justify-content: space-between;
+  padding: var(--space-lg) var(--space-xl);
+}
+.ui-foot-status {
+  display: grid;
+  flex: 1 1 240px;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.ui-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+}
+
+/* ---- Tabs (card-level sections) ------------------------------------------ */
+.ui-tabs {
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  gap: var(--space-2xs);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 var(--space-lg);
+}
+.ui-tab {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--text-body);
+  gap: var(--space-sm);
+  margin-bottom: -1px;
+  min-height: var(--tab-height);
+  padding: 0 var(--space-lg);
+  white-space: nowrap;
+}
+.ui-tab:hover:not(:disabled) {
+  color: var(--foreground);
+}
+.ui-tab[aria-selected="true"] {
+  border-bottom-color: var(--primary);
+  color: var(--foreground);
+  font-weight: 600;
+}
+.ui-tab:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* ---- Sub-section inside a card body -------------------------------------- */
+.ui-subsection {
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: var(--space-xl);
+  min-width: 0;
+  padding-top: var(--space-xl);
+}
+.ui-subsection-head {
+  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md) var(--space-xl);
+  justify-content: space-between;
+}
+.ui-subsection-head > div {
+  display: grid;
+  flex: 1 1 280px;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.ui-subsection-head h3 {
+  align-items: center;
+  display: flex;
+  font-size: var(--text-body);
+  font-weight: 600;
+  gap: var(--space-md);
+  margin: 0;
+}
+.ui-subsection-head p {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: 1.55;
+  margin: 0;
+}
+
+/* ---- Form grid (12 columns, adapts to the card width) --------------------- */
+.ui-form-grid {
+  display: grid;
+  gap: var(--space-xl) var(--space-xl);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  min-width: 0;
+}
+.ui-form-grid > * {
+  grid-column: span 12;
+  min-width: 0;
+}
+@container (min-width: 560px) {
+  .ui-span-3,
+  .ui-span-4,
+  .ui-span-6,
+  .ui-span-8,
+  .ui-span-9 {
+    grid-column: span 6;
+  }
+}
+@container (min-width: 860px) {
+  .ui-span-3 {
+    grid-column: span 3;
+  }
+  .ui-span-4 {
+    grid-column: span 4;
+  }
+  .ui-span-8 {
+    grid-column: span 8;
+  }
+  .ui-span-9 {
+    grid-column: span 9;
+  }
+}
+
+/* ---- Field --------------------------------------------------------------- */
+.ui-field {
+  display: grid;
+  font-size: var(--text-body);
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.ui-label {
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.ui-label b {
+  color: var(--danger);
+  margin-inline-start: 3px;
+}
+.ui-hint,
+.ui-error {
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ui-hint {
+  color: var(--muted-foreground);
+}
+.ui-error {
+  color: var(--danger);
+}
+
+/* ---- Inputs: recessed, identical for text, areas and select triggers ------ */
+.ui-input,
+.ui-textarea,
+.ui-select {
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-body);
+  min-width: 0;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease-out),
+    box-shadow var(--motion-fast) var(--motion-ease-out);
+  width: 100%;
+}
+.ui-input,
+.ui-select {
+  min-height: var(--control-height);
+  padding: 0 var(--space-md);
+}
+.ui-textarea {
+  line-height: 1.5;
+  min-height: 104px;
+  padding: var(--space-md) var(--space-md);
+  resize: vertical;
+}
+.ui-input::placeholder,
+.ui-textarea::placeholder {
+  color: var(--muted-foreground);
+  opacity: 0.75;
+}
+.ui-input:hover:not(:disabled),
+.ui-textarea:hover:not(:disabled),
+.ui-select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.ui-input:focus,
+.ui-textarea:focus,
+.ui-select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent);
+  outline: 0;
+}
+.ui-input[aria-invalid="true"],
+.ui-textarea[aria-invalid="true"],
+.ui-select[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.ui-input:disabled,
+.ui-textarea:disabled,
+.ui-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+/* Select trigger: label left, chevron right; mirrors the shared FSelect. */
+.ui-select {
+  align-items: center;
+  cursor: pointer;
+  display: inline-flex;
+  gap: var(--space-md);
+  justify-content: space-between;
+  text-align: start;
+}
+.ui-select > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Align the shared FSelect with the recessed input look inside these forms. */
+.ui-field .f-select.f-select {
+  background: var(--background);
+  min-height: var(--control-height);
+}
+
+/* ---- Input group: a picker button joined to its field --------------------- */
+.ui-input-group {
+  display: flex;
+  min-width: 0;
+}
+.ui-input-group > .ui-input {
+  flex: 1 1 auto;
+  position: relative;
+}
+.ui-input-group > .ui-input:focus {
+  z-index: 1;
+}
+.ui-input-group > .ui-input:not(:first-child) {
+  border-end-start-radius: 0;
+  border-start-start-radius: 0;
+}
+.ui-input-group > .ui-input:not(:last-child) {
+  border-end-end-radius: 0;
+  border-start-end-radius: 0;
+}
+.ui-input-group > .ui-btn {
+  border-end-start-radius: 0;
+  border-start-start-radius: 0;
+  margin-inline-start: -1px;
+}
+
+/* ---- Buttons: one button, raised, with explicit variants ------------------ */
+.ui-btn {
+  align-items: center;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--foreground);
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  gap: var(--space-sm);
+  justify-content: center;
+  line-height: 1.2;
+  min-height: var(--control-height);
+  padding: 0 var(--space-lg);
+  white-space: nowrap;
+}
+.ui-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+.ui-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.ui-btn.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+.ui-btn.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+.ui-btn.danger {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--danger);
+}
+.ui-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: var(--danger);
+}
+.ui-btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted-foreground);
+}
+.ui-btn.ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: transparent;
+  color: var(--foreground);
+}
+.ui-btn.sm {
+  font-size: var(--text-caption);
+  min-height: 28px;
+  padding: 0 9px;
+}
+
+/* ---- Switch row: setting name + its switch on one line -------------------- */
+.ui-switch-row {
+  align-items: center;
+  background: color-mix(in srgb, var(--background) 45%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  gap: var(--space-lg);
+  justify-content: space-between;
+  min-height: 56px;
+  padding: var(--space-md) var(--space-lg) var(--space-md) var(--space-lg);
+}
+.ui-switch-row > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.ui-switch-row strong {
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+.ui-switch-row .ui-hint {
+  font-size: var(--text-caption);
+}
+
+/* ---- Drop zone ----------------------------------------------------------- */
+.ui-dropzone {
+  align-items: center;
+  background: color-mix(in srgb, var(--primary) 4%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--primary) 40%, var(--border));
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-lg);
+  justify-content: space-between;
+  padding: var(--space-xl) var(--space-xl);
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out);
+}
+.ui-dropzone.dragging {
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
+  border-color: var(--primary);
+}
+.ui-dropzone-mark {
+  color: var(--primary);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.ui-dropzone-copy {
+  display: grid;
+  flex: 1 1 240px;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.ui-dropzone-copy h4 {
+  font-size: var(--text-body);
+  font-weight: 600;
+  margin: 0;
+}
+.ui-dropzone-copy p {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  margin: 0;
+}
+.ui-dropzone-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+}
+
+/* ---- File rows, counters, empty states ------------------------------------ */
+.ui-file-list {
+  display: grid;
+  gap: var(--space-md);
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+.ui-file {
+  align-items: center;
+  background: color-mix(in srgb, var(--background) 30%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md) var(--space-lg);
+  min-width: 0;
+  padding: var(--space-md) var(--space-lg);
+}
+.ui-file > .ui-icon {
+  color: var(--primary);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.ui-file > .ui-icon.error {
+  color: var(--danger);
+}
+.ui-file-copy {
+  display: grid;
+  flex: 1 1 200px;
+  gap: 3px;
+  min-width: 0;
+}
+.ui-file-copy strong {
+  font-size: var(--text-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ui-file-copy small,
+.ui-file-copy code {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+.ui-file-copy .ui-error {
+  font-size: var(--text-caption);
+}
+.ui-count {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+}
+.ui-empty {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  display: grid;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
+  justify-items: center;
+  padding: 30px var(--space-xl);
+  text-align: center;
+}
+.ui-empty strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.ui-status {
+  align-items: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin: 0;
+}
+
+/* ---- Artwork (mod avatar) ------------------------------------------------- */
+.ui-avatar {
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  display: grid;
+  flex-shrink: 0;
+  height: 88px;
+  overflow: hidden;
+  place-items: center;
+  width: 88px;
+}
+.ui-avatar img {
+  height: 100%;
+  object-fit: contain;
+  width: 100%;
+}
+
+/* ---- Notices -------------------------------------------------------------- */
+.ui-notice {
+  font-size: var(--text-caption);
+  max-height: 150px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ui-notice.error {
+  color: var(--danger);
+}

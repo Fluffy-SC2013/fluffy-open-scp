@@ -1,0 +1,340 @@
+#pragma once
+// Included inside contour. Cache only successful numeric writes between
+// BeginScene/EndScene. Never retain textures, shaders or other COM objects.
+namespace draw {
+using Device=IDirect3DDevice9;
+using Block=IDirect3DStateBlock9;
+using Scene=HRESULT(WINAPI*)(Device*);
+using Make=HRESULT(WINAPI*)(Device*,D3DSTATEBLOCKTYPE,Block**);
+using End=HRESULT(WINAPI*)(Device*,Block**);
+using Apply=HRESULT(WINAPI*)(Block*);
+using Render=HRESULT(WINAPI*)(Device*,D3DRENDERSTATETYPE,DWORD);
+using Stage=HRESULT(WINAPI*)(Device*,DWORD,D3DTEXTURESTAGESTATETYPE,DWORD);
+using Sampler=HRESULT(WINAPI*)(Device*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
+using Constants=HRESULT(WINAPI*)(Device*,UINT,const float*,UINT);
+static SlotTable<Scene> start,stop,record;
+static SlotTable<Make> make;
+static SlotTable<End> finish;
+static SlotTable<Apply> replay;
+static SlotTable<Render> render;
+static SlotTable<Stage> stage;
+static SlotTable<Sampler> sampler;
+static SlotTable<Constants> vertex,pixel;
+using DiscreteSend=HRESULT(WINAPI*)(Device*,UINT,const int*,UINT);
+static SlotTable<DiscreteSend> bank[4];
+struct Discrete {unsigned words[165];};
+static thread_local Discrete discrete;
+using MatrixWrite=HRESULT(WINAPI*)(Device*,D3DTRANSFORMSTATETYPE,const D3DMATRIX*);
+using MaterialWrite=HRESULT(WINAPI*)(Device*,const D3DMATERIAL9*);
+static SlotTable<MatrixWrite> transform,multiply;
+static SlotTable<MaterialWrite> material;
+struct Fixed {unsigned words[205];};
+static thread_local Fixed fixedCache;
+using ViewWrite=HRESULT(WINAPI*)(Device*,const D3DVIEWPORT9*);
+using RectWrite=HRESULT(WINAPI*)(Device*,const RECT*);
+using TargetWrite=HRESULT(WINAPI*)(Device*,DWORD,IDirect3DSurface9*);
+static SlotTable<ViewWrite> views;
+static SlotTable<RectWrite> scissors;
+static SlotTable<TargetWrite> targets;
+struct Raster {unsigned words[11];};
+static thread_local Raster raster;
+static_assert(sizeof(D3DVIEWPORT9)==24 && sizeof(RECT)==16);
+extern "C" bool sdk_draw_raster(Raster*,bool,const void*,bool);
+static_assert(sizeof(D3DMATRIX)==64 && sizeof(D3DMATERIAL9)==68);
+extern "C" bool sdk_draw_fixed(Fixed*,unsigned,const void*,unsigned,bool);
+extern "C" bool sdk_draw_discrete(Discrete*,unsigned,const int*,unsigned,bool);
+struct State { unsigned data[2856]; };
+extern "C" bool sdkCityActive();
+extern "C" unsigned long long sdk_draw_uploads(const State*,unsigned,const float*,unsigned);
+extern "C" unsigned sdk_draw_dirty(const State*,unsigned,const float*,unsigned);
+extern "C" void sdk_draw_clear(State*);
+extern "C" bool sdk_draw_scalar(State*,unsigned,unsigned,bool);
+extern "C" bool sdk_draw_vectors(State*,unsigned,const float*,unsigned,bool);
+static thread_local State state;
+static thread_local Device* current;
+static thread_local LONG stamp;
+static volatile LONG generation,disabled,recording;
+// Compare the effective binding after contour selection, never the
+// caller's shader. Keep only the numeric identity for the current scene.
+struct PixelBinding {uintptr_t address;LONG epoch;bool known;};
+static thread_local PixelBinding boundPixel;
+static void invalidate(){InterlockedIncrement(&generation);}
+static bool eligible(Device* d){
+    if(current==d && stamp==generation && !disabled && !recording)return true;
+    // Foreign-thread writes invalidate the render thread's state.
+    if(!current && !disabled)invalidate();
+    return false;
+}
+static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader method){
+    if(!eligible(d)){
+        InterlockedIncrement(&shaderEpoch);
+        return method(d,value);
+    }
+    const LONG revision=shaderEpoch;
+    const auto address=reinterpret_cast<uintptr_t>(value);
+    if(boundPixel.known && boundPixel.epoch==revision && boundPixel.address==address)
+        return D3D_OK;
+    boundPixel={};
+    const HRESULT hr=method(d,value);
+    if(hr==D3D_OK && eligible(d) && revision==shaderEpoch)
+        boundPixel={address,revision,true};
+    return hr;
+}
+static HRESULT WINAPI begin(Device* d){
+    resident::drop();
+    current=nullptr;
+    invalidate();
+    HRESULT hr=start.get(d)(d);
+    if(hr==D3DERR_DEVICELOST)sceneDevice::lost();
+    if(hr==D3D_OK && !disabled && !recording && sdkCityActive()){
+        sdk_draw_clear(&state);
+        memset(&discrete,0,sizeof(discrete));
+        memset(&fixedCache,0,sizeof(fixedCache));
+        raster={};
+        boundPixel={};
+        stamp=generation;
+        current=d;
+    }
+    return hr;
+}
+static HRESULT WINAPI end(Device* d){
+    resident::drop();
+    current=nullptr;
+    invalidate();
+    HRESULT hr=stop.get(d)(d);
+    if(hr==D3DERR_DEVICELOST)sceneDevice::lost();
+    return hr;
+}
+static void resume(){
+    invalidate();
+    if(current && !recording && !disabled){
+        sdk_draw_clear(&state);
+        memset(&discrete,0,sizeof(discrete));
+        memset(&fixedCache,0,sizeof(fixedCache));
+        raster={};
+        boundPixel={};
+        stamp=generation;
+    }
+}
+static HRESULT WINAPI apply(Block* b){
+    invalidate();
+    HRESULT hr=replay.get(b)(b);
+    resume();
+    return hr;
+}
+template<class F> static bool attach(void* obj,unsigned index,F handler,SlotTable<F>& table){
+    bind(obj,index,handler,table,true);
+    return (*reinterpret_cast<void***>(obj))[index]==reinterpret_cast<void*>(handler);
+}
+static void watch(Block** out){
+    if(!out || !*out || !attach(*out,5,apply,replay))InterlockedExchange(&disabled,1);
+}
+static HRESULT WINAPI create(Device* d,D3DSTATEBLOCKTYPE kind,Block** out){
+    HRESULT hr=make.get(d)(d,kind,out);
+    if(SUCCEEDED(hr))watch(out);
+    return hr;
+}
+static void install(Device*);
+static void restoreBindings(Device* d){
+    install(d);
+    if(originalShader.count && originalSet.count){
+        bind(d,106,createShader,originalShader,true);
+        bind(d,107,setShader,originalSet,true);
+    }
+}
+using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
+static SlotTable<Reset> resets;
+static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
+    resident::drop();
+    current=nullptr;
+    invalidate();
+    sceneDevice::lost();
+    trimCompiled(d,0);
+    HRESULT hr=resets.get(d)(d,params);
+    if(SUCCEEDED(hr)){
+        restoreBindings(d);
+        sceneDevice::restored();
+    }
+    return hr;
+}
+static HRESULT WINAPI endRecord(Device*,Block**);
+static HRESULT WINAPI beginRecord(Device* d){
+    invalidate();
+    InterlockedIncrement(&recording);
+    HRESULT hr=record.get(d)(d);
+    if(FAILED(hr))InterlockedDecrement(&recording);
+    // The system runtime can switch to a separate dispatch table while
+    // recording. EndStateBlock must run through the matching original.
+    else if(!attach(d,61,endRecord,finish))InterlockedExchange(&disabled,1);
+    return hr;
+}
+static HRESULT WINAPI endRecord(Device* d,Block** out){
+    HRESULT hr=finish.get(d)(d,out);
+    if(SUCCEEDED(hr)){
+        restoreBindings(d);
+        watch(out);
+        InterlockedDecrement(&recording);
+    }
+    resume();
+    return hr;
+}
+template<class F> static HRESULT scalar(Device* d,unsigned key,DWORD value,F send){
+    if(!eligible(d))return send();
+    if(sdk_draw_scalar(&state,key,value,false))return D3D_OK;
+    HRESULT hr=send();
+    if(hr==D3D_OK && eligible(d))sdk_draw_scalar(&state,key,value,true);
+    else invalidate();
+    return hr;
+}
+static HRESULT WINAPI setRender(Device* d,D3DRENDERSTATETYPE k,DWORD v){
+    auto send=[&](){return render.get(d)(d,k,v);};
+    // Leave vendor command channels (RESZ, A2M, etc.) untouched.
+    switch(k){
+        case D3DRS_FILLMODE: case D3DRS_SHADEMODE: case D3DRS_DITHERENABLE:
+        case D3DRS_CLIPPING: case D3DRS_CLIPPLANEENABLE: case D3DRS_LASTPIXEL:
+        case D3DRS_MULTISAMPLEANTIALIAS: case D3DRS_MULTISAMPLEMASK:
+        case D3DRS_DIFFUSEMATERIALSOURCE: case D3DRS_SPECULARMATERIALSOURCE:
+        case D3DRS_AMBIENTMATERIALSOURCE: case D3DRS_EMISSIVEMATERIALSOURCE:
+        case D3DRS_LOCALVIEWER: case D3DRS_ANTIALIASEDLINEENABLE:
+        case D3DRS_FOGENABLE: case D3DRS_FOGCOLOR: case D3DRS_FOGTABLEMODE:
+        case D3DRS_FOGSTART: case D3DRS_FOGEND: case D3DRS_FOGDENSITY:
+        case D3DRS_FOGVERTEXMODE: case D3DRS_RANGEFOGENABLE:
+        case D3DRS_LIGHTING: case D3DRS_AMBIENT: case D3DRS_SPECULARENABLE:
+        case D3DRS_COLORVERTEX: case D3DRS_NORMALIZENORMALS: case D3DRS_TEXTUREFACTOR:
+        case D3DRS_ZENABLE: case D3DRS_ZWRITEENABLE: case D3DRS_ZFUNC:
+        case D3DRS_ALPHATESTENABLE: case D3DRS_ALPHAFUNC: case D3DRS_ALPHAREF:
+        case D3DRS_ALPHABLENDENABLE: case D3DRS_SRCBLEND: case D3DRS_DESTBLEND:
+        case D3DRS_BLENDOP: case D3DRS_CULLMODE: case D3DRS_COLORWRITEENABLE:
+        case D3DRS_SCISSORTESTENABLE: case D3DRS_SRGBWRITEENABLE:
+        case D3DRS_STENCILFAIL: case D3DRS_STENCILZFAIL: case D3DRS_STENCILPASS:
+        case D3DRS_STENCILMASK: case D3DRS_STENCILWRITEMASK:
+        case D3DRS_TWOSIDEDSTENCILMODE: case D3DRS_CCW_STENCILFUNC:
+        case D3DRS_CCW_STENCILFAIL: case D3DRS_CCW_STENCILZFAIL: case D3DRS_CCW_STENCILPASS:
+        case D3DRS_COLORWRITEENABLE1: case D3DRS_COLORWRITEENABLE2: case D3DRS_COLORWRITEENABLE3:
+        case D3DRS_SEPARATEALPHABLENDENABLE: case D3DRS_BLENDOPALPHA:
+        case D3DRS_SRCBLENDALPHA: case D3DRS_DESTBLENDALPHA: case D3DRS_BLENDFACTOR:
+        case D3DRS_DEPTHBIAS: case D3DRS_SLOPESCALEDEPTHBIAS:
+        case D3DRS_STENCILENABLE: case D3DRS_STENCILFUNC: case D3DRS_STENCILREF:
+            return scalar(d,unsigned(k),v,send);
+        default:return send();
+    }
+}
+static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v){
+    auto send=[&](){return sampler.get(d)(d,i,k,v);};
+    return i<16 && unsigned(k)<16?scalar(d,256+i*16+unsigned(k),v,send):send();
+}
+static HRESULT WINAPI setStage(Device* d,DWORD i,D3DTEXTURESTAGESTATETYPE k,DWORD v){
+    auto send=[&](){return stage.get(d)(d,i,k,v);};
+    // CONSTANT is stage type 32, outside the packed 32-wide stage bank.
+    // Use unused scalar slots above the D3D9 render state range (0..209).
+    if(i<8 && k==D3DTSS_CONSTANT)return scalar(d,224+i,v,send);
+    return i<8 && unsigned(k)<32?scalar(d,512+i*32+unsigned(k),v,send):send();
+}
+template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const float* p,UINT n){
+    auto send=[&](){return (ps?pixel:vertex).get(d)(d,first,p,n);};
+    if(!p || (unsigned(p)&3) || first>=256 || !n || n>256-first){
+        invalidate();
+        return send();
+    }
+    if(!eligible(d))return send();
+    unsigned index=first+(ps?256:0);
+    if(n>=4){
+        const auto pair=n>=34?sdk_draw_uploads(&state,index,p,n):sdk_draw_dirty(&state,index,p,n);
+        unsigned span=unsigned(pair);
+        if(pair>>32){
+            unsigned startAt=span>>16,length=span&0xffff;
+            HRESULT partial=(ps?pixel:vertex).get(d)(d,first+startAt,p+4*startAt,length);
+            if(partial!=D3D_OK){invalidate();return partial;}
+            if(!eligible(d))return send();
+            sdk_draw_vectors(&state,index+startAt,p+4*startAt,length,true);
+            span=unsigned(pair>>32);
+        }
+        const unsigned skip=span>>16;
+        n=span&0xffff;
+        if(!n)return D3D_OK;
+        p+=4*skip;first+=skip;index+=skip;
+    }else if(sdk_draw_vectors(&state,index,p,n,false))return D3D_OK;
+    HRESULT hr=send();
+    if(hr==D3D_OK && eligible(d))sdk_draw_vectors(&state,index,p,n,true);
+    else invalidate();
+    return hr;
+}
+// D3D9 Set{Vertex,Pixel}ShaderConstant{I,B}. Keep BOOL bit patterns
+// intact and do not poison the shadow after invalid or failed writes.
+template<unsigned slot> static HRESULT WINAPI setDiscrete(Device* d,UINT first,const int* p,UINT n){
+    auto send=[&](){return bank[slot].get(d)(d,first,p,n);};
+    if(!p || (unsigned(p)&3) || first>=16 || !n || n>16-first){
+        invalidate();
+        return send();
+    }
+    if(!eligible(d))return send();
+    constexpr unsigned width=slot<2?4:1;
+    unsigned base=(slot<2?64*slot:128+16*(slot-2))+first*width;
+    if(sdk_draw_discrete(&discrete,base,p,n*width,false))return D3D_OK;
+    HRESULT hr=send();
+    if(hr==D3D_OK && eligible(d))sdk_draw_discrete(&discrete,base,p,n*width,true);
+    else invalidate();
+    return hr;
+}
+template<class F> static HRESULT numeric(Device* d,unsigned key,const void* p,unsigned n,F send){
+    if(!p || (unsigned(p)&3)){invalidate();return send();}
+    if(!eligible(d))return send();
+    if(sdk_draw_fixed(&fixedCache,key,p,n,false))return D3D_OK;
+    HRESULT hr=send();
+    if(hr==D3D_OK && eligible(d))sdk_draw_fixed(&fixedCache,key,p,n,true);
+    else invalidate();
+    return hr;
+}
+static HRESULT WINAPI setMatrix(Device* d,D3DTRANSFORMSTATETYPE type,const D3DMATRIX* p){
+    auto send=[&](){return transform.get(d)(d,type,p);};
+    if(type==D3DTS_WORLD)return numeric(d,0,p,16,send);
+    if(type==D3DTS_VIEW)return numeric(d,1,p,16,send);
+    if(type==D3DTS_PROJECTION)return numeric(d,2,p,16,send);
+    if(type>=D3DTS_TEXTURE0 && type<=D3DTS_TEXTURE7)
+        return numeric(d,3+unsigned(type)-D3DTS_TEXTURE0,p,16,send);
+    return send();
+}
+static HRESULT WINAPI multiplyMatrix(Device* d,D3DTRANSFORMSTATETYPE type,const D3DMATRIX* p){
+    // Multiplication is relative to driver state and cannot be deduplicated.
+    if(eligible(d))memset(&fixedCache,0,sizeof(fixedCache));
+    return multiply.get(d)(d,type,p);
+}
+static HRESULT WINAPI setMaterial(Device* d,const D3DMATERIAL9* p){
+    return numeric(d,11,p,17,[&](){return material.get(d)(d,p);});
+}
+template<class T,class F> static HRESULT rasterWrite(Device* d,bool rect,const T* p,F send){
+    if(!p || (unsigned(p)&3)){invalidate();return send(d,p);}
+    if(!eligible(d))return send(d,p);
+    if(sdk_draw_raster(&raster,rect,p,false))return D3D_OK;
+    HRESULT hr=send(d,p);
+    if(hr==D3D_OK && eligible(d))sdk_draw_raster(&raster,rect,p,true);
+    else invalidate();
+    return hr;
+}
+static HRESULT WINAPI setView(Device* d,const D3DVIEWPORT9* p){
+    return rasterWrite(d,false,p,views.get(d));
+}
+static HRESULT WINAPI setRect(Device* d,const RECT* p){
+    return rasterWrite(d,true,p,scissors.get(d));
+}
+static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface){
+    // A target switch can implicitly reset viewport and scissor.
+    if(!slot && eligible(d))raster={};
+    HRESULT hr=targets.get(d)(d,slot,surface);
+    if(!slot && eligible(d))raster={};
+    return hr;
+}
+static void install(Device* d){
+    invalidate();
+    if(!attach(d,16,resetDevice,resets) || !attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
+       !attach(d,61,endRecord,finish) || !attach(d,42,end,stop) ||
+       !attach(d,37,setTarget,targets) || !attach(d,47,setView,views) ||
+       !attach(d,75,setRect,scissors) || !attach(d,44,setMatrix,transform) || !attach(d,46,multiplyMatrix,multiply) ||
+       !attach(d,49,setMaterial,material) || !attach(d,57,setRender,render) || !attach(d,67,setStage,stage) ||
+       !attach(d,69,setSampler,sampler) || !attach(d,94,setConstants<false>,vertex) ||
+       !attach(d,96,setDiscrete<0>,bank[0]) || !attach(d,111,setDiscrete<1>,bank[1]) ||
+       !attach(d,98,setDiscrete<2>,bank[2]) || !attach(d,113,setDiscrete<3>,bank[3]) ||
+       !attach(d,109,setConstants<true>,pixel) || !attach(d,41,begin,start))
+        InterlockedExchange(&disabled,1);
+}
+}

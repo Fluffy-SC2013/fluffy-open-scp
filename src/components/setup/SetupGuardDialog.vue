@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import SimCityDataSetup from "@/components/game-setup/SimCityDataSetup.vue";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import FIcon from "@/components/extensions/FIcon.vue";
 import { isTauri, tauriApi } from "@/api";
-import type { SetupPathStatus, SetupStatusResponse } from "@/api/tauri";
+import type { SetupStatusResponse } from "@/api/tauri";
 
 /**
  * 绿色免安装版的配置缺失守卫：
@@ -16,21 +17,7 @@ import type { SetupPathStatus, SetupStatusResponse } from "@/api/tauri";
 const router = useRouter();
 const { t } = useI18n();
 const open = ref(false);
-const busy = ref(false);
-const error = ref("");
 const status = ref<SetupStatusResponse | null>(null);
-/** 正在补配的路径键：仅 game（workspace/modRoot 已内部化）。 */
-const fixing = ref<null | "game">(null);
-
-const entries = computed(() => {
-  const current = status.value;
-  if (!current)
-    return [] as { key: string; label: string; value: SetupPathStatus }[];
-  return [
-    { key: "game", label: t("setupDialog.game"), value: current.game },
-  ].filter((entry) => !(entry.value.path && entry.value.isDirectory));
-});
-
 const allConfigured = computed(
   () =>
     Boolean(status.value) &&
@@ -57,29 +44,12 @@ async function check() {
   }
 }
 
-function errorMessage(cause: unknown): string {
-  return cause && typeof cause === "object" && "message" in cause
-    ? String(cause.message)
-    : String(cause);
-}
-
-async function pickAndSave(key: "game") {
-  fixing.value = key;
-  error.value = "";
+async function configured() {
   try {
-    const path = await tauriApi.workspace.pickDirectory(
-      t("setupDialog.pickTitle"),
-    );
-    if (!path) return;
-    busy.value = true;
-    await tauriApi.settings.setGameDirectory(path);
     status.value = await tauriApi.studio.setupStatus();
     if (allConfigured.value) open.value = false;
-  } catch (cause) {
-    error.value = errorMessage(cause);
-  } finally {
-    busy.value = false;
-    fixing.value = null;
+  } catch {
+    // Keep the repair dialog visible if the status cannot be confirmed.
   }
 }
 </script>
@@ -103,25 +73,7 @@ async function pickAndSave(key: "game") {
             <p>{{ $t("setupDialog.description") }}</p>
           </div>
         </header>
-        <ul class="missing-list">
-          <li v-for="entry in entries" :key="entry.key" class="missing-row">
-            <span class="label">{{ entry.label }}</span>
-            <code v-if="entry.value.path" class="path">{{
-              entry.value.path
-            }}</code>
-            <span v-else class="path unset">{{ $t("setupDialog.unset") }}</span>
-            <button
-              class="fix"
-              type="button"
-              :disabled="busy"
-              @click="pickAndSave('game')"
-            >
-              <FIcon name="FolderOpen" :size="13" aria-label="" />
-              {{ $t("setupDialog.pick") }}
-            </button>
-          </li>
-        </ul>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <SimCityDataSetup @saved="configured" />
         <footer class="foot">
           <button class="later" type="button" @click="open = false">
             {{ $t("setupDialog.later") }}
@@ -148,14 +100,14 @@ async function pickAndSave(key: "game") {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
   display: grid;
-  gap: 14px;
+  gap: var(--space-lg);
   max-width: 560px;
   padding: 22px;
   width: min(560px, 92vw);
 }
 .head {
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .icon {
   align-items: center;
@@ -169,16 +121,16 @@ async function pickAndSave(key: "game") {
   width: 38px;
 }
 .head strong {
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .head p {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 4px 0 0;
 }
 .missing-list {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -189,16 +141,16 @@ async function pickAndSave(key: "game") {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   grid-template-columns: 96px minmax(0, 1fr) auto;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
 }
 .label {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .path {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -215,14 +167,14 @@ async function pickAndSave(key: "game") {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   gap: 5px;
   min-height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
 }
 .error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -237,8 +189,8 @@ async function pickAndSave(key: "game") {
   color: var(--muted-foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   min-height: 28px;
-  padding: 0 12px;
+  padding: 0 var(--space-lg);
 }
 </style>

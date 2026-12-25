@@ -1,3 +1,4 @@
+import { failedEventText } from "@/lib/buildFailureRecord";
 import { computed, ref, shallowRef } from "vue";
 import { defineStore } from "pinia";
 import { isTauri } from "@/api";
@@ -18,6 +19,8 @@ export interface BuildNotice {
   status?: BuildJobStatus;
   totalStages?: number;
   completedStages?: string[];
+  failedStage?: string;
+  failedDetail?: string;
   read: boolean;
 }
 
@@ -102,16 +105,19 @@ export const useBuildActivityStore = defineStore("buildActivity", () => {
 
     const completedStages = current?.completedStages ?? [];
     const event = payload.event;
+    const failedDetail = failedEventText(event) || current?.failedDetail;
     const notice: BuildNotice = {
       id: current?.id ?? `build-${payload.jobId}`,
       titleKey: "notification.packageBuild",
-      detail: status === "failed" ? payload.error ?? "" : "",
+      failedDetail,
+      detail: status === "failed" ? (payload.error?.trim() ? payload.error : failedDetail ?? "") : "",
       tone: status === "failed" ? "error" : status === "finished" ? "success" : "info",
       createdAtMs: current?.createdAtMs ?? Date.now(),
       projectLabel: payload.label || current?.projectLabel,
       jobId: payload.jobId,
       status,
       totalStages: payload.totalStages ?? current?.totalStages,
+      failedStage: event?.kind.type === "failed" ? event.stage : current?.failedStage,
       completedStages: event?.kind.type === "finished" && !completedStages.includes(event.stage)
         ? [...completedStages, event.stage]
         : completedStages,

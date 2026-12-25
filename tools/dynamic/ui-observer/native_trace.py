@@ -175,9 +175,9 @@ def capture(pid, config, directory, ready_callback=lambda: None):
                 if observation.get('scope') == 'building' and row.get('channel') == 'result':
                     request = str(row.get('requestName', ''))
                     if request in {'resourceAmount', 'binAmount'}:
-                        row['semantic'] = 'resource_change'
+                        row['semantic'] = 'resource_reading'
                 elif observation.get('scope') == 'agent' and row.get('channel') == 'event':
-                    row['semantic'] = 'dispatch_event'
+                    row['semantic'] = 'bridge_event'
             encoded = ''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in rows).encode('utf-8')
             if total_bytes + len(encoded) > config.get('diskLimitBytes', 8 * 1024 * 1024):
                 summary['stopReason'] = 'disk_limit'

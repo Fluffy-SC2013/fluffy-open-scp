@@ -42,13 +42,14 @@ function pick(event: Event) {
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .file-picker {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 .filename {
@@ -59,7 +60,7 @@ function pick(event: Event) {
 }
 .file-picker :deep(.f-button) {
   min-height: 28px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 500;
   padding: 0 9px;
 }

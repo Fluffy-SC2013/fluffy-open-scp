@@ -324,10 +324,10 @@ function create() {
 </template>
 <style scoped>
 .source-panel {
-  padding: 16px;
+  padding: var(--space-xl);
 }
 h3 {
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0 0 12px;
 }
 fieldset,
@@ -336,12 +336,12 @@ fieldset,
   padding: 0;
   min-width: 0;
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
 }
 label {
   display: grid;
   gap: 5px;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 .json-import {
@@ -352,7 +352,7 @@ label {
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 8px;
+  gap: var(--space-md);
   padding: 7px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -361,12 +361,12 @@ label {
 }
 .file-picker-button {
   flex: none;
-  padding: 4px 7px;
+  padding: var(--space-xs) 7px;
   color: var(--foreground);
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: 3px;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .file-name {
   min-width: 0;
@@ -374,7 +374,7 @@ label {
   color: var(--muted-foreground);
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .file-input {
   position: absolute;
@@ -394,18 +394,18 @@ button {
   color: var(--foreground);
   border: 1px solid var(--border);
   border-radius: 4px;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 select[size] {
   font-family: monospace;
-  padding: 2px;
+  padding: var(--space-2xs);
 }
 option {
   padding: 5px;
 }
 .lot-size-hint {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.45;
   margin: 0;
 }
@@ -426,7 +426,7 @@ fieldset:disabled {
   opacity: 0.5;
 }
 p {
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 [role="alert"] {
   color: var(--destructive);

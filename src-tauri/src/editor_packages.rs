@@ -35,6 +35,8 @@ fn acquire(
     directory: &str,
     kind: EditorPackageKind,
 ) -> EditorPackagesResult {
+    let resolved = crate::game_paths::simcity_data(std::path::Path::new(directory)).ok();
+    let directory = resolved.as_deref().unwrap_or(std::path::Path::new(directory));
     let names: &[&str] = match kind {
         EditorPackageKind::Assets => &[
             "SimCity_App.package",
@@ -53,7 +55,7 @@ fn acquire(
         missing: vec![],
     };
     for name in names {
-        match manager.acquire_editor_package(&PathBuf::from(directory).join(name)) {
+        match manager.acquire_editor_package(&directory.join(name)) {
             Ok((package_id, package)) => result.packages.push(EditorPackage {
                 package_id,
                 path: package.path().to_string_lossy().into_owned(),
@@ -71,10 +73,12 @@ pub async fn acquire_editor_packages(
 ) -> Result<EditorPackagesResult, CommandError> {
     let manager = Arc::clone(&state.packages);
     tauri::async_runtime::spawn_blocking(move || {
-        acquire(&manager, &request.directory, request.kind)
+        let directory = crate::game_paths::simcity_data(std::path::Path::new(&request.directory))
+            .map_err(|message| CommandError::new("simcity_data_required", message))?;
+        Ok(acquire(&manager, &directory.to_string_lossy(), request.kind))
     })
     .await
-    .map_err(|e| CommandError::internal(e.to_string()))
+    .map_err(|e| CommandError::internal(e.to_string()))?
 }
 
 #[tauri::command]

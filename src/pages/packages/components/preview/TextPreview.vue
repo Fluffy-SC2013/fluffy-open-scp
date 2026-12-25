@@ -138,9 +138,10 @@ async function loadMore() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .text-preview {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .preview-meta {
@@ -148,8 +149,8 @@ async function loadMore() {
   color: var(--muted-foreground);
   display: flex;
   flex-wrap: wrap;
-  font-size: 11px;
-  gap: 10px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
 }
 .preview-warn {
   color: var(--warning) !important;
@@ -163,7 +164,7 @@ async function loadMore() {
   cursor: pointer;
   font: inherit;
   margin-inline-start: auto;
-  padding: 2px 8px;
+  padding: var(--space-2xs) var(--space-md);
 }
 .preview-copy:hover {
   background: var(--surface-hover);
@@ -179,11 +180,11 @@ async function loadMore() {
 }
 .text-plain {
   margin: 0;
-  padding: 14px 16px;
+  padding: var(--space-lg) var(--space-xl);
 }
 .text-plain code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   line-height: 1.6;
   white-space: pre;
 }

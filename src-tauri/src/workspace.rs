@@ -1196,10 +1196,14 @@ pub async fn code_open_in_explorer(
             Some(relative) => {
                 let relative = validate_relative_path(&relative, false).map_err(CommandError::from)?;
                 let file = existing_path(&root, &relative).map_err(CommandError::from)?;
-                if !file.is_file() {
-                    return Err(CommandError::from(WorkspaceError::NotFound));
+                // A map resource build may produce a save directory instead of a file.
+                if file.is_dir() {
+                    open_path_in_file_manager(&file)
+                } else if file.is_file() {
+                    reveal_file_in_file_manager(&file)
+                } else {
+                    Err(WorkspaceError::NotFound)
                 }
-                reveal_file_in_file_manager(&file)
             }
         };
         result.map_err(CommandError::from)
@@ -1238,7 +1242,7 @@ fn open_path_in_file_manager(path: &Path) -> Result<(), WorkspaceError> {
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("explorer")
-            .arg(path)
+            .arg(strip_extended_prefix(&path.to_string_lossy()))
             .spawn()
             .map_err(WorkspaceError::Io)?;
         return Ok(());
@@ -1985,13 +1989,15 @@ pub async fn code_flow(
         .ok();
     tauri::async_runtime::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
-        crate::mod_flow::dispatch(
+        let game_data = store.app_settings().map_err(CommandError::from)?
+            .and_then(|settings| settings.game_data_path).map(std::path::PathBuf::from);
+        crate::mod_flow::map_sources::with_installation(game_data.as_deref(), || crate::mod_flow::dispatch(
             &root,
             &request.project,
             &request.action,
             request.payload,
             blend_atlas.as_deref(),
-        )
+        ))
         .map_err(|e| CommandError::new("flow_error", e))
     })
     .await

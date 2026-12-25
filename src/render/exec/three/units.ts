@@ -16,6 +16,7 @@ import {
 import { executePropBySemantic } from "./props";
 import type { AssetRef, TreeUnitPlan, UnitPlan } from "../../contract/types";
 import { applyTransform } from "./transform";
+import { propTextureLoaders } from "./propTextureLoaders";
 
 export interface UnitExecutionResources {
   readonly THREE: typeof ThreeNamespace;
@@ -42,7 +43,7 @@ async function executeTree(
   plan: TreeUnitPlan,
   resources: UnitExecutionResources,
 ): Promise<ThreeNamespace.Object3D | null> {
-  const { THREE } = resources;
+  const THREE = propTextureLoaders(resources.THREE);
   const position = new THREE.Vector3();
   const quaternion = new THREE.Quaternion();
   const scale = new THREE.Vector3(1, 1, 1);
@@ -96,7 +97,7 @@ async function executeProp(
   const payload = resolveAssetPayload(plan.asset, resources);
   if (!payload) return null;
   return executePropBySemantic(plan, payload, {
-    THREE: resources.THREE,
+    THREE: propTextureLoaders(resources.THREE),
     envRefs: resources.envRefs,
   });
 }

@@ -44,24 +44,25 @@ function changeAmount(event: Event): void {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .garbage-fields {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   margin: 0;
-  padding: 8px;
+  padding: var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   min-width: 0;
 }
-.garbage-fields legend { padding: 0 4px; }
-.garbage-amount { display: grid; gap: 4px; }
+.garbage-fields legend { padding: 0 var(--space-xs); }
+.garbage-amount { display: grid; gap: var(--space-xs); }
 .garbage-amount input {
   min-width: 0;
-  padding: 5px 8px;
+  padding: 5px var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: inherit;
   background: var(--surface-2);
 }
-.garbage-fields p { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.garbage-fields p { margin: 0; font-size: var(--text-caption); color: var(--muted-foreground); }
 </style>

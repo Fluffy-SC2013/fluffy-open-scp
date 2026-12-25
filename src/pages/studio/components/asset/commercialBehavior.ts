@@ -3,7 +3,7 @@ const W2_MALL = "ground-megatower-mall-w2-v1";
 export const COMMERCIAL_SHOPPER_FIELDS = ["shoppersW1", "shoppersW2", "shoppersW3"] as const;
 export const COMMERCIAL_GOODS_FIELDS = ["goodsW1", "goodsW2", "goodsW3"] as const;
 export const COMMERCIAL_FIELDS = [...COMMERCIAL_SHOPPER_FIELDS, ...COMMERCIAL_GOODS_FIELDS] as const;
-export const COMMERCIAL_JOB_FIELDS = ["jobsW1", "jobsW2", "jobsW3", "retailMinWorkers"] as const;
+export const COMMERCIAL_JOB_FIELDS = ["jobsW1", "jobsW2", "jobsW3"] as const;
 export const COMMERCIAL_PROFILES = {
   "ground-commercial-w1-v1": { shoppers: 10, goods: 21 },
   "ground-commercial-w2-v1": { shoppers: 8, goods: 18 },

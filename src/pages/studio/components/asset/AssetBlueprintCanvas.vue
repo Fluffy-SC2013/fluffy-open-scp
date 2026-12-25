@@ -738,6 +738,7 @@ function nodeTone(data: unknown): "warn" | "ok" {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* Blender node-editor look: fixed gray-black palette, independent of the
    app theme. Shared tokens live in styles/flow-presentation.css. */
 .blueprint {
@@ -757,13 +758,13 @@ function nodeTone(data: unknown): "warn" | "ok" {
   --blueprint-port-inset: 11px;
   background: var(--flow-node, #282828);
   border: 1px solid var(--flow-border, #141414);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
   color: var(--flow-text, #e6e6e6);
   display: grid;
   gap: 5px;
-  font-size: 10.5px;
-  padding: 8px 11px;
+  font-size: var(--text-micro);
+  padding: var(--space-md) 11px;
   width: 224px;
 }
 .wb-node[data-tone="warn"] {
@@ -775,9 +776,9 @@ function nodeTone(data: unknown): "warn" | "ok" {
   border-radius: 7px 7px 0 0;
   color: #f2f2f2;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   margin: -8px -11px 1px;
-  padding: 6px 10px;
+  padding: var(--space-sm) var(--space-md);
 }
 .wb-node[data-role="source"] .wb-node-head {
   background: var(--flow-head-input, #6e4a2b);
@@ -792,12 +793,12 @@ function nodeTone(data: unknown): "warn" | "ok" {
   background: var(--flow-head-output, #7f3030);
 }
 .wb-node-head strong {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .wb-line {
   align-items: baseline;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: space-between;
 }
 .wb-line span {
@@ -825,21 +826,21 @@ function nodeTone(data: unknown): "warn" | "ok" {
 .wb-menu {
   border-top: 1px solid var(--flow-field-border, #3a3a3a);
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
   padding-top: 7px;
 }
 .wb-menu-input {
   border: 1px solid var(--flow-field-border, #3a3a3a);
   border-radius: 4px;
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   min-height: 24px;
   min-width: 0;
   padding: 0 7px;
 }
 .wb-menu-images {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .wb-menu-image {
@@ -853,7 +854,7 @@ function nodeTone(data: unknown): "warn" | "ok" {
   height: 80px;
   justify-items: center;
   min-width: 0;
-  padding: 4px;
+  padding: var(--space-xs);
 }
 .wb-menu-image:hover {
   border-color: var(--flow-text-dim, #9b9b9b);
@@ -881,8 +882,8 @@ function nodeTone(data: unknown): "warn" | "ok" {
   display: inline-flex;
   flex: 1;
   font: inherit;
-  font-size: 10.5px;
-  gap: 4px;
+  font-size: var(--text-micro);
+  gap: var(--space-xs);
   justify-content: center;
   min-height: 25px;
   padding: 0 7px;
@@ -900,8 +901,8 @@ function nodeTone(data: unknown): "warn" | "ok" {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 10.5px;
-  gap: 4px;
+  font-size: var(--text-micro);
+  gap: var(--space-xs);
   justify-content: center;
   min-height: 25px;
   padding: 0 7px;
@@ -915,14 +916,14 @@ function nodeTone(data: unknown): "warn" | "ok" {
   --blueprint-port-inset: 11px;
   background: var(--flow-node, #282828);
   border: 1px solid var(--flow-border, #141414);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
   color: var(--flow-text, #e6e6e6);
   display: grid;
-  gap: 6px;
-  font-size: 10.5px;
+  gap: var(--space-sm);
+  font-size: var(--text-micro);
   min-width: 200px;
-  padding: 8px 11px;
+  padding: var(--space-md) 11px;
 }
 .wb-entry-head {
   align-items: center;
@@ -930,13 +931,13 @@ function nodeTone(data: unknown): "warn" | "ok" {
   border-radius: 7px 7px 0 0;
   color: #f2f2f2;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   margin: -8px -11px 1px;
-  padding: 6px 8px 6px 10px;
+  padding: var(--space-sm) var(--space-md) var(--space-sm) var(--space-md);
 }
 .wb-entry-head strong {
   flex: 1;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .wb-entry-remove {
   background: transparent;
@@ -944,7 +945,7 @@ function nodeTone(data: unknown): "warn" | "ok" {
   border-radius: 4px;
   color: rgba(255, 255, 255, 0.65);
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1;
   min-height: 20px;
   padding: 0 5px;
@@ -957,7 +958,7 @@ function nodeTone(data: unknown): "warn" | "ok" {
   align-items: center;
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-md);
 }
 .wb-entry-field > span {
   color: var(--flow-text-dim, #9b9b9b);
@@ -968,8 +969,8 @@ function nodeTone(data: unknown): "warn" | "ok" {
   border-color: var(--flow-field-border, #3a3a3a);
   border-radius: 4px;
   color: var(--flow-text, #e6e6e6);
-  font-size: 10.5px;
-  gap: 4px;
+  font-size: var(--text-micro);
+  gap: var(--space-xs);
   min-height: 24px;
   padding: 0 5px;
 }
@@ -982,7 +983,7 @@ function nodeTone(data: unknown): "warn" | "ok" {
 }
 .wb-menu-costs {
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .ctx-backdrop {
@@ -999,12 +1000,12 @@ function nodeTone(data: unknown): "warn" | "ok" {
   display: flex;
   flex-direction: column;
   min-width: 190px;
-  padding: 4px;
+  padding: var(--space-xs);
   position: fixed;
 }
 .ctx-title {
   color: var(--flow-text-dim, #9b9b9b);
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin: 2px 6px 4px;
 }
 .ctx-menu button {
@@ -1016,8 +1017,8 @@ function nodeTone(data: unknown): "warn" | "ok" {
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 11px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   padding: 5px 7px;
   text-align: left;
 }

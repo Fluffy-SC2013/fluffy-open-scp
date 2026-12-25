@@ -225,27 +225,28 @@ const legacyFields = computed(() => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .spawner-panel {
   border-bottom: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: var(--space-md);
+  padding: var(--space-md);
 }
 .sp-head {
   align-items: center;
   color: var(--foreground);
   display: flex;
-  font-size: 12px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
 }
 .sp-kind {
   border: 1px solid var(--border);
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-weight: 500;
   margin-inline-start: auto;
-  padding: 1px 8px;
+  padding: 1px var(--space-md);
 }
 .sp-kind.kind-ui {
   border-color: var(--brand);
@@ -262,42 +263,42 @@ const legacyFields = computed(() => {
 .sp-hint,
 .sp-kind-hint {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   margin: 0;
 }
 .sp-error {
   color: var(--destructive, #ef4444);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   margin: 0;
 }
 .sp-row {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: space-between;
 }
 .sp-label,
 .sp-field label {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .sp-id {
   background: var(--surface-elevated);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono, monospace);
-  font-size: 11px;
-  padding: 2px 6px;
+  font-size: var(--text-caption);
+  padding: var(--space-2xs) var(--space-sm);
 }
 .sp-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .sp-input-row {
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .sp-input-row input {
   background: var(--surface-elevated);
@@ -306,10 +307,10 @@ const legacyFields = computed(() => {
   color: var(--foreground);
   flex: 1;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   min-height: 27px;
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .sp-input-row input[aria-invalid="true"] {
   border-color: var(--destructive, #ef4444);
@@ -321,13 +322,13 @@ const legacyFields = computed(() => {
   color: #fff;
   cursor: pointer;
   font: inherit;
-  font-size: 11.5px;
-  padding: 0 10px;
+  font-size: var(--text-caption);
+  padding: 0 var(--space-md);
 }
 .sp-presets {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .sp-presets button {
   background: var(--surface-elevated);
@@ -336,8 +337,8 @@ const legacyFields = computed(() => {
   color: var(--foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
-  padding: 4px 8px;
+  font-size: var(--text-caption);
+  padding: var(--space-xs) var(--space-md);
 }
 .sp-presets button:disabled,
 .sp-primary:disabled {
@@ -349,11 +350,11 @@ const legacyFields = computed(() => {
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 3px;
   list-style: none;
   margin: 0;
-  padding: 6px 8px;
+  padding: var(--space-sm) var(--space-md);
 }
 .sp-issues li {
   align-items: flex-start;
@@ -364,8 +365,8 @@ const legacyFields = computed(() => {
 }
 .sp-legacy {
   border-top: 1px dashed var(--border);
-  font-size: 11px;
-  padding-top: 6px;
+  font-size: var(--text-caption);
+  padding-top: var(--space-sm);
 }
 .sp-legacy summary {
   color: var(--muted-foreground);
@@ -374,24 +375,24 @@ const legacyFields = computed(() => {
 .sp-legacy ul {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   list-style: none;
   margin: 4px 0 0;
   padding: 0;
 }
 .sp-legacy li {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: space-between;
 }
 .sp-cast {
   border-top: 1px dashed var(--border);
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-top: 8px;
+  gap: var(--space-xs);
+  padding-top: var(--space-md);
 }
 .sp-cast strong {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 </style>

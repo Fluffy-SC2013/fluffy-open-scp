@@ -73,14 +73,15 @@ watch(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .pe-animation-toggle {
   order: 1;
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 
 :global(.editor-header:has(> .pe-animation-toggle) > .render-mode:not(.spec-channel) ~ *) {

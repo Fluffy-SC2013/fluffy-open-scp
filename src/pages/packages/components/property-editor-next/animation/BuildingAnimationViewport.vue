@@ -91,6 +91,7 @@ watch([playing, ready], ([active, loaded], _, onCleanup) => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .animation-stage {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -101,15 +102,15 @@ watch([playing, ready], ([active, loaded], _, onCleanup) => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
-  padding: 8px 12px;
+  gap: var(--space-md) var(--space-xl);
+  padding: var(--space-md) var(--space-lg);
   border-bottom: 1px solid var(--border);
 }
 .animation-controls label,
 .animation-clip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
   white-space: nowrap;
 }
 .animation-clip :deep(.f-select-anchor) { min-width: 150px; }
@@ -118,7 +119,7 @@ watch([playing, ready], ([active, loaded], _, onCleanup) => {
   color: inherit;
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 4px 8px;
+  padding: var(--space-xs) var(--space-md);
 }
 .animation-canvas { min-width: 0; min-height: 0; position: relative; }
 .animation-message { position: absolute; inset: 50% 0 auto; text-align: center; pointer-events: none; }

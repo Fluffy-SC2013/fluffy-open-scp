@@ -46,10 +46,10 @@ describe("authored lot ground", () => {
     };
     const drawing = prepareLotDrawing(schemaFromAuthored(square), size);
     const saved = authoredFromSchema(drawing);
-    expect(saved.meta).toMatchObject({ size, width: 2, height: 5 });
+    expect(saved.meta).toMatchObject({ size, width: 908, height: 2048 });
     const pixels = base64ToRgba(saved.mask);
     expect([...pixels.slice(0, 4)]).toEqual([255, 0, 0, 0]);
-    expect([...pixels.slice(-8, -4)]).toEqual([0, 255, 0, 0]);
+    expect([...pixels.slice(-saved.meta.width * 4, -saved.meta.width * 4 + 4)]).toEqual([0, 255, 0, 0]);
     expect(prepareLotDrawing(schemaFromAuthored(saved), size)).toEqual(drawing);
   });
 
@@ -88,5 +88,16 @@ describe("authored lot ground", () => {
     const albedo = authoredAlbedoDataUrl(lot);
     expect(albedo.startsWith("data:image/png;base64,")).toBe(true);
     expect(albedo).not.toBe(maskPngDataUrl(lot));
+  });
+
+  it("keeps a high density fallback albedo within the persisted ground PNG budget", () => {
+    const precise: AuthoredLot = {
+      meta: { ...lot.meta, size: [64, 32], width: 1024, height: 512, metersPerPixel: 1 / 16 },
+      mask: rgbaToBase64(new Uint8ClampedArray(1024 * 512 * 4)),
+    };
+    const png = base64ToRgba(authoredAlbedoDataUrl(precise).split(",")[1]);
+    const header = new DataView(png.buffer, png.byteOffset, png.byteLength);
+    expect([header.getUint32(16), header.getUint32(20)]).toEqual([1024, 512]);
+    expect(png.byteLength).toBeLessThan(17 * 1024 * 1024);
   });
 });

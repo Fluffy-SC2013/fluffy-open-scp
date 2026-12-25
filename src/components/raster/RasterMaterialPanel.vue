@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FColorPicker from "@/components/ui/FColorPicker.vue";
 import { PROFILE_BEHAVIOR } from "@/lib/raster-editor/profileBehavior";
 import { useI18n } from "vue-i18n";
 const { t } = useI18n();
@@ -177,14 +178,14 @@ const label = (s: RasterSource | null) =>
         <div v-if="PROFILE_BEHAVIOR[profile].palette && !hideDecalPalette" class="colors">
           <label v-for="(c, i) in decal.colors" :key="i"
             >{{ t("rasterEditor.decalColor", { n: i + 1 })
-            }}<input
-              :value="c"
-              type="color"
-              @input="
+            }}<FColorPicker
+              :model-value="c"
+              :title="t('rasterEditor.decalColor', { n: i + 1 })"
+              @update:model-value="
                 decal = {
                   ...decal,
                   colors: decal.colors.map((v, j) =>
-                    i === j ? ($event.target as HTMLInputElement).value : v,
+                    i === j ? $event : v,
                   ),
                 };
                 emit('changed');
@@ -261,26 +262,26 @@ const label = (s: RasterSource | null) =>
 </template>
 <style scoped>
 .material-panel {
-  padding: 16px;
+  padding: var(--space-xl);
   border-top: 1px solid var(--border);
 }
 h3 {
   margin: 0 0 12px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 fieldset {
   border: 0;
   padding: 0;
   min-width: 0;
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
 }
 label {
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   align-items: center;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 input,
@@ -292,25 +293,21 @@ select {
   border-radius: 4px;
   padding: 5px;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
-input:not([type="color"], [type="checkbox"]) {
+input:not([type="checkbox"]) {
   width: 100%;
-}
-input[type="color"] {
-  width: 32px;
-  padding: 2px;
 }
 .colors,
 .color-row {
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .color-row label {
   flex: 1;
 }
 p {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   margin: 0;
   line-height: 1.6;

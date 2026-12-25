@@ -11,7 +11,7 @@
 use sc_properties::camera_bounds::CameraConstraintProfile;
 use sc_properties::map_contract::{self, RoundTripSample};
 use sc_properties::map_frames::{EcoGrid, RegionFrame};
-use sc_properties::play_area::{EdgeExpansion, PlayAreaIssue, plan_expansion};
+use sc_properties::play_area::{EdgeExpansion, PlayAreaIssue, plan_expansion_at};
 
 const FLAT_SCALE: u32 = 0xB8F6_B4CF;
 const CITY_HALF: f32 = 1024.0;
@@ -143,7 +143,7 @@ fn main() {
             let plan_like =
                 CameraConstraintProfile::retail_city(city.play_area).plan_unlock(2048.0);
             println!(
-                "  uid={:<6} 区域中心=({:>9.1},{:>9.1}) playCell={:.2}×{:.2} m  modelWorldBound={:.0} m  相机可达半幅={:.0}/{:.0} m  内缩={:.0} m",
+                "  uid={:<6} 区域中心=({:>9.1},{:>9.1}) playCell={:.2}×{:.2} m  modelWorldBound={:.0} m  相机可达半幅={:.3}/{:.3} m  内缩={:.3} m",
                 city.uid,
                 city.city_origin[0],
                 city.city_origin[1],
@@ -179,11 +179,12 @@ fn main() {
             print_round_trip(&report.round_trip);
             // 扩展预览：只看第一个城市，扩到 2048 半边。
             if let Some(city) = report.landmarks.first() {
-                let plan = plan_expansion(
+                let plan = plan_expansion_at(
                     &city.play_area,
                     EdgeExpansion::to_half_extent(CITY_HALF, 2048.0),
                     report.region,
                     grid,
+                    city.city_origin,
                 );
                 println!("  扩展计划（半边 1024→2048，可用于模拟域）：");
                 println!(
@@ -201,14 +202,14 @@ fn main() {
                             limit,
                             requested,
                         } => format!(
-                            "超 eco 定义域 {axis}：|{requested:.0}| > {limit:.0} → 盒外采样夹到格边"
+                            "超 eco 定义域 {axis}：|{requested:.0}| > {limit:.0} → 需要覆盖新边界的 eco 格网"
                         ),
                         PlayAreaIssue::ExceedsRegion {
                             axis,
                             requested,
                             limit,
                         } => {
-                            format!("超区域可见范围 {axis}：{requested:.0} > {limit:.0}")
+                            format!("超区域可见范围 {axis}：请求坐标 {requested:.0}，边界 {limit:.0}")
                         }
                         PlayAreaIssue::NotCellAligned { edge, value, cell } => {
                             format!("{edge} 边 {value:.1} m 不是 eco 单格 {cell:.3} m 的整数倍")

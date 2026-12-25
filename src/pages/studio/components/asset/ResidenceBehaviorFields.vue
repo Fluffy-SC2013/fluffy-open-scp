@@ -99,11 +99,12 @@ function setCount(field: Field, event: Event): void {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .logic-field {
   align-items: center;
   display: grid;
-  font-size: 10.5px;
-  gap: 6px;
+  font-size: var(--text-micro);
+  gap: var(--space-sm);
   grid-template-columns: 112px minmax(0, 1fr);
 }
 .logic-field > span,
@@ -116,9 +117,9 @@ function setCount(field: Field, event: Event): void {
   border-radius: 4px;
   color: var(--flow-text, #e6e6e6);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   height: 26px;
   min-width: 0;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
 }
 </style>

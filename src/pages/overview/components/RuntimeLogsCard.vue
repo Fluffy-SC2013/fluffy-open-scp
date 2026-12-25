@@ -72,6 +72,7 @@ function date(value: number) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .runtime-card {
   display: grid;
   grid-template-columns: minmax(220px, 1.2fr) minmax(130px, 0.6fr) minmax(
@@ -79,8 +80,8 @@ function date(value: number) {
       1fr
     ) auto;
   align-items: center;
-  gap: 20px;
-  padding: 20px 24px 0;
+  gap: var(--space-xl);
+  padding: var(--space-xl) var(--space-2xl) 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -89,7 +90,7 @@ function date(value: number) {
 }
 .intro {
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
   align-items: center;
 }
 .icon {
@@ -105,40 +106,40 @@ function date(value: number) {
 }
 h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--text-section);
   font-weight: 600;
 }
 p {
   margin: 5px 0 0;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.6;
 }
 .saved-summary {
   display: grid;
   gap: 5px;
-  padding-inline: 20px;
+  padding-inline: var(--space-xl);
   border-inline-start: 1px solid var(--border);
 }
 .saved-summary span,
 .caption,
 time {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .saved-summary strong {
-  font-size: 26px;
+  font-size: var(--text-title);
   font-weight: 600;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 .latest {
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   min-width: 0;
 }
 .latest strong {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
@@ -149,11 +150,11 @@ time {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--foreground);
   text-decoration: none;
   white-space: nowrap;
@@ -172,8 +173,8 @@ footer {
   align-items: center;
   gap: 7px;
   border-top: 1px solid var(--border);
-  padding-block: 10px;
-  font-size: 11px;
+  padding-block: var(--space-md);
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 @media (max-width: 1100px) {
@@ -192,8 +193,8 @@ footer {
 @media (max-width: 600px) {
   .runtime-card {
     grid-template-columns: 1fr;
-    padding: 16px 16px 0;
-    gap: 16px;
+    padding: var(--space-xl) var(--space-xl) 0;
+    gap: var(--space-xl);
   }
   .saved-summary {
     text-align: start;

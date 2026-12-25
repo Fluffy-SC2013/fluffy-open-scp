@@ -1,3 +1,5 @@
+import { storageColor } from "@/lib/raster-editor/storageColor";
+import { edgeMask } from "@/lib/lot-ground/relief";
 import { i18n } from "@/locales";
 const t = i18n.global.t;
 import { tauriApi } from "@/api";
@@ -59,16 +61,6 @@ function instance(text: string): number | undefined {
     throw new Error(t("rasterEditor.text036"));
   return parseInt(text.replace(/^0x/i, ""), 16);
 }
-function storageColor(hex: string): [number, number, number, number] {
-  const convert = (v: number) =>
-    (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) / 2;
-  return [
-    convert(parseInt(hex.slice(1, 3), 16) / 255),
-    convert(parseInt(hex.slice(3, 5), 16) / 255),
-    convert(parseInt(hex.slice(5, 7), 16) / 255),
-    0,
-  ];
-}
 export async function saveRasterCopy(
   value: RasterSchema,
   kind: "raster" | "lot" | "decal",
@@ -83,7 +75,8 @@ export async function saveRasterCopy(
   const { width, height, data } = s.image;
   if (kind === "lot" && s.profile !== "lot-mask")
     throw new Error(t("rasterEditor.text038"));
-  if (kind === "lot" && s.sampling.metersPerPixel !== 0.75)
+  if (kind === "lot" && s.sampling.metersPerPixel !== 0.75 &&
+      !lotSizeForImage(s.lot.size, width, height, s.sampling.metersPerPixel))
     throw new Error(t("rasterEditor.text039"));
   const atlas = s.decal.atlas;
   if (
@@ -113,7 +106,7 @@ export async function saveRasterCopy(
     width,
     height,
     rgbaBase64: s.profile === "lot-mask"
-      ? rgbaToBase64(reverseMaskRows(base64ToRgba(data), width, height))
+      ? rgbaToBase64(reverseMaskRows(edgeMask(base64ToRgba(data), width, s.lot), width, height))
       : s.decal.layers?.some(({ visible }) => !visible)
         ? rgbaToBase64(visibleDecalPixels(base64ToRgba(data), s.decal.layers))
         : data,
@@ -125,7 +118,7 @@ export async function saveRasterCopy(
       ...common,
       rasterTgi: resource(0x2f4e681c),
       lotTgi: resource(0x00b1b104),
-      lotSize: lotSizeForImage(s.lot.size, s.image?.width ?? 0, s.image?.height ?? 0),
+      lotSize: lotSizeForImage(s.lot.size, width, height, s.sampling.metersPerPixel),
       colors: s.lot.colors,
       baseTile: s.lot.baseTile,
       borderColors: s.lot.borderColors,

@@ -35,13 +35,14 @@ const canGoBack = computed(() => window.history.length > 1);
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .not-found {
   align-items: center;
   display: flex;
   justify-content: center;
   min-height: 100vh;
   overflow: hidden;
-  padding: 24px;
+  padding: var(--space-2xl);
   position: relative;
 }
 .glow {
@@ -80,8 +81,8 @@ const canGoBack = computed(() => window.history.length > 1);
   width: 100%;
 }
 .hero {
-  font-size: clamp(4.25rem, 13vw, 6.5rem);
-  font-weight: 800;
+  font-size: var(--text-title);
+  font-weight: 600;
   letter-spacing: -0.05em;
   line-height: 1;
   margin: 0;
@@ -99,13 +100,13 @@ const canGoBack = computed(() => window.history.length > 1);
   color: transparent;
 }
 h1 {
-  font-size: clamp(1.35rem, 3vw, 1.7rem);
+  font-size: var(--text-title);
   letter-spacing: -0.035em;
   margin: 22px 0 0;
 }
 .description {
   color: var(--muted-foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
   line-height: 1.6;
   margin: 10px 0 0;
   max-width: 42ch;
@@ -116,23 +117,23 @@ h1 {
   border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-sm);
   margin-top: 26px;
-  padding: 12px 14px;
+  padding: var(--space-lg) var(--space-lg);
   text-align: start;
   width: 100%;
 }
 .missing-path .label {
   color: var(--subtle-foreground);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--text-micro);
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 .missing-path code {
   color: var(--foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -140,7 +141,7 @@ h1 {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-md);
   justify-content: center;
   margin-top: 26px;
 }

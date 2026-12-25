@@ -7,7 +7,7 @@ use super::{behavior_nodes::ResolvedBehavior, connector::Resources, menu,
 use dbpf::ResourceId;
 use sc_properties::{PropType, PropertyFile, Value};
 
-const GROUP_BARS: u32 = 0x0FB2_DB9A;
+pub(super) const GROUP_BARS: u32 = 0x0FB2_DB9A;
 fn assets(host: u32, program: &ResolvedBehavior) -> Vec<ResourceId> {
     std::iter::once(host)
         .chain(program.units.iter().map(|u| super::behavior_unit_build::instance(host, &u.id)))
@@ -29,8 +29,12 @@ pub(super) fn verify(resources: &Resources, host: u32,
     for id in assets(host, program) {
         let asset = PropertyFile::parse(resources.get(&id)
             .ok_or_else(||format!("CONTAINER_BARS: missing Asset {id}"))?).map_err(|e|e.to_string())?;
-        if asset.get(GROUP_BARS).and_then(|p|p.scalar()) != Some(&Value::Bool(true)) {
-            return Err(format!("CONTAINER_BARS: {id} requires native Bool 0FB2DB9A=true"));
+        // Retail 8AA7AE also uses this flag to select Level Plans. Only the
+        // internal modules drive aggregation (6AD0A7 -> 7A8A00 -> 6A9F90)
+        // for an editable campus. Ordinary container hosts remain grouped.
+        let grouped = id.instance != host || program.annex_category.is_none();
+        if asset.get(GROUP_BARS).and_then(|p|p.scalar()) != Some(&Value::Bool(grouped)) {
+            return Err(format!("CONTAINER_BARS: {id} requires native Bool 0FB2DB9A={grouped}"));
         }
     }
     Ok(())
@@ -54,6 +58,20 @@ mod tests {
         let mut resources = BuildResources::from_source(ids.iter().map(|id|(*id,bytes.clone())).collect());
         assert!(verify(resources.all(),host,&program).is_err());
         apply(&mut resources,host,&program).unwrap();
+        let mut campus = program.clone();
+        campus.annex_category = Some(123);
+        assert!(verify(resources.all(), host, &campus).is_err());
+        let mut linked = resources.all().clone();
+        let mut lot = PropertyFile::parse(&linked[&ids[0]]).unwrap();
+        set_scalar(&mut lot, GROUP_BARS, PropType::Bool, Value::Bool(false));
+        linked.insert(ids[0], encode(&lot).unwrap());
+        verify(&linked, host, &campus).unwrap();
+        assert!(verify(&linked, host, &program).is_err());
+        for id in &ids[1..] {
+            let mut broken = linked.clone();
+            broken.insert(*id, encode(&lot).unwrap());
+            assert!(verify(&broken, host, &campus).is_err());
+        }
         for id in &ids {
             let mut file = PropertyFile::parse(resources.get(id).unwrap()).unwrap();
             assert_eq!(file.get(0x0AD9_0138).and_then(|p|p.scalar()),Some(&Value::Bool(false)));

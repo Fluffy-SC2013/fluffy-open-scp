@@ -18,6 +18,10 @@ import hashlib
 import os
 import sys
 import datetime
+import json
+import pathlib
+import shutil
+import uuid
 
 GAME_DATA = r"D:/ea-games/simcity_offline/SimCity：Cites of Tomorrow/SimCityData"
 ARCHIVE = r"D:/ea-games/simcity_offline/test-archive"
@@ -25,7 +29,8 @@ MANIFEST = os.path.join(ARCHIVE, "MANIFEST.md")
 
 
 def sha256(path):
-    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+    with open(path, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
 
 
 def append_manifest(lines):
@@ -76,7 +81,173 @@ def cmd_status(query):
             print(line.rstrip())
 
 
+def _regular(path):
+    info = os.lstat(path)
+    if os.path.islink(path) or getattr(info, "st_file_attributes", 0) & 0x400:
+        raise ValueError(f"reparse point is not allowed: {path}")
+    return info
+
+
+def _directory(path):
+    value = pathlib.Path(os.path.abspath(path))
+    for part in [*reversed(value.parents), value]:
+        _regular(part)
+    if not value.is_dir():
+        raise ValueError(f"directory unavailable: {value}")
+    return str(value)
+
+
+def _atomic_json(path, value):
+    temp = path + ".new-" + uuid.uuid4().hex
+    with open(temp, "x", encoding="utf-8") as handle:
+        json.dump(value, handle, ensure_ascii=False)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temp, path)
+
+
+def _normalized(path):
+    return os.path.normcase(os.path.abspath(path)).removeprefix("\\\\?\\")
+
+
+def _install_scmod(plan):
+    """Install only the verified package plan; archive and ledger every replacement.
+
+    The caller must confirm disposable-city isolation and preflight game closure.
+    Sources are already extracted and hash verified by the native SCMOD reader.
+    """
+    global GAME_DATA, ARCHIVE, MANIFEST
+    GAME_DATA = _directory(plan["directory"])
+    ARCHIVE = (ARCHIVE if _normalized(GAME_DATA) ==
+               _normalized(r"D:/ea-games/simcity_offline/SimCity：Cites of Tomorrow/SimCityData")
+               else os.path.join(os.path.dirname(GAME_DATA), "test-archive"))
+    if not os.path.exists(ARCHIVE):
+        os.mkdir(ARCHIVE)
+    ARCHIVE = _directory(ARCHIVE)
+    MANIFEST = os.path.join(ARCHIVE, "MANIFEST.md")
+    if os.path.exists(MANIFEST):
+        _regular(MANIFEST)
+    for item in pathlib.Path(ARCHIVE).glob(".scmod-install-*/transaction.json"):
+        if json.loads(item.read_text(encoding="utf-8"))["status"] == "pending":
+            raise ValueError(f"installation recovery required: {item}")
+    inventory_path = os.path.join(GAME_DATA, ".openscp-installations.json")
+    inventory = {}
+    if os.path.exists(inventory_path):
+        _regular(inventory_path)
+        with open(inventory_path, encoding="utf-8") as handle:
+            inventory = json.load(handle)
+    old_inventory = json.loads(json.dumps(inventory))
+    previous = list(inventory.get(plan["id"], {}).get("files", []))
+    old_names = {row["name"].casefold() for row in previous}
+    for row in plan.get("legacy", []):
+        if row["name"].casefold() not in old_names:
+            previous.append(row)
+            old_names.add(row["name"].casefold())
+    desired = plan["files"]
+    if not desired:
+        raise ValueError("no packages to install")
+    def checked_name(row):
+        name = row["name"]
+        if os.path.basename(name) != name or not name.endswith(".package") or any(c in name for c in "\\/:\x00"):
+            raise ValueError("unsafe deployment filename")
+        return name
+    names = [checked_name(row) for row in desired]
+    if len({name.casefold() for name in names}) != len(names):
+        raise ValueError("duplicate deployment filenames")
+    owned_elsewhere = {row["name"].casefold() for owner, record in inventory.items()
+                       if owner != plan["id"] for row in record.get("files", [])}
+    if any(name.casefold() in owned_elsewhere for name in names):
+        raise ValueError("package is owned by another project")
+    if any(checked_name(row).casefold() in owned_elsewhere for row in previous):
+        raise ValueError("legacy package is owned by another project")
+    for row in previous:
+        name = checked_name(row)
+        path = os.path.join(GAME_DATA, name)
+        if os.path.exists(path):
+            _regular(path)
+            if sha256(path) != row["sha256"]:
+                raise ValueError(f"installed package modified: {name}")
+    for row in desired:
+        _regular(row["source"])
+        if sha256(row["source"]) != row["sha256"]:
+            raise ValueError("source package changed")
+        path = os.path.join(GAME_DATA, checked_name(row))
+        if os.path.lexists(path):
+            _regular(path)
+            if sha256(path) != row["sha256"]:
+                raise ValueError(f"unmanaged filename conflict: {path}")
+    staging = os.path.join(ARCHIVE, ".scmod-install-" + uuid.uuid4().hex)
+    os.mkdir(staging)
+    transaction_path = os.path.join(staging, "transaction.json")
+    old = []
+    new = []
+    transaction = {"status": "pending", "plan": plan, "old": previous}
+    _atomic_json(transaction_path, transaction)
+    try:
+        for row in desired:
+            path = os.path.join(staging, row["name"])
+            shutil.copyfile(row["source"], path)
+            if sha256(path) != row["sha256"]:
+                raise ValueError("staging readback mismatch")
+        for row in previous:
+            path = os.path.join(GAME_DATA, row["name"])
+            if row["name"] not in names and os.path.exists(path):
+                digest = sha256(path)
+                stem, ext = os.path.splitext(row["name"])
+                archived = os.path.join(ARCHIVE, f"{stem}-{digest[:8]}{ext}")
+                if os.path.lexists(archived):
+                    _regular(archived)
+                old.append((path, archived))
+                cmd_archive(row["name"])
+        for row in desired:
+            target = os.path.join(GAME_DATA, row["name"])
+            if not os.path.exists(target):
+                new.append(target)
+                os.replace(os.path.join(staging, row["name"]), target)
+                append_manifest(["", f"| {datetime.date.today().isoformat()} | {row['name']} | `{row['sha256']}` | SCMOD deploy {plan['id']} — runtime unverified |"])
+            if sha256(target) != row["sha256"]:
+                raise ValueError("installed readback mismatch")
+        inventory[plan["id"]] = {"archive_sha256": plan["archive_sha256"],
+                                  "manifest": plan.get("manifest"),
+                                  "source_archive": plan.get("source_archive"),
+                                  "installed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                  "files": [{"name": row["name"], "sha256": row["sha256"]} for row in desired]}
+        if len(inventory) > 1000 or len(json.dumps(inventory, ensure_ascii=False).encode("utf-8")) > 16 * 1024 * 1024:
+            raise ValueError("installation inventory limit exceeded")
+        _atomic_json(inventory_path, inventory)
+        transaction["status"] = "committed"
+        _atomic_json(transaction_path, transaction)
+    except Exception:
+        for path in new:
+            if os.path.isfile(path):
+                os.remove(path)
+        for target, archived in old:
+            if not os.path.exists(target) and os.path.isfile(archived):
+                shutil.copyfile(archived, target)
+        _atomic_json(inventory_path, old_inventory)
+        transaction["status"] = "rolled-back"
+        _atomic_json(transaction_path, transaction)
+        append_manifest(["", f"SCMOD install rolled back: {plan['id']}"])
+        raise
+    return {"directory": GAME_DATA, "installed": names, "archive": ARCHIVE}
+
+
+def cmd_install_scmod(plan):
+    directory = _directory(plan["directory"])
+    lock = os.path.join(directory, ".openscp-install.lock")
+    with open(lock, "x", encoding="utf-8") as handle:
+        handle.write(str(os.getpid()))
+    try:
+        return _install_scmod(plan)
+    finally:
+        os.remove(lock)
+
+
 def main():
+    if len(sys.argv) == 2 and sys.argv[1] == "install-scmod":
+        result = cmd_install_scmod(json.load(sys.stdin))
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
     if len(sys.argv) < 3:
         print(__doc__)
         return 2

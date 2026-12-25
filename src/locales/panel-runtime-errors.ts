@@ -5,7 +5,7 @@ export const panelRuntimeErrorsZh = {
   PANEL_RUNTIME_CONTRACT: '共享面板运行时的兼容清单或内容校验失败。',
   PANEL_RUNTIME_CAPABILITY: '已安装的共享面板运行时缺少此建筑需要的兼容能力。',
   PANEL_RUNTIME_SOURCE: '共享面板运行时与本机原版脚本不匹配。',
-  PANEL_EXPORT_OUTSIDE_GAME: '导出保存位置必须在游戏安装目录之外；SimCityData 是读取来源。请重新选择导出文件夹。',
+  PANEL_EXPORT_OUTSIDE_GAME: '导出保存位置必须在SimCityData 所在的游戏文件夹之外；SimCityData 是读取来源。请重新选择导出文件夹。',
   PANEL_RUNTIME_EXPORT_CONFLICT: '导出文件名已被其他文件占用。请选择另一个文件夹。',
 };
 export const panelRuntimeErrorsEn = {

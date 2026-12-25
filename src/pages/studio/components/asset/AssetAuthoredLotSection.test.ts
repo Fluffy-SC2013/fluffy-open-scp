@@ -65,8 +65,8 @@ it("gives a new drawing the current workbench dimensions", async () => {
 });
 
 it.each([
-  { lotSize: [90, 203] as [number, number], size: [90, 203], width: 120, height: 271 },
-  { lotSize: null, size: [6, 6], width: 8, height: 8 },
+  { lotSize: [90, 203] as [number, number], size: [90, 203], width: 908, height: 2048 },
+  { lotSize: null, size: [6, 6], width: 96, height: 96 },
 ])("opens a saved unbound drawing with size $size", async ({ lotSize, size, width, height }) => {
   const session = useRasterSession();
   session.create(8, 8);

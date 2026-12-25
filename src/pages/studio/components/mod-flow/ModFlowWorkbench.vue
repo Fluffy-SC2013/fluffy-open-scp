@@ -10,6 +10,7 @@ import {
 import { Background } from "@vue-flow/background";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
+import { useBuildFeedback } from "../asset/useBuildFeedback";
 import { useModFlow } from "./useModFlow";
 import FlowNodeEditor from "./FlowNodeEditor.vue";
 import WorkflowNode from "./WorkflowNode.vue";
@@ -22,10 +23,12 @@ import FIcon from "@/components/extensions/FIcon.vue";
 const props = defineProps<{ project: string; selectedPath?: string }>();
 const emit = defineEmits<{ status: [ready: boolean]; saved: []; focus: [] }>();
 const { t } = useI18n();
+const { buildError } = useBuildFeedback();
 const {
   state,
   busy,
   error,
+  failedAction,
   artifact,
   canBuild,
   refresh,
@@ -297,7 +300,11 @@ defineExpose({
     <footer class="flow-result" aria-live="polite">
       <p v-if="generation.visible.value">{{ t("mapGraph.hint") }}</p>
       <p v-if="generation.error.value" role="alert">{{ t(`mapGraph.errors.${generation.error.value}`) }}</p>
-      <p v-if="error && !generation.visible.value" role="alert">{{ error }}</p>
+      <div v-if="error && !generation.visible.value" role="alert">
+        {{ failedAction === 'build' ? buildError(error)
+          : t(failedAction === 'inspect' ? 'buildStages.flowRead' : 'buildStages.flowSave') }}
+        <details><summary>{{ t("buildStages.raw") }}</summary><pre>{{ error }}</pre></details>
+      </div>
       <p v-if="!generation.visible.value">
         {{
           t(
@@ -316,7 +323,8 @@ defineExpose({
           <button v-if="diagnostic.node" @click="edit(diagnostic.node)">
             {{ diagnostic.node }}
           </button>
-          {{ diagnostic.detail === 'rasterEditor.buildUnsupported' ? t('rasterEditor.buildUnsupported') : diagnostic.detail }}
+          {{ buildError(diagnostic.code + ": " + diagnostic.detail, "project-preflight") }}
+          <details><summary>{{ t("buildStages.raw") }}</summary><pre>{{ diagnostic.code }} · {{ diagnostic.detail }}</pre></details>
         </li>
       </ul>
       <p v-if="artifact">
@@ -335,6 +343,7 @@ defineExpose({
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .flow-workbench {
   height: 100%;
   min-height: 400px;
@@ -348,27 +357,27 @@ defineExpose({
   inset: 12px;
   z-index: 70;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
 }
 .flow-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: var(--space-lg) var(--space-xl);
   border-bottom: 1px solid var(--border);
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .flow-toolbar div {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .flow-hint {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   margin: 10px 16px;
 }
-.asset-flow-strip { align-items: center; background: color-mix(in srgb, var(--primary) 7%, var(--surface)); border-bottom: 1px solid var(--border); color: var(--muted-foreground); display: flex; flex-wrap: wrap; font-size: 11px; gap: 7px; padding: 7px 16px; }
+.asset-flow-strip { align-items: center; background: color-mix(in srgb, var(--primary) 7%, var(--surface)); border-bottom: 1px solid var(--border); color: var(--muted-foreground); display: flex; flex-wrap: wrap; font-size: var(--text-caption); gap: 7px; padding: 7px var(--space-xl); }
 .asset-flow-strip span { color: var(--foreground); }
 .asset-flow-strip b { color: var(--primary); font-weight: 600; }
 .flow-workbench :deep(.vue-flow) {
@@ -381,26 +390,26 @@ defineExpose({
   color: inherit;
   border-radius: 5px;
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .flow-workbench button:disabled {
   opacity: 0.5;
   cursor: wait;
 }
 .flow-result {
-  padding: 10px 16px;
+  padding: var(--space-md) var(--space-xl);
   border-top: 1px solid var(--border);
   max-height: 150px;
   overflow: auto;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .flow-result p {
   margin: 4px 0;
 }
 .flow-result ul {
-  padding-left: 16px;
+  padding-left: var(--space-xl);
 }
 .flow-result li {
   margin: 6px 0;

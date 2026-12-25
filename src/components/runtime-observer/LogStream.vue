@@ -8,17 +8,20 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { command } from "@/api/tauri";
 import {
   bridgeEventValue,
+  bridgeEventFields,
   bridgeRequest,
   bridgeResult,
   matchesBridgeTarget,
 } from "./bridgePresentation";
 import { useToast } from "@/composables/useToast";
+import MechanismAnalysis from "./MechanismAnalysis.vue";
 const props = defineProps<{
   rows: Record<string, unknown>[];
   metric?: string;
   mapLayer?: string;
   scope?: "ui" | "building" | "agent";
   target?: string;
+  skippedTransactionSamples?: number;
 }>();
 const { t, n } = useI18n();
 const toast = useToast();
@@ -44,6 +47,14 @@ watch(
   { immediate: true },
 );
 function text(row: Record<string, unknown>) {
+  if (row.channel === "asset.transaction") {
+    const cargo = Array.isArray(row.cargo) ? row.cargo.map(bin => `${bin.name} × ${bin.amount}`).join(", ") : "";
+    return t("assetCapture.transactionReading", {
+      role: t(row.role === "creator" ? "assetCapture.creator" : "assetCapture.sourceUnit"),
+      slot: row.unitSlot, stamp: row.unitStamp, tx: row.transactionSlot, generation: row.transactionStamp,
+      handler: Number(row.handlerId).toString(16).toUpperCase().padStart(8, "0"),
+    }) + (cargo ? t("assetCapture.transactionCargo", { cargo }) : "");
+  }
   if (row.channel === "map.resource") {
     return t("observerMenu.mapChange", {
       count: n(Number(row.changedCells)),
@@ -83,7 +94,8 @@ function text(row: Record<string, unknown>) {
           : "assetCapture.vehicleDecrease",
         { ...reading, count: Math.abs(delta) },
       );
-    return t("assetCapture.reading", reading);
+    return t("assetCapture.reading", reading) + (typeof delta === "number" && delta !== 0
+      ? t("assetCapture.netChange", { amount: n(delta, { signDisplay: "always" }) }) : "");
   }
   const request = bridgeRequest(row);
   const result = bridgeResult(row);
@@ -102,6 +114,10 @@ function text(row: Record<string, unknown>) {
               ? "3×"
               : speed;
     if (label !== undefined) return String(label);
+  }
+  if (row.observationScope === "agent" && row.channel === "event") {
+    const fields = bridgeEventFields(row);
+    if (fields.length) return fields.map(([key, value]) => `${key}=${value}`).join(" · ");
   }
   return (
     (row.channel === "invoke" && request ? request : undefined) ??
@@ -125,6 +141,7 @@ type LogTone =
   | "unknown";
 function tone(row: Record<string, unknown>): LogTone {
   const channel = String(row.channel ?? "");
+  if (channel === "asset.transaction") return "simulation";
   if (channel === "asset.resource") {
     switch (row.metric) {
       case "vehicles":
@@ -159,6 +176,23 @@ function toneLabel(value: LogTone) {
   return t(`runtimeObserver.category.${value}`);
 }
 function detailFields(row: Record<string, unknown>) {
+  if (row.channel === "asset.transaction") {
+    return ["buildingEntryId", "unitEntryId", "creatorRef", "sourceRef", "transportEntryIndex", "ruleIndex", "simTicks", "source"]
+      .filter(key => row[key] !== undefined).map(key => [key, row[key]] as const);
+  }
+  if (row.channel === "asset.resource") {
+    const hex = (id: unknown) => typeof id === "number" ? `0x${id.toString(16).toUpperCase().padStart(8, "0")}` : undefined;
+    const example = row.staticRuleExample as { rule: string; file: string; line: number } | undefined;
+    const fields = [
+      [t("assetCapture.buildEntry"), hex(row.buildingEntryId)],
+      [t("assetCapture.sampleEntry"), hex(row.unitEntryId)],
+      [t("assetCapture.sampleResource"), hex(row.resourceId)],
+      [t("assetCapture.sampleSource"), row.source],
+      [t("assetCapture.staticExample"), example && `${example.rule} · ${example.file}:${example.line}`],
+      ["tick", row.simTicks],
+    ] as const;
+    return fields.filter(([,value]) => value !== undefined);
+  }
   const keys = [
     "phase",
     "ruleId",
@@ -206,10 +240,11 @@ const lines = computed(() =>
             .includes(query.value.trim().toLowerCase())),
     ),
 );
+const analysisRows = computed(() => lines.value.map(({ row }) => row));
 const instances = computed(() => [
   ...new Set(
     history.value
-      .filter((row) => row.channel === "asset.resource")
+      .filter((row) => row.channel === "asset.resource" || row.channel === "asset.transaction")
       .map((row) => `${row.unitSlot} / ${row.unitStamp}`),
   ),
 ]);
@@ -269,6 +304,7 @@ async function copyLogs() {
   }
 }
 function lineName(row: Record<string, unknown>) {
+  if (row.channel === "asset.transaction") return t(`assetCapture.transactionPhase.${row.phase}`);
   if (row.channel === "map.resource") return t(`mapResources.${row.name}`);
   if (row.channel === "event" && row.eventID === 182429322)
     return t("observerMenu.speedChanged");
@@ -283,6 +319,8 @@ function lineName(row: Record<string, unknown>) {
     if (row.name === "RequestGameData") return t("observerMenu.query");
     if (row.name === "PostGameCommand") return t("observerMenu.command");
   }
+  if (row.channel === "asset.resource" && row.metric === "localBins")
+    return String(row.name);
   return row.channel === "asset.resource"
     ? t(`assetCapture.resource.${row.name}`)
     : (row.name ?? row.channel);
@@ -312,6 +350,7 @@ watch([follow, lines], async () => {
 </script>
 <template>
   <section class="logs">
+    <p v-if="skippedTransactionSamples">{{ t("assetCapture.transactionSkipped", { count: skippedTransactionSamples }) }}</p>
     <header>
       <FButton
         variant="secondary"
@@ -416,6 +455,7 @@ watch([follow, lines], async () => {
       </div>
     </div>
   </section>
+  <MechanismAnalysis :rows="analysisRows" />
 </template>
 <style scoped>
 .logs {
@@ -429,11 +469,11 @@ watch([follow, lines], async () => {
 header {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-lg);
   min-height: 38px;
-  padding: 4px 12px;
+  padding: var(--space-xs) var(--space-lg);
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--text-caption);
   background: var(--surface);
 }
 header strong {
@@ -451,7 +491,7 @@ header span {
 .instance-filter {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .instance-filter label {
   white-space: nowrap;
@@ -466,8 +506,8 @@ input[type="search"] {
   color: var(--foreground);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 0 8px;
-  font-size: 12px;
+  padding: 0 var(--space-md);
+  font-size: var(--text-caption);
 }
 
 .export-button {
@@ -477,7 +517,7 @@ input[type="search"] {
   border-color: var(--accent);
   background: transparent;
   color: var(--foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .export-button:hover:not(:disabled) {
@@ -490,13 +530,13 @@ input[type="search"] {
     12px/22px ui-monospace,
     Consolas,
     monospace;
-  padding: 6px 0;
+  padding: var(--space-sm) 0;
 }
 .line {
   position: relative;
   display: flex;
-  gap: 12px;
-  padding: 0 12px;
+  gap: var(--space-lg);
+  padding: 0 var(--space-lg);
   min-width: max-content;
   white-space: pre;
   min-height: 22px;
@@ -613,7 +653,7 @@ input[type="search"] {
   left: 124px;
   display: none;
   width: min(420px, calc(100vw - 32px));
-  padding: 10px 12px;
+  padding: var(--space-md) var(--space-lg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--background);
@@ -634,7 +674,7 @@ input[type="search"] {
 .line-details dl {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 4px 12px;
+  gap: var(--space-xs) var(--space-lg);
   margin: 0;
 }
 .line-details dl > div {
@@ -651,7 +691,7 @@ input[type="search"] {
 }
 .empty {
   color: #9ca8b8;
-  padding: 12px;
+  padding: var(--space-lg);
   margin: 0;
   font-family: var(--font-sans);
 }

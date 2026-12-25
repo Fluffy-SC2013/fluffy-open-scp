@@ -101,7 +101,7 @@ describe("useUnitClipboard", () => {
 
   it("粘贴生成器锚点时改名为不重复的新名字（引擎按名字建表）", () => {
     const original = {
-      kind: "spawner",
+      kind: "spawner", performancePresets:["willis-195CD654"],
       index: 0,
       transform: { matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1] },
       id: { typeId: 0, group: 0, instance: fnv1NameId("anchor") },
@@ -121,6 +121,8 @@ describe("useUnitClipboard", () => {
       id: { typeId: number; group: number; instance: number };
     };
     expect(clone.index).toBe(1);
+    expect(clone).not.toHaveProperty("performancePresets");
+    expect(original).toHaveProperty("performancePresets");
     expect(clone.id.instance).not.toBe(fnv1NameId("anchor"));
     expect(clone.id).toMatchObject({ typeId: 0, group: 0 });
     expect(clone.id.instance).toBe(fnv1NameId("anchor2"));

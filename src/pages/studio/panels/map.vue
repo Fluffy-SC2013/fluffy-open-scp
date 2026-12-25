@@ -76,13 +76,6 @@ function packagePathOf(packageId: number): string {
   );
 }
 
-const terrainSource = computed(() => {
-  const id = selectedPackageId.value;
-  if (id === null || !selectedGroup.value) return null;
-  const packagePath = packagePathOf(id);
-  return packagePath ? { packagePath, group: selectedGroup.value } : null;
-});
-
 let renderRequest = 0;
 let regionsRequest = 0;
 function selectRegion(group: string) {
@@ -271,7 +264,6 @@ watch(() => gamePackages.opened.map(p => p.package.packageId), ids => {
           :title="renderRegionName"
           :empty-hint="!openedPackages.length ? t('studio.map.needPackage') : undefined"
           :options="resourceOptions"
-          :terrain-source="terrainSource"
           :selected-plot-uid="selectedPlotUid"
           @select-plot="selectedPlotUid = $event"
         />
@@ -284,22 +276,23 @@ watch(() => gamePackages.opened.map(p => p.package.packageId), ids => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .map-page {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-lg);
   block-size: calc(100dvh - 7.5rem);
   min-block-size: 34rem;
-  padding: 2px 2px 10px;
+  padding: var(--space-2xs) var(--space-2xs) var(--space-md);
 }
 .map-command-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 24px;
-  padding: 8px 2px 11px;
+  gap: var(--space-lg) var(--space-2xl);
+  padding: var(--space-md) var(--space-2xs) 11px;
   border-block-end: 1px solid var(--border);
 }
 .map-heading {
@@ -307,15 +300,15 @@ watch(() => gamePackages.opened.map(p => p.package.packageId), ids => {
   align-items: center;
   gap: 9px;
   margin: 0;
-  font-size: 1.0625rem;
-  font-weight: 650;
+  font-size: var(--text-section);
+  font-weight: 600;
 }
 .map-heading :deep(svg) { color: var(--brand); }
 .toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-sm);
   min-inline-size: 0;
 }
 .package-trigger, .run-button {
@@ -324,12 +317,12 @@ watch(() => gamePackages.opened.map(p => p.package.packageId), ids => {
   gap: 7px;
   min-block-size: 34px;
   max-inline-size: min(21rem, 80vw);
-  padding-inline: 10px;
+  padding-inline: var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--foreground);
-  font-size: .75rem;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .package-trigger span {
@@ -339,7 +332,7 @@ watch(() => gamePackages.opened.map(p => p.package.packageId), ids => {
 }
 .package-trigger:hover:enabled { background: var(--surface-hover); }
 .run-button {
-  padding-inline: 14px;
+  padding-inline: var(--space-lg);
   border-color: var(--brand);
   background: var(--brand);
   color: var(--brand-foreground, #fff);
@@ -351,10 +344,10 @@ watch(() => gamePackages.opened.map(p => p.package.packageId), ids => {
 }
 .error-message, .notice {
   margin: 0;
-  padding: 6px 10px;
+  padding: var(--space-sm) var(--space-md);
   border-inline-start: 2px solid var(--border);
   color: var(--muted-foreground);
-  font-size: .75rem;
+  font-size: var(--text-caption);
 }
 .error-message {
   border-color: var(--destruct, #b91c1c);
@@ -366,10 +359,10 @@ watch(() => gamePackages.opened.map(p => p.package.packageId), ids => {
   flex: 1;
   min-block-size: 0;
 }
-.workspace.has-inspector { grid-template-columns: minmax(0, 1fr) 17rem; gap: 12px; }
+.workspace.has-inspector { grid-template-columns: minmax(0, 1fr) 17rem; gap: var(--space-lg); }
 .viewer-card { min-inline-size: 0; min-block-size: 0; }
 .side-panel { overflow-y: auto; min-inline-size: 0; }
-.menu-empty { padding: .5rem .75rem; font-size: .75rem; color: var(--muted-foreground); }
+.menu-empty { padding: .5rem .75rem; font-size: var(--text-caption); color: var(--muted-foreground); }
 @media (max-width: 900px) {
   .map-page { block-size: auto; }
   .workspace.has-inspector { grid-template-columns: minmax(0, 1fr); }

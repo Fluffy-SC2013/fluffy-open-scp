@@ -225,6 +225,7 @@ impl PlayAreaIssue {
             self,
             Self::NegativeExpansion { .. }
                 | Self::DegeneratePlayCell { .. }
+                | Self::ExceedsEcoGrid { .. }
                 | Self::ExceedsRegion { .. }
                 | Self::Shrinks { .. }
         )
@@ -266,6 +267,17 @@ pub fn plan_expansion(
     region: RegionFrame,
     grid: EcoGrid,
 ) -> PlayAreaPlan {
+    plan_expansion_at(area, edges, region, grid, [0.0; 2])
+}
+
+/// Validate a local play area at the slot's actual regional origin.
+pub fn plan_expansion_at(
+    area: &PlayArea,
+    edges: EdgeExpansion,
+    region: RegionFrame,
+    grid: EcoGrid,
+    city_origin: [f32; 2],
+) -> PlayAreaPlan {
     let after = area.expand(edges);
     let cell_before = area.play_cell();
     let cell_after = after.play_cell();
@@ -287,8 +299,8 @@ pub fn plan_expansion(
         });
     }
 
-    // eco 定义域：超出后采样被夹到格边（flatScale = 1024 = 城市盒半边）。
-    for (axis, requested) in [("x", after.max_xy[0].abs()), ("y", after.max_xy[1].abs())] {
+    for (i, axis) in ["x", "y"].into_iter().enumerate() {
+        let requested = after.min_xy[i].abs().max(after.max_xy[i].abs());
         if requested > grid.flat_scale {
             issues.push(PlayAreaIssue::ExceedsEcoGrid {
                 axis,
@@ -296,26 +308,22 @@ pub fn plan_expansion(
                 requested,
             });
         }
-    }
-    // 区域可见范围：界外地形采样走 `PointSampleHeightInRegion` 的格边值。
-    for (axis, point) in [
-        ("x", [after.max_xy[0], after.min_xy[1]]),
-        ("y", [after.min_xy[0], after.max_xy[1]]),
-    ] {
-        let outside = if axis == "x" {
-            !region.contains([point[0], 0.0])
-        } else {
-            !region.contains([0.0, point[1]])
-        };
-        if outside {
+        let low = region.origin[i];
+        let high = low + region.side;
+        let min = city_origin[i] + after.min_xy[i];
+        let max = city_origin[i] + after.max_xy[i];
+        if min < low {
             issues.push(PlayAreaIssue::ExceedsRegion {
                 axis,
-                requested: if axis == "x" { point[0] } else { point[1] },
-                limit: if axis == "x" {
-                    region.origin[0] + region.side
-                } else {
-                    region.origin[1] + region.side
-                },
+                requested: min,
+                limit: low,
+            });
+        }
+        if max > high {
+            issues.push(PlayAreaIssue::ExceedsRegion {
+                axis,
+                requested: max,
+                limit: high,
             });
         }
     }
@@ -341,9 +349,10 @@ pub fn plan_expansion(
             dy: center_shift[1],
         });
     }
-    let before_half = area.half_extent()[0];
-    let after_half = after.half_extent()[0];
-    if after_half + 1e-4 < before_half {
+    for (before_half, after_half) in area.half_extent().into_iter().zip(after.half_extent()) {
+        if after_half + 1e-4 >= before_half {
+            continue;
+        }
         issues.push(PlayAreaIssue::Shrinks {
             current_half: before_half,
             target_half: after_half,
@@ -427,7 +436,17 @@ mod tests {
                 .iter()
                 .any(|i| matches!(i, PlayAreaIssue::NotCellAligned { .. }))
         );
-        assert!(plan.is_applicable(), "eco 溢出是警告而非阻塞");
+        assert!(
+            !plan.is_applicable(),
+            "扩展前必须提供覆盖全部边界的 eco 格网"
+        );
+        let expanded = plan_expansion(
+            &area,
+            EdgeExpansion::uniform(512.0),
+            region,
+            EcoGrid::new(192, 1536.0),
+        );
+        assert!(expanded.is_applicable());
     }
 
     #[test]
@@ -454,7 +473,8 @@ mod tests {
 
     #[test]
     fn unaligned_edge_is_flagged_but_not_blocking() {
-        let (area, grid, region) = retail();
+        let (area, _, region) = retail();
+        let grid = EcoGrid::new(256, 2048.0);
         let plan = plan_expansion(&area, EdgeExpansion::uniform(10.0), region, grid);
         assert!(
             plan.issues
@@ -494,13 +514,53 @@ mod tests {
     }
 
     #[test]
+    fn western_eco_edge_and_y_shrink_are_checked_independently() {
+        let plan = plan_expansion_at(
+            &PlayArea::retail_city([0.0; 2]),
+            EdgeExpansion {
+                west: 512.0,
+                east: 0.0,
+                south: -32.0,
+                north: 0.0,
+            },
+            RegionFrame::retail(),
+            EcoGrid::retail([128, 128]),
+            [-15360.0, 0.0],
+        );
+        assert!(plan.issues.iter().any(|i| matches!(
+            i,
+            PlayAreaIssue::ExceedsEcoGrid {
+                axis: "x",
+                requested: 1536.0,
+                ..
+            }
+        )));
+        assert!(plan.issues.iter().any(|i| matches!(
+            i,
+            PlayAreaIssue::ExceedsRegion {
+                axis: "x",
+                requested: -16896.0,
+                ..
+            }
+        )));
+        assert!(plan.issues.iter().any(|i| matches!(
+            i,
+            PlayAreaIssue::Shrinks {
+                target_half: 1008.0,
+                ..
+            }
+        )));
+    }
+
+    #[test]
     fn region_overflow_blocks() {
-        let area = PlayArea::city_box([16000.0, 0.0], 1024.0, None, [128, 128]);
-        let plan = plan_expansion(
+        let area = PlayArea::city_box([0.0; 2], 1024.0, None, [128, 128]);
+        let plan = plan_expansion_at(
             &area,
             EdgeExpansion::uniform(1024.0),
             RegionFrame::retail(),
             EcoGrid::retail([128, 128]),
+            [-15360.0, 0.0],
         );
         assert!(!plan.is_applicable());
         assert!(

@@ -32,7 +32,7 @@ pub struct LandmarkContract {
     pub model_world_bound: f32,
     /// 相机有效可移动半幅（两层取小）。
     pub camera_reach_half: [f32; 2],
-    /// 绝对层带来的额外内缩（零售 4 m）。
+    /// Glide 沿 X 半幅内缩的距离。
     pub camera_inset: f32,
     /// 把可达半幅翻倍所需的静态方案（`ready` 恒 false）。
     pub camera_plan: CameraUnlockPlan,
@@ -175,15 +175,15 @@ mod tests {
         let report = report(RegionFrame::retail(), EcoGrid::retail([128, 128]), &plots());
         assert_eq!(report.landmarks.len(), 2);
         let city = &report.landmarks[0];
-        assert_eq!(city.camera_reach_half, [1024.0, 1024.0]);
-        assert_eq!(city.camera_inset, 4.0);
+        assert_eq!(city.camera_reach_half, [1024.0 * 0.996; 2]);
+        assert!((city.camera_inset - 4.096).abs() < 0.0001);
         assert_eq!(city.cell.size_xy(), [16.0, 16.0]);
         assert_eq!(city.model_world_bound, 320.0);
         assert!(!city.camera_plan.ready);
         // 计划目标 = 当前半幅 ×2：两层都必须改。
         assert_eq!(city.camera_plan.target_half, 2048.0);
         let greatwork = &report.landmarks[1];
-        assert_eq!(greatwork.camera_reach_half, [768.0, 768.0]);
+        assert_eq!(greatwork.camera_reach_half, [768.0 * 0.996; 2]);
     }
 
     #[test]

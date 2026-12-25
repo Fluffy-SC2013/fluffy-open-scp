@@ -158,16 +158,17 @@ watch(resourceKey, seed, { immediate: true });
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .raster-preview {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .raster-channels {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .raster-channels button {
   background: var(--surface-elevated);
@@ -176,9 +177,9 @@ watch(resourceKey, seed, { immediate: true });
   color: var(--muted-foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   min-height: 26px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
 }
 .raster-channels button:hover {
   background: var(--surface-hover);
@@ -198,7 +199,7 @@ watch(resourceKey, seed, { immediate: true });
   align-items: center;
   color: var(--subtle-foreground);
   display: flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
   margin: 0;
 }
@@ -206,8 +207,8 @@ watch(resourceKey, seed, { immediate: true });
   color: var(--subtle-foreground);
   display: flex;
   flex-wrap: wrap;
-  font-size: 10px;
-  gap: 4px 12px;
+  font-size: var(--text-micro);
+  gap: var(--space-xs) var(--space-lg);
   margin: 0;
 }
 .raster-spin {
@@ -220,9 +221,9 @@ watch(resourceKey, seed, { immediate: true });
 }
 .raster-error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 20px 12px;
+  padding: var(--space-xl) var(--space-lg);
   text-align: center;
 }
 @media (prefers-reduced-motion: reduce) {

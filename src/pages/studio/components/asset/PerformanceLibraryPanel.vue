@@ -80,10 +80,11 @@ function place() {
   </SpawnerLibraryPanel>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .performance-create {
   display: flex;
   align-items: stretch;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .anchor-preset {
@@ -94,14 +95,14 @@ function place() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-xs);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   background: var(--surface-elevated);
   cursor: grab;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .anchor-preset:hover:not(:disabled) {
   color: var(--primary);
@@ -125,7 +126,7 @@ function place() {
   justify-content: center;
   gap: 5px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .performance-select :deep(.f-select) {
   width: 100%;
@@ -140,7 +141,7 @@ function place() {
 .performance-hint {
   margin: 0;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 </style>

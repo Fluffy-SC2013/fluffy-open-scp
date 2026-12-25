@@ -76,6 +76,7 @@ const show = (v: unknown) =>
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .eligibility p {
   margin: 0.3rem 0;
 }

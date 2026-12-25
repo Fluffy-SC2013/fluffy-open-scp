@@ -133,6 +133,18 @@ describe("native Raster copy adapters", () => {
     s.sampling.value.metersPerPixel = 1;
     await expect(saveRasterCopy(s.snapshot(), "lot")).rejects.toThrow(/0.75/);
   });
+  it("exports a high precision mask with explicit metres rather than the legacy pixel fallback", async () => {
+    const s = useRasterSession();
+    s.create(1024, 512);
+    s.sampling.value.metersPerPixel = 1 / 16;
+    s.lot.value.size = [64, 32];
+    await saveRasterCopy(s.snapshot(), "lot");
+    expect(tauriApi.raster.createLotOverlay).toHaveBeenCalledWith(expect.objectContaining({
+      width: 1024, height: 512, lotSize: [64, 32],
+    }));
+    s.lot.value.size = [32, 32];
+    await expect(saveRasterCopy(s.snapshot(), "lot")).rejects.toThrow(/0.75/);
+  });
   it("preserves an asymmetric Lot's columns and game row order through import and export", async () => {
     const gameRows = new Uint8ClampedArray([
       255, 0, 0, 17, 255, 0, 0, 23,

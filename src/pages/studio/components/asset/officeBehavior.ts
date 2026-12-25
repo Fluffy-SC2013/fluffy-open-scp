@@ -1,14 +1,25 @@
-export const OFFICE_DEFAULTS = { w1: 400, w2: 200, w3: 100, minWorkers: 1 } as const;
-export const OFFICE_FIELDS = ["w1", "w2", "w3", "minWorkers"] as const;
-
+export const OFFICE_FIELDS = ["w1", "w2", "w3"] as const;
+export type OfficeTier = (typeof OFFICE_FIELDS)[number];
+type Budget = Partial<Record<OfficeTier | "workers", number | null>>;
 export type OfficeParams = {
   type: "office";
-} & Partial<Record<(typeof OFFICE_FIELDS)[number], number>>;
+  allocation?: Partial<Record<OfficeTier, number>>;
+} & Partial<Record<OfficeTier, number>>;
 
-export function validOffice(params: OfficeParams): boolean {
-  const values = OFFICE_FIELDS.map((field) => params[field] ?? OFFICE_DEFAULTS[field]);
-  const [w1, w2, w3, minimum] = values as [number, number, number, number];
-  const total = w1 + w2 + w3;
-  return values.every((value) => Number.isInteger(value) && value >= 0) &&
-    total <= 100_000 && minimum >= 1 && minimum <= total;
+export function officeBudget(info?: Budget | null): Record<OfficeTier, number> {
+  if (info && OFFICE_FIELDS.every(key => info[key] != null)) {
+    return { w1: info.w1!, w2: info.w2!, w3: info.w3! };
+  }
+  return { w1: info?.workers ?? 0, w2: 0, w3: 0 };
+}
+
+export function validOffice(params: OfficeParams, info?: Budget | null): boolean {
+  const budget = officeBudget(info);
+  let total = 0;
+  for (const key of OFFICE_FIELDS) {
+    const value = params.allocation?.[key] ?? budget[key];
+    if (!Number.isInteger(value) || value < 0 || value > budget[key]) return false;
+    total += value;
+  }
+  return total >= 1 && total <= 100_000;
 }

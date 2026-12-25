@@ -59,21 +59,21 @@ const changed = computed(
 </template>
 
 <style scoped>
-.lot-size { display: grid; gap: 6px; }
-h3 { font-size: 12px; font-weight: 600; margin: 0; }
-.inputs { align-items: end; display: flex; gap: 6px; }
-label { display: grid; flex: 1; font-size: 11px; gap: 3px; color: var(--muted-foreground); }
+.lot-size { display: grid; gap: var(--space-sm); }
+h3 { font-size: var(--text-caption); font-weight: 600; margin: 0; }
+.inputs { align-items: end; display: flex; gap: var(--space-sm); }
+label { display: grid; flex: 1; font-size: var(--text-caption); gap: 3px; color: var(--muted-foreground); }
 input {
   background: var(--background);
   border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 6%, transparent);
   color: var(--foreground);
-  font-size: 13px;
+  font-size: var(--text-body);
   font-variant-numeric: tabular-nums;
-  min-height: 30px;
+  min-height: var(--control-height);
   min-width: 0;
-  padding: 5px 8px;
+  padding: 5px var(--space-md);
   width: 100%;
 }
 input:hover:not(:disabled) { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
@@ -88,11 +88,11 @@ button {
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--foreground);
-  font-size: 11px;
-  min-height: 30px;
-  padding: 5px 10px;
+  font-size: var(--text-caption);
+  min-height: var(--control-height);
+  padding: 5px var(--space-md);
   white-space: nowrap;
 }
 button:disabled { opacity: 0.5; }
-.hint { color: var(--muted-foreground); font-size: 11px; margin: 0; }
+.hint { color: var(--muted-foreground); font-size: var(--text-caption); margin: 0; }
 </style>

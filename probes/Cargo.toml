@@ -9,6 +9,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+sc-map = { path = "../crates/sc-map" }
+scmod = "=0.2.3"
 dbpf = { path = "../crates/dbpf" }
 rw4 = { path = "../crates/rw4" }
 sc-properties = { path = "../crates/sc-properties" }
@@ -203,6 +205,10 @@ path = "property/rci_building_census.rs"
 [[example]]
 name = "behavior_census"
 path = "property/behavior_census.rs"
+
+[[example]]
+name = "building_behavior_diff"
+path = "property/building_behavior_diff.rs"
 
 [[example]]
 name = "prop_fixture"
@@ -766,6 +772,10 @@ name = "edgewater_surface_data"
 path = "region/edgewater_surface_data.rs"
 
 [[example]]
+name = "map_surface_candidate"
+path = "region/map_surface_candidate.rs"
+
+[[example]]
 name = "edgewater_aligned_surface"
 path = "region/edgewater_aligned_surface.rs"
 
@@ -1303,3 +1313,7 @@ path = "map/map_contract_probe.rs"
 [[example]]
 name = "light_align_probe"
 path = "map/light_align_probe.rs"
+
+[[example]]
+name = "scmod-map-check"
+path = "runtime/scmod_map_check.rs"

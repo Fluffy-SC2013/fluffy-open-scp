@@ -1,4 +1,5 @@
 import type { SceneInfo, TransportDetails } from "./property-semantics";
+import type { WwiseSource } from "./wwise-bank";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -268,6 +269,10 @@ export interface AudioPreview extends PreviewData {
   toolName: string;
   installCommand: string;
   outputBytes?: number;
+  /** Playable media of a SoundBank; absent for a standalone audio resource. */
+  sources?: WwiseSource[];
+  /** Backend notes about SoundBank media that could not be located. */
+  diagnostics?: string[];
 }
 export interface VideoPreview extends PreviewData {
   kind: "video";
@@ -596,6 +601,8 @@ export interface DecalUnit {
   fields: UnitFieldDto[];
 }
 export interface WorkbenchDecalSource {
+  artwork?: import("@/lib/raster-editor/schema").RasterSchema;
+  surfaceAligned?: boolean;
   packagePath: string;
   atlas: Tgi;
   rasterPackagePath?: string | null;
@@ -679,6 +686,8 @@ export interface LotModelLodRef {
 }
 export interface LotEditorSession {
   tgi: Tgi;
+  audioBindings?: import("./audioNative").AudioBinding[];
+  audioSources?: import("./audioNative").AudioDiscovery | null;
   assetName: string | null;
   modelAvailable: boolean;
   modelKey: Tgi | null;
@@ -909,7 +918,13 @@ export interface FontPreview extends PreviewData {
   src: string;
   totalBytes: number;
 }
+export interface EffectDirectoryPreview extends PreviewData {
+  kind: "effectDirectory";
+  packageId: number;
+  tgi: Tgi;
+}
 export type ResourcePreview =
+  | EffectDirectoryPreview
   | TextPreview
   | HexPreview
   | ImagePreview
@@ -1266,6 +1281,7 @@ export interface ModProjectStats {
 }
 /** 项目详情页 Releases：资产包和同一次构建发布的可选 Panel 运行库。 */
 export interface ModProjectRelease {
+  format?: "package" | "scmod" | "egb" | "save" | "exe";
   name: string;
   relativePath: string;
   buildHash: string;

@@ -1,0 +1,13 @@
+.ide-chart-tooltip {
+  background: var(--surface-elevated, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  line-height: 18px;
+  padding: 8px 10px;
+}
+.chart-tooltip-row { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; }
+.chart-tooltip-row span { color: var(--muted-foreground); }

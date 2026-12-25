@@ -61,10 +61,11 @@ const state = computed(() => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .vehicle-inventory {
   display: grid;
-  gap: 10px;
-  padding: 12px 16px;
+  gap: var(--space-md);
+  padding: var(--space-lg) var(--space-xl);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -73,26 +74,26 @@ const state = computed(() => {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .vehicle-heading strong {
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .vehicle-heading span,
 .vehicle-readings dt,
 p {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .vehicle-readings {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 12px;
+  gap: var(--space-lg);
   margin: 0;
 }
 .vehicle-readings dd {
   margin: 2px 0 0;
-  font-size: 20px;
+  font-size: var(--text-title);
   font-variant-numeric: tabular-nums;
 }
 p {

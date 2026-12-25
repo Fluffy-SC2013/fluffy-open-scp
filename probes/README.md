@@ -13,7 +13,59 @@ cargo run -p probes --release --example <名称> -- <参数...>
 各探针的参数写在文件头注释里（`//!` 首行 = 用途，其后为用法/输出说明）。
 输出统一落在 `tmp/<主题>/`，`tmp/` 是可丢弃的沙盒。
 
+### 建筑行为自动差分
+
+`building_behavior_diff` 直接只读 DBPF 属性和零售 5/2/14 AEB，展平继承、
+装配候选 bundle，比较规则、资源、事件序列、sink/transport 接线和参数来源。
+不启动游戏，不部署，不修改原版包或应用构建器。
+
+```powershell
+cargo run -p probes --example building_behavior_diff -- --out tmp/building-behavior-diff
+cargo run -p probes --example building_behavior_diff -- --left 8357B87F --right 251251E3 --out tmp/berlin-diff
+cargo run -p probes --example building_behavior_diff -- --pair EBCE40EB=93E3DB12 --pair 97EDFDCC=BBF5B017 --out tmp/tower-diff
+cargo test -p probes --example building_behavior_diff
+```
+
+安装路径可用 `--data-dir`、`--scripts-dir` 替换；`--package OWNER=PATH` 可重复，
+替代自动包发现，基础规则包 owner 必须为 `SimCity`。`--locale`、`--registry`
+指定只读名称来源，`--lang zh-CN|en-US` 切换命令行提示。选择器接受完整 T:G:I，
+或唯一匹配的八位 instance；歧义会报错。磁盘脚本按每个前缀最高数字版本选择，
+不代表已观察游戏实际加载状态。
+
+`summary.json` 记录输入及编译时源码哈希；`buildings.json` 保存逐 Unit 接线；
+`novelty.json` 保存两类行为候选标记和原版相似项；`automatic-comparisons.json`
+保存 addon 与最相似基础候选的差分；`comparison.json` 保存指定两端完整快照，
+未指定时为 null；`requested-comparisons.json` 保存多组 `--pair`；`rules.json`
+保留共享规则。相似度、资源指纹和静态可达均不能视作运行等价或安全组合证明。
+
+后续还输出 `delivery-candidates.json`（新机制或指定Unit的addon路由、挂载来源、
+接收端候选）及 `historical-gap-audit.json`（缺口在磁盘全部脚本版本中的检索）。
+计时边界0/1/2分别记录销毁、回退、重新开始目的地序列，不当作缺失sink。
+历史4/2/13只扫描UnitRule前缀，明确标记非完整AEB解析；显式 `--package`
+场景不扫描无关历史目录。handler交集和候选关联均不证明实际投递成功。
+
 ## 新增探针
+
+全城旧快照离线分析（不连接进程）：
+
+```powershell
+python probes/runtime/city_basic_behavior_audit.py --capture tmp/city-behavior-capture-20261124-233914-reader --out tmp/basic-behavior-snapshot-audit-20261128
+python probes/runtime/city_snapshot_dump.py --capture tmp/city-behavior-capture-20261124-233914-reader --out tmp/basic-behavior-snapshot-audit-20261128
+python probes/runtime/city_basic_behavior_compare.py --capture tmp/city-behavior-capture-20261124-233914-reader --out tmp/basic-behavior-snapshot-audit-20261128
+python probes/runtime/city_transaction_contracts.py --capture tmp/city-behavior-capture-20261124-233914-reader --out tmp/basic-behavior-snapshot-audit-20261128
+python -m unittest discover -s probes/runtime -p test_city_basic_behavior_audit.py
+python -m unittest discover -s probes/runtime -p test_city_transaction_contracts.py
+```
+
+第一步按采集期属性和脚本身份分类并流式重算全部帧；第二步读取已有Memory64
+转储，校验交易引用的slot/stamp；第三步与版本匹配的原生业务核心对照。
+需要前轮Rust探针规则输出及本机名称字典，依赖位置写在脚本中。输出是状态与
+候选业务阶段，不能用旧快照验收当前自定义包，也不能从净变化反推单条规则执行。
+
+第四步按转储里的ruleset/deque解析实际运输规则及其特化参数，核对完整基础ID表，
+比较两份转储的交易代际，并记录返家计划与原生住宅接收端的静态交集。
+`transaction-contract-findings.json` 是结果入口；运输规则不是当前执行指令，
+stamp变化不能自动判为换人或投递失败，返家候选不证明实际到家。
 
 1. 在对应分类目录下建 `probes/<分类>/<名称>.rs`，文件头写 `//!` 用途与用法；
 2. 在 `Cargo.toml` 对应分类注释块下补一个 `[[example]]`（name = 文件名）；

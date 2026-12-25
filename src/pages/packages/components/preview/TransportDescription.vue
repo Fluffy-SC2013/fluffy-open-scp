@@ -50,10 +50,11 @@ defineProps<{
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .description {
   display: grid;
-  gap: 12px;
-  font-size: 13px;
+  gap: var(--space-lg);
+  font-size: var(--text-body);
 }
 p {
   color: var(--muted-foreground);
@@ -62,15 +63,15 @@ p {
 code {
   display: block;
   overflow-wrap: anywhere;
-  font-size: 12px;
-  padding-top: 6px;
+  font-size: var(--text-caption);
+  padding-top: var(--space-sm);
 }
 h4,
 p {
   margin: 0;
 }
 h4 {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 section,

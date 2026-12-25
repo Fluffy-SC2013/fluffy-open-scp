@@ -449,10 +449,11 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .decal-gallery {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .decal-gallery-compact .decal-grid {
@@ -466,22 +467,22 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
 .decal-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 16px;
+  gap: var(--space-sm) var(--space-xl);
 }
 .decal-meta-item {
   align-items: baseline;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .decal-meta-item span {
   color: var(--subtle-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 .decal-meta-item code {
   color: var(--foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .decal-warning {
   align-items: center;
@@ -490,14 +491,14 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
   border-radius: var(--radius-sm);
   color: var(--foreground);
   display: flex;
-  font-size: 11px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   margin: 0;
-  padding: 6px 8px;
+  padding: var(--space-sm) var(--space-md);
 }
 .decal-stats {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .decal-search {
@@ -507,9 +508,9 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
   border-radius: var(--radius-sm);
   color: var(--subtle-foreground);
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   min-height: 30px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .decal-search input {
   background: transparent;
@@ -517,7 +518,7 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
   color: var(--foreground);
   flex: 1;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   min-width: 0;
   outline: none;
 }
@@ -528,14 +529,14 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
   color: var(--subtle-foreground);
   cursor: pointer;
   display: inline-flex;
-  padding: 2px;
+  padding: var(--space-2xs);
 }
 .decal-search button:hover {
   color: var(--foreground);
 }
 .decal-search-count {
   color: var(--subtle-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .decal-grid-wrap {
   container-type: inline-size;
@@ -543,11 +544,11 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
 }
 .decal-grid {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: repeat(4, minmax(0, 1fr));
   max-height: 420px;
   overflow: auto;
-  padding: 2px;
+  padding: var(--space-2xs);
 }
 /* 容器变宽时增加一列，始终保持在 4~5 列。 */
 @container (min-width: 560px) {
@@ -566,7 +567,7 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 6px 5px;
+  padding: var(--space-sm) 5px;
   text-align: center;
 }
 .decal-placement-tag {
@@ -574,12 +575,12 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
   inset-block-start: 4px;
   inset-inline-end: 4px;
   max-width: calc(100% - 8px);
-  padding: 2px 5px;
+  padding: var(--space-2xs) 5px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-elevated);
   color: var(--foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-weight: 500;
   line-height: 1.3;
   white-space: nowrap;
@@ -608,15 +609,15 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
 .decal-cell-label {
   color: var(--foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .decal-cell-dims {
   color: var(--subtle-foreground);
-  font-size: 9px;
+  font-size: var(--text-micro);
 }
 .decal-cell-colors {
   display: inline-flex;
-  gap: 2px;
+  gap: var(--space-2xs);
 }
 .decal-swatch {
   border: 1px solid var(--border);
@@ -626,7 +627,7 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
 }
 .decal-skeleton-grid {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .decal-skeleton {
@@ -643,8 +644,8 @@ watch([gridRef, filtered, () => props.scrollRoot], observeCells, { flush: "post"
 }
 .decal-empty {
   color: var(--subtle-foreground);
-  font-size: 12px;
-  padding: 26px 12px;
+  font-size: var(--text-caption);
+  padding: 26px var(--space-lg);
   text-align: center;
 }
 @media (prefers-reduced-motion: reduce) {

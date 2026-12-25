@@ -211,7 +211,7 @@ fn unit_is_written(unit: &SceneUnit, writes: &SceneWrites) -> bool {
     }
 }
 
-fn validate_presentation(
+pub(super) fn validate_presentation(
     resources: &Resources,
     instance: u32,
 ) -> Result<serde_json::Value, String> {
@@ -312,8 +312,17 @@ fn validate_scene(
         super::native_profile::verify_attachment_transforms(lot, document, rotation)?;
     }
     if writes.authoritative || writes.decals {
-        super::decal::verify(lot, document)?;
+        super::decal::verify(lot, document, native_spawner_rotation)?;
         let sources = super::decal::validate_sources(document)?;
+        let art = super::decal_art::resources(document)?;
+        for (id, bytes) in &art {
+            if resources.get(id) != Some(bytes) {
+                return Err(format!("DECAL_ART: missing or changed resource {id:?}"));
+            }
+        }
+        if !art.is_empty() {
+            report["privateDecalCount"] = serde_json::json!(art.len() / 2);
+        }
         if !sources.is_empty() {
             report["decalSources"] = serde_json::json!(sources);
         }
@@ -321,7 +330,7 @@ fn validate_scene(
     Ok(report)
 }
 
-fn validate_ground(
+pub(super) fn validate_ground(
     resources: &Resources,
     lot: &PropertyFile,
     document: &SceneDocument,
@@ -786,7 +795,7 @@ fn validate_props(
     Ok(serde_json::Value::Object(report))
 }
 
-fn validate_models(
+pub(super) fn validate_models(
     resources: &Resources,
     lot: &PropertyFile,
     model_ids: &LodModelIds,

@@ -215,6 +215,7 @@ export interface RasterSchema {
     borderColors?: [number, number, number][];
     borderPatternIndices?: number[];
     borderWidths?: number[];
+    outlineSlots?: boolean[];
     /** Which LotColor slots (index = mask channel R/G/B/A) the user has bound as materials. */
     slots?: boolean[];
     target: RasterSource | null;
@@ -227,6 +228,7 @@ export interface RasterSchema {
     replaceInstance: string;
     atlas: RasterSource | null;
     sign?: SignSettings;
+    generator?: import("./generateSign").SignRecipe;
     layers?: DecalLayerState[];
   };
 }
@@ -317,6 +319,7 @@ export function parseRasterSchema(input: unknown): RasterSchema {
     value == null || (Array.isArray(value) && value.length === count &&
       value.every((n) => typeof n === "number" && Number.isFinite(n) && valid(n)));
   if (!numberArray(s.lot.borderPatternIndices, 4, n => Number.isInteger(n) && n >= 0 && n <= 15) ||
+      (s.lot.outlineSlots !== undefined && (!Array.isArray(s.lot.outlineSlots) || s.lot.outlineSlots.length !== 4 || s.lot.outlineSlots.some((v: unknown) => typeof v !== "boolean"))) ||
       !numberArray(s.lot.borderWidths, 4, n => n >= 0 && n <= 0.5) ||
       !numberArray(s.lot.tilePeriod, 2, n => n > 0) ||
       !numberArray(s.lot.size, 2, n => n > 0) ||

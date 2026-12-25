@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 启动页同款加载效果（index.html #app-startup 的组件化版本）：
+ * 页面内加载占位（独立于冷启动画面）：
  * logo + 流动进度条 + 状态文案。铺满父容器，用于页面级重建占位。
  */
 defineProps<{ label?: string }>();
@@ -24,19 +24,19 @@ defineProps<{ label?: string }>();
   display: flex;
   flex-direction: column;
   font-family: var(--font-sans);
-  gap: 20px;
+  gap: var(--space-xl);
   height: 100%;
   justify-content: center;
   width: 100%;
 }
 .startup-loading strong {
-  font-size: 20px;
+  font-size: var(--text-title);
   font-weight: 600;
   letter-spacing: -0.03em;
 }
 .startup-label {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .startup-progress {
   background: var(--border);

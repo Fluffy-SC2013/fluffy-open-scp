@@ -58,6 +58,8 @@ export function useUnitClipboard(host: UnitClipboardHost) {
     if (!spec) return "empty-clipboard";
     const unit = specToUnit(spec, nextIndexOfKind(host.units, spec.kind));
     if (unit.kind === "spawner") {
+      // A copied point receives a generic name and cannot own the source show.
+      delete unit.performancePresets;
       const name = suggestAnchorName(host.units);
       (unit as { id: unknown }).id = anchorKey(fnv1NameId(name));
     }

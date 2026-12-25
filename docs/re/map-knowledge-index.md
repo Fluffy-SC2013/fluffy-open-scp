@@ -51,3 +51,4 @@
 4. OpenSCP 预览必须区分静态资源、区域 EGB 参考快照和玩家城市存档，不能把三者混为一个数据源。
 
 | 交通 handler 与车辆规则类型 | [traffic-handler-types-and-police-correlation-20261030.md](traffic-handler-types-and-police-correlation-20261030.md) | 新样本闭合 12 个运行时 handler 注册项；确认警车四类 TransportEntry 共享 `cartraffic`，并给出规则/资源/Agent 调试闭包 |
+| 原版地貌/道路普查与灰度图对照 | [stock-map-census-20261201.md](stock-map-census-20261201.md) | 130 城 F0/EcoMap 与坡度分布、高速纵断面、8 位灰度量化下限、拖路深槽根因（整地着色器槽 730）与部署 |

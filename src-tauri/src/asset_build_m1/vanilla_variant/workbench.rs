@@ -3,10 +3,9 @@ use crate::activity::{AppState, CommandError};
 
 const JOBS: [u32; 3] = [0x0A79_17C5, 0x0A79_17C6, 0x0A79_17C7];
 const JOBS_TOTAL: u32 = 0x0A79_17C3;
-const FIELDS: [(u32, &str); 12] = [
+const FIELDS: [(u32, &str); 11] = [
     (0x0A8A_41DA, "constructionCost"),
     (0x09AE_19D7, "maintenanceCost"),
-    (0x0A79_17C8, "minimumWorkers"),
     (0x0E3F_65A9, "workersW1"),
     (0x0E3F_65B3, "workersW2"),
     (0x0E3F_65B4, "workersW3"),
@@ -258,6 +257,13 @@ pub(super) fn apply(
                     .and_then(numeric)
             })
             .sum();
+        // Keep the donor's own threshold unless the edited payroll is smaller.
+        const MIN: u32 = 0x0A79_17C8;
+        if let Some(original) = read_chain_property(chain, MIN).and_then(numeric)
+            && original > total
+        {
+            scalar(unit, MIN, PropType::Float, Value::Float(total as f32));
+        }
         scalar(
             unit,
             JOBS_TOTAL,

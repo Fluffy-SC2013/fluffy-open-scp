@@ -138,7 +138,6 @@ async function saveNote() {
     <div class="notes">
       <header class="notes-head">
         <div>
-          <p class="eyebrow">{{ $t("studio.code.sheetTitle") }}</p>
           <FTypography :header="2" spacing="none">{{
             $t("studio.code.notes.title")
           }}</FTypography>
@@ -232,12 +231,13 @@ async function saveNote() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .notes {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-lg);
   height: 100%;
-  padding: 16px;
+  padding: var(--space-xl);
 }
 .notes-head {
   align-items: flex-start;
@@ -251,7 +251,7 @@ async function saveNote() {
 .notes-path {
   color: var(--subtle-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 4px 0 0;
 }
 .icon-close {
@@ -262,7 +262,7 @@ async function saveNote() {
   cursor: pointer;
   display: inline-flex;
   min-height: 28px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
 }
 .icon-close:hover {
   background: var(--surface-hover);
@@ -270,7 +270,7 @@ async function saveNote() {
 }
 .note-create {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .note-input {
   background: var(--surface-elevated);
@@ -279,9 +279,9 @@ async function saveNote() {
   color: var(--foreground);
   flex: 1;
   font: inherit;
-  font-size: 12.5px;
-  min-height: 30px;
-  padding: 0 10px;
+  font-size: var(--text-caption);
+  min-height: var(--control-height);
+  padding: 0 var(--space-md);
 }
 .note-input:focus {
   outline: 1px solid var(--primary);
@@ -295,20 +295,20 @@ async function saveNote() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 12px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
+  min-height: var(--control-height);
+  padding: 0 var(--space-lg);
 }
 .notes-empty {
   color: var(--subtle-foreground);
-  font-size: 12px;
-  padding: 12px 0;
+  font-size: var(--text-caption);
+  padding: var(--space-lg) 0;
 }
 .notes-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   list-style: none;
   margin: 0;
   max-height: 180px;
@@ -324,10 +324,10 @@ async function saveNote() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12.5px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   min-height: 28px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   text-align: start;
   width: 100%;
 }
@@ -336,20 +336,20 @@ async function saveNote() {
 }
 .note-row.active {
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 .note-toolbar {
   align-items: center;
   border-top: 1px solid var(--border);
   display: flex;
-  gap: 6px;
-  padding-top: 10px;
+  gap: var(--space-sm);
+  padding-top: var(--space-md);
 }
 .note-active-path {
   color: var(--subtle-foreground);
   flex: 1;
   font-family: var(--font-mono, monospace);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -361,9 +361,9 @@ async function saveNote() {
   color: var(--muted-foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   min-height: 26px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
 }
 .note-tool.active {
   color: var(--foreground);
@@ -384,10 +384,10 @@ async function saveNote() {
   color: var(--foreground);
   flex: 1;
   font-family: var(--font-mono, monospace);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.6;
   min-height: 220px;
-  padding: 10px;
+  padding: var(--space-md);
   resize: none;
   width: 100%;
 }
@@ -398,6 +398,6 @@ async function saveNote() {
   flex: 1;
   min-height: 220px;
   overflow: auto;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 </style>

@@ -7,6 +7,12 @@ import { i18n } from "@/locales";
 import { useModProjectsStore } from "@/stores/modProjects";
 import StudioPage from "./index.vue";
 
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: () => Promise.resolve(() => {}),
+  }),
+}));
+
 vi.mock("@/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api")>()),
   isTauri: () => true,

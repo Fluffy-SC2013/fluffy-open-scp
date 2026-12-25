@@ -98,6 +98,7 @@ function toggleBehavior(kind: BehaviorKind, checked: boolean) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .behavior-config, .behavior-config fieldset { display: grid; gap: 0.65rem; }
 .behavior-switch { display: flex; align-items: center; gap: 0.5rem; }
 </style>

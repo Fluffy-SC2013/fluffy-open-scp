@@ -7,7 +7,7 @@ use super::{behavior_nodes::{LaborSpec, ResolvedBehavior}, behavior_templates::{
 use sc_properties::{PropType, PropertyFile, Value};
 use sha2::{Digest, Sha256};
 
-pub(super) const VERSION: &str = "copan-plop-base-v9";
+pub(super) const VERSION: &str = "copan-plop-base-v10";
 const SOURCE: &[u8] = include_bytes!("../../resources/sc5/copan-plop-base.bin");
 const SOURCE_SHA: &str = "8a9f05319dc140dbbf4a2313ab638a5d3341c24b7cdb95940ee15da4364fc5b8";
 const REQUIRED: &[u32] = &[0x4893_9D96, 0x825B_4CA4, 0xD7C6_2954, 0x54AB_8B16,
@@ -62,10 +62,14 @@ pub(super) fn compile_building(labor: Option<LaborSpec>, nodes: &[serde_json::Va
         if node["type"]=="commercial" { commercial_plop_params(&mut node["params"])?; }
         if node["type"]=="residence" { super::behavior_copan_residence::normalize(&mut node["params"]); }
     }
-    let components=super::behavior_units::compile_copan(None,&nodes)?;
+    let budget = super::office_budget::allocate(labor, &mut nodes)?;
+    let mut components=super::behavior_units::compile_copan(None,&nodes)?;
+    let labor = if let Some(split) = budget {
+        split.apply(&mut components)?;
+        split.host
+    } else { labor };
     let utilities:Vec<_>=nodes.iter().filter(|n|n["type"]=="utilities-core").cloned().collect();
-    // Facility employment is a base service. Business-specific jobs remain
-    // with their business; do not create an independent staffing facility.
+    // The host owns only the remainder after allocating office jobs.
     let mut program=compile(labor,&utilities)?;
     program.units=components.units;
     for scope in &mut program.units {
@@ -259,7 +263,12 @@ pub(super) fn verify(unit: &PropertyFile, program: Option<&ResolvedBehavior>) ->
         return Err("BEHAVIOR_COPAN_BASE: business or placement residue".into());
     }
     for hash in BUSINESS_INPUTS {
-        if unit.get(*hash)!=native.get(*hash) {
+        if *hash == 0x0AFE_27CA && let Some(category) = program.and_then(|p| p.annex_category) {
+            let expected = Value::Key(sc_properties::Key { group: 0, type_id: 0, instance: category });
+            if unit.get(*hash).and_then(|p| p.scalar()) != Some(&expected) {
+                return Err("BEHAVIOR_COPAN_BASE: incorrect extension menu".into());
+            }
+        } else if unit.get(*hash)!=native.get(*hash) {
             return Err(format!("BEHAVIOR_COPAN_BASE: business input {hash:08X}: {:?}",unit.get(*hash)));
         }
     }

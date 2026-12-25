@@ -11,7 +11,7 @@ import {
 } from "@/lib/raster-editor/document";
 import { quantizeToImageData, toImageData } from "@/lib/raster-editor/encoders";
 import { dataChannelPixels } from "@/lib/raster-editor/profileBehavior";
-import type { RasterHistory } from "@/lib/raster-editor/history";
+import type { RasterHistory, RegionEdit } from "@/lib/raster-editor/history";
 import {
   channelPixels,
   restoreOtherChannels,
@@ -64,7 +64,9 @@ const props = defineProps<{
   displayChannel?: Channel;
   lotLayer?: number | null;
   northUp?: boolean;
+  regionMode?: boolean;
   lotBorderWidths?: number[];
+  lotEdgeRadius?: number;
   dataChannels?: boolean;
   paintPreview?: ((context: CanvasRenderingContext2D, doc: RasterDocument, region?: Rect) => void) | null;
   /** 画布平面背景（CSS background），透明像素处可见；缺省为棋盘格。 */
@@ -76,7 +78,8 @@ const props = defineProps<{
   decalActiveLayer?: number;
 }>();
 const emit = defineEmits<{
-  change: [];
+  change: [region?: Rect, paletteEdit?: boolean];
+  region: [rect: Rect | null, finish: boolean];
   "pick-color": [rgba: Rgba];
   "pick-layer": [layer: number];
   "zoom-change": [zoom: number];
@@ -261,10 +264,10 @@ defineExpose({
 });
 
 /** 宿主发起的整幅修改（如移除材质）：同样进入撤销栈。 */
-function applyEdit(mutate: (pixels: Uint8ClampedArray, before: Uint8ClampedArray) => Rect | null) {
+function applyEdit(mutate: (pixels: Uint8ClampedArray, before: Uint8ClampedArray) => Rect | null, allChannels = false, restoreMetadata?: RegionEdit["restoreMetadata"]) {
   cancelDraft();
   const before = props.doc.pixels.slice();
-  pushEdit(mutate(props.doc.pixels, before), before);
+  pushEdit(mutate(props.doc.pixels, before), before, null, allChannels, restoreMetadata);
 }
 
 function setZoom(value: number, anchor?: { x: number; y: number }) {
@@ -302,7 +305,7 @@ function fit() {
 
 // ── 指针交互 ──
 
-type DragMode = "none" | "paint" | "shape" | "pan" | "fill";
+type DragMode = "region" | "none" | "paint" | "shape" | "pan" | "fill";
 let dragMode: DragMode = "none";
 let fillGesture: ReturnType<typeof createDecalFillGesture> | null = null;
 /** 拖拽起点的整幅像素快照：历史 before 与形状预览回滚的共同数据源。 */
@@ -519,9 +522,24 @@ function previewCurveBend(control: { x: number; y: number }) {
   renderDraftChange(previous);
 }
 
+function updateRegion(event: PointerEvent, finish: boolean) {
+  if (!dragStart) return;
+  const point = toPixel(event);
+  const x = Math.max(0, Math.min(props.doc.width - 1, point.x));
+  const y = Math.max(0, Math.min(props.doc.height - 1, point.y));
+  emit("region", {
+    x: Math.min(x, dragStart.x), y: Math.min(y, dragStart.y),
+    w: Math.abs(x - dragStart.x) + 1, h: Math.abs(y - dragStart.y) + 1,
+  }, finish);
+}
+watch(() => props.regionMode, () => {
+  cancelDraft();
+  cursor.value = null;
+});
+
 function onPointerDown(event: PointerEvent) {
   if ((event.target as HTMLElement).closest("button")) return;
-  if (event.button === 1 || spaceDown) {
+  if (event.button === 1 || event.button === 2 || spaceDown) {
     dragMode = "pan";
     panning.value = true;
     cursor.value = null;
@@ -539,6 +557,12 @@ function onPointerDown(event: PointerEvent) {
   if (event.target !== canvas.value) return;
   let pixel = toPixel(event);
   if (!props.doc.inside(pixel.x, pixel.y)) return;
+  if (props.regionMode) {
+    dragStart = pixel;
+    dragMode = "region";
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    return;
+  }
   if (props.tool === "layer-picker") {
     if (props.doc.inside(pixel.x, pixel.y)) {
       const selected = pickedLayer("lot-mask", props.doc.getPixel(pixel.x, pixel.y));
@@ -633,6 +657,8 @@ function onPointerMove(event: PointerEvent) {
     };
     return;
   }
+  if (dragMode === "region") return updateRegion(event, false);
+  if (props.regionMode) return;
   const pixel = toPixel(event);
   const nextCursor = props.doc.inside(pixel.x, pixel.y) ? pixel : null;
   if (nextCursor?.x !== cursor.value?.x || nextCursor?.y !== cursor.value?.y)
@@ -687,6 +713,12 @@ function onPointerUp(event: PointerEvent) {
   cancelShapeFrame();
   const target = event.currentTarget as HTMLElement;
   if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+  if (dragMode === "region") {
+    updateRegion(event, true);
+    dragMode = "none";
+    dragStart = null;
+    return;
+  }
   if (dragMode === "pan") {
     dragMode = "none";
     panning.value = false;
@@ -764,24 +796,25 @@ function commitCurve(control: { x: number; y: number }) {
 }
 
 /** 统一提交：clamp 脏区 → 从拖拽前快照取 before 入历史栈。 */
-function pushEdit(dirty: Rect | null, before: Uint8ClampedArray | null, previous: Rect | null = null) {
+function pushEdit(dirty: Rect | null, before: Uint8ClampedArray | null, previous: Rect | null = null, allChannels = false, restoreMetadata?: RegionEdit["restoreMetadata"]) {
   const rect = dirty ? clampRect(dirty, props.doc) : null;
   let didChange = !!rect;
   if (rect && before) {
-    restoreOtherChannels(props.doc.pixels, before, props.channel ?? "rgba");
+    if (!allChannels) restoreOtherChannels(props.doc.pixels, before, props.channel ?? "rgba");
     const edit = makeEdit(rect, before);
     didChange = !props.decalLayers || edit.after.some((value, index) => value !== edit.before[index]);
-    if (didChange) historyInstance.value.push(edit);
+    if (didChange) historyInstance.value.push(restoreMetadata ? { ...edit, restoreMetadata } : edit);
   }
   if (lotPreview.value) {
     const damage = rect ? unionRect(previous, rect) : previous;
     if (damage) queuePaintRegion(damage);
   } else render();
-  if (didChange) emit("change");
+  if (didChange) emit("change", rect ?? undefined, !!restoreMetadata);
 }
 
 /** 取消当前草稿（Esc / pointercancel / 切换工具）：回滚文档并清状态。 */
 function cancelDraft() {
+  if (dragMode === "region") emit("region", null, true);
   cancelShapeFrame();
   if (polygonDraft) {
     const previous = dragDirty;
@@ -833,8 +866,10 @@ function renderRegion(region: Rect) {
   if (preview) {
     const before = dragBefore ?? curve?.base ?? polygonDraft?.base;
     if (before) restoreOtherChannels(props.doc.pixels, before, props.channel ?? "rgba");
-    ctx.clearRect(rect.x, rect.y, rect.w, rect.h);
-    preview(ctx, props.doc, rect);
+    const r = props.lotEdgeRadius ?? 0;
+    const expanded = r ? clampRect({ x: rect.x-r, y: rect.y-r, w: rect.w+2*r, h: rect.h+2*r }, props.doc) ?? rect : rect;
+    ctx.clearRect(expanded.x, expanded.y, expanded.w, expanded.h);
+    preview(ctx, props.doc, expanded);
     return;
   }
   if (materialPreview.value) {
@@ -856,9 +891,8 @@ function undo() {
   if (edit) {
     if (lotPreview.value) queuePaintRegion(edit.rect);
     else render();
-    emit("change");
+    emit("change", edit.rect, !!edit.restoreMetadata);
   }
-  emitHistoryState();
 }
 
 function redo() {
@@ -866,14 +900,10 @@ function redo() {
   if (edit) {
     if (lotPreview.value) queuePaintRegion(edit.rect);
     else render();
-    emit("change");
+    emit("change", edit.rect, !!edit.restoreMetadata);
   }
-  emitHistoryState();
 }
 
-function emitHistoryState() {
-  emit("change");
-}
 
 // ── 滚轮缩放 / 空格平移 ──
 
@@ -961,6 +991,7 @@ watch(
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
     @dblclick="onDoubleClick"
+    @contextmenu.prevent
   >
     <div
       class="canvas-plane"
@@ -1066,7 +1097,7 @@ watch(
   z-index: 3;
   bottom: 10px;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   left: 10px;
   position: absolute;
 }
@@ -1096,7 +1127,7 @@ watch(
 }
 .ruler-tick {
   color: var(--muted-foreground);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   position: absolute;
   white-space: nowrap;
@@ -1105,14 +1136,14 @@ watch(
   border-left: 1px solid
     color-mix(in srgb, var(--border-strong, var(--border)) 70%, transparent);
   height: 100%;
-  padding: 2px 0 0 3px;
+  padding: var(--space-2xs) 0 0 3px;
   transform: none;
 }
 .ruler-y .ruler-tick {
   border-top: 1px solid
     color-mix(in srgb, var(--border-strong, var(--border)) 70%, transparent);
   height: 0;
-  padding: 0 2px;
+  padding: 0 var(--space-2xs);
   transform: translateY(-7px);
   width: max-content;
 }
@@ -1121,8 +1152,8 @@ watch(
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
-  font-size: 10px;
-  padding: 2px 8px;
+  font-size: var(--text-micro);
+  padding: var(--space-2xs) var(--space-md);
   position: absolute;
   right: 12px;
   /* 避让顶部 18px 高的 x 轴标尺带并压在其上 */
@@ -1137,11 +1168,11 @@ watch(
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   display: inline-flex;
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   justify-content: center;
   line-height: 1;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   min-height: 20px;
 }
 .hud-button {
@@ -1157,7 +1188,7 @@ watch(
 .space-hint {
   bottom: 10px;
   color: var(--subtle-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   position: absolute;
   right: 12px;
 }

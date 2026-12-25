@@ -1,0 +1,64 @@
+id,scope,decision,category,when_needed,proposed_convention,preserved_contract,evidence
+G01,全局,SimCityData 文件夹,条件出现,首次使用或新增实例,自动发现可验证候选失败时只要求选择 SimCityData,接受正确目录和误选上级并拒绝 UserData,src-tauri/src/game_paths.rs
+G02,全局,Games 存档文件夹,条件出现,安装含 save-family 的内容,安装时为当前实例选择 Games 不向所有项目预先索取,不能由 SimCityData 推测存档位置,src/api/distribution.ts
+G03,全局,当前实例,常用选择,存在多个实例或执行试装,明确本次读取与安装的实例并复用其来源状态,不自动重建已有项目源快照,src-tauri/src/distribution.rs
+P01,项目,创作类型,常用选择,创建项目,按任务选择且说明真实支持程度,旧 mod_type 保留并兼容 engine 状态,src/pages/studio/components/ProjectFormSheet.vue
+P02,项目,名称,常用选择,创建和重命名,一次命名并保持目录和清单同步,稳定项目身份不可因改名重建,src-tauri/src/mod_project_metadata.rs
+P03,项目,分组和开发状态,条件出现,组织多个项目,创建后可补不阻塞首次创作,保留项目分组和状态,src/pages/studio/components/ProjectFormSheet.vue
+P04,项目,作者与描述,条件出现,准备展示或发布,创作阶段可后补发布处集中编辑,保留 package 与项目元数据同步,src-tauri/src/mod_project.rs
+P05,项目,项目文件位置与身份,自动推导,创建及后续保存,使用既有项目规则并显示打开文件夹入口,旧目录与稳定身份不变,src-tauri/src/mod_project.rs
+P06,项目,engine.enabled 与内部格式版本,自动推导,打开和创建项目,从真实能力确定工作台而非要求新手开启引擎,已有不同 engine 组合必须可恢复,src/pages/studio/components/CodeWorkbench.vue
+P07,项目,原始 JSON 与依赖覆盖,高级覆盖,标准界面不能表达的专家场景,保留折叠入口和有效值来源,不裁剪未知字段且不覆盖人工意图,src/pages/studio/components/asset/PackageProjectForm.vue
+M01,地图,区域尺寸,常用选择,创建区域,仅显示当前 8192 与 16384 米选择并说明限制,不静默修改旧的非支持尺寸草稿,src/pages/studio/components/map-editor/mapBuildLimits.ts
+M02,地图,CityBox 尺寸,自动推导,当前全图构建路线,明确当前固定 8192 米并前后端一致拦截,不宣传任意尺寸或官方 EXE 兼容,src-tauri/src/mod_flow_map_editor.rs
+M03,地图,CityBox 数量位置和名称,常用选择,布局可玩城市,在地图上直接放置和命名,保留 uid 坐标与边界校验,src/pages/studio/components/map-editor/mapProject.ts
+M04,地图,地形生成方式与高度图,常用选择,开始生成地形,先选生成或导入后展示该方式所需参数,既有模式与资产路径保留,src/pages/studio/components/map-editor/mapProject.ts
+M05,地图,生成种子和噪声细节,高级覆盖,需要精确复现或调整生成,使用默认效果并允许查看和覆盖种子,保存种子与所有生成参数以复现,src/pages/studio/components/map-editor/mapProject.ts
+M06,地图,海平面与高度效果,常用选择,地形创作,以米和即时效果呈现,原始高程范围与转换规则不变,src/pages/studio/components/map-editor/mapProject.ts
+M07,地图,资源生成参数,条件出现,添加对应资源层,先选资源再显示相关参数,保留既有图层与生成顺序,src/pages/studio/components/map-editor/mapProject.ts
+M08,地图,公路铁路等路线,常用选择,创作交通连接,画布绘制并明确构建必要条件,保存路线种类节点贴地与平滑语义,src-tauri/src/mod_flow_map_editor.rs
+M09,地图,原版 App EP1 Game Terrain 与语言包,自动推导,首次建立源依赖,从明确的 SimCityData 扫描并显示缺失结果,保留有效手工覆盖与可选共享来源回退,src-tauri/src/mod_flow_map_discovery.rs
+M10,地图,共享运行库与指定包覆盖,高级覆盖,自动规则不适用的来源,折叠显示实际生效来源并允许恢复自动,失败不清空有效来源且不降低依赖校验,src/pages/studio/components/map-editor/MapSourceSetup.vue
+M11,地图,封面加载图与其他作者图片,条件出现,准备地图展示,按图片实际用途上传并说明可选性,正交透视图不能自动替换作者图片,src/pages/studio/components/map-editor/mapProject.ts
+M12,地图,双语名称与说明,条件出现,命名地图城市及发布,以对象名称编辑而不是要求理解 locale 包,保留各语言与各用途词条,src/pages/studio/components/map-editor/MapProjectFields.vue
+R01,地图资源,区域包存档或 EGB,常用选择,开始修改已有内容,先说明要修改哪份地图或存档,各来源能力和输出形态不可混同,src/pages/studio/components/map-resources/MapResourceWorkbench.vue
+R02,地图资源,资源层与风向工具,条件出现,选中可编辑城市,仅呈现源数据实际支持的层,保留仅擦除与风向点放置规则,src/pages/studio/components/map-resources/MapResourceWorkbench.vue
+R03,地图资源,源 group 与资源编号,自动推导,打开源数据,扫描可读名称供选择并在高级信息展示编号,保留源关联和非目标数据,src-tauri/src/map_resources.rs
+A01,资产,源模型与资产文件,常用选择,创建或导入建筑,用户选创作文件后扫描可用组件,原工作台场景与导入语义保留,src/pages/studio/components/asset/ModAssetWorkbench.vue
+A02,资产,材质与六槽绑定,条件出现,编辑模型材质,先展示材质效果高级信息解释实际槽位,不得裁剪 slot5 内景与既有绑定,src/pages/studio/components/asset/AssetMaterialSlotsPanel.vue
+A03,资产,模型变换与组件,常用选择,摆放和编辑组件,画布操作对应属性并保存到既有文档,不重建已验证资源与身份,src/pages/studio/components/asset/ModAssetWorkbench.vue
+A04,资产,Lot 创建与绘制,常用选择,编辑建筑地面,提供材质直用清除撤销和明确导出动作,保留 authored Lot 与导入数据,src/pages/studio/components/asset/AssetAuthoredLotSection.vue
+A05,资产,菜单类别与显示名称,常用选择,登记新菜单项,按可理解的游戏菜单选位置,保持新命名菜单登记并保留多入口,src/pages/studio/components/asset/MenuBindingForm.vue
+A06,资产,菜单图标与详情图,条件出现,需要自定义展示,在对应预览位置上传,用途独立且保留现有图片路径,src/pages/studio/components/asset/useMenuImages.ts
+A07,资产,建筑行为配方与组合,常用选择,赋予建筑功能,从已支持配方选择并展示组合限制,禁止自动换宿主或编译失败后换拓扑,src/pages/studio/components/asset/logicGraph.ts
+A08,资产,用工总数,条件出现,行为确实需要用工,以业务人数表达默认分配,保留总人数与已有显式分档语义,src/pages/studio/components/asset/logicGraph.ts
+A09,资产,收入分档最低开工数与排班,高级覆盖,精确控制就业,展示继承或自动结果后允许显式覆盖,保留 null 与显式零值差别,src/pages/studio/components/asset/logicGraph.ts
+A10,资产,水电垃圾服务参数,条件出现,所选配方需要调整,先区分继承与显式参数再按行为呈现,不能只写数值而丢原生闭环,src/pages/studio/components/asset/PackageProjectForm.vue
+A11,资产,行为叶子容量等业务参数,条件出现,添加对应叶子,每类只显示该类所需参数和单位,继承对应冻结配方及组合闸门,src/pages/studio/components/asset/BehaviorLeafSheet.vue
+A12,资产,面板及组件查询,条件出现,需要自定义建筑面板,先展示现有默认面板再允许编辑,共享库唯一性与查询契约保持,src/pages/studio/components/asset/panel-editor/PanelProjectEditor.vue
+A13,原版变体,原版对象,常用选择,创建原版变体,选择对象后读取真实可编辑能力,不得假定所有对象都有发电或行为编辑能力,src/pages/studio/components/asset/PackageProjectForm.vue
+L01,Lot,笔刷底图与材质,常用选择,绘制地面,选中即使用原材质颜色,遮罩通道与显示颜色不可混同,src/pages/studio/components/asset/AssetAuthoredLotSection.vue
+L02,Lot,调色开关与颜色,条件出现,用户主动启用调色,使用共享 Switch 且关闭时用原色,保留中性值和原始底图颜色,src/components/lot-ground/useLotGround.ts
+D01,道路,基础配方与断面条带,常用选择,创建道路,先选配方再按需自定义断面,保留原生和 authored 两类分支,src/pages/studio/components/road/roadSchema.ts
+D02,道路,原版源包和 identity,自动推导,初始化道路项目,按既有初始化规则填充和检查,不更换旧 identity 或绕过依赖,src-tauri/src/road_asset.rs
+D03,道路,路灯成本与 frontage,条件出现,需要调整该道路特性,解释功能后按配方支持程度显示,保留字段限制和独立运行要求,src/pages/studio/components/road/roadSchema.ts
+D04,道路,菜单排序和图片,高级覆盖,需要明确排序和自定义展示,常规使用已有默认登记规则,保留位置范围和图片语义,src/pages/studio/components/road/roadSchema.ts
+C01,摄像机,源摄像机配置,条件出现,项目尚无源快照,提供明确来源选择与状态,保留项目源快照与 revision 检查,src-tauri/src/city_camera/project.rs
+C02,摄像机,profile 与镜头参数,常用选择,编辑镜头,选择可读 profile 后调整效果,保留多个 profile 和未编辑原配置,src/pages/studio/components/camera/CameraWorkbench.vue
+C03,摄像机,运动强度,条件出现,需要调整移动效果,使用已有默认值并提供重置,沿用原有运动编码器,src-tauri/src/city_camera/project.rs
+F01,滤镜,原版源菜单及语言来源,自动推导,建立滤镜集合,优先定位同一实例并只在缺失时要求补充,保留不可变快照及共享菜单源哈希,src-tauri/src/picture_filter/source.rs
+F02,滤镜,菜单和语言文件覆盖,高级覆盖,存在特殊菜单或语言来源,折叠显示生效来源并校验覆盖,保留其他菜单文本与 locale 规则,src/pages/studio/components/filters/FilterSourceConfiguration.vue
+F03,滤镜,双语名称与基底,常用选择,新建或改名滤镜,集合中直接添加并预览,保留稳定 ID 与色盲基底限制,src-tauri/src/picture_filter/model.rs
+F04,滤镜,曝光对比饱和色温等参数,常用选择,调节画面,以即时预览和重置表达效果,原 LUT 编译顺序与中性基底保持,src-tauri/src/picture_filter/model.rs
+F05,滤镜,预览截图,条件出现,需要对实际场景调色,无截图可用色卡且截图只作预览,不让预览素材成为游戏运行依赖,src/pages/studio/components/filters/FilterWorkbench.vue
+B01,构建,保存与构建输入,自动推导,请求构建,Develop 先保存 Actions 只读已保存项目,保存失败不能构建旧稿也不提交原始 schema,src-tauri/src/build_queue.rs
+B02,构建,阶段错误及下一步,自动推导,校验或编译失败,展示失败对象原因与可操作入口,保留原始错误和入队前失败阶段,src/pages/studio/components/asset/BuildActionsPanel.vue
+S01,分发,SCMOD 开关,条件出现,需要生成安装包,保持既有默认和共享 Switch,禁用不影响原生产物构建,src/pages/studio/components/distribution/ProjectDistributionSettings.vue
+S02,分发,模组版本,条件出现,准备发布更新,集中于发布处校验并复用当前值,更新不改变 mod ID,src-tauri/src/distribution.rs
+S03,分发,图标图库与双语说明,条件出现,准备社区展示,可选且按用途预览,保留图库顺序和双语说明,src/pages/studio/components/distribution/ModPresentationForm.vue
+S04,分发,本机试装目录覆盖,高级覆盖,某项目不跟随当前实例,明确为本机试装并可恢复跟随实例,不能成为接收者绝对安装路径,src-tauri/src/distribution.rs
+S05,分发,archive 目标与成员路径,自动推导,发布和安装,由产物归类为 game-data 或 save-family 或 none,归档内相对路径且安装时解析接收者实例,src-tauri/src/distribution/artifacts.rs
+S06,分发,旧文件转换元数据,条件出现,将既有 package 或 EGB 转 SCMOD,扫描文件后只要求缺失的发布信息,保留转换检查和存档家族语义,src/pages/studio/components/distribution/ScmodConvertPanel.vue
+X01,运行,捕获页和指标来源,自动推导,支持的资产或地图类型,按真实能力展示并说明数据来源,不把静态检查当游戏验证,src/pages/studio/project/detail.vue
+X02,UI工具,菜单组织与数量限制,常用选择,编辑游戏 UI,沿用预览与现有导出部署入口,不能误宣称已纳入项目 Actions,src/pages/studio/panels/ui.vue
+X03,专家工具,代码与流程图,高级覆盖,现有专家项目或需要精确编辑,保留原文件和流程入口,未成型的专用编辑器不能伪装可用,src/pages/studio/components/StandardModEditorPanel.vue

@@ -260,11 +260,12 @@ const rows = computed<PathRow[]>(() =>
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .path-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px;
+  gap: var(--space-md);
+  padding: var(--space-md);
 }
 .type-card {
   background: var(--surface-elevated);
@@ -273,18 +274,18 @@ const rows = computed<PathRow[]>(() =>
   display: flex;
   flex-direction: column;
   gap: 7px;
-  padding: 8px;
+  padding: var(--space-md);
 }
 .type-head {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 .type-grid {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .type-row {
   align-items: center;
@@ -295,8 +296,8 @@ const rows = computed<PathRow[]>(() =>
   cursor: pointer;
   display: flex;
   font: inherit;
-  gap: 8px;
-  padding: 7px 8px;
+  gap: var(--space-md);
+  padding: 7px var(--space-md);
   text-align: left;
 }
 .type-row:hover {
@@ -313,16 +314,16 @@ const rows = computed<PathRow[]>(() =>
   min-width: 0;
 }
 .type-name {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .type-hint {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .type-entry {
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .type-note {
   color: var(--muted-foreground);
@@ -340,11 +341,11 @@ const rows = computed<PathRow[]>(() =>
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
   justify-content: center;
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .path-btn.primary {
   flex: 1;
@@ -364,14 +365,14 @@ const rows = computed<PathRow[]>(() =>
 }
 .path-hint {
   color: var(--primary);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   margin: 0;
 }
 .path-note {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 4px 2px;
+  padding: var(--space-xs) var(--space-2xs);
 }
 .path-card {
   background: var(--surface-elevated);
@@ -379,7 +380,7 @@ const rows = computed<PathRow[]>(() =>
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-sm);
   padding: 7px;
 }
 .path-head {
@@ -393,7 +394,7 @@ const rows = computed<PathRow[]>(() =>
   color: var(--muted-foreground);
   cursor: pointer;
   display: inline-flex;
-  padding: 2px;
+  padding: var(--space-2xs);
 }
 .path-eye[aria-pressed="true"] {
   color: var(--primary);
@@ -404,25 +405,25 @@ const rows = computed<PathRow[]>(() =>
   color: var(--foreground);
   flex: 1;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   min-width: 0;
 }
 .path-count {
   background: var(--surface-hover);
   border-radius: 999px;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   padding: 0 7px;
 }
 .path-field {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   min-width: 0;
 }
 .path-field > span {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .path-input {
   background: var(--surface);
@@ -430,23 +431,23 @@ const rows = computed<PathRow[]>(() =>
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   min-height: 24px;
   min-width: 0;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
 }
 .path-field :deep(.f-select) {
   background: var(--surface);
-  font-size: 11px;
+  font-size: var(--text-caption);
   min-height: 24px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
 }
 .path-semantics {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
   flex-wrap: wrap;
-  font-size: 10px;
+  font-size: var(--text-micro);
   gap: 5px;
   margin: 0;
 }
@@ -457,18 +458,18 @@ const rows = computed<PathRow[]>(() =>
 .path-badge {
   background: var(--surface-hover);
   border-radius: 999px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
 }
 .path-issues {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   list-style: none;
   margin: 0;
   padding: 0;
 }
 .path-issue {
   color: var(--danger, #e5484d);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 </style>

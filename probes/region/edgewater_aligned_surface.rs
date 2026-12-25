@@ -1,4 +1,5 @@
 //! Extend the 4096 m EdgeWaterBay surface experiment with matching shader UVs and ED layers.
+mod city_surface_resources;
 use dbpf::{OverlayEntry, Package, ResourceId, write_uncompressed_overlay};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use sc_properties::{region_3d::assembled_ed, region_state::read_state};
@@ -202,6 +203,7 @@ fn main() -> Result<()> {
     let compressed = read(&base, BOOTSTRAP)?;
     let mut payload = Vec::new();
     GzDecoder::new(&compressed[..]).read_to_end(&mut payload)?;
+    let payload = sc_properties::region_zones::repair_expanded_state(&payload, 128)?;
     let restored = fill_eco(&payload, [&water, &forest, &soil])?;
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(&restored)?;
@@ -229,6 +231,7 @@ fn main() -> Result<()> {
             entries.push(OverlayEntry::new(id, modified));
         }
     }
+    entries.extend(city_surface_resources::candidate(&app, WIDTH as u32, 512)?);
     let package = write_uncompressed_overlay(&entries)?;
     OpenOptions::new()
         .write(true)
@@ -241,7 +244,8 @@ fn main() -> Result<()> {
         assert_eq!(read(&reread, entry.id)?, entry.data);
     }
     println!(
-        "16 resources verified; SHA-256 {:x}",
+        "{} resources verified; SHA-256 {:x}",
+        reread.entries().len(),
         Sha256::digest(package)
     );
     Ok(())

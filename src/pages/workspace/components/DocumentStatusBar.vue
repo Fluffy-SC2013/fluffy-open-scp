@@ -33,6 +33,7 @@ const props = defineProps<{
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .doc-status {
   align-items: center;
   background: var(--surface);
@@ -40,11 +41,11 @@ const props = defineProps<{
   color: var(--muted-foreground);
   display: flex;
   flex: none;
-  font-size: 11px;
-  gap: 10px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   justify-content: space-between;
   min-height: 28px;
-  padding: 0 12px;
+  padding: 0 var(--space-lg);
 }
 .status-path {
   min-width: 0;
@@ -56,7 +57,7 @@ const props = defineProps<{
   align-items: center;
   display: inline-flex;
   flex: none;
-  gap: 8px;
+  gap: var(--space-md);
   white-space: nowrap;
 }
 .status-dirty {
@@ -66,8 +67,8 @@ const props = defineProps<{
   border-radius: 999px;
   color: var(--primary);
   display: inline-flex;
-  font-weight: 650;
-  padding: 1px 8px;
+  font-weight: 600;
+  padding: 1px var(--space-md);
 }
 .status-sep {
   color: var(--subtle-foreground);

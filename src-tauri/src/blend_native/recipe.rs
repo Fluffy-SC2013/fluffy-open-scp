@@ -129,14 +129,20 @@ pub fn build(
 
     // Relief/specular remap on the shader map (ports `relief_field`).
     if matches!(input.kind, Kind::Window | Kind::Decor | Kind::Motif) {
-        // Height is an atlas-domain distance: the plug-in scales the UI depth by
-        // the tile's shorter side, so the same slider looks equal on every pack.
-        let strength = input.relief.max(0.0) as f32;
-        let scale = ((rect[0].abs() as f32) * 0.5).min(rect[1].abs() as f32);
-        let gain = strength * scale / 0.16;
-        for pixel in &mut shader.pixels {
-            pixel[0] = (FLAT_SHADER + (pixel[0] - FLAT_SHADER) * gain).clamp(0.0, 1.0);
-            pixel[1] = (pixel[1] / gain.max(1e-6)).clamp(0.0, 1.0);
+        if input.kind == Kind::Window {
+            let gain = super::native_projection::relief_gain(input.relief, rect, true) as f32;
+            for pixel in &mut shader.pixels {
+                *pixel = super::native_projection::relief_pixel(*pixel, gain);
+            }
+        } else {
+            // Preserve the verified non-window path byte for byte.
+            let strength = input.relief.max(0.0) as f32;
+            let scale = ((rect[0].abs() as f32) * 0.5).min(rect[1].abs() as f32);
+            let gain = strength * scale / 0.16;
+            for pixel in &mut shader.pixels {
+                pixel[0] = (FLAT_SHADER + (pixel[0] - FLAT_SHADER) * gain).clamp(0.0, 1.0);
+                pixel[1] = (pixel[1] / gain.max(1e-6)).clamp(0.0, 1.0);
+            }
         }
     }
     match input.kind {
@@ -257,7 +263,7 @@ pub fn build(
         let [rw, rh, rx, ry] = rect;
         top_rect = [rw * 0.5, rh, rx * 0.5, ry];
         base_rect = [rw.abs() * 0.5, rh.abs(), 0.5, 0.0];
-        if input.relief <= 0.0 && !input.shared_room {
+        if input.relief <= 0.0 && !input.shared_room && input.kind != Kind::Window {
             base_rect = top_rect;
             top_rect = [0.0, 0.0, 0.0, 0.0];
             pal_origin[0] = pal_offset;

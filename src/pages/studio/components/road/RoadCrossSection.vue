@@ -95,19 +95,20 @@ function dropComponent(event: DragEvent, component: RoadComponent) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .section {
   height: 100%;
   overflow: auto;
-  padding: 12px;
+  padding: var(--space-lg);
   background: var(--surface);
 }
 header {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-md);
   flex-wrap: wrap;
   margin-block-end: 14px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 header span,
 small,
@@ -116,7 +117,7 @@ p {
 }
 p {
   margin-block: 0 8px;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .parts {
   display: flex;
@@ -128,12 +129,12 @@ p {
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
   min-inline-size: 38px;
-  padding: 8px 5px;
+  padding: var(--space-md) 5px;
   border-block-start: 3px solid var(--border);
   background: var(--surface-elevated);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .part.traffic {
   border-color: var(--primary);
@@ -148,12 +149,12 @@ p {
   border-color: #a073c8;
 }
 b {
-  font-size: 16px;
+  font-size: var(--text-section);
 }
 .slots {
   display: grid;
   grid-template-columns: 1fr 2fr 1fr;
-  gap: 4px;
+  gap: var(--space-xs);
   margin-block-start: 6px;
 }
 .slots button {
@@ -162,7 +163,7 @@ b {
   background: var(--surface-elevated);
   color: var(--foreground);
   padding: 5px;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .slots button[aria-pressed="true"] {
   border: 1px solid var(--primary);

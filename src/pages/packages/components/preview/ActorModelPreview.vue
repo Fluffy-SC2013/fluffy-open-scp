@@ -201,10 +201,11 @@ async function loadModel() {
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .actor-model {
   display: grid;
-  gap: 10px;
-  padding-block: 8px;
+  gap: var(--space-md);
+  padding-block: var(--space-md);
   min-width: 0;
 }
 button {
@@ -212,7 +213,7 @@ button {
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 6px 10px;
+  padding: var(--space-sm) var(--space-md);
 }
 button {
   justify-self: start;
@@ -227,11 +228,11 @@ button:focus-visible {
 }
 p,
 .chain {
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.6;
 }
 .chain {
-  padding-inline-start: 20px;
+  padding-inline-start: var(--space-xl);
 }
 li {
   margin-block: 8px;
@@ -243,7 +244,7 @@ code {
 dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 12px;
+  gap: var(--space-xs) var(--space-lg);
 }
 dd {
   margin: 0;
@@ -252,13 +253,13 @@ dd {
 .model-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-sm);
   min-width: 0;
 }
 button {
   font: inherit;
-  font-size: 12px;
-  min-height: 30px;
+  font-size: var(--text-caption);
+  min-height: var(--control-height);
   max-width: 100%;
   overflow-wrap: anywhere;
   text-align: start;
@@ -278,16 +279,16 @@ dl {
 .reference-chain {
   min-width: 0;
   border-top: 1px solid var(--border);
-  padding-block-start: 10px;
+  padding-block-start: var(--space-md);
 }
 summary {
   cursor: pointer;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.6;
 }
 .chain {
-  padding-block-start: 6px;
+  padding-block-start: var(--space-sm);
 }
 dl {
   grid-template-columns: minmax(72px, 0.4fr) minmax(0, 1fr);

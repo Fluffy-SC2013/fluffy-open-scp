@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/sc-audio",
+    "crates/sc-map",
     "crates/openscp-extension",
     "crates/openscp-extension-host",
     "crates/scmod-install",

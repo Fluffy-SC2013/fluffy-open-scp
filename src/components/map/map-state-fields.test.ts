@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { stateResourcePixels, hasStateResource } from "./map-state-fields";
 import { ownsRoadPoint } from "./map-native-roads";
-import { createTerrainMaterial } from "./terrain-material";
+import { createTerrainMaterial, createTerrainNormals } from "./terrain-material";
 import * as THREE from "three";
 import type { Region3DData, StateSource } from "@/lib/region-map";
 
@@ -102,4 +102,17 @@ describe("static map registration", () => {
     expect(shader.uniforms.hasStaticResource.value).toBe(false);
     material.dispose();
   });
+});
+
+it("preserves normals across uneven tile edges regardless of load order", () => {
+  const data = { metersPerPixel: 16, heightDiv: 32 } as Region3DData;
+  const raw = Uint16Array.from({ length: 17 * 17 }, (_, i) => (i * i * 31) % 65536);
+  const full = createTerrainNormals(data, raw);
+  full.updateNormals(0, 0, 16, 16);
+  const tiled = createTerrainNormals(data, raw);
+  const edge = (i: number) => Math.floor(i * 17 / 3);
+  for (const x of [1, 0, 2]) for (const y of [1, 2, 0]) {
+    tiled.updateNormals(edge(x), edge(y), edge(x + 1) - 1, edge(y + 1) - 1);
+  }
+  expect(tiled.normals).toEqual(full.normals);
 });

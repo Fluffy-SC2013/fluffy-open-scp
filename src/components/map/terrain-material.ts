@@ -11,8 +11,38 @@ import {
 import { createEditedResourceTexture } from "./map-resource-texture";
 
 export type TerrainMaterial = THREE.MeshLambertMaterial & {
+  refreshNormals: (left: number, top: number, right: number, bottom: number) => void;
   setResource: (kind: string | null, opacity: number, edited?: Region3DData) => void;
 };
+
+export function createTerrainNormals(data: Region3DData, raw: Uint16Array) {
+  const size = Math.round(Math.sqrt(raw.length));
+  const spacing = data.metersPerPixel;
+  const normals = new Uint8Array(size * size * 4);
+  // Use the source height field, not the decimated mesh: cliff masks must not
+  // change when zooming or crossing a chunk/LOD boundary.
+  function updateNormals(left: number, top: number, right: number, bottom: number) {
+    for (let y = Math.max(0, top - 1); y <= Math.min(size - 1, bottom + 1); y++) {
+      const y0 = Math.max(0, y - 1);
+      const y1 = Math.min(size - 1, y + 1);
+      for (let x = Math.max(0, left - 1); x <= Math.min(size - 1, right + 1); x++) {
+        const x0 = Math.max(0, x - 1);
+        const x1 = Math.min(size - 1, x + 1);
+        const dx =
+          (raw[y * size + x1] - raw[y * size + x0]) / (data.heightDiv * spacing * Math.max(1, x1 - x0));
+        const dy =
+          (raw[y1 * size + x] - raw[y0 * size + x]) / (data.heightDiv * spacing * Math.max(1, y1 - y0));
+        const inv = 1 / Math.hypot(dx, 1, dy);
+        const k = (y * size + x) * 4;
+        normals[k] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+        normals[k + 1] = Math.round((inv * 0.5 + 0.5) * 255);
+        normals[k + 2] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
+        normals[k + 3] = 255;
+      }
+    }
+  }
+  return { size, normals, updateNormals };
+}
 
 /** Data fields stay in world space and at source resolution, independently of mesh LOD.
  * See docs/re/map-terrain-color-correction.md for the exporter/HLSL evidence.
@@ -25,32 +55,11 @@ export function createTerrainMaterial(
   detailPixels: Partial<
     Record<"dirt" | "grass" | "cliff" | "sand", ImageData>
   > = {},
+  prepared?: ReturnType<typeof createTerrainNormals>,
 ): TerrainMaterial {
-  const size = Math.round(Math.sqrt(raw.length));
+  const { size, normals, updateNormals } = prepared ?? createTerrainNormals(data, raw);
   const spacing = data.metersPerPixel;
-  const normals = new Uint8Array(size * size * 4);
-  // Use the source height field, not the decimated mesh: cliff masks must not
-  // change when zooming or crossing a chunk/LOD boundary.
-  for (let y = 0; y < size; y++) {
-    const y0 = Math.max(0, y - 1);
-    const y1 = Math.min(size - 1, y + 1);
-    for (let x = 0; x < size; x++) {
-      const x0 = Math.max(0, x - 1);
-      const x1 = Math.min(size - 1, x + 1);
-      const dx =
-        (raw[y * size + x1] - raw[y * size + x0]) /
-        (data.heightDiv * spacing * Math.max(1, x1 - x0));
-      const dy =
-        (raw[y1 * size + x] - raw[y0 * size + x]) /
-        (data.heightDiv * spacing * Math.max(1, y1 - y0));
-      const inv = 1 / Math.hypot(dx, 1, dy);
-      const k = (y * size + x) * 4;
-      normals[k] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
-      normals[k + 1] = Math.round((inv * 0.5 + 0.5) * 255);
-      normals[k + 2] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
-      normals[k + 3] = 255;
-    }
-  }
+  if (!prepared) updateNormals(0, 0, size - 1, size - 1);
   const field = (pixels: Uint8Array) => {
     const tex = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
     tex.colorSpace = THREE.NoColorSpace;
@@ -99,13 +108,72 @@ export function createTerrainMaterial(
     tex.needsUpdate = true;
     return tex;
   };
+  const biome = data.biome ?? (data.desert ? "desert" : "temperate");
+  const fallbackPalette =
+    biome === "desert"
+      ? {
+          dirt: "#9a714a",
+          grass: "#c69e66",
+          cliff: "#9f6440",
+          sand: "#b8905b",
+          forest: "#7a5e3d",
+          forestMix: 0.16,
+          gain: 1.45,
+        }
+      : biome === "tropical"
+        ? {
+            dirt: "#5c6d42",
+            grass: "#2e6d2c",
+            cliff: "#4b5e3d",
+            sand: "#dcc089",
+            forest: "#1f5222",
+            forestMix: 0.62,
+            gain: 1.28,
+          }
+        : biome === "coastal"
+          ? {
+              dirt: "#7a6955",
+              grass: "#3b6538",
+              cliff: "#606a58",
+              sand: "#b39d76",
+              forest: "#294930",
+              forestMix: 0.58,
+              gain: 1.32,
+            }
+          : biome === "delta"
+            ? {
+                dirt: "#6f5842",
+                grass: "#69773c",
+                cliff: "#8a8d8b",
+                sand: "#9f845c",
+                forest: "#5c6630",
+                forestMix: 0.55,
+                gain: 1.25,
+              }
+            : {
+                dirt: "#ac946d",
+                grass: "#58813f",
+                cliff: "#b7a07b",
+                sand: "#c5b588",
+                forest: "#395c38",
+                forestMix: 0.6,
+                gain: 1.0,
+              };
+  const pxGain = (
+    faces: Partial<Record<"dirt" | "grass" | "cliff" | "sand", ImageData>>,
+    gain: number,
+  ) => (faces.grass ? gain : 1.0);
   const textures = {
-    dirtMap: detail("dirt", "#ac946d"),
-    grassMap: detail("grass", "#58813f"),
-    cliffMap: detail("cliff", "#b7a07b"),
-    sandMap: detail("sand", "#c5b588"),
+    dirtMap: detail("dirt", fallbackPalette.dirt),
+    grassMap: detail("grass", fallbackPalette.grass),
+    cliffMap: detail("cliff", fallbackPalette.cliff),
+    sandMap: detail("sand", fallbackPalette.sand),
   };
   const mat = new THREE.MeshLambertMaterial() as TerrainMaterial;
+  mat.refreshNormals = (left, top, right, bottom) => {
+    updateNormals(left, top, right, bottom);
+    normal.needsUpdate = true;
+  };
   const overlay = {
     resourceChannel: { value: -1 },
     resourceOpacity: { value: 0.75 },
@@ -154,11 +222,13 @@ export function createTerrainMaterial(
       terrainExtent: { value: size * spacing },
       terrainTexel: { value: 0.5 / size },
       terrainWaterZ: { value: data.waterZ },
-      dryColor: { value: new THREE.Color("#ac946d") },
-      grassColor: { value: new THREE.Color("#58813f") },
-      cliffColor: { value: new THREE.Color("#b7a07b") },
-      sandColor: { value: new THREE.Color("#c5b588") },
-      forestColor: { value: new THREE.Color("#395c38") },
+      dryColor: { value: new THREE.Color(fallbackPalette.dirt) },
+      grassColor: { value: new THREE.Color(fallbackPalette.grass) },
+      cliffColor: { value: new THREE.Color(fallbackPalette.cliff) },
+      sandColor: { value: new THREE.Color(fallbackPalette.sand) },
+      forestColor: { value: new THREE.Color(fallbackPalette.forest) },
+      forestMix: { value: fallbackPalette.forestMix },
+      biomeGain: { value: pxGain(detailPixels, fallbackPalette.gain) },
     });
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -182,6 +252,8 @@ uniform float terrainExtent;
 uniform float terrainTexel;
 uniform float terrainWaterZ;
 uniform vec3 dryColor, grassColor, cliffColor, sandColor, forestColor;
+uniform float forestMix;
+uniform float biomeGain;
 uniform int resourceChannel;
 uniform sampler2D staticResource;
 uniform bool hasStaticResource;
@@ -233,7 +305,8 @@ vec3 surface = ground * weights.y + rockX * weights.x + rockZ * weights.z;
 // not a reconstruction of the game's individual tree impostors.
 float canopy = smoothstep(0.40, 0.72, terrainNoise(worldXZ / 23.0));
 float forest = eco.g * canopy * flatness * smoothstep(2.0, 8.0, aboveWater);
-surface = mix(surface, forestColor, forest * 0.6);
+surface *= biomeGain;
+surface = mix(surface, forestColor, forest * forestMix);
 float detail = terrainNoise(worldXZ / 8.0);
 surface *= 0.95 + detail * 0.10;
 diffuseColor.rgb = surface;
@@ -251,7 +324,7 @@ if (resourceChannel >= 0) {
 `,
       );
   };
-  mat.customProgramCacheKey = () => "region-game-diffuse-resource-v6-static";
+  mat.customProgramCacheKey = () => "region-game-diffuse-resource-v7-biome";
   mat.addEventListener("dispose", () => {
     eco.dispose();
     normal.dispose();

@@ -53,15 +53,15 @@ const modes = ["raise", "level", "lower"] as const;
   translate: -50% 0;
   inline-size: max-content;
   max-inline-size: calc(100% - 24px);
-  padding: 6px;
+  padding: var(--space-sm);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--foreground);
   box-shadow: 0 4px 14px rgb(0 0 0 / 30%);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
-.brush-row, label { display: flex; align-items: center; gap: 6px; }
+.brush-row, label { display: flex; align-items: center; gap: var(--space-sm); }
 .brush-row { flex-wrap: wrap; justify-content: center; }
 button {
   min-block-size: 28px;
@@ -77,5 +77,5 @@ input { inline-size: 66px; block-size: 28px; accent-color: var(--primary); }
 label span { min-inline-size: 5ch; font-variant-numeric: tabular-nums; }
 button:disabled { opacity: .5; }
 .brush-status { text-align: center; }
-.brush-status:not(:empty) { padding: 4px 2px 0; overflow-wrap: anywhere; }
+.brush-status:not(:empty) { padding: var(--space-xs) var(--space-2xs) 0; overflow-wrap: anywhere; }
 </style>

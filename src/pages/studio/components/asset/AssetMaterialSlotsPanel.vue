@@ -129,18 +129,19 @@ function fileName(path?: string) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .slot-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   height: 100%;
   min-height: 0;
   overflow: auto;
-  padding: 10px;
+  padding: var(--space-md);
 }
 .slot-hint {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.55;
   margin: 0;
 }
@@ -150,23 +151,23 @@ function fileName(path?: string) {
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   display: flex;
-  gap: 8px;
-  padding: 7px 8px;
+  gap: var(--space-md);
+  padding: 7px var(--space-md);
 }
 .slot-meta {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   min-width: 0;
 }
 .slot-meta strong {
   color: var(--foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .slot-meta small {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -184,10 +185,10 @@ function fileName(path?: string) {
   display: inline-flex;
   flex: none;
   font: inherit;
-  font-size: 10.5px;
-  gap: 4px;
+  font-size: var(--text-micro);
+  gap: var(--space-xs);
   min-height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   white-space: nowrap;
 }
 .slot-btn:hover:not(:disabled) {
@@ -204,7 +205,7 @@ function fileName(path?: string) {
 }
 .slot-state {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
   text-align: center;
 }

@@ -1,3 +1,4 @@
+import { edgeStyle } from "@/lib/lot-ground/relief";
 import { computed, ref, shallowRef, watch, type Ref } from "vue";
 import type { Rect, RasterDocument } from "@/lib/raster-editor/document";
 import { LOT_PAINT_CHANNELS } from "@/lib/raster-editor/lotPaint";
@@ -17,7 +18,7 @@ import {
   type LotSlots,
 } from "@/lib/lot-ground/ground";
 import { atlasCellDataUrl, atlasCellImageData, useLotAtlas } from "./lotAtlas";
-import { createLotPaintPreview } from "./paintPreview";
+import { createLotPaintPreview, type LotGeometryCache } from "./paintPreview";
 
 const DEFAULT_TILE_PERIOD: [number, number] = [8, 8];
 const ALL_USED = Array.from({ length: LOT_SLOT_COUNT }, () => true);
@@ -31,7 +32,7 @@ export interface LotGroundOptions {
   packages: EditorPackageScope;
   metersPerPixel: Ref<number>;
   changed: () => void;
-  applyEdit: (mutate: (pixels: Uint8ClampedArray) => Rect | null) => void;
+  applyEdit: (mutate: (pixels: Uint8ClampedArray) => Rect | null, slots: LotSlots) => void;
   confirm: (message: "remove") => boolean;
 }
 
@@ -44,9 +45,17 @@ export function useLotGround(options: LotGroundOptions) {
   const slots = computed<LotSlots>(() =>
     slotsFromLot(lot.value.colors, lot.value.slots ?? NONE_USED),
   );
+  const edgeRadius = computed(() => {
+    const style = lot.value;
+    const halo = style.colorHeights?.some(Boolean) || style.borderHeights?.some(Boolean) ? 1 : 0;
+    return halo + Math.min(8, Math.ceil(32 * Math.max(0, ...(style.borderWidths ?? [])
+      .map((width,i) => style.outlineSlots?.[i] ? width : 0))));
+  });
+  const coverageWidths = computed(() => (lot.value.borderWidths ?? []).join(","));
   const coverage = computed(() => {
     void options.version.value;
-    return doc.value ? slotCoverage(doc.value.pixels, lot.value.borderWidths) : [];
+    const widths = coverageWidths.value ? coverageWidths.value.split(",").map(Number) : [];
+    return doc.value ? slotCoverage(doc.value.pixels, widths) : [];
   });
 
   // 旧 schema / 读入的游戏 Lot 没有 slots：按遮罩实际覆盖推断已用材质。
@@ -79,11 +88,10 @@ export function useLotGround(options: LotGroundOptions) {
   );
   let patternRequest = 0;
   watch(
-    () =>
-      [
-        atlas.value,
-        slots.value.map((material) => material?.pattern ?? -1).join(","),
-      ] as const,
+    [
+      () => atlas.value,
+      () => slots.value.map((material) => material?.pattern ?? -1).join(","),
+    ],
     async ([png]) => {
       const request = ++patternRequest;
       if (!png) {
@@ -106,6 +114,7 @@ export function useLotGround(options: LotGroundOptions) {
     return [period[0] / mpp, period[1] / mpp];
   });
 
+  const geometry: LotGeometryCache = { revision: () => options.version.value };
   const paintPreview = computed(() => {
     if (!enabled.value) return null;
     return createLotPaintPreview(
@@ -114,13 +123,15 @@ export function useLotGround(options: LotGroundOptions) {
       lot.value.borderColors ?? [],
       tilePx.value,
       patternCells.value,
+      geometry,
+      { outlineSlots: lot.value.outlineSlots, colorHeights: lot.value.colorHeights, borderHeights: lot.value.borderHeights },
     );
   });
 
   const baseCell = ref<string | null>(null);
   let cellRequest = 0;
   watch(
-    () => [atlas.value, lot.value.baseTile ?? 8] as const,
+    [() => atlas.value, () => lot.value.baseTile ?? 8],
     async ([png, tile]) => {
       const request = ++cellRequest;
       const url = png ? await atlasCellDataUrl(png, tile) : null;
@@ -140,8 +151,15 @@ export function useLotGround(options: LotGroundOptions) {
   });
 
   function setSlots(next: LotSlots) {
+    let style = lot.value;
+    next.forEach((slot, i) => {
+      if (slot && !slots.value[i] && !style.outlineSlots?.[i] && !style.target &&
+          !style.borderWidths?.[i] && !style.colorHeights?.[i] && !style.borderHeights?.[i]) {
+        style = edgeStyle(style, i, true);
+      }
+    });
     lot.value = {
-      ...lot.value,
+      ...style,
       colors: lotColorsFromSlots(next, lot.value.colors),
       slots: usedSlots(next),
     };
@@ -157,18 +175,18 @@ export function useLotGround(options: LotGroundOptions) {
   function ensureActiveUsed() {
     if (slots.value[activeSlot.value]) return;
     const fallback = slotsFromLot(lot.value.colors, ALL_USED)[activeSlot.value];
-    setSlots(slots.value.map((material, slot) => (slot === activeSlot.value ? fallback : material)));
+    setSlots(slots.value.map((material, slot) => (slot === activeSlot.value && fallback ? { ...fallback, color: [128, 128, 128] } : material)));
   }
 
   function remove(slot: number) {
     const image = doc.value;
-    if (image) {
-      let painted = false;
-      for (let at = slot; at < image.pixels.length && !painted; at += 4) painted = image.pixels[at] > 0;
-      if (painted && !options.confirm("remove")) return;
-      if (painted) options.applyEdit((pixels) => clearSlotPixels(pixels, image.width, slot));
-    }
-    setSlots(slots.value.map((material, index) => (index === slot ? null : material)));
+    if (!image || lot.value.target || !slots.value[slot]) return;
+    const next = slots.value.map((material, index) => (index === slot ? null : material));
+    const painted = image.pixels.some((v, i) => i % 4 === slot && v > 0);
+    if (painted && !options.confirm("remove")) return;
+    // A palette-only edit needs a minimal history region, even when the slot was unused.
+    options.applyEdit((pixels) => painted ? clearSlotPixels(pixels, image.width, slot)
+      : { x: 0, y: 0, w: 1, h: 1 }, next);
   }
 
   /** 吸管 / 图层吸取得到的 LOT_PAINT_CHANNELS 下标 → 材质槽。 */
@@ -184,6 +202,8 @@ export function useLotGround(options: LotGroundOptions) {
 
   return {
     atlas,
+    tilePx,
+    edgeRadius,
     activeSlot,
     slots,
     brush,

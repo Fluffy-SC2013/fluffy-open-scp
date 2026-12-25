@@ -1,93 +1,28 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { shallowRef } from "vue";
 import { useRouter } from "vue-router";
-import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FTypography from "@/components/extensions/FTypography.vue";
-import { isTauri, tauriApi } from "@/api";
-import type { GameDirectoryDetection } from "@/api/tauri";
-
-/**
- * 首次安装引导（全屏独立页）：确认游戏安装目录。
- * 文档工作区与模组根自 2026-10-29 起由启动自动落盘（internal_dirs），
- * 引导只保留必须由用户指定的游戏目录。绿色免安装版首次启动自动路由到
- * 本页；完成写入 onboarding 标志。
- */
+import SimCityDataSetup from "@/components/game-setup/SimCityDataSetup.vue";
+import { directoryError, directoryErrorKey } from "@/lib/directoryError";
+import { tauriApi } from "@/api";
 const router = useRouter();
-const { t } = useI18n();
-
-const busy = ref(false);
-const error = ref("");
-const detection = ref<GameDirectoryDetection | null>(null);
-const gamePath = ref("");
-const gameOk = ref(false);
-
-onMounted(async () => {
-  if (!isTauri()) return;
-  try {
-    const settings = await tauriApi.settings.get();
-    gamePath.value = settings.gameDataPath ?? "";
-    gameOk.value = Boolean(settings.gameDataPath);
-    void loadCandidates();
-  } catch {
-    // 首次启动读取失败按未配置处理
-  }
-});
-
-function errorMessage(cause: unknown): string {
-  return cause && typeof cause === "object" && "message" in cause
-    ? String(cause.message)
-    : String(cause);
-}
-
-async function chooseGame() {
-  const path = await tauriApi.workspace.pickDirectory(
-    t("onboarding.pickTitle"),
-  );
-  if (!path) return;
-  busy.value = true;
-  error.value = "";
-  try {
-    await tauriApi.settings.setGameDirectory(path);
-    gamePath.value = path;
-    gameOk.value = true;
-  } catch (cause) {
-    error.value = errorMessage(cause);
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function useCandidate(path: string) {
-  busy.value = true;
-  error.value = "";
-  try {
-    await tauriApi.settings.setGameDirectory(path);
-    gamePath.value = path;
-    gameOk.value = true;
-  } catch (cause) {
-    error.value = errorMessage(cause);
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function loadCandidates() {
-  if (detection.value || !isTauri()) return;
-  try {
-    detection.value = await tauriApi.settings.detectGameDirectory();
-  } catch {
-    detection.value = null;
-  }
-}
-
+const busy = shallowRef(false);
+const directoryBusy = shallowRef(false);
+const ready = shallowRef(false);
+const error = shallowRef("");
 async function finish() {
+  if (busy.value || directoryBusy.value) return;
+  busy.value = true;
+  error.value = "";
   try {
     await tauriApi.studio.completeOnboarding();
+    await router.replace("/");
   } catch (cause) {
-    error.value = errorMessage(cause);
+    error.value = directoryErrorKey(cause);
+  } finally {
+    busy.value = false;
   }
-  await router.replace("/");
 }
 </script>
 
@@ -95,67 +30,18 @@ async function finish() {
   <section class="onboarding">
     <div class="wizard-card">
       <header class="wizard-head">
-        <p class="eyebrow">{{ $t("onboarding.eyebrow") }}</p>
-        <FTypography :header="1" spacing="none">{{
-          $t("onboarding.title")
-        }}</FTypography>
-        <p class="lead">{{ $t("onboarding.description") }}</p>
+        <FTypography :header="1" spacing="none">{{ $t('onboarding.title') }}</FTypography>
+        <p class="lead">{{ $t('onboarding.description') }}</p>
       </header>
-
       <article class="step-card">
-        <h2>{{ $t("onboarding.stepGameTitle") }}</h2>
-        <p class="step-desc">{{ $t("onboarding.stepGameDesc") }}</p>
-
-        <div class="path-row">
-          <code class="path" :class="{ ok: gameOk }">{{
-            gamePath || $t("onboarding.notConfigured")
-          }}</code>
-          <span v-if="gameOk" class="ok-flag"
-            ><FIcon name="CircleCheck" :size="14" aria-label="" />{{
-              $t("onboarding.configured")
-            }}</span
-          >
-          <button
-            class="pick"
-            type="button"
-            :disabled="busy"
-            @click="chooseGame"
-          >
-            <FIcon name="FolderOpen" :size="13" aria-label="" />
-            {{ $t("onboarding.pick") }}
-          </button>
-        </div>
-        <div v-if="detection?.candidates.length" class="candidates">
-          <p class="candidates-label">{{ $t("onboarding.gameCandidates") }}</p>
-          <button
-            v-for="candidate in detection.candidates"
-            :key="candidate.path"
-            class="candidate"
-            type="button"
-            :disabled="!candidate.isDirectory"
-            @click="useCandidate(candidate.path)"
-          >
-            <FIcon
-              :name="candidate.hasPackageMarker ? 'CircleCheck' : 'Folder'"
-              :size="14"
-              aria-label=""
-            />
-            <code>{{ candidate.path }}</code>
-            <small v-if="!candidate.isDirectory">{{
-              $t("onboarding.candidateInvalid")
-            }}</small>
-          </button>
-        </div>
-
-        <p class="skip-hint">{{ $t("onboarding.skipHint") }}</p>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <SimCityDataSetup @ready="ready = $event" @busy="directoryBusy = $event" />
+        <p class="skip-hint">{{ $t('onboarding.skipHint') }}</p>
       </article>
-
+      <p v-if="error" class="error" role="alert">{{ directoryError(error) }}</p>
       <footer class="wizard-foot">
-        <span class="spacer"></span>
-        <button class="primary" type="button" @click="finish">
+        <button class="primary" type="button" :disabled="busy || directoryBusy" @click="finish">
           <FIcon name="Check" :size="13" aria-label="" />
-          {{ $t("onboarding.finish") }}
+          {{ busy ? $t('common.loading') : $t(ready ? 'studioSetup.data.start' : 'studioSetup.data.skip') }}
         </button>
       </footer>
     </div>
@@ -163,19 +49,14 @@ async function finish() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .onboarding {
   align-items: center;
-  background:
-    radial-gradient(
-      800px 400px at 70% -10%,
-      color-mix(in srgb, var(--primary) 18%, transparent),
-      transparent
-    ),
-    var(--surface);
+  background: var(--background);
   display: flex;
   justify-content: center;
   min-height: 100vh;
-  padding: 24px;
+  padding: var(--space-2xl);
 }
 .wizard-card {
   background: var(--surface-elevated);
@@ -183,27 +64,27 @@ async function finish() {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
   display: grid;
-  gap: 20px;
+  gap: var(--space-xl);
   max-width: 620px;
-  padding: 32px;
+  padding: var(--space-2xl);
   width: 100%;
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 8px;
 }
 .lead {
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: var(--text-body);
   margin: 8px 0 0;
 }
 .step-rail {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .dot {
   background: var(--border);
@@ -223,7 +104,7 @@ async function finish() {
 }
 .step-count {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin-inline-start: auto;
 }
 .step-card {
@@ -231,33 +112,33 @@ async function finish() {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: grid;
-  gap: 10px;
-  padding: 20px;
+  gap: var(--space-md);
+  padding: var(--space-xl);
 }
 .step-card h2 {
-  font-size: 15px;
+  font-size: var(--text-section);
   margin: 0;
 }
 .step-desc {
   color: var(--muted-foreground);
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .path-row {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .path {
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   flex: 1;
-  font-size: 12px;
+  font-size: var(--text-caption);
   min-height: 32px;
   overflow: hidden;
-  padding: 6px 10px;
+  padding: var(--space-sm) var(--space-md);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -268,8 +149,8 @@ async function finish() {
   align-items: center;
   color: var(--success);
   display: inline-flex;
-  font-size: 11.5px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
 }
 .pick {
   align-items: center;
@@ -280,18 +161,18 @@ async function finish() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12.5px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 32px;
-  padding: 0 14px;
+  padding: 0 var(--space-lg);
 }
 .candidates {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .candidates-label {
   color: var(--subtle-foreground);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.08em;
   margin: 4px 0 0;
   text-transform: uppercase;
@@ -305,10 +186,10 @@ async function finish() {
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   min-height: 32px;
-  padding: 4px 10px;
+  padding: var(--space-xs) var(--space-md);
   text-align: start;
 }
 .candidate:hover:not(:disabled) {
@@ -329,19 +210,19 @@ async function finish() {
 }
 .skip-hint {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
   overflow-wrap: anywhere;
 }
 .wizard-foot {
   align-items: center;
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .spacer {
   flex: 1;
@@ -353,10 +234,10 @@ async function finish() {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12.5px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 32px;
-  padding: 0 16px;
+  padding: 0 var(--space-xl);
 }
 .ghost {
   background: transparent;

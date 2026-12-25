@@ -66,10 +66,10 @@ const tone = computed(() => `var(--${props.type})`)
   border-bottom: 1px solid color-mix(in srgb, var(--f-alert-tone) 35%, transparent);
   color: var(--foreground);
   display: flex;
-  font-size: 12px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   min-height: 34px;
-  padding: 6px 14px;
+  padding: var(--space-sm) var(--space-lg);
 }
 .f-alert-icon {
   color: var(--f-alert-tone);

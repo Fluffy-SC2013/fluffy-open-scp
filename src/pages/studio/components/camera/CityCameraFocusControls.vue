@@ -83,25 +83,26 @@ const modeOptions = computed(() =>
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .focus-controls {
   display: grid;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: var(--space-lg);
+  padding: var(--space-lg) var(--space-xl);
   border-top: 1px solid var(--border);
 }
 .focus-controls h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--text-section);
 }
 .focus-field {
   display: grid;
-  gap: 6px;
-  font-size: 13px;
+  gap: var(--space-sm);
+  font-size: var(--text-body);
 }
 .focus-field input {
   min-width: 0;
-  min-height: 34px;
-  padding: 4px 8px;
+  min-height: var(--control-height);
+  padding: var(--space-xs) var(--space-md);
   color: var(--foreground);
   background: var(--background);
   border: 1px solid var(--border);
@@ -113,12 +114,12 @@ const modeOptions = computed(() =>
 .manual-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .hint {
   margin: 0;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .focus-controls button {
   justify-self: start;

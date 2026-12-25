@@ -11,6 +11,7 @@ import { ecoChannel } from "@/components/map/map-fields";
 import { hasStateResource } from "@/components/map/map-state-fields";
 import { windArrowRotation } from "@/lib/region-map";
 import MapResourceOverview from "./MapResourceOverview.vue";
+import MapResourceGrid from "./MapResourceGrid.vue";
 import { layers, useMapResources, windDirectionId } from "./useMapResources";
 
 const MapPreviewPane = defineAsyncComponent(() => import("@/components/map/MapPreviewPane.vue"));
@@ -20,7 +21,8 @@ const { t, locale, n } = useI18n();
 const fieldId = useId();
 const packages = useEditorPackages("terrain");
 const { packagePath, saveDirectory, group, regions, data, schema, selected, busy, error, dirty, choosing,
-  activeCity, renderResources, abundance, list, chooseFile, chooseSave, openRegion, stamp, placeWind, undo, save } = useMapResources(props.project);
+  activeCity, renderResources, abundance, list, chooseFile, chooseSave, chooseEgb, openRegion, stamp, placeWind, undo, save } = useMapResources(props.project);
+const snapshotOnly = computed(() => !!schema.value?.source.egbFile);
 const radius = shallowRef(48);
 const value = shallowRef(32768);
 const windAngle = shallowRef(0);
@@ -123,13 +125,15 @@ defineExpose({ save: commit });
   <div class="workbench">
     <EditorPackagesBar :scope="packages" />
     <MapResourceOverview
-v-if="overview" :data="data" :group="schema?.source.group ?? ''" :abundance="abundance"
+v-if="overview" :data="data" :group="schema?.source.group ?? ''" :abundance="abundance" :snapshot-only="snapshotOnly"
       @back="emit('back')" @select="editCity" />
     <div v-else-if="!data || choosing" class="setup">
       <section class="source-panel">
         <Map :size="26" class="source-icon" aria-hidden="true" />
         <h2>{{ t("mapResources.source") }}</h2>
-        <p>{{ t(choosing ? "mapResources.replace" : saveDirectory ? "mapResources.saveHint" : "mapResources.sourceHint") }}</p>
+        <p>{{ t(choosing ? "mapResources.replace" : "mapResources.egbHint") }}</p>
+        <FButton :disabled="busy" @click="chooseEgb"><FolderOpen :size="16" aria-hidden="true" />{{ t("mapResources.chooseEgb") }}</FButton>
+        <details class="advanced-source"><summary>{{ t("mapResources.advancedSource") }}</summary>
         <div v-if="terrainPackages.length" class="field">
           <label :for="`${fieldId}-package`">{{ t("mapResources.loaded") }}</label>
           <FSelect
@@ -155,19 +159,30 @@ v-if="overview" :data="data" :group="schema?.source.group ?? ''" :abundance="abu
 :id="`${fieldId}-region`" v-model="group" :options="regionOptions"
             :placeholder="t('mapResources.selectRegion')" :disabled="busy" />
         </div>
+        </details>
         <p v-if="error" class="error" role="alert">{{ t(`mapResources.${error}`) }}</p>
         <div class="source-actions">
           <FButton v-if="choosing" variant="secondary" :disabled="busy" @click="choosing = false">{{ t("mapResources.cancel") }}</FButton>
-          <FButton :disabled="busy || !group" @click="openRegion">
+          <FButton v-if="packagePath" :disabled="busy || !group" @click="openRegion">
             {{ t(busy ? "common.loading" : "mapResources.openRegion") }}
           </FButton>
         </div>
       </section>
     </div>
     <div v-else class="editor">
-      <section class="map-column" :aria-label="t('mapResources.title')">
+      <section class="map-column" :class="{ snapshot: snapshotOnly }" :aria-label="t('mapResources.title')">
+        <template v-if="snapshotOnly && activeCity?.bounds">
+          <header class="snapshot-actions">
+            <strong>{{ title }}</strong>
+            <FButton variant="secondary" size="sm" :disabled="busy" @click="choosing = true">{{ t("mapResources.changeSource") }}</FButton>
+            <FButton size="sm" :disabled="busy || !dirty" @click="commit"><Save :size="13" aria-hidden="true" />{{ t("mapResources.save") }}</FButton>
+          </header>
+          <MapResourceGrid
+:maps="activeCity.maps" :bounds="activeCity.bounds" :layer="layerId"
+            :color="resource?.color ?? '#69adeb'" :editing="!busy && mode !== 'select'" :wind="isWind" :direction="currentWind" @stroke="apply" />
+        </template>
         <MapPreviewPane
-v-model:active-resource="activeResource" :data="data" :title="title" :selected-plot-uid="selected"
+v-else v-model:active-resource="activeResource" :data="data" :title="title" :selected-plot-uid="selected"
           :options="previewOptions" :resource-editor="resourceEditor" @select-plot="selectCity" @resource-stroke="apply">
           <template #actions>
             <div class="map-actions">
@@ -227,8 +242,10 @@ v-model:active-resource="activeResource" :data="data" :title="title" :selected-p
           <template v-if="activePlot">
             <dl class="metadata">
               <dt>{{ t("mapResources.environment") }}</dt><dd>{{ activeCity?.environment ?? t("mapResources.unavailable") }}</dd>
-              <dt>{{ t("mapResources.cityMetadata") }}</dt><dd>{{ activePlot.uid }}</dd>
-              <dt>{{ t("mapResources.coordinates") }}</dt><dd>{{ n(activePlot.x) }}, {{ n(activePlot.y) }}</dd>
+              <template v-if="!snapshotOnly">
+                <dt>{{ t("mapResources.cityMetadata") }}</dt><dd>{{ activePlot.uid }}</dd>
+                <dt>{{ t("mapResources.coordinates") }}</dt><dd>{{ n(activePlot.x) }}, {{ n(activePlot.y) }}</dd>
+              </template>
             </dl>
           </template>
           <span class="hint" role="status">{{ t(dirty ? "mapResources.unsaved" : "mapResources.saved") }}</span>
@@ -239,31 +256,37 @@ v-model:active-resource="activeResource" :data="data" :title="title" :selected-p
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .workbench { height: 100%; min-height: 0; background: var(--background); color: var(--foreground); }
-.setup { display: grid; place-items: center; padding: 24px; height: 100%; overflow: auto; }
-.source-panel { width: min(100%, 408px); display: grid; justify-items: start; gap: 13px; padding: 24px; border-radius: var(--radius-lg); background: var(--surface); border: 1px solid var(--border); }
+.snapshot-actions { display: flex; align-items: center; gap: var(--space-md); padding: var(--space-lg); border-bottom: 1px solid var(--border); }
+.snapshot-actions strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.advanced-source { width: 100%; display: grid; gap: var(--space-lg); }
+.advanced-source summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-caption); margin: 8px 0; }
+.setup { display: grid; place-items: center; padding: var(--space-2xl); height: 100%; overflow: auto; }
+.source-panel { width: min(100%, 408px); display: grid; justify-items: start; gap: 13px; padding: var(--space-2xl); border-radius: var(--radius-lg); background: var(--surface); border: 1px solid var(--border); }
 .source-icon { color: var(--primary); }
-.source-panel h2 { margin: 0; font-size: 20px; font-weight: 650; }
-.source-panel p { color: var(--muted-foreground); margin: 0; font-size: 13px; overflow-wrap: anywhere; }
-.source-actions { justify-self: end; display: flex; flex-wrap: wrap; gap: 8px; }
-.source-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.field { display: grid; gap: 6px; width: 100%; font-size: 12px; }
+.source-panel h2 { margin: 0; font-size: var(--text-title); font-weight: 600; }
+.source-panel p { color: var(--muted-foreground); margin: 0; font-size: var(--text-body); overflow-wrap: anywhere; }
+.source-actions { justify-self: end; display: flex; flex-wrap: wrap; gap: var(--space-md); }
+.source-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-md); }
+.field { display: grid; gap: var(--space-sm); width: 100%; font-size: var(--text-caption); }
 .editor { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(205px, 258px); }
 .map-column { position: relative; min-width: 0; min-height: 0; }
-.map-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.map-column.snapshot { display: flex; flex-direction: column; overflow: auto; }
+.map-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 .inspector { min-height: 0; overflow: auto; background: var(--surface); border-inline-start: 1px solid var(--border); }
-.inspector-section { padding: 16px; display: grid; gap: 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
-.inspector h3 { margin: 0; font-size: 13px; font-weight: 650; }
-.tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.inspector-section { padding: var(--space-xl); display: grid; gap: var(--space-lg); border-bottom: 1px solid var(--border); font-size: var(--text-caption); }
+.inspector h3 { margin: 0; font-size: var(--text-body); font-weight: 600; }
+.tools { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 .undo { justify-self: start; }
 .slider { display: grid; grid-template-columns: 1fr auto; gap: 5px; color: var(--muted-foreground); }
 .slider .f-slider { grid-column: 1 / -1; }
-.wind-angle { display: flex; align-items: center; gap: 6px; }
+.wind-angle { display: flex; align-items: center; gap: var(--space-sm); }
 .hint { margin: 0; color: var(--muted-foreground); }
 .metadata { display: grid; grid-template-columns: 1fr auto; gap: 7px; margin: 0; color: var(--muted-foreground); }
 .metadata dd { margin: 0; text-align: right; }
 .source-panel .error, .error { color: var(--danger); }
-.map-error { position: absolute; bottom: 56px; left: 12px; margin: 0; padding: 8px 12px; background: var(--surface); border: 1px solid var(--danger); border-radius: var(--radius-sm); }
+.map-error { position: absolute; bottom: 56px; left: 12px; margin: 0; padding: var(--space-md) var(--space-lg); background: var(--surface); border: 1px solid var(--danger); border-radius: var(--radius-sm); }
 @media (max-width: 760px) {
   .editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(240px, 2fr) minmax(130px, 1fr); overflow: auto; }
   .inspector { border-inline-start: 0; border-top: 1px solid var(--border); }

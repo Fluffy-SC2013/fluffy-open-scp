@@ -11,8 +11,8 @@ use sha2::{Digest, Sha256};
 
 use super::lotm::{LotmDocument, LotmMaterial, MeshMaterialRef};
 
-/// The author's Building40 palette supports at most 128 material rows.
-pub const MAX_MATERIAL_ROWS: usize = 128;
+/// The author's Building40 parameter table supports 256 rows; palettes above 128 share column pairs.
+pub const MAX_MATERIAL_ROWS: usize = 256;
 pub const CELL: u32 = 512;
 
 /// Layout of the author's single-mesh surface/palette/room tables.
@@ -163,11 +163,12 @@ pub fn plan_surfaces(document: &LotmDocument) -> Result<SurfacePlan, String> {
     };
     let surface_writer = tile_writers(&surface_of_row, surface_keys.len());
     let room_writer = tile_writers(&room_of_row, room_keys.len());
+    let palette_targets = super::author_palette::targets(document, &layout.source_by_row, &palette_source, &layout.write_order)?;
     for (row, params) in rows.iter_mut().enumerate() {
         let x = ((surface_of_row[row] as u32 % grid) * CELL) as f32;
         let y = ((surface_of_row[row] as u32 / grid) * CELL) as f32;
         for layer in 0..2 {
-            params[layer] = (row * 4 + layer * 2) as f32 / 512.0;
+            params[layer] = palette_targets[row][layer] as f32 / 512.0;
         }
         for line in [1usize, 2] {
             let offset = line * 4;
@@ -426,7 +427,7 @@ pub fn render_atlases(
         }
         for layer in 0..2usize {
             let source_column = plan.palette_source[row][layer];
-            let destination = (row * 4 + layer * 2) as u32;
+            let destination = (plan.rows[row][layer] * 512.0).round_ties_even() as u32;
             for column in 0..2u32 {
                 for y in 0..16u32 {
                     let pixel = *source.get_pixel((source_column + column) % 512, y);
@@ -740,15 +741,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_more_than_128_unique_rows() {
-        // prepare_asset 0.8.6: `require(count<=128,'Palette profile supports
-        // at most 128 source groups')`.
+    fn rejects_more_than_256_unique_rows() {
+        // Building40 has a one-byte row index; 257 distinct rows must fail.
         let document = LotmDocument {
             version: 9,
             meshes: vec![vec![]],
-            materials: (0..129).map(material).collect(),
+            materials: { let mut rows: Vec<_> = (0..=255).map(material).collect();
+                let mut extra = material(0); extra.pngs[4] = Some(vec![1]); rows.push(extra); rows },
             mesh_material: vec![MeshMaterialRef {
-                material: 128,
+                material: 256,
                 uv_kind: 0,
             }],
             diagnostics: String::new(),

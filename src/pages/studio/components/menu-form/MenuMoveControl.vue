@@ -24,11 +24,12 @@ const options = computed<SelectOption[]>(() => [
 </template>
 
 <style scoped>
-.move-control { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 10px; }
-.move-label { display: grid; gap: 4px; font-size: 11px; }
-.move-control :deep(.f-select), .move-control button { border: 1px solid var(--border); background: var(--surface); color: var(--foreground); border-radius: var(--radius-sm); font: inherit; font-size: 12px; min-height: 32px; padding: 0 9px; min-width: 0; }
-.move-control :deep(.f-select) { height: 32px; }
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+.move-control { display: grid; grid-template-columns: 1fr auto; gap: var(--space-md); margin-top: 10px; }
+.move-label { display: grid; gap: var(--space-xs); font-size: var(--text-caption); }
+.move-control :deep(.f-select), .move-control button { border: 1px solid var(--border); background: var(--surface); color: var(--foreground); border-radius: var(--radius-sm); font: inherit; font-size: var(--text-caption); min-height: var(--control-height); padding: 0 9px; min-width: 0; }
+.move-control :deep(.f-select) { height: var(--control-height); }
 .move-control button { align-self: end; }
 .move-control button:disabled { opacity: .45; }
-.move-control p { grid-column: 1 / -1; color: var(--muted-foreground); font-size: 11px; line-height: 1.45; }
+.move-control p { grid-column: 1 / -1; color: var(--muted-foreground); font-size: var(--text-caption); line-height: 1.45; }
 </style>

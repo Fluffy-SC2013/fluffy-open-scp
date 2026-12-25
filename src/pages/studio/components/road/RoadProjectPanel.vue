@@ -294,18 +294,19 @@ const report = computed(() => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .project-panel {
   height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 8px 12px;
+  padding: var(--space-md) var(--space-lg);
   border-bottom: 1px solid var(--border);
 }
 .body {
@@ -317,28 +318,28 @@ header {
 .content {
   overflow: auto;
   min-width: 0;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .content > * + * {
   margin-block-start: 10px;
 }
 .card {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 12px;
+  padding: var(--space-lg);
 }
 .metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
-  gap: 8px;
+  gap: var(--space-md);
 }
 label {
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 button,
 input,
@@ -347,7 +348,7 @@ textarea {
   color: var(--foreground);
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 5px 8px;
+  padding: 5px var(--space-md);
 }
 textarea {
   resize: vertical;
@@ -366,7 +367,7 @@ li {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: var(--space-xs) var(--space-md);
 }
 dd {
   margin: 0;

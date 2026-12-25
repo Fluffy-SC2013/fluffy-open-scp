@@ -134,70 +134,71 @@ const edges = STREET_FACING_OPTIONS.map((item) => ({
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .lot-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--space-lg);
+  padding: var(--space-lg);
 }
 .lot-size-grid {
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: 1fr 1fr;
 }
 .lot-field {
   color: var(--muted-foreground);
   display: flex;
   flex-direction: column;
-  font-size: 11px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
 }
 .lot-field input {
   background: var(--background);
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--foreground);
-  font-size: 12px;
-  padding: 6px 8px;
+  font-size: var(--text-caption);
+  padding: var(--space-sm) var(--space-md);
 }
 .lot-hint {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.45;
   margin: 0;
 }
 .facing-card {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: var(--space-md);
+  padding: var(--space-md);
 }
 .facing-head {
   align-items: baseline;
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .facing-head strong {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .facing-deg {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .facing-hint {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.45;
   margin: 0;
 }
 .facing-box {
   aspect-ratio: 1;
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
   grid-template-areas:
     ". top ."
     "left core right"
@@ -212,14 +213,14 @@ const edges = STREET_FACING_OPTIONS.map((item) => ({
   align-items: center;
   background: color-mix(in srgb, var(--muted) 55%, transparent);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--muted-foreground);
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-xs);
   justify-content: center;
-  padding: 6px;
+  padding: var(--space-sm);
 }
 .facing-edge.active {
   background: color-mix(in srgb, #f59e0b 22%, var(--background));
@@ -259,17 +260,17 @@ const edges = STREET_FACING_OPTIONS.map((item) => ({
   transform: rotate(180deg);
 }
 .facing-label {
-  font-size: 10px;
+  font-size: var(--text-micro);
   line-height: 1.2;
 }
 .facing-core {
   align-items: center;
   background: color-mix(in srgb, var(--muted) 35%, transparent);
   border: 1px dashed var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--muted-foreground);
   display: flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   grid-area: core;
   justify-content: center;
 }

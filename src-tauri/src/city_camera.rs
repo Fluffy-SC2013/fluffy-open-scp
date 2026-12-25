@@ -10,6 +10,7 @@ use crate::activity::{AppState, CommandError};
 
 mod focus;
 mod motion;
+pub mod project;
 
 const MAIN: u32 = 0x9E5A_6813;
 const ALTERNATE: u32 = 0xD9FE_A4B9;
@@ -49,7 +50,7 @@ struct CameraCurve {
     inherited: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CameraEdit {
     instance: u32,

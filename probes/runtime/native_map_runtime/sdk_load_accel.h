@@ -1,0 +1,180 @@
+#pragma once
+// Loading-phase acceleration hooks:
+//   1. cCityView::UpdateLots (0x681ac0): trigger full lot RW4 queuing on frame 1 of load.
+//   2. cSCUIManager::Update (0xa3ee00): throttle hidden HUD UI ticks during pure C++ asset
+//      drain (ui78 == 2 or 6 only; never during JS handshake odd phases or phase 4 reveal).
+//   3. cTextureManager::Update (0x4fb4a0): suspend texture TTL eviction during ui78 == 2 or 6.
+//   4. cTextureManager::SaveToDB (0x4f90b0): skip writing 3D volume textures (flags & 0x2000)
+//      that stock 0x500780 truncates to 1/16 slices in GraphicsCache.package.
+namespace loadAccel {
+
+namespace lots {
+static void (__thiscall *stock)(Byte*,float,float);
+static thread_local bool inProgress;
+static Byte* primedView;
+static Byte* primedUi;
+
+static bool matches(const Byte* base){
+    static const Byte pfx[]={0x83,0xec,0x4c,0x53,0x55,0x56,0x8b,0xf1};
+    static const Byte flagCheck[]={0x80,0xbe,0x3c,0x08,0x00,0x00,0x00};
+    return base[0x28c28d]==0xe8 &&
+           target(const_cast<Byte*>(base)+0x28c28d)==base+0x281ac0 &&
+           !memcmp(base+0x281ac0,pfx,sizeof(pfx)) &&
+           !memcmp(base+0x281e06,flagCheck,sizeof(flagCheck)) &&
+           base[0x281f46]==0xc2 && base[0x281f47]==0x08 && base[0x281f48]==0x00;
+}
+
+static void __fastcall update(Byte* self,void*,float a,float b){
+    if(inProgress || !self || !retail::frameThread)return stock(self,a,b);
+    Byte* uiState=retail::ui?retail::ui():nullptr;
+    unsigned phase=uiState?word(uiState+0x78):0;
+    if(!inSdkCity() || !phase || phase>7){
+        primedView=nullptr;
+        primedUi=nullptr;
+        return stock(self,a,b);
+    }
+    if(primedView!=self || primedUi!=uiState){
+        primedView=self;
+        primedUi=uiState;
+        const Byte saved=self[0x83c];
+        self[0x83c]=1;
+        inProgress=true;
+        struct Guard {
+            Byte* obj; Byte val;
+            ~Guard(){obj[0x83c]=val;inProgress=false;}
+        } guard{self,saved};
+        return stock(self,a,b);
+    }
+    stock(self,a,b);
+}
+}
+
+namespace uiThrottle {
+static void (__thiscall *stock)(Byte*,unsigned);
+static unsigned lastPhase;
+static unsigned ticksInPhase;
+static unsigned lastTickMs;
+static unsigned accumMs;
+static unsigned intervalOverride=UINT_MAX;
+
+static unsigned configuredIntervalMs(){
+    if(intervalOverride!=UINT_MAX)return intervalOverride;
+    static unsigned cached=UINT_MAX;
+    if(cached!=UINT_MAX)return cached;
+    char buf[16]={};
+    DWORD n=GetEnvironmentVariableA("OPENSCP_LOAD_UI_MS",buf,sizeof(buf));
+    if(n>0 && n<sizeof(buf)){
+        char* end=nullptr;
+        unsigned long v=strtoul(buf,&end,10);
+        if(end!=buf && *end=='\0'){
+            cached=v==0?0u:unsigned((std::min)(1000ul,(std::max)(16ul,v)));
+            return cached;
+        }
+    }
+    cached=250u;
+    return cached;
+}
+
+static bool matches(const Byte* base){
+    static const Byte pfx[]={0x81,0xec,0x80,0x00,0x00,0x00,0x53,0x55};
+    static const Byte delLoad[]={0x8b,0x7d,0x70};
+    static const Byte viewSub[]={0x2b,0x5d,0x30};
+    return word(base+0x965360)==0xa3ee00u &&
+           !memcmp(base+0x63ee00,pfx,sizeof(pfx)) &&
+           !memcmp(base+0x63ee1e,delLoad,sizeof(delLoad)) &&
+           !memcmp(base+0x63ee53,viewSub,sizeof(viewSub)) &&
+           base[0x63f3af]==0xc2 && base[0x63f3b0]==0x04 && base[0x63f3b1]==0x00;
+}
+
+static bool hasLiveMainTexture(const Byte* mgr){
+    const unsigned vb=word(mgr+0x30),ve=word(mgr+0x34);
+    if(!vb || ve<=vb || ((ve-vb)&3)!=0 || ve-vb>128)return false;
+    const Byte* mainView=reinterpret_cast<const Byte*>(word(reinterpret_cast<const Byte*>(vb)));
+    if(!mainView)return false;
+    return word(mainView+0x18)!=0 || word(mainView+0x14)!=0;
+}
+
+static void __fastcall update(Byte* self,void*,unsigned dtMs){
+    const unsigned interval=configuredIntervalMs();
+    if(!interval || !self || !inSdkCity()){
+        lastPhase=0;ticksInPhase=0;accumMs=0;
+        return stock(self,dtMs);
+    }
+    const unsigned phase=retail::loadPhase();
+    // Strictly throttle only pure C++ asset streaming (ui78 == 2 or 6).
+    // Never throttle gameplay (0), JS handshake odd phases (1/3/5/7), or HUD reveal (4).
+    if(phase!=2 && phase!=6){
+        lastPhase=phase;ticksInPhase=0;accumMs=0;
+        return stock(self,dtMs);
+    }
+    if(lastPhase!=phase){
+        lastPhase=phase;ticksInPhase=0;lastTickMs=0;accumMs=0;
+    }
+    const unsigned now=retail::loadTime();
+    const bool delegatesEmpty=word(self+0x70)==word(self+0x74);
+    if(ticksInPhase>=2 && delegatesEmpty && hasLiveMainTexture(self) &&
+       !retail::yieldToInput() && (now-lastTickMs)<interval){
+        if(dtMs<1000)accumMs=(std::min)(250u,accumMs+dtMs);
+        return;
+    }
+    unsigned effectiveDt=dtMs;
+    if(accumMs){
+        effectiveDt=(std::min)(250u,accumMs+(dtMs<1000?dtMs:0u));
+        accumMs=0;
+    }
+    lastTickMs=now;
+    ++ticksInPhase;
+    stock(self,effectiveDt);
+}
+}
+
+namespace texTtl {
+static void (__thiscall *stock)(Byte*);
+static unsigned* scanPerFrame;
+
+static bool matches(const Byte* base){
+    static const Byte pfx[]={0x55,0x8b,0xec,0x83,0xe4,0xf8};
+    static const Byte loadScan[]={0x8b,0x0d,0x14,0xa6,0xde,0x00};
+    return word(base+0x9058dc)==0x4fb4a0u &&
+           !memcmp(base+0x0fb4a0,pfx,sizeof(pfx)) &&
+           !memcmp(base+0x0fb579,loadScan,sizeof(loadScan)) &&
+           base[0x0fb74c]==0xc3;
+}
+
+static void __fastcall update(Byte* self,void*){
+    if(!scanPerFrame || !inSdkCity() || !retail::frameThread)return stock(self);
+    const unsigned phase=retail::loadPhase();
+    if(phase!=2 && phase!=6)return stock(self);
+    const unsigned saved=*scanPerFrame;
+    *scanPerFrame=0;
+    struct Restore {
+        unsigned* p; unsigned v;
+        ~Restore(){*p=v;}
+    } guard{scanPerFrame,saved};
+    stock(self);
+}
+}
+
+namespace aoCacheGuard {
+static bool (__thiscall *stock)(Byte*,Byte*,void*,unsigned);
+
+static bool matches(const Byte* base){
+    static const Byte pfx[]={0x8b,0x44,0x24,0x04,0x83,0xec,0x0c};
+    static const Byte checkFlags[]={0xf6,0x46,0x0c,0x08,0x75,0x09,0xb0,0x01,0x5e,0x83,0xc4,0x0c,0xc2,0x0c,0x00};
+    return word(base+0x90590c)==0x4f90b0u &&
+           !memcmp(base+0x0f90b0,pfx,sizeof(pfx)) &&
+           !memcmp(base+0x0f90c3,checkFlags,sizeof(checkFlags));
+}
+
+static bool __fastcall saveToDb(Byte* self,void*,Byte* texture,void* arg2,unsigned arg3){
+    if(texture){
+        const Byte* entry=texture-8;
+        // Skip 3D volume textures (flags & 0x2000): stock cRasterV2::WriteResource (0x500780)
+        // omits volume depth and writes only 1/16 slices, causing OOB reads on reload.
+        if((word(entry+0x0c)&0x2000u)!=0u)return true;
+    }
+    return stock(self,texture,arg2,arg3);
+}
+}
+
+}

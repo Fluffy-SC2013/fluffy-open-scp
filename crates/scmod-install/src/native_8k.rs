@@ -15,6 +15,7 @@ pub const R10_DLL_SHA256: &str = "ea090f31941a04239deb98ce36c38e0233de0082a0107a
 pub const R8_DLL_SHA256: &str = "2702b0ff88bbb8ea88f93a1404cf71a459ecbb6d1d4692686291c31c818fc0a8";
 pub const R7_DLL_SHA256: &str = "7a2ae9ba8bf00904e1f0827b915114887aba535afd55cf75be02ee067e3bdc9a";
 pub const DLL_SHA256: &str = "d86c17de31f0c8db54900eb7721e0e34b52ba7d42ec7e8817182515db6a390af";
+pub const BACKEND_DLL: &str = "SimCity/OpenSCP-d3d9-backend.dll";
 pub(crate) const SINGLE_MAP_SHA256: &str =
     "efbb0bd22e2fc1eec9a5d55648b078ba52fd398d40a2f9b43a84310eb763e8c0";
 pub(crate) const MEMBERS: [(&str, &str); 2] = [
@@ -152,6 +153,13 @@ impl RuntimeCatalog {
             .find(|(_, c, _)| c == contract)
             .map(|(_, _, h)| h.as_str())
             .ok_or_else(|| format!("Untrusted native 8K release: {contract}"))
+    }
+
+    pub(crate) fn chain_backend(&self, installed: &str, incoming: &str) -> bool {
+        self.preserve.is_none()
+            && self.replace.as_deref().is_none_or(|hash| hash == installed)
+            && self.releases.iter().all(|(_, _, hash)| hash != installed)
+            && self.releases.iter().any(|(rev, _, hash)| *rev >= 12 && hash == incoming)
     }
 
     pub(crate) fn keep_installed(&self, installed: &str, incoming: &str) -> Result<bool, String> {
@@ -297,19 +305,89 @@ pub(crate) fn validate_with(
     }
 }
 
-// Preserve a developer's optional local log destination when switching maps.
+/// Accept only genuine 32-bit x86 D3D9 provider DLLs (such as dgVoodoo2, DXVK,
+/// or ReShade) for automatic preservation to OpenSCP-d3d9-backend.dll.
+pub(crate) fn is_external_x86_d3d9_dll(bytes: &[u8]) -> bool {
+    if bytes.len() < 0x100 || !bytes.starts_with(b"MZ") {
+        return false;
+    }
+    let Some(pe_offset) = bytes
+        .get(0x3c..0x40)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    else {
+        return false;
+    };
+    if pe_offset < 0x40 || pe_offset > bytes.len().saturating_sub(24) {
+        return false;
+    }
+    if bytes.get(pe_offset..pe_offset + 4) != Some(b"PE\0\0") {
+        return false;
+    }
+    let machine = u16::from_le_bytes([bytes[pe_offset + 4], bytes[pe_offset + 5]]);
+    let characteristics = u16::from_le_bytes([bytes[pe_offset + 22], bytes[pe_offset + 23]]);
+    if machine != 0x014c || (characteristics & 0x2000) == 0 {
+        return false;
+    }
+    let marker_utf16: Vec<u8> = "OpenSCP-map-runtime.ini"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    if bytes.windows(marker_utf16.len()).any(|w| w == marker_utf16.as_slice()) {
+        return false;
+    }
+    bytes.windows(15).any(|w| w == b"Direct3DCreate9")
+}
+
+fn is_safe_backend_setting(value: &str) -> bool {
+    if value.is_empty() || value.len() >= 96 {
+        return false;
+    }
+    if value.eq_ignore_ascii_case("system") {
+        return true;
+    }
+    !value.contains(['\\', '/', ':', '\n', '\r', '\0'])
+        && !value.contains("..")
+        && !value.eq_ignore_ascii_case("d3d9.dll")
+}
+
+fn valid_runtime_prefix(prefix: &str) -> bool {
+    if prefix.is_empty() {
+        return true;
+    }
+    let Some(body) = prefix.strip_prefix("[runtime]\n").and_then(|s| s.strip_suffix('\n')) else {
+        return false;
+    };
+    if body.is_empty() {
+        return false;
+    }
+    let mut saw_log = false;
+    let mut saw_backend = false;
+    for line in body.split('\n') {
+        if let Some(log) = line.strip_prefix("log=") {
+            if saw_log || log.is_empty() || log.contains(['\n', '\r', '\0']) {
+                return false;
+            }
+            saw_log = true;
+        } else if let Some(backend) = line.strip_prefix("backend=") {
+            if saw_backend || !is_safe_backend_setting(backend) {
+                return false;
+            }
+            saw_backend = true;
+        } else {
+            return false;
+        }
+    }
+    saw_log || saw_backend
+}
+
+// Preserve a developer's optional local log or backend setting when switching maps.
 // Never overwrite unrelated INI content, including unknown sections.
 pub(crate) fn switch_config(old: &[u8], new: &[u8]) -> Result<Vec<u8>, String> {
     let conflict = "Existing OpenSCP-map-runtime.ini has unknown settings";
     let text = std::str::from_utf8(old).map_err(|_| conflict)?;
     let normalized = text.replace("\r\n", "\n");
     let (prefix, map) = normalized.split_once("[map]\n").ok_or(conflict)?;
-    if !prefix.is_empty()
-        && !prefix
-            .strip_prefix("[runtime]\nlog=")
-            .and_then(|s| s.strip_suffix('\n'))
-            .is_some_and(|s| !s.contains(['\n', '\r', '\0']))
-    {
+    if !valid_runtime_prefix(prefix) {
         return Err(conflict.into());
     }
     let mut lines = map.lines();
@@ -415,10 +493,24 @@ mod tests {
             switch_config(old.as_bytes(), new.as_bytes()).unwrap(),
             format!("{log}{new}").as_bytes()
         );
+        let both = "[runtime]\r\nlog=D:\\logs\\map.log\r\nbackend=OpenSCP-d3d9-backend.dll\r\n";
+        let old_both = format!("{both}{}", ini(0xd818b3a4));
+        assert_eq!(
+            switch_config(old_both.as_bytes(), new.as_bytes()).unwrap(),
+            format!("{both}{new}").as_bytes()
+        );
+        let sys = "[runtime]\r\nbackend=system\r\n";
+        assert_eq!(
+            switch_config(format!("{sys}{}", ini(0xd818b3a4)).as_bytes(), new.as_bytes()).unwrap(),
+            format!("{sys}{new}").as_bytes()
+        );
         for other in [
             "[mod]\ncustom=true",
             "[map]\nenvironment=0x12345678\nwidth=8192\nextra=true",
             "[runtime]\nlog=x\n[other]\n[map]\nenvironment=0x12345678\nwidth=8192",
+            "[runtime]\nbackend=../outside.dll\n[map]\nenvironment=0x12345678\nwidth=8192",
+            "[runtime]\nbackend=d3d9.dll\n[map]\nenvironment=0x12345678\nwidth=8192",
+            "[runtime]\nbackend=a.dll\nbackend=b.dll\n[map]\nenvironment=0x12345678\nwidth=8192",
         ] {
             assert!(switch_config(other.as_bytes(), new.as_bytes()).is_err());
         }
@@ -453,6 +545,8 @@ mod contract_tests {
             assert!(keep_existing_runtime("unknown", a).is_err());
             assert!(keep_existing_runtime(a, "unknown").is_err());
         }
+        assert!(!RuntimeCatalog::default().chain_backend("external", R11_DLL_SHA256));
+        assert!(RuntimeCatalog::default().chain_backend("external", R12_DLL_SHA256));
     }
 
     #[test]

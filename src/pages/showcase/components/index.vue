@@ -251,41 +251,42 @@ const markdownSource = [
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .page {
   display: grid;
-  gap: 18px;
+  gap: var(--space-xl);
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
   text-transform: uppercase;
 }
 h1 {
-  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-size: var(--text-title);
   letter-spacing: -0.045em;
   margin: 0;
 }
 header p:not(.eyebrow) {
   color: var(--muted-foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 10px 0 0;
 }
 .page h2 {
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 0 0 18px;
 }
 .demo-row {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .demo-grid {
   display: grid;
-  gap: 18px;
+  gap: var(--space-xl);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .loading-demo {
@@ -293,7 +294,7 @@ header p:not(.eyebrow) {
 }
 .empty-grid {
   display: grid;
-  gap: 20px;
+  gap: var(--space-xl);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .empty-grid .f-empty {
@@ -304,8 +305,8 @@ header p:not(.eyebrow) {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
-  font-size: 13px;
-  gap: 8px;
+  font-size: var(--text-body);
+  gap: var(--space-md);
 }
 .skeleton-demo {
   display: grid;
@@ -314,7 +315,7 @@ header p:not(.eyebrow) {
 }
 .results-grid {
   display: grid;
-  gap: 24px;
+  gap: var(--space-2xl);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .results-grid .f-result {
@@ -323,7 +324,7 @@ header p:not(.eyebrow) {
 }
 .upload-demo-list {
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -331,12 +332,12 @@ header p:not(.eyebrow) {
 .upload-demo-list li {
   background: var(--surface-hover);
   border-radius: var(--radius-sm);
-  padding: 10px;
+  padding: var(--space-md);
 }
 .upload-demo-empty {
   color: var(--muted-foreground);
-  font-size: 13px;
-  padding: 12px 0;
+  font-size: var(--text-body);
+  padding: var(--space-lg) 0;
 }
 @media (max-width: 720px) {
   .demo-grid,

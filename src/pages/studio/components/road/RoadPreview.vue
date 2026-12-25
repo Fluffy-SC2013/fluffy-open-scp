@@ -18,6 +18,8 @@ const props = defineProps<{
   project: string;
   gamePackage: string;
   recipe: RecipeId;
+  structure?: "bridge" | "ornate" | "tunnel";
+  scriptsPackage?: string;
   streetlights: Streetlights;
   composition?: RoadComposition;
   draft?: readonly RoadStrip[];
@@ -39,6 +41,9 @@ const nativeLoader = computed(() => {
     streetlights: props.streetlights,
     composition: props.composition,
     draftAssets: isDraft.value,
+    ...(props.structure
+      ? { structure: props.structure, scriptsPackage: props.scriptsPackage }
+      : {}),
   };
   let pending: Promise<[number, RoadAppearance]> | undefined;
   return () =>
@@ -55,7 +60,12 @@ const loadRecipe = computed(() => {
   const load = nativeLoader.value;
   const draft = props.draft;
   const recipe = props.recipe;
-  if (!draft || !pavedRecipes.includes(recipe as PavedRecipe)) return load;
+  if (
+    props.structure ||
+    !draft ||
+    !pavedRecipes.includes(recipe as PavedRecipe)
+  )
+    return load;
   return async (): Promise<[number, RoadAppearance]> => {
     const [instance, assets] = await load();
     return [
@@ -94,6 +104,7 @@ const loadRecipe = computed(() => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .road-preview {
   position: relative;
   height: 100%;
@@ -105,15 +116,15 @@ const loadRecipe = computed(() => {
   inset-block-start: 8px;
   inset-inline-end: 10px;
   display: flex;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 button {
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 4px 8px;
+  padding: var(--space-xs) var(--space-md);
   background: var(--surface);
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 button[aria-pressed="true"] {
   border-color: var(--primary);
@@ -125,6 +136,6 @@ button:focus-visible {
 .source-hint {
   margin: 12px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 </style>

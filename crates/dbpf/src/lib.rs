@@ -29,11 +29,11 @@ mod error;
 mod erz;
 mod header;
 mod index;
-mod memory;
 mod package;
 mod reader;
 mod refpack;
 mod writer;
+pub mod memory;
 
 pub use error::{Error, Result};
 pub use erz::{

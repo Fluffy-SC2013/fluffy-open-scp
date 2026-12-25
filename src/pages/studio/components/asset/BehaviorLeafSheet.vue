@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { OFFICE_FIELDS, officeBudget, validOffice, type OfficeTier } from "./officeBehavior";
+import type { BuildingInfoParams } from "./logicGraph";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -33,6 +35,7 @@ import {
 const props = defineProps<{
   node: LogicNode;
   params: LeafParams;
+  buildingInfo?: BuildingInfoParams | null;
   labelKey: string;
   trigger: HTMLElement | null;
 }>();
@@ -46,6 +49,15 @@ const draft = ref<LeafParams>(cloneLogicParams(props.params));
 const tourism = computed(() =>
   draft.value.type === "tourism" ? draft.value : null,
 );
+const office = computed(() => draft.value.type === "office" ? draft.value : null);
+const budget = computed(() => officeBudget(props.buildingInfo));
+function setOffice(field: OfficeTier, event: Event) {
+  const input = event.target as HTMLInputElement;
+  const allocation = { ...office.value?.allocation };
+  if (!input.value && !input.validity.badInput) delete allocation[field];
+  else allocation[field] = input.valueAsNumber;
+  patchDraft({ allocation });
+}
 const fusion = computed(() => draft.value.type === "fusion-power" ? draft.value : null);
 const description = computed(() => {
   if (tourism.value) return "tourismTemplate";
@@ -67,6 +79,7 @@ const description = computed(() => {
 });
 const invalidTemplateValue = computed(() => {
   const current = draft.value;
+  if (current.type === "office" && !validOffice(current, props.buildingInfo)) return "officeInvalid";
   if (current.type === "park") return [current.residentCapacity, current.childrenCapacity, current.visitBudget].some(
     value => value != null && (!Number.isInteger(value) || value < 1 || value > 100_000),
   ) ? "parkInvalid" : null;
@@ -181,7 +194,23 @@ function restoreFocus(event: Event): void {
                 t(`${keys}.${description}`)
               }}
             </DialogDescription>
-            <template v-if="tourism">
+            <div v-if="office" class="behavior-sheet-fields">
+              <label v-for="field in OFFICE_FIELDS" :key="field" class="behavior-sheet-field">
+                <span>{{ t("studio.assetWorkbench.labor." + field) }}</span>
+                <input
+                  type="number" min="0" step="1" :max="budget[field]"
+                  :placeholder="String(budget[field])"
+                  :value="office.allocation?.[field] ?? ''"
+                  :aria-invalid="!!invalidTemplateValue"
+                  @input="setOffice(field, $event)"
+                />
+                <small>{{ t(`${keys}.officeRemaining`, {
+                  total: budget[field],
+                  remaining: budget[field] - (office.allocation?.[field] ?? budget[field]),
+                }) }}</small>
+              </label>
+            </div>
+            <template v-else-if="tourism">
               <div class="behavior-sheet-fields">
                 <label
                   v-for="field in fields"
@@ -281,6 +310,7 @@ function restoreFocus(event: Event): void {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .behavior-sheet-overlay {
   position: fixed;
   inset: 0;
@@ -308,8 +338,8 @@ function restoreFocus(event: Event): void {
 .behavior-sheet-footer {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 14px 18px;
+  gap: var(--space-md);
+  padding: var(--space-lg) var(--space-xl);
 }
 .behavior-sheet-header {
   justify-content: space-between;
@@ -317,45 +347,45 @@ function restoreFocus(event: Event): void {
 }
 .behavior-sheet-title {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--text-section);
   font-weight: 600;
 }
 .behavior-sheet-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 18px;
+  padding: var(--space-xl);
 }
 .behavior-sheet-hint {
   margin: 0 0 14px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 .behavior-sheet-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .behavior-sheet-field {
   display: grid;
-  gap: 4px;
-  font-size: 12px;
+  gap: var(--space-xs);
+  font-size: var(--text-caption);
 }
 .behavior-sheet-field input,
 .behavior-sheet-footer button,
 .behavior-sheet-close {
-  min-height: 32px;
+  min-height: var(--control-height);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-elevated);
   color: inherit;
-  padding: 4px 9px;
+  padding: var(--space-xs) 9px;
 }
 .behavior-sheet-close {
   display: inline-grid;
   place-items: center;
-  padding: 4px;
+  padding: var(--space-xs);
   min-width: 32px;
 }
 .behavior-sheet-field input {
@@ -365,20 +395,20 @@ function restoreFocus(event: Event): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-lg);
   margin-block: 18px 8px;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .behavior-sheet-error {
   color: var(--destructive);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .behavior-sheet-lodging {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   margin-block: 20px 8px;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .behavior-sheet-footer {
   justify-content: flex-end;

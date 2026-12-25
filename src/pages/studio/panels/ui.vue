@@ -428,23 +428,24 @@ function removeDraft(): void {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .workbench-page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
   padding-bottom: 2rem;
 }
 .page-head-row {
   align-items: center;
   display: flex;
-  gap: 18px;
+  gap: var(--space-xl);
 }
 .back-link {
   align-items: center;
   color: var(--muted-foreground);
   display: inline-flex;
-  font-size: 12px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   text-decoration: none;
   width: fit-content;
 }
@@ -473,26 +474,26 @@ function removeDraft(): void {
 }
 .page-meta {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 3px 0 0;
 }
 .notice {
   background: var(--surface-hover);
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
 }
 .toolbar {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: var(--space-lg);
 }
 .toolbar-spacer {
   display: inline-flex;
-  gap: 8px;
+  gap: var(--space-md);
   margin-inline-start: auto;
 }
 .ghost-btn.primary {
@@ -520,8 +521,8 @@ function removeDraft(): void {
   border: 0;
   color: var(--muted-foreground);
   cursor: pointer;
-  font-size: 12px;
-  padding: 7px 12px;
+  font-size: var(--text-caption);
+  padding: 7px var(--space-lg);
 }
 .view-switch button.selected {
   background: var(--primary);
@@ -535,9 +536,9 @@ function removeDraft(): void {
   color: var(--muted-foreground);
   cursor: pointer;
   display: inline-flex;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   gap: 5px;
-  padding: 6px 10px;
+  padding: var(--space-sm) var(--space-md);
 }
 .ghost-btn:hover {
   border-color: var(--border-strong);
@@ -547,7 +548,7 @@ function removeDraft(): void {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 10px 12px;
+  padding: var(--space-md) var(--space-lg);
 }
 .workbench-loading {
   height: 660px;
@@ -556,7 +557,7 @@ function removeDraft(): void {
 .workspace {
   /* 固定高度：重建舞台与面板互不影响（面板内自行滚动） */
   display: grid;
-  gap: 14px;
+  gap: var(--space-lg);
   grid-template-columns: minmax(0, 1fr) 320px;
   height: 660px;
 }
@@ -571,9 +572,9 @@ function removeDraft(): void {
   color: var(--muted-foreground);
   cursor: pointer;
   display: inline-flex;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   gap: 5px;
-  padding: 4px 10px;
+  padding: var(--space-xs) var(--space-md);
 }
 .back-parent:hover {
   border-color: var(--primary);
@@ -582,50 +583,50 @@ function removeDraft(): void {
 .sheet-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-lg);
   height: 100%;
   overflow: hidden;
-  padding: 20px 20px 16px;
+  padding: var(--space-xl) var(--space-xl) var(--space-xl);
 }
 .sheet-scroll {
   display: flex;
   flex-direction: column;
   flex: 1;
-  gap: 12px;
+  gap: var(--space-lg);
   margin: 0 -20px;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 20px 12px;
+  padding: var(--space-xs) var(--space-xl) var(--space-lg);
 }
 .sheet-actions {
   border-top: 1px solid var(--border);
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: 1fr 1fr 1fr;
-  padding-top: 12px;
+  padding-top: var(--space-lg);
 }
 
 .sheet-head-row {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: space-between;
 }
 .sheet-id {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .sheet-id code {
   background: var(--surface-hover);
   border-radius: var(--radius-sm);
-  padding: 1px 6px;
+  padding: 1px var(--space-sm);
 }
 .field {
   display: flex;
   flex-direction: column;
-  font-size: 12px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
   min-width: 0;
 }
 .field > span {
@@ -638,8 +639,8 @@ function removeDraft(): void {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 13px;
-  height: 32px;
+  font-size: var(--text-body);
+  height: var(--control-height);
   min-width: 0;
   padding: 5px 9px;
   width: 100%;
@@ -652,15 +653,15 @@ function removeDraft(): void {
   align-items: center;
   display: flex;
   flex-direction: row;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .field-check span {
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .field-hint {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 4px 0 0;
 }
 .img-btn {
@@ -688,8 +689,8 @@ function removeDraft(): void {
   width: 100%;
 }
 .img-btn-hint {
-  font-size: 11px;
-  padding: 0 4px;
+  font-size: var(--text-caption);
+  padding: 0 var(--space-xs);
   text-align: center;
 }
 .sheet-preview {
@@ -697,8 +698,8 @@ function removeDraft(): void {
   background: var(--surface-hover);
   border-radius: var(--radius-md);
   display: flex;
-  gap: 10px;
-  padding: 10px;
+  gap: var(--space-md);
+  padding: var(--space-md);
 }
 .preview-thumb {
   align-items: center;
@@ -720,7 +721,7 @@ function removeDraft(): void {
   filter: grayscale(0.4) brightness(0.95);
 }
 .preview-label {
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
 }
 .act {
@@ -729,17 +730,17 @@ function removeDraft(): void {
   border-radius: var(--radius-sm);
   cursor: pointer;
   display: inline-flex;
-  font-size: 12px;
+  font-size: var(--text-caption);
   height: 34px;
   justify-content: center;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
   white-space: nowrap;
 }
 .act.primary {
   background: var(--primary);
   border-color: var(--primary);
   color: var(--primary-foreground);
-  font-weight: 700;
+  font-weight: 600;
 }
 .act.primary:hover {
   background: var(--primary-hover);
@@ -754,7 +755,7 @@ function removeDraft(): void {
 .field-check {
   align-items: center;
   flex-direction: row;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .field textarea {
   background: var(--surface);
@@ -762,7 +763,7 @@ function removeDraft(): void {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-body);
   padding: 7px 9px;
   resize: vertical;
 }
@@ -788,7 +789,7 @@ function removeDraft(): void {
   width: 100%;
 }
 .preview-label {
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
 }
 </style>

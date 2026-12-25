@@ -1,7 +1,7 @@
 //! Mod 项目管理服务：项目管理目录、项目 CRUD、分组与统计。
 //!
 //! 项目 = 项目管理根目录（studio_config.mod_root）下的一个子文件夹 +
-//! `mod_projects` 表记录。删除项目仅删除记录并保留磁盘文件夹；
+//! `mod_projects` 表记录。删除项目先清理磁盘文件夹，再删除记录；
 //! 改名同步磁盘文件夹（rel_path 跟随 name）。
 //!
 //! `setup_status` 聚合三处关键路径（文档工作区 / 游戏目录 / 项目管理目录）
@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::activity::{AppState, CommandError};
+#[path = "mod_project_metadata.rs"]
+mod metadata;
+pub(crate) fn sync_project_metadata_for_build(store: &Store, root: &Path) -> Result<(), CommandError> { metadata::sync_for_build(store, root).map_err(CommandError::from) }
 
 /// 项目名的禁用字符（Windows 文件夹名非法字符 + 路径分隔符）。
 const FORBIDDEN_NAME_CHARS: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
@@ -220,7 +223,12 @@ pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatusRespo
         let config = store.studio_config().map_err(ModProjectError::from)?;
         Ok(SetupStatusResponse {
             workspace: path_status(workspace),
-            game: path_status(game),
+            game: {
+                let mut status = path_status(game);
+                status.is_directory = status.is_directory && status.path.as_deref().is_some_and(|p|
+                    crate::game_paths::simcity_data(std::path::Path::new(p)).is_ok_and(|resolved| resolved == std::path::Path::new(p)));
+                status
+            },
             mod_root: path_status(config.mod_root),
             onboarding_completed: config.onboarding_completed,
         })
@@ -451,8 +459,20 @@ pub async fn mod_project_create(
         }
         fs::create_dir(&folder)?;
         let mod_type=request.mod_type.as_deref().unwrap_or("assets");
-        if !["map","code","assets","gameplay","road","vanilla_variant","map_resources"].contains(&mod_type){let _=fs::remove_dir(&folder);return Err(ModProjectError::InvalidName);}
+        if !["map","code","assets","gameplay","road","vanilla_variant","map_resources","camera","picture_filter","numeric_tuning"].contains(&mod_type){let _=fs::remove_dir(&folder);return Err(ModProjectError::InvalidName);}
         let mut metadata=serde_json::json!({"format":"openscp.mod","manifest_version":2,"origin":"openscp","name":name,"version":"0.1.0","description":request.description.as_deref().unwrap_or(""),"author":request.author.as_deref().unwrap_or(""),"mod_type":mod_type,"created_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,"engine":{"enabled":false,"version":1},"internal_dependencies":{},"outer_dependencies":[]});
+        if mod_type == "picture_filter" {
+            metadata["engine"]["enabled"] = serde_json::json!(true);
+            metadata["build"] = serde_json::json!({"kind":"picture_filter","schema":crate::picture_filter::SCHEMA_PATH});
+        }
+        if mod_type == "camera" {
+            metadata["engine"]["enabled"] = serde_json::json!(true);
+            metadata["build"] = serde_json::json!({"kind":"camera","schema":crate::city_camera::project::SCHEMA_PATH});
+        }
+        if mod_type == "numeric_tuning" {
+            metadata["engine"]["enabled"] = serde_json::json!(true);
+            metadata["build"] = serde_json::json!({"kind":"numeric_tuning","schema":crate::numeric_mod::SCHEMA_PATH});
+        }
         if mod_type == "map_resources" {
             metadata["engine"]["enabled"] = serde_json::json!(true);
             metadata["build"] = serde_json::json!({"kind":mod_type,"schema":crate::map_resources::SCHEMA_PATH});
@@ -514,7 +534,17 @@ pub async fn mod_project_create(
             // 建库失败回滚磁盘文件夹，避免留下无记录的孤儿目录
             Err(error) => {
                 let _ = fs::remove_file(folder.join("package.json"));
-                if mod_type == "road" {
+                if mod_type == "picture_filter" {
+                    for relative in ["schemas/picture_filter","schemas","assets/picture_filter","assets","build"] { let _=fs::remove_dir(folder.join(relative)); }
+                    let _=fs::remove_dir(&folder);
+                } else if mod_type == "camera" || mod_type == "numeric_tuning" {
+                    let source_dir = format!("assets/{mod_type}");
+                    let schema_dir = format!("schemas/{mod_type}");
+                    for relative in [schema_dir.as_str(),"schemas",source_dir.as_str(),"assets","build"] {
+                        let _ = fs::remove_dir(folder.join(relative));
+                    }
+                    let _ = fs::remove_dir(&folder);
+                } else if mod_type == "road" {
                     clean_new_road_project(&folder);
                 } else if mod_type == "vanilla_variant" {
                     clean_new_vanilla_variant_project(&folder);
@@ -555,33 +585,15 @@ pub async fn mod_project_update(
                 return Err(ModProjectError::GroupNotFound(group_id));
             }
         }
-        // 改名 → 磁盘文件夹同步改名（rel_path 跟随）
-        if name != project.name {
-            let mod_root = mod_root_or_error(&store)?;
-            let from = mod_root.join(&project.rel_path);
-            let to_rel = name.clone();
-            let to = mod_root.join(&to_rel);
-            if !from.exists() {
-                return Err(ModProjectError::NotFound);
-            }
-            if to.exists() {
-                return Err(ModProjectError::ProjectExists(name));
-            }
-            fs::rename(&from, &to)?;
-            if let Err(error) = store.mod_project_rename(request.id, &name, &to_rel) {
-                let _ = fs::rename(&to, &from);
-                return Err(ModProjectError::from(error));
-            }
-        }
-        store
-            .mod_project_set_group(request.id, request.group_id)
-            .map_err(ModProjectError::from)?;
-        store
-            .mod_project_set_description(request.id, request.description.as_deref())
-            .map_err(ModProjectError::from)?;
-        let updated = store
-            .mod_project_set_status(request.id, &request.status)
-            .map_err(ModProjectError::from)?;
+        let config = store.studio_config().map_err(ModProjectError::from)?;
+        let input = ModProjectInput {
+            name: name.clone(),
+            rel_path: if name != project.name { name } else { project.rel_path.clone() },
+            group_id: request.group_id,
+            description: request.description,
+            status: request.status,
+        };
+        let updated = metadata::save(&store, config.mod_root.as_deref().map(Path::new), &project, &input)?;
         let config = store.studio_config().map_err(ModProjectError::from)?;
         Ok(project_view(
             config.mod_root.as_deref().map(PathBuf::from).as_deref(),
@@ -600,13 +612,30 @@ pub async fn mod_project_delete(
 ) -> Result<(), CommandError> {
     let store = Arc::clone(&state.store);
     tauri::async_runtime::spawn_blocking(move || {
-        store
-            .mod_project_delete(request.id)
-            .map_err(ModProjectError::from)
+        delete_project_files(&store, request.id)
     })
     .await
     .map_err(|error| CommandError::internal(error.to_string()))?
     .map_err(CommandError::from)
+}
+
+fn delete_project_files(store: &Store, id: i64) -> Result<(), ModProjectError> {
+        let project = store.mod_project_get(id)?;
+        let root = mod_root_or_error(store)?.canonicalize()?;
+        let folder = crate::mod_flow::safe_path(&root, &project.rel_path)
+            .map_err(|_| ModProjectError::InvalidPath)?;
+        // Never delete the project root or a directory outside it, even for stale rows.
+        if folder == root || !folder.starts_with(&root) {
+            return Err(ModProjectError::InvalidPath);
+        }
+        if folder.exists() {
+            let resolved = folder.canonicalize()?;
+            if resolved == root || !resolved.starts_with(&root) {
+                return Err(ModProjectError::InvalidPath);
+            }
+            fs::remove_dir_all(&resolved)?;
+        }
+        store.mod_project_delete(id).map_err(ModProjectError::from)
 }
 
 // ── 命令：分组 ──
@@ -859,4 +888,30 @@ fn now_day_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64 / DAY_MS * DAY_MS)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod deletion_tests {
+    use super::*;
+    #[test]
+    fn deletion_removes_nested_files_and_allows_same_name_and_handles_missing_folder() {
+        let root=crate::test_scratch::scratch_base().join(format!("studio-delete-{}",std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mods=root.join("mods");fs::create_dir_all(mods.join("demo/assets")).unwrap();
+        fs::write(mods.join("demo/assets/model.bin"),b"model").unwrap();
+        let store=Store::open(root.join("store.db")).unwrap();
+        store.set_studio_config(Some(mods.to_str().unwrap()),true).unwrap();
+        let input=ModProjectInput{name:"demo".into(),rel_path:"demo".into(),group_id:None,description:None,status:"active".into()};
+        let project=store.mod_project_create(&input).unwrap();
+        delete_project_files(&store,project.id).unwrap();
+        assert!(!mods.join("demo").exists());assert!(store.mod_project_list().unwrap().is_empty());
+        fs::create_dir(mods.join("demo")).unwrap();
+        let project=store.mod_project_create(&input).unwrap();
+        fs::remove_dir(mods.join("demo")).unwrap();
+        delete_project_files(&store,project.id).unwrap();
+        let mut escaped=input;escaped.rel_path="../outside".into();
+        let project=store.mod_project_create(&escaped).unwrap();
+        assert!(delete_project_files(&store,project.id).is_err());
+        assert!(store.mod_project_get(project.id).is_ok());
+    }
 }

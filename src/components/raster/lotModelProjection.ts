@@ -4,6 +4,7 @@ import { rowMajor12ToTrs } from "@/render/resolve/transform";
 
 export interface LotModelProjection {
   payload: LotModelPayload;
+  streetFacingDegrees?: number;
   origin: readonly [number, number, number] | null;
   transform: readonly number[] | null;
   center: readonly [number, number] | null;

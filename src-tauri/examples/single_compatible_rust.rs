@@ -19,7 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("usage: single_compatible_rust <in.lotm> <out.lotm>")?;
     let source = lotm::parse(&fs::read(input)?)?;
     let plan = single_compatible::plan_surfaces(&source)?;
-    let atlases = single_compatible::render_atlases(&source, &plan)?;
+    let atlases = single_compatible::render_atlases(&source, &plan, false)?;
     let composed = single_compatible::compose_lotm(&source, &plan, &atlases);
     fs::write(&output, single_compatible::write_lotm(&composed))?;
     println!(

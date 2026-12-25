@@ -117,29 +117,30 @@ const hex = (id: number) =>
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .scene-preview {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   min-width: 0;
 }
 p {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .actor {
   border-top: 1px solid var(--border);
-  padding-block: 10px;
+  padding-block: var(--space-md);
 }
 summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px 16px;
-  font-size: 12px;
-  padding-block: 12px;
+  gap: var(--space-md) var(--space-xl);
+  font-size: var(--text-caption);
+  padding-block: var(--space-lg);
 }
 dd {
   margin: 0;
@@ -150,25 +151,25 @@ dd {
 }
 table {
   width: 100%;
-  font-size: 12px;
+  font-size: var(--text-caption);
   border-collapse: collapse;
 }
 th,
 td {
-  padding: 8px;
+  padding: var(--space-md);
   text-align: start;
   border: 1px solid var(--border);
 }
 caption {
   text-align: start;
-  padding-block: 8px;
+  padding-block: var(--space-md);
 }
 h4,
 p {
   margin: 0;
 }
 h4 {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 section,

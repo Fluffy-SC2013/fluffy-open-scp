@@ -165,13 +165,14 @@ function label(hour: number): string {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .shift-slider {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-xs);
   /* 留出柄宽的一半：0:00 / 24:00 的柄不会压在容器边缘外 */
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   width: 100%;
 }
 .shift-slider.disabled {
@@ -197,7 +198,7 @@ function label(hour: number): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--text-muted, rgba(255, 255, 255, 0.45));
   border-right: 1px dashed rgba(255, 255, 255, 0.1);
   border-radius: 4px;
@@ -238,8 +239,8 @@ function label(hour: number): string {
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;
-  font-size: 11px;
-  padding: 1px 6px;
+  font-size: var(--text-caption);
+  padding: 1px var(--space-sm);
   border-radius: 4px;
   background: rgba(20, 32, 48, 0.92);
   border: 1px solid rgba(120, 190, 255, 0.5);
@@ -252,7 +253,7 @@ function label(hour: number): string {
 .shift-ticks {
   position: relative;
   height: 13px;
-  font-size: 10px;
+  font-size: var(--text-micro);
   color: var(--text-muted, rgba(255, 255, 255, 0.4));
 }
 .shift-tick {

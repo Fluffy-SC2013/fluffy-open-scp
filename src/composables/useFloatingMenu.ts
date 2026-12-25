@@ -9,6 +9,27 @@ export function useFloatingMenu(
 ) {
   const panelStyle = shallowRef<CSSProperties>({ top: '0' })
 
+  // A wrapping form label forwards clicks anywhere in the row to its first
+  // button. Cancel that default action without swallowing sibling events.
+  watch(anchor, (el, _, cleanup) => {
+    const label = el?.closest('label')
+    if (!el || !label) return
+    function preventForwarding(event: MouseEvent) {
+      const control = label?.control
+      if (control instanceof HTMLButtonElement && el?.contains(control) && event.target !== control) {
+        event.preventDefault()
+      }
+    }
+    label.addEventListener('click', preventForwarding)
+    cleanup(() => label.removeEventListener('click', preventForwarding))
+  }, { flush: 'post' })
+
+  function toggleFromTrigger(event: MouseEvent) {
+    const target = event.target
+    if (!(target instanceof Element) || target === anchor.value || target.closest(':disabled')) return
+    open.value = !open.value
+  }
+
   async function position() {
     const el = anchor.value
     if (!el || !open.value) return
@@ -36,7 +57,7 @@ export function useFloatingMenu(
 
   function onPointerDown(event: Event) {
     const target = event.target as Node
-    if (anchor.value?.contains(target) || panel.value?.contains(target)) return
+    if ((target !== anchor.value && anchor.value?.contains(target)) || panel.value?.contains(target)) return
     open.value = false
   }
   function onKeydown(event: KeyboardEvent) {
@@ -76,5 +97,5 @@ export function useFloatingMenu(
     window.removeEventListener('resize', onViewportChange)
   })
 
-  return { panelStyle, close: () => { open.value = false }, position }
+  return { panelStyle, toggleFromTrigger, close: () => { open.value = false }, position }
 }

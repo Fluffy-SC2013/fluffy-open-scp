@@ -245,6 +245,7 @@ onMounted(loadTree);
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .asset-tree {
   display: flex;
   flex-direction: column;
@@ -257,12 +258,12 @@ onMounted(loadTree);
   border-bottom: 1px solid var(--border);
   display: flex;
   flex: none;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-md);
 }
 .tree-head strong {
   flex: 1;
-  font-size: 11px;
+  font-size: var(--text-caption);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground);
@@ -289,16 +290,16 @@ onMounted(loadTree);
 }
 .tree-error {
   color: var(--danger);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 10px;
+  padding: var(--space-md);
   overflow-wrap: anywhere;
 }
 .tree-empty {
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   margin: 0;
-  padding: 18px 10px;
+  padding: var(--space-xl) var(--space-md);
   text-align: center;
 }
 .tree-row {
@@ -310,11 +311,11 @@ onMounted(loadTree);
   cursor: pointer;
   display: flex;
   font: inherit;
-  gap: 6px;
+  gap: var(--space-sm);
   margin: 1px 6px;
   min-height: 26px;
-  padding-block: 2px;
-  padding-inline-end: 8px;
+  padding-block: var(--space-2xs);
+  padding-inline-end: var(--space-md);
   text-align: start;
   width: calc(100% - 12px);
 }
@@ -335,14 +336,14 @@ onMounted(loadTree);
 }
 .tree-name {
   flex: 1;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tree-size {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
 }
 </style>

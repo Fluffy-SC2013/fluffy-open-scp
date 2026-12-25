@@ -10,8 +10,6 @@ const available = [
   { profile: "decal-sign", label: "rasterEditor.sign.signs" },
   { profile: "decal-graffiti", label: "rasterEditor.sign.types.graffiti" },
 ] as const;
-const unavailable = ["neon", "interior", "rgba", "hologram", "ground"] as const;
-
 async function selectWithKeyboard(event: KeyboardEvent) {
   if (props.disabled || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
@@ -36,9 +34,6 @@ async function selectWithKeyboard(event: KeyboardEvent) {
       >
         {{ t(entry.label) }}
       </button>
-      <button v-for="type in unavailable" :key="type" class="sign-control" type="button" role="tab" aria-selected="false" disabled>
-        {{ t(`rasterEditor.sign.types.${type}`) }}
-      </button>
     </div>
   </div>
 </template>
@@ -47,7 +42,7 @@ async function selectWithKeyboard(event: KeyboardEvent) {
 .decal-type-field {
   display: grid;
   gap: var(--sign-row-gap);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .decal-tabs {
@@ -61,7 +56,7 @@ async function selectWithKeyboard(event: KeyboardEvent) {
 .decal-tabs button[aria-selected="true"] {
   border-color: var(--primary);
   background: var(--accent);
-  font-weight: 650;
+  font-weight: 600;
 }
 .decal-tabs button:disabled { color: var(--muted-foreground); opacity: 0.65; }
 </style>

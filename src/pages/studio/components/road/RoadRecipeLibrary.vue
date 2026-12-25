@@ -60,23 +60,24 @@ function drag(event: DragEvent, id: RecipeId) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .library {
   height: 100%;
   overflow: auto;
   min-inline-size: 0;
-  padding: 0 10px 10px;
+  padding: 0 var(--space-md) var(--space-md);
 }
 header {
   position: sticky;
   inset-block-start: 0;
-  padding-block: 10px;
+  padding-block: var(--space-md);
   background: var(--surface);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 button {
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   width: 100%;
   margin-block-end: 6px;
   padding: 9px;
@@ -95,18 +96,18 @@ button:focus-visible {
   outline-offset: 1px;
 }
 span {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 .lighting {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
+  gap: var(--space-xs);
   border: 0;
-  padding: 8px 0 0;
+  padding: var(--space-md) 0 0;
   margin-inline: 0;
   min-inline-size: 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .lighting button {
   margin: 0;

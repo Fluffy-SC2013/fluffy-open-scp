@@ -132,10 +132,7 @@
 - 改图像需要 `u16/u8 raster writer` + 正确的 environment 绑定（`cEcoMap::Create`
   先按当前 environment 覆盖 group 查，失败再回退，见 `map-consumers...:43`）。
 
-> 待复核：`map-editor-pdb-breakthrough-20261030.md:82` 说城市 eco map 图像类型是
-> `0x03E421F0`/`0x03E421EC`，但 `0x03E421F0` 已实测是 **F0 高度 tile**
-> （`region_write::F0_TYPE_ID`，341 张 256² u16）。两者不可能同为一种资源，
-> 实现前必须先用真实包确认城市资源场图像的真实 type id。
+> `0x03E421F0` 是通用 cImageData16 容器。区域高度瓦片使用 256²，离线生态图可使用 128²；解析时读取头部宽高和格式。
 
 ### 1c 选择区词条
 
@@ -285,7 +282,7 @@ FNV1”绑定（`region_map` 实证）。**没有一份资源是“生成器现�
 | 高度场 | `0x03E421F0` ×341（256² u16，8 m/px） |
 | 地面/生态场 | `0x03E421ED` ×341（128² u32，A8R8G8B8） |
 | 地块表 | `0x00B1B104 : F0E2E39C : 0x2B9C480C`（五数组：`0x0543BC96`/`0x16B7B1EF`/`0x9F2F9B65`/`0xC0B13E7E`/`0xF01D_E4B1`） |
-| 区域 desc | `0x00B1B104 : <region> : 0x2FFD7EED`（水位 `0x0E16BE1A`） |
+| 区域 desc | `0x00B1B104 : <region> : 0x51E7A18D`（水位 `0x0E16BE1A`） |
 | 模板 JSON | `0x0A98EAF0 : <template> : 0x4529F96F` |
 | 注册表 | `0x67771F5C`（`0x696447EA` launcher / `0x7CCC548C` 游戏 UI） |
 | 引导 EGB | EP1 `0x08068AED`（每城一份，gzip） |

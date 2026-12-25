@@ -19,6 +19,27 @@ import {
   type LogicNodeSpec,
 } from "./logicGraph";
 
+it("discards obsolete staffing thresholds without changing the saved input", () => {
+  const raw = {
+    nodes: [{ id: "info", kind: "building-info", position: [0, 0] },
+      { id: "office", kind: "behavior-leaf", position: [1, 0] }],
+    params: {
+      info: { workers: 155, minWorkers: 200 },
+      office: { type: "office", allocation: { w1: 120 }, minWorkers: 90 },
+    },
+  };
+  const graph = normalizeLogicGraph(raw);
+  expect(graph.params.info).toEqual({ workers: 155 });
+  expect(graph.params.office).toEqual({ type: "office", allocation: { w1: 120 } });
+  expect(raw.params.info.minWorkers).toBe(200);
+  const retail = addLogicNode(emptyLogicGraph(), leafSpec("commercial"), [0, 0]);
+  const id = retail.node.id;
+  const params = { type: "commercial", jobsW1: 34, jobsW2: 28, jobsW3: 8, retailMinWorkers: 6 };
+  const saved = normalizeLogicGraph({ ...retail.graph, params: { [id]: params } });
+  expect(saved.params[id]).toMatchObject({ jobsW1: 34, jobsW2: 28, jobsW3: 8 });
+  expect(saved.params[id]).not.toHaveProperty("retailMinWorkers");
+});
+
 it("flags duplicate behavior kinds restored from a document before building", () => {
   const first = addLogicNode(emptyLogicGraph(), leafSpec("park"), [0, 0]);
   const second = addLogicNode(first.graph, leafSpec("park"), [0, 0]);
@@ -34,6 +55,19 @@ const infoSpec = spec("building-info");
 const coreSpec = spec("behavior-core");
 const educationSpec = leafSpec("education");
 
+it("keeps office allocation on reopen and rechecks it after the building budget shrinks", () => {
+  const info = addLogicNode(emptyLogicGraph(), infoSpec, [0, 0]);
+  const office = addLogicNode(info.graph, leafSpec("office"), [0, 0]);
+  const totals = updateLogicParams(office.graph, info.node.id, { w1: 100, w2: 50, w3: 5 });
+  const allocation = { w1: 40, w2: 20, w3: 2 };
+  const saved = updateLogicParams(totals, office.node.id, { allocation });
+  const reopened = normalizeLogicGraph(JSON.parse(JSON.stringify(saved)));
+  expect(reopened.params[office.node.id]).toMatchObject({ allocation });
+  const invalid = { code: "officeInvalid", nodeId: office.node.id };
+  expect(logicIssues(reopened)).not.toContainEqual(invalid);
+  expect(logicIssues(updateLogicParams(reopened, info.node.id, { w2: 19 }))).toContainEqual(invalid);
+});
+
 describe("addLogicNode / ensureCoreNode", () => {
   it("creates stable ids and default params", () => {
     const first = addLogicNode(emptyLogicGraph(), infoSpec, [10, 20]);
@@ -43,7 +77,6 @@ describe("addLogicNode / ensureCoreNode", () => {
       w1: null,
       w2: null,
       w3: null,
-      minWorkers: null,
       schedule: [6, 6, 7, 7, 6, 6, 7, 6],
     });
     const second = addLogicNode(first.graph, infoSpec, [30, 40]);
@@ -190,7 +223,6 @@ describe("reactive proxies (DataCloneError regression)", () => {
       w1: null,
       w2: null,
       w3: null,
-      minWorkers: null,
       schedule: [6, 6, 7, 7, 6, 6, 7, 6],
     });
   });

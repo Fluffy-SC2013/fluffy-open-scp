@@ -77,15 +77,16 @@ function move(): void {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .grouping { margin: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.grouping-title { padding: 8px 10px; cursor: pointer; font-size: 13px; font-weight: 600; }
-.grouping-body { display: grid; gap: 8px; padding: 0 10px 10px; }
-.field { display: grid; gap: 4px; font-size: 11px; }
-.field input, .field :deep(.f-select), .action { width: 100%; min-height: 32px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--foreground); font: inherit; font-size: 12px; padding: 0 8px; }
-.field :deep(.f-select) { height: 32px; min-height: 32px; }
+.grouping-title { padding: var(--space-md) var(--space-md); cursor: pointer; font-size: var(--text-body); font-weight: 600; }
+.grouping-body { display: grid; gap: var(--space-md); padding: 0 var(--space-md) var(--space-md); }
+.field { display: grid; gap: var(--space-xs); font-size: var(--text-caption); }
+.field input, .field :deep(.f-select), .action { width: 100%; min-height: var(--control-height); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--foreground); font: inherit; font-size: var(--text-caption); padding: 0 var(--space-md); }
+.field :deep(.f-select) { height: var(--control-height); min-height: var(--control-height); }
 .members { max-height: 180px; overflow: auto; border: 1px solid var(--border); }
-.member { display: flex; align-items: center; gap: 6px; padding: 4px 5px; font-size: 11px; }
-.hint { font-size: 11px; line-height: 1.45; color: var(--muted-foreground); margin: 0; }
+.member { display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-xs) 5px; font-size: var(--text-caption); }
+.hint { font-size: var(--text-caption); line-height: 1.45; color: var(--muted-foreground); margin: 0; }
 .action { cursor: pointer; }
 .action:disabled { opacity: .45; cursor: default; }
 </style>

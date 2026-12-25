@@ -48,20 +48,21 @@ async function exportRuntime() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .runtime-notice {
   margin-block: 12px;
-  padding: 12px;
+  padding: var(--space-lg);
   border: 1px solid var(--border, #2b3c54);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 400;
   line-height: 1.65;
   color: var(--muted-foreground);
 }
 .runtime-notice strong {
   display: block;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   color: var(--foreground);
 }
@@ -69,7 +70,7 @@ async function exportRuntime() {
   display: block;
   margin-block: 6px 8px;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-weight: 400;
   line-height: 1.6;
   white-space: normal;

@@ -534,6 +534,31 @@ fn apply_runtime(plan: &Value) -> Result<Value> {
     )?;
     Ok(plan.clone())
 }
+fn ui_game_root<'a>(directory: &'a Path, name: &str) -> Result<(&'a Path, Option<String>)> {
+    crate::security::no_links(directory)?;
+    if name == crate::map_ui::PRIORITY
+        && directory
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|n| n.eq_ignore_ascii_case("Locale"))
+    {
+        let lang = directory
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 32
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
+            .ok_or(ERROR)?;
+        let simcity_data = directory.parent().and_then(|p| p.parent()).ok_or(ERROR)?;
+        Ok((simcity_data.parent().ok_or(ERROR)?, Some(lang.to_owned())))
+    } else {
+        Ok((directory.parent().ok_or(ERROR)?, None))
+    }
+}
+
 fn apply_ui(plans: &Value) -> Result<Value> {
     if plans.is_null() {
         return Ok(Value::Null);
@@ -550,7 +575,8 @@ fn apply_ui(plans: &Value) -> Result<Value> {
             return Err("mapEditor.runtimeUiInvalid".into());
         }
         let directory = path(plan, "directory")?;
-        ensure_installation_closed(directory.parent().ok_or(ERROR)?)?;
+        let (root, locale_tag) = ui_game_root(&directory, name)?;
+        ensure_installation_closed(root)?;
         let target = directory.join(name);
         check_file(&target)?;
         let previous = if target.is_file() {
@@ -569,16 +595,15 @@ fn apply_ui(plans: &Value) -> Result<Value> {
         if previous.as_deref() == Some(candidate.as_slice()) {
             continue;
         }
-        let root = directory.parent().ok_or(ERROR)?;
         let archive = root.join("archive");
         check_file(&archive)?;
         fs::create_dir_all(&archive).map_err(error)?;
         if let Some(previous) = previous {
-            let old = archive.join(format!(
-                "{}-{}.package",
-                Path::new(name).file_stem().ok_or(ERROR)?.to_string_lossy(),
-                &digest(&previous)[..8]
-            ));
+            let stem = Path::new(name).file_stem().ok_or(ERROR)?.to_string_lossy();
+            let old = archive.join(match &locale_tag {
+                Some(lang) => format!("{stem}-{lang}-{}.package", &digest(&previous)[..8]),
+                None => format!("{stem}-{}.package", &digest(&previous)[..8]),
+            });
             archive_bytes(&old, &previous)?;
             ledger(
                 root,

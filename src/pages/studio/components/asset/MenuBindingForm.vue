@@ -20,6 +20,7 @@ import { useMenuImages } from "./useMenuImages";
  * 数据模型见 menuBinding.ts；构建时由 workbench_logic.rs 投影成 semantics.menu。
  */
 const props = defineProps<{
+  annex?: boolean;
   menu: WorkbenchMenuBinding;
   disabled?: boolean;
   /** 紧凑模式（画布节点内嵌）；默认表单模式。 */
@@ -111,7 +112,8 @@ function issueLabel(code: string): string {
 <template>
   <div class="menu-form" :class="{ compact }">
 
-    <label class="mf-enable">
+    <p v-if="annex" class="mf-note">{{ t("studio.lod.planner.privateMenu") }}</p>
+    <label v-else class="mf-enable">
       <FCheckbox
         :model-value="menu.enabled"
         :disabled="disabled"
@@ -244,7 +246,7 @@ function issueLabel(code: string): string {
         </div>
       </div>
 
-      <section class="mf-entries">
+      <section v-if="!annex" class="mf-entries">
         <header>
           <span>{{ t("studio.assetWorkbench.menuEntriesTitle") }}</span>
           <button type="button" :disabled="disabled" @click="addEntry">
@@ -296,45 +298,46 @@ function issueLabel(code: string): string {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .menu-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-lg);
 }
 .menu-form.compact {
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .mf-switch {
   align-items: center;
   display: flex;
-  font-size: 12px;
+  font-size: var(--text-caption);
   gap: 7px;
 }
 .mf-enable {
   align-items: flex-start;
   cursor: pointer;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .mf-enable-text {
   display: flex;
   flex-direction: column;
-  font-size: 12px;
-  gap: 2px;
+  font-size: var(--text-caption);
+  gap: var(--space-2xs);
 }
 .mf-enable-text small {
   color: rgba(255, 255, 255, 0.45);
 }
 .mf-grid {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .mf-field {
   display: flex;
   flex-direction: column;
-  font-size: 11px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
   min-width: 0;
 }
 .mf-field > span {
@@ -346,10 +349,10 @@ function issueLabel(code: string): string {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
-  min-height: 30px;
+  font-size: var(--text-caption);
+  min-height: var(--control-height);
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .mf-file {
   display: flex;
@@ -366,25 +369,25 @@ function issueLabel(code: string): string {
   cursor: pointer;
   flex: none;
   font: inherit;
-  font-size: 11px;
-  padding: 0 8px;
+  font-size: var(--text-caption);
+  padding: 0 var(--space-md);
 }
 .mf-field input.invalid {
   border-color: var(--danger, #e5484d);
 }
 .mf-field :deep(.f-select) {
-  font-size: 12px;
-  min-height: 30px;
+  font-size: var(--text-caption);
+  min-height: var(--control-height);
 }
 .mf-entries {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .mf-entries > header {
   align-items: center;
   display: flex;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   justify-content: space-between;
 }
@@ -397,19 +400,19 @@ function issueLabel(code: string): string {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .mf-entry {
   align-items: flex-end;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: 140px minmax(0, 1fr) 30px;
-  padding: 8px;
+  padding: var(--space-md);
 }
 .mf-remove {
   background: none;
@@ -425,12 +428,12 @@ function issueLabel(code: string): string {
 }
 .mf-note {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .mf-issues {
   color: var(--danger, #e5484d);
-  font-size: 11px;
+  font-size: var(--text-caption);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -469,10 +472,10 @@ function issueLabel(code: string): string {
   object-fit: cover;
 }
 .mf-upload-empty {
-  font-size: 10px;
+  font-size: var(--text-micro);
   color: var(--text-muted, rgba(255, 255, 255, 0.4));
   text-align: center;
-  padding: 0 4px;
+  padding: 0 var(--space-xs);
 }
 .mf-upload.importing {
   opacity: 0.55;
@@ -486,7 +489,7 @@ function issueLabel(code: string): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1;
   border-radius: 0 6px 0 6px;
   background: rgba(220, 60, 60, 0.9);

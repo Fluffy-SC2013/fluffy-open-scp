@@ -1,0 +1,19 @@
+{
+  "date": "2026-12-05",
+  "scope": "app",
+  "framework": "Vue 3 / Composition API / TypeScript / Tauri 2",
+  "ui": "local F* components, Reka, Tailwind v4, Fluffy Design Pro wrappers",
+  "brand": "#0878FE; existing blue-gray light/dark tokens",
+  "fonts": "Inter/system sans; existing editor monospace",
+  "motion": "motion-v; shared press behavior and springs",
+  "vueFiles": 290,
+  "pageVueFiles": 188,
+  "sharedVueFiles": 98,
+  "rootDesignSystemExists": false,
+  "frozen": [
+    "src/pages/packages/components/property-editor",
+    "SQLite startup and permissions",
+    "verified asset build/render contracts"
+  ],
+  "confirmed": true
+}

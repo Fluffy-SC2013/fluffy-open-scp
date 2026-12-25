@@ -1,0 +1,16 @@
+[package]
+name = "sc-map"
+description = "Offline map editor documents, terrain, ecology, transport and artwork"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json = "1"
+image.workspace = true
+sc-properties = { path = "../sc-properties" }
+dbpf = { path = "../dbpf" }
+flate2 = "1"
+zlib-rs = "=0.6.9"
+sha2 = "0.10"

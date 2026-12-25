@@ -1,0 +1,217 @@
+{
+  "sha256": "03045b870a3b3c405af72e0cd21c07aed1dfa9f08c0b8dd12aece4bcbf1f056e",
+  "evidenceKind": "offline-pe-and-capstone",
+  "tables": {
+    "insertUp0": [
+      0,
+      1,
+      3,
+      7,
+      15,
+      31,
+      63,
+      127,
+      255,
+      255,
+      255,
+      255,
+      255,
+      255,
+      255,
+      255,
+      255
+    ],
+    "insertUp1": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      3,
+      7,
+      15,
+      31,
+      63,
+      127,
+      255
+    ],
+    "insertDown0": [
+      255,
+      254,
+      252,
+      248,
+      240,
+      224,
+      192,
+      128,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "insertDown1": [
+      255,
+      255,
+      255,
+      255,
+      255,
+      255,
+      255,
+      255,
+      255,
+      254,
+      252,
+      248,
+      240,
+      224,
+      192,
+      128,
+      0
+    ],
+    "queryUp": [
+      0,
+      1,
+      3,
+      7,
+      15,
+      31,
+      63,
+      127,
+      255
+    ],
+    "queryDown": [
+      255,
+      254,
+      252,
+      248,
+      240,
+      224,
+      192,
+      128,
+      0
+    ]
+  },
+  "evidence": [
+    {
+      "name": "insertUp0",
+      "va": "0xc649d0",
+      "entries": 17,
+      "sha256": "8a4cfefe409fb3a8770596de32fc7b42851f8fdb80dc2cd463a84ce4c82f4964",
+      "references": [
+        {
+          "va": "0x821930",
+          "bytes": "8b04cdd049c600",
+          "instruction": "mov eax, dword ptr [ecx*8 + 0xc649d0]"
+        },
+        {
+          "va": "0x821937",
+          "bytes": "8b14cdd449c600",
+          "instruction": "mov edx, dword ptr [ecx*8 + 0xc649d4]"
+        }
+      ]
+    },
+    {
+      "name": "insertUp1",
+      "va": "0xc64948",
+      "entries": 17,
+      "sha256": "fef34f7df87bb3a0d414e104b852510054557bc876de17de57c20ee693697acf",
+      "references": [
+        {
+          "va": "0x821953",
+          "bytes": "8b04cd4849c600",
+          "instruction": "mov eax, dword ptr [ecx*8 + 0xc64948]"
+        },
+        {
+          "va": "0x82195a",
+          "bytes": "8b14cd4c49c600",
+          "instruction": "mov edx, dword ptr [ecx*8 + 0xc6494c]"
+        }
+      ]
+    },
+    {
+      "name": "insertDown0",
+      "va": "0xc648c0",
+      "entries": 17,
+      "sha256": "5676ced6bf077052920cad4264ecef0e9eead6086a4e6d11a3bbae8d021af306",
+      "references": [
+        {
+          "va": "0x821b8d",
+          "bytes": "8b04cdc048c600",
+          "instruction": "mov eax, dword ptr [ecx*8 + 0xc648c0]"
+        },
+        {
+          "va": "0x821b94",
+          "bytes": "8b14cdc448c600",
+          "instruction": "mov edx, dword ptr [ecx*8 + 0xc648c4]"
+        }
+      ]
+    },
+    {
+      "name": "insertDown1",
+      "va": "0xc64838",
+      "entries": 17,
+      "sha256": "40755923007b3ff06b7635a4290b6966430897d3049edfa64ced92cac2773aa5",
+      "references": [
+        {
+          "va": "0x821bb0",
+          "bytes": "8b04cd3848c600",
+          "instruction": "mov eax, dword ptr [ecx*8 + 0xc64838]"
+        },
+        {
+          "va": "0x821bb7",
+          "bytes": "8b14cd3c48c600",
+          "instruction": "mov edx, dword ptr [ecx*8 + 0xc6483c]"
+        }
+      ]
+    },
+    {
+      "name": "queryUp",
+      "va": "0xc647f0",
+      "entries": 9,
+      "sha256": "59e652365d6771824394f584acc2aab7c6ae9de0f58e6c62014e927f14d13e27",
+      "references": [
+        {
+          "va": "0x820f72",
+          "bytes": "8b04cdf047c600",
+          "instruction": "mov eax, dword ptr [ecx*8 + 0xc647f0]"
+        },
+        {
+          "va": "0x820f79",
+          "bytes": "8b14cdf447c600",
+          "instruction": "mov edx, dword ptr [ecx*8 + 0xc647f4]"
+        }
+      ]
+    },
+    {
+      "name": "queryDown",
+      "va": "0xc647a0",
+      "entries": 9,
+      "sha256": "a3446c613150100849ee19d315c7111be47d342a7c613d09827dd7a4213a94e3",
+      "references": [
+        {
+          "va": "0x821071",
+          "bytes": "8b04cda047c600",
+          "instruction": "mov eax, dword ptr [ecx*8 + 0xc647a0]"
+        },
+        {
+          "va": "0x821078",
+          "bytes": "8b14cda447c600",
+          "instruction": "mov edx, dword ptr [ecx*8 + 0xc647a4]"
+        }
+      ]
+    }
+  ],
+  "nativeExecutionCompared": false,
+  "retailAddressesVerified": false,
+  "sourceArtifact": "SimCity.unwrapped.exe development beta; x86 ImageBase 0x400000"
+}

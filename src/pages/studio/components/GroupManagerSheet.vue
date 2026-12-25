@@ -161,10 +161,11 @@ async function submitRemove(id: number) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .group-manager {
   display: grid;
-  gap: 14px;
-  padding: 18px 16px;
+  gap: var(--space-lg);
+  padding: var(--space-xl) var(--space-xl);
 }
 .head {
   align-items: center;
@@ -172,7 +173,7 @@ async function submitRemove(id: number) {
   justify-content: space-between;
 }
 .head strong {
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .close {
   background: transparent;
@@ -188,7 +189,7 @@ async function submitRemove(id: number) {
 }
 .create-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .create-row input {
   background: var(--surface-elevated);
@@ -197,9 +198,9 @@ async function submitRemove(id: number) {
   color: var(--foreground);
   flex: 1;
   font: inherit;
-  font-size: 12.5px;
-  min-height: 30px;
-  padding: 4px 10px;
+  font-size: var(--text-caption);
+  min-height: var(--control-height);
+  padding: var(--space-xs) var(--space-md);
 }
 .primary {
   align-items: center;
@@ -210,10 +211,10 @@ async function submitRemove(id: number) {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12.5px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 30px;
-  padding: 0 12px;
+  padding: 0 var(--space-lg);
 }
 .primary:disabled {
   cursor: not-allowed;
@@ -221,7 +222,7 @@ async function submitRemove(id: number) {
 }
 .error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -236,13 +237,13 @@ async function submitRemove(id: number) {
   align-items: center;
   border-top: 1px solid var(--border);
   display: grid;
-  gap: 8px;
+  gap: var(--space-md);
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   min-height: 38px;
-  padding: 4px 0;
+  padding: var(--space-xs) 0;
 }
 .group-name {
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -252,9 +253,9 @@ async function submitRemove(id: number) {
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
-  padding: 1px 8px;
+  padding: 1px var(--space-md);
 }
 .icon-button {
   background: transparent;
@@ -277,7 +278,7 @@ async function submitRemove(id: number) {
 }
 .rename-row {
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   grid-column: 1 / -1;
 }
 .rename-row input {
@@ -287,20 +288,20 @@ async function submitRemove(id: number) {
   color: var(--foreground);
   flex: 1;
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   min-height: 28px;
-  padding: 2px 8px;
+  padding: var(--space-2xs) var(--space-md);
 }
 .empty {
   color: var(--subtle-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   list-style: none;
-  padding: 18px 0;
+  padding: var(--space-xl) 0;
   text-align: center;
 }
 .hint {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 </style>

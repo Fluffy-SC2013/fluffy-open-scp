@@ -32,6 +32,7 @@ const segments = computed(() => {
   >
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 mark {
   background: var(--accent);
   color: var(--foreground);

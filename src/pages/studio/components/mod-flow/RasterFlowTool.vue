@@ -160,19 +160,20 @@ function close(value: boolean) {
   </div>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .raster-flow-tool {
   display: grid;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--space-md);
+  padding: var(--space-lg);
 }
 p {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--flow-text-dim, #9b9b9b);
   margin: 0;
   overflow-wrap: anywhere;
 }
 button {
-  padding: 8px;
+  padding: var(--space-md);
   border: 1px solid var(--flow-field-border, #3a3a3a);
   background: var(--flow-field, #1a1a1a);
   color: var(--flow-text, #e6e6e6);

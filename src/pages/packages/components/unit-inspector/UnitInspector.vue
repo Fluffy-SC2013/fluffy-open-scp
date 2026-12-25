@@ -9,6 +9,7 @@ import PropertyEditorMetadataPanel from "@/pages/packages/components/property-ed
 import PropertyEditorRenderTelemetry from "@/pages/packages/components/property-editor/PropertyEditorRenderTelemetry.vue";
 import { unitId } from "@/pages/packages/components/property-editor/unitGizmos";
 import SpawnerUnitPanel from "./SpawnerUnitPanel.vue";
+import DecalScalePanel from "./DecalScalePanel.vue";
 
 /**
  * 检查器外壳（平行实现，不复用冻结的 PropertyEditorInspector 实例）。
@@ -106,6 +107,13 @@ const TABS: { id: TabId; icon: string; label: string }[] = [
         :live="unitLive"
         @update-transform="(id, matrix) => emit('update-transform', id, matrix)"
       />
+      <DecalScalePanel
+        v-else-if="activeTab === 'metadata' && unit?.kind === 'decal'"
+        :key="unitId(unit)"
+        :unit="unit"
+        :edit-enabled="editEnabled"
+        @update-fields="(id, patch) => emit('update-fields', id, patch)"
+      />
       <PropertyEditorMetadataPanel
         v-else-if="activeTab === 'metadata'"
         :unit="unit"
@@ -119,6 +127,7 @@ const TABS: { id: TabId; icon: string; label: string }[] = [
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .inspector {
   border-left: 1px solid var(--border);
   display: flex;
@@ -131,8 +140,8 @@ const TABS: { id: TabId; icon: string; label: string }[] = [
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  gap: 2px;
-  padding: 0 8px;
+  gap: var(--space-2xs);
+  padding: 0 var(--space-md);
 }
 .inspector-tab {
   align-items: center;
@@ -143,9 +152,9 @@ const TABS: { id: TabId; icon: string; label: string }[] = [
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
-  padding: 8px 10px 7px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-md) 7px;
   white-space: nowrap;
 }
 .inspector-tab:hover {

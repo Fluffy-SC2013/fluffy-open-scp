@@ -46,3 +46,24 @@ it("projects an unflipped raw paint mask with the Property Editor material and e
     dispose();
   }
 });
+
+it.each(["steady", "marquee"] as const)("uses both native sign passes for %s", async effect => {
+  const doc = new RasterDocument(2, 2, new Uint8ClampedArray(16).fill(255));
+  const projection = await createGraffitiProjection(THREE, doc, ["#ffffff","#ffffff","#ffffff","#ffffff"],
+    1, 1, () => false, { effect, speed: 0.5, axis: "vertical" }, false);
+  expect(projection).not.toBeNull();
+  const shaders: THREE.ShaderMaterial[] = [];
+  try {
+    projection!.scene.traverse(o => {
+      if (o instanceof THREE.Mesh && o.material instanceof THREE.ShaderMaterial) shaders.push(o.material);
+    });
+    expect(shaders).toHaveLength(2);
+    projection!.setClock(1.25);
+    for (const { uniforms } of shaders) {
+      expect(uniforms.uTime.value).toBe(1.25);
+      expect(uniforms.uDecalMaterialInfo.value.y).toBe(effect === "steady" ? 0 : 0.5);
+      expect(uniforms.uDecalMaterialInfo.value.w).toBe(0);
+      expect(uniforms.uAnimEnabled.value).toBe(effect === "steady" ? 0 : 1);
+    }
+  } finally { projection?.dispose(); }
+});

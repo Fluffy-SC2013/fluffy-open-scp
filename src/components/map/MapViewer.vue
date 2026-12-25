@@ -357,7 +357,7 @@ defineExpose({ fit });
   justify-content: center;
   gap: 0.6rem;
   color: var(--subtle-foreground);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
 }
 .ruler {
   position: absolute;
@@ -382,7 +382,7 @@ defineExpose({ fit });
 }
 .ruler-tick {
   color: var(--muted-foreground);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   position: absolute;
   white-space: nowrap;
@@ -391,13 +391,13 @@ defineExpose({ fit });
   border-left: 1px solid
     color-mix(in srgb, var(--border-strong, var(--border)) 70%, transparent);
   height: 100%;
-  padding: 2px 0 0 3px;
+  padding: var(--space-2xs) 0 0 3px;
 }
 .ruler-y .ruler-tick {
   border-top: 1px solid
     color-mix(in srgb, var(--border-strong, var(--border)) 70%, transparent);
   height: 0;
-  padding: 0 2px;
+  padding: 0 var(--space-2xs);
   transform: translateY(-7px);
   width: max-content;
 }
@@ -406,8 +406,8 @@ defineExpose({ fit });
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
-  font-size: 10px;
-  padding: 2px 8px;
+  font-size: var(--text-micro);
+  padding: var(--space-2xs) var(--space-md);
   position: absolute;
   right: 12px;
   top: 24px;
@@ -416,7 +416,7 @@ defineExpose({ fit });
 .hud {
   bottom: 8px;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
   position: absolute;
   right: 8px;
   z-index: 3;
@@ -429,8 +429,8 @@ defineExpose({ fit });
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   display: inline-flex;
-  font-size: 10.5px;
-  padding: 3px 8px;
+  font-size: var(--text-micro);
+  padding: 3px var(--space-md);
 }
 .hud-button {
   cursor: pointer;

@@ -155,6 +155,7 @@ function chooseCategory(value: string) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .filters {
   display: grid;
   gap: 5px;
@@ -169,17 +170,17 @@ function chooseCategory(value: string) {
 .filter-row > span {
   min-inline-size: 7em;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .filter-row > button {
-  padding: 4px 8px;
+  padding: var(--space-xs) var(--space-md);
   min-block-size: 26px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .filter-row > button[aria-pressed="true"] {
   border-color: var(--accent);
@@ -193,7 +194,14 @@ function chooseCategory(value: string) {
 }
 p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
+
+.filter-row > button:not(:disabled) { cursor:pointer; transition:background-color .15s, transform .12s, border-color .15s }
+.filter-row > button:not(:disabled):hover { background:var(--surface-elevated); border-color:var(--ring) }
+.filter-row > button:not(:disabled):active { transform:scale(.96) }
+.filter-row > button[aria-pressed="true"] { outline:1px solid var(--primary); outline-offset:-1px; background:color-mix(in srgb,var(--primary) 15%,var(--surface)) }
+.filter-row > button:focus-visible { outline:2px solid var(--ring); outline-offset:1px }
+@media(prefers-reduced-motion:reduce){ .filter-row > button:not(:disabled){transition:none} .filter-row > button:not(:disabled):active{transform:none} }
 </style>

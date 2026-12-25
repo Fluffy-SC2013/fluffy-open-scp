@@ -78,11 +78,16 @@ pub fn model(package: &dbpf::Package, id: u32) -> Option<MapModel> {
     }
     Some(out)
 }
+/// Default temperate tree RW4 model instances in `SimCity_Graphics.package`.
+pub const DEFAULT_FOREST_MODEL_IDS: [u32; 4] =
+    [0x4DF4_3690, 0xC2FB_D178, 0x1113_B131, 0x89D6_58DF];
+
+pub fn forest_models_for_ids(package: &dbpf::Package, ids: &[u32]) -> Vec<MapModel> {
+    ids.iter().copied().filter_map(|id| model(package, id)).collect()
+}
+
 pub fn forest_models(package: &dbpf::Package) -> Vec<MapModel> {
-    [0x4DF43690, 0xC2FBD178, 0x1113B131, 0x89D658DF]
-        .into_iter()
-        .filter_map(|id| model(package, id))
-        .collect()
+    forest_models_for_ids(package, &DEFAULT_FOREST_MODEL_IDS)
 }
 
 fn prop(package: &dbpf::Package, group: u32, id: u32) -> Option<PropertyFile> {

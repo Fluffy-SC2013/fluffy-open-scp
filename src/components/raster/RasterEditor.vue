@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import FColorPicker from "@/components/ui/FColorPicker.vue";
 import { useI18n } from "vue-i18n";
 const { t } = useI18n();
-import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
 import { isTauri, tauriApi } from "@/api";
 import FSelect, { type SelectOption } from "@/components/ui/FSelect.vue";
 import { Switch } from "@/components/ui/switch";
@@ -10,7 +11,7 @@ import FTooltip from "@/components/ui/FTooltip.vue";
 import { inject, provide } from "vue";
 import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
 import { EDITOR_PACKAGES, useEditorPackages } from "@/composables/useEditorPackages";
-import { RasterDocument } from "@/lib/raster-editor/document";
+import { RasterDocument, type Rect } from "@/lib/raster-editor/document";
 import { base64ToRgba } from "@/lib/raster-editor/encoders";
 import {
   RASTER_PROFILES,
@@ -22,6 +23,9 @@ import {
 } from "@/lib/raster-editor/schema";
 import type { Rgba } from "@/lib/raster-editor/tools";
 import type { DecalEntryMeta, PropertyDocumentSummary } from "@/api/tauri";
+import LotAutoGround from "./LotAutoGround.vue";
+import { padGround } from "@/lib/raster-editor/autoGround";
+import type { LotSlots } from "@/lib/lot-ground/ground";
 import RasterCanvas from "./RasterCanvas.vue";
 import LotProjectionOverlay from "./LotProjectionOverlay.vue";
 import type { LotModelProjection } from "./lotModelProjection";
@@ -32,6 +36,11 @@ import RasterMaterialPanel from "./RasterMaterialPanel.vue";
 import LotEdgeControls from "./LotEdgeControls.vue";
 import RasterPreviewPanel from "./RasterPreviewPanel.vue";
 import { reverseMaskRows } from "@/lib/lot-ground/maskRows";
+import PixelMural from "./sign/PixelMural.vue";
+import { pixelMural, type MuralKind } from "@/lib/raster-editor/pixelMural";
+import SignComposer from "./sign/SignComposer.vue";
+import { reletterSign, signTitle, validRecipe } from "@/lib/raster-editor/signCaption";
+import { generateSign, signDimensions, type SignRecipe } from "@/lib/raster-editor/generateSign";
 import RasterDecalPreview from "./RasterDecalPreview.vue";
 import DecalTypeTabs from "./sign/DecalTypeTabs.vue";
 import RasterSignControls from "./sign/RasterSignControls.vue";
@@ -54,6 +63,7 @@ import LotGroundSize from "@/components/lot-ground/LotGroundSize.vue";
 import LotMaterialPalette from "@/components/lot-ground/LotMaterialPalette.vue";
 import { useLotGround } from "@/components/lot-ground/useLotGround";
 import { maskSizeForLot, resampleNearest } from "@/lib/lot-ground/ground";
+import { lotDrawingSampling } from "@/lib/lot-ground/lotDrawing";
 import {
   PROFILE_BEHAVIOR,
   layerPaint,
@@ -104,13 +114,14 @@ const {
 } = session;
 if (!props.initialSchema && props.initialProfile)
   profile.value = props.initialProfile;
-if (!props.initialSchema && props.mode === "standalone" && isDecalStudioProfile(profile.value))
+if (!props.initialSchema && (props.mode === "standalone" || props.lockedProfile) && isDecalStudioProfile(profile.value))
   decal.value = { ...decal.value, colors: [...(profile.value === "decal-sign" ? signPalette : graffitiPalette)] };
 const editorStarted = ref(!!props.initialSchema || !!props.initialProfile);
 const packages = inject(EDITOR_PACKAGES, null) ?? useEditorPackages("assets");
 provide(EDITOR_PACKAGES, packages);
 const canvas = ref<InstanceType<typeof RasterCanvas> | null>(null);
 if (!props.initialSchema && profile.value === "lot-mask" && props.initialLotSize) {
+  sampling.value = { ...sampling.value, metersPerPixel: lotDrawingSampling(props.initialLotSize) };
   const { width, height } = maskSizeForLot(props.initialLotSize, sampling.value.metersPerPixel);
   session.create(width, height);
   lot.value = { ...lot.value, size: props.initialLotSize };
@@ -170,8 +181,10 @@ const profileOptions = computed(() => {
   return options;
 });
 const isLot = computed(() => profile.value === "lot-mask");
-const decalStudioProfile = computed(() => props.mode === "standalone" && isDecalStudioProfile(profile.value) ? profile.value : null);
+const decalStudioProfile = computed(() => (props.mode === "standalone" || props.lockedProfile) && isDecalStudioProfile(profile.value) ? profile.value : null);
 const isDecalStudio = computed(() => decalStudioProfile.value !== null);
+const projectLot = computed(() => isLot.value && props.mode === "flow" && props.lockedProfile);
+const projectPainting = computed(() => isDecalStudio.value && props.mode === "flow");
 const isSign = computed(() => decalStudioProfile.value === "decal-sign");
 const isGraffiti = computed(() => decalStudioProfile.value === "decal-graffiti");
 const sprayStrength = ref(255);
@@ -204,6 +217,11 @@ const graffitiSizes = [
   { name: "square", width: 64, height: 64 },
 ] as const;
 const decalSizes = computed(() => isGraffiti.value ? graffitiSizes : signSizes);
+if (props.mode === "flow" && isDecalStudio.value && !props.initialSchema) {
+  const { width, height } = decalSizes.value[0];
+  session.create(width, height);
+  dirty.value = false;
+}
 function setSignSettings(sign: SignSettings) {
   decal.value = { ...decal.value, sign };
   changed();
@@ -218,8 +236,65 @@ function updateDecalLayer(index: number, value: DecalLayerState) {
   decal.value.layers = decalLayers.value.map((current, i) => i === index ? value : current);
   changed();
 }
+const activeRecipe = computed(() => {
+  const recipe = validRecipe(decal.value.generator);
+  if (!recipe || !doc.value) return undefined;
+  const { width, height } = signDimensions(recipe.mode);
+  return doc.value.width === width && doc.value.height === height ? recipe : undefined;
+});
+const layersLocked = computed(() => decalLayers.value.some(item => item.locked));
+function applyMural(kind: MuralKind, seed: number) {
+  if (locked.value || layersLocked.value || !isGraffiti.value) return;
+  replace(() => {
+    const { width, height, pixels } = pixelMural(kind, seed);
+    const title = t("studio.assetWorkbench.decalArt." + kind) + " #" + seed;
+    session.install(new RasterDocument(width, height, pixels), null, title);
+    decal.value = { ...decal.value, colors: [...graffitiPalette], atlas: null };
+  });
+}
+function applyRecipe(recipe: SignRecipe) {
+  if (locked.value || layersLocked.value || !validRecipe(recipe)) return;
+  const previous = activeRecipe.value;
+  const image = doc.value;
+  const { width, height, pixels, colors } = generateSign(recipe);
+  if (previous && image && history.value && image.width === width && image.height === height) {
+    canvas.value?.cancelDraft();
+    const before = image.pixels.slice();
+    const sameStyle = previous.mode === recipe.mode && previous.seed === recipe.seed;
+    const after = sameStyle ? reletterSign(previous, before, pixels) : pixels;
+    const originalColors = decal.value.colors.slice();
+    const nextColors = recipe.palette === previous.palette ? originalColors : colors;
+    const restoreMetadata = (side: "before" | "after") => {
+      const from = side === "before" ? recipe : previous;
+      const to = side === "before" ? previous : recipe;
+      if (name.value === signTitle(from) || name.value === from.word + " " + from.sub)
+        name.value = signTitle(to);
+      const current = decal.value;
+      decal.value = { ...current, generator: to, colors: originalColors === nextColors
+        ? current.colors : side === "before" ? originalColors : nextColors };
+    };
+    image.pixels.set(after);
+    restoreMetadata("after");
+    history.value.push({ rect: image.fullRect(), before, after, restoreMetadata });
+    canvas.value?.render();
+    changed();
+    return;
+  }
+  replace(() => {
+    session.install(new RasterDocument(width, height, pixels), null, signTitle(recipe));
+    decal.value = { ...decal.value, generator: recipe, colors, atlas: null };
+  });
+}
+function surfaceMode(sign: boolean) {
+  if (locked.value || sign === isSign.value) return;
+  profile.value = sign ? "decal-sign" : "decal-graffiti";
+  delete decal.value.sign;
+  changed();
+}
 function createBlank(width: number, height: number) {
-  replace(() => session.create(width, height));
+  replace(() => {
+    session.create(width, height);
+  });
 }
 function addSignLettering(text: string) {
   const image = doc.value;
@@ -229,17 +304,61 @@ function addSignLettering(text: string) {
   canvas.value.applyEdit((_pixels, before) =>
     stampDecalLettering(image, before, glyphs, decalLayers.value, layer.value, brushColor.value));
 }
+const pixelVersion = ref(0);
 const ground = useLotGround({
   enabled: isLot,
   lot,
   doc,
-  version,
+  version: pixelVersion,
   packages,
   metersPerPixel: computed(() => sampling.value.metersPerPixel),
   changed,
-  applyEdit: (mutate) => canvas.value?.applyEdit(mutate),
+  applyEdit: commitPaletteEdit,
   confirm: () => window.confirm(t("rasterEditor.ground.removeConfirm")),
 });
+function clearLotDrawing() {
+  const image = doc.value;
+  if (!image || locked.value) return;
+  canvas.value?.applyEdit((pixels) => {
+    pixels.fill(0);
+    return image.fullRect();
+  }, true);
+}
+const autoGround = ref(false);
+const previewLayer = shallowRef<HTMLCanvasElement | null>(null);
+const projectionLayer = shallowRef<{ canvas: HTMLCanvasElement | null }>({ canvas: null });
+watch([doc, profile], () => { autoGround.value = false; });
+// Palette changes and the corresponding RGBA edit must travel through history together.
+function commitPaletteEdit(mutate: (pixels: Uint8ClampedArray) => Rect | null, slots: LotSlots) {
+  if (!canvas.value || !doc.value || locked.value || !isLot.value || lot.value.target) return;
+  function capture() {
+    const { colors, slots, outlineSlots, borderWidths, colorHeights, borderHeights } = lot.value;
+    return { active: ground.activeSlot.value, fields: { colors, slots, outlineSlots, borderWidths, colorHeights, borderHeights } };
+  }
+  const before = capture();
+  ground.setSlots(slots);
+  if (!slots[ground.activeSlot.value]) ground.activeSlot.value = Math.max(0, slots.findIndex(Boolean));
+  const after = capture();
+  canvas.value.applyEdit(mutate, true, side => {
+    const state = side === "before" ? before : after;
+    lot.value = { ...lot.value, ...state.fields };
+    ground.activeSlot.value = state.active;
+  });
+}
+function commitQuick(plan: import("@/lib/raster-editor/quickLot").QuickLayout) {
+  const image = doc.value;
+  if (!canvas.value || !image || locked.value || !isLot.value || image.pixels.length !== plan.pixels.length) return;
+  if ((image.pixels.some(Boolean) || ground.slots.value.some(Boolean)) &&
+      !window.confirm(t("rasterEditor.autoGround.replaceQuick"))) return;
+  const paint = (pixels: Uint8ClampedArray) => {
+    pixels.set(plan.pixels);
+    return image.fullRect();
+  };
+  if (lot.value.target) canvas.value.applyEdit(paint, true);
+  else commitPaletteEdit(paint, plan.slots);
+  tool.value = "brush";
+  autoGround.value = false;
+}
 const groundSlots = ground.slots;
 const groundActive = ground.activeSlot;
 const groundAtlas = ground.atlas;
@@ -298,22 +417,31 @@ function resetLotLayers() {
   lotOverlayTouched.value = null;
   lotLastPixels.value = null;
 }
-function applyLotSize(size: [number, number]) {
-  const next = maskSizeForLot(size, sampling.value.metersPerPixel);
+function extendLot(margin: number) {
+  const size = ground.size.value;
+  if (!size || locked.value || lot.value.target || !Number.isInteger(margin) || margin < 1 || margin > 100) return;
+  applyLotSize([size[0] + 2 * margin, size[1] + 2 * margin], size);
+}
+function applyLotSize(size: [number, number], original?: [number, number]) {
+  const metersPerPixel = lotDrawingSampling(size, sampling.value.metersPerPixel);
+  const next = maskSizeForLot(size, metersPerPixel);
   const image = doc.value;
   if (!image) {
     if (replace(() => session.create(next.width, next.height))) {
+      sampling.value = { ...sampling.value, metersPerPixel };
       lot.value = { ...lot.value, size };
       resetLotLayers();
     }
     return;
   }
-  if (image.width !== next.width || image.height !== next.height) {
-    if (!window.confirm(t("rasterEditor.ground.resizeConfirm"))) return;
-    const pixels = resampleNearest(image.pixels, image.width, image.height, next.width, next.height);
+  if (original || image.width !== next.width || image.height !== next.height) {
+    if (!window.confirm(t(original ? "rasterEditor.autoGround.confirm" : "rasterEditor.ground.resizeConfirm"))) return;
+    const pixels = original ? padGround(image, original, next, size) : resampleNearest(image.pixels, image.width, image.height, next.width, next.height);
     session.install(new RasterDocument(next.width, next.height, pixels), source.value, name.value);
     resetLotLayers();
+    if (original) void nextTick(() => { autoGround.value = true; });
   }
+  sampling.value = { ...sampling.value, metersPerPixel };
   lot.value = { ...lot.value, size };
   changed();
 }
@@ -381,6 +509,7 @@ function toggleLotBaseVisible() {
   if (!doc.value || !baseLotPixels.value || !lotOverlayPixels.value) return;
   baseLotVisible.value = !baseLotVisible.value;
   composeLotLayers();
+  pixelVersion.value++;
   version.value++;
 }
 function composeLotLayers() {
@@ -395,30 +524,36 @@ function composeLotLayers() {
   }
   lotLastPixels.value = doc.value.pixels.slice();
 }
-function onCanvasChange() {
-  if (isLot.value && tool.value !== "eraser") ground.ensureActiveUsed();
+function onCanvasChange(region?: Rect, paletteEdit = false) {
+  pixelVersion.value++;
+  if (!paletteEdit && isLot.value && !autoGround.value && tool.value !== "eraser") ground.ensureActiveUsed();
   if (profile.value === "lot-mask" && baseLotPixels.value && lotOverlayPixels.value && lotOverlayTouched.value && doc.value) {
     if (!baseLotLocked.value) {
       baseLotPixels.value = doc.value.pixels.slice();
       lotOverlayPixels.value.fill(0);
       lotOverlayTouched.value.fill(0);
+      composeLotLayers();
     } else {
-      const previous = lotLastPixels.value ?? baseLotPixels.value;
-      for (let i = 0, pixel = 0; i < doc.value.pixels.length; i += 4, pixel += 1) {
-        const changed = doc.value.pixels[i] !== previous[i]
-          || doc.value.pixels[i + 1] !== previous[i + 1]
-          || doc.value.pixels[i + 2] !== previous[i + 2]
-          || doc.value.pixels[i + 3] !== previous[i + 3];
-        if (changed) {
-          lotOverlayPixels.value[i] = doc.value.pixels[i];
-          lotOverlayPixels.value[i + 1] = doc.value.pixels[i + 1];
-          lotOverlayPixels.value[i + 2] = doc.value.pixels[i + 2];
-          lotOverlayPixels.value[i + 3] = doc.value.pixels[i + 3];
-          lotOverlayTouched.value[pixel] = 1;
+      const image = doc.value;
+      const previous = lotLastPixels.value ?? baseLotPixels.value.slice();
+      const overlay = lotOverlayPixels.value;
+      const touched = lotOverlayTouched.value;
+      const {x,y,w,h} = region ?? image.fullRect();
+      // The canvas already contains the composite. Only copy new pixels into the locked overlay.
+      for (let row=y; row<y+h; row++) {
+        const end = row*image.width+x+w;
+        for (let pixel=row*image.width+x; pixel<end; pixel++) {
+          const i = pixel*4;
+          for (let c=0; c<4; c++) {
+            if (image.pixels[i+c] === previous[i+c]) continue;
+            touched[pixel] = 1;
+            for (let j=i; j<i+4; j++) overlay[j] = previous[j] = image.pixels[j];
+            break;
+          }
         }
       }
+      lotLastPixels.value = previous;
     }
-    composeLotLayers();
   }
   changed();
 }
@@ -593,9 +728,13 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
     :class="{ embedded: mode === 'flow' }"
     :aria-label="t('rasterEditor.text011')"
   >
-    <EditorPackagesBar :scope="packages" />
+    <EditorPackagesBar v-if="!projectPainting && !projectLot" :scope="packages" />
     <header class="editor-heading">
-      <div class="profile-control">
+      <label v-if="projectPainting" class="profile-control">
+        {{ t("rasterEditor.text022") }}
+        <input v-model="name" class="sign-control" :disabled="locked" @input="changed" />
+      </label>
+      <div v-else class="profile-control">
         <span class="control-label">{{ t("rasterEditor.text083") }}</span>
         <FSelect
           class="profile-select"
@@ -606,13 +745,16 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         />
       </div>
       <div class="actions">
-        <button :disabled="!ready || locked" @click="exportAsset">
+        <button v-if="isLot" :disabled="!doc || locked" @click="clearLotDrawing">
+          {{ t("rasterEditor.ground.clear") }}
+        </button>
+        <button v-if="!projectPainting" :disabled="!ready || locked" @click="exportAsset">
           {{
             profile === "slot0"
               ? t("rasterEditor.text015")
               : isDecalStudio ? t("rasterEditor.sign.exportMask") : t("rasterEditor.text016")
           }}</button
-        ><button :disabled="!ready || locked" @click="output(true)">
+        ><button v-if="!projectPainting" :disabled="!ready || locked" @click="output(true)">
           {{ t("rasterEditor.text017") }}</button
         ><button
           v-if="mode === 'flow'"
@@ -656,8 +798,29 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         </button>
       </div>
     </header>
-    <div class="editor-layout" :class="{ 'is-empty': !editorStarted, 'sign-layout': isDecalStudio, 'sign-inspector-closed': isDecalStudio && !signInspectorOpen }">
-      <aside v-if="editorStarted && !isDecalStudio" class="left-rail">
+    <div class="editor-layout" :class="{ 'is-empty': !editorStarted, 'project-lot': projectLot && !baseLotPixels, 'sign-layout': isDecalStudio, 'sign-inspector-closed': isDecalStudio && !signInspectorOpen }">
+        <aside v-if="isDecalStudio && signInspectorOpen" class="sign-live" :class="{ building: !!$slots.decalPreview }">
+          <PixelMural v-if="isGraffiti" :disabled="locked || layersLocked" @apply="applyMural" />
+          <SignComposer
+:recipe="activeRecipe" :image="doc" :graffiti="isGraffiti"
+            :disabled="locked" :layers-locked="layersLocked"
+            :can-paint="canPaintDecalLayer(decalLayers[layer])"
+            @apply="applyRecipe" @paint="addSignLettering" />
+          <template v-if="previewDoc">
+          <h2>{{ t($slots.decalPreview ? "studio.assetWorkbench.decalArt.building" : isGraffiti ? "rasterEditor.graffiti.preview" : "rasterEditor.sign.preview") }}</h2>
+          <slot name="decalPreview" :snapshot="session.snapshot" :version="version">
+          <GraffitiProjectionPreview
+            v-if="isGraffiti" :doc="previewDoc" :version="version"
+            :colors="decal.colors" :aspect-ratio="decal.aspectRatio"
+          />
+          <RasterDecalPreview
+            v-else :doc="previewDoc" :version="version" :profile="profile"
+            :colors="decal.colors" :aspect-ratio="decal.aspectRatio" :sign="signSettings"
+          />
+          </slot>
+          </template>
+        </aside>
+      <aside v-if="editorStarted && !isDecalStudio && (!projectLot || baseLotPixels)" class="left-rail">
         <div v-if="profile === 'lot-mask' && doc" class="layer-section">
           <h2>{{ t("rasterEditor.baseLayer") }}</h2>
           <div v-if="baseLotPixels" class="base-layer-row">
@@ -675,7 +838,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
             <span class="base-layer-name">{{ t("rasterEditor.drawingLayer") }}</span>
           </div>
         </div>
-        <div class="rail-section source-section">
+        <div v-if="!projectLot" class="rail-section source-section">
           <RasterSourcePanel
             :image-width="doc?.width"
             :image-height="doc?.height"
@@ -700,8 +863,8 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         class="workspace"
         :inert="locked"
         :id="isDecalStudio ? `${signId}-panel` : undefined"
-        :role="isDecalStudio ? 'tabpanel' : undefined"
-        :aria-labelledby="isDecalStudio ? `${signId}-tab-${profile}` : undefined"
+        :role="isDecalStudio && !projectPainting ? 'tabpanel' : undefined"
+        :aria-labelledby="isDecalStudio && !projectPainting ? `${signId}-tab-${profile}` : undefined"
       >
         <div v-if="editorStarted && !isDecalStudio" class="document-heading">
           <div>
@@ -726,6 +889,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         <template v-else-if="doc && history">
           <div class="canvas-stage">
             <RasterToolbar
+              v-if="!autoGround"
               v-model:tool="tool"
               :lot="profile === 'lot-mask'"
               :can-undo="canUndo"
@@ -740,6 +904,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               :doc="doc"
               :history="history"
               :tool="tool"
+              :region-mode="autoGround"
               :color="brushColor"
               :brush-size="Math.max(1, Math.min(256, size || 1))"
               :circle-radius="effectiveCircleRadius"
@@ -753,6 +918,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               display-channel="rgba"
               :lot-layer="isLot ? ground.canvasLayer.value : null"
               :lot-border-widths="lot.borderWidths"
+              :lot-edge-radius="ground.edgeRadius.value"
               :data-channels="PROFILE_BEHAVIOR[profile].dataChannels"
               :meters-per-pixel="isLot ? sampling.metersPerPixel : null"
               :lot-size="isLot ? lot.size : null"
@@ -768,15 +934,17 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
             >
               <LotProjectionOverlay
                 v-if="isLot && lotProjection && lot.size"
-                v-show="showLotProjection"
+                v-show="showLotProjection || autoGround"
+                @projection-drawn="element => projectionLayer = { canvas: element }"
                 :projection="lotProjection"
                 :size="lot.size"
                 :width="doc.width"
                 :height="doc.height"
               />
+              <canvas v-if="autoGround" ref="previewLayer" class="ground-plan" :width="doc.width" :height="doc.height" />
             </RasterCanvas>
           </div>
-          <div class="editor-guidance">
+          <div v-if="!autoGround" class="editor-guidance">
             <p v-if="profile === 'lot-mask'">{{ t("rasterEditor.lotGuide") }}</p>
             <p v-if="isCircleTool">{{ t("rasterEditor.circleHint") }}</p>
             <p v-else-if="isDecalStudio && tool === 'fill'">{{ t("rasterEditor.decalLayers.fillHint") }}</p>
@@ -841,7 +1009,11 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
         :class="{ 'sign-inspector': isDecalStudio }"
         class="inspector"
       >
-        <details v-if="isDecalStudio" class="sign-document-settings">
+        <div v-if="projectPainting" class="decal-mode">
+          <button type="button" :disabled="locked" :aria-pressed="isGraffiti" @click="surfaceMode(false)">{{ t("studio.assetWorkbench.decalArt.paper") }}</button>
+          <button type="button" :disabled="locked" :aria-pressed="isSign" @click="surfaceMode(true)">{{ t("studio.assetWorkbench.decalArt.light") }}</button>
+        </div>
+        <details v-if="isDecalStudio && !projectPainting" class="sign-document-settings">
           <summary class="sign-disclosure">
             {{ t("rasterEditor.sign.documentSettings") }}
             <small>{{ dirty ? t("rasterEditor.text020") : t("rasterEditor.text021") }}</small>
@@ -852,7 +1024,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               <input v-model="name" class="sign-control" :disabled="locked" @input="changed" />
             </label>
             <DecalTypeTabs
-              v-if="decalStudioProfile" :tab-id="`${signId}-tab`" :panel-id="`${signId}-panel`"
+              v-if="decalStudioProfile && !projectPainting" :tab-id="`${signId}-tab`" :panel-id="`${signId}-panel`"
               :profile="decalStudioProfile" :disabled="!!(locked || lockedProfile)" @select="changeProfile"
             />
           </div>
@@ -876,7 +1048,7 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
               <small>{{ preset.width }} × {{ preset.height }}</small>
             </button>
           </div>
-          <details class="sign-import source-section">
+          <details v-if="!projectPainting" class="sign-import source-section">
             <summary class="sign-disclosure">{{ t("rasterEditor.sign.sources") }}</summary>
             <RasterSourcePanel
               :image-width="doc?.width"
@@ -891,12 +1063,28 @@ async function loadDecal(entry: DecalEntryMeta, atlas: RasterSource) {
           </details>
         </details>
         <RasterSignControls
-v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colors"
+          v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colors"
           :layers="decalLayers"
           :graffiti="isGraffiti" v-model:strength="sprayStrength"
-          :disabled="locked" :can-letter="!!doc" @update:layer="onPickLayer" @settings="setSignSettings"
-          @color="setSignColor" @lettering="addSignLettering" @layer-state="updateDecalLayer" />
-        <section class="editor-controls">
+          :disabled="locked" @update:layer="onPickLayer" @settings="setSignSettings"
+          @color="setSignColor" @layer-state="updateDecalLayer" />
+        <nav v-if="isLot && doc" class="ground-tabs" :aria-label="t('rasterEditor.autoGround.title')">
+          <button type="button" :aria-pressed="!autoGround" @click="autoGround = false">{{ t('rasterEditor.autoGround.manual') }}</button>
+          <button type="button" :aria-pressed="autoGround" @click="autoGround = true">{{ t('rasterEditor.autoGround.title') }}</button>
+        </nav>
+        <LotAutoGround
+          v-if="autoGround && doc && ground.size.value"
+          :overlay="previewLayer"
+          :footprint="projectionLayer"
+          :facing="lotProjection?.streetFacingDegrees ?? 0" @quick="commitQuick"
+          :expandable="!lot.target"
+          @expand="extendLot"
+          :has-model="!!lotProjection"
+          :width="doc.width" :height="doc.height" :size="ground.size.value"
+          :lot="lot"
+          :materials="groundSlots" :locked="!!locked"
+        />
+        <section v-if="!autoGround" class="editor-controls">
           <h2>{{ t("rasterEditor.text171") }}</h2>
           <label v-if="isCircleTool">
             {{ t("rasterEditor.circleRadius") }}
@@ -921,13 +1109,13 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
             <label>{{ t("rasterEditor.text116") }}<input v-model.number="parkingSpacing" type="number" min="1" max="256" /></label>
           </template>
           <template v-if="!isLot && !isDecalStudio">
-            <label v-if="!mask && channel === 'rgba'">RGB <input v-model="color" type="color" /></label>
+            <label v-if="!mask && channel === 'rgba'">RGB <FColorPicker v-model="color" /></label>
             <label v-if="channel === 'rgba' && (!mask || profile === 'decal-graffiti')">{{ t("rasterEditor.channelStrength") }}<input v-model.number="alpha" type="number" min="0" max="255" /></label>
             <label v-if="channel !== 'rgba'">{{ t("rasterEditor.channelValue", { channel: channel.toUpperCase() }) }}<input v-model.number="channelValue" type="number" min="0" max="255" /></label>
             <label>{{ t("rasterEditor.text122") }}<FSelect :model-value="channel" :options="['rgba','r','g','b','a'].map((value) => ({ value, label: value.toUpperCase() }))" @update:model-value="channel = $event as Channel" /></label>
           </template>
         </section>
-        <section v-if="isLot" class="ground-inspector">
+        <section v-if="isLot && !autoGround" class="ground-inspector">
           <LotGroundSize
             :size="ground.size.value"
             :meters-per-pixel="sampling.metersPerPixel"
@@ -958,19 +1146,8 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
             @change="changed"
           />
         </section>
-        <section v-if="isDecalStudio && signInspectorOpen && previewDoc" class="sign-live">
-          <h2>{{ t(isGraffiti ? "rasterEditor.graffiti.preview" : "rasterEditor.sign.preview") }}</h2>
-          <GraffitiProjectionPreview
-            v-if="isGraffiti" :doc="previewDoc" :version="version"
-            :colors="decal.colors" :aspect-ratio="decal.aspectRatio"
-          />
-          <RasterDecalPreview
-            v-else :doc="previewDoc" :version="version" :profile="profile"
-            :colors="decal.colors" :aspect-ratio="decal.aspectRatio" :sign="signSettings"
-          />
-        </section>
-        <p v-if="signAnimated" class="sign-export-note">{{ t("rasterEditor.sign.animatedExport") }}</p>
-        <component v-if="profile !== 'slot0' && !signAnimated" :is="isDecalStudio ? 'details' : 'div'">
+        <p v-if="signAnimated && !projectPainting" class="sign-export-note">{{ t("rasterEditor.sign.animatedExport") }}</p>
+        <component v-if="profile !== 'slot0' && !signAnimated && !autoGround && !projectPainting" :is="isDecalStudio ? 'details' : 'div'">
           <summary v-if="isDecalStudio" class="sign-disclosure">{{ t("rasterEditor.sign.advanced") }}</summary>
           <RasterMaterialPanel
           v-model:lot="lot"
@@ -985,9 +1162,9 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
           />
         </component>
         <RasterPreviewPanel
-          v-if="doc && profile !== 'slot0' && !isDecalStudio"
+          v-if="doc && profile !== 'slot0' && !isDecalStudio && !autoGround"
           :doc="doc"
-          :version="version"
+          :version="isLot ? pixelVersion : version"
           :profile="profile"
           :colors="lot.colors"
           :material="lot"
@@ -1016,51 +1193,51 @@ v-if="isDecalStudio" :layer="layer" :settings="signSettings" :colors="decal.colo
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: var(--space-xl);
   min-height: 54px;
   margin-bottom: 0;
-  padding: 7px 16px;
+  padding: 7px var(--space-xl);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
 .profile-control {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .control-label {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 .profile-select { width: min(260px, 32vw); }
-.profile-select :deep(.f-select) { min-height: 34px; }
+.profile-select :deep(.f-select) { min-height: var(--control-height); }
 .context-label {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 h1 {
-  font-size: 20px;
+  font-size: var(--text-title);
   margin: 5px 0 0;
 }
 h1 span {
-  font-size: 16px;
+  font-size: var(--text-section);
   font-weight: 500;
   margin-left: 6px;
 }
 .actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .actions:has(.sign-properties-toggle) { flex-wrap: wrap; }
 button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 5px;
-  padding: 8px 12px;
+  padding: var(--space-md) var(--space-lg);
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 button.primary {
@@ -1086,22 +1263,26 @@ button:disabled {
 .sign-layout {
   --sign-stage: #171f2c;
   --sign-grid: #8390ad18;
-  grid-template-columns: minmax(0, 1fr) clamp(260px, 22%, 304px);
+  grid-template-columns: clamp(224px, 21%, 320px) minmax(0, 1fr) clamp(260px, 22%, 304px);
+}
+@media (min-width: 1101px) {
+  .sign-layout:has(.sign-live.building) { grid-template-columns: minmax(310px, 31%) minmax(0, 1fr) clamp(260px,22%,304px); }
 }
 .sign-layout.sign-inspector-closed { grid-template-columns: minmax(0, 1fr); }
 .sign-layout .workspace {
   border-inline: 0;
   overflow: auto;
 }
-.sign-inspector {
+.sign-live, .sign-inspector {
   --sign-inset: 16px;
-  --sign-section-padding: 14px;
-  --sign-group-gap: 16px;
-  --sign-row-gap: 8px;
+  --sign-section-padding: var(--space-lg);
+  --sign-group-gap: var(--space-xl);
+  --sign-row-gap: var(--space-md);
   --sign-control-height: 32px;
   --sign-control-radius: 6px;
   border-inline-start: 1px solid var(--border);
 }
+.sign-live :deep(.sign-control),
 .sign-inspector :deep(.sign-control),
 .sign-inspector :deep(.source-panel :is(input:not([type="file"]), button, .f-select)),
 .sign-inspector :deep(.material-panel :is(input:not([type="checkbox"]), button, .f-select)) {
@@ -1114,7 +1295,7 @@ button:disabled {
   background: var(--surface);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .sign-inspector :deep(input.sign-control) { inline-size: 100%; }
 .sign-inspector :deep(.sign-control:focus-visible) {
@@ -1125,7 +1306,7 @@ button:disabled {
 .sign-properties-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .sign-properties-toggle[aria-expanded="true"] { background: var(--accent); }
 .sign-properties-toggle:hover,
@@ -1133,7 +1314,7 @@ button:disabled {
 .lot-projection-toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   margin-block: 8px;
 }
 
@@ -1149,11 +1330,21 @@ button:disabled {
 .sign-name-field {
   display: grid;
   gap: var(--sign-row-gap);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
-.sign-live { padding: var(--sign-section-padding) var(--sign-inset); }
-.sign-live h2 { margin: 0 0 var(--sign-row-gap); font-size: 12px; font-weight: 600; }
+.sign-live {
+  overflow: auto;
+  min-height: 0;
+  border-inline-start:0; border-inline-end:1px solid var(--border);
+  padding: var(--sign-section-padding) var(--sign-inset);
+}
+.sign-live > :deep(.graffiti-preview) { height: 215px; }
+.decal-mode { display:flex; gap:4px; padding: 10px var(--sign-inset); }
+.decal-mode button { flex:1; }
+.decal-mode button[aria-pressed=true] { border-color:var(--primary); background:var(--accent); }
+.profile-control input { color:inherit; background:var(--surface); border:1px solid var(--border); padding:7px; border-radius:5px; }
+.sign-live h2 { margin: 0 0 var(--sign-row-gap); font-size: var(--text-caption); font-weight: 600; }
 .sign-sizes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1164,8 +1355,8 @@ button:disabled {
   display: grid;
   grid-template-rows: 24px auto auto;
   place-items: center;
-  gap: 4px;
-  padding: 8px 3px;
+  gap: var(--space-xs);
+  padding: var(--space-md) 3px;
   border-radius: var(--sign-control-radius);
 }
 .sign-size-shape {
@@ -1183,11 +1374,11 @@ button:disabled {
 .sign-disclosure {
   padding: 10px var(--sign-inset);
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   cursor: pointer;
 }
-.sign-disclosure small { float: inline-end; font-size: 11px; font-weight: 400; }
+.sign-disclosure small { float: inline-end; font-size: var(--text-caption); font-weight: 400; }
 .sign-import .sign-disclosure { color: var(--muted-foreground); }
 .sign-inspector :deep(:is(.source-panel, .material-panel)) {
   padding: var(--sign-row-gap) var(--sign-inset) var(--sign-section-padding);
@@ -1197,7 +1388,7 @@ button:disabled {
   margin: 0;
   padding: var(--sign-section-padding) var(--sign-inset);
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .empty-canvas.sign-empty {
   color: #e4e9f4;
@@ -1205,9 +1396,9 @@ button:disabled {
   background-image: radial-gradient(var(--sign-grid) 1px, transparent 1px);
   background-size: 16px 16px;
 }
-.sign-start { display: grid; justify-items: center; gap: 10px; padding: 24px; text-align: center; }
-.sign-start strong { font-size: 17px; }
-.sign-empty .sign-start p { margin: 0; color: #aebbd3; font-size: 12px; }
+.sign-start { display: grid; justify-items: center; gap: var(--space-md); padding: var(--space-2xl); text-align: center; }
+.sign-start strong { font-size: var(--text-section); }
+.sign-empty .sign-start p { margin: 0; color: #aebbd3; font-size: var(--text-caption); }
 .sign-start button { margin-top: 4px; }
 .sign-layout :is(button, summary):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .left-rail {
@@ -1219,20 +1410,20 @@ button:disabled {
 .rail-section + .rail-section {
   border-top: 1px solid var(--border);
 }
-.layer-section { padding: 16px 10px; }
+.layer-section { padding: var(--space-xl) var(--space-md); }
 .layer-section h2 {
   margin: 0 6px 10px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .layer-button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-md);
   width: 100%;
   margin-top: 4px;
-  padding: 7px 8px;
+  padding: 7px var(--space-md);
   text-align: start;
   border-color: transparent;
   background: transparent;
@@ -1253,12 +1444,12 @@ button:disabled {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) 24px 24px;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
   margin-top: 12px;
-  padding: 8px;
+  padding: var(--space-md);
   border-top: 1px solid var(--border);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .base-layer-swatch { background: var(--surface-hover); }
 .overlay-layer-row { border-top: 0; margin-top: 0; }
@@ -1277,7 +1468,7 @@ button:disabled {
 }
 .layer-icon-button:hover { color: var(--foreground); background: var(--surface-hover); }
 .left-rail .source-section :deep(.source-panel) {
-  padding: 14px;
+  padding: var(--space-lg);
 }
 .workspace {
   min-width: 0;
@@ -1289,32 +1480,32 @@ button:disabled {
 }
 .document-heading {
   flex: none;
-  padding: 12px 16px 8px;
+  padding: var(--space-lg) var(--space-xl) var(--space-md);
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
   justify-content: space-between;
 }
 .document-heading strong {
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .document-heading p {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   line-height: 1.6;
   margin: 5px 0 0;
 }
 .dirty-state {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   white-space: nowrap;
 }
 .document-name {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 16px 8px;
+  gap: var(--space-md);
+  padding: 0 var(--space-xl) var(--space-md);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .document-name input {
   min-width: 0;
@@ -1323,15 +1514,19 @@ button:disabled {
   border: 0;
   border-bottom: 1px solid var(--border);
   color: var(--foreground);
-  padding: 6px;
-  font-size: 12px;
+  padding: var(--space-sm);
+  font-size: var(--text-caption);
 }
+.ground-plan { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.ground-tabs { display:flex; border-bottom:1px solid var(--border); }
+.ground-tabs button { border-radius:0; flex:1; border:0; border-bottom:2px solid transparent; background:none; color:var(--muted-foreground); font-size:var(--text-caption); padding:12px 2px; cursor:pointer; }
+.ground-tabs button[aria-pressed=true] { color:var(--primary); border-bottom-color:currentColor; }
 .canvas-stage {
   flex: 1;
   min-height: 0;
   position: relative;
   display: flex;
-  padding: 0 10px 10px;
+  padding: 0 var(--space-md) var(--space-md);
 }
 .editor-canvas {
   flex: 1;
@@ -1375,11 +1570,11 @@ button:disabled {
 .sign-layout .document-footer {
   flex: none;
   min-height: 24px;
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .sign-layout .editor-guidance {
   margin: 0;
-  padding: 5px 12px;
+  padding: 5px var(--space-lg);
   border: 0;
   border-radius: 0;
   background: var(--surface);
@@ -1388,12 +1583,12 @@ button:disabled {
 .document-footer {
   display: flex;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: var(--space-md);
   min-height: 0;
   height: 1.2em;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   border-top: 1px solid var(--border);
-  font-size: 9px;
+  font-size: var(--text-micro);
   line-height: 1.2;
   color: var(--muted-foreground);
   align-items: center;
@@ -1405,17 +1600,17 @@ button:disabled {
   min-height: 0;
   display: grid;
   place-content: center;
-  padding: 32px;
+  padding: var(--space-2xl);
   text-align: center;
   background: radial-gradient(circle, var(--border) 1px, transparent 1px) 0/20px
     20px;
 }
 .empty-editor { background: var(--background); }
 .empty-canvas strong {
-  font-size: 18px;
+  font-size: var(--text-title);
 }
 .empty-canvas p {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   line-height: 1.8;
 }
@@ -1427,29 +1622,29 @@ button:disabled {
 }
 .ground-inspector {
   display: grid;
-  gap: 14px;
-  padding: 14px;
+  gap: var(--space-lg);
+  padding: var(--space-lg);
   border-bottom: 1px solid var(--border);
 }
 .editor-controls {
   display: grid;
-  gap: 10px;
-  padding: 14px;
+  gap: var(--space-md);
+  padding: var(--space-lg);
   border-bottom: 1px solid var(--border);
 }
 .editor-controls h2 {
   margin: 0 0 2px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 .editor-controls label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-md);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 .editor-controls input {
@@ -1461,8 +1656,7 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
-.editor-controls input[type="color"] { width: 34px; padding: 2px; }
-.editor-controls :deep(.f-select) { min-height: 30px; font-size: 11px; }
+.editor-controls :deep(.f-select) { min-height: var(--control-height); font-size: var(--text-caption); }
 .sign-inspector .editor-controls {
   gap: var(--sign-row-gap);
   padding: var(--sign-section-padding) var(--sign-inset);
@@ -1470,25 +1664,25 @@ button:disabled {
 .sign-inspector .editor-controls h2 {
   margin: 0;
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .sign-inspector .editor-controls label {
   gap: var(--sign-row-gap);
-  font-size: 12px;
+  font-size: var(--text-caption);
   white-space: normal;
 }
 .sign-inspector .editor-controls input {
   inline-size: 8ch;
   min-block-size: var(--sign-control-height);
   border-radius: var(--sign-control-radius);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .sign-inspector .editor-controls input:focus-visible { outline-offset: 1px; }
 .editor-guidance {
   flex: none;
   margin: 0 10px 8px;
-  padding: 8px 12px;
+  padding: var(--space-md) var(--space-lg);
   border: 1px solid color-mix(in srgb, var(--warning) 42%, var(--border));
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--warning) 13%, var(--surface));
@@ -1496,34 +1690,34 @@ button:disabled {
 }
 .editor-guidance p {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 .editor-guidance p + p { margin-top: 3px; }
 .material-actions,
 .message {
-  padding: 12px 16px;
-  font-size: 12px;
+  padding: var(--space-lg) var(--space-xl);
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 .error {
   color: var(--destructive);
 }
 .schema-output {
-  padding: 16px;
-  font-size: 12px;
+  padding: var(--space-xl);
+  font-size: var(--text-caption);
 }
 pre {
   overflow: auto;
   max-height: 220px;
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 :focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 .embedded {
-  padding: 8px;
+  padding: var(--space-md);
 }
 @media (max-width: 1100px) {
   .editor-layout:not(.sign-layout) {
@@ -1541,7 +1735,7 @@ pre {
 @media (max-width: 760px) {
   .editor-layout.sign-layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(440px, 1fr) auto;
+    grid-template-rows: auto minmax(440px, 1fr) auto;
     overflow: auto;
   }
   .sign-inspector {
@@ -1552,7 +1746,7 @@ pre {
 @media (max-width: 700px) {
   .raster-editor {
     height: auto;
-    min-height: calc(100dvh - 56px);
+    min-height: calc(100dvh - var(--shell-header-height, 36px));
   }
   .editor-layout {
     display: block;
@@ -1574,5 +1768,11 @@ pre {
     bottom: 42px;
     max-width: calc(100% - 24px);
   }
+}
+.editor-layout.project-lot:not(.sign-layout) {
+  grid-template-columns: minmax(0, 1fr) 304px;
+}
+@media (max-width: 1100px) {
+  .editor-layout.project-lot:not(.sign-layout) { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

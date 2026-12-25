@@ -200,6 +200,7 @@ function openFile(row: TreeRow) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* 扁平文档树（Obsidian 风格）：无卡片边框，仅一条右侧分隔线，行高收紧 */
 .workspace-tree {
   background: var(--surface);
@@ -214,15 +215,15 @@ function openFile(row: TreeRow) {
   align-items: center;
   display: flex;
   flex: none;
-  gap: 6px;
+  gap: var(--space-sm);
   justify-content: space-between;
-  padding: 10px 12px 6px;
+  padding: var(--space-md) var(--space-lg) var(--space-sm);
 }
 .panel-label {
   color: var(--subtle-foreground);
   cursor: help;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--text-micro);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0;
   text-transform: uppercase;
@@ -230,13 +231,13 @@ function openFile(row: TreeRow) {
 .panel-actions {
   align-items: center;
   display: inline-flex;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .tree-canvas {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding-bottom: 10px;
+  padding-bottom: var(--space-md);
   scrollbar-width: thin;
 }
 .tree-row {
@@ -247,10 +248,10 @@ function openFile(row: TreeRow) {
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   gap: 7px;
   min-height: 28px;
-  padding-inline-end: 10px;
+  padding-inline-end: var(--space-md);
   text-align: start;
   width: 100%;
 }
@@ -266,7 +267,7 @@ function openFile(row: TreeRow) {
   background: var(--accent);
   box-shadow: inset 2px 0 0 var(--primary);
   color: var(--foreground);
-  font-weight: 700;
+  font-weight: 600;
 }
 .row-icon {
   fill: none;
@@ -285,8 +286,8 @@ function openFile(row: TreeRow) {
 }
 .tree-empty {
   color: var(--subtle-foreground);
-  font-size: 12px;
-  padding: 26px 16px;
+  font-size: var(--text-caption);
+  padding: 26px var(--space-xl);
   text-align: center;
 }
 </style>
@@ -305,9 +306,9 @@ function openFile(row: TreeRow) {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--text-caption);
   outline: none;
-  padding: 7px 10px;
+  padding: 7px var(--space-md);
 }
 .ws-menu-item[data-highlighted] {
   background: var(--accent);

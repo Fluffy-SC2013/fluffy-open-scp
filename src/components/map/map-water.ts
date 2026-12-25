@@ -7,7 +7,8 @@ import { MAP_WORLD_XY_GLSL } from "./map-coordinates";
  * Shore foam, when available, is decoded from the game's beach_foam resource.
  */
 export function createMapWater(data: Region3DData, height: ImageData, foam?: ImageData) {
-  const heightMap = new THREE.DataTexture(new Uint8Array(height.data), height.width, height.height);
+  const heightPixels = new Uint8Array(height.data);
+  const heightMap = new THREE.DataTexture(heightPixels, height.width, height.height);
   heightMap.magFilter = heightMap.minFilter = THREE.LinearFilter;
   heightMap.needsUpdate = true;
   const n = 128;
@@ -92,5 +93,15 @@ export function createMapWater(data: Region3DData, height: ImageData, foam?: Ima
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(uniforms.extent.value, uniforms.extent.value), material);
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.set(data.originWorld[0] + uniforms.extent.value / 2, data.waterZ, data.originWorld[1] + uniforms.extent.value / 2);
-  return { mesh, update: (seconds: number) => { uniforms.time.value = seconds * timeScale; } };
+  function refreshHeight(raw: Uint16Array, left: number, top: number, right: number, bottom: number) {
+    for (let y = top; y <= bottom; y++) {
+      for (let x = left; x <= right; x++) {
+        const i = y * height.width + x;
+        heightPixels[4 * i] = raw[i]! >> 8;
+        heightPixels[4 * i + 1] = raw[i]! & 255;
+      }
+    }
+    heightMap.needsUpdate = true;
+  }
+  return { mesh, refreshHeight, update: (seconds: number) => { uniforms.time.value = seconds * timeScale; } };
 }

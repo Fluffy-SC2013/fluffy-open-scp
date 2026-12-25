@@ -226,17 +226,18 @@ const textureAsImage = computed<ImagePreview | null>(() => {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .structured-preview {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .rw4-meta {
   color: var(--subtle-foreground);
   display: flex;
-  font-size: 11px;
-  gap: 10px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
 }
 .structured-table-wrap {
   background: var(--surface-elevated);
@@ -248,7 +249,7 @@ const textureAsImage = computed<ImagePreview | null>(() => {
 }
 .structured-table {
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--text-caption);
   min-width: 100%;
   text-align: start;
 }
@@ -256,9 +257,9 @@ const textureAsImage = computed<ImagePreview | null>(() => {
   background: var(--surface-elevated);
   border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
-  padding: 9px 10px;
+  padding: 9px var(--space-md);
   position: sticky;
   text-align: start;
   text-transform: uppercase;
@@ -266,7 +267,7 @@ const textureAsImage = computed<ImagePreview | null>(() => {
 }
 .structured-table td {
   border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
 }
 .section-row {
   cursor: pointer;
@@ -286,7 +287,7 @@ const textureAsImage = computed<ImagePreview | null>(() => {
 .section-type + small {
   color: var(--subtle-foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin-inline-start: 6px;
 }
 .section-size {
@@ -294,8 +295,8 @@ const textureAsImage = computed<ImagePreview | null>(() => {
 }
 .empty-hint {
   color: var(--subtle-foreground);
-  font-size: 12px;
-  padding: 26px 12px;
+  font-size: var(--text-caption);
+  padding: 26px var(--space-lg);
   text-align: center;
 }
 .sheet-header {
@@ -303,7 +304,7 @@ const textureAsImage = computed<ImagePreview | null>(() => {
   border-bottom: 1px solid var(--border);
   display: flex;
   justify-content: space-between;
-  padding: 16px;
+  padding: var(--space-xl);
   position: sticky;
   top: 0;
   background: var(--surface);
@@ -311,11 +312,11 @@ const textureAsImage = computed<ImagePreview | null>(() => {
 }
 .sheet-header strong {
   display: block;
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .sheet-header small {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .sheet-close {
   align-items: center;
@@ -336,22 +337,22 @@ const textureAsImage = computed<ImagePreview | null>(() => {
 .sheet-loading {
   display: grid;
   justify-items: center;
-  padding: 40px;
+  padding: var(--space-2xl);
 }
 .sheet-error {
   color: var(--danger);
-  font-size: 12px;
-  padding: 20px 16px;
+  font-size: var(--text-caption);
+  padding: var(--space-xl) var(--space-xl);
 }
 .sheet-body {
   display: grid;
-  gap: 12px;
+  gap: var(--space-lg);
   min-width: 0;
-  padding: 14px 16px 16px;
+  padding: var(--space-lg) var(--space-xl) var(--space-xl);
 }
 .dump-label {
   color: var(--subtle-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
   margin: 0;
   text-transform: uppercase;
@@ -359,7 +360,7 @@ const textureAsImage = computed<ImagePreview | null>(() => {
 .preview-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .preview-toolbar button {
   align-items: center;
@@ -370,7 +371,7 @@ const textureAsImage = computed<ImagePreview | null>(() => {
   cursor: not-allowed;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
   min-height: 28px;
   opacity: 0.6;
@@ -378,20 +379,20 @@ const textureAsImage = computed<ImagePreview | null>(() => {
 }
 .detail-grid {
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
   grid-template-columns: 1fr 1fr;
   margin: 0;
 }
 .detail-grid dt {
   color: var(--subtle-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin-bottom: 3px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 .detail-grid dd {
   color: var(--foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -403,7 +404,7 @@ const textureAsImage = computed<ImagePreview | null>(() => {
   font: 11px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   margin: 0;
   overflow-x: auto;
-  padding: 12px;
+  padding: var(--space-lg);
   white-space: pre;
 }
 </style>

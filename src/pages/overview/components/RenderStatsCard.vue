@@ -191,18 +191,19 @@ function confirmClear(): void {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .stats-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   min-width: 0;
-  padding: 16px 18px;
+  padding: var(--space-xl) var(--space-xl);
 }
 .stats-header {
   align-items: flex-start;
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
   justify-content: space-between;
   margin-bottom: 12px;
 }
@@ -211,8 +212,8 @@ function confirmClear(): void {
   color: var(--muted-foreground);
   display: flex;
   flex-wrap: wrap;
-  font-size: 11px;
-  gap: 4px;
+  font-size: var(--text-caption);
+  gap: var(--space-xs);
   margin: 4px 0 0;
 }
 .sep {
@@ -237,8 +238,8 @@ function confirmClear(): void {
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   cursor: pointer;
-  font-size: 11px;
-  padding: 3px 8px;
+  font-size: var(--text-caption);
+  padding: 3px var(--space-md);
 }
 .clear-button:hover {
   border-color: var(--muted-foreground);
@@ -249,8 +250,8 @@ function confirmClear(): void {
   color: var(--muted-foreground);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 14px 0;
+  gap: var(--space-sm);
+  padding: var(--space-lg) 0;
   text-align: center;
 }
 .state.error {
@@ -269,7 +270,7 @@ function confirmClear(): void {
 .axis {
   align-items: center;
   display: grid;
-  gap: 14px;
+  gap: var(--space-lg);
   grid-template-columns: var(--col-name) minmax(80px, 1fr) var(--col-reading) var(--col-count);
 }
 .stage-row {
@@ -277,7 +278,7 @@ function confirmClear(): void {
 }
 .stage-name {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -322,7 +323,7 @@ function confirmClear(): void {
 .reading {
   align-items: baseline;
   display: flex;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   gap: 5px;
   justify-content: flex-end;
   white-space: nowrap;
@@ -341,7 +342,7 @@ function confirmClear(): void {
 }
 .stage-count {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   text-align: end;
 }
@@ -371,14 +372,14 @@ function confirmClear(): void {
 .axis-label {
   color: var(--muted-foreground);
   display: block;
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   margin-top: 3px;
 }
 .axis-unit {
   bottom: 0;
   color: var(--subtle-foreground, var(--muted-foreground));
-  font-size: 10px;
+  font-size: var(--text-micro);
   position: absolute;
   right: 0;
 }

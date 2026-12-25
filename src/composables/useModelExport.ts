@@ -30,6 +30,8 @@ async function loadTexture(bytes: Uint8Array<ArrayBuffer>): Promise<THREE.Textur
     });
   } catch {
     return null;
+  } finally {
+    URL.revokeObjectURL(url);
   }
 }
 

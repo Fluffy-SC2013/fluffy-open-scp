@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { RasterDocument } from "@/lib/raster-editor/document";
-import { createLotPaintPreview } from "./paintPreview";
+import { createLotPaintPreview, type LotGeometryCache } from "./paintPreview";
 
 it("repaints only damaged pixels at their original material coordinates", () => {
   class TestPath {
@@ -27,4 +27,25 @@ it("repaints only damaged pixels at their original material coordinates", () => 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("reuses mask geometry across recolors and invalidates it after painting", () => {
+  const rect = vi.fn();
+  vi.stubGlobal("Path2D", class { rect = rect; });
+  try {
+    const doc = new RasterDocument(8, 8);
+    doc.pixels.fill(255);
+    const cache: LotGeometryCache = { revision: () => 0 };
+    const context = { fill: vi.fn() } as unknown as CanvasRenderingContext2D;
+    const preview = () => createLotPaintPreview([null, null, null, null], [], [], [1, 1], [], cache);
+    preview()(context, doc);
+    const first = rect.mock.calls.length;
+    expect(first).toBeGreaterThan(0);
+    preview()(context, doc);
+    expect(rect).toHaveBeenCalledTimes(first);
+    preview()(context, doc, { x: 0, y: 0, w: 1, h: 1 });
+    const partial = rect.mock.calls.length;
+    preview()(context, doc);
+    expect(rect.mock.calls.length).toBe(partial + first);
+  } finally { vi.unstubAllGlobals(); }
 });

@@ -193,38 +193,39 @@ async function remove(id: number) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .tags-title {
   border-top: 1px solid var(--border);
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
   margin: 14px 0 8px;
-  padding-top: 10px;
+  padding-top: var(--space-md);
   text-transform: uppercase;
 }
 .tags-note {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 4px 0 8px;
 }
 .tag-item {
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 4px;
   margin: 0 0 6px;
-  padding: 6px 8px;
+  padding: var(--space-sm) var(--space-md);
 }
 .tag-item-head {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .tag-chip {
   background: var(--accent);
   border-radius: 999px;
   color: var(--foreground);
   flex: none;
-  font-size: 11px;
-  padding: 2px 9px;
+  font-size: var(--text-caption);
+  padding: var(--space-2xs) 9px;
 }
 .tag-tgi {
   color: var(--muted-foreground);
@@ -253,7 +254,7 @@ async function remove(id: number) {
 }
 .tag-note-text {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 5px 0 0;
   overflow-wrap: anywhere;
 }
@@ -261,17 +262,17 @@ async function remove(id: number) {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: grid;
-  gap: 8px;
-  padding: 8px;
+  gap: var(--space-md);
+  padding: var(--space-md);
 }
 .tags-field {
   display: grid;
-  gap: 4px;
-  font-size: 12px;
+  gap: var(--space-xs);
+  font-size: var(--text-caption);
 }
 .tags-field > span {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .tags-field textarea {
   background: var(--surface);
@@ -279,8 +280,8 @@ async function remove(id: number) {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
-  padding: 6px 8px;
+  font-size: var(--text-caption);
+  padding: var(--space-sm) var(--space-md);
   resize: vertical;
 }
 .tag-trigger {
@@ -292,10 +293,10 @@ async function remove(id: number) {
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   justify-content: space-between;
-  padding: 6px 8px;
+  padding: var(--space-sm) var(--space-md);
   text-align: start;
   width: 100%;
 }
@@ -313,14 +314,14 @@ async function remove(id: number) {
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin-bottom: 4px;
-  padding: 6px 8px;
+  padding: var(--space-sm) var(--space-md);
   width: 100%;
 }
 .tag-empty {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 4px 0;
   padding: 0 9px;
 }
@@ -333,11 +334,11 @@ async function remove(id: number) {
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   justify-content: center;
   min-height: 26px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
 }
 .tag-save:hover {
   background: var(--accent);

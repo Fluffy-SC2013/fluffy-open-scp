@@ -6,6 +6,7 @@ import { computed, shallowRef, useAttrs } from "vue";
 import { useI18n } from "vue-i18n";
 import FStartupLoading from "@/components/ui/FStartupLoading.vue";
 import PropertyEditorViewport from "@/pages/packages/components/property-editor/PropertyEditorViewport.vue";
+import { directAssetKey } from "@/render/plan/units";
 import { unitsFromSchema } from "@/pages/packages/components/property-editor/peSchemaDoc";
 import type { ModelState, UnitGrouping } from "@/pages/packages/components/property-editor/usePropertyEditorSession";
 import type { PathPointLike } from "@/render/plan/path";
@@ -15,6 +16,7 @@ defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   schema?: Record<string, unknown> | null;
   modelState?: ModelState;
+  pendingPropKeys?: ReadonlySet<string>;
 }>();
 const { t } = useI18n();
 const showModelLoading = computed(() => props.modelState === "loading");
@@ -103,7 +105,11 @@ const schemaBinding = computed(() => {
         grouping.decals.push(unit);
         break;
       case "prop":
-        grouping.props.push(unit);
+        // The viewport ignores asset refreshes during assembly. Admit a new
+        // direct prop with its payload in the same grouping update.
+        if (!unit.modelTgi || !props.pendingPropKeys?.has(directAssetKey(unit))) {
+          grouping.props.push(unit);
+        }
         break;
       case "effect":
         grouping.effects.push(unit);
@@ -191,6 +197,7 @@ defineExpose({
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .workbench-viewport {
   display: flex;
   flex: 1;

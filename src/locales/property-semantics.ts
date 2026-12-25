@@ -14,7 +14,7 @@ export const sceneZh = {
   resolveModels: "解析模型并预览",
   modelLoading: "正在读取模型…",
   noReferences: "此演员未提供模型或人物模板引用。",
-  resolveFailed: "模型解析请求失败。请检查游戏目录和源包是否可读，然后重试。",
+  resolveFailed: "模型解析请求失败。请检查SimCityData 文件夹和源包是否可读，然后重试。",
   selectModel: "预览模型",
   previewScope:
     "展示模型原始几何；尚未应用演员动画、肤色／服装范围及场景变换。",
@@ -98,7 +98,7 @@ export const sceneEn = {
   modelLoading: "Loading model…",
   noReferences: "This actor provides no model or character template reference.",
   resolveFailed:
-    "Model resolution failed. Check the game directory and source packages, then retry.",
+    "Model resolution failed. Check the SimCityData folder and source packages, then retry.",
   selectModel: "Preview model",
   previewScope:
     "Shows raw model geometry. Actor animation, skin/outfit ranges and scene transforms are not applied.",

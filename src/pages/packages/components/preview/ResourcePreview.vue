@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, defineAsyncComponent } from "vue";
 import FIcon from "@/components/extensions/FIcon.vue";
 import FSkeleton from "@/components/ui/FSkeleton.vue";
 import FSpinner from "@/components/ui/FSpinner.vue";
@@ -27,6 +27,7 @@ import EcoGamePreviewView from "./EcoGamePreview.vue";
 import AudioPreviewView from "./AudioPreview.vue";
 import VideoPreviewView from "./VideoPreview.vue";
 import FontPreviewView from "./FontPreview.vue";
+const EffectDirectory = defineAsyncComponent(() => import("./EffectDirectory.vue"));
 
 interface Props {
   preview: ResourcePreview | null;
@@ -73,6 +74,7 @@ const fontPreview = computed(() =>
 const unsupported = computed(
   () =>
     props.preview !== null &&
+    props.preview.kind !== "effectDirectory" &&
     !textPreview.value &&
     !imagePreview.value &&
     !rasterPreview.value &&
@@ -114,6 +116,11 @@ const unsupported = computed(
     <AudioPreviewView v-else-if="audioPreview" :preview="audioPreview" />
     <VideoPreviewView v-else-if="videoPreview" :preview="videoPreview" />
     <FontPreviewView v-else-if="fontPreview" :preview="fontPreview" />
+    <EffectDirectory
+      v-else-if="preview?.kind === 'effectDirectory'"
+      :key="[preview.packageId, preview.tgi.group, preview.tgi.instance].join('/')"
+      :preview="preview"
+    />
     <div v-else-if="unsupported" class="preview-empty">
       <FIcon name="FileQuestion" :size="26" aria-label="" />
       <FTypography :header="4" spacing="none">{{
@@ -131,13 +138,14 @@ const unsupported = computed(
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .resource-preview {
   min-height: 300px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
   min-width: 0;
-  padding-top: 14px;
+  padding-top: var(--space-lg);
 }
 .resource-preview.fill-table {
   flex: 1;
@@ -156,15 +164,15 @@ const unsupported = computed(
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 16px;
+  gap: var(--space-xl);
   min-height: 300px;
-  padding: 24px;
+  padding: var(--space-2xl);
 }
 .preview-error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: auto;
-  padding: 24px;
+  padding: var(--space-2xl);
 }
 .preview-empty {
   align-items: center;
@@ -172,14 +180,14 @@ const unsupported = computed(
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
   min-height: 300px;
-  padding: 24px;
+  padding: var(--space-2xl);
   text-align: center;
 }
 .preview-empty p {
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   margin: 0;
   max-width: 340px;

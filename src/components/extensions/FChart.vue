@@ -102,7 +102,7 @@ const plots = computed(() =>
 }
 .axis text {
   fill: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .hairline {
   fill: none;
@@ -111,8 +111,8 @@ const plots = computed(() =>
 }
 .legend {
   display: flex;
-  gap: 20px;
-  font-size: 12px;
+  gap: var(--space-xl);
+  font-size: var(--text-caption);
 }
 .legend span {
   display: flex;
@@ -127,9 +127,9 @@ const plots = computed(() =>
 .values {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: var(--space-xl);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .values > span {

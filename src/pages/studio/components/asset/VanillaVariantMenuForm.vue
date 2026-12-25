@@ -113,15 +113,16 @@ const images = computed(() => ([
 </template>
 
 <style scoped>
-.variant-menu, .original-menu, .menu-text, .art-card { display: grid; min-width: 0; gap: 10px; }
-.original-menu, .art-card { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-elevated); }
-.original-menu p, figcaption, .art-unavailable { color: var(--muted-foreground); font-size: 12px; }
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+.variant-menu, .original-menu, .menu-text, .art-card { display: grid; min-width: 0; gap: var(--space-md); }
+.original-menu, .art-card { padding: var(--space-lg); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-elevated); }
+.original-menu p, figcaption, .art-unavailable { color: var(--muted-foreground); font-size: var(--text-caption); }
 .original-menu :deep(button) { justify-self: start; }
-h3 { font-size: 13px; font-weight: 600; }
-label { display: grid; gap: 5px; font-size: 12px; }
-textarea { min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-elevated); resize: vertical; }
-.menu-art { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px; }
-.art-previews, .art-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+h3 { font-size: var(--text-body); font-weight: 600; }
+label { display: grid; gap: 5px; font-size: var(--text-caption); }
+textarea { min-width: 0; padding: var(--space-md); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-elevated); resize: vertical; }
+.menu-art { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: var(--space-md); }
+.art-previews, .art-actions { display: flex; flex-wrap: wrap; gap: var(--space-md); align-items: end; }
 figure { min-width: 0; flex: 1 1 95px; margin: 0; }
 img { width: 100%; height: 86px; object-fit: contain; border-radius: var(--radius-sm); background: var(--surface); }
 </style>

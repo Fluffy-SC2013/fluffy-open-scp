@@ -166,17 +166,18 @@ function save() {
   </form>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* Fixed dark palette to sit on Blender-style nodes; shared tokens live in
    styles/flow-presentation.css. */
 .node-config {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--space-md);
+  padding: var(--space-lg);
 }
 .node-config p {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   color: var(--flow-text-dim, #9b9b9b);
 }
@@ -184,31 +185,31 @@ function save() {
   display: grid;
   grid-template-columns: 104px minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
-  font-size: 11px;
+  gap: var(--space-md);
+  font-size: var(--text-caption);
 }
 .node-config input {
   min-width: 0;
   width: 100%;
   box-sizing: border-box;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
   border: 1px solid var(--flow-field-border, #3a3a3a);
   border-radius: 4px;
   background: var(--flow-field, #1a1a1a);
   color: var(--flow-text, #e6e6e6);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .node-config :deep(.f-select) {
   min-height: 28px;
   height: 28px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .node-config > button {
   align-self: flex-end;
   min-height: 26px;
-  padding: 0 8px;
-  font-size: 11px;
+  padding: 0 var(--space-md);
+  font-size: var(--text-caption);
   border: 1px solid var(--flow-field-border, #3a3a3a);
   border-radius: 4px;
   background: var(--flow-field, #1a1a1a);

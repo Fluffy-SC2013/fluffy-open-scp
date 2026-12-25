@@ -60,6 +60,7 @@ onMounted(draw);
   />
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 canvas {
   width: 100%;
   aspect-ratio: 1;

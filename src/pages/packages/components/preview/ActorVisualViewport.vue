@@ -77,10 +77,11 @@ watch(
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .actor-visual-stage {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .actor-visual-canvas {
@@ -103,13 +104,13 @@ watch(
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12px;
+  gap: var(--space-md);
+  font-size: var(--text-caption);
 }
 p {
   margin: 0;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.6;
 }
 </style>

@@ -153,18 +153,7 @@ fn adapt_asset_editor(root: &Path) -> Result<SchemaCandidate, String> {
                 .get("packagePath")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let source_path = resolve_source_package(package_source).or_else(|primary| {
-                // Workbench lots often record packageId + TGI without a filesystem
-                // path; fall back to the offline game DLC0 package used by resolve.
-                if package_source.is_empty() {
-                    resolve_source_package(
-                        r"D:\ea-games\simcity_offline\SimCity：Cites of Tomorrow\SimCityData\SimCity_DLC0.package",
-                    )
-                    .map_err(|fallback| format!("{primary}; fallback DLC0: {fallback}"))
-                } else {
-                    Err(primary)
-                }
-            })?;
+            let source_path = resolve_source_package(package_source)?;
             let donor = select_lot_config(&source_path, type_id, group, instance)?;
             let reference_package = root.join("build/reference.package");
             super::authored_reference::install(&source_path, &reference_package, true)
@@ -233,20 +222,33 @@ fn json_u32(value: Option<&Value>, field: &str) -> Result<u32, String> {
 
 pub(super) fn resolve_source_package(raw: &str) -> Result<PathBuf, String> {
     let normalized = raw.trim_start_matches(r"\\?\").replace('\\', "/");
-    let candidates = [
-        PathBuf::from(normalized.replace(
-            "D:/ea-games/SimCity",
-            "D:/ea-games/simcity_offline/SimCity：Cites of Tomorrow",
-        )),
-        PathBuf::from(&normalized),
-        PathBuf::from(
-            r"D:\ea-games\simcity_offline\SimCity：Cites of Tomorrow\SimCityData\SimCity_DLC0.package",
-        ),
-    ];
-    candidates
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or_else(|| format!("sourceLot.packagePath is unavailable: {raw}"))
+    let recorded = PathBuf::from(&normalized);
+    let name = if raw.trim().is_empty() {
+        // Old workbench documents stored a package ID and TGI only.
+        Some(std::ffi::OsStr::new("SimCity_DLC0.package"))
+    } else {
+        recorded.file_name()
+    };
+    let data = crate::mod_flow::map_sources::installation()
+        .or_else(|| std::env::var_os("OPENSCP_GAME_DATA").map(PathBuf::from))
+        .map(|path| crate::game_paths::simcity_data(&path).unwrap_or(path));
+    // Rebase stock paths when the project moves, even if the previous
+    // installation still exists. Keep explicit custom sources independent.
+    let stock = recorded.parent().and_then(Path::file_name)
+        .is_some_and(|dir| dir.eq_ignore_ascii_case("SimCityData"));
+    if let (Some(data), Some(name)) = (data, name)
+        && (stock || raw.trim().is_empty() || !recorded.is_file())
+    {
+        let candidate = data.join(name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+        return Err(format!("sourceLot.packagePath is unavailable: {}", candidate.display()));
+    }
+    if recorded.is_file() {
+        return Ok(recorded);
+    }
+    Err(format!("sourceLot.packagePath is unavailable: {raw}"))
 }
 
 fn select_lot_config(
@@ -343,6 +345,29 @@ mod tests {
             raw: "{}".into(),
             document: document.into(),
         }
+    }
+
+    #[test]
+    fn relocated_stock_inputs_stay_in_the_selected_installation() {
+        let root = crate::test_scratch::scratch_base()
+            .join(format!("Community 素材 {}", std::process::id()));
+        let old = root.join("old/SimCityData");
+        let game = root.join("new game");
+        let data = game.join("SimCityData");
+        for dir in [&old, &data] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("SimCity_Game.package"), b"fixture").unwrap();
+            std::fs::write(dir.join("SimCity_DLC0.package"), b"fixture").unwrap();
+        }
+        let custom = root.join("custom.package");
+        std::fs::write(&custom, b"fixture").unwrap();
+        crate::mod_flow::map_sources::with_installation(Some(&game), || {
+            assert_eq!(resolve_source_package("").unwrap(), data.join("SimCity_DLC0.package"));
+            assert_eq!(resolve_source_package(old.join("SimCity_Game.package").to_str().unwrap()).unwrap(),
+                data.join("SimCity_Game.package"));
+            assert_eq!(resolve_source_package(custom.to_str().unwrap()).unwrap(), custom);
+            assert!(resolve_source_package("missing.package").is_err());
+        });
     }
 
     #[test]

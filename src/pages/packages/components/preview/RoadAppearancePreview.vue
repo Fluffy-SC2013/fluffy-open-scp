@@ -65,6 +65,8 @@ watch(
       );
       const bounds = new THREE.Box3().setFromObject(road);
       if (bounds.isEmpty()) {
+        release();
+        release = undefined;
         status.value = "empty";
         return;
       }
@@ -75,6 +77,7 @@ watch(
       });
       release = () => {
         renderer.dispose();
+        renderer.forceContextLoss();
         disposeRoadAppearance(road);
       };
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -93,19 +96,21 @@ watch(
       controls.target.copy(center);
       controls.maxDistance = span * 4;
       const draw = () => renderer.render(scene, camera);
-      const observer = new ResizeObserver(() => {
+      const resize = () => {
         if (!element.clientWidth || !element.clientHeight) return;
-        renderer.setSize(element.clientWidth, element.clientHeight);
+        renderer.setSize(element.clientWidth, element.clientHeight, false);
         camera.aspect = element.clientWidth / element.clientHeight;
         camera.updateProjectionMatrix();
         draw();
-      });
+      };
+      const observer = new ResizeObserver(resize);
+      const releaseRenderer = release;
       release = () => {
         observer.disconnect();
+        controls.removeEventListener("change", draw);
         controls.dispose();
-        renderer.dispose();
         renderer.domElement.remove();
-        disposeRoadAppearance(road);
+        releaseRenderer();
       };
       element.appendChild(renderer.domElement);
       observer.observe(element);
@@ -113,6 +118,7 @@ watch(
         .copy(center)
         .addScaledVector(new THREE.Vector3(0.6, 0.9, 1), span);
       controls.update();
+      resize();
       controls.addEventListener("change", draw);
       unresolved.value = new Set(assets.unsupportedComponents).size;
       status.value = "ready";
@@ -150,6 +156,7 @@ watch(
 </template>
 
 <style scoped>
+/* Hallmark 路 genre: modern-minimal 路 macrostructure: Workbench 路 design-system: design.md 路 designed-as-app */
 .road-appearance {
   position: relative;
   min-block-size: 260px;
@@ -160,8 +167,9 @@ watch(
   background: var(--surface-elevated);
 }
 .embedded {
+  position: absolute;
+  inset: 0;
   min-block-size: 0;
-  height: 100%;
   border: 0;
   border-radius: 0;
 }
@@ -170,6 +178,8 @@ watch(
   inset: 0;
 }
 .viewport :deep(canvas) {
+  width: 100%;
+  height: 100%;
   display: block;
 }
 .status {
@@ -178,7 +188,7 @@ watch(
   inset-block-start: 8px;
   margin: 0;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   pointer-events: none;
 }
 .sample-ground {
@@ -186,12 +196,12 @@ watch(
   inset-inline: 10px;
   inset-block-end: 8px;
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   color: var(--muted-foreground);
   background: var(--surface-elevated);
   border-radius: var(--radius-sm);
-  padding: 3px 6px;
+  padding: 3px var(--space-sm);
   pointer-events: none;
 }
 </style>

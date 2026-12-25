@@ -1,3 +1,5 @@
+import { generateSign } from "@/lib/raster-editor/generateSign";
+import { rgbaToBase64 } from "@/lib/raster-editor/encoders";
 import { flushPromises, mount, shallowMount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { h, nextTick } from "vue";
@@ -9,6 +11,7 @@ import RasterSignControls from "./sign/RasterSignControls.vue";
 import RasterDecalPreview from "./RasterDecalPreview.vue";
 import GraffitiProjectionPreview from "./sign/GraffitiProjectionPreview.vue";
 import RasterToolbar from "./RasterToolbar.vue";
+import LotAutoGround from "./LotAutoGround.vue";
 import RasterCanvas from "./RasterCanvas.vue";
 import LotProjectionOverlay from "./LotProjectionOverlay.vue";
 import RasterPreviewCard from "./RasterPreviewCard.vue";
@@ -51,6 +54,88 @@ afterEach(() => {
 });
 
 describe("Raster editor regressions", () => {
+  it("previews one complete Lot, switches language and returns to painting", async () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const panel = shallowMount(RasterEditor, {
+      props: { initialProfile: "lot-mask", initialLotSize: [24, 24] },
+      global: { ...global, stubs: { RasterCanvas: false, LotAutoGround: false } },
+    });
+    try {
+      const canvas = panel.getComponent(RasterCanvas);
+      await panel.findAll(".ground-tabs button")[1].trigger("click");
+      expect(panel.find(".planner .steps").exists()).toBe(false);
+      expect(panel.findAll('.planner input[type="range"]')).toHaveLength(2);
+      expect(panel.get(".planner").text()).toContain("停车场");
+      expect(canvas.props("doc").pixels.some(Boolean)).toBe(false);
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(panel.get(".planner").text()).toContain("Parking");
+      await panel.get(".planner .apply").trigger("click");
+      expect(canvas.props("doc").pixels.some(Boolean)).toBe(true);
+      expect(panel.find(".planner").exists()).toBe(false);
+    } finally {
+      panel.unmount();
+      context.mockRestore();
+    }
+  });
+
+  it("previews independently of a full manual palette", async () => {
+    const materials = [8, 9, 11, 2].map(pattern => ({ pattern, color: [60, 90, 100] as [number, number, number] }));
+    const panel = shallowMount(LotAutoGround, {
+      global,
+      props: {
+        overlay: null, footprint: { canvas: null }, expandable: true, hasModel: false,
+        size: [20, 16], width: 200, height: 160, materials, locked: false,
+        lot: {} as import("@/lib/raster-editor/schema").RasterSchema["lot"],
+      },
+    });
+    try {
+      await panel.get(".apply").trigger("click");
+      expect(panel.emitted("quick")).toHaveLength(1);
+      expect(materials.every(m=>m.color[0]===60)).toBe(true);
+    } finally {
+      panel.unmount();
+    }
+  });
+
+  it("requires a current projection, protects the footprint and saves the enlarged Lot", async () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const panel = shallowMount(RasterEditor, {
+      props: { initialProfile: "lot-mask", initialLotSize: [24, 24], lotProjection: {
+        payload: { glbs: [], materials: [], meshMaterialIndices: [], meshUvKinds: [], diagnostics: "" },
+        origin: null, transform: null, center: null,
+      } },
+      global: { ...global, stubs: { RasterCanvas: false, LotAutoGround: false } },
+    });
+    try {
+      await panel.findAll(".ground-tabs button")[1].trigger("click");
+      expect(panel.get(".planner .apply").attributes("disabled")).toBeDefined();
+      expect(panel.get(".planner").text()).not.toContain("建筑地坪");
+      const doc = panel.getComponent(RasterCanvas).props("doc");
+      const { width, height } = doc;
+      const data = new Uint8ClampedArray(width * height * 4);
+      const center = (width * height + width) / 2;
+      data[center * 4 + 3] = 255;
+      const guide = panel.getComponent(LotProjectionOverlay);
+      guide.vm.$emit("projectionDrawn", { width, height, getContext: () => ({ getImageData: () => ({ data }) }) });
+      await nextTick();
+      await panel.get(".planner .apply").trigger("click");
+      expect(doc.getPixel(width/2, height/2).some(Boolean)).toBe(true);
+      await panel.findAll(".ground-tabs button")[1].trigger("click");
+      await panel.get(".planner details button").trigger("click");
+      await flushPromises();
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(panel.vm.snapshot()?.lot.size).toEqual([40, 40]);
+      expect(panel.find(".planner .modes").exists()).toBe(false);
+      expect(panel.get(".planner .apply").attributes("disabled")).toBeDefined();
+    } finally {
+      panel.unmount();
+      context.mockRestore();
+      confirm.mockRestore();
+    }
+  });
+
   it("paints hollow and filled Lot circles using the radius in the right inspector", async () => {
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const panel = shallowMount(RasterEditor, {
@@ -76,7 +161,7 @@ describe("Raster editor regressions", () => {
       canvas.vm.fit();
       await nextTick();
       const controls = panel.get(".inspector .editor-controls");
-      expect(panel.get(".inspector").element.firstElementChild).toBe(controls.element);
+      expect(panel.get(".inspector").element.firstElementChild).toBe(panel.get(".ground-tabs").element);
       const toolbar = panel.getComponent(RasterToolbar);
       expect(controls.text()).not.toContain("半径");
       await toolbar.get('button[aria-label="圆形"]').trigger("click");
@@ -86,9 +171,16 @@ describe("Raster editor regressions", () => {
       await surface.trigger("pointerdown", pointer);
       await surface.trigger("pointerup", pointer);
       const doc = canvas.props("doc");
-      expect(doc.getPixel(12, 11)).toEqual([0, 0, 0, 0]);
-      expect(doc.getPixel(15, 11)).toEqual(canvas.props("color"));
-      expect(doc.getPixel(16, 11)).toEqual([0, 0, 0, 0]);
+      expect(doc.getPixel(144, 143)).toEqual([0, 0, 0, 0]);
+      expect(doc.getPixel(147, 143)).toEqual(canvas.props("color"));
+      expect(panel.vm.snapshot()?.lot.outlineSlots?.[0]).toBe(true);
+      const beforeClear = doc.pixels.slice();
+      const clear = panel.findAll(".actions button").find(button => button.text() === "清除绘制")!;
+      await clear.trigger("click");
+      expect(doc.pixels.every(value => value === 0)).toBe(true);
+      await toolbar.get('button[aria-label="撤销"]').trigger("click");
+      expect(doc.pixels).toEqual(beforeClear);
+      expect(doc.getPixel(148, 143)).toEqual([0, 0, 0, 0]);
 
       i18n.global.locale.value = "en-US";
       await nextTick();
@@ -98,12 +190,12 @@ describe("Raster editor regressions", () => {
       await controls.get<HTMLInputElement>("input").setValue("5");
       await surface.trigger("pointerdown", pointer);
       await surface.trigger("pointerup", pointer);
-      expect(doc.getPixel(12, 11)).toEqual(canvas.props("color"));
-      expect(doc.getPixel(17, 11)).toEqual(canvas.props("color"));
-      expect(doc.getPixel(18, 11)).toEqual([0, 0, 0, 0]);
+      expect(doc.getPixel(144, 143)).toEqual(canvas.props("color"));
+      expect(doc.getPixel(149, 143)).toEqual(canvas.props("color"));
+      expect(doc.getPixel(150, 143)).toEqual([0, 0, 0, 0]);
       await toolbar.get('button[aria-label="Undo"]').trigger("click");
-      expect(doc.getPixel(12, 11)).toEqual([0, 0, 0, 0]);
-      expect(doc.getPixel(15, 11)).toEqual(canvas.props("color"));
+      expect(doc.getPixel(144, 143)).toEqual([0, 0, 0, 0]);
+      expect(doc.getPixel(147, 143)).toEqual(canvas.props("color"));
     } finally {
       panel.unmount();
       getContext.mockRestore();
@@ -118,11 +210,12 @@ describe("Raster editor regressions", () => {
       center: null,
     };
     const wrapper = shallowMount(RasterEditor, {
-      props: { initialProfile: "lot-mask", initialLotSize: [90, 203], lotProjection: projection },
+      props: { mode:"flow", lockedProfile:true, initialProfile: "lot-mask", initialLotSize: [90, 203], lotProjection: projection },
       global: { ...global, renderStubDefaultSlot: true },
     });
     const canvas = wrapper.getComponent(RasterCanvas);
-    expect(canvas.props("doc")).toMatchObject({ width: 120, height: 271 });
+    expect(canvas.props("doc")).toMatchObject({ width: 908, height: 2048 });
+    expect(wrapper.find(".source-section").exists()).toBe(false);
     expect(wrapper.vm.snapshot()?.lot.size).toEqual([90, 203]);
     const before = wrapper.vm.snapshot();
     const guide = wrapper.getComponent(LotProjectionOverlay);
@@ -147,6 +240,8 @@ describe("Raster editor regressions", () => {
     i18n.global.locale.value = "zh-CN";
     await nextTick();
     expect(wrapper.text()).toContain("边框高度");
+    expect(wrapper.text()).toContain("立体描边");
+    expect(wrapper.findAll(".edge-modes button")[1].attributes("aria-pressed")).toBe("true");
     const width = wrapper.get<HTMLInputElement>('input[type="range"]');
     expect(width.attributes()).toMatchObject({ min: "0", max: "0.5", step: "0.001" });
     width.element.value = "0.353";
@@ -185,7 +280,7 @@ describe("Raster editor regressions", () => {
       },
       global,
     });
-    expect(wrapper.findAll('input[type="color"]')).toHaveLength(
+    expect(wrapper.findAllComponents({ name: "FColorPicker" })).toHaveLength(
       ["decal-interior", "decal-rgba"].includes(profile) ? 0 : 4,
     );
     wrapper.unmount();
@@ -323,7 +418,7 @@ describe("Raster editor regressions", () => {
     const tabs = panel.getComponent(DecalTypeTabs);
     expect(tabs.get('[aria-selected="true"]').text()).toBe("招牌 / 广告牌");
     expect(tabs.findAll('button[role="tab"]:not([disabled])')).toHaveLength(2);
-    expect(tabs.findAll('button[role="tab"][disabled]')).toHaveLength(5);
+    expect(tabs.findAll('button[role="tab"][disabled]')).toHaveLength(0);
     await panel.getComponent(RasterSignControls).findAll('input[type="radio"]')[1].setValue();
     expect(panel.text()).toContain("扫光速度");
     await panel.get(".sign-start button").trigger("click");
@@ -346,6 +441,25 @@ describe("Raster editor regressions", () => {
     expect(panel.get(".editor-controls").text()).toContain("Fill through locked outlines");
     panel.unmount();
   });
+  it("installs a pixel seed as editable graffiti and switches its labels", async () => {
+    const panel = shallowMount(RasterEditor, {
+      props:{ initialProfile:"decal-graffiti", mode:"flow", lockedProfile:true },
+      global:{ ...global, stubs:{ PixelMural:false } },
+    });
+    try {
+      const details = panel.get(".sign-live details");
+      expect(details.text()).toContain("像素画种子");
+      await details.findAll("button")[1].trigger("click");
+      const saved = panel.vm.snapshot()!;
+      expect(saved.profile).toBe("decal-graffiti");
+      expect(saved.image?.width).toBe(64);
+      expect(saved.name).toContain("#2076");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(details.text()).toContain("Pixel art seeds");
+    } finally { i18n.global.locale.value = "zh-CN"; panel.unmount(); }
+  });
+
   it("switches to graffiti and edits paint strength without changing the sign material", async () => {
     const panel = shallowMount(RasterEditor, {
       props: { initialProfile: "decal-sign" },
@@ -618,4 +732,64 @@ describe("Raster editor regressions", () => {
     expect(viewport.props("lotColors")[0]).toEqual([4, 5, 6, 7]);
     wrapper.unmount();
   });
+});
+
+it.each(["decal-sign", "decal-graffiti"] as const)("starts %s in the library without requiring a source package", async (profile) => {
+  const panel = shallowMount(RasterEditor, {
+    props: { mode: "flow", initialProfile: profile, lockedProfile: true, applyLabel: "Add design" },
+    global,
+  });
+  expect(panel.findComponent(RasterSourcePanel).exists()).toBe(false);
+  expect(panel.findComponent(RasterCanvas).exists()).toBe(true);
+  expect(panel.getComponent(RasterSignControls).props("graffiti")).toBe(profile === "decal-graffiti");
+  await panel.get(".profile-control input").setValue("Harbor");
+  await panel.get(".actions .primary").trigger("click");
+  expect(panel.emitted("schema")?.[0][0]).toMatchObject({
+    name: "Harbor", profile, image: { width: profile === "decal-sign" ? 256 : 128 },
+  });
+  panel.unmount();
+});
+
+it.each([false, true])("replaces the selected sign in one action, including building preview %s", async building => {
+  const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const options = { ...global, stubs: { RasterCanvas: false, SignComposer: false, RasterSignControls: false } };
+  const panel = shallowMount(RasterEditor, {
+    props: { initialProfile: "decal-sign", lockedProfile: building, mode: building ? "flow" : "standalone" },
+    slots: building ? { decalPreview: () => h("div", "building") } : {},
+    global: options,
+  });
+  try {
+    await panel.get('.composer input[type="number"]').setValue("2078");
+    await panel.findAll(".variants button")[3].trigger("click");
+    const old = panel.vm.snapshot()!;
+    expect(old.decal.generator).toMatchObject({ word: "ORBIT", sub: "HOTEL", seed: 2081 });
+    expect(panel.findAll(".composer textarea")).toHaveLength(1);
+    expect(panel.getComponent(RasterSignControls).find("textarea").exists()).toBe(false);
+    await panel.get(".composer textarea").setValue("Maxis Studio");
+    expect(panel.get(".composer .primary").text()).toBe("替换招牌文字");
+    await panel.get(".composer form").trigger("submit");
+    const saved = panel.vm.snapshot()!;
+    const expected = { ...old.decal.generator!, word: "MAXIS", sub: "STUDIO" };
+    expect(saved.decal.generator).toEqual(expected);
+    expect(saved.image!.data).toBe(rgbaToBase64(generateSign(expected).pixels));
+    const canvas = panel.getComponent(RasterCanvas);
+    canvas.vm.undo();
+    await nextTick();
+    expect(panel.vm.snapshot()!.image).toEqual(old.image);
+    expect(panel.vm.snapshot()!.decal.generator).toEqual(old.decal.generator);
+    expect((panel.get(".composer textarea").element as HTMLTextAreaElement).value).toBe("ORBIT\nHOTEL");
+    canvas.vm.redo();
+    await nextTick();
+    expect(panel.vm.snapshot()!.image).toEqual(saved.image);
+    expect(panel.vm.snapshot()!.decal.generator).toEqual(expected);
+    const reopened = shallowMount(RasterEditor, { props: { initialSchema: saved }, global: options });
+    expect((reopened.get(".composer textarea").element as HTMLTextAreaElement).value).toBe("MAXIS\nSTUDIO");
+    i18n.global.locale.value = "en-US";
+    await nextTick();
+    expect(reopened.get(".composer .primary").text()).toBe("Replace sign text");
+    reopened.unmount();
+  } finally {
+    panel.unmount();
+    context.mockRestore();
+  }
 });

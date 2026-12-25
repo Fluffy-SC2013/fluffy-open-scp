@@ -8,24 +8,40 @@
  * 交互：中键旋转 / 右键平移 / 滚轮缩放。左键可旋转或落笔。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { resourceCache } from "@/lib/resourceCache";
 import { useI18n } from "vue-i18n";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import FIcon from "@/components/extensions/FIcon.vue";
 
 import type { Region3DData } from "@/lib/region-map";
-import { createTerrainMaterial } from "./terrain-material";
+import { liveTerrain, pickHeight, patchSurface, type TerrainBrush, type Bounds } from "./live-terrain";
+import FStartupLoading from "@/components/ui/FStartupLoading.vue";
+import { createTerrainMaterial, createTerrainNormals } from "./terrain-material";
 import { createTerrainSkirtGeometry } from "./terrain-skirt";
 import { roadPreviewMask } from "./map-fields";
-import { createVegetation } from "./map-vegetation";
+import { createVegetation, vegetationTiles } from "./map-vegetation";
 import { nativeTreeAssets } from "./map-native-assets";
 import { createNativeRoads, hasNativeRoadNetwork } from "./map-native-roads";
 import { createMapWater } from "./map-water";
 import { createMapSceneRoot, mapToScene, sceneToMap } from "./map-coordinates";
+import { createEditorRoutes, createExitSketch, createRouteSketch, type EditorRoute, type RouteSketch } from "./map-editor-routes";
+import { routeBoundaryPoint } from "./map-route-boundary";
 import { createWindArrows } from "./wind-arrows";
 
 const props = defineProps<{
   data: Region3DData | null;
+  preserveView?: boolean;
+  editorRoutes?: {
+    id: string;
+    kind: string;
+    vertices: [number, number, number][];
+    spans?: { entryId: number; vertices: [number, number, number][] }[];
+  }[];
+  routeEditing?: boolean;
+  routeSketch?: RouteSketch;
+  exitSketch?: EditorRoute[];
+  roadTool?: { id: string; last?: [number,number,number]; lift: number; rail: boolean };
   /** 地块框层开关（默认开）。 */
   showPlots?: boolean;
   selectedPlotUid?: string | null;
@@ -36,6 +52,7 @@ const props = defineProps<{
   resourceOpacity?: number;
   terrainEditing?: boolean;
   brushRadius?: number;
+  terrainBrush?: TerrainBrush;
   editedHeight?: string | null;
   resourceData?: Region3DData;
   resourceBrushDrag?: boolean;
@@ -43,6 +60,7 @@ const props = defineProps<{
 const { t, locale } = useI18n();
 const emit = defineEmits<{
   selectPlot: [uid: string];
+  layRoad: [start: [number,number,number], end: [number,number,number]];
   terrainPoint: [x: number, y: number];
   resourceStroke: [points: [number, number][]];
 }>();
@@ -68,12 +86,15 @@ watch(locale, () => {
 
 const wrap = ref<HTMLDivElement | null>(null);
 const ready = ref(false);
+const painted = ref(false);
 const error = ref("");
 
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
 let controls: OrbitControls | null = null;
+let updateExits: ((exits?: EditorRoute[]) => void) | undefined;
+let updateSketch: ((route?: RouteSketch) => void) | undefined;
 let root: THREE.Group | null = null;
 let plotGroup: THREE.Group | null = null;
 let vegetationGroup: THREE.Group | null = null;
@@ -83,6 +104,14 @@ let setResource: ((kind: string | null, opacity: number, edited?: Region3DData) 
 let updateWindArrows: ReturnType<typeof createWindArrows>["update"] | null = null;
 const scalarLayer = () => props.activeResource === "wind" ? null : props.activeResource ?? null;
 let buildGeneration = 0;
+// Height changes rebuild the scene but leave the other PNGs unchanged.
+// Never retain edited height buffers or GPU objects in the decoded image cache.
+const textures = resourceCache<ImageData>(64 * 1024 * 1024, 96, image => image.data.byteLength);
+function decodeTexture(png: string) {
+  return textures.get(png, () => decodePng(png));
+}
+let drawing = false;
+let resumeBuild: (()=>void) | undefined;
 let raf = 0;
 let observer: ResizeObserver | null = null;
 let needsRenderFlag = true; // 按需渲染：任何视觉变更/尺寸变化都置位
@@ -192,6 +221,7 @@ function makeTerrainEngine(
   raw: Uint16Array,
   groundPx: ImageData,
   detailPixels: Partial<Record<"dirt" | "grass" | "cliff" | "sand", ImageData>>,
+  progressive: boolean,
   cameraRef: () => THREE.PerspectiveCamera | null,
   needsRender: () => void,
 ) {
@@ -202,7 +232,7 @@ function makeTerrainEngine(
   const waterZ = data.waterZ;
 
   /** 世界坐标 → 高度（raw 场双线性，16m/格）。 */
-  function heightWorld(wx: number, wy: number): number {
+  function heightWorld(wx: number, wy: number, field = raw): number {
     const fx = Math.min(S - 1, Math.max(0, (wx - ORGX) / dataMpp));
     const fy = Math.min(S - 1, Math.max(0, (wy - ORGY) / dataMpp));
     const x0 = Math.floor(fx);
@@ -212,8 +242,8 @@ function makeTerrainEngine(
     const tx = fx - x0;
     const ty = fy - y0;
     const h =
-      (raw[y0 * S + x0] * (1 - tx) + raw[y0 * S + x1] * tx) * (1 - ty) +
-      (raw[y1 * S + x0] * (1 - tx) + raw[y1 * S + x1] * tx) * ty;
+      (field[y0 * S + x0] * (1 - tx) + field[y0 * S + x1] * tx) * (1 - ty) +
+      (field[y1 * S + x0] * (1 - tx) + field[y1 * S + x1] * tx) * ty;
     return h / hDiv + hBias;
   }
 
@@ -279,8 +309,7 @@ function makeTerrainEngine(
       new THREE.Vector3(wx0 + CHUNK / 2, 0, wy0 + CHUNK / 2),
       CHUNK * 0.75 + 2048,
     );
-    const mat =
-      (chunk.mesh?.material as THREE.Material) ?? terrainMaterial;
+    const mat = terrainMaterial ?? preview!;
     if (chunk.mesh) {
       chunk.mesh.geometry.dispose();
       chunk.mesh.geometry = geo;
@@ -308,7 +337,19 @@ function makeTerrainEngine(
 
   const chunks: Chunk[] = [];
   const group = new THREE.Group();
-  const terrainMaterial = createTerrainMaterial(data, raw, groundPx.data, detailPixels);
+  // Keep the same geometry when switching to the full-resolution shader.
+  const prepared = progressive ? createTerrainNormals(data, raw) : undefined;
+  const preview = progressive ? new THREE.MeshLambertMaterial({ color: data.desert ? 0xc8aa79 : 0x799563 }) : null;
+  const fullMaterial = () => createTerrainMaterial(data, raw, groundPx.data, detailPixels, prepared);
+  let terrainMaterial = preview ? null : fullMaterial();
+  function finishSurface() {
+    if (!terrainMaterial) {
+      terrainMaterial = fullMaterial();
+      for (const ch of chunks) if (ch.mesh) ch.mesh.material = terrainMaterial;
+      preview?.dispose();
+    }
+    return terrainMaterial;
+  }
   const skirtMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
   for (let cy = 0; cy < N; cy++) {
     for (let cx = 0; cx < N; cx++) {
@@ -334,20 +375,29 @@ function makeTerrainEngine(
     return 2;
   }
 
-  function updateLods(): void {
+  function updateLods(target: THREE.Vector3): void {
     lodQueue.length = 0;
     for (const ch of chunks) {
       const want = desiredLod(ch);
       if (want !== ch.lod) lodQueue.push(ch);
     }
+    const focusX = (target.x - ORGX) / CHUNK - 0.5;
+    const focusY = (-target.z - ORGY) / CHUNK - 0.5;
+    const distance = (ch: Chunk) => (ch.cx - focusX) ** 2 + (ch.cy - focusY) ** 2;
+    lodQueue.sort((a, b) => distance(b) - distance(a));
   }
 
   /** 每帧限量处理重建队列（防卡顿尖峰）。 */
-  function processQueue(budget: number): boolean {
+  function processQueue(budget: number, ms = 6): boolean {
     if (!lodQueue.length) return false;
+    const deadline = performance.now() + ms;
     let n = 0;
-    while (lodQueue.length && n < budget) {
-      const ch = lodQueue.shift()!;
+    while (lodQueue.length && n < budget && (!n || performance.now() < deadline)) {
+      const ch = lodQueue.pop()!;
+      if (!terrainMaterial && prepared) {
+        const edge = (i: number) => Math.floor(i * S / N);
+        prepared.updateNormals(edge(ch.cx), edge(ch.cy), edge(ch.cx + 1) - 1, edge(ch.cy + 1) - 1);
+      }
       buildChunk(ch, desiredLod(ch));
       n++;
     }
@@ -355,19 +405,27 @@ function makeTerrainEngine(
     return true;
   }
 
-  function dispose(): void {
-    for (const ch of chunks) {
-      ch.mesh?.geometry.dispose();
-      ch.skirt?.geometry.dispose();
+  function patch(rect: Bounds) {
+    terrainMaterial?.refreshNormals(...rect);
+    const bounds: Bounds = [
+      ORGX + (rect[0] - 2) * dataMpp,
+      ORGY + (rect[1] - 2) * dataMpp,
+      ORGX + (rect[2] + 2) * dataMpp,
+      ORGY + (rect[3] + 2) * dataMpp,
+    ];
+    for (const { mesh, skirt } of chunks) {
+      if (!mesh || !patchSurface(mesh.geometry, bounds, dataMpp, heightWorld) || !skirt) continue;
+      const pos = skirt.geometry.getAttribute("position");
+      for (let i = 0; i < pos.count; i += 2) {
+        const h = heightWorld(pos.getX(i), pos.getZ(i));
+        pos.setY(i, h);
+        pos.setY(i + 1, Math.min(data.heightBias, waterZ - 60, h));
+      }
+      pos.needsUpdate = true;
     }
-    terrainMaterial.dispose();
-    skirtMaterial.dispose();
-    group.clear();
-    chunks.length = 0;
-    idxCache.clear();
+    needsRender();
   }
-
-  return { group, updateLods, processQueue, dispose, heightWorld, setResource: terrainMaterial.setResource };
+  return { group, updateLods, processQueue, finishSurface, heightWorld, patch };
 }
 
 async function build(data: Region3DData, preserveView = false) {
@@ -375,38 +433,65 @@ async function build(data: Region3DData, preserveView = false) {
     ? { position: camera.position.clone(), target: controls.target.clone() }
     : null;
   const generation = ++buildGeneration;
-  disposeScene();
   error.value = "";
   const container = wrap.value;
   if (!container) return;
-  ready.value = false;
+  if (!renderer) ready.value = false;
+  const progressive = !ready.value && data.size * data.metersPerPixel >= 8192;
 
   // ── 数据解码 ──
   let heightPx: ImageData;
   let groundPx: ImageData;
   let foamPixels: ImageData | undefined;
-  let treePixels: ImageData[];
+  const treePixels: ImageData[] = [];
   const roadPixels: Record<string, ImageData> = {};
   const detailPixels: Partial<Record<"dirt" | "grass" | "cliff" | "sand", ImageData>> = {};
+  async function decodeLayers() {
+    const jobs: (() => Promise<void>)[] = [];
+    for (const slot of ["dirt", "grass", "cliff", "sand"] as const) {
+      const png = data.terrainTextures?.[slot];
+      if (png) jobs.push(async () => { detailPixels[slot] = await decodeTexture(png); });
+    }
+    const foam = data.waterFoamPngBase64;
+    if (foam) jobs.push(async () => { foamPixels = await decodeTexture(foam); });
+    data.forestModels?.forEach((model, index) => {
+      jobs.push(async () => { treePixels[index] = await decodeTexture(model.diffusePngBase64); });
+    });
+    for (const [id, png] of Object.entries(data.roadAssets?.textures ?? {})) {
+      jobs.push(async () => { roadPixels[id] = await decodeTexture(png); });
+    }
+    for (const [id, model] of Object.entries(data.roadAssets?.models ?? {})) {
+      jobs.push(async () => { roadPixels[`model:${id}`] = await decodeTexture(model.diffusePngBase64); });
+    }
+    let cursor = 0;
+    async function decodeNext() {
+      while (generation === buildGeneration && cursor < jobs.length) await jobs[cursor++]();
+    }
+    await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, decodeNext));
+  }
   try {
     [heightPx, groundPx] = await Promise.all([
       decodePng(props.editedHeight ?? data.heightPngBase64),
-      decodePng(data.groundPngBase64),
+      decodeTexture(data.groundPngBase64),
     ]);
-    await Promise.all((["dirt", "grass", "cliff", "sand"] as const).map(async (slot) => {
-      const png = data.terrainTextures?.[slot];
-      if (png) detailPixels[slot] = await decodePng(png);
-    }));
-    if (data.waterFoamPngBase64) foamPixels = await decodePng(data.waterFoamPngBase64);
-    treePixels = await Promise.all((data.forestModels ?? []).map(model => decodePng(model.diffusePngBase64)));
-    await Promise.all(Object.entries(data.roadAssets?.textures ?? {}).map(async ([id,png]) => {roadPixels[id]=await decodePng(png);}));
-    await Promise.all(Object.entries(data.roadAssets?.models ?? {}).map(async ([id,model]) => {roadPixels[`model:${id}`]=await decodePng(model.diffusePngBase64);}));
+    if (generation !== buildGeneration) return;
+    if (!progressive) await decodeLayers();
   } catch (e) {
     if (generation !== buildGeneration) return;
     error.value = String(e);
     return;
   }
+  // A completed preview from the previous stroke must not replace the
+  // canvas (and its pointer capture) while a new gesture is in progress.
   if (generation !== buildGeneration) return;
+  if (drawing) {
+    resumeBuild?.();
+    await new Promise<void>((resolve) => {
+      resumeBuild = resolve;
+    });
+  }
+  if (generation !== buildGeneration) return;
+  disposeScene();
   const S = heightPx.width; // 以解码后实际尺寸为准（防 DTO 字段不齐产生 NaN 采样）
   const raw = new Uint16Array(S * S);
   for (let i = 0; i < S * S; i++) raw[i] = heightPx.data[i * 4] * 256 + heightPx.data[i * 4 + 1];
@@ -418,7 +503,7 @@ async function build(data: Region3DData, preserveView = false) {
   camera = new THREE.PerspectiveCamera(45, 1, 20, 200000);
   const ORG = data.originWorld;
   const SPAN = data.size * data.metersPerPixel;
-  const CTR = mapToScene(ORG[0] + SPAN / 2, ORG[1] + SPAN / 2, 0);
+  const CTR = mapToScene(ORG[0] + SPAN / 2, ORG[1] + SPAN / 2, props.preserveView ? data.waterZ + 24 : 0);
   camera.position.copy(mapToScene(ORG[0] + SPAN * 0.78, ORG[1] + SPAN * 1.8, SPAN * 1.05));
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
@@ -441,56 +526,171 @@ async function build(data: Region3DData, preserveView = false) {
     ray.setFromCamera(pointerNdc, camera);
     return true;
   }
-  function terrainHit() {
-    return ray.intersectObjects(terrain.group.children, false).find(hit => hit.object.userData.terrainSurface);
+  let live: ReturnType<typeof liveTerrain> | undefined;
+  let activePointer: number | undefined;
+  let pendingPoint: [number, number] | null = null;
+  let dirty: Bounds | undefined;
+  function refreshLive() {
+    if (!dirty) return;
+    terrain.patch(dirty);
+    water.refreshHeight(raw, ...dirty);
+    if (!water.mesh.userData.hasWater) {
+      const [left, top, right, bottom] = dirty;
+      for (let y = top; y <= bottom; y++) {
+        if (
+          raw
+            .subarray(y * S + left, y * S + right + 1)
+            .some((v) => v / hDivForWater + data.heightBias < data.waterZ)
+        ) {
+          water.mesh.userData.hasWater = true;
+          break;
+        }
+      }
+    }
+    water.mesh.visible = water.mesh.userData.hasWater && props.showWater !== false && !scalarLayer();
+    dirty = undefined;
   }
-  function sampleResourceStroke(event: PointerEvent) {
-    if (!resourceStroke || !aimAt(event.clientX, event.clientY)) return;
+  const hDivForWater = data.heightDiv || 32;
+  function appendPoint(x: number, y: number) {
+    resourceStroke!.push([x, y]);
+    if (!live) return;
+    const b = live.stamp(x, y);
+    dirty = dirty
+      ? [Math.min(dirty[0], b[0]), Math.min(dirty[1], b[1]), Math.max(dirty[2], b[2]), Math.max(dirty[3], b[3])]
+      : b;
+  }
+  function terrainHit() {
+    if (props.terrainBrush) {
+      // Pick against the original surface so lifting it cannot move the next stamp.
+      const field = live?.base;
+      const hit = pickHeight(ray.ray, data, (x, y) => terrain.heightWorld(x, y, field));
+      return hit ? { point: mapToScene(hit[0], hit[1], terrain.heightWorld(...hit)) } : undefined;
+    }
+    return ray
+      .intersectObjects(terrain.group.children, false)
+      .find((hit) => hit.object.userData.terrainSurface);
+  }
+  function sampleResourceStroke(x: number, y: number) {
+    if (!resourceStroke || !aimAt(x, y)) return;
     const hit = terrainHit();
     if (!hit) return;
     const point = sceneToMap(hit.point);
     const last = resourceStroke.at(-1);
     if (!last) {
-      resourceStroke.push([point.x, point.y]);
+      appendPoint(point.x, point.y);
       return;
     }
-    const count = Math.min(512 - resourceStroke.length,
-      Math.floor(Math.hypot(point.x - last[0], point.y - last[1]) / Math.max(4, (props.brushRadius ?? 48) / 2)));
+    const count = Math.min(
+      512 - resourceStroke.length,
+      Math.floor(Math.hypot(point.x - last[0], point.y - last[1]) / Math.max(4, (props.brushRadius ?? 48) / 2)),
+    );
     for (let i = 1; i <= count; i++) {
-      resourceStroke.push([last[0] + (point.x - last[0]) * i / count,
-        last[1] + (point.y - last[1]) * i / count]);
+      appendPoint(last[0] + ((point.x - last[0]) * i) / count, last[1] + ((point.y - last[1]) * i) / count);
     }
   }
+  type RoadPoint = [number, number, number];
+  let roadDrag: { id: string; start: RoadPoint } | undefined;
+  function roadPoint(x: number, y: number, lift: number): RoadPoint | undefined {
+    if (!aimAt(x,y)) return;
+    const hit = terrainHit();
+    if (hit) {
+      const p = sceneToMap(hit.point);
+      return [p.x,p.y,lift];
+    }
+    const edge = routeBoundaryPoint(ray.ray, ORG, SPAN, data.waterZ);
+    if (edge) return [edge[0],edge[1],lift];
+  }
   el.addEventListener("pointerdown", (e) => {
+    if (activePointer !== undefined) return;
     if (e.button === 0) pointerStart = [e.clientX, e.clientY];
     if (e.button === 1 || e.button === 2) e.preventDefault();
     if (e.button === 0 && props.terrainEditing) {
       e.stopImmediatePropagation();
+      if (props.roadTool) {
+        const { id, last, lift } = props.roadTool;
+        const start = last ?? roadPoint(e.clientX,e.clientY,lift);
+        if (!start) { pointerStart = null; return; }
+        drawing = true;
+        roadDrag = { id, start };
+        activePointer = e.pointerId;
+        el.setPointerCapture(e.pointerId);
+        hover = [e.clientX,e.clientY];
+        hoverDirty = true;
+        return;
+      }
       if (props.resourceBrushDrag) {
         resourceStroke = [];
-        sampleResourceStroke(e);
+        if (props.terrainBrush) {
+          live = liveTerrain(raw, data, props.terrainBrush);
+          drawing = true;
+          activePointer = e.pointerId;
+          el.setPointerCapture(e.pointerId);
+        }
+        sampleResourceStroke(e.clientX, e.clientY);
       }
     }
   });
   el.addEventListener("pointermove", (e) => {
+    if (activePointer !== undefined && activePointer !== e.pointerId) return;
     hover = [e.clientX, e.clientY];
     hoverDirty = true;
-    sampleResourceStroke(e);
+    if (live) pendingPoint = hover;
+    else sampleResourceStroke(e.clientX, e.clientY);
   });
+  function finishLive(cancel: boolean) {
+    if (!live) return;
+    if (cancel) dirty = live.cancel();
+    else if (resourceStroke?.length) buildGeneration++;
+    refreshLive();
+    if (cancel) {
+      water.mesh.userData.hasWater = raw.some((v) => v / hDivForWater + data.heightBias < data.waterZ);
+      water.mesh.visible = water.mesh.userData.hasWater && props.showWater !== false && !scalarLayer();
+    }
+    pendingPoint = null;
+    live = undefined;
+    activePointer = undefined;
+    drawing = false;
+    resumeBuild?.();
+    resumeBuild = undefined;
+  }
   function clearBrushPointer() {
+    if (roadDrag) {
+      drawing = false;
+      resumeBuild?.();
+      resumeBuild = undefined;
+      roadDrag = undefined;
+      activePointer = undefined;
+    }
+    finishLive(true);
     pointerStart = null;
     resourceStroke = null;
     hover = null;
     hoverDirty = true;
   }
-  el.addEventListener("pointerleave", clearBrushPointer);
+  el.addEventListener("pointerleave", () => {
+    if (!live && !roadDrag) clearBrushPointer();
+  });
+  el.addEventListener("lostpointercapture", (e) => {
+    if (activePointer === e.pointerId) clearBrushPointer();
+  });
   el.addEventListener("pointercancel", clearBrushPointer);
   el.addEventListener("pointerup", (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || (activePointer !== undefined && activePointer !== e.pointerId)) return;
+    if (roadDrag) {
+      const { id, start } = roadDrag;
+      clearBrushPointer();
+      if (props.roadTool?.id === id) {
+        const end = roadPoint(e.clientX,e.clientY,props.roadTool.lift);
+        if (end) emit("layRoad",start,end);
+      }
+      return;
+    }
     const start = pointerStart;
     pointerStart = null;
     if (resourceStroke) {
-      sampleResourceStroke(e);
+      if (pendingPoint) sampleResourceStroke(...pendingPoint);
+      sampleResourceStroke(e.clientX, e.clientY);
+      finishLive(!props.terrainBrush);
       const points = resourceStroke;
       resourceStroke = null;
       if (points.length && props.terrainEditing) emit("resourceStroke", points);
@@ -503,6 +703,9 @@ async function build(data: Region3DData, preserveView = false) {
       if (hit) {
         const point = sceneToMap(hit.point);
         emit("terrainPoint", point.x, point.y);
+      } else if (props.routeEditing) {
+        const point = routeBoundaryPoint(ray.ray, ORG, SPAN, data.waterZ);
+        if (point) emit("terrainPoint", ...point);
       }
       return;
     }
@@ -546,12 +749,76 @@ async function build(data: Region3DData, preserveView = false) {
     raw,
     groundPx,
     detailPixels,
+    progressive,
     () => camera,
     () => {
       needsRenderFlag = true;
     },
   );
   root.add(terrain.group);
+  terrain.updateLods(controls.target);
+  if (progressive) {
+    el.inert = true;
+    onResize();
+    const draw = renderer.render.bind(renderer, scene, camera);
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const paintTiles = async () => {
+      while (generation === buildGeneration && terrain.processQueue(32)) {
+        draw();
+        painted.value = true;
+        await frame();
+      }
+    };
+    try {
+      await Promise.all([paintTiles(), decodeLayers()]);
+      if (generation !== buildGeneration) return;
+      terrain.finishSurface();
+      draw();
+      await frame();
+      if (generation !== buildGeneration) return;
+    } catch (e) {
+      if (generation !== buildGeneration) return;
+      buildGeneration++;
+      disposeScene();
+      error.value = String(e);
+      return;
+    }
+    el.inert = false;
+  } else {
+    terrain.processQueue(256, Infinity);
+  }
+  const tokens = getComputedStyle(container);
+  const colors = {
+    line: tokens.getPropertyValue("--info").trim(),
+    marker: tokens.getPropertyValue("--warning").trim(),
+  };
+  if (props.editorRoutes) {
+    const network = new THREE.Group();
+    network.name = "editor-route-network";
+    network.visible = props.showRoads !== false;
+    root.add(network);
+    const base = props.editorRoutes;
+    const routes = createEditorRoutes(data, base, roadPixels, terrain.heightWorld);
+    const sketch = createRouteSketch(terrain.heightWorld, data.waterZ, colors);
+    const exits = createExitSketch(colors);
+    network.add(routes, sketch.group, exits.arrows);
+    // Hide the old interchange models during edits. Prepare the unsplit
+    // highway once per scene, then move only the arrow vertices on drag.
+    let roadsOnly: THREE.Group | undefined;
+    updateExits = (pending) => {
+      if (pending && !roadsOnly && base.some(r => r.kind === "exit")) {
+        roadsOnly = createEditorRoutes(data, base.filter(r => r.kind !== "exit"), roadPixels, terrain.heightWorld);
+        network.add(roadsOnly);
+      }
+      routes.visible = !pending || !roadsOnly;
+      if (roadsOnly) roadsOnly.visible = !!pending;
+      exits.arrows.visible = !!pending;
+      exits.update(pending ?? []);
+    };
+    updateExits(props.exitSketch);
+    updateSketch = sketch.update;
+    updateSketch(props.routeSketch);
+  }
   const ringPositions = new THREE.BufferAttribute(new Float32Array(96 * 3), 3);
   ringPositions.setUsage(THREE.DynamicDrawUsage);
   const ringGeometry = new THREE.BufferGeometry().setAttribute("position", ringPositions);
@@ -562,6 +829,44 @@ async function build(data: Region3DData, preserveView = false) {
   ring.renderOrder = 100;
   ring.visible = false;
   root.add(ring);
+  const strip = new THREE.BufferGeometry();
+  const edges = new THREE.BufferAttribute(new Float32Array(65 * 6), 3);
+  strip.setAttribute("position", edges);
+  const faces: number[] = [];
+  for (let i=0; i<128; i+=2) faces.push(i,i+1,i+2,i+1,i+3,i+2);
+  strip.setIndex(faces);
+  const guide = new THREE.Mesh(strip,new THREE.MeshBasicMaterial({
+    transparent:true, opacity:0.8, side:THREE.DoubleSide, depthWrite:false, depthTest:false,
+  }));
+  guide.visible = guide.frustumCulled = false;
+  guide.renderOrder = 20;
+  root.add(guide);
+  let lastLift: number | undefined;
+  function updateRoadGuide() {
+    const tool = props.roadTool;
+    lastLift = tool?.lift;
+    if (guide.visible) needsRenderFlag = true;
+    guide.visible = false;
+    if (!tool || !roadDrag || tool.id !== roadDrag.id || !hover) return;
+    const a = roadDrag.start;
+    const b = roadPoint(...hover,tool.lift);
+    if (!b) return;
+    const dx = b[0]-a[0], dy = b[1]-a[1], length = Math.hypot(dx,dy);
+    if (length < 1) return;
+    const width = (tool.rail ? 5 : 16) / length;
+    const raised = a[2] > 0 || b[2] > 0;
+    const height = ([x,y,h]: RoadPoint) => h ? Math.max(data.waterZ,terrain.heightWorld(x,y))+h : terrain.heightWorld(x,y);
+    const za = height(a), zb = height(b);
+    for (let i=0; i<=64; i++) {
+      const t = i/64, x = a[0]+dx*t, y = a[1]+dy*t;
+      const z = 1 + (raised ? za+(zb-za)*t : terrain.heightWorld(x,y));
+      edges.setXYZ(i*2,x-dy*width,z,y+dx*width);
+      edges.setXYZ(i*2+1,x+dy*width,z,y-dx*width);
+    }
+    edges.needsUpdate = true;
+    guide.material.color.setStyle(raised ? colors.marker : colors.line);
+    guide.visible = needsRenderFlag = true;
+  }
 
   function updateBrushRing(radius: number) {
     const wasVisible = ring.visible;
@@ -582,16 +887,13 @@ async function build(data: Region3DData, preserveView = false) {
     }
     if (wasVisible || ring.visible) needsRenderFlag = true;
   }
-  setResource = terrain.setResource;
+  setResource = terrain.finishSurface().setResource;
   setResource(scalarLayer(), props.resourceOpacity ?? 0.75, props.resourceData);
-  const wind = createWindArrows(data.plots.length, terrain.heightWorld, data.waterZ);
+  const wind = createWindArrows(Math.max(data.plots.length, data.windArrows?.length ?? 0), terrain.heightWorld, data.waterZ);
   root.add(wind.layer);
   updateWindArrows = wind.update;
-  wind.update(props.resourceData?.windArrows, props.activeResource === "wind");
+  wind.update((props.resourceData ?? data).windArrows, props.activeResource === "wind");
   const roadMask = roadPreviewMask(groundPx.data, S);
-
-  terrain.updateLods();
-  terrain.processQueue(256); // 首帧一次成型（全图 LOD2 ≈ 1.3 万顶点）
 
   // ── 水面 ──
   const water = createMapWater(data, heightPx, foamPixels);
@@ -623,8 +925,11 @@ async function build(data: Region3DData, preserveView = false) {
   roads.visible = props.showRoads !== false;
   roadGroup = roads;
   root.add(roads);
-  vegetationGroup = createVegetation(data, groundPx, roadMask, terrain.heightWorld,
-    nativeTreeAssets(data.forestModels ?? [], treePixels, renderer));
+  const trees = nativeTreeAssets(data.forestModels ?? [], treePixels, renderer);
+  vegetationGroup = progressive ? new THREE.Group()
+    : createVegetation(data, groundPx, roadMask, terrain.heightWorld, trees);
+  let forest = progressive ? vegetationTiles(vegetationGroup, data, groundPx, roadMask, terrain.heightWorld, trees) : null;
+  let lastForestDraw = 0;
   vegetationGroup.visible = props.showVegetation !== false && !scalarLayer();
   root.add(vegetationGroup);
 
@@ -660,7 +965,7 @@ async function build(data: Region3DData, preserveView = false) {
       lg.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
       outline = new THREE.LineLoop(lg, magenta);
     } else {
-      const sizeHalf = 1024;
+      const sizeHalf = (p.size ?? 2048) / 2;
       const pts: number[] = [];
       const corners: [number, number][] = [
         [p.x - sizeHalf, p.y - sizeHalf],
@@ -704,7 +1009,7 @@ async function build(data: Region3DData, preserveView = false) {
     );
     label.position.set(p.x, z + (isGw ? 430 : 180), p.y);
     label.userData.plotUid = p.uid;
-    const hitArea = new THREE.Mesh(new THREE.PlaneGeometry(isGw ? 1536 : 2048, isGw ? 1536 : 2048), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+    const hitArea = new THREE.Mesh(new THREE.PlaneGeometry(isGw ? 1536 : p.size ?? 2048, isGw ? 1536 : p.size ?? 2048), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
     hitArea.rotation.x = -Math.PI / 2;
     hitArea.position.set(p.x, z, p.y);
     hitArea.userData.plotUid = p.uid;
@@ -759,9 +1064,8 @@ async function build(data: Region3DData, preserveView = false) {
   // ── 按需渲染：相机动/重建队列动才进 GPU；LOD 升级限量 6 块/帧 ──
   controls.addEventListener("change", () => {
     needsRenderFlag = true;
-    terrain.updateLods();
+    if (controls) terrain.updateLods(controls.target);
   });
-  let lastLodTs = 0;
   let lastWaterTs = 0;
   let lastBrushRadius = 0;
   const loop = () => {
@@ -778,7 +1082,13 @@ async function build(data: Region3DData, preserveView = false) {
       }
     }
     const now = performance.now();
+    if (pendingPoint) {
+      sampleResourceStroke(...pendingPoint);
+      pendingPoint = null;
+    }
+    refreshLive();
     const brushRadius = props.terrainEditing ? props.brushRadius ?? 0 : 0;
+    if (hoverDirty || lastLift !== props.roadTool?.lift) updateRoadGuide();
     if (hoverDirty || brushRadius !== lastBrushRadius || (brushRadius > 0 && moved)) {
       updateBrushRing(brushRadius);
       hoverDirty = false;
@@ -789,9 +1099,20 @@ async function build(data: Region3DData, preserveView = false) {
       water.update(now / 1000);
       needsRenderFlag = true;
     }
-    if (now - lastLodTs > 120) {
-      lastLodTs = now;
-      terrain.processQueue(6);
+    const rebuilding = terrain.processQueue(6);
+    if (forest && vegetationGroup?.visible && !rebuilding && !drawing && !document.hidden) {
+      const deadline = performance.now() + (moved ? 2 : 6);
+      do {
+        if (forest.next().done) {
+          forest = null;
+          break;
+        }
+      } while (performance.now() < deadline);
+      // Avoid a full redraw per batch on dense, otherwise static maps.
+      if (!forest || now - lastForestDraw >= 100) {
+        needsRenderFlag = true;
+        lastForestDraw = now;
+      }
     }
     if (moved || needsRenderFlag) {
       needsRenderFlag = false;
@@ -801,6 +1122,7 @@ async function build(data: Region3DData, preserveView = false) {
   };
   onResize();
   loop();
+  painted.value = true;
   ready.value = true;
 }
 
@@ -812,10 +1134,27 @@ function onResize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   if (controls) controls.update();
+  if (renderer.domElement.inert && painted.value && scene) renderer.render(scene, camera);
   needsRenderFlag = true; // 首帧/尺寸变化后必须有一次重绘，否则黑屏到下次交互
 }
 
+watch(() => props.exitSketch, (exits) => {
+  updateExits?.(exits);
+  needsRenderFlag = true;
+});
+
+watch(() => props.routeSketch, (route) => {
+  updateSketch?.(route);
+  needsRenderFlag = true;
+}, { deep: true });
+
 function disposeScene() {
+  updateSketch = undefined;
+  updateExits = undefined;
+  painted.value = false;
+  drawing=false;
+  resumeBuild?.();
+  resumeBuild=undefined;
   cancelAnimationFrame(raf);
   controls?.dispose();
   controls = null;
@@ -862,6 +1201,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   buildGeneration++;
+  textures.clear();
   observer?.disconnect();
   disposeScene();
   scene = null;
@@ -870,7 +1210,8 @@ onBeforeUnmount(() => {
 watch(
   () => [props.data, props.editedHeight] as const,
   ([d], [previous]) => {
-    if (d) void build(d, d === previous);
+    if (d !== previous) textures.clear();
+    if (d) void build(d, props.preserveView || d === previous);
     else { buildGeneration++; ready.value = false; disposeScene(); }
   },
 );
@@ -895,19 +1236,22 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   const resourceView = Boolean(scalarLayer());
   if (vegetationGroup) vegetationGroup.visible = props.showVegetation !== false && !resourceView;
   if (roadGroup) roadGroup.visible = props.showRoads !== false;
+  root?.children.filter(child => child.name === "editor-route-network").forEach(child => {child.visible = props.showRoads !== false;});
   if (waterMesh) waterMesh.visible = waterMesh.userData.hasWater && props.showWater !== false && !resourceView;
   setResource?.(scalarLayer(), props.resourceOpacity ?? 0.75, props.resourceData);
-  updateWindArrows?.(props.resourceData?.windArrows, props.activeResource === "wind");
+  updateWindArrows?.((props.resourceData ?? props.data)?.windArrows, props.activeResource === "wind");
   needsRenderFlag = true;
 });
 </script>
 
 <template>
   <div ref="wrap" class="viewer3d" :class="{ 'terrain-editing': terrainEditing }">
+    <FStartupLoading v-if="data && !painted && !error" :label="t('mapEditor.previewBusy')" />
     <div v-if="!data && !error" class="ph"></div>
     <div v-if="error" class="err">{{ error }}</div>
+    <div v-if="ready" class="scene-toolbar" role="toolbar" :aria-label="t('studio.map.sceneTools')">
+    <slot name="toolbar" />
     <button
-      v-if="ready"
       type="button"
       class="reset-btn"
       :title="t('studio.map.resetView')"
@@ -919,6 +1263,7 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
     >
       <FIcon name="RotateCcw" :size="14" aria-label="" />
     </button>
+    </div>
     <div v-if="ready" class="hud">
       <span class="hud-item">{{ t('studio.map.mapExtent', { size: data ? (data.size * data.metersPerPixel / 1000).toFixed(1) : '?' }) }}</span>
       <span class="hud-item">{{ t('studio.map.sampleDetail', { sample: data?.metersPerPixel.toFixed(1) ?? '?', mesh: data ? (data.size * data.metersPerPixel / Math.max(1, Math.round(data.size * data.metersPerPixel / 2048)) / 256).toFixed(1) : '?' }) }}</span>
@@ -953,22 +1298,34 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   display: grid;
   place-items: center;
   padding: 1rem;
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   color: var(--destruct, #b91c1c);
 }
-.reset-btn {
+.scene-toolbar {
   position: absolute;
   top: 8px;
   right: 8px;
   z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-sm) + 2px);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.22);
+  backdrop-filter: blur(10px);
+}
+.reset-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
-  border: 1px solid var(--border);
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
 }
@@ -982,15 +1339,15 @@ watch(() => [props.showVegetation, props.showWater, props.showRoads, props.activ
   right: 8px;
   z-index: 2;
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .hud-item {
-  padding: 2px 8px;
+  padding: var(--space-2xs) var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--surface) 85%, transparent);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 </style>

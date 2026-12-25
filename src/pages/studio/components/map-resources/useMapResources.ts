@@ -15,7 +15,7 @@ export const layers = [
   { key: "radiation", id: 0x1d716f2e, color: "#8fc377" },
   { key: "groundPollution", id: 0xf69df1c6, color: "#cc92ca" },
 ] as const;
-interface Source { packagePath: string; group: string; saveDirectory?: string }
+interface Source { packagePath: string; group: string; saveDirectory?: string; egbFile?: string }
 interface Stroke {
   site: string;
   layer: number;
@@ -134,7 +134,7 @@ export function useMapResources(project: string) {
   const abundance = computed(() => new Map(cities.value.map((city, index) => {
     const base = baseline.value[index];
     return [city.site, layers.filter((layer) => layer.key !== "wind"
-      && (layer.key !== "groundPollution" || schema.value?.source.saveDirectory)).map((layer) => {
+      && (layer.key !== "groundPollution" || schema.value?.source.saveDirectory || schema.value?.source.egbFile)).map((layer) => {
       const map = city.maps.find((candidate) => candidate.id === layer.id);
       const original = base.maps.find((candidate) => candidate.id === layer.id);
       return {
@@ -180,14 +180,18 @@ export function useMapResources(project: string) {
     const path = await open({ multiple: false, directory: true });
     if (typeof path === "string") saveDirectory.value = path;
   }
+  async function chooseEgb() {
+    const path = await open({ multiple: false, filters: [{ name: "EcoGame", extensions: ["egb"] }] });
+    if (typeof path === "string") await load({ packagePath: "", group: "", egbFile: path });
+  }
   async function load(source: Source, saved?: Schema) {
     const token = ++sequence;
     busy.value = true;
     error.value = "";
     try {
       const [region, payload] = await Promise.all([
-        invoke<Region3DData>("map_panel_region_3d", { packagePath: source.packagePath, group: source.group }),
-        flow<{ cities: City[]; fingerprint: string }>("map-resource-preview", source),
+        source.egbFile ? Promise.resolve(null) : invoke<Region3DData>("map_panel_region_3d", { packagePath: source.packagePath, group: source.group }),
+        flow<{ cities: City[]; fingerprint: string; region?: Region3DData }>("map-resource-preview", source),
       ]);
       if (token !== sequence) return;
       if (saved && saved.fingerprint !== payload.fingerprint) {
@@ -199,8 +203,8 @@ export function useMapResources(project: string) {
       saveDirectory.value = source.saveDirectory ?? "";
       group.value = source.group;
       schema.value = saved ?? { $schema: "openscp.map-resources", version: 1, source, fingerprint: payload.fingerprint, strokes: [] };
-      data.value = region;
-      selected.value = null;
+      data.value = source.egbFile ? payload.region ?? null : region;
+      selected.value = source.egbFile ? payload.cities[0]?.site ?? null : null;
       choosing.value = false;
       dirty.value = !saved;
     } catch (cause) {
@@ -287,5 +291,5 @@ export function useMapResources(project: string) {
   });
   onBeforeUnmount(() => { sequence++; });
   return { packagePath, saveDirectory, group, regions, data, schema, selected, busy, error, dirty, choosing,
-    activeCity, renderResources, abundance, list, chooseFile, chooseSave, openRegion, stamp, placeWind, undo, save };
+    activeCity, renderResources, abundance, list, chooseFile, chooseSave, chooseEgb, openRegion, stamp, placeWind, undo, save };
 }

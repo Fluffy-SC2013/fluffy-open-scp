@@ -124,23 +124,24 @@ watch(
   </section>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .actor-appearance {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
 }
 .appearance-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: var(--space-md) var(--space-lg);
   align-items: center;
 }
 label {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  gap: var(--space-md);
+  font-size: var(--text-caption);
   line-height: 1.6;
   cursor: pointer;
 }
@@ -150,7 +151,7 @@ button {
   background: var(--surface-elevated);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   padding: 5px 9px;
   cursor: pointer;
 }
@@ -164,7 +165,7 @@ button:disabled {
 }
 p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.6;
   color: var(--muted-foreground);
   overflow-wrap: anywhere;

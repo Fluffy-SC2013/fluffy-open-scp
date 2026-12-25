@@ -111,25 +111,25 @@ function apply() {
 </template>
 <style scoped>
 .parameter-editor {
-  padding: 24px;
+  padding: var(--space-2xl);
 }
 h3 {
-  font-size: 16px;
+  font-size: var(--text-section);
 }
 p,
 label {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 table {
   width: 100%;
   table-layout: fixed;
   margin-block: 20px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 th,
 td {
-  padding: 6px;
+  padding: var(--space-sm);
 }
 input {
   width: 100%;
@@ -154,7 +154,7 @@ textarea {
 }
 summary {
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 [role="alert"] {
   color: var(--destructive);

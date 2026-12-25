@@ -8,7 +8,7 @@ import {availableComponents,insertComponent,type PanelMode} from './model';
 import {type LogicGraph,type BehaviorLeafType} from '../logicGraph';
 import { usesMallProfile } from '../commercialBehavior';
 import { behaviorCombinationConflict, usesCopanComponents } from '../behaviorBuildDiagnostics';
-const props=defineProps<{project:string;logic:LogicGraph;title:string;active:boolean}>();
+const props=defineProps<{hasAnnexes?:boolean;project:string;logic:LogicGraph;title:string;active:boolean}>();
 const emit=defineEmits<{dirty:[value:boolean]}>();
 const {t,te}=useI18n(),state=usePanelProject(toRef(props,'project'));
 const {schema,library,busy,error,dirty,undo,redo,saved}=state;
@@ -54,7 +54,7 @@ defineExpose({save:state.save});
     <p v-if="schema" class="file-hint">{{t('panelEditor.fileHint',{path:saved?.schemaPath??'schemas/panel/'})}}</p>
     <p v-if="invalid.length" class="error" role="alert">{{t('panelEditor.unsupportedControls',{items:invalidLabels})}}</p>
     <div v-if="schema&&library" class="panel-workspace" :inert="busy">
-      <PanelCanvas v-if="active" :schema="schema" :library="library" :mode="mode" :closed="closed" :title="title" :selected="selected" :requires-control-net="requiresControlNet" @insert="insert" @remove="remove" @error="previewError=$event" @select="selected=$event" />
+      <PanelCanvas :has-annexes="hasAnnexes" v-if="active" :schema="schema" :library="library" :mode="mode" :closed="closed" :title="title" :selected="selected" :requires-control-net="requiresControlNet" @insert="insert" @remove="remove" @error="previewError=$event" @select="selected=$event" />
       <PanelLibrary :leaves="leaves" :items="schema[mode]" :power="schema.power" :managed="managed" :mall="mall" :selected="selected" @add="insert" @select="selected=$event" @remove="remove" @move="insert" />
     </div>
     <p v-if="schema" class="preview-hint">{{t('panelEditor.previewHint')}}</p>
@@ -62,5 +62,6 @@ defineExpose({save:state.save});
   </section>
 </template>
 <style scoped>
-.panel-project{display:flex;flex-direction:column;min-height:650px;height:100%;color:inherit}.panel-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.panel-toolbar button{border:1px solid var(--border,#2b3c54);border-radius:4px;background:var(--surface-2,#1b2b43);color:inherit;padding:6px 10px;font:inherit;font-size:12px;cursor:pointer}.panel-toolbar button:disabled{opacity:.45;cursor:default}.segmented{display:flex}.segmented button{border-radius:0}.segmented button.active{background:#17375b;color:#83beff}.panel-workspace{display:flex;flex:1;min-height:520px;border:1px solid var(--border,#2b3c54);border-radius:6px;overflow:hidden}p{font-size:12px;line-height:1.6}.error{color:var(--danger,#ff8b8b)}.file-hint,.preview-hint{color:var(--text-muted,#a1b2c8);overflow-wrap:anywhere}
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
+.panel-project{display:flex;flex-direction:column;min-height:650px;height:100%;color:inherit}.panel-toolbar{display:flex;gap: var(--space-md);align-items:center;flex-wrap:wrap;margin-bottom:10px}.panel-toolbar button{border:1px solid var(--border,#2b3c54);border-radius:4px;background:var(--surface-2,#1b2b43);color:inherit;padding: var(--space-sm) var(--space-md);font:inherit;font-size: var(--text-caption);cursor:pointer}.panel-toolbar button:disabled{opacity:.45;cursor:default}.segmented{display:flex}.segmented button{border-radius:0}.segmented button.active{background:#17375b;color:#83beff}.panel-workspace{display:flex;flex:1;min-height:520px;border:1px solid var(--border,#2b3c54);border-radius:6px;overflow:hidden}p{font-size: var(--text-caption);line-height:1.6}.error{color:var(--danger,#ff8b8b)}.file-hint,.preview-hint{color:var(--text-muted,#a1b2c8);overflow-wrap:anywhere}
 </style>

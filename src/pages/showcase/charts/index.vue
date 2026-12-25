@@ -60,27 +60,28 @@ const series = computed(() => [
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .page {
   display: grid;
-  gap: 24px;
+  gap: var(--space-2xl);
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
   text-transform: uppercase;
 }
 .page h1 {
-  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-size: var(--text-title);
   letter-spacing: -0.045em;
   margin: 0;
 }
 .page header p:not(.eyebrow),
 .panel-heading p {
   color: var(--muted-foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 10px 0 0;
 }
 .panel {
@@ -88,7 +89,7 @@ const series = computed(() => [
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
-  padding: 20px;
+  padding: var(--space-xl);
 }
 .panel-heading {
   align-items: flex-start;
@@ -96,18 +97,18 @@ const series = computed(() => [
   justify-content: space-between;
 }
 .panel-heading h2 {
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 0;
 }
 .panel-heading span {
   color: var(--subtle-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .source {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   border-top: 1px solid var(--border);
-  padding-top: 14px;
+  padding-top: var(--space-lg);
 }
 .chart {
   margin-top: 16px;

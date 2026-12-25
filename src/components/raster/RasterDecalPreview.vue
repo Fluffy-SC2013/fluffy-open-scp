@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import GraffitiProjectionPreview from "./sign/GraffitiProjectionPreview.vue";
+import { defaultSignSettings } from "@/lib/raster-editor/signPaint";
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type * as Three from "three";
 import { createEngineDecalMaterial } from "@/lib/decalEngineMaterials";
 import type { RasterDocument } from "@/lib/raster-editor/document";
 import type { RasterProfile } from "@/lib/raster-editor/schema";
-import { signAnimationParameter, type SignSettings } from "@/lib/raster-editor/signPaint";
+import type { SignSettings } from "@/lib/raster-editor/signPaint";
 import {
   decalPreviewFamily,
   decalPreviewPixels,
@@ -22,10 +24,6 @@ const props = defineProps<{
 const { t } = useI18n();
 const host = ref<HTMLElement>();
 const failed = ref(false);
-const playing = ref(false);
-const time = { value: 0 };
-const animEnabled = { value: 0 };
-let frame = 0;
 let disposed = false;
 let observer: ResizeObserver | undefined;
 let renderer: Three.WebGLRenderer | undefined;
@@ -33,32 +31,8 @@ let draw: (() => void) | undefined;
 let release: (() => void) | undefined;
 let renderFrame: (() => void) | undefined;
 
-function stopPlayback() {
-  cancelAnimationFrame(frame);
-  frame = 0;
-  animEnabled.value = 0;
-  playing.value = false;
-  renderFrame?.();
-}
-function togglePlayback() {
-  if (playing.value) {
-    stopPlayback();
-    return;
-  }
-  if (!renderFrame) return;
-  const start = performance.now();
-  playing.value = true;
-  animEnabled.value = 1;
-  time.value = 0;
-  const tick = (now: number) => {
-    time.value = (now - start) / 1000;
-    renderFrame?.();
-    frame = requestAnimationFrame(tick);
-  };
-  frame = requestAnimationFrame(tick);
-}
-
 onMounted(async () => {
+  if (props.profile === "decal-sign") return;
   try {
     const THREE = await import("three");
     if (disposed || !host.value) return;
@@ -94,20 +68,12 @@ onMounted(async () => {
       );
       texture.minFilter = texture.magFilter = THREE.LinearFilter;
       texture.needsUpdate = true;
-      const sign = props.sign;
-      const marquee = sign?.effect === "marquee";
       material = createEngineDecalMaterial(
         THREE,
-        sign ? (marquee ? "sdf" : "sign") : decalPreviewFamily(props.profile),
+        decalPreviewFamily(props.profile),
         {
           map: texture,
-          layerColors: props.colors.map((hex, index) => {
-            const color = new THREE.Color(hex);
-            // Engine material consumes doubled DTO animation values.
-            const animation = marquee ? 2 * signAnimationParameter(sign.axis, index) : 0;
-            return [color.r, color.g, color.b, animation];
-          }),
-          ...(sign ? { materialInfo: [0.4, marquee ? sign.speed : 0, 0.1] } : {}),
+          layerColors: props.colors.map((hex) => [...new THREE.Color(hex).toArray(), 0]),
           graffiti: props.profile === "decal-graffiti",
           decalData: null,
           worldDirection: new THREE.Vector3(0, 0, 1),
@@ -117,8 +83,6 @@ onMounted(async () => {
             dayLight: { value: 1 },
             nightBoost: { value: 1 },
             decalGlow: { value: 2.5 },
-            animEnabled,
-            time,
           },
           side: THREE.DoubleSide,
         },
@@ -156,13 +120,9 @@ watch(
   ],
   () => draw?.(),
 );
-watch(() => props.sign?.effect, (effect) => {
-  if (effect !== "marquee") stopPlayback();
-});
 onBeforeUnmount(() => {
   disposed = true;
   renderFrame = undefined;
-  stopPlayback();
   observer?.disconnect();
   release?.();
   renderer?.dispose();
@@ -171,7 +131,10 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <div class="decal-preview" :class="{ 'sign-preview': sign }">
+  <GraffitiProjectionPreview
+v-if="profile === 'decal-sign'" :doc="doc" :version="version"
+    :colors="colors" :aspect-ratio="aspectRatio" :sign="sign ?? defaultSignSettings" />
+  <div v-else class="decal-preview">
     <p v-if="failed" role="alert">{{ t("rasterEditor.decalPreviewError") }}</p>
     <div
       v-else
@@ -180,9 +143,6 @@ onBeforeUnmount(() => {
       role="img"
       :aria-label="t('rasterEditor.decalPreview')"
     />
-    <button v-if="sign?.effect === 'marquee' && !failed" class="sign-control" type="button" @click="togglePlayback">
-      {{ t(playing ? "rasterEditor.sign.pause" : "rasterEditor.sign.play") }}
-    </button>
     <p v-if="!sign">{{ t(`rasterEditor.profileGuide.${profile}`) }}</p>
   </div>
 </template>
@@ -203,30 +163,9 @@ onBeforeUnmount(() => {
 .decal-image :deep(canvas) {
   display: block;
 }
-.sign-preview { gap: var(--sign-row-gap, 8px); }
-.sign-preview .decal-image {
-  flex: auto;
-  height: 120px;
-  border-radius: 6px;
-  background: #171f2c;
-  outline: 1px solid oklch(1 0 0 / 0.1);
-  outline-offset: -1px;
-}
-.sign-preview button {
-  align-self: start;
-  padding: 5px 9px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--surface);
-  color: var(--foreground);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.sign-preview button:focus-visible { outline: 2px solid var(--primary); }
 p {
   margin: 6px 0 0;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
 }
 </style>

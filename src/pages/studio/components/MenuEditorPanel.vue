@@ -208,6 +208,7 @@ function onAdd(): void {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .menu-panel {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -222,50 +223,50 @@ function onAdd(): void {
   border-bottom: 1px solid var(--border);
   display: flex;
   justify-content: space-between;
-  padding: 12px 14px 10px;
+  padding: var(--space-lg) var(--space-lg) var(--space-md);
 }
 .panel-eyebrow {
   color: var(--muted-foreground);
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: var(--text-micro);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0;
   text-transform: uppercase;
 }
 .panel-title {
-  font-size: 16px;
+  font-size: var(--text-section);
   margin: 2px 0 0;
 }
 .panel-count {
   background: var(--surface-hover);
   border-radius: 999px;
   color: var(--muted-foreground);
-  font-size: 11px;
-  padding: 1px 8px;
+  font-size: var(--text-caption);
+  padding: 1px var(--space-md);
   vertical-align: 2px;
 }
 .edit-badge {
   background: color-mix(in srgb, var(--primary) 14%, transparent);
   border-radius: 999px;
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 8px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  padding: var(--space-2xs) var(--space-md);
 }
 .item-list {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-sm);
   list-style: none;
   margin: 0;
   min-height: 0;
   overflow: auto;
-  padding: 10px;
+  padding: var(--space-md);
 }
 .empty-menu {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   margin: 8px 2px;
 }
@@ -276,7 +277,7 @@ function onAdd(): void {
   /* 撑高后 grid 行不再 stretch：图标+文字整组垂直居中，行距统一 1rem */
   align-content: center;
   gap: 1rem;
-  padding: 24px 16px;
+  padding: var(--space-2xl) var(--space-xl);
 }
 .empty-body :deep(.f-empty-title) {
   margin-top: 0;
@@ -288,8 +289,8 @@ function onAdd(): void {
   border-radius: var(--radius-md);
   cursor: pointer;
   display: flex;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-md);
   text-align: start;
   transition: background-color 120ms ease, border-color 120ms ease;
   width: 100%;
@@ -323,12 +324,12 @@ function onAdd(): void {
 .item-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   min-width: 0;
 }
 .item-label {
   color: var(--foreground);
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -338,20 +339,20 @@ function onAdd(): void {
   background: color-mix(in srgb, var(--success) 16%, transparent);
   border-radius: 999px;
   color: var(--success);
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin-inline-start: 4px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
   vertical-align: 1px;
 }
 .tag-edit {
   color: var(--primary);
-  font-size: 10px;
+  font-size: var(--text-micro);
   margin-inline-start: 4px;
 }
 .item-meta {
   color: var(--muted-foreground);
   display: flex;
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   gap: 5px;
 }
 .dot {
@@ -370,10 +371,10 @@ function onAdd(): void {
   color: var(--muted-foreground);
   cursor: pointer;
   display: flex;
-  font-size: 12px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   justify-content: center;
-  padding: 12px;
+  padding: var(--space-lg);
   transition: border-color 120ms ease, color 120ms ease;
 }
 .add-tile:hover {
@@ -381,15 +382,15 @@ function onAdd(): void {
   color: var(--primary);
 }
 .add-plus {
-  font-size: 15px;
+  font-size: var(--text-section);
 }
 .build-warnings {
   color: var(--warning, #d9a03f);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   list-style: none;
   margin: 0;
-  padding: 0 12px;
+  padding: 0 var(--space-lg);
 }
 .build-warnings li::before {
   content: "⚠ ";
@@ -398,8 +399,8 @@ function onAdd(): void {
   border-top: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
 }
 .foot-btn {
   background: var(--surface);
@@ -408,9 +409,9 @@ function onAdd(): void {
   color: var(--foreground);
   cursor: pointer;
   flex: 1;
-  font-size: 11px;
+  font-size: var(--text-caption);
   height: 32px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
   transition: border-color 120ms ease, color 120ms ease;
   white-space: nowrap;
 }

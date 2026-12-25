@@ -1,5 +1,11 @@
 <script setup lang="ts">
+import { buildFailureRecord } from "@/lib/buildFailureRecord";
+import { useBuildFeedback } from "./useBuildFeedback";
+import { buildingNotice } from "./buildingFeedback";
+import SceneIssues from "./SceneIssues.vue";
+import { projectChecks, type SceneIssue } from "./sceneChecks";
 import { computed, onUnmounted, ref, watch } from "vue";
+import { useToast } from "@/composables/useToast";
 import { useI18n } from "vue-i18n";
 import FIcon from "@/components/extensions/FIcon.vue";
 import { tauriApi } from "@/api";
@@ -10,11 +16,8 @@ import type {
   StageEventDto,
 } from "@/api/tauri";
 import { useBuildActivityStore } from "@/stores/buildActivity";
-import { buildQueueErrorKey } from "@/lib/buildQueueError";
 import { buildStageLabel } from "@/lib/buildStageLabel";
 import PanelRuntimeNotice from './PanelRuntimeNotice.vue';
-import { unsupportedPanelItems } from './panel-editor/panelBuildDiagnostic';
-import { describeBehaviorConflict } from './behaviorBuildDiagnostics';
 
 /**
  * OpenSCP Actions：构建历史 + GitHub Actions 风格步骤耗时/详情日志。
@@ -22,11 +25,54 @@ import { describeBehaviorConflict } from './behaviorBuildDiagnostics';
  */
 const props = defineProps<{
   project: string;
+  projectRelPath?: string;
+  sceneProject?: string;
+  kind?: string;
   road?: boolean;
+  camera?: boolean;
+  pictureFilter?: boolean;
   /** 场景编辑器刚入队的任务；打开面板时自动展开详情。 */
   focusJobId?: string | null;
 }>();
-const { t, te } = useI18n();
+
+const { t, locale } = useI18n();
+const { buildError: formatBuildError } = useBuildFeedback();
+function buildError(message: string, phase?: string) {
+  const mapPreflight = props.kind === "map" && (!phase || phase === "project-preflight");
+  return formatBuildError(message, mapPreflight ? "map::saved_project" : phase);
+}
+defineEmits<{locate: [issue: SceneIssue]}>();
+const issues = ref<SceneIssue[]>([]);
+let scan = 0;
+async function preflight() {
+  const request = ++scan;
+  const project = props.sceneProject;
+  if (!project) { issues.value = []; return; }
+  const found = await projectChecks(project, async root => {
+    const doc = await tauriApi.workspace.codeReadText(root, "asset.lot.json");
+    return JSON.parse(doc.content);
+  }, async (root, path) => {
+    const {previewAsset} = await import("./previewBatch");
+    const {width, depth} = await previewAsset(root,path);
+    return [width, depth];
+  }).catch(() => []);
+  if (request === scan) issues.value = found;
+}
+watch(() => props.sceneProject, () => { void preflight(); }, {immediate:true});
+const messaging = computed(() => {
+  const kind = props.kind || (props.camera ? "camera" : props.pictureFilter ? "picture_filter" : props.road ? "road" : "");
+  const byKind: Record<string, [string,string]> = {
+    camera: ["studio.camera.actionsHint","studio.camera.compileStage"],
+    picture_filter: ["filterStudio.actionsHint","filterStudio.compileStage"],
+    road: ["roadAsset.actionsHint","roadAsset.compileStage"],
+    map: ["buildStages.mapHint","buildStages.map::saved_project"],
+    map_resources: ["buildStages.resourcesHint","mapResources.patch"],
+    numeric_tuning: ["buildStages.numericHint","buildStages.numeric::package"],
+    vanilla_variant: ["buildStages.variantHint","buildStages.vanilla-variant"],
+  };
+  const [hint,caption] = byKind[kind] ?? ["studio.assetWorkbench.actionsBuildProjectHint","studio.assetWorkbench.actionsBuildProjectCaption"];
+  return {hint:t(hint), caption:t(caption)};
+});
 const buildActivity = useBuildActivityStore();
 
 interface StepView {
@@ -134,6 +180,9 @@ async function refresh() {
 watch(
   () => props.project,
   () => {
+    projectLogic.value = null;
+    projectBuildError.value = "";
+    projectSchema.value = "";
     selectedId.value = props.focusJobId ?? null;
     expandedStage.value = null;
     void refresh();
@@ -189,12 +238,39 @@ function duration(job: BuildJobDto): string {
 
 function formatDuration(milliseconds: number | null): string {
   if (milliseconds === null) return "—";
-  if (milliseconds < 1000) return `${milliseconds}ms`;
-  if (milliseconds < 60_000) return `${(milliseconds / 1000).toFixed(2)}s`;
+  if (milliseconds < 1000) return t("buildStages.elapsedMs", { value: milliseconds });
+  if (milliseconds < 60_000) return t("buildStages.elapsedSec", { value: (milliseconds / 1000).toFixed(2) });
   const totalSeconds = Math.floor(milliseconds / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  return `${minutes}m ${seconds}s`;
+  return t("buildStages.elapsedMin", { minutes, seconds });
+}
+
+function artifactPath(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  // Older jobs store absolute native output paths, sometimes with a Windows
+  // extended prefix. Resolve only the build subtree of the active project.
+  const path = value.replaceAll("\\", "/");
+  const start = path.lastIndexOf("/.build/");
+  const relative = start < 0 ? path : path.slice(start + 1);
+  if (!relative.startsWith(".build/") || relative.split("/").some(part => !part || part === "." || part === "..")) return;
+  return relative;
+}
+
+async function revealArtifact(job: BuildJobDto) {
+  if (job.status !== "finished") return;
+  const project = props.projectRelPath;
+  const release = job.result?.distribution as { path?: unknown } | undefined;
+  for (const path of [artifactPath(release?.path), artifactPath(job.result?.path)]) {
+    if (!project || !path) continue;
+    try {
+      await tauriApi.workspace.codeOpenInExplorer(project, path);
+      return;
+    } catch {
+      // A cleaned release can still have a native output in the job cache.
+    }
+  }
+  useToast().error(t("buildStages.artifactUnavailable"));
 }
 
 function select(job: BuildJobDto) {
@@ -211,62 +287,9 @@ function toggleStep(stage: string) {
   expandedStage.value = expandedStage.value === stage ? null : stage;
 }
 
-function buildError(message: string): string {
-  if (/\broad_frontage_donor_missing\b/.test(message)) return t("roadAsset.frontage.donorMissing");
-  if (/\broad_unit_cost_invalid\b/.test(message)) return t("roadAsset.project.unitCostInvalid");
-  if (/\broad_unit_cost_resource_missing\b/.test(message)) return t("roadAsset.project.unitCostResourceMissing");
-  if (/\broad_draft_end_cap_missing\b/.test(message)) return t("roadAsset.project.endCapMissing");
-  const roadDiagnostic = message.match(/\broad_draft_(layout_unsupported|empty|base_invalid)\b/);
-  if (roadDiagnostic?.[1] === "layout_unsupported") return t("roadAsset.draft.unsupported");
-  if (roadDiagnostic?.[1] === "empty") return t("roadAsset.draft.emptyBuild");
-  if (roadDiagnostic?.[1] === "base_invalid") return t("roadAsset.draft.chooseBase");
-  const pair = message.match(/\bBEHAVIOR_LEAF_CONFLICT:\s*([\w-]+)\/([\w-]+)/);
-  if (pair) return describeBehaviorConflict(pair[1], pair[2], t);
-  const behaviorDiagnostic = message.match(/\b(HOTEL_(?:ROOMS|WEALTH|ROAD_ACCESS|RESOURCE|BUNDLE|FIELD)|FUSION_(?:COMPOSITION|PARAMETER|EP1|MENU_REQUIRED|RESOURCE|BUNDLE|FIELD)|CONTROLNET_(?:COMPOSITION|PARAMETER|EP1|MENU_REQUIRED|RESOURCE|BUNDLE|FIELD)|BEHAVIOR_LEAF_(?:LIMIT|CONFLICT)|BEHAVIOR_COPAN_(?:BASE|SERVICES|RESIDENCE))\b/);
-  if (behaviorDiagnostic) return t(`studio.assetWorkbench.behaviorSheet.buildError.${behaviorDiagnostic[1]}`);
-  const missingTowerLayout = message.match(/\bPANEL_TOWER_LAYOUT_MISSING:([\w-]+):([\w:]+)/);
-  if (missingTowerLayout) {
-    const [, id, resource] = missingTowerLayout;
-    const key = `panelEditor.components.${id}`;
-    return t('panelEditor.towerLayoutMissing', { name: te(key) ? t(key) : id, resource });
-  }
-  if (/\bPANEL_TOWER_OPERATIONS_REQUIRE_COMPONENTS\b/.test(message)) return t('panelEditor.towerOperationsRequireComponents');
-  const runtimeDiagnostic = message.match(/\b(PANEL_RUNTIME_(?:PATCH_IDENTITY|COMPOSITION_CONFLICT|PATCH_DEPENDENCY|CONTRACT|CAPABILITY|SOURCE))\b/);
-  if (runtimeDiagnostic) return t(`panelEditor.runtimeErrors.${runtimeDiagnostic[1]}`);
-  const containerPanelDiagnostic = message.match(/\b(PANEL_CONTAINER_QUERY_UNSUPPORTED|PANEL_CONTAINER_BINDING|PANEL_CONTAINER_POWER_REQUIRED)\b/);
-  const unsupportedItems = unsupportedPanelItems(message);
-  if (unsupportedItems.length) {
-    const items = unsupportedItems.map(({ view, id }) => {
-      const key = `panelEditor.components.${id}`;
-      const name = te(key) ? t(key) : id;
-      return view ? t('panelEditor.controlLocation', { view: t(`panelEditor.${view}`), name }) : name;
-    });
-    return t('panelEditor.unsupportedControls', { items: items.join(t('panelEditor.controlSeparator')) });
-  }
-  if (containerPanelDiagnostic) return t(`studio.assetWorkbench.behaviorSheet.buildError.${containerPanelDiagnostic[1]}`);
-  const queueError = buildQueueErrorKey(message);
-  if (queueError) return t(queueError);
-  const vehicleDiagnostic = message.match(/\bVEHICLE_PATH_(RECEIVER|BINDING)\b/);
-  if (vehicleDiagnostic) {
-    return t(`studio.assetWorkbench.behaviorSheet.buildError.VEHICLE_PATH_${vehicleDiagnostic[1]}`);
-  }
-  const decalDiagnostic = message.match(/\bDECAL_(CATEGORY|FIELD|READBACK|SOURCE)\b(?:: ([^\r\n]+))?/);
-  if (decalDiagnostic) {
-    const [, code, detail] = decalDiagnostic;
-    const label = t(`studio.assetWorkbench.decalBuildError.${code}`);
-    return detail ? `${label} (${detail})` : label;
-  }
-  const templateDiagnostic = message.match(/\b(BEHAVIOR_TEMPLATE_(?:PROFILE|PARAMETER|RESOURCE|BUNDLE|FIELD)|RESIDENCE_(?:PATH|FILL_BUNDLE|FILL_INTAKE|GROUND_(?:PROFILE|CAPACITY|VACANT|BUNDLE|ALTERNATE))|OFFICE_(?:PARAMETER|CONFLICT|RESOURCE|FIELD|BUNDLE|LABOR)|COMMERCIAL_(?:PARAMETER|CONFLICT|RESOURCE|FIELD|BUNDLE|ROAD_ACCESS))\b(?:: ([^\r\n]+))?/);
-  if (templateDiagnostic) {
-    const [, code, detail] = templateDiagnostic;
-    const label = t(`studio.assetWorkbench.behaviorSheet.buildError.${code}`);
-    return detail ? `${label} (${detail})` : label;
-  }
-  const diagnostic = message.match(/\bTOURISM_(PROFILE|PARAMETER|QUOTA|MENU|RESOURCE|BUNDLE|ROAD_ACCESS)\b(?:: ([^\r\n]+))?/);
-  if (!diagnostic) return message;
-  const [, code, detail] = diagnostic;
-  const label = t(`studio.assetWorkbench.behaviorSheet.buildError.${code}`);
-  return detail ? `${label} (${detail})` : label;
+function jobFailure(job: BuildJobDto) {
+  const { error, phase } = buildFailureRecord(job);
+  return buildError(error, phase);
 }
 
 const stepIcon = (status: StepView["status"]) =>
@@ -281,7 +304,10 @@ async function enqueueProject() {
   projectBuildBusy.value = true;
   projectBuildError.value = "";
   try {
-    const submitted = await tauriApi.buildQueue.enqueueProject(props.project);
+    const project = props.project;
+    await preflight();
+    if (project !== props.project) return;
+    const submitted = await tauriApi.buildQueue.enqueueProject(project);
     projectSchema.value = submitted.schema;
     projectLogic.value = submitted.logic ?? null;
     selectedId.value = submitted.jobId;
@@ -300,6 +326,7 @@ async function enqueueProject() {
         ? (cause as { message: string }).message
         : String(cause);
     projectBuildError.value = message;
+    useToast().error(buildError(message));
     await refresh();
     const failed = jobs.value.filter(job => job.status === "failed" && job.error === message).at(-1);
     if (failed) {
@@ -323,17 +350,18 @@ async function enqueueProject() {
           }}</span>
           <p class="hero-note">
             {{
-              projectSchema
+              projectSchema && !projectSchema.startsWith("<")
                 ? t("studio.assetWorkbench.actionsBuildProjectSchema", {
                     path: projectSchema,
                   })
-                : t(road ? "roadAsset.actionsHint" : "studio.assetWorkbench.actionsBuildProjectHint")
+                : messaging.hint
             }}
           </p>
         </div>
         <button
           type="button"
           class="build-button"
+          :title="messaging.caption"
           :disabled="projectBuildBusy"
           @click="enqueueProject"
         >
@@ -351,11 +379,12 @@ async function enqueueProject() {
                 : t("studio.assetWorkbench.actionsBuildProject")
             }}</strong>
             <small>{{
-              t(road ? "roadAsset.compileStage" : "studio.assetWorkbench.actionsBuildProjectCaption")
+              messaging.caption
             }}</small>
           </span>
         </button>
       </div>
+      <SceneIssues :issues="issues" @locate="$emit('locate', $event)" />
       <div v-if="projectLogic || projectBuildError" class="hero-details">
         <p v-if="projectLogic" class="hero-logic">
           {{
@@ -366,13 +395,16 @@ async function enqueueProject() {
             })
           }}
         </p>
-        <p
+        <div
           v-for="warning in projectLogic?.warnings ?? []"
           :key="warning"
           class="hero-warning"
         >
-          {{ warning }}
-        </p>
+          {{ buildingNotice(warning, t, locale) }}
+          <details v-if="buildingNotice(warning, t, locale) !== warning">
+            <summary>{{ t("buildStages.raw") }}</summary>{{ warning }}
+          </details>
+        </div>
         <p v-if="projectBuildError" class="enqueue-error">
           {{ buildError(projectBuildError) }}
         </p>
@@ -401,26 +433,39 @@ async function enqueueProject() {
 
       <ul v-else class="run-list">
         <li v-for="job in jobs" :key="job.id" class="run-item">
-          <button
-            type="button"
-            class="run-row"
-            :class="[`status-${job.status}`, { selected: selectedId === job.id }]"
-            @click="select(job)"
-          >
-            <span class="status-dot" :data-status="job.status" aria-hidden="true">
-              <FIcon :name="statusIcon(job.status)" :size="12" aria-label="" />
-            </span>
-            <span class="run-main">
-              <span class="run-id">{{ job.label || job.id }}</span>
-              <span class="run-meta">
-                <span class="status-pill" :data-status="job.status">{{
-                  statusLabel(job.status)
-                }}</span>
-                <span>{{ new Date(job.submittedAtMs).toLocaleString() }}</span>
+          <div class="run-head">
+            <button
+              type="button"
+              class="run-row"
+              :aria-expanded="selectedId === job.id"
+              :class="[`status-${job.status}`, { selected: selectedId === job.id }]"
+              @click="select(job)"
+            >
+              <span class="status-dot" :data-status="job.status" aria-hidden="true">
+                <FIcon :name="statusIcon(job.status)" :size="12" aria-label="" />
               </span>
-            </span>
-            <span class="run-duration">{{ duration(job) }}</span>
-          </button>
+              <span class="run-main">
+                <span class="run-id">{{ job.label || job.id }}</span>
+                <span class="run-meta">
+                  <span class="status-pill" :data-status="job.status">{{
+                    statusLabel(job.status)
+                  }}</span>
+                  <span>{{ new Date(job.submittedAtMs).toLocaleString(locale) }}</span>
+                </span>
+              </span>
+              <span class="run-duration">{{ duration(job) }}</span>
+            </button>
+            <button
+              v-if="job.status === 'finished'"
+              type="button"
+              class="reveal-artifact"
+              :title="t('buildStages.revealArtifact')"
+              :aria-label="t('buildStages.revealArtifact')"
+              @click="revealArtifact(job)"
+            >
+              <FIcon name="FolderOpen" :size="16" aria-label="" />
+            </button>
+          </div>
 
           <div v-if="selectedId === job.id" class="job-detail">
             <header class="job-detail-head">
@@ -450,17 +495,20 @@ async function enqueueProject() {
                     formatDuration(step.durationMs)
                   }}</span>
                 </button>
-                <pre
-                  v-if="expandedStage === step.stage && formatDetail(step.detail)"
-                  class="stage-log"
-                  >{{ formatDetail(step.detail) }}</pre
-                >
+                <details v-if="expandedStage === step.stage && formatDetail(step.detail)" class="diagnostic">
+                  <summary>{{ t("buildStages.raw") }}</summary>
+                  <pre class="stage-log">{{ formatDetail(step.detail) }}</pre>
+                </details>
               </li>
             </ol>
-            <p v-if="job.error" class="stage-error">{{ buildError(job.error) }}</p>
-            <p v-else-if="job.result" class="stage-result">
+            <p v-if="job.status === 'failed' || job.error" class="stage-error">{{ jobFailure(job) }}</p>
+            <details v-if="buildFailureRecord(job).error" class="diagnostic">
+              <summary>{{ t("buildStages.raw") }}</summary>
+              <pre class="diagnostic-body">{{ buildFailureRecord(job).error }}</pre>
+            </details>
+            <p v-if="!job.error && job.result" class="stage-result">
               {{ t("studio.assetWorkbench.actionsResources") }}:
-              {{ job.result.resourceCount }} · sha256
+              {{ job.result.resourceCount }} · SHA-256
               {{ String(job.result.sha256 ?? "").slice(0, 12) }}…
               <template v-if="String(job.result.scope ?? '').startsWith('map_resources')">
                 <br />{{ t("mapResources.output") }} <code class="break-all">{{ job.result.path }}</code>
@@ -476,36 +524,27 @@ async function enqueueProject() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .actions-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
   overflow: auto;
-  padding: 4px 2px 8px;
+  padding: var(--space-xs) var(--space-2xs) var(--space-md);
 }
 .hero {
-  background:
-    radial-gradient(
-      120% 80% at 100% 0%,
-      color-mix(in srgb, var(--primary, #2563eb) 18%, transparent),
-      transparent 55%
-    ),
-    linear-gradient(
-      160deg,
-      color-mix(in srgb, var(--surface-elevated) 92%, #1e293b),
-      color-mix(in srgb, var(--surface) 88%, transparent)
-    );
+  background: var(--surface-elevated);
   border: 1px solid color-mix(in srgb, var(--primary, #2563eb) 22%, var(--border));
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   display: grid;
-  gap: 14px;
-  padding: 14px 16px;
+  gap: var(--space-lg);
+  padding: var(--space-lg) var(--space-xl);
 }
 .hero-header {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 14px;
+  gap: var(--space-md) var(--space-lg);
 }
 .hero-copy {
   flex: 1 1 14rem;
@@ -514,16 +553,16 @@ async function enqueueProject() {
 .hero-details {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   min-inline-size: 0;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
 }
 .hero-kicker {
   color: color-mix(in srgb, var(--primary, #60a5fa) 85%, white);
   display: inline-block;
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-weight: 600;
   letter-spacing: 0.08em;
   margin-bottom: 6px;
@@ -533,7 +572,7 @@ async function enqueueProject() {
 .hero-logic,
 .hero-warning {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   margin: 0;
   overflow-wrap: anywhere;
@@ -543,25 +582,19 @@ async function enqueueProject() {
 }
 .build-button {
   align-items: center;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--primary, #3b82f6) 92%, white),
-    var(--primary, #2563eb)
-  );
+  background: var(--primary);
   border: 1px solid color-mix(in srgb, var(--primary, #2563eb) 70%, #0f172a);
-  border-radius: 10px;
-  box-shadow:
-    0 1px 0 color-mix(in srgb, white 18%, transparent) inset,
-    0 8px 20px color-mix(in srgb, var(--primary, #2563eb) 28%, transparent);
-  color: #fff;
+  border-radius: var(--radius-md);
+  box-shadow: none;
+  color: var(--primary-foreground);
   cursor: pointer;
   display: inline-flex;
-  gap: 10px;
+  gap: var(--space-md);
   min-height: 48px;
   margin-inline-start: auto;
   max-inline-size: 100%;
   min-inline-size: min(168px, 100%);
-  padding: 8px 14px;
+  padding: var(--space-md) var(--space-lg);
   text-align: start;
 }
 .build-button:disabled {
@@ -574,7 +607,7 @@ async function enqueueProject() {
 .build-icon {
   align-items: center;
   background: color-mix(in srgb, white 16%, transparent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   display: inline-flex;
   flex-shrink: 0;
   height: 30px;
@@ -590,24 +623,24 @@ async function enqueueProject() {
   line-height: 1.2;
 }
 .build-text strong {
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
 }
 .build-text small {
   color: color-mix(in srgb, white 72%, transparent);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 .runs-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .runs-head {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
-  font-size: 11px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   justify-content: space-between;
   letter-spacing: 0.02em;
 }
@@ -616,7 +649,7 @@ async function enqueueProject() {
   border: 1px solid var(--border);
   border-radius: 999px;
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: var(--text-micro);
   min-width: 22px;
   padding: 1px 7px;
   text-align: center;
@@ -625,14 +658,14 @@ async function enqueueProject() {
   align-items: center;
   background: color-mix(in srgb, var(--surface-elevated) 55%, transparent);
   border: 1px dashed var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--subtle-foreground);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   justify-content: center;
   min-height: 96px;
-  padding: 18px 16px;
+  padding: var(--space-xl) var(--space-xl);
   text-align: center;
 }
 .empty-icon {
@@ -648,14 +681,14 @@ async function enqueueProject() {
 .empty-state p,
 .panel-note {
   color: var(--subtle-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.45;
   margin: 0;
 }
 .run-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-md);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -664,19 +697,45 @@ async function enqueueProject() {
   display: flex;
   flex-direction: column;
 }
+.run-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.run-row.status-finished {
+  padding-inline-end: calc(var(--space-lg) + var(--control-height) + var(--space-md));
+}
+.reveal-artifact {
+  position: absolute;
+  inset-inline-end: var(--space-lg);
+  display: grid;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.reveal-artifact:hover, .reveal-artifact:focus-visible {
+  background: var(--accent);
+  color: var(--primary);
+}
 .run-row {
   align-items: center;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--foreground);
   cursor: pointer;
   display: grid;
   font: inherit;
-  gap: 10px;
+  gap: var(--space-md);
   grid-template-columns: 28px 1fr auto;
   min-height: 44px;
-  padding: 8px 12px;
+  padding: var(--space-md) var(--space-lg);
   scale: none;
   text-align: start;
   transition:
@@ -724,7 +783,7 @@ async function enqueueProject() {
   min-width: 0;
 }
 .run-id {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -735,12 +794,12 @@ async function enqueueProject() {
   color: var(--muted-foreground);
   display: flex;
   flex-wrap: wrap;
-  font-size: 11px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
 }
 .status-pill {
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--text-micro);
   padding: 1px 7px;
 }
 .status-pill[data-status="finished"] {
@@ -762,7 +821,7 @@ async function enqueueProject() {
 .run-duration {
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .job-detail {
   background: color-mix(in srgb, var(--surface-elevated) 65%, #0b1220);
@@ -770,20 +829,20 @@ async function enqueueProject() {
   border-radius: 0 0 10px 10px;
   border-top: 0;
   margin: 0;
-  padding: 10px 12px 12px;
+  padding: var(--space-md) var(--space-lg) var(--space-lg);
 }
 .job-detail-head {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
-  font-size: 11px;
+  font-size: var(--text-caption);
   justify-content: space-between;
   margin-bottom: 6px;
 }
 .stage-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -797,11 +856,11 @@ async function enqueueProject() {
   cursor: pointer;
   display: grid;
   font: inherit;
-  font-size: 11px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   grid-template-columns: 14px 1fr auto;
   min-height: 26px;
-  padding: 4px 6px;
+  padding: var(--space-xs) var(--space-sm);
   text-align: start;
   width: 100%;
 }
@@ -816,48 +875,48 @@ async function enqueueProject() {
 .stage-duration {
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: var(--text-micro);
   min-width: 48px;
   text-align: end;
 }
 .stage-log {
-  background: #0b1220;
-  border-radius: 8px;
-  color: #d7e0ea;
+  background: var(--background);
+  border-radius: var(--radius-md);
+  color: var(--foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   line-height: 1.45;
   margin: 0 0 4px 22px;
   max-height: 220px;
   overflow: auto;
-  padding: 8px 10px;
+  padding: var(--space-md) var(--space-md);
   white-space: pre-wrap;
   word-break: break-word;
 }
 .stage-error {
   color: var(--danger, #ef4444);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 8px 0 0;
   word-break: break-all;
 }
 .stage-result {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 8px 0 0;
 }
 .diagnostic {
   border-top: 1px solid var(--border);
-  padding-top: 4px;
+  padding-top: var(--space-xs);
 }
 .diagnostic-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 0 0 4px;
+  gap: var(--space-md);
+  padding: 0 0 var(--space-xs);
 }
 .enqueue-error {
   color: var(--danger, #ef4444);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
   word-break: break-all;
 }

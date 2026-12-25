@@ -344,22 +344,23 @@ const editing = computed(() =>
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .notes-sheet {
   display: grid;
-  gap: 14px;
-  padding: 16px 16px 24px;
+  gap: var(--space-lg);
+  padding: var(--space-xl) var(--space-xl) var(--space-2xl);
 }
 .notes-header {
   align-items: center;
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
   justify-content: space-between;
-  padding-bottom: 10px;
+  padding-bottom: var(--space-md);
 }
 .notes-header-text {
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   min-width: 0;
 }
 .notes-tgi {
@@ -368,7 +369,7 @@ const editing = computed(() =>
 }
 /* 资源名单行截断：超长名（下划线长串）不得把「创建批注」按钮挤出抽屉 */
 .notes-header-text strong {
-  font-size: 13px;
+  font-size: var(--text-body);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -386,10 +387,10 @@ const editing = computed(() =>
   display: inline-flex;
   flex: none;
   font: inherit;
-  font-size: 12px;
-  gap: 6px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
   min-height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
   white-space: nowrap;
 }
 .notes-create:hover,
@@ -402,7 +403,7 @@ const editing = computed(() =>
   background: var(--primary);
   border-color: var(--primary);
   color: var(--primary-foreground, white);
-  font-weight: 650;
+  font-weight: 600;
 }
 .notes-primary:disabled {
   cursor: wait;
@@ -410,20 +411,20 @@ const editing = computed(() =>
 }
 .notes-hint {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .notes-form {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: grid;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--space-lg);
+  padding: var(--space-lg);
 }
 .notes-field {
   display: grid;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .notes-field > span {
   color: var(--muted-foreground);
@@ -435,7 +436,7 @@ const editing = computed(() =>
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   padding: 7px 9px;
 }
 /* 分类标签：用 FDropdown 组合框（原生 datalist 弹层在夜间模式下是白底） */
@@ -448,8 +449,8 @@ const editing = computed(() =>
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   justify-content: space-between;
   padding: 7px 9px;
   text-align: start;
@@ -469,14 +470,14 @@ const editing = computed(() =>
   border-radius: var(--radius-sm);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   margin-bottom: 4px;
   padding: 7px 9px;
   width: 100%;
 }
 .topic-empty {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 4px 0;
   padding: 0 9px;
 }
@@ -498,30 +499,30 @@ const editing = computed(() =>
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-caption);
   gap: 5px;
   min-height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--space-md);
 }
 .notes-toggle:hover {
   background: var(--accent);
 }
 .notes-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-md);
 }
 .notes-item {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   display: grid;
-  gap: 8px;
-  padding: 12px;
+  gap: var(--space-md);
+  padding: var(--space-lg);
 }
 .notes-item-head {
   align-items: flex-start;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .notes-item-title {
   min-width: 0;
@@ -530,35 +531,35 @@ const editing = computed(() =>
   align-items: center;
   border-top: 1px solid var(--border);
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
   justify-content: space-between;
-  padding-top: 8px;
+  padding-top: var(--space-md);
 }
 .notes-topic-chip {
   background: var(--accent);
   border-radius: 999px;
   color: var(--foreground);
-  font-size: 11px;
-  padding: 2px 9px;
+  font-size: var(--text-caption);
+  padding: var(--space-2xs) 9px;
 }
 .notes-meta {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .notes-actions-inline {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .notes-actions-inline button {
   min-height: 24px;
-  padding: 0 6px;
+  padding: 0 var(--space-sm);
 }
 .notes-actions-inline button.danger:hover {
   color: var(--danger, #d9534f);
 }
 .notes-md {
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .notes-md :deep(pre) {
   overflow-x: auto;
@@ -567,12 +568,12 @@ const editing = computed(() =>
 .effect-notes-region {
   border-top: 1px solid var(--border);
   display: grid;
-  gap: 10px;
-  padding-top: 4px;
+  gap: var(--space-md);
+  padding-top: var(--space-xs);
 }
 .effect-notes-title {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
   margin: 0;
   text-transform: uppercase;

@@ -5,6 +5,7 @@ import type { FlowNode, FlowSchema, FlowState } from "./contracts";
 export function useModFlow(project: Ref<string>) {
   const state = shallowRef<FlowState | null>(null);
   const busy = shallowRef(false);
+  const failedAction = shallowRef("");
   const error = shallowRef("");
   const artifact = shallowRef("");
   let generation = 0;
@@ -13,6 +14,7 @@ export function useModFlow(project: Ref<string>) {
     if (busy.value) return;
     const current = generation;
     busy.value = true;
+    failedAction.value = "";
     error.value = "";
     try {
       const result = await invoke<FlowState | { path: string }>("code_flow", {
@@ -23,8 +25,10 @@ export function useModFlow(project: Ref<string>) {
       else state.value = result;
       return result;
     } catch (cause) {
-      if (current === generation)
-        error.value = typeof cause === "string" ? cause : JSON.stringify(cause);
+      if (current === generation) {
+        failedAction.value = action;
+        error.value = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : JSON.stringify(cause);
+      }
     } finally {
       if (current === generation) busy.value = false;
     }
@@ -58,6 +62,7 @@ export function useModFlow(project: Ref<string>) {
     state,
     busy,
     error,
+    failedAction,
     artifact,
     canBuild,
     run,

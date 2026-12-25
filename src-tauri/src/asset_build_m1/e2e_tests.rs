@@ -3797,3 +3797,171 @@ fn diag_s31_university_hiring_unit_fields() {
             .unwrap();
     dump_unit_hiring_fields("DONOR complete-building-unit.bin", &complete);
 }
+
+#[test]
+fn multi_lod_writes_authored_meshes_and_repeats_last_level() {
+    let root = temp_root();
+    let lot = ResourceId {
+        type_id: 0x00B1B104,
+        group: 0x58F0C000,
+        instance: 0x8D007745,
+    };
+    let entries = [OverlayEntry::new(lot, source_lot_property())];
+    fs::write(
+        root.join("source.package"),
+        write_uncompressed_overlay(&entries).unwrap(),
+    )
+    .unwrap();
+    let schema = serde_json::json!({
+        "$schema": "openscp.asset", "schema_version": 2,
+        "id": "multi-lod", "kind": "building-asset",
+        "reference": {"package": "source.package", "lot": "00B1B104:58F0C000:8D007745"},
+        "scene": {"document": "asset.lot.json", "model": "model.lotm"},
+        "outputs": {"package": "multi-lod.package"}
+    })
+    .to_string();
+
+    let save = |paths: &[&str]| {
+        let doc = serde_json::json!({
+            "lot": {"size": [96,96]}, "units": [],
+            "editor":{"workbench":{"lodModels": paths}}
+        });
+        fs::write(root.join("asset.lot.json"), doc.to_string()).unwrap();
+    };
+    let paths = ["two.lotm", "three.lotm", "four.lotm"];
+    fs::write(root.join("model.lotm"), workbench_lotm_with_meshes(4)).unwrap();
+    for (i, path) in paths.iter().enumerate() {
+        fs::write(root.join(path), workbench_lotm_with_meshes(3 - i as u32)).unwrap();
+    }
+    for count in 0..=3 {
+        save(&paths[..count]);
+        let result = build_from_schema(&root, &schema).unwrap();
+        let output = Package::open(&result.path).unwrap();
+        let file = PropertyFile::parse(&output.read(output.entry(lot).unwrap()).unwrap()).unwrap();
+        let mut payloads = Vec::new();
+        for (i, hash) in sc_properties::LOD_MODEL_HASHES.iter().enumerate() {
+            let Kind::Scalar(Value::Key(key)) = &file.get(*hash).unwrap().kind else {
+                panic!()
+            };
+            let id = ResourceId {
+                type_id: key.type_id,
+                group: key.group,
+                instance: key.instance,
+            };
+            let bytes = output.read(output.entry(id).unwrap()).unwrap();
+            let rw = rw4::Rw4File::parse(&bytes).unwrap();
+            let mesh = rw.sections_of_type(rw4::SectionType::MESH).next().unwrap();
+            assert_eq!(
+                rw.decode_mesh(&bytes, mesh.number).unwrap().triangles.len(),
+                4 - i.min(count)
+            );
+            if i > count {
+                assert_eq!(&bytes, &payloads[count]);
+            }
+            payloads.push(bytes);
+        }
+    }
+    // Identical material tables must not emit another atlas per level.
+    save(&["model.lotm", "model.lotm", "model.lotm"]);
+    let shared = build_from_schema(&root, &schema).unwrap();
+    assert_eq!(shared.scene.material_resources, 6);
+    save(&paths);
+    fs::write(root.join(paths[2]), b"broken").unwrap();
+    assert!(format!("{:?}", build_from_schema(&root, &schema).err()).contains("LOD4"));
+    save(&["two.lotm", ""]);
+    assert!(build_from_schema(&root, &schema).is_err());
+    save(&["a", "b", "c", "d"]);
+    assert!(build_from_schema(&root, &schema).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn annex_saved_project_readback() {
+    fn build(root: &std::path::Path) -> super::M1BuildResult {
+        let schema = super::schema_discovery::discover_or_adapt(root).unwrap();
+        let mut input: serde_json::Value = serde_json::from_str(&schema.raw).unwrap();
+        super::workbench_logic::overlay_document_on_schema(root, &mut input, &schema.document).unwrap();
+        let built = build_from_schema(root, &input.to_string()).unwrap();
+        assert_eq!(super::package::digest(&fs::read(&built.path).unwrap()), built.sha256);
+        println!("{} {}", built.path.display(), built.sha256);
+        built
+    }
+    let Some(path) = std::env::var_os("OPENSCP_ANNEX_PROJECT") else {
+        eprintln!("skip: OPENSCP_ANNEX_PROJECT not set");
+        return;
+    };
+    let root = PathBuf::from(path);
+    let built = build(&root);
+    let pool = connector::read_source(&built.path).unwrap();
+    let doc = fs::read_to_string(root.join("asset.lot.json")).unwrap();
+    let rows = super::annex::parse(&serde_json::from_str(&doc).unwrap()).unwrap();
+    assert!(!rows.is_empty());
+    let count = pool.iter().filter(|(id, bytes)| id.group == super::menu::UNIT_GROUP &&
+        PropertyFile::parse(bytes).unwrap().get(0x0DF1467C).is_some()).count();
+    assert_eq!(count, rows.len());
+
+    if let Some(game) = std::env::var_os("OPENSCP_ANNEX_RELEASE_GAME") {
+        let release = crate::distribution::finalize_for_installation(&root, &built, Some(std::path::Path::new(&game))).unwrap().unwrap();
+        println!("annex release {release}");
+    }
+
+    // Optional control is an independent copy of this project without the extension list.
+    if let Some(path) = std::env::var_os("OPENSCP_ANNEX_CONTROL") {
+        let control = build(&PathBuf::from(path));
+        assert_eq!(built.menu_instance, control.menu_instance);
+        let original = connector::read_source(&control.path).unwrap();
+        for (id, bytes) in &original {
+            let after = &pool[id];
+            if bytes == after { continue; }
+            assert_eq!(Some(id.instance), built.menu_instance);
+            assert_eq!(id.type_id, super::menu::PROPERTY_TYPE);
+            let mut written = PropertyFile::parse(after).unwrap();
+            let mut expected = PropertyFile::parse(bytes).unwrap();
+            if id.group == super::menu::UNIT_GROUP {
+                written.values.retain(|p| !matches!(p.hash, 0x0AFE_27CA | 0x0CC8_BE51..=0x0CC8_BE60));
+                // A standalone container may repeat its road services. Keep the
+                // first declaration byte-for-byte and compare all other entries.
+                let mut seen = std::collections::HashSet::new();
+                for hash in 0x0A02_09A2..=0x0A02_09A5 {
+                    let Some(p) = expected.values.iter_mut().find(|p| p.hash == hash) else { continue };
+                    let sc_properties::Kind::Array(items) = &mut p.kind else { panic!() };
+                    items.retain(|v| match v {
+                        sc_properties::Value::Key(k) if matches!(k.instance, 0x4893_9D96 | 0x825B_4CA4) => seen.insert(k.instance),
+                        _ => true,
+                    });
+                }
+                assert_eq!(seen.len(), 2);
+            } else {
+                assert_eq!(id.group, super::menu::lot_group());
+                let group = written.values.iter_mut().find(|p| p.hash == 0x0FB2_DB9A).unwrap();
+                assert_eq!(group.scalar(), Some(&sc_properties::Value::Bool(false)));
+                if let Some(before) = expected.get(0x0FB2_DB9A) {
+                    *group = before.clone();
+                } else {
+                    written.values.retain(|p| p.hash != 0x0FB2_DB9A);
+                }
+                let buttons = written.values.iter_mut().find(|p| p.hash == 0x0CD4_E49C).unwrap();
+                let sc_properties::Kind::Array(items) = &mut buttons.kind else {panic!()};
+                assert_eq!(items.pop(), Some(sc_properties::Value::UInt32(0x72F3_2F90)));
+                written.values.retain(|p| !matches!(p.hash, 0x0A14_EDB6 | 0x0A14_EDB7));
+            }
+            assert_eq!(written.values, expected.values, "{id}");
+        }
+    }
+}
+
+#[test]
+fn decal_saved_project_readback() {
+    let Some(path) = std::env::var_os("OPENSCP_DECAL_PROJECT") else { return };
+    let root = PathBuf::from(path);
+    let schema = super::schema_discovery::discover_or_adapt(&root).unwrap();
+    let mut input: serde_json::Value = serde_json::from_str(&schema.raw).unwrap();
+    super::workbench_logic::overlay_document_on_schema(&root, &mut input, &schema.document).unwrap();
+    let built = build_from_schema(&root, &input.to_string()).unwrap();
+    let pool = connector::read_source(&built.path).unwrap();
+    let doc = super::scene::parse_document(&serde_json::from_slice(
+        &fs::read(root.join("asset.lot.json")).unwrap()).unwrap()).unwrap();
+    let expected = super::decal_art::resources(&doc).unwrap();
+    assert!(!expected.is_empty());
+    for (id, bytes) in expected { assert_eq!(pool[&id], bytes); }
+}

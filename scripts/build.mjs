@@ -30,6 +30,7 @@ const isWindows = process.platform === 'win32'
 const pnpm = isWindows ? 'pnpm' : 'pnpm'
 
 for (const args of [
+  ['exec', 'vitest', 'run', 'projectAuthoringSteps', 'projectWorkflowAdapter', 'ProjectWorkflowOverview', 'projectConfigurationMatrix'],
   ['exec', 'vue-tsc', '-b'],
   ['exec', 'vite', 'build']
 ]) {

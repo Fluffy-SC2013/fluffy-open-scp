@@ -1,0 +1,472 @@
+#pragma once
+#include <d3d9.h>
+#include <atomic>
+#include "contour_shader.h"
+#ifdef OPENSCP_SDK_PRELOAD
+#include "sdk_device_generation.h"
+#endif
+
+extern "C" bool authoredMapActive();
+extern "C" void mapDiagnostic(const char*);
+
+namespace contour {
+using CreateShader = HRESULT (WINAPI*)(IDirect3DDevice9*, const DWORD*, IDirect3DPixelShader9**);
+using CreateDevice = HRESULT (WINAPI*)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD,
+                                      D3DPRESENT_PARAMETERS*, IDirect3DDevice9**);
+using CreateDeviceEx = HRESULT (WINAPI*)(IDirect3D9Ex*, UINT, D3DDEVTYPE, HWND, DWORD,
+                                        D3DPRESENT_PARAMETERS*, D3DDISPLAYMODEEX*,
+                                        IDirect3DDevice9Ex**);
+using SetShader = HRESULT (WINAPI*)(IDirect3DDevice9*, IDirect3DPixelShader9*);
+using ReleaseShader = ULONG (WINAPI*)(IDirect3DPixelShader9*);
+
+// Map each distinct COM vtable to its own original slot so IDirect3D9 vs
+// IDirect3D9Ex or probe vs hardware devices in wrappers like dgVoodoo2/DXVK
+// never cross-dispatch another class's method pointer.
+template<class Fn, unsigned Capacity = 8>
+struct SlotTable {
+    struct Entry {
+        const void* vtable;
+        std::atomic<Fn> original{nullptr};
+    };
+    Entry entries[Capacity];
+    volatile LONG count;
+
+    Fn get(const void* object) const {
+        const void* vtable = *reinterpret_cast<const void* const*>(object);
+        const LONG n = InterlockedCompareExchange(const_cast<volatile LONG*>(&count), 0, 0);
+        for (LONG i = 0; i < n; ++i) {
+            if (entries[i].vtable == vtable) return entries[i].original.load(std::memory_order_acquire);
+        }
+        return n > 0 ? entries[0].original.load(std::memory_order_acquire) : nullptr;
+    }
+};
+
+static SlotTable<CreateShader> originalShader;
+static SlotTable<CreateDevice> originalDevice;
+static SlotTable<CreateDeviceEx> originalDeviceEx;
+static SlotTable<SetShader> originalSet;
+static SlotTable<ReleaseShader> originalShaderRelease;
+
+// Windows may retire its app-compat dispatch during EndStateBlock.
+// Accept only that transition to the system runtime, never an overlay.
+inline bool systemMethod(void* address,const wchar_t* name){
+    HMODULE module=nullptr;
+    if(!address || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(address),&module))return false;
+    wchar_t folder[MAX_PATH],path[MAX_PATH];
+    const auto n=GetSystemDirectoryW(folder,MAX_PATH);
+    const auto len=GetModuleFileNameW(module,path,MAX_PATH);
+    return n && n<MAX_PATH && len>n && len<MAX_PATH && path[n]==L'\\' &&
+           !_wcsnicmp(folder,path,n) && !_wcsicmp(path+n+1,name);
+}
+template<class Fn>
+void bind(void* object, unsigned index, Fn replacement, SlotTable<Fn>& table, bool rearm = false) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    void** vtable = *reinterpret_cast<void***>(object);
+    void** slot = vtable + index;
+    AcquireSRWLockExclusive(&lock);
+    bool known = (*slot == reinterpret_cast<void*>(replacement));
+    for (LONG i = 0; !known && i < table.count; ++i) {
+        if (table.entries[i].vtable != vtable) continue;
+        known = true;
+        // A mutable D3D9 device table may restore its original slots in
+        // place. Never displace a different provider or record our wrapper.
+        void* original = reinterpret_cast<void*>(table.entries[i].original.load(std::memory_order_acquire));
+        if(!rearm)break;
+        void* restored=*slot;
+        if(restored!=original && !(systemMethod(original,L"apphelp.dll") &&
+                                  systemMethod(restored,L"d3d9.dll")))break;
+        DWORD oldProtect;
+        if (VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &oldProtect)) {
+            if(restored!=original)
+                table.entries[i].original.store(reinterpret_cast<Fn>(restored),std::memory_order_release);
+            if(InterlockedCompareExchangePointer(slot,reinterpret_cast<void*>(replacement),restored)!=restored)
+                table.entries[i].original.store(reinterpret_cast<Fn>(original),std::memory_order_release);
+            DWORD ignored;
+            VirtualProtect(slot, sizeof(void*), oldProtect, &ignored);
+        }
+    }
+    DWORD protection;
+    if (!known && table.count < 8 && VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &protection)) {
+        Fn current = reinterpret_cast<Fn>(*slot);
+        const LONG idx = table.count;
+        table.entries[idx].vtable = vtable;
+        table.entries[idx].original = current;
+        InterlockedExchange(&table.count, idx + 1);
+        void* prior = InterlockedCompareExchangePointer(slot, reinterpret_cast<void*>(replacement),
+                                                        reinterpret_cast<void*>(current));
+        if (prior != reinterpret_cast<void*>(current)) {
+            InterlockedExchange(&table.count, idx);
+            table.entries[idx].vtable = nullptr;
+            table.entries[idx].original = nullptr;
+        }
+        DWORD ignored;
+        VirtualProtect(slot, sizeof(void*), protection, &ignored);
+    }
+    ReleaseSRWLockExclusive(&lock);
+}
+
+// D3D caches shaders across cities. Always return the unmodified shader to the
+// game, cache the compiled 8K twin per (device, shader) so TileCache
+// terrain updates during road dragging never re-run CreatePixelShader, and
+// release the twin immediately when the game's pixel shader reaches refcount 0.
+struct Variant {
+    IDirect3DPixelShader9* key;
+    IDirect3DDevice9* device;
+    IDirect3DPixelShader9* compiled;
+    DWORD code[SHADER_WORDS];
+};
+static Variant variants[64];
+
+// 4-way set-associative negative cache (16,384 slots) prevents hash-collision
+// GetFunction/HeapAlloc thrashing across the ~1,500 shaders in 0x40212004.
+static constexpr unsigned UNRELATED_SETS = 4096;
+static constexpr unsigned UNRELATED_WAYS = 4;
+static IDirect3DPixelShader9* unrelated[UNRELATED_SETS][UNRELATED_WAYS];
+static unsigned char unrelatedHand[UNRELATED_SETS];
+static unsigned bucket(IDirect3DPixelShader9* shader) {
+    uintptr_t v = reinterpret_cast<uintptr_t>(shader);
+    v ^= v >> 16;
+    return static_cast<unsigned>((v >> 4) & (UNRELATED_SETS - 1));
+}
+static SRWLOCK variantLock = SRWLOCK_INIT;
+static unsigned nextVariant;
+#ifdef OPENSCP_SDK_PRELOAD
+static volatile LONG shaderEpoch;
+namespace draw {
+static HRESULT submitShader(IDirect3DDevice9*,IDirect3DPixelShader9*,SetShader);
+}
+#endif
+
+static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
+    const ULONG remaining = originalShaderRelease.get(shader)(shader);
+    if (remaining != 0 || !shader) return remaining;
+#ifdef OPENSCP_SDK_PRELOAD
+    InterlockedIncrement(&shaderEpoch);
+#endif
+    IDirect3DPixelShader9* toRelease[64] = {};
+    unsigned relCount = 0;
+    AcquireSRWLockExclusive(&variantLock);
+    for (auto& slot : unrelated[bucket(shader)]) if (slot == shader) slot = nullptr;
+    for (auto& v : variants) if (v.key == shader) {
+        v.key = nullptr;
+        v.device = nullptr;
+        if (v.compiled) {
+            toRelease[relCount++] = v.compiled;
+            v.compiled = nullptr;
+        }
+    }
+    ReleaseSRWLockExclusive(&variantLock);
+    for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
+    return 0;
+}
+
+static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
+                     IDirect3DDevice9* owner=nullptr, IDirect3DPixelShader9* warm=nullptr) {
+    IDirect3DPixelShader9* toRelease[65] = {};
+    unsigned relCount = 0;
+    AcquireSRWLockExclusive(&variantLock);
+    // A new COM object can reuse an address from a released shader.
+    for (auto& v : variants) if (v.key == shader) {
+        v.key = nullptr;
+        v.device = nullptr;
+        if (v.compiled) {
+            toRelease[relCount++] = v.compiled;
+            v.compiled = nullptr;
+        }
+    }
+    const unsigned b = bucket(shader);
+    auto& set = unrelated[b];
+    for (auto& slot : set) if (slot == shader) slot = nullptr;
+    if (candidate) {
+        auto& v = variants[nextVariant++ % 64];
+        if (v.compiled) {
+            toRelease[relCount++] = v.compiled;
+            v.compiled = nullptr;
+        }
+        v.key = shader;
+        v.device = warm ? owner : nullptr;
+        v.compiled = warm; // adopt the creation reference
+        memcpy(v.code, candidate, sizeof(v.code));
+    } else {
+        bool placed = false;
+        for (auto& slot : set) if (!slot) {
+            slot = shader;
+            placed = true;
+            break;
+        }
+        if (!placed) {
+            const unsigned way = unrelatedHand[b]++ & (UNRELATED_WAYS - 1);
+            set[way] = shader;
+        }
+    }
+    ReleaseSRWLockExclusive(&variantLock);
+    for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
+}
+
+inline void evictCreationCache() {
+    IDirect3DPixelShader9* toRelease[64] = {};
+    unsigned relCount = 0;
+    AcquireSRWLockExclusive(&variantLock);
+    for (auto& v : variants) {
+        v.key = nullptr;
+        v.device = nullptr;
+        if (v.compiled) {
+            toRelease[relCount++] = v.compiled;
+            v.compiled = nullptr;
+        }
+    }
+    memset(unrelated, 0, sizeof(unrelated));
+    ReleaseSRWLockExclusive(&variantLock);
+    for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
+}
+
+#ifdef OPENSCP_SDK_PRELOAD
+extern "C" unsigned sdk_material(const DWORD*,unsigned,DWORD*,unsigned);
+extern "C" bool sdkMaterialsEnabled();
+extern "C" bool sdk_material_candidate(unsigned);
+extern "C" unsigned sdk_material_cached(const DWORD*,unsigned,DWORD*,bool,unsigned);
+// Corrected terrain shaders are immutable and device-local. Prepare
+// only known variants, only for authored maps with ample address space.
+// On pressure or compilation failure retain the existing lazy path.
+static IDirect3DPixelShader9* warmVariant(IDirect3DDevice9* device,const DWORD* code,
+                                        unsigned available){
+    if(available<256 || !sdkMaterialsEnabled() || !authoredMapActive())return nullptr;
+    IDirect3DPixelShader9* warm=nullptr;
+    auto create=originalShader.get(device);
+    if(!create || FAILED(create(device,code,&warm)))return nullptr;
+    return warm;
+}
+// Evict older twins first. Their exact source-specific bytecode remains
+// available for lazy compilation. Never call Release under variantLock.
+static void trimCompiled(IDirect3DDevice9* device,unsigned keep){
+    IDirect3DPixelShader9* release[64];
+    unsigned count=0;
+    AcquireSRWLockExclusive(&variantLock);
+    for(unsigned i=0;i<64;++i){
+        auto& v=variants[(nextVariant-1-i)%64];
+        if(v.device!=device || !v.compiled)continue;
+        if(keep){--keep;continue;}
+        release[count++]=v.compiled;
+        v.compiled=nullptr;
+        v.device=nullptr;
+    }
+    ReleaseSRWLockExclusive(&variantLock);
+    if(count)InterlockedIncrement(&shaderEpoch);
+    for(unsigned i=0;i<count;++i)release[i]->Release();
+}
+static unsigned availableMB(){
+    MEMORYSTATUSEX info={};
+    info.dwLength=sizeof(info);
+    return GlobalMemoryStatusEx(&info)?unsigned(info.ullAvailVirtual>>20):0;
+}
+static unsigned twinBudget(unsigned available){
+    return available>=256?64u:available>=128?8u:0u;
+}
+static bool compactWater(){
+    char value[16]={};
+    return GetEnvironmentVariableA("OPENSCP_WATER_SSR",value,sizeof(value))==7 &&
+        !strcmp(value,"compact");
+}
+#include "sdk_material_residency.h"
+static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,unsigned available){
+    if(!code || (uintptr_t(code)&3) || *code!=0xffff0300)return false;
+    const DWORD* body=code+1;
+    while((*body&65535)==65534){
+        body+=1+((*body>>16)&32767);
+        if(body-code>65536)return false;
+    }
+    unsigned n=0;
+    while(n<1496 && body[n]!=65535)n+=1+((body[n]>>24)&15);
+    if(n>=1496 || !sdk_material_candidate(n+1))return false;
+    // Copy under the adapter exception guard before taking any cache lock.
+    DWORD input[1496];
+    memcpy(input,body,(n+1)*sizeof(DWORD));
+    return sdk_material_cached(input,n+1,out,compact,available);
+}
+static unsigned tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=compactWater(),
+                            unsigned available=availableMB()){
+    __try{return materialCode(code,out,compact,available);}
+    __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+#endif
+static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
+                                   IDirect3DPixelShader9** result) {
+#ifdef OPENSCP_SDK_PRELOAD
+    InterlockedIncrement(&shaderEpoch);
+    DWORD material[2048];
+    unsigned count=0,headroom=0;
+    if(result && sdkMaterialsEnabled()){
+        headroom=availableMB();
+        count=tryMaterial(code,material,compactWater(),headroom);
+    }
+    if(count && count<=2048){
+        if(auto warm=resident::lookup(device,material,count,headroom)){
+            *result=warm;
+            return D3D_OK;
+        }
+        auto created=originalShader.get(device)(device,material,result);
+        if(SUCCEEDED(created) && *result){
+            bind(*result,2,releaseShader,originalShaderRelease);
+            remember(*result,nullptr);
+            if(created==D3D_OK)resident::keep(device,*result,material,count,headroom);
+            return created;
+        }
+    }
+#endif
+    const HRESULT hr = originalShader.get(device)(device, code, result);
+    if (FAILED(hr) || !result || !*result) return hr;
+    bind(*result, 2, releaseShader, originalShaderRelease);
+    DWORD candidate[SHADER_WORDS] = {};
+    bool changed = false;
+    __try { changed = rewrite(code, candidate); }
+    __except(EXCEPTION_EXECUTE_HANDLER) { changed = false; }
+    IDirect3DPixelShader9* warm=nullptr;
+#ifdef OPENSCP_SDK_PRELOAD
+    if(changed && sdkMaterialsEnabled()){
+        const auto available=availableMB();
+        if(available<256)trimCompiled(device,twinBudget(available));
+        if((*reinterpret_cast<void***>(*result))[2]==reinterpret_cast<void*>(releaseShader))
+            warm=warmVariant(device,candidate,available);
+    }
+#endif
+    remember(*result, changed ? candidate : nullptr,device,warm);
+    return hr;
+}
+
+// GetFunction reports original bytecode, sometimes with debug comments stripped.
+// Query its length first, since the retail and rewritten buffers differ in size.
+static bool recover(IDirect3DPixelShader9* shader, DWORD (&code)[SHADER_WORDS]) {
+    bind(shader, 2, releaseShader, originalShaderRelease);
+    UINT bytes = 0;
+    if (FAILED(shader->GetFunction(nullptr, &bytes)) || bytes == 0 ||
+        bytes > 262144 || bytes % sizeof(DWORD)) return false;
+    if (bytes < 64) {
+        remember(shader, nullptr);
+        return false;
+    }
+    auto raw = static_cast<DWORD*>(HeapAlloc(GetProcessHeap(), 0, bytes));
+    if (!raw) return false;
+    bool matched = false;
+    if (SUCCEEDED(shader->GetFunction(raw, &bytes))) {
+        __try { matched = rewrite(raw, code); }
+        __except(EXCEPTION_EXECUTE_HANDLER) { matched = false; }
+    }
+    HeapFree(GetProcessHeap(), 0, raw);
+    remember(shader, matched ? code : nullptr);
+    return matched;
+}
+
+static void checkBinding(IDirect3DDevice9* device, IDirect3DPixelShader9* corrected, bool recovered) {
+    static volatile LONG reported;
+    const LONG bit = recovered ? 2 : 1;
+    if ((reported & bit) || (InterlockedOr(&reported, bit) & bit)) return;
+    IDirect3DPixelShader9* bound = nullptr;
+    const HRESULT hr = device->GetPixelShader(&bound);
+    if (FAILED(hr) || bound != corrected) mapDiagnostic("contour: binding readback failed");
+    else mapDiagnostic(recovered ? "contour: recovered and bound 8K shader" :
+                                   "contour: cached 8K shader binding verified");
+    if (bound) bound->Release();
+}
+
+static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
+    const auto method = originalSet.get(device);
+    auto origSet=[method](IDirect3DDevice9* d,IDirect3DPixelShader9* value){
+#ifdef OPENSCP_SDK_PRELOAD
+        return draw::submitShader(d,value,method);
+#else
+        return method(d,value);
+#endif
+    };
+    if (!shader || !authoredMapActive()) return origSet(device, shader);
+    IDirect3DPixelShader9* cached = nullptr;
+    DWORD code[SHADER_WORDS];
+    bool found = false;
+    AcquireSRWLockShared(&variantLock);
+    const auto& set = unrelated[bucket(shader)];
+    if (set[0] == shader || set[1] == shader || set[2] == shader || set[3] == shader) {
+        ReleaseSRWLockShared(&variantLock);
+        return origSet(device, shader);
+    }
+    for (auto& v : variants) if (v.key == shader) {
+        if (v.device == device && v.compiled) {
+            cached = v.compiled;
+            cached->AddRef();
+        } else {
+            memcpy(code, v.code, sizeof(code));
+        }
+        found = true;
+        break;
+    }
+    ReleaseSRWLockShared(&variantLock);
+    if (cached) {
+        const HRESULT hr = origSet(device, cached);
+        if (SUCCEEDED(hr)) checkBinding(device, cached, false);
+        cached->Release();
+        return hr;
+    }
+    if (!found) {
+        memset(code, 0, sizeof(code));
+        if (!recover(shader, code)) return origSet(device, shader);
+    }
+    IDirect3DPixelShader9* corrected = nullptr;
+    HRESULT hr = originalShader.get(device)(device, code, &corrected);
+    if (FAILED(hr) || !corrected) return FAILED(hr) ? hr : E_FAIL;
+    IDirect3DPixelShader9* displaced = nullptr;
+    unsigned budget=64;
+#ifdef OPENSCP_SDK_PRELOAD
+    if(sdkMaterialsEnabled()){
+        budget=twinBudget(availableMB());
+        if(budget<64)trimCompiled(device,budget?budget-1:0);
+    }
+#endif
+    AcquireSRWLockExclusive(&variantLock);
+    for (auto& v : variants) if (budget && v.key == shader) {
+        displaced = v.compiled;
+        v.device = device;
+        v.compiled = corrected;
+        corrected->AddRef();
+        break;
+    }
+    ReleaseSRWLockExclusive(&variantLock);
+    if (displaced) displaced->Release();
+    hr = origSet(device, corrected);
+    if (SUCCEEDED(hr)) checkBinding(device, corrected, !found);
+    corrected->Release();
+    return hr;
+}
+
+#ifdef OPENSCP_SDK_PRELOAD
+#include "sdk_draw.h"
+#endif
+inline HRESULT WINAPI createDevice(IDirect3D9* factory, UINT adapter, D3DDEVTYPE type,
+                                   HWND focus, DWORD flags, D3DPRESENT_PARAMETERS* params,
+                                   IDirect3DDevice9** output) {
+    HRESULT hr = originalDevice.get(factory)(factory, adapter, type, focus, flags, params, output);
+    if (SUCCEEDED(hr) && output && *output) {
+        bind(*output, 106, createShader, originalShader);
+        bind(*output, 107, setShader, originalSet);
+#ifdef OPENSCP_SDK_PRELOAD
+        draw::install(*output);
+#endif
+    }
+    return hr;
+}
+
+inline HRESULT WINAPI createDeviceEx(IDirect3D9Ex* factory, UINT adapter, D3DDEVTYPE type,
+                                     HWND focus, DWORD flags, D3DPRESENT_PARAMETERS* params,
+                                     D3DDISPLAYMODEEX* fullscreenMode,
+                                     IDirect3DDevice9Ex** output) {
+    HRESULT hr = originalDeviceEx.get(factory)(factory, adapter, type, focus, flags, params,
+                                               fullscreenMode, output);
+    if (SUCCEEDED(hr) && output && *output) {
+        auto* device = static_cast<IDirect3DDevice9*>(*output);
+        bind(device, 106, createShader, originalShader);
+        bind(device, 107, setShader, originalSet);
+#ifdef OPENSCP_SDK_PRELOAD
+        draw::install(device);
+#endif
+    }
+    return hr;
+}
+}

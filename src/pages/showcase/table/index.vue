@@ -151,61 +151,62 @@ async function changeSource() {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .page {
   display: grid;
-  gap: 24px;
+  gap: var(--space-2xl);
 }
 .page-header {
   align-items: flex-end;
   display: flex;
-  gap: 18px;
+  gap: var(--space-xl);
   justify-content: space-between;
 }
 .eyebrow {
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 600;
   letter-spacing: 0.08em;
   margin: 0 0 10px;
   text-transform: uppercase;
 }
 .page-header h1 {
-  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-size: var(--text-title);
   letter-spacing: -0.045em;
   margin: 0;
 }
 .page-header p:not(.eyebrow) {
   color: var(--muted-foreground);
-  font-size: 14px;
+  font-size: var(--text-body);
   margin: 10px 0 0;
 }
 .header-actions {
   align-items: center;
   display: flex;
-  gap: 10px;
+  gap: var(--space-md);
 }
 .header-actions input {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--foreground);
-  font-size: 13px;
-  min-height: 38px;
-  padding: 0 12px;
+  font-size: var(--text-body);
+  min-height: var(--control-height);
+  padding: 0 var(--space-lg);
 }
 .table-row {
   align-items: center;
   border-top: 1px solid var(--border);
   display: grid;
-  gap: 14px;
+  gap: var(--space-lg);
   grid-template-columns: 1.4fr 1fr 0.8fr 0.4fr;
-  padding: 14px 0;
+  padding: var(--space-lg) 0;
 }
 .table-heading {
   border: 0;
   color: var(--subtle-foreground);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--text-micro);
+  font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -219,15 +220,15 @@ async function changeSource() {
   text-align: start;
 }
 .table-row strong {
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .table-row span,
 .table-row time {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .status {
-  font-weight: 700;
+  font-weight: 600;
 }
 .status.ready {
   color: var(--success);
@@ -240,15 +241,15 @@ async function changeSource() {
 }
 .empty {
   color: var(--muted-foreground);
-  font-size: 13px;
-  padding: 28px;
+  font-size: var(--text-body);
+  padding: var(--space-2xl);
   text-align: center;
 }
 .table-loading {
   align-items: center;
   color: var(--muted-foreground);
   display: flex;
-  font-size: 13px;
+  font-size: var(--text-body);
   gap: 9px;
   justify-content: center;
   padding: 34px;
@@ -258,9 +259,9 @@ async function changeSource() {
   border-top: 1px solid var(--border);
   color: var(--subtle-foreground);
   display: flex;
-  font-size: 12px;
+  font-size: var(--text-caption);
   justify-content: space-between;
-  padding-top: 14px;
+  padding-top: var(--space-lg);
 }
 .pagination > div {
   align-items: center;
@@ -286,7 +287,7 @@ async function changeSource() {
   }
   .pagination {
     align-items: flex-start;
-    gap: 10px;
+    gap: var(--space-md);
     flex-direction: column;
   }
 }

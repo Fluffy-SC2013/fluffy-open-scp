@@ -9,6 +9,7 @@ export interface RegionEdit {
   rect: Rect;
   before: Uint8ClampedArray;
   after: Uint8ClampedArray;
+  restoreMetadata?: (side: "before" | "after") => void;
 }
 
 const MAX_HISTORY = 100;
@@ -51,6 +52,7 @@ export class RasterHistory {
     const edit = this.undoStack.pop();
     if (!edit) return null;
     this.doc.restoreRegion(edit.rect, edit.before);
+    edit.restoreMetadata?.("before");
     this.redoStack.push(edit);
     return edit;
   }
@@ -59,6 +61,7 @@ export class RasterHistory {
     const edit = this.redoStack.pop();
     if (!edit) return null;
     this.doc.restoreRegion(edit.rect, edit.after);
+    edit.restoreMetadata?.("after");
     this.undoStack.push(edit);
     return edit;
   }

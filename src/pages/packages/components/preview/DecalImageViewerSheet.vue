@@ -161,36 +161,37 @@ function step(delta: number) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .decal-viewer {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px 20px;
+  gap: var(--space-lg);
+  padding: var(--space-lg) var(--space-xl) var(--space-xl);
 }
 .decal-viewer-head {
   align-items: center;
   display: flex;
-  gap: 12px;
+  gap: var(--space-lg);
   justify-content: space-between;
 }
 .decal-viewer-title {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
 }
 .decal-viewer-title span {
   color: var(--foreground);
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
 }
 .decal-viewer-title code {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .decal-viewer-nav {
   align-items: center;
   display: flex;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 .decal-viewer-nav button {
   align-items: center;
@@ -214,29 +215,29 @@ function step(delta: number) {
 }
 .decal-viewer-pos {
   color: var(--subtle-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   min-width: 52px;
   text-align: center;
 }
 .decal-viewer-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 18px;
+  gap: var(--space-sm) var(--space-xl);
   margin: 0;
 }
 .decal-viewer-meta div {
   display: flex;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 .decal-viewer-meta dt {
   color: var(--subtle-foreground);
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 .decal-viewer-meta dd {
   color: var(--foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   margin: 0;
 }
 .decal-swatches {
@@ -263,8 +264,8 @@ function step(delta: number) {
   align-items: center;
   color: var(--subtle-foreground);
   display: inline-flex;
-  font-size: 12px;
-  gap: 6px;
-  padding: 40px 12px;
+  font-size: var(--text-caption);
+  gap: var(--space-sm);
+  padding: var(--space-2xl) var(--space-lg);
 }
 </style>

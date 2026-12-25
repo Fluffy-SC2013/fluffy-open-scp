@@ -116,6 +116,8 @@ pub struct PresentationRequest {
 /// 合并后的行为指令集：behavior.rs 的唯一输入。
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ResolvedBehavior {
+    #[serde(skip)]
+    pub(super) annex_category: Option<u32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) copan_plop_base: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

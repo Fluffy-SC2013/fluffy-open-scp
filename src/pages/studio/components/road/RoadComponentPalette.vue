@@ -40,24 +40,25 @@ function drag(event: DragEvent, component: RoadComponent) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .components {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-xs);
   margin: 8px 10px;
   padding: 0;
   border: 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 legend {
-  padding-block-end: 4px;
+  padding-block-end: var(--space-xs);
 }
 button {
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--surface-elevated);
   color: var(--foreground);
-  padding: 4px 8px;
+  padding: var(--space-xs) var(--space-md);
   cursor: grab;
 }
 button[aria-pressed="true"] {

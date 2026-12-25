@@ -179,13 +179,14 @@ async function importImage(event: Event) {
   </article>
 </template>
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* Blender node-editor look: fixed gray-black palette, independent of the
    app theme. Shared tokens live in styles/flow-presentation.css. */
 .generation-node {
   position: relative;
   width: 310px;
   border: 1px solid var(--flow-border, #141414);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--flow-node, #282828);
   color: var(--flow-text, #e6e6e6);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
@@ -198,12 +199,12 @@ header {
   justify-content: space-between;
   align-items: center;
   height: 36px;
-  padding: 0 12px;
+  padding: 0 var(--space-lg);
   background: var(--flow-head-process, #2e6b2e);
   border-radius: 7px 7px 0 0;
   color: #f2f2f2;
   cursor: grab;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .generation-node.output header {
   background: var(--flow-head-output, #7f3030);
@@ -213,15 +214,15 @@ header button {
   border: 0;
   color: rgba(255, 255, 255, 0.65);
   cursor: pointer;
-  font-size: 14px;
-  padding: 2px 4px;
+  font-size: var(--text-body);
+  padding: var(--space-2xs) var(--space-xs);
 }
 header button:hover {
   color: #ffffff;
 }
 .ports {
-  padding: 10px 14px;
-  font-size: 11px;
+  padding: var(--space-md) var(--space-lg);
+  font-size: var(--text-caption);
   min-height: 40px;
   color: var(--flow-text-dim, #9b9b9b);
 }
@@ -234,15 +235,15 @@ header button:hover {
   right: 14px;
 }
 .body {
-  padding: 12px;
+  padding: var(--space-lg);
   display: grid;
-  gap: 10px;
+  gap: var(--space-md);
 }
 label {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  font-size: 12px;
+  gap: var(--space-md);
+  font-size: var(--text-caption);
   align-items: center;
 }
 input,
@@ -261,6 +262,6 @@ input:focus-visible {
 p {
   margin: 0;
   color: var(--flow-text-dim, #9b9b9b);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 </style>

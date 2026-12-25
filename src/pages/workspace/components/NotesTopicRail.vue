@@ -74,6 +74,7 @@ function onKeydown(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 .rail {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -96,11 +97,11 @@ function onKeydown(event: KeyboardEvent) {
   cursor: pointer;
   display: flex;
   font: inherit;
-  font-size: 12px;
-  gap: 8px;
+  font-size: var(--text-caption);
+  gap: var(--space-md);
   justify-content: space-between;
   min-height: 29px;
-  padding: 4px 9px;
+  padding: var(--space-xs) 9px;
   position: relative;
   text-align: start;
   width: 100%;
@@ -134,11 +135,11 @@ function onKeydown(event: KeyboardEvent) {
   white-space: nowrap;
 }
 .rail-row.active .rail-label {
-  font-weight: 650;
+  font-weight: 600;
 }
 .rail-count {
   flex: none;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   position: relative;
 }
