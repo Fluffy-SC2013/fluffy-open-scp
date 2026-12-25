@@ -47,7 +47,7 @@ static bool matches(const Byte* base){
 static bool readMemoryU32(Byte* stream,unsigned endian,unsigned* out){
     const unsigned pos=word(stream+0x1c);
     const unsigned size=word(stream+0x14);
-    if(size-pos<4u)return false;
+    if(pos>size || size-pos<4u)return false;
     const Byte* blk=reinterpret_cast<const Byte*>(word(stream+0x04));
     if(!blk)return false;
     const Byte* data=reinterpret_cast<const Byte*>(word(blk+0x08));

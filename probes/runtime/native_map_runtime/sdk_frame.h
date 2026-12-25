@@ -22,12 +22,12 @@ static thread_local bool updating;
 static thread_local bool frameThread;
 
 #pragma comment(lib,"user32.lib")
-// Check outstanding interactive input without removing, translating or
-// dispatching it. Ignore background posted messages and mouse-move jitter
-// during loading bursts so worker notifications never starve asset draining.
-static constexpr unsigned sliceMs=250,burstMs=160;
+// SCP-107 remains the default. Only EA streaming can opt into longer bursts,
+// with input checks between short slices. Never extend phase 4.
+static constexpr unsigned sliceMs=8,burstMs=16;
 static unsigned burstOverride=UINT_MAX;
-static unsigned effectiveBurstMs(){
+static unsigned effectiveBurstMs(unsigned phase){
+    if(!eaLoading || (phase!=2 && phase!=6))return burstMs;
     if(burstOverride!=UINT_MAX)return burstOverride;
     static unsigned cached=UINT_MAX;
     if(cached!=UINT_MAX)return cached;
@@ -37,7 +37,7 @@ static unsigned effectiveBurstMs(){
         char* end=nullptr;
         unsigned long v=strtoul(buf,&end,10);
         if(end!=buf && *end=='\0'){
-            cached=v==0?16u:unsigned((std::min)(250ul,(std::max)(16ul,v)));
+            cached=v==0?16u:unsigned((std::min)(160ul,(std::max)(16ul,v)));
             return cached;
         }
     }
@@ -45,12 +45,12 @@ static unsigned effectiveBurstMs(){
     return cached;
 }
 static bool inputWait(unsigned ms){
-    return MsgWaitForMultipleObjectsEx(0,nullptr,ms,QS_KEY|QS_MOUSEBUTTON|QS_SENDMESSAGE,
+    return MsgWaitForMultipleObjectsEx(0,nullptr,ms,QS_INPUT|QS_POSTMESSAGE|QS_SENDMESSAGE,
                                        MWMO_INPUTAVAILABLE)!=WAIT_TIMEOUT;
 }
 static bool pendingInput(){return inputWait(0);}
 static unsigned frameSlice(unsigned phase,unsigned budget,unsigned elapsed){
-    const unsigned cap=effectiveBurstMs();
+    const unsigned cap=effectiveBurstMs(phase);
     unsigned remaining=elapsed<cap?cap-elapsed:0;
     unsigned extra=(std::min)(sliceMs,remaining);
     return (std::max)(budget,(std::min)(extra,sdk_load_budget(phase,budget)));
@@ -61,12 +61,12 @@ static unsigned loadPhase(){
     return state?word(state+0x78):0;
 }
 static void __fastcall graphics(void* self,void*,float dt,float seconds){
+    if(!frameThread || updating || publishing || !inSdkCity())return graphicsUpdate(self,dt,seconds);
     const unsigned phase=loadPhase();
-    if(!frameThread || updating || publishing || !inSdkCity() ||
-       (phase!=2 && phase!=6) || !sdk_load_round(phase,0,0,0) || yieldToInput())
+    if((eaLoading && phase!=2 && phase!=6) || !sdk_load_round(phase,0,0,0) || yieldToInput())
         return graphicsUpdate(self,dt,seconds);
     updating=true;
-    graphicsUpdate(self,dt,(std::max)(seconds,0.050f));
+    graphicsUpdate(self,dt,(std::max)(seconds,0.008f));
     updating=false;
 }
 
@@ -107,7 +107,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     Byte* mgr=textureManager();
     if(!mgr || word(mgr)!=textureVtable)return;
     Byte* ring=mgr+0xdc;
-    const unsigned burstLimit=effectiveBurstMs();
+    const unsigned burstLimit=effectiveBurstMs(phase);
     unsigned stalled=0;
     for(unsigned round=0;current();++round){
         const unsigned action=sdk_load_round(phase,round,elapsed(),stalled);

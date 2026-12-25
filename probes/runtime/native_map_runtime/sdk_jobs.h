@@ -1,17 +1,7 @@
 #pragma once
-// Expand SimCity's 3-worker background cJobManager pool (mask 0x7) on multi-core
-// CPUs via both InitWorkers (0x46f1c0) and one-shot live CreateWorkerThread
-// (0x470200) on App+0x3c when InitWorkers ran before d3d9.dll attached.
+// Expand only through native initialization. An already running pool stays intact.
 namespace jobs {
 static bool (__thiscall *initStock)(Byte*,unsigned,unsigned);
-static Byte* (__thiscall *createWorker)(Byte*,unsigned,unsigned,int);
-static unsigned (__thiscall *enterLock)(Byte*,const void*);
-static unsigned (__thiscall *leaveLock)(Byte*);
-static const void* infiniteWait;
-static unsigned managerVtable;
-static unsigned appVtables[2];
-static SRWLOCK expandLock=SRWLOCK_INIT;
-static Byte* expandedManager;
 static unsigned configuredOverride=UINT_MAX;
 
 static unsigned targetWorkers(){
@@ -29,8 +19,8 @@ static unsigned targetWorkers(){
     SYSTEM_INFO si={};
     GetSystemInfo(&si);
     unsigned cores=si.dwNumberOfProcessors;
-    if(cores<=4)return 4;
-    return (std::min)(12u,(std::max)(4u,cores-2u));
+    if(cores<=5)return 3;
+    return (std::min)(6u,cores-2u);
 }
 
 static bool matches(const Byte* base){
@@ -55,52 +45,7 @@ static bool __fastcall initWorkers(Byte* self,void*,unsigned mask,unsigned arg2)
     unsigned want=targetWorkers();
     if(mask==0x7u && want>3u && want<=12u){
         mask=(1u<<want)-1u;
-        AcquireSRWLockExclusive(&expandLock);
-        expandedManager=self;
-        ReleaseSRWLockExclusive(&expandLock);
     }
     return initStock(self,mask,arg2);
-}
-
-static void ensureExpanded(Byte* app){
-    if(!createWorker || !enterLock || !leaveLock || !infiniteWait || !app)return;
-    unsigned avt=word(app);
-    if(avt!=appVtables[0] && avt!=appVtables[1])return;
-    Byte* mgr=reinterpret_cast<Byte*>(word(app+0x3c));
-    if(!mgr || word(mgr)!=managerVtable)return;
-    if(ReadPointerAcquire(reinterpret_cast<PVOID*>(&expandedManager))==mgr)return;
-    unsigned want=targetWorkers();
-    if(want<=3u || want>12u){
-        AcquireSRWLockExclusive(&expandLock);
-        expandedManager=mgr;
-        ReleaseSRWLockExclusive(&expandLock);
-        return;
-    }
-    AcquireSRWLockExclusive(&expandLock);
-    if(expandedManager==mgr){
-        ReleaseSRWLockExclusive(&expandLock);
-        return;
-    }
-    unsigned existing=0;
-    bool validList=false;
-    if(int(enterLock(mgr+8,infiniteWait))>0){
-        Byte* sentinel=mgr+0x190;
-        Byte* cur=reinterpret_cast<Byte*>(word(sentinel));
-        unsigned steps=0;
-        validList=true;
-        while(cur && cur!=sentinel && steps<64){
-            if(word(cur+0x28)!=0 && word(cur+0x30)==0x80000000u)++existing;
-            cur=reinterpret_cast<Byte*>(word(cur));
-            ++steps;
-        }
-        if(cur!=sentinel)validList=false;
-        leaveLock(mgr+8);
-    }
-    expandedManager=mgr;
-    ReleaseSRWLockExclusive(&expandLock);
-    if(validList && existing==3u){
-        for(unsigned idx=3u;idx<want;++idx)
-            createWorker(mgr,0x80000000u,1u,int(idx));
-    }
 }
 }

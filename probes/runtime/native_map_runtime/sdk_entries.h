@@ -31,8 +31,6 @@
 #include "sdk_vehicle_lanes.h"
 #include "sdk_lane_choice.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
-    retail::onFrameComplete=nullptr;
-    jobs::createWorker=nullptr;
     loadAccel::texTtl::scanPerFrame=nullptr;
     // Keep the EA and offline layouts paired at each SDK operation.
     const bool ea=nt->FileHeader.TimeDateStamp==0x69ebfe4d && imageSize==0xc6e000;
@@ -42,6 +40,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         throw std::runtime_error("unsupported SDK retail image");
     if(ea)expect(image+0x238230,{0xa1,0xbc,0x13,0xfe,0,0xc3});
     else expect(image+0x237320,{0xa1,0x0c,0x04,0xfe,0,0xc3});
+    retail::eaLoading=ea;
     retail::ui=reinterpret_cast<decltype(retail::ui)>(image+(ea ? 0x238230 : 0x237320));
     auto bindEntry=[](unsigned rva,std::initializer_list<Byte> prefix,auto& original,auto replacement){
         auto site=image+rva;
@@ -257,14 +256,6 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         // Their call targets are verified above, but never redirected.
         bindEntry(0x1e54d0,{0x51,0xf3,0x0f,0x10,0x64,0x24,8},sim16::original,sim16::update);
         if(jobs::matches(image)){
-            jobs::createWorker=reinterpret_cast<decltype(jobs::createWorker)>(image+0x70200);
-            jobs::enterLock=reinterpret_cast<decltype(jobs::enterLock)>(image+0x4ee110);
-            jobs::leaveLock=reinterpret_cast<decltype(jobs::leaveLock)>(image+0x4ee1d0);
-            jobs::infiniteWait=image+0x9023dc;
-            jobs::managerVtable=unsigned(image+0x9023e0);
-            jobs::appVtables[0]=unsigned(image+0x8f9730);
-            jobs::appVtables[1]=unsigned(image+0x8f97b4);
-            retail::onFrameComplete=jobs::ensureExpanded;
             bindEntry(0x06f1c0,{0x8b,0x44,0x24,0x08,0x56,0x8b,0xf1,0x57},jobs::initStock,jobs::initWorkers);
         }
         if(loadAccel::lots::matches(image))
@@ -283,6 +274,6 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
             bindEntry(0x4f18e0,{0x83,0x7c,0x24,0x10,0x01,0x53,0x56,0x57},streamFast::writeU32Stock,streamFast::writeU32);
         }
         if(refpack::matches(image))
-            bindEntry(0x54bef0,{0x8b,0x4c,0x24,0x0c,0x8b,0x54,0x24,0x04},refpack::stock,refpack::decompress);
+            bindEntry(0x54c610,{0x56,0x8b,0x74,0x24,0x08},refpack::stock,refpack::decompress);
     }
 }

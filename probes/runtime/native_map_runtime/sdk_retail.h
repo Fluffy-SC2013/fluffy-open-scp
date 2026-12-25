@@ -67,11 +67,12 @@ static Stream* lookup(Byte* self,Action action) {
     ReleaseSRWLockExclusive(&registry);
     return found;
 }
+static bool eaLoading;
 static bool __fastcall begin(Byte* self,void*,void* source) {
     lookup(self,Action::Release);
     const auto loadingActive=[](){
         if(inSdkCity())return true;
-        if(!ui)return false;
+        if(!eaLoading || !ui)return false;
         Byte* state=ui();
         return state && word(state+0x78)!=0;
     };
@@ -140,13 +141,9 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
     return done;
 }
 #include "sdk_frame.h"
-static void (*onFrameComplete)(Byte*);
 static void __fastcall complete(void* self,void*,unsigned budget) {
     bool frame=_ReturnAddress()==frameReturn;
-    if(frame){
-        frameThread=true;
-        if(onFrameComplete)onFrameComplete(static_cast<Byte*>(self));
-    }
+    if(frame)frameThread=true;
     if(!inSdkCity() || publishing || updating)return pump(self,budget);
     Byte* state=ui();
     unsigned phase=0;

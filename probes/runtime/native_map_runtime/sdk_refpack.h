@@ -1,15 +1,18 @@
 #pragma once
-// Bit-exact SSE2-accelerated EA RefPack decompressor for 0x94bef0.
-// Matches 0x94bef0 header parsing, command decoding, overlap copy semantics,
-// and return value while accelerating LZ77 match and literal block copies
-// without ever reading past src or writing past dst + outSize.
+// The outer EA codec supplies the input size. Leave the lengthless inner
+// function alone, including calls from any other consumer.
 #include <emmintrin.h>
 namespace refpack {
-static unsigned (__cdecl *stock)(Byte*,unsigned,const Byte*);
+static unsigned (__stdcall *stock)(const Byte*,unsigned,Byte*,unsigned,unsigned);
 
 static bool matches(const Byte* base){
     static const Byte pfx[]={0x8b,0x4c,0x24,0x0c,0x8b,0x54,0x24,0x04};
-    return base[0x54c660]==0xe8 &&
+    static const Byte entry[]={0x56,0x8b,0x74,0x24,0x08,0x66,0x8b,0x06};
+    static const Byte finish[]={0x83,0xc4,0x0c,0x5e,0xc2,0x14,0};
+    return word(base+0x92f6cc)==0x94c610u &&
+           !memcmp(base+0x54c610,entry,sizeof(entry)) &&
+           !memcmp(base+0x54c665,finish,sizeof(finish)) &&
+           base[0x54c660]==0xe8 &&
            target(const_cast<Byte*>(base)+0x54c660)==base+0x54bef0 &&
            !memcmp(base+0x54bef0,pfx,sizeof(pfx)) &&
            base[0x54c0bf]==0xc3;
@@ -78,69 +81,55 @@ static __forceinline void copyMatchFast(Byte* d,unsigned dist,unsigned len,const
     while(len--)*d++=*src++;
 }
 
-static unsigned __cdecl decompress(Byte* dst,unsigned dstCap,const Byte* src){
-    if(!src)return 0u;
-    if(!dst)return stock(dst,dstCap,src);
-    const Byte* s=src;
-    const unsigned hdr=(unsigned(s[0])<<8)|unsigned(s[1]);
-    s+=2;
-    unsigned outSize=0u;
-    if(hdr&0x8000u){
-        if(hdr&0x0100u)s+=4;
-        outSize=(unsigned(s[0])<<24)|(unsigned(s[1])<<16)|(unsigned(s[2])<<8)|unsigned(s[3]);
-        s+=4;
-    }else{
-        if(hdr&0x0100u)s+=3;
-        outSize=(unsigned(s[0])<<16)|(unsigned(s[1])<<8)|unsigned(s[2]);
-        s+=3;
-    }
-    if(dstCap && outSize>dstCap)return stock(dst,dstCap,src);
+static unsigned __stdcall decompress(const Byte* src,unsigned bytes,Byte* dst,unsigned cap,unsigned){
+    if(!src || bytes<2)return UINT_MAX;
+    const unsigned hdr=(unsigned(src[0])<<8)|src[1];
+    if((hdr&0x1fffu)!=0x10fbu)return UINT_MAX;
+    const unsigned header=(hdr&0x8000u)?6u:5u;
+    if(bytes<header)return UINT_MAX;
+    unsigned size=0;
+    for(unsigned i=2;i<header;++i)size=(size<<8)|src[i];
+    if(!dst)return size;
+    if(size>cap)return UINT_MAX;
+    const Byte* s=src+header;
+    bytes-=header;
     Byte* d=dst;
-    const Byte* safeEnd=outSize>=16u?dst+(outSize-16u):dst;
-    for(;;){
-        const Byte b0=*s++;
-        if(!(b0&0x80u)){
-            const Byte b1=*s++;
-            copyLitSmall(d,s,b0&3u);
-            const unsigned dist=((unsigned(b0&0x60u))<<3)+unsigned(b1)+1u;
-            const unsigned mlen=((b0>>2)&7u)+3u;
-            copyMatchFast(d,dist,mlen,safeEnd);
-            d+=mlen;
-        }else if(!(b0&0x40u)){
-            const Byte b1=*s++;
-            const Byte b2=*s++;
-            copyLitSmall(d,s,b1>>6);
-            const unsigned dist=((unsigned(b1&0x3fu))<<8)+unsigned(b2)+1u;
-            const unsigned mlen=unsigned(b0&0x3fu)+4u;
-            copyMatchFast(d,dist,mlen,safeEnd);
-            d+=mlen;
-        }else if(!(b0&0x20u)){
-            const Byte b1=*s++;
-            const Byte b2=*s++;
-            const Byte b3=*s++;
-            copyLitSmall(d,s,b0&3u);
-            const unsigned dist=((unsigned(b0&0x10u))<<12)+(unsigned(b1)<<8)+unsigned(b2)+1u;
-            const unsigned mlen=((unsigned(b0&0x0cu))<<6)+unsigned(b3)+5u;
-            copyMatchFast(d,dist,mlen,safeEnd);
-            d+=mlen;
-        }else{
-            const unsigned lit=(unsigned(b0&0x1fu)+1u)<<2;
-            if(lit<=0x70u){
-                unsigned rem=lit;
-                while(rem>=16u){
-                    _mm_storeu_si128(reinterpret_cast<__m128i*>(d),
-                                     _mm_loadu_si128(reinterpret_cast<const __m128i*>(s)));
-                    s+=16;d+=16;rem-=16u;
-                }
-                while(rem>=4u){
-                    unsigned w;memcpy(&w,s,4);memcpy(d,&w,4);
-                    s+=4;d+=4;rem-=4u;
-                }
-            }else{
-                copyLitSmall(d,s,b0&3u);
-                return outSize;
-            }
+    const Byte* safeEnd=dst+(size>=16?size-16:0);
+    unsigned left=size;
+    while(bytes){
+        const unsigned op=*s++;
+        --bytes;
+        unsigned lit=op&3u,dist=0,len=0;
+        if(op<0x80){
+            if(!bytes)return UINT_MAX;
+            dist=((op&0x60u)<<3)+unsigned(*s++)+1u;
+            --bytes;
+            len=((op>>2)&7u)+3u;
+        }else if(op<0xc0){
+            if(bytes<2)return UINT_MAX;
+            lit=s[0]>>6;
+            dist=((s[0]&63u)<<8)+s[1]+1u;
+            len=(op&63u)+4u;
+            s+=2;bytes-=2;
+        }else if(op<0xe0){
+            if(bytes<3)return UINT_MAX;
+            dist=((op&16u)<<12)+(unsigned(s[0])<<8)+s[1]+1u;
+            len=((op&12u)<<6)+s[2]+5u;
+            s+=3;bytes-=3;
+        }else if(op<0xfc){
+            lit=((op&31u)+1u)<<2;
+        }
+        if(lit>bytes || lit>left || len>left-lit || dist>size-left+lit)return UINT_MAX;
+        if(lit<=3)copyLitSmall(d,s,lit);
+        else {memcpy(d,s,lit);s+=lit;d+=lit;}
+        bytes-=lit;
+        left-=lit;
+        if(op>=0xfc)return left?UINT_MAX:size;
+        if(len){
+            copyMatchFast(d,dist,len,safeEnd);
+            d+=len;left-=len;
         }
     }
+    return UINT_MAX;
 }
 }

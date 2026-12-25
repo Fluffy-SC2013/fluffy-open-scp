@@ -6,76 +6,24 @@
 //   - refpack (bit-exact SSE2 RefPack decompressor)
 namespace loadAccelTest {
 
-static unsigned workerCalls;
-static int workerIndices[16];
-static unsigned lockEnters,lockLeaves;
-static bool initCalled;
 static unsigned initMaskSeen;
-
+static bool initResult=true;
 static bool __fastcall initMock(Byte*,void*,unsigned mask,unsigned){
-    initCalled=true;initMaskSeen=mask;return true;
+    initMaskSeen=mask;return initResult;
 }
-static Byte* __fastcall createWorkerMock(Byte*,void*,unsigned prio,unsigned createOs,int idx){
-    assert(prio==0x80000000u && createOs==1u);
-    assert(workerCalls<16);
-    workerIndices[workerCalls++]=idx;
-    return nullptr;
-}
-static unsigned __fastcall lockEnterMock(Byte*,void*,const void*){++lockEnters;return 1;}
-static unsigned __fastcall lockLeaveMock(Byte*,void*){++lockLeaves;return 0;}
-
 static void testJobs(){
     loadtest::mock(jobs::initStock,initMock);
-    loadtest::mock(jobs::createWorker,createWorkerMock);
-    loadtest::mock(jobs::enterLock,lockEnterMock);
-    loadtest::mock(jobs::leaveLock,lockLeaveMock);
-    static const unsigned inf=UINT_MAX;
-    jobs::infiniteWait=&inf;
-    jobs::managerVtable=0x00d023e0u;
-    jobs::appVtables[0]=0x00cf9730u;
-    jobs::appVtables[1]=0x00cf97b4u;
-    jobs::expandedManager=nullptr;
-    jobs::configuredOverride=8u;
-
-    // 1. InitWorkers upgrades stock 0x7 mask to 8 workers (0xff), leaves custom masks alone.
-    Byte fakeMgr[0x200]={};
-    initCalled=false;initMaskSeen=0;
-    assert(jobs::initWorkers(fakeMgr,nullptr,0x7u,0));
-    assert(initCalled && initMaskSeen==0xffu);
-    initCalled=false;initMaskSeen=0;
-    assert(jobs::initWorkers(fakeMgr,nullptr,0x3u,0));
-    assert(initCalled && initMaskSeen==0x3u);
-
-    // 2. Live expansion when InitWorkers ran before d3d9.dll attached (3 existing OS workers).
-    jobs::expandedManager=nullptr;
-    workerCalls=0;lockEnters=0;lockLeaves=0;
-    Byte app[0x50]={},mgr[0x200]={},nodes[3][0x40]={};
-    sim16::put(app,0x00cf97b4u);
-    sim16::put(app+0x3c,mgr);
-    sim16::put(mgr,0x00d023e0u);
-    Byte* sentinel=mgr+0x190;
-    // Build intrusive list: sentinel -> nodes[0] -> nodes[1] -> nodes[2] -> sentinel
-    sim16::put(sentinel,nodes[0]);
-    for(unsigned i=0;i<3;++i){
-        sim16::put(nodes[i],i<2?nodes[i+1]:sentinel);
-        sim16::put(nodes[i]+0x28,0x100u+i);
-        sim16::put(nodes[i]+0x30,0x80000000u);
-    }
-    jobs::ensureExpanded(app);
-    assert(lockEnters==1 && lockLeaves==1 && workerCalls==5);
-    for(unsigned i=0;i<5;++i)assert(workerIndices[i]==int(3+i));
-    // Idempotent on second call.
-    jobs::ensureExpanded(app);
-    assert(workerCalls==5 && lockEnters==1);
-    // Disabled override (0) skips spawning.
-    jobs::expandedManager=nullptr;
-    jobs::configuredOverride=0u;
-    jobs::ensureExpanded(app);
-    assert(workerCalls==5);
+    Byte mgr[32]={};
+    jobs::configuredOverride=8;
+    assert(jobs::initWorkers(mgr,nullptr,7,0) && initMaskSeen==255);
+    assert(jobs::initWorkers(mgr,nullptr,3,0) && initMaskSeen==3);
+    initResult=false;
+    assert(!jobs::initWorkers(mgr,nullptr,7,0) && initMaskSeen==255);
+    initResult=true;
+    jobs::configuredOverride=0;
+    assert(jobs::initWorkers(mgr,nullptr,7,0) && initMaskSeen==7);
     jobs::configuredOverride=UINT_MAX;
-    jobs::expandedManager=nullptr;
-    jobs::createWorker=nullptr;
-    puts("PASS jobs worker expansion (InitWorkers mask + live CreateWorkerThread + idempotent)");
+    puts("PASS init-only workers, custom mask, disabled and failure propagation");
 }
 
 static Byte seenFlag83c;
@@ -281,6 +229,10 @@ static void testStreamFast(){
     assert(streamFast::readU32(memStream,&val,1u) && val==0x44332211u && word(memStream+0x1c)==4u);
     assert(streamFast::readU32(memStream,&val,0u) && val==0x55667788u && word(memStream+0x1c)==8u);
 
+    for(unsigned at:{5u,8u,9u,UINT_MAX}){
+        sim16::put(memStream+0x1c,at);
+        assert(!streamFast::readMemoryU32(memStream,1,&val) && word(memStream+0x1c)==at);
+    }
     // cBufferedStream state 0 (512B window) and state 3 (embedded MemoryStream at +0x0c).
     Byte bufOuter[0x80]={};
     Byte* bufStream=bufOuter+0x10;
@@ -377,12 +329,10 @@ static unsigned refpackReference(Byte* dst,const Byte* src){
     }
 }
 
-static unsigned refpackFallbackCalls;
-static unsigned __cdecl refpackFallback(Byte*,unsigned,const Byte*){++refpackFallbackCalls;return 0xdeadbeefu;}
-
 static void testRefpack(){
-    loadtest::mock(refpack::stock,refpackFallback);
-    assert(refpack::decompress(nullptr,0,nullptr)==0u);
+    auto decode=[](const Bytes& input,Byte* dst,unsigned cap){
+        return refpack::decompress(input.data(),unsigned(input.size()),dst,cap,0);
+    };
     // Construct a synthetic RefPack stream exercising every opcode and overlap distance (1, 2, 4, 16, 32)
     // plus long literal run (0xE7 = 32B) and trailing stop marker (0xFF = 3B).
     Bytes packed={0x10,0xfb,0x00,0x00,0x00}; // placeholder 3B out size
@@ -405,18 +355,55 @@ static void testRefpack(){
 
     Bytes refOut(expectedLen+16,0xaa),fastOut(expectedLen+16,0xaa);
     assert(refpackReference(refOut.data(),packed.data())==expectedLen);
-    assert(refpack::decompress(fastOut.data(),expectedLen,packed.data())==expectedLen);
+    assert(decode(packed,fastOut.data(),expectedLen)==expectedLen);
     assert(refOut==fastOut);
-    // Test 4-byte large header with compressed-size field (0x91FB).
-    Bytes large={0x91,0xfb,0,0,0,0,0,0,Byte(expectedLen>>8),Byte(expectedLen)};
+    Bytes large={0x90,0xfb,0,0,Byte(expectedLen>>8),Byte(expectedLen)};
     large.insert(large.end(),packed.begin()+5,packed.end());
     std::fill(fastOut.begin(),fastOut.end(),Byte(0xaa));
-    assert(refpack::decompress(fastOut.data(),expectedLen,large.data())==expectedLen);
-    assert(refOut==fastOut);
-    // Capacity guard falls back cleanly when dstCap < outSize.
-    refpackFallbackCalls=0;
-    assert(refpack::decompress(fastOut.data(),expectedLen-1,packed.data())==0xdeadbeefu && refpackFallbackCalls==1);
-    puts("PASS refpack bit-exact SSE2/RLE/overlap/large-header decode and capacity fallback");
+    assert(decode(large,fastOut.data(),expectedLen)==expectedLen && refOut==fastOut);
+    assert(decode(large,nullptr,0)==expectedLen);
+    assert(decode(packed,fastOut.data(),expectedLen-1)==UINT_MAX);
+    for(unsigned n=0;n<packed.size();++n)
+        assert(refpack::decompress(packed.data(),n,fastOut.data(),expectedLen,0)==UINT_MAX);
+    for(Bytes bad:{Bytes{0,0},Bytes{0xfc},Bytes{0xff,1,2,3},Bytes{0xe0,1,2,3,4},Bytes{1,0,7,0xfc}}){
+        Bytes input={0x10,0xfb,0,0,2};
+        input.insert(input.end(),bad.begin(),bad.end());
+        Byte guard[4]={1,2,3,4};
+        assert(decode(input,guard,2)==UINT_MAX && guard[2]==3 && guard[3]==4);
+    }
+    assert(decode({0x10,0xfb,0,0,3,0,0,0xfc},fastOut.data(),3)==UINT_MAX);
+    puts("PASS bounded RefPack SSE2, overlap, truncation, distance and capacity");
+}
+
+// Only run the scalar oracle after the bounded decoder accepts the entire record.
+static void replayRefpack(const wchar_t* path){
+    std::ifstream file(path,std::ios::binary);
+    auto readAt=[&](unsigned offset,Byte* data,unsigned count){
+        file.seekg(offset);
+        file.read(reinterpret_cast<char*>(data),count);
+        assert(file.good());
+    };
+    Byte header[96]={};
+    readAt(0,header,sizeof(header));
+    const unsigned count=word(header+0x24),index=word(header+0x40);
+    assert(8ull+28ull*count==word(header+0x2c));
+    Bytes entries(8+28*count);
+    readAt(index,entries.data(),unsigned(entries.size()));
+    assert(word(entries.data())==4);
+    unsigned checked=0;
+    for(unsigned i=0;i<count;++i){
+        const Byte* entry=entries.data()+8+28*i;
+        if((word(entry+24)&0xffffu)!=0xffffu)continue;
+        const unsigned n=word(entry+16)&0x7fffffffu,size=word(entry+20);
+        assert(n && n<INT_MAX && size<INT_MAX);
+        Bytes packed(n),out(size+16,0xaa),expected(size+16,0xaa);
+        readAt(word(entry+12),packed.data(),n);
+        assert(refpack::decompress(packed.data(),n,out.data(),size,0)==size);
+        assert(refpackReference(expected.data(),packed.data())==size && out==expected);
+        ++checked;
+    }
+    assert(checked);
+    printf("PASS %u real RefPack records, scalar equality and output guards\n",checked);
 }
 
 static void check(){
@@ -451,7 +438,7 @@ static void verify(Byte* data,bool enabled){
     has(0x4f1640,streamFast::readLine);
     has(0x4f15a0,streamFast::readU32);
     has(0x4f18e0,streamFast::writeU32);
-    has(0x54bef0,refpack::decompress);
+    has(0x54c610,refpack::decompress);
     // Tamper checks: single-byte mutation must reject each contract cleanly.
     for(unsigned at:{0x6f204u,0x70275u}){
         data[at]^=1;assert(!jobs::matches(data));data[at]^=1;
@@ -461,7 +448,7 @@ static void verify(Byte* data,bool enabled){
     data[0x0fb579]^=1;assert(!loadAccel::texTtl::matches(data));data[0x0fb579]^=1;
     data[0x0f90c3]^=1;assert(!loadAccel::aoCacheGuard::matches(data));data[0x0f90c3]^=1;
     data[0x4f1640]^=1;assert(!streamFast::matches(data));data[0x4f1640]^=1;
-    data[0x54bef0]^=1;assert(!refpack::matches(data));data[0x54bef0]^=1;
+    data[0x54c610]^=1;assert(!refpack::matches(data));data[0x54c610]^=1;
     puts("PASS load-accel 9 EA entries, handlers, and single-byte tamper rejection");
 }
 

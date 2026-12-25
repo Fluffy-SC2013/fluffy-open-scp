@@ -147,6 +147,10 @@ static void tests(){
     // Pre-terrainInit city load (ui78 != 0) binds read-ahead; pure menu (ui78 == 0) stays unbuffered.
     state[0x78]=7;
     assert(retail::begin(stream,nullptr,state));
+    assert(retail::read(stream,nullptr,menu,4)==4 && pos==4);
+    assert(retail::finish(stream,nullptr));
+    retail::eaLoading=true;
+    assert(retail::begin(stream,nullptr,state));
     assert(retail::read(stream,nullptr,menu,4)==4 && pos==4096);
     assert(retail::finish(stream,nullptr));
     state[0x78]=0;
@@ -157,7 +161,7 @@ static void tests(){
 static Byte fakeManager[0x150];
 static unsigned pumped,drained;
 static bool locked,stopOnPump,inputQueued;
-static unsigned interruptAt=UINT_MAX,expectedBudget=160;
+static unsigned interruptAt=UINT_MAX,expectedBudget=8;
 static bool inputMock(){
     assert(!locked);
     return inputQueued || drained==interruptAt;
@@ -194,23 +198,28 @@ static void __fastcall drainMock(Byte* r,void*){
     memcpy(r+0x4c,&head,4);
 }
 static void frameTests(){
-    // Background posted messages must NOT spuriously trip interactive input
-    // yielding, and must remain completely untouched in the thread queue.
+    // This queue belongs to the standalone test process. Posted messages
+    // must interrupt the optional wait without removal or dispatch.
     MSG msg{};
     PeekMessageW(&msg,nullptr,0,0,PM_NOREMOVE);
-    for(UINT id:{WM_USER+1,WM_COMMAND,WM_MOUSEMOVE}){
+    for(UINT id:{WM_COMMAND,WM_LBUTTONDOWN,WM_MOUSEMOVE,WM_LBUTTONUP,WM_KEYDOWN,
+                 WM_KILLFOCUS,WM_SETFOCUS}){
         assert(PostThreadMessageW(GetCurrentThreadId(),id,0x77,0x88));
-        assert(!retail::pendingInput());
+        assert(retail::pendingInput() && retail::inputWait(1));
         assert(PeekMessageW(&msg,HWND(-1),id,id,PM_REMOVE) && msg.message==id &&
                msg.wParam==0x77 && msg.lParam==0x88);
     }
-    assert(retail::frameSlice(6,2,0)==160 && retail::frameSlice(6,2,150)==10 &&
-           retail::frameSlice(6,2,160)==2 && retail::frameSlice(6,250,0)==250 &&
+    assert(retail::frameSlice(6,2,0)==8 && retail::frameSlice(6,2,13)==3 &&
+           retail::frameSlice(6,2,16)==2 && retail::frameSlice(6,25,0)==25 &&
            retail::frameSlice(4,2,0)==2);
-    retail::burstOverride=16u;
-    assert(retail::frameSlice(6,2,0)==16 && retail::frameSlice(6,2,13)==3);
-    retail::burstOverride=UINT_MAX;
-    puts("PASS background posted messages ignored without removal, loading burst 160/250ms");
+    puts("PASS menu, drag, pause key, focus loss and return queued intact, optional budget 8/16ms");
+    retail::burstOverride=160;
+    assert(retail::effectiveBurstMs(2)==160 && retail::effectiveBurstMs(4)==16);
+    assert(retail::frameSlice(6,2,150)==8);
+    retail::eaLoading=false;
+    assert(retail::effectiveBurstMs(6)==16);
+    retail::eaLoading=true;
+    retail::burstOverride=16;
     retail::yieldToInput=inputMock;
     retail::loadTime=[](){return 0u;};
     retail::burstTimeout=&retail::noWait;
@@ -233,7 +242,7 @@ static void frameTests(){
     assert(graphicsSeconds==0.002f);
     retail::frameThread=true;
     retail::graphics(state,nullptr,0.125f,0.002f);
-    assert(graphicsSeconds==0.050f);
+    assert(graphicsSeconds==0.008f);
     state[0x78]=4;
     retail::graphics(state,nullptr,0.125f,0.002f);
     assert(graphicsSeconds==0.002f);
@@ -256,7 +265,7 @@ static void frameTests(){
     assert(graphicsSeconds==0.002f);
     retail::publishFrame(state,6,2);
     assert(pumped==7 && drained==5 && !locked && !retail::publishing);
-    inputQueued=false;expectedBudget=160;interruptAt=6;
+    inputQueued=false;expectedBudget=8;interruptAt=6;
     tail+=4;memcpy(fakeManager+0xdc+0x5c,&tail,4);
     retail::publishFrame(state,6,2);
     assert(pumped==8 && drained==6 && !locked && !retail::publishing);
@@ -449,6 +458,7 @@ int wmain(int argc,wchar_t** argv){
     if(argc==2 && !wcscmp(argv[1],L"--traffic-bench")){verifyScan36::run(true);return 0;}
     if(argc==3 && !wcscmp(argv[1],L"--package-replay")){
         loadtest::packageReplay(argv[2]);
+        loadAccelTest::replayRefpack(argv[2]);
         return 0;
     }
     if(argc==4 && (!wcscmp(argv[1],L"--save-switch") || !wcscmp(argv[1],L"--mixed-switch"))){
