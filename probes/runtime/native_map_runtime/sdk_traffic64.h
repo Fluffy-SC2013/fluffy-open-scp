@@ -13,6 +13,19 @@ struct Upload {Slot h;U links[512][2];};
 struct Page {Slot h;U edges[16][4];};
 struct Pending {Slot h;U values[24];U result[2][12];U tail[8];};
 struct Gaps {Slot h;U values[148];float result[4];};
+// EA39 extends the EA37 prefix. The worker only writes used/depth/out.
+struct Side39 {float key;int rank;float g,rhs,travel;U demand,policy;};
+struct Road39 {U id;float penalty;Side39 side[2];};
+struct Star39 {U junction,mode,edges[4];};
+struct Result39 {float key;int rank;float g,rhs;};
+struct Batch39 {
+    Slot h;
+    Road39 road[1024];
+    Star39 star[512];
+    U used,depth;
+    Result39 out[2048];
+};
+static_assert(sizeof(Batch39)==4*(8+16*1024+6*512+2+8*1024));
 struct Shared {
     volatile LONG ready,stop;
     U reserved[14];
@@ -20,9 +33,10 @@ struct Shared {
     Page pages[32];
     Pending pending[128];
     Gaps lanes[32];
+    Batch39 batches[16];
 };
-static_assert(sizeof(Shared)==(16+4*1032+32*72+128*64+32*160)*4);
-static constexpr LONG readyCode=0x37365452;
+static_assert(offsetof(Shared,batches)==(16+4*1032+32*72+128*64+32*160)*4);
+static constexpr LONG readyCode=0x39365452;
 struct Handle {
     HANDLE value=nullptr;
     Handle()=default;
@@ -91,7 +105,7 @@ struct Session {
         if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size))return false;
         HANDLE handles[]={mapping.value,parent.value,wake.value};
         wchar_t line[180]={};
-        swprintf_s(line,L"Traffic64-37.exe --ea37 %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]));
+        swprintf_s(line,L"Traffic64-39.exe --ea39 %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]));
         PROCESS_INFORMATION pi={};
         bool ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             handles,sizeof(handles),nullptr,nullptr) && CreateProcessW(path,line,nullptr,nullptr,TRUE,
@@ -181,7 +195,7 @@ static void begin(HMODULE module){
     if(!n || n>=_countof(req->path))return;
     auto slash=wcsrchr(req->path,L'\\');
     if(!slash || slash-req->path>970)return;
-    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-37.exe");
+    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-39.exe");
     AcquireSRWLockShared(&lock);req->version=generation;ReleaseSRWLockShared(&lock);
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(boot),&req->module))return;
     auto raw=req.release();

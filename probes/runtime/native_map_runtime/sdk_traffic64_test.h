@@ -20,6 +20,7 @@ static Session* start(const wchar_t* file){
     until([&]{return s->healthy();});
     return s;
 }
+#include "sdk_batch39_test.h"
 static int run(const wchar_t* file){
     _set_error_mode(_OUT_TO_STDERR);
     setvbuf(stdout,nullptr,_IONBF,0);
@@ -68,6 +69,7 @@ static int run(const wchar_t* file){
     assert(!gaps());until(gaps);assert(score[0]==42);
     puts("PASS EA37 split lane, cached gap and stale vehicle rejection");
     verify18::check();
+    check39(*s);
     // Finish without reading or following any child's pointers.
     InterlockedExchange(&s->memory->stop,1);SetEvent(s->wake.value);
     assert(WaitForSingleObject(s->process.value,3000)==WAIT_OBJECT_0);

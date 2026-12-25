@@ -149,6 +149,9 @@ static void __fastcall junctionUpdate(Byte* r,void*,unsigned j){
         if(net.enabled(id))refreshSide(r,j,id,(edges[k]&1)^1);
     }
 }
+#ifdef OPENSCP_TRAFFIC64
+#include "sdk_batch39.h"
+#endif
 // Preserve the native iteration budget, including discarded or re-keyed nodes.
 // No graph pointer survives a virtual call.
 static void __fastcall frontier(Byte* r,void*,int budget){
@@ -159,6 +162,8 @@ static void __fastcall frontier(Byte* r,void*,int budget){
 #ifdef OPENSCP_TRAFFIC64
     // Check the four projected roots only during the first stripe.
     PendingScope pending;
+    const int originalBudget=budget;
+    if(originalBudget==1000)budget-=int(batch39::take(r,heap));
 #endif
     for(;budget>0;--budget){
         if(!valid(heap))return budgetStock(r,budget);
@@ -206,7 +211,10 @@ static void __fastcall frontier(Byte* r,void*,int budget){
         }
     }
 #ifdef OPENSCP_TRAFFIC64
-    if(stripe>=8 && inSdkCity() && ReadAcquire(&traffic37::enabled))offerPending(r,heap);
+    if(inSdkCity() && ReadAcquire(&traffic37::enabled)){
+        if(originalBudget==1000)batch39::offer(r,heap);
+        if(stripe>=8)offerPending(r,heap);
+    }
 #endif
 }
 }

@@ -58,8 +58,8 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Build or independent proxy test failed'}
     if(!(Select-String -Path sdk.map -SimpleMatch '_openscp_sdk_preload')){throw 'Missing SDK bridge'}
     if($TrafficWorker){
-        & ./sdk-test.exe --ea37-test $TrafficWorker
-        if($LASTEXITCODE){throw 'EA37 worker handoff or fallback failed'}
+        & ./sdk-test.exe --ea39-test $TrafficWorker
+        if($LASTEXITCODE){throw 'EA39 worker handoff or fallback failed'}
     }
     if($EaImage){
         # Detached PE reference and read-only files only. Never run SimCity.
