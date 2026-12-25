@@ -1,5 +1,5 @@
 //! Anonymous, inherited EA37 work slots. Only value data crosses the process boundary.
-use super::{lanes::Traffic, route, service::Reader};
+use super::{batch, lanes::Traffic, route, service::Reader};
 use openscp_sdk::resource::city;
 use std::{
     io,
@@ -120,11 +120,20 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2]) -> io::Result<()> {
     // Bound scratch memory independently of save size. Each request
     // replaces all inputs, including when two pool IDs alias a slot.
     let mut work: Vec<_> = (0..128).map(|_| route::PendingPool::default()).collect();
+    let (memory, batches) = memory.split_at(WORDS);
+    let mut batch = batch::Batch::default();
     let (header, data) = memory.split_at(16);
     let (upload, data) = data.split_at(4 * 1032);
     let (pages, data) = data.split_at(32 * 72);
     let (pools, traffic) = data.split_at(128 * 64);
-    header[0].store(READY, Release);
+    header[0].store(
+        if batches.is_empty() {
+            READY
+        } else {
+            batch::READY
+        },
+        Release,
+    );
     loop {
         // SAFETY: inherited handles owned by this executable until exit.
         match unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, u32::MAX) } {
@@ -135,13 +144,15 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2]) -> io::Result<()> {
         if header[1].load(Acquire) != 0 {
             return Ok(());
         }
+        batch.drain(batches);
         drain::<64>(pools, |job| work[job[4] as usize % 128].solve(job));
         drain::<160>(traffic, lanes);
         drain::<1032>(upload, |buf| graph.accept(buf));
         drain::<72>(pages, |buf| graph.page(buf));
     }
 }
-pub fn run() -> io::Result<()> {
+pub fn run(extended: bool) -> io::Result<()> {
+    let words = WORDS + if extended { batch::WORDS } else { 0 };
     let args: Vec<_> = std::env::args()
         .skip(2)
         .map(|v| v.parse::<u32>().unwrap_or(0))
@@ -152,12 +163,12 @@ pub fn run() -> io::Result<()> {
     // SAFETY: Map exactly the expected protocol size. No local addresses,
     // file names or executable memory in the shared data.
     unsafe {
-        let view = MapViewOfFile(args[0] as HANDLE, FILE_MAP_WRITE, 0, 0, WORDS * 4);
+        let view = MapViewOfFile(args[0] as HANDLE, FILE_MAP_WRITE, 0, 0, words * 4);
         if view.Value.is_null() {
             return Err(io::Error::last_os_error());
         }
         let result = serve(
-            std::slice::from_raw_parts(view.Value.cast(), WORDS),
+            std::slice::from_raw_parts(view.Value.cast(), words),
             [args[1] as HANDLE, args[2] as HANDLE],
         );
         UnmapViewOfFile(view);

@@ -219,9 +219,28 @@ impl Frontier {
         }
     }
     pub fn step(&mut self, graph: &Graph, nodes: &mut [Node], budget: u32) -> u32 {
+        self.advance::<false>(graph, nodes, budget)
+    }
+    pub(super) fn step_covered(&mut self, graph: &Graph, nodes: &mut [Node], budget: u32) -> u32 {
+        self.advance::<true>(graph, nodes, budget)
+    }
+    fn advance<const PARTIAL: bool>(
+        &mut self,
+        graph: &Graph,
+        nodes: &mut [Node],
+        budget: u32,
+    ) -> u32 {
         let mut used = 0;
         while used < budget && !self.0.is_empty() {
             let id = self.0[0].get() as usize;
+            // For an increase, refreshing the root also reads its far end.
+            // Stop BEFORE the pop so x86 can take the exact remaining budget.
+            if PARTIAL
+                && (graph.starts[id] == NO_EDGE
+                    || (nodes[id].g <= nodes[id].rhs && graph.starts[id ^ 1] == NO_EDGE))
+            {
+                break;
+            }
             self.remove(nodes, 0);
             // An imported heap may carry an older, lower key. The native
             // dispatch charges this requeue against the same pop budget.
