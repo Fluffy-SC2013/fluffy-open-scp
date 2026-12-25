@@ -1,6 +1,8 @@
 //! Host-reported display routes for frame diagnostics. An output adapter is
 //! not necessarily the adapter rendering the scene.
-pub use crate::infra::{Evidence, MetricLog, MetricWindow, Stage, WorkBatch, WorkCounters};
+pub use crate::infra::{
+    AuditPipe, Evidence, MetricLog, MetricWindow, Stage, TaskTotals, WorkBatch, WorkCounters,
+};
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

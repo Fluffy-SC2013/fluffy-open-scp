@@ -187,3 +187,6 @@ impl MetricLog {
 
 #[cfg(test)]
 mod tests;
+
+mod audit;
+pub use audit::{AuditPipe, TaskTotals};
