@@ -25,6 +25,7 @@ static void (__thiscall *budgetStock)(Byte*,int);
 static void (__thiscall *demandStock)(Byte*,unsigned,unsigned,int);
 static unsigned (__thiscall *choiceStock)(Byte*,unsigned,unsigned,unsigned);
 static unsigned __fastcall choice(Byte* r,void*,unsigned id,unsigned a,unsigned b){
+    if(perf::bypassTraffic())return choiceStock(r,id,a,b);
     auto flags=range(r,0xec);
     if(!inSdkCity() || !flags.has(id,2))return choiceStock(r,id,a,b);
     if(reinterpret_cast<Byte*>(flags.start)[2*id+1])return word(r+0x100);
@@ -38,7 +39,7 @@ static void refreshSide(Byte* r,unsigned j,unsigned id,unsigned dir){
 }
 static void __fastcall pairUpdate(Byte* r,void*,unsigned id){
     Network net(r);
-    if(!inSdkCity() || !net.load(id,0) || !net.side[1].has(id,16))return pairStock(r,id);
+    if(!inSdkCity() || perf::bypassTraffic() || !net.load(id,0) || !net.side[1].has(id,16))return pairStock(r,id);
     auto road=net.roads()[id];
     _mm_prefetch(reinterpret_cast<const char*>(net.node(id,1)),_MM_HINT_T0);
     refreshSide(r,road.ends[1],id,0);
@@ -46,7 +47,7 @@ static void __fastcall pairUpdate(Byte* r,void*,unsigned id){
 }
 static void __fastcall demandUpdate(Byte* r,void*,unsigned id,unsigned dir,int delta){
     Network net(r);
-    if(!inSdkCity() || !net.load(id,dir))return demandStock(r,id,dir,delta);
+    if(!inSdkCity() || perf::bypassTraffic() || !net.load(id,dir))return demandStock(r,id,dir,delta);
     auto v=range(r,0xac+16*dir);
     if(!v.has(id,20))return demandStock(r,id,dir,delta);
     auto p=reinterpret_cast<unsigned*>(v.start)+5*id;
@@ -128,8 +129,9 @@ static bool batchJunction(Network& net,unsigned j,const unsigned* edges,unsigned
     return true;
 }
 static void __fastcall junctionUpdate(Byte* r,void*,unsigned j){
+    perf::Timer timer(perf::counters.tJunction);
     Network net(r);
-    if(!inSdkCity() || !net.load(0,0) || !net.heads.has(j,4))return junctionStock(r,j);
+    if(!inSdkCity() || perf::bypassTraffic() || !net.load(0,0) || !net.heads.has(j,4))return junctionStock(r,j);
     unsigned edges[4];
     unsigned n=currentBatch?currentBatch->read(net.roads(),net.count(),
         reinterpret_cast<unsigned*>(net.heads.start)[j],edges):0;
@@ -155,7 +157,10 @@ static void __fastcall junctionUpdate(Byte* r,void*,unsigned j){
 // Preserve the native iteration budget, including discarded or re-keyed nodes.
 // No graph pointer survives a virtual call.
 static void __fastcall frontier(Byte* r,void*,int budget){
-    if(!inSdkCity())return budgetStock(r,budget);
+    perf::Timer timer(perf::counters.tFrontier);
+    perf::noteSimFp();
+    if(!inSdkCity() || perf::bypassTraffic())return budgetStock(r,budget);
+    perf::add(perf::counters.frontierCalls);
     auto heap=reinterpret_cast<Heap*>(r+0x58);
     FrontierBatch batch;
     unsigned stripe=0;
@@ -163,7 +168,13 @@ static void __fastcall frontier(Byte* r,void*,int budget){
     // Check the four projected roots only during the first stripe.
     PendingScope pending;
     const int originalBudget=budget;
-    if(originalBudget==1000)budget-=int(batch39::take(r,heap));
+    if(originalBudget==1000){
+        const unsigned adopted=batch39::take(r,heap);
+        if(adopted){
+            perf::add(perf::counters.adoptedPops,adopted);
+            budget-=int(adopted);
+        }
+    }
 #endif
     for(;budget>0;--budget){
         if(!valid(heap))return budgetStock(r,budget);
@@ -187,6 +198,7 @@ static void __fastcall frontier(Byte* r,void*,int budget){
         auto live=range(graph,0x6c),roads=range(graph,0x7c);
         if(!live.validFor(4) || !roads.has(id,28))return budgetStock(r,budget);
         eraseAt(heap,v,0);
+        perf::add(perf::counters.localPops);
         if(!live.has(id,4))continue;
         const unsigned stamp=reinterpret_cast<unsigned*>(live.start)[id];
         if(stamp&1)continue;
@@ -201,7 +213,10 @@ static void __fastcall frontier(Byte* r,void*,int budget){
             BatchScope scope(batch);
             reinterpret_cast<RouteFn>(word(table+12))(r,road.ends[d]);
         }
-        if(!inSdkCity() || version!=routeEpoch() || word(r+4)!=unsigned(graph))return;
+        if(!inSdkCity() || version!=routeEpoch() || word(r+4)!=unsigned(graph)){
+            perf::add(perf::counters.frontierCancel);
+            return;
+        }
         if(!lower){
             auto current=range(graph,0x6c);
             if(!current.has(id,4) ||

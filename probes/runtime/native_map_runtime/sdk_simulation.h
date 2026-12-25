@@ -63,6 +63,8 @@ static sim17::lane::Input clockInput(Byte* g,float delta){
 // EA 5E9B90 enters before transport and pending transactions. The matching
 // 5E54D0 call checks every input again, including rate and accumulated time.
 static void __fastcall beginFrame(Byte* g,void*,float elapsed,float real){
+    perf::Timer timer(perf::counters.tSimFrame);
+    perf::noteSimFp();
     unsigned saved=ticket;
     ticket=0;
     if(inSdkCity() && !g[0x406] && word(g+0x10) && elapsed>0 && !(_mm_getcsr()&0x6000))
@@ -71,6 +73,7 @@ static void __fastcall beginFrame(Byte* g,void*,float elapsed,float real){
     gameUpdate(g,elapsed,real);
 }
 static void finishTick(Byte* g,bool last,const Program* frame,const sim17::Solve* solved){
+    perf::add(perf::counters.simTicks);
     unsigned next=word(g+0x17a0)+1;
     put(g+0x17a0,next);
     if(!solved || solved->generation!=unsigned(sim17::generation) ||
@@ -169,6 +172,7 @@ static void advance(Byte* g,float dt){
     }
 }
 static void __fastcall update(Byte* g,void*,float dt){
+    perf::Timer timer(perf::counters.tSimUpdate);
     if(executing || !inSdkCity() || _ReturnAddress()!=image+0x1e9c81)
         return original(g,dt);
     executing=true;

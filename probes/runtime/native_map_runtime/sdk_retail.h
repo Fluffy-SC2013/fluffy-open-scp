@@ -7,6 +7,10 @@
 
 // Retail Win32 adapter. The SDK only borrows numeric buffers for one call.
 namespace retail {
+// Accept standard SSE RN-even, all exceptions masked, DAZ=0, with either
+// FTZ=0 (0x1f80, Win32 default) or FTZ=1 (0x9f80, EA SimCity startup 0x44e6e9).
+static inline bool supportedMxcsr(unsigned mx){return (mx&0x7fc0u)==0x1f80u;}
+static inline unsigned mxcsrFtzBit(unsigned mx){return mx&0x8000u;}
 struct Window { Byte data[65536]; unsigned start, end; };
 static_assert(sizeof(Window)==65544 && sizeof(void*)==4);
 extern "C" unsigned sdk_take_decoded(Window*,Byte*,unsigned);
@@ -97,6 +101,7 @@ static bool __fastcall finish(Byte* self,void*) {
     return closeStream(self);
 }
 static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
+    perf::add(perf::counters.zlibReads);
     if(!self[0x14] || !n || !dst)return readStream(self,dst,n);
     auto s=lookup(self,Action::Find);
     if(!s)return readStream(self,dst,n);
@@ -142,12 +147,22 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
 }
 #include "sdk_frame.h"
 static void __fastcall complete(void* self,void*,unsigned budget) {
+    perf::Timer timer(perf::counters.tLoadPump);
     bool frame=_ReturnAddress()==frameReturn;
     if(frame)frameThread=true;
     if(!inSdkCity() || publishing || updating)return pump(self,budget);
     Byte* state=ui();
     unsigned phase=0;
     if(state)memcpy(&phase,state+0x78,sizeof(phase));
+    perf::recordBurstCap(effectiveBurstMs(phase));
+    if(frame && perf::isActive()){
+#ifdef OPENSCP_TRAFFIC64
+        const bool t64=ReadAcquire(&traffic37::enabled)!=0;
+#else
+        const bool t64=false;
+#endif
+        perf::observePhase(phase,true,t64,unsigned(InterlockedCompareExchange(&meshEpoch,0,0)));
+    }
     if(frame && budget && sdk_load_round(phase,0,0,0))
         return publishFrame(self,phase,budget);
     if(frame && !phase)releaseMeshes();
@@ -204,7 +219,7 @@ static bool insideQuad(const float* poly,const float* point){
 }
 static bool __cdecl inside(const float* poly,int n,const float* a) {
     if(!inSdkCity() || n<3 || n>65536 || !valid(poly) || !valid(a))return contains(poly,n,a);
-    if(n==4 && (_mm_getcsr()&0xffc0u)==0x1f80u)return insideQuad(poly,a);
+    if(n==4 && supportedMxcsr(_mm_getcsr()))return insideQuad(poly,a);
     return sdk_clip_xy(a,nullptr,poly,n,nullptr,nullptr,nullptr);
 }
 static bool __cdecl clip(const float* a,const float* b,const float* poly,int n,float* lo,float* hi,unsigned* edge) {

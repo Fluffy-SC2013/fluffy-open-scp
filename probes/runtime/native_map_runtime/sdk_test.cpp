@@ -301,6 +301,7 @@ static void frameTests(){
 
 #include "sdk_load_tests.h"
 #include "sdk_load_accel_test.h"
+#include "sdk_perf_test.h"
 #include "sdk_city_test.h"
 #include "sdk_transport_pose_test.h"
 #include "sdk_traffic_frame_test.h"
@@ -494,6 +495,7 @@ int wmain(int argc,wchar_t** argv){
     frameTests();
     loadTests();
     loadAccelTest::check();
+    perfTest::check();
     compositionTest::check();
     sceneTest::check();
     poseTest::check();

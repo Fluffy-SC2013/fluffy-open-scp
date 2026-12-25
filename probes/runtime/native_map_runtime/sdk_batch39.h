@@ -6,10 +6,17 @@ using traffic37::Road39;
 using traffic37::Star39;
 using traffic37::Batch39;
 
-static bool eligible(Byte* r,Heap* heap){
+static bool eligible(Byte* r,Heap* heap,bool countReject=false){
     if(pendingIndex==UINT_MAX || !ReadAcquire(&traffic37::enabled) ||
-       !inSdkCity() || !valid(heap) || heap->begin==heap->end ||
-       unsigned(heap->end-heap->begin)>1024 || (_mm_getcsr()&0xffc0)!=0x1f80)return false;
+       !inSdkCity() || !valid(heap) || heap->begin==heap->end)return false;
+    if(unsigned(heap->end-heap->begin)>1024){
+        if(countReject)perf::add(perf::counters.batchRejDepth);
+        return false;
+    }
+    if(!retail::supportedMxcsr(_mm_getcsr())){
+        if(countReject)perf::add(perf::counters.batchRejMxcsr);
+        return false;
+    }
     auto table=reinterpret_cast<Byte*>(word(r));
     if(!table)return false;
     const unsigned fn=word(table+12);
@@ -29,20 +36,22 @@ struct Input {
         while(lookup[pos] && roads[lookup[pos]-1].id!=id)pos=(pos+1)&2047;
         return pos;
     }
-    bool add(Network& net,Heap* heap,unsigned id,unsigned& index){
+    bool add(Network& net,Heap* heap,unsigned id,unsigned& index,bool allowBoundary){
         auto pos=find(id);
         if(lookup[pos]){
             index=lookup[pos]-1;
-            return true;
+            return allowBoundary || roads[index].side[0].policy!=0u;
         }
-        if(count==1024 || !net.segments.has(id,28) || !net.flags.has(id,2) ||
-           net.oneWay(id) || !net.enabled(id))return false;
+        if(count==1024 || !net.segments.has(id,28) || !net.flags.has(id,2))return false;
         auto live=range(net.graph,0x6c),penalties=range(net.graph,0x90);
-        if(!live.has(id,4) || (reinterpret_cast<unsigned*>(live.start)[id]&1) ||
-           !penalties.has(id,4))return false;
+        if(!live.has(id,4) || !penalties.has(id,4))return false;
+        const bool barrier=net.oneWay(id) || !net.enabled(id) ||
+                           (reinterpret_cast<unsigned*>(live.start)[id]&1u)!=0u;
+        if(barrier && !allowBoundary)return false;
         auto& row=roads[count];
         row.id=id;row.penalty=reinterpret_cast<float*>(penalties.start)[id];
-        unsigned policy=!net.route[0x104] && reinterpret_cast<Byte*>(net.flags.start)[2*id]==1?3u:1u;
+        if(!std::isfinite(row.penalty))return false;
+        unsigned policy=barrier?0u:(!net.route[0x104] && reinterpret_cast<Byte*>(net.flags.start)[2*id]==1?3u:1u);
         for(unsigned d=0;d<2;d++){
             auto ptr=reinterpret_cast<Byte*>(word(net.route+8+4*d));
             if(!ptr || !net.side[d].has(id,16))return false;
@@ -50,7 +59,10 @@ struct Input {
             if(!travel.has(id,4) || !list.has(id,20))return false;
             auto v=net.node(id,d);
             if(v->rank!=-1 && (unsigned(v->rank)>=depth || heap->begin[v->rank]!=v))return false;
-            row.side[d]={v->cost,v->rank,v->g,v->rhs,reinterpret_cast<float*>(travel.start)[id],
+            const float tv=reinterpret_cast<float*>(travel.start)[id];
+            if(!std::isfinite(v->cost) || !std::isfinite(v->g) || !std::isfinite(v->rhs) ||
+               !std::isfinite(tv))return false;
+            row.side[d]={v->cost,v->rank,v->g,v->rhs,tv,
                          reinterpret_cast<unsigned*>(list.start)[5*id],policy};
         }
         index=count++;
@@ -71,15 +83,20 @@ struct Input {
                 unsigned off=unsigned(ptr)-side.start;
                 if(off>=side.end-side.start || (off&15))continue;
                 unsigned slot;
-                if(!add(net,heap,off/16,slot) || ptr->rank!=int(k))return false;
+                if(!add(net,heap,off/16,slot,true) || ptr->rank!=int(k))return false;
+                if(!k && roads[slot].side[0].policy==0u){
+                    perf::add(perf::counters.batchRejBarrier);
+                    return false;
+                }
                 break;
             }
             if(d==2)return false;
         }
-        // Breadth first from the warm heap; holes are barriers. Only a
-        // complete two-way ring can be visited by the remote solver.
+        // Breadth first from the warm heap; holes and policy-0 barrier roads
+        // (one-way highways, disabled or deleted edges) stay uncovered so x64
+        // completes the covered prefix and stops before popping any barrier.
         for(unsigned i=0;i<count*2 && used<512 && count<=1020;i++){
-            if(covered[i])continue;
+            if(covered[i] || roads[i/2].side[0].policy==0u)continue;
             auto id=roads[i/2].id;
             unsigned j=net.roads()[id].ends[i&1],edges[4]={};
             if(!net.heads.has(j,4))continue;
@@ -90,7 +107,7 @@ struct Input {
             for(unsigned k=0;k<n;k++){
                 auto link=edges[k]/2,d=edges[k]&1;
                 unsigned index;
-                if(!add(net,heap,link,index) || net.roads()[link].ends[d]!=j ||
+                if(!add(net,heap,link,index,false) || net.roads()[link].ends[d]!=j ||
                    net.roads()[link].links[d]!=edges[(k+1)%n] || covered[2*index+d]){
                     complete=false;break;
                 }
@@ -141,33 +158,41 @@ static Batch39* locateBatch(traffic37::Session* s,bool write){
     return available;
 }
 static void offer(Byte* r,Heap* heap){
-    if(!eligible(r,heap))return;
+    if(!eligible(r,heap,true))return;
     {
         traffic37::Access access;
-        if(!access.s || !locateBatch(access.s,true))return;
+        if(!access.s || !locateBatch(access.s,true)){
+            perf::add(perf::counters.batchRejSlot);
+            return;
+        }
     }
     auto local=scratch();
     if(!local)return;
     Guard guard(*local);
     auto& input=local->data;
-    if(!input.gather(r,heap))return;
+    if(!input.gather(r,heap)){
+        perf::add(perf::counters.batchRejGather);
+        return;
+    }
     traffic37::Access access;
     auto s=access.s;
     if(!s || input.epoch!=routeEpoch())return;
     auto target=locateBatch(s,true);
-    if(!target)return;
+    if(!target){perf::add(perf::counters.batchRejSlot);return;}
     auto& b=*target;
     memcpy(b.road,input.roads,input.count*sizeof(Road39));
     memcpy(b.star,input.stars,input.used*sizeof(Star39));
-    b.h.aux=input.depth;b.h.reserved=1000;
+    b.h.aux=input.depth;b.h.reserved=1000u|retail::mxcsrFtzBit(_mm_getcsr());
     s->post(b.h,input.epoch,pendingIndex,input.count,input.used);
+    perf::add(perf::counters.batchOffers);
 }
 static bool ready(traffic37::Session* s,Batch39& b,Heap* heap){
     return s->status(b.h)==2 && b.h.epoch==routeEpoch() && b.h.key==pendingIndex &&
-           b.h.aux==unsigned(heap->end-heap->begin) && b.h.reserved==1000;
+           b.h.aux==unsigned(heap->end-heap->begin) &&
+           b.h.reserved==(1000u|retail::mxcsrFtzBit(_mm_getcsr()));
 }
 static unsigned take(Byte* r,Heap* heap){
-    if(!eligible(r,heap))return 0;
+    if(!eligible(r,heap,false))return 0;
     {
         traffic37::Access access;
         auto b=access.s?locateBatch(access.s,false):nullptr;
@@ -177,17 +202,20 @@ static unsigned take(Byte* r,Heap* heap){
     if(!local)return 0;
     Guard guard(*local);
     auto& input=local->data;
-    if(!input.gather(r,heap))return 0;
+    if(!input.gather(r,heap)){perf::add(perf::counters.batchRejStale);return 0;}
     traffic37::Access access;
     auto s=access.s;
-    if(!s || !eligible(r,heap))return 0;
+    if(!s || !eligible(r,heap,false))return 0;
     auto result=locateBatch(s,false);
     if(!result)return 0;
     auto& b=*result;
     if(!ready(s,b,heap) || input.epoch!=b.h.epoch || input.depth!=b.h.aux ||
        b.h.count!=input.count || b.h.tag!=input.used ||
        memcmp(b.road,input.roads,input.count*sizeof(Road39)) ||
-       memcmp(b.star,input.stars,input.used*sizeof(Star39)))return 0;
+       memcmp(b.star,input.stars,input.used*sizeof(Star39))){
+        perf::add(perf::counters.batchRejStale);
+        return 0;
+    }
     // Validate the entire pointer permutation before touching either array.
     // Never require EA to grow its queue during an imported batch.
     Network net(r);
@@ -215,6 +243,7 @@ static unsigned take(Byte* r,Heap* heap){
     memcpy(heap->begin,queue,b.depth*sizeof(Node*));
     heap->end=heap->begin+b.depth;
     InterlockedExchange(&b.h.state,4); // accepted, distinct from discarded
+    perf::add(perf::counters.batchTakes);
     return b.used;
 }
 }

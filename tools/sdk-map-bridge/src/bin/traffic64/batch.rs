@@ -69,10 +69,16 @@ impl Batch {
     fn solve(&mut self, n: usize, m: usize) -> Option<(u32, u32)> {
         let data = &self.data;
         let depth = data[6] as usize;
-        let budget = data[7];
+        let raw_budget = data[7];
+        if raw_budget & !0xffff != 0 {
+            return None;
+        }
+        let ftz = raw_budget & 0x8000;
+        let budget = raw_budget & 0x7fff;
         if depth == 0 || depth > 2 * n || !(1..=1000).contains(&budget) {
             return None;
         }
+        let _fp = super::live::MxcsrScope::enter(ftz)?;
         let graph = self.graph.get_or_insert_with(|| Graph {
             starts: Vec::new(),
             penalty: Vec::new(),
@@ -95,7 +101,7 @@ impl Batch {
                 let f = |k: usize| f32::from_bits(v[k]);
                 if ![0, 2, 3, 4].iter().all(|&k| f(k).is_finite())
                     || v[5] > i32::MAX as u32
-                    || !matches!(v[6], 1 | 3)
+                    || !matches!(v[6], 0 | 1 | 3)
                 {
                     return None;
                 }
@@ -124,7 +130,17 @@ impl Batch {
             graph.reverse.push(count == 1 || row[1] & 8 != 0);
             graph.exits.push(exits);
         }
-        let mut queue = Frontier::restore(&self.nodes, depth)?;
+        // Barrier roads (policy 0: one-way, disabled or deleted heap entries)
+        // must remain uncovered so step_covered stops before popping them.
+        if self
+            .nodes
+            .iter()
+            .enumerate()
+            .any(|(idx, node)| node.policy == 0 && graph.starts[idx] != NO_EDGE)
+        {
+            return None;
+        }
+        let mut queue = Frontier::restore_partial(&self.nodes, depth)?;
         let used = queue.step_covered(graph, &mut self.nodes, budget);
         (used > 0).then_some((used, queue.len() as u32))
     }
@@ -160,5 +176,53 @@ mod tests {
         b.data[11] = 0;
         b.data[14] = f32::NAN.to_bits();
         assert!(b.solve(2, 1).is_none());
+    }
+
+    #[test]
+    fn ftz_mode_and_barrier_heap_entry_match_x86_contract() {
+        let mut b = Batch {
+            data: vec![0; OUT],
+            ..Default::default()
+        };
+        // 3 roads: roads 0 & 1 form a covered 2-way junction star; road 2 is a
+        // policy=0 barrier (e.g., one-way highway) sitting at rank 1 in the heap.
+        let inf = f32::MAX.to_bits();
+        let subnormal = f32::from_bits(1); // smallest positive subnormal (~1.4e-45)
+        b.data[6] = 2;
+        for i in 0..6 {
+            let k = 10 + 16 * (i / 2) + 7 * (i % 2);
+            let policy = if i / 2 == 2 { 0 } else { 1 };
+            b.data[k..k + 7].copy_from_slice(&[inf, NO_EDGE, inf, inf, subnormal.to_bits(), 0, policy]);
+        }
+        // Root (node 0, road 0 side 0) at rank 0 with key=0, rhs=0; barrier (node 4, road 2 side 0) at rank 1 with key=5.
+        b.data[10] = 0;
+        b.data[11] = 0;
+        b.data[13] = 0;
+        let k_bar = 10 + 16 * 2;
+        b.data[k_bar] = 5f32.to_bits();
+        b.data[k_bar + 1] = 1;
+        b.data[k_bar + 3] = 5f32.to_bits();
+        b.data[STAR..STAR + 4].copy_from_slice(&[7, 2, 0, 2]);
+
+        // Under FTZ=0 (0x1f80), subnormal + subnormal stays non-zero subnormal.
+        b.data[7] = 1000;
+        assert_eq!(b.solve(3, 1), Some((1, 2)));
+        assert_eq!(b.nodes[3].rhs.to_bits(), 2);
+
+        // Under FTZ=1 (0x9f80, live EA), subnormal sum flushes to +0.0!
+        b.data[7] = 1000 | 0x8000;
+        assert_eq!(b.solve(3, 1), Some((1, 2)));
+        assert_eq!(b.nodes[3].rhs.to_bits(), 0);
+        // Barrier node remains untouched in heap at rank 1 (stopped before popping).
+        assert_eq!(b.nodes[4].rank.get(), 1);
+
+        // Invalid extra flag bits above bit 15 are rejected.
+        b.data[7] = 1000 | 0x10000;
+        assert!(b.solve(3, 1).is_none());
+
+        // Covering a policy=0 barrier road in a star must be rejected.
+        b.data[7] = 1000;
+        b.data[STAR..STAR + 4].copy_from_slice(&[7, 2, 0, 4]);
+        assert!(b.solve(3, 1).is_none());
     }
 }

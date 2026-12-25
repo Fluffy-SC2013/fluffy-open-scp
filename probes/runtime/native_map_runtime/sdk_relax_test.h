@@ -47,6 +47,9 @@ static void check(){
         Node saved[2][4],ref[2][4];
         memcpy(saved,nodes,sizeof(nodes));
         for(bool back:{false,true})for(bool changed:{false,true}){
+            const unsigned savedMx=_mm_getcsr();
+            // Exercise both default (0x1f80) and live EA FTZ (0x9f80) on pending64 continuations.
+            _mm_setcsr(back?0x9f80u:0x1f80u);
             reverse=back;
             for(bool offload:{false,true}){
                 memcpy(nodes,saved,sizeof(nodes));heap->end=queue;
@@ -73,6 +76,7 @@ static void check(){
                 assert(ReadAcquire(&h.state)!=1);
                 if(ReadAcquire(&h.state)!=4)InterlockedExchange(&h.state,0);
             }
+            _mm_setcsr(savedMx);
         }
         memcpy(nodes,saved,sizeof(nodes));heap->end=queue;
         puts("PASS EA37 continuation, both U-turn policies, stale travel and rank order");
