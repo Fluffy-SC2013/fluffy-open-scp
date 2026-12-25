@@ -58,8 +58,15 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Build or independent proxy test failed'}
     if(!(Select-String -Path sdk.map -SimpleMatch '_openscp_sdk_preload')){throw 'Missing SDK bridge'}
     if($TrafficWorker){
-        & ./sdk-test.exe --ea39-test $TrafficWorker
-        if($LASTEXITCODE){throw 'EA39 worker handoff or fallback failed'}
+        $originalAppData=$env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA=Join-Path $output ("replay-"+[guid]::NewGuid().ToString('N'))
+            & ./sdk-test.exe --ea39-test $TrafficWorker
+            if($LASTEXITCODE){throw 'EA40 worker handoff or fallback failed'}
+            $auditPath="$env:LOCALAPPDATA/OpenSCP/Audit40"
+        } finally { $env:LOCALAPPDATA=$originalAppData }
+        python "$PSScriptRoot/check_ea40_audit.py" $auditPath
+        if($LASTEXITCODE){throw 'EA40 task ledger mismatch'}
     }
     if($EaImage){
         # Detached PE reference and read-only files only. Never run SimCity.

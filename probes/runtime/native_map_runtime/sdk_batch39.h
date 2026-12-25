@@ -214,7 +214,7 @@ static unsigned take(Byte* r,Heap* heap){
     }
     memcpy(heap->begin,queue,b.depth*sizeof(Node*));
     heap->end=heap->begin+b.depth;
-    InterlockedExchange(&b.h.state,0);
+    InterlockedExchange(&b.h.state,4); // accepted, distinct from discarded
     return b.used;
 }
 }

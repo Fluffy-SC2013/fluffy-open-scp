@@ -11,7 +11,7 @@ const ROADS: usize = 1024;
 const STARS: usize = 512;
 const STAR: usize = 8 + 16 * ROADS;
 const OUT: usize = STAR + 6 * STARS;
-const SLOT: usize = OUT + 2 + 8 * ROADS;
+pub(super) const SLOT: usize = OUT + 2 + 8 * ROADS;
 pub(super) const WORDS: usize = SLOT * 16;
 pub(super) const READY: u32 = 0x39365452;
 
@@ -22,14 +22,20 @@ pub(super) struct Batch {
     graph: Option<Graph>,
 }
 impl Batch {
-    pub(super) fn drain(&mut self, memory: &[AtomicU32]) {
-        for slot in memory.as_chunks::<SLOT>().0 {
+    pub(super) fn drain(
+        &mut self,
+        memory: &[AtomicU32],
+        mut audit: Option<&mut super::audit::Audit>,
+    ) {
+        for (idx, slot) in memory.as_chunks::<SLOT>().0.iter().enumerate() {
             if slot[0].load(Acquire) != 1 {
                 continue;
             }
+            let task = super::audit::Task::begin(audit.as_deref_mut(), 4, idx);
             let n = slot[3].load(Relaxed) as usize;
             let m = slot[4].load(Relaxed) as usize;
             if !(1..=ROADS).contains(&n) || !(1..=STARS).contains(&m) {
+                task.end(None, true);
                 slot[0].store(3, Release);
                 continue;
             }
@@ -40,6 +46,7 @@ impl Batch {
                 }
             }
             let Some((used, depth)) = self.solve(n, m) else {
+                task.end(None, false);
                 slot[0].store(3, Release);
                 continue;
             };
@@ -55,6 +62,7 @@ impl Batch {
                     p.store(v, Relaxed)
                 }
             }
+            task.end(Some(used), false);
             slot[0].store(2, Release)
         }
     }

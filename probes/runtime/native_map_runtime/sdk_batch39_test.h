@@ -125,7 +125,7 @@ template<unsigned width> static void grid39(Session& session){
             pools32::all(traffic,nullptr);
             until([&]{return ReadAcquire(&next.h.state)!=1;});
             if(heap->begin!=heap->end)assert(next.h.aux==unsigned(heap->end-heap->begin));
-            InterlockedExchange(&next.h.state,0);
+            if(ReadAcquire(&next.h.state)==2)InterlockedExchange(&next.h.state,0);
         }else{
             auto got=remote::take(route,heap);
             assert(got==used && !remote::take(route,heap));

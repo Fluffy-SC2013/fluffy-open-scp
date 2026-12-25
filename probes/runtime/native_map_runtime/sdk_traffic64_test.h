@@ -70,6 +70,12 @@ static int run(const wchar_t* file){
     puts("PASS EA37 split lane, cached gap and stale vehicle rejection");
     verify18::check();
     check39(*s);
+    // One invalid request, then one queued at shutdown without a wake.
+    auto& invalidBatch=s->memory->batches[15].h;
+    s->post(invalidBatch,1,1,0);
+    until([&]{return ReadAcquire(&invalidBatch.state)==3;});
+    Sleep(1100);
+    s->post(invalidBatch,1,1,0,0,false);
     // Finish without reading or following any child's pointers.
     InterlockedExchange(&s->memory->stop,1);SetEvent(s->wake.value);
     assert(WaitForSingleObject(s->process.value,3000)==WAIT_OBJECT_0);

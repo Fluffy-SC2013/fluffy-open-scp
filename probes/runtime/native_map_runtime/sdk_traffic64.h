@@ -28,15 +28,18 @@ struct Batch39 {
 static_assert(sizeof(Batch39)==4*(8+16*1024+6*512+2+8*1024));
 struct Shared {
     volatile LONG ready,stop;
-    U reserved[14];
+    U owner,sessionLo,sessionHi,replay,reserved[10];
     Upload uploads[4];
     Page pages[32];
     Pending pending[128];
     Gaps lanes[32];
     Batch39 batches[16];
+    // EA40 transport envelope. Previous ownership is transferred with the
+    // next request. The worker may only read it after acquiring queued.
+    struct Stamp { U lo,hi,prior; } stamps[212];
 };
 static_assert(offsetof(Shared,batches)==(16+4*1032+32*72+128*64+32*160)*4);
-static constexpr LONG readyCode=0x39365452;
+static constexpr LONG readyCode=0x40365452;
 struct Handle {
     HANDLE value=nullptr;
     Handle()=default;
@@ -60,7 +63,7 @@ static bool verify(HANDLE file){
     return strcmp(hex,OPENSCP_TRAFFIC64)==0;
 }
 struct Session {
-    Handle mapping,wake,process,job;
+    Handle mapping,wake,process;
     Shared* memory=nullptr;
     DWORD started=0,checked=0;
     U uploaded=0,total=0,version=0;
@@ -92,10 +95,15 @@ struct Session {
             GetCurrentProcess(),&parent.value,SYNCHRONIZE,TRUE,0))return false;
         memory=static_cast<Shared*>(MapViewOfFile(mapping.value,FILE_MAP_WRITE,0,0,sizeof(Shared)));
         if(!memory)return false;
-        job.value=CreateJobObjectW(nullptr,nullptr);
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info={};
-        info.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if(!job.value || !SetInformationJobObject(job.value,JobObjectExtendedLimitInformation,&info,sizeof(info)))return false;
+        static const LARGE_INTEGER session=[](){LARGE_INTEGER t={};QueryPerformanceCounter(&t);return t;}();
+        memory->owner=GetCurrentProcessId();
+        memory->sessionLo=session.LowPart;
+        memory->sessionHi=U(session.HighPart);
+#ifdef OPENSCP_INDEPENDENT_OWNER
+        memory->replay=1;
+#endif
+        // EA40 waits on the inherited parent process and stop event. Let it
+        // close its own ledger after either signal, without waiting here.
         STARTUPINFOEXW si={};si.StartupInfo.cb=sizeof(si);
         SIZE_T size=0;
         InitializeProcThreadAttributeList(nullptr,1,0,&size);
@@ -105,7 +113,7 @@ struct Session {
         if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size))return false;
         HANDLE handles[]={mapping.value,parent.value,wake.value};
         wchar_t line[180]={};
-        swprintf_s(line,L"Traffic64-39.exe --ea39 %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]));
+        swprintf_s(line,L"Traffic64-40.exe --ea40 %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]));
         PROCESS_INFORMATION pi={};
         bool ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             handles,sizeof(handles),nullptr,nullptr) && CreateProcessW(path,line,nullptr,nullptr,TRUE,
@@ -116,7 +124,7 @@ struct Session {
         if(!ok)return false;
         CloseHandle(pi.hThread);
         process.value=pi.hProcess;
-        if(!AssignProcessToJobObject(job.value,process.value))return false;
+
         started=checked=GetTickCount();
         return true;
     }
@@ -134,10 +142,20 @@ struct Session {
     LONG status(Slot& h){
         LONG value=ReadAcquire(&h.state);
         if(value==1 && GetTickCount()-h.tick>2000)failed=true;
-        return value;
+        // An explicit one-shot receipt is idle for scheduling purposes.
+        return value==4?0:value;
     }
     void post(Slot& h,U epoch,U key,U count,U tag=0,bool signal=true){
         h.epoch=epoch;h.key=key;h.count=count;h.tag=tag;h.tick=GetTickCount();
+        const auto offset=uintptr_t(&h)-uintptr_t(memory);
+        const size_t index=offset<offsetof(Shared,pages) ? (offset-offsetof(Shared,uploads))/sizeof(Upload) :
+            offset<offsetof(Shared,pending) ? 4+(offset-offsetof(Shared,pages))/sizeof(Page) :
+            offset<offsetof(Shared,lanes) ? 36+(offset-offsetof(Shared,pending))/sizeof(Pending) :
+            offset<offsetof(Shared,batches) ? 164+(offset-offsetof(Shared,lanes))/sizeof(Gaps) :
+            196+(offset-offsetof(Shared,batches))/sizeof(Batch39);
+        LARGE_INTEGER time={};
+        QueryPerformanceCounter(&time);
+        memory->stamps[index]={time.LowPart,U(time.HighPart),U(ReadAcquire(&h.state))};
         InterlockedExchange(&h.state,1);
         if(signal && !SetEvent(wake.value))failed=true;
     }
@@ -195,7 +213,7 @@ static void begin(HMODULE module){
     if(!n || n>=_countof(req->path))return;
     auto slash=wcsrchr(req->path,L'\\');
     if(!slash || slash-req->path>970)return;
-    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-39.exe");
+    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-40.exe");
     AcquireSRWLockShared(&lock);req->version=generation;ReleaseSRWLockShared(&lock);
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(boot),&req->module))return;
     auto raw=req.release();

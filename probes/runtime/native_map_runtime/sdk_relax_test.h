@@ -57,7 +57,7 @@ static void check(){
                     DWORD start=GetTickCount();
                     while(ReadAcquire(&h.state)==1 && GetTickCount()-start<3000)Sleep(1);
                     assert(ReadAcquire(&h.state)==2);
-                }else InterlockedExchange(&h.state,0);
+                }else if(ReadAcquire(&h.state)!=4)InterlockedExchange(&h.state,0);
                 if(changed)weights[0][0]+=3;
                 routes18::frontier(route,nullptr,1);
                 if(changed)weights[0][0]-=3;
@@ -65,13 +65,13 @@ static void check(){
                 else{
                     assert(!memcmp(ref,nodes,sizeof(nodes)));
                     // A hit consumes the packet. A stale weight leaves it unused.
-                    assert(ReadAcquire(&h.state)==(changed?2:0));
+                    assert(ReadAcquire(&h.state)==(changed?2:4));
                 }
                 // Discard any continuation issued by this synthetic dispatch.
                 DWORD start=GetTickCount();
                 while(ReadAcquire(&h.state)==1 && GetTickCount()-start<3000)Sleep(1);
                 assert(ReadAcquire(&h.state)!=1);
-                InterlockedExchange(&h.state,0);
+                if(ReadAcquire(&h.state)!=4)InterlockedExchange(&h.state,0);
             }
         }
         memcpy(nodes,saved,sizeof(nodes));heap->end=queue;

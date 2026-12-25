@@ -1,5 +1,11 @@
 //! Anonymous, inherited EA37 work slots. Only value data crosses the process boundary.
-use super::{batch, lanes::Traffic, route, service::Reader};
+use super::{
+    audit::{Audit, COUNT, Task},
+    batch,
+    lanes::Traffic,
+    route,
+    service::Reader,
+};
 use openscp_sdk::resource::city;
 use std::{
     io,
@@ -91,11 +97,17 @@ fn lanes(slot: &mut [u32]) -> bool {
 }
 // The producer owns idle/done slots. After release-publishing queued it
 // cannot touch any field until we release the result or reject the job.
-fn drain<const N: usize>(memory: &[AtomicU32], mut compute: impl FnMut(&mut [u32]) -> bool) {
-    for slot in memory.as_chunks::<N>().0 {
+fn drain<const N: usize>(
+    memory: &[AtomicU32],
+    mut audit: Option<&mut Audit>,
+    group: usize,
+    mut compute: impl FnMut(&mut [u32]) -> bool,
+) {
+    for (idx, slot) in memory.as_chunks::<N>().0.iter().enumerate() {
         if slot[0].load(Acquire) != 1 {
             continue;
         }
+        let task = Task::begin(audit.as_deref_mut(), group, idx);
         let mut job = [0u32; N];
         for (dst, src) in job.iter_mut().zip(slot) {
             *dst = src.load(Relaxed)
@@ -112,14 +124,21 @@ fn drain<const N: usize>(memory: &[AtomicU32], mut compute: impl FnMut(&mut [u32
                 dst.store(src, Relaxed)
             }
         }
+        task.end(ok.then_some(0), false);
         slot[0].store(if ok { 2 } else { 3 }, Release);
     }
 }
-fn serve(memory: &[AtomicU32], handles: [HANDLE; 2]) -> io::Result<()> {
+fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result<()> {
     let mut graph = Network::default();
     // Bound scratch memory independently of save size. Each request
     // replaces all inputs, including when two pool IDs alias a slot.
     let mut work: Vec<_> = (0..128).map(|_| route::PendingPool::default()).collect();
+    let (memory, stamps) = memory.split_at(if version == 40 {
+        memory.len() - COUNT * 3
+    } else {
+        memory.len()
+    });
+    let mut audit = Audit::new(memory, stamps);
     let (memory, batches) = memory.split_at(WORDS);
     let mut batch = batch::Batch::default();
     let (header, data) = memory.split_at(16);
@@ -127,7 +146,9 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2]) -> io::Result<()> {
     let (pages, data) = data.split_at(32 * 72);
     let (pools, traffic) = data.split_at(128 * 64);
     header[0].store(
-        if batches.is_empty() {
+        if version == 40 {
+            0x40365452
+        } else if batches.is_empty() {
             READY
         } else {
             batch::READY
@@ -136,23 +157,49 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2]) -> io::Result<()> {
     );
     loop {
         // SAFETY: inherited handles owned by this executable until exit.
-        match unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, u32::MAX) } {
-            0 => return Ok(()),
-            1 => {}
-            _ => return Err(io::Error::last_os_error()),
+        let timeout = if audit.is_some() { 1000 } else { u32::MAX };
+        let signal = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout) };
+        match signal {
+            0 => {
+                if let Some(a) = audit {
+                    a.finish("parent_exit")
+                }
+                return Ok(());
+            }
+            1 | 258 => {}
+            _ => {
+                let err = io::Error::last_os_error();
+                if let Some(a) = audit {
+                    a.finish("wait_error")
+                }
+                return Err(err);
+            }
         }
         if header[1].load(Acquire) != 0 {
+            if let Some(a) = audit {
+                a.finish("stop")
+            }
             return Ok(());
         }
-        batch.drain(batches);
-        drain::<64>(pools, |job| work[job[4] as usize % 128].solve(job));
-        drain::<160>(traffic, lanes);
-        drain::<1032>(upload, |buf| graph.accept(buf));
-        drain::<72>(pages, |buf| graph.page(buf));
+        if let Some(a) = audit.as_mut() {
+            a.checkpoint()
+        }
+        if signal == 258 {
+            continue;
+        }
+        batch.drain(batches, audit.as_mut());
+        drain::<64>(pools, audit.as_mut(), 2, |job| {
+            work[job[4] as usize % 128].solve(job)
+        });
+        drain::<160>(traffic, audit.as_mut(), 3, lanes);
+        drain::<1032>(upload, audit.as_mut(), 0, |buf| graph.accept(buf));
+        drain::<72>(pages, audit.as_mut(), 1, |buf| graph.page(buf));
     }
 }
-pub fn run(extended: bool) -> io::Result<()> {
-    let words = WORDS + if extended { batch::WORDS } else { 0 };
+pub fn run(version: u32) -> io::Result<()> {
+    let words = WORDS
+        + if version >= 39 { batch::WORDS } else { 0 }
+        + if version == 40 { COUNT * 3 } else { 0 };
     let args: Vec<_> = std::env::args()
         .skip(2)
         .map(|v| v.parse::<u32>().unwrap_or(0))
@@ -170,6 +217,7 @@ pub fn run(extended: bool) -> io::Result<()> {
         let result = serve(
             std::slice::from_raw_parts(view.Value.cast(), words),
             [args[1] as HANDLE, args[2] as HANDLE],
+            version,
         );
         UnmapViewOfFile(view);
         result

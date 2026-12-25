@@ -1,5 +1,6 @@
 // Independent Win32 harness. Read the selected PE as data only, never execute
 // its code or call install(). Exercise the adapters using synthetic owners.
+#define OPENSCP_INDEPENDENT_OWNER
 #include "runtime.cpp"
 #include <cassert>
 #include <fstream>

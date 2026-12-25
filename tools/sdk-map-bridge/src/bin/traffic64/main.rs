@@ -1,5 +1,7 @@
 //! Windows x64 private worker (offline pipe or EA37 anonymous section). No game access, polling or rendering.
 #[cfg(all(windows, target_arch = "x86_64"))]
+mod audit;
+#[cfg(all(windows, target_arch = "x86_64"))]
 mod batch;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod lanes;
@@ -19,10 +21,13 @@ fn main() {
 fn main() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
     if std::env::args().nth(1).as_deref() == Some("--ea37") {
-        return live::run(false);
+        return live::run(37);
     }
     if std::env::args().nth(1).as_deref() == Some("--ea39") {
-        return live::run(true);
+        return live::run(39);
+    }
+    if std::env::args().nth(1).as_deref() == Some("--ea40") {
+        return live::run(40);
     }
     let mut input = std::io::stdin().lock();
     let mut output = std::io::BufWriter::new(std::io::stdout().lock());

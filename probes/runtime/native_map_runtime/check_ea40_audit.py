@@ -1,0 +1,49 @@
+"""Check the most recent independent EA40 replay, never live logs."""
+import json
+import sys
+from pathlib import Path
+
+
+def check(root):
+    files = sorted(root.glob("*.ndjson"), reverse=True)
+    latest = None
+    ends = {}
+    for path in files:
+        rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+        if not rows or rows[0].get("replay") is not True:
+            continue
+        latest = latest or rows[0]["play"]
+        if rows[0]["play"] != latest:
+            continue
+        for row in rows:
+            assert row["replay"] and row["v"] == 1 and row["ea"] == 40
+            assert row["end_qpc"] >= row["start_qpc"] and row["hz"] > 0
+            assert row["skipped"] == row["io_errors"] == 0
+            for task in row["tasks"].values():
+                assert not task["overflow"]
+                assert task["posted"] == task["taken"] + task["pending"]
+                assert task["pending"] == int(task["pending_mask"], 16).bit_count()
+                assert task["taken"] == task["timed"] == task["completed"] + task["rejected"]
+                assert task["rejected"] == task["invalid_input"] + task["invalid_size"]
+                if "accepted" in task:
+                    assert task["completed"] == task["accepted"] + task["replaced"] + task["awaiting_ack"]
+        assert rows[0]["reason"] == "start" and rows[-1]["reason"] in ("stop", "parent_exit")
+        assert [r["seq"] for r in rows] == list(range(len(rows)))
+        ends[rows[-1]["session"]] = rows[-1]
+    assert len(ends) == 3, ends.keys()
+    active, = [s for s in ends.values() if s["tasks"]["route"]["posted"]]
+    assert active["seq"] >= 2
+    assert all(t["taken"] for t in active["tasks"].values())
+    route = active["tasks"]["route"]
+    assert (route["accepted"], route["accepted_pops"]) == (16, 8000 + 2303)
+    assert route["last_reject_slot"] == 15 and route["invalid_size"] == 1
+    assert int(route["pending_mask"], 16) == 1 << 15
+    assert route["replaced"] > 0 and route["computed_pops"] > route["accepted_pops"]
+    assert active["tasks"]["junction"]["accepted"] == 2
+    print("PASS EA40 five queues, clocks, ACK, rejection, pending and teardown")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("Run without -O")
+    check(Path(sys.argv[1]))

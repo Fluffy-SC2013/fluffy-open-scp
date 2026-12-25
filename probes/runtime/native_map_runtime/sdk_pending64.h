@@ -26,7 +26,7 @@ static bool consumePending(unsigned j,const Approach* rows,unsigned used,bool re
         if(s->status(h)!=2 || h.tag!=pendingIndex || h.epoch!=routeEpoch() ||
            h.key!=j || h.count!=used || memcmp(rows,q.values,used*sizeof(Approach)))continue;
         memcpy(out,q.result[reverse?1:0],used*sizeof(Relaxed));
-        InterlockedExchange(&h.state,0);
+        InterlockedExchange(&h.state,4); // accepted, distinct from discarded
         return true;
     }
     return false;
