@@ -143,34 +143,7 @@ static void restoreBindings(Device* d){
     }
 }
 using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
-using Present=HRESULT(WINAPI*)(Device*,const RECT*,const RECT*,HWND,const RGNDATA*);
 static SlotTable<Reset> resets;
-static SlotTable<Present> presents;
-static void (*onPresent)(unsigned long long presentTicks,unsigned long long frameUs)=nullptr;
-static thread_local unsigned long long lastPresentQpc;
-static HRESULT WINAPI presentDevice(Device* d,const RECT* src,const RECT* dst,HWND wnd,const RGNDATA* dirty){
-    auto cb=onPresent;
-    if(!cb)return presents.get(d)(d,src,dst,wnd,dirty);
-    LARGE_INTEGER t0{},t1{};
-    QueryPerformanceCounter(&t0);
-    HRESULT hr=presents.get(d)(d,src,dst,wnd,dirty);
-    QueryPerformanceCounter(&t1);
-    const unsigned long long now=static_cast<unsigned long long>(t1.QuadPart);
-    unsigned long long frameUs=0;
-    if(lastPresentQpc && now>lastPresentQpc){
-        static unsigned long long freq=[](){
-            LARGE_INTEGER f{};
-            QueryPerformanceFrequency(&f);
-            return f.QuadPart>0?static_cast<unsigned long long>(f.QuadPart):10000000ull;
-        }();
-        const unsigned long long dt=now-lastPresentQpc;
-        frameUs=(dt/freq)*1000000ull+((dt%freq)*1000000ull)/freq;
-    }
-    lastPresentQpc=now;
-    const unsigned long long waitTicks=t1.QuadPart>=t0.QuadPart?static_cast<unsigned long long>(t1.QuadPart-t0.QuadPart):0ull;
-    cb(waitTicks,frameUs);
-    return hr;
-}
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
     resident::drop();
     current=nullptr;
@@ -353,7 +326,6 @@ static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface)
 }
 static void install(Device* d){
     invalidate();
-    attach(d,17,presentDevice,presents);
     if(!attach(d,16,resetDevice,resets) || !attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
        !attach(d,61,endRecord,finish) || !attach(d,42,end,stop) ||
        !attach(d,37,setTarget,targets) || !attach(d,47,setView,views) ||

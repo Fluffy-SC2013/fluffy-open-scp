@@ -1,5 +1,7 @@
 # 40-EA 实机审计复核与根因定位报告
 
+> 历史分析。文中故障根因仍待实机验证。41-EA 已移除新增 Present 拦截和 PerfTrace 写盘，旧操作步骤不适用。请参阅 [41-EA 审计口径与交付记录](traffic64-ea41-20261226.md)。
+
 2026-12-26 · 对应复核请求：[EA40-traffic-community-review.md](EA40-traffic-community-review.md)（基线 `4debfc9e` / `9617f486`）
 
 本文按 EA 零售镜像（`TimeDateStamp = 0x69ebfe4d`，`SizeOfImage = 0x00c6e000`）反汇编与 `dev/native-sdk` 源码逐项核验，回答社区复核中的四个核心问题，并在同分支提交对应代码修复与量化观测工具。

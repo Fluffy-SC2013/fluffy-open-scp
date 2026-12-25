@@ -52,30 +52,20 @@ static bool run(Byte* traffic,Byte* pool,unsigned index){
     const auto before=city12::routeEpoch();
     const auto graph=word(pool+4);
     method<Capacity>(traffic,0xa4)(traffic,pool);
-    if(!inSdkCity() || before!=city12::routeEpoch()){
-        perf::add(perf::counters.poolsCancel);
-        return false;
-    }
+    if(!inSdkCity() || before!=city12::routeEpoch())return false;
     // Capacity callbacks can replace the deque without resizing a route.
     // Re-resolve the slot before touching the old pointer on BOTH schedules.
     Directory now;
-    if(!now.owns(traffic,index,pool) || graph!=word(pool+4)){
-        perf::add(perf::counters.poolsCancel);
-        return false;
-    }
+    if(!now.owns(traffic,index,pool) || graph!=word(pool+4))return false;
 #ifdef OPENSCP_TRAFFIC64
     routes18::PoolIndex scope(index);
 #endif
     method<Propagate>(pool,8)(pool,1000);
-    const bool ok=inSdkCity() && before==city12::routeEpoch() &&
-                  now.owns(traffic,index,pool) && graph==word(pool+4);
-    if(!ok)perf::add(perf::counters.poolsCancel);
-    return ok;
+    return inSdkCity() && before==city12::routeEpoch() &&
+           now.owns(traffic,index,pool) && graph==word(pool+4);
 }
 static void __fastcall regular(Byte* traffic,void*){
-    perf::Timer timer(perf::counters.tPools);
-    if(!inSdkCity() || perf::bypassTraffic())return regularStock(traffic);
-    perf::add(perf::counters.poolsReg);
+    if(!inSdkCity())return regularStock(traffic);
     routes18::PoolScope scope;
     auto cursor=reinterpret_cast<unsigned*>(traffic+0x130);
     const unsigned initial=*cursor;
@@ -83,15 +73,9 @@ static void __fastcall regular(Byte* traffic,void*){
     do{
         const auto before=city12::routeEpoch();
         auto pool=method<Next>(traffic,0xb8)(traffic,cursor);
-        if(!pool || !inSdkCity() || before!=city12::routeEpoch()){
-            if(pool)perf::add(perf::counters.poolsCancel);
-            return;
-        }
+        if(!pool || !inSdkCity() || before!=city12::routeEpoch())return;
         Directory live;
-        if(!live.owns(traffic,*cursor,pool)){
-            perf::add(perf::counters.poolsCancel);
-            return;
-        }
+        if(!live.owns(traffic,*cursor,pool))return;
         if(pool[0x88])pool[0x88]=0;
         else{
             if(!run(traffic,pool,*cursor))return;
@@ -100,18 +84,13 @@ static void __fastcall regular(Byte* traffic,void*){
     }while(remaining && *cursor!=initial);
 }
 static void __fastcall all(Byte* traffic,void*){
-    perf::Timer timer(perf::counters.tPools);
-    if(!inSdkCity() || perf::bypassTraffic())return allStock(traffic);
+    if(!inSdkCity())return allStock(traffic);
     Directory pools;
     if(!pools.load(traffic))return allStock(traffic);
-    perf::add(perf::counters.poolsAll);
     routes18::PoolScope scope;
     const unsigned count=pools.count;
     for(unsigned i=0;i<count;++i){
-        if(i && (!pools.load(traffic) || i>=pools.count)){
-            perf::add(perf::counters.poolsCancel);
-            return;
-        }
+        if(i && (!pools.load(traffic) || i>=pools.count))return;
         auto pool=pools.at(i);
         if(!pool || !run(traffic,pool,i))return;
     }

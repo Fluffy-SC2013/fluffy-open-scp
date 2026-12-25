@@ -16,7 +16,7 @@ def check(root):
         if rows[0]["play"] != latest:
             continue
         for row in rows:
-            assert row["replay"] and row["v"] == 1 and row["ea"] == 40
+            assert row["replay"] and row["v"] == 1 and row["ea"] in (40, 41)
             assert row["end_qpc"] >= row["start_qpc"] and row["hz"] > 0
             assert row["skipped"] == row["io_errors"] == 0
             for task in row["tasks"].values():
@@ -40,7 +40,15 @@ def check(root):
     assert int(route["pending_mask"], 16) == 1 << 15
     assert route["replaced"] > 0 and route["computed_pops"] > route["accepted_pops"]
     assert active["tasks"]["junction"]["accepted"] == 2
-    print("PASS EA40 five queues, clocks, ACK, rejection, pending and teardown")
+    if root.name == "Audit41":
+        assert all(s["ea"] == 41 for s in ends.values())
+        by_order = {s["tasks"]["route"]["ordinal"]: s["tasks"]["route"] for s in ends.values()}
+        assert set(by_order) == {1, 2, 3}
+        assert by_order[1] == route and route["ledger_valid"] and not route["active_calls"]
+        assert route["local_pops"] > 0 and route["stock_fallbacks"] == 0
+        assert not by_order[2]["ledger_valid"]
+        assert by_order[3]["stock_fallbacks"] == 1 and by_order[3]["local_pops"] == 0
+    print("PASS five queues, clocks, ACK, rejection, pending and teardown")
 
 
 if __name__ == "__main__":

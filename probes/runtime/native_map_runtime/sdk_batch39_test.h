@@ -134,10 +134,12 @@ template<unsigned width> static void grid39(Session& session){
             offer();
         }
         const unsigned used=b.used;
+        const auto beforeLocal=session.memory->ledger.local;
         {
             routes18::PoolIndex local(UINT_MAX);
             routes18::frontier(route,nullptr,1000);
         }
+        const auto afterLocal=session.memory->ledger.local;
         auto end=heap->end;
         memcpy(expected,nodes,sizeof(nodes));memcpy(ordered,queue,(end-queue)*4);
         memcpy(nodes,saved,sizeof(nodes));memcpy(queue,initial,depth*4);heap->end=queue+depth;
@@ -158,6 +160,9 @@ template<unsigned width> static void grid39(Session& session){
             assert(got==used && !remote::take(route,heap));
             routes18::frontier(route,nullptr,1000-int(got));
         }
+        // Repeat the same inputs. The accepted prefix plus actual local
+        // removals must equal the all-local reference, even on early return.
+        assert(afterLocal-beforeLocal==used+session.memory->ledger.local-afterLocal);
         total+=used;
         assert(heap->end==end && !memcmp(queue,ordered,(end-queue)*4));
         assert(!memcmp(nodes,expected,sizeof(nodes)));

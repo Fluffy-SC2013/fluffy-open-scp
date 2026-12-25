@@ -95,7 +95,6 @@ static bool hasLiveMainTexture(const Byte* mgr){
 }
 
 static void __fastcall update(Byte* self,void*,unsigned dtMs){
-    perf::Timer timer(perf::counters.tUi);
     const unsigned interval=configuredIntervalMs();
     if(!interval || !self || !inSdkCity()){
         lastPhase=0;ticksInPhase=0;accumMs=0;
@@ -116,7 +115,6 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
     if(ticksInPhase>=2 && delegatesEmpty && hasLiveMainTexture(self) &&
        !retail::yieldToInput() && (now-lastTickMs)<interval){
         if(dtMs<1000)accumMs=(std::min)(250u,accumMs+dtMs);
-        perf::add(perf::counters.uiThrottled);
         return;
     }
     unsigned effectiveDt=dtMs;
@@ -126,7 +124,6 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
     }
     lastTickMs=now;
     ++ticksInPhase;
-    perf::add(perf::counters.uiCalls);
     stock(self,effectiveDt);
 }
 }

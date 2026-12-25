@@ -1,4 +1,4 @@
-// Standalone, read-only audit viewer for EA40. No game or process access.
+// Standalone, read-only audit viewer for EA41. No game or process access.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -35,17 +35,44 @@ internal static class TrafficAudit {
             var b=new BinaryReader(f).ReadBytes((int)(len-f.Position));
             string text=Encoding.UTF8.GetString(b);
             int end=text.LastIndexOf('\n');
-            if(end<=0)return null;
+            if(end<=0 || end!=text.Length-1)return null;
             int start=text.LastIndexOf('\n',end-1)+1;
             var s=parser.Deserialize<Snapshot>(text.Substring(start,end-start));
-            if(s==null || s.v!=1 || s.ea!=40 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
+            if(s==null || s.v!=1 || s.ea!=41 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
                 throw new InvalidDataException(path);
             return s;
         }
     }
-    static long N(Dictionary<string,object> t,string key) { return Convert.ToInt64(t[key]); }
+    static long N(Dictionary<string,object> t,string key) { if(t[key]==null)throw new InvalidDataException(key);return Convert.ToInt64(t[key]); }
+    static void ReportCoverage(Snapshot[] rows, int unreadable) {
+        var tasks=rows.Select(s=>s.tasks["route"]).ToArray();
+        long accepted=tasks.Sum(t=>N(t,"accepted_pops"));
+        long local=tasks.Sum(t=>N(t,"local_pops"));
+        long opaque=tasks.Sum(t=>N(t,"stock_fallbacks"));
+        long count=checked(accepted+local);
+        bool ordered=tasks.Select(t=>N(t,"ordinal")).OrderBy(i=>i)
+            .SequenceEqual(Enumerable.Range(1,rows.Length).Select(i=>(long)i));
+        bool consistent=tasks.All(t=>(bool)t["ledger_valid"] && N(t,"active_calls")==0 &&
+            N(t,"local_pops")>=0 && N(t,"accepted_pops")>=0 &&
+            N(t,"accepted_pops")<=N(t,"computed_pops") && !(bool)t["overflow"]);
+        bool closed=rows.All(s=>s.reason=="stop"||s.reason=="parent_exit");
+        bool complete=unreadable==0 && ordered && consistent && closed && opaque==0;
+        Console.WriteLine(L("寻路出队  本地 {0}  采用 x64 {1}  原版回退 {2} 次",
+            "Frontier pops  Local {0}  Accepted x64 {1}  Stock fallbacks {2}"),local,accepted,opaque);
+        if(count>0 && consistent) {
+            Console.WriteLine((complete?L("本次寻路接管率","Session adoption"):L("已计数部分占比","Observed share"))+
+                " = "+(100m*accepted/count).ToString("F4")+"%");
+        }
+        if(!complete || count==0) {
+            Console.WriteLine(L("完整接管率未知","Full adoption unknown"));
+            if(!closed)Console.WriteLine(L("运行中或缺少结束记录","Running or missing final record"));
+            if(opaque!=0)Console.WriteLine(L("原版回退的实际出队量不可见","Stock fallback work is uncounted"));
+            if(!ordered || !consistent || unreadable!=0)Console.WriteLine(L("记录有缺口或调度尚未结算","Missing records or unsettled work"));
+            if(count==0)Console.WriteLine(L("没有已结算的出队操作","No settled pops"));
+        }
+    }
     static int Run(bool replay) {
-        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit40");
+        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit41");
         Console.WriteLine(dir);
         var entries=new Dictionary<string,Snapshot>();
         string play=null;
@@ -55,7 +82,10 @@ internal static class TrafficAudit {
             try {s=Tail(file);}catch(Exception){unreadable++;continue;}
             if(s==null){unreadable++;continue;}
             if(s.replay!=replay)continue;
-            if(play==null)play=s.play;
+            if(play==null) {
+                play=s.play;
+                Console.WriteLine(L("最新日志写入时间","Latest log write")+"  "+File.GetLastWriteTime(file).ToString("yyyy-MM-dd HH:mm:ss"));
+            }
             if(s.play!=play)continue;
             if(!entries.ContainsKey(s.session)||entries[s.session].seq<s.seq)entries[s.session]=s;
         }
@@ -97,7 +127,7 @@ internal static class TrafficAudit {
             if(n>0)Console.WriteLine(L("最大排队 {0:F3} μs  最大计算 {1:F3} μs","Max queue {0:F3} us  Max compute {1:F3} us"),
                 tasks.Max(t=>N(t,"max_queue_ticks"))*1e6/hz,tasks.Max(t=>N(t,"max_compute_ticks"))*1e6/hz);
         }
-        Console.WriteLine(L("仅统计已投递任务。缺少 32 位本地出队总量，无法计算全城接管率。","Posted tasks only. Citywide coverage unknown without local pops."));
+        ReportCoverage(rows,unreadable);
         return 0;
     }
     static int Main(string[] args) {

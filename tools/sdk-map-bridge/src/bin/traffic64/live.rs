@@ -175,12 +175,12 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
     // Bound scratch memory independently of save size. Each request
     // replaces all inputs, including when two pool IDs alias a slot.
     let mut work: Vec<_> = (0..128).map(|_| route::PendingPool::default()).collect();
-    let (memory, stamps) = memory.split_at(if version == 40 {
+    let (memory, stamps) = memory.split_at(if version >= 40 {
         memory.len() - COUNT * 3
     } else {
         memory.len()
     });
-    let mut audit = Audit::new(memory, stamps);
+    let mut audit = Audit::new(memory, stamps, version);
     let (memory, batches) = memory.split_at(WORDS);
     let mut batch = batch::Batch::default();
     let (header, data) = memory.split_at(16);
@@ -188,7 +188,9 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
     let (pages, data) = data.split_at(32 * 72);
     let (pools, traffic) = data.split_at(128 * 64);
     header[0].store(
-        if version == 40 {
+        if version == 41 {
+            0x41365452
+        } else if version == 40 {
             0x40365452
         } else if batches.is_empty() {
             READY
@@ -244,7 +246,7 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
 pub fn run(version: u32) -> io::Result<()> {
     let words = WORDS
         + if version >= 39 { batch::WORDS } else { 0 }
-        + if version == 40 { COUNT * 3 } else { 0 };
+        + if version >= 40 { COUNT * 3 } else { 0 };
     let args: Vec<_> = std::env::args()
         .skip(2)
         .map(|v| v.parse::<u32>().unwrap_or(0))

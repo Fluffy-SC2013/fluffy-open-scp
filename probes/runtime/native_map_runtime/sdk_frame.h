@@ -61,7 +61,6 @@ static unsigned loadPhase(){
     return state?word(state+0x78):0;
 }
 static void __fastcall graphics(void* self,void*,float dt,float seconds){
-    perf::Timer timer(perf::counters.tGraphics);
     if(!frameThread || updating || publishing || !inSdkCity())return graphicsUpdate(self,dt,seconds);
     const unsigned phase=loadPhase();
     if((eaLoading && phase!=2 && phase!=6) || !sdk_load_round(phase,0,0,0) || yieldToInput())
@@ -113,7 +112,6 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     for(unsigned round=0;current();++round){
         const unsigned action=sdk_load_round(phase,round,elapsed(),stalled);
         if(!action || elapsed()>=burstLimit || textureManager()!=mgr || yieldToInput())break;
-        perf::add(perf::counters.loadRounds);
         // Optional bursts must not block input behind a busy texture worker.
         // Only EA's verified try-once path accepts a zero absolute deadline.
         // The mandatory synchronous texture handoff retains its own timeout.

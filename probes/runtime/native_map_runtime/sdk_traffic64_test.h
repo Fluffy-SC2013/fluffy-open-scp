@@ -14,13 +14,15 @@ template<class F> static void until(F ready){
 }
 static Session* start(const wchar_t* file){
     auto s=new Session;
-    assert(s->launch(file));
+    assert(s->launch(file,settlement::start()));
+    settlement::attach(s->memory);
     activeSession=s;
     InterlockedExchange(&enabled,1);
     until([&]{return s->healthy();});
     return s;
 }
 #include "sdk_batch39_test.h"
+static void __fastcall stockFallback(Byte*,void*,int quota){assert(quota==37);}
 static int run(const wchar_t* file){
     _set_error_mode(_OUT_TO_STDERR);
     setvbuf(stdout,nullptr,_IONBF,0);
@@ -97,7 +99,23 @@ static int run(const wchar_t* file){
     Slot stalled={};stalled.state=1;stalled.tick=GetTickCount()-2500;
     {Access access;assert(access.s==s && s->status(stalled)==1);}
     assert(!activeSession && !enabled);
-    start(file);retire();clearGraphs();
+    s=start(file);
+    // Empty heap has no debit. Opaque retail fallback must not turn a
+    // remaining quota into measured work.
+    Byte empty[0x120]={};
+    InterlockedExchangePointer(&sdkTerrain,state);
+    auto old=routes18::budgetStock;
+    loadtest::mock(routes18::budgetStock,stockFallback);
+    routes18::frontier(empty,nullptr,37);
+    reinterpret_cast<Heap*>(empty+0x58)->limit=reinterpret_cast<Node**>(1);
+    routes18::frontier(empty,nullptr,37);
+    routes18::budgetStock=old;
+    assert(s->memory->ledger.calls==2 && !s->memory->ledger.local && s->memory->ledger.opaque==1);
+    HANDLE done=nullptr;
+    assert(DuplicateHandle(GetCurrentProcess(),s->process.value,GetCurrentProcess(),&done,SYNCHRONIZE,FALSE,0));
+    retire();clearGraphs();
+    assert(WaitForSingleObject(done,3000)==WAIT_OBJECT_0);
+    CloseHandle(done);
     assert(!activeSession && !enabled);
     puts("PASS EA37 missing/wrong pair, child exit, local fallback, timeout, restart and teardown");
     return 0;

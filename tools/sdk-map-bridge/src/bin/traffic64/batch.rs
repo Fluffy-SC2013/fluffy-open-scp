@@ -192,7 +192,15 @@ mod tests {
         for i in 0..6 {
             let k = 10 + 16 * (i / 2) + 7 * (i % 2);
             let policy = if i / 2 == 2 { 0 } else { 1 };
-            b.data[k..k + 7].copy_from_slice(&[inf, NO_EDGE, inf, inf, subnormal.to_bits(), 0, policy]);
+            b.data[k..k + 7].copy_from_slice(&[
+                inf,
+                NO_EDGE,
+                inf,
+                inf,
+                subnormal.to_bits(),
+                0,
+                policy,
+            ]);
         }
         // Root (node 0, road 0 side 0) at rank 0 with key=0, rhs=0; barrier (node 4, road 2 side 0) at rank 1 with key=5.
         b.data[10] = 0;

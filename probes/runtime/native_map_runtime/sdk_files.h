@@ -260,8 +260,6 @@ static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
     return true;
 }
 static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
-    perf::add(perf::counters.ioReads);
-    perf::add(perf::counters.ioBytes,n);
     auto s=find(file);
     if(!s || !n)return read(file,dst,n);
     if(!dst)return UINT_MAX;

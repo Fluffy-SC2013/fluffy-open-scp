@@ -6,15 +6,13 @@ using traffic37::Road39;
 using traffic37::Star39;
 using traffic37::Batch39;
 
-static bool eligible(Byte* r,Heap* heap,bool countReject=false){
+static bool eligible(Byte* r,Heap* heap){
     if(pendingIndex==UINT_MAX || !ReadAcquire(&traffic37::enabled) ||
        !inSdkCity() || !valid(heap) || heap->begin==heap->end)return false;
     if(unsigned(heap->end-heap->begin)>1024){
-        if(countReject)perf::add(perf::counters.batchRejDepth);
         return false;
     }
     if(!retail::supportedMxcsr(_mm_getcsr())){
-        if(countReject)perf::add(perf::counters.batchRejMxcsr);
         return false;
     }
     auto table=reinterpret_cast<Byte*>(word(r));
@@ -85,7 +83,6 @@ struct Input {
                 unsigned slot;
                 if(!add(net,heap,off/16,slot,true) || ptr->rank!=int(k))return false;
                 if(!k && roads[slot].side[0].policy==0u){
-                    perf::add(perf::counters.batchRejBarrier);
                     return false;
                 }
                 break;
@@ -158,11 +155,10 @@ static Batch39* locateBatch(traffic37::Session* s,bool write){
     return available;
 }
 static void offer(Byte* r,Heap* heap){
-    if(!eligible(r,heap,true))return;
+    if(!eligible(r,heap))return;
     {
         traffic37::Access access;
         if(!access.s || !locateBatch(access.s,true)){
-            perf::add(perf::counters.batchRejSlot);
             return;
         }
     }
@@ -171,20 +167,18 @@ static void offer(Byte* r,Heap* heap){
     Guard guard(*local);
     auto& input=local->data;
     if(!input.gather(r,heap)){
-        perf::add(perf::counters.batchRejGather);
         return;
     }
     traffic37::Access access;
     auto s=access.s;
     if(!s || input.epoch!=routeEpoch())return;
     auto target=locateBatch(s,true);
-    if(!target){perf::add(perf::counters.batchRejSlot);return;}
+    if(!target){return;}
     auto& b=*target;
     memcpy(b.road,input.roads,input.count*sizeof(Road39));
     memcpy(b.star,input.stars,input.used*sizeof(Star39));
     b.h.aux=input.depth;b.h.reserved=1000u|retail::mxcsrFtzBit(_mm_getcsr());
     s->post(b.h,input.epoch,pendingIndex,input.count,input.used);
-    perf::add(perf::counters.batchOffers);
 }
 static bool ready(traffic37::Session* s,Batch39& b,Heap* heap){
     return s->status(b.h)==2 && b.h.epoch==routeEpoch() && b.h.key==pendingIndex &&
@@ -192,7 +186,7 @@ static bool ready(traffic37::Session* s,Batch39& b,Heap* heap){
            b.h.reserved==(1000u|retail::mxcsrFtzBit(_mm_getcsr()));
 }
 static unsigned take(Byte* r,Heap* heap){
-    if(!eligible(r,heap,false))return 0;
+    if(!eligible(r,heap))return 0;
     {
         traffic37::Access access;
         auto b=access.s?locateBatch(access.s,false):nullptr;
@@ -202,10 +196,10 @@ static unsigned take(Byte* r,Heap* heap){
     if(!local)return 0;
     Guard guard(*local);
     auto& input=local->data;
-    if(!input.gather(r,heap)){perf::add(perf::counters.batchRejStale);return 0;}
+    if(!input.gather(r,heap)){return 0;}
     traffic37::Access access;
     auto s=access.s;
-    if(!s || !eligible(r,heap,false))return 0;
+    if(!s || !eligible(r,heap))return 0;
     auto result=locateBatch(s,false);
     if(!result)return 0;
     auto& b=*result;
@@ -213,7 +207,6 @@ static unsigned take(Byte* r,Heap* heap){
        b.h.count!=input.count || b.h.tag!=input.used ||
        memcmp(b.road,input.roads,input.count*sizeof(Road39)) ||
        memcmp(b.star,input.stars,input.used*sizeof(Star39))){
-        perf::add(perf::counters.batchRejStale);
         return 0;
     }
     // Validate the entire pointer permutation before touching either array.
@@ -243,7 +236,6 @@ static unsigned take(Byte* r,Heap* heap){
     memcpy(heap->begin,queue,b.depth*sizeof(Node*));
     heap->end=heap->begin+b.depth;
     InterlockedExchange(&b.h.state,4); // accepted, distinct from discarded
-    perf::add(perf::counters.batchTakes);
     return b.used;
 }
 }

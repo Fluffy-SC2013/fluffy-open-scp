@@ -101,7 +101,6 @@ static bool __fastcall finish(Byte* self,void*) {
     return closeStream(self);
 }
 static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
-    perf::add(perf::counters.zlibReads);
     if(!self[0x14] || !n || !dst)return readStream(self,dst,n);
     auto s=lookup(self,Action::Find);
     if(!s)return readStream(self,dst,n);
@@ -147,22 +146,12 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
 }
 #include "sdk_frame.h"
 static void __fastcall complete(void* self,void*,unsigned budget) {
-    perf::Timer timer(perf::counters.tLoadPump);
     bool frame=_ReturnAddress()==frameReturn;
     if(frame)frameThread=true;
     if(!inSdkCity() || publishing || updating)return pump(self,budget);
     Byte* state=ui();
     unsigned phase=0;
     if(state)memcpy(&phase,state+0x78,sizeof(phase));
-    perf::recordBurstCap(effectiveBurstMs(phase));
-    if(frame && perf::isActive()){
-#ifdef OPENSCP_TRAFFIC64
-        const bool t64=ReadAcquire(&traffic37::enabled)!=0;
-#else
-        const bool t64=false;
-#endif
-        perf::observePhase(phase,true,t64,unsigned(InterlockedCompareExchange(&meshEpoch,0,0)));
-    }
     if(frame && budget && sdk_load_round(phase,0,0,0))
         return publishFrame(self,phase,budget);
     if(frame && !phase)releaseMeshes();

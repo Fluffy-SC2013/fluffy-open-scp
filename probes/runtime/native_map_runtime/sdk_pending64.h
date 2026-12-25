@@ -19,7 +19,6 @@ static bool consumePending(unsigned j,const Approach* rows,unsigned used,bool re
        !ReadAcquire(&traffic37::enabled))return false;
     const unsigned mx=_mm_getcsr();
     if(!retail::supportedMxcsr(mx)){
-        perf::add(perf::counters.pendingRejMxcsr);
         return false;
     }
     const unsigned ftz=retail::mxcsrFtzBit(mx);
@@ -34,7 +33,6 @@ static bool consumePending(unsigned j,const Approach* rows,unsigned used,bool re
            memcmp(rows,q.values,used*sizeof(Approach)))continue;
         memcpy(out,q.result[reverse?1:0],used*sizeof(Relaxed));
         InterlockedExchange(&h.state,4); // accepted, distinct from discarded
-        perf::add(perf::counters.pendingHits);
         return true;
     }
     return false;
@@ -68,7 +66,6 @@ static void offerPending(Byte* r,Heap* heap){
     if(pendingIndex==UINT_MAX || !valid(heap) || heap->begin==heap->end)return;
     const unsigned mx=_mm_getcsr();
     if(!retail::supportedMxcsr(mx)){
-        perf::add(perf::counters.pendingRejMxcsr);
         return;
     }
     const unsigned ftz=retail::mxcsrFtzBit(mx);
@@ -89,7 +86,6 @@ static void offerPending(Byte* r,Heap* heap){
         memcpy(q.values,job.rows,job.used*sizeof(Approach));
         q.h.reserved=ftz;
         s->post(q.h,routeEpoch(),job.junction,job.used,pendingIndex,false);
-        perf::add(perf::counters.pendingOffers);
         queued=true;
     }
     if(queued && !SetEvent(s->wake.value))s->failed=true;

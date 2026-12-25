@@ -139,7 +139,6 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
             if(allow){
                 (lane>target?left:right)(obj,agent,key,seg);
                 ++changes;
-                perf::add(perf::counters.laneChanges);
             }
         }
         auto update=[&](unsigned j){
@@ -153,11 +152,7 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
     }
 }
 static void __fastcall prepass(Byte* obj,void*,Byte* list,unsigned seg,unsigned dir,unsigned count){
-    perf::Timer timer(perf::counters.tLanes);
     original(obj,list,seg,dir,count);
-    if(inSdkCity() && !perf::bypassTraffic()){
-        perf::add(perf::counters.lanePrepass);
-        balance(obj,list,seg,dir,count);
-    }
+    if(inSdkCity())balance(obj,list,seg,dir,count);
 }
 }

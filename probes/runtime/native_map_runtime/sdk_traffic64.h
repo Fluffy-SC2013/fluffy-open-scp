@@ -28,7 +28,13 @@ struct Batch39 {
 static_assert(sizeof(Batch39)==4*(8+16*1024+6*512+2+8*1024));
 struct Shared {
     volatile LONG ready,stop;
-    U owner,sessionLo,sessionHi,replay,reserved[10];
+    U owner,sessionLo,sessionHi,replay;
+    struct Ledger {
+        U ordinal,active;
+        unsigned long long local,opaque,calls;
+        U state;
+        volatile LONG sequence;
+    } ledger;
     Upload uploads[4];
     Page pages[32];
     Pending pending[128];
@@ -39,7 +45,9 @@ struct Shared {
     struct Stamp { U lo,hi,prior; } stamps[212];
 };
 static_assert(offsetof(Shared,batches)==(16+4*1032+32*72+128*64+32*160)*4);
-static constexpr LONG readyCode=0x40365452;
+static_assert(offsetof(Shared,ledger)==24 && sizeof(Shared::Ledger)==40);
+#include "sdk_route_settlement.h"
+static constexpr LONG readyCode=0x41365452;
 struct Handle {
     HANDLE value=nullptr;
     Handle()=default;
@@ -79,12 +87,13 @@ struct Session {
     }
     ~Session(){
         if(memory){
+            settlement::detach(memory,failed);
             InterlockedExchange(&memory->stop,1);
             if(wake.value)SetEvent(wake.value);
             UnmapViewOfFile(memory);
         }
     }
-    bool launch(const wchar_t* path){
+    bool launch(const wchar_t* path,U ordinal=0){
         Handle file,parent;
         file.value=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(!verify(file.value))return false;
@@ -96,6 +105,7 @@ struct Session {
         memory=static_cast<Shared*>(MapViewOfFile(mapping.value,FILE_MAP_WRITE,0,0,sizeof(Shared)));
         if(!memory)return false;
         static const LARGE_INTEGER session=[](){LARGE_INTEGER t={};QueryPerformanceCounter(&t);return t;}();
+        memory->ledger.ordinal=ordinal;
         memory->owner=GetCurrentProcessId();
         memory->sessionLo=session.LowPart;
         memory->sessionHi=U(session.HighPart);
@@ -113,7 +123,7 @@ struct Session {
         if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size))return false;
         HANDLE handles[]={mapping.value,parent.value,wake.value};
         wchar_t line[180]={};
-        swprintf_s(line,L"Traffic64-40.exe --ea40 %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]));
+        swprintf_s(line,L"Traffic64-41.exe --ea41 %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]));
         PROCESS_INFORMATION pi={};
         bool ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             handles,sizeof(handles),nullptr,nullptr) && CreateProcessW(path,line,nullptr,nullptr,TRUE,
@@ -193,27 +203,30 @@ static void retire(){
     ReleaseSRWLockExclusive(&lock);
     delete was;
 }
-struct Start {HMODULE module;LONG version;wchar_t path[1024];};
+struct Start {HMODULE module;LONG version;U ordinal;wchar_t path[1024];};
 static void CALLBACK boot(PTP_CALLBACK_INSTANCE instance,void* arg){
     std::unique_ptr<Start> req(static_cast<Start*>(arg));
     FreeLibraryWhenCallbackReturns(instance,req->module);
     std::unique_ptr<Session> s(new(std::nothrow) Session);
-    if(!s || !s->launch(req->path))return;
+    if(!s || !s->launch(req->path,req->ordinal))return;
     AcquireSRWLockExclusive(&lock);
     if(req->version==generation && !activeSession){
+        settlement::attach(s->memory);
         activeSession=s.release();InterlockedExchange(&enabled,1);
     }
     ReleaseSRWLockExclusive(&lock);
 }
 static void begin(HMODULE module){
     retire();
+    const auto ordinal=settlement::start();
     std::unique_ptr<Start> req(new(std::nothrow) Start{});
     if(!req)return;
+    req->ordinal=ordinal;
     DWORD n=GetModuleFileNameW(module,req->path,_countof(req->path));
     if(!n || n>=_countof(req->path))return;
     auto slash=wcsrchr(req->path,L'\\');
     if(!slash || slash-req->path>970)return;
-    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-40.exe");
+    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-41.exe");
     AcquireSRWLockShared(&lock);req->version=generation;ReleaseSRWLockShared(&lock);
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(boot),&req->module))return;
     auto raw=req.release();

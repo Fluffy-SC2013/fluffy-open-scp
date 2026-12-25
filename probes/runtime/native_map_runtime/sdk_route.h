@@ -162,12 +162,10 @@ static bool remotePage(unsigned version,unsigned count,unsigned start,Ring* out)
     if(state==1)return false;
     if(state==2 && h.epoch==version && h.key==count && h.count==start){
         memcpy(out,page.edges,((std::min)(16u,count*2-start))*sizeof(Ring));
-        perf::add(perf::counters.pageRemoteHits);
         return true;
     }
     if(traffic37::Session::permit(s->pageTick,s->pagesLeft)){
         s->post(h,version,count,start);
-        perf::add(perf::counters.pageRemotePosts);
     }
     return false;
 }
@@ -233,7 +231,6 @@ static bool lookupLocalPage(unsigned version,unsigned n,unsigned first,Ring& out
     const auto& page=cache[(start>>4)&255u];
     if(page.version!=version || page.roads!=n || page.start!=start || first>=page.end)return false;
     out=page.rings[first-start];
-    perf::add(perf::counters.pageLocalHits);
     return true;
 }
 // A snapshot is a candidate only. Check every link against today's live
@@ -250,7 +247,6 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
     Ring ring={};
     if(ready){
         ring=entry.ring;
-        perf::add(perf::counters.pageLocalHits);
     }else if(n>=512 && n<=262144){
         // Copy one neighbourhood of consecutive directional IDs under
         // a single shared acquisition. No game or snapshot pointers escape.
@@ -277,7 +273,6 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
             if(ready){
                 ring=page.rings[first-start];
                 entry={version,n,ring};
-                perf::add(perf::counters.pageLocalHits);
             }
         }
     }
@@ -298,7 +293,6 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
         if(ok && k){memcpy(out,ring.edge,k*4);return k;}
     }
     unsigned edge=first,count=0;
-    perf::add(perf::counters.pageWalkFallbacks);
     while(count<4 && (edge>>1)<n){
         out[count++]=edge;
         unsigned next=roads[edge>>1].links[edge&1];
@@ -323,8 +317,7 @@ static unsigned (__thiscall *neighborsStock)(Byte*,unsigned,int,unsigned*);
 static Byte *routeCaller,*routeAlternate;
 static unsigned __fastcall neighbors(Byte* graph,void*,unsigned id,int capacity,unsigned* out){
     auto caller=_ReturnAddress();
-    if((caller!=routeCaller && caller!=routeAlternate) || capacity!=4 || !out || !inSdkCity() ||
-       perf::bypassTraffic())
+    if((caller!=routeCaller && caller!=routeAlternate) || capacity!=4 || !out || !inSdkCity())
         return neighborsStock(graph,id,capacity,out);
     auto first=word(graph+0x7c),last=word(graph+0x80);
     auto heads=word(graph+0x130),end=word(graph+0x134);

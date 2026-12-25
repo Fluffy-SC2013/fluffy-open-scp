@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -21,15 +22,28 @@ def load_records(target: Path) -> tuple[Path, list[dict[str, Any]]]:
         if not files:
             raise FileNotFoundError(f"No .ndjson trace files found in {target}")
         target = files[0]
+    # A path selects a session, including all numbered siblings. Historical
+    # PerfTrace windows are deltas whereas Audit40 snapshots are cumulative.
+    match = re.fullmatch(r"(\d+-\d+)-(\d{5,})", target.stem)
+    parts = [target]
+    if match:
+        prefix = match[1]
+        parts = sorted(target.parent.glob(f"{prefix}-*.ndjson"),
+                       key=lambda p: int(p.stem.split("-")[-1]))
+        if any(int(p.stem.split("-")[-1]) != n for n, p in enumerate(parts, 1)):
+            raise ValueError("Missing trace segment")
     records: list[dict[str, Any]] = []
-    for raw in target.read_bytes().splitlines():
-        if not raw.strip():
-            continue
-        try:
-            records.append(json.loads(raw))
-        except json.JSONDecodeError:
-            # Drop a potentially truncated trailing line on abrupt exit.
-            continue
+    for part in parts:
+        raw = part.read_bytes()
+        if not raw.endswith(b"\n"):
+            raise ValueError(f"Empty or truncated segment: {part.name}")
+        for line in raw.splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("seq") != len(records):
+                raise ValueError("Missing, duplicated or unordered record")
+            records.append(row)
     return target, records
 
 
@@ -172,7 +186,7 @@ def print_report(path: Path, s: dict[str, Any], audit40_path: Path | None = None
     adopted_pops = tr.get("adopted_pops", 0)
     tot_pops = local_pops + adopted_pops
     adopt_pct = f"{adopted_pops / tot_pops * 100.0:.2f}%" if tot_pops else "n/a (0 pops)"
-    print(f"Frontier pops: adopted={adopted_pops:,}  local={local_pops:,}  x64 adoption={adopt_pct}")
+    print(f"Frontier pops: adopted={adopted_pops:,}  local={local_pops:,}  observed x64 share={adopt_pct} (legacy trace, stock coverage unknown)")
     print(
         f"batch39: offers={tr.get('batch_offers', 0):,}  takes={tr.get('batch_takes', 0):,}  "
         f"rej[mxcsr={tr.get('batch_rej_mxcsr', 0):,}, depth={tr.get('batch_rej_depth', 0):,}, "
@@ -213,9 +227,9 @@ def print_report(path: Path, s: dict[str, Any], audit40_path: Path | None = None
         if arows:
             last = arows[-1]
             hz = last.get("hz", 10_000_000)
-            print(f"\n--- Paired Audit40 Worker Summary ({audit40_path.name}, seq={last.get('seq')}) ---")
+            print(f"\n--- Separate Audit40 Worker Summary ({audit40_path.name}, seq={last.get('seq')}) ---")
             for name, t in last.get("tasks", {}).items():
-                taken = t.get("taken", 0)
+                taken = t.get("timed", 0)
                 avg_q = (t.get("queue_ticks", 0) / taken / hz * 1e6) if taken else 0.0
                 avg_w = (t.get("compute_ticks", 0) / taken / hz * 1e6) if taken else 0.0
                 extra = ""

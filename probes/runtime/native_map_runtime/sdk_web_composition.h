@@ -24,7 +24,6 @@ static bool matches(const Byte* base){
         digest(0x39080,0xf)==0x95cce529;
 }
 static void __fastcall render(Byte* web,void*,Byte* viewer,Byte* stats,unsigned flags){
-    perf::Timer timer(perf::counters.tWebComp);
     auto native=[&](){original(web,viewer,stats,flags);};
     if(!inSdkCity() || (sceneDevice::current()&1) || !viewer || !web[0x3c])return native();
     auto renderer=reinterpret_cast<Byte*>(word(web+0x154));

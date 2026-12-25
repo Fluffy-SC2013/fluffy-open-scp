@@ -49,28 +49,22 @@ static unsigned firstReachable(unsigned n,city12::road_edit::Range roads,city12:
     return n;
 }
 static Choices* __fastcall current(Byte* trafficOwner,void*,unsigned entry,Byte* pool){
-    perf::Timer timer(perf::counters.tDestinations);
-    if(perf::bypassTraffic() && stock)return stock(trafficOwner,entry,pool);
-    perf::add(perf::counters.destCalls);
     // No allocator, callbacks, or game pointers in the returned storage.
     // The sole reader runs synchronously on this simulation thread.
     static thread_local Choices out;
     out.begin=out.end=out.ids;
-    if(!inSdkCity() || !trafficOwner || !pool){perf::add(perf::counters.destGuardRej);return &out;}
+    if(!inSdkCity() || !trafficOwner || !pool)return &out;
     const auto version=city12::routeEpoch();
     auto indices=range(trafficOwner,0x120);
-    if(!indices.has(entry,4)){perf::add(perf::counters.destGuardRej);return &out;}
+    if(!indices.has(entry,4))return &out;
     auto slot=word(reinterpret_cast<Byte*>(indices.start+entry*4));
     pools32::Directory directory;
-    if(!directory.owns(trafficOwner,slot,pool)){perf::add(perf::counters.destGuardRej);return &out;}
+    if(!directory.owns(trafficOwner,slot,pool))return &out;
     auto graph=reinterpret_cast<Byte*>(word(trafficOwner+0xa4));
     Sinks sinks;
-    if(!graph || word(pool+4)!=unsigned(graph) || !sinks.load(trafficOwner)){
-        perf::add(perf::counters.destGuardRej);
-        return &out;
-    }
+    if(!graph || word(pool+4)!=unsigned(graph) || !sinks.load(trafficOwner))return &out;
     auto roads=range(graph,0x6c);
-    if(!roads.validFor(4)){perf::add(perf::counters.destGuardRej);return &out;}
+    if(!roads.validFor(4))return &out;
     // 727629..7276E7 takes the first live, positive-capacity, reachable
     // segment per direction. Leave selection between directions to EA.
     for(unsigned dir=0;dir<2;dir++){
@@ -81,14 +75,7 @@ static Choices* __fastcall current(Byte* trafficOwner,void*,unsigned entry,Byte*
         unsigned id=firstReachable(n,roads,rows,nodes,sinks);
         if(id!=n)*out.end++=id*2+dir;
     }
-    if(!inSdkCity() || version!=city12::routeEpoch()){
-        out.end=out.begin;
-        perf::add(perf::counters.destGuardRej);
-    }else if(out.end!=out.begin){
-        perf::add(perf::counters.destNonEmpty);
-    }else{
-        perf::add(perf::counters.destEmpty);
-    }
+    if(!inSdkCity() || version!=city12::routeEpoch())out.end=out.begin;
     return &out;
 }
 }

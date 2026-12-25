@@ -47,8 +47,39 @@ impl Row {
         }
     }
 }
+// x86 publishes only completed frontier debits. A read overlapping a
+// dispatch is incomplete. The final stop has a quiescent producer.
+#[derive(Clone, Copy, Default)]
+struct Ledger {
+    ordinal: u32,
+    active: u32,
+    local: u64,
+    opaque: u64,
+    calls: u64,
+    valid: bool,
+}
+impl Ledger {
+    fn read(memory: &[AtomicU32], before: u32) -> Self {
+        let pair = |i: usize| {
+            u64::from(memory[i].load(Relaxed)) | (u64::from(memory[i + 1].load(Relaxed)) << 32)
+        };
+        let mut row = Self {
+            ordinal: memory[6].load(Relaxed),
+            active: memory[7].load(Relaxed),
+            local: pair(8),
+            opaque: pair(10),
+            calls: pair(12),
+            valid: memory[14].load(Relaxed) == 1,
+        };
+        std::sync::atomic::fence(Acquire);
+        row.valid &= row.ordinal != 0 && before & 1 == 0 && before == memory[15].load(Relaxed);
+        row
+    }
+}
 #[derive(Clone, Copy)]
 struct Frame {
+    version: u32,
+    ledger: Ledger,
     owner: u32,
     run: u64,
     replay: bool,
@@ -63,8 +94,16 @@ impl Frame {
     fn encode(&self, out: &mut Vec<u8>, id: &str, skipped: u64, errors: u64) -> io::Result<()> {
         write!(
             out,
-            r#"{{"v":1,"ea":40,"play":"{}-{}","replay":{},"session":"{id}","seq":{},"reason":"{}","start_qpc":{},"end_qpc":{},"hz":{},"skipped":{skipped},"io_errors":{errors},"tasks":{{"#,
-            self.owner, self.run, self.replay, self.seq, self.reason, self.start, self.end, self.hz
+            r#"{{"v":1,"ea":{},"play":"{}-{}","replay":{},"session":"{id}","seq":{},"reason":"{}","start_qpc":{},"end_qpc":{},"hz":{},"skipped":{skipped},"io_errors":{errors},"tasks":{{"#,
+            self.version,
+            self.owner,
+            self.run,
+            self.replay,
+            self.seq,
+            self.reason,
+            self.start,
+            self.end,
+            self.hz
         )?;
         for (i, r) in self.rows.iter().enumerate() {
             let t = &r.totals;
@@ -111,6 +150,14 @@ impl Frame {
                     t.units, r.ack_pops
                 )?;
             }
+            if i == 4 && self.version == 41 {
+                let l = self.ledger;
+                write!(
+                    out,
+                    r#","ordinal":{},"ledger_valid":{},"active_calls":{},"frontier_calls":{},"local_pops":{},"stock_fallbacks":{}"#,
+                    l.ordinal, l.valid, l.active, l.calls, l.local, l.opaque
+                )?;
+            }
             out.push(b'}');
         }
         out.extend_from_slice(b"}}\n");
@@ -118,13 +165,13 @@ impl Frame {
     }
 }
 
-fn write_session(frames: impl Iterator<Item = (u64, Frame)>) {
+fn write_session(version: u32, frames: impl Iterator<Item = (u64, Frame)>) {
     let Some(root) = std::env::var_os("LOCALAPPDATA") else {
         return;
     };
     let root = std::path::PathBuf::from(root)
         .join("OpenSCP")
-        .join("Audit40");
+        .join(format!("Audit{version}"));
     let id = format!(
         "{}-{}",
         SystemTime::now()
@@ -173,7 +220,7 @@ pub struct Audit<'a> {
     done: std::sync::mpsc::Receiver<()>,
 }
 impl<'a> Audit<'a> {
-    pub fn new(memory: &'a [AtomicU32], stamps: &'a [AtomicU32]) -> Option<Self> {
+    pub fn new(memory: &'a [AtomicU32], stamps: &'a [AtomicU32], version: u32) -> Option<Self> {
         if stamps.len() != COUNT * 3 {
             return None;
         }
@@ -188,7 +235,7 @@ impl<'a> Audit<'a> {
         std::thread::Builder::new()
             .name("traffic-log".into())
             .spawn(move || {
-                write_session(stream);
+                write_session(version, stream);
                 let _ = tx.send(());
             })
             .ok()?;
@@ -196,6 +243,11 @@ impl<'a> Audit<'a> {
             memory,
             stamps,
             current: Frame {
+                version,
+                ledger: Ledger {
+                    ordinal: memory[6].load(Relaxed),
+                    ..Default::default()
+                },
                 owner: memory[2].load(Relaxed),
                 run: memory[3].load(Relaxed) as u64 | ((memory[4].load(Relaxed) as u64) << 32),
                 replay: memory[5].load(Relaxed) != 0,
@@ -221,6 +273,7 @@ impl<'a> Audit<'a> {
         )
     }
     fn snapshot(&self, end: u64, reason: &'static str) -> Frame {
+        let before = self.memory[15].load(Acquire);
         let mut snap = self.current;
         snap.end = end;
         snap.reason = reason;
@@ -244,6 +297,9 @@ impl<'a> Audit<'a> {
                 off += width;
                 id += 1;
             }
+        }
+        if snap.version == 41 {
+            snap.ledger = Ledger::read(self.memory, before);
         }
         snap
     }
@@ -301,5 +357,27 @@ impl<'a, 'b> Task<'a, 'b> {
             row.last_rejected = Some(self.index);
             row.bad_shape += u64::from(invalid_size);
         }
+    }
+}
+
+#[cfg(test)]
+mod ledger_tests {
+    use super::*;
+    #[test]
+    fn cross_word_and_interrupted_dispatch() {
+        let m = [const { AtomicU32::new(0) }; 16];
+        for (i, v) in [(6, 1), (8, 19), (9, 2), (10, 3), (14, 1), (15, 4)] {
+            m[i].store(v, Relaxed);
+        }
+        let v = Ledger::read(&m, 4);
+        assert!(v.valid);
+        assert_eq!(v.local, (2u64 << 32) + 19);
+        assert_eq!(v.opaque, 3);
+        assert!(!Ledger::read(&m, 2).valid);
+        m[15].store(5, Relaxed);
+        assert!(!Ledger::read(&m, 5).valid);
+        m[14].store(2, Relaxed);
+        m[15].store(6, Relaxed);
+        assert!(!Ledger::read(&m, 6).valid);
     }
 }

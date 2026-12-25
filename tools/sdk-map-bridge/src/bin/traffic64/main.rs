@@ -29,6 +29,9 @@ fn main() -> std::io::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--ea40") {
         return live::run(40);
     }
+    if std::env::args().nth(1).as_deref() == Some("--ea41") {
+        return live::run(41);
+    }
     let mut input = std::io::stdin().lock();
     let mut output = std::io::BufWriter::new(std::io::stdout().lock());
     let mut state = service::Service::default();
