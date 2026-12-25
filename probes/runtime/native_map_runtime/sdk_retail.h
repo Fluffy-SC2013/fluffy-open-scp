@@ -69,10 +69,27 @@ static Stream* lookup(Byte* self,Action action) {
 }
 static bool __fastcall begin(Byte* self,void*,void* source) {
     lookup(self,Action::Release);
-    const bool city=inSdkCity();
+    const auto loadingActive=[](){
+        if(inSdkCity())return true;
+        if(!ui)return false;
+        Byte* state=ui();
+        return state && word(state+0x78)!=0;
+    };
+    const bool shouldBind=loadingActive();
     bool opened=openStream(self,source);
-    if(opened && city && inSdkCity())lookup(self,Action::Bind);
+    if(opened && shouldBind && loadingActive())lookup(self,Action::Bind);
     return opened;
+}
+static bool readU32Fast(Byte* self,unsigned& out) {
+    if(!self[0x14])return false;
+    auto s=lookup(self,Action::Find);
+    if(!s)return false;
+    auto& w=s->w;
+    if(w.start>w.end || w.end-w.start<4u)return false;
+    memcpy(&out,w.data+w.start,4);
+    w.start+=4u;
+    if(w.start==w.end && s->eof)self[0x15]=1;
+    return true;
 }
 static bool __fastcall finish(Byte* self,void*) {
     lookup(self,Action::Release);
@@ -123,9 +140,13 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
     return done;
 }
 #include "sdk_frame.h"
+static void (*onFrameComplete)(Byte*);
 static void __fastcall complete(void* self,void*,unsigned budget) {
     bool frame=_ReturnAddress()==frameReturn;
-    if(frame)frameThread=true;
+    if(frame){
+        frameThread=true;
+        if(onFrameComplete)onFrameComplete(static_cast<Byte*>(self));
+    }
     if(!inSdkCity() || publishing || updating)return pump(self,budget);
     Byte* state=ui();
     unsigned phase=0;

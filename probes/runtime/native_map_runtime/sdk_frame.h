@@ -22,18 +22,36 @@ static thread_local bool updating;
 static thread_local bool frameThread;
 
 #pragma comment(lib,"user32.lib")
-// Check outstanding input without removing, translating or dispatching it.
-// Only the extra load rounds yield. The owner's normal pump still runs.
-// Limit only the extra work requested by the adapter. Never reduce a
-// mandatory EA budget or change Present, vsync, simulation delta or focus.
-static constexpr unsigned sliceMs=8,burstMs=16;
+// Check outstanding interactive input without removing, translating or
+// dispatching it. Ignore background posted messages and mouse-move jitter
+// during loading bursts so worker notifications never starve asset draining.
+static constexpr unsigned sliceMs=250,burstMs=160;
+static unsigned burstOverride=UINT_MAX;
+static unsigned effectiveBurstMs(){
+    if(burstOverride!=UINT_MAX)return burstOverride;
+    static unsigned cached=UINT_MAX;
+    if(cached!=UINT_MAX)return cached;
+    char buf[16]={};
+    DWORD n=GetEnvironmentVariableA("OPENSCP_LOAD_BURST_MS",buf,sizeof(buf));
+    if(n>0 && n<sizeof(buf)){
+        char* end=nullptr;
+        unsigned long v=strtoul(buf,&end,10);
+        if(end!=buf && *end=='\0'){
+            cached=v==0?16u:unsigned((std::min)(250ul,(std::max)(16ul,v)));
+            return cached;
+        }
+    }
+    cached=burstMs;
+    return cached;
+}
 static bool inputWait(unsigned ms){
-    return MsgWaitForMultipleObjectsEx(0,nullptr,ms,QS_INPUT|QS_POSTMESSAGE|QS_SENDMESSAGE,
+    return MsgWaitForMultipleObjectsEx(0,nullptr,ms,QS_KEY|QS_MOUSEBUTTON|QS_SENDMESSAGE,
                                        MWMO_INPUTAVAILABLE)!=WAIT_TIMEOUT;
 }
 static bool pendingInput(){return inputWait(0);}
 static unsigned frameSlice(unsigned phase,unsigned budget,unsigned elapsed){
-    unsigned remaining=elapsed<burstMs?burstMs-elapsed:0;
+    const unsigned cap=effectiveBurstMs();
+    unsigned remaining=elapsed<cap?cap-elapsed:0;
     unsigned extra=(std::min)(sliceMs,remaining);
     return (std::max)(budget,(std::min)(extra,sdk_load_budget(phase,budget)));
 }
@@ -43,11 +61,12 @@ static unsigned loadPhase(){
     return state?word(state+0x78):0;
 }
 static void __fastcall graphics(void* self,void*,float dt,float seconds){
+    const unsigned phase=loadPhase();
     if(!frameThread || updating || publishing || !inSdkCity() ||
-       !sdk_load_round(loadPhase(),0,0,0) || yieldToInput())
+       (phase!=2 && phase!=6) || !sdk_load_round(phase,0,0,0) || yieldToInput())
         return graphicsUpdate(self,dt,seconds);
     updating=true;
-    graphicsUpdate(self,dt,(std::max)(seconds,0.008f));
+    graphicsUpdate(self,dt,(std::max)(seconds,0.050f));
     updating=false;
 }
 
@@ -88,17 +107,18 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     Byte* mgr=textureManager();
     if(!mgr || word(mgr)!=textureVtable)return;
     Byte* ring=mgr+0xdc;
+    const unsigned burstLimit=effectiveBurstMs();
     unsigned stalled=0;
     for(unsigned round=0;current();++round){
         const unsigned action=sdk_load_round(phase,round,elapsed(),stalled);
-        if(!action || elapsed()>=burstMs || textureManager()!=mgr || yieldToInput())break;
+        if(!action || elapsed()>=burstLimit || textureManager()!=mgr || yieldToInput())break;
         // Optional bursts must not block input behind a busy texture worker.
         // Only EA's verified try-once path accepts a zero absolute deadline.
         // The mandatory synchronous texture handoff retains its own timeout.
         if(int(enterTextures(mgr+0x38,burstTimeout))<=0)break;
         // The native lock may consume the rest of the burst. Do not start
         // another job after the deadline; leave the queue for the next frame.
-        if(city!=ReadPointerAcquire(&sdkTerrain) || elapsed()>=burstMs ||
+        if(city!=ReadPointerAcquire(&sdkTerrain) || elapsed()>=burstLimit ||
            !sdk_load_round(phase,round,elapsed(),stalled)){
             leaveTextures(mgr+0x38);
             break;
@@ -111,14 +131,14 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
         if(!memcmp(&before,&after,sizeof(before))){
             ++stalled;
             if(stalled>=160){
-                if(elapsed()>=burstMs || inputWait(1))break;
+                if(elapsed()>=burstLimit || inputWait(1))break;
             }else SwitchToThread();
         }else stalled=0;
         unsigned next=sdk_load_round(phase,round+1,elapsed(),stalled);
         if(!next || yieldToInput())break;
         if(next==2 && current() && textureManager()==mgr){
             unsigned spent=elapsed();
-            if(spent>=burstMs || budget>burstMs-spent)break;
+            if(spent>=burstLimit || budget>burstLimit-spent)break;
             pump(self,frameSlice(phase,budget,spent));
         }
     }

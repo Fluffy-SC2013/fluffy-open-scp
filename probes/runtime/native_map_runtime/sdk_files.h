@@ -82,10 +82,15 @@ static Slot& slot(File file,unsigned probe=0){
     return slots[((hash^(hash>>9)^(hash>>18))+probe)&511];
 }
 static Slot* find(File file){
+    static thread_local Slot* last=nullptr;
+    if(last && last->owner.load(std::memory_order_acquire)==file)
+        return last->handle==word(file+4)?last:nullptr;
     for(unsigned i=0;i<8;++i){
         auto& s=slot(file,i);
-        if(s.owner.load(std::memory_order_acquire)==file)
+        if(s.owner.load(std::memory_order_acquire)==file){
+            last=&s;
             return s.handle==word(file+4)?&s:nullptr;
+        }
     }
     return nullptr;
 }
@@ -319,5 +324,119 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     }
     unsigned got=read(file,dst+done,n-done);
     return got==UINT_MAX?got:done+got;
+}
+static bool readU32Fast(File file,unsigned& out,bool& ok){
+    auto s=find(file);
+    if(!s)return false;
+    if(s->archive.data){
+        if(s->archive.length-s->archive.at>=4u){
+            memcpy(&out,s->archive.data+s->archive.at,4);
+            s->archive.at+=4u;
+            ok=true;
+            return true;
+        }
+        unsigned got=consume(file,nullptr,reinterpret_cast<Byte*>(&out),4u);
+        ok=(got==4u);
+        return true;
+    }
+    if(s->size-s->cursor>=4u){
+        memcpy(&out,s->data+s->cursor,4);
+        s->cursor+=4u;
+        ok=true;
+        return true;
+    }
+    unsigned got=consume(file,nullptr,reinterpret_cast<Byte*>(&out),4u);
+    ok=(got==4u);
+    return true;
+}
+// Matches EA::IO::ReadLine (0x8f1640) semantics directly over buffered FileStream windows.
+static bool readLineFast(File file,char* dst,unsigned cap,unsigned& result){
+    if(dst && !cap)return false;
+    auto s=find(file);
+    if(!s)return false;
+    unsigned totalRead=0,lineLen=0;
+    const unsigned writeCap=dst?cap-1u:0u;
+    auto nextByte=[&](Byte& ch)->int{
+        if(s->archive.data){
+            if(s->archive.at>=s->archive.length)return 0;
+            ch=s->archive.data[s->archive.at++];
+            return 1;
+        }
+        if(s->cursor<s->size){
+            ch=s->data[s->cursor++];
+            return 1;
+        }
+        unsigned got=consume(file,nullptr,&ch,1u);
+        if(got==UINT_MAX)return -1;
+        return int(got);
+    };
+    auto unreadOne=[&](){
+        if(s->archive.data){
+            if(s->archive.at)--s->archive.at;
+            return;
+        }
+        if(s->cursor)--s->cursor;
+        else reposition(file,nullptr,-1,1u);
+    };
+    for(;;){
+        const Byte* buf=nullptr;
+        unsigned avail=0;
+        if(s->archive.data){
+            buf=s->archive.data+s->archive.at;
+            avail=s->archive.length-s->archive.at;
+        }else if(s->cursor<s->size){
+            buf=s->data+s->cursor;
+            avail=s->size-s->cursor;
+        }
+        if(avail){
+            unsigned scan=0;
+            while(scan<avail && buf[scan]!='\n' && buf[scan]!='\r')++scan;
+            if(scan){
+                if(dst && lineLen<writeCap){
+                    const unsigned take=(std::min)(scan,writeCap-lineLen);
+                    memcpy(dst+lineLen,buf,take);
+                }
+                lineLen+=scan;
+                totalRead+=scan;
+                if(s->archive.data)s->archive.at+=scan;
+                else s->cursor+=scan;
+            }
+            if(scan<avail){
+                const Byte eol=buf[scan];
+                ++totalRead;
+                if(s->archive.data)++s->archive.at;
+                else ++s->cursor;
+                if(eol=='\r'){
+                    Byte peek=0;
+                    int r=nextByte(peek);
+                    if(r==1 && peek!='\n')unreadOne();
+                }
+                if(dst)dst[(std::min)(lineLen,writeCap)]='\0';
+                result=lineLen;
+                return true;
+            }
+            continue;
+        }
+        Byte ch=0;
+        int r=nextByte(ch);
+        if(r<=0){
+            result=totalRead?lineLen:0xfffffffeu;
+            if(dst)dst[(std::min)(lineLen,writeCap)]='\0';
+            return true;
+        }
+        ++totalRead;
+        if(ch=='\n' || ch=='\r'){
+            if(ch=='\r'){
+                Byte peek=0;
+                int pr=nextByte(peek);
+                if(pr==1 && peek!='\n')unreadOne();
+            }
+            if(dst)dst[(std::min)(lineLen,writeCap)]='\0';
+            result=lineLen;
+            return true;
+        }
+        if(dst && lineLen<writeCap)dst[lineLen]=char(ch);
+        ++lineLen;
+    }
 }
 }

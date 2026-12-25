@@ -1,6 +1,10 @@
 #include "sdk_device_generation.h"
 #include "sdk_retail.h"
 #include "sdk_files.h"
+#include "sdk_jobs.h"
+#include "sdk_load_accel.h"
+#include "sdk_stream_fast.h"
+#include "sdk_refpack.h"
 #include "sdk_mesh.h"
 #include "sdk_route.h"
 #include "sdk_agents.h"
@@ -27,6 +31,9 @@
 #include "sdk_vehicle_lanes.h"
 #include "sdk_lane_choice.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
+    retail::onFrameComplete=nullptr;
+    jobs::createWorker=nullptr;
+    loadAccel::texTtl::scanPerFrame=nullptr;
     // Keep the EA and offline layouts paired at each SDK operation.
     const bool ea=nt->FileHeader.TimeDateStamp==0x69ebfe4d && imageSize==0xc6e000;
     const bool offline=nt->FileHeader.TimeDateStamp==0x5355c38b && imageSize==0xc6d000;
@@ -249,5 +256,33 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         // Keep both transaction barriers and trade processing native.
         // Their call targets are verified above, but never redirected.
         bindEntry(0x1e54d0,{0x51,0xf3,0x0f,0x10,0x64,0x24,8},sim16::original,sim16::update);
+        if(jobs::matches(image)){
+            jobs::createWorker=reinterpret_cast<decltype(jobs::createWorker)>(image+0x70200);
+            jobs::enterLock=reinterpret_cast<decltype(jobs::enterLock)>(image+0x4ee110);
+            jobs::leaveLock=reinterpret_cast<decltype(jobs::leaveLock)>(image+0x4ee1d0);
+            jobs::infiniteWait=image+0x9023dc;
+            jobs::managerVtable=unsigned(image+0x9023e0);
+            jobs::appVtables[0]=unsigned(image+0x8f9730);
+            jobs::appVtables[1]=unsigned(image+0x8f97b4);
+            retail::onFrameComplete=jobs::ensureExpanded;
+            bindEntry(0x06f1c0,{0x8b,0x44,0x24,0x08,0x56,0x8b,0xf1,0x57},jobs::initStock,jobs::initWorkers);
+        }
+        if(loadAccel::lots::matches(image))
+            bindEntry(0x281ac0,{0x83,0xec,0x4c,0x53,0x55,0x56,0x8b,0xf1},loadAccel::lots::stock,loadAccel::lots::update);
+        if(loadAccel::uiThrottle::matches(image))
+            bindEntry(0x63ee00,{0x81,0xec,0x80,0x00,0x00,0x00,0x53,0x55},loadAccel::uiThrottle::stock,loadAccel::uiThrottle::update);
+        if(loadAccel::texTtl::matches(image)){
+            loadAccel::texTtl::scanPerFrame=reinterpret_cast<unsigned*>(image+0x9ea614);
+            bindEntry(0x0fb4a0,{0x55,0x8b,0xec,0x83,0xe4,0xf8},loadAccel::texTtl::stock,loadAccel::texTtl::update);
+        }
+        if(loadAccel::aoCacheGuard::matches(image))
+            bindEntry(0x0f90b0,{0x8b,0x44,0x24,0x04,0x83,0xec,0x0c},loadAccel::aoCacheGuard::stock,loadAccel::aoCacheGuard::saveToDb);
+        if(streamFast::matches(image)){
+            bindEntry(0x4f1640,{0x51,0x53,0x55,0x56,0x8b,0x74,0x24,0x14},streamFast::readLineStock,streamFast::readLine);
+            bindEntry(0x4f15a0,{0x8b,0x4c,0x24,0x04,0x8b,0x01,0x8b,0x50,0x30},streamFast::readU32Stock,streamFast::readU32);
+            bindEntry(0x4f18e0,{0x83,0x7c,0x24,0x10,0x01,0x53,0x56,0x57},streamFast::writeU32Stock,streamFast::writeU32);
+        }
+        if(refpack::matches(image))
+            bindEntry(0x54bef0,{0x8b,0x4c,0x24,0x0c,0x8b,0x54,0x24,0x04},refpack::stock,refpack::decompress);
     }
 }
