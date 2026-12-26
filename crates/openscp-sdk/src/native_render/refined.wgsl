@@ -203,6 +203,7 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
  let bounce=select(data.rgb,vec3f(0.),stock);
  var illumination=vec3f(.38*ambient+(light(normal)-.38)*direct)+bounce;
  var shine=vec3f(0.);
+ var pane=0.;
  if config.flags.z!=0u {
    var sm=tile(windows,uv,base,a,b);
    if overlay.a>.001 {sm=mix(sm,tile(windows,local,top,tx,ty),overlay.a);}
@@ -233,7 +234,16 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
    illumination=sky*ambient+sun_color*direct*saturate(dot(normal,sun))+bounce;
    // building4CombineFinalPS: s6 is independent of sky saturation,
    // surface AO, and the interior/exterior opacity mix.
-   let env=textureSampleGrad(reflection_cube,linear_filter,reflected,dpdx(reflected),dpdy(reflected));
+   // The camera's W row points into the scene. Recover the incident
+   // direction independently of triangle winding for coated windows.
+   let incident=select(-view,view,dot(view,transpose(camera)[3].xyz)>0.);
+   let coated=config.flags.z==2u && data.w>0.;
+   let coverage=(1.-opacity)*saturate(strength)*(1.-smoothstep(.65,.95,abs(normal.z)));
+   pane=select(0.,coverage,coated);
+   let mirror=reflect(incident,normal);
+   let use_mirror=pane>0.;
+   let env=textureSampleGrad(reflection_cube,linear_filter,select(reflected,mirror,use_mirror),
+     select(dpdx(reflected),dpdx(mirror),use_mirror),select(dpdy(reflected),dpdy(mirror),use_mirror));
    shine+=env.rgb*surface.g*strength;
    if miniature {
      // Separate roof weathering from grazing-angle reflections in glazing.
@@ -257,5 +267,5 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
      glow=min(glow,2.-1./max(glow,vec3f(1.)));
    }
  }
- return vec4f(color*illumination+glow+shine,select(1.,0.,data.w>0.));
+ return vec4f(color*illumination+glow+shine,select(1.,select(0.,-pane,pane>0.),data.w>0.));
 }

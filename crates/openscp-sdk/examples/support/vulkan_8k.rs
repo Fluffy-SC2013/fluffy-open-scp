@@ -100,7 +100,7 @@ pub fn export_frame(
     [width, height]: [u32; 2],
     dir: &Path,
     index: usize,
-    encode: impl FnOnce(&mut CommandEncoder, &TextureView),
+    encode: impl FnOnce(&mut CommandEncoder, &TextureView) -> Result<()>,
 ) -> Result<()> {
     let size = Extent3d {
         width,
@@ -125,7 +125,7 @@ pub fn export_frame(
         mapped_at_creation: false,
     });
     let mut enc = device.create_command_encoder(&Default::default());
-    encode(&mut enc, &texture.create_view(&Default::default()));
+    encode(&mut enc, &texture.create_view(&Default::default()))?;
     enc.copy_texture_to_buffer(
         texture.as_image_copy(),
         TexelCopyBufferInfo {

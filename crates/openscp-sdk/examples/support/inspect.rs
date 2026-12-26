@@ -163,6 +163,7 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
         look,
         Some((map, flight, backend)),
         Output::Interactive,
+        false,
     )
 }
 
@@ -173,17 +174,32 @@ enum Output<'a> {
 }
 
 pub fn vulkan_8k(args: &[OsString], extras: &[OsString]) -> Result<()> {
+    let (glass, args) = match args {
+        [flag, rest @ ..] if flag == "--glass" => (true, rest),
+        _ => (false, args),
+    };
     let (mode, args) = match args {
         [flag, dir, rest @ ..] if flag == "--export" => (Output::Export(Path::new(dir)), rest),
         [flag, rest @ ..] if flag == "--check-present" => (Output::CheckPresent, rest),
         _ => (Output::Interactive, args),
     };
     let [save, data] = args else {
-        return Err("city_present --vulkan-8k [--export DIR] CITY.egb|CITY_DIR SimCityData".into());
+        return Err(
+            "city_present --vulkan-8k [--glass] [--export DIR] CITY.egb|CITY_DIR SimCityData"
+                .into(),
+        );
     };
     let egb = vk::snapshot(Path::new(save))?.into_os_string();
     eprintln!("snapshot={egb:?}");
-    present(&egb, data, extras, DaylightLook::TiltShift, None, mode)
+    present(
+        &egb,
+        data,
+        extras,
+        DaylightLook::TiltShift,
+        None,
+        mode,
+        glass,
+    )
 }
 
 fn present(
@@ -193,6 +209,7 @@ fn present(
     look: DaylightLook,
     scripted: Option<(&OsString, Flight, Backends)>,
     mode: Output<'_>,
+    glass: bool,
 ) -> Result<()> {
     let mut desc = InstanceDescriptor::new_without_display_handle();
     desc.backends = scripted.as_ref().map_or(Backends::VULKAN, |s| s.2);
@@ -265,6 +282,13 @@ fn present(
     };
     let depth = target(TextureFormat::Depth32Float);
     let color = target(look.scene_format());
+    let reflections = glass
+        .then(|| {
+            openscp_sdk::native_render::VulkanGlass::new(&device, color.texture(), depth.texture())
+        })
+        .transpose()?;
+    let resolved = reflections.as_ref().map_or(&color, |g| g.output());
+    day.saved.set_glass_mask(glass);
     let output = target(format);
     let light = light_target(&device, SIZE[0], SIZE[1]);
     let mut city = CityPass::upload_daylight(&device, look, &view, true)?;
@@ -291,7 +315,7 @@ fn present(
         &device,
         &queue,
         &city,
-        &color,
+        resolved,
         &depth,
         &anchor,
         Some(&light),
@@ -311,7 +335,10 @@ fn present(
     let draw = |enc: &mut CommandEncoder, color_pass: bool| {
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
             label: Some("inspection city"),
-            color_attachments: &[Some(attachment(&color, Color::BLACK))],
+            color_attachments: &[Some(attachment(
+                if color_pass { &color } else { resolved },
+                Color::BLACK,
+            ))],
             depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                 view: &depth,
                 depth_ops: Some(Operations {
@@ -323,7 +350,7 @@ fn present(
             ..Default::default()
         });
         city.draw(&mut pass);
-        if color_pass {
+        if color_pass && !glass {
             city.draw_particles(&mut pass);
         }
     };
@@ -345,8 +372,12 @@ fn present(
             draw(enc, false);
             sun.gather(&queue, enc, &light, m, 1., 50000.);
             draw(enc, true);
+            if let Some(g) = &reflections {
+                g.encode_city(&queue, enc, &city, &depth, m, 1., 50000.)?;
+            }
             sun.encode(&queue, enc, &output, m, 1., 50000.);
             aa.encode(enc, dest);
+            Ok::<(), Box<dyn std::error::Error>>(())
         };
     if let Output::Export(dir) = mode {
         for (i, pose) in flight.poses.iter().enumerate() {
@@ -440,7 +471,7 @@ fn present(
             &image.texture.create_view(&Default::default()),
             now.duration_since(start).as_secs_f32(),
             flight.overview(),
-        );
+        )?;
         queue.submit([enc.finish()]);
         image.present();
         if check {

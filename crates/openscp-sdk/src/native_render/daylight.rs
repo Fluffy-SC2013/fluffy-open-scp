@@ -123,6 +123,13 @@ impl CityPass {
         saved: &SavedBuildings,
         lighting: Option<&TextureView>,
     ) -> Result<usize, &'static str> {
+        if saved.glass_mask
+            && (device.adapter_info().backend != Backend::Vulkan
+                || self.format != TextureFormat::Rgba16Float
+                || lighting.is_none())
+        {
+            return Err("glass mask requires Vulkan, FP16 and deferred lighting");
+        }
         let fallback = super::sunlight::light_target(device, 1, 1);
         let lighting = lighting.unwrap_or(&fallback);
         if !(0.0..=1.0).contains(&saved.air_pollution) {
@@ -262,7 +269,7 @@ impl CityPass {
                         12
                     },
                     u32::from(s.normal_map.is_some()),
-                    u32::from(s.interiors.is_some()),
+                    u32::from(s.interiors.is_some()) * (1 + u32::from(saved.glass_mask)),
                     saved.air_pollution.to_bits(),
                     saved.profile.sky[0].to_bits(),
                     saved.profile.sky[1].to_bits(),

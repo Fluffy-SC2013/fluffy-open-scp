@@ -580,11 +580,11 @@ SDR 并按需执行 FXAA。切换镜头自动重新对焦，未做跨帧平滑�
 输出为 RGBA8 sRGB，镜头处理在 `Sunlight::encode` 内完成，界面应在此后合成。
 分辨率改变时重建目标和光照通道。离屏计时列不含镜头处理，不能由此推算完整帧耗时。
 
-### 48-EA 实际游戏的 Vulkan 过渡路径
+### 原生 Vulkan 与 48-EA 兼容路径归档
 
-[城市摄影试用、主菜单玻璃参数与后续渲染目标](RENDERING.md)
+[原生 Vulkan 玻璃、主菜单参数与渲染目标](RENDERING.md)。新渲染工作只使用原生 Vulkan。下文记录已交付的 DXVK 包，供识别旧安装和回退。
 
-先退出游戏和 Dawn，运行 `D:/real-ea/48-EA-DXVK/Start-48-EA.exe`。
+旧入口为 `D:/real-ea/48-EA-DXVK/Start-48-EA.exe`。
 此包使用 [48-EA 原配对](../../docs/re/traffic64-ea48-20261226.md)，保留 47 的行人修复、
 48 的车辆批处理以及 EA 场景、界面和 8K 地形。启动前检查已安装的 DXVK、面板配置和后端选择。
 同目录 `Audit-48-EA.exe` 查看交通审计，`Restore-47-EA.exe` 恢复 47 并保留 DXVK。

@@ -1,6 +1,24 @@
 # 城市摄影与 Vulkan 渲染计划
 
-## 48-EA 实机摄影包 0.1.1
+## Vulkan 玻璃反射
+
+新开发只使用硬件 Vulkan。SDK 的 [VulkanGlass](src/native_render/glass.rs) 直接接收宿主的 wgpu Vulkan 帧，不创建窗口、读取存档或调用 DXVK。48-EA 尚未提供这个输入。把 D3D9 后端切回系统库只会退出转译路径。
+
+### 宿主接入
+
+1. 同一设备提供单采样、同尺寸的二维 RGBA16F 线性场景色与 D32F 深度，均为单 mip 且允许采样。创建 `VulkanGlass::new`，换目标或改尺寸时重建。颜色 alpha 小于零表示窗户覆盖率的相反数。其余像素原样传递。宿主负责在建筑材质阶段标记玻璃，单张已合成的截图缺少必要信息。
+2. 逐帧调用 `encode`，提供对应的 Z 向上对称透视矩阵、近远裁剪距离、正向或反向深度和朝向太阳的向量。同一实例在下一台相机写入前提交。反射沿深度重建的表面法线追踪近处物体，越界、深度断层和远处使用天空近似。按入射角混合双界面反射，夜间淡出。屏外建筑不参与追踪。
+3. `output()` 返回 GPU 纹理视图，后续再合成粒子、雾、景深与界面。每帧只更新 80 字节参数，无需 CPU 读回。额外 FP16 目标在 1080p 约 15.8 MiB，在 4K 约 63.3 MiB。
+
+SDK 自身的 `CityPass` 通过 `SavedBuildings::set_glass_mask(true)` 开启建筑通道，使用原窗户遮罩、镜面强度和表面朝向，保留假内景和自发光。法线预绘制复用反射输出，AO 收集完成后才覆盖。示例中的 `encode_city` 使用与当前日景一致的太阳方向并在反射后绘制粒子。游戏宿主可直接传入实时太阳方向。未改动 EA 游戏的材质包。
+
+### 离线验证
+
+用 `native-render` 构建示例。原生检查入口为 `city_present --vulkan-8k --glass --check-present CITY.egb SimCityData`。同机位比较用 `city_gpu --roads --glass --tilt-shift --shot KEYS.json vulkan CITY.egb MAP.package SimCityData NEW_DIR`，移除 `--glass` 获得对照。设备支持时，`glass_and_particles_gpu_ms` 单独记录反射与粒子，原有首轮几何计时不包含这两项。
+
+RTX 5060 Laptop 上，8192 米地图、1920 × 1080 内部尺寸的四个固定机位分别测得反射与粒子 0.267、0.109、0.224、0.165 ms。离线还原有 57 个未解析单元，数据只用于核对渲染步骤。窗口呈现测试使用 938 × 484 表面。游戏帧率、实际幕墙、夜灯、内景和界面均待真实宿主验证。
+
+## 已归档的 48-EA 实机摄影包 0.1.1
 
 退出游戏和 Dawn，打开本机 `D:/real-ea/48-EA-Photo/`。此版本沿用已经启用 DXVK 的 48-EA。启动器只接受本机已核对的相机版本。Dawn 打开后由玩家启动游戏。
 

@@ -37,6 +37,7 @@ pub struct SavedBuildings {
     /// the unused writeBounceLight variant with linear tintParams RGB.
     pub bounce_tint: Option<[f32; 3]>,
     pub(super) reflection: Option<super::biome::Reflection>,
+    pub(super) glass_mask: bool,
     pub(super) profile: super::sunlight::FilmProfile,
     pub(super) decals: HashMap<u64, DecalState>,
     pub(super) lights: HashMap<u64, [f32; 2]>,
@@ -69,6 +70,11 @@ fn settled(flags: u64, occupancy: Option<f32>, driven: bool, all_lit: bool) -> [
     [p, 1.]
 }
 impl SavedBuildings {
+    /// Before attaching daylight, opt into the VulkanGlass HDR alpha contract.
+    /// Only masked building4 windows in the lit color pass can write negative alpha.
+    pub fn set_glass_mask(&mut self, enabled: bool) {
+        self.glass_mask = enabled;
+    }
     /// Profile texture, face width and mip count, if the source is available.
     pub fn reflection_cube(&self) -> Option<(u32, u32, u32)> {
         self.reflection.as_ref().map(|m| (m.id, m.side, m.levels))

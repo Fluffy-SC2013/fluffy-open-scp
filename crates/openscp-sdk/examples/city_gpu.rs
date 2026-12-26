@@ -32,6 +32,10 @@ fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
     let roads = scene::road_option(&mut args);
+    let glass = args.first().is_some_and(|a| a == "--glass");
+    if glass {
+        args.remove(0);
+    }
     let look = if args.first().is_some_and(|a| a == "--tilt-shift") {
         DaylightLook::TiltShift
     } else if args.first().is_some_and(|a| a == "--cinematic") {
@@ -108,10 +112,13 @@ fn main() -> Result<()> {
     }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] [--roads] [--daylight | --refined | --cinematic | --tilt-shift] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa | --timings-only] [--uhd]"
+            "city_gpu [--extra-package FILE] [--roads] [--glass] [--daylight | --refined | --cinematic | --tilt-shift] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa | --timings-only] [--uhd]"
                 .into(),
         );
     };
+    if glass && (api != "vulkan" || look == DaylightLook::Original || verify) {
+        return Err("--glass requires Vulkan cinematic or tilt-shift shots without deltas".into());
+    }
     let mut desc = InstanceDescriptor::new_without_display_handle();
     desc.backends = match api.to_str() {
         Some("dx12") => Backends::DX12,
@@ -131,12 +138,24 @@ fn main() -> Result<()> {
     if info.device_type == DeviceType::Cpu {
         return Err("software adapter".into());
     }
+    let glass_timer = glass
+        && adapter
+            .features()
+            .contains(Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
     let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
-        required_features: Features::TIMESTAMP_QUERY,
+        required_features: Features::TIMESTAMP_QUERY
+            | if glass_timer {
+                Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+            } else {
+                Features::empty()
+            },
         ..Default::default()
     }))?;
     let (mut view, environment, tick, layer) =
         scene::load_scene(egb, Some(map), data, &extras, roads, daylight.as_mut())?;
+    if let Some(day) = &mut daylight {
+        day.saved.set_glass_mask(glass);
+    }
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = CityPass::upload_daylight(&device, look, &view, shot.is_some())?;
     let size = Extent3d {
@@ -239,6 +258,10 @@ fn main() -> Result<()> {
     );
     let cv = color.create_view(&Default::default());
     let dv = depth.create_view(&Default::default());
+    let reflections = glass
+        .then(|| openscp_sdk::native_render::VulkanGlass::new(&device, &color, &depth))
+        .transpose()?;
+    let resolved = reflections.as_ref().map_or(&cv, |g| g.output());
     let queries = device.create_query_set(&QuerySetDescriptor {
         label: None,
         ty: QueryType::Timestamp,
@@ -266,7 +289,7 @@ fn main() -> Result<()> {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &cv,
+                    view: if color_pass.get() { &cv } else { resolved },
                     resolve_target: None,
                     depth_slice: None,
                     ops: Operations {
@@ -304,7 +327,7 @@ fn main() -> Result<()> {
             });
             let before = Instant::now();
             renderer.draw(&mut pass);
-            if color_pass.get() {
+            if color_pass.get() && !glass {
                 renderer.draw_particles(&mut pass);
             }
             encode.set(before.elapsed().as_secs_f64() * 1e3);
@@ -384,7 +407,7 @@ fn main() -> Result<()> {
                     &device,
                     &queue,
                     &renderer,
-                    &cv,
+                    resolved,
                     &dv,
                     frames.last().unwrap(),
                     Some(light),
@@ -461,8 +484,28 @@ fn main() -> Result<()> {
                 render(&renderer)?;
                 color_pass.set(false);
                 let mut encoder = device.create_command_encoder(&Default::default());
+                if let Some(g) = &reflections {
+                    if glass_timer {
+                        encoder.write_timestamp(&queries, 0);
+                    }
+                    g.encode_city(&queue, &mut encoder, &renderer, &dv, m, 1., 50000.)?;
+                    if glass_timer {
+                        encoder.write_timestamp(&queries, 1);
+                        encoder.resolve_query_set(&queries, 0..2, &resolve, 0);
+                        encoder.copy_buffer_to_buffer(&resolve, 0, &staging, 0, 16);
+                    }
+                }
                 pass.encode(&queue, &mut encoder, output, m, 1., 50000.);
                 queue.submit([encoder.finish()]);
+                if glass_timer {
+                    let bytes = read(&device, &staging)?;
+                    let a = u64::from_le_bytes(bytes[..8].try_into()?);
+                    let b = u64::from_le_bytes(bytes[8..].try_into()?);
+                    let ms = b.checked_sub(a).ok_or("invalid glass timestamps")? as f64
+                        * queue.get_timestamp_period() as f64
+                        / 1e6;
+                    eprintln!("frame={i} glass_and_particles_gpu_ms={ms:.4}");
+                }
             }
             let pixels = if let Some((filter, output)) = &aa {
                 let mut encoder = device.create_command_encoder(&Default::default());
