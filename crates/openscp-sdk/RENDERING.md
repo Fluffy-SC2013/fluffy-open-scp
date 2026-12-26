@@ -1,5 +1,15 @@
 # 城市摄影与 Vulkan 渲染计划
 
+## 49-EA 联合测试
+
+直接从 48-EA 升级。先退出游戏、Dawn 和旧预览，运行 `D:/real-ea/49-EA-Vulkan/Start-49-EA.exe`，再由玩家从 Dawn 启动窗口模式的游戏。Windows 要求选择窗口时只选 SimCity。若主菜单异常卡住，退出并恢复，勿进城或保存。
+
+* 启动器校验本机主程序、已登记的 48 或 49 运行库及相机包。它使用 49 配对的 Dawn、运行库和 Traffic64-49，保留现有 8K 地图设置和系统图形后端。车辆部分沿用 `f5a18a58` 的异步加减速及位置补算、行人同优先级处理和审计。运行 `Audit-49-EA.exe` 查看车辆记录。退出游戏、Dawn 和预览后运行 `Restore-48-EA.exe` 恢复 48 配对及相机 0.1.1，不会启动游戏。
+* 轻景深相机 0.1.2 和默认 75% 的移轴半径一起启用。夜间在同一暂停机位按 Ctrl+F9 对比预览与游戏原图，观察路灯、窗灯、白墙和底栏。Ctrl+F10 仅切换外层虚化，Ctrl+左右箭头调强度，Ctrl+上下箭头移焦，Ctrl+F11 退出预览。关闭预览仍保留游戏相机和车辆优化。
+* 根据周围八个采样点估计局部光源，提亮孤立亮点并添加小范围辉光。已经合成到画面里的浮动文字和反光也可能被增强。灯具、玻璃材质、阴影和场景曝光仍由游戏本身计算。窗口采集经过 D3D11 暂存和 CPU 复制，Vulkan 执行后处理与呈现，无 DXVK。此版本未接入 DLSS 或帧生成。
+* 若要测试 HDR，先在目标显示器启用 Windows HDR，再打开联合入口。显示器处于 PQ/BT.2020、参考白和峰值有效、Vulkan 窗口支持扩展线性 sRGB 且浮点采集可用时，预览控制台显示 `HDR · scRGB FP16` 和参考白、峰值。否则使用带灯光增强的 SDR。程序不更改系统设置。采用 [Windows HDR 显示约定](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range)、[参考白读数](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_sdr_white_level) 和 [浮点窗口采集](https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/screen-capture)。高光由窗口图像重建，无法找回已剪裁细节，也没有游戏引擎原生 HDR10 输出。
+* 本机离线检查覆盖了车辆双进程回放、版本切换与回退、相机唯一性、错误配对拒绝、FP16 采集、浮点和 SDR 着色器读回。SDR 合成图中，输入红通道均为 192 的灯点、墙面中心和边缘控件分别输出 231、199 和 192。最终交付文件在 658 × 414 和 807 × 510 两种合成窗口上均通过呈现和点击穿透检查。当前桌面未提供 HDR 浮点交换链。真实 HDR 显示效果、游戏操作和帧率需单独验收。
+
 ## 48-EA 轻景深
 
 上一版实机截图显示 Vulkan 已在 RTX 5060 Laptop 上呈现 1350 × 864 和 1920 × 1080 的窗口画面。已核对本机运行库回执为 `system`，安装的摄影相机包 SHA-256 以 `6229e0f0` 开头，版本为 0.1.1。游戏的自动景深和窗口移轴均可能影响最终画面。截图无法区分两者对单栋楼的贡献。

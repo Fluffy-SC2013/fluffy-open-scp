@@ -14,7 +14,7 @@ static class Launch48 {
     const string Header = "[runtime]\r\n";
     const string SystemHeader = Header + "backend=system\r\n";
     static readonly Encoding Utf = new UTF8Encoding(false,true);
-    static string T(string cn,string en) {
+    internal static string T(string cn,string en) {
         return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="zh" ? cn : en;
     }
     static string Digest(byte[] data) {
@@ -23,7 +23,7 @@ static class Launch48 {
     static void Require(bool ok,string file) {
         if(!ok) throw new IOException(T("配置或版本不匹配，已停止。","Unexpected version or configuration.")+"\n"+file);
     }
-    static void Verify(string path,string digest) {
+    internal static void Verify(string path,string digest) {
         using(var sha=SHA256.Create()) using(var f=File.OpenRead(path))
             Require(BitConverter.ToString(sha.ComputeHash(f)).Replace("-","")==digest,path);
     }
@@ -66,7 +66,7 @@ static class Launch48 {
         }
     }
 #endif
-    static void Closed() {
+    internal static void Closed() {
         foreach(var p in Process.GetProcesses()) using(p) {
             var n=p.ProcessName.ToLowerInvariant();
             if(n=="simcity" || n=="dawn" || n.StartsWith("dawn-") || n=="city_lens")

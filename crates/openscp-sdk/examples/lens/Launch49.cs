@@ -1,0 +1,77 @@
+// Pack with Launch48 (SOFT), the matching RetailSwitch, Bundle and LensBuild.
+// Activate is also exercised against an isolated install without starting Dawn.
+using System;
+using System.IO;
+using System.Diagnostics;
+using System.Threading;
+using System.Windows.Forms;
+
+static class Launch49 {
+#if RESTORE
+    static readonly bool Restore=true;
+#else
+    static readonly bool Restore=false;
+#endif
+    internal static string Activate(string root,string files) {
+        var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
+        var dll=Path.Combine(root,"SimCity","d3d9.dll");
+        Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+        try { Launch48.Verify(dll,Bundle.Previous.ToUpperInvariant()); }
+        catch(IOException) { Launch48.Verify(dll,Bundle.Next.ToUpperInvariant()); }
+        if(Restore)
+            Launch48.Verify(Path.Combine(root,"Traffic64-48.exe"),Bundle.Worker.ToUpperInvariant());
+        else
+            Launch48.Verify(Path.Combine(files,"city_lens.exe"),LensBuild.Sha256);
+        byte[] runtime;
+        using(var stream=typeof(Launch49).Assembly.GetManifestResourceStream("runtime"))
+        using(var reader=new BinaryReader(stream)) runtime=reader.ReadBytes((int)stream.Length);
+        var oldCamera=Path.Combine(root,"SimCityData","OpenSCP_6229e0f085be25952e7b3c41b5182201030545fa711bc02b753380a02703c351.package");
+        bool changeFocus=File.Exists(oldCamera)!=Restore;
+        bool selected=!Restore && Launch48.Switch(ini,false);
+        bool switched=false;
+        try {
+            Launch48.Focus(root,files,Restore);
+            switched=changeFocus;
+            return RetailSwitch.Activate(root,runtime);
+        } catch {
+            try { if(switched) Launch48.Focus(root,files,!Restore); }
+            finally { if(selected) Launch48.Switch(ini,true); }
+            throw;
+        }
+    }
+    [STAThread] static int Main() {
+        try {
+            Process viewer;
+            using(var gate=new Mutex(false,@"Local\OpenSCP-Dawn-EA-Switch")) {
+                if(!gate.WaitOne(0)) throw new IOException(Launch48.T("正在切换版本。","Another switch is in progress."));
+                Launch48.Closed();
+                foreach(var p in Process.GetProcessesByName("Traffic64-49")) using(p)
+                    throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
+                var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
+                var dawn=Activate(Bundle.Root,files);
+                if(Restore) {
+                    MessageBox.Show(Launch48.T("已恢复 48-EA 及摄影相机 0.1.1。","Restored 48-EA and photo camera 0.1.1."),"OpenSCP");
+                    return 0;
+                }
+                viewer=Process.Start(new ProcessStartInfo(Path.Combine(files,"city_lens.exe"),"--preview"){
+                    UseShellExecute=false,WorkingDirectory=files
+                });
+                try {
+                    if(viewer.WaitForExit(1000)) throw new IOException(Launch48.T("预览启动失败。","Preview startup failed."));
+                    Process.Start(new ProcessStartInfo(dawn){UseShellExecute=false,WorkingDirectory=Bundle.Root});
+                } catch {
+                    if(!viewer.HasExited) viewer.Kill();
+                    throw;
+                }
+            }
+            using(viewer) {
+                viewer.WaitForExit();
+                if(viewer.ExitCode!=0) throw new IOException(Launch48.T("预览已停止。请使用窗口模式，并在 Windows 弹窗中选择 SimCity。游戏可以继续运行。","Preview stopped. Use windowed mode and select SimCity in the Windows picker. The game can keep running."));
+            }
+            return 0;
+        } catch(Exception e) {
+            MessageBox.Show(e.Message,"OpenSCP 49-EA Vulkan");
+            return 1;
+        }
+    }
+}
