@@ -1,0 +1,399 @@
+mod capture;
+mod check;
+mod gpu;
+use std::{
+    io,
+    ptr::null_mut,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize, RoUninitialize};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Globalization::GetUserDefaultUILanguage,
+        Graphics::{Dwm::*, Gdi::*},
+        System::{Diagnostics::ToolHelp::*, LibraryLoader::GetModuleHandleW},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+    core::w,
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+fn tr(zh: &'static str, en: &'static str) -> &'static str {
+    if unsafe { GetUserDefaultUILanguage() } & 1023 == 4 {
+        zh
+    } else {
+        en
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Area {
+    origin: [i32; 2],
+    size: [u32; 2],
+    // Client offsets and outer sizes with and without invisible resize borders.
+    bounds: [[i32; 4]; 2],
+}
+impl Area {
+    fn get(hwnd: HWND) -> Option<Self> {
+        unsafe {
+            let mut client = RECT::default();
+            let mut p = POINT::default();
+            let mut outer = RECT::default();
+            if GetClientRect(hwnd, &mut client) == 0
+                || ClientToScreen(hwnd, &mut p) == 0
+                || GetWindowRect(hwnd, &mut outer) == 0
+                || client.right < 64
+                || client.bottom < 64
+            {
+                return None;
+            }
+            let mut visible = outer;
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&mut visible as *mut RECT).cast(),
+                size_of::<RECT>() as u32,
+            );
+            Some(Self {
+                origin: [p.x, p.y],
+                size: [client.right as u32, client.bottom as u32],
+                bounds: [visible, outer].map(|r| {
+                    [
+                        p.x - r.left,
+                        p.y - r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                    ]
+                }),
+            })
+        }
+    }
+    fn crop(self, frame: [i32; 2]) -> Option<[u32; 2]> {
+        if frame == self.size.map(|v| v as i32) {
+            return Some([0, 0]);
+        }
+        self.bounds.iter().find_map(|&[x, y, w, h]| {
+            ([w, h] == frame
+                && x >= 0
+                && y >= 0
+                && x + self.size[0] as i32 <= w
+                && y + self.size[1] as i32 <= h)
+                .then_some([x as u32, y as u32])
+        })
+    }
+}
+struct Window(HWND);
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.0);
+        }
+    }
+}
+unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_CLOSE => {
+                PostQuitMessage(0);
+                0
+            }
+            WM_NCHITTEST => HTTRANSPARENT as isize,
+            WM_MOUSEACTIVATE => MA_NOACTIVATE as isize,
+            _ => DefWindowProcW(hwnd, msg, w, l),
+        }
+    }
+}
+impl Window {
+    fn overlay() -> Result<Self> {
+        unsafe {
+            let name = w!("OpenSCP.Vulkan.Lens");
+            let module = GetModuleHandleW(null_mut());
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                hInstance: module,
+                lpszClassName: name,
+                ..Default::default()
+            };
+            if RegisterClassW(&class) == 0 {
+                return Err(io::Error::last_os_error().into());
+            }
+            let win = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                name,
+                name,
+                WS_POPUP,
+                0,
+                0,
+                64,
+                64,
+                null_mut(),
+                null_mut(),
+                module,
+                null_mut(),
+            );
+            if win.is_null() {
+                return Err(io::Error::last_os_error().into());
+            }
+            let this = Self(win);
+            if SetLayeredWindowAttributes(win, 0, 255, LWA_ALPHA) == 0 {
+                return Err(io::Error::last_os_error().into());
+            }
+            Ok(this)
+        }
+    }
+    fn hide(&self) {
+        unsafe {
+            ShowWindow(self.0, SW_HIDE);
+        }
+    }
+    fn place(&self, area: Area, show: bool) -> Result<()> {
+        let [x, y] = area.origin;
+        let [w, h] = area.size;
+        let flags = SWP_NOACTIVATE | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+        if unsafe { SetWindowPos(self.0, HWND_TOPMOST, x, y, w as i32, h as i32, flags) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+}
+fn pid(hwnd: HWND) -> u32 {
+    let mut p = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut p);
+    }
+    p
+}
+// Only match a visible SimCity.exe foreground window. No handle to the
+// process, injection, memory inspection or desktop-wide frame capture.
+fn game(hwnd: HWND) -> bool {
+    unsafe {
+        let mut title = [0u16; 256];
+        let len = GetWindowTextW(hwnd, title.as_mut_ptr(), 256) as usize;
+        if !String::from_utf16_lossy(&title[..len])
+            .to_ascii_lowercase()
+            .contains("simcity")
+        {
+            return false;
+        }
+        let target = pid(hwnd);
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if list == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = Process32FirstW(list, &mut entry);
+        let mut found = false;
+        while ok != 0 {
+            if entry.th32ProcessID == target {
+                let name = entry.szExeFile.split(|&v| v == 0).next().unwrap();
+                found = String::from_utf16_lossy(name).eq_ignore_ascii_case("SimCity.exe");
+                break;
+            }
+            ok = Process32NextW(list, &mut entry);
+        }
+        CloseHandle(list);
+        found
+    }
+}
+#[derive(Default)]
+struct Keys {
+    bypass: bool,
+    flat: bool,
+    focus: i32,
+    registered: bool,
+}
+impl Keys {
+    fn register(&mut self, active: bool) -> Result<()> {
+        if active == self.registered {
+            return Ok(());
+        }
+        for (i, key) in [VK_F9, VK_F10, VK_UP, VK_DOWN].into_iter().enumerate() {
+            let id = [1, 2, 4, 5][i];
+            if !active {
+                unsafe {
+                    UnregisterHotKey(null_mut(), id);
+                }
+            } else if unsafe {
+                RegisterHotKey(null_mut(), id, MOD_CONTROL | MOD_NOREPEAT, key as u32)
+            } == 0
+            {
+                return Err(format!(
+                    "{} Ctrl+{}",
+                    tr("热键被占用", "Hotkey unavailable"),
+                    ["F9", "F10", "↑", "↓"][i]
+                )
+                .into());
+            }
+        }
+        self.registered = active;
+        Ok(())
+    }
+    fn pump(&mut self) -> bool {
+        let mut msg = MSG::default();
+        unsafe {
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                match msg.message {
+                    WM_QUIT => return false,
+                    WM_HOTKEY => match msg.wParam {
+                        1 => self.bypass = !self.bypass,
+                        2 => {
+                            self.bypass = false;
+                            self.flat = !self.flat
+                        }
+                        3 => return false,
+                        4 => self.focus = (self.focus - 1).max(-5),
+                        5 => self.focus = (self.focus + 1).min(5),
+                        _ => (),
+                    },
+                    _ => {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+fn session(check: bool) -> Result<()> {
+    let win = Window::overlay()?;
+    let mut lens = gpu::Lens::new(&win, check)?;
+    if check {
+        return check::run(&win, &mut lens);
+    }
+    let mut keys = Keys::default();
+    if unsafe { RegisterHotKey(null_mut(), 3, MOD_CONTROL | MOD_NOREPEAT, VK_F11 as u32) } == 0 {
+        return Err(tr("Ctrl+F11 已被占用。", "Ctrl+F11 is unavailable.").into());
+    }
+    eprintln!(
+        "{}",
+        tr(
+            "等待前台窗口 SimCity。Ctrl+F9 原图开关，Ctrl+F10 移轴或清晰，Ctrl+↑↓ 移动焦带，Ctrl+F11 退出。",
+            "Waiting for SimCity in windowed mode. Ctrl+F9 bypass, Ctrl+F10 tilt or clear, Ctrl+Up/Down focus, Ctrl+F11 quit."
+        )
+    );
+    let hwnd = loop {
+        if !keys.pump() {
+            return Ok(());
+        }
+        let h = unsafe { GetForegroundWindow() };
+        if !h.is_null() && game(h) && Area::get(h).is_some_and(|a| a.size[0] >= 640) {
+            break h;
+        }
+        sleep(Duration::from_millis(180));
+    };
+    let id = pid(hwnd);
+    let item = capture::Source::choose(&win, hwnd, &mut keys)?;
+    let mut source = None;
+    let mut shown = false;
+    let mut last = None;
+    let mut updated = Instant::now();
+    let mut received = false;
+    while keys.pump() && pid(hwnd) == id && id != 0 {
+        let active = unsafe {
+            GetForegroundWindow() == hwnd && IsIconic(hwnd) == 0 && IsWindowVisible(hwnd) != 0
+        };
+        keys.register(active)?;
+        let Some(area) = Area::get(hwnd).filter(|_| active && !keys.bypass) else {
+            if shown {
+                win.hide();
+                shown = false
+            }
+            source = None;
+            last = None;
+            sleep(Duration::from_millis(45));
+            continue;
+        };
+        if last.is_some_and(|prev: Area| prev.size != area.size) {
+            source = None;
+            received = false;
+        }
+        if source.is_none() {
+            source = Some(capture::Source::open(&item)?);
+            updated = Instant::now();
+        }
+        if last != Some(area) {
+            win.place(area, false)?;
+            last = Some(area);
+            shown = false;
+        }
+        lens.resize(area.size)?;
+        let got = source
+            .as_mut()
+            .unwrap()
+            .read(area, |bytes, pitch| lens.upload(bytes, pitch))?;
+        if got && lens.draw(!keys.flat, 0.51 + keys.focus as f32 * 0.05)? {
+            received = true;
+            if !shown && unsafe { GetForegroundWindow() } == hwnd {
+                win.place(area, true)?;
+                shown = true;
+                eprintln!(
+                    "{} {} × {}",
+                    tr("预览", "Preview"),
+                    area.size[0],
+                    area.size[1]
+                );
+            }
+            updated = Instant::now();
+        } else {
+            if shown && updated.elapsed() > Duration::from_millis(450) {
+                win.hide();
+                shown = false
+            }
+            if !received && updated.elapsed() > Duration::from_secs(8) {
+                return Err(tr(
+                    "未收到可用的游戏画面，请使用窗口模式。",
+                    "No usable game frame. Use windowed mode.",
+                )
+                .into());
+            }
+            sleep(Duration::from_millis(3));
+        }
+    }
+    Ok(())
+}
+pub fn run() -> Result<()> {
+    let check = match std::env::args().nth(1).as_deref() {
+        Some("--check") | Some("--check-window") | Some("--fixture") => true,
+        Some("--preview") => false,
+        _ => return Err("city_lens --preview | --check".into()),
+    };
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        RoInitialize(RO_INIT_SINGLETHREADED)?;
+    }
+    let result = if std::env::args().nth(1).as_deref() == Some("--fixture") {
+        check::fixture()
+    } else {
+        session(check)
+    };
+    unsafe {
+        RoUninitialize();
+    }
+    result
+}
+
+#[test]
+fn capture_bounds_on_secondary_display_and_resize() {
+    let area = Area {
+        origin: [-2047, 105],
+        size: [1920, 1080],
+        bounds: [[2, 45, 1924, 1127], [11, 45, 1942, 1136]],
+    };
+    assert_eq!(area.crop([1920, 1080]), Some([0, 0]));
+    assert_eq!(area.crop([1924, 1127]), Some([2, 45]));
+    assert_eq!(area.crop([1942, 1136]), Some([11, 45]));
+    assert_eq!(area.crop([1280, 720]), None);
+    assert_eq!(
+        Area {
+            bounds: [[-1, 0, 1924, 1127]; 2],
+            ..area
+        }
+        .crop([1924, 1127]),
+        None
+    );
+}

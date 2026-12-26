@@ -12,6 +12,8 @@ repository = "https://github.com/Fluffy-SC2013/fluffy-open-scp"
 [features]
 map = ["dep:serde"]
 native-render = ["restoration","dep:base64","dep:wgpu","dep:bytemuck","dep:pollster","dep:png"]
+window-preview = ["native-render", "dep:windows"]
+window-preview-test = ["window-preview", "windows/UI_Composition", "windows/System"]
 default = ["package", "properties", "rw4"]
 package = ["dep:dbpf"]
 properties = ["dep:sc-properties", "dep:dbpf"]
@@ -78,8 +80,15 @@ required-features = ["argscript", "package"]
 name = "city_gpu"
 required-features = ["native-render"]
 
+[target."cfg(windows)".dependencies]
+windows = { version = "0.62", optional = true, features = ["Graphics_Capture", "Graphics_DirectX_Direct3D11", "Win32_System_WinRT_Graphics_Capture", "Win32_System_WinRT_Direct3D11", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Dxgi_Common", "Win32_UI_Shell"] }
+
 [target."cfg(windows)".dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Devices_Display", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_UI_HiDpi"] }
+windows-sys = { version = "0.61", features = ["Win32_Devices_Display", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_Globalization"] }
+
+[[example]]
+name = "city_lens"
+required-features = ["window-preview"]
 
 [[example]]
 name = "city_present"

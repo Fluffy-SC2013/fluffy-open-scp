@@ -1,5 +1,30 @@
 # 城市摄影与 Vulkan 渲染计划
 
+## 48-EA 窗口画面预览
+
+本机入口为 `D:/real-ea/48-EA-Vulkan-Lens/Start-48-EA-Lens.exe`。先退出游戏和 Dawn。由玩家打开此入口，它会校验本机 48-EA、在已有 INI 的 runtime 段写入 `backend=system`，然后打开预览和 Dawn。由玩家在 Dawn 启动游戏，使用窗口模式。若 Windows 显示窗口选择器，只选 SimCity。切回游戏并保持前台。若菜单载入异常，退出并恢复，勿进城或保存。
+
+| 操作 | 效果 |
+| --- | --- |
+| Ctrl+F9 | 关闭预览显示原图，再按恢复。对照时保持同一机位。 |
+| Ctrl+F10 | 切换移轴摄影与清晰调色。 |
+| Ctrl+↑ / Ctrl+↓ | 上下移动焦带，每次移动画面高度的 5%。 |
+| Ctrl+F11 | 退出预览，游戏继续运行。 |
+
+后端选择在退出后保持有效。关闭 SimCity、Dawn 和预览，再运行同目录 `Restore-48-EA-Graphics.exe` 可恢复原来的自动后端选择，本机原先会加载 DXVK。两个入口仅接受基线 INI 或本次转换后的版本，遇到其他修改即停止。未替换 DLL、地图、存档、相机包或车辆组件。配置切换的独立测试在副本上完成。
+
+### 已确认的接口
+
+开发版静态代码 `docs/source-code/SimCity-dev-ida.c` 第 337584–337597 行创建并设置渲染器，280434 行是内部工厂。第 359445、359576 行在 RenderWare 直接创建 D3D9 和设备。第 375025 行 `RegisterDrawLayers` 注册脚本层和变体，1441283 行是 `cUIManager::DrawLayer`。这些是内部调用，未找到能给外部程序直接交付场景、深度和 UI 的插件入口。开发版行号不能当作发售版地址。[现用代理](../../probes/runtime/native_map_runtime/proxy.cpp) 的 system 分支跳过外部后端。后续完整 Vulkan 渲染仍需宿主提供真实场景帧。
+
+[窗口预览](examples/lens/mod.rs) 从前台的 SimCity.exe 获取窗口，使用 Windows [CreateForWindow](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) 或[系统选择器](https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/screen-capture)。窗口失焦或预览关闭时释放取帧会话。无注入、无游戏进程内存访问、不保存画面。Windows 传入 D3D11 纹理，预览按客户区裁切，经 CPU 暂存上传给硬件 Vulkan。画面搬运可能增加延迟与开销。游戏底层仍走系统 D3D9。
+
+着色器按画面位置做移轴、色调调整和焦内锐化，底部及边角渐隐。因为输入已经合成 UI，浮窗和部分文字可能受影响。无法据此改变玻璃材质、重算真实景深、接入 DLSS 或报告游戏帧率提升。
+
+### 独立验证
+
+用 `cargo run --locked -p openscp-sdk --features window-preview-test --example city_lens -- --check` 生成独立测试图，从 WinRT 合成对象经实际捕获池、D3D11 暂存、Vulkan 后处理到交换链读回。去掉测试特性并使用 `window-preview` 时只验证合成像素上传和显示。`--check-window` 单独验证跨进程测试窗口的自动选择。本机自动选择返回 `0x80070005`，系统选择器需用户操作，实机验收待确认。
+
 ## Vulkan 实时帧输入
 
 [VulkanScene](src/native_render/vulkan_frame.rs) 在同一个设备上接收宿主提交的相机、场景增量、动态网格和 UI。SDK 不读取游戏进程。48-EA 的后端接口仍接收 D3D9 绘制，缺少直接提交这些资源的游戏端。此阶段验证的是 SDK 消费端。
