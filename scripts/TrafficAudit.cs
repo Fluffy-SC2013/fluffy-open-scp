@@ -1,4 +1,4 @@
-// Standalone, read-only audit viewer for EA45. No game or process access.
+// Standalone, read-only audit viewer for EA46. No game or process access.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -41,7 +41,7 @@ internal static class TrafficAudit {
             if(end<=0 || end!=text.Length-1)return null;
             int start=text.LastIndexOf('\n',end-1)+1;
             var s=parser.Deserialize<Snapshot>(text.Substring(start,end-start));
-            if(s==null || s.v!=1 || s.ea!=45 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
+            if(s==null || s.v!=1 || s.ea!=46 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
                 throw new InvalidDataException(path);
             return s;
         }
@@ -264,7 +264,7 @@ internal static class TrafficAudit {
     }
 
     static int Run(bool replay) {
-        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit45");
+        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit46");
         Console.WriteLine(dir);
         var entries=new Dictionary<string,Snapshot>();
         string play=null;
@@ -307,6 +307,21 @@ internal static class TrafficAudit {
                 sum("posted"),sum("taken"),sum("completed"),sum("rejected"),sum("pending")));
             if(sum("rejected")>0)Console.WriteLine(L("尺寸无效 {0}  输入无效 {1}","Invalid size {0}  Invalid input {1}"),sum("invalid_size"),sum("invalid_input"));
             if(key=="route"||key=="junction") Console.WriteLine(L("已采用 {0}  未采用即回收 {1}  未确认 {2}","Accepted {0}  Discarded {1}  Unacknowledged {2}"),sum("accepted"),sum("replaced"),sum("awaiting_ack"));
+            if(key=="route"){
+                long updates=sum("sim_updates"),wall=sum("sim_wall_ticks");
+                if(updates>0 && wall>0){
+                    Console.WriteLine(L("模拟更新 {0} 次  平均 {1:F3} ms  最长 {2:F3} ms  超过 16.67 ms {3:P2}  每秒推进 {4:F2} tick（不含画面呈现计时）",
+                        "Simulation updates {0}  Mean {1:F3} ms  Max {2:F3} ms  Over 16.67 ms {3:P2}  Steps/s {4:F2} (not presentation timing)"),
+                        updates,1000.0*sum("sim_update_ticks")/hz/updates,1000.0*tasks.Max(t=>N(t,"sim_peak_ticks"))/hz,
+                        (double)sum("sim_over_budget")/updates,(double)sum("sim_steps")*hz/wall);
+                }
+                Console.WriteLine(L("整轮采用 {0} 次  等待超时 {1} 次  寻路入口总耗时 {2:F2} ms（含本地执行）",
+                    "Whole turns applied {0}  Timeouts {1}  Total frontier time {2:F2} ms (including local work)"),
+                    sum("whole_turns"),sum("timeouts"),1000.0*sum("frontier_ticks")/hz);
+                Console.WriteLine(L("其中采集 {0:F2} ms  等待结果 {1:F2} ms（含计算）  校验写回 {2:F2} ms",
+                    "Capture {0:F2} ms  Wait including solve {1:F2} ms  Validate and commit {2:F2} ms"),
+                    1000.0*sum("capture_ticks")/hz,1000.0*sum("await_ticks")/hz,1000.0*sum("commit_ticks")/hz);
+            }
             if(key=="route") Console.WriteLine(L("64位出队 {0}  32位确认采用的出队数 {1}","x64 pops {0}  x86 accepted pops {1}"),sum("computed_pops"),sum("accepted_pops"));
             foreach(var row in rows) {
                 var task=row.tasks[key];

@@ -6,6 +6,7 @@ struct PoolIndex {
     explicit PoolIndex(unsigned index){pendingIndex=index;}
     ~PoolIndex(){pendingIndex=prior;}
 };
+#ifdef OPENSCP_INDEPENDENT_OWNER
 struct PendingScope;
 static thread_local PendingScope* pendingScope;
 struct PendingScope {
@@ -90,3 +91,4 @@ static void offerPending(Byte* r,Heap* heap){
     }
     if(queued && !SetEvent(s->wake.value))s->failed=true;
 }
+#endif

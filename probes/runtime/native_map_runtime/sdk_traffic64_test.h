@@ -132,6 +132,11 @@ static int run(const wchar_t* file,bool study=false){
         _mm_setcsr(savedMx);
     }
     puts("PASS EA37 split lane, cached gap, FTZ parity, DAZ rejection and stale vehicle rejection");
+    // Completed simulation steps are observed at the next active entry.
+    {settlement::Update update;update.begin(72);}
+    {settlement::Update update;update.begin(75);}
+    assert(s->memory->turn[6]==2 && s->memory->turn[10]==3);
+    routes18::owner46::legacyReplay=true;
     verify18::check();
     if(study)studyRoutes41(*s);else check39(*s);
     // One invalid request, then one queued at shutdown without a wake.

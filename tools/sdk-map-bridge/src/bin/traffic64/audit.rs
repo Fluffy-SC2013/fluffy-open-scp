@@ -17,7 +17,7 @@ pub fn load_words(version: u32) -> usize {
     match version {
         42 => 2 + 96 * 2,
         43 => 2 + 192 * 2,
-        44 | 45 => 2 + (240 + 4 * 1024) * 2,
+        44..=46 => 2 + (240 + 4 * 1024) * 2,
         _ => 0,
     }
 }
@@ -150,6 +150,7 @@ struct Ledger {
     opaque: u64,
     calls: u64,
     valid: bool,
+    turn: [u64; 12],
 }
 impl Ledger {
     fn read(memory: &[AtomicU32], before: u32) -> Self {
@@ -162,6 +163,7 @@ impl Ledger {
             local: pair(8),
             opaque: pair(10),
             calls: pair(12),
+            turn: [0; 12],
             valid: memory[14].load(Relaxed) == 1,
         };
         std::sync::atomic::fence(Acquire);
@@ -246,6 +248,30 @@ impl Frame {
             }
             if i == 4 && self.version >= 41 {
                 let l = self.ledger;
+                if self.version >= 46 {
+                    let [
+                        calls,
+                        elapsed,
+                        capture,
+                        wait,
+                        commit,
+                        timeouts,
+                        updates,
+                        sim,
+                        over,
+                        peak,
+                        ticks,
+                        wall,
+                    ] = l.turn;
+                    write!(
+                        out,
+                        r#","sim_updates":{updates},"sim_update_ticks":{sim},"sim_over_budget":{over},"sim_peak_ticks":{peak},"sim_steps":{ticks},"sim_wall_ticks":{wall}"#
+                    )?;
+                    write!(
+                        out,
+                        r#","whole_turns":{calls},"frontier_ticks":{elapsed},"capture_ticks":{capture},"await_ticks":{wait},"commit_ticks":{commit},"timeouts":{timeouts}"#
+                    )?;
+                }
                 write!(
                     out,
                     r#","ordinal":{},"ledger_valid":{},"active_calls":{},"frontier_calls":{},"local_pops":{},"stock_fallbacks":{}"#,
@@ -411,7 +437,18 @@ impl<'a> Audit<'a> {
             snap.load = load_frame(self.memory, snap.version);
         }
         if snap.version >= 41 {
-            snap.ledger = Ledger::read(self.memory, before);
+            if snap.version >= 46 {
+                let end = self.memory.len() - load_words(snap.version);
+                let turn = std::array::from_fn(|i| {
+                    let at = end - 24 + 2 * i;
+                    u64::from(self.memory[at].load(Relaxed))
+                        | (u64::from(self.memory[at + 1].load(Relaxed)) << 32)
+                });
+                snap.ledger = Ledger::read(self.memory, before);
+                snap.ledger.turn = turn;
+            } else {
+                snap.ledger = Ledger::read(self.memory, before);
+            }
         }
         snap
     }

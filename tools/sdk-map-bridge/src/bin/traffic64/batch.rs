@@ -31,6 +31,11 @@ impl Batch {
             if slot[0].load(Acquire) != 1 {
                 continue;
             }
+            // An EA46 turn may arrive between the high-priority drain
+            // and this scan. The auto-reset event preserves that wake.
+            if slot[7].load(Relaxed) & 0xffff0000 == super::owner::MAGIC {
+                continue;
+            }
             let task = super::audit::Task::begin(audit.as_deref_mut(), 4, idx);
             let n = slot[3].load(Relaxed) as usize;
             let m = slot[4].load(Relaxed) as usize;

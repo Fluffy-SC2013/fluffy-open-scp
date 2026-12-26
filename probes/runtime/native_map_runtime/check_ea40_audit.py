@@ -16,7 +16,7 @@ def check(root):
         if rows[0]["play"] != latest:
             continue
         for row in rows:
-            assert row["replay"] and row["v"] == 1 and row["ea"] in (40, 41, 42, 43, 44, 45)
+            assert row["replay"] and row["v"] == 1 and row["ea"] in (40, 41, 42, 43, 44, 45, 46)
             assert row["end_qpc"] >= row["start_qpc"] and row["hz"] > 0
             assert row["skipped"] == row["io_errors"] == 0
             for task in row["tasks"].values():
@@ -35,12 +35,18 @@ def check(root):
     assert active["seq"] >= 2
     assert all(t["taken"] for t in active["tasks"].values())
     route = active["tasks"]["route"]
-    assert (route["accepted"], route["accepted_pops"]) == (16, 8000 + 2303)
+    if active["ea"] >= 46:
+        assert (route["accepted"], route["accepted_pops"]) == (144, 134451)
+        assert route["sim_updates"] == 2 and route["sim_steps"] == 3
+        assert route["whole_turns"] == 128 and not route["timeouts"]
+        assert 0 < sum(route[k] for k in ("capture_ticks", "await_ticks", "commit_ticks")) <= route["frontier_ticks"]
+    else:
+        assert (route["accepted"], route["accepted_pops"]) == (16, 8000 + 2303)
     assert route["last_reject_slot"] == 15 and route["invalid_size"] == 1
     assert int(route["pending_mask"], 16) == 1 << 15
     assert route["replaced"] > 0 and route["computed_pops"] > route["accepted_pops"]
     assert active["tasks"]["junction"]["accepted"] == 2
-    if root.name in ("Audit41", "Audit42", "Audit43", "Audit44", "Audit45"):
+    if root.name in ("Audit41", "Audit42", "Audit43", "Audit44", "Audit45", "Audit46"):
         assert all(s["ea"] == int(root.name[5:]) for s in ends.values())
         by_order = {s["tasks"]["route"]["ordinal"]: s["tasks"]["route"] for s in ends.values()}
         assert set(by_order) == {1, 2, 3}
@@ -48,7 +54,7 @@ def check(root):
         assert route["local_pops"] > 0 and route["stock_fallbacks"] == 0
         assert not by_order[2]["ledger_valid"]
         assert by_order[3]["stock_fallbacks"] == 1 and by_order[3]["local_pops"] == 0
-    if root.name in ("Audit44", "Audit45"):
+    if root.name in ("Audit44", "Audit45", "Audit46"):
         detail = active["load44"]
         assert len(detail) == 96 and detail[95] == 1
         assert detail[0:2] == [2, 512] and detail[32:34] == [2, 0]

@@ -1,4 +1,4 @@
-"""Exercise the shipped viewer with an isolated EA41, EA42, EA43, EA44 or EA45 replay."""
+"""Exercise the shipped viewer with an isolated EA41, EA42, EA43, EA44, EA45 or EA46 replay."""
 import json
 import os
 from pathlib import Path
@@ -80,7 +80,10 @@ if row["ea"] >= 44:
         check("Gap breakdown incomplete", *args)
     row["load44"] = z
     save(1)
-if row["ea"] == 45:
+if row["ea"] >= 45:
+    if row["ea"] >= 46:
+        check("Whole turns applied 128", *args)
+        check("整轮采用 128 次", "--zh", "--replay")
     check("Busy primary passes 2/2", *args)
     check("追加分发有任务", "--zh", "--replay")
     for index in [39, 40, 41, 42, 44, 45, 47]:

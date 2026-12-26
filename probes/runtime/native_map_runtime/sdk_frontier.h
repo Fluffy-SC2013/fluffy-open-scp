@@ -118,7 +118,7 @@ static bool batchJunction(Network& net,unsigned j,const unsigned* edges,unsigned
     unsigned used=gatherRows(net,heap,edges,n,rows,nodes);
     if(used<2)return false;
     Relaxed out[4]={};
-#ifdef OPENSCP_TRAFFIC64
+#if defined(OPENSCP_TRAFFIC64) && defined(OPENSCP_INDEPENDENT_OWNER)
     if(!consumePending(j,rows,used,reverse,out))
 #endif
     {
@@ -150,7 +150,10 @@ static void __fastcall junctionUpdate(Byte* r,void*,unsigned j){
     }
 }
 #ifdef OPENSCP_TRAFFIC64
+#include "sdk_owner46.h"
+#ifdef OPENSCP_INDEPENDENT_OWNER
 #include "sdk_batch39.h"
+#endif
 #endif
 // Preserve the native iteration budget, including discarded or re-keyed nodes.
 // No graph pointer survives a virtual call.
@@ -169,15 +172,19 @@ static void __fastcall frontier(Byte* r,void*,int budget){
     FrontierBatch batch;
     unsigned stripe=0;
 #ifdef OPENSCP_TRAFFIC64
-    // Check the four projected roots only during the first stripe.
+#ifdef OPENSCP_INDEPENDENT_OWNER
     PendingScope pending;
     const int originalBudget=budget;
-    if(originalBudget==1000)budget-=int(batch39::take(r,heap));
+    if(owner46::legacyReplay){
+        if(originalBudget==1000)budget-=int(batch39::take(r,heap));
+    }else
+#endif
+    if(owner46::turn(r,heap,budget,debit)){debit.whole=true;return;}
 #endif
     for(;budget>0;--budget){
         if(!valid(heap))return fallback();
         if(heap->begin==heap->end)return;
-#ifdef OPENSCP_TRAFFIC64
+#if defined(OPENSCP_TRAFFIC64) && defined(OPENSCP_INDEPENDENT_OWNER)
         if(stripe==8)pending.allow=false;
 #endif
         if(!(stripe++&7))batch.gather(r,*heap,budget);
@@ -222,8 +229,8 @@ static void __fastcall frontier(Byte* r,void*,int budget){
             if(now.has(id,28))refreshSide(r,reinterpret_cast<Road*>(now.start)[id].ends[d^1],id,d);
         }
     }
-#ifdef OPENSCP_TRAFFIC64
-    if(inSdkCity() && ReadAcquire(&traffic37::enabled)){
+#if defined(OPENSCP_TRAFFIC64) && defined(OPENSCP_INDEPENDENT_OWNER)
+    if(owner46::legacyReplay && inSdkCity() && ReadAcquire(&traffic37::enabled)){
         if(originalBudget==1000)batch39::offer(r,heap);
         if(stripe>=8)offerPending(r,heap);
     }

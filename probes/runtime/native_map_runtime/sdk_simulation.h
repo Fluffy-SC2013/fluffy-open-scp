@@ -65,8 +65,15 @@ static sim17::lane::Input clockInput(Byte* g,float delta){
 static void __fastcall beginFrame(Byte* g,void*,float elapsed,float real){
     unsigned saved=ticket;
     ticket=0;
-    if(inSdkCity() && !g[0x406] && word(g+0x10) && elapsed>0 && !(_mm_getcsr()&0x6000))
+#ifdef OPENSCP_TRAFFIC64
+    traffic37::settlement::Update update;
+#endif
+    if(inSdkCity() && !g[0x406] && word(g+0x10) && elapsed>0 && !(_mm_getcsr()&0x6000)){
+#ifdef OPENSCP_TRAFFIC64
+        if(ReadAcquire(&traffic37::enabled))update.begin(word(g+0x17a0));
+#endif
         ticket=sim17::lane::offer(clockInput(g,elapsed));
+    }
     struct Restore {unsigned previous;~Restore(){ticket=previous;}} restore{saved};
     gameUpdate(g,elapsed,real);
 }

@@ -62,11 +62,11 @@ try {
         try {
             $env:LOCALAPPDATA=Join-Path $output ("replay-"+[guid]::NewGuid().ToString('N'))
             & ./sdk-test.exe --ea39-test $TrafficWorker
-            if($LASTEXITCODE){throw 'EA45 worker handoff or fallback failed'}
-            $auditPath="$env:LOCALAPPDATA/OpenSCP/Audit45"
+            if($LASTEXITCODE){throw 'EA46 worker handoff or fallback failed'}
+            $auditPath="$env:LOCALAPPDATA/OpenSCP/Audit46"
         } finally { $env:LOCALAPPDATA=$originalAppData }
         python "$PSScriptRoot/check_ea40_audit.py" $auditPath
-        if($LASTEXITCODE){throw 'EA45 task ledger mismatch'}
+        if($LASTEXITCODE){throw 'EA46 task ledger mismatch'}
     }
     if($EaImage){
         # Detached PE reference and read-only files only. Never run SimCity.

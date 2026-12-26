@@ -26,6 +26,8 @@ struct Batch39 {
     Result39 out[2048];
 };
 static_assert(sizeof(Batch39)==4*(8+16*1024+6*512+2+8*1024));
+// EA46. One whole pool transaction at a time. Numeric columns only.
+constexpr U ownerRoads=65536,ownerHeads=2*ownerRoads;
 struct Shared {
     volatile LONG ready,stop;
     U owner,sessionLo,sessionHi,replay;
@@ -40,6 +42,8 @@ struct Shared {
     Pending pending[128];
     Gaps lanes[32];
     Batch39 batches[16];
+    U arena[4+20*ownerRoads+2*ownerHeads];
+    unsigned long long turn[12];
     load42::Mailbox load;
     // EA40 transport envelope. Previous ownership is transferred with the
     // next request. The worker may only read it after acquiring queued.
@@ -49,7 +53,7 @@ static_assert(offsetof(Shared,stamps)==offsetof(Shared,load)+sizeof(load42::Mail
 static_assert(offsetof(Shared,batches)==(16+4*1032+32*72+128*64+32*160)*4);
 static_assert(offsetof(Shared,ledger)==24 && sizeof(Shared::Ledger)==40);
 #include "sdk_route_settlement.h"
-static constexpr LONG readyCode=0x45365452;
+static constexpr LONG readyCode=0x46365452;
 struct Handle {
     HANDLE value=nullptr;
     Handle()=default;
@@ -73,11 +77,13 @@ static bool verify(HANDLE file){
     return strcmp(hex,OPENSCP_TRAFFIC64)==0;
 }
 struct Session {
-    Handle mapping,wake,process;
+    Handle mapping,wake,process,done;
     Shared* memory=nullptr;
     DWORD started=0,checked=0;
     U uploaded=0,total=0,version=0;
     bool failed=false;
+    U ownerGeneration=0,ownerN=0,ownerM=0,ownerEpoch=0;
+    DWORD ownerRetry=0;
     DWORD pageTick=0,laneTick=0;
     unsigned pagesLeft=0,lanesLeft=0;
     static bool permit(DWORD& tick,unsigned& left){
@@ -103,7 +109,8 @@ struct Session {
         SECURITY_ATTRIBUTES sa={sizeof(sa),nullptr,TRUE};
         mapping.value=CreateFileMappingW(INVALID_HANDLE_VALUE,&sa,PAGE_READWRITE,0,sizeof(Shared),nullptr);
         wake.value=CreateEventW(&sa,FALSE,FALSE,nullptr);
-        if(!mapping.value || !wake.value || !DuplicateHandle(GetCurrentProcess(),GetCurrentProcess(),
+        done.value=CreateEventW(&sa,FALSE,FALSE,nullptr);
+        if(!mapping.value || !wake.value || !done.value || !DuplicateHandle(GetCurrentProcess(),GetCurrentProcess(),
             GetCurrentProcess(),&parent.value,SYNCHRONIZE,TRUE,0))return false;
         memory=static_cast<Shared*>(MapViewOfFile(mapping.value,FILE_MAP_WRITE,0,0,sizeof(Shared)));
         if(!memory)return false;
@@ -124,9 +131,9 @@ struct Session {
         if(!attrs)return false;
         si.lpAttributeList=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrs.get());
         if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size))return false;
-        HANDLE handles[]={mapping.value,parent.value,wake.value};
+        HANDLE handles[]={mapping.value,parent.value,wake.value,done.value};
         wchar_t line[180]={};
-        swprintf_s(line,L"Traffic64-45.exe --ea45 %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]));
+        swprintf_s(line,L"Traffic64-46.exe --ea46 %u %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]),U(handles[3]));
         PROCESS_INFORMATION pi={};
         bool ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             handles,sizeof(handles),nullptr,nullptr) && CreateProcessW(path,line,nullptr,nullptr,TRUE,
@@ -134,6 +141,7 @@ struct Session {
         DeleteProcThreadAttributeList(si.lpAttributeList);
         SetHandleInformation(handles[0],HANDLE_FLAG_INHERIT,0);
         SetHandleInformation(handles[2],HANDLE_FLAG_INHERIT,0);
+        SetHandleInformation(handles[3],HANDLE_FLAG_INHERIT,0);
         if(!ok)return false;
         CloseHandle(pi.hThread);
         process.value=pi.hProcess;
@@ -230,7 +238,7 @@ static void begin(HMODULE module){
     if(!n || n>=_countof(req->path))return;
     auto slash=wcsrchr(req->path,L'\\');
     if(!slash || slash-req->path>970)return;
-    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-45.exe");
+    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-46.exe");
     AcquireSRWLockShared(&lock);req->version=generation;ReleaseSRWLockShared(&lock);
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(boot),&req->module))return;
     auto raw=req.release();

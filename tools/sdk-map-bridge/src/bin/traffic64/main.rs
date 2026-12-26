@@ -8,6 +8,8 @@ mod lanes;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod live;
 #[cfg(all(windows, target_arch = "x86_64"))]
+mod owner;
+#[cfg(all(windows, target_arch = "x86_64"))]
 mod route;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod schedule;
@@ -30,6 +32,9 @@ fn main() -> std::io::Result<()> {
     }
     if std::env::args().nth(1).as_deref() == Some("--ea40") {
         return live::run(40);
+    }
+    if std::env::args().nth(1).as_deref() == Some("--ea46") {
+        return live::run(46);
     }
     if std::env::args().nth(1).as_deref() == Some("--ea45") {
         return live::run(45);

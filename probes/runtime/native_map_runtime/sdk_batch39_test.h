@@ -6,14 +6,32 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
     using namespace replay64;
     namespace remote=routes18::batch39;
     constexpr unsigned N=width*width,M=2*width*(width-1);
-    Byte route[0x120]={},graph[0x140]={},lists[2][20*M]={},types[24]={};
-    unsigned table[4]={0,0,0,unsigned(&routes18::junctionUpdate)},stamp=0,live[M]={};
-    unsigned short flags[M]={};
-    float penalties[M]={},travel[2][M]={};
-    Node nodes[2][M]={};
-    Node* queue[2*M+16]={};
-    Road roads[M]={};
-    unsigned heads[N],count=0;
+    struct Grid {
+        Byte route[0x120]={},graph[0x140]={},lists[2][20*M]={},types[24]={};
+        unsigned table[4]={0,0,0,unsigned(&routes18::junctionUpdate)},stamp=0,live[M]={};
+        unsigned short flags[M]={};
+        float penalties[M]={},travel[2][M]={};
+        Node nodes[2][M]={};
+        Node* queue[2*M+16]={};
+        Road roads[M]={};
+        unsigned heads[N];
+    };
+    auto storage46=std::make_unique<Grid>();
+    auto& route=storage46->route;
+    auto& graph=storage46->graph;
+    auto& lists=storage46->lists;
+    auto& types=storage46->types;
+    auto& table=storage46->table;
+    auto& stamp=storage46->stamp;
+    auto& live=storage46->live;
+    auto& flags=storage46->flags;
+    auto& penalties=storage46->penalties;
+    auto& travel=storage46->travel;
+    auto& nodes=storage46->nodes;
+    auto& queue=storage46->queue;
+    auto& roads=storage46->roads;
+    auto& heads=storage46->heads;
+    unsigned count=0;
     std::vector<Words> fan(N);
     auto connect=[&](unsigned a,unsigned b){
         auto& road=roads[count];
@@ -76,6 +94,104 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
     put(traffic+0x200,unsigned(route)+4*0x108);
     put(traffic+0x204,&page);put(traffic+0x208,route+0x108);
     put(traffic+0x20c,route);put(traffic+0x214,&page);
+    if(!routes18::owner46::legacyReplay){
+        // First-turn parity, including wide heaps, policy changes and a
+        // graph edit without a generation bump. Time the entire RPC.
+        using namespace routes18;
+        assert(!owner46::retryAfter(199,200,10) && owner46::retryAfter(200,200,10)==260);
+        LARGE_INTEGER hz={};QueryPerformanceFrequency(&hz);
+        std::vector<LONGLONG> native,direct;
+        auto& ledger=session.memory->ledger;
+        auto& state46=session.memory->batches[owner46::slot].h.state;
+        for(unsigned t=0;t<32;t++){
+            // Each case is a separate city state. Respect the busy-worker
+            // cooldown between fixtures without charging it to the next turn.
+            while(session.ownerRetry && int(GetTickCount()-session.ownerRetry)<0)Sleep(1);
+            const unsigned savedMx=_mm_getcsr();
+            _mm_setcsr(t&1?0x9f80u:0x1f80u);
+            if(t==15)heads[1]=roads[heads[1]/2].links[heads[1]&1];
+            if(t==16){flags[7]=256;put(route+0x100,1u);}
+            if(t==18)flags[13]=1;
+            if(t==20)live[5]=1;
+            if(t==22)live[5]=0;
+            if(t==24)InterlockedIncrement(&meshEpoch);
+            if(t==26){travel[0][7]+=4;penalties[4]=3.25f;}
+            if(t==28)put(route+0x100,0u);
+            if(t==30)put(route+0x100,1u);
+            heap->end=heap->begin;
+            for(auto& side:nodes)for(auto& v:side)v={0,-1,FLT_MAX,FLT_MAX};
+            memset(lists,0,sizeof(lists));
+            unsigned seedCount=t==14?(std::min)(M,1300u):1u+t%5;
+            for(unsigned k=0;k<seedCount;k++){
+                unsigned id=t==14?k:(k*47+t*13)%M;
+                put(lists[0]+20*id,13u+k%5);
+                assert(solve(route,roads[id].ends[1],id,0));
+            }
+            if(t==27){nodes[0][4].g=-1000.f;city14::enqueue(heap,nullptr,&nodes[0][4],-1000.f);}
+            unsigned quota=t==11?37u:1000u;
+            const auto depth=heap->end-queue;
+            struct Copy {Node prior[2][M],results[2][M];Node* a[2*M+16],*b[2*M+16];};
+            auto copy=std::make_unique<Copy>();
+            auto& [saved,expected,initial,ordered]=*copy;
+            memcpy(saved,nodes,sizeof(nodes));memcpy(initial,queue,depth*4);
+            auto before=ledger.local;
+            {
+                PoolIndex local(UINT_MAX);
+                owner46::legacyReplay=true;
+                auto start=study41::clockTicks();
+                frontier(route,nullptr,int(quota));
+                native.push_back(study41::clockTicks()-start);
+                owner46::legacyReplay=false;
+            }
+            auto used=ledger.local-before;
+            auto end=heap->end;
+            memcpy(expected,nodes,sizeof(nodes));memcpy(ordered,queue,(end-queue)*4);
+            memcpy(nodes,saved,sizeof(nodes));memcpy(queue,initial,depth*4);heap->end=queue+depth;
+            auto start=study41::clockTicks();
+            if(quota==1000)pools32::all(traffic,nullptr);
+            else frontier(route,nullptr,int(quota));
+            direct.push_back(study41::clockTicks()-start);
+            if(ledger.local!=before+used || ReadAcquire(&state46)!=4)
+                printf("EA46 unexpected fallback turn=%u state=%ld used=%llu\n",t,ReadAcquire(&state46),used);
+            assert(ledger.local==before+used && ReadAcquire(&state46)==4);
+            assert(session.memory->arena[2]==used);
+            if(!t){
+                Network net(route);
+                assert(net.load(0,0));
+                auto reject=[&](unsigned version){
+                    assert(!owner46::commit(session,net,heap,M,N,unsigned(end-queue),version,quota));
+                    assert(heap->end==end && !memcmp(ordered,queue,(end-queue)*4));
+                    assert(!memcmp(expected,nodes,sizeof(nodes)));
+                };
+                reject(routeEpoch()+1);
+                assert(end>queue);
+                auto& firstId=session.memory->arena[4+18*M+2*N];
+                auto savedId=firstId;firstId=2*M;
+                reject(routeEpoch());firstId=savedId;
+                auto oldLimit=heap->limit;
+                heap->limit=heap->end-1;
+                reject(routeEpoch());heap->limit=oldLimit;
+            }
+            if(memcmp(nodes,expected,sizeof(nodes))){
+                printf("DIFF turn=%u width=%u depth=%d/%d\n",t,width,end-queue,heap->end-queue);
+                for(U i=0,k=0;i<2*M && k<5;i++){
+                    auto& a=nodes[i/M][i%M];auto& e=expected[i/M][i%M];
+                    if(!memcmp(&a,&e,sizeof(a)))continue;
+                    printf("  %u/%u got %g %d %g %g expected %g %d %g %g\n",i%M,i/M,
+                        a.cost,a.rank,a.g,a.rhs,e.cost,e.rank,e.g,e.rhs);
+                    ++k;
+                }
+            }
+            assert(heap->end==end && !memcmp(ordered,queue,(end-queue)*4));
+            assert(!memcmp(expected,nodes,sizeof(nodes)));
+            _mm_setcsr(savedMx);
+        }
+        std::sort(native.begin(),native.end());std::sort(direct.begin(),direct.end());
+        printf("PASS EA46 %u roads 32 turns exact, local vs whole RPC median %lld/%lld us, p95 %lld/%lld us\n",
+            M,native[16]*1000000/hz.QuadPart,direct[16]*1000000/hz.QuadPart,
+            native[30]*1000000/hz.QuadPart,direct[30]*1000000/hz.QuadPart);
+        return;
+    }
     for(unsigned turn=0;turn<8;turn++){
         const unsigned savedMx=_mm_getcsr();
         // Exercise live EA FTZ (0x9f80) on odd turns and default (0x1f80) on even turns.
@@ -85,8 +201,9 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
         put(lists[0]+20*id,turn%2?0u:13u);
         assert(routes18::solve(route,roads[id].ends[1],id,0));
         assert(heap->end!=heap->begin);
-        Node saved[2][M],expected[2][M];
-        Node* initial[2*M+16],*ordered[2*M+16];
+        struct Snapshot {Node prior[2][M],results[2][M];Node* a[2*M+16],*b[2*M+16];};
+        auto old=std::make_unique<Snapshot>();
+        auto& [saved,expected,initial,ordered]=*old;
         auto depth=heap->end-queue;
         memcpy(saved,nodes,sizeof(nodes));memcpy(initial,queue,depth*4);
         if(!turn){
@@ -177,6 +294,7 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
     printf("PASS EA39 %u roads, %u x64 + %u local pops budget, exact ranks/costs/order, stale inputs rejected\n",M,total,8000-total);
 }
 static void studyRoutes41(Session& s){
+    routes18::owner46::legacyReplay=true;
     study41::slots();
     LARGE_INTEGER hz={};
     QueryPerformanceFrequency(&hz);
@@ -191,6 +309,12 @@ static void studyRoutes41(Session& s){
     }
 }
 static void check39(Session& session){
+    routes18::owner46::legacyReplay=true;
     grid39<21>(session);
     grid39<32>(session);
+    routes18::owner46::legacyReplay=false;
+    grid39<21>(session);
+    grid39<32>(session);
+    grid39<64>(session);
+    grid39<96>(session);
 }

@@ -170,7 +170,7 @@ fn drain<const N: usize>(
         slot[0].store(if ok { 2 } else { 3 }, Release);
     }
 }
-fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result<()> {
+fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], done: HANDLE, version: u32) -> io::Result<()> {
     let mut graph = Network::default();
     // Bound scratch memory independently of save size. Each request
     // replaces all inputs, including when two pool IDs alias a slot.
@@ -188,14 +188,18 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
     } else {
         memory
     };
-    let (memory, batches) = memory.split_at(WORDS);
+    let (memory, tail) = memory.split_at(WORDS);
+    let (batches, arena) = tail.split_at(if version >= 39 { batch::WORDS } else { 0 });
+    let mut owner = super::owner::Resident::default();
     let mut batch = batch::Batch::default();
     let (header, data) = memory.split_at(16);
     let (upload, data) = data.split_at(4 * 1032);
     let (pages, data) = data.split_at(32 * 72);
     let (pools, traffic) = data.split_at(128 * 64);
     header[0].store(
-        if version == 45 {
+        if version == 46 {
+            0x46365452
+        } else if version == 45 {
             0x45365452
         } else if version == 44 {
             0x44365452
@@ -240,7 +244,12 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
             }
             return Ok(());
         }
-        if version == 45 {
+        if version == 46 && owner.dispatch(arena, batches, audit.as_mut()) {
+            // SAFETY: the paired owner inherited this event exclusively for
+            // whole turns. Release of the slot is the result, not the wake.
+            unsafe { windows_sys::Win32::System::Threading::SetEvent(done) };
+        }
+        if version >= 45 {
             planner.update(load);
         }
         if let Some(a) = audit.as_mut() {
@@ -265,12 +274,17 @@ pub fn run(version: u32) -> io::Result<()> {
     let words = WORDS
         + if version >= 39 { batch::WORDS } else { 0 }
         + if version >= 40 { COUNT * 3 } else { 0 }
-        + audit::load_words(version);
+        + audit::load_words(version)
+        + if version == 46 {
+            super::owner::WORDS
+        } else {
+            0
+        };
     let args: Vec<_> = std::env::args()
         .skip(2)
         .map(|v| v.parse::<u32>().unwrap_or(0))
         .collect();
-    if args.len() != 3 || args.contains(&0) {
+    if args.len() != 3 + usize::from(version == 46) || args.contains(&0) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     // SAFETY: Map exactly the expected protocol size. No local addresses,
@@ -283,6 +297,7 @@ pub fn run(version: u32) -> io::Result<()> {
         let result = serve(
             std::slice::from_raw_parts(view.Value.cast(), words),
             [args[1] as HANDLE, args[2] as HANDLE],
+            args.get(3).copied().unwrap_or(0) as HANDLE,
             version,
         );
         UnmapViewOfFile(view);
