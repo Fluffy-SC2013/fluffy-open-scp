@@ -16,6 +16,7 @@ static void testJobs(){
     Byte mgr[32]={};
     jobs::configuredOverride=8;
     assert(jobs::initWorkers(mgr,nullptr,7,0) && initMaskSeen==255);
+    printf("CASE worker_mask 7 %u\n",initMaskSeen);
     assert(jobs::initWorkers(mgr,nullptr,3,0) && initMaskSeen==3);
     initResult=false;
     assert(!jobs::initWorkers(mgr,nullptr,7,0) && initMaskSeen==255);
@@ -65,6 +66,7 @@ static void testLoadAccel(){
     assert(lotCalls==1 && seenFlag83c==1 && cityView[0x83c]==0);
     loadAccel::lots::update(cityView,nullptr,0.016f,0.016f);
     assert(lotCalls==2 && seenFlag83c==0 && cityView[0x83c]==0);
+    printf("CASE lots %u 1\n",lotCalls);
     state[0x78]=0;
     loadAccel::lots::update(cityView,nullptr,0.016f,0.016f);
     assert(lotCalls==3 && seenFlag83c==0 && !loadAccel::lots::primedView);
@@ -97,6 +99,7 @@ static void testLoadAccel(){
     assert(uiCalls==2);
     for(unsigned k=0;k<10;++k){accelClockMs+=16;loadAccel::uiThrottle::update(uiMgr,nullptr,16);}
     assert(uiCalls==2);
+    printf("COUNT loading_ui 12 %u\n",uiCalls);
     // Non-empty delegate queue forces immediate pass-through.
     sim16::put(uiMgr+0x74,4u);
     accelClockMs+=16;loadAccel::uiThrottle::update(uiMgr,nullptr,16);
@@ -122,6 +125,7 @@ static void testLoadAccel(){
     state[0x78]=6;
     loadAccel::texTtl::update(fakeManager,nullptr);
     assert(texUpdateCalls==1 && texScanSeen==0 && texScanGlobal==256u);
+    printf("CASE ttl %u %u\n",texScanGlobal,texScanSeen);
     state[0x78]=4;
     loadAccel::texTtl::update(fakeManager,nullptr);
     assert(texUpdateCalls==2 && texScanSeen==256u && texScanGlobal==256u);
@@ -140,6 +144,7 @@ static void testLoadAccel(){
     assert(saveDbCalls==0);
     assert(loadAccel::aoCacheGuard::saveToDb(fakeManager,nullptr,entry2d+8,nullptr,0));
     assert(saveDbCalls==1);
+    printf("CASE ao 2 %u\n",saveDbCalls);
 
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     puts("PASS loadAccel lots priming, phase-2/6 UI throttle, TTL freeze, and 3D AO SaveToDB guard");
@@ -276,6 +281,7 @@ static void testStreamFast(){
     writtenStream.clear();writeCalls=0;failWriteAtCall=false;
     assert(streamFast::writeU32(writer,words.data(),unsigned(words.size()),0u));
     assert(writeCalls==3 && writtenStream.size()==words.size()*4u);
+    printf("COUNT write_u32 %u %u\n",unsigned(words.size()),writeCalls);
     for(unsigned i=0;i<words.size();++i)
         assert(word(writtenStream.data()+i*4)==_byteswap_ulong(words[i]));
     writtenStream.clear();writeCalls=0;failWriteAtCall=true;
@@ -391,6 +397,9 @@ static void replayRefpack(const wchar_t* path){
     readAt(index,entries.data(),unsigned(entries.size()));
     assert(word(entries.data())==4);
     unsigned checked=0;
+    using Timer=std::chrono::steady_clock;
+    Timer::duration bounded{},scalar{};
+    unsigned long long decodedBytes=0;
     for(unsigned i=0;i<count;++i){
         const Byte* entry=entries.data()+8+28*i;
         if((word(entry+24)&0xffffu)!=0xffffu)continue;
@@ -398,11 +407,22 @@ static void replayRefpack(const wchar_t* path){
         assert(n && n<INT_MAX && size<INT_MAX);
         Bytes packed(n),out(size+16,0xaa),expected(size+16,0xaa);
         readAt(word(entry+12),packed.data(),n);
-        assert(refpack::decompress(packed.data(),n,out.data(),size,0)==size);
-        assert(refpackReference(expected.data(),packed.data())==size && out==expected);
+        const auto beginDecode=Timer::now();
+        unsigned got=refpack::decompress(packed.data(),n,out.data(),size,0);
+        const auto decodedAt=Timer::now();
+        if(got!=size)throw std::runtime_error("invalid RefPack record");
+        unsigned reference=refpackReference(expected.data(),packed.data());
+        const auto referenceAt=Timer::now();
+        if(reference!=size || out!=expected)throw std::runtime_error("RefPack mismatch");
+        bounded+=decodedAt-beginDecode;
+        scalar+=referenceAt-decodedAt;
+        decodedBytes+=size;
         ++checked;
     }
     assert(checked);
+    printf("REFPACK %u %llu %lld %lld\n",checked,decodedBytes,
+           std::chrono::duration_cast<std::chrono::nanoseconds>(scalar).count(),
+           std::chrono::duration_cast<std::chrono::nanoseconds>(bounded).count());
     printf("PASS %u real RefPack records, scalar equality and output guards\n",checked);
 }
 

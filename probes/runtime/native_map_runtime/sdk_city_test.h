@@ -270,6 +270,7 @@ static void check(){
         for(auto p=h.begin;p!=h.end;++p)assert((*p)->rank==p-h.begin);
     }
     assert(prior==300);
+    printf("CASE heap 256 %u\n",unsigned(h.end-h.begin));
     std::vector<Road> roads(65536);
     for(unsigned i=0;i<roads.size();++i)roads[i].links[0]=(i+1)%5*2;
     unsigned out[5]={0,0,0,0,123};

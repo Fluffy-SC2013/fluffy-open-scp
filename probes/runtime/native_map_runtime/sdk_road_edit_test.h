@@ -145,6 +145,7 @@ static void check(){
     pairs[3]=0;
     for(unsigned i=0;i<count;++i)refresh(manager,nullptr,route,i);
     assert(updates==count);
+    printf("CASE refresh %u %u\n",unsigned(count),unsigned(updates));
     nextBase[0]=a.data();nextBase[1]=b.data();
     resize(route,nullptr,1000);
     assert(routeEpoch()==version+2);

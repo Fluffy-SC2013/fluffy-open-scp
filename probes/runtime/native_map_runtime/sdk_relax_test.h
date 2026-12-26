@@ -198,6 +198,7 @@ static void check(){
     assert(visits==1 && choice(route,nullptr,0,0,0)!=2);
     frontier(route,nullptr,10);
     assert(visits==2 && heap->begin==heap->end);
+    printf("CASE propagation %u %u\n",unsigned(visits),unsigned(heap->end-heap->begin));
     junctionUpdate(route,nullptr,0);
     assert(nodes[0][1].rank>=0);
     for(auto& side:nodes)for(auto& node:side)node.rank=-1;

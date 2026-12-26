@@ -92,6 +92,7 @@ static void tests(){
         if(i==4096)assert(pos==69632);
     }
     assert(!stream[0x15] && calls==2);
+    printf("COUNT decoded_reads %u %u\n",65532u/4,calls);
     assert(retail::read(stream,nullptr,out+65532,4476)==4468);
     assert(stream[0x15] && calls==3 && !retail::read(stream,nullptr,out,1));
     for(unsigned i=0;i<70000;i++)assert(out[i]==Byte(i));
@@ -255,6 +256,7 @@ static void frameTests(){
     pumped=0;
     retail::publishFrame(state,6,2);
     assert(pumped==5 && drained==5 && !locked);
+    printf("CASE publication %u %u\n",pumped,drained);
     tail+=4;
     memcpy(fakeManager+0xdc+0x5c,&tail,4);
     stopOnPump=true;
@@ -313,6 +315,7 @@ static void frameTests(){
 #include "sdk_scene_test.h"
 #include "sdk_vertex_growth_test.h"
 #include "sdk_save_view_test.h"
+#include "sdk_save_bench_test.h"
 #include "sdk_web_composition_test.h"
 #include "sdk_road_edit_test.h"
 #include "sdk_simulation_test.h"
@@ -456,6 +459,7 @@ int wmain(int argc,wchar_t** argv){
     if(argc==3 && !wcscmp(argv[1],L"--ea41-study"))return test37::run(argv[2],true);
     if(argc==3 && (!wcscmp(argv[1],L"--ea37-test") || !wcscmp(argv[1],L"--ea39-test")))return test37::run(argv[2]);
 #endif
+    if(argc==3 && !wcscmp(argv[1],L"--save-bench"))return saveBench::run(argv[2]);
     if(argc==2 && !wcscmp(argv[1],L"--traffic64-handoff"))return handoff64::run();
     if(argc==2 && !wcscmp(argv[1],L"--traffic64-replay"))return runTraffic64Replay();
     if(argc==2 && !wcscmp(argv[1],L"--traffic-bench")){verifyScan36::run(true);return 0;}
@@ -492,6 +496,19 @@ int wmain(int argc,wchar_t** argv){
         }
         return 0;
     }
+    // Synthetic request sweep, with isolated, idle 4/8 KiB buffers.
+    // Counts exact-size misses, without issuing any graphics commands.
+    vertexPool::Entry big{state,8192,0,nullptr,nullptr};
+    vertexPool::Entry small{state,4096,0,nullptr,&big};
+    unsigned misses=0,remaining=0;
+    for(unsigned bytes=256;bytes<=12288;bytes+=256){
+        auto match=[](unsigned n){return n==4096 || n==8192;};
+        misses+=!match(bytes);
+        remaining+=!match(vertexPool::request(&small,bytes));
+    }
+    assert(misses==46 && remaining==16);
+    printf("COUNT vertex_misses %u %u\n",misses,remaining);
+    printf("COUNT quad_batches %u %u\n",(16383u/quadUpload::span)+1,(16383u/quadUpload::capacity)+1);
     tests();
     frameTests();
     loadTests();

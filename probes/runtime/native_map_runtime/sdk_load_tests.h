@@ -400,6 +400,7 @@ static void meshes(){
         dst[2].end=dst[2].first;
         mesh::generate(other,junction,original);
         assert(builds==5);
+        printf("CASE mesh_%s 8 %u\n",junction?"junction":"road",builds);
         state[0x78]=0;
         mesh::generate(obj,junction,original);
         assert(builds==6);
