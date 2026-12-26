@@ -188,6 +188,9 @@ impl MetricLog {
 #[cfg(test)]
 mod tests;
 
+mod tandem;
+pub use tandem::Tandem;
+
 mod audit;
 pub use audit::{AuditPipe, TaskTotals};
 

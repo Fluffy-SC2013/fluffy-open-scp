@@ -2,7 +2,7 @@
 //! not necessarily the adapter rendering the scene.
 pub use crate::infra::{
     AuditPipe, Evidence, MetricLog, MetricWindow, ReceiptBounds, ReceiptPoint, ReceiptWindow,
-    Stage, TaskTotals, WorkBatch, WorkCounters,
+    Stage, Tandem, TaskTotals, WorkBatch, WorkCounters,
 };
 use std::time::Duration;
 
