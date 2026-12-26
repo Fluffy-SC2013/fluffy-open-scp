@@ -330,19 +330,34 @@ fn present(
             camera: None,
             edits: vec![],
         };
+        let check_motion = matches!(mode, Output::CheckPresent);
         Box::new(move |enc, m, dest, time, overview| {
             packet.camera = Some(*m);
-            scene.encode(
-                enc,
-                dest,
-                VulkanFrame {
-                    packet: &packet,
-                    actors: None,
-                    ui: None,
-                    visual_seconds: time,
-                    overview,
-                },
-            )?;
+            let frame = VulkanFrame {
+                packet: &packet,
+                actors: None,
+                ui: None,
+                visual_seconds: time,
+                overview,
+            };
+            if check_motion {
+                // The three independent bookmark views are camera cuts.
+                scene.encode_with_motion(enc, dest, frame, &[], true)?;
+                let planes = scene.temporal_inputs().ok_or("missing motion output")?;
+                let t = planes.motion.texture();
+                if t.format() != TextureFormat::Rg16Float
+                    || t.size() != planes.depth.texture().size()
+                    || t.size() != planes.hudless.texture().size()
+                    || planes.previous_camera.is_some()
+                    || planes.sequence != packet.sequence
+                    || planes.current_camera != *m
+                {
+                    return Err("invalid motion output".into());
+                }
+                eprintln!("motion_rg16f={}x{} reset=true", t.width(), t.height());
+            } else {
+                scene.encode(enc, dest, frame)?;
+            }
             packet.sequence += 1;
             Ok(())
         })

@@ -561,6 +561,16 @@ impl Resident {
     pub(super) fn current_transform(&self, key: u64) -> Mat4 {
         self.state.matrices[self.state.slots[&key].1]
     }
+    // Snapshot before applying the packet. Untrusted edits are validated
+    // by the receiver before the captured state can be submitted.
+    pub(super) fn motion_source(&self, key: u64) -> Option<(usize, Mat4)> {
+        let &(model, slot) = self.state.slots.get(&key)?;
+        Some((*self.lookup.get(&Some(model))?, self.state.matrices[slot]))
+    }
+    pub(super) fn motion_mesh(&self, slot: usize) -> (&Buffer, &Buffer, u32) {
+        let mesh = &self.draws[slot].mesh;
+        (&mesh.vertices, &mesh.indices, mesh.count)
+    }
 }
 impl CityPass {
     pub(super) fn patch(

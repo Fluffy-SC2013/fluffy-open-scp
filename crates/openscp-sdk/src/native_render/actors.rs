@@ -8,6 +8,12 @@ pub(super) struct Actors {
     draws: Vec<(usize, std::ops::Range<u32>)>,
     matrices: Vec<[f32; 16]>,
 }
+impl Actors {
+    pub(super) fn motion_mesh(&self, slot: usize) -> (&Buffer, &Buffer, u32) {
+        let (v, i, count) = &self.meshes[slot];
+        (v, i, *count)
+    }
+}
 
 // Preserve depth ties and source order. Only adjacent identical meshes merge.
 fn runs(frame: &[(usize, [f32; 16])]) -> impl Iterator<Item = (usize, std::ops::Range<u32>)> + '_ {

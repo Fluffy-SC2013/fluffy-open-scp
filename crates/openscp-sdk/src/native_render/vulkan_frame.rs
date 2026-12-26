@@ -1,10 +1,12 @@
 //! Vulkan host frame boundary. The caller owns the swapchain and supplies
 //! complete frames. There is no game process, file I/O or readback here.
+mod motion;
 use super::{
     presentation::{FullscreenPass, Fxaa, fullscreen_entry},
     stream::{Packet, Receiver},
     *,
 };
+pub use motion::TemporalInputs;
 
 /// One ordered simulation update, optional replacement visual placements
 /// and an optional same-device, output-resolution straight-alpha sRGB HUD.
@@ -126,6 +128,7 @@ impl Composite {
 /// reversed Z and lit daylight using the supplied light_target and glass mask.
 /// Rebuild on resource, internal resolution or output format changes.
 pub struct VulkanScene {
+    motion: Option<motion::Motion>,
     city: CityPass,
     queue: Queue,
     receiver: Receiver,
@@ -218,6 +221,7 @@ impl VulkanScene {
             color: out,
         };
         Ok(Self {
+            motion: None,
             city,
             queue: queue.clone(),
             receiver: Receiver::new(environment, base_tick),
@@ -235,7 +239,9 @@ impl VulkanScene {
         &mut self,
         meshes: &[(Vec<[f32; 3]>, Vec<u32>)],
     ) -> Result<(), &'static str> {
-        self.city.set_actor_meshes(&self.composite.device, meshes)
+        self.city.set_actor_meshes(&self.composite.device, meshes)?;
+        self.motion = None;
+        Ok(())
     }
     /// Scene after exposure and lens resolve, before FXAA and UI.
     pub fn hudless(&self) -> &TextureView {
@@ -274,6 +280,19 @@ impl VulkanScene {
     /// PerspectiveCamera::reversed_matrix with 1 m / 50 km clipping.
     /// Submit this encoder on the original queue before encoding the next frame.
     pub fn encode(
+        &mut self,
+        enc: &mut CommandEncoder,
+        dest: &TextureView,
+        frame: VulkanFrame<'_>,
+    ) -> Result<FrameWork, &'static str> {
+        let ui = frame.ui;
+        let work = self.encode_inner(enc, dest, frame)?;
+        self.composite.encode(enc, dest, ui);
+        self.motion = None;
+        Ok(work)
+    }
+
+    fn encode_inner(
         &mut self,
         enc: &mut CommandEncoder,
         dest: &TextureView,
@@ -333,7 +352,6 @@ impl VulkanScene {
                 .encode(queue, enc, &self.composite.color, &m, 1., 50000.);
             self.last = Some(key);
         }
-        self.composite.encode(enc, dest, frame.ui);
         Ok(FrameWork {
             scene_redrawn: redraw,
             transform_bytes: bytes,

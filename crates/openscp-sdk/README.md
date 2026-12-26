@@ -638,6 +638,8 @@ SimCity64 Portable v5.6.1 的 `Play_SimCity64_RTX.cmd` 第 98–106 行和
 首帧、切城、切镜和尺寸变化传 `None` 并让时域算法重置历史。天空只响应转动和变焦。
 这一可选通道只覆盖静态几何，不会自动运行或启用 DLSS。
 
+原生 Vulkan 宿主可用 [VulkanScene::encode_with_motion](RENDERING.md#相机和刚体运动向量) 同步处理移动的刚体，并通过 `temporal_inputs()` 取得同帧的颜色、深度、运动向量与相机矩阵。
+
 后续接入顺序依照 [Streamline 设备指南](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuide.md)
 与 [DLSS 集成指南](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md)。
 

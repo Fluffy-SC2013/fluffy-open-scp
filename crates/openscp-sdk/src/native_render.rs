@@ -12,7 +12,7 @@ mod sky_table;
 mod glass;
 pub use glass::VulkanGlass;
 mod vulkan_frame;
-pub use vulkan_frame::{VulkanScene, VulkanFrame, FrameWork};
+pub use vulkan_frame::{FrameWork, TemporalInputs, VulkanFrame, VulkanScene};
 mod sunlight;
 mod tilt_shift;
 pub use biome::TerrainMaterial;

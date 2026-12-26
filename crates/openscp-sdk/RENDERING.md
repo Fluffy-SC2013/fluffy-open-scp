@@ -6,10 +6,20 @@
 
 1. 创建硬件 Vulkan 设备。用内存中的场景初始化反向深度的 `CityPass::upload_daylight` 和 `DaylightLook::TiltShift`。材质路径使用 `set_glass_mask(true)`，将同一个 `light_target` 传入 `set_lit_daylight` 和 `VulkanScene::new`。静态阴影准备完成后调用 `set_actor_meshes`。当前动态网格只使用几何着色，不写入建筑拾取层，不更新静态级联或 AO 体积。
 2. 每帧使用 `VulkanFrame` 传入同一场景和基准 tick 的 SCP1 包，首包携带相机。投影采用 `reversed_matrix(aspect, 1., 50000.)`。视觉时间单独传入，暂停模拟时仍可推进水面与粒子。动态实例传 `None` 保留上一帧，空切片清除，最多 4096 个。相邻相同网格合并绘制，保留提交顺序。矩阵只上传首个至末个变化槽位的连续区间。
-3. UI 使用同一设备上的 RGBA8 或 BGRA8 sRGB 直通 alpha 纹理，尺寸与最终输出一致。先对场景做 FXAA，在同一遍绘制中按输出像素读取并在线性空间混合 UI。动态分辨率下界面仍保持原尺寸。场景、相机、视觉时间和视图模式不变时，复用上次场景颜色。`hudless()` 提供界面合成前的 SDR 颜色，`depth()` 提供反向 D32F 深度。动态运动向量和 DLSS 帧生成仍待接入。
+3. UI 使用同一设备上的 RGBA8 或 BGRA8 sRGB 直通 alpha 纹理，尺寸与最终输出一致。先对场景做 FXAA，在同一遍绘制中按输出像素读取并在线性空间混合 UI。动态分辨率下界面仍保持原尺寸。场景、相机、视觉时间和视图模式不变时，复用上次场景颜色。`hudless()` 提供界面合成前的 SDR 颜色，`depth()` 提供反向 D32F 深度。
 4. 调用 `encode` 后在原队列提交本帧，再接收下一帧。输出使用单采样 sRGB 默认视图。内部尺寸、输出格式或场景代次改变时重建。检查 `FrameWork` 可区分场景重绘、变换上传字节数和每遍动态绘制次数。
 
 无存档的[硬件像素测试](src/native_render/vulkan_frame/tests.rs)覆盖相机方向、无效输入重试、重复帧、同一 UI 纹理刷新、单像素边缘、半透明混合、模型移动和清空。运行 `cargo test --locked -p openscp-sdk --features native-render --lib native_render::vulkan_frame -- --include-ignored`。8K 地图的 `city_present --vulkan-8k --glass` 也走此入口，其静态场景未提供游戏 UI 或实时动态模型。
+
+### 相机和刚体运动向量
+
+需要运动向量时调用 [encode_with_motion](src/native_render/vulkan_frame/motion.rs)。动态网格列表与稳定身份列表按下标配对，身份在对象整个生命周期内保持不变。宿主复用槽位时需分配新的身份。保留上帧列表时传空身份切片。SCP1 场景实例使用已注册的实例键。每帧提交前检查身份个数和重复项，拒绝的帧不会推进历史。
+
+`temporal_inputs()` 返回同一序号下无 UI 的 SDR 场景、反向深度、前后帧相机和 RG16F 运动向量。所有纹理均为内部分辨率。向量采用上一帧坐标减当前坐标，单位为像素，向右、向下为正。首帧、显式切镜或序号跳跃时清零，上一帧相机为空。普通 `encode` 和重建动态网格库会释放运动目标。宿主须在下一帧写入前消费纹理。
+
+相机移动时先重投影，再用当前深度相等测试覆盖可见的移动刚体。相机静止时跳过全屏重投影，清零后只画变化的网格。新出现和更换网格的物体写零。硬件测试检查了实例重排、前景遮挡、相机与模型同时移动、静止帧、切镜与断帧。8K 地图的三个独立机位仅验证切镜重置与纹理尺寸。
+
+目前只覆盖不透明刚体。粒子、波浪、透明混合和顶点形变缺少逐像素运动。镜头仍使用无抖动投影，尚未接入 DLAA 或帧生成。
 
 ## Vulkan 玻璃反射
 
@@ -79,4 +89,4 @@ RTX 5060 Laptop 上，8192 米地图、1920 × 1080 内部尺寸的四个固定�
 | 4 | 在海岸、高山、沙漠、温带按太阳高度驱动物理天空。预留约三小时的连续晨昏过渡、月光、体积云与渐隐云影。云、水使用独立视觉时钟。 | 检查整点跳变、夜间闪烁、暂停时云水缓动和高速昼夜切换。保持游戏时间与存档不变。 |
 | 5 | 原生 Vulkan 使用线性高动态范围场景色，单独合成 UI，提供 SDR 和 10-bit HDR10 输出。先打通深度、曝光、抖动、前后帧矩阵和覆盖动态物体的运动向量，再接 DLAA、DLSS 超分、Reflex 与可选帧生成。 | 验证显示器、交换链色彩空间、HDR 元数据与 SDR 回退。检查细窗、远路、玻璃、车辆、粒子、菜单和快速切镜。无可用特性时保留原生分辨率与兼容抗锯齿。 |
 
-现有 SDK 的 CameraMotion 只覆盖静态场景。当前 EA x86 + DXVK 缺少由游戏提供的完整运动向量和独立无界面颜色等输入。帧生成仍需宿主实际接入，不能根据配置开关判断生效。按 [NVIDIA DLSS 指南](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md) 和 [Frame Generation 指南](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS_G.md) 核对设备特性、资源生命周期、UI、Reflex 与呈现要求。上表均为后续目标。
+SDK 的 CameraMotion 负责相机重投影，VulkanScene 另行处理刚体。当前 EA x86 缺少游戏端实时场景提交。帧生成仍需宿主实际接入，不能根据配置开关判断生效。按 [NVIDIA DLSS 指南](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md) 和 [Frame Generation 指南](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS_G.md) 核对设备特性、资源生命周期、UI、Reflex 与呈现要求。上表均为后续目标。

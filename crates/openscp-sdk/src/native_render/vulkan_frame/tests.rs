@@ -199,3 +199,230 @@ fn host_frames_without_save() {
     assert_eq!(full.transform_bytes, 4096 * 64);
     assert_eq!(base, row);
 }
+
+#[test]
+#[ignore = "requires hardware Vulkan"]
+fn rigid_velocities_follow_identity_and_visible_depth() {
+    use crate::restoration::{Batch, Binding, Bounds, Instance as Placement};
+    let mut desc = InstanceDescriptor::new_without_display_handle();
+    desc.backends = Backends::VULKAN;
+    let gpu = Instance::new(desc);
+    let adapter = pollster::block_on(gpu.request_adapter(&RequestAdapterOptions {
+        power_preference: PowerPreference::HighPerformance,
+        ..Default::default()
+    }))
+    .unwrap();
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).unwrap();
+    let camera = |x| {
+        PerspectiveCamera {
+            eye: [x, -8., 0.],
+            target: [x, 0., 0.],
+            vertical_fov_degrees: 90.,
+            roll_degrees: 0.,
+        }
+        .reversed_matrix(1., 1., 50000.)
+        .unwrap()
+    };
+    let tr = |x, y, z| [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., x, y, z, 1.];
+    let model = crate::ResourceId {
+        type_id: 1,
+        group: 2,
+        instance: 3,
+    };
+    let vertices = vec![[-5., 0., -5.], [5., 0., -5.], [0., 0., 5.]];
+    let bounds = Bounds {
+        center: [0.; 3],
+        extent: [5., 0., 5.],
+    };
+    let view = Overview {
+        terrain: vec![[-32., 0., -20.], [32., 0., -20.], [0., 30., -20.]],
+        indices: vec![0, 1, 2],
+        points: vec![],
+        lines: vec![],
+        unresolved: vec![],
+        batches: vec![Batch {
+            model,
+            package_index: 0,
+            vertices: vertices.clone(),
+            indices: vec![0, 1, 2],
+            local: bounds,
+            instances: vec![Placement {
+                key: 123,
+                matrix: tr(0., 8., 0.),
+                bounds: Bounds {
+                    center: [0., 8., 0.],
+                    ..bounds
+                },
+                binding: Binding {
+                    normal_preview: false,
+                    root_package: 0,
+                    graphics_package: 0,
+                    lod_source: model,
+                    lod_package: 0,
+                    root: model,
+                    graphics: model,
+                    model,
+                    lod: 0,
+                },
+            }],
+        }],
+    };
+    let city = CityPass::upload_daylight(&device, DaylightLook::TiltShift, &view, true).unwrap();
+    let fmt = TextureFormat::Rgba8UnormSrgb;
+    let mut scene = VulkanScene::new(
+        &device,
+        &queue,
+        city,
+        light_target(&device, 32, 32),
+        None,
+        &camera(0.),
+        23,
+        7,
+        fmt,
+    )
+    .unwrap();
+    scene
+        .set_actor_meshes(&[(vertices, vec![0, 1, 2])])
+        .unwrap();
+    let out = sunlight::target(&device, 32, 32, fmt);
+    let result = device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: 4,
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut read = |sequence,
+                    eye,
+                    actors: Option<&[(usize, [f32; 16])]>,
+                    ids: &[u64],
+                    edit: Option<f32>,
+                    cut|
+     -> Result<[u16; 2], &'static str> {
+        let packet = Packet {
+            environment: 23,
+            base_tick: 7,
+            sequence,
+            tick: 7,
+            camera: Some(camera(eye)),
+            edits: edit
+                .into_iter()
+                .map(|x| (123, model, tr(x, 8., 0.)))
+                .collect(),
+        };
+        let mut enc = device.create_command_encoder(&Default::default());
+        scene.encode_with_motion(
+            &mut enc,
+            &out,
+            VulkanFrame {
+                packet: &packet,
+                actors,
+                ui: None,
+                visual_seconds: 0.,
+                overview: false,
+            },
+            ids,
+            cut,
+        )?;
+        let planes = scene.temporal_inputs().unwrap();
+        assert_eq!(planes.sequence, sequence);
+        assert_eq!(planes.current_camera, camera(eye));
+        assert_eq!(
+            planes.previous_camera.is_none(),
+            cut || sequence == 0 || sequence == 10
+        );
+        assert_eq!(
+            planes.hudless.texture().size(),
+            planes.depth.texture().size()
+        );
+        assert_eq!(
+            planes.motion.texture().size(),
+            planes.depth.texture().size()
+        );
+        let mut src = planes.motion.texture().as_image_copy();
+        src.origin = Origin3d { x: 16, y: 16, z: 0 };
+        enc.copy_texture_to_buffer(
+            src,
+            TexelCopyBufferInfo {
+                buffer: &result,
+                layout: Default::default(),
+            },
+            Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([enc.finish()]);
+        result.slice(..).map_async(MapMode::Read, |r| r.unwrap());
+        device.poll(PollType::wait_indefinitely()).unwrap();
+        let bits = bytemuck::pod_read_unaligned::<[u16; 2]>(&result.slice(..).get_mapped_range());
+        result.unmap();
+        Ok(bits)
+    };
+    let a = (0, tr(0., 0., 0.));
+    let b = (0, tr(100., 0., 0.));
+    let c = (0, tr(1., 0., 0.5));
+    let zero = |v: [u16; 2]| assert!(v.iter().all(|x| x & 0x7fff <= 0x0100), "{v:x?}");
+    let check = |v: [u16; 2], expected: [u16; 2]| {
+        for (x, y) in v.into_iter().zip(expected) {
+            assert!(
+                x.abs_diff(y) <= 1 || (y == 0 && x & 0x7fff <= 0x0100),
+                "{v:x?} vs {expected:x?}"
+            );
+        }
+    };
+    zero(read(0, 0., Some(&[a, b]), &[1, 2], None, false).unwrap());
+    assert!(read(1, 0., Some(&[b, c]), &[2, 2], None, false).is_err());
+    assert!(read(1, 0., Some(&[a]), &[], None, false).is_err());
+    // The foreground moved right 2 pixels and up 1. Sorting changed.
+    check(
+        read(1, 0., Some(&[b, c]), &[2, 1], None, false).unwrap(),
+        [0xc000, 0x3c00],
+    );
+    // Geometry stayed cached. Do not repeat a previous nonzero velocity.
+    zero(read(2, 0., None, &[], None, false).unwrap());
+    // Behind the foreground, the resident model moves left by one pixel.
+    zero(read(3, 0., None, &[], Some(-1.), false).unwrap());
+    // Remove the occluder. The resident now moves right by one pixel.
+    check(
+        read(4, 0., Some(&[]), &[], Some(0.), false).unwrap(),
+        [0xbc00, 0],
+    );
+    // Camera translation by 1 m at depth 16 m = 1 pixel to the right.
+    check(read(5, 1., None, &[], None, false).unwrap(), [0x3c00, 0]);
+    // A newly spawned actor does not inherit background motion.
+    zero(read(6, 0., Some(&[a]), &[99], None, false).unwrap());
+    // Both camera and object move. Subtract the camera once.
+    check(
+        read(7, 0.5, Some(&[c]), &[99], None, false).unwrap(),
+        [0xbc00, 0x3c00],
+    );
+    zero(read(8, 0., Some(&[a]), &[99], None, true).unwrap());
+    zero(read(10, 1., Some(&[c]), &[99], None, false).unwrap());
+    let packet = Packet {
+        environment: 23,
+        base_tick: 7,
+        sequence: 11,
+        tick: 7,
+        camera: None,
+        edits: vec![],
+    };
+    let mut enc = device.create_command_encoder(&Default::default());
+    scene
+        .encode(
+            &mut enc,
+            &out,
+            VulkanFrame {
+                packet: &packet,
+                actors: None,
+                ui: None,
+                visual_seconds: 0.,
+                overview: false,
+            },
+        )
+        .unwrap();
+    queue.submit([enc.finish()]);
+    assert!(scene.temporal_inputs().is_none());
+    assert!(scene.motion_vectors().is_none());
+}
