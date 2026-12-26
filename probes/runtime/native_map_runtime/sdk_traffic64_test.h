@@ -46,6 +46,9 @@ static int run(const wchar_t* file,bool study=false){
              load42::Burst burst;
              ++burst[load42::Empty];
              load42::Segment nested(load42::Lot);}
+            {load42::Segment lot(load42::Lot);}
+            {load42::Scope job(load42::RefPack);job.units=256;}
+            load42::add(load42::UiSkipped);
             {load42::Segment ui(load42::Ui);}
         }
     }
@@ -62,6 +65,8 @@ static int run(const wchar_t* file,bool study=false){
     for(unsigned i=0;i<7;++i)six+=load[96+i];
     assert(six==load[load42::Durations+6] && load[96+load42::FrameCalls]==2);
     assert(load[96+load42::Empty]==2 && !load[96+load42::WrongThread]);
+    assert(load[192]==2 && load[193]==512 && load[224]==2 && !load[225]);
+    assert(s->memory->load.rows[0].flags==(32|16|4));
     load42::retire();
     load42::detach(&s->memory->load);
     assert(load[load42::End] && load[29]==512);

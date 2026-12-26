@@ -21,6 +21,7 @@ static DWORD frameOwner;
 static unsigned depth;
 static volatile LONG sixGeneration;
 static LONG sixSerial;
+#include "sdk_load_gaps.h"
 static Tick threadTime(){
     FILETIME created,exit,kernel,user;
     if(!GetThreadTimes(GetCurrentThread(),&created,&exit,&kernel,&user)){
@@ -30,6 +31,7 @@ static Tick threadTime(){
            (Tick(user.dwHighDateTime)<<32)+user.dwLowDateTime;
 }
 static void sliceStart(Tick t){
+    firstGap=true;startGap();
     frameOwner=GetCurrentThreadId();
     cursor=t;cpuCursor=threadTime();bucket=Initial;depth=0;
     sixSerial=sixSerial==LONG_MAX?1:sixSerial+1;
@@ -42,6 +44,8 @@ static void advance(Tick t,unsigned next){
     extra[14+bucket]=(std::max)(extra[14+bucket],delta);
     if(cpu>=cpuCursor)extra[21+bucket]+=cpu-cpuCursor;
     else ++extra[CpuInvalid];
+    if(bucket==AfterLot)sealGap(delta,cpu>=cpuCursor?cpu-cpuCursor:0,next);
+    if(next==AfterLot)startGap();
     bucket=next;cursor=t;cpuCursor=cpu;
 }
 static void sliceEnd(Tick t){
@@ -74,7 +78,10 @@ static void add(Metric key,Tick amount=1){
     const LONG id=ReadAcquire(&generation);
     if(!id)return;
     Lock hold;
-    if(id==generation)extra[key]+=amount;
+    if(id==generation){
+        extra[key]+=amount;
+        if(key==UiSkipped)skipBoundary();
+    }
 }
 // Accumulate within one publication loop. Never take the clock ledger
 // lock from a per-round counter or keep it across a native callback.

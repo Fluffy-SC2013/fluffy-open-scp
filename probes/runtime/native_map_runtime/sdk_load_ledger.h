@@ -3,8 +3,10 @@
 // before the worker exists. No thread, allocation, file I/O or per-scalar clock.
 namespace load42 {
 using Tick=unsigned long long;
-struct Mailbox { volatile LONG sequence; unsigned reserved; Tick words[192]; };
-static_assert(sizeof(Mailbox)==386*4);
+constexpr unsigned gapLimit=1024;
+struct Gap { Tick elapsed,cpu,flags,skip; };
+struct Mailbox { volatile LONG sequence; unsigned reserved; Tick words[240]; Gap rows[gapLimit]; };
+static_assert(sizeof(Mailbox)==(2+2*(240+4*gapLimit))*4);
 enum Work:unsigned {File,Inflate,RefPack,Lots,Mesh,Pump,Drain,Terrain};
 enum Field:unsigned {Start,Screen,Egb,World,Pending,Ready,End,Last,Mask,Transitions,Flags,
                      Views,Durations,MeshHits=21,Invalid=22,EgbEnd=23,WorkBase=24,Edges=48};
@@ -14,7 +16,7 @@ struct Lock {
     Lock(){AcquireSRWLockExclusive(&gate);}
     ~Lock(){ReleaseSRWLockExclusive(&gate);}
 };
-static Tick words[192];
+static Tick words[240];
 static Mailbox* published;
 static volatile LONG generation;
 static LONG serial;
@@ -25,12 +27,16 @@ static Tick now(){
 static void publish(){
     if(!published)return;
     InterlockedIncrement(&published->sequence);
+    ++lotData[35];
     memcpy(published->words,words,sizeof(words));
+    const unsigned n=unsigned(lotData[32]);
+    if(n>copied)memcpy(published->rows+copied,gaps+copied,sizeof(Gap)*(n-copied));
+    copied=n;
     InterlockedIncrement(&published->sequence);
 }
 static void attach(Mailbox* dest){
     Lock guard;
-    published=dest;
+    copied=0;published=dest;
     publish();
 }
 static void detach(Mailbox* dest){
@@ -40,6 +46,7 @@ static void detach(Mailbox* dest){
 static void reset(Tick t){
     InterlockedExchange(&sixGeneration,0);
     memset(words,0,sizeof(words));
+    copied=0;lastPublish=0;
     words[Start]=words[Last]=t;
     words[Mask]=8; // no phase observed yet
     serial=serial==LONG_MAX?1:serial+1;
@@ -101,6 +108,7 @@ static void phase(unsigned mask,bool visible,bool uiReturned){
         return;
     }
     if(!mask && !visible && !words[Pending] && !words[Screen])return;
+    const bool changed=words[Mask]!=mask;
     transition(t,mask);
     if(!mask && !visible && words[World]){
         if(!words[Ready])words[Ready]=t;
@@ -110,7 +118,14 @@ static void phase(unsigned mask,bool visible,bool uiReturned){
             InterlockedExchange(&sixGeneration,0);InterlockedExchange(&generation,0);
         }
     }else words[Ready]=0;
-    publish();
+    // Coalesce only intermediate updates. Edges, completion, attach and
+    // retirement are always flushed, including same-mask screen closure.
+    static const Tick period=[](){
+        LARGE_INTEGER hz={};QueryPerformanceFrequency(&hz);return Tick(hz.QuadPart)/20;
+    }();
+    if(changed || words[End] || words[Ready]==t || words[Screen]==t || t-lastPublish>=period){
+        lastPublish=t;publish();
+    }else ++lotData[36];
 }
 struct Scope {
     Work kind;
@@ -129,6 +144,7 @@ struct Scope {
         if(words[Mask]==6 && started>=words[Last]){
             auto q=extra+WorkSix+2*kind;
             ++q[0];q[1]+=t-started;
+            if(kind==RefPack)batchDone(false,started,t,units);
         }
         if(kind==File && hit)++words[Views];
         if(kind==Mesh && hit)++words[MeshHits];

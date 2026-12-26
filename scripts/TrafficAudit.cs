@@ -1,4 +1,4 @@
-// Standalone, read-only audit viewer for EA43. No game or process access.
+// Standalone, read-only audit viewer for EA44. No game or process access.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -18,6 +18,7 @@ internal static class TrafficAudit {
         public bool? replay {get;set;}
         public long[] load42 {get;set;}
         public long[] load43 {get;set;}
+        public long[] load44 {get;set;}
         public long seq {get;set;}
         public long start_qpc {get;set;}
         public long end_qpc {get;set;}
@@ -40,7 +41,7 @@ internal static class TrafficAudit {
             if(end<=0 || end!=text.Length-1)return null;
             int start=text.LastIndexOf('\n',end-1)+1;
             var s=parser.Deserialize<Snapshot>(text.Substring(start,end-start));
-            if(s==null || s.v!=1 || s.ea!=43 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
+            if(s==null || s.v!=1 || s.ea!=44 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
                 throw new InvalidDataException(path);
             return s;
         }
@@ -189,10 +190,63 @@ internal static class TrafficAudit {
         Console.WriteLine(L("  同一状态 6 内完成的工作（与上面时间重叠）","  Work contained within state 6 (overlaps intervals above)"));
         for(int i=0;i<8;i++)if(x[80+2*i]!=0)
             Console.WriteLine("    {0}  {1}  {2}",work[i],x[80+2*i],ms(x[81+2*i]));
+        LotReport(row,ms);
+    }
+    static bool GapTotals(long[] z,long[] x,int start) {
+        decimal n=0,wall=0,cpu=0;
+        long peak=0;
+        for(int j=start;j<start+16;j+=4) {
+            if(z[j+3]>z[j+1] || (z[j]==0 && (z[j+1]!=0 || z[j+2]!=0)))return false;
+            n+=z[j];wall+=z[j+1];cpu+=z[j+2];peak=Math.Max(peak,z[j+3]);
+        }
+        return n==x[12] && wall==x[5] && cpu==x[26] && peak==x[19];
+    }
+    static void LotReport(Snapshot row,Func<long,string> ms) {
+        var z=row.load44;
+        var x=row.load43;
+        Console.WriteLine(L("地块更新返回后的间隔","Intervals following lot updates"));
+        if(z==null || z.Length!=96 || z.Any(v=>v<0) || z[95]!=1 || z[33]!=0 || z[32]!=x[12] ||
+           z[32]==0 || z[32]>1024 || !GapTotals(z,x,48) || !GapTotals(z,x,64) ||
+           z[80]>z[32] || (decimal)z[81]+z[82]>x[5] || z[83]>z[65] || z[84]>z[85] ||
+           z[85]>x[19] || Enumerable.Range(0,16).Any(i=>z[i]>z[i+16])) {
+            Console.WriteLine(L("没有完整的间隔记录或分段不一致。","Gap breakdown incomplete or inconsistent."));
+            if(z!=null && z.Length==96 && z[33]>0)
+                Console.WriteLine(L("超出容量的间隔数 {0}","Intervals over capacity {0}"),z[33]);
+            return;
+        }
+        Console.WriteLine(L("  64 位核对通过  {0} 段  合计 {1}  中位数（下中位） {2}  P95 {3}  最长 {4}",
+            "  x64 totals verified  {0} intervals  Total {1}  Lower median {2}  P95 {3}  Max {4}"),
+            z[32],ms(x[5]),ms(z[84]),ms(z[85]),ms(x[19]));
+        var names=zh?new[]{"UI 更新","任务分发","下一次地块更新","状态结束","无完整批次","仅帧线程","仅其他线程","两者都有"}:
+            new[]{"UI update","Completion","Next lot update","Phase end","No full batch","Frame thread only","Other threads only","Both"};
+        for(int i=0;i<8;i++) {
+            if(i==0)Console.WriteLine(L("  按下一次业务调用或状态结束划分","  By next operation or phase end"));
+            if(i==4)Console.WriteLine(L("  同一批间隔按完整资源包补读或解码划分（并发不代表等待）",
+                "  Same intervals by completed package reads or decodes (overlap does not imply waiting)"));
+            int j=48+4*i;
+            if(z[j]==0)continue;
+            Console.WriteLine(L("    {0}  {1} 段  {2}  {3:F1}%  帧线程 CPU {4}",
+                "    {0}  {1} intervals  {2}  {3:F1}%  Frame CPU {4}"),names[i],z[j],ms(z[j+1]),
+                100m*z[j+1]/Math.Max(1,x[5]),x[28]==0?(z[j+2]/10000m).ToString("F1")+" ms":"?");
+        }
+        Console.WriteLine(L("  无完整批次的最长连续间隔累计 {0}  含 UI 跳过 {1} 段  首次跳过前 {2}  之后 {3}",
+            "  Longest run without full batches (summed gaps) {0}  Gaps with UI skip {1}  Before first skip {2}  After {3}"),
+            ms(z[83]),z[80],ms(z[81]),ms(z[82]));
+        string[] jobs=zh?new[]{"帧线程解码","其他线程解码","帧线程包补读","其他线程包补读"}:
+            new[]{"Frame decode","Other decode","Frame package read","Other package read"};
+        for(int i=0;i<4;i++){
+            int j=4*i;
+            Console.WriteLine(L("  {0}  间隔内 {1} 次  {2:F2} MiB  {3}  单次最长 {4}  状态 6 共 {5} 次  {6}",
+                "  {0}  Within gaps {1}  {2:F2} MiB  {3}  Max {4}  During state 6 {5}  {6}"),
+                jobs[i],z[j],z[j+1]/1048576m,ms(z[j+2]),ms(z[j+3]),z[j+16],ms(z[j+18]));
+        }
+        Console.WriteLine(L("  跨分段批次 {0}  包读取错误 {1}  已发布快照 {2}  合并的中间更新 {3}",
+            "  Boundary-crossing batches {0}  Read errors {1}  Published snapshots {2}  Coalesced updates {3}"),
+            z[34],z[37],z[35],z[36]);
     }
 
     static int Run(bool replay) {
-        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit43");
+        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit44");
         Console.WriteLine(dir);
         var entries=new Dictionary<string,Snapshot>();
         string play=null;

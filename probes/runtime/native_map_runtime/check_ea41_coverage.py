@@ -1,4 +1,4 @@
-"""Exercise the shipped viewer with an isolated EA41, EA42 or EA43 replay."""
+"""Exercise the shipped viewer with an isolated EA41, EA42, EA43 or EA44 replay."""
 import json
 import os
 from pathlib import Path
@@ -57,7 +57,7 @@ if row["ea"] >= 42:
         check("Loading screen interval incomplete", *args)
     row["load42"] = a
     save(1)
-if row["ea"] == 43:
+if row["ea"] >= 43:
     x = row["load43"]
     assert len(x) == 96 and sum(x[:7]) == a[18] and x[31] == x[36] == 2
     check("Total verified", *args)
@@ -68,6 +68,17 @@ if row["ea"] == 43:
         save(1)
         check("State 6 breakdown unavailable" if index < 52 else "Inconsistent save counts", *args)
     row["load43"] = x
+    save(1)
+if row["ea"] == 44:
+    z = row["load44"]
+    check("x64 totals verified", *args)
+    check("64 位核对通过", "--zh", "--replay")
+    for index in [32, 33, 49, 68, 80, 85, 95]:
+        row["load44"] = z.copy()
+        row["load44"][index] += 1
+        save(1)
+        check("Gap breakdown incomplete", *args)
+    row["load44"] = z
     save(1)
 row["seq"] += 1
 route["local_pops"] += 100

@@ -193,7 +193,9 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
     let (pages, data) = data.split_at(32 * 72);
     let (pools, traffic) = data.split_at(128 * 64);
     header[0].store(
-        if version == 43 {
+        if version == 44 {
+            0x44365452
+        } else if version == 43 {
             0x43365452
         } else if version == 42 {
             0x42365452

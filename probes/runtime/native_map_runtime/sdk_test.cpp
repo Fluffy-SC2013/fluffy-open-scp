@@ -468,7 +468,53 @@ static void verifyP0Entries(Byte* base,bool enabled){
     }
     puts("PASS P0 45 EA callers or table slots, adapter destinations and fallback selection");
 }
+// Detached owner only. Exercise the actual file window as the boundary
+// advances. No game process or package mutation is needed.
+static void replayIntervals(const wchar_t* path){
+    saveViewTest::bindReader();
+    static load42::Mailbox box={};
+    load42::enabled=true;
+    for(unsigned rounds:{241u,291u,1025u}){
+        Byte f[0x22c]={};
+        sim16::put(f+4,UINT_MAX);sim16::put(f+0x214,1u);
+        assert(!wcscpy_s(reinterpret_cast<wchar_t*>(f+8),260,path));
+        assert(files::begin(f,nullptr,1,0,1,0));
+        std::ifstream raw(path,std::ios::binary);
+        Byte expected[4096],out[4096];
+        load42::phase(0,true,false);
+        load42::world();
+        load42::phase(6,true,false);
+        for(unsigned i=0;i<rounds;++i){
+            if(i==12)load42::attach(&box);
+            {load42::Segment dispatch(load42::Completion);}
+            {load42::Segment lots(load42::Lot);}
+            assert(raw.read(reinterpret_cast<char*>(expected),sizeof(expected)));
+            assert(files::consume(f,nullptr,out,sizeof(out))==sizeof(out));
+            assert(!memcmp(expected,out,sizeof(out)));
+            if(i%2)load42::add(load42::UiSkipped);
+            load42::phase(6,true,false);
+        }
+        load42::phase(0,false,true);
+        auto d=box.words+192;
+        assert(d[32]==(std::min)(rounds,1024u) && d[33]==rounds-d[32]);
+        assert(d[8] && d[8]==d[24] && d[9]>=rounds*sizeof(out) && !d[37] && d[36]);
+        load42::Tick elapsed=0;
+        for(unsigned i=0;i<d[32];++i){
+            auto g=box.rows[i];
+            assert((g.flags&3)==(i+1==rounds?3u:1u));
+            assert(bool(g.flags&16)==bool(i%2) && g.skip<=g.elapsed);
+            elapsed+=g.elapsed;
+        }
+        assert(elapsed<=box.words[101] && (d[33] || elapsed==box.words[101]));
+        printf("PASS EA44 %u gaps, %llu refills, %llu coalesced, overflow %llu\n",
+               rounds,d[8],d[36],d[33]);
+        load42::retire();
+        assert(files::end(f,nullptr));
+    }
+    load42::enabled=false;
+}
 int wmain(int argc,wchar_t** argv){
+    if(argc==3 && !wcscmp(argv[1],L"--ea44-gaps")){replayIntervals(argv[2]);return 0;}
 #ifdef OPENSCP_TRAFFIC64
     if(argc==3 && !wcscmp(argv[1],L"--ea41-study"))return test37::run(argv[2],true);
     if(argc==3 && (!wcscmp(argv[1],L"--ea37-test") || !wcscmp(argv[1],L"--ea39-test")))return test37::run(argv[2]);

@@ -17,10 +17,11 @@ pub fn load_words(version: u32) -> usize {
     match version {
         42 => 2 + 96 * 2,
         43 => 2 + 192 * 2,
+        44 => 2 + (240 + 4 * 1024) * 2,
         _ => 0,
     }
 }
-fn load_frame(memory: &[AtomicU32], version: u32) -> Option<[u64; 192]> {
+fn load_frame(memory: &[AtomicU32], version: u32) -> Option<[u64; 288]> {
     let size = load_words(version);
     if size == 0 || memory.len() < size {
         return None;
@@ -30,14 +31,79 @@ fn load_frame(memory: &[AtomicU32], version: u32) -> Option<[u64; 192]> {
     if seq == 0 || seq & 1 != 0 {
         return None;
     }
-    let mut data = [0; 192];
-    for (i, word) in data[..(size - 2) / 2].iter_mut().enumerate() {
+    let mut data = [0; 288];
+    for (i, word) in data[..((size - 2) / 2).min(240)].iter_mut().enumerate() {
         *word = u64::from(buf[2 + 2 * i].load(Relaxed))
             | (u64::from(buf[3 + 2 * i].load(Relaxed)) << 32);
+    }
+    if version == 44 {
+        data[287] = u64::from(summarize_gaps(&mut data, &buf[482..]).is_some());
     }
     std::sync::atomic::fence(Acquire);
     (seq == buf[0].load(Relaxed) && data[0] != 0).then_some(data)
 }
+// Only the x64 worker reduces the bounded gap records. Each record is
+// (QPC ticks, CPU in 100 ns, next boundary and activity bits, first UI skip).
+// Do not trust counters, indices or lengths during a concurrent publication.
+fn summarize_gaps(data: &mut [u64; 288], rows: &[AtomicU32]) -> Option<()> {
+    let expected = [data[108], data[101], data[122], data[115]];
+    let d = &mut data[192..];
+    let n = usize::try_from(d[32]).ok()?;
+    if n > 1024 || d[33] != 0 || d[32] != expected[0] {
+        return None;
+    }
+    let mut ticks = [0u64; 1024];
+    let mut totals = [0u64; 4];
+    let mut tail = 0;
+    for (dst, row) in ticks[..n]
+        .iter_mut()
+        .zip(rows.get(..8 * n)?.as_chunks::<8>().0)
+    {
+        let word = |i: usize| {
+            u64::from(row[i].load(Relaxed)) | (u64::from(row[i + 1].load(Relaxed)) << 32)
+        };
+        let (dt, cpu, flags, skip) = (word(0), word(2), word(4), word(6));
+        if flags > 63 || skip > dt || (flags & 16 == 0 && skip != 0) {
+            return None;
+        }
+        *dst = dt;
+        let activity = ((flags >> 2) & 3) as usize;
+        for i in [48 + 4 * (flags as usize & 3), 64 + 4 * activity] {
+            d[i] += 1;
+            d[i + 1] = d[i + 1].checked_add(dt)?;
+            d[i + 2] = d[i + 2].checked_add(cpu)?;
+            d[i + 3] = d[i + 3].max(dt);
+        }
+        totals[0] += 1;
+        totals[1] = totals[1].checked_add(dt)?;
+        totals[2] = totals[2].checked_add(cpu)?;
+        totals[3] = totals[3].max(dt);
+        if flags & 16 != 0 {
+            d[80] += 1;
+            d[81] += skip;
+            d[82] += dt - skip;
+        }
+        if flags & 32 != 0 {
+            tail = 0;
+        }
+        if activity == 0 {
+            tail += dt;
+            d[83] = d[83].max(tail);
+        } else {
+            tail = 0;
+        }
+    }
+    if totals != expected {
+        return None;
+    }
+    if n > 0 {
+        ticks[..n].sort_unstable();
+        d[84] = ticks[n.div_ceil(2) - 1];
+        d[85] = ticks[(n * 95).div_ceil(100) - 1];
+    }
+    Some(())
+}
+
 const GROUPS: [(&str, usize, usize); 5] = [
     ("upload", 4, 1032),
     ("page", 32, 72),
@@ -107,7 +173,7 @@ impl Ledger {
 struct Frame {
     version: u32,
     ledger: Ledger,
-    load: Option<[u64; 192]>,
+    load: Option<[u64; 288]>,
     owner: u32,
     run: u64,
     replay: bool,
@@ -192,8 +258,11 @@ impl Frame {
         if self.version >= 42 {
             if let Some(words) = &self.load {
                 write!(out, r#","load42":{:?}"#, &words[..96])?;
-                if self.version == 43 {
-                    write!(out, r#","load43":{:?}"#, &words[96..])?;
+                if self.version >= 43 {
+                    write!(out, r#","load43":{:?}"#, &words[96..192])?;
+                }
+                if self.version == 44 {
+                    write!(out, r#","load44":{:?}"#, &words[192..])?;
                 }
             } else {
                 out.extend_from_slice(br#","load42":null"#);
@@ -421,6 +490,37 @@ mod ledger_tests {
         assert_eq!(load_frame(&m, 43).unwrap()[191], 3u64 << 32);
         assert_eq!(load_frame(&m[..194], 42).unwrap()[191], 0);
         assert_eq!(load_frame(&m, 43).unwrap()[0], (4u64 << 32) | 9);
+    }
+
+    #[test]
+    fn after_lot_conservation_and_percentiles() {
+        let m = (0..load_words(44))
+            .map(|_| AtomicU32::new(0))
+            .collect::<Vec<_>>();
+        let set = |i: usize, v| m[2 + i * 2].store(v, Relaxed);
+        m[0].store(2, Relaxed);
+        for (i, v) in [(0, 1), (108, 4), (101, 100), (122, 10), (115, 40), (224, 4)] {
+            set(i, v);
+        }
+        for (i, flags) in [0, 1, 9, 22].into_iter().enumerate() {
+            set(240 + i * 4, 10 * (i as u32 + 1));
+            set(241 + i * 4, i as u32 + 1);
+            set(242 + i * 4, flags);
+        }
+        set(255, 12);
+        let result = load_frame(&m, 44).unwrap();
+        assert_eq!(result[287], 1);
+        assert_eq!(&result[272..278], &[1, 12, 28, 30, 20, 40]);
+        assert_eq!(result[245], 50);
+        assert_eq!(result[257], 30);
+        for (i, v) in [(255, 41), (242, 64), (101, 99), (225, 1), (224, 1025)] {
+            let old = m[2 + i * 2].load(Relaxed);
+            set(i, v);
+            assert_eq!(load_frame(&m, 44).unwrap()[287], 0);
+            set(i, old);
+        }
+        m[0].store(3, Relaxed);
+        assert!(load_frame(&m, 44).is_none());
     }
 
     #[test]

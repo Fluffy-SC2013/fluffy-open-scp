@@ -282,8 +282,22 @@ static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
     s->size=s->cursor=0;
     return true;
 }
-// Time actual EGB disk refills, never individual scalar reads or package I/O.
+// Physical FileStream refills only. Track package payloads during the
+// readiness phase, never scalar reads from SDK windows.
 static unsigned refill(Slot& s,File file,Byte* dst,unsigned n){
+    if(s.index.length){
+        const LONG epoch=ReadAcquire(&load42::sixGeneration);
+        if(!epoch)return read(file,dst,n);
+        auto start=load42::now();
+        unsigned got=read(file,dst,n);
+        auto endTick=load42::now();
+        load42::Lock hold;
+        if(epoch==load42::sixGeneration){
+            if(got<=n)load42::batchDone(true,start,endTick,got);
+            else ++load42::lotData[37];
+        }
+        return got;
+    }
     LONG id=s.receipt;
     if(!id || id!=ReadAcquire(&load42::generation))return read(file,dst,n);
     auto start=load42::now();
