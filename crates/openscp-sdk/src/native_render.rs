@@ -9,7 +9,7 @@ mod biome;
 mod sky_table;
 mod sunlight;
 pub use biome::TerrainMaterial;
-pub use sunlight::{Sunlight, light_target};
+pub use sunlight::{DaylightLook, Sunlight, light_target};
 mod daylight;
 pub use daylight::terrain_sea_level;
 mod decal_projection;

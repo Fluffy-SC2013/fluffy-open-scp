@@ -1,7 +1,8 @@
 //! Interactive inspection of a static snapshot. GPU resources survive window resizes.
 use super::{scene, window::Window};
 use openscp_sdk::native_render::{
-    CityPass, PerspectiveCamera as Camera, Sunlight, light_target, presentation::Fxaa, wgpu::*,
+    CityPass, DaylightLook, PerspectiveCamera as Camera, Sunlight, light_target,
+    presentation::Fxaa, wgpu::*,
 };
 use std::{
     ffi::OsString,
@@ -103,9 +104,13 @@ impl Flight {
 }
 
 pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
+    let (look, args) = match args {
+        [flag, rest @ ..] if flag == "--cinematic" => (DaylightLook::Cinematic, rest),
+        _ => (DaylightLook::Original, args),
+    };
     let [shot, api, egb, map, data] = args else {
         return Err(
-            "city_present --inspect DOLLY.json dx12|vulkan CITY.egb MAP.package SimCityData".into(),
+            "city_present --inspect [--cinematic] DOLLY.json dx12|vulkan CITY.egb MAP.package SimCityData".into(),
         );
     };
     let keys: Vec<Key> = serde_json::from_reader(std::fs::File::open(shot)?)?;
@@ -174,10 +179,10 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
             .create_view(&Default::default())
     };
     let depth = target(TextureFormat::Depth32Float);
-    let color = target(format);
+    let color = target(look.scene_format());
     let output = target(format);
     let light = light_target(&device, SIZE[0], SIZE[1]);
-    let mut city = CityPass::upload_depth(&device, format, &view, true)?;
+    let mut city = CityPass::upload_depth(&device, look.scene_format(), &view, true)?;
     if let Some(layer) = &layer {
         city.set_roads(&device, &queue, &layer.0)?;
         city.set_embedded_colors(&device, &queue, &layer.1)?;
@@ -197,7 +202,7 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
     let anchor = flight.poses[2]
         .reversed_matrix(16. / 9., 1., 50000.)
         .ok_or("invalid anchor")?;
-    let sun = Sunlight::bake_scene(
+    let sun = Sunlight::bake_scene_with_look(
         &device,
         &queue,
         &city,
@@ -206,6 +211,7 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
         &anchor,
         Some(&light),
         Some((&view, &day.saved, SIZE)),
+        look,
     );
     drop((view, layer, day));
     let aa = Fxaa::new(&device, &output, config.format);

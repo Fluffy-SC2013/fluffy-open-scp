@@ -538,6 +538,26 @@ cargo run --locked -p openscp-sdk --features native-render --example city_gpu --
 gpu_pass 只覆盖图形通道，submit_and_readback 包括编码、提交、等待和时间戳回读。
 PNG 在采样结束后生成。两项都不能推算游戏 FPS。
 
+### 日间写实预览
+
+仅用于独立的 64 位渲染器。对同一组透视镜头分别导出原有精细模式和写实模式，
+也可以在 Windows 独立窗口中漫游。输出目录必须尚不存在。两条后端都支持这些命令，
+将 `vulkan` 换成 `dx12` 即可对照。
+
+```sh
+city_gpu --roads --refined --shot views.json vulkan CITY.egb MAP.package SimCityData original --fxaa
+city_gpu --roads --cinematic --shot views.json vulkan CITY.egb MAP.package SimCityData cinematic --fxaa
+city_present --inspect --cinematic views.json vulkan CITY.egb MAP.package SimCityData
+```
+
+`--cinematic` 也支持 `--dolly`。它需要完整的颜色通道，不能配合只测几何的
+`--timings-only`。宿主用 `DaylightLook::Cinematic.scene_format()` 创建 CityPass 和
+RGBA16Float 场景目标，再把同一模式传给 `Sunlight::bake_scene_with_look`。
+体积遮蔽和短距离深度遮蔽取较强者，只调节环境光。远景沿用地区天气，晴天按
+10 km 的距离尺度增加空气透视，散射颜色取自当前天空的地平线。按亮度压缩高光后
+输出 RGBA8 sRGB，随后可选 FXAA。这里的浮点缓冲只用于内部计算，显示仍为 SDR。
+现有 `bake_scene` 调用、游戏包及游戏内滤镜保持原样。
+
 游戏基线使用独立脚本，对已打开的游戏 PID 运行
 `python -B probes/runtime/retail_present.py PID NEW.csv --capture PATH/PresentMon.exe`。
 需具备 ETW 采集权限。延时 5 秒后记录 20 秒，按交换链统计 Present 间隔，包含被丢弃帧。

@@ -3,7 +3,7 @@
 mod scene;
 #[path = "support/shot.rs"]
 mod shot;
-use openscp_sdk::native_render::{CityPass, wgpu::*};
+use openscp_sdk::native_render::{CityPass, DaylightLook, wgpu::*};
 use std::{
     fs::File,
     time::{Duration, Instant},
@@ -32,7 +32,12 @@ fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
     let roads = scene::road_option(&mut args);
-    let refined = args.first().is_some_and(|a| a == "--refined");
+    let look = if args.first().is_some_and(|a| a == "--cinematic") {
+        DaylightLook::Cinematic
+    } else {
+        DaylightLook::Original
+    };
+    let refined = look == DaylightLook::Cinematic || args.first().is_some_and(|a| a == "--refined");
     let mut daylight = (refined || args.first().is_some_and(|a| a == "--daylight")).then(|| {
         args.remove(0);
         scene::Daylight {
@@ -93,9 +98,12 @@ fn main() -> Result<()> {
     if detail.is_some() && !verify {
         return Err("--detail requires --verify-deltas".into());
     }
+    if look == DaylightLook::Cinematic && (shot.is_none() || timings) {
+        return Err("--cinematic requires --shot or --dolly with color output".into());
+    }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] [--roads] [--daylight | --refined] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa | --timings-only] [--uhd]"
+            "city_gpu [--extra-package FILE] [--roads] [--daylight | --refined | --cinematic] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa | --timings-only] [--uhd]"
                 .into(),
         );
     };
@@ -125,7 +133,7 @@ fn main() -> Result<()> {
     let (mut view, environment, tick, layer) =
         scene::load_scene(egb, map, data, &extras, roads, daylight.as_mut())?;
     let format = TextureFormat::Rgba8UnormSrgb;
-    let mut renderer = CityPass::upload_depth(&device, format, &view, shot.is_some())?;
+    let mut renderer = CityPass::upload_depth(&device, look.scene_format(), &view, shot.is_some())?;
     let size = Extent3d {
         width: if uhd { 3840 } else { 1920 },
         height: if uhd { 2160 } else { 1080 },
@@ -217,7 +225,7 @@ fn main() -> Result<()> {
         })
     };
     let color = target(
-        format,
+        look.scene_format(),
         TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC | TextureUsages::TEXTURE_BINDING,
     );
     let depth = target(
@@ -367,7 +375,7 @@ fn main() -> Result<()> {
             );
             let output = texture.create_view(&Default::default());
             (
-                openscp_sdk::native_render::Sunlight::bake_scene(
+                openscp_sdk::native_render::Sunlight::bake_scene_with_look(
                     &device,
                     &queue,
                     &renderer,
@@ -380,6 +388,7 @@ fn main() -> Result<()> {
                         &daylight.as_ref().unwrap().saved,
                         [size.width, size.height],
                     )),
+                    look,
                 ),
                 texture,
                 output,

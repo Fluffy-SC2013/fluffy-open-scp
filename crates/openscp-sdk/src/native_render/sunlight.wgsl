@@ -65,6 +65,7 @@ fn shadow(p:vec3f,cosine:f32)->f32{
 // hejlToneMapPS returns display RGB. Undo the hardware sRGB encode
 // in advance, leaving FXAA and PNG readback on the same color contract.
 fn filmic(c:vec3f)->vec3f{
+ if cinematic {return cinematic_sdr(c*frame.clip.z);}
  let x=max(c*frame.clip.z-.004,vec3f(0.));
  let rgb=x*(6.2*x+.5)/(x*(6.2*x+1.7)+.06);
  return select(pow((rgb+.055)/1.055,vec3f(2.4)),rgb/12.92,rgb<=vec3f(.04045));
@@ -117,6 +118,15 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
  // Linear view depth, not the hardware perspective depth.
  let density=optical_depth(world,frame.clip.y/inv_depth);
  let tau=exp(-density*density);
+ if cinematic {
+   // Match the horizon of the rendered sky. The stock scatter lobe
+   // points higher and produces a blue seam when applied to clear air.
+   let horizon=atmosphere(0.,g,sun.z,p,frame.sky);
+   // Keep the regional quadratic falloff, with a 10 km clear-air scale.
+   let path=(world-frame.eye.xyz)/10000.;
+   let air=exp(-dot(path,path));
+   return vec4f(filmic(mix(horizon,radiance*.35,min(tau,air))),1.);
+ }
  let mu=mix(saturate(1.-g)*.2,1.,abs(dir.z))+.01;
  let scatter=atmosphere(mu,g,sun.z,p,frame.sky)*1.5;
  return vec4f(filmic(mix(scatter,radiance*.35,tau)),1.);

@@ -151,6 +151,23 @@ pub(super) fn target(
         .create_view(&Default::default())
 }
 
+/// The cinematic path keeps highlights in linear FP16 until the SDR resolve.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum DaylightLook {
+    #[default]
+    Original,
+    Cinematic,
+}
+impl DaylightLook {
+    /// Use for both CityPass and its scene attachment. The examples resolve to sRGB.
+    pub fn scene_format(self) -> TextureFormat {
+        match self {
+            Self::Original => TextureFormat::Rgba8UnormSrgb,
+            Self::Cinematic => TextureFormat::Rgba16Float,
+        }
+    }
+}
+
 pub struct Sunlight {
     volumes: Option<super::ao_volume::Volumes>,
     gather: Option<FullscreenPass>,
@@ -196,6 +213,31 @@ impl Sunlight {
         last: &Matrix,
         lighting: Option<&TextureView>,
         scene: Option<(&Overview, &SavedBuildings, [u32; 2])>,
+    ) -> Self {
+        Self::bake_scene_with_look(
+            device,
+            queue,
+            city,
+            input,
+            depth,
+            last,
+            lighting,
+            scene,
+            DaylightLook::Original,
+        )
+    }
+    /// Original resolves to the CityPass format as before. Cinematic resolves to
+    /// Rgba8UnormSrgb regardless of the linear scene attachment format.
+    pub fn bake_scene_with_look(
+        device: &Device,
+        queue: &Queue,
+        city: &CityPass,
+        input: &TextureView,
+        depth: &TextureView,
+        last: &Matrix,
+        lighting: Option<&TextureView>,
+        scene: Option<(&Overview, &SavedBuildings, [u32; 2])>,
+        look: DaylightLook,
     ) -> Self {
         let center = frame(last)[3];
         let matrices = [shadow_matrix(center, 640.), shadow_matrix(center, 6000.)];
@@ -259,19 +301,29 @@ impl Sunlight {
             queue.submit([enc.finish()]);
             view
         });
+        let cinematic = look == DaylightLook::Cinematic;
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("sunlight"),
             source: ShaderSource::Wgsl(
-                concat!(
-                    include_str!("sky.wgsl"),
-                    include_str!("sunlight.wgsl"),
-                    include_str!("indirect.wgsl"),
-                    include_str!("volume.wgsl")
+                format!(
+                    "const cinematic = {cinematic};\n{}",
+                    concat!(
+                        include_str!("sky.wgsl"),
+                        include_str!("cinematic.wgsl"),
+                        include_str!("sunlight.wgsl"),
+                        include_str!("indirect.wgsl"),
+                        include_str!("volume.wgsl")
+                    )
                 )
                 .into(),
             ),
         });
-        let pipeline = fullscreen(device, &shader, city.format, "sun and atmosphere");
+        let output = if cinematic {
+            TextureFormat::Rgba8UnormSrgb
+        } else {
+            city.format
+        };
+        let pipeline = fullscreen(device, &shader, output, "sun and atmosphere");
         let uniforms = device.create_buffer(&BufferDescriptor {
             label: Some("daylight frame"),
             size: 240,
