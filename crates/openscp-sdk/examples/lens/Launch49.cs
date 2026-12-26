@@ -16,8 +16,10 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
-        try { Launch48.Verify(dll,Bundle.Previous.ToUpperInvariant()); }
-        catch(IOException) { Launch48.Verify(dll,Bundle.Next.ToUpperInvariant()); }
+        // Match RetailSwitch before touching the camera. A same-version fix
+        // has three known inputs: 48, the original 49 and the fixed 49.
+        Launch48.Verify(dll,Bundle.Previous.ToUpperInvariant(),Bundle.Rollback.ToUpperInvariant(),
+                        Bundle.Next.ToUpperInvariant());
         if(Restore)
             Launch48.Verify(Path.Combine(root,"Traffic64-48.exe"),Bundle.Worker.ToUpperInvariant());
         else

@@ -23,9 +23,9 @@ static class Launch48 {
     static void Require(bool ok,string file) {
         if(!ok) throw new IOException(T("配置或版本不匹配，已停止。","Unexpected version or configuration.")+"\n"+file);
     }
-    internal static void Verify(string path,string digest) {
+    internal static void Verify(string path,params string[] digests) {
         using(var sha=SHA256.Create()) using(var f=File.OpenRead(path))
-            Require(BitConverter.ToString(sha.ComputeHash(f)).Replace("-","")==digest,path);
+            Require(Array.IndexOf(digests,BitConverter.ToString(sha.ComputeHash(f)).Replace("-",""))>=0,path);
     }
     internal static bool Switch(string path,bool restore) {
         var input=File.ReadAllBytes(path);
