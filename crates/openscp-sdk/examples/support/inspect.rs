@@ -280,16 +280,7 @@ fn present(
             })
             .create_view(&Default::default())
     };
-    let depth = target(TextureFormat::Depth32Float);
-    let color = target(look.scene_format());
-    let reflections = glass
-        .then(|| {
-            openscp_sdk::native_render::VulkanGlass::new(&device, color.texture(), depth.texture())
-        })
-        .transpose()?;
-    let resolved = reflections.as_ref().map_or(&color, |g| g.output());
     day.saved.set_glass_mask(glass);
-    let output = target(format);
     let light = light_target(&device, SIZE[0], SIZE[1]);
     let mut city = CityPass::upload_daylight(&device, look, &view, true)?;
     if let Some(layer) = &layer {
@@ -311,74 +302,115 @@ fn present(
     let anchor = flight.poses[2]
         .reversed_matrix(16. / 9., 1., 50000.)
         .ok_or("invalid anchor")?;
-    let mut sun = Sunlight::bake_scene_with_look(
-        &device,
-        &queue,
-        &city,
-        resolved,
-        &depth,
-        &anchor,
-        Some(&light),
-        Some((&view, &day.saved, SIZE)),
-        look,
-    );
-    drop((view, layer, day));
-    let aa = Fxaa::new(
-        &device,
-        &output,
-        if matches!(mode, Output::Export(_)) {
-            format
-        } else {
-            config.format
-        },
-    );
-    let draw = |enc: &mut CommandEncoder, color_pass: bool| {
-        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-            label: Some("inspection city"),
-            color_attachments: &[Some(attachment(
-                if color_pass { &color } else { resolved },
-                Color::BLACK,
-            ))],
-            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                view: &depth,
-                depth_ops: Some(Operations {
-                    load: LoadOp::Clear(0.),
-                    store: StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        city.draw(&mut pass);
-        if color_pass && !glass {
-            city.draw_particles(&mut pass);
-        }
+    let dest_format = if matches!(mode, Output::Export(_)) {
+        format
+    } else {
+        config.format
     };
-    let mut encode =
-        |enc: &mut CommandEncoder, m: &[f32; 16], dest: &TextureView, time: f32, overview: bool| {
-            sun.set_map_overview(overview);
-            city.set_effect_time(&queue, time);
-            city.set_camera(&queue, m);
-            drop(enc.begin_render_pass(&RenderPassDescriptor {
-                color_attachments: &[Some(attachment(
-                    &light,
-                    Color {
-                        a: -1.,
-                        ..Color::TRANSPARENT
-                    },
-                ))],
-                ..Default::default()
-            }));
-            draw(enc, false);
-            sun.gather(&queue, enc, &light, m, 1., 50000.);
-            draw(enc, true);
-            if let Some(g) = &reflections {
-                g.encode_city(&queue, enc, &city, &depth, m, 1., 50000.)?;
-            }
-            sun.encode(&queue, enc, &output, m, 1., 50000.);
-            aa.encode(enc, dest);
-            Ok::<(), Box<dyn std::error::Error>>(())
+    type Encode<'a> =
+        Box<dyn FnMut(&mut CommandEncoder, &[f32; 16], &TextureView, f32, bool) -> Result<()> + 'a>;
+    let mut encode: Encode<'_> = if glass {
+        use openscp_sdk::native_render::{VulkanFrame, VulkanScene, stream::Packet};
+        let mut scene = VulkanScene::new(
+            &device,
+            &queue,
+            city,
+            light,
+            Some((&view, &day.saved)),
+            &anchor,
+            env,
+            tick,
+            dest_format,
+        )?;
+        let mut packet = Packet {
+            environment: env,
+            base_tick: tick,
+            sequence: 0,
+            tick,
+            camera: None,
+            edits: vec![],
         };
+        Box::new(move |enc, m, dest, time, overview| {
+            packet.camera = Some(*m);
+            scene.encode(
+                enc,
+                dest,
+                VulkanFrame {
+                    packet: &packet,
+                    actors: None,
+                    ui: None,
+                    visual_seconds: time,
+                    overview,
+                },
+            )?;
+            packet.sequence += 1;
+            Ok(())
+        })
+    } else {
+        let color = target(look.scene_format());
+        let depth = target(TextureFormat::Depth32Float);
+        let output = target(format);
+        let mut sun = Sunlight::bake_scene_with_look(
+            &device,
+            &queue,
+            &city,
+            &color,
+            &depth,
+            &anchor,
+            Some(&light),
+            Some((&view, &day.saved, SIZE)),
+            look,
+        );
+        let aa = Fxaa::new(&device, &output, dest_format);
+        let queue = queue.clone();
+        Box::new(
+            move |enc: &mut CommandEncoder,
+                  m: &[f32; 16],
+                  dest: &TextureView,
+                  time: f32,
+                  overview: bool| {
+                let draw = |enc: &mut CommandEncoder, color_pass: bool| {
+                    let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("inspection city"),
+                        color_attachments: &[Some(attachment(&color, Color::BLACK))],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: &depth,
+                            depth_ops: Some(Operations {
+                                load: LoadOp::Clear(0.),
+                                store: StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        ..Default::default()
+                    });
+                    city.draw(&mut pass);
+                    if color_pass {
+                        city.draw_particles(&mut pass);
+                    }
+                };
+                sun.set_map_overview(overview);
+                city.set_effect_time(&queue, time);
+                city.set_camera(&queue, m);
+                drop(enc.begin_render_pass(&RenderPassDescriptor {
+                    color_attachments: &[Some(attachment(
+                        &light,
+                        Color {
+                            a: -1.,
+                            ..Color::TRANSPARENT
+                        },
+                    ))],
+                    ..Default::default()
+                }));
+                draw(enc, false);
+                sun.gather(&queue, enc, &light, m, 1., 50000.);
+                draw(enc, true);
+                sun.encode(&queue, enc, &output, m, 1., 50000.);
+                aa.encode(enc, dest);
+                Ok::<(), Box<dyn std::error::Error>>(())
+            },
+        )
+    };
+    drop((view, layer, day));
     if let Output::Export(dir) = mode {
         for (i, pose) in flight.poses.iter().enumerate() {
             let m = pose

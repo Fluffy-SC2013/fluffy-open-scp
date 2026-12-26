@@ -1,5 +1,16 @@
 # 城市摄影与 Vulkan 渲染计划
 
+## Vulkan 实时帧输入
+
+[VulkanScene](src/native_render/vulkan_frame.rs) 在同一个设备上接收宿主提交的相机、场景增量、动态网格和 UI。SDK 不读取游戏进程。48-EA 的后端接口仍接收 D3D9 绘制，缺少直接提交这些资源的游戏端。此阶段验证的是 SDK 消费端。
+
+1. 创建硬件 Vulkan 设备。用内存中的场景初始化反向深度的 `CityPass::upload_daylight` 和 `DaylightLook::TiltShift`。材质路径使用 `set_glass_mask(true)`，将同一个 `light_target` 传入 `set_lit_daylight` 和 `VulkanScene::new`。静态阴影准备完成后调用 `set_actor_meshes`。当前动态网格只使用几何着色，不写入建筑拾取层，不更新静态级联或 AO 体积。
+2. 每帧使用 `VulkanFrame` 传入同一场景和基准 tick 的 SCP1 包，首包携带相机。投影采用 `reversed_matrix(aspect, 1., 50000.)`。视觉时间单独传入，暂停模拟时仍可推进水面与粒子。动态实例传 `None` 保留上一帧，空切片清除，最多 4096 个。相邻相同网格合并绘制，保留提交顺序。矩阵只上传首个至末个变化槽位的连续区间。
+3. UI 使用同一设备上的 RGBA8 或 BGRA8 sRGB 直通 alpha 纹理，尺寸与最终输出一致。先对场景做 FXAA，在同一遍绘制中按输出像素读取并在线性空间混合 UI。动态分辨率下界面仍保持原尺寸。场景、相机、视觉时间和视图模式不变时，复用上次场景颜色。`hudless()` 提供界面合成前的 SDR 颜色，`depth()` 提供反向 D32F 深度。动态运动向量和 DLSS 帧生成仍待接入。
+4. 调用 `encode` 后在原队列提交本帧，再接收下一帧。输出使用单采样 sRGB 默认视图。内部尺寸、输出格式或场景代次改变时重建。检查 `FrameWork` 可区分场景重绘、变换上传字节数和每遍动态绘制次数。
+
+无存档的[硬件像素测试](src/native_render/vulkan_frame/tests.rs)覆盖相机方向、无效输入重试、重复帧、同一 UI 纹理刷新、单像素边缘、半透明混合、模型移动和清空。运行 `cargo test --locked -p openscp-sdk --features native-render --lib native_render::vulkan_frame -- --include-ignored`。8K 地图的 `city_present --vulkan-8k --glass` 也走此入口，其静态场景未提供游戏 UI 或实时动态模型。
+
 ## Vulkan 玻璃反射
 
 新开发只使用硬件 Vulkan。SDK 的 [VulkanGlass](src/native_render/glass.rs) 直接接收宿主的 wgpu Vulkan 帧，不创建窗口、读取存档或调用 DXVK。48-EA 尚未提供这个输入。把 D3D9 后端切回系统库只会退出转译路径。

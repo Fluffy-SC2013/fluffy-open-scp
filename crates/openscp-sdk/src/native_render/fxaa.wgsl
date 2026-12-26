@@ -14,6 +14,9 @@ fn luma(c:vec3f) -> f32 {
     return sqrt(max(dot(c,vec3f(.2126,.7152,.0722)),0.));
 }
 @fragment fn fs(p:Screen) -> @location(0) vec4f {
+    return filtered(p);
+}
+fn filtered(p:Screen) -> vec4f {
     let px=1./vec2f(textureDimensions(scene));
     let uv=p.uv;
     let center=textureSampleLevel(scene,linearClamp,uv,0.);

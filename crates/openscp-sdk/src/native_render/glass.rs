@@ -27,7 +27,7 @@ fn inputs(color: &Texture, depth: &Texture) -> bool {
         })
 }
 
-fn params(
+pub(super) fn params(
     matrix: &[f32; 16],
     near: f32,
     far: f32,

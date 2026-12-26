@@ -1,0 +1,346 @@
+//! Vulkan host frame boundary. The caller owns the swapchain and supplies
+//! complete frames. There is no game process, file I/O or readback here.
+use super::{
+    presentation::{FullscreenPass, Fxaa, fullscreen_entry},
+    stream::{Packet, Receiver},
+    *,
+};
+
+/// One ordered simulation update, optional replacement visual placements
+/// and an optional same-device, output-resolution straight-alpha sRGB HUD.
+pub struct VulkanFrame<'a> {
+    pub packet: &'a Packet,
+    /// None keeps the previous placements. An empty slice clears them.
+    pub actors: Option<&'a [(usize, [f32; 16])]>,
+    pub ui: Option<&'a Texture>,
+    pub visual_seconds: f32,
+    pub overview: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct FrameWork {
+    pub scene_redrawn: bool,
+    /// Camera and transform uploads, excluding shader constants.
+    pub transform_bytes: u64,
+    pub actor_draws_per_pass: usize,
+}
+
+struct Composite {
+    device: Device,
+    format: TextureFormat,
+    base: Fxaa,
+    overlay: Option<(Texture, FullscreenPass)>,
+    color: TextureView,
+}
+
+fn srgb(format: TextureFormat) -> bool {
+    matches!(
+        format,
+        TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb
+    )
+}
+fn single(t: &Texture) -> bool {
+    t.dimension() == TextureDimension::D2
+        && t.depth_or_array_layers() == 1
+        && t.sample_count() == 1
+        && t.mip_level_count() == 1
+}
+impl Composite {
+    fn validate(&self, dest: &TextureView, ui: Option<&Texture>) -> Result<(), &'static str> {
+        let t = dest.texture();
+        if !single(t)
+            || t.format() != self.format
+            || !t.usage().contains(TextureUsages::RENDER_ATTACHMENT)
+            || t == self.color.texture()
+        {
+            return Err("invalid Vulkan presentation target");
+        }
+        if let Some(u) = ui
+            && (!single(u)
+                || !srgb(u.format())
+                || u.size() != t.size()
+                || u == t
+                || u == self.color.texture()
+                || !u.usage().contains(TextureUsages::TEXTURE_BINDING))
+        {
+            return Err("invalid UI plane");
+        }
+        Ok(())
+    }
+    fn encode(&mut self, enc: &mut CommandEncoder, dest: &TextureView, ui: Option<&Texture>) {
+        let Some(ui) = ui else {
+            self.base.encode(enc, dest);
+            return;
+        };
+        if self.overlay.as_ref().is_none_or(|(old, _)| old != ui) {
+            let device = &self.device;
+            let pipeline = if let Some((_, pass)) = &self.overlay {
+                pass.pipeline.clone()
+            } else {
+                let module = device.create_shader_module(ShaderModuleDescriptor {
+                    label: Some("FXAA with full resolution UI"),
+                    source: ShaderSource::Wgsl(
+                        concat!(include_str!("fxaa.wgsl"), include_str!("ui.wgsl")).into(),
+                    ),
+                });
+                fullscreen_entry(
+                    device,
+                    &module,
+                    self.format,
+                    "Vulkan UI resolve",
+                    "composite",
+                )
+            };
+            let sampler = device.create_sampler(&SamplerDescriptor {
+                min_filter: FilterMode::Linear,
+                mag_filter: FilterMode::Linear,
+                ..Default::default()
+            });
+            let group = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("scene and UI"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(&self.color),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::Sampler(&sampler),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::TextureView(
+                            &ui.create_view(&Default::default()),
+                        ),
+                    },
+                ],
+            });
+            self.overlay = Some((ui.clone(), FullscreenPass { pipeline, group }));
+        }
+        self.overlay.as_ref().unwrap().1.encode(enc, dest);
+    }
+}
+
+/// One resident scene per generation. Prepare CityPass with TiltShift,
+/// reversed Z and lit daylight using the supplied light_target and glass mask.
+/// Rebuild on resource, internal resolution or output format changes.
+pub struct VulkanScene {
+    city: CityPass,
+    queue: Queue,
+    receiver: Receiver,
+    camera: Option<[f32; 16]>,
+    last: Option<(u64, f32, bool)>,
+    light: TextureView,
+    color: TextureView,
+    depth: TextureView,
+    glass: VulkanGlass,
+    sun: Sunlight,
+    composite: Composite,
+}
+fn clear(view: &TextureView, value: Color) -> RenderPassColorAttachment<'_> {
+    RenderPassColorAttachment {
+        view,
+        resolve_target: None,
+        depth_slice: None,
+        ops: Operations {
+            load: LoadOp::Clear(value),
+            store: StoreOp::Store,
+        },
+    }
+}
+// Depth reconstruction and lens distances must use the same projection
+// as the host. A forward-Z camera otherwise silently inverts occlusion.
+fn check_camera(m: &[f32; 16]) -> Result<(), &'static str> {
+    glass::params(m, 1., 50000., true, [0., 0., 1.])?;
+    let d = 1. / (1. - 50000.);
+    if [2, 6, 10, 14].into_iter().any(|i| {
+        let expected = d * (m[i + 1] - if i == 14 { 50000. } else { 0. });
+        (m[i] - expected).abs() > 1e-6 * expected.abs().max(1.)
+    }) {
+        return Err("expected reversed 1 m to 50 km perspective");
+    }
+    Ok(())
+}
+
+impl VulkanScene {
+    /// The anchor centers the initial static shadow cascades. Allow scene
+    /// construction from in-memory host geometry without requiring a save.
+    pub fn new(
+        device: &Device,
+        queue: &Queue,
+        city: CityPass,
+        light: TextureView,
+        scene: Option<(&Overview, &SavedBuildings)>,
+        anchor: &[f32; 16],
+        environment: u32,
+        base_tick: u64,
+        format: TextureFormat,
+    ) -> Result<Self, &'static str> {
+        let t = light.texture();
+        if !city.reversed
+            || !city.miniature
+            || !srgb(format)
+            || !single(t)
+            || t.format() != TextureFormat::Rgba16Float
+            || !t
+                .usage()
+                .contains(TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT)
+        {
+            return Err("expected reversed tilt-shift, RGBA16F lighting and sRGB presentation");
+        }
+        check_camera(anchor)?;
+        if city.actor_draws() != 0 {
+            return Err("place dynamic meshes after static shadow setup");
+        }
+        let size = [t.width(), t.height()];
+        let target = |f| sunlight::target(device, size[0], size[1], f);
+        let color = target(TextureFormat::Rgba16Float);
+        let depth = target(TextureFormat::Depth32Float);
+        let glass = VulkanGlass::new(device, color.texture(), depth.texture())?;
+        let sun = Sunlight::bake_scene_with_look(
+            device,
+            queue,
+            &city,
+            glass.output(),
+            &depth,
+            anchor,
+            Some(&light),
+            scene.map(|(view, saved)| (view, saved, size)),
+            DaylightLook::TiltShift,
+        );
+        let out = target(TextureFormat::Rgba8UnormSrgb);
+        let composite = Composite {
+            device: device.clone(),
+            format,
+            base: Fxaa::new(device, &out, format),
+            overlay: None,
+            color: out,
+        };
+        Ok(Self {
+            city,
+            queue: queue.clone(),
+            receiver: Receiver::new(environment, base_tick),
+            camera: None,
+            last: None,
+            light,
+            color,
+            depth,
+            glass,
+            sun,
+            composite,
+        })
+    }
+    pub fn set_actor_meshes(
+        &mut self,
+        meshes: &[(Vec<[f32; 3]>, Vec<u32>)],
+    ) -> Result<(), &'static str> {
+        self.city.set_actor_meshes(&self.composite.device, meshes)
+    }
+    /// Scene after exposure and lens resolve, before FXAA and UI.
+    pub fn hudless(&self) -> &TextureView {
+        &self.composite.color
+    }
+    pub fn depth(&self) -> &TextureView {
+        &self.depth
+    }
+
+    fn draw(&self, enc: &mut CommandEncoder, lit: bool) {
+        let target = if lit {
+            &self.color
+        } else {
+            self.glass.output()
+        };
+        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+            label: Some(if lit {
+                "Vulkan lit scene"
+            } else {
+                "Vulkan scene normals"
+            }),
+            color_attachments: &[Some(clear(target, Color::BLACK))],
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: &self.depth,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(0.),
+                    store: StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        self.city.draw(&mut pass);
+    }
+    /// Supply a full default destination view on this device. Matrices use
+    /// PerspectiveCamera::reversed_matrix with 1 m / 50 km clipping.
+    /// Submit this encoder on the original queue before encoding the next frame.
+    pub fn encode(
+        &mut self,
+        enc: &mut CommandEncoder,
+        dest: &TextureView,
+        frame: VulkanFrame<'_>,
+    ) -> Result<FrameWork, &'static str> {
+        self.composite.validate(dest, frame.ui)?;
+        let m = frame
+            .packet
+            .camera
+            .or(self.camera)
+            .ok_or("initial camera required")?;
+        check_camera(&m)?;
+        if !frame.visual_seconds.is_finite() {
+            return Err("invalid visual time");
+        }
+        if let Some(a) = frame.actors {
+            self.city.validate_actors(a)?;
+            if a.iter()
+                .any(|(_, m)| [m[3], m[7], m[11], m[15]] != [0., 0., 0., 1.])
+            {
+                return Err("invalid actor matrix");
+            }
+        }
+        let queue = &self.queue;
+        let mut bytes = self.receiver.apply(&mut self.city, queue, frame.packet)?;
+        self.camera = Some(m);
+        if let Some(a) = frame.actors {
+            bytes += self.city.update_actors(queue, a);
+        }
+        let key = (
+            self.city
+                .revision
+                .load(std::sync::atomic::Ordering::Relaxed),
+            frame.visual_seconds,
+            frame.overview,
+        );
+        let redraw = self.last != Some(key);
+        if redraw {
+            self.sun.set_map_overview(frame.overview);
+            self.city.set_effect_time(queue, frame.visual_seconds);
+            drop(enc.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[Some(clear(
+                    &self.light,
+                    Color {
+                        a: -1.,
+                        ..Color::TRANSPARENT
+                    },
+                ))],
+                ..Default::default()
+            }));
+            self.draw(enc, false);
+            self.sun.gather(queue, enc, &self.light, &m, 1., 50000.);
+            self.draw(enc, true);
+            self.glass
+                .encode_city(queue, enc, &self.city, &self.depth, &m, 1., 50000.)?;
+            self.sun
+                .encode(queue, enc, &self.composite.color, &m, 1., 50000.);
+            self.last = Some(key);
+        }
+        self.composite.encode(enc, dest, frame.ui);
+        Ok(FrameWork {
+            scene_redrawn: redraw,
+            transform_bytes: bytes,
+            actor_draws_per_pass: self.city.actor_draws(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
