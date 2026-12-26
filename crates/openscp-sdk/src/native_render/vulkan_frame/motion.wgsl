@@ -23,5 +23,5 @@ struct Vertex {
     // Zero previous matrix denotes a birth or mesh replacement.
     if v.previous.w<=1e-6 {return vec2f(0.);}
     let old=(v.previous.xy/v.previous.w*vec2f(.5,-.5)+.5)*frame.extent.xy;
-    return clamp(old-v.clip.xy,vec2f(-65504.),vec2f(65504.));
+    return clamp(old-v.clip.xy+frame.extent.zw,vec2f(-65504.),vec2f(65504.));
 }

@@ -1,6 +1,7 @@
 //! Vulkan host frame boundary. The caller owns the swapchain and supplies
 //! complete frames. There is no game process, file I/O or readback here.
 mod motion;
+mod taa;
 use super::{
     presentation::{FullscreenPass, Fxaa, fullscreen_entry},
     stream::{Packet, Receiver},
@@ -128,6 +129,7 @@ impl Composite {
 /// reversed Z and lit daylight using the supplied light_target and glass mask.
 /// Rebuild on resource, internal resolution or output format changes.
 pub struct VulkanScene {
+    taa: Option<taa::History>,
     motion: Option<motion::Motion>,
     city: CityPass,
     queue: Queue,
@@ -221,6 +223,7 @@ impl VulkanScene {
             color: out,
         };
         Ok(Self {
+            taa: None,
             motion: None,
             city,
             queue: queue.clone(),
@@ -241,6 +244,7 @@ impl VulkanScene {
     ) -> Result<(), &'static str> {
         self.city.set_actor_meshes(&self.composite.device, meshes)?;
         self.motion = None;
+        self.taa = None;
         Ok(())
     }
     /// Scene after exposure and lens resolve, before FXAA and UI.
@@ -286,9 +290,10 @@ impl VulkanScene {
         frame: VulkanFrame<'_>,
     ) -> Result<FrameWork, &'static str> {
         let ui = frame.ui;
-        let work = self.encode_inner(enc, dest, frame)?;
+        let work = self.encode_inner(enc, dest, frame, None)?;
         self.composite.encode(enc, dest, ui);
         self.motion = None;
+        self.taa = None;
         Ok(work)
     }
 
@@ -297,6 +302,7 @@ impl VulkanScene {
         enc: &mut CommandEncoder,
         dest: &TextureView,
         frame: VulkanFrame<'_>,
+        sample: Option<[f32; 2]>,
     ) -> Result<FrameWork, &'static str> {
         self.composite.validate(dest, frame.ui)?;
         let m = frame
@@ -317,8 +323,23 @@ impl VulkanScene {
             }
         }
         let queue = &self.queue;
-        let mut bytes = self.receiver.apply(&mut self.city, queue, frame.packet)?;
+        let (mut bytes, changed) =
+            self.receiver
+                .apply_scene(&mut self.city, queue, frame.packet)?;
         self.camera = Some(m);
+        let shift = sample.unwrap_or_default();
+        let size = self.depth.texture().size();
+        let uv = [shift[0] / size.width as f32, shift[1] / size.height as f32];
+        if sample.is_some() {
+            self.city
+                .set_raster_camera(queue, &taa::raster(m, uv), &taa::culling(m, size));
+            bytes += 64;
+        } else if changed.is_some() || self.taa.is_some() || self.sun.shift_uv != [0.; 2] {
+            self.city.set_camera(queue, &m);
+            bytes += 64;
+        }
+        self.sun.shift_uv = uv;
+        self.glass.shift_uv = uv;
         if let Some(a) = frame.actors {
             bytes += self.city.update_actors(queue, a);
         }
@@ -329,7 +350,7 @@ impl VulkanScene {
             frame.visual_seconds,
             frame.overview,
         );
-        let redraw = self.last != Some(key);
+        let redraw = sample.is_some() || self.last != Some(key);
         if redraw {
             self.sun.set_map_overview(frame.overview);
             self.city.set_effect_time(queue, frame.visual_seconds);
@@ -348,8 +369,14 @@ impl VulkanScene {
             self.draw(enc, true);
             self.glass
                 .encode_city(queue, enc, &self.city, &self.depth, &m, 1., 50000.)?;
-            self.sun
-                .encode(queue, enc, &self.composite.color, &m, 1., 50000.);
+            if sample.is_some() {
+                // Gather already uploaded this camera. The glass resolve
+                // consumed the lit surface, so reuse that target for HDR.
+                self.sun.pass.encode(enc, &self.color);
+            } else {
+                self.sun
+                    .encode(queue, enc, &self.composite.color, &m, 1., 50000.);
+            }
             self.last = Some(key);
         }
         Ok(FrameWork {

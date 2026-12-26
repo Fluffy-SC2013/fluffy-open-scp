@@ -9,7 +9,7 @@ struct Reprojection {
 @fragment fn fs(@builtin(position) pos:vec4f)->@location(0) vec2f {
  if camera.clip.w==0. {return vec2f(0.);}
  let size=vec2f(textureDimensions(depth));
- let ndc=(pos.xy/size-.5)*vec2f(2.,-2.);
+ let ndc=(pos.xy/size-.5-vec2f(camera.right.w,camera.up.w))*vec2f(2.,-2.);
  let ray=camera.forward.xyz+ndc.x*camera.right.xyz+ndc.y*camera.up.xyz;
  let z=textureLoad(depth,vec2i(pos.xy),0);
  // Clear depth is sky at infinity. Only camera rotation and zoom affect it.

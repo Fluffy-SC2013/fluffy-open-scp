@@ -8,6 +8,8 @@ type Placement = (usize, Mat);
 /// Consume on the scene's queue before writing the next frame. On a reset,
 /// previous_camera is None and the motion field is zero.
 pub struct TemporalInputs<'a> {
+    /// Raster displacement in pixels. Motion and camera matrices exclude this offset.
+    pub raster_shift: [f32; 2],
     pub sequence: u64,
     pub current_camera: Mat,
     pub previous_camera: Option<Mat>,
@@ -102,21 +104,55 @@ impl VulkanScene {
         actor_keys: &[u64],
         cut: bool,
     ) -> Result<FrameWork, &'static str> {
+        self.temporal_frame(enc, dest, frame, actor_keys, cut, false)
+    }
+
+    /// Accumulate jittered HDR samples before lens blur. Assumes the same
+    /// actor identity and camera-cut contract as encode_with_motion.
+    pub fn encode_taa(
+        &mut self,
+        enc: &mut CommandEncoder,
+        dest: &TextureView,
+        frame: VulkanFrame<'_>,
+        actor_keys: &[u64],
+        cut: bool,
+    ) -> Result<FrameWork, &'static str> {
+        self.temporal_frame(enc, dest, frame, actor_keys, cut, true)
+    }
+    fn temporal_frame(
+        &mut self,
+        enc: &mut CommandEncoder,
+        dest: &TextureView,
+        frame: VulkanFrame<'_>,
+        actor_keys: &[u64],
+        cut: bool,
+        taa: bool,
+    ) -> Result<FrameWork, &'static str> {
         let sequence = frame.packet.sequence;
+        let overview = frame.overview;
+        let cut = cut || taa != self.taa.is_some() || self.last.is_some_and(|v| v.2 != overview);
         let prior = self
             .motion
             .as_ref()
             .filter(|m| !cut && m.sequence.checked_add(1) == Some(sequence));
         let previous = prior.and(self.camera);
+        let shift = taa.then(|| {
+            if previous.is_none() {
+                [0.; 2]
+            } else {
+                self.taa.as_ref().unwrap().next_shift()
+            }
+        });
         let update = Update::prepare(&self.city, &frame, actor_keys, prior)?;
         let ui = frame.ui;
         // Invalid frames must leave the accepted transforms and history intact.
-        let work = self.encode_inner(enc, dest, frame)?;
+        let work = self.encode_inner(enc, dest, frame, shift)?;
         let motion = self
             .motion
             .get_or_insert_with(|| Motion::new(&self.composite.device, &self.depth));
         motion.sequence = sequence;
         motion.previous_camera = previous;
+        motion.camera.shift_uv = self.sun.shift_uv;
         if let Some(actors) = update.actors {
             motion.actors = actors;
         }
@@ -129,10 +165,34 @@ impl VulkanScene {
             &self.queue,
             &update.moving,
         );
+        if taa {
+            let lens = self.sun.lens.as_ref().unwrap();
+            let history = self.taa.get_or_insert_with(|| {
+                taa::History::new(
+                    &self.composite.device,
+                    &self.color,
+                    lens,
+                    &motion.output,
+                    &self.depth,
+                )
+            });
+            history.resolve(
+                &self.queue,
+                enc,
+                lens,
+                &self.composite.color,
+                overview,
+                self.camera.unwrap(),
+                previous,
+                self.sun.shift_uv,
+            );
+        } else {
+            self.taa = None;
+        }
         self.composite.encode(enc, dest, ui);
         Ok(work)
     }
-    /// Valid after encode_with_motion. An ordinary encode or replacing the
+    /// Valid after encode_with_motion or encode_taa. An ordinary encode or replacing the
     /// actor library releases this optional target and its history.
     pub fn motion_vectors(&self) -> Option<&TextureView> {
         self.motion.as_ref().map(|m| &m.output)
@@ -140,6 +200,10 @@ impl VulkanScene {
     pub fn temporal_inputs(&self) -> Option<TemporalInputs<'_>> {
         let m = self.motion.as_ref()?;
         Some(TemporalInputs {
+            raster_shift: [
+                self.sun.shift_uv[0] * self.depth.texture().width() as f32,
+                self.sun.shift_uv[1] * self.depth.texture().height() as f32,
+            ],
             sequence: m.sequence,
             current_camera: self.camera?,
             previous_camera: m.previous_camera,
@@ -281,10 +345,12 @@ impl Motion {
         }
         let dims = depth.texture().size();
         let mut data = [0f32; 36];
-        data[..16].copy_from_slice(current);
+        data[..16].copy_from_slice(&taa::raster(*current, self.camera.shift_uv));
         data[16..32].copy_from_slice(previous.unwrap());
         data[32] = dims.width as f32;
         data[33] = dims.height as f32;
+        data[34] = data[32] * self.camera.shift_uv[0];
+        data[35] = data[33] * self.camera.shift_uv[1];
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&data));
         let matrices: Vec<_> = moving.iter().map(|v| v.1).collect();
         queue.write_buffer(&self.transforms, 0, bytemuck::cast_slice(&matrices));

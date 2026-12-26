@@ -69,12 +69,8 @@ impl Lens {
 #[ignore = "requires Vulkan and DX12 adapters"]
 fn tilted_focus_follows_depth_and_image_height() {
     for backend in [Backends::VULKAN, Backends::DX12] {
-        let mut desc = InstanceDescriptor::new_without_display_handle();
-        desc.backends = backend;
-        let instance = Instance::new(desc);
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let gpu = crate::native_render::test_gpu(backend);
+        let (device, queue) = gpu.clone();
         let size = Extent3d {
             width: 128,
             height: 256,

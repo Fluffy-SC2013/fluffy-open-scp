@@ -611,6 +611,7 @@ SDR 并按需执行 FXAA。切换镜头自动重新对焦，未做跨帧平滑�
 ```sh
 city_present --vulkan-8k CITY.egb SimCityData
 city_present --vulkan-8k --check-present CITY.egb SimCityData
+city_present --vulkan-8k --taa --check-present CITY.egb SimCityData
 city_present --vulkan-8k --export OUTPUT_DIR CITY.egb SimCityData
 ```
 
@@ -639,13 +640,14 @@ SimCity64 Portable v5.6.1 的 `Play_SimCity64_RTX.cmd` 第 98–106 行和
 这一可选通道只覆盖静态几何，不会自动运行或启用 DLSS。
 
 原生 Vulkan 宿主可用 [VulkanScene::encode_with_motion](RENDERING.md#相机和刚体运动向量) 同步处理移动的刚体，并通过 `temporal_inputs()` 取得同帧的颜色、深度、运动向量与相机矩阵。
+可选的 [VulkanScene::encode_taa](RENDERING.md#原生时域抗锯齿) 在移轴景深前累积亚像素采样。示例使用 `--taa` 开启玻璃和时域抗锯齿，使用 `--glass` 单独开启玻璃。
 
 后续接入顺序依照 [Streamline 设备指南](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuide.md)
 与 [DLSS 集成指南](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md)。
 
 1. 在 x64 宿主创建设备前查询支持及所需扩展，安排 Vulkan 设备、队列、命令缓冲和图像状态交接。
    wgpu 视图不能直接作为 Streamline 原生图像资源传入。缺少支持时保留已有 FXAA。
-2. 补车辆和行人的前后帧变换、透明特效处理、投影抖动及抖动深度重建。按同一帧标识提交
+2. 接入游戏端动态实例和连续身份，补齐透明特效处理。按同一帧标识提交
    无 UI 场景色、深度、运动矢量、输出目标、曝光及相机常量。统一矩阵布局和运动矢量比例。
 3. 先在原生分辨率验证 DLAA 的静止细线、平移拖影和切镜重置，再按设备建议分辨率验证
    DLSS 超分。完成重建后再合成 UI。帧生成和显示 HDR 分别验收。

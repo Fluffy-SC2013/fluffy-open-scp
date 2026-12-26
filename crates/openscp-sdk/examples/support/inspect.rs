@@ -164,6 +164,7 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
         Some((map, flight, backend)),
         Output::Interactive,
         false,
+        false,
     )
 }
 
@@ -174,9 +175,10 @@ enum Output<'a> {
 }
 
 pub fn vulkan_8k(args: &[OsString], extras: &[OsString]) -> Result<()> {
-    let (glass, args) = match args {
-        [flag, rest @ ..] if flag == "--glass" => (true, rest),
-        _ => (false, args),
+    let (glass, taa, args) = match args {
+        [flag, rest @ ..] if flag == "--taa" => (true, true, rest),
+        [flag, rest @ ..] if flag == "--glass" => (true, false, rest),
+        _ => (false, false, args),
     };
     let (mode, args) = match args {
         [flag, dir, rest @ ..] if flag == "--export" => (Output::Export(Path::new(dir)), rest),
@@ -185,7 +187,7 @@ pub fn vulkan_8k(args: &[OsString], extras: &[OsString]) -> Result<()> {
     };
     let [save, data] = args else {
         return Err(
-            "city_present --vulkan-8k [--glass] [--export DIR] CITY.egb|CITY_DIR SimCityData"
+            "city_present --vulkan-8k [--glass | --taa] [--export DIR | --check-present] CITY.egb|CITY_DIR SimCityData"
                 .into(),
         );
     };
@@ -199,6 +201,7 @@ pub fn vulkan_8k(args: &[OsString], extras: &[OsString]) -> Result<()> {
         None,
         mode,
         glass,
+        taa,
     )
 }
 
@@ -210,6 +213,7 @@ fn present(
     scripted: Option<(&OsString, Flight, Backends)>,
     mode: Output<'_>,
     glass: bool,
+    taa: bool,
 ) -> Result<()> {
     let mut desc = InstanceDescriptor::new_without_display_handle();
     desc.backends = scripted.as_ref().map_or(Backends::VULKAN, |s| s.2);
@@ -307,8 +311,10 @@ fn present(
     } else {
         config.format
     };
-    type Encode<'a> =
-        Box<dyn FnMut(&mut CommandEncoder, &[f32; 16], &TextureView, f32, bool) -> Result<()> + 'a>;
+    type Encode<'a> = Box<
+        dyn FnMut(&mut CommandEncoder, &[f32; 16], &TextureView, f32, bool, bool) -> Result<()>
+            + 'a,
+    >;
     let mut encode: Encode<'_> = if glass {
         use openscp_sdk::native_render::{VulkanFrame, VulkanScene, stream::Packet};
         let mut scene = VulkanScene::new(
@@ -331,7 +337,7 @@ fn present(
             edits: vec![],
         };
         let check_motion = matches!(mode, Output::CheckPresent);
-        Box::new(move |enc, m, dest, time, overview| {
+        Box::new(move |enc, m, dest, time, overview, cut| {
             packet.camera = Some(*m);
             let frame = VulkanFrame {
                 packet: &packet,
@@ -340,23 +346,32 @@ fn present(
                 visual_seconds: time,
                 overview,
             };
-            if check_motion {
-                // The three independent bookmark views are camera cuts.
+            if taa {
+                scene.encode_taa(enc, dest, frame, &[], cut)?;
+            } else if check_motion {
                 scene.encode_with_motion(enc, dest, frame, &[], true)?;
+            } else {
+                scene.encode(enc, dest, frame)?;
+            }
+            if check_motion {
                 let planes = scene.temporal_inputs().ok_or("missing motion output")?;
                 let t = planes.motion.texture();
                 if t.format() != TextureFormat::Rg16Float
                     || t.size() != planes.depth.texture().size()
                     || t.size() != planes.hudless.texture().size()
-                    || planes.previous_camera.is_some()
+                    || planes.previous_camera.is_some() != (taa && !cut)
                     || planes.sequence != packet.sequence
                     || planes.current_camera != *m
                 {
                     return Err("invalid motion output".into());
                 }
-                eprintln!("motion_rg16f={}x{} reset=true", t.width(), t.height());
-            } else {
-                scene.encode(enc, dest, frame)?;
+                eprintln!(
+                    "motion_rg16f={}x{} reset={} offset={:?}",
+                    t.width(),
+                    t.height(),
+                    planes.previous_camera.is_none(),
+                    planes.raster_shift
+                );
             }
             packet.sequence += 1;
             Ok(())
@@ -383,7 +398,8 @@ fn present(
                   m: &[f32; 16],
                   dest: &TextureView,
                   time: f32,
-                  overview: bool| {
+                  overview: bool,
+                  _cut: bool| {
                 let draw = |enc: &mut CommandEncoder, color_pass: bool| {
                     let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                         label: Some("inspection city"),
@@ -431,8 +447,16 @@ fn present(
             let m = pose
                 .reversed_matrix(16. / 9., 1., 50000.)
                 .ok_or("invalid bookmark")?;
+            if taa {
+                let scratch = target(format);
+                for phase in 0..8 {
+                    let mut enc = device.create_command_encoder(&Default::default());
+                    encode(&mut enc, &m, &scratch, 0., i == 0, phase == 0)?;
+                    queue.submit([enc.finish()]);
+                }
+            }
             vk::export_frame(&device, &queue, SIZE, dir, i + 1, |enc, dest| {
-                encode(enc, &m, dest, 0., i == 0)
+                encode(enc, &m, dest, 0., i == 0, !taa)
             })?;
         }
         eprintln!("export_ready env={env:08X} tick={tick}");
@@ -440,6 +464,8 @@ fn present(
     }
     let check = matches!(mode, Output::CheckPresent);
     let mut presented = 0;
+    let per_view = if taa { 9 } else { 1 };
+    let mut last_bookmark = None;
     if !check {
         win.show();
     }
@@ -454,7 +480,7 @@ fn present(
             if start.elapsed() > Duration::from_secs(30) {
                 return Err("Vulkan presentation timed out".into());
             }
-            flight.select(presented);
+            flight.select(presented / per_view);
         }
         if flight.quit {
             break;
@@ -518,12 +544,14 @@ fn present(
             &image.texture.create_view(&Default::default()),
             now.duration_since(start).as_secs_f32(),
             flight.overview(),
+            previous.is_none() || last_bookmark != Some(flight.bookmark),
         )?;
+        last_bookmark = Some(flight.bookmark);
         queue.submit([enc.finish()]);
         image.present();
         if check {
             presented += 1;
-            if presented == 3 {
+            if presented == 3 * per_view {
                 device.poll(PollType::Wait {
                     submission_index: None,
                     timeout: Some(Duration::from_secs(10)),

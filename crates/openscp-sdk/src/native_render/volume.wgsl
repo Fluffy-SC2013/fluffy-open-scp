@@ -25,7 +25,8 @@ struct Rectangle {
    front=true;
    let uv=vec2f(dot(v,frame.right.xyz)/dot(frame.right.xyz,frame.right.xyz),
                 dot(v,frame.up.xyz)/dot(frame.up.xyz,frame.up.xyz))/d;
-   lo=min(lo,uv); hi=max(hi,uv);
+   let shifted=uv+vec2f(2.,-2.)*vec2f(frame.up.w,frame.forward.w);
+   lo=min(lo,shifted); hi=max(hi,shifted);
  }
  if behind {lo=vec2f(-1.);hi=vec2f(1.);}
  if !front {hi=lo;}

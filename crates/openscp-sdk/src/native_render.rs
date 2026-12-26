@@ -13,6 +13,36 @@ mod glass;
 pub use glass::VulkanGlass;
 mod vulkan_frame;
 pub use vulkan_frame::{FrameWork, TemporalInputs, VulkanFrame, VulkanScene};
+
+// Reuse the same device across hardware tests instead of repeatedly
+// creating and unloading the driver on different test runner threads.
+#[cfg(test)]
+fn test_gpu(backend: Backends) -> std::sync::MutexGuard<'static, (Device, Queue)> {
+    use std::sync::{Mutex, OnceLock};
+    static VK: OnceLock<Mutex<(Device, Queue)>> = OnceLock::new();
+    static DX: OnceLock<Mutex<(Device, Queue)>> = OnceLock::new();
+    let cell = if backend == Backends::VULKAN {
+        &VK
+    } else {
+        &DX
+    };
+    cell.get_or_init(|| {
+        let mut desc = InstanceDescriptor::new_without_display_handle();
+        desc.backends = backend;
+        let gpu = Instance::new(desc);
+        let adapter = pollster::block_on(gpu.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .unwrap();
+        Mutex::new(
+            pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).unwrap(),
+        )
+    })
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 mod sunlight;
 mod tilt_shift;
 pub use biome::TerrainMaterial;
@@ -277,11 +307,14 @@ impl CityPass {
     }
     /// Column-major world-to-clip transform. Write before submitting the frame.
     pub fn set_camera(&self, queue: &Queue, matrix: &[f32; 16]) {
+        self.set_raster_camera(queue, matrix, matrix);
+    }
+    fn set_raster_camera(&self, queue: &Queue, matrix: &[f32; 16], culling: &[f32; 16]) {
         let mut view = self.view.lock().unwrap();
-        if view.camera != Some(*matrix) {
+        if view.camera != Some(*culling) {
             self.revision
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            view.camera = Some(*matrix);
+            view.camera = Some(*culling);
             view.plan = None;
             view.bundle = None;
         }

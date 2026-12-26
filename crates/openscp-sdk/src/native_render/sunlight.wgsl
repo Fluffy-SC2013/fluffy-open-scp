@@ -85,7 +85,7 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
 }
 @fragment fn fs(@builtin(position) pos:vec4f)->@location(0) vec4f{
  let pixel=vec2i(pos.xy);
- let uv=pos.xy/vec2f(textureDimensions(scene));
+ let uv=pos.xy/vec2f(textureDimensions(scene))-vec2f(frame.up.w,frame.forward.w);
  let ray=frame.forward.xyz+frame.right.xyz*(2.*uv.x-1.)+frame.up.xyz*(1.-2.*uv.y);
  let dir=normalize(ray);
  let sun=normalize(vec3f(-.96,-.24,.70));

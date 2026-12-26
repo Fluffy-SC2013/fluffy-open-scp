@@ -3,7 +3,7 @@
 @group(0) @binding(6) var light_map:texture_2d<f32>;
 fn surface_point(p:vec2i,size:vec2i)->vec3f{
  let q=clamp(p,vec2i(0),size-1);
- let uv=(vec2f(q)+.5)/vec2f(size);
+ let uv=(vec2f(q)+.5)/vec2f(size)-vec2f(frame.up.w,frame.forward.w);
  let ray=frame.forward.xyz+frame.right.xyz*(2.*uv.x-1.)+frame.up.xyz*(1.-2.*uv.y);
  let z=textureLoad(depth,q,0);
  let inv=select(mix(frame.clip.x,frame.clip.y,z),mix(frame.clip.y,-frame.clip.x,z),frame.clip.x<0.);
@@ -78,7 +78,7 @@ fn surface_normal(p:vec2i,size:vec2i,center:vec3f)->vec3f{
      let target_point=center+vec3f(dir*h*.5,-h);
      let z=dot(target_point,frame.forward.xyz);
      let uv=.5+.5*vec2f(dot(target_point,frame.right.xyz)/dot(frame.right.xyz,frame.right.xyz),
-                          -dot(target_point,frame.up.xyz)/dot(frame.up.xyz,frame.up.xyz))/max(.01,z);
+                          -dot(target_point,frame.up.xyz)/dot(frame.up.xyz,frame.up.xyz))/max(.01,z)+vec2f(frame.up.w,frame.forward.w);
      dir=mat2x2f(-.7373689,.6754903,-.6754903,-.7373689)*dir;
      if z<=0. || any(uv<vec2f(0.)) || any(uv>=vec2f(1.)){continue;}
      let q=vec2i(uv*vec2f(size));

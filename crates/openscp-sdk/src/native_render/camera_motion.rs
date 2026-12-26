@@ -7,6 +7,7 @@ use wgpu::*;
 /// Camera-only motion for static cities. The caller owns history and must
 /// supply object motion separately for moving instances or animated effects.
 pub struct CameraMotion {
+    pub(super) shift_uv: [f32; 2],
     pass: FullscreenPass,
     uniforms: Buffer,
 }
@@ -37,6 +38,7 @@ impl CameraMotion {
             ],
         });
         Self {
+            shift_uv: [0.; 2],
             pass: FullscreenPass { pipeline, group },
             uniforms,
         }
@@ -68,6 +70,8 @@ impl CameraMotion {
                 if distances[1] > distances[0] { 1. } else { 0. },
                 1.,
             ]);
+            data[3] = self.shift_uv[0];
+            data[7] = self.shift_uv[1];
             data[16..].copy_from_slice(prev);
             // Rebase the previous projection to the current eye, so the
             // fragment shader never subtracts city-scale world coordinates.
@@ -91,13 +95,8 @@ mod tests {
     #[ignore = "requires Vulkan and DX12 adapters"]
     fn camera_motion_gpu() {
         for backend in [Backends::VULKAN, Backends::DX12] {
-            let mut desc = InstanceDescriptor::new_without_display_handle();
-            desc.backends = backend;
-            let instance = Instance::new(desc);
-            let adapter =
-                pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-            let (device, queue) =
-                pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+            let gpu = crate::native_render::test_gpu(backend);
+            let (device, queue) = gpu.clone();
             let texture = |format, usage| {
                 device.create_texture(&TextureDescriptor {
                     label: None,

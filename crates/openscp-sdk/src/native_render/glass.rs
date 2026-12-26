@@ -9,6 +9,7 @@ use super::{
 /// Other alpha values pass through. Composite particles and UI afterwards.
 /// Keep one instance per input pair and recreate when the targets change.
 pub struct VulkanGlass {
+    pub(super) shift_uv: [f32; 2],
     pass: FullscreenPass,
     uniforms: Buffer,
     output: TextureView,
@@ -107,6 +108,7 @@ impl VulkanGlass {
             ],
         });
         Ok(Self {
+            shift_uv: [0.; 2],
             pass: FullscreenPass { pipeline, group },
             uniforms,
             output,
@@ -178,7 +180,9 @@ impl VulkanGlass {
         reversed: bool,
         sun: [f32; 3],
     ) -> Result<(), &'static str> {
-        let frame = params(matrix, near, far, reversed, sun)?;
+        let mut frame = params(matrix, near, far, reversed, sun)?;
+        frame[2][3] = self.shift_uv[0];
+        frame[4][3] = self.shift_uv[1];
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&frame));
         self.pass.encode(encoder, &self.output);
         Ok(())
@@ -211,16 +215,8 @@ fn projection_and_depth_conventions() {
 #[test]
 #[ignore = "requires hardware Vulkan"]
 fn vulkan_glass_pixels() {
-    let mut desc = InstanceDescriptor::new_without_display_handle();
-    desc.backends = Backends::VULKAN;
-    let gpu = Instance::new(desc);
-    let adapter = pollster::block_on(gpu.request_adapter(&RequestAdapterOptions {
-        power_preference: PowerPreference::HighPerformance,
-        ..Default::default()
-    }))
-    .unwrap();
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).unwrap();
+    let gpu = crate::native_render::test_gpu(Backends::VULKAN);
+    let (device, queue) = gpu.clone();
     let make = |format, usage| {
         device.create_texture(&TextureDescriptor {
             label: None,

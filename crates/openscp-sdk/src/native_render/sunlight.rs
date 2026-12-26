@@ -171,13 +171,14 @@ impl DaylightLook {
 }
 
 pub struct Sunlight {
-    lens: Option<super::tilt_shift::Lens>,
+    pub(super) lens: Option<super::tilt_shift::Lens>,
+    pub(super) shift_uv: [f32; 2],
     map_overview: bool,
     volumes: Option<super::ao_volume::Volumes>,
     gather: Option<FullscreenPass>,
     reversed: bool,
     profile: FilmProfile,
-    pass: FullscreenPass,
+    pub(super) pass: FullscreenPass,
     uniforms: Buffer,
     matrices: [Matrix; 2],
     pollution: f32,
@@ -428,6 +429,7 @@ impl Sunlight {
         Self {
             lens,
             map_overview: false,
+            shift_uv: [0.; 2],
             volumes,
             gather,
             pass: FullscreenPass { pipeline, group },
@@ -489,6 +491,8 @@ impl Sunlight {
             data[i * 4..i * 4 + 3].copy_from_slice(&axis);
         }
         data[3] = if self.map_overview { 1. } else { 0. };
+        data[7] = self.shift_uv[0];
+        data[11] = self.shift_uv[1];
         // eye.w selects lightScalar.g rather than experimental RGBA bounce.
         data[15] = if self.volumes.as_ref().is_some_and(|v| v.stock) {
             1.

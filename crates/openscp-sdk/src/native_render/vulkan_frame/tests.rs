@@ -3,16 +3,8 @@ use super::*;
 #[test]
 #[ignore = "requires hardware Vulkan"]
 fn host_frames_without_save() {
-    let mut desc = InstanceDescriptor::new_without_display_handle();
-    desc.backends = Backends::VULKAN;
-    let gpu = Instance::new(desc);
-    let adapter = pollster::block_on(gpu.request_adapter(&RequestAdapterOptions {
-        power_preference: PowerPreference::HighPerformance,
-        ..Default::default()
-    }))
-    .unwrap();
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).unwrap();
+    let gpu = crate::native_render::test_gpu(Backends::VULKAN);
+    let (device, queue) = gpu.clone();
     let camera = PerspectiveCamera {
         eye: [0., -10., 5.],
         target: [0., 0., 1.],
@@ -92,22 +84,24 @@ fn host_frames_without_save() {
     let mut offscreen = identity;
     offscreen[12] = 100.;
     let mut actors = [(0, identity), (0, offscreen)];
+    let use_taa = std::cell::Cell::new(false);
     let mut render = |p: &Packet,
                       actors: Option<&[(usize, [f32; 16])]>,
                       ui: Option<&Texture>|
      -> Result<_, &'static str> {
         let mut enc = device.create_command_encoder(&Default::default());
-        let report = scene.encode(
-            &mut enc,
-            &dest,
-            VulkanFrame {
-                packet: p,
-                actors,
-                ui,
-                visual_seconds: 0.,
-                overview: false,
-            },
-        )?;
+        let frame = VulkanFrame {
+            packet: p,
+            actors,
+            ui,
+            visual_seconds: 0.,
+            overview: false,
+        };
+        let report = if use_taa.get() {
+            scene.encode_taa(&mut enc, &dest, frame, &[], false)?
+        } else {
+            scene.encode(&mut enc, &dest, frame)?
+        };
         let mut src = out.as_image_copy();
         src.origin.y = 32;
         enc.copy_texture_to_buffer(
@@ -198,22 +192,32 @@ fn host_frames_without_save() {
     assert_eq!(full.actor_draws_per_pass, 1);
     assert_eq!(full.transform_bytes, 4096 * 64);
     assert_eq!(base, row);
+    // UI pixels bypass both temporal history and the lower resolution lens.
+    use_taa.set(true);
+    for pixel in [[255, 0, 0, 255], [0, 255, 0, 255]] {
+        packet.sequence += 1;
+        write(pixel);
+        let (_, row) = render(&packet, Some(&[]), Some(&ui)).unwrap();
+        assert_eq!(&row[128..132], &pixel);
+    }
+    use_taa.set(false);
+    packet.sequence += 1;
+    let (restored, row) = render(&packet, Some(&actors), None).unwrap();
+    assert!(restored.scene_redrawn);
+    assert_eq!(row, other);
 }
 
 #[test]
 #[ignore = "requires hardware Vulkan"]
 fn rigid_velocities_follow_identity_and_visible_depth() {
+    check_rigid_velocities(false);
+    check_rigid_velocities(true);
+}
+
+fn check_rigid_velocities(taa: bool) {
     use crate::restoration::{Batch, Binding, Bounds, Instance as Placement};
-    let mut desc = InstanceDescriptor::new_without_display_handle();
-    desc.backends = Backends::VULKAN;
-    let gpu = Instance::new(desc);
-    let adapter = pollster::block_on(gpu.request_adapter(&RequestAdapterOptions {
-        power_preference: PowerPreference::HighPerformance,
-        ..Default::default()
-    }))
-    .unwrap();
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).unwrap();
+    let gpu = crate::native_render::test_gpu(Backends::VULKAN);
+    let (device, queue) = gpu.clone();
     let camera = |x| {
         PerspectiveCamera {
             eye: [x, -8., 0.],
@@ -311,7 +315,17 @@ fn rigid_velocities_follow_identity_and_visible_depth() {
                 .collect(),
         };
         let mut enc = device.create_command_encoder(&Default::default());
-        scene.encode_with_motion(
+        let encode = if taa {
+            VulkanScene::encode_taa
+        } else {
+            VulkanScene::encode_with_motion
+        };
+        let before = scene
+            .city
+            .revision
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let report = encode(
+            &mut scene,
             &mut enc,
             &out,
             VulkanFrame {
@@ -324,7 +338,21 @@ fn rigid_velocities_follow_identity_and_visible_depth() {
             ids,
             cut,
         )?;
+        if sequence == 2 {
+            assert_eq!(
+                scene
+                    .city
+                    .revision
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                before
+            );
+            assert_eq!(report.transform_bytes, if taa { 64 } else { 0 });
+        }
         let planes = scene.temporal_inputs().unwrap();
+        assert_eq!(
+            planes.raster_shift != [0.; 2],
+            taa && planes.previous_camera.is_some()
+        );
         assert_eq!(planes.sequence, sequence);
         assert_eq!(planes.current_camera, camera(eye));
         assert_eq!(
@@ -423,6 +451,7 @@ fn rigid_velocities_follow_identity_and_visible_depth() {
         )
         .unwrap();
     queue.submit([enc.finish()]);
+    device.poll(PollType::wait_indefinitely()).unwrap();
     assert!(scene.temporal_inputs().is_none());
     assert!(scene.motion_vectors().is_none());
 }

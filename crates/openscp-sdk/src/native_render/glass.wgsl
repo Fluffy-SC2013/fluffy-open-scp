@@ -11,7 +11,7 @@ struct View {
 }
 fn metres(d:f32)->f32 {return 1./mix(view.clip.x,view.clip.y,d);}
 fn point(p:vec2i,size:vec2f)->vec3f {
- let xy=((vec2f(p)+.5)/size-.5)*vec2f(2.,-2.);
+ let xy=((vec2f(p)+.5)/size-.5-vec2f(view.forward.w,view.sun.w))*vec2f(2.,-2.);
  return (view.forward.xyz+xy.x*view.right.xyz+xy.y*view.up.xyz)*metres(textureLoad(depth,p,0));
 }
 fn shorter(a:vec3f,b:vec3f)->vec3f {return select(b,a,dot(a,a)<dot(b,b));}
@@ -32,7 +32,7 @@ fn trace(origin:vec3f,dir:vec3f,size:vec2f,env:vec3f)->vec3f {
      let q=origin+dir*x;
      let z=dot(q,view.forward.xyz);
      if z<=view.clip.w {return env;}
-     let uv=.5+vec2f(.5,-.5)*vec2f(dot(q,screen_x),dot(q,screen_y))/z;
+     let uv=.5+vec2f(.5,-.5)*vec2f(dot(q,screen_x),dot(q,screen_y))/z+vec2f(view.forward.w,view.sun.w);
      let edge=min(uv,1.-uv);
      if any(edge<=vec2f(0.)) {return env;}
      let px=vec2i(uv*size);

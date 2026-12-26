@@ -143,16 +143,28 @@ impl Receiver {
         queue: &wgpu::Queue,
         p: &Packet,
     ) -> Result<u64, &'static str> {
-        self.check(p)?;
-        let mut bytes = city.patch(queue, p)?;
-        if let Some(m) = p.camera.filter(|m| Some(*m) != self.camera) {
+        let (mut bytes, camera) = self.apply_scene(city, queue, p)?;
+        if let Some(m) = camera {
             city.set_camera(queue, &m);
-            self.camera = Some(m);
             bytes += 64;
         }
+        Ok(bytes)
+    }
+    // Keep packet history unjittered. A temporal renderer uploads its own
+    // raster projection instead of writing the camera buffer twice.
+    pub(super) fn apply_scene(
+        &mut self,
+        city: &mut super::CityPass,
+        queue: &wgpu::Queue,
+        p: &Packet,
+    ) -> Result<(u64, Option<Mat4>), &'static str> {
+        self.check(p)?;
+        let bytes = city.patch(queue, p)?;
+        let changed = p.camera.filter(|m| Some(*m) != self.camera);
+        self.camera = changed.or(self.camera);
         self.tick = p.tick;
         self.sequence = Some(p.sequence);
-        Ok(bytes)
+        Ok((bytes, changed))
     }
 }
 use std::time::Duration;
