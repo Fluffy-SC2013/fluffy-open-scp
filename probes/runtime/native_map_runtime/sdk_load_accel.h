@@ -33,6 +33,7 @@ static void __fastcall update(Byte* self,void*,float a,float b){
         primedUi=nullptr;
         return stock(self,a,b);
     }
+    load42::Scope lotWork(load42::Lots);
     if(primedView!=self || primedUi!=uiState){
         primedView=self;
         primedUi=uiState;
@@ -95,17 +96,26 @@ static bool hasLiveMainTexture(const Byte* mgr){
 }
 
 static void __fastcall update(Byte* self,void*,unsigned dtMs){
+    // Only the existing UI operation can acknowledge the return from a
+    // normal unthrottled update. Re-resolve the UI after the callback.
+    auto record=[self](bool returned){
+        if(!self || !load42::enabled || !retail::ui)return;
+        auto current=retail::ui();
+        if(current)load42::phase(word(current+0x78),current[0x76]!=0,returned);
+    };
+    auto run=[&](unsigned dt){stock(self,dt);record(true);};
+    record(false);
     const unsigned interval=configuredIntervalMs();
     if(!interval || !self || !inSdkCity()){
         lastPhase=0;ticksInPhase=0;accumMs=0;
-        return stock(self,dtMs);
+        return run(dtMs);
     }
     const unsigned phase=retail::loadPhase();
     // Strictly throttle only pure C++ asset streaming (ui78 == 2 or 6).
     // Never throttle gameplay (0), JS handshake odd phases (1/3/5/7), or HUD reveal (4).
     if(phase!=2 && phase!=6){
         lastPhase=phase;ticksInPhase=0;accumMs=0;
-        return stock(self,dtMs);
+        return run(dtMs);
     }
     if(lastPhase!=phase){
         lastPhase=phase;ticksInPhase=0;lastTickMs=0;accumMs=0;
@@ -124,7 +134,7 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
     }
     lastTickMs=now;
     ++ticksInPhase;
-    stock(self,effectiveDt);
+    run(effectiveDt);
 }
 }
 

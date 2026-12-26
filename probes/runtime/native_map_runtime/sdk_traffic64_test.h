@@ -31,6 +31,29 @@ static int run(const wchar_t* file,bool study=false){
     GetModuleFileNameW(nullptr,me,_countof(me));
     assert(!invalid.launch(me) && !invalid.launch(L"missing-traffic-worker.exe"));
     auto s=start(file);
+    // Detached owner only: preserve pre-worker events, repeat phases,
+    // wait for both the loading screen and pending bits to clear.
+    load42::enabled=true;
+    load42::phase(0,true,false);
+    load42::file();
+    load42::world();
+    load42::attach(&s->memory->load);
+    {load42::Scope work(load42::Inflate);work.units=512;}
+    for(unsigned phase:{7u,6u,2u,6u,4u,0u})load42::phase(phase,true,true);
+    assert(!load42::words[load42::End]);
+    load42::phase(0,false,false);
+    assert(!load42::words[load42::End]);
+    load42::phase(0,false,true);
+    const auto& load=s->memory->load.words;
+    unsigned long long total=0;
+    for(unsigned mask=0;mask<=8;mask++)total+=load[load42::Durations+mask];
+    assert(load[load42::End] && total==load[load42::End]-load[load42::Start]);
+    assert(load[load42::Transitions]==7 && load[29]==512);
+    load42::retire();
+    load42::detach(&s->memory->load);
+    assert(load[load42::End] && load[29]==512);
+    load42::enabled=false;
+    puts("PASS EA42 pre-attach, repeated phases, screen close and UI return");
     puts("PASS EA37 paired worker ready");
     InterlockedExchangePointer(&sdkTerrain,state);
     InterlockedIncrement(&meshEpoch);

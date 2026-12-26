@@ -170,9 +170,12 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
     }
     auto slotForFile=bind(file,!_wcsicmp(ext,L".package")?size.LowPart:0);
     if(save && slotForFile){
+        load42::file();
+        load42::Scope snapshot(load42::File);
+        snapshot.units=size.LowPart;
         MEMORYSTATUSEX info={};info.dwLength=sizeof(info);
         if(GlobalMemoryStatusEx(&info))
-            slotForFile->archive.attach(h,size.LowPart,unsigned(info.ullAvailVirtual>>20),
+            snapshot.hit=slotForFile->archive.attach(h,size.LowPart,unsigned(info.ullAvailVirtual>>20),
                                         unsigned(info.ullAvailPhys>>20));
     }
     return true;

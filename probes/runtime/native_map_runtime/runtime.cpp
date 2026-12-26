@@ -231,6 +231,7 @@ static void releaseGrid() {
 // Separate from the authored-map flag. Both stock and authored cities have
 // terrain. Startup, menus and teardown must keep the stock loading contract.
 #include "sdk_traffic_mode.h"
+#include "sdk_load_ledger.h"
 #ifdef OPENSCP_TRAFFIC64
 #include "sdk_traffic64.h"
 namespace city12 {static void clearGraphs();}
@@ -264,6 +265,8 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
     InterlockedExchange(&meshScale,LONG(ecoSize));
     InterlockedExchangePointer(&sdkTerrain,object);
 #ifdef OPENSCP_TRAFFIC64
+    load42::world();
+    load42::Scope terrainTiming(load42::Terrain);
     city12::clearGraphs();
     if(!trafficMode::bypass && hostPeTimestamp==0x69ebfe4d && hostImageSize==0xc6e000)traffic37::begin(selfModule);
 #endif
@@ -281,6 +284,7 @@ static void __fastcall terrainEnd(void* object,void*) {
         sdk_mesh_source(nullptr,0,nullptr);
         InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
 #ifdef OPENSCP_TRAFFIC64
+        load42::retire();
         traffic37::retire();
         city12::clearGraphs();
 #endif

@@ -1,4 +1,4 @@
-"""Exercise the shipped viewer with an isolated EA41 cross-process replay."""
+"""Exercise the shipped viewer with an isolated EA41 or EA42 replay."""
 import json
 import os
 from pathlib import Path
@@ -10,10 +10,12 @@ here = Path(__file__).resolve().parent
 root = Path(os.environ["TMP"]).resolve()
 assert root.is_relative_to(here.parents[2] / "tmp")
 work = root / ("coverage-" + uuid.uuid4().hex)
-logs = work / "OpenSCP/Audit41"
-logs.mkdir(parents=True)
 source, viewer = map(Path, sys.argv[1:])
-row = json.loads(sorted(source.glob("*.ndjson"))[0].read_bytes().splitlines()[-1])
+logs = work / "OpenSCP" / source.name
+logs.mkdir(parents=True)
+row = next(s for f in sorted(source.glob("*.ndjson"), reverse=True)
+           if (s := json.loads(f.read_bytes().splitlines()[-1]))["replay"]
+           and s["tasks"]["route"]["accepted_pops"])
 assert row["replay"]
 route = row["tasks"]["route"]
 accepted, local = route["accepted_pops"], route["local_pops"]
@@ -40,6 +42,21 @@ check("Coverage unknown", "--en", status=2)
 check("本次寻路接管率", "--zh", "--replay")
 args = ("--en", "--replay")
 check(f"Session adoption = {100*accepted/(accepted+local):.4f}%", *args)
+if row["ea"] == 42:
+    a = row["load42"]
+    assert len(a) == 96 and a[6] >= a[5] >= a[3] >= a[1] > 0
+    assert sum(a[12:21]) == a[6] - a[0] and a[29] == 512
+    assert a[49:62:2] == [0, 7, 6, 2, 6, 4, 0]
+    check("加载屏首次可见至界面更新返回的各状态用时", "--zh", "--replay")
+    check("Elapsed by mask from screen to UI return", *args)
+    for index, value in [(1, 0), (6, 0), (9, 25), (10, 1), (12, a[12]+1),
+                         (48, a[6]+1), (49, 9)]:
+        row["load42"] = a.copy()
+        row["load42"][index] = value
+        save(1)
+        check("Loading screen interval incomplete", *args)
+    row["load42"] = a
+    save(1)
 row["seq"] += 1
 route["local_pops"] += 100
 save(2)
@@ -71,4 +88,4 @@ cmd = [sys.executable, here / "analyze_perf_trace.py", trace]
 assert "observed x64 share=10.00%" in subprocess.check_output(cmd, text=True)
 trace.write_bytes(b"{")
 assert subprocess.run(cmd, capture_output=True).returncode != 0
-print("PASS EA41 viewer, segment aggregation, incomplete plays and legacy 10% case")
+print(f"PASS EA{row['ea']} viewer, segment aggregation, incomplete plays and legacy 10% case")

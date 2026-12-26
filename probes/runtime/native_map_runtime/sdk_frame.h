@@ -102,7 +102,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     publishing=true;
     struct Reset { ~Reset(){publishing=false;} } reset;
     if(yieldToInput())return pump(self,budget);
-    pump(self,frameSlice(phase,budget,0));
+    {load42::Scope work(load42::Pump);pump(self,frameSlice(phase,budget,0));}
     if(!current())return;
     Byte* mgr=textureManager();
     if(!mgr || word(mgr)!=textureVtable)return;
@@ -124,7 +124,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             break;
         }
         Pending before=pending(ring);
-        if(before.any())textures::drain(ring,nullptr);
+        if(before.any()){load42::Scope work(load42::Drain);textures::drain(ring,nullptr);}
         Pending after=pending(ring);
         leaveTextures(mgr+0x38);
         if(!before.any() || !after.any() || !current())break;
@@ -139,6 +139,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
         if(next==2 && current() && textureManager()==mgr){
             unsigned spent=elapsed();
             if(spent>=burstLimit || budget>burstLimit-spent)break;
+            load42::Scope work(load42::Pump);
             pump(self,frameSlice(phase,budget,spent));
         }
     }

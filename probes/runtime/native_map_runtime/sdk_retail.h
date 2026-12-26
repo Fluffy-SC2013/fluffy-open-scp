@@ -119,7 +119,9 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
         if(w.start==w.end) {
             if(s->eof)break;
             if(n-done>=32768) {
+                load42::Scope inflateWork(load42::Inflate);
                 unsigned got=readStream(self,dst+done,n-done);
+                if(got<=n-done)inflateWork.units=got;
                 s->eof=self[0x15]!=0;
                 return got==UINT_MAX?got:done+got;
             }
@@ -127,7 +129,12 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
             // Small metadata streams often close after one read. Grow only
             // after consuming the preceding window. Large reads go direct.
             unsigned request=(std::max)(s->refill,n-done);
-            unsigned got=readStream(self,w.data,request);
+            unsigned got;
+            {
+                load42::Scope inflateWork(load42::Inflate);
+                got=readStream(self,w.data,request);
+                if(got<=request)inflateWork.units=got;
+            }
             if(got>request)return UINT_MAX;
             // Once sequential demand is established, use the full L02B
             // 64 KiB refill. Short metadata streams keep their small first read.
@@ -152,6 +159,7 @@ static void __fastcall complete(void* self,void*,unsigned budget) {
     Byte* state=ui();
     unsigned phase=0;
     if(state)memcpy(&phase,state+0x78,sizeof(phase));
+    if(state && frame && load42::enabled)load42::phase(phase,state[0x76]!=0,false);
     if(frame && budget && sdk_load_round(phase,0,0,0))
         return publishFrame(self,phase,budget);
     if(frame && !phase)releaseMeshes();

@@ -11,6 +11,21 @@ use std::{
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 pub const COUNT: usize = 212;
+// EA42 owner ledger: seqlock, padding, 96 cumulative numeric words.
+// An overlapping publish yields an unknown sample, never a partial stage.
+pub const LOAD_WORDS: usize = 2 + 96 * 2;
+fn load_frame(memory: &[AtomicU32]) -> Option<[u64; 96]> {
+    let buf = memory.last_chunk::<LOAD_WORDS>()?;
+    let seq = buf[0].load(Acquire);
+    if seq == 0 || seq & 1 != 0 {
+        return None;
+    }
+    let data = std::array::from_fn(|i| {
+        u64::from(buf[2 + 2 * i].load(Relaxed)) | (u64::from(buf[3 + 2 * i].load(Relaxed)) << 32)
+    });
+    std::sync::atomic::fence(Acquire);
+    (seq == buf[0].load(Relaxed) && data[0] != 0).then_some(data)
+}
 const GROUPS: [(&str, usize, usize); 5] = [
     ("upload", 4, 1032),
     ("page", 32, 72),
@@ -80,6 +95,7 @@ impl Ledger {
 struct Frame {
     version: u32,
     ledger: Ledger,
+    load: Option<[u64; 96]>,
     owner: u32,
     run: u64,
     replay: bool,
@@ -150,7 +166,7 @@ impl Frame {
                     t.units, r.ack_pops
                 )?;
             }
-            if i == 4 && self.version == 41 {
+            if i == 4 && self.version >= 41 {
                 let l = self.ledger;
                 write!(
                     out,
@@ -160,7 +176,15 @@ impl Frame {
             }
             out.push(b'}');
         }
-        out.extend_from_slice(b"}}\n");
+        out.push(b'}');
+        if self.version == 42 {
+            if let Some(words) = &self.load {
+                write!(out, r#","load42":{:?}"#, words)?;
+            } else {
+                out.extend_from_slice(br#","load42":null"#);
+            }
+        }
+        out.extend_from_slice(b"}\n");
         Ok(())
     }
 }
@@ -244,6 +268,7 @@ impl<'a> Audit<'a> {
             stamps,
             current: Frame {
                 version,
+                load: None,
                 ledger: Ledger {
                     ordinal: memory[6].load(Relaxed),
                     ..Default::default()
@@ -298,7 +323,10 @@ impl<'a> Audit<'a> {
                 id += 1;
             }
         }
-        if snap.version == 41 {
+        if snap.version == 42 {
+            snap.load = load_frame(self.memory);
+        }
+        if snap.version >= 41 {
             snap.ledger = Ledger::read(self.memory, before);
         }
         snap
@@ -363,6 +391,19 @@ impl<'a, 'b> Task<'a, 'b> {
 #[cfg(test)]
 mod ledger_tests {
     use super::*;
+    #[test]
+    fn load_receipt_requires_a_complete_publication() {
+        let m = [const { AtomicU32::new(0) }; LOAD_WORDS];
+        assert!(load_frame(&m[..LOAD_WORDS - 1]).is_none());
+        m[2].store(9, Relaxed);
+        m[3].store(4, Relaxed);
+        assert!(load_frame(&m).is_none());
+        m[0].store(1, Relaxed);
+        assert!(load_frame(&m).is_none());
+        m[0].store(2, Relaxed);
+        assert_eq!(load_frame(&m).unwrap()[0], (4u64 << 32) | 9);
+    }
+
     #[test]
     fn cross_word_and_interrupted_dispatch() {
         let m = [const { AtomicU32::new(0) }; 16];

@@ -157,12 +157,13 @@ def collect(args):
     return data
 
 def audit41(path):
-    """Only accept one complete production segment. Use Audit-41-EA for rotations."""
+    """Only accept one complete production segment. Use the paired viewer for rotations."""
     rows = [json.loads(line) for line in path.read_bytes().splitlines()]
-    if not rows or any(s["ea"] != 41 or s["replay"] or s["seq"] != i or
+    if not rows or rows[0]["ea"] not in (41, 42) or any(
+                       s["ea"] != rows[0]["ea"] or s["replay"] or s["seq"] != i or
                        s["session"] != rows[0]["session"] or s["play"] != rows[0]["play"]
                        for i, s in enumerate(rows)):
-        raise ValueError("Expected a complete single-worker Audit41 log")
+        raise ValueError("Expected a complete single-worker Audit41 or Audit42 log")
     last = rows[-1]
     tasks = last["tasks"]
     route = tasks["route"]
@@ -175,7 +176,8 @@ def audit41(path):
                 t["taken"] != t["completed"] + t["rejected"] or
                 ("accepted" in t and t["completed"] != t["accepted"] + t["replaced"] + t["awaiting_ack"])):
             raise ValueError("Inconsistent audit counters")
-    return dict(tasks=tasks, hz=last["hz"], records=len(rows), seconds=(last["end_qpc"]-last["start_qpc"])/last["hz"])
+    return dict(ea=last["ea"], tasks=tasks, hz=last["hz"], records=len(rows),
+                seconds=(last["end_qpc"]-last["start_qpc"])/last["hz"])
 
 
 def report(data):
@@ -247,7 +249,7 @@ def report(data):
         lines.append(f"- {label}　{note}")
     if data.get("audit"):
         a = data["audit"]
-        lines += ["", "## 41-EA 实机交通", "",
+        lines += ["", f'## {a["ea"]}-EA 实机交通', "",
                   f'单个已结算 Worker 段，{a["seconds"]:.2f} 秒，{a["records"]:,} 条 SDK Infra 快照。计时只覆盖 Worker 计算。', "",
                   "| 类型 | 投递 | 领取 | 完成 | 拒绝 | 未领取 | 采用 | 回收 | 未确认 | 计算 ms |",
                   "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
@@ -287,7 +289,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--save", type=Path, action="append", required=True)
     parser.add_argument("--package", type=Path, help="Trusted local SimCity_Game.package fixture")
-    parser.add_argument("--audit", type=Path, help="One complete non-rotated Audit41 segment")
+    parser.add_argument("--audit", type=Path, help="One complete non-rotated Audit41 or Audit42 segment")
     args = parser.parse_args()
     inventory()
     data = collect(args)

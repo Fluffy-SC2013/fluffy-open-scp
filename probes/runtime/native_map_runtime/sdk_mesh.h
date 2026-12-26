@@ -106,7 +106,8 @@ static void generate(Byte* obj,bool junction,Generator original){
     if(!phase || phase>7)return original(obj);
     if(!meshLive)InterlockedExchange(&meshLive,1);
     const auto epoch=binding();
-    if(attempt(obj,junction,phase,epoch,false))return;
+    load42::Scope geometryWork(load42::Mesh);
+    if(attempt(obj,junction,phase,epoch,false)){geometryWork.hit=true;return;}
     original(obj);
     if(inSdkCity() && phase==retail::loadPhase() &&
        epoch==binding())

@@ -1,4 +1,4 @@
-// Standalone, read-only audit viewer for EA41. No game or process access.
+// Standalone, read-only audit viewer for EA42. No game or process access.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -16,6 +16,7 @@ internal static class TrafficAudit {
         public string play {get;set;}
         public string reason {get;set;}
         public bool? replay {get;set;}
+        public long[] load42 {get;set;}
         public long seq {get;set;}
         public long start_qpc {get;set;}
         public long end_qpc {get;set;}
@@ -38,7 +39,7 @@ internal static class TrafficAudit {
             if(end<=0 || end!=text.Length-1)return null;
             int start=text.LastIndexOf('\n',end-1)+1;
             var s=parser.Deserialize<Snapshot>(text.Substring(start,end-start));
-            if(s==null || s.v!=1 || s.ea!=41 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
+            if(s==null || s.v!=1 || s.ea!=42 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
                 throw new InvalidDataException(path);
             return s;
         }
@@ -71,8 +72,69 @@ internal static class TrafficAudit {
             if(count==0)Console.WriteLine(L("没有已结算的出队操作","No settled pops"));
         }
     }
+    static void LoadReport(Snapshot row) {
+        var a=row.load42;
+        Console.WriteLine();
+        Console.WriteLine(L("载入阶段  进程段 ","Load timeline  Worker ")+row.session);
+        if(a==null || a.Length!=96 || a[0]<=0 || a.Any(x=>x<0)) {
+            Console.WriteLine(L("没有完整的载入快照，耗时未知。","No load snapshot. Duration unknown."));
+            return;
+        }
+        Func<long,string> ms=t=>(1000m*t/row.hz).ToString("F3")+" ms";
+        var labels=zh?new[]{"开始记账","加载屏出现","首个 EGB 快照检查","地形初始化入口","首次非零待办","加载屏关闭且待办清零","界面更新返回"}:
+            new[]{"Accounting start","Loading screen","First EGB snapshot check","Terrain entry","Pending mask observed","Screen closed and mask clear","UI update returned"};
+        var marks=Enumerable.Range(0,7).Where(i=>a[i]!=0).OrderBy(i=>a[i]);
+        foreach(int i in marks)Console.WriteLine("  +{0,14}  {1}",ms(a[i]-a[0]),labels[i]);
+        bool closed=a[6]>=a[5] && a[5]>=a[3] && a[3]>=a[0] && a[10]==0 && a[22]==0 &&
+                    a[7]==a[6] && a[8]==0 && a[9]>0 && a[9]<=24;
+        // Replay bounded edges against the independent cumulative totals.
+        // EGB checks can precede the screen. Exclude that prefix from percentages.
+        var elapsed=new long[9];
+        var screen=new long[9];
+        long cursor=a[0];
+        int mask=8;
+        for(int i=0;closed && i<=a[9];i++){
+            bool last=i==a[9];
+            long next=last?a[6]:a[48+i*2], value=last?0:a[49+i*2];
+            if(next<cursor || next>a[6] || value>7){closed=false;break;}
+            elapsed[mask]+=next-cursor;
+            screen[mask]+=Math.Max(0,next-Math.Max(cursor,a[1]));
+            if(last && mask!=0)closed=false;
+            cursor=next;
+            mask=(int)value;
+        }
+        closed=closed && elapsed.SequenceEqual(a.Skip(12).Take(9));
+        bool observed=closed && a[1]>=a[0] && a[1]<=a[5] && a[1]<a[6];
+        if(observed) {
+            Console.WriteLine(L("加载屏首次可见至界面更新返回  ","Observed loading screen to UI return  ")+ms(a[6]-a[1]));
+        } else {
+            Console.WriteLine(L("加载屏区间不完整，耗时未知。","Loading screen interval incomplete. Duration unknown."));
+        }
+        if(closed && a[2]>=a[0] && a[2]<=a[6])
+            Console.WriteLine(L("首个 EGB 检查至界面更新返回  ","EGB check to UI return  ")+ms(a[6]-a[2]));
+        Console.WriteLine(L("未记录物理点击或首次输入响应。","Physical click and first input response unavailable."));
+        Console.WriteLine(L("待办掩码变化（相对开始记账）","Pending mask changes (relative to accounting start)"));
+        for(int i=0;i<Math.Min(a[9],24);i++)
+            Console.WriteLine("  +{0,14}  {1}",ms(a[48+i*2]-a[0]),a[49+i*2]);
+        if(a[10]!=0 || a[22]!=0)Console.WriteLine(L("载入中断、转换过多或状态异常。","Interrupted load, excess transitions or invalid state."));
+        if(observed) {
+            Console.WriteLine(L("加载屏首次可见至界面更新返回的各状态用时","Elapsed by mask from screen to UI return"));
+            for(int i=0;i<=8;i++)if(screen[i]!=0) {
+                string name=i==8?L("尚无界面状态","No UI state yet"):i==0?L("无待办","Clear"):i.ToString();
+                Console.WriteLine("  {0}  {1}  {2:F1}%",name,ms(screen[i]),100m*screen[i]/(a[6]-a[1]));
+            }
+        }
+        var names=zh?new[]{"EGB 快照检查","原生解码流批读","RefPack 解码","地块更新","道路与路口网格","主线程任务分发","额外纹理排空","地形初始化（含子调用）"}:
+            new[]{"EGB snapshot check","Native stream batches","RefPack","Lot updates","Road meshes","Job dispatch","Extra texture drains","Terrain incl. children"};
+        Console.WriteLine(L("已完成工作累计（可能嵌套或并行，不能相加）","Completed work (overlap possible, do not add)"));
+        for(int i=0;i<8;i++){
+            int j=24+3*i;
+            Console.WriteLine("  {0}  {1}  {2}  {3}",names[i],a[j],ms(a[j+1]),i<3?a[j+2]+" B":"");
+        }
+        Console.WriteLine(L("快照启用 {0} 次  网格复用 {1} 次","Snapshots enabled {0}  Mesh reuse {1}"),a[11],a[21]);
+    }
     static int Run(bool replay) {
-        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit41");
+        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit42");
         Console.WriteLine(dir);
         var entries=new Dictionary<string,Snapshot>();
         string play=null;
@@ -99,6 +161,7 @@ internal static class TrafficAudit {
             rows.Length,(rows.Max(s=>s.end_qpc)-rows.Min(s=>s.start_qpc))/(double)hz,hz);
         Console.WriteLine(L("中间快照跳过 {0}  写入错误 {1}  未结束或缺尾账 {2}","Skipped snapshots {0}  I/O errors {1}  Open or missing tails {2}"),
             rows.Sum(s=>s.skipped),rows.Sum(s=>s.io_errors),rows.Count(s=>s.reason!="stop"&&s.reason!="parent_exit"));
+        foreach(var row in rows)LoadReport(row);
         foreach(string key in new[]{"route","junction","lane","upload","page"}) {
             var tasks=rows.Select(s=>s.tasks[key]).ToArray();
             Func<string,long> sum=k=>tasks.Sum(t=>N(t,k));

@@ -41,6 +41,13 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     if(ea)expect(image+0x238230,{0xa1,0xbc,0x13,0xfe,0,0xc3});
     else expect(image+0x237320,{0xa1,0x0c,0x04,0xfe,0,0xc3});
     retail::eaLoading=ea;
+#ifdef OPENSCP_TRAFFIC64
+    // Validate the existing loading screen and pending-state contract. No new binding.
+    load42::enabled=ea && !trafficMode::bypass &&
+        !memcmp(image+0x36c811,"\xc6\x47\x76\x01",4) &&
+        !memcmp(image+0x36ec83,"\xc6\x47\x76\x00",4) &&
+        !memcmp(image+0x374e06,"\x89\x46\x74",3);
+#endif
     retail::ui=reinterpret_cast<decltype(retail::ui)>(image+(ea ? 0x238230 : 0x237320));
     auto bindEntry=[](unsigned rva,std::initializer_list<Byte> prefix,auto& original,auto replacement){
         auto site=image+rva;

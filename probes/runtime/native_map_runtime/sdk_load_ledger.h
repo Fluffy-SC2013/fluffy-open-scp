@@ -1,0 +1,129 @@
+#pragma once
+// Existing load operations only. One cumulative receipt per city, staged
+// before the worker exists. No thread, allocation, file I/O or per-scalar clock.
+namespace load42 {
+using Tick=unsigned long long;
+struct Mailbox { volatile LONG sequence; unsigned reserved; Tick words[96]; };
+static_assert(sizeof(Mailbox)==194*4);
+enum Work:unsigned {File,Inflate,RefPack,Lots,Mesh,Pump,Drain,Terrain};
+enum Field:unsigned {Start,Screen,Egb,World,Pending,Ready,End,Last,Mask,Transitions,Flags,
+                     Views,Durations,MeshHits=21,Invalid=22,EgbEnd=23,WorkBase=24,Edges=48};
+static bool enabled;
+static SRWLOCK gate=SRWLOCK_INIT;
+struct Lock {
+    Lock(){AcquireSRWLockExclusive(&gate);}
+    ~Lock(){ReleaseSRWLockExclusive(&gate);}
+};
+static Tick words[96];
+static Mailbox* published;
+static volatile LONG generation;
+static LONG serial;
+static Tick now(){
+    LARGE_INTEGER t={};QueryPerformanceCounter(&t);return Tick(t.QuadPart);
+}
+static void publish(){
+    if(!published)return;
+    InterlockedIncrement(&published->sequence);
+    memcpy(published->words,words,sizeof(words));
+    InterlockedIncrement(&published->sequence);
+}
+static void attach(Mailbox* dest){
+    Lock guard;
+    published=dest;
+    publish();
+}
+static void detach(Mailbox* dest){
+    Lock guard;
+    if(published==dest){publish();published=nullptr;}
+}
+static void reset(Tick t){
+    memset(words,0,sizeof(words));
+    words[Start]=words[Last]=t;
+    words[Mask]=8; // no phase observed yet
+    serial=serial==LONG_MAX?1:serial+1;
+    InterlockedExchange(&generation,serial);
+}
+static void world(){
+    if(!enabled)return;
+    Lock guard;
+    const Tick t=now();
+    if(!words[Start] || words[End] || words[World])reset(t);
+    words[World]=t;
+    publish();
+}
+static void retire(){
+    if(!enabled)return;
+    Lock guard;
+    if(!words[End])words[Flags]|=1;
+    InterlockedExchange(&generation,0);
+    publish();
+    // The session destructor can run later. Leave its final snapshot intact.
+    published=nullptr;
+    memset(words,0,sizeof(words));
+}
+static void file(){
+    if(!enabled)return;
+    Lock guard;
+    const Tick t=now();
+    if(words[End])return;
+    if(!words[Start])reset(t);
+    if(!words[Egb])words[Egb]=t;
+}
+static void transition(Tick t,unsigned mask){
+    if(words[Mask]==mask)return;
+    words[Durations+words[Mask]]+=t-words[Last];
+    words[Mask]=mask;words[Last]=t;
+    Tick i=words[Transitions]++;
+    if(i<24){words[Edges+i*2]=t;words[Edges+i*2+1]=mask;}
+    else words[Flags]|=2;
+}
+// Called from the existing UI update and completion paths on the frame
+// thread. Loading screen is independent of the pending bitmask. A missing
+// UI or an absent rising edge cannot be interpreted as a completed load.
+static void phase(unsigned mask,bool visible,bool uiReturned){
+    if(!enabled || (!visible && !mask && !ReadAcquire(&generation)))return;
+    Lock guard;
+    if(words[End] || (!words[Start] && !visible && !mask))return;
+    const Tick t=now();
+    if(!words[Start])reset(t);
+    if(mask>7){words[Invalid]++;return;}
+    if(visible && !words[Screen])words[Screen]=t;
+    if(mask && !words[Pending])words[Pending]=t;
+    if(!visible && !mask && !words[World]){
+        if(words[Screen] || words[Pending]){
+            InterlockedExchange(&generation,0);
+            memset(words,0,sizeof(words));
+        }
+        return;
+    }
+    if(!mask && !visible && !words[Pending] && !words[Screen])return;
+    transition(t,mask);
+    if(!mask && !visible && words[World]){
+        if(!words[Ready])words[Ready]=t;
+        if(uiReturned){
+            words[Durations]+=t-words[Last];
+            words[Last]=words[End]=t;
+            InterlockedExchange(&generation,0);
+        }
+    }else words[Ready]=0;
+    publish();
+}
+struct Scope {
+    Work kind;
+    LONG id;
+    Tick started;
+    unsigned units=0;
+    bool hit=false;
+    explicit Scope(Work k):kind(k),id(ReadAcquire(&generation)),started(id?now():0){}
+    ~Scope(){
+        if(!id)return;
+        Tick t=now();
+        Lock guard;
+        if(id!=generation)return;
+        auto p=words+WorkBase+3*kind;
+        ++p[0];p[1]+=t-started;p[2]+=units;
+        if(kind==File && hit)++words[Views];
+        if(kind==Mesh && hit)++words[MeshHits];
+    }
+};
+}
