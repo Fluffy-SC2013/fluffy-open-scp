@@ -86,5 +86,9 @@ name = "city_present"
 required-features = ["native-render"]
 
 [[example]]
+name = "city_photo"
+required-features = ["properties", "distribution"]
+
+[[example]]
 name = "package_warmup"
 required-features = ["launch", "package"]
