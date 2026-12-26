@@ -284,6 +284,25 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
             expect(image+0x331eaf,{0xc2,0x18,0});
             expect(image+0x32e86b,{0xc2,0x1c,0});
             expect(image+0x320c63,{0xc2,0x0c,0});
+#ifdef OPENSCP_TRAFFIC64
+            // Replace only the actual movement computations, never the global
+            // road manager. Other distance queries and crossings stay native.
+            if(sim16::split47 && image[0x336942]==0xe8 && target(image+0x336942)==image+0x336080 &&
+               image[0x33452c]==0xe8 && target(image+0x33452c)==image+0x2c6810 &&
+               image[0x33454f]==0xe8 && target(image+0x33454f)==image+0x2c6860){
+                namespace v48=vehicles30::motion48;
+                method(0x336942,0x336080,v48::step);
+                method(0x33454f,0x2c6860,v48::inverse);
+                auto operation=[](unsigned offset,auto fn){
+                    auto site=image+offset;
+                    Bytes code;branch(code,site,reinterpret_cast<Byte*>(fn),0xe8);
+                    patches.push_back({site,Bytes(site,site+5),code});
+                };
+                operation(0x336942,v48::simulate);
+                operation(0x33452c,v48::forward);
+                operation(0x33454f,v48::advance);
+            }
+#endif
             bindEntry(0x320a60,{0x53,0x55,0x56,0x57,0x8b,0x7c,0x24,0x14},vehicles30::nextStock,vehicles30::nextLane);
             bindEntry(0x334b80,{0x83,0xec,0x68,0x56,0x8b,0xd1},vehicles30::original,vehicles30::prepass);
         }

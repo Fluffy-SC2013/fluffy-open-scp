@@ -757,7 +757,18 @@ int wmain(int argc,wchar_t** argv){
         }
         assert(sdkReady==!mismatch);
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
-        assert(patches.size()==(stock?89u:(mismatch?21u:(ea?108u:41u)))+laneEntry);
+        unsigned movement=0;
+#ifdef OPENSCP_TRAFFIC64
+        if(laneEntry){
+            movement=3;
+            for(unsigned offset:{0x336942u,0x33452cu,0x33454fu}){
+                bool found=false;
+                for(const auto& p:patches)if(p.site==data+offset)found=p.after.size()==5 && p.after[0]==0xe8;
+                assert(found);
+            }
+        }
+#endif
+        assert(patches.size()==(stock?89u:(mismatch?21u:(ea?108u:41u)))+laneEntry+movement);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

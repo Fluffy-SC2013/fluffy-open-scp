@@ -89,6 +89,9 @@ static int choose(unsigned lane,unsigned count,const Lane* seen,float position,f
     }
     return target;
 }
+#ifdef OPENSCP_TRAFFIC64
+#include "sdk_vehicle_batch.h"
+#endif
 static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned count){
     if(count!=3 || dir>1 || !list || word(obj)!=0xd26b84 || word(obj+0x30)!=0x54abdf8c)return;
     auto start=word(list),end=word(list+4);
@@ -105,6 +108,25 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
         float bound=real(reinterpret_cast<Byte*>(segments.start)+76*seg+16*(dir^1)+4*j);
         seen[j]={nullptr,-1,0,std::isfinite(bound)?bound:float(!dir)};
     }
+#ifdef OPENSCP_TRAFFIC64
+    auto batch=motion48::current;
+    const unsigned (*answers)[8]=nullptr;
+    if(batch && batch->obj==obj && batch->valid() && seg<32768){
+        const auto& m=*batch->cache;
+        const auto& link=m.link[2*seg+dir];
+        if(link.seq==m.seq && link.complete && link.n==(end-start)/20 && link.length==length &&
+           link.bounds[0]==seen[0].bound && link.bounds[1]==seen[1].bound && link.bounds[2]==seen[2].bound){
+            answers=m.out+link.start;
+            for(unsigned k=0;k<link.n;k++){
+                auto entry=reinterpret_cast<Byte*>(start+k*20);
+                const auto& row=m.data[m.seq&1][link.start+k];
+                auto a=int(word(entry+16))<0?nullptr:lookup(obj,word(entry+16));
+                if(!a || row.value[0]!=word(entry) || row.value[1]!=word(a+0x15c) ||
+                   row.value[2]!=motion48::lanePair(a,count)){answers=nullptr;break;}
+            }
+        }
+    }
+#endif
     unsigned changes=0;
     for(unsigned p=start;p<end;p+=20){
         auto entry=reinterpret_cast<Byte*>(p);
@@ -121,8 +143,22 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
             flags&=~0x1c000u;
             sim16::put(agent+0x40,flags);
         }
-        int selected=changes<12 && !(flags&0x14277ea)?
-            choose(lane,count,seen,position,length,remaining):-1;
+        int selected=-1;
+        if(changes<12 && !(flags&0x14277ea) && remaining>25 && seen[lane].key!=-1){
+#ifdef OPENSCP_TRAFFIC64
+            if(batch)++batch->stats[motion48::LaneTrials];
+            if(answers){
+                const auto result=answers[(p-start)/20];
+                ++batch->stats[motion48::LaneHits];
+                if(result[6]!=UINT_MAX && result[4]<count){
+                    ++batch->stats[motion48::Checks];
+                    if(result[5]&(1u<<result[4]))++batch->stats[motion48::Blocked];
+                    else selected=int(result[4]);
+                }
+            }else
+#endif
+            selected=choose(lane,count,seen,position,length,remaining);
+        }
         if(selected>=0){
             unsigned target=unsigned(selected);
             bool allow=check(obj,entry,agent,target,seg,dir,seen);
@@ -136,8 +172,18 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
                     allow=blocker(obj,key,seg,dir,target,at,&radius,1)==-1;
                 }
             }
+#ifdef OPENSCP_TRAFFIC64
+            if(answers && !allow)++batch->stats[motion48::OwnerVeto];
+            if(batch && !answers){
+                ++batch->stats[motion48::LocalChecks];
+                batch->stats[motion48::LocalChanges]+=allow;
+            }
+#endif
             if(allow){
                 (lane>target?left:right)(obj,agent,key,seg);
+#ifdef OPENSCP_TRAFFIC64
+                if(answers){++batch->stats[motion48::Changes];answers=nullptr;}
+#endif
                 ++changes;
             }
         }
@@ -152,6 +198,18 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
     }
 }
 static void __fastcall prepass(Byte* obj,void*,Byte* list,unsigned seg,unsigned dir,unsigned count){
+#ifdef OPENSCP_TRAFFIC64
+    if(auto f=motion48::current;f && f->obj==obj){
+        if(!f->tried)motion48::submit(*f);
+        auto start=load42::now();
+        original(obj,list,seg,dir,count);
+        auto done=load42::now();
+        f->stats[motion48::Prepass]+=done-start;
+        if(count==3 && inSdkCity())balance(obj,list,seg,dir,count);
+        f->stats[motion48::Balance]+=load42::now()-done;
+        return;
+    }
+#endif
     original(obj,list,seg,dir,count);
     if(inSdkCity())balance(obj,list,seg,dir,count);
 }

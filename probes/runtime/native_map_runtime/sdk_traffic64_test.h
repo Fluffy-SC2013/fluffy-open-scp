@@ -12,6 +12,7 @@ template<class F> static void until(F ready){
         SwitchToThread();
     }
 }
+#include "sdk_vehicle_batch_test.h"
 static Session* start(const wchar_t* file){
     auto s=new Session;
     assert(s->launch(file,settlement::start()));
@@ -139,7 +140,7 @@ static int run(const wchar_t* file,bool study=false){
         settlement::Update update;update.begin(72+i,elapsed[i],1.f);
         settlement::Phase walk(settlement::Walking);
         settlement::PoolPass pass(settlement::Walking);
-        {settlement::Phase driver(settlement::Driving);}
+        {settlement::Phase driver(settlement::Driving);if(i==2)verify48::run(update);}
     }
     assert(s->memory->turn[6]==4 && s->memory->turn[10]==3);
     for(unsigned i=0;i<4;i++){

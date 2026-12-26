@@ -190,6 +190,15 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], done: HANDLE, version: u32)
     };
     let (memory, tail) = memory.split_at(WORDS);
     let (batches, arena) = tail.split_at(if version >= 39 { batch::WORDS } else { 0 });
+    let (arena, vehicles) = if version >= 48 {
+        arena.split_at(super::owner::WORDS - 24)
+    } else {
+        (arena, &[][..])
+    };
+    let mut motion = super::vehicle_resident::Resident::default();
+    if version >= 48 {
+        motion.prepare();
+    }
     let mut owner = super::owner::Resident::default();
     let mut batch = batch::Batch::default();
     let (header, data) = memory.split_at(16);
@@ -197,7 +206,9 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], done: HANDLE, version: u32)
     let (pages, data) = data.split_at(32 * 72);
     let (pools, traffic) = data.split_at(128 * 64);
     header[0].store(
-        if version == 47 {
+        if version == 48 {
+            0x48365452
+        } else if version == 47 {
             0x47365452
         } else if version == 46 {
             0x46365452
@@ -246,6 +257,11 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], done: HANDLE, version: u32)
             }
             return Ok(());
         }
+        if version >= 48 && motion.dispatch(vehicles) {
+            // SAFETY: same inherited completion event as route turns. Each
+            // operation must acquire its own slot state before using output.
+            unsafe { windows_sys::Win32::System::Threading::SetEvent(done) };
+        }
         if version >= 46 && owner.dispatch(arena, batches, audit.as_mut()) {
             // SAFETY: the paired owner inherited this event exclusively for
             // whole turns. Release of the slot is the result, not the wake.
@@ -278,6 +294,11 @@ pub fn run(version: u32) -> io::Result<()> {
         + if version >= 40 { COUNT * 3 } else { 0 }
         + audit::load_words(version)
         + audit::profile_words(version)
+        + if version >= 48 {
+            super::vehicle_resident::WORDS
+        } else {
+            0
+        }
         + if version >= 46 {
             super::owner::WORDS
         } else {

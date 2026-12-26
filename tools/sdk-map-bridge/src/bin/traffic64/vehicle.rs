@@ -134,9 +134,10 @@ impl Planner {
 
 // Ten cumulative distances, in geometry order. Increasing s always means
 // moving forward, even on the reverse edge. Never extrapolate across a node.
-struct ArcTable {
-    metres: [f32; 11],
-    reverse: bool,
+#[derive(Clone, Copy, Default)]
+pub(super) struct ArcTable {
+    pub(super) metres: [f32; 11],
+    pub(super) reverse: bool,
 }
 impl ArcTable {
     fn distance(&self, t: f32) -> f32 {
@@ -154,7 +155,7 @@ impl ArcTable {
             a + (b - a) * f
         }
     }
-    fn advance(&self, s: f32) -> (f32, f32) {
+    pub(super) fn advance(&self, s: f32) -> (f32, f32) {
         let end = self.metres[10];
         if s >= end {
             return (if self.reverse { 0. } else { 1. }, s - end);

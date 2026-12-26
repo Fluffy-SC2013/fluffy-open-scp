@@ -17,14 +17,16 @@ pub fn load_words(version: u32) -> usize {
     match version {
         42 => 2 + 96 * 2,
         43 => 2 + 192 * 2,
-        44..=47 => 2 + (240 + 4 * 1024) * 2,
+        44..=48 => 2 + (240 + 4 * 1024) * 2,
         _ => 0,
     }
 }
 // Four effective clock buckets, 32 u64 counters each. The EA46 turn
 // ledger remains adjacent to the load mailbox.
 pub fn profile_words(version: u32) -> usize {
-    if version >= 47 {
+    if version >= 48 {
+        4 * 72 * 2
+    } else if version >= 47 {
         4 * 32 * 2
     } else {
         0
@@ -120,7 +122,7 @@ const GROUPS: [(&str, usize, usize); 5] = [
     ("lane", 32, 160),
     ("route", 16, super::batch::SLOT),
 ];
-fn clock() -> u64 {
+pub(super) fn clock() -> u64 {
     let mut t = 0;
     // SAFETY: writable local output.
     unsafe { QueryPerformanceCounter(&mut t) };
@@ -151,7 +153,7 @@ impl Row {
 }
 // x86 publishes only completed frontier debits. A read overlapping a
 // dispatch is incomplete. The final stop has a quiescent producer.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Ledger {
     ordinal: u32,
     active: u32,
@@ -161,6 +163,22 @@ struct Ledger {
     valid: bool,
     turn: [u64; 12],
     speed: [[u64; 32]; 4],
+    vehicles: [[u64; 40]; 4],
+}
+impl Default for Ledger {
+    fn default() -> Self {
+        Self {
+            ordinal: 0,
+            active: 0,
+            local: 0,
+            opaque: 0,
+            calls: 0,
+            valid: false,
+            turn: [0; 12],
+            speed: [[0; 32]; 4],
+            vehicles: [[0; 40]; 4],
+        }
+    }
 }
 impl Ledger {
     fn read(memory: &[AtomicU32], before: u32) -> Self {
@@ -175,6 +193,7 @@ impl Ledger {
             calls: pair(12),
             turn: [0; 12],
             speed: [[0; 32]; 4],
+            vehicles: [[0; 40]; 4],
             valid: memory[14].load(Relaxed) == 1,
         };
         std::sync::atomic::fence(Acquire);
@@ -260,10 +279,25 @@ impl Frame {
             if i == 4 && self.version >= 41 {
                 let l = self.ledger;
                 if self.version >= 46 {
-                    let [calls, elapsed, capture, wait, commit, timeouts, updates, sim, over, peak, ticks, wall] =
-                        l.turn;
+                    let [
+                        calls,
+                        elapsed,
+                        capture,
+                        wait,
+                        commit,
+                        timeouts,
+                        updates,
+                        sim,
+                        over,
+                        peak,
+                        ticks,
+                        wall,
+                    ] = l.turn;
                     if self.version >= 47 {
                         write!(out, r#","speed47":{:?}"#, l.speed)?;
+                        if self.version >= 48 {
+                            write!(out, r#","vehicle48":{:?}"#, l.vehicles)?;
+                        }
                     }
                     write!(
                         out,
@@ -447,9 +481,16 @@ impl<'a> Audit<'a> {
                         | (u64::from(self.memory[at + 1].load(Relaxed)) << 32)
                 });
                 let mut speed = [[0; 32]; 4];
+                let mut vehicles = [[0; 40]; 4];
                 if snap.version >= 47 {
                     let base = end - 24 - profile_words(snap.version);
-                    for (i, word) in speed.iter_mut().flatten().enumerate() {
+                    for (i, word) in speed
+                        .iter_mut()
+                        .flatten()
+                        .chain(vehicles.iter_mut().flatten())
+                        .take(profile_words(snap.version) / 2)
+                        .enumerate()
+                    {
                         let at = base + 2 * i;
                         *word = u64::from(self.memory[at].load(Relaxed))
                             | (u64::from(self.memory[at + 1].load(Relaxed)) << 32);
@@ -459,6 +500,7 @@ impl<'a> Audit<'a> {
                 snap.ledger.turn = turn;
                 if snap.ledger.valid {
                     snap.ledger.speed = speed;
+                    snap.ledger.vehicles = vehicles;
                 }
             } else {
                 snap.ledger = Ledger::read(self.memory, before);

@@ -19,6 +19,8 @@ mod service;
 mod storage;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod vehicle;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod vehicle_resident;
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 fn main() {
     std::process::exit(64)
@@ -34,6 +36,9 @@ fn main() -> std::io::Result<()> {
     }
     if std::env::args().nth(1).as_deref() == Some("--ea40") {
         return live::run(40);
+    }
+    if std::env::args().nth(1).as_deref() == Some("--ea48") {
+        return live::run(48);
     }
     if std::env::args().nth(1).as_deref() == Some("--ea47") {
         return live::run(47);

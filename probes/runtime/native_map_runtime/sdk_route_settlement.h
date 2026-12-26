@@ -11,7 +11,7 @@ struct Guard {
 struct Totals {
     U ordinal=0,active=0;
     unsigned long long local=0,opaque=0,calls=0;
-    unsigned long long turn[12]={},speed[4][32]={};
+    unsigned long long turn[12]={},speed[4][32]={},vehicle[4][40]={};
 };
 static Totals totals;
 static Shared* destination;
@@ -25,6 +25,7 @@ static void publish(bool failed=false,bool detail=false){
     h.calls=totals.calls;
     memcpy(destination->turn,totals.turn,sizeof(totals.turn));
     if(detail)memcpy(destination->speed,totals.speed,sizeof(totals.speed));
+    if(detail)memcpy(destination->vehicle,totals.vehicle,sizeof(totals.vehicle));
     h.state=failed?2u:1u;
     InterlockedIncrement(&h.sequence);
 }
@@ -68,7 +69,7 @@ static thread_local Update* activeUpdate;
 struct Update {
     U ordinal=0,tick=0,bucket=3,phase=Other;
     load42::Tick started=0,last=0;
-    unsigned long long row[32]={};
+    unsigned long long row[32]={},vehicles[40]={};
     Update* outer=activeUpdate;
     Update(){activeUpdate=nullptr;}
     void begin(U current,float game=0,float real=0){
@@ -99,6 +100,7 @@ struct Update {
         ++dst[Updates];dst[Elapsed]+=delta;dst[Over]+=delta>budget;
         dst[Peak]=(std::max)(dst[Peak],delta);
         for(U i=Before;i<32;i++)dst[i]+=row[i];
+        for(U i=0;i<40;i++)totals.vehicle[bucket][i]+=vehicles[i];
         if(prev.ordinal==ordinal && tick>=prev.tick && started>prev.started){
             p[10]+=tick-prev.tick;p[11]+=started-prev.started;
             // The completed interval was driven by the previous input.

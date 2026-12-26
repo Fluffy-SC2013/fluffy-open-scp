@@ -1,0 +1,76 @@
+#pragma once
+// Independent x86 owner and real x64 worker. No game process.
+namespace verify48 {
+using namespace vehicles30;
+namespace v=vehicles30::motion48;
+static unsigned fallback;
+static void __fastcall inverseStock(Byte*,void*,float,unsigned,unsigned,float* t,float* over){
+    ++fallback;*t=-1;*over=-1;
+}
+static bool __fastcall permit(Byte*,void*,Byte*,Byte*,unsigned lane,unsigned,unsigned,Lane*){
+    assert(lane==0);return true;
+}
+static void __fastcall moveLeft(Byte*,void*,Byte* a,int key,unsigned){
+    assert(key==1 && a[0x1d2]==1);a[0x1d2]=0;
+}
+static void run(settlement::Update& update){
+    using sim16::put;
+    using verify13::setRange;
+    Byte obj[0x2b0]={},graph[0x160]={},paths[56]={},types[32]={},segments[76]={};
+    Byte entries[60]={},agents[3][0x1e0]={};
+    float length=100,curve[20]={};
+    for(unsigned j=0;j<10;j++)curve[j]=float(10*j+10);
+    Byte* buckets[]={agents[0],agents[1],agents[2]};
+    put(obj,0xd26b84u);put(obj+0x30,0x54abdf8cu);put(obj+0x29c,0.1f);
+    put(obj+0xa4,unsigned(graph));put(obj+0xdc,unsigned(graph));
+    put(graph+0xa0,unsigned(curve));put(graph+0x158,1u);
+    put(obj+0x1d4,unsigned(buckets));put(obj+0x1d8,3u);
+    setRange(graph,0x90,&length,4);setRange(obj,0x110,paths,56);
+    setRange(obj,0xa8,types,32);setRange(obj,0x21c,segments,76);
+    setRange(paths,24,entries,60);put(types+4,3u);
+    for(unsigned j=0;j<3;j++){
+        auto a=agents[j]+4;put(agents[j],j);put(a,0xd26b20u);
+        a[0x1d2]=j==2?0:1;a[0x1d0]=255;
+        put(a+0x15c,10.f);put(a+0x40,j==1?0u:2u);
+        put(segments+16+4*j,1.f);put(entries+20*j+16,j);
+    }
+    put(entries,0.8f);put(entries+20,0.5f);put(entries+40,0.46f);
+    v::storage.reset(new v::Mirror{});
+    v::Frame f{obj,update.vehicles};
+    v::current=&f;
+    auto send=[&]{
+        f.cache=nullptr;
+        until([&]{
+            v::submit(f);
+            if(!f.cache){Sleep(1);return false;}
+            return true;
+        });
+    };
+    send();
+    assert(f.cache->out[1][4]==0 && (f.cache->out[1][5]&1));
+    auto oldInverse=v::inverse;loadtest::mock(v::inverse,inverseStock);
+    float t=0,excess=0;
+    float s=v::forward(graph,nullptr,.5f,0,0);
+    assert(s==50);
+    v::advance(graph,nullptr,s+1,0,0,&t,&excess);
+    assert(std::fabs(t-.51f)<1e-6f && excess==0);
+    auto oldCheck=check;auto oldLeft=left;
+    loadtest::mock(check,permit);loadtest::mock(left,moveLeft);
+    balance(obj,paths+24,0,0,3);
+    assert(agents[1][4+0x1d2]==1 && update.vehicles[v::Blocked]==1);
+    auto& msg=activeSession->memory->motion;
+    send();
+    if(msg.reset)send();
+    assert(!msg.reset && msg.words==8);
+    s=v::forward(graph,nullptr,.5f,0,0);
+    v::advance(graph,nullptr,s+2,0,0,&t,&excess);
+    assert(t==-1 && fallback==1);
+    put(entries+40,0.3f);
+    send();assert(msg.reset || msg.words==10);
+    balance(obj,paths+24,0,0,3);
+    assert(agents[1][4+0x1d2]==0 && update.vehicles[v::Changes]==1);
+    check=oldCheck;left=oldLeft;v::inverse=oldInverse;
+    v::current=nullptr;v::storage.reset();
+    puts("PASS EA48 live mailbox, zero and single delta, movement adoption, stale speed, neighbour veto and ordered lane change");
+}
+}

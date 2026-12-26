@@ -1,4 +1,4 @@
-// Standalone, read-only audit viewer for EA47. No game or process access.
+// Standalone, read-only audit viewer for EA48. No game or process access.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -41,12 +41,48 @@ internal static class TrafficAudit {
             if(end<=0 || end!=text.Length-1)return null;
             int start=text.LastIndexOf('\n',end-1)+1;
             var s=parser.Deserialize<Snapshot>(text.Substring(start,end-start));
-            if(s==null || s.v!=1 || s.ea!=47 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
+            if(s==null || s.v!=1 || s.ea!=48 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
                 throw new InvalidDataException(path);
             return s;
         }
     }
     static long N(Dictionary<string,object> t,string key) { if(t[key]==null)throw new InvalidDataException(key);return Convert.ToInt64(t[key]); }
+    static string Ratio48(long used,long total) {
+        return total==0 ? L("无样本","n/a") : ((double)used/total).ToString("P2");
+    }
+    static void ReportVehicles(long[] v,double ms) {
+        if(v==null || v.Length!=40 || v.Any(x=>x<0) ||
+           v[7]!=v[8]+v[9]+v[11] || v[13]>v[12] || v[15]>v[14] || v[17]>v[16] ||
+           v[18]+v[19]>v[17] || v[22]+v[23]+v[24]>v[21] || v[30]>v[8] ||
+           v[36]!=v[18]+v[19]+v[37] || v[39]>v[38] || v[4]>v[3] || v[5]>v[4] || v[6]>v[2]) {
+            Console.WriteLine(L("  车辆账本不一致，接管率未知。","  Inconsistent vehicle ledger. Coverage unknown."));
+            return;
+        }
+        Console.WriteLine(L("  车辆子步 {0}  路段 {1}/{2}  车辆记录 {3}/{4}  变更 {5}  曲线更新 {6}  重建 {7}  输入 {8:N0} B",
+            "  Substeps {0}  Links {1}/{2}  Car rows {3}/{4}  Changed {5}  Curves {6}  Resets {7}  Input {8:N0} B"),
+            v[0],v[2],v[1],v[4],v[3],v[5],v[6],v[31],v[29]);
+        Console.WriteLine(L("  批次投递 {0}  按时返回 {1}  并行 {2}  拒绝 {3}  未投递 {4}  超时 {5}",
+            "  Posted {0}  On time {1}  Parallel {2}  Rejected {3}  Unavailable {4}  Expired {5}"),
+            v[7],v[8],v[30],v[9],v[10],v[11]);
+        Console.WriteLine(L("  路段运动实际采用 {0}/{1} ({2})  原生回退 {3}  距离换算采用 {4}/{5} ({6})",
+            "  Road advances used {0}/{1} ({2})  Native {3}  Distance queries used {4}/{5} ({6})"),
+            v[15],v[14],Ratio48(v[15],v[14]),v[14]-v[15],v[13],v[12],Ratio48(v[13],v[12]));
+        Console.WriteLine(L("  三车道邻车及换道判断采用 {0}/{1} ({2})  原生侧计算 {3}  纵向冲突否决 {4}  执行换道 {5}",
+            "  Three-lane decisions used {0}/{1} ({2})  Local {3}  Gap vetoes {4}  Changes executed {5}"),
+            v[17],v[16],Ratio48(v[17],v[16]),v[16]-v[17],v[18],v[19]);
+        Console.WriteLine(L("  每更新 ms  子步合计 {0:F3}  原生换道预处理 {1:F3}  车道平衡 {2:F3}  采集 {3:F3}  等待 {4:F3}  结果复制 {5:F3}",
+            "  ms/update  Substeps {0:F3}  Native lane pass {1:F3}  Balance {2:F3}  Capture {3:F3}  Wait {4:F3}  Copy {5:F3}"),
+            ms*v[28],ms*v[26],ms*v[27],ms*v[20],ms*v[21],ms*v[25]);
+        Console.WriteLine(L("  等待内的成功批次 ms/更新  唤醒与排队 {0:F3}  增量同步 {1:F3}  求解与发布 {2:F3}",
+            "  Within wait, successful batches (ms/update)  Wake and queue {0:F3}  Sync {1:F3}  Solve and publish {2:F3}"),
+            ms*v[22],ms*v[23],ms*v[24]);
+        Console.WriteLine(L("  工作线程累计 ms/更新  运动 {0:F3}  邻车 {1:F3}  纵向冲突 {2:F3}  换道 {3:F3}（并行时有重叠）",
+            "  Worker ms/update  Motion {0:F3}  Neighbours {1:F3}  Conflicts {2:F3}  Lanes {3:F3} (overlap possible)"),
+            ms*v[32],ms*v[33],ms*v[34],ms*v[35]);
+        Console.WriteLine(L("  远端换道提议 {0}  原生复核否决 {1}  本地提议 {2}  本地执行 {3}",
+            "  Remote proposals {0}  Owner vetoes {1}  Local proposals {2}  Local changes {3}"),
+            v[36],v[37],v[38],v[39]);
+    }
     static void ReportSpeed(Snapshot s) {
         var task=s.tasks["route"];
         Console.WriteLine(L("模拟分段  会话 ","Simulation phases  Session ")+s.session);
@@ -62,6 +98,7 @@ internal static class TrafficAudit {
             Console.WriteLine(L("倍速分项与总账不符。","Inconsistent speed totals."));
             return;
         }
+        var vehicles=task.ContainsKey("vehicle48")?parser.ConvertToType<long[][]>(task["vehicle48"]):null;
         var phases=zh?new[]{"交通前交易","行人","车辆","其他交通","交通后交易","服务器增量","待处理任务","资源汇总","规则及结算","周期通知","原生整段","下轮准备","末次交易","其他"}:
             new[]{"Pre-transport transactions","Pedestrians","Vehicles","Other transport","Post-transport transactions","Server deltas","Pending work","Resource totals","Rules and tick","Periods","Native block","Next input","Final transactions","Other"};
         for(int i=0;i<4;i++) {
@@ -80,6 +117,7 @@ internal static class TrafficAudit {
             Console.WriteLine(L("  已含在上表的每次更新均值 (ms)  行人池 {0:F3}  车辆池 {1:F3}  寻路传播 {2:F3}  采集 {3:F3}  等待 {4:F3}  写回 {5:F3}",
                 "  Included per update (ms)  Pedestrian pools {0:F3}  Vehicle pools {1:F3}  Frontier {2:F3}  Capture {3:F3}  Wait {4:F3}  Commit {5:F3}"),
                 ms*b[26],ms*b[27],ms*b[22],ms*b[23],ms*b[24],ms*b[25]);
+            ReportVehicles(vehicles!=null && vehicles.Length==4 ? vehicles[i]:null,ms);
         }
     }
     static void ReportCoverage(Snapshot[] rows, int unreadable) {
@@ -299,7 +337,7 @@ internal static class TrafficAudit {
     }
 
     static int Run(bool replay) {
-        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit47");
+        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit48");
         Console.WriteLine(dir);
         var entries=new Dictionary<string,Snapshot>();
         string play=null;
