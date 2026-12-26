@@ -190,3 +190,6 @@ mod tests;
 
 mod audit;
 pub use audit::{AuditPipe, TaskTotals};
+
+mod receipt;
+pub use receipt::{ReceiptBounds, ReceiptPoint, ReceiptWindow};

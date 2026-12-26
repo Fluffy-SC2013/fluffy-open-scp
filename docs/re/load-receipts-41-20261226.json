@@ -1,0 +1,239 @@
+{
+  "columns": [
+    "uploads",
+    "pages",
+    "lanes",
+    "junctions",
+    "routes",
+    "worker_ticks",
+    "frontier_calls",
+    "local_pops",
+    "adopted_pops",
+    "taken"
+  ],
+  "first_lane_interval_ticks": [
+    183358790,
+    200022703
+  ],
+  "hz": 10000000,
+  "mesh_wall_evidence": {
+    "bytes": 601138,
+    "first_ns": 5876874000,
+    "invalid": 0,
+    "last_ns": 6119317800,
+    "source": "mtime relative to logger wall clock, not tied to save or QPC",
+    "surviving_files": 140
+  },
+  "origin": "worker audit start, not save selection",
+  "owner_origin_lead_ticks": 3416280,
+  "records": 1500,
+  "samples": [
+    {
+      "active_calls": 0,
+      "at_ticks": 0,
+      "cumulative": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        null,
+        null,
+        0,
+        0
+      ]
+    },
+    {
+      "active_calls": 0,
+      "at_ticks": 10031975,
+      "cumulative": [
+        507,
+        416,
+        0,
+        0,
+        0,
+        18116,
+        0,
+        0,
+        0,
+        921
+      ]
+    },
+    {
+      "active_calls": 0,
+      "at_ticks": 20044628,
+      "cumulative": [
+        535,
+        897,
+        0,
+        182,
+        18,
+        32725,
+        162,
+        49000,
+        0,
+        1629
+      ]
+    },
+    {
+      "active_calls": 0,
+      "at_ticks": 30544268,
+      "cumulative": [
+        535,
+        897,
+        0,
+        493,
+        23,
+        36071,
+        446,
+        130070,
+        0,
+        1948
+      ]
+    },
+    {
+      "active_calls": 0,
+      "at_ticks": 40632848,
+      "cumulative": [
+        535,
+        897,
+        0,
+        493,
+        23,
+        36071,
+        446,
+        130070,
+        0,
+        1948
+      ]
+    },
+    {
+      "active_calls": 1,
+      "at_ticks": 51721766,
+      "cumulative": [
+        547,
+        995,
+        0,
+        493,
+        23,
+        37991,
+        830,
+        142292,
+        0,
+        2042
+      ]
+    },
+    {
+      "active_calls": 1,
+      "at_ticks": 63239304,
+      "cumulative": [
+        547,
+        1070,
+        0,
+        493,
+        23,
+        38359,
+        895,
+        162734,
+        0,
+        2132
+      ]
+    },
+    {
+      "active_calls": 0,
+      "at_ticks": 73862859,
+      "cumulative": [
+        547,
+        1071,
+        0,
+        493,
+        23,
+        38381,
+        972,
+        170216,
+        0,
+        2134
+      ]
+    },
+    {
+      "active_calls": 0,
+      "at_ticks": 84009062,
+      "cumulative": [
+        547,
+        1071,
+        0,
+        493,
+        23,
+        38381,
+        1158,
+        174272,
+        0,
+        2134
+      ]
+    },
+    {
+      "active_calls": 0,
+      "at_ticks": 94118246,
+      "cumulative": [
+        547,
+        1071,
+        0,
+        493,
+        23,
+        38381,
+        1362,
+        187973,
+        0,
+        2134
+      ]
+    },
+    {
+      "active_calls": 0,
+      "at_ticks": 104213386,
+      "cumulative": [
+        547,
+        1071,
+        0,
+        493,
+        23,
+        38381,
+        1542,
+        192833,
+        0,
+        2134
+      ]
+    }
+  ],
+  "selection_to_interactive_ms": null,
+  "ten_second_bounds": {
+    "at_ticks": [
+      94118246,
+      104213386
+    ],
+    "lower": [
+      547,
+      1071,
+      0,
+      493,
+      23,
+      38381,
+      1362,
+      187973,
+      0,
+      2134
+    ],
+    "upper": [
+      547,
+      1071,
+      0,
+      493,
+      23,
+      38381,
+      1542,
+      192833,
+      0,
+      2134
+    ]
+  }
+}
