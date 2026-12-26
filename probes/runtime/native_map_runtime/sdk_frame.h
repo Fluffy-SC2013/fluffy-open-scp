@@ -91,6 +91,7 @@ static unsigned loadMillis(){
     return unsigned(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
 static unsigned (*loadTime)()=loadMillis;
+static unsigned char (__thiscall *jobPump)(void*,unsigned);
 static void publishFrame(void* self,unsigned phase,unsigned budget){
     load42::Burst audit;
     const unsigned start=loadTime();
@@ -103,7 +104,16 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     publishing=true;
     struct Reset { ~Reset(){publishing=false;} } reset;
     if(yieldToInput()){++audit[load42::InputExit];return pump(self,budget);}
-    {load42::Scope work(load42::Pump);pump(self,frameSlice(phase,budget,0));}
+    bool busy=false;
+    {
+        load42::Scope work(load42::Pump);
+        unsigned slice=frameSlice(phase,budget,0);
+        if(eaLoading && phase==6 && audit.id && jobPump){
+            busy=jobPump(self,slice)==1;
+            ++audit.jobs[load42::Primary];
+            audit.jobs[load42::Busy]+=busy;
+        }else pump(self,slice);
+    }
     if(!current()){++audit[load42::PhaseExit];return;}
     Byte* mgr=textureManager();
     if(!mgr || word(mgr)!=textureVtable){++audit[load42::NoManager];return;}
@@ -143,7 +153,34 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             audit[load42::PeakPending]=(std::max)(audit[load42::PeakPending],load42::Tick(occupied));
             if(before.any())++audit[memcmp(&before,&after,sizeof(before))?load42::Changed:load42::Unchanged];
         }
-        if(!before.any() || !after.any()){++audit[load42::Empty];break;}
+        if(!before.any() || !after.any()){
+            ++audit[load42::Empty];
+            // Empty texture queue says nothing about native completion work.
+            // Only extend an active first pass; never spin on an empty queue.
+            if(round || before.any() || after.any() || !busy)break;
+            ++audit.jobs[load42::Eligible];
+            unsigned limit=audit.allowance();
+            if(!limit)break;
+            ++audit.jobs[load42::Approved];
+            auto began=load42::now();
+            const unsigned cap=(std::min)(burstLimit,burstMs);
+            for(unsigned i=0;i<limit;++i){
+                if(elapsed()>=cap){++audit.jobs[load42::Stopped];break;}
+                SwitchToThread();
+                if(!current() || yieldToInput() || audit.id!=ReadAcquire(&load42::sixGeneration)){
+                    ++audit.jobs[load42::Stopped];break;
+                }
+                unsigned spent=elapsed();
+                if(spent>=cap || cap-spent<budget){++audit.jobs[load42::Stopped];break;}
+                ++audit.jobs[load42::Followups];
+                load42::Scope work(load42::Pump);
+                if(jobPump(self,(std::min)(budget,cap-spent))!=1)break;
+                ++audit.jobs[load42::Useful];
+                if(i==0)++audit.jobs[load42::Advanced];
+            }
+            audit.jobs[load42::FollowTicks]+=load42::now()-began;
+            break;
+        }
         if(!current()){++audit[load42::PhaseExit];break;}
         if(!memcmp(&before,&after,sizeof(before))){
             ++stalled;

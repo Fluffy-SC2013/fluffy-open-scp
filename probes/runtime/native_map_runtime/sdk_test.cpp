@@ -208,6 +208,57 @@ static void __fastcall drainMock(Byte* r,void*){
     unsigned head=word(r+0x4c)+4;
     memcpy(r+0x4c,&head,4);
 }
+// Independent dependency chain. Each completed batch makes the next
+// available after the native pass returns. This is a structural test,
+// not a prediction of the number of frames saved by a city.
+static unsigned readyBatches,jobCalls;
+static unsigned char __fastcall jobsMock(void*,void*,unsigned ms){
+    assert(!locked && (ms==8 || ms==2));
+    ++jobCalls;
+    if(stopOnPump)state[0x78]=0;
+    if(!readyBatches)return 0;
+    --readyBatches;
+    return 1;
+}
+static void dispatchTests(){
+    static load42::Mailbox box={};
+    auto run=&jobsMock;
+    memcpy(&retail::jobPump,&run,sizeof(run));
+    load42::enabled=true;
+    load42::phase(6,true,false);
+    load42::attach(&box);
+    auto frame=[&](unsigned cap){
+        box.plan=LONG((unsigned(box.sequence)<<3)|cap);
+        jobCalls=0;
+        retail::publishFrame(state,6,2);
+        return jobCalls;
+    };
+    unsigned rounds[2]={};
+    for(unsigned i=0;i<2;++i){
+        readyBatches=24;
+        while(readyBatches && rounds[i]<25){
+            frame(i?2:0);
+            ++rounds[i];
+        }
+    }
+    assert(rounds[0]==24 && rounds[1]==8);
+    assert(load42::lotData[41]==16 && load42::lotData[42]==16 && load42::lotData[44]==8);
+    assert(frame(6)==1); // empty primary
+    readyBatches=1;
+    assert(frame(6)==2 && load42::lotData[41]==17 && load42::lotData[42]==16);
+    readyBatches=10;
+    stopOnPump=true;assert(frame(6)==1);stopOnPump=false;state[0x78]=6;
+    assert(frame(7)==1); // invalid reply
+    box.plan=LONG((unsigned(box.sequence)<<3)|6);
+    load42::publish();jobCalls=0;
+    retail::publishFrame(state,6,2);
+    assert(jobCalls==1 && !locked && !drained);
+    load42::detach(&box);
+    assert(frame(6)==1);
+    retail::jobPump=nullptr;
+    load42::retire();load42::enabled=false;
+    puts("PASS EA45 synthetic chain 24 batches, 24 vs 8 frames at +2, stale/empty/phase/detach");
+}
 static void frameTests(){
     // This queue belongs to the standalone test process. Posted messages
     // must interrupt the optional wait without removal or dispatch.
@@ -260,6 +311,7 @@ static void frameTests(){
     state[0x78]=6;
     retail::publishFrame(state,6,2);
     assert(pumped==1 && !drained && !locked);
+    dispatchTests();
     unsigned tail=20;
     memcpy(fakeManager+0xdc+0x5c,&tail,4);
     pumped=0;

@@ -85,7 +85,23 @@ static void add(Metric key,Tick amount=1){
 }
 // Accumulate within one publication loop. Never take the clock ledger
 // lock from a per-round counter or keep it across a native callback.
+enum Dispatch:unsigned {Primary,Busy,Approved,Followups,Useful,FollowTicks,Advanced,Stopped,Eligible,Replies};
 struct Burst {
+    Tick jobs[10]={};
+    unsigned allowance(){
+        if(!id || !TryAcquireSRWLockShared(&gate))return 0;
+        unsigned limit=0;
+        if(published && id==sixGeneration){
+            unsigned reply=unsigned(ReadAcquire(&published->plan));
+            unsigned seq=unsigned(published->sequence);
+            if(seq && (reply>>3)==(seq&0x1fffffffu) && (reply&7)<=6){
+                ++jobs[Replies];
+                limit=reply&7;
+            }
+        }
+        ReleaseSRWLockShared(&gate);
+        return limit;
+    }
     LONG id=ReadAcquire(&sixGeneration);
     Tick counts[PeakPending-FrameCalls+1]={};
     Tick start=id?now():0;
@@ -95,6 +111,7 @@ struct Burst {
         Tick end=now();
         Lock hold;
         if(id!=sixGeneration)return;
+        for(unsigned i=0;i<10;++i)lotData[38+i]+=jobs[i];
         ++(*this)[FrameCalls];
         (*this)[BurstTicks]+=end-start;
         for(unsigned i=FrameCalls;i<PeakPending;i++)extra[i]+=counts[i-FrameCalls];

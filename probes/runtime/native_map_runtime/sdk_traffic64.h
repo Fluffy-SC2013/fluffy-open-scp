@@ -49,7 +49,7 @@ static_assert(offsetof(Shared,stamps)==offsetof(Shared,load)+sizeof(load42::Mail
 static_assert(offsetof(Shared,batches)==(16+4*1032+32*72+128*64+32*160)*4);
 static_assert(offsetof(Shared,ledger)==24 && sizeof(Shared::Ledger)==40);
 #include "sdk_route_settlement.h"
-static constexpr LONG readyCode=0x44365452;
+static constexpr LONG readyCode=0x45365452;
 struct Handle {
     HANDLE value=nullptr;
     Handle()=default;
@@ -126,7 +126,7 @@ struct Session {
         if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size))return false;
         HANDLE handles[]={mapping.value,parent.value,wake.value};
         wchar_t line[180]={};
-        swprintf_s(line,L"Traffic64-44.exe --ea44 %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]));
+        swprintf_s(line,L"Traffic64-45.exe --ea45 %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]));
         PROCESS_INFORMATION pi={};
         bool ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             handles,sizeof(handles),nullptr,nullptr) && CreateProcessW(path,line,nullptr,nullptr,TRUE,
@@ -215,7 +215,7 @@ static void CALLBACK boot(PTP_CALLBACK_INSTANCE instance,void* arg){
     AcquireSRWLockExclusive(&lock);
     if(req->version==generation && !activeSession){
         settlement::attach(s->memory);
-        load42::attach(&s->memory->load);
+        load42::attach(&s->memory->load,s->wake.value);
         activeSession=s.release();InterlockedExchange(&enabled,1);
     }
     ReleaseSRWLockExclusive(&lock);
@@ -230,7 +230,7 @@ static void begin(HMODULE module){
     if(!n || n>=_countof(req->path))return;
     auto slash=wcsrchr(req->path,L'\\');
     if(!slash || slash-req->path>970)return;
-    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-44.exe");
+    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-45.exe");
     AcquireSRWLockShared(&lock);req->version=generation;ReleaseSRWLockShared(&lock);
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(boot),&req->module))return;
     auto raw=req.release();

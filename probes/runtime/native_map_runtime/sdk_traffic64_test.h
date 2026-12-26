@@ -37,15 +37,27 @@ static int run(const wchar_t* file,bool study=false){
     load42::phase(0,true,false);
     load42::file();
     load42::world();
-    load42::attach(&s->memory->load);
+    load42::attach(&s->memory->load,s->wake.value);
+    auto waitPlan=[&](unsigned cap){
+        // Isolated owner only. Production never waits on the worker.
+        auto& m=s->memory->load;
+        unsigned expected=(unsigned(m.sequence)<<3)|cap;
+        for(unsigned i=0;i<500 && unsigned(ReadAcquire(&m.plan))!=expected;++i)Sleep(2);
+        assert(unsigned(ReadAcquire(&m.plan))==expected);
+    };
     {load42::Scope work(load42::Inflate);work.units=512;}
     for(unsigned phase:{7u,6u,2u,6u,4u,0u}){
         load42::phase(phase,true,true);
         if(phase==6){
+            waitPlan(0);
             {load42::Segment frame(load42::Completion);
              load42::Burst burst;
              ++burst[load42::Empty];
+             ++burst.jobs[load42::Primary];
+             ++burst.jobs[load42::Busy];
              load42::Segment nested(load42::Lot);}
+            {load42::Lock guard;load42::publish();}
+            waitPlan(1);
             {load42::Segment lot(load42::Lot);}
             {load42::Scope job(load42::RefPack);job.units=256;}
             load42::add(load42::UiSkipped);

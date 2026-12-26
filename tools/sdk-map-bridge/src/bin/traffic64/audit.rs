@@ -17,7 +17,7 @@ pub fn load_words(version: u32) -> usize {
     match version {
         42 => 2 + 96 * 2,
         43 => 2 + 192 * 2,
-        44 => 2 + (240 + 4 * 1024) * 2,
+        44 | 45 => 2 + (240 + 4 * 1024) * 2,
         _ => 0,
     }
 }
@@ -36,7 +36,7 @@ fn load_frame(memory: &[AtomicU32], version: u32) -> Option<[u64; 288]> {
         *word = u64::from(buf[2 + 2 * i].load(Relaxed))
             | (u64::from(buf[3 + 2 * i].load(Relaxed)) << 32);
     }
-    if version == 44 {
+    if version >= 44 {
         data[287] = u64::from(summarize_gaps(&mut data, &buf[482..]).is_some());
     }
     std::sync::atomic::fence(Acquire);
@@ -261,7 +261,7 @@ impl Frame {
                 if self.version >= 43 {
                     write!(out, r#","load43":{:?}"#, &words[96..192])?;
                 }
-                if self.version == 44 {
+                if self.version >= 44 {
                     write!(out, r#","load44":{:?}"#, &words[192..])?;
                 }
             } else {

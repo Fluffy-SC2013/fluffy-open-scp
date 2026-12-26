@@ -181,6 +181,8 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
         memory.len()
     });
     let mut audit = Audit::new(memory, stamps, version);
+    let mut planner = super::schedule::Planner::default();
+    let load = &memory[memory.len() - audit::load_words(version)..];
     let memory = if version >= 42 {
         &memory[..memory.len() - audit::load_words(version)]
     } else {
@@ -193,7 +195,9 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
     let (pages, data) = data.split_at(32 * 72);
     let (pools, traffic) = data.split_at(128 * 64);
     header[0].store(
-        if version == 44 {
+        if version == 45 {
+            0x45365452
+        } else if version == 44 {
             0x44365452
         } else if version == 43 {
             0x43365452
@@ -235,6 +239,9 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
                 a.finish("stop")
             }
             return Ok(());
+        }
+        if version == 45 {
+            planner.update(load);
         }
         if let Some(a) = audit.as_mut() {
             a.checkpoint()

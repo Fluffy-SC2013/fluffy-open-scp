@@ -10,6 +10,8 @@ mod live;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod route;
 #[cfg(all(windows, target_arch = "x86_64"))]
+mod schedule;
+#[cfg(all(windows, target_arch = "x86_64"))]
 mod service;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod storage;
@@ -28,6 +30,9 @@ fn main() -> std::io::Result<()> {
     }
     if std::env::args().nth(1).as_deref() == Some("--ea40") {
         return live::run(40);
+    }
+    if std::env::args().nth(1).as_deref() == Some("--ea45") {
+        return live::run(45);
     }
     if std::env::args().nth(1).as_deref() == Some("--ea44") {
         return live::run(44);

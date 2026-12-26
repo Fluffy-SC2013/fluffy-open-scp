@@ -1,4 +1,4 @@
-// Standalone, read-only audit viewer for EA44. No game or process access.
+// Standalone, read-only audit viewer for EA45. No game or process access.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -41,7 +41,7 @@ internal static class TrafficAudit {
             if(end<=0 || end!=text.Length-1)return null;
             int start=text.LastIndexOf('\n',end-1)+1;
             var s=parser.Deserialize<Snapshot>(text.Substring(start,end-start));
-            if(s==null || s.v!=1 || s.ea!=44 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
+            if(s==null || s.v!=1 || s.ea!=45 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
                 throw new InvalidDataException(path);
             return s;
         }
@@ -190,6 +190,7 @@ internal static class TrafficAudit {
         Console.WriteLine(L("  同一状态 6 内完成的工作（与上面时间重叠）","  Work contained within state 6 (overlaps intervals above)"));
         for(int i=0;i<8;i++)if(x[80+2*i]!=0)
             Console.WriteLine("    {0}  {1}  {2}",work[i],x[80+2*i],ms(x[81+2*i]));
+        DispatchReport(row,ms);
         LotReport(row,ms);
     }
     static bool GapTotals(long[] z,long[] x,int start) {
@@ -200,6 +201,23 @@ internal static class TrafficAudit {
             n+=z[j];wall+=z[j+1];cpu+=z[j+2];peak=Math.Max(peak,z[j+3]);
         }
         return n==x[12] && wall==x[5] && cpu==x[26] && peak==x[19];
+    }
+    static void DispatchReport(Snapshot row,Func<long,string> ms) {
+        var z=row.load44;
+        var x=row.load43;
+        if(z==null || z.Length!=96 || z.Skip(38).Take(10).Any(v=>v<0) ||
+           z[38]>x[31] || z[39]>z[38] || z[46]>z[39] || z[47]>z[46] ||
+           z[40]>z[47] || z[41]>6m*z[40] || z[42]>z[41] || z[43]>x[43] ||
+           z[44]>z[42] || z[44]>z[40] || z[45]>z[40] || z[41]-z[42]>z[40]) {
+            Console.WriteLine(L("任务分发计数不一致。","Inconsistent dispatch counts."));
+            return;
+        }
+        Console.WriteLine(L("  主分发有任务 {0}/{1}  符合追加条件 {2} 帧  64 位决策有效 {3} 帧  允许追加 {4} 帧",
+            "  Busy primary passes {0}/{1}  Eligible frames {2}  Current x64 decisions {3}  Approved frames {4}"),
+            z[39],z[38],z[46],z[47],z[40]);
+        Console.WriteLine(L("  追加分发有任务 {0}/{1} 次  空返回 {2} 次  推进 {3} 帧  提前停止 {4} 帧  追加总耗时 {5}（含任务执行，已计入分发）",
+            "  Productive follow-ups {0}/{1}  Empty {2}  Frames with work {3}  Interrupted {4}  Extra time {5} (includes job execution, within dispatch)"),
+            z[42],z[41],z[41]-z[42],z[44],z[45],ms(z[43]));
     }
     static void LotReport(Snapshot row,Func<long,string> ms) {
         var z=row.load44;
@@ -246,7 +264,7 @@ internal static class TrafficAudit {
     }
 
     static int Run(bool replay) {
-        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit44");
+        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit45");
         Console.WriteLine(dir);
         var entries=new Dictionary<string,Snapshot>();
         string play=null;

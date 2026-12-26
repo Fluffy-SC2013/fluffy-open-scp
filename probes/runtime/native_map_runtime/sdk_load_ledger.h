@@ -5,7 +5,7 @@ namespace load42 {
 using Tick=unsigned long long;
 constexpr unsigned gapLimit=1024;
 struct Gap { Tick elapsed,cpu,flags,skip; };
-struct Mailbox { volatile LONG sequence; unsigned reserved; Tick words[240]; Gap rows[gapLimit]; };
+struct Mailbox { volatile LONG sequence; volatile LONG plan; Tick words[240]; Gap rows[gapLimit]; };
 static_assert(sizeof(Mailbox)==(2+2*(240+4*gapLimit))*4);
 enum Work:unsigned {File,Inflate,RefPack,Lots,Mesh,Pump,Drain,Terrain};
 enum Field:unsigned {Start,Screen,Egb,World,Pending,Ready,End,Last,Mask,Transitions,Flags,
@@ -18,6 +18,7 @@ struct Lock {
 };
 static Tick words[240];
 static Mailbox* published;
+static HANDLE plannerWake;
 static volatile LONG generation;
 static LONG serial;
 static Tick now(){
@@ -33,15 +34,17 @@ static void publish(){
     if(n>copied)memcpy(published->rows+copied,gaps+copied,sizeof(Gap)*(n-copied));
     copied=n;
     InterlockedIncrement(&published->sequence);
+    // Same 20 Hz snapshot and worker event. No per-job IPC or wait.
+    if(plannerWake && sixGeneration)SetEvent(plannerWake);
 }
-static void attach(Mailbox* dest){
+static void attach(Mailbox* dest,HANDLE wake=nullptr){
     Lock guard;
-    copied=0;published=dest;
+    copied=0;published=dest;plannerWake=wake;
     publish();
 }
 static void detach(Mailbox* dest){
     Lock guard;
-    if(published==dest){publish();published=nullptr;}
+    if(published==dest){publish();published=nullptr;plannerWake=nullptr;}
 }
 static void reset(Tick t){
     InterlockedExchange(&sixGeneration,0);
@@ -67,7 +70,7 @@ static void retire(){
     InterlockedExchange(&sixGeneration,0);InterlockedExchange(&generation,0);
     publish();
     // The session destructor can run later. Leave its final snapshot intact.
-    published=nullptr;
+    published=nullptr;plannerWake=nullptr;
     memset(words,0,sizeof(words));
 }
 static void file(){

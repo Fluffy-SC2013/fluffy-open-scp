@@ -118,6 +118,18 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     bindEntry((ea ? 0x103a10 : 0x103160),{0x53,0x56,0x8b,0xf1,0x8a,0x5e,0x14},retail::readStream,retail::read);
     bindEntry((ea ? 0x103ac0 : 0x103210),{0x53,0x56,0x8b,0xf1,0x80,0x7e,0x15,0},retail::closeStream,retail::finish);
     bindEntry((ea ? 0x16cd0 : 0x016ad0),{0x83,0xec,0x20,0x56,0x6a,0},retail::pump,retail::complete);
+    // The existing EA trampoline preserves AL from PumpJobs. Unknown
+    // implementations retain the original void call and no follow-ups.
+    if(ea && !memcmp(image+0x16cf8,"\x8b\x52\x20\x6a\x01",5) &&
+       !memcmp(image+0x16d06,"\xff\xd2\x5e\x83\xc4\x20\xc2\x04\x00",9) &&
+       !memcmp(image+0x902400,"\xb0\x04\x47\x00",4) &&
+       !memcmp(image+0x704e1,"\xe8\xaa\xfe\xff\xff\x8b\xcf\x8a\xd8",9) &&
+       !memcmp(image+0x704f1,"\x8a\xc3\x5b\x59\xc2\x0c\x00",7) &&
+       !memcmp(image+0x703fb,"\xb3\x01\x88\x5c\x24\x13",6) &&
+       !memcmp(image+0x7043d,"\x80\x7c\x24\x34\x00\x75\x52",7) &&
+       !memcmp(image+0x70496,"\x8a\x44\x24\x13",4))
+        memcpy(&retail::jobPump,&retail::pump,sizeof(retail::pump));
+    else retail::jobPump=nullptr;
     bindEntry((ea ? 0x4b8720 : 0x4b2d10),{0xf3,0x0f,0x10,0x44,0x24,0x08},retail::curve,retail::sample);
     bindEntry((ea ? 0x11e550 : 0x11dcb0),{0x51,0x8b,0x4c,0x24,0x10},retail::contains,retail::inside);
     bindEntry((ea ? 0x11f1d0 : 0x11e930),{0x0f,0x57,0xc0,0x8b,0x54,0x24,0x04},retail::segment,retail::clip);
