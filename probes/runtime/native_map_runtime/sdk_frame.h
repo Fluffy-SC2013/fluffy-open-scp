@@ -92,6 +92,7 @@ static unsigned loadMillis(){
 }
 static unsigned (*loadTime)()=loadMillis;
 static void publishFrame(void* self,unsigned phase,unsigned budget){
+    load42::Burst audit;
     const unsigned start=loadTime();
     auto elapsed=[&](){return loadTime()-start;};
     auto city=InterlockedCompareExchangePointer(&sdkTerrain,nullptr,nullptr);
@@ -101,44 +102,67 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     };
     publishing=true;
     struct Reset { ~Reset(){publishing=false;} } reset;
-    if(yieldToInput())return pump(self,budget);
+    if(yieldToInput()){++audit[load42::InputExit];return pump(self,budget);}
     {load42::Scope work(load42::Pump);pump(self,frameSlice(phase,budget,0));}
-    if(!current())return;
+    if(!current()){++audit[load42::PhaseExit];return;}
     Byte* mgr=textureManager();
-    if(!mgr || word(mgr)!=textureVtable)return;
+    if(!mgr || word(mgr)!=textureVtable){++audit[load42::NoManager];return;}
     Byte* ring=mgr+0xdc;
     const unsigned burstLimit=effectiveBurstMs(phase);
+    audit[load42::BudgetMs]=burstLimit;
     unsigned stalled=0;
     for(unsigned round=0;current();++round){
         const unsigned action=sdk_load_round(phase,round,elapsed(),stalled);
-        if(!action || elapsed()>=burstLimit || textureManager()!=mgr || yieldToInput())break;
+        if(!action){++audit[load42::PolicyExit];break;}
+        if(elapsed()>=burstLimit){++audit[load42::Deadline];break;}
+        if(textureManager()!=mgr){++audit[load42::NoManager];break;}
+        if(yieldToInput()){++audit[load42::InputExit];break;}
         // Optional bursts must not block input behind a busy texture worker.
         // Only EA's verified try-once path accepts a zero absolute deadline.
         // The mandatory synchronous texture handoff retains its own timeout.
-        if(int(enterTextures(mgr+0x38,burstTimeout))<=0)break;
+        auto lockStart=audit.id?load42::now():0;
+        int entered=int(enterTextures(mgr+0x38,burstTimeout));
+        if(audit.id)audit[load42::LockTicks]+=load42::now()-lockStart;
+        if(entered<=0){++audit[load42::LockMiss];break;}
         // The native lock may consume the rest of the burst. Do not start
         // another job after the deadline; leave the queue for the next frame.
         if(city!=ReadPointerAcquire(&sdkTerrain) || elapsed()>=burstLimit ||
            !sdk_load_round(phase,round,elapsed(),stalled)){
             leaveTextures(mgr+0x38);
-            break;
+            ++audit[load42::PolicyExit];break;
         }
         Pending before=pending(ring);
         if(before.any()){load42::Scope work(load42::Drain);textures::drain(ring,nullptr);}
         Pending after=pending(ring);
         leaveTextures(mgr+0x38);
-        if(!before.any() || !after.any() || !current())break;
+        if(audit.id){
+            audit[load42::PendingBefore]+=before.any();
+            audit[load42::PendingAfter]+=after.any();
+            unsigned occupied=(before.head!=before.tail)+(before.extra!=0u);
+            for(auto v:before.slots)occupied+=v!=0;
+            audit[load42::PeakPending]=(std::max)(audit[load42::PeakPending],load42::Tick(occupied));
+            if(before.any())++audit[memcmp(&before,&after,sizeof(before))?load42::Changed:load42::Unchanged];
+        }
+        if(!before.any() || !after.any()){++audit[load42::Empty];break;}
+        if(!current()){++audit[load42::PhaseExit];break;}
         if(!memcmp(&before,&after,sizeof(before))){
             ++stalled;
+            auto waitStart=audit.id?load42::now():0;
+            bool stop=false;
             if(stalled>=160){
-                if(elapsed()>=burstLimit || inputWait(1))break;
+                if(elapsed()>=burstLimit){++audit[load42::Deadline];break;}
+                stop=inputWait(1);
             }else SwitchToThread();
+            ++audit[load42::WaitCount];
+            if(audit.id)audit[load42::WaitTicks]+=load42::now()-waitStart;
+            if(stop){++audit[load42::InputExit];break;}
         }else stalled=0;
         unsigned next=sdk_load_round(phase,round+1,elapsed(),stalled);
-        if(!next || yieldToInput())break;
+        if(!next){++audit[load42::PolicyExit];break;}
+        if(yieldToInput()){++audit[load42::InputExit];break;}
         if(next==2 && current() && textureManager()==mgr){
             unsigned spent=elapsed();
-            if(spent>=burstLimit || budget>burstLimit-spent)break;
+            if(spent>=burstLimit || budget>burstLimit-spent){++audit[load42::Deadline];break;}
             load42::Scope work(load42::Pump);
             pump(self,frameSlice(phase,budget,spent));
         }

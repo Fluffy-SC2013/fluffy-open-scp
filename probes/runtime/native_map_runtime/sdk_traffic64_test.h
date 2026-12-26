@@ -39,7 +39,16 @@ static int run(const wchar_t* file,bool study=false){
     load42::world();
     load42::attach(&s->memory->load);
     {load42::Scope work(load42::Inflate);work.units=512;}
-    for(unsigned phase:{7u,6u,2u,6u,4u,0u})load42::phase(phase,true,true);
+    for(unsigned phase:{7u,6u,2u,6u,4u,0u}){
+        load42::phase(phase,true,true);
+        if(phase==6){
+            {load42::Segment frame(load42::Completion);
+             load42::Burst burst;
+             ++burst[load42::Empty];
+             load42::Segment nested(load42::Lot);}
+            {load42::Segment ui(load42::Ui);}
+        }
+    }
     assert(!load42::words[load42::End]);
     load42::phase(0,false,false);
     assert(!load42::words[load42::End]);
@@ -49,6 +58,10 @@ static int run(const wchar_t* file,bool study=false){
     for(unsigned mask=0;mask<=8;mask++)total+=load[load42::Durations+mask];
     assert(load[load42::End] && total==load[load42::End]-load[load42::Start]);
     assert(load[load42::Transitions]==7 && load[29]==512);
+    unsigned long long six=0;
+    for(unsigned i=0;i<7;++i)six+=load[96+i];
+    assert(six==load[load42::Durations+6] && load[96+load42::FrameCalls]==2);
+    assert(load[96+load42::Empty]==2 && !load[96+load42::WrongThread]);
     load42::retire();
     load42::detach(&s->memory->load);
     assert(load[load42::End] && load[29]==512);

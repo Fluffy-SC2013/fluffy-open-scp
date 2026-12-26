@@ -156,6 +156,15 @@ static void tests(){
     assert(retail::read(stream,nullptr,menu,4)==4 && pos==4096);
     assert(retail::finish(stream,nullptr));
     state[0x78]=0;
+    state[0x76]=1;
+    load42::enabled=true;
+    load42::phase(0,true,false);
+    assert(retail::begin(stream,nullptr,state));
+    assert(retail::read(stream,nullptr,menu,4)==4 && pos==4096);
+    assert(retail::finish(stream,nullptr));
+    assert(load42::extra[load42::Early]==1 && load42::words[29]==4096);
+    load42::retire();load42::enabled=false;
+    state[0x76]=0;
     assert(retail::begin(stream,nullptr,state));
     assert(retail::read(stream,nullptr,menu,4)==4 && pos==4);
     assert(retail::finish(stream,nullptr));
@@ -254,8 +263,13 @@ static void frameTests(){
     unsigned tail=20;
     memcpy(fakeManager+0xdc+0x5c,&tail,4);
     pumped=0;
-    retail::publishFrame(state,6,2);
+    load42::enabled=true;
+    load42::phase(6,true,false);
+    {load42::Segment frame(load42::Completion);retail::publishFrame(state,6,2);}
     assert(pumped==5 && drained==5 && !locked);
+    assert(load42::extra[load42::Changed]==5 && load42::extra[load42::FrameCalls]==1);
+    load42::phase(4,true,false);
+    load42::retire();load42::enabled=false;
     printf("CASE publication %u %u\n",pumped,drained);
     tail+=4;
     memcpy(fakeManager+0xdc+0x5c,&tail,4);
@@ -466,6 +480,17 @@ int wmain(int argc,wchar_t** argv){
     if(argc==3 && !wcscmp(argv[1],L"--package-replay")){
         loadtest::packageReplay(argv[2]);
         loadAccelTest::replayRefpack(argv[2]);
+        return 0;
+    }
+    if(argc==4 && !wcscmp(argv[1],L"--ea43-saves")){
+        load42::enabled=true;
+        load42::phase(0,true,false);
+        saveViewTest::mixed(argv[2],argv[3],true);
+        assert(load42::words[load42::Views]==16);
+        assert(load42::extra[load42::SnapshotLarge]==8);
+        assert(load42::extra[load42::SnapshotReused]==14);
+        printf("PASS EA43 large + normal EGB, decoded peak %llu, 16 snapshots, 14 reused\n",
+               load42::extra[load42::MaxDecodedSeen]);
         return 0;
     }
     if(argc==4 && (!wcscmp(argv[1],L"--save-switch") || !wcscmp(argv[1],L"--mixed-switch"))){

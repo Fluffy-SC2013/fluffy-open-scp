@@ -3,7 +3,12 @@
 // graphics resources. Two slots including borrowers, 16 MiB total. Compare
 // all bytes on reopen even when a replacement preserves the file timestamp.
 extern "C" bool sdk_snapshot_supported(const Byte*,unsigned);
+extern "C" bool sdk_snapshot_large(const Byte*,unsigned);
 struct SaveView {
+    load42::Metric result=load42::SnapshotIo;
+    unsigned decodedSize=0;
+    bool reused=false;
+    bool reject(load42::Metric why){result=why;return false;}
     static constexpr unsigned maxBytes=8u<<20;
     // Same decoded limit as sdk-map-bridge/src/snapshot.rs. Only a
     // rejection hint: small or wrapped ISIZE never bypasses Save::parse.
@@ -50,14 +55,19 @@ struct SaveView {
         InterlockedDecrement(&readers);
         ReleaseSRWLockExclusive(&guard);
     }
-    bool acquire(const Byte* source,unsigned size){
+    bool acquire(const Byte* source,unsigned size,bool large=false){
         // An EA snapshot contains one gzip member. Decline oversized
         // sources before evicting a borrowed city's neighbour or growing
         // a 32 MiB decode buffer just to fall back to the native stream.
         unsigned decoded=0;
         if(!source || size<18 || size>maxBytes ||
-           !transfer(source+size-4,reinterpret_cast<Byte*>(&decoded),4,false) ||
-           decoded>maxDecoded)return false;
+           !transfer(source+size-4,reinterpret_cast<Byte*>(&decoded),4,false))return reject(load42::SnapshotIo);
+        decodedSize=decoded;
+        if(decoded>maxDecoded){
+            if(decoded>(64u<<20))return reject(load42::SnapshotSize);
+            if(!large)return reject(load42::SnapshotMemory);
+        }
+        result=load42::SnapshotBusy;
         // No file reads, allocations or validation while holding guard.
         if(InterlockedIncrement(&readers)>2){
             InterlockedDecrement(&readers);return false;
@@ -69,14 +79,18 @@ struct SaveView {
             ReleaseSRWLockExclusive(&guard);
             if(!candidate)continue;
             if(transfer(source,item.bytes,size,true)){
-                owner=&item;data=item.bytes;length=size;return true;
+                owner=&item;data=item.bytes;length=size;reused=true;return true;
             }
             AcquireSRWLockExclusive(&guard);
             --item.users;
             ReleaseSRWLockExclusive(&guard);
         }
         AcquireSRWLockExclusive(&guard);
+        // A failed validation can leave a hole opposite the nominal
+        // victim. Fill it first so a good city survives the next open.
         unsigned index=slots[victim].users?1-victim:victim;
+        if(!slots[1-index].users && !slots[1-index].bytes && slots[index].bytes)
+            index=1-index;
         auto& item=slots[index];
         if(item.users){
             ReleaseSRWLockExclusive(&guard);
@@ -86,8 +100,14 @@ struct SaveView {
         item.users=1;victim=1-index;
         ReleaseSRWLockExclusive(&guard);
         auto bytes=static_cast<Byte*>(VirtualAlloc(nullptr,size,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
-        bool ok=bytes && transfer(source,bytes,size,false) && validHeader(bytes) &&
-                sdk_snapshot_supported(bytes,size);
+        bool ok=false;
+        if(!bytes)result=load42::SnapshotMemory;
+        else if(!transfer(source,bytes,size,false))result=load42::SnapshotIo;
+        else if(!validHeader(bytes))result=load42::SnapshotFormat;
+        else{
+            result=load42::SnapshotInvalid;
+            ok=decoded>maxDecoded?sdk_snapshot_large(bytes,size):sdk_snapshot_supported(bytes,size);
+        }
         AcquireSRWLockExclusive(&guard);
         if(ok){
             item.bytes=bytes;item.size=size;
@@ -99,11 +119,12 @@ struct SaveView {
         ReleaseSRWLockExclusive(&guard);
         return ok;
     }
-    bool attach(HANDLE source,unsigned size,unsigned available,unsigned ram=1024){
-        if(data)return false;
+    bool attach(HANDLE source,unsigned size,unsigned available,unsigned ram=1024,bool allowLarge=false){
+        result=load42::SnapshotIo;decodedSize=0;reused=false;
+        if(data)return reject(load42::SnapshotBusy);
         if(!supported(size,available,ram)){
             if(available<256 || ram<512)trim();
-            return false;
+            return reject(size<262144?load42::SnapshotSmall:size>maxBytes?load42::SnapshotSize:load42::SnapshotMemory);
         }
         LARGE_INTEGER zero={},pos={};
         if(!SetFilePointerEx(source,zero,&pos,FILE_CURRENT) || pos.QuadPart)return false;
@@ -112,7 +133,9 @@ struct SaveView {
         auto view=static_cast<const Byte*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,size));
         CloseHandle(mapping);
         if(!view)return false;
-        bool ok=acquire(view,size);
+        // Extra headroom is required only while validating a large
+        // member. Only its compressed bytes survive this call.
+        bool ok=acquire(view,size,allowLarge && available>=512 && ram>=1024);
         UnmapViewOfFile(view);
         return ok;
     }

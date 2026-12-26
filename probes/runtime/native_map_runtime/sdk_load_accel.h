@@ -33,6 +33,7 @@ static void __fastcall update(Byte* self,void*,float a,float b){
         primedUi=nullptr;
         return stock(self,a,b);
     }
+    load42::Segment lotSegment(load42::Lot);
     load42::Scope lotWork(load42::Lots);
     if(primedView!=self || primedUi!=uiState){
         primedView=self;
@@ -103,7 +104,10 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
         auto current=retail::ui();
         if(current)load42::phase(word(current+0x78),current[0x76]!=0,returned);
     };
-    auto run=[&](unsigned dt){stock(self,dt);record(true);};
+    auto run=[&](unsigned dt){
+        {load42::Segment segment(load42::Ui);stock(self,dt);}
+        record(true);
+    };
     record(false);
     const unsigned interval=configuredIntervalMs();
     if(!interval || !self || !inSdkCity()){
@@ -124,6 +128,7 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
     const bool delegatesEmpty=word(self+0x70)==word(self+0x74);
     if(ticksInPhase>=2 && delegatesEmpty && hasLiveMainTexture(self) &&
        !retail::yieldToInput() && (now-lastTickMs)<interval){
+        if(phase==6)load42::add(load42::UiSkipped);
         if(dtMs<1000)accumMs=(std::min)(250u,accumMs+dtMs);
         return;
     }

@@ -54,6 +54,7 @@ struct IndexRange {
 struct Slot : Window {
     IndexRange index;
     SaveView archive;
+    LONG receipt=0;
     std::atomic<File> owner{nullptr};
     unsigned handle=0,cursor=0,physicalEnd=0;
     Window history[3];
@@ -103,7 +104,7 @@ static Slot* bind(File file,unsigned packageLength=0){
         auto& s=slot(file,i);
         if(s.owner.load(std::memory_order_relaxed))continue;
         s.handle=word(file+4);
-        s.index={packageLength};
+        s.index={packageLength};s.receipt=0;
         s.start=s.size=s.cursor=s.physicalEnd=0;
         s.owner.store(file,std::memory_order_release);
         result=&s;
@@ -169,14 +170,33 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
         }else sdk_mesh_source(nullptr,0,nullptr);
     }
     auto slotForFile=bind(file,!_wcsicmp(ext,L".package")?size.LowPart:0);
+    if(save && !slotForFile)load42::add(load42::FileSlots);
     if(save && slotForFile){
         load42::file();
         load42::Scope snapshot(load42::File);
         snapshot.units=size.LowPart;
+        slotForFile->receipt=snapshot.id;
+        auto& view=slotForFile->archive;
         MEMORYSTATUSEX info={};info.dwLength=sizeof(info);
-        if(GlobalMemoryStatusEx(&info))
-            snapshot.hit=slotForFile->archive.attach(h,size.LowPart,unsigned(info.ullAvailVirtual>>20),
-                                        unsigned(info.ullAvailPhys>>20));
+        bool haveMemory=GlobalMemoryStatusEx(&info)!=0;
+        if(haveMemory)
+            snapshot.hit=view.attach(h,size.LowPart,unsigned(info.ullAvailVirtual>>20),
+                                        unsigned(info.ullAvailPhys>>20),snapshot.id!=0);
+        if(snapshot.id){
+            load42::Lock hold;
+            if(load42::generation==snapshot.id){
+                auto x=load42::extra;
+                if(!snapshot.hit)++x[haveMemory?view.result:load42::SnapshotMemory];
+                if(haveMemory){
+                    x[load42::MaxDecodedSeen]=(std::max)(x[load42::MaxDecodedSeen],load42::Tick(view.decodedSize));
+                    if(view.decodedSize>SaveView::maxDecoded){
+                        ++x[load42::LargeAttempts];
+                        if(snapshot.hit)++x[load42::SnapshotLarge];
+                    }
+                    if(snapshot.hit && view.reused)++x[load42::SnapshotReused];
+                }
+            }
+        }
     }
     return true;
 }
@@ -262,6 +282,22 @@ static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
     s->size=s->cursor=0;
     return true;
 }
+// Time actual EGB disk refills, never individual scalar reads or package I/O.
+static unsigned refill(Slot& s,File file,Byte* dst,unsigned n){
+    LONG id=s.receipt;
+    if(!id || id!=ReadAcquire(&load42::generation))return read(file,dst,n);
+    auto start=load42::now();
+    unsigned got=read(file,dst,n);
+    auto duration=load42::now()-start;
+    load42::Lock hold;
+    if(id==load42::generation){
+        ++load42::extra[load42::NativeCalls];
+        load42::extra[load42::NativeTicks]+=duration;
+        if(got<=n)load42::extra[load42::NativeBytes]+=got;
+        else ++load42::extra[load42::NativeErrors];
+    }
+    return got;
+}
 static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     auto s=find(file);
     if(!s || !n)return read(file,dst,n);
@@ -316,7 +352,7 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     if(n-done<cap && acquireWindow(*s,cap)){
         unsigned start=next==UINT_MAX?tell(file,0):next;
         if(start<=INT_MAX-cap){
-            unsigned got=read(file,s->data,cap);
+            unsigned got=refill(*s,file,s->data,cap);
             if(got>cap)return UINT_MAX;
             s->start=start;s->size=got;s->physicalEnd=start+got;
             s->index.observe(*s);
@@ -325,7 +361,7 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
             return done+s->cursor;
         }
     }
-    unsigned got=read(file,dst+done,n-done);
+    unsigned got=refill(*s,file,dst+done,n-done);
     return got==UINT_MAX?got:done+got;
 }
 static bool readU32Fast(File file,unsigned& out,bool& ok){

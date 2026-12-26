@@ -1,4 +1,4 @@
-// Standalone, read-only audit viewer for EA42. No game or process access.
+// Standalone, read-only audit viewer for EA43. No game or process access.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -17,6 +17,7 @@ internal static class TrafficAudit {
         public string reason {get;set;}
         public bool? replay {get;set;}
         public long[] load42 {get;set;}
+        public long[] load43 {get;set;}
         public long seq {get;set;}
         public long start_qpc {get;set;}
         public long end_qpc {get;set;}
@@ -39,7 +40,7 @@ internal static class TrafficAudit {
             if(end<=0 || end!=text.Length-1)return null;
             int start=text.LastIndexOf('\n',end-1)+1;
             var s=parser.Deserialize<Snapshot>(text.Substring(start,end-start));
-            if(s==null || s.v!=1 || s.ea!=42 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
+            if(s==null || s.v!=1 || s.ea!=43 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
                 throw new InvalidDataException(path);
             return s;
         }
@@ -132,9 +133,66 @@ internal static class TrafficAudit {
             Console.WriteLine("  {0}  {1}  {2}  {3}",names[i],a[j],ms(a[j+1]),i<3?a[j+2]+" B":"");
         }
         Console.WriteLine(L("快照启用 {0} 次  网格复用 {1} 次","Snapshots enabled {0}  Mesh reuse {1}"),a[11],a[21]);
+        LoadDetail(row,observed,ms,names);
     }
+    static void LoadDetail(Snapshot row, bool closed, Func<long,string> ms, string[] work) {
+        var a=row.load42;
+        var x=row.load43;
+        if(x==null || x.Length!=96 || x.Any(v=>v<0)){
+            Console.WriteLine(L("缺少有效的 43-EA 明细。","Missing or invalid EA43 detail."));
+            return;
+        }
+        Console.WriteLine(L("存档读取与解压覆盖","Save and stream coverage"));
+        if((decimal)x[53]+x[55]+x[56]!=x[52] || x[54]>x[53] ||
+           (decimal)a[11]+x.Skip(60).Take(7).Sum(v=>(decimal)v)!=a[24] ||
+           x[67]>x[73] || x[67]>a[11] || x[76]>a[11]){
+            Console.WriteLine(L("存档统计不一致，覆盖未知。","Inconsistent save counts. Coverage unknown."));
+        } else {
+            Console.WriteLine(L("  快照 {0}/{1}  复用 {2}  超过 32 MiB 启用 {3}/{4}  最大声明解压量 {5:F2} MiB",
+                "  Snapshots {0}/{1}  Reused {2}  Above 32 MiB enabled {3}/{4}  Max declared {5:F2} MiB"),
+                a[11],a[24],x[76],x[67],x[73],x[74]/1048576m);
+            Console.WriteLine(L("  跳过或失败  小文件 {0}  超限 {1}  内存 {2}  格式 {3}  占用 {4}  校验 {5}  映射或读取 {6}  额外无文件槽 {7}",
+                "  Bypass or failure  Small {0}  Limit {1}  Memory {2}  Format {3}  Busy {4}  Validation {5}  Mapping or read {6}  No file slot {7}"),
+                x[60],x[61],x[62],x[63],x[64],x[65],x[66],x[75]);
+            Console.WriteLine(L("  EGB 原生补读 {0} 次  {1} B  {2}  错误 {3}",
+                "  EGB native refills {0}  {1} B  {2}  Errors {3}"),x[70],x[69],ms(x[71]),x[72]);
+            Console.WriteLine(L("  载入期解码流打开 {0} 次  {1}  绑定 {2}  其中地形前 {3}  未绑定 {4}  打开失败 {5}  批读错误 {6}",
+                "  Load stream opens {0}  {1}  Bound {2}  Before terrain {3}  Unbound {4}  Failed {5}  Batch errors {6}"),
+                x[52],ms(x[57]),x[53],x[54],x[55],x[56],x[77]);
+            if(a[27]==0)Console.WriteLine(L("  未测得解码批读，实际解压耗时未知。","  No timed batches. Actual decode cost unknown."));
+        }
+        long total=a[18];
+        if(!closed || total==0 || x[29]!=0 || x.Take(7).Sum(v=>(decimal)v)!=total ||
+           Enumerable.Range(0,7).Any(i=>x[i+14]>x[i] || (x[i]!=0 && x[i+7]==0))){
+            Console.WriteLine(L("状态 6 分段缺失或不完整。","State 6 breakdown unavailable."));
+            return;
+        }
+        Console.WriteLine(L("状态 6  模型与资源就绪阶段  {0}  分段合计已核对","State 6  Model and resource readiness  {0}  Total verified"),ms(total));
+        string[] names=zh?new[]{"UI 更新","任务分发循环","地块更新","UI 返回后间隔","分发返回后间隔","地块返回后间隔","首次调用前"}:
+            new[]{"UI update","Completion loop","Lot update","After UI","After completion","After lot","Before first call"};
+        Console.WriteLine(L("  各段互斥，间隔含未计时的游戏工作。线程 CPU 为粗粒度估计。","  Exclusive intervals. Gaps include unmeasured host work. Thread CPU is approximate."));
+        for(int i=0;i<7;i++)if(x[7+i]>0) {
+            string cpu=x[28]==0?(x[21+i]/10000m).ToString("F1")+" ms":"?";
+            Console.WriteLine(L("  {0}  {1}  {2:F1}%  {3} 段  最长 {4}  CPU {5}",
+                "  {0}  {1}  {2:F1}%  {3} spans  Max {4}  CPU {5}"),
+                names[i],ms(x[i]),100m*x[i]/total,x[7+i],ms(x[14+i]),cpu);
+        }
+        if(x[28]==0)Console.WriteLine(L("  帧线程累计 CPU 约 {0:F1} ms","  Approximate frame thread CPU {0:F1} ms"),x.Skip(21).Take(7).Sum(v=>(decimal)v)/10000m);
+        Console.WriteLine(L("  分发循环 {0} 次  累计 {1}  额外轮次预算合计 {2} ms  UI 跳过 {3} 次",
+            "  Bursts {0}  Total {1}  Optional round budgets {2} ms  Skipped UI {3}"),x[31],ms(x[43]),x[42],x[30]);
+        Console.WriteLine(L("  队列非空轮次  处理前 {0}  处理后 {1}  状态变化 {2}  无变化 {3}  非空指示项峰值 {4}/6",
+            "  Nonempty rounds  Before {0}  After {1}  Changed {2}  Unchanged {3}  Peak active indicators {4}/6"),x[45],x[46],x[37],x[38],x[48]);
+        Console.WriteLine(L("  退出  输入 {0}  管理器 {1}  预算 {2}  锁未取得 {3}  队列空 {4}  阶段变化 {5}  其他限制 {6}",
+            "  Exits  Input {0}  Manager {1}  Budget {2}  Lock miss {3}  Empty {4}  Phase {5}  Other limits {6}"),
+            x[32],x[33],x[34],x[35],x[36],x[44],x[47]);
+        Console.WriteLine(L("  尝试取锁 {0}  让出或等待 {1} 次  {2}","  Lock attempts {0}  Yield or wait {1} times  {2}"),ms(x[41]),x[39],ms(x[40]));
+        Console.WriteLine(L("  同一状态 6 内完成的工作（与上面时间重叠）","  Work contained within state 6 (overlaps intervals above)"));
+        for(int i=0;i<8;i++)if(x[80+2*i]!=0)
+            Console.WriteLine("    {0}  {1}  {2}",work[i],x[80+2*i],ms(x[81+2*i]));
+    }
+
     static int Run(bool replay) {
-        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit42");
+        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit43");
         Console.WriteLine(dir);
         var entries=new Dictionary<string,Snapshot>();
         string play=null;

@@ -1,4 +1,4 @@
-"""Exercise the shipped viewer with an isolated EA41 or EA42 replay."""
+"""Exercise the shipped viewer with an isolated EA41, EA42 or EA43 replay."""
 import json
 import os
 from pathlib import Path
@@ -42,7 +42,7 @@ check("Coverage unknown", "--en", status=2)
 check("本次寻路接管率", "--zh", "--replay")
 args = ("--en", "--replay")
 check(f"Session adoption = {100*accepted/(accepted+local):.4f}%", *args)
-if row["ea"] == 42:
+if row["ea"] >= 42:
     a = row["load42"]
     assert len(a) == 96 and a[6] >= a[5] >= a[3] >= a[1] > 0
     assert sum(a[12:21]) == a[6] - a[0] and a[29] == 512
@@ -56,6 +56,18 @@ if row["ea"] == 42:
         save(1)
         check("Loading screen interval incomplete", *args)
     row["load42"] = a
+    save(1)
+if row["ea"] == 43:
+    x = row["load43"]
+    assert len(x) == 96 and sum(x[:7]) == a[18] and x[31] == x[36] == 2
+    check("Total verified", *args)
+    check("分段合计已核对", "--zh", "--replay")
+    for index in [0, 29, 52, 67]:
+        row["load43"] = x.copy()
+        row["load43"][index] += 1
+        save(1)
+        check("State 6 breakdown unavailable" if index < 52 else "Inconsistent save counts", *args)
+    row["load43"] = x
     save(1)
 row["seq"] += 1
 route["local_pops"] += 100

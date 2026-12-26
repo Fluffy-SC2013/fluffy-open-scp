@@ -78,11 +78,23 @@ static bool __fastcall begin(Byte* self,void*,void* source) {
         if(inSdkCity())return true;
         if(!eaLoading || !ui)return false;
         Byte* state=ui();
-        return state && word(state+0x78)!=0;
+        return state && (word(state+0x78)!=0 ||
+            (load42::enabled && state[0x76]!=0));
     };
     const bool shouldBind=loadingActive();
+    const LONG receipt=ReadAcquire(&load42::generation);
+    const auto start=receipt?load42::now():0;
     bool opened=openStream(self,source);
-    if(opened && shouldBind && loadingActive())lookup(self,Action::Bind);
+    const bool bound=opened && shouldBind && loadingActive() && lookup(self,Action::Bind);
+    if(receipt){
+        load42::Lock hold;
+        if(receipt==load42::generation){
+            ++load42::extra[load42::StreamOpen];
+            ++load42::extra[!opened?load42::OpenFailure:bound?load42::Bound:load42::Missed];
+            if(bound && !load42::words[load42::World])++load42::extra[load42::Early];
+            load42::extra[load42::OpenTicks]+=load42::now()-start;
+        }
+    }
     return opened;
 }
 static bool readU32Fast(Byte* self,unsigned& out) {
@@ -121,7 +133,7 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
             if(n-done>=32768) {
                 load42::Scope inflateWork(load42::Inflate);
                 unsigned got=readStream(self,dst+done,n-done);
-                if(got<=n-done)inflateWork.units=got;
+                if(got<=n-done)inflateWork.units=got;else load42::add(load42::StreamErrors);
                 s->eof=self[0x15]!=0;
                 return got==UINT_MAX?got:done+got;
             }
@@ -133,7 +145,7 @@ static unsigned __fastcall read(Byte* self,void*,Byte* dst,unsigned n) {
             {
                 load42::Scope inflateWork(load42::Inflate);
                 got=readStream(self,w.data,request);
-                if(got<=request)inflateWork.units=got;
+                if(got<=request)inflateWork.units=got;else load42::add(load42::StreamErrors);
             }
             if(got>request)return UINT_MAX;
             // Once sequential demand is established, use the full L02B
@@ -160,6 +172,7 @@ static void __fastcall complete(void* self,void*,unsigned budget) {
     unsigned phase=0;
     if(state)memcpy(&phase,state+0x78,sizeof(phase));
     if(state && frame && load42::enabled)load42::phase(phase,state[0x76]!=0,false);
+    load42::Segment completion(load42::Completion,frame);
     if(frame && budget && sdk_load_round(phase,0,0,0))
         return publishFrame(self,phase,budget);
     if(frame && !phase)releaseMeshes();

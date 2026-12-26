@@ -32,12 +32,12 @@ static void bindReader(){
 }
 // Reuse one FileStream across the 32 MiB decoded-size boundary. A native
 // read must neither borrow the last snapshot nor leave its cursor behind.
-static void mixed(const wchar_t* nativeFile,const wchar_t* cachedFile){
+static void mixed(const wchar_t* nativeFile,const wchar_t* cachedFile,bool large=false){
     bindReader();
     Byte f[0x22c]={};
     for(unsigned cycle=0;cycle<8;cycle++){
         for(auto path:{nativeFile,cachedFile}){
-            bool cache=path==cachedFile;
+            bool cache=large || path==cachedFile;
             sim16::put(f+4,UINT_MAX);sim16::put(f+0x214,1u);
             assert(!wcscpy_s(reinterpret_cast<wchar_t*>(f+8),260,path));
             assert(files::begin(f,nullptr,1,0,1,0));
@@ -48,6 +48,24 @@ static void mixed(const wchar_t* nativeFile,const wchar_t* cachedFile){
             Bytes expected(length),got(length);
             std::ifstream raw(path,std::ios::binary);
             assert(raw.read(reinterpret_cast<char*>(expected.data()),length));
+            if(large && cycle==0 && path==nativeFile){
+                files::SaveView fallback;
+                assert(!fallback.attach(Reader::handle(f),length,511,1024,true));
+                assert(fallback.result==load42::SnapshotMemory);
+                assert(!fallback.attach(Reader::handle(f),length,512,1023,true));
+                assert(fallback.result==load42::SnapshotMemory);
+                got=expected;
+                sim16::put(got.data()+length-4,(64u<<20)+1);
+                assert(!fallback.acquire(got.data(),length,true));
+                assert(fallback.result==load42::SnapshotSize);
+                got=expected;
+                got[length-8]^=1;
+                assert(!fallback.acquire(got.data(),length,true));
+                assert(fallback.result==load42::SnapshotInvalid);
+                assert(files::SaveView::readers==1 && !fallback.data);
+                memset(got.data(),0,length);
+                puts("PASS EA43 low headroom, decoded ceiling, damaged gzip CRC and borrowed snapshot");
+            }
             assert(files::consume(f,nullptr,got.data(),length)==length && expected==got);
             assert(files::reposition(f,nullptr,-32,2));
             assert(files::consume(f,nullptr,got.data(),32)==32);

@@ -16,7 +16,7 @@ def check(root):
         if rows[0]["play"] != latest:
             continue
         for row in rows:
-            assert row["replay"] and row["v"] == 1 and row["ea"] in (40, 41, 42)
+            assert row["replay"] and row["v"] == 1 and row["ea"] in (40, 41, 42, 43)
             assert row["end_qpc"] >= row["start_qpc"] and row["hz"] > 0
             assert row["skipped"] == row["io_errors"] == 0
             for task in row["tasks"].values():
@@ -40,7 +40,7 @@ def check(root):
     assert int(route["pending_mask"], 16) == 1 << 15
     assert route["replaced"] > 0 and route["computed_pops"] > route["accepted_pops"]
     assert active["tasks"]["junction"]["accepted"] == 2
-    if root.name in ("Audit41", "Audit42"):
+    if root.name in ("Audit41", "Audit42", "Audit43"):
         assert all(s["ea"] == int(root.name[5:]) for s in ends.values())
         by_order = {s["tasks"]["route"]["ordinal"]: s["tasks"]["route"] for s in ends.values()}
         assert set(by_order) == {1, 2, 3}

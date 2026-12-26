@@ -3,8 +3,8 @@
 // before the worker exists. No thread, allocation, file I/O or per-scalar clock.
 namespace load42 {
 using Tick=unsigned long long;
-struct Mailbox { volatile LONG sequence; unsigned reserved; Tick words[96]; };
-static_assert(sizeof(Mailbox)==194*4);
+struct Mailbox { volatile LONG sequence; unsigned reserved; Tick words[192]; };
+static_assert(sizeof(Mailbox)==386*4);
 enum Work:unsigned {File,Inflate,RefPack,Lots,Mesh,Pump,Drain,Terrain};
 enum Field:unsigned {Start,Screen,Egb,World,Pending,Ready,End,Last,Mask,Transitions,Flags,
                      Views,Durations,MeshHits=21,Invalid=22,EgbEnd=23,WorkBase=24,Edges=48};
@@ -14,13 +14,14 @@ struct Lock {
     Lock(){AcquireSRWLockExclusive(&gate);}
     ~Lock(){ReleaseSRWLockExclusive(&gate);}
 };
-static Tick words[96];
+static Tick words[192];
 static Mailbox* published;
 static volatile LONG generation;
 static LONG serial;
 static Tick now(){
     LARGE_INTEGER t={};QueryPerformanceCounter(&t);return Tick(t.QuadPart);
 }
+#include "sdk_load_detail.h"
 static void publish(){
     if(!published)return;
     InterlockedIncrement(&published->sequence);
@@ -37,6 +38,7 @@ static void detach(Mailbox* dest){
     if(published==dest){publish();published=nullptr;}
 }
 static void reset(Tick t){
+    InterlockedExchange(&sixGeneration,0);
     memset(words,0,sizeof(words));
     words[Start]=words[Last]=t;
     words[Mask]=8; // no phase observed yet
@@ -55,7 +57,7 @@ static void retire(){
     if(!enabled)return;
     Lock guard;
     if(!words[End])words[Flags]|=1;
-    InterlockedExchange(&generation,0);
+    InterlockedExchange(&sixGeneration,0);InterlockedExchange(&generation,0);
     publish();
     // The session destructor can run later. Leave its final snapshot intact.
     published=nullptr;
@@ -71,6 +73,8 @@ static void file(){
 }
 static void transition(Tick t,unsigned mask){
     if(words[Mask]==mask)return;
+    if(words[Mask]==6)sliceEnd(t);
+    if(mask==6)sliceStart(t);
     words[Durations+words[Mask]]+=t-words[Last];
     words[Mask]=mask;words[Last]=t;
     Tick i=words[Transitions]++;
@@ -91,7 +95,7 @@ static void phase(unsigned mask,bool visible,bool uiReturned){
     if(mask && !words[Pending])words[Pending]=t;
     if(!visible && !mask && !words[World]){
         if(words[Screen] || words[Pending]){
-            InterlockedExchange(&generation,0);
+            InterlockedExchange(&sixGeneration,0);InterlockedExchange(&generation,0);
             memset(words,0,sizeof(words));
         }
         return;
@@ -103,7 +107,7 @@ static void phase(unsigned mask,bool visible,bool uiReturned){
         if(uiReturned){
             words[Durations]+=t-words[Last];
             words[Last]=words[End]=t;
-            InterlockedExchange(&generation,0);
+            InterlockedExchange(&sixGeneration,0);InterlockedExchange(&generation,0);
         }
     }else words[Ready]=0;
     publish();
@@ -122,6 +126,10 @@ struct Scope {
         if(id!=generation)return;
         auto p=words+WorkBase+3*kind;
         ++p[0];p[1]+=t-started;p[2]+=units;
+        if(words[Mask]==6 && started>=words[Last]){
+            auto q=extra+WorkSix+2*kind;
+            ++q[0];q[1]+=t-started;
+        }
         if(kind==File && hit)++words[Views];
         if(kind==Mesh && hit)++words[MeshHits];
     }

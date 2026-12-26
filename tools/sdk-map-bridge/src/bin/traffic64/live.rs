@@ -181,8 +181,8 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
         memory.len()
     });
     let mut audit = Audit::new(memory, stamps, version);
-    let memory = if version == 42 {
-        &memory[..memory.len() - audit::LOAD_WORDS]
+    let memory = if version >= 42 {
+        &memory[..memory.len() - audit::load_words(version)]
     } else {
         memory
     };
@@ -193,7 +193,9 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], version: u32) -> io::Result
     let (pages, data) = data.split_at(32 * 72);
     let (pools, traffic) = data.split_at(128 * 64);
     header[0].store(
-        if version == 42 {
+        if version == 43 {
+            0x43365452
+        } else if version == 42 {
             0x42365452
         } else if version == 41 {
             0x41365452
@@ -254,7 +256,7 @@ pub fn run(version: u32) -> io::Result<()> {
     let words = WORDS
         + if version >= 39 { batch::WORDS } else { 0 }
         + if version >= 40 { COUNT * 3 } else { 0 }
-        + if version == 42 { audit::LOAD_WORDS } else { 0 };
+        + audit::load_words(version);
     let args: Vec<_> = std::env::args()
         .skip(2)
         .map(|v| v.parse::<u32>().unwrap_or(0))

@@ -13,16 +13,28 @@ use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerf
 pub const COUNT: usize = 212;
 // EA42 owner ledger: seqlock, padding, 96 cumulative numeric words.
 // An overlapping publish yields an unknown sample, never a partial stage.
-pub const LOAD_WORDS: usize = 2 + 96 * 2;
-fn load_frame(memory: &[AtomicU32]) -> Option<[u64; 96]> {
-    let buf = memory.last_chunk::<LOAD_WORDS>()?;
+pub fn load_words(version: u32) -> usize {
+    match version {
+        42 => 2 + 96 * 2,
+        43 => 2 + 192 * 2,
+        _ => 0,
+    }
+}
+fn load_frame(memory: &[AtomicU32], version: u32) -> Option<[u64; 192]> {
+    let size = load_words(version);
+    if size == 0 || memory.len() < size {
+        return None;
+    }
+    let buf = &memory[memory.len() - size..];
     let seq = buf[0].load(Acquire);
     if seq == 0 || seq & 1 != 0 {
         return None;
     }
-    let data = std::array::from_fn(|i| {
-        u64::from(buf[2 + 2 * i].load(Relaxed)) | (u64::from(buf[3 + 2 * i].load(Relaxed)) << 32)
-    });
+    let mut data = [0; 192];
+    for (i, word) in data[..(size - 2) / 2].iter_mut().enumerate() {
+        *word = u64::from(buf[2 + 2 * i].load(Relaxed))
+            | (u64::from(buf[3 + 2 * i].load(Relaxed)) << 32);
+    }
     std::sync::atomic::fence(Acquire);
     (seq == buf[0].load(Relaxed) && data[0] != 0).then_some(data)
 }
@@ -95,7 +107,7 @@ impl Ledger {
 struct Frame {
     version: u32,
     ledger: Ledger,
-    load: Option<[u64; 96]>,
+    load: Option<[u64; 192]>,
     owner: u32,
     run: u64,
     replay: bool,
@@ -177,9 +189,12 @@ impl Frame {
             out.push(b'}');
         }
         out.push(b'}');
-        if self.version == 42 {
+        if self.version >= 42 {
             if let Some(words) = &self.load {
-                write!(out, r#","load42":{:?}"#, words)?;
+                write!(out, r#","load42":{:?}"#, &words[..96])?;
+                if self.version == 43 {
+                    write!(out, r#","load43":{:?}"#, &words[96..])?;
+                }
             } else {
                 out.extend_from_slice(br#","load42":null"#);
             }
@@ -323,8 +338,8 @@ impl<'a> Audit<'a> {
                 id += 1;
             }
         }
-        if snap.version == 42 {
-            snap.load = load_frame(self.memory);
+        if snap.version >= 42 {
+            snap.load = load_frame(self.memory, snap.version);
         }
         if snap.version >= 41 {
             snap.ledger = Ledger::read(self.memory, before);
@@ -393,15 +408,19 @@ mod ledger_tests {
     use super::*;
     #[test]
     fn load_receipt_requires_a_complete_publication() {
+        const LOAD_WORDS: usize = 386;
         let m = [const { AtomicU32::new(0) }; LOAD_WORDS];
-        assert!(load_frame(&m[..LOAD_WORDS - 1]).is_none());
+        assert!(load_frame(&m[..LOAD_WORDS - 1], 43).is_none());
         m[2].store(9, Relaxed);
         m[3].store(4, Relaxed);
-        assert!(load_frame(&m).is_none());
+        assert!(load_frame(&m, 43).is_none());
         m[0].store(1, Relaxed);
-        assert!(load_frame(&m).is_none());
+        assert!(load_frame(&m, 43).is_none());
         m[0].store(2, Relaxed);
-        assert_eq!(load_frame(&m).unwrap()[0], (4u64 << 32) | 9);
+        m[385].store(3, Relaxed);
+        assert_eq!(load_frame(&m, 43).unwrap()[191], 3u64 << 32);
+        assert_eq!(load_frame(&m[..194], 42).unwrap()[191], 0);
+        assert_eq!(load_frame(&m, 43).unwrap()[0], (4u64 << 32) | 9);
     }
 
     #[test]
