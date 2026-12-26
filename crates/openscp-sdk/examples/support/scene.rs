@@ -59,7 +59,7 @@ pub fn load_layers(
     extras: &[OsString],
     roads: bool,
 ) -> Result<(restoration::Overview, u32, u64, Option<Layers>), Box<dyn std::error::Error>> {
-    load_scene(egb, map, data, extras, roads, None)
+    load_scene(egb, Some(map), data, extras, roads, None)
 }
 pub struct Daylight {
     pub refined: bool,
@@ -71,7 +71,7 @@ pub struct Daylight {
 }
 pub fn load_scene(
     egb: &OsString,
-    map: &OsString,
+    map: Option<&OsString>,
     data: &OsString,
     extras: &[OsString],
     roads: bool,
@@ -85,10 +85,38 @@ pub fn load_scene(
     let save = Save::parse(&input, limits)?;
     let city = restoration::City::read(&save, 100000, 200000)?;
     let packs = crate::scene::packages(data, extras)?;
-    let map = Package::open(map)?;
+    // Resolve against the same parsed snapshot used to reconstruct the scene.
+    let explicit;
+    let map = if let Some(path) = map {
+        explicit = Package::open(path)?;
+        &explicit
+    } else {
+        let id = openscp_sdk::ResourceId {
+            type_id: 0x03e421f0,
+            group: city.header.environment,
+            instance: 0x8238c400,
+        };
+        let mut matches = packs
+            .iter()
+            .filter(|p| p.entries().iter().any(|e| e.id == id));
+        let package = matches
+            .next()
+            .ok_or_else(|| format!("missing terrain for {:08X}", id.group))?;
+        if let Some(other) = matches.next() {
+            return Err(format!(
+                "ambiguous terrain {:08X}: {:?}, {:?}",
+                id.group,
+                package.path(),
+                other.path()
+            )
+            .into());
+        }
+        eprintln!("terrain_package={:?}", package.path());
+        package
+    };
     let mut view = if let Some(day) = daylight.as_deref_mut() {
         use openscp_sdk::properties::region_map;
-        day.sea = openscp_sdk::native_render::terrain_sea_level(&map, city.header.environment)
+        day.sea = openscp_sdk::native_render::terrain_sea_level(map, city.header.environment)
             .unwrap_or_else(|| {
                 eprintln!("no unambiguous regional water level, using default");
                 region_map::WATER_LEVEL_WORLD_Z
@@ -96,7 +124,7 @@ pub fn load_scene(
         let (mut v, atlas) = if day.refined {
             let scene = restoration::facade::inspection_with_interiors(
                 &city,
-                &map,
+                map,
                 &packs,
                 BUILDING_GEOMETRY_BUDGET,
                 384 << 20,
@@ -113,17 +141,14 @@ pub fn load_scene(
         } else {
             restoration::facade::inspection(
                 &city,
-                &map,
+                map,
                 &packs,
                 BUILDING_GEOMETRY_BUDGET,
                 384 << 20,
             )?
         };
-        day.terrain = openscp_sdk::native_render::TerrainMaterial::read(
-            &map,
-            city.header.environment,
-            &packs,
-        );
+        day.terrain =
+            openscp_sdk::native_render::TerrainMaterial::read(map, city.header.environment, &packs);
         if let Some(t) = &mut day.terrain {
             if day.refined {
                 let snapshot = save.inspect()?;
@@ -144,7 +169,7 @@ pub fn load_scene(
         }
         use openscp_sdk::native_render::LotLayer;
         day.lots = if day.refined {
-            v.full_ground(&city.terrain_8k(&map)?)?;
+            v.full_ground(&city.terrain_8k(map)?)?;
             let unit_ids = city.units.iter().map(|u| (u.key(), u.state.id)).collect();
             day.saved = openscp_sdk::native_render::SavedBuildings::read_with_units(
                 save.decoded_bytes(),
@@ -187,7 +212,7 @@ pub fn load_scene(
         day.atlas = atlas;
         v
     } else {
-        restoration::inspection(&city, &map, &packs, BUILDING_GEOMETRY_BUDGET)?
+        restoration::inspection(&city, map, &packs, BUILDING_GEOMETRY_BUDGET)?
     };
     eprintln!(
         "building_packages={} unresolved_units={}",

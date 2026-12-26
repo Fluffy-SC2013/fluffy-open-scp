@@ -4,6 +4,7 @@ use wgpu::*;
 
 pub(super) struct Lens {
     pub scene: TextureView,
+    pub(super) overview: FullscreenPass,
     downsample: FullscreenPass,
     aperture: FullscreenPass,
     half: TextureView,
@@ -51,6 +52,7 @@ impl Lens {
         };
         Self {
             downsample: pass("prefilter", hdr, 2),
+            overview: pass("overview", TextureFormat::Rgba8UnormSrgb, 1),
             aperture: pass("aperture", TextureFormat::Rgba8UnormSrgb, 3),
             scene,
             half,

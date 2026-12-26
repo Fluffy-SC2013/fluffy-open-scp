@@ -172,6 +172,7 @@ impl DaylightLook {
 
 pub struct Sunlight {
     lens: Option<super::tilt_shift::Lens>,
+    map_overview: bool,
     volumes: Option<super::ao_volume::Volumes>,
     gather: Option<FullscreenPass>,
     reversed: bool,
@@ -426,6 +427,7 @@ impl Sunlight {
         let group = bind(&pipeline, &entries);
         Self {
             lens,
+            map_overview: false,
             volumes,
             gather,
             pass: FullscreenPass { pipeline, group },
@@ -435,6 +437,11 @@ impl Sunlight {
             profile: city.profile,
             pollution: city.pollution,
         }
+    }
+    /// Keep the tilt-shift palette but show the entire map in focus, without
+    /// aerial haze. Set before gathering and encoding the frame.
+    pub fn set_map_overview(&mut self, enabled: bool) {
+        self.map_overview = enabled && self.lens.is_some();
     }
     pub fn encode(
         &self,
@@ -448,7 +455,11 @@ impl Sunlight {
         self.update(queue, camera, near, far);
         if let Some(lens) = &self.lens {
             self.pass.encode(encoder, &lens.scene);
-            lens.resolve(encoder, output);
+            if self.map_overview {
+                lens.overview.encode(encoder, output);
+            } else {
+                lens.resolve(encoder, output);
+            }
         } else {
             self.pass.encode(encoder, output);
         }
@@ -477,6 +488,7 @@ impl Sunlight {
         for (i, axis) in frame(camera).into_iter().enumerate() {
             data[i * 4..i * 4 + 3].copy_from_slice(&axis);
         }
+        data[3] = if self.map_overview { 1. } else { 0. };
         // eye.w selects lightScalar.g rather than experimental RGBA bounce.
         data[15] = if self.volumes.as_ref().is_some_and(|v| v.stock) {
             1.

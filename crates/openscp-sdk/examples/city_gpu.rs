@@ -136,7 +136,7 @@ fn main() -> Result<()> {
         ..Default::default()
     }))?;
     let (mut view, environment, tick, layer) =
-        scene::load_scene(egb, map, data, &extras, roads, daylight.as_mut())?;
+        scene::load_scene(egb, Some(map), data, &extras, roads, daylight.as_mut())?;
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = CityPass::upload_daylight(&device, look, &view, shot.is_some())?;
     let size = Extent3d {

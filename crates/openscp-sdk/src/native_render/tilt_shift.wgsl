@@ -52,6 +52,9 @@ fn print_color(c:vec3f,uv:vec2f)->vec3f {
  let vignette=1.-.32*smoothstep(.12,.52,dot(uv-.5,uv-.5));
  return saturate((tone*balance+vec3f(.003,.005,.008))*vignette);
 }
+@fragment fn overview(@builtin(position) p:vec4f)->@location(0) vec4f {
+ return vec4f(print_color(textureLoad(scene,vec2i(p.xy),0).rgb, vec2f(.5)),1.);
+}
 @fragment fn aperture(@builtin(position) p:vec4f)->@location(0) vec4f {
  let size=vec2f(textureDimensions(scene));
  let uv=p.xy/size;

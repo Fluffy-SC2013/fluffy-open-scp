@@ -96,7 +96,9 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
  let world=frame.eye.xyz+ray/inv_depth;
  let plane=cross(dpdy(world),dpdx(world));
  let n=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
+ let overview=miniature && frame.right.w>0.;
  if select(z>=1.,z<=0.,reversed){
+   if overview {return vec4f(.018,.024,.032,1.);}
    if miniature {return vec4f(sky_color(dir,g,sun.z)*frame.clip.z,log2(1./frame.clip.y));}
    return vec4f(filmic(sky_color(dir,g,sun.z)),1.);
  }
@@ -116,6 +118,7 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
    let bounce=select(light.rgb,vec3f(0.),stock);
    radiance=select(c,c*(.38*ambient+.62*visibility*ndl+bounce)/(.38+.62*ndl),surface.a>.5);
  }
+ if overview {return vec4f(radiance*.35*frame.clip.z,1.);}
  // Linear view depth, not the hardware perspective depth.
  let density=optical_depth(world,frame.clip.y/inv_depth);
  let tau=exp(-density*density);

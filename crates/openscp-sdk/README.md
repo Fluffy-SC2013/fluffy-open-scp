@@ -580,6 +580,27 @@ SDR 并按需执行 FXAA。切换镜头自动重新对焦，未做跨帧平滑�
 输出为 RGBA8 sRGB，镜头处理在 `Sunlight::encode` 内完成，界面应在此后合成。
 分辨率改变时重建目标和光照通道。离屏计时列不含镜头处理，不能由此推算完整帧耗时。
 
+### Windows x64 原生 Vulkan 查看 8K 存档
+
+用 `cargo build --locked -p openscp-sdk --features native-render --example city_present` 构建。
+传入单个 EGB，或传入一座城市的目录以读取最近修改的 EGB。
+
+```sh
+city_present --vulkan-8k CITY.egb SimCityData
+city_present --vulkan-8k --check-present CITY.egb SimCityData
+city_present --vulkan-8k --export OUTPUT_DIR CITY.egb SimCityData
+```
+
+此入口只请求硬件 Vulkan，使用独立窗口，不启动 EA 游戏、不运行模拟或写回存档。
+8K 指 8192 米地图，场景按 1920 × 1080 绘制。按存档的环境编号查找唯一匹配的
+`03E421F0:环境编号:8238C400` 地形，缺失、冲突或未通过 1024 × 1024 高度网格校验时停止。
+道路和建筑的还原缺口可从控制台的 `road_curves` 和 `unresolved_units` 检查。
+
+按 1 查看清晰全图，2 或 R 回到移轴城区，3 切近景。WASD 移动，Q/E 升降，
+右键拖动转向，滚轮前后移动，Shift 加速，Ctrl 慢速，Esc 退出。
+`--check-present` 在隐藏窗口依次呈现三个视角后退出。`--export` 离屏写出
+`1.png`、`2.png`、`3.png`，不会覆盖已有文件。两种验证都不衡量游戏帧率。
+
 ### 时域抗锯齿的输入
 
 SimCity64 Portable v5.6.1 的 `Play_SimCity64_RTX.cmd` 第 98–106 行和

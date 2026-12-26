@@ -1,11 +1,12 @@
 //! Interactive inspection of a static snapshot. GPU resources survive window resizes.
-use super::{scene, window::Window};
+use super::{scene, vulkan_8k as vk, window::Window};
 use openscp_sdk::native_render::{
     CityPass, DaylightLook, PerspectiveCamera as Camera, Sunlight, light_target,
     presentation::Fxaa, wgpu::*,
 };
 use std::{
     ffi::OsString,
+    path::Path,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -16,6 +17,8 @@ const SIZE: [u32; 2] = [1920, 1080];
 
 struct Flight {
     poses: [Camera; 3],
+    bookmark: usize,
+    map_controls: bool,
     camera: Camera,
     held: [bool; 256],
     drag: Option<[i32; 2]>,
@@ -23,14 +26,25 @@ struct Flight {
 }
 impl Flight {
     fn new(a: Camera, b: Camera) -> Option<Self> {
-        let poses = [a, a.dolly_to(b, 0.58)?, b];
-        Some(Self {
+        Some(Self::bookmarks([a, a.dolly_to(b, 0.58)?, b], false))
+    }
+    fn bookmarks(poses: [Camera; 3], map_controls: bool) -> Self {
+        Self {
+            bookmark: 1,
+            map_controls,
             camera: poses[1],
             poses,
             held: [false; 256],
             drag: None,
             quit: false,
-        })
+        }
+    }
+    fn select(&mut self, index: usize) {
+        self.bookmark = index;
+        self.camera = self.poses[index];
+    }
+    fn overview(&self) -> bool {
+        self.map_controls && self.bookmark == 0
     }
     fn axes(&self) -> ([f32; 3], [f32; 3]) {
         let [x, y, z] = std::array::from_fn(|i| self.camera.target[i] - self.camera.eye[i]);
@@ -47,20 +61,31 @@ impl Flight {
         }
     }
     fn speed(&self) -> f32 {
-        if self.held[17] {
-            4.
-        } else if self.held[16] {
-            250.
-        } else {
-            32.
-        }
+        let scale = if self.overview() { 16. } else { 1. };
+        scale
+            * if self.held[17] {
+                4.
+            } else if self.held[16] {
+                250.
+            } else {
+                32.
+            }
     }
     fn step(&mut self, dt: f32) {
         let axis =
             |a: u8, b: u8| (self.held[a as usize] as i32 - self.held[b as usize] as i32) as f32;
         let (f, r, u) = (axis(b'W', b'S'), axis(b'D', b'A'), axis(b'E', b'Q'));
         let d = dt.min(0.1) * self.speed() / f.hypot(r).hypot(u).max(1.);
-        self.translate(f * d, r * d, u * d);
+        if self.overview() {
+            let (_, right) = self.axes();
+            let delta = [right[0] * r - right[1] * f, right[1] * r + right[0] * f, u];
+            for (i, v) in delta.into_iter().enumerate() {
+                self.camera.eye[i] += v * d;
+                self.camera.target[i] += v * d;
+            }
+        } else {
+            self.translate(f * d, r * d, u * d);
+        }
     }
     fn release(&mut self) {
         self.held.fill(false);
@@ -73,8 +98,8 @@ impl Flight {
                 self.held[w] = true;
                 match w {
                     27 => self.quit = true,
-                    49..=51 => self.camera = self.poses[w - 49],
-                    36 | 82 => self.camera = self.poses[1],
+                    49..=51 => self.select(w - 49),
+                    36 | 82 => self.select(1),
                     _ => {}
                 }
             }
@@ -121,17 +146,56 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
         vertical_fov_degrees: k.3,
         roll_degrees: k.4,
     };
-    let mut flight = Flight::new(
+    let flight = Flight::new(
         pose(keys.first().ok_or("empty shot")?),
         pose(keys.last().unwrap()),
     )
     .ok_or("invalid camera")?;
-    let mut desc = InstanceDescriptor::new_without_display_handle();
-    desc.backends = match api.to_str() {
+    let backend = match api.to_str() {
         Some("dx12") => Backends::DX12,
         Some("vulkan") => Backends::VULKAN,
         _ => return Err("unknown API".into()),
     };
+    present(
+        egb,
+        data,
+        extras,
+        look,
+        Some((map, flight, backend)),
+        Output::Interactive,
+    )
+}
+
+enum Output<'a> {
+    Interactive,
+    Export(&'a Path),
+    CheckPresent,
+}
+
+pub fn vulkan_8k(args: &[OsString], extras: &[OsString]) -> Result<()> {
+    let (mode, args) = match args {
+        [flag, dir, rest @ ..] if flag == "--export" => (Output::Export(Path::new(dir)), rest),
+        [flag, rest @ ..] if flag == "--check-present" => (Output::CheckPresent, rest),
+        _ => (Output::Interactive, args),
+    };
+    let [save, data] = args else {
+        return Err("city_present --vulkan-8k [--export DIR] CITY.egb|CITY_DIR SimCityData".into());
+    };
+    let egb = vk::snapshot(Path::new(save))?.into_os_string();
+    eprintln!("snapshot={egb:?}");
+    present(&egb, data, extras, DaylightLook::TiltShift, None, mode)
+}
+
+fn present(
+    egb: &OsString,
+    data: &OsString,
+    extras: &[OsString],
+    look: DaylightLook,
+    scripted: Option<(&OsString, Flight, Backends)>,
+    mode: Output<'_>,
+) -> Result<()> {
+    let mut desc = InstanceDescriptor::new_without_display_handle();
+    desc.backends = scripted.as_ref().map_or(Backends::VULKAN, |s| s.2);
     let mut day = scene::Daylight {
         refined: true,
         atlas: Default::default(),
@@ -140,7 +204,19 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
         saved: Default::default(),
         lots: Default::default(),
     };
-    let (view, env, tick, layer) = scene::load_scene(egb, map, data, extras, true, Some(&mut day))?;
+    let (view, env, tick, layer) = scene::load_scene(
+        egb,
+        scripted.as_ref().map(|s| s.0),
+        data,
+        extras,
+        true,
+        Some(&mut day),
+    )?;
+    let native = scripted.is_none();
+    let mut flight = match scripted {
+        Some((_, f, _)) => f,
+        None => Flight::bookmarks(vk::bookmarks(&view, day.sea)?, true),
+    };
     let win = Window::new(None)?;
     let gpu = Instance::new(desc);
     let mut surface = win.surface(&gpu)?;
@@ -149,6 +225,14 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
         compatible_surface: Some(&surface),
         ..Default::default()
     }))?;
+    let info = adapter.get_info();
+    if native && (info.backend != Backend::Vulkan || info.device_type == DeviceType::Cpu) {
+        return Err("hardware Vulkan adapter required".into());
+    }
+    eprintln!(
+        "adapter={} backend={:?} device={:?}",
+        info.name, info.backend, info.device_type
+    );
     let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))?;
     let mut config = surface
         .get_default_config(&adapter, 1, 1)
@@ -203,7 +287,7 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
     let anchor = flight.poses[2]
         .reversed_matrix(16. / 9., 1., 50000.)
         .ok_or("invalid anchor")?;
-    let sun = Sunlight::bake_scene_with_look(
+    let mut sun = Sunlight::bake_scene_with_look(
         &device,
         &queue,
         &city,
@@ -215,7 +299,15 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
         look,
     );
     drop((view, layer, day));
-    let aa = Fxaa::new(&device, &output, config.format);
+    let aa = Fxaa::new(
+        &device,
+        &output,
+        if matches!(mode, Output::Export(_)) {
+            format
+        } else {
+            config.format
+        },
+    );
     let draw = |enc: &mut CommandEncoder, color_pass: bool| {
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
             label: Some("inspection city"),
@@ -235,7 +327,44 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
             city.draw_particles(&mut pass);
         }
     };
-    win.show();
+    let mut encode =
+        |enc: &mut CommandEncoder, m: &[f32; 16], dest: &TextureView, time: f32, overview: bool| {
+            sun.set_map_overview(overview);
+            city.set_effect_time(&queue, time);
+            city.set_camera(&queue, m);
+            drop(enc.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[Some(attachment(
+                    &light,
+                    Color {
+                        a: -1.,
+                        ..Color::TRANSPARENT
+                    },
+                ))],
+                ..Default::default()
+            }));
+            draw(enc, false);
+            sun.gather(&queue, enc, &light, m, 1., 50000.);
+            draw(enc, true);
+            sun.encode(&queue, enc, &output, m, 1., 50000.);
+            aa.encode(enc, dest);
+        };
+    if let Output::Export(dir) = mode {
+        for (i, pose) in flight.poses.iter().enumerate() {
+            let m = pose
+                .reversed_matrix(16. / 9., 1., 50000.)
+                .ok_or("invalid bookmark")?;
+            vk::export_frame(&device, &queue, SIZE, dir, i + 1, |enc, dest| {
+                encode(enc, &m, dest, 0., i == 0)
+            })?;
+        }
+        eprintln!("export_ready env={env:08X} tick={tick}");
+        return Ok(());
+    }
+    let check = matches!(mode, Output::CheckPresent);
+    let mut presented = 0;
+    if !check {
+        win.show();
+    }
     let start = Instant::now();
     let mut last = start;
     let mut previous = None;
@@ -243,6 +372,12 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
     let mut configured = None;
     let mut startup = true;
     while let Some([w, h]) = win.poll_with(|msg, w, l| flight.handle(msg, w, l))? {
+        if check {
+            if start.elapsed() > Duration::from_secs(30) {
+                return Err("Vulkan presentation timed out".into());
+            }
+            flight.select(presented);
+        }
         if flight.quit {
             break;
         }
@@ -298,31 +433,35 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
             Image::Validation => return Err("surface validation".into()),
         };
         last_draw = now;
-        city.set_effect_time(&queue, now.duration_since(start).as_secs_f32());
-        city.set_camera(&queue, &m);
         let mut enc = device.create_command_encoder(&Default::default());
-        drop(enc.begin_render_pass(&RenderPassDescriptor {
-            color_attachments: &[Some(attachment(
-                &light,
-                Color {
-                    a: -1.,
-                    ..Color::TRANSPARENT
-                },
-            ))],
-            ..Default::default()
-        }));
-        draw(&mut enc, false);
-        sun.gather(&queue, &mut enc, &light, &m, 1., 50000.);
-        draw(&mut enc, true);
-        sun.encode(&queue, &mut enc, &output, &m, 1., 50000.);
-        aa.encode(&mut enc, &image.texture.create_view(&Default::default()));
+        encode(
+            &mut enc,
+            &m,
+            &image.texture.create_view(&Default::default()),
+            now.duration_since(start).as_secs_f32(),
+            flight.overview(),
+        );
         queue.submit([enc.finish()]);
         image.present();
+        if check {
+            presented += 1;
+            if presented == 3 {
+                device.poll(PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(Duration::from_secs(10)),
+                })?;
+                eprintln!("vulkan_presented={presented} surface={w}x{h}");
+                return Ok(());
+            }
+        }
         previous = Some(m);
         if startup {
             eprintln!("inspection_ready env={env:08X} tick={tick}");
             startup = false;
         }
+    }
+    if check {
+        return Err("surface closed before presenting three views".into());
     }
     Ok(())
 }
@@ -356,6 +495,18 @@ mod tests {
             },
         )
         .unwrap()
+    }
+    #[test]
+    fn map_pans_without_diving_and_resets() {
+        let mut f = Flight::bookmarks(flight().poses, true);
+        f.handle(WM_KEYDOWN, 49, 0);
+        f.handle(WM_KEYDOWN, 87, 0);
+        f.step(0.0625);
+        assert_eq!(f.camera.eye, [0., -68., 100.]);
+        assert!(f.overview());
+        f.handle(WM_KEYDOWN, 82, 0);
+        assert!(!f.overview());
+        assert_eq!(f.camera.eye, f.poses[1].eye);
     }
     #[test]
     fn movement_and_focus() {
