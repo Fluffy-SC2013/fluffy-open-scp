@@ -453,6 +453,7 @@ static void verifyP0Entries(Byte* base,bool enabled){
 }
 int wmain(int argc,wchar_t** argv){
 #ifdef OPENSCP_TRAFFIC64
+    if(argc==3 && !wcscmp(argv[1],L"--ea41-study"))return test37::run(argv[2],true);
     if(argc==3 && (!wcscmp(argv[1],L"--ea37-test") || !wcscmp(argv[1],L"--ea39-test")))return test37::run(argv[2]);
 #endif
     if(argc==2 && !wcscmp(argv[1],L"--traffic64-handoff"))return handoff64::run();

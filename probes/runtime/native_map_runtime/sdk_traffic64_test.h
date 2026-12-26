@@ -23,7 +23,7 @@ static Session* start(const wchar_t* file){
 }
 #include "sdk_batch39_test.h"
 static void __fastcall stockFallback(Byte*,void*,int quota){assert(quota==37);}
-static int run(const wchar_t* file){
+static int run(const wchar_t* file,bool study=false){
     _set_error_mode(_OUT_TO_STDERR);
     setvbuf(stdout,nullptr,_IONBF,0);
     Session invalid;
@@ -80,7 +80,7 @@ static int run(const wchar_t* file){
     }
     puts("PASS EA37 split lane, cached gap, FTZ parity, DAZ rejection and stale vehicle rejection");
     verify18::check();
-    check39(*s);
+    if(study)studyRoutes41(*s);else check39(*s);
     // One invalid request, then one queued at shutdown without a wake.
     auto& invalidBatch=s->memory->batches[15].h;
     s->post(invalidBatch,1,1,0);

@@ -1,7 +1,8 @@
 #pragma once
 // Standalone 32-bit owner and the packaged 64-bit worker, no game access.
 static void __fastcall unchangedCapacity(Byte*,void*,Byte*){}
-template<unsigned width> static void grid39(Session& session){
+#include "sdk_route_study_test.h"
+template<unsigned width,bool study=false> static void grid39(Session& session,unsigned seeds=0,unsigned shift=0){
     using namespace replay64;
     namespace remote=routes18::batch39;
     constexpr unsigned N=width*width,M=2*width*(width-1);
@@ -50,6 +51,10 @@ template<unsigned width> static void grid39(Session& session){
     for(unsigned i=0;i<M;i++){
         penalties[i]=float(i%3)*0.25f;
         for(unsigned d=0;d<2;d++)travel[d][i]=float(1+(i*13+d*7)%21);
+    }
+    if constexpr(study){
+        study41::trial(session,width,seeds,shift,route,heap,roads,lists[0],nodes,travel[0]);
+        return;
     }
     routes18::PoolIndex pool(19);
     auto& b=session.memory->batches[3];
@@ -170,6 +175,20 @@ template<unsigned width> static void grid39(Session& session){
     }
     assert(width==21?total==8000:total>0 && total<8000);
     printf("PASS EA39 %u roads, %u x64 + %u local pops budget, exact ranks/costs/order, stale inputs rejected\n",M,total,8000-total);
+}
+static void studyRoutes41(Session& s){
+    study41::slots();
+    LARGE_INTEGER hz={};
+    QueryPerformanceFrequency(&hz);
+    printf("QPC %lld width seeds shift first depth state roads stars used gather local take\n",hz.QuadPart);
+    for(unsigned k=0;k<8;k++){
+        grid39<12,true>(s,1,k*37);
+        grid39<21,true>(s,1,k*37);
+        for(unsigned n:{1u,4u,16u,64u,128u,256u,512u}){
+            grid39<32,true>(s,n,k*37);
+            grid39<48,true>(s,n,k*37);
+        }
+    }
 }
 static void check39(Session& session){
     grid39<21>(session);
