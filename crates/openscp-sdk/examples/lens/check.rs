@@ -119,16 +119,18 @@ pub fn run(win: &Window, lens: &mut gpu::Lens) -> Result<()> {
         return Err("fixture window mismatch".into());
     }
     let test = Fixture(hwnd);
+    lens.verify_lights()?;
     let mut keys = Keys::default();
     let mut source: Option<capture::Source> = None;
+    let mut obscured = false;
     for (step, [width, height]) in [[680, 470], [829, 566]].into_iter().enumerate() {
         win.hide();
         unsafe {
             if SetWindowPos(
                 test.0,
                 HWND_TOPMOST,
-                60,
-                60,
+                (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
+                (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
                 width,
                 height,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
@@ -144,6 +146,26 @@ pub fn run(win: &Window, lens: &mut gpu::Lens) -> Result<()> {
         sleep(Duration::from_millis(250));
         keys.pump();
         let area = Area::get(test.0).ok_or("no synthetic window")?;
+        // Another topmost window can overlap the fixture. Check the same
+        // exposed point before and after the overlay is presented.
+        let point = [(50, 50), (25, 25), (75, 75), (25, 75), (75, 25)]
+            .map(|(x, y)| POINT {
+                x: area.origin[0] + area.size[0] as i32 * x / 100,
+                y: area.origin[1] + area.size[1] as i32 * y / 100,
+            })
+            .into_iter()
+            .find(|p| unsafe { WindowFromPoint(*p) == test.0 });
+        if point.is_none() {
+            obscured = true;
+            let mut cloak = 0u32;
+            unsafe {
+                DwmGetWindowAttribute(test.0, DWMWA_CLOAKED as u32, (&raw mut cloak).cast(), 4);
+                eprintln!(
+                    "fixture obscured before preview, visible={} cloak={cloak}",
+                    IsWindowVisible(test.0)
+                );
+            }
+        }
         eprintln!("synthetic {area:?}");
         eprintln!(
             "WGC supported={}",
@@ -159,9 +181,35 @@ pub fn run(win: &Window, lens: &mut gpu::Lens) -> Result<()> {
             // Visual capture items retain the initial content size.
             drop(source.take());
             chart.resize(area.size)?;
-            source = Some(capture::Source::open(
-                &windows::Graphics::Capture::GraphicsCaptureItem::CreateFromVisual(&chart.root)?,
-            )?);
+            let item =
+                windows::Graphics::Capture::GraphicsCaptureItem::CreateFromVisual(&chart.root)?;
+            if step == 0 {
+                let mut fp = capture::Source::open_format(&item, true)?;
+                let start = Instant::now();
+                let mut valid = false;
+                while keys.pump() && start.elapsed() < Duration::from_secs(3) {
+                    chart.root.SetOpacity(if chart.root.Opacity()? > 0.9999 {
+                        0.9998
+                    } else {
+                        1.
+                    })?;
+                    fp.read(area, |buf, pitch| {
+                        let row = (pitch * 10) as usize;
+                        let red =
+                            |x: usize| u16::from_le_bytes([buf[row + 8 * x], buf[row + 8 * x + 1]]);
+                        valid = pitch >= area.size[0] * 8 && red(2) > red(0) && red(0) > 0;
+                    })?;
+                    if valid {
+                        break;
+                    }
+                    sleep(Duration::from_millis(12));
+                }
+                if !valid {
+                    return Err("FP16 capture failed".into());
+                }
+                eprintln!("WGC FP16 capture OK");
+            }
+            source = Some(capture::Source::open(&item)?);
         }
         let pitch = area.size[0] * 4;
         let pixels: Vec<_> = (0..area.size[0] * area.size[1])
@@ -221,21 +269,28 @@ pub fn run(win: &Window, lens: &mut gpu::Lens) -> Result<()> {
             }
             sleep(Duration::from_millis(12));
         }
-        let point = POINT {
-            x: area.origin[0] + 100,
-            y: area.origin[1] + 100,
-        };
-        let through = unsafe { WindowFromPoint(point) == test.0 };
+        // Check the overlay itself even if another window obscures the target.
+        let style = unsafe { GetWindowLongW(win.0, GWL_EXSTYLE) } as u32;
+        let flags = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+        if style & flags != flags
+            || unsafe { SendMessageW(win.0, WM_NCHITTEST, 0, 0) } != HTTRANSPARENT as isize
+        {
+            return Err("overlay intercepts input".into());
+        }
+        let through = point.map(|p| unsafe { WindowFromPoint(p) == test.0 });
         eprintln!(
-            "WGC={} presented={presented} contrast={:?} click_through={through}",
+            "WGC={} presented={presented} contrast={:?} click_through={through:?}",
             source.is_some(),
             lens.measured
         );
-        if presented < 4 || !through || !lens.measured.is_some_and(valid) {
+        if presented < 4 || through == Some(false) || !lens.measured.is_some_and(valid) {
             return Err("synthetic window round trip failed".into());
         }
     }
     win.hide();
+    if obscured {
+        return Err("synthetic window obscured before preview, click-through unverified".into());
+    }
     Ok(())
 }
 

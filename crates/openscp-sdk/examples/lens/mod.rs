@@ -1,5 +1,6 @@
 mod capture;
 mod check;
+mod display;
 mod gpu;
 use std::{
     io,
@@ -312,6 +313,8 @@ fn session(check: bool) -> Result<()> {
     let mut updated = Instant::now();
     let mut received = false;
     let mut reported = None;
+    let mut last_display = None;
+    let mut refresh = Instant::now();
     while keys.pump() && pid(hwnd) == id && id != 0 {
         let active = unsafe {
             GetForegroundWindow() == hwnd && IsIconic(hwnd) == 0 && IsWindowVisible(hwnd) != 0
@@ -331,8 +334,27 @@ fn session(check: bool) -> Result<()> {
             source = None;
             received = false;
         }
+        if last.is_none() || Instant::now() >= refresh {
+            let profile = display::active(hwnd);
+            if last_display != Some(profile) {
+                source = None;
+                received = false;
+                win.hide();
+                shown = false;
+                lens.set_output(profile);
+                last_display = Some(profile);
+            }
+            refresh = Instant::now() + Duration::from_secs(3);
+        }
         if source.is_none() {
-            source = Some(capture::Source::open(&item)?);
+            source = Some(match capture::Source::open_format(&item, lens.hdr()) {
+                Err(e) if lens.hdr() => {
+                    eprintln!("FP16 → SDR · {e}");
+                    lens.set_output(None);
+                    capture::Source::open(&item)?
+                }
+                other => other?,
+            });
             updated = Instant::now();
         }
         if last != Some(area) {

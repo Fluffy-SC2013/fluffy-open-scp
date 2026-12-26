@@ -1,12 +1,16 @@
-use super::Result;
+use super::{Result, display::Hdr};
 use openscp_sdk::native_render::wgpu::*;
 use std::num::NonZeroIsize;
 
 pub struct Lens<'a> {
     surface: Surface<'a>,
+    adapter: Adapter,
     device: Device,
     queue: Queue,
     config: SurfaceConfiguration,
+    sdr: TextureFormat,
+    wide: bool,
+    hdr: Option<Hdr>,
     pipeline: RenderPipeline,
     params: Buffer,
     binding: Option<(Texture, BindGroup)>,
@@ -42,9 +46,16 @@ impl<'a> Lens<'a> {
         let mut config = surface
             .get_default_config(&adapter, 1, 1)
             .ok_or("No Vulkan surface")?;
-        if caps.formats.contains(&TextureFormat::Bgra8Unorm) {
-            config.format = TextureFormat::Bgra8Unorm;
-        }
+        let wide = caps.formats.contains(&TextureFormat::Rgba16Float);
+        config.format = [
+            TextureFormat::Bgra8Unorm,
+            TextureFormat::Bgra8UnormSrgb,
+            TextureFormat::Rgba8Unorm,
+            TextureFormat::Rgba8UnormSrgb,
+        ]
+        .into_iter()
+        .find(|f| caps.formats.contains(f))
+        .ok_or("No SDR surface")?;
         if caps.present_modes.contains(&PresentMode::Mailbox) {
             config.present_mode = PresentMode::Mailbox;
         }
@@ -59,8 +70,74 @@ impl<'a> Lens<'a> {
             "Vulkan · {} · {:?} · {:?}",
             info.name, config.present_mode, config.format
         );
+        let pipeline = Self::pipeline(&device, config.format);
+        let params = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: 16,
+            usage: BufferUsages::COPY_DST | BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        });
+        Ok(Self {
+            surface,
+            adapter,
+            device,
+            queue,
+            sdr: config.format,
+            wide,
+            hdr: None,
+            config,
+            pipeline,
+            params,
+            binding: None,
+            measured: None,
+        })
+    }
+    pub fn set_output(&mut self, profile: Option<Hdr>) {
+        // The available color spaces can change when Windows HDR is toggled.
+        self.wide = self
+            .surface
+            .get_capabilities(&self.adapter)
+            .formats
+            .contains(&TextureFormat::Rgba16Float);
+        let hdr = profile.filter(|_| self.wide);
+        let format = if hdr.is_some() {
+            TextureFormat::Rgba16Float
+        } else {
+            self.sdr
+        };
+        if self.config.format != format {
+            self.config.format = format;
+            self.pipeline = Self::pipeline(&self.device, format);
+            self.binding = None;
+        }
+        self.hdr = hdr;
+        match hdr {
+            Some(level) => eprintln!(
+                "HDR · scRGB FP16 · {:.0} / {:.0} nit",
+                level.white * 80.,
+                level.peak * 80.
+            ),
+            None => eprintln!(
+                "SDR · {:?} · {} · FP16={}",
+                self.sdr,
+                if profile.is_some() && !self.wide {
+                    super::tr(
+                        "Vulkan 窗口不支持浮点输出",
+                        "No floating-point Vulkan surface",
+                    )
+                } else {
+                    super::tr("已启用灯光增强", "Light enhancement active")
+                },
+                self.wide
+            ),
+        }
+    }
+    pub fn hdr(&self) -> bool {
+        self.hdr.is_some()
+    }
+    fn pipeline(device: &Device, format: TextureFormat) -> RenderPipeline {
         let module = device.create_shader_module(include_wgsl!("lens.wgsl"));
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+        device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("Window lens"),
             layout: None,
             vertex: VertexState {
@@ -73,29 +150,13 @@ impl<'a> Lens<'a> {
                 module: &module,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
-                targets: &[Some(config.format.into())],
+                targets: &[Some(format.into())],
             }),
             primitive: Default::default(),
             multisample: Default::default(),
             depth_stencil: None,
             multiview_mask: None,
             cache: None,
-        });
-        let params = device.create_buffer(&BufferDescriptor {
-            label: None,
-            size: 16,
-            usage: BufferUsages::COPY_DST | BufferUsages::UNIFORM,
-            mapped_at_creation: false,
-        });
-        Ok(Self {
-            surface,
-            device,
-            queue,
-            config,
-            pipeline,
-            params,
-            binding: None,
-            measured: None,
         })
     }
     pub fn resize(&mut self, [width, height]: [u32; 2]) -> Result<()> {
@@ -109,6 +170,10 @@ impl<'a> Lens<'a> {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
+        self.bind_image(width, height);
+        Ok(())
+    }
+    fn bind_image(&mut self, width: u32, height: u32) {
         let image = self.device.create_texture(&TextureDescriptor {
             label: None,
             size: Extent3d {
@@ -119,7 +184,11 @@ impl<'a> Lens<'a> {
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
-            format: TextureFormat::Bgra8Unorm,
+            format: if self.hdr() {
+                TextureFormat::Rgba16Float
+            } else {
+                TextureFormat::Bgra8Unorm
+            },
             usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -147,7 +216,6 @@ impl<'a> Lens<'a> {
             ],
         });
         self.binding = Some((image, group));
-        Ok(())
     }
     pub fn upload(&self, pixels: &[u8], pitch: u32) {
         let image = &self.binding.as_ref().unwrap().0;
@@ -173,20 +241,25 @@ impl<'a> Lens<'a> {
             }
             Frame::Validation => return Err("Vulkan presentation failed".into()),
         };
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let view = frame.texture.create_view(&Default::default());
+        self.encode(&mut enc, &view, strength, focus);
+        self.finish(frame, enc)
+    }
+    fn encode(&self, enc: &mut CommandEncoder, view: &TextureView, strength: f32, focus: f32) {
         let settings = [
             strength,
             focus,
-            self.config.format.is_srgb() as u8 as f32,
-            0.,
+            self.hdr
+                .map_or(self.config.format.is_srgb() as u8 as f32, |p| p.white),
+            self.hdr.map_or(0., |p| p.peak),
         ];
         self.queue
             .write_buffer(&self.params, 0, bytemuck::bytes_of(&settings));
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        let view = frame.texture.create_view(&Default::default());
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &view,
+                    view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: Operations {
@@ -200,6 +273,8 @@ impl<'a> Lens<'a> {
             pass.set_bind_group(0, &self.binding.as_ref().unwrap().1, &[]);
             pass.draw(0..3, 0..1);
         }
+    }
+    fn finish(&mut self, frame: SurfaceTexture, mut enc: CommandEncoder) -> Result<bool> {
         // Synthetic test only. Read three narrow strips from the swapchain.
         let read = self
             .config
@@ -250,5 +325,112 @@ impl<'a> Lens<'a> {
             }));
         }
         Ok(true)
+    }
+
+    /// Render a lamp and a broad facade of identical input brightness.
+    /// Offscreen FP16 can be checked even when the desktop is SDR.
+    pub fn verify_lights(&mut self) -> Result<()> {
+        eprintln!(
+            "Vulkan FP16 surface={} · Windows HDR={:?}",
+            self.wide,
+            super::display::active(unsafe { super::GetDesktopWindow() })
+        );
+        for hdr in [true, false] {
+            self.hdr = hdr.then_some(Hdr {
+                white: 2.,
+                peak: 6.,
+            });
+            let format = if hdr {
+                TextureFormat::Rgba16Float
+            } else {
+                TextureFormat::Bgra8Unorm
+            };
+            self.config.format = format;
+            self.pipeline = Self::pipeline(&self.device, format);
+            self.bind_image(128, 64);
+            let output = self.device.create_texture(&TextureDescriptor {
+                label: None,
+                size: Extent3d {
+                    width: 128,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let mut pixels = Vec::new();
+            for y in 0..64 {
+                for x in 0..128 {
+                    let bright = (x == 40 && y == 32) || (72..=104).contains(&x) || x == 1;
+                    if hdr {
+                        let c: u16 = if bright { 0x4000 } else { 0x2800 };
+                        pixels.extend_from_slice(bytemuck::bytes_of(&[c, c, c, 0x3c00]));
+                    } else {
+                        let c = if bright { 192 } else { 24 };
+                        pixels.extend_from_slice(&[c, c, c, 255]);
+                    }
+                }
+            }
+            let bpp = if hdr { 8 } else { 4 };
+            self.upload(&pixels, 128 * bpp);
+            let result = self.device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: 1024,
+                usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            self.encode(
+                &mut enc,
+                &output.create_view(&Default::default()),
+                0.75,
+                0.51,
+            );
+            let mut src = output.as_image_copy();
+            src.origin.y = 32;
+            enc.copy_texture_to_buffer(
+                src,
+                TexelCopyBufferInfo {
+                    buffer: &result,
+                    layout: Default::default(),
+                },
+                Extent3d {
+                    width: 128,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.queue.submit([enc.finish()]);
+            result.slice(..).map_async(MapMode::Read, |v| v.unwrap());
+            self.device.poll(PollType::wait_indefinitely())?;
+            let mapped = result.slice(..).get_mapped_range();
+            let [lamp, roof, hud, halo, dark] = [40, 88, 1, 42, 58].map(|x| {
+                let i = (x * bpp) as usize;
+                if hdr {
+                    u16::from_le_bytes([mapped[i], mapped[i + 1]])
+                } else {
+                    mapped[i] as u16
+                }
+            });
+            eprintln!("{format:?} lamp={lamp} facade={roof} edge={hud} halo={halo} dark={dark}");
+            if lamp <= roof
+                || halo <= dark
+                || if hdr {
+                    hud != 0x4000 || lamp <= 0x4000 || lamp > 0x4600 || roof > 0x4000
+                } else {
+                    hud != 192 || lamp <= 192
+                }
+            {
+                return Err("light separation".into());
+            }
+        }
+        self.config.format = self.sdr;
+        self.pipeline = Self::pipeline(&self.device, self.sdr);
+        self.binding = None;
+        Ok(())
     }
 }

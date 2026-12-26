@@ -1,4 +1,4 @@
-//! Windows supplies a BGRA D3D11 surface. Copy only the selected window's
+//! Windows supplies BGRA8 or linear FP16. Copy only the selected window's
 //! client pixels into a reusable staging texture, never to disk.
 use super::{Area, Result};
 use windows::{
@@ -20,6 +20,7 @@ use windows::{
 };
 const BGRA: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 pub struct Source {
+    format: DirectXPixelFormat,
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
     winrt: IDirect3DDevice,
@@ -91,6 +92,14 @@ impl Source {
         Ok(item)
     }
     pub fn open(item: &GraphicsCaptureItem) -> Result<Self> {
+        Self::open_format(item, false)
+    }
+    pub fn open_format(item: &GraphicsCaptureItem, hdr: bool) -> Result<Self> {
+        let format = if hdr {
+            DirectXPixelFormat::R16G16B16A16Float
+        } else {
+            BGRA
+        };
         let size = item.Size()?;
         let (mut device, mut context) = (None, None);
         unsafe {
@@ -110,7 +119,7 @@ impl Source {
         let dxgi: IDXGIDevice = device.cast()?;
         let winrt: IDirect3DDevice =
             unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()? };
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt, BGRA, 2, size)?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt, format, 2, size)?;
         let session = pool
             .CreateCaptureSession(item)
             .map_err(|e| format!("CreateCaptureSession · {e}"))?;
@@ -121,6 +130,7 @@ impl Source {
             .StartCapture()
             .map_err(|e| format!("StartCapture · {e}"))?;
         Ok(Self {
+            format,
             session,
             pool,
             winrt,
@@ -143,7 +153,7 @@ impl Source {
         if size != self.size {
             frame.Close()?;
             if size.Width > 0 && size.Height > 0 {
-                self.pool.Recreate(&self.winrt, BGRA, 2, size)?;
+                self.pool.Recreate(&self.winrt, self.format, 2, size)?;
                 self.size = size;
             }
             return Ok(false);
@@ -159,10 +169,12 @@ impl Source {
             let src: ID3D11Texture2D = surface.GetInterface()?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             src.GetDesc(&mut desc);
-            if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
-                || left + width > desc.Width
-                || top + height > desc.Height
-            {
+            let (expected, bpp) = if self.format == BGRA {
+                (DXGI_FORMAT_B8G8R8A8_UNORM, 4)
+            } else {
+                (DXGI_FORMAT_R16G16B16A16_FLOAT, 8)
+            };
+            if desc.Format != expected || left + width > desc.Width || top + height > desc.Height {
                 return Ok(false);
             }
             if self.staging.as_ref().map(|p| p.0) != Some(area.size) {
@@ -201,7 +213,7 @@ impl Source {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             self.context
                 .Map(dst, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-            let len = mapped.RowPitch as usize * (height - 1) as usize + width as usize * 4;
+            let len = mapped.RowPitch as usize * (height - 1) as usize + width as usize * bpp;
             upload(
                 std::slice::from_raw_parts(mapped.pData.cast::<u8>(), len),
                 mapped.RowPitch,
