@@ -162,7 +162,7 @@ impl<'a> Lens<'a> {
             image.size(),
         );
     }
-    pub fn draw(&mut self, tilt: bool, focus: f32) -> Result<bool> {
+    pub fn draw(&mut self, strength: f32, focus: f32) -> Result<bool> {
         use CurrentSurfaceTexture as Frame;
         let frame = match self.surface.get_current_texture() {
             Frame::Suboptimal(t) | Frame::Success(t) => t,
@@ -174,7 +174,7 @@ impl<'a> Lens<'a> {
             Frame::Validation => return Err("Vulkan presentation failed".into()),
         };
         let settings = [
-            tilt as u8 as f32,
+            strength,
             focus,
             self.config.format.is_srgb() as u8 as f32,
             0.,

@@ -73,6 +73,9 @@ fn number(f: &PropertyFile, h: u32) -> Result<f32> {
 // A positive near ratio keeps focus at the sampled ground distance. The
 // negative stock ratio instead pins the near in-focus limit in world units.
 const RADIUS: [f32; 3] = [0.075, 0.055, 0.040];
+// The window lens adds a second blur. Widen the world-space band by
+// one fifth without moving the focus point or changing the lighting.
+const SOFT_RADIUS: [f32; 3] = [0.090, 0.066, 0.048];
 const NEAR: [f32; 3] = [3., 3., 3.];
 const FAR: [f32; 3] = [5., 5., 5.];
 fn focus(mut f: PropertyFile) -> Result<PropertyFile> {
@@ -206,6 +209,43 @@ fn build(input: &[u8], data: &Path) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+fn soften(input: &[u8]) -> Result<Vec<u8>> {
+    let old = MemoryPackage::parse(input)?;
+    ensure(
+        old.entries().len() == 3,
+        "expected the photo camera and light",
+    )?;
+    let id = prop(CAMERA, MAIN);
+    let mut entries = Vec::new();
+    for key in [prop(LIGHT, CLOCK), id, prop(CAMERA, ALT)] {
+        let data = old.read(old.entry(key).ok_or("missing photo resource")?, 65536)?;
+        if key == id {
+            let mut f = parse(&data)?;
+            ensure(focus(f.clone())? == f, "unexpected 0.1.1 focus settings")?;
+            let radius = f
+                .values
+                .iter_mut()
+                .find(|p| p.hash == 0x0c0063ec)
+                .ok_or("missing focus radius")?;
+            radius.kind = Kind::Array(SOFT_RADIUS.into_iter().map(Value::Float).collect());
+            entries.push(encoded(id, f)?);
+        } else {
+            entries.push(OverlayEntry::new(key, data));
+        }
+    }
+    let output = write_uncompressed_overlay(&entries)?;
+    let pkg = MemoryPackage::parse(&output)?;
+    ensure(pkg.entries().len() == 3, "unexpected photo resources")?;
+    for entry in entries {
+        let item = pkg.entry(entry.id).ok_or("missing photo resource")?;
+        ensure(
+            pkg.read(item, 65536)? == entry.data,
+            "photo readback mismatch",
+        )?;
+    }
+    Ok(output)
+}
+
 struct Sources(BTreeMap<String, Vec<u8>>);
 impl dist::ArtifactSource for Sources {
     fn open(&mut self, path: &str) -> dist::Result<Box<dyn Read + '_>> {
@@ -216,8 +256,10 @@ impl dist::ArtifactSource for Sources {
 }
 fn main() -> Result<()> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let [archive, camera, data, out] = args.as_slice() else {
-        return Err("city_photo CAMERA.scmod INSTALLED.package SimCityData OUTPUT_DIR".into());
+    let (archive,camera,data,out)=match args.as_slice(){
+        [flag,archive,camera,out] if flag=="--soften" => (archive,camera,None,out),
+        [archive,camera,data,out] => (archive,camera,Some(Path::new(data)),out),
+        _=>return Err("city_photo CAMERA.scmod INSTALLED.package SimCityData OUTPUT_DIR | --soften PHOTO.scmod INSTALLED.package OUTPUT_DIR".into()),
     };
     let (limits, ctx) = (Limits::default(), OperationContext::default());
     ensure(
@@ -227,7 +269,7 @@ fn main() -> Result<()> {
     let mut original = dist::verify(File::open(archive)?, &limits, &ctx)?;
     let mut manifest = original.manifest().clone();
     ensure(
-        manifest.version == "0.1.0"
+        manifest.version == if data.is_some() { "0.1.0" } else { "0.1.1" }
             && manifest
                 .files
                 .iter()
@@ -237,7 +279,7 @@ fn main() -> Result<()> {
             && manifest.files.iter().all(|f| {
                 f.size < 32 << 20 && (f.role == "camera-main" || f.path.starts_with("assets/mod/"))
             }),
-        "expected a 0.1.0 camera-only release",
+        "expected a matching camera-only release",
     )?;
     let mut sources = Sources(BTreeMap::new());
     for f in &mut manifest.files {
@@ -248,7 +290,10 @@ fn main() -> Result<()> {
                 payload == fs::read(camera)?,
                 "installed camera differs from release",
             )?;
-            payload = build(&payload, Path::new(data))?;
+            payload = match data {
+                Some(dir) => build(&payload, dir)?,
+                None => soften(&payload)?,
+            };
             f.sha256 = Sha256Digest::of(&payload);
             f.size = payload.len() as u64;
             f.path = format!("payload/packages/{}", f.sha256.package_name());
@@ -256,7 +301,7 @@ fn main() -> Result<()> {
         }
         sources.0.insert(f.path.clone(), payload);
     }
-    manifest.version = "0.1.1".into();
+    manifest.version = if data.is_some() { "0.1.1" } else { "0.1.2" }.into();
     manifest
         .name
         .insert("zh-CN".into(), "城市摄影 · 移轴与玻璃反射".into());
@@ -296,6 +341,13 @@ mod tests {
     #[test]
     fn rejects_missing_table() {
         assert!(focus(PropertyFile::default()).is_err());
+    }
+    #[test]
+    fn softened_band_preserves_positive_near_focus() {
+        for i in 0..3 {
+            assert!((SOFT_RADIUS[i] / RADIUS[i] - 1.2).abs() < 1e-6);
+            assert!(SOFT_RADIUS[i] * (1. + NEAR[i]) < 1.);
+        }
     }
     #[test]
     fn focus_band_scales_with_zoom() {

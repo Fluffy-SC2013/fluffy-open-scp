@@ -48,6 +48,24 @@ static class Launch48 {
         }
         return true;
     }
+#if SOFT
+    internal static void Focus(string root,string files,bool restore) {
+        var installer=Path.Combine(files,"Focus.exe");
+        Verify(installer,LensBuild.Installer);
+        Directory.CreateDirectory(LensBuild.Work);
+        var start=new ProcessStartInfo(installer,(restore?"restore":"apply")+" \""+root+"\" \""+files+"\"") {
+            WorkingDirectory=files,UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardError=true,StandardErrorEncoding=Encoding.UTF8
+        };
+        start.EnvironmentVariables["TEMP"]=LensBuild.Work;
+        start.EnvironmentVariables["TMP"]=LensBuild.Work;
+        using(var p=Process.Start(start)) {
+            var detail=p.StandardError.ReadToEnd();
+            p.WaitForExit();
+            if(p.ExitCode!=0) throw new IOException(T("摄影相机切换失败。","Camera switch failed.")+"\n"+detail);
+        }
+    }
+#endif
     static void Closed() {
         foreach(var p in Process.GetProcesses()) using(p) {
             var n=p.ProcessName.ToLowerInvariant();
@@ -64,8 +82,16 @@ static class Launch48 {
                 if(!gate.WaitOne(0)) throw new IOException(T("正在切换版本。","Another switch is in progress."));
                 Closed();
                 var root=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","SimCity"));
+#if SOFT
+                var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
+#endif
+#if !SOFT || !RESTORE
                 var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
-#if RESTORE
+#endif
+#if RESTORE && SOFT
+                Focus(root,files,true);
+                MessageBox.Show(T("已恢复 0.1.1 摄影相机，图形后端保持不变。","Photo camera 0.1.1 restored. Graphics backend unchanged."),"OpenSCP");
+#elif RESTORE
                 Switch(ini,true);
                 MessageBox.Show(T("已恢复原图形后端设置。","Original graphics backend restored."),"OpenSCP");
 #else
@@ -77,15 +103,27 @@ static class Launch48 {
                 Verify(Path.Combine(root,"SimCity","d3d9.dll"),"1B5BBC60ABEDA8385B1F54C052D0D813E866997CDF395714A69A1B974866FB21");
                 Verify(Path.Combine(root,"SimCity","SimCity.exe"),"4E5F136A7BF58A52C4B97ED9C9A615A118D4A696E13AA8CAA6A0A51FD4516D35");
                 bool changed=Switch(ini,false);
+#if SOFT
+                bool upgraded=false;
+#endif
                 try {
+#if SOFT
+                    var old=Path.Combine(root,"SimCityData","OpenSCP_6229e0f085be25952e7b3c41b5182201030545fa711bc02b753380a02703c351.package");
+                    bool upgrading=File.Exists(old);
+                    Focus(root,files,false);
+                    upgraded=upgrading;
+#endif
                     viewer=Process.Start(new ProcessStartInfo(lens,"--preview"){
                         UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(lens)
                     });
                     if(viewer.WaitForExit(1000)) throw new IOException(T("预览启动失败。","Preview startup failed."));
                     Process.Start(new ProcessStartInfo(dawn){UseShellExecute=false,WorkingDirectory=root});
                 } catch {
-                    if(changed) Switch(ini,true);
                     if(viewer!=null && !viewer.HasExited) viewer.Kill();
+                    if(changed) Switch(ini,true);
+#if SOFT
+                    if(upgraded) Focus(root,files,true);
+#endif
                     throw;
                 }
 #endif

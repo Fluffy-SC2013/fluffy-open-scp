@@ -201,7 +201,16 @@ pub fn run(win: &Window, lens: &mut gpu::Lens) -> Result<()> {
             } else {
                 upload(&pixels, pitch)
             }
-            if raw == [168; 3] && lens.draw(step == 0, 0.51)? {
+            if raw == [168; 3]
+                && lens.draw(
+                    if step == 0 {
+                        Keys::default().strength()
+                    } else {
+                        0.
+                    },
+                    0.51,
+                )?
+            {
                 if presented == 0 {
                     win.place(area, true)?;
                 }

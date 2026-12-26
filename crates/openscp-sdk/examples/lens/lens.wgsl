@@ -47,7 +47,9 @@ fn grade(c:vec3f, uv:vec2f)->vec3f {
         let blur=settings.x*smoothstep(.09,.42,dist);
         let radius=min(13.,size.y*.011)*blur;
         if radius>.3 {
-            rgb=mix(orig,aperture(uv,radius/size,orig),smoothstep(.3,1.1,radius));
+            // At 75% retain 12.5% of the sharp input. Full strength keeps
+            // the original aperture response for direct comparison.
+            rgb=mix(orig,aperture(uv,radius/size,orig),smoothstep(.3,1.1,radius)*(.5+.5*settings.x));
         } else {
             let d=1./size;
             let mean=.25*(sample_at(uv+d)+sample_at(uv-d)+sample_at(uv+vec2f(d.x,-d.y))+sample_at(uv+vec2f(-d.x,d.y)));

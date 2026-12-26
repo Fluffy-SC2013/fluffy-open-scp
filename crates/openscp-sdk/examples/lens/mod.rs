@@ -203,16 +203,32 @@ fn game(hwnd: HWND) -> bool {
 struct Keys {
     bypass: bool,
     flat: bool,
+    adjustment: i8,
     focus: i32,
     registered: bool,
 }
 impl Keys {
+    fn strength(&self) -> f32 {
+        if self.flat {
+            0.
+        } else {
+            (3 + self.adjustment) as f32 * 0.25
+        }
+    }
+    fn adjust(&mut self, delta: i8) {
+        self.bypass = false;
+        self.flat = false;
+        self.adjustment = (self.adjustment + delta).clamp(-2, 1);
+    }
     fn register(&mut self, active: bool) -> Result<()> {
         if active == self.registered {
             return Ok(());
         }
-        for (i, key) in [VK_F9, VK_F10, VK_UP, VK_DOWN].into_iter().enumerate() {
-            let id = [1, 2, 4, 5][i];
+        for (i, key) in [VK_F9, VK_F10, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT]
+            .into_iter()
+            .enumerate()
+        {
+            let id = [1, 2, 4, 5, 6, 7][i];
             if !active {
                 unsafe {
                     UnregisterHotKey(null_mut(), id);
@@ -224,7 +240,7 @@ impl Keys {
                 return Err(format!(
                     "{} Ctrl+{}",
                     tr("热键被占用", "Hotkey unavailable"),
-                    ["F9", "F10", "↑", "↓"][i]
+                    ["F9", "F10", "↑", "↓", "←", "→"][i]
                 )
                 .into());
             }
@@ -247,6 +263,8 @@ impl Keys {
                         3 => return false,
                         4 => self.focus = (self.focus - 1).max(-5),
                         5 => self.focus = (self.focus + 1).min(5),
+                        6 => self.adjust(-1),
+                        7 => self.adjust(1),
                         _ => (),
                     },
                     _ => {
@@ -272,8 +290,8 @@ fn session(check: bool) -> Result<()> {
     eprintln!(
         "{}",
         tr(
-            "等待前台窗口 SimCity。Ctrl+F9 原图开关，Ctrl+F10 移轴或清晰，Ctrl+↑↓ 移动焦带，Ctrl+F11 退出。",
-            "Waiting for SimCity in windowed mode. Ctrl+F9 bypass, Ctrl+F10 tilt or clear, Ctrl+Up/Down focus, Ctrl+F11 quit."
+            "等待前台窗口 SimCity。Ctrl+F9 原图开关，Ctrl+F10 移轴或清晰，Ctrl+←→ 虚化强度，Ctrl+↑↓ 移动焦带，Ctrl+F11 退出。",
+            "Waiting for SimCity in windowed mode. Ctrl+F9 bypass, Ctrl+F10 tilt or clear, Ctrl+Left/Right blur, Ctrl+Up/Down focus, Ctrl+F11 quit."
         )
     );
     let hwnd = loop {
@@ -293,6 +311,7 @@ fn session(check: bool) -> Result<()> {
     let mut last = None;
     let mut updated = Instant::now();
     let mut received = false;
+    let mut reported = None;
     while keys.pump() && pid(hwnd) == id && id != 0 {
         let active = unsafe {
             GetForegroundWindow() == hwnd && IsIconic(hwnd) == 0 && IsWindowVisible(hwnd) != 0
@@ -317,25 +336,34 @@ fn session(check: bool) -> Result<()> {
             updated = Instant::now();
         }
         if last != Some(area) {
-            win.place(area, false)?;
+            // A window move does not invalidate its client pixels.
+            shown &= last.is_some_and(|prev| prev.size == area.size);
+            win.place(area, shown)?;
             last = Some(area);
-            shown = false;
         }
         lens.resize(area.size)?;
         let got = source
             .as_mut()
             .unwrap()
             .read(area, |bytes, pitch| lens.upload(bytes, pitch))?;
-        if got && lens.draw(!keys.flat, 0.51 + keys.focus as f32 * 0.05)? {
+        if got && lens.draw(keys.strength(), 0.51 + keys.focus as f32 * 0.05)? {
             received = true;
             if !shown && unsafe { GetForegroundWindow() } == hwnd {
                 win.place(area, true)?;
                 shown = true;
+            }
+            let status = (area.size, keys.strength(), keys.focus);
+            if shown && reported != Some(status) {
+                reported = Some(status);
                 eprintln!(
-                    "{} {} × {}",
+                    "{} {} × {} · {} {:.0}% · {} {:+}",
                     tr("预览", "Preview"),
                     area.size[0],
-                    area.size[1]
+                    area.size[1],
+                    tr("虚化", "Blur"),
+                    keys.strength() * 100.,
+                    tr("焦带", "Focus"),
+                    keys.focus,
                 );
             }
             updated = Instant::now();
@@ -377,6 +405,21 @@ pub fn run() -> Result<()> {
     result
 }
 
+#[test]
+fn soft_default_and_adjustment_limits() {
+    let mut keys = Keys::default();
+    assert_eq!(keys.strength(), 0.75);
+    for _ in 0..8 {
+        keys.adjust(-1);
+    }
+    assert_eq!(keys.strength(), 0.25);
+    keys.flat = true;
+    assert_eq!(keys.strength(), 0.);
+    for _ in 0..8 {
+        keys.adjust(1);
+    }
+    assert_eq!(keys.strength(), 1.);
+}
 #[test]
 fn capture_bounds_on_secondary_display_and_resize() {
     let area = Area {
