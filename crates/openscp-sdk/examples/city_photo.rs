@@ -210,6 +210,10 @@ fn build(input: &[u8], data: &Path) -> Result<Vec<u8>> {
 }
 
 fn soften(input: &[u8]) -> Result<Vec<u8>> {
+    update_focus(input, false)
+}
+
+fn update_focus(input: &[u8], center: bool) -> Result<Vec<u8>> {
     let old = MemoryPackage::parse(input)?;
     ensure(
         old.entries().len() == 3,
@@ -221,14 +225,27 @@ fn soften(input: &[u8]) -> Result<Vec<u8>> {
         let data = old.read(old.entry(key).ok_or("missing photo resource")?, 65536)?;
         if key == id {
             let mut f = parse(&data)?;
-            ensure(focus(f.clone())? == f, "unexpected 0.1.1 focus settings")?;
-            let radius = f
+            let mut soft = focus(f.clone())?;
+            let radius = soft
                 .values
                 .iter_mut()
                 .find(|p| p.hash == 0x0c0063ec)
                 .ok_or("missing focus radius")?;
             radius.kind = Kind::Array(SOFT_RADIUS.into_iter().map(Value::Float).collect());
-            entries.push(encoded(id, f)?);
+            if center {
+                // cTiltShiftInfo::Update (967751–967762, 967936). Mode 0
+                // leaves both ramps disabled. The window lens owns focus.
+                ensure(f == soft, "unexpected 0.1.2 focus settings")?;
+                f.values
+                    .iter_mut()
+                    .find(|p| p.hash == MODE)
+                    .ok_or("missing mode")?
+                    .kind = Kind::Scalar(Value::Int32(0));
+                entries.push(encoded(id, f)?);
+            } else {
+                ensure(focus(f.clone())? == f, "unexpected 0.1.1 focus settings")?;
+                entries.push(encoded(id, soft)?);
+            }
         } else {
             entries.push(OverlayEntry::new(key, data));
         }
@@ -256,10 +273,11 @@ impl dist::ArtifactSource for Sources {
 }
 fn main() -> Result<()> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let (archive,camera,data,out)=match args.as_slice(){
-        [flag,archive,camera,out] if flag=="--soften" => (archive,camera,None,out),
-        [archive,camera,data,out] => (archive,camera,Some(Path::new(data)),out),
-        _=>return Err("city_photo CAMERA.scmod INSTALLED.package SimCityData OUTPUT_DIR | --soften PHOTO.scmod INSTALLED.package OUTPUT_DIR".into()),
+    let (archive,camera,data,out,from,to)=match args.as_slice(){
+        [flag,archive,camera,out] if flag=="--center" => (archive,camera,None,out,"0.1.2","0.1.3"),
+        [flag,archive,camera,out] if flag=="--soften" => (archive,camera,None,out,"0.1.1","0.1.2"),
+        [archive,camera,data,out] => (archive,camera,Some(Path::new(data)),out,"0.1.0","0.1.1"),
+        _=>return Err("city_photo CAMERA.scmod INSTALLED.package SimCityData OUTPUT_DIR | --soften/--center PHOTO.scmod INSTALLED.package OUTPUT_DIR".into()),
     };
     let (limits, ctx) = (Limits::default(), OperationContext::default());
     ensure(
@@ -269,7 +287,7 @@ fn main() -> Result<()> {
     let mut original = dist::verify(File::open(archive)?, &limits, &ctx)?;
     let mut manifest = original.manifest().clone();
     ensure(
-        manifest.version == if data.is_some() { "0.1.0" } else { "0.1.1" }
+        manifest.version == from
             && manifest
                 .files
                 .iter()
@@ -292,6 +310,7 @@ fn main() -> Result<()> {
             )?;
             payload = match data {
                 Some(dir) => build(&payload, dir)?,
+                None if to == "0.1.3" => update_focus(&payload, true)?,
                 None => soften(&payload)?,
             };
             f.sha256 = Sha256Digest::of(&payload);
@@ -301,7 +320,7 @@ fn main() -> Result<()> {
         }
         sources.0.insert(f.path.clone(), payload);
     }
-    manifest.version = if data.is_some() { "0.1.1" } else { "0.1.2" }.into();
+    manifest.version = to.into();
     manifest
         .name
         .insert("zh-CN".into(), "城市摄影 · 移轴与玻璃反射".into());

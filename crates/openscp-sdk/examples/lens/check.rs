@@ -223,8 +223,12 @@ pub fn run(win: &Window, lens: &mut gpu::Lens) -> Result<()> {
             .collect();
         let start = Instant::now();
         let mut presented = 0;
-        let valid = |v: [u8; 3]| {
-            v[1] > 140 && v[2].abs_diff(168) <= 2 && if step == 0 { v[0] < 105 } else { v[0] > 140 }
+        let valid = |v: [u8; 5]| {
+            v[1] > 140
+                && v[2].abs_diff(168) <= 2
+                && [v[0], v[3], v[4]]
+                    .iter()
+                    .all(|&c| if step == 0 { c < 105 } else { c > 140 })
         };
         lens.measured = None;
         while keys.pump() && start.elapsed() < Duration::from_secs(6) {
@@ -256,7 +260,7 @@ pub fn run(win: &Window, lens: &mut gpu::Lens) -> Result<()> {
                     } else {
                         0.
                     },
-                    0.51,
+                    0.50,
                 )?
             {
                 if presented == 0 {
@@ -286,6 +290,13 @@ pub fn run(win: &Window, lens: &mut gpu::Lens) -> Result<()> {
         if presented < 4 || through == Some(false) || !lens.measured.is_some_and(valid) {
             return Err("synthetic window round trip failed".into());
         }
+        let center = lens.measured.unwrap()[1];
+        for focus in [0.4, 0.6] {
+            if !lens.draw(1., focus)? || lens.measured.unwrap()[1].abs_diff(center) > 1 {
+                return Err("center changed at full blur and focus shift".into());
+            }
+        }
+        eprintln!("center stable at both focus limits");
     }
     win.hide();
     if obscured {

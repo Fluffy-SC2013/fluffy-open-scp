@@ -14,7 +14,7 @@ pub struct Lens<'a> {
     pipeline: RenderPipeline,
     params: Buffer,
     binding: Option<(Texture, BindGroup)>,
-    pub measured: Option<[u8; 3]>,
+    pub measured: Option<[u8; 5]>,
 }
 impl<'a> Lens<'a> {
     pub fn new(win: &'a super::Window, check: bool) -> Result<Self> {
@@ -275,7 +275,7 @@ impl<'a> Lens<'a> {
         }
     }
     fn finish(&mut self, frame: SurfaceTexture, mut enc: CommandEncoder) -> Result<bool> {
-        // Synthetic test only. Read three narrow strips from the swapchain.
+        // Synthetic test only. Sample background, center, toolbar and both sides.
         let read = self
             .config
             .usage
@@ -283,18 +283,24 @@ impl<'a> Lens<'a> {
             .then(|| {
                 let buffer = self.device.create_buffer(&BufferDescriptor {
                     label: None,
-                    size: 768,
+                    size: 1280,
                     usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
                     mapped_at_creation: false,
                 });
                 let h = self.config.height;
-                for (i, y) in [h / 6, h / 2, h - 5].into_iter().enumerate() {
+                let w = self.config.width;
+                for (i, (x, y)) in [
+                    (w / 2, h / 6),
+                    (w / 2, h / 2),
+                    (w / 2, h - 5),
+                    (w / 12, h / 2),
+                    (w - w / 12, h / 2),
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     let mut src = frame.texture.as_image_copy();
-                    src.origin = Origin3d {
-                        x: self.config.width / 2 - 10,
-                        y,
-                        z: 0,
-                    };
+                    src.origin = Origin3d { x: x - 10, y, z: 0 };
                     enc.copy_texture_to_buffer(
                         src,
                         TexelCopyBufferInfo {
@@ -319,7 +325,7 @@ impl<'a> Lens<'a> {
             buf.slice(..).map_async(MapMode::Read, |v| v.unwrap());
             self.device.poll(PollType::wait_indefinitely())?;
             let bytes = buf.slice(..).get_mapped_range();
-            self.measured = Some([0, 256, 512].map(|i| {
+            self.measured = Some([0, 256, 512, 768, 1024].map(|i| {
                 let it = bytes[i..i + 80].iter().skip(2).step_by(4);
                 it.clone().max().unwrap() - it.min().unwrap()
             }));
@@ -370,7 +376,20 @@ impl<'a> Lens<'a> {
                         let c: u16 = if bright { 0x4000 } else { 0x2800 };
                         pixels.extend_from_slice(bytemuck::bytes_of(&[c, c, c, 0x3c00]));
                     } else {
-                        let c = if bright { 192 } else { 24 };
+                        // Identical mid-grey inside a recess and on a flat wall.
+                        let c = if (49..=65).contains(&x) && (11..=25).contains(&y) {
+                            if (56..=58).contains(&x) && (17..=19).contains(&y) {
+                                96
+                            } else {
+                                156
+                            }
+                        } else if bright {
+                            192
+                        } else if (12..=30).contains(&x) {
+                            96
+                        } else {
+                            24
+                        };
                         pixels.extend_from_slice(&[c, c, c, 255]);
                     }
                 }
@@ -379,7 +398,7 @@ impl<'a> Lens<'a> {
             self.upload(&pixels, 128 * bpp);
             let result = self.device.create_buffer(&BufferDescriptor {
                 label: None,
-                size: 1024,
+                size: 3072,
                 usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -388,28 +407,33 @@ impl<'a> Lens<'a> {
                 &mut enc,
                 &output.create_view(&Default::default()),
                 0.75,
-                0.51,
+                0.50,
             );
             let mut src = output.as_image_copy();
-            src.origin.y = 32;
-            enc.copy_texture_to_buffer(
-                src,
-                TexelCopyBufferInfo {
-                    buffer: &result,
-                    layout: Default::default(),
-                },
-                Extent3d {
-                    width: 128,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-            );
+            for (y, offset) in [(32, 0), (62, 1024), (18, 2048)] {
+                src.origin.y = y;
+                enc.copy_texture_to_buffer(
+                    src,
+                    TexelCopyBufferInfo {
+                        buffer: &result,
+                        layout: TexelCopyBufferLayout {
+                            offset,
+                            ..Default::default()
+                        },
+                    },
+                    Extent3d {
+                        width: 128,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
             self.queue.submit([enc.finish()]);
             result.slice(..).map_async(MapMode::Read, |v| v.unwrap());
             self.device.poll(PollType::wait_indefinitely())?;
             let mapped = result.slice(..).get_mapped_range();
             let [lamp, roof, hud, halo, dark] = [40, 88, 1, 42, 58].map(|x| {
-                let i = (x * bpp) as usize;
+                let i = (x * bpp) as usize + if x == 1 { 1024 } else { 0 };
                 if hdr {
                     u16::from_le_bytes([mapped[i], mapped[i + 1]])
                 } else {
@@ -417,6 +441,18 @@ impl<'a> Lens<'a> {
                 }
             });
             eprintln!("{format:?} lamp={lamp} facade={roof} edge={hud} halo={halo} dark={dark}");
+            if !hdr {
+                let mid = mapped[21 * 4];
+                let recess = mapped[2048 + 57 * 4];
+                eprintln!("mid 96 -> {mid}, recess 96 -> {recess}");
+                if !(125..=155).contains(&mid)
+                    || !(240..255).contains(&lamp)
+                    || roof >= 242
+                    || recess + 8 >= mid
+                {
+                    return Err("SDR exposure or highlight rolloff".into());
+                }
+            }
             if lamp <= roof
                 || halo <= dark
                 || if hdr {

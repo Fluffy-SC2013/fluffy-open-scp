@@ -1,4 +1,5 @@
 // Pack with Launch48 (SOFT), the matching RetailSwitch, Bundle and LensBuild.
+// CENTER reuses an installed fixed 49 pair and swaps only the photo camera.
 // Activate is also exercised against an isolated install without starting Dawn.
 using System;
 using System.IO;
@@ -16,6 +17,18 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if CENTER
+        var dawn=Path.Combine(root,"Dawn-49-EA-Fix.exe");
+        if(!Restore) {
+            Launch48.Verify(dll,Bundle.Next.ToUpperInvariant());
+            Launch48.Verify(dawn,Bundle.Launcher.ToUpperInvariant());
+            Launch48.Verify(Path.Combine(root,"Traffic64-49.exe"),Bundle.Worker.ToUpperInvariant());
+            Launch48.Verify(ini,"65747EB62FA7F6FC34388988399DEAA90595E3986F394D8A3074C3AA36AF8CD6");
+            Launch48.Verify(Path.Combine(files,"city_lens.exe"),LensBuild.Sha256);
+        }
+        Launch48.Focus(root,files,Restore);
+        return dawn;
+#else
         // Match RetailSwitch before touching the camera. A same-version fix
         // has three known inputs: 48, the original 49 and the fixed 49.
         Launch48.Verify(dll,Bundle.Previous.ToUpperInvariant(),Bundle.Rollback.ToUpperInvariant(),
@@ -40,6 +53,7 @@ static class Launch49 {
             finally { if(selected) Launch48.Switch(ini,true); }
             throw;
         }
+#endif
     }
     [STAThread] static int Main() {
         try {
@@ -52,7 +66,11 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
+#if CENTER
+                    MessageBox.Show(Launch48.T("已恢复 0.1.2 摄影相机。车辆版本保持不变。","Restored photo camera 0.1.2. Traffic version unchanged."),"OpenSCP");
+#else
                     MessageBox.Show(Launch48.T("已恢复 48-EA 及摄影相机 0.1.1。","Restored 48-EA and photo camera 0.1.1."),"OpenSCP");
+#endif
                     return 0;
                 }
                 viewer=Process.Start(new ProcessStartInfo(Path.Combine(files,"city_lens.exe"),"--preview"){

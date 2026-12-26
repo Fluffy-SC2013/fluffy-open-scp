@@ -291,8 +291,8 @@ fn session(check: bool) -> Result<()> {
     eprintln!(
         "{}",
         tr(
-            "等待前台窗口 SimCity。Ctrl+F9 原图开关，Ctrl+F10 移轴或清晰，Ctrl+←→ 虚化强度，Ctrl+↑↓ 移动焦带，Ctrl+F11 退出。",
-            "Waiting for SimCity in windowed mode. Ctrl+F9 bypass, Ctrl+F10 tilt or clear, Ctrl+Left/Right blur, Ctrl+Up/Down focus, Ctrl+F11 quit."
+            "中心清晰 · 等待前台窗口 SimCity。Ctrl+F9 原图开关，Ctrl+F10 四周虚化或全清晰，Ctrl+←→ 虚化强度，Ctrl+↑↓ 调整焦区，Ctrl+F11 退出。",
+            "Center focus · Waiting for windowed SimCity. Ctrl+F9 bypass, Ctrl+F10 edge blur or clear, Ctrl+Left/Right blur, Ctrl+Up/Down focus, Ctrl+F11 quit."
         )
     );
     let hwnd = loop {
@@ -368,7 +368,7 @@ fn session(check: bool) -> Result<()> {
             .as_mut()
             .unwrap()
             .read(area, |bytes, pitch| lens.upload(bytes, pitch))?;
-        if got && lens.draw(keys.strength(), 0.51 + keys.focus as f32 * 0.05)? {
+        if got && lens.draw(keys.strength(), 0.5 + keys.focus as f32 * 0.02)? {
             received = true;
             if !shown && unsafe { GetForegroundWindow() } == hwnd {
                 win.place(area, true)?;

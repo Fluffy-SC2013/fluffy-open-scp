@@ -21,22 +21,39 @@ fn luma(c:vec3f)->f32 {return dot(c,vec3f(.2126,.7152,.0722));}
 fn radiance(c:vec3f)->f32 {return mix(luma(c),max(c.r,max(c.g,c.b)),.38);}
 // Local contrast identifies small bright points. Flat white roofs get
 // neither an exposure boost nor a halo. No semantic light mask is available.
-fn lights(uv:vec2f, size:vec2f, center:vec3f)->vec4f {
+struct Neighborhood {
+    glow: vec3f,
+    lamp: f32,
+    shade: f32,
+    fill: vec3f,
+}
+fn lights(uv:vec2f, size:vec2f, center:vec3f)->Neighborhood {
     let step=clamp(size.y/1080.,1.,2.)/size;
     var surround=0.;
+    var cavity=0.;
+    var indirect=vec3f(0.);
     var hot=vec3f(0.);
     let c=radiance(center);
-    for(var i=0;i<8;i++){
-        let dir=array<vec2f,8>(vec2f(1.,0.),vec2f(-1.,0.),vec2f(0.,1.),vec2f(0.,-1.),
-            vec2f(1.,1.),vec2f(-1.,1.),vec2f(1.,-1.),vec2f(-1.,-1.))[i];
-        let tap=sample_at(uv+dir*step*select(2.,4.,i>=4));
-        let t=radiance(tap);
-        surround+=t;
-        hot+=tap*smoothstep(.60,.94,t)*smoothstep(.12,.65,t-c)*select(1.,.36,i>=4);
+    // Opposite samples reject one-sided silhouettes. This estimates image
+    // contrast, not geometry occlusion. Reuse the light taps for color bleed.
+    for(var i=0;i<4;i++){
+        let axis=array<vec2f,4>(vec2f(2.,0.),vec2f(0.,2.),vec2f(5.,5.),vec2f(5.,-5.))[i]*step;
+        let a=sample_at(uv+axis);
+        let b=sample_at(uv-axis);
+        let pair=vec2f(radiance(a),radiance(b));
+        surround+=pair.x+pair.y;
+        let w=smoothstep(vec2f(.41),vec2f(.87),pair)*smoothstep(vec2f(.09),vec2f(.55),pair-c);
+        hot+=(a*w.x+b*w.y)*select(1.,.32,i>=2);
+        cavity+=smoothstep(.035,.24,min(luma(a),luma(b))-luma(center));
+        indirect+=min(a,vec3f(.85))+min(b,vec3f(.85));
     }
     let isolation=c-surround*.125;
-    let mask=smoothstep(.48,.90,c)*smoothstep(.10,.48,isolation);
-    return vec4f(hot*.045,mask);
+    let mask=smoothstep(.32,.73,c)*smoothstep(.075,.35,isolation);
+    let y=luma(center);
+    let shade=.25*cavity*smoothstep(.025,.15,y)*(1.-smoothstep(.45,.80,y));
+    let ambient=indirect*.125;
+    let fill=(ambient*.14+vec3f(.008,.014,.024))*smoothstep(.015,.13,y)*(1.-smoothstep(.18,.62,y));
+    return Neighborhood(hot*.08,mask,shade,fill);
 }
 fn aperture(uv:vec2f, delta:vec2f, center:vec3f)->vec3f {
     // Paired disk samples, brighter out-of-focus points keep some energy.
@@ -56,12 +73,22 @@ fn grade(c:vec3f, uv:vec2f)->vec3f {
     // Suppress the green cast of bright lawns. Keep shadow blues and warm sunlight.
     let lawn=smoothstep(.025,.21,c.g-max(c.b,c.r))*smoothstep(.15,.55,y);
     let chroma=(c-y)*(.86-.22*lawn);
-    let curve=y+.44*y*(1.-y)*(y-.28);
+    // Raise midtones in SDR too, with a soft shoulder and fixed black.
+    let curve=y+.66*y*(1.-y)*smoothstep(.005,.16,y);
     let cool=vec3f(-.014,.006,.034);
     let sun=vec3f(.037,.025,-.004);
     let tint=mix(cool,sun,smoothstep(.18,.78,y))*(1.-smoothstep(.81,1.,y));
     let d=(uv-.5)*vec2f(1.,.84);
-    return clamp((curve+chroma+tint+vec3f(.026,.002,-.008)*lawn)*(1.-.32*dot(d,d)),vec3f(0.),vec3f(1.));
+    return clamp((curve+chroma+tint*min(1.,y*10.)+vec3f(.026,.002,-.008)*lawn)*(1.-.12*dot(d,d)),vec3f(0.),vec3f(1.));
+}
+fn defocus(uv:vec2f)->f32 {
+    // Rounded rectangular field. Keep the central block sharp at all focus
+    // offsets, and gradually defocus both the horizontal and vertical edges.
+    let p=abs(uv-vec2f(.5,settings.y))/vec2f(.48,.46);
+    let q=p*p;
+    let r=sqrt(sqrt(dot(q,q)));
+    let core=max(abs(uv.x-.5)/.15,abs(uv.y-.5)/.17);
+    return settings.x*smoothstep(.39,1.,r)*smoothstep(1.,1.6,core);
 }
 @fragment fn fs(@builtin(position) pos:vec4f)->@location(0) vec4f {
     let size=vec2f(textureDimensions(image));
@@ -70,17 +97,16 @@ fn grade(c:vec3f, uv:vec2f)->vec3f {
     let orig=display_rgb(raw);
     // Feather the bottom toolbar, left tools and application controls. This
     // cannot isolate floating panels or labels already baked into the image.
-    let edge=min(min(uv.x,1.-uv.x),uv.y);
-    let controls=smoothstep(.047,.112,edge)*smoothstep(.085,.15,1.-uv.y);
+    let topRight=smoothstep(.845,.91,uv.x)*(1.-smoothstep(.085,.145,uv.y));
+    let tools=(1.-smoothstep(.04,.085,uv.x))*smoothstep(.57,.72,uv.y);
+    let controls=(1.-max(topRight,tools))*smoothstep(.064,.107,1.-uv.y);
     if controls<=0. {
         if settings.w<=0. && settings.z>0. {return vec4f(linear(raw),1.);}
         return vec4f(raw,1.);
     }
     var rgb=orig;
-    var glow=vec4f(0.);
     if controls>0. {
-        let dist=abs(uv.y-settings.y+.062*(uv.x-.5));
-        let blur=settings.x*smoothstep(.09,.42,dist);
+        let blur=defocus(uv);
         let radius=min(13.,size.y*.011)*blur;
         if radius>.3 {
             // At 75% retain 12.5% of the sharp input. Full strength keeps
@@ -91,14 +117,20 @@ fn grade(c:vec3f, uv:vec2f)->vec3f {
             let mean=.25*(sample_at(uv+d)+sample_at(uv-d)+sample_at(uv+vec2f(d.x,-d.y))+sample_at(uv+vec2f(-d.x,d.y)));
             rgb=orig+clamp((orig-mean)*.28,vec3f(-.035),vec3f(.035));
         }
-        glow=lights(uv,size,orig)*(1.-.65*blur);
+        let detail=1.-smoothstep(.02,.62,blur);
+        // No point-light or cavity samples outside the detail transition.
+        var local:Neighborhood;
+        if detail>0. {local=lights(uv,size,orig);}
+        let lamp=local.lamp*detail;
         let graded=grade(rgb,uv);
-        let lifted=graded+glow.w*graded*(1.-graded)*.85+glow.rgb*(1.-graded);
+        let lit=(graded+local.fill*detail)*(1.-.23*local.shade*detail);
+        let boost=min(lamp*lit*.86+local.glow*detail,vec3f(.90));
+        let lifted=clamp(lit+boost*(1.-lit),vec3f(0.),vec3f(1.));
         if settings.w>0. {
             let base=linear(lifted)*settings.z;
             let extra=max(linear(rgb)-1.,vec3f(0.))*settings.z;
             let headroom=settings.w-settings.z;
-            let light=linear(graded)*glow.w*headroom*.78;
+            let light=linear(graded)*lamp*headroom*.78;
             let hdr=min(base+extra+light,vec3f(settings.w));
             return vec4f(mix(raw,hdr,controls),1.);
         }
