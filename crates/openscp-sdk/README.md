@@ -580,6 +580,22 @@ SDR 并按需执行 FXAA。切换镜头自动重新对焦，未做跨帧平滑�
 输出为 RGBA8 sRGB，镜头处理在 `Sunlight::encode` 内完成，界面应在此后合成。
 分辨率改变时重建目标和光照通道。离屏计时列不含镜头处理，不能由此推算完整帧耗时。
 
+### 47-EA 实际游戏的 Vulkan 过渡路径
+
+47-EA 的首次实机对照保留 EA 原有场景、界面、8K 地形和寻路配对。
+游戏继续提交 D3D9 命令，由 47 的 `d3d9.dll` 通过已有的
+`OpenSCP-d3d9-backend.dll` 接口交给 x86 DXVK。不要用 DXVK 覆盖 47 的入口。
+本机通过 [已有切换脚本](../../scripts/retail_dxvk_hud.py) 显式启用，持续生效至关闭。
+退出游戏后运行安装目录中的 `DXVK-HUD-off.lnk` 可恢复系统后端。
+
+用户冷启动后检查本次的 `OpenSCP-map-runtime.status.json` 是否同时报告
+`state=active` 和 `d3d9Backend=OpenSCP-d3d9-backend.dll`，再核对 DXVK 面板、
+同城同镜头下的模型、路网、日夜材质和交通。保留相同的显示器组合和刷新率。
+独立设备的呈现测试无法证明真实游戏帧率。DXVK 不会自动加载 SDK 的移轴或 DLSS。
+
+后续原生渲染只以 Vulkan 为目标。实机接入需保留游戏实时场景、材质、深度和界面合成，
+以游戏内结果验收。下面的存档查看器存在道路与模型还原缺口，只用于离线开发。
+
 ### Windows x64 原生 Vulkan 查看 8K 存档
 
 用 `cargo build --locked -p openscp-sdk --features native-render --example city_present` 构建。
