@@ -17,8 +17,17 @@ pub fn load_words(version: u32) -> usize {
     match version {
         42 => 2 + 96 * 2,
         43 => 2 + 192 * 2,
-        44..=46 => 2 + (240 + 4 * 1024) * 2,
+        44..=47 => 2 + (240 + 4 * 1024) * 2,
         _ => 0,
+    }
+}
+// Four effective clock buckets, 32 u64 counters each. The EA46 turn
+// ledger remains adjacent to the load mailbox.
+pub fn profile_words(version: u32) -> usize {
+    if version >= 47 {
+        4 * 32 * 2
+    } else {
+        0
     }
 }
 fn load_frame(memory: &[AtomicU32], version: u32) -> Option<[u64; 288]> {
@@ -151,6 +160,7 @@ struct Ledger {
     calls: u64,
     valid: bool,
     turn: [u64; 12],
+    speed: [[u64; 32]; 4],
 }
 impl Ledger {
     fn read(memory: &[AtomicU32], before: u32) -> Self {
@@ -164,6 +174,7 @@ impl Ledger {
             opaque: pair(10),
             calls: pair(12),
             turn: [0; 12],
+            speed: [[0; 32]; 4],
             valid: memory[14].load(Relaxed) == 1,
         };
         std::sync::atomic::fence(Acquire);
@@ -249,20 +260,11 @@ impl Frame {
             if i == 4 && self.version >= 41 {
                 let l = self.ledger;
                 if self.version >= 46 {
-                    let [
-                        calls,
-                        elapsed,
-                        capture,
-                        wait,
-                        commit,
-                        timeouts,
-                        updates,
-                        sim,
-                        over,
-                        peak,
-                        ticks,
-                        wall,
-                    ] = l.turn;
+                    let [calls, elapsed, capture, wait, commit, timeouts, updates, sim, over, peak, ticks, wall] =
+                        l.turn;
+                    if self.version >= 47 {
+                        write!(out, r#","speed47":{:?}"#, l.speed)?;
+                    }
                     write!(
                         out,
                         r#","sim_updates":{updates},"sim_update_ticks":{sim},"sim_over_budget":{over},"sim_peak_ticks":{peak},"sim_steps":{ticks},"sim_wall_ticks":{wall}"#
@@ -444,8 +446,20 @@ impl<'a> Audit<'a> {
                     u64::from(self.memory[at].load(Relaxed))
                         | (u64::from(self.memory[at + 1].load(Relaxed)) << 32)
                 });
+                let mut speed = [[0; 32]; 4];
+                if snap.version >= 47 {
+                    let base = end - 24 - profile_words(snap.version);
+                    for (i, word) in speed.iter_mut().flatten().enumerate() {
+                        let at = base + 2 * i;
+                        *word = u64::from(self.memory[at].load(Relaxed))
+                            | (u64::from(self.memory[at + 1].load(Relaxed)) << 32);
+                    }
+                }
                 snap.ledger = Ledger::read(self.memory, before);
                 snap.ledger.turn = turn;
+                if snap.ledger.valid {
+                    snap.ledger.speed = speed;
+                }
             } else {
                 snap.ledger = Ledger::read(self.memory, before);
             }

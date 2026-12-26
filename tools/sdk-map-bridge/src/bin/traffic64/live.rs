@@ -1,6 +1,6 @@
 //! Anonymous, inherited EA37 work slots. Only value data crosses the process boundary.
 use super::{
-    audit::{self, Audit, COUNT, Task},
+    audit::{self, Audit, Task, COUNT},
     batch,
     lanes::Traffic,
     route,
@@ -197,7 +197,9 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], done: HANDLE, version: u32)
     let (pages, data) = data.split_at(32 * 72);
     let (pools, traffic) = data.split_at(128 * 64);
     header[0].store(
-        if version == 46 {
+        if version == 47 {
+            0x47365452
+        } else if version == 46 {
             0x46365452
         } else if version == 45 {
             0x45365452
@@ -244,7 +246,7 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], done: HANDLE, version: u32)
             }
             return Ok(());
         }
-        if version == 46 && owner.dispatch(arena, batches, audit.as_mut()) {
+        if version >= 46 && owner.dispatch(arena, batches, audit.as_mut()) {
             // SAFETY: the paired owner inherited this event exclusively for
             // whole turns. Release of the slot is the result, not the wake.
             unsafe { windows_sys::Win32::System::Threading::SetEvent(done) };
@@ -275,7 +277,8 @@ pub fn run(version: u32) -> io::Result<()> {
         + if version >= 39 { batch::WORDS } else { 0 }
         + if version >= 40 { COUNT * 3 } else { 0 }
         + audit::load_words(version)
-        + if version == 46 {
+        + audit::profile_words(version)
+        + if version >= 46 {
             super::owner::WORDS
         } else {
             0
@@ -284,7 +287,7 @@ pub fn run(version: u32) -> io::Result<()> {
         .skip(2)
         .map(|v| v.parse::<u32>().unwrap_or(0))
         .collect();
-    if args.len() != 3 + usize::from(version == 46) || args.contains(&0) {
+    if args.len() != 3 + usize::from(version >= 46) || args.contains(&0) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     // SAFETY: Map exactly the expected protocol size. No local addresses,

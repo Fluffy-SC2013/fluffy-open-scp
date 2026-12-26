@@ -8,6 +8,13 @@ using Next=Byte*(__thiscall*)(Byte*,unsigned*);
 using Capacity=void(__thiscall*)(Byte*,Byte*);
 using Propagate=void(__thiscall*)(Byte*,int);
 static Update regularStock,allStock;
+// 83E654 is shared by both transports. Only the vehicle implementation
+// of Next uses the 0x1F8 directory with 0x108-byte pools. In particular
+// pedestrian Next (73D7E0) indexes +268 with a 0xAC stride.
+static unsigned vehicleNext=0x721f40;
+static bool vehicleDirectory(Byte* traffic){
+    return word(reinterpret_cast<Byte*>(word(traffic))+0xb8)==vehicleNext;
+}
 static bool matches(const Byte* base){
     auto digest=[&](unsigned start,unsigned end){
         unsigned hash=2166136261u;
@@ -66,6 +73,14 @@ static bool run(Byte* traffic,Byte* pool,unsigned index){
 }
 static void __fastcall regular(Byte* traffic,void*){
     if(!inSdkCity())return regularStock(traffic);
+#ifdef OPENSCP_TRAFFIC64
+    const auto vt=word(traffic);
+    traffic37::settlement::PoolPass pass(vt==0xd26db4?traffic37::settlement::Walking:
+        vt==0xd26b84?traffic37::settlement::Driving:traffic37::settlement::OtherTransport);
+#endif
+    // Next advances the cursor. Fall through to the original BEFORE calling
+    // it, even if unrelated bytes happen to form a plausible directory.
+    if(!vehicleDirectory(traffic))return regularStock(traffic);
     routes18::PoolScope scope;
     auto cursor=reinterpret_cast<unsigned*>(traffic+0x130);
     const unsigned initial=*cursor;

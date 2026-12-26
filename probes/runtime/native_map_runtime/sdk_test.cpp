@@ -728,6 +728,14 @@ int wmain(int argc,wchar_t** argv){
                 data[at]^=1;assert(!city12::shadowLayout(data));data[at]^=1;
             }
             assert(sim17::ruleClockCompatible && city12::road_edit::transport);
+#ifdef OPENSCP_TRAFFIC64
+            assert(sim16::split47 && sim16::dispatchMatches47(data));
+            data[0x1e9c56]^=1;
+            assert(!sim16::dispatchMatches47(data));
+            data[0x1e9c56]^=1;
+            assert(word(data+0x926e6c)==0x73d7e0 && word(data+0x926c3c)==pools32::vehicleNext);
+            puts("PASS EA47 offline dispatcher and distinct pedestrian/vehicle pool layouts");
+#endif
             assert(destinations35::matches(data));
             for(unsigned at:{0x3275b2u,0x32924du,0x333980u,0x1e4a87u,0x920a78u}){
                 data[at]^=1;

@@ -264,6 +264,14 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
             throw std::runtime_error("EA pre-transport frame mismatch");
         expect(image+0x1e9c46,{0xd9,0x44,0x24,0x10});
         method(0x1e56d9,0x1e1d30,sim16::spend);
+#ifdef OPENSCP_TRAFFIC64
+        // Match the complete unpatched dispatcher before binding its usual entry.
+        sim16::split47=sim16::dispatchMatches47(image);
+        if(sim16::split47){
+            method(0x1e9c17,0x1e6450,sim16::barrier47);
+            method(0x1e9c6d,0x1e76a0,sim16::deltas47);
+        }
+#endif
         bindEntry(0x1e9b90,{0x56,0x8b,0xf1,0x80,0xbe,6,4,0,0,0},sim16::gameUpdate,sim16::beginFrame);
         if(!trafficMode::bypass && vehicles30::enabled()){
             // DoChangeLanePrePass and its existing check, movement and collision routines.
@@ -279,7 +287,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
             bindEntry(0x320a60,{0x53,0x55,0x56,0x57,0x8b,0x7c,0x24,0x14},vehicles30::nextStock,vehicles30::nextLane);
             bindEntry(0x334b80,{0x83,0xec,0x68,0x56,0x8b,0xd1},vehicles30::original,vehicles30::prepass);
         }
-        // Keep both transaction barriers and trade processing native.
+        // Keep all three transaction barriers and trade processing native.
         // Their call targets are verified above, but never redirected.
         bindEntry(0x1e54d0,{0x51,0xf3,0x0f,0x10,0x64,0x24,8},sim16::original,sim16::update);
         if(jobs::matches(image)){

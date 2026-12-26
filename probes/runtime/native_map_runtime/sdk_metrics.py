@@ -159,11 +159,11 @@ def collect(args):
 def audit41(path):
     """Only accept one complete production segment. Use the paired viewer for rotations."""
     rows = [json.loads(line) for line in path.read_bytes().splitlines()]
-    if not rows or rows[0]["ea"] not in (41, 42, 43, 44, 45, 46) or any(
+    if not rows or rows[0]["ea"] not in (41, 42, 43, 44, 45, 46, 47) or any(
                        s["ea"] != rows[0]["ea"] or s["replay"] or s["seq"] != i or
                        s["session"] != rows[0]["session"] or s["play"] != rows[0]["play"]
                        for i, s in enumerate(rows)):
-        raise ValueError("Expected a complete single-worker Audit41, Audit42, Audit43, Audit44, Audit45 or Audit46 log")
+        raise ValueError("Expected a complete single-worker Audit41, Audit42, Audit43, Audit44, Audit45, Audit46 or Audit47 log")
     last = rows[-1]
     tasks = last["tasks"]
     route = tasks["route"]
@@ -289,7 +289,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--save", type=Path, action="append", required=True)
     parser.add_argument("--package", type=Path, help="Trusted local SimCity_Game.package fixture")
-    parser.add_argument("--audit", type=Path, help="One complete non-rotated Audit41, Audit42, Audit43, Audit44, Audit45 or Audit46 segment")
+    parser.add_argument("--audit", type=Path, help="One complete non-rotated Audit41, Audit42, Audit43, Audit44, Audit45, Audit46 or Audit47 segment")
     args = parser.parse_args()
     inventory()
     data = collect(args)

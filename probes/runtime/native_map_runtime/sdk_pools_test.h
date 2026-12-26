@@ -43,6 +43,8 @@ static void check(){
     unsigned vt[48]={},pt[4]={0,0,unsigned(&propagate),unsigned(&visit)};
     vt[0xb8/4]=unsigned(&next);vt[0xa4/4]=unsigned(&capacity);
     put(traffic,unsigned(vt));
+    auto stockNext=pools32::vehicleNext;
+    pools32::vehicleNext=unsigned(&next);
     Byte* pages[]={blocks[0],blocks[1]};
     put(traffic+0x1f8,unsigned(pages[0]+2*0x108));put(traffic+0x1fc,unsigned(pages[0]));
     put(traffic+0x200,unsigned(pages[0]+4*0x108));put(traffic+0x204,unsigned(pages));
@@ -70,6 +72,15 @@ static void check(){
     auto run=[&](){pools32::regular(traffic,nullptr);assert(!routes18::activePools);};
     auto cursor=reinterpret_cast<unsigned*>(traffic+0x130);
     InterlockedExchangePointer(&sdkTerrain,state);
+    reset();count=5;*cursor=4;
+    loadtest::mock(pools32::regularStock,fallback);
+    // Valid-looking vehicle directory but pedestrian Next. Never call its
+    // +B8 slot, touch flags, or consume a second turn before delegation.
+    vt[0xb8/4]=0x73d7e0;run();
+    assert(*cursor==4 && used==1 && events[0]==99 && !visits);
+    vt[0xb8/4]=0;run();assert(*cursor==4 && used==2 && events[1]==99);
+    vt[0xb8/4]=unsigned(&next);
+    puts("PASS EA47 pedestrian and foreign pools delegated before Next");
     reset();count=5;*cursor=4;pools[0][0x88]=1;
     run();
     assert(!pools[0][0x88] && *cursor==2 && visits==4 && used==4 &&
@@ -114,6 +125,7 @@ static void check(){
     loadtest::mock(pools32::regularStock,fallback);
     put(traffic+0x204,0u);pools32::all(traffic,nullptr);
     InterlockedExchangePointer(&sdkTerrain,nullptr);
+    pools32::vehicleNext=stockNext;
     run();assert(used==12 && events[10]==99 && events[11]==99);
     puts("PASS SDK32 pool rotation, forced skip, wrap, five shared-graph queues, edit cancellation and fallback");
 }

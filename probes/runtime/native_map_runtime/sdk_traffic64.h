@@ -43,6 +43,7 @@ struct Shared {
     Gaps lanes[32];
     Batch39 batches[16];
     U arena[4+20*ownerRoads+2*ownerHeads];
+    unsigned long long speed[4][32];
     unsigned long long turn[12];
     load42::Mailbox load;
     // EA40 transport envelope. Previous ownership is transferred with the
@@ -53,7 +54,7 @@ static_assert(offsetof(Shared,stamps)==offsetof(Shared,load)+sizeof(load42::Mail
 static_assert(offsetof(Shared,batches)==(16+4*1032+32*72+128*64+32*160)*4);
 static_assert(offsetof(Shared,ledger)==24 && sizeof(Shared::Ledger)==40);
 #include "sdk_route_settlement.h"
-static constexpr LONG readyCode=0x46365452;
+static constexpr LONG readyCode=0x47365452;
 struct Handle {
     HANDLE value=nullptr;
     Handle()=default;
@@ -133,7 +134,7 @@ struct Session {
         if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size))return false;
         HANDLE handles[]={mapping.value,parent.value,wake.value,done.value};
         wchar_t line[180]={};
-        swprintf_s(line,L"Traffic64-46.exe --ea46 %u %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]),U(handles[3]));
+        swprintf_s(line,L"Traffic64-47.exe --ea47 %u %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]),U(handles[3]));
         PROCESS_INFORMATION pi={};
         bool ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             handles,sizeof(handles),nullptr,nullptr) && CreateProcessW(path,line,nullptr,nullptr,TRUE,
@@ -238,7 +239,7 @@ static void begin(HMODULE module){
     if(!n || n>=_countof(req->path))return;
     auto slash=wcsrchr(req->path,L'\\');
     if(!slash || slash-req->path>970)return;
-    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-46.exe");
+    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-47.exe");
     AcquireSRWLockShared(&lock);req->version=generation;ReleaseSRWLockShared(&lock);
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(boot),&req->module))return;
     auto raw=req.release();

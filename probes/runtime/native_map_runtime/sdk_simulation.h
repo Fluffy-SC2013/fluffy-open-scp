@@ -62,6 +62,48 @@ static sim17::lane::Input clockInput(Byte* g,float delta){
 }
 // EA 5E9B90 enters before transport and pending transactions. The matching
 // 5E54D0 call checks every input again, including rate and accumulated time.
+#ifdef OPENSCP_TRAFFIC64
+namespace timing=traffic37::settlement;
+#define SDK47_PHASE(field) timing::Phase measure47(timing::field)
+static GameFn barrier47,deltas47;
+static bool split47;
+static bool dispatchMatches47(const Byte* base){
+    unsigned digest=2166136261u;
+    for(unsigned i=0x1e9b90;i<0x1e9c8e;i++)digest=(digest^base[i])*16777619u;
+    return digest==0x382daf6d && word(base+0x926dd4)==0x83e5a0 &&
+           word(base+0x926ba4)==0x83e5a0 && word(base+0x926e6c)==0x73d7e0;
+}
+static void runSimulation47(Byte*,float);
+// EA 5E9C15..5E9C88 inside the existing frame adapter. The optional
+// bootstrap pass (+17A4), nested dispatch and unknown builds stay native.
+// Capture the count once but re-read the table after every callback.
+static void runFrame47(Byte* g,float elapsed){
+    {SDK47_PHASE(Before);barrier47(g);}
+    g[0x188c]=1;
+    const int count=int(word(g+0x268)-word(g+0x264))>>2;
+    for(int i=0;i<count;i++){
+        auto handler=reinterpret_cast<Byte**>(word(g+0x264))[i];
+        auto vt=word(handler);
+        auto fn=reinterpret_cast<Timed>(word(reinterpret_cast<Byte*>(vt)+0x20));
+        unsigned kind=timing::OtherTransport;
+        if(vt==0xd26db4)kind=timing::Walking;
+        if(vt==0xd26b84)kind=timing::Driving;
+        if(auto frame=timing::activeUpdate){
+            frame->row[timing::PedHandlers]+=kind==timing::Walking;
+            frame->row[timing::VehicleHandlers]+=kind==timing::Driving;
+        }
+        timing::Phase handlerTime(kind);
+        fn(handler,elapsed);
+    }
+    g[0x188c]=0;
+    {SDK47_PHASE(Barrier);barrier47(g);}
+    {SDK47_PHASE(Deltas);deltas47(g);}
+    runSimulation47(g,elapsed);
+    {SDK47_PHASE(After);barrier47(g);}
+}
+#else
+#define SDK47_PHASE(field) ((void)0)
+#endif
 static void __fastcall beginFrame(Byte* g,void*,float elapsed,float real){
     unsigned saved=ticket;
     ticket=0;
@@ -70,11 +112,16 @@ static void __fastcall beginFrame(Byte* g,void*,float elapsed,float real){
 #endif
     if(inSdkCity() && !g[0x406] && word(g+0x10) && elapsed>0 && !(_mm_getcsr()&0x6000)){
 #ifdef OPENSCP_TRAFFIC64
-        if(ReadAcquire(&traffic37::enabled))update.begin(word(g+0x17a0));
+        if(ReadAcquire(&traffic37::enabled))update.begin(word(g+0x17a0),elapsed,real);
 #endif
         ticket=sim17::lane::offer(clockInput(g,elapsed));
     }
     struct Restore {unsigned previous;~Restore(){ticket=previous;}} restore{saved};
+#ifdef OPENSCP_TRAFFIC64
+    if(split47 && timing::activeUpdate && !update.outer && !g[0x17a4])
+        return runFrame47(g,elapsed);
+    SDK47_PHASE(Native);
+#endif
     gameUpdate(g,elapsed,real);
 }
 static void finishTick(Byte* g,bool last,const Program* frame,const sim17::Solve* solved){
@@ -115,17 +162,20 @@ static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr,const Prog
     if(!n){
         // EA 005E1D30 can reach EAWebKit even without a complete tick.
         // Never queue this call or its period notification to the worker.
-        unsigned used=spend(g);
+        unsigned used;
+        {SDK47_PHASE(Drain);used=spend(g);}
         put(g+0x1890,word(g+0x1890)+used);
-        periods(g,frame->period);
+        {SDK47_PHASE(Periods);periods(g,frame->period);}
         return true;
     }
     for(unsigned i=0;i<n;++i){
         unsigned targetTick=frame?frame->ticks[i]:plan.tick[i];
-        unsigned done=drain(g);
+        unsigned done;
+        {SDK47_PHASE(Drain);done=drain(g);}
         put(g+0x1890,word(g+0x1890)+done);
         bool last=i+1==n;
         if(last){
+            SDK47_PHASE(TotalsWork);
             if(solved){
                 if(solved->generation!=unsigned(sim17::generation) ||
                    targetTick!=word(g+0x17a0)+1 || !solved->commit(g))totals(g);
@@ -142,11 +192,11 @@ static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr,const Prog
                 if(!ok)totals(g);
             }
         }
-        finishTick(g,last,frame,solved);
+        {SDK47_PHASE(Rules);finishTick(g,last,frame,solved);}
     }
     float remainder=frame && number(g+0x179c)==pending?frame->period:number(g+0x179c)-float(n);
     put(g+0x179c,remainder);
-    periods(g,remainder);
+    {SDK47_PHASE(Periods);periods(g,remainder);}
     return true;
 }
 static thread_local bool executing;
@@ -159,12 +209,16 @@ static void advance(Byte* g,float dt){
     float pending=prepared?program.pending:rate*dt+input.carry;
     if(!(dt>0 && rate>0 && pending>=0 && pending<65.f) || (_mm_getcsr()&0x6000)){
         sim17::reset();
+        SDK47_PHASE(Native);
         return original(g,dt);
     }
     auto result=pending>=1.f?sim17::take(word(g+0x17a0)):nullptr;
-    if((!prepared && !result) || !dispatch(g,dt,result.get(),prepared?&program:nullptr))
+    if((!prepared && !result) || !dispatch(g,dt,result.get(),prepared?&program:nullptr)){
+        SDK47_PHASE(Native);
         original(g,dt);
+    }
     if(version!=unsigned(sim17::generation))return;
+    SDK47_PHASE(Prepare);
     float upcoming=number(g+0x1798)*dt+number(g+0x179c);
     if(upcoming>=0.f && upcoming<65.f){
         // Spread input capture over fractional frames. Accelerated time
@@ -175,11 +229,18 @@ static void advance(Byte* g,float dt){
         sim17::submit(g,predicted,upcoming<1.f?8192u:1048576u);
     }
 }
-static void __fastcall update(Byte* g,void*,float dt){
-    if(executing || !inSdkCity() || _ReturnAddress()!=image+0x1e9c81)
+static void runSimulation47(Byte* g,float dt){
+    if(executing || !inSdkCity()){
+        SDK47_PHASE(Native);
         return original(g,dt);
+    }
     executing=true;
     struct Reset {~Reset(){executing=false;}} reset;
     advance(g,dt);
 }
+static void __fastcall update(Byte* g,void*,float dt){
+    if(_ReturnAddress()!=image+0x1e9c81)return original(g,dt);
+    runSimulation47(g,dt);
+}
+#undef SDK47_PHASE
 }

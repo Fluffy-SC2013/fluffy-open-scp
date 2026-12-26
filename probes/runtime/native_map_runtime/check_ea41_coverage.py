@@ -1,4 +1,4 @@
-"""Exercise the shipped viewer with an isolated EA41, EA42, EA43, EA44, EA45 or EA46 replay."""
+"""Exercise the shipped viewer with an isolated EA41, EA42, EA43, EA44, EA45 EA46 or EA47 replay."""
 import json
 import os
 from pathlib import Path
@@ -27,7 +27,7 @@ def check(expected, *flags, status=0):
                             capture_output=True, encoding="utf8")
     output = result.stdout.replace(",", ".")
     assert result.returncode == status and expected in output, output
-    if "unknown" in expected:
+    if expected.endswith("unknown"):
         assert "Session adoption" not in output, output
 
 
@@ -42,6 +42,15 @@ check("Coverage unknown", "--en", status=2)
 check("本次寻路接管率", "--zh", "--replay")
 args = ("--en", "--replay")
 check(f"Session adoption = {100*accepted/(accepted+local):.4f}%", *args)
+if row["ea"] >= 47:
+    for label in ["Gear 1", "Gear 2", "Gear 3", "Other or unknown  1 updates", "Native pedestrian pool calls 1"]:
+        check(label, *args)
+    check("行人原生池调度 1 次", "--zh", "--replay")
+    route["speed47"][1][6] += 1
+    save(1)
+    check("Inconsistent speed totals", *args)
+    route["speed47"][1][6] -= 1
+    save(1)
 if row["ea"] >= 42:
     a = row["load42"]
     assert len(a) == 96 and a[6] >= a[5] >= a[3] >= a[1] > 0

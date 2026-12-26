@@ -133,9 +133,22 @@ static int run(const wchar_t* file,bool study=false){
     }
     puts("PASS EA37 split lane, cached gap, FTZ parity, DAZ rejection and stale vehicle rejection");
     // Completed simulation steps are observed at the next active entry.
-    {settlement::Update update;update.begin(72);}
-    {settlement::Update update;update.begin(75);}
-    assert(s->memory->turn[6]==2 && s->memory->turn[10]==3);
+    assert(settlement::speedIndex(0.f,0.f)==3 && settlement::speedIndex(1.f,0.f)==3);
+    for(unsigned i=0;i<4;i++){
+        const float elapsed[]={0.25f,1.f,2.f,0.5f};
+        settlement::Update update;update.begin(72+i,elapsed[i],1.f);
+        settlement::Phase walk(settlement::Walking);
+        settlement::PoolPass pass(settlement::Walking);
+        {settlement::Phase driver(settlement::Driving);}
+    }
+    assert(s->memory->turn[6]==4 && s->memory->turn[10]==3);
+    for(unsigned i=0;i<4;i++){
+        const auto bucket=s->memory->speed[i];
+        assert(bucket[0]==1 && bucket[4]==unsigned(i!=3) && bucket[20]==1);
+        unsigned long long elapsed=0;
+        for(unsigned k=6;k<=19;k++)elapsed+=bucket[k];
+        assert(elapsed==bucket[1]);
+    }
     routes18::owner46::legacyReplay=true;
     verify18::check();
     if(study)studyRoutes41(*s);else check39(*s);

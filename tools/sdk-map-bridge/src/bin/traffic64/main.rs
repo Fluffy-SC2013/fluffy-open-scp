@@ -33,6 +33,9 @@ fn main() -> std::io::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--ea40") {
         return live::run(40);
     }
+    if std::env::args().nth(1).as_deref() == Some("--ea47") {
+        return live::run(47);
+    }
     if std::env::args().nth(1).as_deref() == Some("--ea46") {
         return live::run(46);
     }

@@ -1,4 +1,4 @@
-// Standalone, read-only audit viewer for EA46. No game or process access.
+// Standalone, read-only audit viewer for EA47. No game or process access.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -34,19 +34,54 @@ internal static class TrafficAudit {
     static Snapshot Tail(string path) {
         using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
             long len=f.Length;
-            f.Position=Math.Max(0,len-16384);
+            f.Position=Math.Max(0,len-32768);
             var b=new BinaryReader(f).ReadBytes((int)(len-f.Position));
             string text=Encoding.UTF8.GetString(b);
             int end=text.LastIndexOf('\n');
             if(end<=0 || end!=text.Length-1)return null;
             int start=text.LastIndexOf('\n',end-1)+1;
             var s=parser.Deserialize<Snapshot>(text.Substring(start,end-start));
-            if(s==null || s.v!=1 || s.ea!=46 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
+            if(s==null || s.v!=1 || s.ea!=47 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
                 throw new InvalidDataException(path);
             return s;
         }
     }
     static long N(Dictionary<string,object> t,string key) { if(t[key]==null)throw new InvalidDataException(key);return Convert.ToInt64(t[key]); }
+    static void ReportSpeed(Snapshot s) {
+        var task=s.tasks["route"];
+        Console.WriteLine(L("模拟分段  会话 ","Simulation phases  Session ")+s.session);
+        if(!(bool)task["ledger_valid"] || !task.ContainsKey("speed47")) {
+            Console.WriteLine(L("本段模拟账本不完整。","Incomplete simulation ledger."));
+            return;
+        }
+        var buckets=parser.ConvertToType<long[][]>(task["speed47"]);
+        string[] fields={"sim_updates","sim_update_ticks","sim_over_budget","sim_peak_ticks","sim_steps","sim_wall_ticks"};
+        if(buckets==null || buckets.Length!=4 || buckets.Any(b=>b==null || b.Length!=32 ||
+           b.Any(x=>x<0) || b.Skip(6).Take(14).Sum()!=b[1] || b[2]>b[0] || b[3]>b[1]) ||
+           Enumerable.Range(0,6).Any(i=>(i==3?buckets.Max(b=>b[i]):buckets.Sum(b=>b[i]))!=N(task,fields[i]))) {
+            Console.WriteLine(L("倍速分项与总账不符。","Inconsistent speed totals."));
+            return;
+        }
+        var phases=zh?new[]{"交通前交易","行人","车辆","其他交通","交通后交易","服务器增量","待处理任务","资源汇总","规则及结算","周期通知","原生整段","下轮准备","末次交易","其他"}:
+            new[]{"Pre-transport transactions","Pedestrians","Vehicles","Other transport","Post-transport transactions","Server deltas","Pending work","Resource totals","Rules and tick","Periods","Native block","Next input","Final transactions","Other"};
+        for(int i=0;i<4;i++) {
+            var b=buckets[i];
+            if(b[0]==0)continue;
+            string label=i<3?L("第"+(i+1)+"档","Gear "+(i+1)):L("其他或未知","Other or unknown");
+            double ms=1000.0/s.hz/b[0];
+            string rate=b[5]==0?L("未结算","n/a"):((double)b[4]*s.hz/b[5]).ToString("F3");
+            Console.WriteLine(L("{0}  {1} 次更新  平均 {2:F3} ms  峰值 {3:F3} ms  超预算 {4:P1}  {5} tick / {6:F3} 秒  {7} tick/s",
+                "{0}  {1} updates  mean {2:F3} ms  peak {3:F3} ms  over budget {4:P1}  {5} ticks / {6:F3} s  {7} tick/s"),
+                label,b[0],ms*b[1],1000.0*b[3]/s.hz,(double)b[2]/b[0],b[4],(double)b[5]/s.hz,rate);
+            foreach(int j in Enumerable.Range(0,14).OrderByDescending(k=>b[k+6]))
+                if(b[j+6]>0)Console.WriteLine("  {0}  {1:F3} ms  {2:P1}",phases[j],ms*b[j+6],(double)b[j+6]/b[1]);
+            Console.WriteLine(L("  行人原生池调度 {0} 次 / 行人更新 {1} 次  车辆池调度 {2} 次 / 车辆更新 {3} 次",
+                "  Native pedestrian pool calls {0} / pedestrian updates {1}  Vehicle pool calls {2} / vehicle updates {3}"),b[20],b[30],b[21],b[31]);
+            Console.WriteLine(L("  已含在上表的每次更新均值 (ms)  行人池 {0:F3}  车辆池 {1:F3}  寻路传播 {2:F3}  采集 {3:F3}  等待 {4:F3}  写回 {5:F3}",
+                "  Included per update (ms)  Pedestrian pools {0:F3}  Vehicle pools {1:F3}  Frontier {2:F3}  Capture {3:F3}  Wait {4:F3}  Commit {5:F3}"),
+                ms*b[26],ms*b[27],ms*b[22],ms*b[23],ms*b[24],ms*b[25]);
+        }
+    }
     static void ReportCoverage(Snapshot[] rows, int unreadable) {
         var tasks=rows.Select(s=>s.tasks["route"]).ToArray();
         long accepted=tasks.Sum(t=>N(t,"accepted_pops"));
@@ -264,7 +299,7 @@ internal static class TrafficAudit {
     }
 
     static int Run(bool replay) {
-        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit46");
+        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit47");
         Console.WriteLine(dir);
         var entries=new Dictionary<string,Snapshot>();
         string play=null;
@@ -291,7 +326,9 @@ internal static class TrafficAudit {
             rows.Length,(rows.Max(s=>s.end_qpc)-rows.Min(s=>s.start_qpc))/(double)hz,hz);
         Console.WriteLine(L("中间快照跳过 {0}  写入错误 {1}  未结束或缺尾账 {2}","Skipped snapshots {0}  I/O errors {1}  Open or missing tails {2}"),
             rows.Sum(s=>s.skipped),rows.Sum(s=>s.io_errors),rows.Count(s=>s.reason!="stop"&&s.reason!="parent_exit"));
-        foreach(var row in rows)LoadReport(row);
+        Console.WriteLine(L("按实际时间缩放分档（0.25 / 1 / 2），第三档受限时计入第二档。接管率仅涵盖方向队列，行人原生池单列。",
+            "Effective scales 0.25 / 1 / 2. A capped third gear counts as second. Adoption covers directional queues only. Pedestrian pools run natively."));
+        foreach(var row in rows.OrderBy(x=>x.start_qpc)){LoadReport(row);ReportSpeed(row);}
         foreach(string key in new[]{"route","junction","lane","upload","page"}) {
             var tasks=rows.Select(s=>s.tasks[key]).ToArray();
             Func<string,long> sum=k=>tasks.Sum(t=>N(t,k));

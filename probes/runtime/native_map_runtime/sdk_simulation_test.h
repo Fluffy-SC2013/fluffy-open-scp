@@ -65,8 +65,45 @@ static void __fastcall transport(Byte* g,void*,float dt,float real){
     advance(g,dt);
     checkThread();
 }
+#ifdef OPENSCP_TRAFFIC64
+static unsigned sequence47;
+static void __fastcall barrierTest(Byte* game,void*){
+    checkThread();assert(!game[0x188c]);
+    assert(sequence47==0 || sequence47==3 || sequence47==6);++sequence47;
+}
+static void __fastcall deltaTest(Byte* game,void*){
+    assert(!game[0x188c] && sequence47==4);++sequence47;
+}
+static void __fastcall transportTest(Byte* h,void*,float dt){
+    auto g=reinterpret_cast<Byte*>(word(h+4));
+    assert(dt==0.125f && g[0x188c]==1 && word(h+8)==sequence47);
+    ++sequence47;
+}
+static void __fastcall simulationTest(Byte* game,void*,float dt){
+    assert(!game[0x188c] && sequence47==5 && dt==0.125f);++sequence47;
+}
+static void check47(){
+    Byte g[0x1908]={};
+    unsigned vt[9]={};vt[8]=unsigned(&transportTest);
+    unsigned list[][3]={{unsigned(vt),unsigned(g),1},{unsigned(vt),unsigned(g),2}};
+    void* table[]={list[0],list[1]};
+    setRange(g,0x264,table,sizeof(table));
+    auto old=original;
+    loadtest::mock(barrier47,barrierTest);
+    loadtest::mock(deltas47,deltaTest);
+    loadtest::mock(original,simulationTest);
+    executing=true;
+    sequence47=0;runFrame47(g,0.125f);
+    assert(sequence47==7 && !g[0x188c]);
+    executing=false;original=old;barrier47=deltas47=nullptr;
+    puts("PASS EA47 three transaction barriers, ordered handlers, deltas and simulation");
+}
+#endif
 static void check(){
     ownerID=GetCurrentThreadId();
+#ifdef OPENSCP_TRAFFIC64
+    check47();
+#endif
     {
         sim17::Solve work{};
         work.size=257;work.generation=unsigned(sim17::generation);
