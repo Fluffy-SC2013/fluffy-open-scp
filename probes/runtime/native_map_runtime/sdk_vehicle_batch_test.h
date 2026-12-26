@@ -3,6 +3,21 @@
 namespace verify48 {
 using namespace vehicles30;
 namespace v=vehicles30::motion48;
+// Reproduce the retail call site and capture ECX before C++ can reuse it.
+using SpeedEntry=void (__stdcall *)(Byte*,Byte*);
+static __declspec(naked) Byte* __cdecl invokeSpeed(SpeedEntry,Byte*,Byte*,Byte*){
+    __asm {
+        push edi
+        mov edi,[esp+12]        // manager
+        push dword ptr [esp+20] // transaction
+        push dword ptr [esp+20] // agent
+        mov ecx,edi
+        call dword ptr [esp+16] // entry
+        mov eax,ecx
+        pop edi
+        ret
+    }
+}
 static unsigned fallback,stockUpdates;
 static void __fastcall infoStock(Byte*,void*,Byte*,Byte*){++stockUpdates;}
 static void __fastcall inverseStock(Byte*,void*,float,unsigned,unsigned,float* t,float* over){
@@ -72,31 +87,38 @@ static void run(settlement::Update& update){
     assert(agents[1][4+0x1d2]==0 && update.vehicles[v::Changes]==1);
     // After the lane pass, the native task changes desired speed and brake.
     auto oldInfo=v::agentInfo;loadtest::mock(v::agentInfo,infoStock);
-    Byte tx[0x60]={};
+    Byte tx[0xb0]={};
+    auto integrate=[&](Byte* car){
+        auto receiver=invokeSpeed(&v::integrateRetail,obj,car,tx);
+        assert(receiver==obj);
+        return receiver;
+    };
     auto a=agents[1]+4,b=agents[2]+4;
     put(a+0x160,20.f);put(a+0x34,20.f);
-    put(b+0x160,2.f);put(b+0x168,4.f);
+    put(b+0x160,.25f);put(b+0x168,9.75f);
+    put(b+0x40,0x11u); // near-stop path from 733ADF through 733B2E
     put(agents[0]+4+0x160,10.f);
     stockUpdates=0;
     v::refresh(f,update.velocity);
     assert(f.pending==2);
-    v::integrate(obj,nullptr,a,tx);
+    integrate(a);
     assert(stockUpdates==1 && !real(tx+0x58)); // never wait at the first car
     stockUpdates=0;
     until([&]{v::collect(f,update.velocity);return !f.pending;});
     assert(f.ready);
-    v::integrate(obj,nullptr,a,tx);
+    integrate(a);
     assert(real(a+0x15c)==12.f && real(tx+0x58)==.1f && real(a+0x180)==5.f && !stockUpdates);
-    v::integrate(obj,nullptr,b,tx);
-    assert(real(b+0x15c)==6.f && real(tx+0x58)==.2f && !stockUpdates);
+    auto receiver=integrate(b);
+    assert(real(b+0x15c)==.25f && real(tx+0x58)==.2f && !stockUpdates);
+    assert(real(b+0x174)<.5f && !word(tx+0xa4) && word(receiver+0xa4)==unsigned(graph));
     s=v::forward(graph,nullptr,.5f,0,0);
     v::advance(graph,nullptr,s+1.2f,0,0,&t,&excess);
     assert(std::fabs(t-.512f)<1e-6f && !excess && fallback==1);
     put(a+0x15c,10.f);put(a+0x160,15.f);
-    v::integrate(obj,nullptr,a,tx);
+    integrate(a);
     assert(stockUpdates==1 && real(a+0x15c)==10.f && real(tx+0x58)==.2f);
     put(a+0x160,20.f);put(obj+0x29c,.05f);
-    v::integrate(obj,nullptr,a,tx);
+    integrate(a);
     assert(stockUpdates==2);
     v::agentInfo=oldInfo;
     check=oldCheck;left=oldLeft;v::inverse=oldInverse;

@@ -315,7 +315,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
                 operation(0x33454f,v48::advance);
                 if(v48::speedMatches(image)){
                     method(0x333ada,0x31db30,v48::agentInfo);
-                    operation(0x333ada,v48::integrate);
+                    operation(0x333ada,v48::integrateRetail);
                 }
             }
 #endif

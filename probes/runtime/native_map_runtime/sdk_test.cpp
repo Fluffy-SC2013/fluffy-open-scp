@@ -773,13 +773,17 @@ int wmain(int argc,wchar_t** argv){
         }
         if(laneEntry){
             assert(vehicles30::motion48::speedMatches(data));
-            for(unsigned at:{0x31db30u,0x333adau,0x335b19u}){
+            for(unsigned at:{0x31db30u,0x333adau,0x333b2eu,0x335b19u}){
                 data[at]^=1;assert(!vehicles30::motion48::speedMatches(data));data[at]^=1;
             }
             movement+=4;
             for(unsigned offset:{0x336942u,0x33452cu,0x33454fu,0x333adau}){
                 bool found=false;
-                for(const auto& p:patches)if(p.site==data+offset)found=p.after.size()==5 && p.after[0]==0xe8;
+                for(const auto& p:patches)if(p.site==data+offset){
+                    found=p.after.size()==5 && p.after[0]==0xe8;
+                    if(found && offset==0x333ada)
+                        assert(unsigned(p.site)+5+word(p.after.data()+1)==unsigned(&vehicles30::motion48::integrateRetail));
+                }
                 assert(found);
             }
         }

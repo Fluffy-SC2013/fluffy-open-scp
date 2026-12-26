@@ -12,7 +12,7 @@ static bool speedMatches(const Byte* base){
         return h;
     };
     return digest(0x31db30,0x31dc03)==0xb1a22f3b &&
-           digest(0x333ad1,0x333b11)==0x20afe05d &&
+           digest(0x333ad1,0x333b33)==0x5e809729 &&
            digest(0x335a6c,0x335d8a)==0x588f5b4d &&
            word(base+0x926ba4)==0x83e5a0;
 }
@@ -94,7 +94,7 @@ static void collect(Frame& f,Tick* stats){
     f.ready=true;
     stats[CopyTime]+=now()-received;
 }
-static void __fastcall integrate(Byte* obj,void*,Byte* agent,Byte* transaction){
+static __declspec(noinline) void __fastcall integrate(Byte* obj,void*,Byte* agent,Byte* transaction){
     auto f=current;
     auto update=traffic37::settlement::activeUpdate;
     if(f && update && obj==f->obj){
@@ -121,4 +121,17 @@ static void __fastcall integrate(Byte* obj,void*,Byte* agent,Byte* transaction){
         }
     }
     agentInfo(obj,agent,transaction);
+}
+// 733ADA passes the manager in ECX. The near-stop path at 733B2E reuses
+// that receiver without reloading it. Both exits of retail 71DB30 preserve
+// ECX, whereas a C++ fastcall can clobber it even in its epilogue.
+static __declspec(naked) void __stdcall integrateRetail(Byte*,Byte*){
+    __asm {
+        push ecx
+        push dword ptr [esp+12] // transaction
+        push dword ptr [esp+12] // agent
+        call integrate
+        pop ecx
+        ret 8
+    }
 }
