@@ -291,12 +291,28 @@ pub fn run(win: &Window, lens: &mut gpu::Lens) -> Result<()> {
             return Err("synthetic window round trip failed".into());
         }
         let center = lens.measured.unwrap()[1];
+        if let Some(dir) = std::env::var_os("OPEN_SCP_SYNTHETIC_SHOTS") {
+            let path = lens.export_png(
+                std::path::Path::new(&dir),
+                if step == 0 { 1. } else { 0. },
+                0.5,
+            )?;
+            eprintln!("synthetic PNG {}", path.display());
+        }
         for focus in [0.4, 0.6] {
             if !lens.draw(1., focus)? || lens.measured.unwrap()[1].abs_diff(center) > 1 {
                 return Err("center changed at full blur and focus shift".into());
             }
         }
         eprintln!("center stable at both focus limits");
+        if !lens.draw(0., -1.)?
+            || !lens.measured.is_some_and(|v| {
+                [v[0], v[1], v[3], v[4]].into_iter().all(|x| x > 140) && v[2].abs_diff(168) <= 2
+            })
+        {
+            return Err("clear skyline contrast".into());
+        }
+        eprintln!("skyline {:?}", lens.measured);
     }
     win.hide();
     if obscured {

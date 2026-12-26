@@ -1,6 +1,8 @@
 use super::{Result, display::Hdr};
 use openscp_sdk::native_render::wgpu::*;
 use std::num::NonZeroIsize;
+#[path = "shot.rs"]
+mod shot;
 
 pub struct Lens<'a> {
     surface: Surface<'a>,
@@ -159,9 +161,9 @@ impl<'a> Lens<'a> {
             cache: None,
         })
     }
-    pub fn resize(&mut self, [width, height]: [u32; 2]) -> Result<()> {
+    pub fn resize(&mut self, [width, height]: [u32; 2]) -> Result<bool> {
         if self.binding.is_some() && [self.config.width, self.config.height] == [width, height] {
-            return Ok(());
+            return Ok(false);
         }
         let limit = self.device.limits().max_texture_dimension_2d;
         if width.max(height) > limit {
@@ -171,7 +173,7 @@ impl<'a> Lens<'a> {
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
         self.bind_image(width, height);
-        Ok(())
+        Ok(true)
     }
     fn bind_image(&mut self, width: u32, height: u32) {
         let image = self.device.create_texture(&TextureDescriptor {

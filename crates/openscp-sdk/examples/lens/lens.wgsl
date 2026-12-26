@@ -82,13 +82,22 @@ fn grade(c:vec3f, uv:vec2f)->vec3f {
     return clamp((curve+chroma+tint*min(1.,y*10.)+vec3f(.026,.002,-.008)*lawn)*(1.-.12*dot(d,d)),vec3f(0.),vec3f(1.));
 }
 fn defocus(uv:vec2f)->f32 {
+    // Negative focus selects the clear skyline preset, independent of DOF.
+    if settings.y<0. {return 0.;}
     // Rounded rectangular field. Keep the central block sharp at all focus
     // offsets, and gradually defocus both the horizontal and vertical edges.
-    let p=abs(uv-vec2f(.5,settings.y))/vec2f(.48,.46);
+    let p=abs(uv-vec2f(.5,settings.y))/vec2f(.47,.39);
     let q=p*p;
     let r=sqrt(sqrt(dot(q,q)));
     let core=max(abs(uv.x-.5)/.15,abs(uv.y-.5)/.17);
-    return settings.x*smoothstep(.39,1.,r)*smoothstep(1.,1.6,core);
+    return settings.x*smoothstep(.32,.95,r)*smoothstep(1.,1.45,core);
+}
+fn skyline(c:vec3f,uv:vec2f)->vec3f {
+    // Only reduce the veil on the upper part of a shot. Avoid turning
+    // the bright sky gray or crushing dark foregrounds at night.
+    let y=luma(c);
+    let haze=(1.-smoothstep(.30,.65,uv.y))*smoothstep(.14,.48,y)*(1.-smoothstep(.76,.97,y));
+    return clamp((c-vec3f(.19,.196,.205)*haze)/(1.-.22*haze),vec3f(0.),vec3f(1.));
 }
 @fragment fn fs(@builtin(position) pos:vec4f)->@location(0) vec4f {
     let size=vec2f(textureDimensions(image));
@@ -107,7 +116,7 @@ fn defocus(uv:vec2f)->f32 {
     var rgb=orig;
     if controls>0. {
         let blur=defocus(uv);
-        let radius=min(13.,size.y*.011)*blur;
+        let radius=min(16.,size.y*.014)*blur;
         if radius>.3 {
             // At 75% retain 12.5% of the sharp input. Full strength keeps
             // the original aperture response for direct comparison.
@@ -115,8 +124,10 @@ fn defocus(uv:vec2f)->f32 {
         } else {
             let d=1./size;
             let mean=.25*(sample_at(uv+d)+sample_at(uv-d)+sample_at(uv+vec2f(d.x,-d.y))+sample_at(uv+vec2f(-d.x,d.y)));
-            rgb=orig+clamp((orig-mean)*.28,vec3f(-.035),vec3f(.035));
+            let gain=select(.28,.54,settings.y<0.);
+            rgb=orig+clamp((orig-mean)*gain,vec3f(-.05),vec3f(.05));
         }
+        if settings.y<0. {rgb=skyline(rgb,uv);}
         let detail=1.-smoothstep(.02,.62,blur);
         // No point-light or cavity samples outside the detail transition.
         var local:Neighborhood;

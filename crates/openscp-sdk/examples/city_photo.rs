@@ -13,6 +13,9 @@ use std::{
     path::Path,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+#[cfg(feature = "rw4")]
+#[path = "lens/skyline.rs"]
+mod skyline;
 
 const CAMERA: u32 = 0x40410100;
 const LIGHT: u32 = 0x40200100;
@@ -274,10 +277,12 @@ impl dist::ArtifactSource for Sources {
 fn main() -> Result<()> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let (archive,camera,data,out,from,to)=match args.as_slice(){
+        #[cfg(feature="rw4")]
+        [flag,archive,camera,data,out] if flag=="--skyline" => (archive,camera,Some(Path::new(data)),out,"0.1.3","0.1.4"),
         [flag,archive,camera,out] if flag=="--center" => (archive,camera,None,out,"0.1.2","0.1.3"),
         [flag,archive,camera,out] if flag=="--soften" => (archive,camera,None,out,"0.1.1","0.1.2"),
         [archive,camera,data,out] => (archive,camera,Some(Path::new(data)),out,"0.1.0","0.1.1"),
-        _=>return Err("city_photo CAMERA.scmod INSTALLED.package SimCityData OUTPUT_DIR | --soften/--center PHOTO.scmod INSTALLED.package OUTPUT_DIR".into()),
+        _=>return Err("city_photo [--skyline] CAMERA.scmod INSTALLED.package SimCityData OUTPUT_DIR | --soften/--center PHOTO.scmod INSTALLED.package OUTPUT_DIR".into()),
     };
     let (limits, ctx) = (Limits::default(), OperationContext::default());
     ensure(
@@ -309,6 +314,8 @@ fn main() -> Result<()> {
                 "installed camera differs from release",
             )?;
             payload = match data {
+                #[cfg(feature = "rw4")]
+                Some(dir) if to == "0.1.4" => skyline::build(&payload, dir)?,
                 Some(dir) => build(&payload, dir)?,
                 None if to == "0.1.3" => update_focus(&payload, true)?,
                 None => soften(&payload)?,

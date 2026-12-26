@@ -204,32 +204,44 @@ fn game(hwnd: HWND) -> bool {
 struct Keys {
     bypass: bool,
     flat: bool,
+    skyline: bool,
+    shot: bool,
     adjustment: i8,
     focus: i32,
     registered: bool,
 }
 impl Keys {
     fn strength(&self) -> f32 {
-        if self.flat {
+        if self.flat || self.skyline {
             0.
         } else {
-            (3 + self.adjustment) as f32 * 0.25
+            (4 + self.adjustment) as f32 * 0.25
         }
     }
     fn adjust(&mut self, delta: i8) {
         self.bypass = false;
         self.flat = false;
-        self.adjustment = (self.adjustment + delta).clamp(-2, 1);
+        self.skyline = false;
+        self.adjustment = (self.adjustment + delta).clamp(-3, 0);
+    }
+    fn focal_plane(&self) -> f32 {
+        if self.skyline {
+            -1.
+        } else {
+            0.5 + self.focus as f32 * 0.02
+        }
     }
     fn register(&mut self, active: bool) -> Result<()> {
         if active == self.registered {
             return Ok(());
         }
-        for (i, key) in [VK_F9, VK_F10, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT]
-            .into_iter()
-            .enumerate()
+        for (i, key) in [
+            VK_F9, VK_F10, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_F8, VK_F7,
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let id = [1, 2, 4, 5, 6, 7][i];
+            let id = [1, 2, 4, 5, 6, 7, 8, 9][i];
             if !active {
                 unsafe {
                     UnregisterHotKey(null_mut(), id);
@@ -241,7 +253,7 @@ impl Keys {
                 return Err(format!(
                     "{} Ctrl+{}",
                     tr("热键被占用", "Hotkey unavailable"),
-                    ["F9", "F10", "↑", "↓", "←", "→"][i]
+                    ["F9", "F10", "↑", "↓", "←", "→", "F8", "F7"][i]
                 )
                 .into());
             }
@@ -259,13 +271,19 @@ impl Keys {
                         1 => self.bypass = !self.bypass,
                         2 => {
                             self.bypass = false;
-                            self.flat = !self.flat
+                            self.flat = !self.flat && !self.skyline;
+                            self.skyline = false;
                         }
                         3 => return false,
                         4 => self.focus = (self.focus - 1).max(-5),
                         5 => self.focus = (self.focus + 1).min(5),
                         6 => self.adjust(-1),
                         7 => self.adjust(1),
+                        8 => {
+                            self.bypass = false;
+                            self.skyline = !self.skyline;
+                        }
+                        9 if !self.bypass => self.shot = true,
                         _ => (),
                     },
                     _ => {
@@ -291,8 +309,8 @@ fn session(check: bool) -> Result<()> {
     eprintln!(
         "{}",
         tr(
-            "中心清晰 · 等待前台窗口 SimCity。Ctrl+F9 原图开关，Ctrl+F10 四周虚化或全清晰，Ctrl+←→ 虚化强度，Ctrl+↑↓ 调整焦区，Ctrl+F11 退出。",
-            "Center focus · Waiting for windowed SimCity. Ctrl+F9 bypass, Ctrl+F10 edge blur or clear, Ctrl+Left/Right blur, Ctrl+Up/Down focus, Ctrl+F11 quit."
+            "等待窗口模式 SimCity。Ctrl+F7 保存成片，Ctrl+F8 邻城清晰，Ctrl+F9 原图，Ctrl+F10 移轴或全清晰，Ctrl+←→ 虚化强度，Ctrl+↑↓ 调整焦区，Ctrl+F11 退出。",
+            "Waiting for windowed SimCity. Ctrl+F7 save shot, Ctrl+F8 clear skyline, Ctrl+F9 bypass, Ctrl+F10 tilt or clear, Ctrl+Left/Right blur, Ctrl+Up/Down focus, Ctrl+F11 quit."
         )
     );
     let hwnd = loop {
@@ -327,6 +345,9 @@ fn session(check: bool) -> Result<()> {
             }
             source = None;
             last = None;
+            received = false;
+            reported = None;
+            keys.shot = false;
             sleep(Duration::from_millis(45));
             continue;
         };
@@ -363,23 +384,44 @@ fn session(check: bool) -> Result<()> {
             win.place(area, shown)?;
             last = Some(area);
         }
-        lens.resize(area.size)?;
+        // A lost swapchain invalidates its input binding. Do not export or
+        // present the replacement until a new capture has populated it.
+        if lens.resize(area.size)? {
+            received = false;
+        }
         let got = source
             .as_mut()
             .unwrap()
             .read(area, |bytes, pitch| lens.upload(bytes, pitch))?;
-        if got && lens.draw(keys.strength(), 0.5 + keys.focus as f32 * 0.02)? {
+        let status = (area.size, keys.strength(), keys.focal_plane());
+        // A paused scene need not produce another capture for a lens change.
+        if got {
+            updated = Instant::now();
             received = true;
+        }
+        if received
+            && (got || keys.shot || reported != Some(status))
+            && lens.draw(keys.strength(), keys.focal_plane())?
+        {
             if !shown && unsafe { GetForegroundWindow() } == hwnd {
                 win.place(area, true)?;
                 shown = true;
             }
-            let status = (area.size, keys.strength(), keys.focus);
+            if shown && std::mem::take(&mut keys.shot) && unsafe { GetForegroundWindow() } == hwnd {
+                match lens.save_shot(keys.strength(), keys.focal_plane()) {
+                    Ok(path) => eprintln!("{} {}", tr("成片已保存", "Photo saved"), path.display()),
+                    Err(e) => eprintln!("{} · {e}", tr("成片保存失败", "Photo save failed")),
+                }
+            }
             if shown && reported != Some(status) {
                 reported = Some(status);
                 eprintln!(
                     "{} {} × {} · {} {:.0}% · {} {:+}",
-                    tr("预览", "Preview"),
+                    if keys.skyline {
+                        tr("邻城清晰", "Clear skyline")
+                    } else {
+                        tr("摄影预览", "Photo preview")
+                    },
                     area.size[0],
                     area.size[1],
                     tr("虚化", "Blur"),
@@ -388,11 +430,15 @@ fn session(check: bool) -> Result<()> {
                     keys.focus,
                 );
             }
-            updated = Instant::now();
         } else {
-            if shown && updated.elapsed() > Duration::from_millis(450) {
+            if received && updated.elapsed() > Duration::from_secs(2) {
+                // Drop stale frames and request a fresh capture on long stalls.
                 win.hide();
-                shown = false
+                shown = false;
+                source = None;
+                received = false;
+                reported = None;
+                continue;
             }
             if !received && updated.elapsed() > Duration::from_secs(8) {
                 return Err(tr(
@@ -428,9 +474,12 @@ pub fn run() -> Result<()> {
 }
 
 #[test]
-fn soft_default_and_adjustment_limits() {
+fn tilt_default_and_adjustment_limits() {
     let mut keys = Keys::default();
-    assert_eq!(keys.strength(), 0.75);
+    assert_eq!(keys.strength(), 1.);
+    keys.skyline = true;
+    assert_eq!(keys.strength(), 0.);
+    assert!(keys.focal_plane() < 0.);
     for _ in 0..8 {
         keys.adjust(-1);
     }

@@ -66,7 +66,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if CENTER
+#if SKYLINE
+                    MessageBox.Show(Launch48.T("已恢复 0.1.3 摄影相机、原反射和邻城设置。","Restored camera 0.1.3, reflections and neighboring city settings."),"OpenSCP");
+#elif CENTER
                     MessageBox.Show(Launch48.T("已恢复 0.1.2 摄影相机。车辆版本保持不变。","Restored photo camera 0.1.2. Traffic version unchanged."),"OpenSCP");
 #else
                     MessageBox.Show(Launch48.T("已恢复 48-EA 及摄影相机 0.1.1。","Restored 48-EA and photo camera 0.1.1."),"OpenSCP");
