@@ -16,7 +16,7 @@ def check(root):
         if rows[0]["play"] != latest:
             continue
         for row in rows:
-            assert row["replay"] and row["v"] == 1 and row["ea"] in (40, 41, 42, 43, 44, 45, 46, 47, 48)
+            assert row["replay"] and row["v"] == 1 and row["ea"] in (40, 41, 42, 43, 44, 45, 46, 47, 48, 49)
             assert row["end_qpc"] >= row["start_qpc"] and row["hz"] > 0
             assert row["skipped"] == row["io_errors"] == 0
             for task in row["tasks"].values():
@@ -46,6 +46,16 @@ def check(root):
             for k, field in enumerate(("sim_updates", "sim_update_ticks", "sim_over_budget",
                                        "sim_peak_ticks", "sim_steps", "sim_wall_ticks")):
                 assert (max if k == 3 else sum)(b[k] for b in buckets) == route[field]
+        if active["ea"] >= 49:
+            walking = route["pedestrian49"]
+            assert len(walking) == 4
+            for p in walking:
+                assert len(p) == 12 and p[11] <= p[10]
+                assert p[2] <= p[0] and p[7] <= p[5] and p[4] <= p[3] and p[9] <= p[8]
+            assert walking[2][:3] == [3, 192, 1] and walking[2][5:8] == [2, 128, 1]
+            assert walking[2][3] and walking[2][8]
+            assert all(b[26] <= b[7] for b in buckets)
+            assert [p[10] for p in walking] == [1, 1, 1, 0]
         if active["ea"] >= 48:
             vehicles = route["vehicle48"]
             assert len(vehicles) == 4
@@ -65,7 +75,7 @@ def check(root):
     assert int(route["pending_mask"], 16) == 1 << 15
     assert route["replaced"] > 0 and route["computed_pops"] > route["accepted_pops"]
     assert active["tasks"]["junction"]["accepted"] == 2
-    if root.name in ("Audit41", "Audit42", "Audit43", "Audit44", "Audit45", "Audit46", "Audit47", "Audit48"):
+    if root.name in ("Audit41", "Audit42", "Audit43", "Audit44", "Audit45", "Audit46", "Audit47", "Audit48", "Audit49"):
         assert all(s["ea"] == int(root.name[5:]) for s in ends.values())
         by_order = {s["tasks"]["route"]["ordinal"]: s["tasks"]["route"] for s in ends.values()}
         assert set(by_order) == {1, 2, 3}
@@ -73,7 +83,7 @@ def check(root):
         assert route["local_pops"] > 0 and route["stock_fallbacks"] == 0
         assert not by_order[2]["ledger_valid"]
         assert by_order[3]["stock_fallbacks"] == 1 and by_order[3]["local_pops"] == 0
-    if root.name in ("Audit44", "Audit45", "Audit46", "Audit47", "Audit48"):
+    if root.name in ("Audit44", "Audit45", "Audit46", "Audit47", "Audit48", "Audit49"):
         detail = active["load44"]
         assert len(detail) == 96 and detail[95] == 1
         assert detail[0:2] == [2, 512] and detail[32:34] == [2, 0]

@@ -13,6 +13,7 @@ template<class F> static void until(F ready){
     }
 }
 #include "sdk_vehicle_batch_test.h"
+#include "sdk_pedestrian_order_test.h"
 static Session* start(const wchar_t* file){
     auto s=new Session;
     assert(s->launch(file,settlement::start()));
@@ -138,8 +139,12 @@ static int run(const wchar_t* file,bool study=false){
     for(unsigned i=0;i<4;i++){
         const float elapsed[]={0.25f,1.f,2.f,0.5f};
         settlement::Update update;update.begin(72+i,elapsed[i],1.f);
-        settlement::Phase walk(settlement::Walking);
-        settlement::PoolPass pass(settlement::Walking);
+        {
+            settlement::Phase walk(settlement::Walking);
+            ++update.row[settlement::PedHandlers];
+            if(i==2)verify49::run();
+            settlement::PoolPass pass(settlement::Walking);
+        }
         {settlement::Phase driver(settlement::Driving);if(i==2)verify48::run(update);}
     }
     assert(s->memory->turn[6]==4 && s->memory->turn[10]==3);

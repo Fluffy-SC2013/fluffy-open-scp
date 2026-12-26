@@ -24,6 +24,7 @@
 #include "sdk_vertex_growth.h"
 #include "sdk_web_composition.h"
 #include "sdk_simulation.h"
+#include "sdk_pedestrian_order.h"
 #include "sdk_frontier.h"
 #include "sdk_pools.h"
 #include "sdk_destinations.h"
@@ -270,6 +271,17 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         if(sim16::split47){
             method(0x1e9c17,0x1e6450,sim16::barrier47);
             method(0x1e9c6d,0x1e76a0,sim16::deltas47);
+            if(!trafficMode::bypass && pedestrian49::matches(image)){
+                method(0x34686f,0x342950,pedestrian49::rankNative);
+                method(0x344a4f,0x3429d0,pedestrian49::restoreNative);
+                auto replaceSort=[](unsigned offset,pedestrian49::Sort fn){
+                    auto site=image+offset;
+                    Bytes code;branch(code,site,reinterpret_cast<Byte*>(fn),0xe8);
+                    patches.push_back({site,Bytes(site,site+5),code});
+                };
+                replaceSort(0x34686f,pedestrian49::order<true>);
+                replaceSort(0x344a4f,pedestrian49::order<false>);
+            }
         }
 #endif
         bindEntry(0x1e9b90,{0x56,0x8b,0xf1,0x80,0xbe,6,4,0,0,0},sim16::gameUpdate,sim16::beginFrame);

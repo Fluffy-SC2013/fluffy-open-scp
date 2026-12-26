@@ -1,4 +1,4 @@
-// Standalone, read-only audit viewer for EA48. No game or process access.
+// Standalone, read-only audit viewer for EA49 and EA48 (--ea48). No game or process access.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -8,6 +8,7 @@ using System.Text;
 using System.Web.Script.Serialization;
 
 internal static class TrafficAudit {
+    static int edition = 49;
     static bool zh = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
     static string L(string cn,string en) { return zh ? cn : en; }
     static JavaScriptSerializer parser = new JavaScriptSerializer();
@@ -41,7 +42,7 @@ internal static class TrafficAudit {
             if(end<=0 || end!=text.Length-1)return null;
             int start=text.LastIndexOf('\n',end-1)+1;
             var s=parser.Deserialize<Snapshot>(text.Substring(start,end-start));
-            if(s==null || s.v!=1 || s.ea!=48 || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
+            if(s==null || s.v!=1 || s.ea!=edition || s.hz<=0 || s.play==null || s.session==null || !s.replay.HasValue || s.tasks==null)
                 throw new InvalidDataException(path);
             return s;
         }
@@ -83,6 +84,22 @@ internal static class TrafficAudit {
             "  Remote proposals {0}  Owner vetoes {1}  Local proposals {2}  Local changes {3}"),
             v[36],v[37],v[38],v[39]);
     }
+    static void ReportWalking(long[] p,long[] b,double ms) {
+        if(p==null || p.Length!=12 || p.Any(x=>x<0) || p[11]>p[10] || p[10]>b[0] ||
+           p[2]>p[0] || p[7]>p[5] || p[4]>p[3] || p[9]>p[8] || p[3]>b[7] || p[8]>b[7]-p[3]) {
+            Console.WriteLine(L("  行人分项缺失或不一致。","  Missing or inconsistent pedestrian breakdown."));
+            return;
+        }
+        Console.WriteLine(L("  行人压力估算  超过 5 ms 且占比超过 5% 的更新 {0}/{1}  {2}（不能推算提前交付人数）",
+            "  Estimated pedestrian pressure  Updates above 5 ms and 5%  {0}/{1}  {2} (early deliveries unknown)"),
+            p[11],p[10],Ratio48(p[11],p[10]));
+        for(int k=0;k<=5;k+=5) {
+            string label=k==0?L("优先级结果复用","Priority order reuse"):L("线性恢复索引","Linear index restore");
+            Console.WriteLine(L("  {0}  {1}/{2} 次  {3}  共 {4} 行  每次模拟更新排序 {5:F4} ms，其中快速路径 {6:F4} ms",
+                "  {0}  {1}/{2} calls  {3}  {4} rows  Sort per update {5:F4} ms including fast path {6:F4} ms"),
+                label,p[k+2],p[k],Ratio48(p[k+2],p[k]),p[k+1],ms*p[k+3],ms*p[k+4]);
+        }
+    }
     static void ReportSpeed(Snapshot s) {
         var task=s.tasks["route"];
         Console.WriteLine(L("模拟分段  会话 ","Simulation phases  Session ")+s.session);
@@ -98,6 +115,7 @@ internal static class TrafficAudit {
             Console.WriteLine(L("倍速分项与总账不符。","Inconsistent speed totals."));
             return;
         }
+        var walking=task.ContainsKey("pedestrian49")?parser.ConvertToType<long[][]>(task["pedestrian49"]):null;
         var vehicles=task.ContainsKey("vehicle48")?parser.ConvertToType<long[][]>(task["vehicle48"]):null;
         var phases=zh?new[]{"交通前交易","行人","车辆","其他交通","交通后交易","服务器增量","待处理任务","资源汇总","规则及结算","周期通知","原生整段","下轮准备","末次交易","其他"}:
             new[]{"Pre-transport transactions","Pedestrians","Vehicles","Other transport","Post-transport transactions","Server deltas","Pending work","Resource totals","Rules and tick","Periods","Native block","Next input","Final transactions","Other"};
@@ -117,6 +135,7 @@ internal static class TrafficAudit {
             Console.WriteLine(L("  已含在上表的每次更新均值 (ms)  行人池 {0:F3}  车辆池 {1:F3}  寻路传播 {2:F3}  采集 {3:F3}  等待 {4:F3}  写回 {5:F3}",
                 "  Included per update (ms)  Pedestrian pools {0:F3}  Vehicle pools {1:F3}  Frontier {2:F3}  Capture {3:F3}  Wait {4:F3}  Commit {5:F3}"),
                 ms*b[26],ms*b[27],ms*b[22],ms*b[23],ms*b[24],ms*b[25]);
+            if(s.ea==49)ReportWalking(walking!=null && walking.Length==4 ? walking[i]:null,b,ms);
             ReportVehicles(vehicles!=null && vehicles.Length==4 ? vehicles[i]:null,ms);
         }
     }
@@ -337,7 +356,7 @@ internal static class TrafficAudit {
     }
 
     static int Run(bool replay) {
-        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit48");
+        string dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"OpenSCP","Audit"+edition);
         Console.WriteLine(dir);
         var entries=new Dictionary<string,Snapshot>();
         string play=null;
@@ -414,6 +433,7 @@ internal static class TrafficAudit {
         return 0;
     }
     static int Main(string[] args) {
+        if(args.Contains("--ea48"))edition=48;
         if(args.Contains("--zh"))zh=true;
         if(args.Contains("--en"))zh=false;
         Console.OutputEncoding=new UTF8Encoding(false);

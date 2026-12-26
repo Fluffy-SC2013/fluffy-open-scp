@@ -759,8 +759,20 @@ int wmain(int argc,wchar_t** argv){
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
         unsigned movement=0;
 #ifdef OPENSCP_TRAFFIC64
+        if(ea && !mismatch && !trafficMode::bypass){
+            assert(pedestrian49::matches(data));
+            for(unsigned offset:{0x34686fu,0x344a4fu,0x342950u,0x337320u,0x340680u}){
+                data[offset]^=1;assert(!pedestrian49::matches(data));data[offset]^=1;
+            }
+            for(unsigned offset:{0x34686fu,0x344a4fu}){
+                bool found=false;
+                for(const auto& p:patches)if(p.site==data+offset)found=p.after.size()==5 && p.after[0]==0xe8;
+                assert(found);
+            }
+            movement+=2;
+        }
         if(laneEntry){
-            movement=3;
+            movement+=3;
             for(unsigned offset:{0x336942u,0x33452cu,0x33454fu}){
                 bool found=false;
                 for(const auto& p:patches)if(p.site==data+offset)found=p.after.size()==5 && p.after[0]==0xe8;

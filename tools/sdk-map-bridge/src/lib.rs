@@ -181,4 +181,5 @@ mod load;
 mod mesh_disk;
 mod city;
 mod simulation;
+mod pedestrian;
 mod snapshot;

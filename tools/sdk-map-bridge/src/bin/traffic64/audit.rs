@@ -17,14 +17,16 @@ pub fn load_words(version: u32) -> usize {
     match version {
         42 => 2 + 96 * 2,
         43 => 2 + 192 * 2,
-        44..=48 => 2 + (240 + 4 * 1024) * 2,
+        44..=49 => 2 + (240 + 4 * 1024) * 2,
         _ => 0,
     }
 }
 // Four effective clock buckets, 32 u64 counters each. The EA46 turn
 // ledger remains adjacent to the load mailbox.
 pub fn profile_words(version: u32) -> usize {
-    if version >= 48 {
+    if version >= 49 {
+        4 * 84 * 2
+    } else if version >= 48 {
         4 * 72 * 2
     } else if version >= 47 {
         4 * 32 * 2
@@ -164,6 +166,7 @@ struct Ledger {
     turn: [u64; 12],
     speed: [[u64; 32]; 4],
     vehicles: [[u64; 40]; 4],
+    walking: [[u64; 12]; 4],
 }
 impl Default for Ledger {
     fn default() -> Self {
@@ -177,6 +180,7 @@ impl Default for Ledger {
             turn: [0; 12],
             speed: [[0; 32]; 4],
             vehicles: [[0; 40]; 4],
+            walking: [[0; 12]; 4],
         }
     }
 }
@@ -194,6 +198,7 @@ impl Ledger {
             turn: [0; 12],
             speed: [[0; 32]; 4],
             vehicles: [[0; 40]; 4],
+            walking: [[0; 12]; 4],
             valid: memory[14].load(Relaxed) == 1,
         };
         std::sync::atomic::fence(Acquire);
@@ -295,6 +300,9 @@ impl Frame {
                     ] = l.turn;
                     if self.version >= 47 {
                         write!(out, r#","speed47":{:?}"#, l.speed)?;
+                        if self.version >= 49 {
+                            write!(out, r#","pedestrian49":{:?}"#, l.walking)?;
+                        }
                         if self.version >= 48 {
                             write!(out, r#","vehicle48":{:?}"#, l.vehicles)?;
                         }
@@ -482,12 +490,14 @@ impl<'a> Audit<'a> {
                 });
                 let mut speed = [[0; 32]; 4];
                 let mut vehicles = [[0; 40]; 4];
+                let mut walking = [[0; 12]; 4];
                 if snap.version >= 47 {
                     let base = end - 24 - profile_words(snap.version);
                     for (i, word) in speed
                         .iter_mut()
                         .flatten()
                         .chain(vehicles.iter_mut().flatten())
+                        .chain(walking.iter_mut().flatten())
                         .take(profile_words(snap.version) / 2)
                         .enumerate()
                     {
@@ -501,6 +511,7 @@ impl<'a> Audit<'a> {
                 if snap.ledger.valid {
                     snap.ledger.speed = speed;
                     snap.ledger.vehicles = vehicles;
+                    snap.ledger.walking = walking;
                 }
             } else {
                 snap.ledger = Ledger::read(self.memory, before);
@@ -568,6 +579,16 @@ impl<'a, 'b> Task<'a, 'b> {
 #[cfg(test)]
 mod ledger_tests {
     use super::*;
+
+    #[test]
+    fn pedestrian_profile_preserves_prior_layouts() {
+        assert_eq!(profile_words(46), 0);
+        assert_eq!(profile_words(47), 4 * 32 * 2);
+        assert_eq!(profile_words(48), 4 * 72 * 2);
+        assert_eq!(profile_words(49) - profile_words(48), 4 * 12 * 2);
+        assert_eq!(load_words(49), load_words(48));
+    }
+
     #[test]
     fn load_receipt_requires_a_complete_publication() {
         const LOAD_WORDS: usize = 386;

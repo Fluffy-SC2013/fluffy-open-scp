@@ -11,7 +11,7 @@ struct Guard {
 struct Totals {
     U ordinal=0,active=0;
     unsigned long long local=0,opaque=0,calls=0;
-    unsigned long long turn[12]={},speed[4][32]={},vehicle[4][40]={};
+    unsigned long long turn[12]={},speed[4][32]={},vehicle[4][40]={},walking[4][12]={};
 };
 static Totals totals;
 static Shared* destination;
@@ -26,6 +26,7 @@ static void publish(bool failed=false,bool detail=false){
     memcpy(destination->turn,totals.turn,sizeof(totals.turn));
     if(detail)memcpy(destination->speed,totals.speed,sizeof(totals.speed));
     if(detail)memcpy(destination->vehicle,totals.vehicle,sizeof(totals.vehicle));
+    if(detail)memcpy(destination->walking,totals.walking,sizeof(totals.walking));
     h.state=failed?2u:1u;
     InterlockedIncrement(&h.sequence);
 }
@@ -64,12 +65,17 @@ static U speedIndex(float game,float real){
     // Exact power-of-two time scales. Never round stalls or warp to a gear.
     return scale==0.25f?0u:scale==1.f?1u:scale==2.f?2u:3u;
 }
+// Compare the prior update against its own interval. This remains an
+// owner-side pressure estimate, never a count of accepted deliveries.
+static bool walkingPressure(load42::Tick net,load42::Tick interval,load42::Tick hz){
+    return net>hz/200 && net>interval/20;
+}
 struct Update;
 static thread_local Update* activeUpdate;
 struct Update {
     U ordinal=0,tick=0,bucket=3,phase=Other;
     load42::Tick started=0,last=0;
-    unsigned long long row[32]={},vehicles[40]={};
+    unsigned long long row[32]={},vehicles[40]={},walking[12]={};
     Update* outer=activeUpdate;
     Update(){activeUpdate=nullptr;}
     void begin(U current,float game=0,float real=0){
@@ -83,14 +89,15 @@ struct Update {
     }
     ~Update(){
         activeUpdate=outer;
-        struct Previous {U ordinal,tick,bucket;load42::Tick started;};
+        struct Previous {U ordinal,tick,bucket;load42::Tick started,net;bool measured;};
         static thread_local Previous prev={};
         if(outer)return;
         if(!ordinal){prev={};return;}
         change(Other,load42::now());
         auto delta=last-started;
-        static const auto budget=[](){LARGE_INTEGER hz={};QueryPerformanceFrequency(&hz);
-            return load42::Tick(hz.QuadPart)/60;}();
+        static const auto frequency=[](){LARGE_INTEGER hz={};QueryPerformanceFrequency(&hz);
+            return load42::Tick(hz.QuadPart);}();
+        const auto budget=frequency/60;
         Guard guard;
         if(ordinal!=totals.ordinal){prev={};return;}
         auto p=totals.turn;
@@ -101,13 +108,20 @@ struct Update {
         dst[Peak]=(std::max)(dst[Peak],delta);
         for(U i=Before;i<32;i++)dst[i]+=row[i];
         for(U i=0;i<40;i++)totals.vehicle[bucket][i]+=vehicles[i];
+        const bool measured=row[PedHandlers]==1 && row[Walking]>=row[PedPool];
+        for(U i=0;i<12;i++)totals.walking[bucket][i]+=walking[i];
         if(prev.ordinal==ordinal && tick>=prev.tick && started>prev.started){
             p[10]+=tick-prev.tick;p[11]+=started-prev.started;
             // The completed interval was driven by the previous input.
+            if(prev.measured && measured){
+                auto pressure=totals.walking[prev.bucket];
+                ++pressure[10];
+                pressure[11]+=walkingPressure(prev.net,started-prev.started,frequency);
+            }
             auto prior=totals.speed[prev.bucket];
             prior[Steps]+=tick-prev.tick;prior[Wall]+=started-prev.started;
         }
-        prev={ordinal,tick,bucket,started};
+        prev={ordinal,tick,bucket,started,measured?row[Walking]-row[PedPool]:0,measured};
         publish(false,true);
     }
 };

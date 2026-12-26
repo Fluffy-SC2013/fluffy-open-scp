@@ -206,7 +206,9 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], done: HANDLE, version: u32)
     let (pages, data) = data.split_at(32 * 72);
     let (pools, traffic) = data.split_at(128 * 64);
     header[0].store(
-        if version == 48 {
+        if version == 49 {
+            0x49365452
+        } else if version == 48 {
             0x48365452
         } else if version == 47 {
             0x47365452
