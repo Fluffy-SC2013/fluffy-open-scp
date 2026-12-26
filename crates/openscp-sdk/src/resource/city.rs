@@ -316,7 +316,22 @@ pub fn junction(rows: &[Approach], reverse: bool, out: &mut [Relaxed]) -> bool {
     if !(1..=4).contains(&rows.len()) || rows.len() != out.len() {
         return false;
     }
-    let mut costs = [0.; 4];
+    // Keep native candidate order, including equal-cost ties. Fixed widths
+    // let LLVM unroll both loops without comparing slice lengths per edge.
+    match rows.len() {
+        1 => junction_fixed::<1>(rows, reverse, out),
+        2 => junction_fixed::<2>(rows, reverse, out),
+        3 => junction_fixed::<3>(rows, reverse, out),
+        _ => junction_fixed::<4>(rows, reverse, out),
+    }
+    true
+}
+
+#[inline]
+fn junction_fixed<const N: usize>(rows: &[Approach], reverse: bool, out: &mut [Relaxed]) {
+    let rows = &rows[..N];
+    let out = &mut out[..N];
+    let mut costs = [0.; N];
     for (cost, row) in costs.iter_mut().zip(rows) {
         let a = row.arc;
         *cost = (a.travel + a.penalty) + a.downstream;
@@ -337,7 +352,6 @@ pub fn junction(rows: &[Approach], reverse: bool, out: &mut [Relaxed]) -> bool {
         }
         out[i] = consistent(rhs, row.current);
     }
-    true
 }
 
 #[test]

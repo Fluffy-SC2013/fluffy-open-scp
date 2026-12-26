@@ -116,13 +116,17 @@ impl Resident {
         };
         for (k, id) in heap[..depth].iter().map(read).enumerate() {
             let id = id as usize;
-            if id >= 2 * n || turn.rank(id) != k || !turn.f(id, 0).is_finite() {
+            if id >= 2 * n || turn.rank(id) != k {
                 return None;
             }
-            if k > 0 && turn.key_at((k - 1) / 2) > turn.f(id, 0) {
+            let key = turn.f(id, 0);
+            if !key.is_finite() {
                 return None;
             }
-            turn.q[k].set((id as u32, turn.f(id, 0)));
+            if k > 0 && turn.key_at((k - 1) / 2) > key {
+                return None;
+            }
+            turn.q[k].set((id as u32, key));
         }
         let mut used = 0;
         while used < quota && !turn.q.is_empty() {
@@ -168,11 +172,11 @@ impl Turn<'_> {
     fn key_at(&self, k: usize) -> f32 {
         self.q[k].get().1
     }
-    fn place(&self, id: usize, k: usize) {
+    fn place(&self, id: usize, k: usize, key: f32) {
         let at = city::sift(
             k,
             self.q.len(),
-            self.f(id, 0),
+            key,
             |p| self.key_at(p),
             |a, b| {
                 let edge = self.q[a].get();
@@ -180,7 +184,7 @@ impl Turn<'_> {
                 self.set_rank(edge.0 as usize, b as u32);
             },
         );
-        self.q[at].set((id as u32, self.f(id, 0)));
+        self.q[at].set((id as u32, key));
         self.set_rank(id, at as u32);
     }
     fn remove(&mut self, id: usize) -> Option<()> {
@@ -194,7 +198,7 @@ impl Turn<'_> {
         let last = self.q.pop()?.get();
         self.set_rank(id, NO_EDGE);
         if k < self.q.len() {
-            self.place(last.0 as usize, k);
+            self.place(last.0 as usize, k, last.1);
         }
         Some(())
     }
@@ -213,12 +217,12 @@ impl Turn<'_> {
             if self.q.get(k)?.get().0 != id as u32 {
                 return None;
             }
-            if self.f(id, 0) == key {
+            if self.key_at(k) == key {
                 return Some(());
             }
         }
         self.set(id, 0, key);
-        self.place(id, k);
+        self.place(id, k, key);
         Some(())
     }
     fn relax(&mut self, id: usize, j: usize) -> Option<()> {
@@ -370,7 +374,8 @@ impl Turn<'_> {
         Some(())
     }
     fn pop(&mut self) -> Option<()> {
-        let id = self.q[0].get().0 as usize;
+        let (root, old_key) = self.q[0].get();
+        let id = root as usize;
         self.remove(id)?;
         if read(&self.policy[id / 2]) & DELETED != 0 {
             return Some(());
@@ -382,7 +387,7 @@ impl Turn<'_> {
         }
         let lower = g > rhs;
         let key = if lower { rhs } else { g };
-        if key > self.f(id, 0) {
+        if key > old_key {
             return self.put(id, key);
         }
         self.set(id, 2, if lower { rhs } else { f32::MAX });

@@ -12,6 +12,14 @@ openscp-sdk = { path = "../../crates/openscp-sdk", default-features = false, fea
 [profile.release]
 opt-level = 2
 
+# Only the standalone x64 worker uses this profile. Keep the host's
+# i686 bridge and CPU feature baseline unchanged.
+[profile.traffic]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
 # The optional binary is never linked into the i686 static library.
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Performance", "Win32_System_Memory", "Win32_System_Threading"] }
