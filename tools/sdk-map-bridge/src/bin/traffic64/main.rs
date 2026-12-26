@@ -17,6 +17,8 @@ mod schedule;
 mod service;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod storage;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod vehicle;
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 fn main() {
     std::process::exit(64)

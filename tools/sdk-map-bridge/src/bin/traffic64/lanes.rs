@@ -21,67 +21,78 @@ impl Traffic {
             return None;
         }
         for _ in 0..rows {
-            let edge = r.word()?;
-            let count = r.n()?;
-            let length = r.float()?;
-            if edge as usize >= edges
-                || !(1..=4).contains(&count)
-                || !(0.1 < length && length <= 50000.)
-            {
-                return None;
-            }
-            let mut start = [0.; 4];
-            let mut space = [0.; 4];
-            for i in 0..count {
-                start[i] = r.float()?;
-                space[i] = (r.float()? - start[i]).abs() * length;
-                if !space[i].is_finite() {
-                    return None;
-                }
-            }
-            let cars = r.n()?;
-            if cars > 4096 {
-                return None;
-            }
-            // Last obstruction in forward order is the first in reverse order,
-            // as in vehicles30::spaces. A straddling vehicle occupies both.
-            for _ in 0..cars {
-                let p = r.float()?;
-                let lane = r.float()? - 0.5;
-                if lane < -0.5 || lane > count as f32 - 0.5 {
-                    continue;
-                }
-                let near = (lane + 0.5).floor();
-                let split = (lane - near).abs() > 0.1;
-                for i in 0..count {
-                    if if split {
-                        (lane - i as f32).abs() < 1.
-                    } else {
-                        i == (near as usize).min(count - 1)
-                    } {
-                        space[i] = (start[i] - p).abs() * length - 8.;
-                        if !space[i].is_finite() {
-                            return None;
-                        }
-                    }
-                }
-            }
-            if traffic
-                .lanes
-                .insert(
-                    edge,
-                    Lanes {
-                        count,
-                        space,
-                        reservations: [0; 4],
-                    },
-                )
-                .is_some()
-            {
+            let (edge, row) = Self::row(r, edges)?;
+            if traffic.lanes.insert(edge, row).is_some() {
                 return None;
             }
         }
         Some(traffic)
+    }
+    fn row(r: &mut Reader, edges: usize) -> Option<(u32, Lanes)> {
+        let edge = r.word()?;
+        let count = r.n()?;
+        let length = r.float()?;
+        if edge as usize >= edges
+            || !(1..=4).contains(&count)
+            || !(0.1 < length && length <= 50000.)
+        {
+            return None;
+        }
+        let mut start = [0.; 4];
+        let mut space = [0.; 4];
+        for i in 0..count {
+            start[i] = r.float()?;
+            space[i] = (r.float()? - start[i]).abs() * length;
+            if !space[i].is_finite() {
+                return None;
+            }
+        }
+        let cars = r.n()?;
+        if cars > 4096 {
+            return None;
+        }
+        // Last obstruction in forward order is the first in reverse order,
+        // as in vehicles30::spaces. A straddling vehicle occupies both.
+        for _ in 0..cars {
+            let p = r.float()?;
+            let lane = r.float()? - 0.5;
+            if lane < -0.5 || lane > count as f32 - 0.5 {
+                continue;
+            }
+            let near = (lane + 0.5).floor();
+            let split = (lane - near).abs() > 0.1;
+            for i in 0..count {
+                if if split {
+                    (lane - i as f32).abs() < 1.
+                } else {
+                    i == (near as usize).min(count - 1)
+                } {
+                    space[i] = (start[i] - p).abs() * length - 8.;
+                    if !space[i].is_finite() {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some((
+            edge,
+            Lanes {
+                count,
+                space,
+                reservations: [0; 4],
+            },
+        ))
+    }
+    // The shared-memory producer always sends one link. Keep old multi-link
+    // validation for compatibility without allocating a map for the hot case.
+    pub(super) fn scores(r: &mut Reader, edge: u32) -> Option<[f32; 4]> {
+        const LIMIT: usize = 524288;
+        if r.0.starts_with(&1u32.to_le_bytes()) {
+            r.word()?;
+            let (key, row) = Self::row(r, LIMIT)?;
+            return (edge == key).then_some(row.space);
+        }
+        Self::load(r, LIMIT)?.spaces(edge)
     }
     pub fn batch(&mut self, r: &mut Reader) -> Option<Vec<u32>> {
         let n = r.n()?;

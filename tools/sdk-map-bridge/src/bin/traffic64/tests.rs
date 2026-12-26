@@ -204,3 +204,74 @@ fn checkpoint_page_rejects_interleaved_demand_edit() {
     page[3] = 4;
     assert!(s.apply(11, 1, 5, &bytes(&page)).is_some());
 }
+
+#[test]
+fn snapshot_plans_are_atomic_and_do_not_commit_lane_changes() {
+    let mut s = loaded();
+    let mut v = vec![1, 0.1f32.to_bits(), 1, 3, 0, 3, 3];
+    v.extend((1..=10).map(|i| (i as f32 * 10.).to_bits()));
+    for (t, speed, lane) in [(0.60f32, 0f32, 1), (0.50, 40., 1), (0.41, 40., 0)] {
+        v.extend([t.to_bits(), speed.to_bits(), 8f32.to_bits(), lane, lane, 7]);
+    }
+    let data = bytes(&v);
+    for end in 0..data.len() {
+        assert!(s.apply(13, 1, 2, &data[..end]).is_none());
+    }
+    for (i, bad) in [
+        (0, 0),
+        (1, ONE),
+        (4, 2),
+        (5, 5),
+        (6, 513),
+        (8, 0),
+        (17, f32::NAN.to_bits()),
+        (23, ONE),
+        (27, 3),
+        (34, 8),
+    ] {
+        let mut m = v.clone();
+        m[i] = bad;
+        assert!(s.apply(13, 1, 2, &bytes(&m)).is_none());
+    }
+    assert!(s.apply(13, 2, 2, &data).is_none());
+    let out = s.apply(13, 1, 2, &data).unwrap();
+    assert_eq!(out.len(), 18);
+    assert_eq!(out[3], 1);
+    assert!((f32::from_bits(out[6]) - 0.54).abs() < 1e-6);
+    assert_eq!(&out[8..12], &[0, u32::MAX, 0, 2]);
+    assert!(s.apply(13, 1, 2, &data).is_none());
+    // A close follower now blocks the left lane, leaving the right lane.
+    v[29] = 0.45f32.to_bits();
+    let out = s.apply(13, 1, 3, &bytes(&v)).unwrap();
+    assert_eq!(&out[10..12], &[2, 3]);
+    assert!(s.apply(7, 1, 4, &[]).is_some());
+    assert!(s.apply(13, 1, 5, &data).is_none());
+}
+
+#[test]
+fn lane_fast_path_preserves_multi_link_parser_and_rejections() {
+    use super::{lanes::Traffic, service::Reader};
+    for count in 1..=4 {
+        let mut v = vec![1, 3, count, 100f32.to_bits()];
+        for _ in 0..count {
+            v.extend([0, ONE]);
+        }
+        v.push(64);
+        for i in 0..64 {
+            v.extend([(i as f32 / 64.).to_bits(), ((i % 9) as f32 * 0.5).to_bits()]);
+        }
+        let data = bytes(&v);
+        for end in 0..=data.len() {
+            let mut r = Reader(&data[..end]);
+            let old = Traffic::load(&mut r, 524288).and_then(|t| t.spaces(3));
+            assert_eq!(Traffic::scores(&mut Reader(&data[..end]), 3), old);
+        }
+        assert!(Traffic::scores(&mut Reader(&data), 2).is_none());
+        v[0] = 2;
+        v.extend([4, 1, ONE, 0, ONE, 0]);
+        assert_eq!(
+            Traffic::scores(&mut Reader(&bytes(&v)), 4),
+            Some([1., 0., 0., 0.])
+        );
+    }
+}

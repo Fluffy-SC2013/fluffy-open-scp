@@ -1,6 +1,6 @@
 //! Anonymous, inherited EA37 work slots. Only value data crosses the process boundary.
 use super::{
-    audit::{self, Audit, Task, COUNT},
+    audit::{self, Audit, COUNT, Task},
     batch,
     lanes::Traffic,
     route,
@@ -128,7 +128,7 @@ fn lanes(slot: &mut [u32]) -> bool {
         out.copy_from_slice(&v.to_le_bytes())
     }
     let mut reader = Reader(&bytes[..n * 4]);
-    let Some(row) = Traffic::load(&mut reader, 524288).and_then(|t| t.spaces(slot[2])) else {
+    let Some(row) = Traffic::scores(&mut reader, slot[2]) else {
         return false;
     };
     if reader.remaining() != 0 {

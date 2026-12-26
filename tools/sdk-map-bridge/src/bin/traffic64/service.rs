@@ -57,6 +57,7 @@ struct World {
     pools: HashMap<usize, Pool>,
     traffic: Traffic,
     lane_epoch: u64,
+    vehicles: super::vehicle::Planner,
 }
 impl World {
     fn load(mut r: Reader) -> Option<Self> {
@@ -96,11 +97,13 @@ impl World {
             pools: HashMap::new(),
             traffic: Traffic::default(),
             lane_epoch: 0,
+            vehicles: Default::default(),
         })
     }
     fn request(&mut self, op: u32, seq: u64, mut r: Reader) -> Option<Vec<u32>> {
         let count = self.graph.starts.len();
         match op {
+            13 => self.vehicles.plan(r, count),
             10..=12 => self.transfer(op, seq, r),
             2 => {
                 let slot = r.n()?;
