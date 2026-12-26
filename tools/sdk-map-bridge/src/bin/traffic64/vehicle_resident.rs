@@ -12,6 +12,7 @@ use std::{
 
 const LINKS: usize = 16384;
 const CARS: usize = 32768;
+const HANDLERS: usize = 4;
 const INPUT: usize = 18 * LINKS + 4 * CARS;
 pub(super) const WORDS: usize = 16 + INPUT + 8 * CARS + 8;
 const NONE: u32 = u32::MAX;
@@ -23,13 +24,18 @@ struct Span {
     n: usize,
 }
 #[derive(Default)]
-pub(super) struct Resident {
-    epoch: u32,
+struct HandlerDelta {
     seq: u32,
     step: [u32; 2],
-    tables: Vec<ArcTable>,
     spans: Vec<Span>,
     previous: Vec<[u32; 3]>,
+}
+#[derive(Default)]
+pub(super) struct Resident {
+    epoch: u32,
+    tables_invalid: bool,
+    tables: Vec<ArcTable>,
+    handlers: [HandlerDelta; HANDLERS],
     current: Vec<[u32; 3]>,
     pair: [Jobs; 2],
     peer: Option<Tandem<Jobs>>,
@@ -73,8 +79,8 @@ impl Resident {
     // Reserve the fixed road directory and start the one CPU peer before the
     // owner observes ready. Do not charge thread creation to a live substep.
     pub(super) fn prepare(&mut self) {
-        self.spans.resize(65536, Span::default());
         self.tables.resize(65536, ArcTable::default());
+        self.handlers[0].spans.resize(65536, Span::default());
         self.peer = Tandem::start("traffic48", Jobs::solve).ok();
     }
     pub(super) fn dispatch(&mut self, mem: &[Word]) -> bool {
@@ -82,29 +88,42 @@ impl Resident {
             return false;
         }
         stamp(mem, 10);
-        // Phase 2 consumes the last committed geometry without changing
-        // the delta base. No worker-visible pointers or agent identities.
-        let ok = if mem[8].load(Relaxed) == 2 {
-            self.correct(mem).is_some()
+        // Low byte selects mode (0=delta, 1=reset, 2=speed correct); bits 8..10
+        // select handler slot (0..3) so EA's three 0xD26B84 handlers never clobber
+        // each other's positional delta baselines.
+        let raw_reset = mem[8].load(Relaxed);
+        let mode = raw_reset & 0xff;
+        let slot = ((raw_reset >> 8) & 0xff) as usize;
+        let ok = if (raw_reset & !0x03ff) != 0 || slot >= HANDLERS {
+            false
+        } else if mode == 2 {
+            self.correct(mem, slot).is_some()
         } else {
-            self.import(mem).is_some()
+            self.import(mem, mode, slot).is_some()
         };
         if !ok {
-            self.seq = 0;
+            if slot < HANDLERS {
+                self.handlers[slot].seq = 0;
+            }
+            if mode == 1 {
+                self.tables_invalid = true;
+            }
         }
         stamp(mem, 14);
         mem[0].store(if ok { 2 } else { 3 }, Release);
         true
     }
-    fn correct(&self, m: &[Word]) -> Option<()> {
+    fn correct(&self, m: &[Word], slot: usize) -> Option<()> {
         let val = |i: usize| m[i].load(Relaxed);
         let _fp = MxcsrScope::enter(val(3))?;
         let dt = f32::from_bits(val(4));
         let n = val(6) as usize;
-        if self.seq == 0
-            || val(1) != self.seq
+        let h = &self.handlers[slot];
+        if h.seq == 0
+            || self.tables_invalid
+            || val(1) != h.seq
             || val(2) != self.epoch
-            || [val(3), val(4)] != self.step
+            || [val(3), val(4)] != h.step
             || !(dt > 0. && dt <= 0.1)
             || !(1..=CARS).contains(&n)
             || val(7) as usize != n * 6
@@ -117,8 +136,8 @@ impl Resident {
         for result in &m[16 + INPUT..].as_chunks::<8>().0[..n] {
             let edge = rows.next()? as usize;
             let i = rows.next()? as usize;
-            let span = self.spans.get(edge)?;
-            if span.seq != self.seq
+            let span = h.spans.get(edge)?;
+            if span.seq != h.seq
                 || i < span.start
                 || i >= span.start + span.n
                 || prior.is_some_and(|old| i <= old)
@@ -133,7 +152,7 @@ impl Resident {
                 rows.number()?,
                 dt,
             )?;
-            let t = f32::from_bits(self.previous.get(i)?[0]);
+            let t = f32::from_bits(h.previous.get(i)?[0]);
             let arc = &self.tables[edge];
             let distance = position(arc, t) + speed * dt;
             if !(0.0..=50100.).contains(&distance) {
@@ -147,7 +166,7 @@ impl Resident {
         Some(())
     }
 
-    fn import(&mut self, m: &[Word]) -> Option<()> {
+    fn import(&mut self, m: &[Word], mode: u32, slot: usize) -> Option<()> {
         let val = |i: usize| m[i].load(Relaxed);
         let (seq, epoch, ftz) = (val(1), val(2), val(3));
         let _fp = MxcsrScope::enter(ftz)?;
@@ -161,17 +180,29 @@ impl Resident {
         {
             return None;
         }
-        match val(8) {
+        match mode {
             1 => {
-                self.tables.clear();
-                self.tables.resize(65536, ArcTable::default());
-                self.spans.clear();
-                self.spans.resize(65536, Span::default());
-                self.previous.clear();
-                self.seq = 0;
-                self.epoch = epoch;
+                if self.tables.len() != 65536 || self.tables_invalid || self.epoch != epoch {
+                    self.tables.clear();
+                    self.tables.resize(65536, ArcTable::default());
+                    for h in &mut self.handlers {
+                        h.seq = 0;
+                        h.previous.clear();
+                        h.spans.clear();
+                    }
+                    self.epoch = epoch;
+                    self.tables_invalid = false;
+                }
+                let h = &mut self.handlers[slot];
+                h.spans.clear();
+                h.spans.resize(65536, Span::default());
+                h.previous.clear();
+                h.seq = 0;
             }
-            0 if self.seq != 0 && seq == self.seq.wrapping_add(1) && epoch == self.epoch => {}
+            0 if !self.tables_invalid
+                && epoch == self.epoch
+                && self.handlers[slot].seq != 0
+                && seq == self.handlers[slot].seq.wrapping_add(1) => {}
             _ => return None,
         }
         for job in &mut self.pair {
@@ -184,6 +215,7 @@ impl Resident {
         self.current.clear();
         let mut data = Input(&m[16..16 + words]);
         let mut last = None;
+        let h = &mut self.handlers[slot];
         for _ in 0..links {
             let id = data.next()? as usize;
             let n = data.next()? as usize;
@@ -217,15 +249,15 @@ impl Resident {
                 return None;
             }
             let start = self.current.len();
-            let old = self.spans[id];
-            let reused = if self.seq != 0 && old.seq == self.seq {
+            let old = h.spans[id];
+            let reused = if h.seq != 0 && old.seq == h.seq {
                 old.n.min(n)
             } else {
                 0
             };
             if reused > 0 {
                 self.current
-                    .extend_from_slice(&self.previous[old.start..old.start + reused]);
+                    .extend_from_slice(&h.previous[old.start..old.start + reused]);
             }
             self.current.resize(start + n, [0; 3]);
             let mut prior = None;
@@ -253,7 +285,7 @@ impl Resident {
             if filled != n {
                 return None;
             }
-            self.spans[id] = Span { seq, start, n };
+            h.spans[id] = Span { seq, start, n };
             let part = usize::from(cars >= 4096 && start >= cars / 2);
             self.pair[part].roads.push(Road {
                 arc: *arc,
@@ -305,9 +337,10 @@ impl Resident {
             m[WORDS - 7 + 2 * i].store((ticks >> 32) as u32, Relaxed);
         }
         self.pair = [a, b];
-        self.seq = seq;
-        self.step = [ftz, dt.to_bits()];
-        std::mem::swap(&mut self.previous, &mut self.current);
+        let h = &mut self.handlers[slot];
+        h.seq = seq;
+        h.step = [ftz, dt.to_bits()];
+        std::mem::swap(&mut h.previous, &mut self.current);
         Some(())
     }
 }
@@ -601,8 +634,59 @@ mod tests {
             mem[0].store(1, Release);
             assert!(state.dispatch(&mem));
             assert_eq!(mem[0].load(Acquire), 3);
-            assert_eq!(state.seq, 0);
+            assert_eq!(state.handlers[0].seq, 0);
         }
+    }
+
+    #[test]
+    fn separate_handlers_keep_independent_delta_baselines() {
+        let mut state = Resident::default();
+        let mem = mailbox();
+        let send_slot = |state: &mut Resident,
+                         slot: u32,
+                         seq: u32,
+                         reset: bool,
+                         rows: &[u32],
+                         links: u32,
+                         cars: u32| {
+            let header = [
+                0,
+                seq,
+                7,
+                0x8000,
+                0.1f32.to_bits(),
+                links,
+                cars,
+                rows.len() as u32,
+                (reset as u32) | (slot << 8),
+            ];
+            for (w, x) in mem.iter().zip(header) {
+                w.store(x, Relaxed)
+            }
+            for (w, x) in mem[16..].iter().zip(rows) {
+                w.store(*x, Relaxed)
+            }
+            mem[0].store(1, Release);
+            assert!(state.dispatch(&mem));
+            mem[0].load(Acquire) == 2
+        };
+        // Handler 0 uploads edge 0 with 2 cars at t=0.5, speed=10.
+        assert!(send_slot(&mut state, 0, 1, true, &link(0, 2), 1, 2));
+        // Handler 1 uploads edge 0 with 1 car at t=0.25, speed=20 (shared geometry).
+        let mut h1 = vec![0, 1, 3, 1, 100f32.to_bits(), 0, 0, 0];
+        h1.extend([0 | (7 << 16), 0.25f32.to_bits(), 20f32.to_bits(), 1]);
+        assert!(send_slot(&mut state, 1, 1, true, &h1, 1, 1));
+        // Handler 0 sends a zero-edit delta; its baseline must be intact despite Handler 1.
+        let delta_h0 = [0, 2, 3, 0, 100f32.to_bits(), 0, 0, 0];
+        assert!(send_slot(&mut state, 0, 2, false, &delta_h0, 1, 2));
+        let at = 16 + INPUT;
+        assert_eq!(mem[at].load(Relaxed), 50f32.to_bits());
+        assert_eq!(mem[at + 1].load(Relaxed), 51f32.to_bits());
+        // Handler 1 sends a zero-edit delta; its baseline must also be intact.
+        let delta_h1 = [0, 1, 3, 0, 100f32.to_bits(), 0, 0, 0];
+        assert!(send_slot(&mut state, 1, 2, false, &delta_h1, 1, 1));
+        assert_eq!(mem[at].load(Relaxed), 25f32.to_bits());
+        assert_eq!(mem[at + 1].load(Relaxed), 27f32.to_bits());
     }
 
     fn mailbox() -> Vec<Word> {
@@ -656,7 +740,7 @@ mod tests {
                     break;
                 }
             } else {
-                assert_eq!(state.seq, 0);
+                assert_eq!(state.handlers[0].seq, 0);
             }
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));

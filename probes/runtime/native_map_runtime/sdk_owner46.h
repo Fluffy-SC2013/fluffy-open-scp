@@ -6,6 +6,10 @@ namespace owner46 {
 using traffic37::Session;
 using traffic37::U;
 constexpr U slot=14,magic=0x46000000;
+static thread_local U reversePass;
+static void nextPass(){
+    reversePass=reversePass==UINT_MAX?1u:reversePass+1u;
+}
 #ifdef OPENSCP_INDEPENDENT_OWNER
 static thread_local bool legacyReplay;
 #endif
@@ -72,9 +76,17 @@ static bool stage(Session& s,Network& net,Heap* heap,U n,U m,U depth,U version,U
         memcpy(heads,current,m*4);
         if(!++s.ownerGeneration)++s.ownerGeneration;
     }
-    // EA 0x2c79b0 is a read-only set lookup. Re-evaluate permissions,
-    // as they can change without adding a road.
-    for(U j=0;j<m;j++)reverse[j]=current[j]/2<n && returnAllowed(mgr,j);
+    // EA 0x2c79b0 is a read-only set lookup keyed by (mgr, j) and is independent
+    // of the active route pool. Refresh once per pool pass or whenever topology,
+    // manager, head count or routeEpoch changes; direct calls without a PoolScope
+    // (reversePass == 0) always recompute.
+    const bool refreshReverse=changed || !reversePass || s.ownerReverseMgr!=mgr ||
+        s.ownerReverseCount!=m || s.ownerReverseEpoch!=version || s.ownerReversePass!=reversePass;
+    if(refreshReverse){
+        for(U j=0;j<m;j++)reverse[j]=current[j]/2<n && returnAllowed(mgr,j);
+        s.ownerReverseMgr=mgr;s.ownerReverseCount=m;
+        s.ownerReverseEpoch=version;s.ownerReversePass=reversePass;
+    }
     if(version!=routeEpoch() || !inSdkCity() || word(r+4)!=U(net.graph))return false;
     s.ownerN=n;s.ownerM=m;s.ownerEpoch=version;
     memcpy(cost,reinterpret_cast<void*>(penalty.start),4*n);
@@ -147,6 +159,16 @@ static bool turn(Byte* r,Heap* heap,int budget,traffic37::settlement::Debit& deb
     static const auto limit=[](){LARGE_INTEGER f={};QueryPerformanceFrequency(&f);
         return load42::Tick(f.QuadPart)/500;}();
     auto start=load42::now();
+    // Most turns complete in ~80 us. Spin briefly in user space before paying
+    // a kernel event wait, matching motion48::submit.
+    for(U spins=0;spins<512 && ReadAcquire(&h.state)==1;++spins){
+        if((spins&63)==63 && load42::now()-start>=limit){
+            debit.timedOut=true;
+            debit.wait=load42::now()-start;
+            s.ownerRetry=GetTickCount()+250;return false;
+        }
+        YieldProcessor();
+    }
     while(ReadAcquire(&h.state)==1){
         WaitForSingleObject(s.done.value,1);
         if(ReadAcquire(&h.state)!=1)break;

@@ -334,6 +334,37 @@ int main(){
         }
     }
     printf("PASS primary/secondary/depth filter readback incl AF %lu\n",caps.MaxAnisotropy);
+    // Stage-6 cubemap LOD bias policy must target ONLY D3DRTYPE_CUBETEXTURE on stage 6
+    // and never touch 2D textures or other stages.
+    {
+        IDirect3DCubeTexture9* cube=nullptr;
+        IDirect3DTexture9* tex2d=nullptr;
+        assert(SUCCEEDED(dev->CreateCubeTexture(8,4,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&cube,nullptr)));
+        assert(SUCCEEDED(dev->CreateTexture(8,8,4,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&tex2d,nullptr)));
+        const float biasVal=-2.0f;
+        DWORD biasBits=0,read=0;
+        memcpy(&biasBits,&biasVal,4);
+        g::cubeLodBiasOverride=1;
+        g::cubeLodBiasOverrideBits=biasBits;
+        assert(SUCCEEDED(dev->SetTexture(6,cube)));
+        assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,0)));
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==biasBits);
+        assert(SUCCEEDED(dev->SetTexture(6,tex2d)));
+        assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,0)));
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==0);
+        assert(SUCCEEDED(dev->SetTexture(0,cube)));
+        assert(SUCCEEDED(dev->SetSamplerState(0,D3DSAMP_MIPMAPLODBIAS,0)));
+        assert(SUCCEEDED(dev->GetSamplerState(0,D3DSAMP_MIPMAPLODBIAS,&read)) && read==0);
+        g::cubeLodBiasOverride=0;
+        assert(SUCCEEDED(dev->SetTexture(6,cube)));
+        assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,0)));
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==0);
+        g::cubeLodBiasOverride=-1;
+        assert(SUCCEEDED(dev->SetTexture(6,nullptr)));
+        assert(SUCCEEDED(dev->SetTexture(0,nullptr)));
+        cube->Release();tex2d->Release();
+        puts("PASS stage-6 cubemap MIPMAPLODBIAS policy isolates cubemaps from 2D/other stages");
+    }
     for(unsigned i=0;i<800000;i++){
         DWORD value=i/8;
         g::scalar(dev,200,value,[&](){return send(value);});

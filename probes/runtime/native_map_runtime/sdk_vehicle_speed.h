@@ -16,6 +16,16 @@ static bool speedMatches(const Byte* base){
            digest(0x335a6c,0x335d8a)==0x588f5b4d &&
            word(base+0x926ba4)==0x83e5a0;
 }
+static int speedOverride=-1;
+static bool speedEnabled(){
+    if(speedOverride>=0)return speedOverride!=0;
+    static int cached=-1;
+    if(cached>=0)return cached!=0;
+    wchar_t value[8]={};
+    auto n=GetEnvironmentVariableW(L"OPENSCP_VEHICLE_SPEED",value,8);
+    cached=(n>0 && n<8 && (!wcscmp(value,L"1") || !_wcsicmp(value,L"true") || !_wcsicmp(value,L"on")))?1:0;
+    return cached!=0;
+}
 static U speedSlot(const U* p){
     return ((p[0]*31u+p[1]*17u+p[2]*7u+p[3])*2654435761u)>>19;
 }
@@ -23,11 +33,12 @@ static void refresh(Frame& f,Tick* stats){
     f.refreshed=true;
     if(!f.valid() || !f.cache->count || word(f.obj+0x29c)!=f.dt)return;
     auto& m=*f.cache;
+    auto& b=m.active();
     traffic37::Access access;
     auto session=access.s;
-    if(!session || session->memory->ledger.ordinal!=m.ordinal)return;
+    if(!session || session->memory->ledger.ordinal!=b.ordinal)return;
     auto& msg=session->memory->motion;
-    if(ReadAcquire(&msg.state)!=2 || msg.seq!=m.seq || msg.epoch!=f.epoch ||
+    if(ReadAcquire(&msg.state)!=2 || msg.seq!=b.seq || msg.epoch!=f.epoch ||
        msg.cars!=m.count || msg.dt!=f.dt || msg.ftz!=f.ftz)return;
     auto start=now();
     U n=0;
@@ -46,7 +57,7 @@ static void refresh(Frame& f,Tick* stats){
         memcpy(p+2,row.params,16);
     }
     if(n){
-        msg.reset=2;msg.words=6*n;msg.cars=n;
+        msg.reset=2u|(f.handler<<8);msg.words=6*n;msg.cars=n;
         ++stats[Sent];stats[Rows]+=n;
         f.posted=now();f.pending=n;
         InterlockedExchange(&msg.state,1);
@@ -59,9 +70,10 @@ static void refresh(Frame& f,Tick* stats){
 static void collect(Frame& f,Tick* stats){
     auto begin=now();
     auto& m=*f.cache;
+    auto& b=m.active();
     traffic37::Access access;
     auto session=access.s;
-    if(!session || session->memory->ledger.ordinal!=m.ordinal){
+    if(!session || session->memory->ledger.ordinal!=b.ordinal){
         stats[PollTime]+=now()-begin;
         return;
     }
@@ -71,10 +83,10 @@ static void collect(Frame& f,Tick* stats){
     stats[PollTime]+=received-begin;
     if(state==1)return;
     const U n=f.pending;f.pending=0;
-    if(state!=2 || msg.reset!=2 || msg.seq!=m.seq || msg.epoch!=f.epoch ||
+    if(state!=2 || msg.reset!=(2u|(f.handler<<8)) || msg.seq!=b.seq || msg.epoch!=f.epoch ||
        msg.cars!=n || msg.dt!=f.dt || msg.ftz!=f.ftz || msg.started<f.posted ||
        msg.finished<msg.started || msg.finished>received || !f.valid()){
-        ++stats[Rejected];m.rebase=true;return;
+        ++stats[Rejected];b.rebase=true;return;
     }
     ++stats[Done];stats[WorkerTime]+=msg.finished-msg.started;
     memset(m.fast,0,sizeof(m.fast));
@@ -85,7 +97,14 @@ static void collect(Frame& f,Tick* stats){
         auto& row=m.velocity[i];
         auto output=msg.output[k];
         row.speed=output[0];
-        m.fast[speedSlot(row.params)]=i+1;
+        const U baseSlot=speedSlot(row.params);
+        for(U probe=0;probe<8;probe++){
+            const U slot=(baseSlot+probe)&8191u;
+            if(!m.fast[slot] || !memcmp(m.velocity[m.fast[slot]-1].params,row.params,16)){
+                m.fast[slot]=i+1;
+                break;
+            }
+        }
         if(m.out[i][1]!=output[1]){
             m.corrections[i]=1;
             memcpy(m.out[i]+1,output+1,12);
@@ -95,27 +114,36 @@ static void collect(Frame& f,Tick* stats){
     stats[CopyTime]+=now()-received;
 }
 static __declspec(noinline) void __fastcall integrate(Byte* obj,void*,Byte* agent,Byte* transaction){
+    if(!speedEnabled())return agentInfo(obj,agent,transaction);
     auto f=current;
     auto update=traffic37::settlement::activeUpdate;
     if(f && update && obj==f->obj){
         auto stats=update->velocity;
         ++stats[Attempts];
         if(!f->refreshed)refresh(*f,stats);
-        else if(f->pending && !(++f->poll&15))collect(*f,stats);
+        else if(f->pending){
+            const U p=f->poll++;
+            if(p==0 || !(p&7))collect(*f,stats);
+        }
         if(f->ready && f->valid() && f->dt==word(obj+0x29c)){
             U input[]={word(agent+0x15c),word(agent+0x160),word(agent+0x34),word(agent+0x168)};
             auto& m=*f->cache;
-            U pos=m.fast[speedSlot(input)];
-            if(pos && !memcmp(m.velocity[pos-1].params,input,sizeof(input))){
-                const U speed=m.velocity[pos-1].speed;
-                // 71DB30..71DC02. Leave stationary timer/replan paths and
-                // all subsequent near-stop and junction handling to retail.
-                if(speed>=0x00800000u && speed<=0x43fa0000u){
-                    sim16::put(transaction+0x58,real(transaction+0x58)+real(obj+0x29c));
-                    sim16::put(agent+0x15c,speed);
-                    sim16::put(agent+0x180,5.f);
-                    sim16::put(agent+0x184,0.f);
-                    ++stats[Applied];return;
+            const U baseSlot=speedSlot(input);
+            for(U probe=0;probe<8;probe++){
+                const U pos=m.fast[(baseSlot+probe)&8191u];
+                if(!pos)break;
+                if(!memcmp(m.velocity[pos-1].params,input,sizeof(input))){
+                    const U speed=m.velocity[pos-1].speed;
+                    // 71DB30..71DC02. Leave stationary timer/replan paths and
+                    // all subsequent near-stop and junction handling to retail.
+                    if(speed>=0x00800000u && speed<=0x43fa0000u){
+                        sim16::put(transaction+0x58,real(transaction+0x58)+real(obj+0x29c));
+                        sim16::put(agent+0x15c,speed);
+                        sim16::put(agent+0x180,5.f);
+                        sim16::put(agent+0x184,0.f);
+                        ++stats[Applied];return;
+                    }
+                    break;
                 }
             }
         }

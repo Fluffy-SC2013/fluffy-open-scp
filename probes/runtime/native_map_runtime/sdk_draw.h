@@ -219,7 +219,46 @@ static HRESULT WINAPI setRender(Device* d,D3DRENDERSTATETYPE k,DWORD v){
         default:return send();
     }
 }
+// Opt-in stage-6 reflection cubemap mip-LOD bias (e.g. OPENSCP_CUBE_LOD_BIAS=-2.0).
+// Retail building4CombineFinalPS samples texCUBE(reflectionSampler : s6, reflectedView)
+// using 8-bit quantized G-Buffer normals, whose screen-space derivatives scale linearly
+// with cubemap width and otherwise clamp 512x512 cubemaps back to mip 2 (~128x128).
+// Applied strictly when stage == 6, key == D3DSAMP_MIPMAPLODBIAS, and the currently
+// bound texture on stage 6 is verified to be D3DRTYPE_CUBETEXTURE.
+static int cubeLodBiasOverride=-1;
+static DWORD cubeLodBiasOverrideBits=0;
+static bool cubeLodBiasConfig(DWORD& outBits){
+    if(cubeLodBiasOverride>=0){
+        if(cubeLodBiasOverride==1){outBits=cubeLodBiasOverrideBits;return true;}
+        return false;
+    }
+    static int biasState=-1;
+    static DWORD bits=0;
+    if(biasState<0){
+        char buf[32]={};
+        DWORD n=GetEnvironmentVariableA("OPENSCP_CUBE_LOD_BIAS",buf,sizeof(buf));
+        biasState=0;
+        if(n>0 && n<sizeof(buf)){
+            char* end=nullptr;
+            float v=strtof(buf,&end);
+            if(end!=buf && *end=='\0' && v<0.f && v>=-4.f){
+                memcpy(&bits,&v,4);
+                biasState=1;
+            }
+        }
+    }
+    if(biasState==1){outBits=bits;return true;}
+    return false;
+}
 static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v){
+    DWORD biasBits=0;
+    if(i==6 && k==D3DSAMP_MIPMAPLODBIAS && sdkCityActive() && cubeLodBiasConfig(biasBits)){
+        IDirect3DBaseTexture9* tex=nullptr;
+        if(d->GetTexture(6,&tex)==D3D_OK && tex){
+            if(tex->GetType()==D3DRTYPE_CUBETEXTURE)v=biasBits;
+            tex->Release();
+        }
+    }
     auto send=[&](){return sampler.get(d)(d,i,k,v);};
     return i<16 && unsigned(k)<16?scalar(d,256+i*16+unsigned(k),v,send):send();
 }

@@ -211,11 +211,23 @@ static void __fastcall drainMock(Byte* r,void*){
 // Independent dependency chain. Each completed batch makes the next
 // available after the native pass returns. This is a structural test,
 // not a prediction of the number of frames saved by a city.
-static unsigned readyBatches,jobCalls;
+static unsigned readyBatches,jobCalls,lastJobBudget;
 static unsigned char __fastcall jobsMock(void*,void*,unsigned ms){
-    assert(!locked && (ms==8 || ms==2));
+    assert(!locked && (ms==8 || ms==2 || (ms>0 && ms<=125)));
+    lastJobBudget=ms;
     ++jobCalls;
     if(stopOnPump)state[0x78]=0;
+    if(!readyBatches)return 0;
+    --readyBatches;
+    return 1;
+}
+static unsigned steppingClockValue;
+static unsigned steppingClock(){return steppingClockValue;}
+static unsigned char __fastcall jobsMockClock(void*,void*,unsigned ms){
+    assert(!locked && ms>0 && ms<=125);
+    lastJobBudget=ms;
+    ++jobCalls;
+    steppingClockValue+=2;
     if(!readyBatches)return 0;
     --readyBatches;
     return 1;
@@ -227,10 +239,10 @@ static void dispatchTests(){
     load42::enabled=true;
     load42::phase(6,true,false);
     load42::attach(&box);
-    auto frame=[&](unsigned cap){
+    auto frame=[&](unsigned cap,unsigned b=2){
         box.plan=LONG((unsigned(box.sequence)<<3)|cap);
         jobCalls=0;
-        retail::publishFrame(state,6,2);
+        retail::publishFrame(state,6,b);
         return jobCalls;
     };
     unsigned rounds[2]={};
@@ -243,9 +255,28 @@ static void dispatchTests(){
     }
     assert(rounds[0]==24 && rounds[1]==8);
     assert(load42::lotData[41]==16 && load42::lotData[42]==16 && load42::lotData[44]==8);
+    // Regression for EA49 loading-screen budget (0x1007E056 = 125 ms > 16 ms cap):
+    // shortened follow-up slices must execute within the remaining burst window
+    // instead of stopping 100% before the first follow-up.
+    auto timedRun=&jobsMockClock;
+    memcpy(&retail::jobPump,&timedRun,sizeof(timedRun));
+    retail::loadTime=steppingClock;
+    steppingClockValue=100;
+    readyBatches=10;
+    assert(frame(6,125)==7 && lastJobBudget==4);
+    assert(load42::lotData[41]==22 && load42::lotData[42]==22);
+    // Custom OPENSCP_LOAD_BURST_MS (>16 ms) must also apply to follow-ups.
+    retail::burstOverride=32;
+    steppingClockValue=200;
+    readyBatches=10;
+    assert(frame(6,125)==7 && lastJobBudget==20);
+    retail::burstOverride=16;
+    retail::loadTime=[](){return 0u;};
+    memcpy(&retail::jobPump,&run,sizeof(run));
+    readyBatches=0;
     assert(frame(6)==1); // empty primary
     readyBatches=1;
-    assert(frame(6)==2 && load42::lotData[41]==17 && load42::lotData[42]==16);
+    assert(frame(6)==2 && load42::lotData[41]==29 && load42::lotData[42]==28);
     readyBatches=10;
     stopOnPump=true;assert(frame(6)==1);stopOnPump=false;state[0x78]=6;
     assert(frame(7)==1); // invalid reply
@@ -257,7 +288,7 @@ static void dispatchTests(){
     assert(frame(6)==1);
     retail::jobPump=nullptr;
     load42::retire();load42::enabled=false;
-    puts("PASS EA45 synthetic chain 24 batches, 24 vs 8 frames at +2, stale/empty/phase/detach");
+    puts("PASS EA45 synthetic chain 24 batches, 24 vs 8 frames at +2, 125ms loading budget follow-ups, stale/empty/phase/detach");
 }
 static void frameTests(){
     // This queue belongs to the standalone test process. Posted messages
