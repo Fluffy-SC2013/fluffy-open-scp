@@ -21,7 +21,7 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-fn frame(m: &Matrix) -> [Vec3; 4] {
+pub(super) fn frame(m: &Matrix) -> [Vec3; 4] {
     let row = |i: usize| [m[i], m[4 + i], m[8 + i]];
     let [r, u, f] = [0, 1, 3].map(|i| {
         let a = row(i);

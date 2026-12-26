@@ -558,6 +558,30 @@ RGBA16Float 场景目标，再把同一模式传给 `Sunlight::bake_scene_with_l
 输出 RGBA8 sRGB，随后可选 FXAA。这里的浮点缓冲只用于内部计算，显示仍为 SDR。
 现有 `bake_scene` 调用、游戏包及游戏内滤镜保持原样。
 
+### 时域抗锯齿的输入
+
+SimCity64 Portable v5.6.1 的 `Play_SimCity64_RTX.cmd` 第 98–106 行和
+`bin/sc2013_hdr_dlss.cfg` 将 Vulkan、画面风格、DLAA 和帧生成分开选择。
+本机配置为 cinematic、DLAA K、Reflex 2，HDR 与帧生成关闭。这些是配置值，
+不能证明实际执行效果。EA x86 的 D3D9 转译路径与独立 SDK 的 Vulkan 设备各自管理资源。
+
+独立宿主可在深度写完后使用 `native_render::CameraMotion::new(device, depth)`，
+调用 `encode(queue, encoder, output, current, previous, [far, near])`。
+示例镜头使用反向深度，普通深度则传 `[near, far]`。输入为未抖动的透视矩阵和对应深度。
+输出与深度同尺寸，RG16Float，单位为像素，从当前像素指向上一帧，右和下为正。
+首帧、切城、切镜和尺寸变化传 `None` 并让时域算法重置历史。天空只响应转动和变焦。
+这一可选通道只覆盖静态几何，不会自动运行或启用 DLSS。
+
+后续接入顺序依照 [Streamline 设备指南](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuide.md)
+与 [DLSS 集成指南](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md)。
+
+1. 在 x64 宿主创建设备前查询支持及所需扩展，安排 Vulkan 设备、队列、命令缓冲和图像状态交接。
+   wgpu 视图不能直接作为 Streamline 原生图像资源传入。缺少支持时保留已有 FXAA。
+2. 补车辆和行人的前后帧变换、透明特效处理、投影抖动及抖动深度重建。按同一帧标识提交
+   无 UI 场景色、深度、运动矢量、输出目标、曝光及相机常量。统一矩阵布局和运动矢量比例。
+3. 先在原生分辨率验证 DLAA 的静止细线、平移拖影和切镜重置，再按设备建议分辨率验证
+   DLSS 超分。完成重建后再合成 UI。帧生成和显示 HDR 分别验收。
+
 游戏基线使用独立脚本，对已打开的游戏 PID 运行
 `python -B probes/runtime/retail_present.py PID NEW.csv --capture PATH/PresentMon.exe`。
 需具备 ETW 采集权限。延时 5 秒后记录 20 秒，按交换链统计 Present 间隔，包含被丢弃帧。
