@@ -394,7 +394,7 @@ impl CityPass {
             Some(
                 self.upload_surfaces(
                     false,
-                    None,
+                    Some(layer),
                     None,
                     true,
                     device,
@@ -402,7 +402,7 @@ impl CityPass {
                     layer
                         .props
                         .iter()
-                        .map(|(b, m)| (true, b, Some(m.as_slice()))),
+                        .map(|(b, m, _)| (true, b, Some(m.as_slice()))),
                 )?,
             )
         };
@@ -432,7 +432,12 @@ impl CityPass {
         let mut surfaces = std::collections::HashMap::new();
         let limits = device.limits();
         let mut draws = Vec::new();
-        let module = device.create_shader_module(include_wgsl!("roads.wgsl"));
+        let module = device.create_shader_module(Self::material_shader(
+            "roads",
+            include_str!("roads.wgsl"),
+            self.miniature,
+        ));
+        let photo_props = self.miniature && instanced;
         let attrs0 = vertex_attr_array![0=>Float32x3,1=>Float32x2];
         let attrs1 = vertex_attr_array![2=>Float32x4,3=>Float32x4,4=>Float32x4,5=>Float32x4];
         let mut buffers = vec![VertexBufferLayout {
@@ -452,13 +457,21 @@ impl CityPass {
             layout: None,
             vertex: VertexState {
                 module: &module,
-                entry_point: Some(if instanced { "prop" } else { "vs" }),
+                entry_point: Some(if photo_props {
+                    "canopy"
+                } else if instanced {
+                    "prop"
+                } else {
+                    "vs"
+                }),
                 compilation_options: Default::default(),
                 buffers: &buffers,
             },
             fragment: Some(FragmentState {
                 module: &module,
-                entry_point: Some(if detailed {
+                entry_point: Some(if photo_props {
+                    "foliage"
+                } else if detailed {
                     "lot"
                 } else if decals.is_some() {
                     "decal"
@@ -573,6 +586,24 @@ impl CityPass {
                     resource: BindingResource::Sampler(sampler),
                 },
             ];
+            let crown;
+            if photo_props {
+                let tree = lot.is_some_and(|layer| layer.props[index].2);
+                let height = if tree {
+                    b.vertices.iter().map(|v| v[2]).fold(0f32, f32::max)
+                } else {
+                    0.
+                };
+                crown = device.create_buffer_init(&util::BufferInitDescriptor {
+                    label: Some("local tree height"),
+                    contents: bytemuck::bytes_of(&height),
+                    usage: BufferUsages::UNIFORM,
+                });
+                entries.push(BindGroupEntry {
+                    binding: 12,
+                    resource: crown.as_entire_binding(),
+                });
+            }
             let uniform;
             if let (Some(m), Some(normals)) = (&b.material, &normals) {
                 let key = m.atlas.as_ref().map(std::sync::Arc::as_ptr);

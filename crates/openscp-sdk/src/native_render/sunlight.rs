@@ -157,18 +157,21 @@ pub enum DaylightLook {
     #[default]
     Original,
     Cinematic,
+    /// Miniature photography with depth-dependent focus and daylight materials.
+    TiltShift,
 }
 impl DaylightLook {
     /// Use for both CityPass and its scene attachment. The examples resolve to sRGB.
     pub fn scene_format(self) -> TextureFormat {
         match self {
             Self::Original => TextureFormat::Rgba8UnormSrgb,
-            Self::Cinematic => TextureFormat::Rgba16Float,
+            Self::Cinematic | Self::TiltShift => TextureFormat::Rgba16Float,
         }
     }
 }
 
 pub struct Sunlight {
+    lens: Option<super::tilt_shift::Lens>,
     volumes: Option<super::ao_volume::Volumes>,
     gather: Option<FullscreenPass>,
     reversed: bool,
@@ -226,8 +229,8 @@ impl Sunlight {
             DaylightLook::Original,
         )
     }
-    /// Original resolves to the CityPass format as before. Cinematic resolves to
-    /// Rgba8UnormSrgb regardless of the linear scene attachment format.
+    /// Original resolves to the CityPass format. Cinematic and TiltShift resolve
+    /// to Rgba8UnormSrgb. Use CityPass::upload_daylight with the same look.
     pub fn bake_scene_with_look(
         device: &Device,
         queue: &Queue,
@@ -301,12 +304,13 @@ impl Sunlight {
             queue.submit([enc.finish()]);
             view
         });
-        let cinematic = look == DaylightLook::Cinematic;
+        let cinematic = look != DaylightLook::Original;
+        let miniature = look == DaylightLook::TiltShift;
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("sunlight"),
             source: ShaderSource::Wgsl(
                 format!(
-                    "const cinematic = {cinematic};\n{}",
+                    "const cinematic = {cinematic};\nconst miniature = {miniature};\n{}",
                     concat!(
                         include_str!("sky.wgsl"),
                         include_str!("cinematic.wgsl"),
@@ -318,7 +322,10 @@ impl Sunlight {
                 .into(),
             ),
         });
-        let output = if cinematic {
+        let lens = miniature.then(|| super::tilt_shift::Lens::new(device, input.texture().size()));
+        let output = if miniature {
+            TextureFormat::Rgba16Float
+        } else if cinematic {
             TextureFormat::Rgba8UnormSrgb
         } else {
             city.format
@@ -418,6 +425,7 @@ impl Sunlight {
         ]);
         let group = bind(&pipeline, &entries);
         Self {
+            lens,
             volumes,
             gather,
             pass: FullscreenPass { pipeline, group },
@@ -438,7 +446,12 @@ impl Sunlight {
         far: f32,
     ) {
         self.update(queue, camera, near, far);
-        self.pass.encode(encoder, output)
+        if let Some(lens) = &self.lens {
+            self.pass.encode(encoder, &lens.scene);
+            lens.resolve(encoder, output);
+        } else {
+            self.pass.encode(encoder, output);
+        }
     }
     /// Gather from the opaque prepass, then redraw with the same camera.
     pub fn gather(

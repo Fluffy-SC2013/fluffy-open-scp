@@ -118,5 +118,17 @@ fn noise(p:vec2f)->f32{
  let forest=field.g*smoothstep(.4,.72,noise(p/23.))*flatness*smoothstep(2.,8.,z);
  let desert=settings.y==1.45;
  surface=mix(surface,select(vec3f(.041,.107,.040),vec3f(.195,.112,.047),desert),forest*select(.6,.16,desert));
+ if miniature {
+   // Break up the 64 m repeat with a rotated, differently scaled sample.
+   let q=mat2x2f(.8,.6,-.6,.8)*p/117.;
+   let field_color=mix(textureSample(faces,tiled,q,0).rgb,textureSample(faces,tiled,q,1).rgb,grass);
+   let land=flatness*smoothstep(1.,6.,z)*(1.-field.a);
+   surface=mix(surface,field_color*settings.y,.32*land);
+   let variation=.67*noise(p/52.)+.33*noise(p/12.);
+   let green=mix(vec3f(1.25,1.34,.97),vec3f(1.95,1.8,1.04),variation);
+   let soil=mix(vec3f(.86,.99,1.12),vec3f(1.13,1.17,1.2),variation);
+   surface*=mix(vec3f(1.),mix(soil,green,grass),land);
+   surface*=1.-.26*forest;
+ }
  return vec4f(surface*(.95+noise(p/8.)*.1)*light(n*sign(n.z)),1.);
 }

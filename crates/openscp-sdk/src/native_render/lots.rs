@@ -19,7 +19,8 @@ pub struct DecalState {
 #[derive(Default)]
 pub struct LotLayer {
     pub(super) batches: Vec<Batch>,
-    pub(super) props: Vec<(Batch, Vec<Mat4>)>,
+    // Preserve plant identity through GPU upload without inspecting texel colors.
+    pub(super) props: Vec<(Batch, Vec<Mat4>, bool)>,
     pub prop_count: usize,
     pub(super) decals: Vec<super::decals::Decal>,
     pub(super) plumes: super::effects::Plumes,
@@ -445,7 +446,9 @@ impl LotLayer {
                     .checked_sub(b.pixels.len() + 20 * b.vertices.len() + 4 * b.indices.len())
                     .ok_or("lot prop budget")?;
                 out.prop_count += matrices.len();
-                out.props.push((b, matrices));
+                let tree = super::lot_props::TREES.contains(&id)
+                    || region.is_some_and(|r| r.tree_models.contains(&id));
+                out.props.push((b, matrices, tree));
             }
         }
         if let Some(saved) = saved {

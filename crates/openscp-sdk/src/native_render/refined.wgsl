@@ -235,6 +235,20 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
    // surface AO, and the interior/exterior opacity mix.
    let env=textureSampleGrad(reflection_cube,linear_filter,reflected,dpdx(reflected),dpdy(reflected));
    shine+=env.rgb*surface.g*strength;
+   if miniature {
+     // Separate roof weathering from grazing-angle reflections in glazing.
+     let roof=smoothstep(.65,.95,normal.z);
+     let matte=mix(.9,1.1,wall.b);
+     color=mix(color,vec3f(dot(color,vec3f(.2126,.7152,.0722))),.21);
+     // Diffuse skylight on matte roof surfaces follows their relief and AO.
+     color+=roof*ao*matte*vec3f(.085,.083,.079);
+     let glass=(1.-opacity)*(1.-roof);
+     let facing=saturate(abs(dot(normal,view)));
+     let fresnel=.04+.96*pow(1.-facing,5.);
+     shine*=mix(vec3f(1.),vec3f(.82,.94,1.04)*(.64+.8*fresnel),glass);
+     shine+=glass*sky*fresnel*ambient;
+     illumination*=mix(vec3f(.97,1.,1.065),vec3f(1.12,1.075,1.),direct*saturate(dot(normal,sun)));
+   }
    if opacity<.999 && pal.z>0. && all(abs(inv)>vec2f(1e-6)) {
      let eye=vec3f(dot(view,u),dot(view,w),dot(view,n));
      let room=interior(v.uv.xy*base.xy*inv,inv,pal.zw,eye,v.origin_seed,v.lights);

@@ -60,6 +60,19 @@ fn slope(p:vec2f,time:f32)->vec2f{
  let spec=vec3f(1.,.95,.85)*glint*(1.-saturate(coverage*coverage*2.5));
  let veil=coverage*coverage*(1.-smoothstep(2000.,10000.,1./v.clip.w));
  let depth=v.column*abs(dot(r[3].xyz,eye))/max(.001,eye.z);
+ if miniature {
+   // Beer attenuation of the destination and Fresnel reflection at the
+   // water/air boundary. Supply premultiplied RGB for the seabed blend.
+   let path=max(0.,depth);
+   let transmit=exp(-path*.38);
+   let f=.02+.98*pow(1.-saturate(nv),5.);
+   let scatter=mix(vec3f(.045,.28,.245),vec3f(.009,.074,.115),smoothstep(0.,17.,path));
+   let body=scatter*(1.-transmit);
+   let reflected_light=sky*f+spec;
+   let shore=saturate(veil*2.);
+   let lit=mix(body*(1.-f)+reflected_light,foam.rgb,shore);
+   return vec4f(lit,1.-transmit*(1.-f)*(1.-shore));
+ }
  let through=mix(.30,.005,smoothstep(0.,70.,depth));
  let opacity=saturate(.15+fresnel);
  let basin=vec3f(.06,.15,.12)*.15*(1.-through);

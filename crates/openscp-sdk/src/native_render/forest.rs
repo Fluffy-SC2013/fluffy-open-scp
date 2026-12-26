@@ -175,7 +175,7 @@ impl LotLayer {
                 && let Some(b) = model(&Sources(packs), id)
             {
                 count += transforms.len();
-                self.props.push((b, transforms));
+                self.props.push((b, transforms, true));
             }
         }
         self.prop_count += count;

@@ -76,7 +76,8 @@ impl Water {
                 usage: BufferUsages::VERTEX,
             })
         };
-        let pipeline = CityPass::make_pipeline(device, city.format, "water", city.reversed);
+        let pipeline =
+            CityPass::make_pipeline(device, city.format, "water", city.reversed, city.miniature);
         let foam = device.create_texture(&TextureDescriptor {
             label: Some("beach_foam"),
             size: Extent3d {

@@ -558,6 +558,28 @@ RGBA16Float 场景目标，再把同一模式传给 `Sunlight::bake_scene_with_l
 输出 RGBA8 sRGB，随后可选 FXAA。这里的浮点缓冲只用于内部计算，显示仍为 SDR。
 现有 `bake_scene` 调用、游戏包及游戏内滤镜保持原样。
 
+### 移轴摄影
+
+独立渲染器的 `--tilt-shift` 与 `--cinematic` 二选一。建议从斜俯视的长焦镜头开始，
+将希望看清的街区放在画面中央。镜头文件每个关键帧依次填写帧号、相机位置、
+注视点、垂直视角和翻滚角。坐标使用城市的 Z 向上世界坐标，两种角度都用度。
+
+```sh
+city_gpu --roads --tilt-shift --shot views.json vulkan CITY.egb MAP.package SimCityData miniature --fxaa
+city_present --inspect --tilt-shift views.json dx12 CITY.egb MAP.package SimCityData
+```
+
+渲染器从画面中心九个深度样本估算对焦距离，按像素位置和视空间深度计算
+离焦半径。焦带保留全分辨率，焦外在半分辨率浮点颜色上采样圆形光圈，随后映射到
+SDR 并按需执行 FXAA。切换镜头自动重新对焦，未做跨帧平滑。材质变化包括地面多尺度
+混合、按树种模型识别的树冠受光、近岸透射与天空反射、屋面漫反射和玻璃掠射反射。
+
+宿主使用 `DaylightLook::TiltShift`，先调用 `CityPass::upload_daylight` 选择材质，
+上传各图层，再把相同模式交给 `Sunlight::bake_scene_with_look`。场景颜色使用
+`look.scene_format()`，场景和深度使用相同尺寸、单层、完整分辨率的纹理视图。
+输出为 RGBA8 sRGB，镜头处理在 `Sunlight::encode` 内完成，界面应在此后合成。
+分辨率改变时重建目标和光照通道。离屏计时列不含镜头处理，不能由此推算完整帧耗时。
+
 ### 时域抗锯齿的输入
 
 SimCity64 Portable v5.6.1 的 `Play_SimCity64_RTX.cmd` 第 98–106 行和

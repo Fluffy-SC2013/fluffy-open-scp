@@ -23,6 +23,38 @@ struct Vertex {
  return Vertex(camera*world,uv,world.xyz,.5);
 }
 
+@group(0) @binding(12) var<uniform> tree_height:f32;
+struct PlantVertex {
+ @builtin(position) clip:vec4f,
+ @location(0) uv:vec2f,
+ @location(1) world:vec3f,
+ @location(2) crown:vec3f,
+ @location(3) @interpolate(flat) seed:f32,
+}
+@vertex fn canopy(@location(0) p:vec3f,@location(1) uv:vec2f,@location(2) x:vec4f,
+ @location(3) y:vec4f,@location(4) z:vec4f,@location(5) t:vec4f)->PlantVertex {
+ let world=mat4x4f(x,y,z,t)*vec4f(p,1.);
+ let height=max(.001,length(z.xyz)*tree_height);
+ let seed=fract(dot(fract(t.xy*vec2f(.1031,.11369)),vec2f(31.7,13.1)));
+ return PlantVertex(camera*world,uv,world.xyz,(world.xyz-t.xyz)/height,seed);
+}
+@fragment fn foliage(v:PlantVertex)->@location(0) vec4f {
+ let texel=textureSample(atlas,filtering,v.uv);
+ let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
+ if texel.a<.5 {discard;}
+ let sun=normalize(vec3f(-.96,-.24,.70));
+ if tree_height<=0. {return vec4f(texel.rgb*(.28+.72*max(0.,dot(n,sun))),1.);}
+ // Shade the crown as a volume rather than lighting each intersecting card.
+ let axis=vec3f(v.crown.xy*1.6,v.crown.z-.58);
+ let outward=axis*inverseSqrt(max(dot(axis,axis),.0001));
+ let top=smoothstep(.16,.95,v.crown.z);
+ let sky=.42+.58*top;
+ let wrap=saturate((dot(outward,sun)+.46)/1.46);
+ let tint=mix(vec3f(.86,1.16,1.03),vec3f(1.39,1.22,.69),v.seed);
+ let light=vec3f(.42,.56,.62)*sky+vec3f(2.15,1.9,.92)*wrap;
+ return vec4f(texel.rgb*tint*light,1.);
+}
+
 // OpenSCP sign.frag.glsl: sample raw channel weights before thresholding.
 @group(0) @binding(3) var<uniform> layers:array<vec4f,5>;
 @group(0) @binding(11) var<uniform> seconds:f32;
@@ -113,5 +145,11 @@ struct Vertex {
    albedo=mix(soil,layer.rgb,coverage);
  }
  let sun=normalize(vec3f(-.96,-.24,.70));
+ if miniature {
+   // Modulate the ground only. Preserve authored masks and normal relief.
+   let detail=textureSampleGrad(bases,wrapping,uv*.37,i32(scale.z),dx*.37,dy*.37).rgb;
+   let grain=dot(detail,vec3f(.2126,.7152,.0722));
+   albedo*=mix(.94,1.16,saturate(grain*2.));
+ }
  return vec4f(albedo*(.28+.72*max(0.,dot(mapped,sun))),1.);
 }

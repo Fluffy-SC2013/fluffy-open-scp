@@ -10,6 +10,7 @@ pub use camera_motion::CameraMotion;
 mod biome;
 mod sky_table;
 mod sunlight;
+mod tilt_shift;
 pub use biome::TerrainMaterial;
 pub use sunlight::{DaylightLook, Sunlight, light_target};
 mod daylight;
@@ -44,6 +45,7 @@ use wgpu::{util::DeviceExt, *};
 /// One draw per mesh batch or daylight surface, plus terrain. Reuse across frames.
 pub struct CityPass {
     reversed: bool,
+    miniature: bool,
     revision: std::sync::atomic::AtomicU64,
     pick: std::sync::OnceLock<(RenderPipeline, BindGroup)>,
     replay: Option<Device>,
@@ -104,6 +106,17 @@ fn check_mesh(vertices: &[[f32; 3]], indices: &[u32]) -> Result<(), &'static str
 }
 
 impl CityPass {
+    /// Select the scene attachment and material variants before uploading layers.
+    pub fn upload_daylight(
+        device: &Device,
+        look: DaylightLook,
+        scene: &Overview,
+        reversed: bool,
+    ) -> Result<Self, &'static str> {
+        let mut city = Self::upload_depth(device, look.scene_format(), scene, reversed)?;
+        city.miniature = look == DaylightLook::TiltShift;
+        Ok(city)
+    }
     /// Single-sampled target with Depth32Float depth (clear to 1).
     pub fn upload(
         device: &Device,
@@ -128,6 +141,7 @@ impl CityPass {
         let (pipeline, group) = Self::geometry_pipeline(device, &camera, format, "fs", reversed);
         Ok(Self {
             reversed,
+            miniature: false,
             profile: Default::default(),
             clock: device.create_buffer_init(&util::BufferInitDescriptor {
                 label: Some("snapshot seconds"),
@@ -163,7 +177,7 @@ impl CityPass {
         fragment: &str,
         reversed: bool,
     ) -> (RenderPipeline, BindGroup) {
-        let pipeline = Self::make_pipeline(device, format, fragment, reversed);
+        let pipeline = Self::make_pipeline(device, format, fragment, reversed, false);
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
@@ -179,29 +193,30 @@ impl CityPass {
         format: TextureFormat,
         fragment: &str,
         reversed: bool,
+        miniature: bool,
     ) -> RenderPipeline {
         let shader = device.create_shader_module(match fragment {
-            "refined" => ShaderModuleDescriptor {
-                label: Some("refined"),
-                source: ShaderSource::Wgsl(
-                    concat!(
-                        include_str!("native_render/sky.wgsl"),
-                        include_str!("native_render/refined.wgsl")
-                    )
-                    .into(),
+            "refined" => Self::material_shader(
+                "refined",
+                concat!(
+                    include_str!("native_render/sky.wgsl"),
+                    include_str!("native_render/refined.wgsl")
                 ),
-            },
-            "water" => ShaderModuleDescriptor {
-                label: Some("water"),
-                source: ShaderSource::Wgsl(
-                    concat!(
-                        include_str!("native_render/sky.wgsl"),
-                        include_str!("native_render/water.wgsl")
-                    )
-                    .into(),
+                miniature,
+            ),
+            "water" => Self::material_shader(
+                "water",
+                concat!(
+                    include_str!("native_render/sky.wgsl"),
+                    include_str!("native_render/water.wgsl")
                 ),
-            },
-            "region" | "terrain" | "facade" => include_wgsl!("native_render/daylight.wgsl"),
+                miniature,
+            ),
+            "region" | "terrain" | "facade" => Self::material_shader(
+                "daylight",
+                include_str!("native_render/daylight.wgsl"),
+                miniature,
+            ),
             _ => include_wgsl!("city.wgsl"),
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
@@ -219,6 +234,17 @@ impl CityPass {
  multiview_mask:None,cache:None
  });
         pipeline
+    }
+
+    fn material_shader(
+        label: &'static str,
+        source: &str,
+        miniature: bool,
+    ) -> ShaderModuleDescriptor<'static> {
+        ShaderModuleDescriptor {
+            label: Some(label),
+            source: ShaderSource::Wgsl(format!("const miniature = {miniature};\n{source}").into()),
+        }
     }
 
     /// Optional ID pass, with the same viewport and transforms as the color

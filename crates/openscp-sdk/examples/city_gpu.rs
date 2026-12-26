@@ -32,12 +32,14 @@ fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
     let roads = scene::road_option(&mut args);
-    let look = if args.first().is_some_and(|a| a == "--cinematic") {
+    let look = if args.first().is_some_and(|a| a == "--tilt-shift") {
+        DaylightLook::TiltShift
+    } else if args.first().is_some_and(|a| a == "--cinematic") {
         DaylightLook::Cinematic
     } else {
         DaylightLook::Original
     };
-    let refined = look == DaylightLook::Cinematic || args.first().is_some_and(|a| a == "--refined");
+    let refined = look != DaylightLook::Original || args.first().is_some_and(|a| a == "--refined");
     let mut daylight = (refined || args.first().is_some_and(|a| a == "--daylight")).then(|| {
         args.remove(0);
         scene::Daylight {
@@ -101,9 +103,12 @@ fn main() -> Result<()> {
     if look == DaylightLook::Cinematic && (shot.is_none() || timings) {
         return Err("--cinematic requires --shot or --dolly with color output".into());
     }
+    if look == DaylightLook::TiltShift && (shot.is_none() || timings) {
+        return Err("--tilt-shift requires --shot or --dolly with color output".into());
+    }
     let [api, egb, map, data, out] = args.as_slice() else {
         return Err(
-            "city_gpu [--extra-package FILE] [--roads] [--daylight | --refined | --cinematic] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa | --timings-only] [--uhd]"
+            "city_gpu [--extra-package FILE] [--roads] [--daylight | --refined | --cinematic | --tilt-shift] [--shot KEYS.json | --dolly KEYS.json | --detail NEW.png] dx12|vulkan CITY.egb MAP.package SimCityData NEW.png|NEW_DIR [--verify-deltas] [--replay] [--fxaa | --timings-only] [--uhd]"
                 .into(),
         );
     };
@@ -133,7 +138,7 @@ fn main() -> Result<()> {
     let (mut view, environment, tick, layer) =
         scene::load_scene(egb, map, data, &extras, roads, daylight.as_mut())?;
     let format = TextureFormat::Rgba8UnormSrgb;
-    let mut renderer = CityPass::upload_depth(&device, look.scene_format(), &view, shot.is_some())?;
+    let mut renderer = CityPass::upload_daylight(&device, look, &view, shot.is_some())?;
     let size = Extent3d {
         width: if uhd { 3840 } else { 1920 },
         height: if uhd { 2160 } else { 1080 },

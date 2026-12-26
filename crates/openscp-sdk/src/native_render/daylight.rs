@@ -131,7 +131,13 @@ impl CityPass {
         if !sea.is_finite() {
             return Err("invalid sea elevation");
         }
-        let ground = Self::make_pipeline(device, self.format, "terrain", self.reversed);
+        let ground = Self::make_pipeline(
+            device,
+            self.format,
+            "terrain",
+            self.reversed,
+            self.miniature,
+        );
         let level = device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("sea elevation"),
             contents: bytemuck::bytes_of(&sea),
@@ -160,6 +166,7 @@ impl CityPass {
             self.format,
             if refined { "refined" } else { "facade" },
             self.reversed,
+            self.miniature,
         );
         let sky = refined.then(|| {
             super::sky_table::SkyTable::new(

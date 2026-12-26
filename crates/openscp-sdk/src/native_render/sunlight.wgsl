@@ -97,6 +97,7 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
  let plane=cross(dpdy(world),dpdx(world));
  let n=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
  if select(z>=1.,z<=0.,reversed){
+   if miniature {return vec4f(sky_color(dir,g,sun.z)*frame.clip.z,log2(1./frame.clip.y));}
    return vec4f(filmic(sky_color(dir,g,sun.z)),1.);
  }
  let surface=textureLoad(scene,pixel,0);
@@ -125,6 +126,11 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
    // Keep the regional quadratic falloff, with a 10 km clear-air scale.
    let path=(world-frame.eye.xyz)/10000.;
    let air=exp(-dot(path,path));
+   if miniature {
+     // Keep highlights linear through the aperture. Store log view distance
+     // so FP16 depth retains the same relative precision across the city.
+     return vec4f(mix(horizon,radiance*.35,min(tau,air))*frame.clip.z,-log2(inv_depth));
+   }
    return vec4f(filmic(mix(horizon,radiance*.35,min(tau,air))),1.);
  }
  let mu=mix(saturate(1.-g)*.2,1.,abs(dir.z))+.01;

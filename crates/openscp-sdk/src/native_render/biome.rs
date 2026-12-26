@@ -193,7 +193,8 @@ impl CityPass {
             return Err("invalid terrain sea level");
         }
         let day = self.daylight.as_mut().ok_or("daylight required")?;
-        let ground = Self::make_pipeline(device, self.format, "region", self.reversed);
+        let ground =
+            Self::make_pipeline(device, self.format, "region", self.reversed, self.miniature);
         let texture = |side, depth, levels, format, bytes: &[u8]| {
             device
                 .create_texture_with_data(
