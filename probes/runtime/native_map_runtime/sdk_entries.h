@@ -313,6 +313,10 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
                 operation(0x336942,v48::simulate);
                 operation(0x33452c,v48::forward);
                 operation(0x33454f,v48::advance);
+                if(v48::speedMatches(image)){
+                    method(0x333ada,0x31db30,v48::agentInfo);
+                    operation(0x333ada,v48::integrate);
+                }
             }
 #endif
             bindEntry(0x320a60,{0x53,0x55,0x56,0x57,0x8b,0x7c,0x24,0x14},vehicles30::nextStock,vehicles30::nextLane);

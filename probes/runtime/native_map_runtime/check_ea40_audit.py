@@ -47,10 +47,15 @@ def check(root):
                                        "sim_peak_ticks", "sim_steps", "sim_wall_ticks")):
                 assert (max if k == 3 else sum)(b[k] for b in buckets) == route[field]
         if active["ea"] >= 49:
+            velocity = route["velocity49"]
+            assert len(velocity) == 4
+            for v, vehicle in zip(velocity, route["vehicle48"], strict=True):
+                assert len(v) == 12 and v[1] <= v[0] and v[2] == sum(v[3:6]) and v[11] <= vehicle[15]
+            assert velocity[2][:7] == [5, 2, 1, 1, 0, 0, 2] and velocity[2][11] == 1
             walking = route["pedestrian49"]
             assert len(walking) == 4
             for p in walking:
-                assert len(p) == 12 and p[11] <= p[10]
+                assert len(p) == 16 and p[11] <= p[10] and p[14]+p[15] <= p[13]
                 assert p[2] <= p[0] and p[7] <= p[5] and p[4] <= p[3] and p[9] <= p[8]
             assert walking[2][:3] == [3, 192, 1] and walking[2][5:8] == [2, 128, 1]
             assert walking[2][3] and walking[2][8]
@@ -65,7 +70,7 @@ def check(root):
                 assert sum(v[22:25]) <= v[21]
                 assert v[36] == v[18]+v[19]+v[37] and v[39] <= v[38]
                 assert sum(v[32:36]) <= 2*v[24]
-            assert vehicles[2][15] == 1 and vehicles[2][14] == 2
+            assert vehicles[2][14:16] == ([3, 2] if active["ea"] >= 49 else [2, 1])
             assert vehicles[2][8] >= 3 and vehicles[2][17] >= 2
         assert route["whole_turns"] == 128 and not route["timeouts"]
         assert 0 < sum(route[k] for k in ("capture_ticks", "await_ticks", "commit_ticks")) <= route["frontier_ticks"]

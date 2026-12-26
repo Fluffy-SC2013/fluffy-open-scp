@@ -20,9 +20,13 @@ struct Link {
     float bounds[3],length;
     bool complete;
 };
+struct VelocityRow { U key,edge,params[4],speed; };
 struct Mirror {
+    VelocityRow velocity[cars48];
+    U fast[8192],corrections[cars48],count;
     U ordinal,epoch,seq;
     Tick retry;
+    bool rebase;
     Link link[65536];
     Input data[2][cars48];
     U out[cars48][8];
@@ -39,6 +43,10 @@ struct Frame {
     bool tried=false;
     const U* candidate=nullptr;
     U edge=0;
+    bool refreshed=false,ready=false,corrected=false;
+    U dt=0;
+    Tick posted=0;
+    U pending=0,poll=0;
     bool valid() const {
         const U mx=_mm_getcsr();
         return cache && retail::supportedMxcsr(mx) && retail::mxcsrFtzBit(mx)==ftz && city12::routeEpoch()==epoch;
@@ -60,7 +68,7 @@ static bool build(Frame& f,Mirror& m,Vehicles48& msg,U ordinal){
     auto curves=reinterpret_cast<Byte*>(word(road+0xa0));
     if(!curves)return false;
     f.ftz=retail::mxcsrFtzBit(mx);f.epoch=city12::routeEpoch();
-    const bool reset=!m.seq || m.seq==UINT_MAX || m.ordinal!=ordinal || m.epoch!=f.epoch;
+    const bool reset=m.rebase || !m.seq || m.seq==UINT_MAX || m.ordinal!=ordinal || m.epoch!=f.epoch;
     if(reset){memset(m.link,0,sizeof(m.link));m.seq=0;}
     const U next=m.seq+1;
     auto previous=m.data[m.seq&1],rows=m.data[next&1];
@@ -101,6 +109,8 @@ static bool build(Frame& f,Mirror& m,Vehicles48& msg,U ordinal){
                 if(!a || !(t>=0 && t<=1) || a[0x1d2]>=lanes)continue;
                 float speed=real(a+0x15c);
                 if(!(speed>=0 && speed<=500))continue;
+                m.velocity[cars].key=key;
+                m.velocity[cars].edge=id;
                 rows[cars++]={{word(entry),word(a+0x15c),lanePair(a,lanes)}};
             }
             U size=cars-start;
@@ -138,6 +148,7 @@ static bool build(Frame& f,Mirror& m,Vehicles48& msg,U ordinal){
         }
     }
     if(!links)return false;
+    m.count=cars;f.dt=word(&dt);
     msg.seq=next;msg.epoch=f.epoch;msg.ftz=f.ftz;msg.dt=word(&dt);
     msg.reset=reset;msg.words=words;msg.links=links;msg.cars=cars;
     f.stats[BytesSent]+=4*words;f.stats[Resets]+=reset;
@@ -156,6 +167,7 @@ static void submit(Frame& f){
     auto ordinal=s->memory->ledger.ordinal;
     if(start<m.retry && m.ordinal==ordinal){++f.stats[Busy];return;}
     m.retry=0;
+    if(ReadAcquire(&msg.state)==3)m.rebase=true;
     bool ready=build(f,m,msg,ordinal);
     auto sent=now();
     f.stats[Capture]+=sent-start;
@@ -189,9 +201,11 @@ static void submit(Frame& f){
     for(U i=0;i<4;i++)f.stats[Movement+i]+=msg.stages[i];
     memcpy(m.out,msg.output,msg.cars*sizeof(m.out[0]));
     m.seq=msg.seq;m.ordinal=ordinal;m.epoch=msg.epoch;
+    m.rebase=false;
     f.cache=&m;
     ++f.stats[Completed];f.stats[Copy]+=now()-received;
 }
+#include "sdk_vehicle_speed.h"
 static void __fastcall simulate(Byte* obj,void*){
     auto update=traffic37::settlement::activeUpdate;
     Frame* saved=current;
@@ -207,6 +221,7 @@ static void __fastcall simulate(Byte* obj,void*){
     if(!storage)storage.reset(new(std::nothrow) Mirror{});
     if(storage)current=&f;
     step(obj);
+    if(f.pending)++update->velocity[Late];
     f.stats[StepTime]+=now()-start;
 }
 // A result is a pure function of the table, direction and position. Equal
@@ -224,7 +239,7 @@ static float __fastcall forward(Byte* road,void*,float t,U seg,U dir){
                 for(U i=link.cursor;i<link.n && i<link.cursor+8;i++){
                     if(rows[i].value[0]!=word(&t))continue;
                     link.cursor=i+1;f->edge=2*seg+dir;
-                    f->candidate=m.out[link.start+i];++f->stats[ForwardHit];
+                    f->candidate=m.out[link.start+i];f->corrected=f->ready && m.corrections[link.start+i]!=0;++f->stats[ForwardHit];
                     float value;memcpy(&value,f->candidate,4);return value;
                 }
             }
@@ -239,7 +254,10 @@ static void __fastcall advance(Byte* road,void*,float d,U seg,U dir,float* t,flo
         auto hit=f->candidate;f->candidate=nullptr;
         if(hit && f->edge==2*seg+dir && hit[1]==word(&d)){
             memcpy(t,hit+2,4);memcpy(over,hit+3,4);
-            ++f->stats[InverseHit];return;
+            ++f->stats[InverseHit];
+            if(f->corrected && traffic37::settlement::activeUpdate)
+                ++traffic37::settlement::activeUpdate->velocity[RevisedMotion];
+            return;
         }
     }
     inverse(road,d,seg,dir,t,over);

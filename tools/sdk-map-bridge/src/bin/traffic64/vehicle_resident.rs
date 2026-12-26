@@ -26,6 +26,7 @@ struct Span {
 pub(super) struct Resident {
     epoch: u32,
     seq: u32,
+    step: [u32; 2],
     tables: Vec<ArcTable>,
     spans: Vec<Span>,
     previous: Vec<[u32; 3]>,
@@ -81,7 +82,13 @@ impl Resident {
             return false;
         }
         stamp(mem, 10);
-        let ok = self.import(mem).is_some();
+        // Phase 2 consumes the last committed geometry without changing
+        // the delta base. No worker-visible pointers or agent identities.
+        let ok = if mem[8].load(Relaxed) == 2 {
+            self.correct(mem).is_some()
+        } else {
+            self.import(mem).is_some()
+        };
         if !ok {
             self.seq = 0;
         }
@@ -89,6 +96,57 @@ impl Resident {
         mem[0].store(if ok { 2 } else { 3 }, Release);
         true
     }
+    fn correct(&self, m: &[Word]) -> Option<()> {
+        let val = |i: usize| m[i].load(Relaxed);
+        let _fp = MxcsrScope::enter(val(3))?;
+        let dt = f32::from_bits(val(4));
+        let n = val(6) as usize;
+        if self.seq == 0
+            || val(1) != self.seq
+            || val(2) != self.epoch
+            || [val(3), val(4)] != self.step
+            || !(dt > 0. && dt <= 0.1)
+            || !(1..=CARS).contains(&n)
+            || val(7) as usize != n * 6
+        {
+            return None;
+        }
+        let mut rows = Input(&m[16..16 + n * 6]);
+        let mut prior = None;
+        stamp(m, 12);
+        for result in &m[16 + INPUT..].as_chunks::<8>().0[..n] {
+            let edge = rows.next()? as usize;
+            let i = rows.next()? as usize;
+            let span = self.spans.get(edge)?;
+            if span.seq != self.seq
+                || i < span.start
+                || i >= span.start + span.n
+                || prior.is_some_and(|old| i <= old)
+            {
+                return None;
+            }
+            prior = Some(i);
+            let speed = integrate(
+                rows.number()?,
+                rows.number()?,
+                rows.number()?,
+                rows.number()?,
+                dt,
+            )?;
+            let t = f32::from_bits(self.previous.get(i)?[0]);
+            let arc = &self.tables[edge];
+            let distance = position(arc, t) + speed * dt;
+            if !(0.0..=50100.).contains(&distance) {
+                return None;
+            }
+            let (u, over) = arc.advance(distance);
+            for (dst, x) in result.iter().zip([speed, distance, u, over]) {
+                dst.store(x.to_bits(), Relaxed);
+            }
+        }
+        Some(())
+    }
+
     fn import(&mut self, m: &[Word]) -> Option<()> {
         let val = |i: usize| m[i].load(Relaxed);
         let (seq, epoch, ftz) = (val(1), val(2), val(3));
@@ -248,9 +306,30 @@ impl Resident {
         }
         self.pair = [a, b];
         self.seq = seq;
+        self.step = [ftz, dt.to_bits()];
         std::mem::swap(&mut self.previous, &mut self.current);
         Some(())
     }
+}
+
+// EA 71DB4A..71DB9F. Keep separate single-precision multiply/add and
+// strict comparisons (including ties and signed zeros) as in the owner.
+fn integrate(speed: f32, target: f32, accel: f32, brake: f32, dt: f32) -> Option<f32> {
+    if ![speed, target, accel, brake]
+        .iter()
+        .all(|x| (0.0..=500.).contains(x))
+    {
+        return None;
+    }
+    Some(if speed > target {
+        let next = speed - brake;
+        if target > next { target } else { next }
+    } else if speed < target {
+        let next = accel * dt + speed;
+        if next > target { target } else { next }
+    } else {
+        speed
+    })
 }
 
 // Match the retail operation order, including the first reverse interval.
@@ -456,6 +535,76 @@ mod tests {
         }
         v
     }
+    #[test]
+    fn speed_rebase_matches_limits_and_retains_the_original_delta_base() {
+        assert_eq!(integrate(10., 12., 30., 0., 0.1), Some(12.));
+        assert_eq!(integrate(10., 0., 0., 3., 0.1), Some(7.));
+        assert_eq!(integrate(10., 9., 0., 3., 0.1), Some(9.));
+        assert_eq!(integrate(10., 10., 0., 5., 0.1), Some(10.));
+        assert_eq!(integrate(10., f32::NAN, 0., 0., 0.1), None);
+        let mut state = Resident::default();
+        let mem = mailbox();
+        assert!(send(&mut state, &mem, 1, true, &link(0, 1), 1, 1));
+        let correct = |state: &mut Resident, index: u32| {
+            for (j, v) in [
+                0,
+                index,
+                10f32.to_bits(),
+                20f32.to_bits(),
+                20f32.to_bits(),
+                0,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                mem[16 + j].store(v, Relaxed);
+            }
+            mem[7].store(6, Relaxed);
+            mem[8].store(2, Relaxed);
+            mem[0].store(1, Release);
+            assert!(state.dispatch(&mem));
+            mem[0].load(Acquire) == 2
+        };
+        assert!(correct(&mut state, 0));
+        let at = 16 + INPUT;
+        assert_eq!(mem[at].load(Relaxed), 12f32.to_bits());
+        assert_eq!(mem[at + 1].load(Relaxed), 51.2f32.to_bits());
+        assert!(send(
+            &mut state,
+            &mem,
+            2,
+            false,
+            &[0, 1, 3, 0, 100f32.to_bits(), 0, 0, 0],
+            1,
+            1
+        ));
+        assert_eq!(mem[at + 1].load(Relaxed), 51f32.to_bits());
+        assert!(!correct(&mut state, 1));
+        assert!(!correct(&mut state, 0));
+    }
+
+    #[test]
+    fn reject_shifted_step_or_fp_environment_before_reusing_geometry() {
+        let mut state = Resident::default();
+        let mem = mailbox();
+        for (word, value) in [(1, 2), (2, 8), (3, 0), (4, 0.05f32.to_bits())] {
+            assert!(send(&mut state, &mem, 1, true, &link(1, 1), 1, 1));
+            for (j, v) in [1, 0, 10f32.to_bits(), 20f32.to_bits(), 20f32.to_bits(), 0]
+                .into_iter()
+                .enumerate()
+            {
+                mem[16 + j].store(v, Relaxed);
+            }
+            mem[7].store(6, Relaxed);
+            mem[8].store(2, Relaxed);
+            mem[word].store(value, Relaxed);
+            mem[0].store(1, Release);
+            assert!(state.dispatch(&mem));
+            assert_eq!(mem[0].load(Acquire), 3);
+            assert_eq!(state.seq, 0);
+        }
+    }
+
     fn mailbox() -> Vec<Word> {
         (0..WORDS).map(|_| Word::new(0)).collect()
     }

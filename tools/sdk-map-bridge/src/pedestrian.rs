@@ -13,6 +13,8 @@ struct Order {
     before: Vec<Row>,
     after: Vec<Row>,
     slots: Vec<Row>,
+    units: usize,
+    history: Option<[u32; 2]>,
 }
 
 fn resize(rows: &mut Vec<Row>, n: usize) -> bool {
@@ -28,8 +30,8 @@ fn resize(rows: &mut Vec<Row>, n: usize) -> bool {
 }
 
 impl Order {
-    // A segment may share its most important endpoint with several neighbours.
-    // Preserve the native permutation of all ties at the quality cutoff.
+    // Cache only the unmodified native permutation. The continuity pass
+    // is reapplied against the last actual allocation, even on cache hits.
     fn rank(&mut self, rows: &mut [Row], sort: impl FnOnce(&mut [Row])) -> bool {
         if self.before == rows && self.after.len() == rows.len() {
             rows.copy_from_slice(&self.after);
@@ -44,6 +46,50 @@ impl Order {
             sort(rows);
         }
         false
+    }
+
+    fn prior(&self, row: &Row) -> Option<u32> {
+        if row[0] != 1 || row[1] >= LIMIT as u32 {
+            return None;
+        }
+        let slot = self.slots.get(self.units + row[1] as usize)?;
+        (slot[0] == 1 && slot[1] == row[1]).then_some(slot[2])
+    }
+
+    // On-screen adjacent roads can share the same most important endpoint.
+    // Prefer the last high-quality road only within an exact positive tie.
+    // Retail still applies all exclusions and the complete budget afterwards.
+    fn prefer_previous(&self, rows: &mut [Row]) -> u32 {
+        let mut promoted = 0;
+        for i in 1..rows.len() {
+            let a = rows[i - 1];
+            let b = rows[i];
+            if a[0] == 1
+                && b[0] == 1
+                && a[2] == 3
+                && b[2] == 3
+                && a[3] == b[3]
+                && (0x00800000..0x7f800000).contains(&a[3])
+                && self.prior(&a) == Some(3)
+                && self.prior(&b) == Some(0)
+            {
+                rows.swap(i - 1, i);
+                promoted += 1;
+            }
+        }
+        promoted
+    }
+
+    fn transitions(&self, rows: &[Row]) -> [u32; 3] {
+        let mut counts = [0; 3];
+        for row in rows {
+            if let Some(old) = self.prior(row) {
+                counts[0] += 1;
+                counts[1] += u32::from(old == 3 && row[2] == 0);
+                counts[2] += u32::from(old == 0 && row[2] == 3);
+            }
+        }
+        counts
     }
 
     // Retail 737320: unsigned type then signed index. Units are dense
@@ -63,6 +109,7 @@ impl Order {
         if n > rows.len() * 4 || !resize(&mut self.slots, n) {
             return false;
         }
+        self.units = units;
         self.slots.fill(EMPTY);
         for &row in rows.iter() {
             let index = row[1] as usize;
@@ -96,13 +143,21 @@ unsafe extern "C" fn sdk_pedestrian_order(
     count: u32,
     rank: Option<Native>,
     comparator: u32,
+    context: *mut [u32; 6],
 ) -> u32 {
     static CACHE: Mutex<Order> = Mutex::new(Order {
         before: Vec::new(),
         after: Vec::new(),
         slots: Vec::new(),
+        units: 0,
+        history: None,
     });
-    if !(64..=LIMIT as u32).contains(&count) || start.is_null() || !start.is_aligned() {
+    if context.is_null()
+        || !context.is_aligned()
+        || !(64..=LIMIT as u32).contains(&count)
+        || start.is_null()
+        || !start.is_aligned()
+    {
         return 0;
     }
     let Ok(mut order) = CACHE.try_lock() else {
@@ -111,14 +166,32 @@ unsafe extern "C" fn sdk_pedestrian_order(
     // SAFETY: The caller provides the same exclusive array and count used
     // by the two fingerprinted cdecl sort calls. The native sort is synchronous.
     let rows = unsafe { std::slice::from_raw_parts_mut(start, count as usize) };
+    // SAFETY: The caller owns a separate six-word stack record for this call.
+    let context = unsafe { &mut *context };
+    let scope = [context[0], context[1]];
+    let same = scope[0] != 0 && order.history == Some(scope);
     if let Some(native) = rank {
         let hit = order.rank(rows, |values| {
             let range = values.as_mut_ptr_range();
             unsafe { native(range.start, range.end, comparator) };
         });
+        if same {
+            context[2] = order.prefer_previous(rows);
+        }
         1 + u32::from(hit)
     } else {
-        2 * u32::from(order.restore(rows))
+        let changes = if same {
+            order.transitions(rows)
+        } else {
+            [0; 3]
+        };
+        order.history = None;
+        if !order.restore(rows) {
+            return 0;
+        }
+        context[3..].copy_from_slice(&changes);
+        order.history = Some(scope);
+        2
     }
 }
 
@@ -158,6 +231,54 @@ mod tests {
             expected.sort_unstable_by_key(|v| (v[0], v[1] as i32));
             assert!(order.restore(&mut rows));
             assert_eq!(rows, expected);
+        }
+    }
+
+    #[test]
+    fn exact_visible_road_ties_keep_the_previous_winner_without_crossing_priorities() {
+        let mut order = Order::default();
+        let w = 1.0f32.to_bits();
+        let mut old = [[1, 0, 3, w], [1, 1, 0, w], [0, 0, 0, w]];
+        assert!(order.restore(&mut old));
+        let mut next = [[1, 0, 3, w], [1, 1, 3, w], [0, 0, 3, w]];
+        assert_eq!(order.prefer_previous(&mut next), 1);
+        assert_eq!([next[0][1], next[1][1]], [1, 0]);
+        next[0][2] = 0;
+        assert_eq!(order.transitions(&next), [2, 0, 0]);
+        next.swap(0, 1);
+        next[0][2] = 0;
+        next[1][2] = 3;
+        assert_eq!(order.transitions(&next), [2, 1, 1]);
+        for (a, b) in [(w, w - 1), (0, 0), (0xff7fffff, 0xff7fffff)] {
+            let mut rows = [[1, 0, 3, a], [1, 1, 3, b]];
+            assert_eq!(order.prefer_previous(&mut rows), 0);
+        }
+    }
+
+    #[test]
+    fn ffi_resets_priority_history_on_road_edit_or_city_switch() {
+        unsafe extern "C" fn already_ranked(_: *mut Row, _: *mut Row, _: u32) {}
+        let w = 1.0f32.to_bits();
+        let mut rows = [PAD; 64];
+        for (ordinal, epoch, expected) in [(1, 2, 0), (1, 2, 1), (1, 3, 0), (2, 3, 0)] {
+            let mut context = [ordinal, epoch, 0, 0, 0, 0];
+            rows[0] = [1, 0, 3, w];
+            rows[1] = [1, 1, 3, w];
+            // SAFETY: Both calls use distinct stack arrays of the declared lengths.
+            unsafe {
+                sdk_pedestrian_order(rows.as_mut_ptr(), 64, Some(already_ranked), 0, &mut context);
+                assert_eq!(context[2], expected);
+                for row in &mut rows[..2] {
+                    if row[1] == 1 {
+                        row[2] = 0;
+                    }
+                }
+                assert_eq!(
+                    sdk_pedestrian_order(rows.as_mut_ptr(), 64, None, 0, &mut context),
+                    2
+                );
+            }
+            assert_eq!(context[3], expected * 2);
         }
     }
 

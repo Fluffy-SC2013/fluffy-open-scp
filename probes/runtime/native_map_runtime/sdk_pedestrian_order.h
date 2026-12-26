@@ -5,7 +5,7 @@
 namespace pedestrian49 {
 using Sort=void(__cdecl*)(Byte*,Byte*,unsigned);
 static Sort rankNative,restoreNative;
-extern "C" unsigned sdk_pedestrian_order(Byte*,unsigned,Sort,unsigned);
+extern "C" unsigned sdk_pedestrian_order(Byte*,unsigned,Sort,unsigned,unsigned*);
 
 static bool matches(const Byte* base){
     auto digest=[&](unsigned begin,unsigned end){
@@ -30,7 +30,9 @@ static void __cdecl order(Byte* first,Byte* last,unsigned compare){
         return native(first,last,compare);
     const unsigned n=bytes/16;
     auto begin=load42::now();
-    auto status=sdk_pedestrian_order(first,n,Rank?native:nullptr,compare);
+    unsigned context[6]={frame->ordinal,city12::routeEpoch()};
+    auto status=sdk_pedestrian_order(first,n,Rank?native:nullptr,compare,context);
+    for(unsigned i=0;i<4;i++)frame->walking[12+i]+=context[2+i];
     if(!status)native(first,last,compare);
     auto ticks=load42::now()-begin;
     auto stats=frame->walking+(Rank?0:5);

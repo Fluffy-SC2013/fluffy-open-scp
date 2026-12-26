@@ -53,7 +53,7 @@ struct Shared {
     Batch39 batches[16];
     U arena[4+20*ownerRoads+2*ownerHeads];
     Vehicles48 motion;
-    unsigned long long speed[4][32],vehicle[4][40],walking[4][12];
+    unsigned long long speed[4][32],vehicle[4][40],walking[4][16],velocity[4][12];
     unsigned long long turn[12];
     load42::Mailbox load;
     // EA40 transport envelope. Previous ownership is transferred with the

@@ -3,7 +3,8 @@
 namespace verify48 {
 using namespace vehicles30;
 namespace v=vehicles30::motion48;
-static unsigned fallback;
+static unsigned fallback,stockUpdates;
+static void __fastcall infoStock(Byte*,void*,Byte*,Byte*){++stockUpdates;}
 static void __fastcall inverseStock(Byte*,void*,float,unsigned,unsigned,float* t,float* over){
     ++fallback;*t=-1;*over=-1;
 }
@@ -69,6 +70,35 @@ static void run(settlement::Update& update){
     send();assert(msg.reset || msg.words==10);
     balance(obj,paths+24,0,0,3);
     assert(agents[1][4+0x1d2]==0 && update.vehicles[v::Changes]==1);
+    // After the lane pass, the native task changes desired speed and brake.
+    auto oldInfo=v::agentInfo;loadtest::mock(v::agentInfo,infoStock);
+    Byte tx[0x60]={};
+    auto a=agents[1]+4,b=agents[2]+4;
+    put(a+0x160,20.f);put(a+0x34,20.f);
+    put(b+0x160,2.f);put(b+0x168,4.f);
+    put(agents[0]+4+0x160,10.f);
+    stockUpdates=0;
+    v::refresh(f,update.velocity);
+    assert(f.pending==2);
+    v::integrate(obj,nullptr,a,tx);
+    assert(stockUpdates==1 && !real(tx+0x58)); // never wait at the first car
+    stockUpdates=0;
+    until([&]{v::collect(f,update.velocity);return !f.pending;});
+    assert(f.ready);
+    v::integrate(obj,nullptr,a,tx);
+    assert(real(a+0x15c)==12.f && real(tx+0x58)==.1f && real(a+0x180)==5.f && !stockUpdates);
+    v::integrate(obj,nullptr,b,tx);
+    assert(real(b+0x15c)==6.f && real(tx+0x58)==.2f && !stockUpdates);
+    s=v::forward(graph,nullptr,.5f,0,0);
+    v::advance(graph,nullptr,s+1.2f,0,0,&t,&excess);
+    assert(std::fabs(t-.512f)<1e-6f && !excess && fallback==1);
+    put(a+0x15c,10.f);put(a+0x160,15.f);
+    v::integrate(obj,nullptr,a,tx);
+    assert(stockUpdates==1 && real(a+0x15c)==10.f && real(tx+0x58)==.2f);
+    put(a+0x160,20.f);put(obj+0x29c,.05f);
+    v::integrate(obj,nullptr,a,tx);
+    assert(stockUpdates==2);
+    v::agentInfo=oldInfo;
     check=oldCheck;left=oldLeft;v::inverse=oldInverse;
     v::current=nullptr;v::storage.reset();
     puts("PASS EA48 live mailbox, zero and single delta, movement adoption, stale speed, neighbour veto and ordered lane change");

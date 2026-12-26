@@ -85,7 +85,7 @@ internal static class TrafficAudit {
             v[36],v[37],v[38],v[39]);
     }
     static void ReportWalking(long[] p,long[] b,double ms) {
-        if(p==null || p.Length!=12 || p.Any(x=>x<0) || p[11]>p[10] || p[10]>b[0] ||
+        if(p==null || p.Length!=16 || p.Any(x=>x<0) || p[11]>p[10] || p[10]>b[0] || p[14]+p[15]>p[13] ||
            p[2]>p[0] || p[7]>p[5] || p[4]>p[3] || p[9]>p[8] || p[3]>b[7] || p[8]>b[7]-p[3]) {
             Console.WriteLine(L("  行人分项缺失或不一致。","  Missing or inconsistent pedestrian breakdown."));
             return;
@@ -93,12 +93,30 @@ internal static class TrafficAudit {
         Console.WriteLine(L("  行人压力估算  超过 5 ms 且占比超过 5% 的更新 {0}/{1}  {2}（不能推算提前交付人数）",
             "  Estimated pedestrian pressure  Updates above 5 ms and 5%  {0}/{1}  {2} (early deliveries unknown)"),
             p[11],p[10],Ratio48(p[11],p[10]));
+        Console.WriteLine(L("  同分路段优先保留 {0} 次  可比路段 {1}  升精度 {2}  降精度 {3}",
+            "  Road tie preferences {0}  Comparable roads {1}  Upgrades {2}  Downgrades {3}"),p[12],p[13],p[14],p[15]);
         for(int k=0;k<=5;k+=5) {
             string label=k==0?L("优先级结果复用","Priority order reuse"):L("线性恢复索引","Linear index restore");
             Console.WriteLine(L("  {0}  {1}/{2} 次  {3}  共 {4} 行  每次模拟更新排序 {5:F4} ms，其中快速路径 {6:F4} ms",
                 "  {0}  {1}/{2} calls  {3}  {4} rows  Sort per update {5:F4} ms including fast path {6:F4} ms"),
                 label,p[k+2],p[k],Ratio48(p[k+2],p[k]),p[k+1],ms*p[k+3],ms*p[k+4]);
         }
+    }
+    static void ReportVelocity(long[] v,long[] vehicle,double ms) {
+        if(v==null || v.Length!=12 || v.Any(x=>x<0) || v[1]>v[0] || v[2]!=v[3]+v[4]+v[5] ||
+           vehicle==null || vehicle.Length!=40 || v[11]>vehicle[15]) {
+            Console.WriteLine(L("  速度补算账本缺失或不一致。","  Missing or inconsistent velocity ledger."));
+            return;
+        }
+        Console.WriteLine(L("  64 位速度写回 {0}/{1}（{2}）  原生更新 {3}  采用修正后的位置 {4} 次（已计入运动反查）",
+            "  x64 speed commits {0}/{1} ({2})  Native updates {3}  Revised positions used {4} (included in inverse hits)"),
+            v[1],v[0],Ratio48(v[1],v[0]),v[0]-v[1],v[11]);
+        Console.WriteLine(L("  速度补算 {0} 行  投递 {1} 批  取回 {2}  拒绝 {3}  子步结束前未取回 {4}",
+            "  Velocity rows {0}  Posted {1} batches  Received {2}  Rejected {3}  Not collected by step end {4}"),
+            v[6],v[2],v[3],v[4],v[5]);
+        Console.WriteLine(L("  补算 ms/更新  采集及投递 {0:F4}  非阻塞查询 {1:F4}  复制 {2:F4}  工作进程 {3:F4}（与主线程重叠）",
+            "  Correction ms/update  Capture and post {0:F4}  Nonblocking polls {1:F4}  Copy {2:F4}  Worker {3:F4} (overlaps owner)"),
+            v[7]*ms,v[8]*ms,v[10]*ms,v[9]*ms);
     }
     static void ReportSpeed(Snapshot s) {
         var task=s.tasks["route"];
@@ -115,6 +133,7 @@ internal static class TrafficAudit {
             Console.WriteLine(L("倍速分项与总账不符。","Inconsistent speed totals."));
             return;
         }
+        var velocity=task.ContainsKey("velocity49")?parser.ConvertToType<long[][]>(task["velocity49"]):null;
         var walking=task.ContainsKey("pedestrian49")?parser.ConvertToType<long[][]>(task["pedestrian49"]):null;
         var vehicles=task.ContainsKey("vehicle48")?parser.ConvertToType<long[][]>(task["vehicle48"]):null;
         var phases=zh?new[]{"交通前交易","行人","车辆","其他交通","交通后交易","服务器增量","待处理任务","资源汇总","规则及结算","周期通知","原生整段","下轮准备","末次交易","其他"}:
@@ -136,7 +155,9 @@ internal static class TrafficAudit {
                 "  Included per update (ms)  Pedestrian pools {0:F3}  Vehicle pools {1:F3}  Frontier {2:F3}  Capture {3:F3}  Wait {4:F3}  Commit {5:F3}"),
                 ms*b[26],ms*b[27],ms*b[22],ms*b[23],ms*b[24],ms*b[25]);
             if(s.ea==49)ReportWalking(walking!=null && walking.Length==4 ? walking[i]:null,b,ms);
-            ReportVehicles(vehicles!=null && vehicles.Length==4 ? vehicles[i]:null,ms);
+            var vehicle=vehicles!=null && vehicles.Length==4 ? vehicles[i]:null;
+            ReportVehicles(vehicle,ms);
+            if(s.ea==49)ReportVelocity(velocity!=null && velocity.Length==4?velocity[i]:null,vehicle,ms);
         }
     }
     static void ReportCoverage(Snapshot[] rows, int unreadable) {
