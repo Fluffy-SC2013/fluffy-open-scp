@@ -13,6 +13,8 @@ mod lights;
 #[cfg(feature = "skyline-nature")]
 mod nature;
 mod patch;
+#[cfg(feature = "skyline-tile-guard")]
+mod terrain_tiles;
 pub use cache::ShaderCache;
 mod profiles;
 #[cfg(feature = "skyline-shadows")]
@@ -53,6 +55,22 @@ pub fn material_profile(body: &[u32], out: &mut [u32], compact: bool) -> usize {
     let Some(pass) = identify(body) else {
         return 0;
     };
+    #[cfg(feature = "skyline-tile-guard")]
+    if let Pass::Nature(surface) = &pass
+        && let Some(layout) = terrain_tiles::layout(*surface)
+    {
+        // Keep the existing nature profile and its original 128-word budget.
+        let mut base = [0; 974 + 128];
+        let Some(space) = base.get_mut(..body.len() + 128) else {
+            return 0;
+        };
+        let mut p = Patch::new(body, space);
+        if apply_profile(&mut p, pass, body.len(), compact).is_none() {
+            return 0;
+        }
+        let n = p.len;
+        return terrain_tiles::protect(&base[..n], out, layout).unwrap_or(0);
+    }
     let mut p = Patch::new(body, out);
     if apply_profile(&mut p, pass, body.len(), compact).is_none() {
         return 0;

@@ -9,7 +9,7 @@ skyline-focus = ["openscp-sdk/skyline-focus"]
 skyline-nature = ["skyline-focus", "openscp-sdk/skyline-nature"]
 skyline-contact = ["skyline-nature", "openscp-sdk/skyline-contact"]
 skyline-optics = ["skyline-contact", "openscp-sdk/skyline-optics"]
-skyline-vulkan = ["skyline-optics", "dep:ash", "dep:naga"]
+skyline-vulkan = ["skyline-optics", "openscp-sdk/skyline-tile-guard", "dep:ash", "dep:naga"]
 
 [build-dependencies]
 naga = { version = "29", optional = true, features = ["wgsl-in", "spv-out"] }

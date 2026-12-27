@@ -150,6 +150,9 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
     }
     assert(false);
 }
+#ifdef OPENSCP_SKYLINE_VULKAN
+#include "sdk_terrain_tiles_test.h"
+#endif
 static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
     wchar_t path[MAX_PATH]={};
     if(!GetEnvironmentVariableW(nature?L"OPENSCP_NATURE_FIXTURE":L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
@@ -157,6 +160,9 @@ static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
     assert(!_wfopen_s(&file,path,L"rb") && file);
     DWORD data[65536],output[2048],bytes=0;
     unsigned count=0;
+#ifdef OPENSCP_SKYLINE_VULKAN
+    unsigned testedTiles=0;
+#endif
     while(fread(&bytes,4,1,file)==1){
         assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
         const DWORD* body=data+1;
@@ -166,6 +172,12 @@ static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
         DWORD baseline[2048]={};
         unsigned size=contour::sdk_material(body,n,baseline,2048);
         assert(size && size<=2048);
+#ifdef OPENSCP_SKYLINE_VULKAN
+        if(nature && n==974){
+            checkTerrainTiles(dev,body,baseline,size);
+            ++testedTiles;
+        }
+#endif
         for(bool compact:{false,true}){
             for(unsigned mb:{512u,512u,64u}){
                 assert(contour::sdk_material_cached(body,n,output,compact,mb)==size);
@@ -187,6 +199,9 @@ static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
     }
     fclose(file);
     if(nature){
+#ifdef OPENSCP_SKYLINE_VULKAN
+        assert(testedTiles==1);
+#endif
         assert(count==15);
         puts("PASS 8 foliage and 7 terrain variants, both profiles, original outputs and sampler budgets");
         return;

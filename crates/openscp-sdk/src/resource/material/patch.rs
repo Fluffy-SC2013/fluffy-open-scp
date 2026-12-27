@@ -6,7 +6,7 @@ pub(super) struct Patch<'a> {
     read: usize,
     pub len: usize,
 }
-fn operand(text: &str, dest: bool) -> Option<u32> {
+pub(super) fn operand(text: &str, dest: bool) -> Option<u32> {
     let neg = text.starts_with('-');
     let s = text.strip_prefix('-').unwrap_or(text);
     let (r, channels) = s.split_once('.').unwrap_or((s, "xyzw"));
