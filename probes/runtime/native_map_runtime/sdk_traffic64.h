@@ -3,6 +3,11 @@
 // Included at file scope by runtime.cpp, only in paired EA builds.
 #include <bcrypt.h>
 #include <memory>
+// A retail bundle can ship its own worker beside earlier, hash-pinned pairs.
+// The filename is independent of the shared-memory protocol version.
+#ifndef OPENSCP_TRAFFIC64_IMAGE
+#define OPENSCP_TRAFFIC64_IMAGE L"Traffic64-49.exe"
+#endif
 namespace traffic37 {
 using U=unsigned;
 struct Slot {
@@ -146,7 +151,7 @@ struct Session {
         if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size))return false;
         HANDLE handles[]={mapping.value,parent.value,wake.value,done.value};
         wchar_t line[180]={};
-        swprintf_s(line,L"Traffic64-49.exe --ea49 %u %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]),U(handles[3]));
+        swprintf_s(line,OPENSCP_TRAFFIC64_IMAGE L" --ea49 %u %u %u %u",U(handles[0]),U(handles[1]),U(handles[2]),U(handles[3]));
         PROCESS_INFORMATION pi={};
         bool ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             handles,sizeof(handles),nullptr,nullptr) && CreateProcessW(path,line,nullptr,nullptr,TRUE,
@@ -251,7 +256,7 @@ static void begin(HMODULE module){
     if(!n || n>=_countof(req->path))return;
     auto slash=wcsrchr(req->path,L'\\');
     if(!slash || slash-req->path>970)return;
-    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\Traffic64-49.exe");
+    wcscpy_s(slash+1,_countof(req->path)-(slash+1-req->path),L"..\\" OPENSCP_TRAFFIC64_IMAGE);
     AcquireSRWLockShared(&lock);req->version=generation;ReleaseSRWLockShared(&lock);
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(boot),&req->module))return;
     auto raw=req.release();

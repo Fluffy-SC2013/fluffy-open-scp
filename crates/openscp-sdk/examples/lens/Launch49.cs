@@ -17,7 +17,19 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
-#if CENTER
+#if EA50
+        // The Skyline camera, reflection map and lighting profile stay installed
+        // across both directions. RetailSwitch verifies and journals the pair.
+        if(!Restore) {
+            Launch48.Verify(ini,"65747EB62FA7F6FC34388988399DEAA90595E3986F394D8A3074C3AA36AF8CD6");
+            const string camera="748925309bcdfaeecc8f61632c2e6dc37438ec6e12c1b42f988eff82815cce29";
+            Launch48.Verify(Path.Combine(root,"SimCityData","OpenSCP_"+camera+".package"),camera.ToUpperInvariant());
+            Launch48.Verify(Path.Combine(files,"city_lens.exe"),LensBuild.Sha256);
+        }
+        using(var stream=typeof(Launch49).Assembly.GetManifestResourceStream("runtime"))
+        using(var reader=new BinaryReader(stream))
+            return RetailSwitch.Activate(root,reader.ReadBytes((int)stream.Length));
+#elif CENTER
         var dawn=Path.Combine(root,"Dawn-49-EA-Fix.exe");
         if(!Restore) {
             Launch48.Verify(dll,Bundle.Next.ToUpperInvariant());
@@ -63,10 +75,16 @@ static class Launch49 {
                 Launch48.Closed();
                 foreach(var p in Process.GetProcessesByName("Traffic64-49")) using(p)
                     throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
+#if EA50
+                foreach(var p in Process.GetProcessesByName("Traffic64-50")) using(p)
+                    throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
+#endif
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if SKYLINE
+#if EA50
+                    MessageBox.Show(Launch48.T("已恢复 49-EA。请从 Skyline 入口启动。","Restored 49-EA. Use the Skyline launcher."),"OpenSCP");
+#elif SKYLINE
                     MessageBox.Show(Launch48.T("已恢复 0.1.3 摄影相机、原反射和邻城设置。","Restored camera 0.1.3, reflections and neighboring city settings."),"OpenSCP");
 #elif CENTER
                     MessageBox.Show(Launch48.T("已恢复 0.1.2 摄影相机。车辆版本保持不变。","Restored photo camera 0.1.2. Traffic version unchanged."),"OpenSCP");
@@ -75,12 +93,23 @@ static class Launch49 {
 #endif
                     return 0;
                 }
-                viewer=Process.Start(new ProcessStartInfo(Path.Combine(files,"city_lens.exe"),"--preview"){
+                var preview=new ProcessStartInfo(Path.Combine(files,"city_lens.exe"),"--preview"){
                     UseShellExecute=false,WorkingDirectory=files
-                });
+                };
+                var game=new ProcessStartInfo(dawn){UseShellExecute=false,WorkingDirectory=Bundle.Root};
+#if EA50
+                preview.EnvironmentVariables["OPENSCP_LENS_STATS"]="1";
+                game.EnvironmentVariables["OPENSCP_VEHICLE_SPEED"]="0";
+#if STOCK_GLASS
+                game.EnvironmentVariables.Remove("OPENSCP_CUBE_LOD_BIAS");
+#else
+                game.EnvironmentVariables["OPENSCP_CUBE_LOD_BIAS"]="-2.0";
+#endif
+#endif
+                viewer=Process.Start(preview);
                 try {
                     if(viewer.WaitForExit(1000)) throw new IOException(Launch48.T("预览启动失败。","Preview startup failed."));
-                    Process.Start(new ProcessStartInfo(dawn){UseShellExecute=false,WorkingDirectory=Bundle.Root});
+                    Process.Start(game);
                 } catch {
                     if(!viewer.HasExited) viewer.Kill();
                     throw;
@@ -92,7 +121,11 @@ static class Launch49 {
             }
             return 0;
         } catch(Exception e) {
+#if EA50
+            MessageBox.Show(e.Message,"OpenSCP 50-EA Vulkan");
+#else
             MessageBox.Show(e.Message,"OpenSCP 49-EA Vulkan");
+#endif
             return 1;
         }
     }
