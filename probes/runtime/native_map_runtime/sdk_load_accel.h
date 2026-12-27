@@ -111,7 +111,11 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
     auto record=[self](bool returned){
         if(!self || !load42::enabled || !retail::ui)return;
         auto current=retail::ui();
-        if(current)load42::phase(word(current+0x78),current[0x76]!=0,returned);
+        if(!current || !load42::phase(word(current+0x78),current[0x76]!=0,returned))return;
+#ifdef OPENSCP_SKYLINE_MEMORY
+        // The load can finish long after terrain creation, including on D3D9.
+        if(authoredMapActive())files::releaseIdle(false);
+#endif
     };
     auto run=[&](unsigned dt){
         {load42::Segment segment(load42::Ui);stock(self,dt);}

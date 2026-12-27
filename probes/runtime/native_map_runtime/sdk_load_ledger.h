@@ -100,13 +100,15 @@ static void transition(Tick t,unsigned mask){
 // Called from the existing UI update and completion paths on the frame
 // thread. Loading screen is independent of the pending bitmask. A missing
 // UI or an absent rising edge cannot be interpreted as a completed load.
-static void phase(unsigned mask,bool visible,bool uiReturned){
-    if(!enabled || (!visible && !mask && !ReadAcquire(&generation)))return;
+// Only the call completing this load returns true. Its caller can reclaim
+// idle buffers after the ledger lock has been released.
+static bool phase(unsigned mask,bool visible,bool uiReturned){
+    if(!enabled || (!visible && !mask && !ReadAcquire(&generation)))return false;
     Lock guard;
-    if(words[End] || (!words[Start] && !visible && !mask))return;
+    if(words[End] || (!words[Start] && !visible && !mask))return false;
     const Tick t=now();
     if(!words[Start])reset(t);
-    if(mask>7){words[Invalid]++;return;}
+    if(mask>7){words[Invalid]++;return false;}
     if(visible && !words[Screen])words[Screen]=t;
     if(mask && !words[Pending])words[Pending]=t;
     if(!visible && !mask && !words[World]){
@@ -114,9 +116,9 @@ static void phase(unsigned mask,bool visible,bool uiReturned){
             InterlockedExchange(&sixGeneration,0);InterlockedExchange(&generation,0);
             memset(words,0,sizeof(words));
         }
-        return;
+        return false;
     }
-    if(!mask && !visible && !words[Pending] && !words[Screen])return;
+    if(!mask && !visible && !words[Pending] && !words[Screen])return false;
     const bool changed=words[Mask]!=mask;
     transition(t,mask);
     if(!mask && !visible && words[World]){
@@ -136,6 +138,7 @@ static void phase(unsigned mask,bool visible,bool uiReturned){
     if(changed || words[End] || words[Ready]==t || words[Screen]==t || t-lastPublish>=period){
         lastPublish=t;publish();
     }else ++lotData[36];
+    return words[End]!=0;
 }
 struct Scope {
     Work kind;

@@ -174,6 +174,33 @@ static void testLoadAccel(){
         files::trimFreeWindows();
         assert(files::freeCount==0);
     }
+#ifdef OPENSCP_SKYLINE_MEMORY
+    {
+        Byte live[8]={},closed[8]={};
+        const auto wasActive=InterlockedExchange(&active,1);
+        const auto enabled=load42::enabled;
+        load42::enabled=true;
+        load42::world();
+        auto used=files::bind(live),idle=files::bind(closed);
+        assert(used && idle && files::acquireWindow(*used,files::sdk_file_window()));
+        *used->data=0x55;
+        assert(files::acquireWindow(*idle,files::sdk_file_window()));
+        files::detach(closed);
+        state[0x78]=4;
+        loadAccel::uiThrottle::update(uiMgr,nullptr,16);
+        assert(!load42::canResolve() && files::freeCount==1);
+        state[0x78]=0;
+        loadAccel::uiThrottle::update(uiMgr,nullptr,16);
+        assert(load42::canResolve() && files::allocated==1 && !files::freeCount && *used->data==0x55);
+        files::detach(live);
+        loadAccel::uiThrottle::update(uiMgr,nullptr,16);
+        assert(files::freeCount==1); // ordinary frames do not trim again
+        files::releaseIdle(false);
+        load42::retire();load42::enabled=enabled;
+        InterlockedExchange(&active,wasActive);
+        puts("PASS authored city load returns idle windows once and preserves live file data");
+    }
+#endif
 
     // 4. 3D AO volume texture guard skips flags & 0x2000, forwards normal 2D textures.
     loadtest::mock(loadAccel::aoCacheGuard::stock,saveDbMock);
