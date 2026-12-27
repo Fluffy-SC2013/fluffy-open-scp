@@ -93,9 +93,17 @@ struct Resolve {
     // from the game's destination onto a future Vulkan value on large maps.
     // A slow resolve can finish later without holding up the back buffer.
     bool late=false;
+#ifdef OPENSCP_SKYLINE_WORKER64
+    // Only CPU-observed completions prove that older allocator slots are
+    // reusable. A queue-side Wait or a submitted Signal is not sufficient.
+    UINT64 confirmed=0;
+#endif
     bool waitForOutput(bool bounded,DWORD budgetMs=33){
         if(!bounded)return SUCCEEDED(queue->Wait(sync.Get(),sequence));
         late=waitUntil(sequence,budgetMs)!=S_OK;
+#ifdef OPENSCP_SKYLINE_WORKER64
+        if(!late)confirmed=sequence;
+#endif
         return !late;
     }
     bool busy() const {
@@ -278,7 +286,11 @@ struct Resolve {
         // An unrestricted Present can outrun all three allocators. Reuse
         // only the oldest one once its copy back is complete. Keep device
         // loss bounded rather than alternating processed and raw frames.
+#ifdef OPENSCP_SKYLINE_WORKER64
+        const auto retired=slot.done<=confirmed ? S_OK : waitUntil(slot.done,100);
+#else
         const auto retired=waitUntil(slot.done,100);
+#endif
         if(retired==S_FALSE)return 0;
         if(FAILED(retired))return retired==DXGI_ERROR_DEVICE_REMOVED?-8:-16;
         if(FAILED(slot.allocator->Reset()))return -9;
@@ -307,9 +319,14 @@ struct Resolve {
             }
         }
 #endif
+#ifdef OPENSCP_SKYLINE_WORKER64
+        constexpr bool overlap=true;
+#else
+        constexpr bool overlap=false;
+#endif
+        auto recordOutput=[&](){return SUCCEEDED(record(result,outFormat,slot,true,split));};
         if(valid && desc.Width==width && desc.Height==height && desc.SampleDesc.Count==1 &&
-           SUCCEEDED(record(color.Get(),fmt,slot,false,split)) &&
-           SUCCEEDED(record(result,outFormat,slot,true,split))){
+           SUCCEEDED(record(color.Get(),fmt,slot,false,split)) && (overlap || recordOutput())){
             ID3D12CommandList* toGpu=slot.before.Get();
             ID3D12CommandList* toGame=slot.after.Get();
             queue->ExecuteCommandLists(1,&toGpu);
@@ -321,9 +338,14 @@ struct Resolve {
                     ++sequence;
                     status=-14;
 #ifdef OPENSCP_SKYLINE_FENCE
-                    // On timeout give back only the input copy fence (ready).
-                    // The unscheduled copy back must not reach 9On12.
-                    if(!waitForOutput(bounded)){
+                    // After waking the worker we can record the return copy
+                    // without resetting the allocator. The input list is closed.
+                    // Retire the submission even if recording fails. Never
+                    // give 9On12 a fence for a copy we did not enqueue.
+                    const bool recorded=!overlap || recordOutput();
+                    const bool complete=waitForOutput(bounded);
+                    if(!recorded)status=-11;
+                    else if(!complete){
                         if(late){slot.done=ready;status=0;}
                     }else{
 #else

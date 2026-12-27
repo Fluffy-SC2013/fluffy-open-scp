@@ -272,6 +272,14 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             }
             check(true,false);
             assert(city_vk::active->index==131);
+#ifdef OPENSCP_SKYLINE_WORKER64
+            // The final D3D copy is still allowed to be in flight. Only
+            // the earlier Vulkan signal proves the older slots reusable.
+            const auto& current=*city_vk::active;
+            assert(current.confirmed+1==current.sequence);
+            for(unsigned i=0;i<3;++i)
+                assert((current.slots[i].done>current.confirmed)==(i==(current.index-1)%3));
+#endif
             puts("PASS 120/120 Vulkan submissions without per-frame readback");
         }
 #ifdef OPENSCP_SKYLINE_ISOLATE
@@ -302,7 +310,13 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         auto withhold=[&](){
             assert(delayed->sync->GetCompletedValue()==delayed->sequence);
             ++delayed->sequence;
+#ifdef OPENSCP_SKYLINE_WORKER64
+            const auto completed=delayed->confirmed;
+#endif
             assert(!delayed->waitForOutput(true,1) && delayed->busy());
+#ifdef OPENSCP_SKYLINE_WORKER64
+            assert(delayed->confirmed==completed && completed<delayed->sequence);
+#endif
             assert(!delayed->progress.value); // timed-out notifications cannot be reused
         };
         withhold();

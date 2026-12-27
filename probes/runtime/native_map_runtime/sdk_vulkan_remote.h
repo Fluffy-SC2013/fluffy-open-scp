@@ -108,7 +108,7 @@ struct Remote {
     bool alive() const {return process.h && WaitForSingleObject(process.h,0)==WAIT_TIMEOUT;}
     int state() const {
         if(!wire || !alive())return -18;
-        const LONG ready=InterlockedCompareExchange(&wire->status,0,0);
+        const LONG ready=ReadAcquire(&wire->status);
         if(ready==1)return 1;
         return ready==0 && GetTickCount64()-started<5000?0:-18;
     }
