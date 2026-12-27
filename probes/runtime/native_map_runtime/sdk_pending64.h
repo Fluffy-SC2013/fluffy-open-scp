@@ -1,11 +1,24 @@
 // Included in routes18. Four numeric candidates per pool, with no
 // cross-call node addresses. Rebuild the inputs after the native query.
 static thread_local unsigned pendingIndex=UINT_MAX;
+enum class Request { Immediate, Rotation, Full };
+static thread_local Request request=Request::Immediate;
 struct PoolIndex {
     unsigned prior=pendingIndex;
-    explicit PoolIndex(unsigned index){pendingIndex=index;}
-    ~PoolIndex(){pendingIndex=prior;}
+    Request previous=request;
+    explicit PoolIndex(unsigned index,Request kind=Request::Full){
+        pendingIndex=index;request=kind;
+    }
+    ~PoolIndex(){pendingIndex=prior;request=previous;}
 };
+// 83B690 is the normal rotation return. Immediate readers cannot wait for
+// another pass. Give small queues a bounded local start, never a smaller
+// propagation quota. One or two native stripes amortize the IPC setup.
+static unsigned localStart(Request kind,unsigned depth,int budget){
+    if(!depth || budget!=1000 || kind==Request::Full)return 0;
+    const unsigned limit=kind==Request::Immediate?16u:8u;
+    return depth<=limit?limit:0;
+}
 #ifdef OPENSCP_INDEPENDENT_OWNER
 struct PendingScope;
 static thread_local PendingScope* pendingScope;

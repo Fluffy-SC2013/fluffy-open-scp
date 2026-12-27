@@ -2,7 +2,7 @@
 // Standalone 32-bit owner and the packaged 64-bit worker, no game access.
 static void __fastcall unchangedCapacity(Byte*,void*,Byte*){}
 #include "sdk_route_study_test.h"
-template<unsigned width,bool study=false> static void grid39(Session& session,unsigned seeds=0,unsigned shift=0){
+template<unsigned width,bool study=false> static void grid39(Session& session,unsigned seeds=0,unsigned shift=0,bool classified=false){
     using namespace replay64;
     namespace remote=routes18::batch39;
     constexpr unsigned N=width*width,M=2*width*(width-1);
@@ -146,15 +146,35 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
             auto used=ledger.local-before;
             auto end=heap->end;
             memcpy(expected,nodes,sizeof(nodes));memcpy(ordered,queue,(end-queue)*4);
+            if(classified && t<2){
+                // The worker becomes unavailable before the handoff. Local
+                // continuation must not start again from the original quota.
+                memcpy(nodes,saved,sizeof(nodes));memcpy(queue,initial,depth*4);heap->end=queue+depth;
+                PoolIndex scheduled(UINT_MAX,t?Request::Rotation:Request::Immediate);
+                session.ownerRetry=GetTickCount()+10000;
+                frontier(route,nullptr,int(quota));
+                session.ownerRetry=0;
+                assert(ledger.local==before+2*used && heap->end==end);
+                assert(!memcmp(expected,nodes,sizeof(nodes)) && !memcmp(ordered,queue,(end-queue)*4));
+                before+=used;
+            }
             memcpy(nodes,saved,sizeof(nodes));memcpy(queue,initial,depth*4);heap->end=queue+depth;
             auto start=study41::clockTicks();
-            if(quota==1000)pools32::all(traffic,nullptr);
+            unsigned prefix=0;
+            if(classified && quota==1000){
+                assert(request==Request::Full);
+                auto kind=t&1?Request::Rotation:Request::Immediate;
+                PoolIndex scheduled(kind==Request::Rotation?19:UINT_MAX,kind);
+                prefix=localStart(kind,unsigned(depth),int(quota));
+                assert(prefix==(t==14?0u:(t&1?8u:16u)));
+                frontier(route,nullptr,int(quota));
+            }else if(quota==1000)pools32::all(traffic,nullptr);
             else frontier(route,nullptr,int(quota));
             direct.push_back(study41::clockTicks()-start);
-            if(ledger.local!=before+used || ReadAcquire(&state46)!=4)
+            if(ledger.local!=before+used+prefix || ReadAcquire(&state46)!=4)
                 printf("EA46 unexpected fallback turn=%u state=%ld used=%llu\n",t,ReadAcquire(&state46),used);
-            assert(ledger.local==before+used && ReadAcquire(&state46)==4);
-            assert(session.memory->arena[2]==used);
+            assert(ledger.local==before+used+prefix && ReadAcquire(&state46)==4);
+            assert(session.memory->arena[2]+prefix==used);
             if(!t){
                 Network net(route);
                 assert(net.load(0,0));
@@ -186,8 +206,24 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
             assert(!memcmp(expected,nodes,sizeof(nodes)));
             _mm_setcsr(savedMx);
         }
+        if(classified){
+            // No IPC for a tiny queue that drains during the local stripe.
+            // Deleted roots consume exactly one unit even in the short path.
+            for(auto kind:{Request::Rotation,Request::Immediate}){
+                PoolIndex scheduled(UINT_MAX,kind);
+                const auto localBefore=ledger.local;
+                auto previousUsed=session.memory->arena[2];
+                assert(previousUsed>1);
+                heap->end=queue+1;
+                queue[0]=&nodes[0][0];nodes[0][0]={1.f,0,2.f,1.f};live[0]=1;
+                frontier(route,nullptr,1000);
+                assert(heap->end==queue && nodes[0][0].rank==-1 && ledger.local==localBefore+1);
+                assert(previousUsed==session.memory->arena[2]);
+            }
+        }
         std::sort(native.begin(),native.end());std::sort(direct.begin(),direct.end());
-        printf("PASS EA46 %u roads 32 turns exact, local vs whole RPC median %lld/%lld us, p95 %lld/%lld us\n",
+        printf("PASS %s %u roads 32 turns exact, local vs RPC median %lld/%lld us, p95 %lld/%lld us\n",
+            classified?"EA54 classified":"EA46",
             M,native[16]*1000000/hz.QuadPart,direct[16]*1000000/hz.QuadPart,
             native[30]*1000000/hz.QuadPart,direct[30]*1000000/hz.QuadPart);
         return;
@@ -308,13 +344,13 @@ static void studyRoutes41(Session& s){
         }
     }
 }
-static void check39(Session& session){
+static void check39(Session& session,bool classified){
     routes18::owner46::legacyReplay=true;
     grid39<21>(session);
     grid39<32>(session);
     routes18::owner46::legacyReplay=false;
-    grid39<21>(session);
-    grid39<32>(session);
-    grid39<64>(session);
-    grid39<96>(session);
+    grid39<21>(session,0,0,classified);
+    grid39<32>(session,0,0,classified);
+    grid39<64>(session,0,0,classified);
+    grid39<96>(session,0,0,classified);
 }

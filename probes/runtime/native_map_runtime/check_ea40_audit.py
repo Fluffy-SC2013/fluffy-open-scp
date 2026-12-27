@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 
-def check(root):
+def check(root, classified=False):
     files = sorted(root.glob("*.ndjson"), reverse=True)
     latest = None
     ends = {}
@@ -36,7 +36,9 @@ def check(root):
     assert all(t["taken"] for t in active["tasks"].values())
     route = active["tasks"]["route"]
     if active["ea"] >= 46:
-        assert (route["accepted"], route["accepted_pops"]) == (144, 134451)
+        # Four grids, each with 15 local starts of 8 and 15 of 16.
+        local_prefixes = 4 * 15 * (8 + 16) if classified else 0
+        assert (route["accepted"], route["accepted_pops"]) == (144, 134451 - local_prefixes)
         assert route["sim_updates"] == (4 if active["ea"] >= 47 else 2) and route["sim_steps"] == 3
         if active["ea"] >= 47:
             buckets = route["speed47"]
@@ -72,7 +74,7 @@ def check(root):
                 assert sum(v[32:36]) <= 2*v[24]
             assert vehicles[2][14:16] == ([3, 2] if active["ea"] >= 49 else [2, 1])
             assert vehicles[2][8] >= 3 and vehicles[2][17] >= 2
-        assert route["whole_turns"] == 128 and not route["timeouts"]
+        assert route["whole_turns"] == (8 if classified else 128) and not route["timeouts"]
         assert 0 < sum(route[k] for k in ("capture_ticks", "await_ticks", "commit_ticks")) <= route["frontier_ticks"]
     else:
         assert (route["accepted"], route["accepted_pops"]) == (16, 8000 + 2303)
@@ -100,4 +102,4 @@ def check(root):
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("Run without -O")
-    check(Path(sys.argv[1]))
+    check(Path(sys.argv[1]), sys.argv[2:] == ["--classified"])

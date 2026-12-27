@@ -55,7 +55,7 @@ struct Directory {
         return pool && load(traffic) && i<count && at(i)==pool;
     }
 };
-static bool run(Byte* traffic,Byte* pool,unsigned index){
+static bool run(Byte* traffic,Byte* pool,unsigned index,[[maybe_unused]] bool rotation=false){
     const auto before=city12::routeEpoch();
     const auto graph=word(pool+4);
     method<Capacity>(traffic,0xa4)(traffic,pool);
@@ -65,7 +65,7 @@ static bool run(Byte* traffic,Byte* pool,unsigned index){
     Directory now;
     if(!now.owns(traffic,index,pool) || graph!=word(pool+4))return false;
 #ifdef OPENSCP_TRAFFIC64
-    routes18::PoolIndex scope(index);
+    routes18::PoolIndex scope(index,rotation?routes18::Request::Rotation:routes18::Request::Full);
 #endif
     method<Propagate>(pool,8)(pool,1000);
     return inSdkCity() && before==city12::routeEpoch() &&
@@ -96,7 +96,7 @@ static void __fastcall regular(Byte* traffic,void*){
         if(!live.owns(traffic,*cursor,pool))return;
         if(pool[0x88])pool[0x88]=0;
         else{
-            if(!run(traffic,pool,*cursor))return;
+            if(!run(traffic,pool,*cursor,true))return;
             --remaining;
         }
     }while(remaining && *cursor!=initial);

@@ -172,6 +172,7 @@ static void __fastcall frontier(Byte* r,void*,int budget){
     FrontierBatch batch;
     unsigned stripe=0;
 #ifdef OPENSCP_TRAFFIC64
+    unsigned prefix=0;
 #ifdef OPENSCP_INDEPENDENT_OWNER
     PendingScope pending;
     const int originalBudget=budget;
@@ -179,11 +180,20 @@ static void __fastcall frontier(Byte* r,void*,int budget){
         if(originalBudget==1000)budget-=int(batch39::take(r,heap));
     }else
 #endif
-    if(owner46::turn(r,heap,budget,debit)){debit.whole=true;return;}
+    {
+        if(valid(heap) && heap->begin!=heap->end && ReadAcquire(&traffic37::enabled))
+            prefix=localStart(request,unsigned(heap->end-heap->begin),budget);
+        if(!prefix && owner46::turn(r,heap,budget,debit)){debit.whole=true;return;}
+    }
 #endif
     for(;budget>0;--budget){
         if(!valid(heap))return fallback();
         if(heap->begin==heap->end)return;
+#ifdef OPENSCP_TRAFFIC64
+        // A shallow queue can fan out. Transfer its current exact heap once,
+        // after the local prefix. On failure continue with the same suffix.
+        if(prefix && stripe==prefix && owner46::turn(r,heap,budget,debit))return;
+#endif
 #if defined(OPENSCP_TRAFFIC64) && defined(OPENSCP_INDEPENDENT_OWNER)
         if(stripe==8)pending.allow=false;
 #endif

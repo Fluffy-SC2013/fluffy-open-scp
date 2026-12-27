@@ -29,6 +29,7 @@
 #include "sdk_pools.h"
 #include "sdk_destinations.h"
 #include "sdk_transport.h"
+#include "sdk_capacity_delta.h"
 #include "sdk_vehicle_lanes.h"
 #include "sdk_lane_choice.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
@@ -207,6 +208,8 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
                     return road_edit::distribute(transportOwner,route,id,routes18::demandUpdate);
                 };
             bindEntry(0x3240a0,{0x83,0xec,0x34,0x53,0x8b,0x5c,0x24,0x40},road_edit::refreshStock,road_edit::refresh);
+            if(pools32::capacityLayout(image))
+                bindEntry(0x31ec00,{0x53,0x55,0x8b,0x6c,0x24,0x0c},pools32::capacityStock,pools32::capacityDelta);
         }
         // Retail updater: check the owner, the transaction barrier and every
         // direct call used by the frame adapter before installing its entry.

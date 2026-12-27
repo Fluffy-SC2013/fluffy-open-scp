@@ -517,6 +517,7 @@ static void verifyP0Entries(Byte* base,bool enabled){
     entry(0x49eed0,0x926b58,routes18::filter);
     entry(0x49f020,0x49f325,routes18::relax);
     entry(0x3240a0,0x926c2c,city12::road_edit::refresh);
+    entry(0x31ec00,0x926c28,pools32::capacityDelta);
     entry(0x3275a0,0x3291cc,destinations35::current);
     entry(0x36fcd0,0x324329,city14::findAgent);
     entry(0x43b6b0,0x324243,city14::share);
@@ -600,6 +601,7 @@ int wmain(int argc,wchar_t** argv){
     if(argc==3 && !wcscmp(argv[1],L"--ea44-gaps")){replayIntervals(argv[2]);return 0;}
 #ifdef OPENSCP_TRAFFIC64
     if(argc==3 && !wcscmp(argv[1],L"--ea41-study"))return test37::run(argv[2],true);
+    if(argc==3 && !wcscmp(argv[1],L"--ea54-test"))return test37::run(argv[2],false,true);
     if(argc==3 && (!wcscmp(argv[1],L"--ea37-test") || !wcscmp(argv[1],L"--ea39-test")))return test37::run(argv[2]);
 #endif
     if(argc==3 && !wcscmp(argv[1],L"--save-bench"))return saveBench::run(argv[2]);
@@ -759,6 +761,12 @@ int wmain(int argc,wchar_t** argv){
                 data[at]^=1;assert(!city12::shadowLayout(data));data[at]^=1;
             }
             assert(sim17::ruleClockCompatible && city12::road_edit::transport);
+            assert(pools32::capacityLayout(data));
+            for(unsigned at:{0x31ec30u,0x926c2cu,0x324282u}){
+                data[at]^=1;
+                assert(!pools32::capacityLayout(data));
+                data[at]^=1;
+            }
 #ifdef OPENSCP_TRAFFIC64
             assert(sim16::split47 && sim16::dispatchMatches47(data));
             data[0x1e9c56]^=1;
@@ -819,7 +827,7 @@ int wmain(int argc,wchar_t** argv){
             }
         }
 #endif
-        assert(patches.size()==(stock?89u:(mismatch?21u:(ea?108u:41u)))+laneEntry+movement);
+        assert(patches.size()==(stock?90u:(mismatch?21u:(ea?109u:41u)))+laneEntry+movement);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

@@ -38,6 +38,102 @@ static void __fastcall propagate(Byte* pool,void*,int quota){
     routes18::frontier(pool,nullptr,quota);
 }
 static void __fastcall fallback(Byte*,void*){events[used++]=99;}
+static void __fastcall submit(Byte* p,void*,unsigned id,unsigned dir,int delta){
+    auto row=reinterpret_cast<Byte*>(word(p+0xac+dir*16))+20*id;
+    put(row,word(row)+unsigned(delta));
+}
+static void capacityChanges(Byte* vehicleOwner,Byte* pool,Byte** page){
+    constexpr unsigned n=8192;
+    std::vector<Byte> a(n*20),b(n*20),x(n*12),y(n*12);
+    setRange(pool,0xac,a.data(),20*n);setRange(pool,0xbc,b.data(),20*n);
+    setRange(vehicleOwner,0x188,x.data(),12*n);setRange(vehicleOwner,0x198,y.data(),12*n);
+    std::vector<unsigned> got,expected;
+    // The reference independently evaluates both directions, including
+    // the last removed sink, forced zero deltas and same-size edits.
+    unsigned entry[2]={};
+    for(unsigned i=0;i<n;i+=101)setRange(a.data()+20*i,4,entry,8);
+    for(unsigned i=1;i<n;i+=127)setRange(b.data()+20*i,4,entry,8);
+    for(unsigned i=2;i<n;i+=79)put(a.data()+20*i,5u);
+    for(unsigned i=3;i<n;i+=67)put(b.data()+20*i,7u);
+    for(unsigned i=4;i<n;i+=53)x[i*12+8]=1;
+    y[(n-1)*12+8]=1;
+    for(unsigned pass=0;pass<3;++pass){
+        pool[0x105]=Byte(pass==1);
+        if(pass==2){
+            setRange(a.data(),4,nullptr,0);put(a.data(),4u);
+            setRange(b.data()+20*9,4,entry,8);
+        }
+        expected.clear();got.clear();
+        for(unsigned i=0;i<n;++i){
+            bool dirty=!pool[0x105] && (x[12*i+8] || y[12*i+8]);
+            for(auto side:{a.data(),b.data()}){
+                auto row=side+20*i;
+                auto list=road_edit::range(row,4);
+                if(word(row) || list.start!=list.end)dirty=true;
+            }
+            if(dirty)expected.push_back(i);
+        }
+        assert(pools32::updateCapacity(vehicleOwner,pool,[&](unsigned id){got.push_back(id);}));
+        assert(got==expected);
+    }
+    printf("PASS EA54 capacity %u/%u visits, zero deltas, sink edits and forced directions\n",
+           unsigned(got.size()),n);
+    // Compare actual capacity distribution against the old full walk,
+    // including changed reservations on an unchanged attachment.
+    Byte graph[0x140]={},providerTable[0x200]={};
+    unsigned provider=unsigned(providerTable),type[6]={},records[2][6]={{0,2},{1,1}};
+    put(providerTable+0x1f8,unsigned(&verify13::getCapacity));
+    put(vehicleOwner+0x44,unsigned(&provider));put(vehicleOwner+0xa4,unsigned(graph));
+    put(pool+4,unsigned(graph));put(pool+0x38,1u);entry[1]=7;
+    std::vector<Road> roads(n);
+    std::vector<unsigned> stamps(n);
+    std::vector<Node> nodes(n);
+    std::vector<unsigned short> flags(n);
+    setRange(graph,0x6c,stamps.data(),4*n);setRange(graph,0x7c,roads.data(),28*n);
+    setRange(graph,0xd0,type,24);
+    setRange(pool,0xec,flags.data(),2*n);
+    for(unsigned dir=0;dir<2;++dir)setRange(pool,0xcc+16*dir,nodes.data(),16*n);
+    city14::Agent agent{7,{},nullptr};
+    setRange(reinterpret_cast<Byte*>(&agent),4,records,sizeof(records));
+    city14::Agent* buckets[]={&agent,nullptr};
+    *reinterpret_cast<city14::Table*>(vehicleOwner+0x64)={0,buckets,1};
+    setRange(a.data(),4,entry,8);
+    for(unsigned pass=0;pass<3;++pass){
+        if(pass==1)records[0][1]=5;
+        if(pass==2)setRange(a.data(),4,nullptr,0);
+        auto savedA=a,savedB=b;
+        auto distribute=[&](unsigned id){
+            assert(road_edit::distribute(vehicleOwner,pool,id,submit));
+        };
+        for(unsigned i=0;i<n;++i)distribute(i);
+        auto fullA=a,fullB=b;
+        memcpy(a.data(),savedA.data(),a.size());memcpy(b.data(),savedB.data(),b.size());
+        assert(pools32::updateCapacity(vehicleOwner,pool,distribute));
+        assert(a==fullA && b==fullB);
+        assert(word(a.data())==(pass==0?4u:pass==1?1u:0u));
+    }
+    puts("PASS EA54 full vs sparse capacities, reservation edits and final sink removal");
+    put(a.data(),4u);
+    // Replace the row storage from a capacity callback, then retire the
+    // directory. Never inspect the next slot through stale pointers.
+    std::vector<Byte> replacement(n*20);
+    put(replacement.data()+20*5,1u);
+    memset(b.data(),0,b.size());memset(x.data(),0,x.size());
+    got.clear();
+    assert(pools32::updateCapacity(vehicleOwner,pool,[&](unsigned id){
+        got.push_back(id);
+        if(!id)setRange(pool,0xac,replacement.data(),n*20);
+        else *page=nullptr;
+    }));
+    assert(got.size()==2 && got[0]==0 && got[1]==5);
+    *page=pool-2*0x108;
+    setRange(pool,0xbc,b.data(),20*(n-1));
+    assert(!pools32::updateCapacity(vehicleOwner,pool,[](unsigned){assert(false);}));
+    setRange(vehicleOwner,0x188,nullptr,0);setRange(vehicleOwner,0x198,nullptr,0);
+    setRange(pool,0xac,nullptr,0);setRange(pool,0xbc,nullptr,0);
+    setRange(pool,0xdc,nullptr,0);
+    memset(vehicleOwner+0x44,0,0x70);
+}
 static void check(){
     Byte traffic[0x220]={},blocks[2][4*0x108]={},graph[0x140]={},types[24]={};
     unsigned vt[48]={},pt[4]={0,0,unsigned(&propagate),unsigned(&visit)};
@@ -72,6 +168,7 @@ static void check(){
     auto run=[&](){pools32::regular(traffic,nullptr);assert(!routes18::activePools);};
     auto cursor=reinterpret_cast<unsigned*>(traffic+0x130);
     InterlockedExchangePointer(&sdkTerrain,state);
+    reset();capacityChanges(traffic,pools[0],pages);
     reset();count=5;*cursor=4;
     loadtest::mock(pools32::regularStock,fallback);
     // Valid-looking vehicle directory but pedestrian Next. Never call its
