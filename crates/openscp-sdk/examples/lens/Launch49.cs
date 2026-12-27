@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA68 && !EA67
+#error EA68 requires the paired 67-EA profile.
+#endif
 #if EA67 && (!EA66 || !PAIR39)
 #error EA67 requires the paired EA66 traffic profile.
 #endif
@@ -135,8 +138,10 @@ static class Launch49 {
     internal static void SelectGraphics(ProcessStartInfo game,string[] commandLine) {
         const string key="OPENSCP_EA64_VULKAN_2K";
         game.EnvironmentVariables.Remove(key);
+#if !EA68
         if(commandLine.Length==2 && commandLine[1]=="--vulkan-2k")
             game.EnvironmentVariables[key]="1";
+#endif
     }
 #endif
     [STAThread] static int Main() {
@@ -246,7 +251,9 @@ static class Launch49 {
 #endif
             return 0;
         } catch(Exception e) {
-#if EA67
+#if EA68
+            MessageBox.Show(e.Message,"OpenSCP 68-EA");
+#elif EA67
             MessageBox.Show(e.Message,"OpenSCP 67-EA");
 #elif EA66
             MessageBox.Show(e.Message,"OpenSCP 66-EA");

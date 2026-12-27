@@ -1,6 +1,14 @@
 # 城市摄影与 Vulkan 渲染计划
 
-## 67-EA 联合测试
+## 68-EA 单入口联合测试
+
+运行 `Start-68-EA.exe` 后直接打开要测的城市。交通、载入、着色器缓存和 64 位 Vulkan 合成进入同一测试包。无需指定地图参数或重启 Dawn。工具栏出现后按住 Ctrl+F8 检查合成分界，松开返回整屏。若没有橙色分界线，不能据此认定 Vulkan 已工作。回滚使用最后一次实际安装的 66-EA。
+
+构建保留 `-VulkanBridge64`、`OPENSCP_SKYLINE_MEMORY` 与 `OPENSCP_SKYLINE_FENCE`，用 `OPENSCP_SKYLINE_UNIFIED` 替代 `OPENSCP_SKYLINE_ISOLATE`。统一模式要求配对工作程序。启动器定义加入 `EA68`，清除旧版仅限小城的环境选项。系统 9On12 仍需通过设备创建前的地址空间检查。游戏绘制场景与 UI，Skyline64 执行 Vulkan 合成。该路径没有启用 HDR 输出或插帧。
+
+城市载入帧不借用后台缓冲。场景就绪后按地形代数检查是否换城，直接切城时也会先等上次私有资源安全退出，再重新判断新城的可用地址空间和最大连续区。资源不足时保留原帧，本城停止重复尝试，下一城重新评估。此机制无法消除 9On12 本身在选城之前和载入期间的开销。需由用户实测 8 公里存档的稳定性。
+
+## 67-EA 联合测试（历史版本）
 
 - 运行库基于 `fb38cdab`，启动器版本对应 `d0346ddf`，回滚为 66-EA。两版使用同一个 Traffic64-66。67-EA 加入宿主车辆快照按需扩容、有向道路缓存分页、定制城市载入完成后的空闲映射回收，以及同一预算内交替处理纹理和完成回调。
 - `Start-67-EA.exe` 默认使用系统设备，适用于 8 公里地图。`Start-67-EA-Vulkan.cmd` 以 `--vulkan-2k` 调用同一启动器，供原版城市测试。设备创建早于地图选择，定制地图会旁路合成。按住 Ctrl+F8 检查合成分界。按 Ctrl+F10 切换移轴。
@@ -23,13 +31,13 @@
 ### 构建和失败处理
 
 1. 在项目任务临时目录设置 `TMP`、`TEMP` 和 `CARGO_TARGET_DIR`。按原配置构建 i686 桥，同时用 `cargo build --manifest-path tools/sdk-map-bridge/Cargo.toml --locked --release --lib --target x86_64-pc-windows-msvc --features skyline-hdr10` 构建 x64 桥。x64 桥同时包含 SDR 和 FP16 编码入口。
-2. 在原有 66-EA 的 `build-sdk.ps1` 参数上增加 `-VulkanBridge64 <x64 静态库路径>`。保留 `-Bridge` 指向 i686 桥，保留交通程序配对和 `OPENSCP_SKYLINE_VULKAN`、`OPENSCP_SKYLINE_FENCE`、`OPENSCP_SKYLINE_ISOLATE`。脚本将 x64 程序的 SHA-256 编入宿主，独立设备测试也使用相同的配对。省略新参数继续使用原来的进程内构建。
-3. 运行时只从宿主可执行文件同目录查找配对程序。只向子进程传递控制区、唤醒事件、只可等待的父进程句柄、共享堆和围栏。默认启动和 8 公里定制地图仍旁路 Vulkan。只有显式选择原版地图 Vulkan 的设备会使用此通道。
+2. 在原有 66-EA 的 `build-sdk.ps1` 参数上增加 `-VulkanBridge64 <x64 静态库路径>`。保留 `-Bridge` 指向 i686 桥，保留交通程序配对和 `OPENSCP_SKYLINE_VULKAN`、`OPENSCP_SKYLINE_FENCE`，并按版本选择 `OPENSCP_SKYLINE_UNIFIED` 或 `OPENSCP_SKYLINE_ISOLATE`。脚本将 x64 程序的 SHA-256 编入宿主，独立设备测试也使用相同的配对。省略新参数继续使用原来的进程内构建。
+3. 运行时只从宿主可执行文件同目录查找配对程序。只向子进程传递控制区、唤醒事件、只可等待的父进程句柄、共享堆和围栏。旧版隔离模式只在显式选择原版地图时启用，统一模式对两类城市使用相同的合成路径。
 4. 子进程建立设备期间显示原始帧，超过 5 秒仍未就绪则停止尝试。每帧至多一个请求，输出等待预算 33 毫秒。超时只归还输入复制的围栏，结果迟到时不能覆盖下一帧。配对失败或工作进程退出后维持原画面，到重置或重新进城才可重试。
 
 ### 独立测试口径
 
-`-DrawTest` 分别使用默认环境和 `OPENSCP_EA64_VULKAN_2K=1`。以 `OPENSCP_TEST_RESOLVE_COST=1` 记录各尺寸启用前后宿主可用虚拟地址与最大连续空间。只在独立的非隔离围栏测试构建中使用 `OPENSCP_TEST_RESOLVE_BOUNDED=1` 对比两种所有者的有期限等待。将配对测试程序放在缺少或错配工作程序的独立目录，用 `OPENSCP_TEST_WORKER_DENIED=1` 验证拒绝加载。这些测试开关只在测试程序中读取。独立测试结果不能推算游戏帧率，也不能确认 8 公里存档的稳定性。
+统一模式的 `-DrawTest` 使用默认环境，覆盖同设备连续切城、地址空间不足和恢复。旧版隔离模式分别使用默认环境和 `OPENSCP_EA64_VULKAN_2K=1`。以 `OPENSCP_TEST_RESOLVE_COST=1` 记录各尺寸启用前后宿主可用虚拟地址与最大连续空间。只在独立的非隔离围栏测试构建中使用 `OPENSCP_TEST_RESOLVE_BOUNDED=1` 对比两种所有者的有期限等待。将配对测试程序放在缺少或错配工作程序的独立目录，用 `OPENSCP_TEST_WORKER_DENIED=1` 验证拒绝加载。这些测试开关只在测试程序中读取。独立测试结果不能推算游戏帧率，也不能确认 8 公里存档的稳定性。
 
 ## 66-EA 后的渲染优化（SDK 开发中）
 
