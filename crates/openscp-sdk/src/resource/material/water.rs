@@ -13,6 +13,9 @@ pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
     p.def(220, [0.20, 0.55, 0.85, 0.25])?;
     p.def(221, [0.001, 0.65, 0.15, 0.996])?;
     p.def(222, [0.12, 0.03, 12., 1.5])?;
+    #[cfg(feature = "skyline-photo")]
+    p.def(223, [-0.79, -0.23, -0.085, 0.05])?;
+    #[cfg(not(feature = "skyline-photo"))]
     p.def(223, [-0.55, -0.20, -0.10, 0.05])?;
     p.defi(1, [14, 0, 0, 0])?;
     p.defi(2, [if compact { 2 } else { 4 }, 0, 0, 0])?;
@@ -204,6 +207,15 @@ pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
         mul r30.y r31.z c220.w
         max r1.y r27.w r30.y
         min r1.y r1.y c218.w",
+    )?;
+    // Grade only the transmitted basin term before the original Fresnel
+    // blend at word 660. Keep sky/SSR, emissive reflections and foam neutral.
+    #[cfg(feature = "skyline-photo")]
+    p.asm(
+        "mul r28.x r26.w c220.w
+         mad r3.x -r28.x r3.x r3.x
+         mul r28.x r26.w c219.z
+         mad r3.z r28.x r3.z r3.z",
     )?;
     Some(())
 }

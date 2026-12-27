@@ -82,7 +82,10 @@ pub(super) fn apply(p: &mut Patch, surface: Surface) -> Option<()> {
     // frequency comes from the same mip-filtered noise field, without a
     // screen-space pattern or modifying the eco, road or water masks.
     p.def(220, [0.42, 0.26, 0.66, 3.73])?;
-    p.def(221, [0.84, 0.16, 0.12, 0.0])?;
+    // Expand differences from luminance on the ground only. The seasonal
+    // crown shading, roads, data views and its world-space noise stay intact.
+    let mix = if cfg!(feature = "skyline-photo") { -0.18 } else { 0.12 };
+    p.def(221, [0.84, 0.16, mix, 0.0])?;
     let (patch, sample, uv, albedo, rgb, shadow) = match surface {
         Region(light, noise, base, shadow) => {
             p.at(light)?;
@@ -121,6 +124,8 @@ pub(super) fn apply(p: &mut Patch, surface: Surface) -> Option<()> {
          mad {rgb}.xyz r29 c221.z {rgb}
          mul {rgb}.xyz {rgb} r31.x"
     ))?;
+    #[cfg(feature = "skyline-photo")]
+    p.asm(&format!("max {rgb}.xyz {rgb} c221.w"))?;
     if let Some((offset, mask)) = shadow {
         p.at(offset)?;
         // Keep full sun unchanged, return a little sky fill to the understory.

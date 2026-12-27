@@ -153,6 +153,9 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
 #ifdef OPENSCP_SKYLINE_VULKAN
 #include "sdk_terrain_tiles_test.h"
 #endif
+#ifdef OPENSCP_SKYLINE_PHOTO
+#include "sdk_photo_test.h"
+#endif
 static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
     wchar_t path[MAX_PATH]={};
     if(!GetEnvironmentVariableW(nature?L"OPENSCP_NATURE_FIXTURE":L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
@@ -543,6 +546,9 @@ int main(){
     contour::bind(dev,106,contour::createShader,contour::originalShader);
     contour::bind(dev,107,contour::setShader,contour::originalSet);
     g::install(dev);
+#ifdef OPENSCP_SKYLINE_PHOTO
+    checkPhoto(dev);
+#endif
     assert(SUCCEEDED(dev->BeginScene()) && !g::eligible(dev));
     assert(SUCCEEDED(dev->EndScene()));
     city=true;

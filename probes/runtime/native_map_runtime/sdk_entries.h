@@ -32,6 +32,9 @@
 #include "sdk_capacity_delta.h"
 #include "sdk_vehicle_lanes.h"
 #include "sdk_lane_choice.h"
+#ifdef OPENSCP_SKYLINE_PHOTO
+#include "sdk_photo_camera.h"
+#endif
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     loadAccel::texTtl::scanPerFrame=nullptr;
     // Keep the EA and offline layouts paired at each SDK operation.
@@ -43,6 +46,9 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     if(ea)expect(image+0x238230,{0xa1,0xbc,0x13,0xfe,0,0xc3});
     else expect(image+0x237320,{0xa1,0x0c,0x04,0xfe,0,0xc3});
     retail::eaLoading=ea;
+#ifdef OPENSCP_SKYLINE_PHOTO
+    if(ea)photoCamera::prepareVisibility(image);
+#endif
 #ifdef OPENSCP_TRAFFIC64
     // Validate the existing loading screen and pending-state contract. No new binding.
     load42::enabled=ea && !trafficMode::bypass &&

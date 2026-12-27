@@ -391,8 +391,14 @@ static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface)
     if(!slot && eligible(d))raster={};
     return hr;
 }
+#ifdef OPENSCP_SKYLINE_PHOTO
+#include "sdk_photo_tree.h"
+#endif
 static void install(Device* d){
     invalidate();
+#ifdef OPENSCP_SKYLINE_PHOTO
+    bind(d,91,createVertexProgram,vertexPrograms,true);
+#endif
     if(!attach(d,16,resetDevice,resets) || !attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
        !attach(d,61,endRecord,finish) || !attach(d,42,end,stop) ||
        !attach(d,37,setTarget,targets) || !attach(d,47,setView,views) ||

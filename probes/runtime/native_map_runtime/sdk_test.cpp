@@ -846,7 +846,23 @@ int wmain(int argc,wchar_t** argv){
             }
         }
 #endif
-        assert(patches.size()==(stock?90u:(mismatch?21u:(ea?109u:41u)))+laneEntry+movement);
+        unsigned camera=0;
+#ifdef OPENSCP_SKYLINE_PHOTO
+        if(ea){
+            assert(photoCamera::matches(data));
+            for(unsigned at:{photoCamera::call,0x288c80u,0x288c9eu,0x288cbbu,0x288ce4u,0x289228u}){
+                data[at]^=1;
+                assert(!photoCamera::matches(data));
+                data[at]^=1;
+            }
+            for(const auto& p:patches)if(p.site==data+photoCamera::call){
+                assert(p.before==Bytes(p.site,p.site+5) && p.after==Bytes(5,0x90));
+                ++camera;
+            }
+            assert(camera==(mismatch?0u:1u));
+        }
+#endif
+        assert(patches.size()==(stock?90u:(mismatch?21u:(ea?109u:41u)))+laneEntry+movement+camera);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

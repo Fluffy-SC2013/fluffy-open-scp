@@ -13,6 +13,10 @@ mod lights;
 #[cfg(feature = "skyline-nature")]
 mod nature;
 mod patch;
+#[cfg(feature = "skyline-photo")]
+mod photo;
+#[cfg(feature = "skyline-photo")]
+pub use photo::correct_tree_depth;
 #[cfg(feature = "skyline-tile-guard")]
 mod terrain_tiles;
 pub use cache::ShaderCache;
@@ -24,6 +28,8 @@ use patch::Patch;
 type Site = (usize, &'static str);
 const NONE: Site = (0, "");
 enum Pass {
+    #[cfg(feature = "skyline-photo")]
+    Photo(photo::Layer),
     #[cfg(feature = "skyline-nature")]
     Nature(nature::Surface),
     Water,
@@ -41,6 +47,10 @@ enum Pass {
 pub fn material_candidate(words: usize) -> bool {
     #[cfg(feature = "skyline-nature")]
     if nature::candidate(words) {
+        return true;
+    }
+    #[cfg(feature = "skyline-photo")]
+    if photo::candidate(words) {
         return true;
     }
     profiles::candidate(words)
@@ -83,6 +93,10 @@ fn identify(body: &[u32]) -> Option<Pass> {
     #[cfg(feature = "skyline-nature")]
     if let Some(surface) = nature::lookup(body.len(), hash) {
         return Some(Pass::Nature(surface));
+    }
+    #[cfg(feature = "skyline-photo")]
+    if let Some(layer) = photo::lookup(body.len(), hash) {
+        return Some(Pass::Photo(layer));
     }
     profiles::lookup(body.len(), hash)
 }
@@ -333,8 +347,13 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                 mul r0.x r0.x r28.x",
             )?;
         }
+        #[cfg(feature = "skyline-photo")]
+        Photo(layer) => photo::apply(p, layer)?,
         Water => water::ocean(p, compact)?,
         Shallow => {
+            #[cfg(feature = "skyline-photo")]
+            p.def(220, [0.58, 0.94, 1.07, 0.76])?;
+            #[cfg(not(feature = "skyline-photo"))]
             p.def(220, [0.75, 0.91, 0.97, 0.76])?;
             p.at(314)?;
             p.asm("mul r0.x r0.x c220.w")?;
@@ -376,6 +395,9 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
         Atmosphere => {
             // Scale optical density before exp(-density^2); preserve
             // depth, height, weather and the native sky/terrain split.
+            #[cfg(feature = "skyline-photo")]
+            p.def(220, [0.84, 0.919, 0.992, 0.63])?;
+            #[cfg(not(feature = "skyline-photo"))]
             p.def(220, [0.926, 0.944, 0.964, 0.74])?;
             p.at(154)?;
             p.asm("mul r0.x r0.x c220.w")?;
@@ -384,6 +406,9 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
         }
         Cloud => {
             // Smooth the three moving shadow layers and lift the floor.
+            #[cfg(feature = "skyline-photo")]
+            p.def(220, [-2., 3., 0.91, 0.09])?;
+            #[cfg(not(feature = "skyline-photo"))]
             p.def(220, [-2., 3., 0.82, 0.18])?;
             p.at(125)?;
             p.asm(

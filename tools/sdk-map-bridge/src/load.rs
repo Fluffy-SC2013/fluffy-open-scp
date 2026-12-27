@@ -289,6 +289,18 @@ unsafe extern "C" fn sdk_material(
 }
 
 use openscp_sdk::resource::material::{ShaderCache, material_profile};
+
+#[cfg(feature = "skyline-photo")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_tree_depth(body: *mut u32, n: u32) -> bool {
+    if body.is_null() || n == 0 || n > 440 {
+        return false;
+    }
+    // Caller owns an aligned, bounded shader copy for this device creation.
+    openscp_sdk::resource::material::correct_tree_depth(unsafe {
+        slice::from_raw_parts_mut(body, n as usize)
+    })
+}
 #[cfg(feature = "skyline-focus")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_focus_variant(
