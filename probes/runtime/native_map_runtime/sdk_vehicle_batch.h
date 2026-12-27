@@ -20,6 +20,7 @@ struct Curve {
     U curve[10];
     float bounds[3],length;
     bool loaded;
+    Byte lanes;
 };
 struct LinkSpan {
     U seq,start;
@@ -177,7 +178,7 @@ static bool build(Frame& f,Mirror& m,Vehicles48& msg,U ordinal){
             words+=8;
             header[0]=id;header[1]=size;header[2]=lanes;header[4]=word(&length);
             auto ends=reinterpret_cast<Byte*>(segments.start+76*seg+16*(dir^1));
-            geom.length=length;
+            geom.length=length;geom.lanes=Byte(lanes);
             for(U j=0;j<3;j++){
                 float v=real(ends+4*j);
                 geom.bounds[j]=std::isfinite(v)?v:float(!dir);

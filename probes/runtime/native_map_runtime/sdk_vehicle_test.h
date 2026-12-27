@@ -90,45 +90,51 @@ template<int Step> static void __fastcall moveLane(Byte*,void*,Byte* agent,int i
     agent[0x1d0]=agent[0x1d2];agent[0x1d2]=Byte(requested);stage=5;
 }
 static void parallelQueues(){
-    Byte obj[0x240]={},graph[0xb0]={},paths[112]={},types[32]={},segments[152]={};
-    Byte rows[9][0x1e0]={},entries[180]={};
-    Byte* buckets[9];
+    Byte obj[0x240]={},graph[0xb0]={},paths[112]={},types[64]={},segments[152]={};
+    Byte rows[12][0x1e0]={},entries[240]={};
+    Byte* buckets[12];
     float lengths[]={200,200};
     put(obj,0xd26b84u);put(obj+0x30,0x54abdf8cu);put(obj+0xa4,unsigned(graph));
-    put(obj+0x1d4,unsigned(buckets));put(obj+0x1d8,9u);
+    put(obj+0x1d4,unsigned(buckets));put(obj+0x1d8,12u);
     setRange(graph,0x90,lengths,8);setRange(obj,0x110,paths,112);
-    setRange(obj,0xa8,types,32);setRange(obj,0x21c,segments,152);put(types+4,3u);
-    for(unsigned i=0;i<3;i++){
+    setRange(obj,0xa8,types,64);setRange(obj,0x21c,segments,152);put(paths+56+20,1u);
+    for(unsigned i=0;i<4;i++){
         put(segments+76+16+4*i,1.f);
         put(segments+76+48+4*i,1.f);
     }
-    for(unsigned i=0;i<9;i++){
+    for(unsigned i=0;i<12;i++){
         buckets[i]=rows[i];put(rows[i],i);put(rows[i]+4,0xd26b20u);
         put(entries+20*i+16,i);put(rows[i]+4+0xa4,0xffffu);
     }
-    for(unsigned dir:{0u,1u})for(unsigned lane:{0u,1u,2u})for(unsigned turn:{0u,1u}){
+    for(unsigned width=1;width<=4;++width)for(unsigned before=1;before<=width;++before)
+    for(unsigned dir:{0u,1u})for(unsigned lane=0;lane<before;++lane)for(unsigned turn:{0u,1u}){
+        put(types+4,before);put(types+36,width);
         InterlockedIncrement(&meshEpoch);
         setRange(paths,24+16*dir,entries,sizeof(entries));
-        unsigned selected[9]={};
-        for(unsigned i=0;i<9;i++){
+        unsigned selected[12]={};
+        for(unsigned i=0;i<12;i++){
             auto car=rows[i]+4;
             put(car+0x9c,dir);put(car+0xa0,(2+dir)|(turn<<24));
             car[0x1d2]=Byte(lane);car[0x1d0]=255;
             selected[i]=selectLane(obj,car,0x733c37,lane);
-            assert(selected[i]<3 && (i || selected[i]==lane));
+            assert(selected[i]<width && (i || selected[i]==lane));
             assert(selectLane(obj,car,0x722e6f,lane)==selected[i]);
-            if(i%3==2)for(unsigned j=0;j<3;j++){
-                assert(book.counts(2+dir)[j]==(i+1)/3);
+            if((i+1)%width==0)for(unsigned j=0;j<4;j++){
+                assert(book.counts(2+dir)[j]==(width>1 && j<width?(i+1)/width:0));
                 assert(!book.counts(2+(dir^1))[j]);
             }
         }
-        for(unsigned i=9;i>0;--i)
+        for(unsigned i=12;i>0;--i)
             assert(selectLane(obj,rows[i-1]+4,0x72e575,lane)==selected[i-1]);
         assert(!book.heads[2+dir]);
     }
     // Keep an empty through lane even when its stop line is staggered.
     auto car=rows[0]+4;
     put(car+0x9c,0u);put(car+0xa0,2u);car[0x1d2]=0;
+    put(types+4,4u);put(types+36,2u);
+    assert(selectLane(obj,car,0x733c37,0)==0); // no full-width planning across a lane drop
+    assert(selectLane(obj,car,0x72e575,0)==0);
+    put(types+4,3u);put(types+36,3u);
     put(segments+76+16,.96f);
     assert(selectLane(obj,car,0x733c37,0)==0);
     assert(selectLane(obj,car,0x72e575,0)==0);
@@ -150,7 +156,7 @@ static void parallelQueues(){
     put(segments+76+24,.04f);
     assert(selectLane(obj,car,0x733c37,0)!=2);
     InterlockedIncrement(&meshEpoch);
-    puts("PASS through queues 3/3/3 both directions, repeated planning, ordered consumption, short lane");
+    puts("PASS adaptive lanes 1..4 in both directions: 6/6, 4/4/4, 3/3/3/3, widening, lane drop, short lane");
 }
 static void run(){
 #ifdef OPENSCP_TRAFFIC64

@@ -31,7 +31,7 @@ static void __fastcall moveLeft(Byte*,void*,Byte* a,int key,unsigned){
     assert(key==1 && a[0x1d2]==1);a[0x1d2]=0;
 }
 static void __fastcall moveRight(Byte*,void*,Byte* a,int key,unsigned){
-    assert(key==1 && a[0x1d2]==1);a[0x1d2]=2;
+    assert(key==1 && a[0x1d2]+1u==expectedLane);a[0x1d2]=Byte(expectedLane);
 }
 static void run(settlement::Update& update){
     using sim16::put;
@@ -115,6 +115,21 @@ static void run(settlement::Update& update){
     send();assert(msg.reset || msg.words==10);
     balance(obj,paths+24,0,0,3);
     assert(agents[1][4+0x1d2]==0 && update.vehicles[v::Changes]==2);
+    // Existing Traffic64-50 supplies the conflict mask for every width.
+    // A rear conflict blocks the only alternative on a two-lane road.
+    put(types+4,2u);agents[1][4+0x1d2]=1;put(entries+40,.46f);
+    send();balance(obj,paths+24,0,0,2);
+    assert(agents[1][4+0x1d2]==1 && update.vehicles[v::Blocked]==2);
+    put(entries+40,.3f);send();balance(obj,paths+24,0,0,2);
+    assert(agents[1][4+0x1d2]==0 && update.vehicles[v::Changes]==3);
+    // Lane 3's end is local. Lane 1 is occupied by the close rear car.
+    put(types+4,4u);put(segments+28,1.f);put(entries+40,.46f);
+    agents[0][4+0x1d2]=2;agents[1][4+0x1d2]=2;agents[2][4+0x1d2]=1;
+    expectedLane=3;send();balance(obj,paths+24,0,0,4);
+    assert(agents[1][4+0x1d2]==3 && update.vehicles[v::Changes]==4);
+    put(types+4,3u);put(entries+40,.3f);expectedLane=0;
+    agents[0][4+0x1d2]=1;agents[1][4+0x1d2]=1;agents[2][4+0x1d2]=0;
+    send();
     // After the lane pass, the native task changes desired speed and brake.
     auto oldInfo=v::agentInfo;loadtest::mock(v::agentInfo,infoStock);
     Byte tx[0xb0]={};

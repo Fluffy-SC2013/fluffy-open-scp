@@ -180,7 +180,7 @@ static bool spaces(Network net,unsigned link,unsigned count,unsigned mask,float*
 // A reservation occupies a place even before the car reaches the new
 // segment. Fill empty through lanes first, then prefer the longest
 // remaining gap. Ties keep the native lane or its closest neighbour.
-static unsigned fillThrough(unsigned stock,unsigned mask,unsigned vacant,const float* room,
+static unsigned fillThrough(unsigned stock,unsigned count,unsigned mask,unsigned vacant,const float* room,
                             const Reservations::Counts& booked){
     // Small differences in stop-line geometry must not pull cars out
     // of their own free lane and into a neighbouring stream.
@@ -188,7 +188,7 @@ static unsigned fillThrough(unsigned stock,unsigned mask,unsigned vacant,const f
     unsigned best=stock;
     float bestGap=-FLT_MAX;
     bool clear=false;
-    for(unsigned i=0;i<3;i++){
+    for(unsigned i=0;i<count;i++){
         if(!(mask&(1u<<i)))continue;
         float gap=room[i]-8.f*booked[i];
         if(!(gap>=12.f))continue;
@@ -265,19 +265,21 @@ static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockL
     if(stockLane+1<after && (both || turn==2))mask|=1u<<(stockLane+1);
     // Only plan a full-width crossing before the intersection spline
     // is built. An unplanned 72E575 arrival writes the lane directly.
-    bool spread=before==3 && after==3 && turn<=1 && current<3;
+    // 720C55 permits lanes 0..3. Use the actual destination width for
+    // through traffic, retaining the native merge mask on a lane drop.
+    bool spread=before<=after && turn<=1 && current<before;
     if(spread){
         if((flags&(0x14277eau&~0x300u)) || net.needed(agent,to>>1,after,0.f))return stockLane;
     }
     unsigned vehicle=0;
     bool canReserve=!consume && vehicleId(obj,agent,from,vehicle);
-    if(spread && canReserve)mask=7;
+    if(spread && canReserve)mask=(1u<<after)-1;
     unsigned best=stockLane;
     for(unsigned i=0;i<8;i++)if(bucket[i].key>>34==id)book.discard(bucket[i]);
     float score[4]={};
     unsigned vacant=0;
     if((mask&(mask-1)) && spaces(net,to,after,mask,score,spread?&vacant:nullptr)){
-        if(spread)best=fillThrough(stockLane,mask,vacant,score,book.counts(to));
+        if(spread)best=fillThrough(stockLane,after,mask,vacant,score,book.counts(to));
         else{
             for(unsigned i=0;i<after;i++)score[i]-=8.f*book.counts(to)[i];
             for(unsigned i=0;i<after;i++)

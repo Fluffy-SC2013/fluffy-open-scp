@@ -118,7 +118,7 @@ static bool matchesLanes(Byte* obj,unsigned start,unsigned end,unsigned count,
 }
 #endif
 static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned count){
-    if(count!=3 || dir>1 || !list || word(obj)!=0xd26b84 || word(obj+0x30)!=0x54abdf8c)return;
+    if(count<2 || count>4 || dir>1 || !list || word(obj)!=0xd26b84 || word(obj+0x30)!=0x54abdf8c)return;
     auto start=word(list),end=word(list+4);
     if(!start || start>=end || (start&3) || (end-start)%20 || end-start<40 || end-start>512*20)return;
     Network net{obj};
@@ -146,8 +146,9 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
         const auto& base=m.active();
         const auto& link=base.link[2*seg+dir];
         const auto& geom=m.curve[2*seg+dir];
-        if(link.seq==base.seq && link.complete && geom.loaded && link.n==(end-start)/20 && geom.length==length &&
-           geom.bounds[0]==seen[0].bound && geom.bounds[1]==seen[1].bound && geom.bounds[2]==seen[2].bound){
+        if(link.seq==base.seq && link.complete && geom.loaded && geom.lanes==count &&
+           link.n==(end-start)/20 && geom.length==length && (count!=3 ||
+           (geom.bounds[0]==finish[0] && geom.bounds[1]==finish[1] && geom.bounds[2]==finish[2]))){
             answers=m.out+link.start;
             pendingRows=base.data[base.seq&1]+link.start;
         }
@@ -192,13 +193,17 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
             if(answers){
                 const auto result=answers[(p-start)/20];
                 ++batch->stats[motion48::LaneHits];
-                if(result[6]!=UINT_MAX && result[4]<count){
+                // Traffic64 publishes neighbours and the conflict mask
+                // for every width, but only three lane ends travel over
+                // the wire. Score other widths here using live bounds.
+                unsigned candidate=count==3?result[4]:unsigned(choose(lane,count,seen,position,length,remaining));
+                if(result[6]!=UINT_MAX && candidate<count){
                     ++batch->stats[motion48::Checks];
                     // Keep the worker's front/rear veto on every candidate.
                     // A blocked first choice need not strand an open sibling.
-                    if((result[5]&(1u<<result[4])) || seen[result[4]].key!=-1)
+                    if((result[5]&(1u<<candidate)) || (count==3 && seen[candidate].key!=-1))
                         selected=choose(lane,count,seen,position,length,remaining,result[5]);
-                    else selected=int(result[4]);
+                    else selected=int(candidate);
                     if(selected<0)++batch->stats[motion48::Blocked];
                 }
             }else
@@ -254,7 +259,7 @@ static void __fastcall prepass(Byte* obj,void*,Byte* list,unsigned seg,unsigned 
         original(obj,list,seg,dir,count);
         auto done=load42::now();
         f->stats[motion48::Prepass]+=done-start;
-        if(count==3 && inSdkCity())balance(obj,list,seg,dir,count);
+        if(count>1 && inSdkCity())balance(obj,list,seg,dir,count);
         f->stats[motion48::Balance]+=load42::now()-done;
         return;
     }
