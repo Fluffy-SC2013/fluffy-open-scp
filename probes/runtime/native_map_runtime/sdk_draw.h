@@ -45,6 +45,9 @@ extern "C" bool sdk_draw_fixed(Fixed*,unsigned,const void*,unsigned,bool);
 extern "C" bool sdk_draw_discrete(Discrete*,unsigned,const int*,unsigned,bool);
 struct State { unsigned data[2856]; };
 extern "C" bool sdkCityActive();
+#ifdef OPENSCP_SKYLINE_VULKAN
+extern "C" bool sdkCityFrameReady();
+#endif
 extern "C" unsigned long long sdk_draw_uploads(const State*,unsigned,const float*,unsigned);
 extern "C" unsigned sdk_draw_dirty(const State*,unsigned,const float*,unsigned);
 extern "C" void sdk_draw_clear(State*);
@@ -116,7 +119,10 @@ static HRESULT WINAPI end(Device* d){
 #ifdef OPENSCP_SKYLINE_VULKAN
     if(hr==D3D_OK && !recording){
         const bool city=sdkCityActive();
-        city_vk::finish(d,city,city && cityChord(VK_F8));
+        // The loader also presents frames after publishing the terrain.
+        // Leave them alone, including device creation, fences and teardown.
+        if(!city || sdkCityFrameReady())
+            city_vk::finish(d,city,city && cityChord(VK_F8));
     }else if(hr==D3DERR_DEVICELOST){
         city_vk::reset();
     }

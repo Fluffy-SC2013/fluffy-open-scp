@@ -50,6 +50,7 @@ static int run(const wchar_t* file,bool study=false,bool classified=false){
     {load42::Scope work(load42::Inflate);work.units=512;}
     for(unsigned phase:{7u,6u,2u,6u,4u,0u}){
         load42::phase(phase,true,true);
+        assert(!load42::canResolve());
         if(phase==6){
             waitPlan(0);
             {load42::Segment frame(load42::Completion);
@@ -69,7 +70,9 @@ static int run(const wchar_t* file,bool study=false,bool classified=false){
     assert(!load42::words[load42::End]);
     load42::phase(0,false,false);
     assert(!load42::words[load42::End]);
+    assert(!load42::canResolve());
     load42::phase(0,false,true);
+    assert(load42::canResolve());
     const auto& load=s->memory->load.words;
     unsigned long long total=0;
     for(unsigned mask=0;mask<=8;mask++)total+=load[load42::Durations+mask];
@@ -82,6 +85,7 @@ static int run(const wchar_t* file,bool study=false,bool classified=false){
     assert(load[192]==2 && load[193]==512 && load[224]==2 && !load[225]);
     assert(s->memory->load.rows[0].flags==(32|16|4));
     load42::retire();
+    assert(!load42::canResolve());
     load42::detach(&s->memory->load);
     assert(load[load42::End] && load[29]==512);
     load42::enabled=false;

@@ -263,6 +263,7 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
     releaseMeshes();
     InterlockedExchange(&meshMap,LONG(env));
     InterlockedExchange(&meshScale,LONG(ecoSize));
+    InterlockedExchange(&load42::frameReady,0);
     InterlockedExchangePointer(&sdkTerrain,object);
 #ifdef OPENSCP_TRAFFIC64
     load42::world();
@@ -384,6 +385,9 @@ extern "C" void openscp_sdk_preload();
 static bool sdkReady;
 extern "C" bool sdkMaterialsEnabled(){return sdkReady;}
 extern "C" bool sdkCityActive(){return sdkReady && inSdkCity();}
+#ifdef OPENSCP_SKYLINE_VULKAN
+extern "C" bool sdkCityFrameReady(){return load42::canResolve();}
+#endif
 #define OPENSCP_INSTALL_LABEL "installed map + SDK city runtime"
 #else
 #define OPENSCP_INSTALL_LABEL "installed 23 hooks"

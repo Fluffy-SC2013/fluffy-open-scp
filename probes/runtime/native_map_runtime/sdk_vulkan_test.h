@@ -36,6 +36,11 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         city=false;
         frame(); check(false,false);
         city=true;
+        frameReady=false;
+        for(unsigned n=0;n<8;++n)frame();
+        check(false,false);
+        assert(!city_vk::active && !city_vk::unsupported);
+        frameReady=true;
         assert(SUCCEEDED(dev->SetRenderTarget(0,off.Get())));
         frame();
         assert(!city_vk::active);
@@ -54,12 +59,18 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             assert(city_vk::active->index==131);
             puts("PASS 120/120 Vulkan submissions without per-frame readback");
         }
+        frameReady=false;
+        auto resolve=city_vk::active;
+        const auto submits=resolve->index;
+        frame(); check(false,false);
+        assert(city_vk::active==resolve && resolve->index==submits);
         city=false;
         frame(); check(false,false);
         assert(!city_vk::active);
+        frameReady=true;
         city=true;
         frame(); check(true,false);
-        printf("PASS Vulkan city %ux%u, menu, offscreen, split, three slots, re-entry and reset\n",w,pp.BackBufferHeight);
+        printf("PASS Vulkan city %ux%u, menu, loading bypass, offscreen, split, three slots, re-entry and reset\n",w,pp.BackBufferHeight);
     }
     assert(SUCCEEDED(dev->Reset(&pp)) && !city_vk::active);
 }

@@ -500,6 +500,8 @@ static HRESULT send(DWORD x){
     return D3D_OK;
 }
 #ifdef OPENSCP_SKYLINE_VULKAN
+static bool frameReady;
+extern "C" bool sdkCityFrameReady(){return frameReady;}
 #include "sdk_vulkan_test.h"
 #endif
 int main(){

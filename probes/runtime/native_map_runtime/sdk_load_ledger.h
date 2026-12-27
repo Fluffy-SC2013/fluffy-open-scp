@@ -20,6 +20,10 @@ static Tick words[240];
 static Mailbox* published;
 static HANDLE plannerWake;
 static volatile LONG generation;
+// Independent of the traffic mailbox. Terrain exists long before the first
+// city frame. The render thread must never take the load lock to check it.
+static volatile LONG frameReady;
+inline bool canResolve(){return enabled && ReadAcquire(&frameReady)!=0;}
 static LONG serial;
 static Tick now(){
     LARGE_INTEGER t={};QueryPerformanceCounter(&t);return Tick(t.QuadPart);
@@ -47,6 +51,7 @@ static void detach(Mailbox* dest){
     if(published==dest){publish();published=nullptr;plannerWake=nullptr;}
 }
 static void reset(Tick t){
+    InterlockedExchange(&frameReady,0);
     InterlockedExchange(&sixGeneration,0);
     memset(words,0,sizeof(words));
     copied=0;lastPublish=0;
@@ -66,6 +71,7 @@ static void world(){
 static void retire(){
     if(!enabled)return;
     Lock guard;
+    InterlockedExchange(&frameReady,0);
     if(!words[End])words[Flags]|=1;
     InterlockedExchange(&sixGeneration,0);InterlockedExchange(&generation,0);
     publish();
@@ -118,6 +124,7 @@ static void phase(unsigned mask,bool visible,bool uiReturned){
         if(uiReturned){
             words[Durations]+=t-words[Last];
             words[Last]=words[End]=t;
+            InterlockedExchange(&frameReady,1);
             InterlockedExchange(&sixGeneration,0);InterlockedExchange(&generation,0);
         }
     }else words[Ready]=0;
