@@ -816,6 +816,25 @@ int wmain(int argc,wchar_t** argv){
                 data[at]^=1;assert(!vehicles30::motion48::speedMatches(data));data[at]^=1;
             }
             movement+=4;
+            namespace s55=vehicles30::motion48::substep55;
+            assert(s55::matches(data));
+            for(unsigned at:{0x926c1cu,0x33609du,0x43ee20u,0x3264f0u,0x31dce8u,
+                             0x325a20u,0x32af70u,0x224b10u}){
+                data[at]^=1;assert(!s55::matches(data));data[at]^=1;
+            }
+            for(const auto& p:patches){
+                if(p.site==data+0x33609b){
+                    assert(p.after.size()==12 && p.after[0]==0x8b && p.after[1]==0xce &&
+                        p.after[2]==0xe8 && unsigned(p.site)+7+word(p.after.data()+3)==unsigned(&s55::sortVehicles));
+                    ++movement;
+                }
+                if(p.site==data+0x32af70){
+                    assert(p.after.size()==5 && p.after[0]==0xe8 &&
+                        unsigned(p.site)+5+word(p.after.data()+1)==unsigned(&s55::roadSpline));
+                    ++movement;
+                }
+            }
+            assert(movement==(trafficMode::bypass?6u:8u));
             for(unsigned offset:{0x336942u,0x33452cu,0x33454fu,0x333adau}){
                 bool found=false;
                 for(const auto& p:patches)if(p.site==data+offset){

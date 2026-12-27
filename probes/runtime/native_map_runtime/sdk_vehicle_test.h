@@ -4,6 +4,74 @@ using namespace vehicles30;
 using sim16::put;
 using verify13::setRange;
 static unsigned stage,requested;
+#ifdef OPENSCP_TRAFFIC64
+namespace s55=motion48::substep55;
+static unsigned sorts[2],evaluations;
+template<unsigned Dir> static void __cdecl nativeOrder(Byte* a,Byte* b,unsigned compare){
+    assert(!compare && b-a==60);
+    ++sorts[Dir];
+}
+static void __cdecl sample(const unsigned* p,float t,unsigned* xyz,unsigned* vel){
+    ++evaluations;
+    for(unsigned i=0;i<3;i++){xyz[i]=p[i]^word(&t);vel[i]=p[11-i];}
+}
+static __declspec(naked) void __cdecl invokeSpline(Byte*,const unsigned*,float,unsigned*,unsigned*){
+    __asm {
+        push esi
+        mov esi,[esp+8]
+        push dword ptr [esp+24]
+        push dword ptr [esp+24]
+        push dword ptr [esp+24]
+        push dword ptr [esp+24]
+        call s55::roadSpline
+        add esp,16
+        pop esi
+        ret
+    }
+}
+static void substeps(){
+    auto asc=s55::ascending,desc=s55::descending;
+    s55::ascending=nativeOrder<1>;s55::descending=nativeOrder<0>;
+    Byte path[56]={},rows[120]={},agent[0x1e0]={};
+    setRange(path,24,rows,60);setRange(path,40,rows+60,60);
+    for(unsigned i=0;i<3;i++){
+        put(rows+20*i,1.f-.5f*i);put(rows+60+20*i,.5f*i);
+    }
+    s55::sortLists(path,1);
+    assert(!sorts[0] && !sorts[1]);
+    put(rows+20,1.f);put(rows+80,0.f);
+    s55::sortLists(path,1);
+    put(rows,0.f);put(rows+60,1.f);
+    s55::sortLists(path,1);
+    assert(sorts[0]==2 && sorts[1]==2);
+    put(rows,0x7fc00000u);
+    assert(!s55::ordered(rows,rows+60,false));
+    s55::ascending=asc;s55::descending=desc;
+    auto originalSpline=s55::interpolate;
+    s55::interpolate=sample;
+    motion48::Frame frame{agent,nullptr};
+    motion48::storage.reset(new motion48::Mirror{});
+    motion48::current=&frame;
+    unsigned points[12]={},out[6]={},expected[6]={};
+    for(unsigned i=0;i<12;i++)points[i]=i;
+    auto runSpline=[&](float t){invokeSpline(agent,points,t,out,out+3);};
+    runSpline(.5f);memcpy(expected,out,sizeof(out));
+    for(unsigned i=0;i<4096;i++){
+        memset(out,0,sizeof(out));runSpline(.5f);
+        assert(!memcmp(expected,out,sizeof(out)));
+    }
+    assert(evaluations==1);
+    points[11]++;runSpline(.5f);assert(evaluations==2 && out[3]==12);
+    runSpline(.25f);assert(evaluations==3);
+    const auto mx=_mm_getcsr();
+    _mm_setcsr(mx^0x8000);runSpline(.25f);assert(evaluations==4);
+    _mm_setcsr(mx);
+    put(agent+0x15c,1.f);runSpline(.5f);runSpline(.5f);assert(evaluations==6);
+    motion48::current=nullptr;motion48::storage.reset();
+    s55::interpolate=originalSpline;
+    puts("PASS EA55 strict two-way order, native ties, 4096 stationary hits, geometry/position/FTZ/restart");
+}
+#endif
 static bool safe,blocked;
 static void __fastcall native(Byte*,void*,Byte*,unsigned,unsigned,unsigned){assert(!stage);stage=1;}
 static bool __fastcall test(Byte*,void*,Byte*,Byte*,unsigned j,unsigned,unsigned,Lane* seen){
@@ -22,6 +90,9 @@ template<int Step> static void __fastcall moveLane(Byte*,void*,Byte* agent,int i
     agent[0x1d0]=agent[0x1d2];agent[0x1d2]=Byte(requested);stage=5;
 }
 static void run(){
+#ifdef OPENSCP_TRAFFIC64
+    substeps();
+#endif
     Byte obj[0x240]={},graph[0xb0]={},paths[112]={},types[64]={},segments[76]={};
     Byte list[12]={},entries[60]={},rows[3][0x1e0]={};
     float lengths[]={200,100};

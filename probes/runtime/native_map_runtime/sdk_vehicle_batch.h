@@ -34,7 +34,11 @@ struct HandlerBase {
     Input data[2][cars48];
 };
 struct VelocityRow { U key,edge,params[4],speed; };
+struct StoppedSpline {
+    U t,mode,points[12],position[3],velocity[3];
+};
 struct Mirror {
+    StoppedSpline stopped[4096];
     VelocityRow velocity[cars48];
     U fast[8192],corrections[cars48],count;
     U handler=0,curveOrdinal=0,curveEpoch=0;
@@ -91,6 +95,7 @@ struct Frame {
     }
 };
 static thread_local Frame* current;
+#include "sdk_vehicle_substep.h"
 static U lanePair(Byte* agent,U count){
     U lane=agent[0x1d2],other=agent[0x1d0];
     return lane|((other<count?other:lane)<<8);

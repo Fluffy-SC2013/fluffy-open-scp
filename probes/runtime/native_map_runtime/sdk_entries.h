@@ -316,6 +316,18 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
                 operation(0x336942,v48::simulate);
                 operation(0x33452c,v48::forward);
                 operation(0x33454f,v48::advance);
+                namespace s55=v48::substep55;
+                if(s55::matches(image)){
+                    method(0x43ee08,0x326580,s55::ascending);
+                    method(0x43ee20,0x3264f0,s55::descending);
+                    method(0x32af70,0x224b10,s55::interpolate);
+                    auto site=image+0x33609b;
+                    Bytes code={0x8b,0xce}; // mov ecx,esi
+                    branch(code,site,reinterpret_cast<Byte*>(s55::sortVehicles),0xe8);
+                    code.resize(12,0x90);
+                    patches.push_back({site,Bytes(site,site+12),code});
+                    operation(0x32af70,s55::roadSpline);
+                }
                 if(v48::speedMatches(image)){
                     method(0x333ada,0x31db30,v48::agentInfo);
                     operation(0x333ada,v48::integrateRetail);
