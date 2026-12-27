@@ -153,6 +153,10 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             const unsigned beforeTrim=trimCalls;
             city_vk::vaHeadroomOverride=0;
             city=true;frameReady=true;
+#ifdef OPENSCP_SKYLINE_UNIFIED
+            assert(SUCCEEDED(dev->BeginScene()) && SUCCEEDED(dev->EndScene()));
+            assert(!city_vk::active && !city_vk::unsupported && trimCalls==beforeTrim);
+#endif
             assert(SUCCEEDED(dev->BeginScene()) && SUCCEEDED(dev->EndScene()));
 #ifdef OPENSCP_SKYLINE_ISOLATE
             // On the default system device we must not even reach VA
@@ -248,10 +252,17 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             continue;
         }
 #endif
+#ifdef OPENSCP_SKYLINE_UNIFIED
+        ++testRenderEpoch;
+#endif
         assert(SUCCEEDED(dev->SetRenderTarget(0,off.Get())));
         frame();
         assert(!city_vk::active);
         assert(SUCCEEDED(dev->SetRenderTarget(0,back.Get())));
+#ifdef OPENSCP_SKYLINE_UNIFIED
+        frame();check(false,false);
+        assert(!city_vk::active && !city_vk::unsupported);
+#endif
         start();
         assert(city_vk::active && city_vk::active->index==1);
         assert(SUCCEEDED(dev->ColorFill(back.Get(),nullptr,0xff000000|dark)));
@@ -304,14 +315,33 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         // Switch directly on the same device and resolution. No load frame
         // can borrow the previous city's surface or admit a new worker.
         const auto beforeSwitch=trimCalls;
-        const auto submitsBeforeSwitch=city_vk::active->index;
+        auto previous=city_vk::active;
+        const auto submitsBeforeSwitch=previous->index;
+        const auto heapBytes=previous->heap->GetDesc().SizeInBytes;
+        assert(previous->sync->GetCompletedValue()==previous->sequence);
+        city_vk::Remote::Owner oldWorker;
+        assert(DuplicateHandle(GetCurrentProcess(),previous->remote.process.h,GetCurrentProcess(),
+            &oldWorker.h,SYNCHRONIZE,FALSE,0));
         ++testRenderEpoch;
         frameReady=false;
+        // A late worker still owns its buffer. Hold back completion
+        // to prove the load never waits on it or submits to it again.
+        ++previous->sequence;
+        assert(!previous->waitForOutput(true,1));
+        frame();check(false,false);
+        assert(city_vk::active==previous && previous->index==submitsBeforeSwitch);
+        assert(SUCCEEDED(previous->sync->Signal(previous->sequence)));
+        frame();check(false,false);
+        assert(!city_vk::active && !city_vk::retiring && trimCalls==beforeSwitch);
+        assert(WaitForSingleObject(oldWorker.h,5000)==WAIT_OBJECT_0);
         for(unsigned i=0;i<8;++i)frame();
         check(false,false);
-        assert(city_vk::active->index==submitsBeforeSwitch && trimCalls==beforeSwitch);
+        assert(!city_vk::active && trimCalls==beforeSwitch);
+        printf("PASS load retired %llu byte heap and old worker after fence, no load submission\n",heapBytes);
         frameReady=true;
         city_vk::vaHeadroomOverride=0;
+        frame();check(false,false);
+        assert(!city_vk::active && !city_vk::unsupported && trimCalls==beforeSwitch);
         frame();check(false,false);
         assert(!city_vk::active && city_vk::unsupported && trimCalls>beforeSwitch);
         const auto refused=trimCalls;
@@ -321,6 +351,8 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         for(bool custom:{false,true}){
             authored=custom;
             ++testRenderEpoch;
+            frame();check(false,false);
+            assert(!city_vk::active && !city_vk::unsupported);
             start();
             assert(city_vk::active->index==1 && !city_vk::unsupported);
         }

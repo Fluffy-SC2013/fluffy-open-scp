@@ -126,7 +126,23 @@ struct Resolve {
     }
 #endif
 
+#ifdef OPENSCP_SKYLINE_UNIFIED
+    bool drainedOnLoad=false;
+    bool canRetireOnLoad() const {
+        // Every successful submission has a final signal, including copy
+        // back. A timed-out worker may still be using the other plane.
+        // Never treat DEVICE_REMOVED or a queued signal as completion.
+        const auto done=sync->GetCompletedValue();
+        return done!=UINT64_MAX && done>=sequence;
+    }
+#endif
     ~Resolve(){
+#ifdef OPENSCP_SKYLINE_UNIFIED
+        if(drainedOnLoad){
+            remote.stop();
+            return; // no new queue signal, event registration or CPU wait
+        }
+#endif
         // Reset/exit only. Drain D3D12 work BEFORE destroying Vulkan objects or
         // unloading vulkan-1.dll, while preserving 63-EA's unresolved-fence guard.
         bool skipDrain=false;
@@ -417,6 +433,24 @@ inline void reset(){
     unsupported=false;
 }
 
+#ifdef OPENSCP_SKYLINE_UNIFIED
+inline LONG admittedEpoch=0;
+inline bool passFirstBackBuffer=false;
+// A direct city switch may never render a menu. Retire the previous
+// private heap while streaming, without borrowing a surface, trimming
+// EA textures or waiting for the render lock, queue or worker.
+inline void loading(){
+    if(!TryAcquireSRWLockExclusive(&lock))return;
+    Resolve*& prior=retiring?retiring:active;
+    if(prior && (retiring || admittedEpoch!=sdkCityRenderEpoch()) && prior->canRetireOnLoad()){
+        prior->drainedOnLoad=true;
+        delete prior;
+        prior=nullptr;
+    }
+    ReleaseSRWLockExclusive(&lock);
+}
+#endif
+
 inline void finish(IDirect3DDevice9* dev,bool city,bool split){
 #ifdef OPENSCP_SKYLINE_ISOLATE
     // Never borrow an authored map's surface, even after switching from
@@ -452,12 +486,12 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
     // Direct city changes need not pass through a menu frame. Recheck
     // admission after the new city UI is ready, even at identical extents.
     // The busy/retiring checks above prevent overlapping private heaps.
-    static LONG admittedEpoch=0;
     const LONG epoch=sdkCityRenderEpoch();
     if(admittedEpoch!=epoch){
         release();
         unsupported=false;
         admittedEpoch=epoch;
+        passFirstBackBuffer=true;
     }
 #endif
     if(unsupported)return;
@@ -469,6 +503,14 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
     if(FAILED(back->GetDesc(&image)) || image.Width<64 || image.Height<64 ||
         image.MultiSampleType!=D3DMULTISAMPLE_NONE ||
         (image.Format!=D3DFMT_A8R8G8B8 && image.Format!=D3DFMT_X8R8G8B8))return;
+#ifdef OPENSCP_SKYLINE_UNIFIED
+    // UI return is not a Present. Let the first eligible main scene
+    // through before VA scans, heap creation and process startup.
+    if(passFirstBackBuffer){
+        passFirstBackBuffer=false;
+        return;
+    }
+#endif
     ComPtr<IDirect3DDevice9On12> provider;
     ComPtr<ID3D12Device> device;
     if(FAILED(dev->QueryInterface(IID_PPV_ARGS(&provider))) ||

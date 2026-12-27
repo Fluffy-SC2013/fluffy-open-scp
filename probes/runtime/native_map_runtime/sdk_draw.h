@@ -139,9 +139,12 @@ static HRESULT WINAPI end(Device* d){
 #endif
         const bool city=sdkCityActive();
         // The loader also presents frames after publishing the terrain.
-        // Leave them alone, including device creation, fences and teardown.
+        // Never submit or start a new worker from a loading frame.
         if(!city || sdkCityFrameReady())
             city_vk::finish(d,city,city && cityChord(VK_F8));
+#ifdef OPENSCP_SKYLINE_UNIFIED
+        else city_vk::loading();
+#endif
     }else if(hr==D3DERR_DEVICELOST){
         city_vk::reset();
     }
