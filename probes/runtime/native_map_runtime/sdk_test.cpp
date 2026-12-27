@@ -613,6 +613,22 @@ int wmain(int argc,wchar_t** argv){
         loadAccelTest::replayRefpack(argv[2]);
         return 0;
     }
+#ifdef OPENSCP_SKYLINE_MEMORY
+    if(argc==4 && !wcscmp(argv[1],L"--ea62-switch")){
+        load42::enabled=true;
+        files::releaseIdle(true);
+        load42::phase(0,true,false);
+        saveViewTest::mixed(argv[2],argv[3]);
+        assert(load42::extra[load42::LargeAttempts]==8);
+        assert(load42::extra[load42::SnapshotLarge]==0);
+        assert(load42::extra[load42::SnapshotMemory]==8);
+        assert(load42::words[load42::Views]==8);
+        assert(load42::extra[load42::SnapshotReused]==7);
+        printf("PASS EA62 switched saves: 8 large native + 8 cached, largest %llu bytes\n",
+               load42::extra[load42::MaxDecodedSeen]);
+        return 0;
+    }
+#endif
     if(argc==4 && !wcscmp(argv[1],L"--ea43-saves")){
         load42::enabled=true;
         load42::phase(0,true,false);

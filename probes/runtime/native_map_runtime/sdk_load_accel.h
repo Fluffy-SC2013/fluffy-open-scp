@@ -35,6 +35,15 @@ static void __fastcall update(Byte* self,void*,float a,float b){
     }
     load42::Segment lotSegment(load42::Lot);
     load42::Scope lotWork(load42::Lots);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    // Respect the native visibility/lot budget on large maps. Forcing
+    // 0x83c here queues the entire city's RW4 set in a single update.
+    if(authoredMapActive()){
+        primedView=nullptr;
+        primedUi=nullptr;
+        return stock(self,a,b);
+    }
+#endif
     if(primedView!=self || primedUi!=uiState){
         primedView=self;
         primedUi=uiState;
@@ -160,6 +169,11 @@ static void __fastcall update(Byte* self,void*){
     if(!scanPerFrame || !inSdkCity() || !retail::frameThread)return stock(self);
     const unsigned phase=retail::loadPhase();
     if(phase!=2 && phase!=6)return stock(self);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    // Phases 2 and 6 overlap the peak texture queue. Do not freeze
+    // native expiry of the departing city's textures on authored maps.
+    if(authoredMapActive())return stock(self);
+#endif
     const unsigned saved=*scanPerFrame;
     *scanPerFrame=0;
     struct Restore {

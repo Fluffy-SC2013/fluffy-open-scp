@@ -64,9 +64,25 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         const auto submits=resolve->index;
         frame(); check(false,false);
         assert(city_vk::active==resolve && resolve->index==submits);
+#ifdef OPENSCP_SKYLINE_MEMORY
+        ComPtr<IDirect3DTexture9> managed;
+        assert(SUCCEEDED(dev->CreateTexture(64,64,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&managed,nullptr)));
+        D3DLOCKED_RECT tex{};
+        assert(SUCCEEDED(managed->LockRect(0,&tex,nullptr,0)));
+        *static_cast<DWORD*>(tex.pBits)=0xff31acde;
+        assert(SUCCEEDED(managed->UnlockRect(0)));
+        managed->PreLoad();
+#endif
         city=false;
         frame(); check(false,false);
         assert(!city_vk::active);
+#ifdef OPENSCP_SKYLINE_MEMORY
+        assert(SUCCEEDED(managed->LockRect(0,&tex,nullptr,D3DLOCK_READONLY)));
+        assert(*static_cast<DWORD*>(tex.pBits)==0xff31acde);
+        assert(SUCCEEDED(managed->UnlockRect(0)));
+        managed->PreLoad();
+        frame(); check(false,false);
+#endif
         frameReady=true;
         city=true;
         frame(); check(true,false);

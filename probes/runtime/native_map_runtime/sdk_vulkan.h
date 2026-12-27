@@ -185,9 +185,18 @@ inline void reset(){
 inline void finish(IDirect3DDevice9* dev,bool city,bool split){
     Guard guard;
     if(!city){
+#ifdef OPENSCP_SKYLINE_MEMORY
+        const bool departing=active!=nullptr;
+#endif
         delete active;
         active=nullptr;
         unsupported=false;
+#ifdef OPENSCP_SKYLINE_MEMORY
+        // Once per city -> menu edge, after the shared queue is retired.
+        // Trim only the managed GPU copies. System copies stay with EA.
+        // Never run this during a load, inside BeginScene or each menu frame.
+        if(departing)dev->EvictManagedResources();
+#endif
         return;
     }
     if(unsupported)return;

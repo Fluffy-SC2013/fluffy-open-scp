@@ -109,6 +109,11 @@ static void generate(Byte* obj,bool junction,Generator original){
     load42::Scope geometryWork(load42::Mesh);
     if(attempt(obj,junction,phase,epoch,false)){geometryWork.hit=true;return;}
     original(obj);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    // A miss already has the engine-owned geometry. Avoid filling the
+    // optional 48 MiB duplicate store while loading an authored map.
+    if(authoredMapActive())return;
+#endif
     if(inSdkCity() && phase==retail::loadPhase() &&
        epoch==binding())
         attempt(obj,junction,phase,epoch,true);

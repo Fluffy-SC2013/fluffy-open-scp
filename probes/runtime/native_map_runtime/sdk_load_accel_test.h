@@ -71,6 +71,17 @@ static void testLoadAccel(){
     loadAccel::lots::update(cityView,nullptr,0.016f,0.016f);
     assert(lotCalls==3 && seenFlag83c==0 && !loadAccel::lots::primedView);
 
+#ifdef OPENSCP_SKYLINE_MEMORY
+    InterlockedExchange(&active,1);
+    state[0x78]=7;
+    loadAccel::lots::update(cityView,nullptr,0.016f,0.016f);
+    assert(lotCalls==4 && !seenFlag83c && !loadAccel::lots::primedView);
+    cityView[0x83c]=1;
+    loadAccel::lots::update(cityView,nullptr,0.016f,0.016f);
+    assert(lotCalls==5 && seenFlag83c==1 && cityView[0x83c]==1);
+    InterlockedExchange(&active,0);
+    state[0x78]=0;
+#endif
     // 2. UI throttle runs only in phase 2/6, never in 0/1/3/4/5/7, and respects input & delegates.
     loadtest::mock(loadAccel::uiThrottle::stock,uiMock);
     retail::loadTime=accelClock;
@@ -132,6 +143,17 @@ static void testLoadAccel(){
     state[0x78]=0;
     loadAccel::texTtl::update(fakeManager,nullptr);
     assert(texUpdateCalls==3 && texScanSeen==256u && texScanGlobal==256u);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    InterlockedExchange(&active,1);
+    for(Byte phase:{Byte(2),Byte(6)}){
+        state[0x78]=phase;
+        loadAccel::texTtl::update(fakeManager,nullptr);
+        assert(texScanSeen==256 && texScanGlobal==256);
+    }
+    InterlockedExchange(&active,0);
+    state[0x78]=0;
+    puts("PASS authored maps retain native lot flag and phase 2/6 texture expiry");
+#endif
     loadAccel::texTtl::scanPerFrame=nullptr;
 
     // 4. 3D AO volume texture guard skips flags & 0x2000, forwards normal 2D textures.

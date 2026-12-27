@@ -237,6 +237,9 @@ static void releaseGrid() {
 namespace city12 {static void clearGraphs();}
 #endif
 namespace sim17 {static void stop();}
+#ifdef OPENSCP_SKYLINE_MEMORY
+namespace files {static void releaseIdle(bool retired);}
+#endif
 static void* volatile sdkTerrain;
 static volatile LONG meshEpoch,meshMap,meshScale;
 static volatile LONG meshLive;
@@ -274,6 +277,9 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
 #endif
     environment=knownMap(env)?env:0;
     if(environment)InterlockedExchange(&active,1);
+#if defined(OPENSCP_SDK_PRELOAD) && defined(OPENSCP_SKYLINE_MEMORY)
+    if(environment)files::releaseIdle(false);
+#endif
     log(environment?"terrain: selected authored map":"terrain: stock map");
     reinterpret_cast<void(__thiscall*)(void*,void*,void*,void*,unsigned,unsigned,unsigned)>(terrainOriginal)
         (object,config,envProps,game,newSystem,ecoSize,env);
@@ -283,6 +289,9 @@ static void __fastcall terrainEnd(void* object,void*) {
 #ifdef OPENSCP_SDK_PRELOAD
         sim17::stop();
         sdk_mesh_source(nullptr,0,nullptr);
+#ifdef OPENSCP_SKYLINE_MEMORY
+        files::releaseIdle(true);
+#endif
         InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
 #ifdef OPENSCP_TRAFFIC64
         load42::retire();

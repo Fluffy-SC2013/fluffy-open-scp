@@ -76,6 +76,11 @@ static void feed(Byte* ring,Byte* mgr,unsigned budget){
     for(auto& s:extra){
         if(s.texture && (!s.job || status(s.job)-7u<=1u))finish(mgr,&s);
     }
+#ifdef OPENSCP_SKYLINE_MEMORY
+    // Keep the game's four inline jobs for a large map until UI return.
+    // Always reap pre-existing jobs above, even across a city boundary.
+    if(authoredMapActive() && !load42::canResolve())return;
+#endif
     if(!budget || budget>12 || sdk_texture_slots()!=16)return;
     for(unsigned i=0;i<budget;i++){
         auto& s=extra[i];

@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA62 && !EA61
+#error EA62 requires the EA61 photo profile.
+#endif
 #if EA61 && !EA60
 #error EA61 requires EA60 city rendering.
 #endif
@@ -130,7 +133,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA61
+#if EA62
+                    MessageBox.Show(Launch48.T("已恢复 61-EA。请运行 Start-61-EA.exe。","Restored 61-EA. Run Start-61-EA.exe."),"OpenSCP");
+#elif EA61
                     MessageBox.Show(Launch48.T("已恢复 60-EA 载入修订版。请运行 Start-60-EA.exe。","Restored 60-EA load fix. Run Start-60-EA.exe."),"OpenSCP");
 #elif EA59
                     MessageBox.Show(Launch48.T("已恢复 58-EA。请运行 Start-58-EA.exe。","Restored 58-EA. Run Start-58-EA.exe."),"OpenSCP");
@@ -199,7 +204,9 @@ static class Launch49 {
 #endif
             return 0;
         } catch(Exception e) {
-#if EA61
+#if EA62
+            MessageBox.Show(e.Message,"OpenSCP 62-EA");
+#elif EA61
             MessageBox.Show(e.Message,"OpenSCP 61-EA");
 #elif EA60
             MessageBox.Show(e.Message,"OpenSCP 60-EA");

@@ -78,6 +78,22 @@ static Slot slots[512];
 static SRWLOCK poolLock=SRWLOCK_INIT;
 static Byte* freeWindows[64];
 static unsigned allocated,freeCount;
+#ifdef OPENSCP_SKYLINE_MEMORY
+// Save reads precede terrainInit, so authoredMapActive alone cannot protect
+// the second city's gzip import. Retain the small cache and cold-start path.
+static volatile LONG switched;
+static void releaseIdle(bool retired){
+    if(retired)InterlockedExchange(&switched,1);
+    SaveView::trim(); // skips borrowed compressed bytes
+    AcquireSRWLockExclusive(&poolLock);
+    while(freeCount){
+        if(!VirtualFree(freeWindows[freeCount-1],0,MEM_RELEASE))break;
+        freeWindows[--freeCount]=nullptr;
+        --allocated;
+    }
+    ReleaseSRWLockExclusive(&poolLock);
+}
+#endif
 static Slot& slot(File file,unsigned probe=0){
     unsigned hash=unsigned(file)>>3;
     return slots[((hash^(hash>>9)^(hash>>18))+probe)&511];
@@ -179,9 +195,15 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
         auto& view=slotForFile->archive;
         MEMORYSTATUSEX info={};info.dwLength=sizeof(info);
         bool haveMemory=GlobalMemoryStatusEx(&info)!=0;
+        bool large=snapshot.id!=0;
+#ifdef OPENSCP_SKYLINE_MEMORY
+        // On a switch, do not inflate a >32 MiB member a second time
+        // for snapshot validation. Rejection keeps the original EA stream.
+        large=large && !ReadAcquire(&switched) && !authoredMapActive();
+#endif
         if(haveMemory)
             snapshot.hit=view.attach(h,size.LowPart,unsigned(info.ullAvailVirtual>>20),
-                                        unsigned(info.ullAvailPhys>>20),snapshot.id!=0);
+                                        unsigned(info.ullAvailPhys>>20),large);
         if(snapshot.id){
             load42::Lock hold;
             if(load42::generation==snapshot.id){

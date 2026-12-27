@@ -286,6 +286,17 @@ static void windowBudget(){
     assert(files::acquireWindow(*last,files::sdk_file_window()));
     for(auto& f:owners)files::detach(f);
     assert(files::allocated==64 && files::freeCount==64);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    auto used=files::bind(owners[0]);
+    assert(used && files::acquireWindow(*used,files::sdk_file_window()));
+    *used->data=0x55;
+    files::releaseIdle(false);
+    assert(files::allocated==1 && !files::freeCount && *used->data==0x55);
+    files::detach(owners[0]);
+    files::releaseIdle(false);
+    assert(!files::allocated && !files::freeCount);
+    puts("PASS release 64 idle windows, preserve active stream through trim");
+#endif
     Byte entries[513][8]={};
     Byte* seen[512]={};
     for(auto& f:entries){
@@ -346,6 +357,21 @@ static void slots(){
     head=queue;
     textures::feed(ring,mgr,textures::sdk_texture_budget(0,20));
     assert(head==queue+4 && textures::mask(ring)==15);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    const auto enabled=load42::enabled;
+    const auto ready=InterlockedExchange(&load42::frameReady,0);
+    load42::enabled=true;
+    InterlockedExchange(&active,1);
+    textures::feed(ring,mgr,12);
+    assert(head==queue+4 && !textures::mask(ring));
+    InterlockedExchange(&load42::frameReady,1);
+    textures::feed(ring,mgr,textures::sdk_texture_budget(0,20));
+    assert(head==queue+8 && textures::mask(ring)==15);
+    InterlockedExchange(&active,0);
+    InterlockedExchange(&load42::frameReady,ready);
+    load42::enabled=enabled;
+    puts("PASS 8K drains extra texture jobs without refill until UI return");
+#endif
     textures::feed(ring,mgr,0);
     assert(!textures::mask(ring));
     textures::clear(ring);
@@ -369,6 +395,17 @@ static void meshes(){
         auto vec=reinterpret_cast<mesh::Vector*>(obj+16);
         vec[0]={v,v,v+168,0};vec[1]={idx,idx,idx+6,0};
         vec[2]={obj+0x44,obj+0x44,obj+0x44+88,0};
+#ifdef OPENSCP_SKYLINE_MEMORY
+        InterlockedExchange(&active,1);
+        builds=0;
+        mesh::generate(obj,junction,original);
+        for(int i=0;i<3;i++){vec[i].end=vec[i].first;vec[i].first[0]=0;}
+        mesh::generate(obj,junction,original);
+        assert(builds==2 && v[0]==10 && idx[0]==0 && obj[0x44]==12);
+        for(int i=0;i<3;i++){vec[i].end=vec[i].first;vec[i].first[0]=0;}
+        releaseMeshes();
+        InterlockedExchange(&active,0);
+#endif
         builds=0;
         mesh::generate(obj,junction,original);
         for(int i=0;i<3;i++){vec[i].end=vec[i].first;vec[i].first[0]=0;}
