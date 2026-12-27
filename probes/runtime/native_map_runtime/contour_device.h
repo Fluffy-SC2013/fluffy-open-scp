@@ -136,6 +136,30 @@ static unsigned bucket(IDirect3DPixelShader9* shader) {
     v ^= v >> 16;
     return static_cast<unsigned>((v >> 4) & (UNRELATED_SETS - 1));
 }
+// Keep a compact index into the existing table. A linear scan used to
+// step over 896 shader words per entry even for a repeated binding.
+// Links are one-based. Rebuild in reverse to preserve the exact first
+// matching mode after wraparound, even when several keys hash together.
+// Only key changes under the exclusive lock need a rebuild. Trimming or
+// recreating a compiled twin never changes its key or table position.
+struct VariantIndex {
+    unsigned char head[256]{};
+    unsigned char next[64]{};
+
+    void rebuild(const Variant (&slots)[64]) {
+        memset(head, 0, sizeof(head));
+        for (unsigned i = 64; i; --i) {
+            if (!slots[i-1].key) continue;
+            auto& first = head[bucket(slots[i-1].key) % 256];
+            next[i-1] = first;
+            first = static_cast<unsigned char>(i);
+        }
+    }
+    unsigned first(IDirect3DPixelShader9* key) const {
+        return head[bucket(key) % 256];
+    }
+};
+static VariantIndex variantIndex;
 static SRWLOCK variantLock = SRWLOCK_INIT;
 static unsigned nextVariant;
 #ifdef OPENSCP_SDK_PRELOAD
@@ -156,7 +180,9 @@ static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
     unsigned relCount = 0;
     AcquireSRWLockExclusive(&variantLock);
     for (auto& slot : unrelated[bucket(shader)]) if (slot == shader) slot = nullptr;
+    bool removed = false;
     for (auto& v : variants) if (v.key == shader) {
+        removed = true;
         v.key = nullptr;
         v.device = nullptr;
         if (v.compiled) {
@@ -164,6 +190,7 @@ static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
             v.compiled = nullptr;
         }
     }
+    if (removed) variantIndex.rebuild(variants);
     ReleaseSRWLockExclusive(&variantLock);
     for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
     return 0;
@@ -175,8 +202,10 @@ static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
     IDirect3DPixelShader9* toRelease[65] = {};
     unsigned relCount = 0;
     AcquireSRWLockExclusive(&variantLock);
+    bool changed = candidate != nullptr;
     // Clear stale identities once, before attaching siblings to the same key.
     for (auto& v : variants) if (v.key == shader && (!append || v.mode==mode)) {
+        changed = true;
         v.key = nullptr;
         v.device = nullptr;
         if (v.compiled) {
@@ -210,6 +239,7 @@ static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
             set[way] = shader;
         }
     }
+    if (changed) variantIndex.rebuild(variants);
     ReleaseSRWLockExclusive(&variantLock);
     for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
 }
@@ -226,6 +256,7 @@ inline void evictCreationCache() {
             v.compiled = nullptr;
         }
     }
+    variantIndex.rebuild(variants);
     memset(unrelated, 0, sizeof(unrelated));
     ReleaseSRWLockExclusive(&variantLock);
     for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
@@ -505,7 +536,9 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
     }
     VariantMode selected=VariantMode::Terrain;
     bool known=false;
-    for (auto& v : variants) if (v.key == shader) {
+    for (unsigned link=variantIndex.first(shader); link; link=variantIndex.next[link-1]) {
+        auto& v=variants[link-1];
+        if (v.key != shader) continue;
         known=true;
         if(v.mode==VariantMode::Terrain && !authored)continue;
         if(v.mode==VariantMode::Reference && (!compare || focus))continue;

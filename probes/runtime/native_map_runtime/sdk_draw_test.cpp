@@ -312,6 +312,9 @@ static void checkLightComparison(IDirect3DDevice9* dev){
         assert(n==40 || n==184);
         auto size=contour::tryMaterial(data,enhanced);
         assert(size>ref);
+        // Put the first reference in the last slot and its siblings across
+        // the wrap. Exercise worst-case lookups and validate mode priority.
+        if(!shortPrograms && !longPrograms)contour::nextVariant=63;
         IDirect3DPixelShader9* ps=nullptr;
         assert(dev->CreatePixelShader(data,&ps)==D3D_OK && ps);
 #ifdef OPENSCP_SKYLINE_FOCUS
@@ -543,7 +546,28 @@ extern "C" bool sdkCityFrameReady(){return frameReady;}
 extern "C" void sdkTrimLoadCaches(){++trimCalls;}
 #include "sdk_vulkan_test.h"
 #endif
+static void checkVariantIndex(){
+    // Identity tokens only. Neither key is dereferenced.
+    static contour::Variant slots[64]{};
+    const auto a=reinterpret_cast<IDirect3DPixelShader9*>(uintptr_t(0x10100));
+    const auto b=reinterpret_cast<IDirect3DPixelShader9*>(uintptr_t(0x11100));
+    assert(contour::bucket(a)%256==contour::bucket(b)%256);
+    contour::VariantIndex index;
+    slots[63].key=slots[0].key=a;
+    slots[31].key=b;
+    index.rebuild(slots);
+    assert(index.first(a)==1 && index.next[0]==32 && index.next[31]==64 && !index.next[63]);
+    slots[0].key=nullptr;
+    index.rebuild(slots);
+    assert(index.first(b)==32 && index.next[31]==64);
+    slots[31].key=slots[63].key=nullptr;
+    index.rebuild(slots);
+    assert(!index.first(a) && !index.first(b));
+    puts("PASS variant index collision, ordered siblings, removal and eviction");
+}
+
 int main(){
+    checkVariantIndex();
     namespace g=contour::draw;
 #ifdef OPENSCP_SKYLINE_VULKAN
     D3D9ON12_ARGS args{};
