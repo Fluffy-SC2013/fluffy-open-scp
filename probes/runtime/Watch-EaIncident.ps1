@@ -74,10 +74,24 @@ public static class EaWindow {
 $hz=[Diagnostics.Stopwatch]::Frequency
 $deadline=[DateTime]::UtcNow.AddSeconds($WaitSeconds)
 Write-State "armed $name $WaitSeconds"
+$candidates=@{}
 do {
     if(Test-Path -LiteralPath "$folder\stop"){Write-State 'cancelled';return}
-    $matchesGame=@(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $Game})
-    if($matchesGame.Count -eq 1){break}
+    # The launcher also runs a short, windowless SimCity.exe with the same
+    # image name and path. Do not spend the one-shot capture on that PID.
+    $matchesGame=@(foreach($proc in Get-Process -Name $name -ErrorAction SilentlyContinue){
+        try{
+            if($proc.Path -ne $Game -or $proc.HasExited){continue}
+            $key="$($proc.Id)-$($proc.StartTime.Ticks)"
+            if(!$candidates.ContainsKey($key)){
+                $candidates[$key]=$true
+                Write-State "candidate $($proc.Id)"
+            }
+            $age=([DateTime]::Now-$proc.StartTime).TotalSeconds
+            if($proc.MainWindowHandle -ne [IntPtr]::Zero -and $age -ge 3){$proc}
+        }catch{continue} # a short-lived process may already have exited
+    })
+    if($matchesGame.Count -eq 1 -and !$matchesGame[0].HasExited){break}
     if([DateTime]::UtcNow -ge $deadline){Write-State 'no matching process';return}
     Start-Sleep -Milliseconds 400
 }while($true)

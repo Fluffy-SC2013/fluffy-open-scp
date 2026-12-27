@@ -76,6 +76,17 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(second["swapchains"]["A"]["first_after_s"], 0)
         self.assertIsNone(second["load_seconds"])
 
+    def test_rotation_keeps_the_first_part_and_the_final_receipt(self):
+        self.write(self.first, self.receipt())
+        self.write("100-333-00002.ndjson", self.receipt(6000, reason="stop"))
+        self.frames("200,100,A,2490", "200,100,A,4800")
+        result = report(self.base, self.base)
+        self.assertEqual(list(result["cities"]), [self.first])
+        city = result["cities"][self.first]
+        self.assertEqual(city["swapchains"]["A"]["presents"], 2)
+        self.assertEqual(city["end_reason"], "stop")
+        self.assertEqual(city["last_receipt_s"], 36)
+
     def test_failure_before_worker_start_still_has_os_timeline(self):
         self.frames("200,100,A,2450", "200,100,B,3300")
         self.write("samples.ndjson", dict(pid=200, qpc=3050, hung=True))
@@ -83,6 +94,37 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(result["cities"], {})
         self.assertEqual(result["last_present_before_first_hung_qpc"], 2450)
         self.assertEqual(len(result["near_first_hung"]), 1)
+
+    def test_perf_excludes_load_background_other_chain_and_invalid_metrics(self):
+        self.write(self.first, self.receipt())
+        lines = ["pid,qpc_hz,chain,present_qpc,foreground_at_poll,gpu_busy_ms,cpu_wait_ms"]
+        for q, fg in [(2880, 1), (2900, 1), (2902, 1), (3100, 0), (3700, 1), (3704, 1)]:
+            lines.append(f"200,100,A,{q},{fg},0,nan")
+        lines.append("200,100,B,3710,1,4,5")
+        (self.base / "present.csv").write_text("\n".join(lines), encoding="ascii")
+        chains = report(self.base, self.base)["cities"][self.first]["swapchains"]
+        self.assertIsNone(chains["B"]["foreground_after_5s"])
+        stats = chains["A"]["foreground_after_5s"]
+        self.assertEqual(stats["interval_ms"], dict(n=2, p50=20, p95=40, p99=40))
+        self.assertEqual(stats["present_rate_hz"], 33.33)
+        self.assertIsNone(stats["gpu_busy_ms"])
+        self.assertIsNone(stats["cpu_wait_ms"])
+        self.assertIsNone(stats["low_1pct_hz"])
+
+    def test_simulation_uses_valid_exclusive_counters_and_never_implies_fps(self):
+        b = [0]*32
+        b[0], b[1], b[2], b[3] = 20, 60, 8, 7
+        b[7], b[8], b[9], b[22] = 10, 48, 2, 29
+        route = {"posted": 1, "completed": 1, "pending": 0,
+                 "ledger_valid": True, "speed47": [b]+[[0]*32]*3}
+        self.write(self.first, self.receipt(tasks={"route": route}),
+                   self.receipt(2700, tasks={"route": {**route, "ledger_valid": False}}))
+        city = report(self.base, self.base)["cities"][self.first]
+        self.assertEqual(city["swapchains"], {})
+        stats = city["simulation_entire_session"]
+        self.assertEqual(stats["receipt_qpc"], 2550)
+        self.assertEqual(stats["by_speed"]["1"], dict(updates=20, mean_ms=30,
+                         over_60fps_budget=8, peak_ms=70, walking_ms=5, driving_ms=24, other_ms=1))
 
     def test_live_snapshot_tolerates_a_partial_last_line(self):
         self.meta.pop("end_qpc")

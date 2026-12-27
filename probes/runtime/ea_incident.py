@@ -4,8 +4,11 @@ import csv
 import ctypes
 import hashlib
 import json
+import math
+import statistics
 import time
-from collections import defaultdict
+from collections import defaultdict, namedtuple
+from itertools import pairwise
 from pathlib import Path
 
 # Verified, signed Intel Graphics Software client deployed on this machine.
@@ -69,6 +72,17 @@ def rows(path):
                 # A producer may still be writing the final row.
 
 
+Present = namedtuple("Present", "stamp foreground gpu_busy cpu_wait")
+
+
+def duration(row, field):
+    try:
+        value = float(row.get(field))
+        return value if math.isfinite(value) and value >= 0 else None
+    except (ValueError, TypeError):
+        return None
+
+
 def presentations(path, pid, hz):
     chains = defaultdict(list)
     if path.exists():
@@ -79,14 +93,70 @@ def presentations(path, pid, hz):
                         continue
                     stamp = int(row["present_qpc"])
                     if stamp > 0:
-                        chains[row["chain"]].append(stamp)
+                        chains[row["chain"]].append(Present(
+                            stamp, row.get("foreground_at_poll") == "1",
+                            duration(row, "gpu_busy_ms"), duration(row, "cpu_wait_ms")))
                 except (TypeError, ValueError):
                     continue
-    return {key: sorted(stamps) for key, stamps in chains.items()}
+    return {key: sorted(frames, key=lambda f: f.stamp) for key, frames in chains.items()}
+
+
+def distribution(values):
+    values = sorted(values)
+    if not values:
+        return None
+
+    def percentile(p):
+        return round(values[math.ceil(len(values) * p / 100)-1], 3)
+
+    return dict(n=len(values), p50=percentile(50), p95=percentile(95), p99=percentile(99))
+
+
+def frame_stats(frames, hz):
+    # Keep real long frames. Never join the two ends of an alt-tab gap.
+    pairs = [(a, b) for a, b in pairwise(frames)
+             if a.foreground and b.foreground and b.stamp > a.stamp]
+    if not pairs:
+        return None
+    intervals = [1000*(b.stamp-a.stamp)/hz for a, b in pairs]
+    busy = [b.gpu_busy for a, b in pairs if b.gpu_busy is not None]
+    wait = [b.cpu_wait for a, b in pairs if b.cpu_wait is not None]
+    slow = math.ceil(len(pairs)/100)
+    return dict(interval_ms=distribution(intervals),
+                present_rate_hz=round(1000/statistics.mean(intervals), 2),
+                low_1pct_hz=round(1000/statistics.mean(sorted(intervals)[-slow:]), 2)
+                if len(pairs) >= 100 else None,
+                over_30fps_budget=sum(v > 1000/30 for v in intervals),
+                gpu_busy_ms=distribution(busy) if any(busy) else None,
+                cpu_wait_ms=distribution(wait))
+
+
+def simulation_stats(batch, hz):
+    # sdk_route_settlement.h speed[0..3]. Exclusive phases 6..19 only.
+    for row in reversed(batch):
+        route = row.get("tasks", {}).get("route", {})
+        buckets = route.get("speed47")
+        if not route.get("ledger_valid") or not buckets or len(buckets) != 4:
+            continue
+        if any(len(b) != 32 or sum(b[6:20]) != b[1] for b in buckets):
+            continue
+        result = {}
+        for speed, b in zip(("1", "2", "3", "other"), buckets):
+            if not b[0]:
+                continue
+            scale = 1000/(hz*b[0])
+            result[speed] = dict(updates=b[0], mean_ms=round(b[1]*scale, 3),
+                                 over_60fps_budget=b[2], peak_ms=round(1000*b[3]/hz, 3),
+                                 walking_ms=round(b[7]*scale, 3), driving_ms=round(b[8]*scale, 3),
+                                 other_ms=round((b[1]-b[7]-b[8])*scale, 3))
+        return dict(receipt_qpc=row["end_qpc"], by_speed=result)
+    return None
 
 
 def sessions(audit, pid, start, end, hz):
     # A worker can be restarted for each city. Never correlate on PID alone.
+    # Audit49 also rotates its file at 8 MiB without restarting the city.
+    batches = {}
     for path in sorted(audit.glob("*-*-*.ndjson")):
         if not path.stem.split("-", 1)[0].isdigit():
             continue
@@ -98,10 +168,14 @@ def sessions(audit, pid, start, end, hz):
             continue
         if not start <= first["start_qpc"] <= first["end_qpc"] <= end:
             continue
-        yield path.name, [first, *(r for r in stream if r.get("play") == first["play"]
-                                   and r.get("session") == first["session"]
-                                   and not r.get("replay") and r.get("hz") == hz
-                                   and r["end_qpc"] <= end)]
+        key = (first["play"], first["session"], first["start_qpc"])
+        _, batch = batches.setdefault(key, (path.name, []))
+        batch.append(first)
+        batch.extend(r for r in stream if r.get("play") == first["play"]
+                     and r.get("session") == first["session"]
+                     and not r.get("replay") and r.get("hz") == hz
+                     and r["end_qpc"] <= end)
+    yield from batches.values()
 
 
 def summarize(batch, hz, chains, counters, until):
@@ -127,14 +201,16 @@ def summarize(batch, hz, chains, counters, until):
     observed = [r for r in counters if (start or mark) <= r["qpc"] < until]
     hung = next((r for r in observed if r["qpc"] >= mark and r.get("hung")), None)
     per_chain = {}
-    for key, stamps in chains.items():
-        active = [v for v in stamps if (start or mark) <= v < until]
+    steady = done + 5*hz if done else until
+    for key, frames in chains.items():
+        active = [f.stamp for f in frames if (start or mark) <= f.stamp < until]
         if not active:
             continue
         after = [v for v in active if v >= mark]
         before_hung = [v for v in active if hung and v <= hung["qpc"]]
         per_chain[key] = {
             "presents": len(active), "after_reference": len(after),
+            "foreground_after_5s": frame_stats([f for f in frames if steady <= f.stamp < until], hz),
             "first_after_s": offset(after[0]) if after else None,
             "last_s": offset(active[-1]),
             "last_before_hung_s": offset(before_hung[-1]) if before_hung else None,
@@ -155,6 +231,13 @@ def summarize(batch, hz, chains, counters, until):
         "queues_posted_completed_pending": previous,
         "swapchains": per_chain, "first_window_hung_s": offset(hung["qpc"]) if hung else None,
         "samples": len(observed),
+        "simulation_entire_session": simulation_stats(batch, hz),
+        "os_after_5s": {
+            key: distribution(row[key] for row in observed if key in row and row["qpc"] >= steady
+                              and not row.get("minimized") and not row.get("hung"))
+            for key in ("gpu_3d_pct", "gpu_copy_pct", "gpu_dedicated_bytes", "gpu_shared_bytes",
+                        "window_pct_core", "cpu_pct_core", "private_bytes", "virtual_bytes")
+        } if done else None,
     }
     if observed:
         boundary = hung["qpc"] if hung else observed[-1]["qpc"]
@@ -174,8 +257,8 @@ def report(folder, audit):
     end = meta.get("end_qpc") or (counters[-1]["qpc"] + 1 if counters else meta["start_qpc"])
     counters = [r for r in counters if meta["start_qpc"] <= r["qpc"] < end]
     chains = presentations(folder / "present.csv", pid, hz)
-    chains = {k: [v for v in stamps if meta["start_qpc"] <= v < end]
-              for k, stamps in chains.items()}
+    chains = {k: [f for f in frames if meta["start_qpc"] <= f.stamp < end]
+              for k, frames in chains.items()}
     cities = sorted(sessions(audit, pid, meta["start_qpc"], end, hz),
                     key=lambda item: item[1][0]["start_qpc"])
     out = {"session": meta, "present_count": sum(map(len, chains.values())),
@@ -196,7 +279,8 @@ def report(folder, audit):
     if first_hung:
         out["near_first_hung"] = [r for r in counters if -8 <= (r["qpc"]-first_hung)/hz <= 2]
         out["last_present_before_first_hung_qpc"] = max(
-            (v for stamps in chains.values() for v in stamps if v <= first_hung), default=None)
+            (f.stamp for frames in chains.values() for f in frames if f.stamp <= first_hung),
+            default=None)
     pending = folder / "report.partial"
     pending.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
     pending.replace(folder / "report.json")
