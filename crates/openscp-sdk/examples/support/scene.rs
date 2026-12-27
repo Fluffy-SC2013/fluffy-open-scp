@@ -37,6 +37,38 @@ pub fn packages(
     }
     Ok(packs)
 }
+
+fn add_saved_scripts(data: &std::path::Path, save: &Save, packs: &mut Vec<Package>) {
+    // Only use a sibling of the actual installation's SimCityData. A loose
+    // fixture directory or a linked tree must not pick up another install.
+    let Ok(data) = data.canonicalize() else {
+        return;
+    };
+    if !data
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("SimCityData"))
+    {
+        return;
+    }
+    let Some(root) = data.parent() else { return };
+    let dir = root.join("SimCityUserData").join("EcoGame");
+    if !dir.canonicalize().is_ok_and(|actual| actual == dir) {
+        eprintln!("snapshot_scripts=0 source=unavailable");
+        return;
+    }
+    match restoration::snapshot_scripts(save, &dir, packs) {
+        Ok(found) => {
+            eprintln!(
+                "snapshot_scripts={} missing_scripts={:X?} ambiguous_scripts={:X?}",
+                found.packages.len(),
+                found.missing,
+                found.ambiguous
+            );
+            packs.extend(found.packages);
+        }
+        Err(e) => eprintln!("snapshot_scripts=0 error={e}"),
+    }
+}
 #[allow(dead_code)]
 pub fn load(
     egb: &OsString,
@@ -84,7 +116,10 @@ pub fn load_scene(
         .read_to_end(&mut input)?;
     let save = Save::parse(&input, limits)?;
     let city = restoration::City::read(&save, 100000, 200000)?;
-    let packs = crate::scene::packages(data, extras)?;
+    let mut packs = crate::scene::packages(data, extras)?;
+    if daylight.as_ref().is_some_and(|day| day.refined) {
+        add_saved_scripts(data.as_ref(), &save, &mut packs);
+    }
     // Resolve against the same parsed snapshot used to reconstruct the scene.
     let explicit;
     let map = if let Some(path) = map {

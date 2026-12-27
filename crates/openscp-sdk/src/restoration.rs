@@ -1,6 +1,7 @@
 //! Offline reconstruction. Package order is supplied by the host.
 pub mod facade;
 pub mod feed;
+mod scripts;
 pub use crate::visual::city::City;
 use crate::{
     ResourceId,
@@ -9,6 +10,7 @@ use crate::{
     rw4::Mat4,
     visual::{self, Catalog, Source},
 };
+pub use scripts::{SnapshotScripts, snapshot_scripts};
 use std::{
     collections::HashMap,
     io,
@@ -173,6 +175,20 @@ struct Effective {
     props: PropertyFile,
     owners: [Option<ResourceId>; 4],
 }
+// For a group-less save record, a unique DLC candidate still needs evidence
+// of its identity. Some EP1 lots explicitly select themselves as the normal
+// graphics state but give their own LOD1 a different resource instance.
+fn identifies_expansion_lot(base: &Effective, root: ResourceId) -> bool {
+    let Some(Value::Key(model)) = base.props.get(LOD_MODEL_HASHES[0]).and_then(|p| p.scalar())
+    else {
+        return false;
+    };
+    model.type_id == visual::RW4
+        && model.instance != 0
+        && (model.instance == root.instance
+            || (base.owners[0] == Some(root)
+                && state_target(&base.props, root, 0x4527c498) == Some(root)))
+}
 fn effective(
     root: ResourceId,
     mut read: impl FnMut(ResourceId) -> Result<PropertyFile, Missing>,
@@ -271,7 +287,7 @@ impl Packages<'_> {
             return Ok(root);
         }
         // Observed retail DLC0 and EP1 lot groups. Never select by IID alone.
-        let mut candidates = [0x43f0c000, 0x46f0c000, 0x55f0c000, 0x61f0c000]
+        let mut candidates = [0x43f0c000, 0x46f0c000, 0x53f0c000, 0x55f0c000, 0x61f0c000]
             .into_iter()
             .map(|group| ResourceId { group, ..root })
             .filter(|id| self.index.contains_key(id));
@@ -322,7 +338,7 @@ impl Packages<'_> {
         if group == 0
             && linked.is_none()
             && root.group != 0x40e1c000
-            && !matches!(f.get(LOD_MODEL_HASHES[0]).and_then(|p|p.scalar()),Some(Value::Key(k)) if k.instance==instance && k.type_id==visual::RW4)
+            && !identifies_expansion_lot(&base, root)
         {
             return Err(Missing::Lod(root));
         }
@@ -772,7 +788,7 @@ mod tests {
         };
         let id = ResourceId {
             type_id: PROP,
-            group: 0x55f0c000,
+            group: 0x53f0c000,
             instance: 42,
         };
         host.index.insert(id, 0);
@@ -792,6 +808,58 @@ mod tests {
         };
         host.index.insert(default, 2);
         assert_eq!(host.root(42, 0), Ok(default));
+    }
+    #[test]
+    fn expansion_alias_requires_own_model_and_unique_normal_state() {
+        let root = ResourceId {
+            type_id: PROP,
+            group: 0x61f0c000,
+            instance: 42,
+        };
+        let key = |type_id, instance| {
+            Value::Key(Key {
+                type_id,
+                group: 0,
+                instance,
+            })
+        };
+        let prop = |hash, kind| Property {
+            hash,
+            kind,
+            prop_type: PropType::Key,
+            encoding: Default::default(),
+        };
+        let candidate = |targets: &[u32], ty| Effective {
+            props: PropertyFile {
+                claimed_count: 3,
+                values: vec![
+                    prop(LOD_MODEL_HASHES[0], Kind::Scalar(key(ty, 73))),
+                    prop(
+                        0x0ca5cf4a,
+                        Kind::Array(targets.iter().map(|&i| key(0, i)).collect()),
+                    ),
+                    prop(
+                        0x0ca5cf4b,
+                        Kind::Array(vec![key(0, 0x4527c498); targets.len()]),
+                    ),
+                ],
+            },
+            owners: [Some(root), None, None, None],
+        };
+        let mut base = candidate(&[42], visual::RW4);
+        assert!(identifies_expansion_lot(&base, root));
+        base.owners[0] = Some(ResourceId {
+            instance: 73,
+            ..root
+        });
+        assert!(!identifies_expansion_lot(&base, root));
+        for targets in [&[][..], &[73], &[42, 42]] {
+            assert!(!identifies_expansion_lot(
+                &candidate(targets, visual::RW4),
+                root
+            ));
+        }
+        assert!(!identifies_expansion_lot(&candidate(&[42], PROP), root));
     }
     #[test]
     fn installed_sources_have_stable_order() {
