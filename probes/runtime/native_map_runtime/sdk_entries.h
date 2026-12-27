@@ -25,6 +25,7 @@
 #include "sdk_web_composition.h"
 #include "sdk_simulation.h"
 #include "sdk_pedestrian_order.h"
+#include "sdk_pedestrian_commute.h"
 #include "sdk_frontier.h"
 #include "sdk_pools.h"
 #include "sdk_destinations.h"
@@ -278,6 +279,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         expect(image+0x1e9c46,{0xd9,0x44,0x24,0x10});
         method(0x1e56d9,0x1e1d30,sim16::spend);
 #ifdef OPENSCP_TRAFFIC64
+        if(!trafficMode::bypass)commute::prepare(image);
         // Match the complete unpatched dispatcher before binding its usual entry.
         sim16::split47=sim16::dispatchMatches47(image);
         if(sim16::split47){

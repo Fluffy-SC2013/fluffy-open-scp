@@ -424,6 +424,7 @@ static void frameTests(){
 #include "traffic64_replay.h"
 #include "traffic64_handoff_test.h"
 #ifdef OPENSCP_TRAFFIC64
+#include "sdk_pedestrian_commute_test.h"
 #include "sdk_traffic64_test.h"
 #endif
 // Exercise the same file-open -> geometry binding path with two existing
@@ -706,6 +707,9 @@ int wmain(int argc,wchar_t** argv){
     verifyDestinations::check();
     verifyScan36::run(false);
     verifyVehicles::run();
+#ifdef OPENSCP_TRAFFIC64
+    verifyCommute::run();
+#endif
     puts("PASS x86 stream, dispatch, locked texture rounds, phase exit, road and clipping");
     if(argc==1)return 0;
     if(argc>4)return 9;
@@ -815,8 +819,19 @@ int wmain(int argc,wchar_t** argv){
         }
         assert(sdkReady==!mismatch);
         const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
-        unsigned movement=0;
+        unsigned movement=0,commuteSlot=0;
 #ifdef OPENSCP_TRAFFIC64
+        if(ea){
+            assert(commute::matches(data));
+            for(unsigned at:{0x926dd8u,0x926e38u,0x43b820u,0x43d2a2u}){
+                data[at]^=1;assert(!commute::matches(data));data[at]^=1;
+            }
+            for(const auto& p:patches)if(p.site==data+0x926dd8){
+                assert(p.after.size()==4 && word(p.after.data())==unsigned(commute::deliver));
+                ++commuteSlot;
+            }
+            assert(commuteSlot==unsigned(!mismatch && !stock && !trafficMode::bypass && commute::enabled()));
+        }
         if(ea && !mismatch && !trafficMode::bypass){
             assert(pedestrian49::matches(data));
             for(unsigned offset:{0x34686fu,0x344a4fu,0x342950u,0x337320u,0x340680u}){
@@ -881,7 +896,7 @@ int wmain(int argc,wchar_t** argv){
             assert(camera==(mismatch?0u:1u));
         }
 #endif
-        assert(patches.size()==(stock?90u:(mismatch?21u:(ea?109u:41u)))+laneEntry+movement+camera);
+        assert(patches.size()==(stock?90u:(mismatch?21u:(ea?109u:41u)))+laneEntry+movement+camera+commuteSlot);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),
