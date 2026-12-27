@@ -16,22 +16,74 @@ pub(super) const TREES: [u32; 4] = [0x4df43690, 0xc2fbd178, 0x1113b131, 0x89d658
 #[derive(Clone, Copy)]
 enum Model {
     Tree,
-    Mesh(u32),
+    Mesh(ResourceId),
 }
 
 pub(super) struct Props<'a> {
     src: Sources<'a>,
     trees: &'a [u32],
-    records: HashMap<u32, Vec<ResourceId>>,
+    resources: crate::restoration::ScriptResources<'a>,
     resolved: HashMap<u32, Option<Model>>,
-    pub placements: BTreeMap<u32, Vec<Mat4>>,
+    pub placements: BTreeMap<(u32, u32), Vec<Mat4>>,
+    pub missing: BTreeMap<u32, usize>,
+    pub invalid_transforms: usize,
 }
-fn key(f: &PropertyFile, hash: u32) -> Option<u32> {
-    let p = f.get(hash)?;
-    let Value::Key(k) = p.scalar().or_else(|| p.array()?.first())? else {
-        return None;
+// cGraphicsResource::FillFromProps and cGraphicsInstancedModel
+// (SimCity-dev-ida.c:952212 and 950910). The array is one set of up
+// to four LODs. It is not four props to place at the same transform.
+fn model_key(file: &PropertyFile, exists: impl Fn(ResourceId) -> bool) -> Option<ResourceId> {
+    let array = file.get(0x0d897169).and_then(|p| p.array());
+    let lods = match array {
+        Some(values) => values,
+        None => std::slice::from_ref(file.get(0x00f9efbb)?.scalar()?),
     };
-    (k.instance != 0).then_some(k.instance)
+    lods.iter().take(4).find_map(|v| {
+        let Value::Key(k) = v else { return None };
+        let id = ResourceId {
+            type_id: RW4,
+            group: k.group,
+            instance: k.instance,
+        };
+        (matches!(k.type_id, RW4 | 0) && k.instance != 0 && exists(id)).then_some(id)
+    })
+}
+#[test]
+fn instanced_prop_selects_one_available_lod_by_full_key() {
+    use crate::properties::{Key, Kind, PropType, Property};
+    let key = |group, instance| {
+        Value::Key(Key {
+            type_id: RW4,
+            group,
+            instance,
+        })
+    };
+    let property = |hash, kind| Property {
+        hash,
+        kind,
+        prop_type: PropType::Key,
+        encoding: Default::default(),
+    };
+    let mut file = PropertyFile {
+        claimed_count: 2,
+        values: vec![
+            property(0x00f9efbb, Kind::Scalar(key(1, 9))),
+            property(
+                0x0d897169,
+                Kind::Array(vec![key(2, 8), key(3, 8), key(4, 7), key(5, 6), key(6, 5)]),
+            ),
+        ],
+    };
+    let id = |group, instance| ResourceId {
+        type_id: RW4,
+        group,
+        instance,
+    };
+    assert_eq!(model_key(&file, |_| true), Some(id(2, 8)));
+    assert_eq!(model_key(&file, |v| v.group == 3), Some(id(3, 8)));
+    assert_eq!(model_key(&file, |v| v.group == 6), None);
+    file.values.pop();
+    file.claimed_count = 1;
+    assert_eq!(model_key(&file, |_| true), Some(id(1, 9)));
 }
 fn tree_model(models: &[u32], resource: u32, index: usize) -> u32 {
     let palette = if models.is_empty() {
@@ -63,62 +115,65 @@ fn tree_index(resource: u32, index: usize) -> usize {
 }
 impl<'a> Props<'a> {
     pub fn new(src: Sources<'a>, trees: &'a [u32]) -> Self {
-        let mut records = HashMap::<u32, Vec<_>>::new();
-        for p in src.0 {
-            for e in p.entries().iter().filter(|e| e.id.type_id == 0xb1b104) {
-                records.entry(e.id.instance).or_default().push(e.id);
-            }
-        }
         Self {
             src,
             trees,
-            records,
+            resources: crate::restoration::ScriptResources::new(src.0),
             resolved: HashMap::new(),
             placements: BTreeMap::new(),
+            missing: BTreeMap::new(),
+            invalid_transforms: 0,
         }
     }
-    fn files(&self, id: u32) -> impl Iterator<Item = PropertyFile> + '_ {
-        self.records
-            .get(&id)
-            .into_iter()
-            .flatten()
-            .filter_map(|r| PropertyFile::parse(&self.src.read(*r)?).ok())
+    fn resolve_record(&self, id: ResourceId) -> Option<Model> {
+        let record = self.src.document(id)?.properties;
+        let wrapped;
+        let f = match record
+            .get(0x0d8c29c3)
+            .and_then(|p| p.scalar().or_else(|| p.array()?.first()))
+        {
+            Some(Value::Key(k)) if k.instance != 0 && matches!(k.type_id, 0 | 0x00b1b104) => {
+                wrapped = self
+                    .src
+                    .document(ResourceId {
+                        type_id: 0x00b1b104,
+                        group: k.group,
+                        instance: k.instance,
+                    })?
+                    .properties;
+                &wrapped
+            }
+            _ => &record,
+        };
+        if let Some(model) = model_key(f, |id| self.resources.contains(id)) {
+            return Some(Model::Mesh(model));
+        }
+        (f.get(0xc36d30d).is_some() && f.get(0xd8c29cf).is_some()).then_some(Model::Tree)
     }
     fn resolve(&self, id: u32) -> Option<Model> {
-        let mesh = |iid| {
-            self.src
-                .0
-                .iter()
-                .any(|p| {
-                    p.entry(ResourceId {
-                        type_id: RW4,
-                        group: 0,
-                        instance: iid,
-                    })
-                    .is_some()
-                })
-                .then_some(Model::Mesh(iid))
-        };
-        let mut wrappers = vec![];
-        for f in self.files(id) {
-            if let Some(model) = key(&f, 0xf9efbb).and_then(mesh) {
-                return Some(model);
-            }
-            if let Some(w) = key(&f, 0xd8c29c3) {
-                wrappers.push(w);
-            }
+        if let Some(record) = self.resources.lookup(id).ok()? {
+            return self.resolve_record(record);
         }
-        for w in wrappers {
-            for f in self.files(w) {
-                if let Some(model) = key(&f, 0xf9efbb).and_then(mesh) {
+        // Preserve graphics-only installations without script registration.
+        for p in self.src.0 {
+            for e in p
+                .entries()
+                .iter()
+                .filter(|e| e.id.type_id == 0xb1b104 && e.id.instance == id)
+            {
+                if let Some(model) = self.resolve_record(e.id) {
                     return Some(model);
                 }
-                if f.get(0xc36d30d).is_some() && f.get(0xd8c29cf).is_some() {
-                    return Some(Model::Tree);
-                }
             }
         }
-        mesh(id)
+        let direct = ResourceId {
+            type_id: RW4,
+            group: 0,
+            instance: id,
+        };
+        self.resources
+            .contains(direct)
+            .then_some(Model::Mesh(direct))
     }
     pub fn add(
         &mut self,
@@ -164,10 +219,13 @@ impl<'a> Props<'a> {
                         self.resolved.insert(id, m);
                         m
                     };
-                    let iid = match model {
-                        None => continue,
-                        Some(Model::Tree) => tree_model(self.trees, id, index),
-                        Some(Model::Mesh(i)) => i,
+                    let (group, iid) = match model {
+                        None => {
+                            *self.missing.entry(id).or_default() += 1;
+                            continue;
+                        }
+                        Some(Model::Tree) => (0, tree_model(self.trees, id, index)),
+                        Some(Model::Mesh(i)) => (i.group, i.instance),
                     };
                     let is_tree = matches!(model, Some(Model::Tree))
                         || TREES.contains(&iid)
@@ -182,6 +240,7 @@ impl<'a> Props<'a> {
                     };
                     let a = t.matrix;
                     if !s.is_finite() || s <= 0. || !a.iter().all(|v| v.is_finite()) {
+                        self.invalid_transforms += 1;
                         continue;
                     }
                     let local = [
@@ -203,7 +262,7 @@ impl<'a> Props<'a> {
                         1.,
                     ];
                     self.placements
-                        .entry(iid)
+                        .entry((group, iid))
                         .or_default()
                         .push(rw4::mat4_mul(&m, &local));
                 }
@@ -213,9 +272,12 @@ impl<'a> Props<'a> {
     }
 }
 pub(super) fn model(src: &Sources, id: u32) -> Option<Batch> {
+    model_at(src, 0, id)
+}
+pub(super) fn model_at(src: &Sources, group: u32, id: u32) -> Option<Batch> {
     let data = src.read(ResourceId {
         type_id: RW4,
-        group: 0,
+        group,
         instance: id,
     })?;
     let f = Rw4File::parse(&data).ok()?;

@@ -2,6 +2,7 @@
 pub mod facade;
 pub mod feed;
 mod scripts;
+mod unit_groups;
 pub use crate::visual::city::City;
 use crate::{
     ResourceId,
@@ -134,6 +135,47 @@ struct Packages<'a> {
     list: &'a [Package],
     index: HashMap<ResourceId, usize>,
 }
+impl<'a> Packages<'a> {
+    fn indexed(list: &'a [Package], rasters: bool) -> Self {
+        let mut host = Self {
+            list,
+            index: HashMap::new(),
+        };
+        for (i, p) in list.iter().enumerate() {
+            for e in p.entries() {
+                if matches!(e.id.type_id, PROP | visual::RW4)
+                    || (rasters && e.id.type_id == visual::RASTER)
+                {
+                    host.index.entry(e.id).or_insert(i);
+                }
+            }
+        }
+        host
+    }
+}
+
+// ResourceFromIndex supplies the simulation resource (mProps) to
+// cGraphicsResource::FillFromProps, not a same-IID text-only non-sim entry.
+// SimCity-dev-ida.c:660832-660857, 957554-957562.
+#[cfg(feature = "native-render")]
+pub(crate) struct ScriptResources<'a> {
+    host: Packages<'a>,
+    groups: unit_groups::UnitGroups,
+}
+#[cfg(feature = "native-render")]
+impl<'a> ScriptResources<'a> {
+    pub(crate) fn new(list: &'a [Package]) -> Self {
+        let host = Packages::indexed(list, false);
+        let groups = unit_groups::UnitGroups::read(&host, 0x07e0ac01);
+        Self { host, groups }
+    }
+    pub(crate) fn lookup(&self, iid: u32) -> Result<Option<ResourceId>, Missing> {
+        self.groups.simulation(&self.host, iid)
+    }
+    pub(crate) fn contains(&self, id: ResourceId) -> bool {
+        self.host.index.contains_key(&id)
+    }
+}
 impl Catalog for Packages<'_> {
     fn candidates(&self, _: ResourceId, _: u32, _: u8, _: u32) -> Vec<Source> {
         Vec::new()
@@ -148,19 +190,27 @@ fn state_target(f: &PropertyFile, root: ResourceId, state: u32) -> Option<Resour
     if state == 0 {
         return Some(root);
     }
-    let labels = f.get(0x0ca5cf4b)?.array()?;
     let targets = f.get(0x0ca5cf4a)?.array()?;
-    if labels.len() != targets.len() {
-        return None;
-    }
-    let mut matches = labels
-        .iter()
-        .zip(targets)
-        .filter(|(v, _)| matches!(v, Value::Key(k) if k.instance == state));
-    let (_, Value::Key(k)) = matches.next()? else {
-        return None;
+    // 1..=count denotes an ordinal, even without a label array.
+    let value = if let Some(v) = targets.get(state as usize - 1) {
+        v
+    } else {
+        let labels = f.get(0x0ca5cf4b)?.array()?;
+        if labels.len() != targets.len() {
+            return None;
+        }
+        let mut matches = labels
+            .iter()
+            .zip(targets)
+            .filter(|(v, _)| matches!(v, Value::Key(k) if k.instance == state));
+        let (_, v) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        v
     };
-    if matches.next().is_some() || !matches!(k.type_id, 0 | PROP) || k.instance == 0 {
+    let Value::Key(k) = value else { return None };
+    if !matches!(k.type_id, 0 | PROP) || k.instance == 0 {
         return None;
     }
     Some(ResourceId {
@@ -237,20 +287,46 @@ fn effective(
     Ok(Effective { props, owners })
 }
 
-fn preview_target(f: &PropertyFile, root: ResourceId, state: u32) -> Option<(ResourceId, bool)> {
+fn preview_target(
+    f: &PropertyFile,
+    root: ResourceId,
+    state: u32,
+    exists: impl FnOnce(ResourceId) -> bool,
+) -> Option<(ResourceId, bool)> {
     if let Some(id) = state_target(f, root, state) {
         return Some((id, false));
     }
-    if f.get(0x0ca5cf4b).is_none() && f.get(0x0ca5cf4a).is_none() {
-        return Some((root, state != 0x4527c498));
-    }
-    // Never mask duplicate labels, malformed tables or a broken explicit target.
-    let labels = f.get(0x0ca5cf4b)?.array()?;
-    if labels
-        .iter()
-        .any(|v| !matches!(v, Value::Key(k) if k.instance!=state))
-    {
+    // An unmatched state can itself be a graphics instance in this group.
+    // Do not use that fallback to hide a malformed or broken explicit entry.
+    let targets = f.get(0x0ca5cf4a);
+    let labels = f.get(0x0ca5cf4b);
+    if let Some(p) = targets {
+        let count = p.array()?.len();
+        if state as usize <= count {
+            return None;
+        }
+        if let Some(p) = labels {
+            let keys = p.array()?;
+            if keys.len() != count
+                || keys
+                    .iter()
+                    .any(|v| !matches!(v, Value::Key(k) if k.instance != state))
+            {
+                return None;
+            }
+        }
+    } else if labels.is_some() {
         return None;
+    }
+    let direct = ResourceId {
+        instance: state,
+        ..root
+    };
+    if exists(direct) {
+        return Some((direct, false));
+    }
+    if targets.is_none() {
+        return Some((root, state != 0x4527c498));
     }
     (state_target(f, root, 0x4527c498) == Some(root)).then_some((root, true))
 }
@@ -297,41 +373,17 @@ impl Packages<'_> {
         }
         Ok(lot)
     }
-    // Unit graphics resource 08E17ED7. A placed unit may have a different
-    // IID from its graphics lot, which may itself inherit all four LODs.
-    fn linked_lot(&self, unit: ResourceId) -> Option<ResourceId> {
-        let f = self.prop(unit).ok()?;
-        let Value::Key(k) = f.get(0x08e17ed7)?.scalar()? else {
-            return None;
-        };
-        if !matches!(k.type_id, 0 | PROP) || k.instance == 0 || k.group == 0 {
-            return None;
-        }
-        let lot = ResourceId {
-            type_id: PROP,
-            group: k.group,
-            instance: k.instance,
-        };
-        self.index.contains_key(&lot).then_some(lot)
-    }
     fn resolve(
         &self,
         (instance, group, state): (u32, u32, u32),
         detail: bool,
-        sources: &[ResourceId],
+        groups: &unit_groups::UnitGroups,
     ) -> Result<Vec<Binding>, Missing> {
-        let direct = self.root(instance, group);
-        let linked = if group == 0 && !matches!(direct, Ok(id) if id.group == 0x40e1c000) {
-            unique_graphics(
-                instance,
-                sources.iter().filter_map(|&id| self.linked_lot(id)),
-            )?
-        } else {
-            None
-        };
+        let linked = groups.lookup(self, instance, group)?;
         let root = match linked {
             Some(id) => id,
-            None => direct?,
+            // Graphics-only package sets still support the original static view.
+            None => self.root(instance, group)?,
         };
         let base = effective(root, |id| self.prop(id))?;
         let f = &base.props;
@@ -343,7 +395,8 @@ impl Packages<'_> {
             return Err(Missing::Lod(root));
         }
         let (graphics, normal_preview) =
-            preview_target(f, root, state).ok_or(Missing::State(root, state))?;
+            preview_target(f, root, state, |id| self.index.contains_key(&id))
+                .ok_or(Missing::State(root, state))?;
         let g = if graphics == root {
             base
         } else {
@@ -478,19 +531,7 @@ pub(crate) fn build_terrain(
     detail: bool,
     mut atlas: Option<&mut facade::Atlas>,
 ) -> Result<Overview, visual::city::Error> {
-    let mut host = Packages {
-        list,
-        index: HashMap::new(),
-    };
-    for (i, p) in list.iter().enumerate() {
-        for e in p.entries() {
-            if matches!(e.id.type_id, PROP | visual::RW4)
-                || (atlas.is_some() && e.id.type_id == visual::RASTER)
-            {
-                host.index.entry(e.id).or_insert(i);
-            }
-        }
-    }
+    let host = Packages::indexed(list, atlas.is_some());
     let mut out = Overview {
         batches: vec![],
         unresolved: vec![],
@@ -499,19 +540,7 @@ pub(crate) fn build_terrain(
         terrain: vec![],
         indices: vec![],
     };
-    let mut sources: HashMap<u32, Vec<ResourceId>> = city
-        .units
-        .iter()
-        .filter(|u| u.state.graphics_group == 0)
-        .map(|u| (u.state.id, Vec::new()))
-        .collect();
-    for &id in host.index.keys() {
-        if id.type_id == PROP {
-            if let Some(ids) = sources.get_mut(&id.instance) {
-                ids.push(id);
-            }
-        }
-    }
+    let groups = unit_groups::UnitGroups::read(&host, 0x07e0ac00);
     let mut bindings = HashMap::new();
     let mut decoded = HashMap::new();
     let mut remaining = budget as usize;
@@ -529,8 +558,7 @@ pub(crate) fn build_terrain(
             }
             let id = (s.id, s.graphics_group, s.graphics_state);
             let (binding, i) = (*bindings.entry(id).or_insert_with(|| {
-                let choices =
-                    host.resolve(id, detail, sources.get(&s.id).map_or(&[], Vec::as_slice))?;
+                let choices = host.resolve(id, detail, &groups)?;
                 let mut failure = Missing::Lod(choices[0].graphics);
                 for binding in choices {
                     let model = binding.model;
@@ -730,7 +758,7 @@ mod tests {
             matches!(inherited.props.get(LOD_MODEL_HASHES[1]).unwrap().scalar(),Some(Value::Key(k)) if k.instance==222)
         );
         assert_eq!(
-            preview_target(&inherited.props, child, 0x4527c498),
+            preview_target(&inherited.props, child, 0x4527c498, |_| false),
             Some((child, false))
         );
         assert!(matches!(
@@ -899,7 +927,7 @@ mod tests {
             instance: 42,
         };
         assert_eq!(
-            preview_target(&PropertyFile::default(), root, 123),
+            preview_target(&PropertyFile::default(), root, 123, |_| false),
             Some((root, true))
         );
         let keys = |hash, ids: &[u32]| Property {
@@ -929,10 +957,30 @@ mod tests {
             ..root
         };
         let f = file(&[5, normal]);
-        assert_eq!(preview_target(&f, own, 77), Some((own, true)));
-        assert_eq!(preview_target(&f, root, 77), None);
-        assert_eq!(preview_target(&f, own, normal), Some((own, false)));
-        assert_eq!(preview_target(&file(&[normal, normal]), own, 77), None);
+        let mut ordinal = file(&[]);
+        ordinal.values.pop();
+        ordinal.claimed_count = 1;
+        assert_eq!(state_target(&ordinal, root, 2), Some(own));
+        assert_eq!(state_target(&file(&[2, 1]), root, 2), Some(own));
+        let direct = ResourceId {
+            instance: 77,
+            ..root
+        };
+        assert_eq!(
+            preview_target(&f, root, 77, |id| id == direct),
+            Some((direct, false))
+        );
+        assert_eq!(preview_target(&file(&[77, 77]), root, 77, |_| true), None);
+        assert_eq!(preview_target(&f, own, 77, |_| false), Some((own, true)));
+        assert_eq!(preview_target(&f, root, 77, |_| false), None);
+        assert_eq!(
+            preview_target(&f, own, normal, |_| false),
+            Some((own, false))
+        );
+        assert_eq!(
+            preview_target(&file(&[normal, normal]), own, 77, |_| false),
+            None
+        );
         assert_eq!(
             state_target(&file(&[5, 6]), root, 6),
             Some(ResourceId {

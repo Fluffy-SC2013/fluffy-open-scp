@@ -3,9 +3,9 @@ use super::{PROP, Package, PropertyFile, ResourceId, Value};
 use crate::save::Save;
 use std::{fs, io, path::Path};
 
-const CITY: u32 = 0x40800200;
-const ADDON: u32 = 0x40800201;
-const CITY_SCRIPT: u32 = 0x622b9cd7;
+pub(super) const CITY: u32 = 0x40800200;
+pub(super) const ADDON: u32 = 0x40800201;
+pub(super) const CITY_SCRIPT: u32 = 0x622b9cd7;
 const REVISION: u32 = 0x09eeb11c;
 
 /// Packages are in base-game, then save add-on order. Missing and ambiguous
@@ -15,6 +15,28 @@ pub struct SnapshotScripts {
     pub packages: Vec<Package>,
     pub missing: Vec<(u32, u32)>,
     pub ambiguous: Vec<(u32, u32)>,
+}
+
+impl SnapshotScripts {
+    /// Match a save only against the EcoGame sibling of the canonical
+    /// SimCityData directory. Loose fixtures can still supply explicit packs.
+    pub fn for_install(save: &Save, data: &Path, loaded: &[Package]) -> io::Result<Option<Self>> {
+        let data = data.canonicalize()?;
+        if !data
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("SimCityData"))
+        {
+            return Ok(None);
+        }
+        let Some(root) = data.parent() else {
+            return Ok(None);
+        };
+        let dir = root.join("SimCityUserData").join("EcoGame");
+        if !dir.canonicalize().is_ok_and(|actual| actual == dir) {
+            return Ok(None);
+        }
+        snapshot_scripts(save, &dir, loaded).map(Some)
+    }
 }
 
 // sc_save::Snapshot validates this prefix for EcoGame 17, 18 and 20.

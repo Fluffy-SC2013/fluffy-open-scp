@@ -89,6 +89,14 @@ impl SavedCityFeed {
         &mut self,
         restore: impl FnOnce(&City) -> Result<Overview, crate::visual::city::Error>,
     ) -> Result<Option<Update>, Error> {
+        self.poll_with_save(|city, _| restore(city))
+    }
+    /// Resolve revision-specific input packages from the very same bytes as
+    /// the restored city. The caller must not reopen a rotating slot.
+    pub fn poll_with_save(
+        &mut self,
+        restore: impl FnOnce(&City, &Save) -> Result<Overview, crate::visual::city::Error>,
+    ) -> Result<Option<Update>, Error> {
         let Some((path, file)) = self.latest()? else {
             return Ok(None);
         };
@@ -117,7 +125,7 @@ impl SavedCityFeed {
         let header = city.header;
         let revision = Revision { file, header };
         revision.check(self.last)?;
-        let scene = restore(&city)?;
+        let scene = restore(&city, &save)?;
         if self.latest()?.as_ref().map(|(_, f)| *f) != Some(file) {
             return Ok(None);
         }

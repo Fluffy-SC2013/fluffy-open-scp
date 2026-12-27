@@ -331,7 +331,14 @@ fn saved_city_feed_retries_partial_files_and_rotations() {
         feed.poll(|_| Err(openscp_sdk::visual::city::Error::Terrain))
             .is_err()
     );
-    assert_eq!(feed.poll(render).unwrap().unwrap().header.ticks, 1235);
+    let restored = feed
+        .poll_with_save(|city, save| {
+            assert_eq!(save.decoded_bytes(), bytes);
+            render(city)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.header.ticks, 1235);
     let third = dir.join("state_file_1236_120.egb");
     bytes[24..28].copy_from_slice(&1236u32.to_be_bytes());
     fs::write(&third, &bytes).unwrap();

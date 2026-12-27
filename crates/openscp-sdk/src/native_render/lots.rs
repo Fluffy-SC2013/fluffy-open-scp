@@ -22,6 +22,10 @@ pub struct LotLayer {
     // Preserve plant identity through GPU upload without inspecting texel colors.
     pub(super) props: Vec<(Batch, Vec<Mat4>, bool)>,
     pub prop_count: usize,
+    /// Only selected props. Empty resource bins do not request a model.
+    pub missing_prop_resources: std::collections::BTreeMap<u32, usize>,
+    pub missing_prop_meshes: std::collections::BTreeMap<(u32, u32), usize>,
+    pub invalid_prop_transforms: usize,
     pub(super) decals: Vec<super::decals::Decal>,
     pub(super) plumes: super::effects::Plumes,
     pub decal_count: usize,
@@ -437,11 +441,13 @@ impl LotLayer {
             }
             out.batches.push(b);
         }
-        for (id, matrices) in props.placements {
+        out.missing_prop_resources = props.missing;
+        out.invalid_prop_transforms = props.invalid_transforms;
+        for ((group, id), matrices) in props.placements {
             if matrices.is_empty() {
                 continue;
             }
-            if let Some(b) = super::lot_props::model(&src, id) {
+            if let Some(b) = super::lot_props::model_at(&src, group, id) {
                 bytes = bytes
                     .checked_sub(b.pixels.len() + 20 * b.vertices.len() + 4 * b.indices.len())
                     .ok_or("lot prop budget")?;
@@ -449,6 +455,8 @@ impl LotLayer {
                 let tree = super::lot_props::TREES.contains(&id)
                     || region.is_some_and(|r| r.tree_models.contains(&id));
                 out.props.push((b, matrices, tree));
+            } else {
+                out.missing_prop_meshes.insert((group, id), matrices.len());
             }
         }
         if let Some(saved) = saved {

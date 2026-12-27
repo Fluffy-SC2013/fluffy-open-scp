@@ -7,7 +7,49 @@ use openscp_sdk::{
 use std::{ffi::OsString, fs::File, io::Read};
 // Vertices + triangles across distinct RW4 models. A single detailed
 // player landmark can exhaust the old two-million city-wide allowance.
-const BUILDING_GEOMETRY_BUDGET: u32 = 8_000_000;
+pub(crate) const BUILDING_GEOMETRY_BUDGET: u32 = 8_000_000;
+
+/// Complete snapshot inventory, including bootstrap and non-drawing units.
+/// Keep the bounded JSON sample in city_present bindings backwards compatible.
+pub(crate) fn trace_bindings(city: &restoration::City, view: &restoration::Overview) {
+    if std::env::var_os("OPENSCP_SCENE_BINDINGS").as_deref() != Some("1".as_ref()) {
+        return;
+    }
+    let mut entries = std::collections::HashMap::new();
+    for batch in &view.batches {
+        for i in &batch.instances {
+            entries.insert(i.key, Ok((&i.binding, batch.indices.len() / 3)));
+        }
+    }
+    for (key, reason) in &view.unresolved {
+        entries.insert(*key, Err(reason));
+    }
+    for unit in &city.units {
+        let key = unit.key();
+        let s = &unit.state;
+        let result = match entries.get(&key) {
+            Some(Ok((b, triangles))) => format!(
+                "root={:08x}:{:08x} graphics={:08x}:{:08x} lod={} source={:08x}:{:08x} rw4={:08x}:{:08x} triangles={triangles} preview={}",
+                b.root.group,
+                b.root.instance,
+                b.graphics.group,
+                b.graphics.instance,
+                b.lod,
+                b.lod_source.group,
+                b.lod_source.instance,
+                b.model.group,
+                b.model.instance,
+                b.normal_preview
+            ),
+            Some(Err(reason)) => format!("unresolved={reason:x?}"),
+            None => "absent".to_owned(),
+        };
+        eprintln!(
+            "binding={key:016x} unit={:08x} group={:08x} state={:08x} pos={:?} {result}",
+            s.id, s.graphics_group, s.graphics_state, s.position
+        );
+    }
+}
 
 /// Explicit fallback packages only. Never discover archives beside the game.
 pub fn extra_packages(args: &mut Vec<OsString>) -> Result<Vec<OsString>, &'static str> {
@@ -38,26 +80,10 @@ pub fn packages(
     Ok(packs)
 }
 
-fn add_saved_scripts(data: &std::path::Path, save: &Save, packs: &mut Vec<Package>) {
-    // Only use a sibling of the actual installation's SimCityData. A loose
-    // fixture directory or a linked tree must not pick up another install.
-    let Ok(data) = data.canonicalize() else {
-        return;
-    };
-    if !data
-        .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case("SimCityData"))
-    {
-        return;
-    }
-    let Some(root) = data.parent() else { return };
-    let dir = root.join("SimCityUserData").join("EcoGame");
-    if !dir.canonicalize().is_ok_and(|actual| actual == dir) {
-        eprintln!("snapshot_scripts=0 source=unavailable");
-        return;
-    }
-    match restoration::snapshot_scripts(save, &dir, packs) {
-        Ok(found) => {
+pub(crate) fn add_saved_scripts(data: &std::path::Path, save: &Save, packs: &mut Vec<Package>) {
+    match restoration::SnapshotScripts::for_install(save, data, packs) {
+        Ok(None) => eprintln!("snapshot_scripts=0 source=unavailable"),
+        Ok(Some(found)) => {
             eprintln!(
                 "snapshot_scripts={} missing_scripts={:X?} ambiguous_scripts={:X?}",
                 found.packages.len(),
@@ -117,9 +143,8 @@ pub fn load_scene(
     let save = Save::parse(&input, limits)?;
     let city = restoration::City::read(&save, 100000, 200000)?;
     let mut packs = crate::scene::packages(data, extras)?;
-    if daylight.as_ref().is_some_and(|day| day.refined) {
-        add_saved_scripts(data.as_ref(), &save, &mut packs);
-    }
+    // Unit identity is independent of lighting, presentation and LOD.
+    add_saved_scripts(data.as_ref(), &save, &mut packs);
     // Resolve against the same parsed snapshot used to reconstruct the scene.
     let explicit;
     let map = if let Some(path) = map {
@@ -234,6 +259,12 @@ pub fn load_scene(
             day.lots.empty_projections
         );
         println!(
+            "missing_prop_resources={:08X?} missing_prop_meshes={:08X?} invalid_prop_transforms={}",
+            day.lots.missing_prop_resources,
+            day.lots.missing_prop_meshes,
+            day.lots.invalid_prop_transforms
+        );
+        println!(
             "props={} lots={} missing_masks={} missing_atlases={}",
             day.lots.prop_count, day.lots.placed, day.lots.missing_masks, day.lots.missing_atlases
         );
@@ -254,6 +285,7 @@ pub fn load_scene(
         packs.len(),
         view.unresolved.len()
     );
+    trace_bindings(&city, &view);
     for (key, reason) in &view.unresolved {
         eprintln!("unresolved_unit={key:016x} reason={reason:x?}");
     }

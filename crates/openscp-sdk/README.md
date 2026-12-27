@@ -474,12 +474,15 @@ cargo run --locked -p openscp-sdk --features native-render --example city_gpu --
 
 `LotLayer::read` 解析地块继承、遮罩、边框、底图和静态附属物，`set_lots` 独立于道路启用。
 默认模式沿用 OpenSCP 的地块反照率合成。缺失遮罩会在 missing_masks 中计数并跳过地面。
-附属物支持直接和包装记录引用的 LOD1 模型及树木，按模型实例化，未重建动态停车、投影贴花和地面法线。
+附属物按存档资源槽选择，支持直接或包装记录里最多四级的模型表、单模型和树木。停放物体只反映存档时刻。
 可用重复的 `--extra-package` 显式提供 EcoGame 脚本包，每个家族只使用一个版本。
-精细日照模式（包括 `--vulkan-8k`）还会在同一安装的 `SimCityUserData/EcoGame` 直接子文件中
+普通模式、精细日照、`bindings`、跟随存档和 `save_view` 都会在同一安装的 `SimCityUserData/EcoGame` 直接子文件中
 按存档版本补齐主脚本及扩展包。只读取属性资源。已提供的家族优先，以包内脚本 ID 和版本号匹配，
 缺失或重名冲突时跳过该家族，在 `missing_scripts` 或 `ambiguous_scripts` 中报告。
-SDK 宿主可以显式调用 `restoration::snapshot_scripts`，将返回的包追加到原有列表尾部。
+SDK 宿主可用 `restoration::SnapshotScripts::for_install` 匹配安装目录，或用 `restoration::snapshot_scripts` 指定脚本目录，将返回的包追加到原有列表尾部。
+跟随存档时用 `SavedCityFeed::poll_with_save` 获取同一份快照，每次从固定包列表重新匹配。
+设置 `OPENSCP_SCENE_BINDINGS=1` 可让 `city_gpu` 和 `city_present` 将每个单元的绑定或失败原因写到标准错误。
+`bindings` 的标准输出仍只抽取 128 条。完整检查见[存档模型解析](RENDERING.md#存档模型解析)。
 Lot 使用快照位置，整场 update 后重新读取并绑定地块和地形，单独移动建筑实例不会移动地块。
 
 日间建筑沿用 city_draw.html 的 building4 槽 0、1、4

@@ -14,11 +14,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .take((128 << 20) + 1)
         .read_to_end(&mut bytes)?;
     let save = Save::parse(&bytes, Default::default())?;
-    let packages = restoration::package_paths(data)?
+    let mut packages = restoration::package_paths(data)?
         .iter()
         .map(Package::open)
         .collect::<Result<Vec<_>, _>>()?;
-    let scene = Scene::read(&save, &Package::open(map)?, &packages, 2_000_000, [0; 3])?;
+    if let Some(scripts) = restoration::SnapshotScripts::for_install(&save, data, &packages)? {
+        eprintln!(
+            "missing_scripts={:X?} ambiguous_scripts={:X?}",
+            scripts.missing, scripts.ambiguous
+        );
+        packages.extend(scripts.packages);
+    }
+    let scene = Scene::read(&save, &Package::open(map)?, &packages, 8_000_000, [0; 3])?;
     let mut camera = scene.overview(1536);
     println!(
         "width={} units={} paths={} models={} unresolved={}",
