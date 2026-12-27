@@ -8,6 +8,7 @@ const HORIZONTAL: f32 = 0.72;
 const RADIUS: f32 = 6.0 / 1080.;
 // Four rotated samples per vector pair. Stagger the three rings so
 // bright window grids do not form rows of repeated highlights.
+#[cfg(not(feature = "skyline-optics"))]
 const DISK: [[f32; 4]; 6] = [
     [0.25, 0.12, -0.12, 0.25],
     [0.59, 0.06, -0.06, 0.59],
@@ -15,6 +16,16 @@ const DISK: [[f32; 4]; 6] = [
     [0.88, 0.23, -0.23, 0.88],
     [0.64, 0.64, -0.64, 0.64],
     [0.23, 0.88, -0.88, 0.23],
+];
+
+// Four quarter-turn orbits at different angles. With the center tap the
+// mean squared radius stays within 1% of the previous 25-point disk.
+#[cfg(feature = "skyline-optics")]
+const DISK: [[f32; 4]; 4] = [
+    [0.42, 0.05, -0.05, 0.42],
+    [0.305, 0.59, -0.59, 0.305],
+    [0.708, 0.40, -0.40, 0.708],
+    [0.12, 0.96, -0.96, 0.12],
 ];
 
 /// Match the complete retail programs after comments, using the same input
@@ -39,7 +50,12 @@ fn assemble(body: &[u32], p: &mut Patch<'_>, reference: bool) -> Option<()> {
     p.def(217, [-2., 3., 0.72, 0.99996])?;
     p.def(218, [2., -1., HORIZONTAL, INNER])?;
     let taps = (1 + 4 * DISK.len()) as f32;
-    p.def(219, [1. / (OUTER - INNER), RADIUS, 1. / taps, 0.000001])?;
+    let norm = if scene && cfg!(feature = "skyline-optics") {
+        taps
+    } else {
+        1. / taps
+    };
+    p.def(219, [1. / (OUTER - INNER), RADIUS, norm, 0.000001])?;
     if scene {
         bloom_constants(p, !reference)?;
         for (i, vectors) in DISK.iter().enumerate() {
@@ -105,7 +121,7 @@ fn mask(p: &mut Patch<'_>) -> Option<()> {
     )
 }
 
-// Symmetric three-ring aperture. Convert a fraction of viewport height to
+// Symmetric multi-ring aperture. Convert a fraction of viewport height to
 // isotropic UV offsets from the full-screen quad, including ultrawide modes.
 // Clamp before sampling so a wrapping sampler cannot bleed across the frame.
 fn disk(p: &mut Patch<'_>) -> Option<()> {
@@ -122,27 +138,60 @@ fn disk(p: &mut Patch<'_>) -> Option<()> {
          mul r28.xy r28 c219.y
          add r28.z c218.x -r26.x
          mul r28.z r28.z r26.x
-         mul r28.xy r28 r28.z
-         mov r29.xyz r0",
+         mul r28.xy r28 r28.z",
     )?;
+    // Keep quad derivatives above the branch. Explicit level zero is safe
+    // inside non-uniform control flow for this full-resolution scene input.
+    #[cfg(feature = "skyline-optics")]
+    p.asm(
+        "if_gt r26.x c219.w
+         mov r30.zw c221.y
+         dp3_sat r29.w r0 c220
+         mad r29.xyz r0 r29.w r0",
+    )?;
+    #[cfg(not(feature = "skyline-optics"))]
+    p.asm("mov r29.xyz r0")?;
     for i in 211..211 + DISK.len() {
         for channels in ["xyxy", "zwzw"] {
             p.asm(&format!("mul r27.xy r28 c{i}.{channels}"))?;
             for offset in ["r27", "-r27"] {
                 p.asm(&format!(
                     "add_sat r30.xy v0.xyxy {offset}
-                     min r30.xy r30 c217.w
-                     texld r31 r30 s0
-                     add r29.xyz r29 r31"
+                     min r30.xy r30 c217.w"
                 ))?;
+                // w = 1 + saturate(luma), shared by all color channels.
+                // r29.w sums just the variable term. Add the constant
+                // term once below, without using the scene's alpha as a weight.
+                #[cfg(feature = "skyline-optics")]
+                p.asm(
+                    "texldl r31 r30 s0
+                     dp3_sat r31.w r31 c220
+                     mad r29.xyz r31 r31.w r29
+                     add r29 r29 r31",
+                )?;
+                #[cfg(not(feature = "skyline-optics"))]
+                p.asm(
+                    "texld r31 r30 s0
+                     add r29.xyz r29 r31",
+                )?;
             }
         }
     }
+    #[cfg(feature = "skyline-optics")]
+    p.asm(
+        "add r29.w r29.w c219.z
+         rcp r29.w r29.w
+         mad r29.xyz r29 r29.w -r0
+         mad r0.xyz r29 r26.x r0
+         endif",
+    )?;
+    #[cfg(not(feature = "skyline-optics"))]
     // ps_3_0 rejects LRP when its destination aliases the final source.
     p.asm(
         "mad r29.xyz r29 c219.z -r0
          mad r0.xyz r29 r26.x r0",
-    )
+    )?;
+    Some(())
 }
 
 #[cfg(test)]
@@ -171,6 +220,51 @@ mod tests {
             let max_step = 0.003 / (OUTER - INNER) + 0.00001;
             assert!((0.0..max_step).contains(&(w - weight(0.5, y + 0.001))));
         }
+    }
+
+    #[cfg(feature = "skyline-optics")]
+    #[test]
+    fn aperture_is_isotropic_and_skips_reads_in_focus() {
+        let mut moment = 0.;
+        for [x, y, u, v] in DISK {
+            assert_eq!([u, v], [-y, x]);
+            let rr = x * x + y * y;
+            assert!(rr < 1.);
+            moment += 4. * rr;
+        }
+        assert!((moment / 17. - 0.521344).abs() < 0.005);
+        let mut words = [0; 896];
+        let mut patch = Patch::new(&[], &mut words);
+        disk(&mut patch).unwrap();
+        let len = patch.len;
+        let mut pc = 0;
+        let mut reads = 0;
+        let mut inside = false;
+        while pc < len {
+            let token = words[pc];
+            match token & 0xffff {
+                41 => {
+                    assert!(!inside);
+                    assert_eq!(token, 0x02010029);
+                    inside = true;
+                }
+                43 => {
+                    assert!(inside);
+                    inside = false;
+                }
+                95 => {
+                    assert!(inside);
+                    reads += 1;
+                }
+                66 => panic!("implicit gradients in aperture"),
+                91 | 92 => assert!(!inside),
+                _ => {}
+            }
+            pc += 1 + ((token >> 24) & 15) as usize;
+        }
+        assert_eq!(pc, len);
+        assert_eq!(reads, 16);
+        assert!(!inside);
     }
 
     #[test]

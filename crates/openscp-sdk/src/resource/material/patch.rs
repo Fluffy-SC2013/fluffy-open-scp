@@ -92,6 +92,24 @@ impl<'a> Patch<'a> {
         for line in code.lines() {
             let mut words = line.split_ascii_whitespace();
             let Some(op) = words.next() else { continue };
+            #[cfg(feature = "skyline-optics")]
+            if op == "if_gt" {
+                let a = operand(words.next()?, false)?;
+                let b = operand(words.next()?, false)?;
+                if words.next().is_some() {
+                    return None;
+                }
+                self.put(&[0x02010029, a, b])?;
+                continue;
+            }
+            #[cfg(feature = "skyline-optics")]
+            if op == "endif" {
+                if words.next().is_some() {
+                    return None;
+                }
+                self.put(&[0x0000002b])?;
+                continue;
+            }
             if op == "rep" {
                 let src = operand(words.next()?, false)?;
                 if (src & 0xf0000000) != 0xf0000000 || words.next().is_some() {
@@ -125,6 +143,8 @@ impl<'a> Patch<'a> {
                 "cmp" => (88, 3),
                 "dsx" => (91, 1),
                 "dsy" => (92, 1),
+                #[cfg(feature = "skyline-optics")]
+                "texldl" => (95, 2),
                 _ => return None,
             };
             let sat = if op.ends_with("_sat") { 0x100000 } else { 0 };
