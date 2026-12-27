@@ -5,6 +5,8 @@ mod cache;
 mod patch;
 pub use cache::ShaderCache;
 mod profiles;
+#[cfg(feature = "skyline-shadows")]
+mod shadow;
 mod water;
 use patch::Patch;
 type Site = (usize, &'static str);
@@ -228,9 +230,10 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
             p.asm("mul r0.xyz r0 c220")?;
         }
         Shadow => {
-            // Four-tap light visibility is squared by the native final MUL.
-            // Steepen partial cover but keep fully lit and unlit endpoints.
+            // Preserve the existing receiver correction for both filters.
             p.def(220, [0.10, 0.90, 0.65, 0.00016])?;
+            #[cfg(feature = "skyline-shadows")]
+            shadow::constants(p)?;
             // Receiver slope in projected depth, bounded at silhouettes.
             // Apply the same correction to all four comparison coordinates.
             p.at(64)?;
@@ -246,6 +249,9 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                 mad r1.z -r29.x r1.w r1.z",
             )?;
             p.at(116)?;
+            #[cfg(feature = "skyline-shadows")]
+            shadow::filter(p)?;
+            #[cfg(not(feature = "skyline-shadows"))]
             p.asm(
                 "mad r30.x r0.x c220.x c220.y
                    mul r0.x r0.x r30.x",

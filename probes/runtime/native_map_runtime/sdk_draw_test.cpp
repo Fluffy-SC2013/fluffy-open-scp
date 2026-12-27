@@ -70,7 +70,8 @@ static bool city;
 extern "C" bool sdkMaterialsEnabled(){return true;}
 // Every retail instruction must survive in order, including alpha, light,
 // interior, sampler declarations and all output writes. Only the full
-// water profile can add texture reads (four depth taps, one HDR sample).
+// water profile can add SSR reads. The optional shadow profile adds
+// exactly eight projected comparisons on the existing shadow sampler.
 static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,unsigned refine){
     assert(*src++==0xffff0300 && *dst==0xffff0300);
     while((*src&65535)==65534)src+=1+((*src>>16)&32767);
@@ -81,6 +82,12 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
         if(token==65535){
             assert(src+1==end && *src==65535);
             assert(repeat==1);
+#ifdef OPENSCP_SKYLINE_SHADOWS
+            if(words==121){
+                assert(reads==8 && !defs && !loops && !depth && !hdr);
+                return;
+            }
+#endif
             assert(words==688?(defs==2 && loops==2 && depth==15+refine && hdr==1 && reads==4):(!reads && !defs && !loops));
             return;
         }
@@ -109,6 +116,9 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
             if(op==66){
                 ++reads;
                 auto sampler=dst[j+3]&2047;
+#ifdef OPENSCP_SKYLINE_SHADOWS
+                if(words==121)assert(token==0x03010042 && n==4 && sampler==13);
+#endif
                 if(sampler==15)depth+=repeat;
                 if(sampler==12)hdr+=repeat;
             }
