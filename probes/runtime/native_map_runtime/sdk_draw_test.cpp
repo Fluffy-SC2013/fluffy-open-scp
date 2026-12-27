@@ -615,6 +615,9 @@ int main(){
     checkMaterials(dev,true);
     contour::bind(dev,106,contour::createShader,contour::originalShader);
     contour::bind(dev,107,contour::setShader,contour::originalSet);
+    // Match the launcher for the entire device lifetime, including Reset.
+    g::cubeLodBiasOverride=1;
+    g::cubeLodBiasOverrideBits=0xc0000000u;
     g::install(dev);
 #ifdef OPENSCP_SKYLINE_PHOTO
     checkPhoto(dev);
@@ -655,17 +658,48 @@ int main(){
         const float biasVal=-2.0f;
         DWORD biasBits=0,read=0;
         memcpy(&biasBits,&biasVal,4);
-        g::cubeLodBiasOverride=1;
-        g::cubeLodBiasOverrideBits=biasBits;
+        assert(g::eligible(dev));
+        assert((*reinterpret_cast<void***>(dev))[65]==reinterpret_cast<void*>(g::setTexture));
         assert(SUCCEEDED(dev->SetTexture(6,cube)));
         assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,0)));
         assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==biasBits);
+        assert(SUCCEEDED(dev->SetTexture(6,tex2d)));
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==0);
+        // Two requests that map to the same reflection bias still have
+        // different original values. Restore the latest, including on null.
+        const DWORD normal=0x3f000000u;
+        assert(SUCCEEDED(dev->SetTexture(6,cube)));
+        assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,0)));
+        assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,normal)));
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==biasBits);
+        IDirect3DStateBlock9* saved=nullptr;
+        assert(SUCCEEDED(dev->CreateStateBlock(D3DSBT_PIXELSTATE,&saved)));
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==biasBits);
+        assert(SUCCEEDED(dev->SetTexture(6,nullptr)));
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==normal);
+        assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,0)));
+        assert(SUCCEEDED(saved->Apply()));
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==normal);
+        saved->Release();
         assert(SUCCEEDED(dev->SetTexture(6,tex2d)));
         assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,0)));
         assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==0);
         assert(SUCCEEDED(dev->SetTexture(0,cube)));
         assert(SUCCEEDED(dev->SetSamplerState(0,D3DSAMP_MIPMAPLODBIAS,0)));
         assert(SUCCEEDED(dev->GetSamplerState(0,D3DSAMP_MIPMAPLODBIAS,&read)) && read==0);
+        assert(SUCCEEDED(dev->SetTexture(6,cube)));
+        assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,normal)));
+        assert(SUCCEEDED(dev->BeginStateBlock()));
+        assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,0)));
+        assert(SUCCEEDED(dev->EndStateBlock(&saved)));
+        assert(SUCCEEDED(saved->Apply()));
+        saved->Release();
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==0);
+        assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,normal)));
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==biasBits);
+        assert(SUCCEEDED(dev->EndScene()));
+        assert(SUCCEEDED(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&read)) && read==normal);
+        assert(SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
         g::cubeLodBiasOverride=0;
         assert(SUCCEEDED(dev->SetTexture(6,cube)));
         assert(SUCCEEDED(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,0)));
@@ -674,7 +708,7 @@ int main(){
         assert(SUCCEEDED(dev->SetTexture(6,nullptr)));
         assert(SUCCEEDED(dev->SetTexture(0,nullptr)));
         cube->Release();tex2d->Release();
-        puts("PASS stage-6 cubemap MIPMAPLODBIAS policy isolates cubemaps from 2D/other stages");
+        puts("PASS stage-6 cubemap MIPMAPLODBIAS policy isolates cubemaps from 2D/other stages, unbind, state blocks and EndScene");
     }
     for(unsigned i=0;i<800000;i++){
         DWORD value=i/8;

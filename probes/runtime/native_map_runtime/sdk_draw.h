@@ -19,6 +19,11 @@ static SlotTable<Apply> replay;
 static SlotTable<Render> render;
 static SlotTable<Stage> stage;
 static SlotTable<Sampler> sampler;
+using TextureWrite=HRESULT(WINAPI*)(Device*,DWORD,IDirect3DBaseTexture9*);
+static SlotTable<TextureWrite> textures;
+struct CubeBias { Device* device; DWORD requested; };
+static thread_local CubeBias cubeBias;
+static void restoreCubeBias(Device*);
 static SlotTable<Constants> vertex,pixel;
 using DiscreteSend=HRESULT(WINAPI*)(Device*,UINT,const int*,UINT);
 static SlotTable<DiscreteSend> bank[4];
@@ -123,6 +128,7 @@ static HRESULT WINAPI begin(Device* d){
     return hr;
 }
 static HRESULT WINAPI end(Device* d){
+    restoreCubeBias(d);
 #ifdef OPENSCP_SKYLINE_COMPARE
     showReference=false;
 #endif
@@ -164,6 +170,7 @@ static void resume(){
     }
 }
 static HRESULT WINAPI apply(Block* b){
+    if(current)restoreCubeBias(current);
     invalidate();
     HRESULT hr=replay.get(b)(b);
     resume();
@@ -177,7 +184,13 @@ static void watch(Block** out){
     if(!out || !*out || !attach(*out,5,apply,replay))InterlockedExchange(&disabled,1);
 }
 static HRESULT WINAPI create(Device* d,D3DSTATEBLOCKTYPE kind,Block** out){
+    // Captured state must describe the game's request, not the transient
+    // reflection adjustment. Keep the current draw unchanged after capture.
+    const auto prior=cubeBias;
+    restoreCubeBias(d);
     HRESULT hr=make.get(d)(d,kind,out);
+    if(prior.device==d && !recording && !cubeBias.device)
+        d->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,prior.requested);
     if(SUCCEEDED(hr))watch(out);
     return hr;
 }
@@ -192,6 +205,7 @@ static void restoreBindings(Device* d){
 using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
 static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
+    if(cubeBias.device==d)cubeBias={};
 #ifdef OPENSCP_SKYLINE_VULKAN
     city_vk::reset();
 #endif
@@ -209,6 +223,7 @@ static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
 }
 static HRESULT WINAPI endRecord(Device*,Block**);
 static HRESULT WINAPI beginRecord(Device* d){
+    restoreCubeBias(d);
     invalidate();
     InterlockedIncrement(&recording);
     HRESULT hr=record.get(d)(d);
@@ -300,9 +315,31 @@ static bool cubeLodBiasConfig(DWORD& outBits){
     if(biasState==1){outBits=bits;return true;}
     return false;
 }
+static constexpr unsigned cubeBiasKey=256+6*16+D3DSAMP_MIPMAPLODBIAS;
+static void restoreCubeBias(Device* d){
+    if(cubeBias.device!=d || recording)return;
+    const DWORD requested=cubeBias.requested;
+    const HRESULT hr=sampler.get(d)(d,6,D3DSAMP_MIPMAPLODBIAS,requested);
+    if(hr==D3D_OK){
+        cubeBias={};
+        if(eligible(d))sdk_draw_scalar(&state,cubeBiasKey,requested,true);
+    }else invalidate();
+}
+// A texture change does not reset sampler state. Restore the requested
+// value on a successful unbind or type change even if EA elides its next
+// SetSamplerState. No texture references or extra reads on other stages.
+static HRESULT WINAPI setTexture(Device* d,DWORD i,IDirect3DBaseTexture9* value){
+    const HRESULT hr=textures.get(d)(d,i,value);
+    if(i==6 && hr==D3D_OK && cubeBias.device==d && !recording &&
+       (!value || value->GetType()!=D3DRTYPE_CUBETEXTURE))restoreCubeBias(d);
+    return hr;
+}
 static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v){
+    const bool scoped=i==6 && k==D3DSAMP_MIPMAPLODBIAS && !recording;
+    const DWORD requested=v;
     DWORD biasBits=0;
-    if(i==6 && k==D3DSAMP_MIPMAPLODBIAS && sdkCityActive() && cubeLodBiasConfig(biasBits)){
+    if(scoped && eligible(d) && cubeLodBiasConfig(biasBits) &&
+       (*reinterpret_cast<void***>(d))[65]==reinterpret_cast<void*>(setTexture)){
         IDirect3DBaseTexture9* tex=nullptr;
         if(d->GetTexture(6,&tex)==D3D_OK && tex){
             if(tex->GetType()==D3DRTYPE_CUBETEXTURE)v=biasBits;
@@ -310,7 +347,12 @@ static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v
         }
     }
     auto send=[&](){return sampler.get(d)(d,i,k,v);};
-    return i<16 && unsigned(k)<16?scalar(d,256+i*16+unsigned(k),v,send):send();
+    const HRESULT hr=i<16 && unsigned(k)<16?scalar(d,256+i*16+unsigned(k),v,send):send();
+    if(scoped && hr==D3D_OK){
+        if(v!=requested)cubeBias={d,requested};
+        else if(cubeBias.device==d)cubeBias={};
+    }
+    return hr;
 }
 static HRESULT WINAPI setStage(Device* d,DWORD i,D3DTEXTURESTAGESTATETYPE k,DWORD v){
     auto send=[&](){return stage.get(d)(d,i,k,v);};
@@ -425,6 +467,10 @@ static void install(Device* d){
 #ifdef OPENSCP_SKYLINE_PHOTO
     bind(d,91,createVertexProgram,vertexPrograms,true);
 #endif
+    DWORD bias=0;
+    // Only opt-in reflection profiles need the paired texture write.
+    // If unavailable, setSampler leaves the original bias alone.
+    if(cubeLodBiasConfig(bias))attach(d,65,setTexture,textures);
     if(!attach(d,16,resetDevice,resets) || !attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
        !attach(d,61,endRecord,finish) || !attach(d,42,end,stop) ||
        !attach(d,37,setTarget,targets) || !attach(d,47,setView,views) ||
