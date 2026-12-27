@@ -144,13 +144,13 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
     if(batch && batch->obj==obj && batch->valid() && seg<32768){
         const auto& m=*batch->cache;
         const auto& base=m.active();
-        const auto& link=base.link[2*seg+dir];
-        const auto& geom=m.curve[2*seg+dir];
-        if(link.seq==base.seq && link.complete && geom.loaded && geom.lanes==count &&
-           link.n==(end-start)/20 && geom.length==length && (count!=3 ||
-           (geom.bounds[0]==finish[0] && geom.bounds[1]==finish[1] && geom.bounds[2]==finish[2]))){
-            answers=m.out+link.start;
-            pendingRows=base.data[base.seq&1]+link.start;
+        const auto link=base.link.find(2*seg+dir);
+        const auto geom=m.curve.find(2*seg+dir);
+        if(link && link->seq==base.seq && link->complete && geom && geom->loaded && geom->lanes==count &&
+           link->n==(end-start)/20 && geom->length==length && (count!=3 ||
+           (geom->bounds[0]==finish[0] && geom->bounds[1]==finish[1] && geom->bounds[2]==finish[2]))){
+            answers=m.out.data.get()+link->start;
+            pendingRows=base.data[base.seq&1].data.get()+link->start;
         }
     }
 #endif

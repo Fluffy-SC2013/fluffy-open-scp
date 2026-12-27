@@ -33,6 +33,46 @@ static void __fastcall moveLeft(Byte*,void*,Byte* a,int key,unsigned){
 static void __fastcall moveRight(Byte*,void*,Byte* a,int key,unsigned){
     assert(key==1 && a[0x1d2]+1u==expectedLane);a[0x1d2]=Byte(expectedLane);
 }
+static void verifyStorage(Byte* obj,Byte* paths,Byte* entries){
+    using sim16::put;
+    using verify13::setRange;
+    auto mirror=std::make_unique<v::Mirror>();
+    auto msg=std::make_unique<v::Vehicles48>();
+    auto& m=*mirror;
+    assert(!m.curve.find(65535) && !m.curve.find(0));
+    auto last=m.curve.ensure(65535);
+    assert(last && !last->loaded && !m.curve.find(0));
+    last->loaded=true;
+    m.invalidateAll();
+    assert(!last->loaded);
+    v::Tick stats[40]={};
+    v::Frame f{obj,stats};
+    Byte many[512*20]={};
+    for(unsigned i=0;i<512;++i)put(many+20*i,.75f);
+    setRange(paths,24,many,sizeof(many));
+    setRange(paths,40,entries,60);
+    // Fail after both roads were encoded. The retry needs both curves and
+    // all rows, even though their bytes were captured on the failed attempt.
+    v::CarRows<v::Mirror::Reply>::failGrowth=true;
+    assert(!v::build(f,m,*msg,1));
+    v::CarRows<v::Mirror::Reply>::failGrowth=false;
+    assert(!f.cache && !msg->state && !m.out.capacity && !m.curve.find(0)->loaded);
+    assert(v::build(f,m,*msg,1));
+    auto& b=m.active();
+    assert(msg->reset==1 && msg->cars==515 && msg->links==2 && stats[v::Geometry]==2);
+    assert(b.data[1].capacity==1024 && !b.data[0].capacity && m.out.capacity==1024);
+    assert(b.link.find(1)->start==512 && m.velocity.data[511].edge==0 && m.velocity.data[512].edge==1);
+    assert(b.data[1].data[511].value[0]==word(many) && b.data[1].data[512].value[0]==word(entries));
+    b.seq=msg->seq;b.rebase=false;b.ordinal=m.curveOrdinal=1;b.epoch=m.curveEpoch=f.epoch;
+    assert(v::build(f,m,*msg,1) && !msg->reset && msg->words==16);
+    assert(b.data[0].capacity==1024 && b.data[0].data.get()!=b.data[1].data.get());
+    assert(b.data[0].reserve(v::cars48,515) && !b.data[0].reserve(v::cars48+1,515));
+    assert(!memcmp(b.data[0].data.get(),b.data[1].data.get(),515*sizeof(v::Input)));
+    setRange(paths,24,entries,60);
+    memset(paths+40,0,16);
+    printf("PASS EA48 sparse roads, growth, OOM retry and full row limit. Mirror=%u handler=%u link=%u curve=%u\n",
+           unsigned(sizeof(m)),unsigned(sizeof(b)),unsigned(sizeof(v::LinkSpan)),unsigned(sizeof(v::Curve)));
+}
 static void run(settlement::Update& update){
     using sim16::put;
     using verify13::setRange;
@@ -56,6 +96,7 @@ static void run(settlement::Update& update){
     }
     put(entries,0.8f);put(entries+20,0.5f);put(entries+40,0.46f);
     put(segments+24,.6f); // no room to escape right yet
+    verifyStorage(obj,paths,entries);
     v::storage.reset(new v::Mirror{});
     v::Frame f{obj,update.vehicles};
     v::current=&f;
@@ -68,7 +109,7 @@ static void run(settlement::Update& update){
         });
     };
     send();
-    assert(f.cache->out[1][4]==0 && (f.cache->out[1][5]&1));
+    assert(f.cache->out.data[1][4]==0 && (f.cache->out.data[1][5]&1));
     auto oldInverse=v::inverse;loadtest::mock(v::inverse,inverseStock);
     float t=0,excess=0;
     float s=v::forward(graph,nullptr,.5f,0,0);
@@ -78,7 +119,7 @@ static void run(settlement::Update& update){
     auto oldCheck=check;auto oldLeft=left;auto oldRight=right;
     loadtest::mock(check,permit);loadtest::mock(left,moveLeft);loadtest::mock(right,moveRight);
     const auto& base=f.cache->active();
-    auto rows=base.data[base.seq&1]+base.link[0].start;
+    auto rows=base.data[base.seq&1].data.get()+base.link.find(0)->start;
     Byte* checked[3];
     auto matches=[&]{return matchesLanes(obj,unsigned(entries),unsigned(entries+60),3,rows,checked);};
     assert(matches());
@@ -100,7 +141,7 @@ static void run(settlement::Update& update){
     // only after the native manager approves that specific direction.
     put(segments+24,1.f);expectedLane=2;
     send();
-    assert(f.cache->out[1][4]==0 && (f.cache->out[1][5]&5)==1);
+    assert(f.cache->out.data[1][4]==0 && (f.cache->out.data[1][5]&5)==1);
     balance(obj,paths+24,0,0,3);
     assert(agents[1][4+0x1d2]==2 && update.vehicles[v::Changes]==1);
     agents[1][4+0x1d2]=1;expectedLane=0;
@@ -117,13 +158,14 @@ static void run(settlement::Update& update){
     // Reverse direction inline curve parity check (dir=1, d=s+2 on uniform 10..100 curve -> t=0.48).
     {
         float rt=0.f,rover=0.f;
-        assert(v::inlineAdvanceCurve(f.cache->curve[0].curve,1u,52.f,&rt,&rover));
+        auto table=f.cache->curve.find(0)->curve;
+        assert(v::inlineAdvanceCurve(table,1u,52.f,&rt,&rover));
         assert(std::fabs(rt-.48f)<1e-6f && rover==0.f);
-        assert(v::inlineAdvanceCurve(f.cache->curve[0].curve,0u,105.f,&rt,&rover));
+        assert(v::inlineAdvanceCurve(table,0u,105.f,&rt,&rover));
         assert(rt==1.f && std::fabs(rover-5.f)<1e-6f);
-        assert(v::inlineAdvanceCurve(f.cache->curve[0].curve,1u,105.f,&rt,&rover));
+        assert(v::inlineAdvanceCurve(table,1u,105.f,&rt,&rover));
         assert(rt==0.f && std::fabs(rover-5.f)<1e-6f);
-        assert(!v::inlineAdvanceCurve(f.cache->curve[0].curve,0u,-1.f,&rt,&rover));
+        assert(!v::inlineAdvanceCurve(table,0u,-1.f,&rt,&rover));
     }
     // Mutated curve or negative d must still fall back to native inverseStock
     // (run against a scratch stats array so the EA49 replay audit keeps its exact [3, 2] count).

@@ -23,16 +23,57 @@ struct Curve {
     Byte lanes;
 };
 struct LinkSpan {
-    U seq,start;
-    unsigned short n,cursor;
+    U seq;
+    unsigned short start,n,cursor;
     unsigned char complete;
+};
+static_assert(cars48<=65535,"vehicle offsets must fit in a link");
+// Keep the full directed-road ID space, but allocate only pages touched by
+// valid cars. Lookups (including the native fallback paths) never allocate.
+template<class T> struct RoadPages {
+    std::unique_ptr<T[]> pages[256];
+    T* find(U id) const {
+        auto p=pages[id>>8].get();
+        return p?p+(id&255):nullptr;
+    }
+    T* ensure(U id){
+        auto& p=pages[id>>8];
+        if(!p)p.reset(new(std::nothrow) T[256]{});
+        return p?p.get()+(id&255):nullptr;
+    }
+    void clear(){
+        for(auto& p:pages)if(p)memset(p.get(),0,256*sizeof(T));
+    }
+};
+// Each delta slot owns its high-water mark. Grow only the slot being
+// written, preserving already captured rows and the other slot's baseline.
+template<class T> struct CarRows {
+    std::unique_ptr<T[]> data;
+    U capacity=0;
+#ifdef OPENSCP_INDEPENDENT_OWNER
+    inline static bool failGrowth=false;
+#endif
+    bool reserve(U need,U keep){
+        if(need<=capacity)return true;
+        if(need>cars48 || keep>capacity)return false;
+#ifdef OPENSCP_INDEPENDENT_OWNER
+        if(failGrowth)return false;
+#endif
+        U n=512;
+        while(n<need)n*=2;
+        std::unique_ptr<T[]> next(new(std::nothrow) T[n]);
+        if(!next)return false;
+        if(keep)memcpy(next.get(),data.get(),keep*sizeof(T));
+        data=std::move(next);capacity=n;
+        return true;
+    }
 };
 struct HandlerBase {
     Byte* owner=nullptr;
     U ordinal=0,epoch=0,seq=0;
     bool rebase=false;
-    LinkSpan link[65536];
-    Input data[2][cars48];
+    RoadPages<LinkSpan> link;
+    CarRows<Input> data[2];
 };
 struct VelocityRow { U key,edge,params[4],speed; };
 struct StoppedSpline {
@@ -46,13 +87,15 @@ struct Mirror {
     unsigned short& positionOf(const Byte* agent){
         return positions[((U(agent)>>2)*2654435761u)>>19];
     }
-    VelocityRow velocity[cars48];
-    U fast[8192],corrections[cars48],count;
+    CarRows<VelocityRow> velocity;
+    U fast[8192],count;
+    Byte corrections[cars48];
     U handler=0,curveOrdinal=0,curveEpoch=0;
     Tick retry=0;
-    Curve curve[65536];
+    RoadPages<Curve> curve;
     std::unique_ptr<HandlerBase> bases[vehicleHandlers];
-    U out[cars48][8];
+    using Reply=U[8];
+    CarRows<Reply> out;
     HandlerBase* select(Byte* obj){
         for(U i=0;i<vehicleHandlers;i++){
             if(bases[i] && bases[i]->owner==obj){handler=i;return bases[i].get();}
@@ -79,7 +122,7 @@ struct Mirror {
     }
     void invalidateAll(){
         curveOrdinal=0;curveEpoch=0;
-        memset(curve,0,sizeof(curve));
+        curve.clear();
         for(auto& b:bases)if(b){b->seq=0;b->rebase=true;}
     }
     HandlerBase& active(){return *bases[handler];}
@@ -137,9 +180,13 @@ static bool build(Frame& f,Mirror& m,Vehicles48& msg,U ordinal){
     f.handler=m.handler;
     auto& b=*base;
     const bool reset=b.rebase || !b.seq || b.seq==UINT_MAX || b.ordinal!=ordinal || b.epoch!=f.epoch;
-    if(reset){memset(b.link,0,sizeof(b.link));b.seq=0;}
+    if(reset){b.link.clear();b.seq=0;}
     const U next=b.seq+1;
-    auto previous=b.data[b.seq&1],rows=b.data[next&1];
+    const auto previous=b.data[b.seq&1].data.get();
+    auto& target=b.data[next&1];
+    // A partial capture may already have changed geometry shared by all
+    // handlers. Never publish it, or use it as a delta base on the retry.
+    auto abandon=[&](){m.invalidateAll();return false;};
     U links=0,cars=0,words=0,edits=0,geometry=0;
     Network net{obj};
     const U n=(paths.end-paths.start)/56;
@@ -166,8 +213,8 @@ static bool build(Frame& f,Mirror& m,Vehicles48& msg,U ordinal){
             ++f.stats[Lists];f.stats[Listed]+=count;
             if(count>512 || links>=links48 || cars+count>cars48)continue;
             const U id=2*seg+dir;
-            auto& link=b.link[id];
-            auto& geom=m.curve[id];
+            if(!target.reserve(cars+count,cars) || !m.velocity.reserve(cars+count,cars))return abandon();
+            auto rows=target.data.get();
             U start=cars;
             for(U i=0;i<count;i++){
                 auto entry=reinterpret_cast<Byte*>(list.start+i*20);
@@ -178,13 +225,18 @@ static bool build(Frame& f,Mirror& m,Vehicles48& msg,U ordinal){
                 if(!a || !(t>=0 && t<=1) || a[0x1d2]>=lanes)continue;
                 float speed=real(a+0x15c);
                 if(!(speed>=0 && speed<=500))continue;
-                m.velocity[cars].key=key;
-                m.velocity[cars].edge=id;
+                m.velocity.data[cars].key=key;
+                m.velocity.data[cars].edge=id;
                 if(count>1)m.positionOf(a)=static_cast<unsigned short>(i);
                 rows[cars++]={{word(entry),word(a+0x15c),lanePair(a,lanes)}};
             }
             U size=cars-start;
             if(!size)continue;
+            auto span=b.link.ensure(id);
+            auto shape=m.curve.ensure(id);
+            if(!span || !shape)return abandon();
+            auto& link=*span;
+            auto& geom=*shape;
             U* header=msg.input+words;
             words+=8;
             header[0]=id;header[1]=size;header[2]=lanes;header[4]=word(&length);
@@ -215,11 +267,12 @@ static bool build(Frame& f,Mirror& m,Vehicles48& msg,U ordinal){
             }
             header[3]=updated|(changed?0x80000000u:0);
             edits+=updated;++links;
-            link.seq=next;link.start=start;link.n=static_cast<unsigned short>(size);
+            link.seq=next;link.start=static_cast<unsigned short>(start);link.n=static_cast<unsigned short>(size);
             link.cursor=0;link.complete=static_cast<unsigned char>(size==count);
         }
     }
     if(!links)return false;
+    if(!m.out.reserve(cars,0))return abandon();
     m.count=cars;f.dt=word(&dt);
     msg.seq=next;msg.epoch=f.epoch;msg.ftz=f.ftz;msg.dt=word(&dt);
     msg.reset=U(reset)|(m.handler<<8);msg.words=words;msg.links=links;msg.cars=cars;
@@ -273,14 +326,14 @@ static void submit(Frame& f){
     }
     auto& b=m.active();
     if(ReadAcquire(&msg.state)!=2 || msg.seq!=b.seq+1 || msg.epoch!=city12::routeEpoch() ||
-       msg.cars>cars48 || msg.started<sent || msg.synced<msg.started ||
+       msg.cars!=m.count || msg.started<sent || msg.synced<msg.started ||
        msg.finished<msg.synced || msg.finished>received){
         m.invalidateHandler(f.handler);++f.stats[Reject];return;
     }
     f.stats[Queue]+=msg.started-sent;f.stats[Sync]+=msg.synced-msg.started;
     f.stats[Solve]+=msg.finished-msg.synced;f.stats[Parallel]+=msg.parallel;
     for(U i=0;i<4;i++)f.stats[Movement+i]+=msg.stages[i];
-    memcpy(m.out,msg.output,msg.cars*sizeof(m.out[0]));
+    memcpy(m.out.data.get(),msg.output,m.count*sizeof(Mirror::Reply));
     b.seq=msg.seq;b.ordinal=ordinal;b.epoch=msg.epoch;b.rebase=false;
     m.curveOrdinal=ordinal;m.curveEpoch=msg.epoch;
     f.cache=&m;
@@ -365,10 +418,11 @@ static float __fastcall forward(Byte* road,void*,float t,U seg,U dir){
         ++f->stats[Forward];f->candidate=nullptr;
         if(seg<32768 && dir<2 && f->valid() && road==reinterpret_cast<Byte*>(word(f->obj+0xdc))){
             auto& m=*f->cache;auto& b=m.active();
-            auto& link=b.link[2*seg+dir];auto& geom=m.curve[2*seg+dir];
-            if(link.seq==b.seq && geom.loaded && seg<word(road+0x158) && word(road+0xa0) &&
-               !memcmp(geom.curve,reinterpret_cast<Byte*>(word(road+0xa0))+80*seg,40)){
-                auto rows=b.data[b.seq&1]+link.start;
+            auto span=b.link.find(2*seg+dir);auto geom=m.curve.find(2*seg+dir);
+            if(span && span->seq==b.seq && geom && geom->loaded && seg<word(road+0x158) && word(road+0xa0) &&
+               !memcmp(geom->curve,reinterpret_cast<Byte*>(word(road+0xa0))+80*seg,40)){
+                auto& link=*span;
+                auto rows=b.data[b.seq&1].data.get()+link.start;
                 const U key=word(&t);
                 U found=UINT_MAX;
                 const U winEnd=(std::min)(U(link.n),U(link.cursor)+8u);
@@ -382,7 +436,7 @@ static float __fastcall forward(Byte* road,void*,float t,U seg,U dir){
                 }
                 if(found!=UINT_MAX){
                     link.cursor=static_cast<unsigned short>(found+1);f->edge=2*seg+dir;
-                    f->candidate=m.out[link.start+found];f->corrected=f->ready && m.corrections[link.start+found]!=0;++f->stats[ForwardHit];
+                    f->candidate=m.out.data[link.start+found];f->corrected=f->ready && m.corrections[link.start+found]!=0;++f->stats[ForwardHit];
                     float value;memcpy(&value,f->candidate,4);return value;
                 }
             }
@@ -397,9 +451,9 @@ static void __fastcall advance(Byte* road,void*,float d,U seg,U dir,float* t,flo
         auto hit=f->candidate;f->candidate=nullptr;
         if(seg<32768 && dir<2 && f->valid() && road==reinterpret_cast<Byte*>(word(f->obj+0xdc))){
             auto& m=*f->cache;
-            auto& geom=m.curve[2*seg+dir];
-            const bool curveFresh=geom.loaded && seg<word(road+0x158) && word(road+0xa0) &&
-                !memcmp(geom.curve,reinterpret_cast<Byte*>(word(road+0xa0))+80*seg,40);
+            auto geom=m.curve.find(2*seg+dir);
+            const bool curveFresh=geom && geom->loaded && seg<word(road+0x158) && word(road+0xa0) &&
+                !memcmp(geom->curve,reinterpret_cast<Byte*>(word(road+0xa0))+80*seg,40);
             if(curveFresh){
                 if(hit && f->edge==2*seg+dir && hit[1]==word(&d)){
                     memcpy(t,hit+2,4);memcpy(over,hit+3,4);
@@ -411,7 +465,7 @@ static void __fastcall advance(Byte* road,void*,float d,U seg,U dir,float* t,flo
                 // When native braking/following altered speed after batch capture,
                 // evaluate the exact 0x006C5060 table inversion inline on L1-cached
                 // curve geometry instead of falling back to native x87 double-dispatch.
-                if(inlineAdvanceCurve(geom.curve,dir,d,t,over))return;
+                if(inlineAdvanceCurve(geom->curve,dir,d,t,over))return;
             }
         }
     }

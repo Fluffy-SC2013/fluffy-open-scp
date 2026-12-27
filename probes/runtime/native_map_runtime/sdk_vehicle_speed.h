@@ -43,7 +43,7 @@ static void refresh(Frame& f,Tick* stats){
     auto start=now();
     U n=0;
     for(U i=0;i<m.count;i++){
-        auto& row=m.velocity[i];
+        auto& row=m.velocity.data[i];
         auto agent=lookup(f.obj,row.key);
         if(!agent)continue;
         const float v=real(agent+0x15c),goal=real(agent+0x160);
@@ -90,24 +90,24 @@ static void collect(Frame& f,Tick* stats){
     }
     ++stats[Done];stats[WorkerTime]+=msg.finished-msg.started;
     memset(m.fast,0,sizeof(m.fast));
-    memset(m.corrections,0,m.count*sizeof(U));
+    memset(m.corrections,0,m.count*sizeof(m.corrections[0]));
     for(U k=0;k<n;k++){
         U i=msg.input[k*6+1];
         if(i>=m.count)continue;
-        auto& row=m.velocity[i];
+        auto& row=m.velocity.data[i];
         auto output=msg.output[k];
         row.speed=output[0];
         const U baseSlot=speedSlot(row.params);
         for(U probe=0;probe<8;probe++){
             const U slot=(baseSlot+probe)&8191u;
-            if(!m.fast[slot] || !memcmp(m.velocity[m.fast[slot]-1].params,row.params,16)){
+            if(!m.fast[slot] || !memcmp(m.velocity.data[m.fast[slot]-1].params,row.params,16)){
                 m.fast[slot]=i+1;
                 break;
             }
         }
-        if(m.out[i][1]!=output[1]){
+        if(m.out.data[i][1]!=output[1]){
             m.corrections[i]=1;
-            memcpy(m.out[i]+1,output+1,12);
+            memcpy(m.out.data[i]+1,output+1,12);
         }
     }
     f.ready=true;
@@ -132,8 +132,8 @@ static __declspec(noinline) void __fastcall integrate(Byte* obj,void*,Byte* agen
             for(U probe=0;probe<8;probe++){
                 const U pos=m.fast[(baseSlot+probe)&8191u];
                 if(!pos)break;
-                if(!memcmp(m.velocity[pos-1].params,input,sizeof(input))){
-                    const U speed=m.velocity[pos-1].speed;
+                if(!memcmp(m.velocity.data[pos-1].params,input,sizeof(input))){
+                    const U speed=m.velocity.data[pos-1].speed;
                     // 71DB30..71DC02. Leave stationary timer/replan paths and
                     // all subsequent near-stop and junction handling to retail.
                     if(speed>=0x00800000u && speed<=0x43fa0000u){
