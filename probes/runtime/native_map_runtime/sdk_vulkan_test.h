@@ -104,6 +104,24 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         check(false,false);
         assert(!city_vk::active && !city_vk::unsupported);
         frameReady=true;
+#ifdef OPENSCP_SKYLINE_ISOLATE
+        authored=true;
+        for(unsigned n=0;n<120;++n)frame();
+        check(false,false);
+        city_vk::finish(dev,true,true);
+        check(false,false);
+        assert(!city_vk::active && !city_vk::unsupported);
+        authored=false;
+        if(!city_vk::stockOptIn()){
+            frame();check(false,false);
+            city=false;
+            frame();check(false,false);
+            assert(!city_vk::active && !city_vk::unsupported);
+            printf("PASS system device %ux%u, load, 120 authored frames, stock and menu without interop\n",
+                   w,pp.BackBufferHeight);
+            continue;
+        }
+#endif
         assert(SUCCEEDED(dev->SetRenderTarget(0,off.Get())));
         frame();
         assert(!city_vk::active);
@@ -122,7 +140,23 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             assert(city_vk::active->index==131);
             puts("PASS 120/120 Vulkan submissions without per-frame readback");
         }
-#ifdef OPENSCP_SKYLINE_FENCE
+#ifdef OPENSCP_SKYLINE_ISOLATE
+        auto stock=city_vk::active;
+        const auto before=stock->index;
+        authored=true;
+        frame();check(false,false);
+        assert(city_vk::active==stock && stock->index==before);
+        city=false;
+        frame();check(false,false);
+        assert(!city_vk::active);
+        city=true;
+        frame();check(false,false);
+        assert(!city_vk::active && !city_vk::unsupported);
+        authored=false;
+        frame();check(true,false);
+        assert(city_vk::active && city_vk::active->index==1);
+        puts("PASS opted-in stock Vulkan, authored bypass, menu cleanup and stock recovery");
+#elif defined(OPENSCP_SKYLINE_FENCE)
         authored=true;
         // Real Vulkan submissions on the protected path, including slot reuse.
         for(unsigned i=0;i<8;++i){frame();check(true,false);}

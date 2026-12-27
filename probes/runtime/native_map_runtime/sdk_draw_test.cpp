@@ -527,7 +527,11 @@ int main(){
 #ifdef OPENSCP_SKYLINE_VULKAN
     D3D9ON12_ARGS args{};
     args.Enable9On12=TRUE;
+#ifdef OPENSCP_SKYLINE_ISOLATE
+    auto factory=city_vk::stockOptIn()?Direct3DCreate9On12(32,&args,1):Direct3DCreate9(D3D_SDK_VERSION);
+#else
     auto factory=Direct3DCreate9On12(32,&args,1);
+#endif
 #else
     auto factory=Direct3DCreate9(D3D_SDK_VERSION);
 #endif

@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA64 && !EA63
+#error EA64 requires the EA63 profile.
+#endif
 #if EA63 && !EA62
 #error EA63 requires the EA62 memory profile.
 #endif
@@ -119,6 +122,14 @@ static class Launch49 {
         }
 #endif
     }
+#if EA64
+    internal static void SelectGraphics(ProcessStartInfo game,string[] commandLine) {
+        const string key="OPENSCP_EA64_VULKAN_2K";
+        game.EnvironmentVariables.Remove(key);
+        if(commandLine.Length==2 && commandLine[1]=="--vulkan-2k")
+            game.EnvironmentVariables[key]="1";
+    }
+#endif
     [STAThread] static int Main() {
         try {
 #if !NO_PREVIEW
@@ -136,7 +147,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA63
+#if EA64
+                    MessageBox.Show(Launch48.T("已恢复 63-EA。请运行 Start-63-EA.exe。","Restored 63-EA. Run Start-63-EA.exe."),"OpenSCP");
+#elif EA63
                     MessageBox.Show(Launch48.T("已恢复 62-EA。请运行 Start-62-EA.exe。","Restored 62-EA. Run Start-62-EA.exe."),"OpenSCP");
 #elif EA62
                     MessageBox.Show(Launch48.T("已恢复 61-EA。请运行 Start-61-EA.exe。","Restored 61-EA. Run Start-61-EA.exe."),"OpenSCP");
@@ -174,6 +187,9 @@ static class Launch49 {
                     return 0;
                 }
                 var game=new ProcessStartInfo(dawn){UseShellExecute=false,WorkingDirectory=Bundle.Root};
+#if EA64
+                SelectGraphics(game,Environment.GetCommandLineArgs());
+#endif
 #if EA50
                 game.EnvironmentVariables["OPENSCP_VEHICLE_SPEED"]="0";
 #if STOCK_GLASS
@@ -209,7 +225,9 @@ static class Launch49 {
 #endif
             return 0;
         } catch(Exception e) {
-#if EA63
+#if EA64
+            MessageBox.Show(e.Message,"OpenSCP 64-EA");
+#elif EA63
             MessageBox.Show(e.Message,"OpenSCP 63-EA");
 #elif EA62
             MessageBox.Show(e.Message,"OpenSCP 62-EA");

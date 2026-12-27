@@ -7,10 +7,21 @@
 #include <memory>
 #include <initializer_list>
 
-#ifdef OPENSCP_SKYLINE_FENCE
+#if defined(OPENSCP_SKYLINE_FENCE) || defined(OPENSCP_SKYLINE_ISOLATE)
 extern "C" bool authoredMapActive();
 #endif
 namespace city_vk {
+#ifdef OPENSCP_SKYLINE_ISOLATE
+// Device selection happens before the map is known. Do not force 9On12
+// on a normal launch. An exact process-local opt-in permits stock cities.
+inline bool stockOptIn(){
+    static const bool requested=[](){
+        wchar_t value[2]={};
+        return GetEnvironmentVariableW(L"OPENSCP_EA64_VULKAN_2K",value,2)==1 && value[0]==L'1';
+    }();
+    return requested;
+}
+#endif
 using Microsoft::WRL::ComPtr;
 extern "C" int sdk_vk_open(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,void**);
 #ifdef OPENSCP_SKYLINE_HDR10
@@ -305,6 +316,11 @@ inline void reset(){
 }
 
 inline void finish(IDirect3DDevice9* dev,bool city,bool split){
+#ifdef OPENSCP_SKYLINE_ISOLATE
+    // Never borrow an authored map's surface, even after switching from
+    // a stock city on an opted-in device. Keep menu/reset cleanup intact.
+    if(!stockOptIn() || (city && authoredMapActive()))return;
+#endif
     Guard guard;
 #ifdef OPENSCP_SKYLINE_FENCE
     if(!collect()){

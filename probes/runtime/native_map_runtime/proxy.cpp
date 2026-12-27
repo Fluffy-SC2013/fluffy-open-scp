@@ -181,7 +181,11 @@ extern "C" IDirect3D9* WINAPI Proxy37(UINT version) {
     // Use the managed-pool-compatible factory. The Ex device cannot load
     // the retail managed textures. Never reinterpret a third-party export.
     IDirect3D9* factory = nullptr;
-    if(systemProvider && contourEnabled && forwarders[4]){
+    if(systemProvider && contourEnabled && forwarders[4]
+#ifdef OPENSCP_SKYLINE_ISOLATE
+       && city_vk::stockOptIn()
+#endif
+    ){
         D3D9ON12_ARGS options{};
         options.Enable9On12=TRUE;
         factory=reinterpret_cast<PFN_Direct3DCreate9On12>(forwarders[4])(version,&options,1);
