@@ -330,6 +330,29 @@ static void dispatchTests(){
     steppingClockValue=200;
     readyBatches=10;
     assert(frame(6,125)==7 && lastJobBudget==20);
+    // Simulate a bounded 125 ms load frame. Each job costs 2 ms. Compare
+    // identical native queues with explicit 16 ms and automatic budgets.
+    auto ring=fakeManager+0xdc;
+    const auto configured=retail::configuredBurst;
+    retail::configuredBurst=false;
+    unsigned passes[2]={};
+    for(unsigned i=0;i<2;++i){
+        retail::burstOverride=i?UINT_MAX:16;
+        readyBatches=24;drained=0;
+        sim16::put(ring+0x5c,24u*4);
+        while(drained<24 && passes[i]<24){frame(0,125);++passes[i];}
+        assert(drained==24 && !locked && readyBatches==0);
+        memset(ring,0,sizeof(fakeManager)-0xdc);
+    }
+    assert(passes[0]==4 && passes[1]==1);
+    sim16::put(ring+0x5c,512u*4);
+    readyBatches=512;drained=0;
+    unsigned started=steppingClockValue;
+    assert(frame(0,125)==63 && steppingClockValue-started==126 && lastJobBudget==1);
+    memset(ring,0,sizeof(fakeManager)-0xdc);
+    retail::configuredBurst=configured;
+    drained=0;
+    puts("PASS moving queue 24 textures in 4 vs 1 outer frames, 125ms ceiling, explicit limit");
     retail::burstOverride=16;
     retail::loadTime=[](){return 0u;};
     memcpy(&retail::jobPump,&run,sizeof(run));

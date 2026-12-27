@@ -22,10 +22,11 @@ static thread_local bool updating;
 static thread_local bool frameThread;
 
 #pragma comment(lib,"user32.lib")
-// SCP-107 remains the default. Only EA streaming can opt into longer bursts,
-// with input checks between short slices. Never extend phase 4.
+// Explicit burst settings are hard limits. With no override the EA
+// loading screen can spend its native budget on a moving texture queue.
 static constexpr unsigned sliceMs=8,burstMs=16;
 static unsigned burstOverride=UINT_MAX;
+static bool configuredBurst;
 static unsigned effectiveBurstMs(unsigned phase){
     if(!eaLoading || (phase!=2 && phase!=6))return burstMs;
     if(burstOverride!=UINT_MAX)return burstOverride;
@@ -37,6 +38,7 @@ static unsigned effectiveBurstMs(unsigned phase){
         char* end=nullptr;
         unsigned long v=strtoul(buf,&end,10);
         if(end!=buf && *end=='\0'){
+            configuredBurst=true;
             cached=v==0?16u:unsigned((std::min)(160ul,(std::max)(16ul,v)));
             return cached;
         }
@@ -120,11 +122,18 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     Byte* mgr=textureManager();
     if(!mgr || word(mgr)!=textureVtable){++audit[load42::NoManager];return;}
     Byte* ring=mgr+0xdc;
-    const unsigned burstLimit=effectiveBurstMs(phase);
+    unsigned burstLimit=effectiveBurstMs(phase);
+    const bool rolling=canPump && budget>burstMs && burstOverride==UINT_MAX && !configuredBurst;
+    const unsigned ceiling=rolling?(std::min)(160u,budget):burstLimit;
+    auto optionalSlice=[&](unsigned spent){
+        unsigned n=(std::min)(budget,burstLimit-spent);
+        return rolling?(std::min)(sliceMs,n):n;
+    };
     audit[load42::BudgetMs]=burstLimit;
     unsigned stalled=0,remaining=0;
     bool approved=false;
     for(unsigned round=0;current();++round){
+        if(canPump && audit.id!=ReadAcquire(&load42::sixGeneration)){++audit[load42::PhaseExit];break;}
         const unsigned action=sdk_load_round(phase,round,elapsed(),stalled);
         if(!action){++audit[load42::PolicyExit];break;}
         if(elapsed()>=burstLimit){++audit[load42::Deadline];break;}
@@ -184,7 +193,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             ++audit.jobs[load42::Followups];
             {
                 load42::Scope work(load42::Pump);
-                busy=jobPump(self,(std::min)(budget,burstLimit-spent))==1;
+                busy=jobPump(self,optionalSlice(spent))==1;
             }
             audit.jobs[load42::FollowTicks]+=load42::now()-began;
             if(!busy){++audit[load42::Empty];break;}
@@ -209,7 +218,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
                 if(spent>=burstLimit){++audit[load42::Deadline];break;}
                 if(!sdk_load_round(phase,round+1,spent,stalled)){++audit[load42::PolicyExit];break;}
                 load42::Scope work(load42::Pump);
-                busy=jobPump(self,frameSlice(phase,(std::min)(budget,burstLimit-spent),spent))==1;
+                busy=jobPump(self,frameSlice(phase,optionalSlice(spent),spent))==1;
                 if(busy){stalled=0;continue;}
                 if(!current()){++audit[load42::PhaseExit];break;}
             }
@@ -223,7 +232,19 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             if(audit.id)audit[load42::WaitTicks]+=load42::now()-waitStart;
             if(stop){++audit[load42::InputExit];break;}
             if(canPump && budget)continue;
-        }else stalled=0;
+        }else{
+            stalled=0;
+            // One more normal window only on observable slot/FIFO progress.
+            // Never restart an expired frame, extend empty or stuck queues,
+            // or reset the 512-round limit or the worker's single grant.
+            if(rolling){
+                const unsigned spent=elapsed();
+                if(spent<burstLimit){
+                    burstLimit=(std::min)(ceiling,spent+burstMs);
+                    audit[load42::BudgetMs]=burstLimit;
+                }
+            }
+        }
         unsigned next=sdk_load_round(phase,round+1,elapsed(),stalled);
         if(!next){++audit[load42::PolicyExit];break;}
         if(yieldToInput()){++audit[load42::InputExit];break;}
@@ -231,7 +252,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             unsigned spent=elapsed();
             if(spent>=burstLimit){++audit[load42::Deadline];break;}
             load42::Scope work(load42::Pump);
-            const auto slice=frameSlice(phase,(std::min)(budget,burstLimit-spent),spent);
+            const auto slice=frameSlice(phase,optionalSlice(spent),spent);
             if(canPump)busy=jobPump(self,slice)==1;
             else pump(self,slice);
         }
