@@ -2,7 +2,8 @@
 #![doc = include_str!("../README.md")]
 
 mod stream;
-pub use stream::{read_save_bytes, SaveStream};
+mod validation;
+pub use stream::{SaveStream, read_save_bytes};
 pub mod edit;
 pub mod inspection;
 pub mod metadata;
@@ -182,107 +183,152 @@ impl<'a> Snapshot<'a> {
             return Err(Error::Limit("decoded bytes"));
         }
         let mut r = Reader { bytes, pos: 0 };
-        let version = r.u()?;
-        if !matches!(version, 17 | 18 | 20) {
-            return Err(Error::Unsupported {
-                field: "EcoGame",
-                value: version,
-            });
-        }
-        let game_id = r.u()?;
-        let scripts_version = r.u()?;
-        let addon_count = r.u()?;
-        if addon_count > 256 {
-            return Err(Error::Limit("addons"));
-        }
-        r.take(addon_count as usize * 8)?;
-        let environment = r.u()?;
-        let skill_count = r.u()?;
-        if skill_count > 16384 {
-            return Err(Error::Limit("skills"));
-        }
-        r.take(skill_count as usize * 8)?;
-        let ticks = r.u()?;
-        let next_uid = r.u()?;
-        if version <= 18 && r.u()? != 0 {
-            return Err(Error::Invalid("nonempty legacy skill extension"));
-        }
-        let count = r.u()? as usize;
-        if count > limits.max_maps {
-            return Err(Error::Limit("maps"));
-        }
-        let map_version = r.u()?;
-        if !matches!(map_version, 3 | 4) {
-            return Err(Error::Unsupported {
-                field: "EcoMap",
-                value: map_version,
-            });
-        }
         let mut maps = Vec::new();
-        let mut total = 0usize;
-        for _ in 0..count {
-            let id = r.u()?;
-            let cells = r.u()? as usize;
-            if cells > limits.max_cells_per_map {
-                return Err(Error::Limit("map cells"));
-            }
-            total = total
-                .checked_add(cells)
-                .ok_or(Error::Limit("total cells"))?;
-            if total > limits.max_total_cells {
-                return Err(Error::Limit("total cells"));
-            }
-            let side = (cells as f64).sqrt() as usize;
-            if side == 0 || side.checked_mul(side) != Some(cells) {
-                return Err(Error::Invalid("non-square map"));
-            }
-            let cells_offset = r.pos;
-            let data = r.take(cells.checked_mul(4).ok_or(Error::Limit("map bytes"))?)?;
-            let map = Map {
+        let header = read_layout(&mut r, limits, |id, side, start, end| {
+            maps.push(Map {
                 id,
                 side,
-                cells: data,
-                cells_offset,
-                checksum_offset: r.pos,
-            };
-            let stored = if map_version == 4 {
-                i64::from_be_bytes(r.take(8)?.try_into().unwrap())
-            } else {
-                r.u()? as i32 as i64
-            };
-            let sum = map
-                .values()
-                .try_fold(0i64, |sum, v| sum.checked_add(i64::from(v)))
-                .ok_or(Error::Invalid("map sum overflow"))?;
-            if sum != stored {
-                return Err(Error::Checksum { id });
-            }
-            maps.push(map);
-        }
+                cells: &bytes[start..end],
+                cells_offset: start,
+                checksum_offset: end,
+            });
+        })?;
         Ok(Self {
-            header: Header {
-                version,
-                game_id,
-                scripts_version,
-                environment,
-                ticks,
-                next_uid,
-                addon_count,
-                skill_count,
-                map_version,
-            },
+            header,
             maps,
             opaque_tail: &bytes[r.pos..],
         })
     }
 }
 
+trait LayoutReader {
+    fn block_size(&self) -> usize;
+    fn offset(&self) -> usize;
+    fn take(&mut self, n: usize) -> Result<&[u8], Error>;
+    fn skip(&mut self, mut n: usize) -> Result<(), Error> {
+        while n != 0 {
+            let block = self.block_size().min(n);
+            self.take(block)?;
+            n -= block;
+        }
+        Ok(())
+    }
+    fn u(&mut self) -> Result<u32, Error> {
+        Ok(u32::from_be_bytes(self.take(4)?.try_into().unwrap()))
+    }
+}
+
+// Keep the owning parser and the host's validation-only path on one format
+// contract. Offsets are decoded offsets, never references into scratch space.
+fn read_layout(
+    r: &mut impl LayoutReader,
+    limits: Limits,
+    mut visit: impl FnMut(u32, usize, usize, usize),
+) -> Result<Header, Error> {
+    let version = r.u()?;
+    if !matches!(version, 17 | 18 | 20) {
+        return Err(Error::Unsupported {
+            field: "EcoGame",
+            value: version,
+        });
+    }
+    let game_id = r.u()?;
+    let scripts_version = r.u()?;
+    let addon_count = r.u()?;
+    if addon_count > 256 {
+        return Err(Error::Limit("addons"));
+    }
+    r.skip(addon_count as usize * 8)?;
+    let environment = r.u()?;
+    let skill_count = r.u()?;
+    if skill_count > 16384 {
+        return Err(Error::Limit("skills"));
+    }
+    r.skip(skill_count as usize * 8)?;
+    let ticks = r.u()?;
+    let next_uid = r.u()?;
+    if version <= 18 && r.u()? != 0 {
+        return Err(Error::Invalid("nonempty legacy skill extension"));
+    }
+    let count = r.u()? as usize;
+    if count > limits.max_maps {
+        return Err(Error::Limit("maps"));
+    }
+    let map_version = r.u()?;
+    if !matches!(map_version, 3 | 4) {
+        return Err(Error::Unsupported {
+            field: "EcoMap",
+            value: map_version,
+        });
+    }
+    let mut total = 0usize;
+    for _ in 0..count {
+        let id = r.u()?;
+        let cells = r.u()? as usize;
+        if cells > limits.max_cells_per_map {
+            return Err(Error::Limit("map cells"));
+        }
+        total = total
+            .checked_add(cells)
+            .ok_or(Error::Limit("total cells"))?;
+        if total > limits.max_total_cells {
+            return Err(Error::Limit("total cells"));
+        }
+        let side = (cells as f64).sqrt() as usize;
+        if side == 0 || side.checked_mul(side) != Some(cells) {
+            return Err(Error::Invalid("non-square map"));
+        }
+        let start = r.offset();
+        let mut remaining = cells.checked_mul(4).ok_or(Error::Limit("map bytes"))?;
+        let mut sum = 0i64;
+        while remaining != 0 {
+            let n = remaining.min(r.block_size());
+            sum = r
+                .take(n)?
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .try_fold(sum, |s, v| s.checked_add(i64::from(i32::from_be_bytes(*v))))
+                .ok_or(Error::Invalid("map sum overflow"))?;
+            remaining -= n;
+        }
+        let end = r.offset();
+        let stored = if map_version == 4 {
+            i64::from_be_bytes(r.take(8)?.try_into().unwrap())
+        } else {
+            r.u()? as i32 as i64
+        };
+        if sum != stored {
+            return Err(Error::Checksum { id });
+        }
+        visit(id, side, start, end);
+    }
+    Ok(Header {
+        version,
+        game_id,
+        scripts_version,
+        environment,
+        ticks,
+        next_uid,
+        addon_count,
+        skill_count,
+        map_version,
+    })
+}
+
 struct Reader<'a> {
     bytes: &'a [u8],
     pos: usize,
 }
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
+impl LayoutReader for Reader<'_> {
+    fn block_size(&self) -> usize {
+        // Keep the original truncation offsets and whole-map slice reads.
+        usize::MAX
+    }
+    fn offset(&self) -> usize {
+        self.pos
+    }
+    fn take(&mut self, n: usize) -> Result<&[u8], Error> {
         let end = self.pos.checked_add(n).ok_or(Error::Limit("offset"))?;
         let value = self
             .bytes
@@ -290,9 +336,6 @@ impl<'a> Reader<'a> {
             .ok_or(Error::Truncated(self.pos))?;
         self.pos = end;
         Ok(value)
-    }
-    fn u(&mut self) -> Result<u32, Error> {
-        Ok(u32::from_be_bytes(self.take(4)?.try_into().unwrap()))
     }
 }
 pub use stream::DecodedWindow;

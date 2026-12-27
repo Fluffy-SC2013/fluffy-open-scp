@@ -11,7 +11,7 @@ struct SaveView {
     bool reject(load42::Metric why){result=why;return false;}
     static constexpr unsigned maxBytes=8u<<20;
     // Same decoded limit as sdk-map-bridge/src/snapshot.rs. Only a
-    // rejection hint: small or wrapped ISIZE never bypasses Save::parse.
+    // rejection hint: small or wrapped ISIZE never bypasses Save::validate_gzip.
     static constexpr unsigned maxDecoded=32u<<20;
     struct Snapshot {Byte* bytes;unsigned size,users;};
     static inline Snapshot slots[2]={};
@@ -57,8 +57,8 @@ struct SaveView {
     }
     bool acquire(const Byte* source,unsigned size,bool large=false){
         // An EA snapshot contains one gzip member. Decline oversized
-        // sources before evicting a borrowed city's neighbour or growing
-        // a 32 MiB decode buffer just to fall back to the native stream.
+        // sources before evicting a borrowed city's neighbour or inflating
+        // the source just to fall back to the native stream.
         unsigned decoded=0;
         if(!source || size<18 || size>maxBytes ||
            !transfer(source+size-4,reinterpret_cast<Byte*>(&decoded),4,false))return reject(load42::SnapshotIo);
@@ -134,8 +134,8 @@ struct SaveView {
         auto view=static_cast<const Byte*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,size));
         CloseHandle(mapping);
         if(!view)return false;
-        // Extra headroom AND contiguous VA are required while validating a large
-        // member (e.g. 48.5 MiB decoded EGB -> ~64 MiB Vec). Only compressed bytes survive.
+        // Extra headroom AND contiguous VA are required for the native loader.
+        // SDK validation retains only the compressed member.
         SIZE_T largestFree=0;
         if(allowLarge){
             unsigned decoded=0;

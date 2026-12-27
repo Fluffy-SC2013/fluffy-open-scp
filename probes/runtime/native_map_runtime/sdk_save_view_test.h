@@ -1,5 +1,15 @@
 #pragma once
+#include <psapi.h>
+#pragma comment(lib,"psapi.lib")
 namespace saveViewTest {
+// Only in the independent x86 harness, in a fresh process. The first cold
+// open owns a compressed copy, plus a fixed amount of validation scratch.
+// Compare peak commit rather than the final working set after buffers drop.
+static SIZE_T peakCommit(){
+    PROCESS_MEMORY_COUNTERS m={};
+    assert(GetProcessMemoryInfo(GetCurrentProcess(),&m,sizeof(m)));
+    return m.PeakPagefileUsage;
+}
 static unsigned nativeReads;
 struct Reader {
     static HANDLE handle(Byte* f){return reinterpret_cast<HANDLE>(word(f+4));}
@@ -40,9 +50,23 @@ static void mixed(const wchar_t* nativeFile,const wchar_t* cachedFile,bool large
             bool cache=large || path==cachedFile;
             sim16::put(f+4,UINT_MAX);sim16::put(f+0x214,1u);
             assert(!wcscpy_s(reinterpret_cast<wchar_t*>(f+8),260,path));
+            const bool cold=large && !cycle && path==nativeFile;
+            auto baseline=cold?peakCommit():0;
             assert(files::begin(f,nullptr,1,0,1,0));
             auto s=files::find(f);
+            if(cache && (!s || !s->archive.data)){
+                sdk_va::Headroom h{};
+                sdk_va::queryHeadroom(&h);
+                fprintf(stderr,"snapshot unavailable result=%d free_va=%u ram=%u max_block=%u MiB\n",
+                    s?int(s->archive.result):-1,h.availVirtualMiB,h.availPhysMiB,unsigned(h.largestFree>>20));
+            }
             assert(s && bool(s->archive.data)==cache && files::SaveView::readers==int(cache));
+            if(cold){
+                const auto growth=peakCommit()-baseline;
+                printf("cold snapshot compressed=%u decoded=%u peak_commit_delta=%u bytes\n",
+                    s->archive.length,s->archive.decodedSize,unsigned(growth));
+                assert(growth<=s->archive.length+(4u<<20));
+            }
             assert(Reader::tell(f,nullptr,0)==0);
             unsigned length=GetFileSize(Reader::handle(f),nullptr),before=nativeReads;
             Bytes expected(length),got(length);

@@ -28,6 +28,10 @@ fn supported_versions_preserve_identity_cells_and_unknown_tail() {
     for v in [17, 18, 20] {
         for m in [3, 4] {
             let raw = fixture(v, m);
+            assert_eq!(
+                Save::validate_gzip(&gzip(&raw), Limits::default()).unwrap(),
+                raw.len()
+            );
             for input in [raw.clone(), gzip(&raw)] {
                 let save = Save::parse(&input, Limits::default()).unwrap();
                 assert_eq!(save.original_bytes(), input);
@@ -341,4 +345,93 @@ fn zlib_words_cross_windows_and_reject_truncation_and_overflow() {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn validation_crosses_blocks_in_skills_maps_and_tail() {
+    let mut words = vec![20u32, 12, 34, 0, 44, 16384];
+    words.resize(words.len() + 32768, 0);
+    words.extend([1, 2, 2, 4]);
+    for side in [129, 1024] {
+        words.extend([43, side * side]);
+        words.extend(std::iter::repeat_n(u32::MAX, (side * side) as usize));
+        words.extend([u32::MAX, 0u32.wrapping_sub(side * side)]);
+    }
+    let mut raw: Vec<_> = words.into_iter().flat_map(u32::to_be_bytes).collect();
+    let tail = raw.len();
+    raw.resize(tail + 131072, 7);
+    let packed = gzip(&raw);
+    let exact = Limits {
+        max_input_bytes: packed.len(),
+        max_decoded_bytes: raw.len(),
+        ..Limits::default()
+    };
+    assert_eq!(Save::validate_gzip(&packed, exact).unwrap(), raw.len());
+    assert_eq!(
+        Save::parse(&packed, exact)
+            .unwrap()
+            .inspect()
+            .unwrap()
+            .opaque_tail,
+        &raw[tail..]
+    );
+    for limits in [
+        Limits {
+            max_input_bytes: packed.len() - 1,
+            ..exact
+        },
+        Limits {
+            max_decoded_bytes: raw.len() - 1,
+            ..exact
+        },
+        Limits {
+            max_decoded_bytes: tail - 1,
+            ..exact
+        },
+        Limits {
+            max_total_cells: 1024 * 1024,
+            ..exact
+        },
+        Limits {
+            max_maps: 1,
+            ..exact
+        },
+        Limits {
+            max_cells_per_map: 16384,
+            ..exact
+        },
+    ] {
+        assert!(Save::validate_gzip(&packed, limits).is_err());
+        assert!(Save::parse(&packed, limits).is_err());
+    }
+    raw[tail - 1] ^= 1;
+    assert!(matches!(
+        Save::validate_gzip(&gzip(&raw), Limits::default()),
+        Err(Error::Checksum { id: 43 })
+    ));
+}
+
+#[test]
+fn validation_consumes_crc_size_and_rejects_extra_members() {
+    let raw = fixture(20, 4);
+    let packed = gzip(&raw);
+    let limits = Limits {
+        max_decoded_bytes: raw.len(),
+        ..Limits::default()
+    };
+    for i in 0..packed.len() {
+        assert!(Save::validate_gzip(&packed[..i], limits).is_err());
+    }
+    for i in packed.len() - 8..packed.len() {
+        let mut bad = packed.clone();
+        bad[i] ^= 1;
+        assert!(Save::validate_gzip(&bad, limits).is_err());
+    }
+    for extra in [vec![0], packed.clone()] {
+        assert!(Save::validate_gzip(&[packed.clone(), extra].concat(), limits).is_err());
+    }
+    assert!(Save::validate_gzip(&raw, limits).is_err());
+    let mut bad = raw;
+    bad[..4].copy_from_slice(&19u32.to_be_bytes());
+    assert!(Save::validate_gzip(&gzip(&bad), limits).is_err());
 }

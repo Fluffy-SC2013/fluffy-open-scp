@@ -121,8 +121,8 @@ inline thread_local StreamingBudget streaming;
 inline bool canDecodeLargeSnapshot(unsigned availVirtualMiB, unsigned availPhysMiB,
                                    SIZE_T largestFreeBytes) noexcept {
     if (availVirtualMiB < 512u || availPhysMiB < 1024u) return false;
-    // A 32..64 MiB decoded EGB requires a contiguous ~64 MiB Vec plus compressed
-    // buffers and allocator headroom. Reject early when VA is heavily fragmented.
+    // Keep the same reserve for the native loader even though validation now
+    // streams the decoded bytes. Reject early when VA is heavily fragmented.
     return largestFreeBytes >= (SIZE_T(128u) << 20);
 }
 } // namespace sdk_va

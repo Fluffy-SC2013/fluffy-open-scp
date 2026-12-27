@@ -8,7 +8,7 @@ unsafe extern "C" fn sdk_snapshot_supported(bytes: *const u8, length: u32) -> bo
 }
 
 // Only the EA owner with extra address-space headroom selects this path.
-// Save::parse checks actual decoded length, structure, trailing data and CRC.
+// Save::validate_gzip checks actual decoded length, structure, trailing data and CRC.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_snapshot_large(bytes: *const u8, length: u32) -> bool {
     unsafe { validate(bytes, length, 64 << 20) }
@@ -21,7 +21,7 @@ unsafe fn validate(bytes: *const u8, length: u32, limit: usize) -> bool {
     std::panic::catch_unwind(|| {
         let src = unsafe { std::slice::from_raw_parts(bytes, length as usize) };
         src.starts_with(&[31, 139, 8, 0])
-            && Save::parse(
+            && Save::validate_gzip(
                 src,
                 Limits {
                     max_input_bytes: 8 << 20,
