@@ -1,6 +1,7 @@
 // Linear Rec.709 FP16 on plane zero, opaque DXGI R10G10B10A2 on plane one.
 // One unit is diffuse white. Never reinterpret the SDR BGRA back buffer.
-// Pitch is in 32-bit words and includes row padding in both planes.
+// FP16 input pitch is a multiple of 128 words. The RGB10A2 result
+// uses half that pitch, still aligned to 256 bytes per row.
 struct Display {
     width: u32, height: u32, pitch: u32, white: f32, limit: f32,
 }
@@ -31,6 +32,6 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     let row = id.y * display.pitch;
     let i = row + id.x*2u;
     let c = encode(vec3f(unpack2x16float(surface[i]),unpack2x16float(surface[i+1u]).x));
-    surface[display.height * display.pitch + row + id.x] =
+    surface[display.height * display.pitch + row/2u + id.x] =
         c.x | (c.y << 10u) | (c.z << 20u) | 0xc0000000u;
 }

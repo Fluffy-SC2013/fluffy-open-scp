@@ -85,6 +85,25 @@ impl Output {
             _ => Err(1),
         }
     }
+
+    fn required_bytes(self, width: u32, height: u32, pitch: u32) -> Option<u64> {
+        // Pitch is counted in words. Keep the second D3D12 footprint
+        // 512-byte aligned even when SDR has an odd number of 256-byte rows.
+        let out_pitch = match self {
+            Self::Sdr => pitch,
+            #[cfg(feature = "skyline-hdr10")]
+            Self::Hdr10 { .. } if pitch.is_multiple_of(128) => pitch / 2,
+            #[cfg(feature = "skyline-hdr10")]
+            Self::Hdr10 { .. } => return None,
+        };
+        if width == 0 || height == 0 || width > out_pitch {
+            return None;
+        }
+        let rows = u64::from(height);
+        let input = (u64::from(pitch) * rows).checked_next_multiple_of(128)?;
+        let words = input.checked_add(u64::from(out_pitch) * rows)?;
+        words.checked_mul(4).filter(|&size| size <= u32::MAX as u64)
+    }
 }
 
 struct Frame {
@@ -92,14 +111,6 @@ struct Frame {
     height: u32,
     pitch: u32,
     output: Output,
-}
-
-pub(crate) fn required_bytes(width: u32, height: u32, pitch: u32) -> Option<u64> {
-    if width == 0 || height == 0 || width > pitch {
-        return None;
-    }
-    let size = u64::from(pitch).checked_mul(u64::from(height))?.checked_mul(8)?;
-    (size <= u32::MAX as u64).then_some(size)
 }
 
 impl Resolve {
@@ -119,7 +130,7 @@ impl Resolve {
             output,
         } = frame;
         let (shader, push_bytes) = output.shader(width, pitch)?;
-        let size = required_bytes(width, height, pitch).ok_or(1)?;
+        let size = output.required_bytes(width, height, pitch).ok_or(1)?;
         if size > bytes {
             return Err(1);
         }
@@ -575,6 +586,9 @@ mod tests {
 
     #[test]
     fn required_bytes_validates_dimensions_and_bounds() {
+        let required_bytes = |w, h, p| Output::Sdr.required_bytes(w, h, p);
+        assert_eq!(required_bytes(1282, 721, 1344), Some(1344 * 721 * 8 + 256));
+        assert_eq!(required_bytes(1, u32::MAX, u32::MAX), None);
         assert_eq!(required_bytes(0, 1080, 1920), None);
         assert_eq!(required_bytes(1920, 0, 1920), None);
         assert_eq!(required_bytes(1921, 1080, 1920), None);
@@ -589,6 +603,16 @@ mod tests {
     fn hdr10_requires_fp16_pitch_and_finite_display_levels() {
         let hdr = |white, peak| Output::Hdr10 { white, peak };
         let screen = hdr(203., 1000.);
+        assert_eq!(
+            screen.required_bytes(3840, 2160, 7680),
+            Some(3840 * 2160 * 12)
+        );
+        assert_eq!(
+            screen.required_bytes(1351, 759, 2816),
+            Some(1408 * 759 * 12)
+        );
+        assert_eq!(screen.required_bytes(1351, 759, 2702), None);
+        assert_eq!(screen.required_bytes(1351, 759, 2688), None);
         assert!(screen.shader(1351, 2701).is_err());
         assert_eq!(screen.shader(1351, 2702).unwrap().1, 20);
         assert_eq!(Output::Sdr.shader(1351, 1351).unwrap().1, 16);

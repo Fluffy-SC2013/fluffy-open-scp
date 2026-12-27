@@ -50,6 +50,8 @@ struct Resolve {
     ComPtr<ID3D12Fence> sync;
     Slot slots[3];
     UINT width=0,height=0,stride=0,index=0;
+    UINT outputStride=0;
+    UINT64 outputOffset=0;
     UINT64 sequence=0;
     LUID adapter{};
     HMODULE loader=nullptr;
@@ -128,13 +130,14 @@ struct Resolve {
     int init(ID3D12Device* device,UINT w,UINT h){
 #endif
         if(!w || !h || w>8192 || h>8192)return -1;
-        width=w; height=h; stride=(w*4+255u)&~255u;
+        width=w; height=h; stride=outputStride=(w*4+255u)&~255u;
 #ifdef OPENSCP_SKYLINE_HDR10
-        // Use the same row pitch for two 32-bit words in and one out.
-        // Keep the second plane 512-byte aligned even at odd heights.
-        if(hdr)stride=(w*8+511u)&~511u;
+        // FP16 input is two words per pixel. RGB10A2 and SDR outputs
+        // both need only one word and the same 256-byte row alignment.
+        if(hdr)stride*=2;
 #endif
-        const UINT64 sharedBytes=UINT64(stride)*h*2;
+        outputOffset=(UINT64(stride)*h+511u)&~511ull;
+        const UINT64 sharedBytes=outputOffset+UINT64(outputStride)*h;
         sdkTrimLoadCaches();
         const bool disabled=sdk_va::envFlag("OPENSCP_DISABLE_VULKAN");
         if(vaHeadroomOverride==0 || disabled)return -17;
@@ -154,7 +157,7 @@ struct Resolve {
         // plane zero; Vulkan writes a distinct result into plane one.
         D3D12_RESOURCE_DESC rd{};
         rd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
-        rd.Width=UINT64(stride)*h*2;
+        rd.Width=sharedBytes;
         rd.Height=rd.DepthOrArraySize=rd.MipLevels=1;
         rd.SampleDesc.Count=1;
         rd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
@@ -191,8 +194,8 @@ struct Resolve {
         texture.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         plane.pResource=buffer.Get();
         plane.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-        plane.PlacedFootprint.Offset=output?UINT64(stride)*height:0;
-        plane.PlacedFootprint.Footprint={fmt,width,height,1,stride};
+        plane.PlacedFootprint.Offset=output?outputOffset:0;
+        plane.PlacedFootprint.Footprint={fmt,width,height,1,output?outputStride:stride};
         // The translation layer lends/accepts COMMON. Buffers promote and
         // decay automatically at each ExecuteCommandLists boundary.
         D3D12_RESOURCE_BARRIER transition{};

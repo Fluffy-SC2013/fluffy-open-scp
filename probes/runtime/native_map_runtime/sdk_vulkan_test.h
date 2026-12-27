@@ -15,6 +15,8 @@ static void checkHdr10(IDirect3DDevice9* dev,UINT w,UINT h){
     assert(hdr.initHdr10(device.Get(),w,h,203,203)<0);
     assert(hdr.initHdr10(device.Get(),w,h,203,10001)<0);
     assert(!hdr.heap && hdr.initHdr10(device.Get(),w,h,203,1000)==0);
+    assert(hdr.stride==2*hdr.outputStride && !(hdr.outputOffset%512));
+    assert(hdr.buffer->GetDesc().Width==UINT64(hdr.outputStride)*h*3);
     ComPtr<IDirect3DSurface9> src,dst,upload,read;
     constexpr auto fp=D3DFMT_A16B16G16R16F;
     constexpr auto ten=D3DFMT_A2B10G10R10;
@@ -129,7 +131,8 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         puts("PASS x86 VA admission guards for 9On12 and Vulkan resolve");
     }
     constexpr DWORD dark=0x00516273;
-    for(UINT w:{1920u,1351u,3840u}){
+    // 1282x721 needs 256 bytes of padding before the output plane.
+    for(UINT w:{1920u,1351u,1282u,3840u}){
         pp.BackBufferWidth=w;
         pp.BackBufferHeight=w*9/16;
         assert(SUCCEEDED(dev->Reset(&pp)));
@@ -277,6 +280,9 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         authored=false;
         puts("PASS authored Vulkan bounded wait, withheld signal, native frame, deferred cleanup and recovery");
 #endif
+        assert(city_vk::active && !(city_vk::active->outputOffset%512));
+        const UINT64 inputBytes=UINT64(city_vk::active->stride)*pp.BackBufferHeight;
+        assert(city_vk::active->outputOffset==inputBytes+(w==1282?256:0));
         checkSplitPixels(dev,back.Get(),copy.Get(),w,pp.BackBufferHeight);
         if(GetEnvironmentVariableW(L"OPENSCP_TEST_RESOLVE_COST",nullptr,0)){
             ComPtr<IDirect3D9> api;
