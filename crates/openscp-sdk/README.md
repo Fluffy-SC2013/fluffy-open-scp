@@ -698,6 +698,9 @@ cargo run --locked -p openscp-sdk --features native-render --example city_presen
 道路使用存档路径与资源包中的带状网格参数及纹理，参与深度测试，不写建筑拾取 ID。
 日志单列覆盖曲线数、纹理数和三角形数，`missing_ribbons` 按路径类型列出没有可绘制带状网格的曲线数。
 `curves_with_sweeps` 包含同时具有路面的路径，沿线模型按同一路径、同一类型的连续曲线摆放。
+`road_geometry` 在路面带数量上加上只有沿线模型的曲线数（`model_only`）。沿线模型按实际生成的网格纵向范围计数，
+已裁掉的组件不参与。同一曲线只计一次，局部覆盖不代表全段路面完整。`no_geometry` 按路径类型列出两者都没有的曲线。
+支持的行道树按原有间距、尺寸和偏移实例化，精细模式使用与地块树木相同的树冠光照与透明度过滤。
 `road_model_copies` 是实际生成的模型副本总数，`missing_models` 记录找不到模型或漫反射贴图的组件。
 独立路口的材质仍未接入。使用 `city_gpu --roads --detail DETAIL.png vulkan CITY.egb MAP.package SimCityData NEW.png --verify-deltas`
 可额外保存裁剪验证使用的俯视近景（未应用 FXAA）。两个输出文件都必须是新文件。

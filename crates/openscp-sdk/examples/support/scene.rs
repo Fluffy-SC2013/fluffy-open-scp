@@ -331,6 +331,22 @@ pub fn load_scene(
             "missing_ribbons=[{missing}] unsupported_components={:?}",
             assets.unsupported_components
         );
+        let models = layer.model_only.values().sum::<usize>();
+        let remaining = layer
+            .missing
+            .iter()
+            .filter_map(|(id, n)| {
+                let count = n - layer.model_only.get(id).copied().unwrap_or(0);
+                (count != 0).then_some((*id, count))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        eprintln!(
+            "road_geometry={}/{} model_only={} roadside_trees={} no_geometry={remaining:08X?}",
+            layer.covered + models,
+            city.curves.len(),
+            models,
+            layer.roadside_trees(),
+        );
         let colors = openscp_sdk::native_render::EmbeddedColors::read(&view, &packs, 128 << 20);
         let mut ids = colors.models().map(|id| id.instance).collect::<Vec<_>>();
         ids.sort();

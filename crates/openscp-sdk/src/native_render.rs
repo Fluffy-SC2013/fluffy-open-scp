@@ -101,7 +101,7 @@ pub struct CityPass {
     decals: Option<roads::GpuRoads>,
     props: Option<roads::GpuRoads>,
     lots: Option<roads::GpuRoads>,
-    roads: Option<roads::GpuRoads>,
+    roads: Vec<roads::GpuRoads>,
     actors: Option<actors::Actors>,
     view: std::sync::Mutex<visibility::View>,
 }
@@ -208,7 +208,7 @@ impl CityPass {
             decals: None,
             props: None,
             lots: None,
-            roads: None,
+            roads: Vec::new(),
             actors: None,
             revision: Default::default(),
             pick: Default::default(),

@@ -62,6 +62,8 @@ impl ArcTable {
 }
 #[derive(Default)]
 pub(super) struct Batch {
+    /// Local canopy mesh reused at every authored roadside placement.
+    pub(super) trees: Vec<[f32; 16]>,
     pub material: Option<super::lot_material::Material>,
     pub vertices: Vec<[f32; 5]>,
     pub indices: Vec<u32>,
@@ -123,6 +125,7 @@ enum Atlas {
     Skirt(u32),
     Model(u32),
     Part(u32),
+    Tree(u32),
 }
 
 fn ribbon_atlas(r: &RoadRibbon) -> Atlas {
@@ -148,6 +151,8 @@ pub struct RoadLayer {
     pub covered: usize,
     /// Path entry ID to number of curves with no drawable ribbon.
     pub missing: BTreeMap<u32, usize>,
+    /// Subset of missing ribbons with actual model geometry on the curve.
+    pub model_only: BTreeMap<u32, usize>,
     /// Curves referencing additional sweep models.
     pub with_sweeps: usize,
 }
@@ -158,7 +163,10 @@ impl RoadLayer {
         packs: &[crate::package::Package],
         ids: &std::collections::BTreeSet<u32>,
     ) {
-        use crate::properties::{PropertyFile, Value, map_assets::road_appearance};
+        use crate::properties::{
+            PARENT_HASH, PropertyFile, Value,
+            map_assets::{composed_road_appearance, road_appearance},
+        };
         let sources: Vec<_> = packs.iter().collect();
         for p in packs {
             for e in p.entries().iter().filter(|e| {
@@ -176,7 +184,22 @@ impl RoadLayer {
                 let Some(Value::Key(k)) = f.get(0x09532375).and_then(|v| v.scalar()) else {
                     continue;
                 };
-                let Some(mut a) = road_appearance(p, k.group, k.instance, &sources) else {
+                // A self-contained, authored extrusion can use the Packager's
+                // tree component descriptors. Preserve the inheritance resolver
+                // for appearances that need a parent or an external dictionary.
+                let local = p
+                    .entry(crate::ResourceId {
+                        type_id: 0xb1b104,
+                        group: k.group,
+                        instance: k.instance,
+                    })
+                    .and_then(|entry| p.read(entry).ok())
+                    .and_then(|data| PropertyFile::parse(&data).ok())
+                    .filter(|file| file.get(PARENT_HASH).is_none());
+                let Some(mut a) = local
+                    .map(|file| composed_road_appearance(p, k.instance, file, &sources))
+                    .or_else(|| road_appearance(p, k.group, k.instance, &sources))
+                else {
                     continue;
                 };
                 if let Some(v) = a.ribbons.remove(&k.instance) {
@@ -213,7 +236,13 @@ impl RoadLayer {
         self.batches.len()
     }
     pub fn triangles(&self) -> usize {
-        self.batches.values().map(|b| b.indices.len() / 3).sum()
+        self.batches
+            .values()
+            .map(|b| b.indices.len() / 3 * b.trees.len().max(1))
+            .sum()
+    }
+    pub fn roadside_trees(&self) -> usize {
+        self.batches.values().map(|b| b.trees.len()).sum()
     }
     /// Build once per city from map_assets::road_assets. Budget is in triangles.
     pub fn build(
@@ -287,7 +316,13 @@ impl RoadLayer {
         }
         let mut remaining = 128usize << 20;
         for (key, batch) in &mut out.batches {
-            if !batch.vertices.iter().flatten().all(|x| x.is_finite()) {
+            if !batch
+                .vertices
+                .iter()
+                .flatten()
+                .chain(batch.trees.iter().flatten())
+                .all(|x| x.is_finite())
+            {
                 return Err("invalid road vertex");
             }
             let encoded = match key {
@@ -295,7 +330,7 @@ impl RoadLayer {
                     assets.textures.get(id).ok_or("missing road texture")?
                 }
                 Atlas::Part(id) => &layout.models[id].diffuse_png_base64,
-                Atlas::Model(id) => &assets.models[id].diffuse_png_base64,
+                Atlas::Model(id) | Atlas::Tree(id) => &assets.models[id].diffuse_png_base64,
             };
             let data = base64::engine::general_purpose::STANDARD
                 .decode(encoded)
@@ -341,7 +376,7 @@ impl CityPass {
         queue: &Queue,
         layer: &RoadLayer,
     ) -> Result<(), &'static str> {
-        self.roads = Some(
+        let mut passes = vec![
             self.upload_surfaces(
                 false,
                 None,
@@ -352,9 +387,28 @@ impl CityPass {
                 layer
                     .batches
                     .iter()
+                    .filter(|(a, _)| !matches!(a, Atlas::Tree(_)))
                     .map(|(a, b)| (!matches!(a, Atlas::Ribbon(_) | Atlas::Skirt(_)), b, None)),
             )?,
-        );
+        ];
+        if layer.roadside_trees() > 0 {
+            passes.push(
+                self.upload_surfaces(
+                    false,
+                    None,
+                    None,
+                    true,
+                    device,
+                    queue,
+                    layer
+                        .batches
+                        .values()
+                        .filter(|b| !b.trees.is_empty())
+                        .map(|b| (true, b, Some(b.trees.as_slice()))),
+                )?,
+            );
+        }
+        self.roads = passes;
         self.revision
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
@@ -534,7 +588,8 @@ impl CityPass {
             ..Default::default()
         });
         for (index, (model, b, matrices)) in batches.enumerate() {
-            let tree = photo_props && lot.is_some_and(|layer| layer.props[index].2);
+            let tree = photo_props
+                && (!b.trees.is_empty() || lot.is_some_and(|layer| layer.props[index].2));
             let sampler = if ground {
                 &margin
             } else if !model || tree {

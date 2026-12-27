@@ -33,6 +33,7 @@ fn compare(a: &RoadLayer, b: &RoadLayer) {
         )
     );
     assert_eq!(a.missing, b.missing);
+    assert_eq!(a.model_only, b.model_only);
     assert_eq!(a.missing_models, b.missing_models);
     assert_eq!(
         bytemuck::cast_slice::<_, u8>(&a.portals),
@@ -46,6 +47,7 @@ fn compare(a: &RoadLayer, b: &RoadLayer) {
             bytemuck::cast_slice::<_, u8>(&y.vertices)
         );
         assert_eq!(x.indices, y.indices);
+        assert_eq!(x.trees, y.trees);
         assert_eq!(x.size, y.size);
         assert_eq!(x.pixels, y.pixels);
     }
@@ -76,6 +78,7 @@ fn snapshot_replays_all_atlases_and_rebuilds_on_corruption() {
             ..Default::default()
         };
         layer.missing.insert(8, 3);
+        layer.model_only.insert(8, 2);
         layer.missing_models.insert(9, 4);
         let tri = [
             [-3., -3., 0., 0., 0.],
@@ -88,10 +91,17 @@ fn snapshot_replays_all_atlases_and_rebuilds_on_corruption() {
             Atlas::Skirt(7),
             Atlas::Part(7),
             Atlas::Model(7),
+            Atlas::Tree(7),
         ] {
+            let trees = if matches!(atlas, Atlas::Tree(_)) {
+                vec![[1.; 16], [2.; 16]]
+            } else {
+                vec![]
+            };
             layer.batches.insert(
                 atlas,
                 Batch {
+                    trees,
                     vertices: tri.to_vec(),
                     indices: vec![0, 1, 2],
                     pixels: vec![1, 2, 3, 255],
@@ -102,15 +112,16 @@ fn snapshot_replays_all_atlases_and_rebuilds_on_corruption() {
         }
         Ok(layer)
     };
-    let (cold, status) = cache.resolve(key, 4, build).unwrap();
+    let (cold, status) = cache.resolve(key, 6, build).unwrap();
+    assert_eq!((cold.triangles(), cold.roadside_trees()), (6, 2));
     assert_eq!(status, CacheOutcome::Rebuilt);
     let (hot, status) = cache
-        .resolve(key, 4, || panic!("unexpected rebuild"))
+        .resolve(key, 6, || panic!("unexpected rebuild"))
         .unwrap();
     assert_eq!(status, CacheOutcome::Hit);
     compare(&cold, &hot);
     assert_eq!(
-        cache.resolve(key, 3, || Err("road budget")).err(),
+        cache.resolve(key, 5, || Err("road budget")).err(),
         Some("road budget")
     );
     let path = root.join(format!("{}.road", "07".repeat(32)));
@@ -120,19 +131,19 @@ fn snapshot_replays_all_atlases_and_rebuilds_on_corruption() {
         bytes[index] ^= 1;
         fs::write(&path, bytes).unwrap();
         assert_eq!(
-            cache.resolve(key, 4, build).unwrap().1,
+            cache.resolve(key, 6, build).unwrap().1,
             CacheOutcome::Rebuilt
         );
         assert_eq!(fs::read(&path).unwrap(), original);
     }
     fs::write(&path, &original[..41]).unwrap();
     assert_eq!(
-        cache.resolve(key, 4, build).unwrap().1,
+        cache.resolve(key, 6, build).unwrap().1,
         CacheOutcome::Rebuilt
     );
     let blocked = RoadCache::new(&path);
     assert_eq!(
-        blocked.resolve(key, 4, build).unwrap().1,
+        blocked.resolve(key, 6, build).unwrap().1,
         CacheOutcome::Uncached
     );
     fs::remove_file(path).unwrap();

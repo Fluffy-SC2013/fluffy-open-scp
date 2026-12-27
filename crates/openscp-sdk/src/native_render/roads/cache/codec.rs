@@ -47,7 +47,7 @@ pub(super) fn write(file: File, key: &[u8; 32], layer: &RoadLayer) -> io::Result
     ] {
         w.number(value)?;
     }
-    for map in [&layer.missing, &layer.missing_models] {
+    for map in [&layer.missing, &layer.missing_models, &layer.model_only] {
         w.records(map.len())?;
         for (&id, &count) in map {
             w.number(id as usize)?;
@@ -65,11 +65,15 @@ pub(super) fn write(file: File, key: &[u8; 32], layer: &RoadLayer) -> io::Result
             Atlas::Skirt(id) => (1, id),
             Atlas::Model(id) => (2, id),
             Atlas::Part(id) => (3, id),
+            Atlas::Tree(id) => (4, id),
         };
         w.number(kind)?;
         w.number(id as usize)?;
         w.array(&b.vertices)?;
         w.array(&b.indices)?;
+        if matches!(atlas, Atlas::Tree(_)) {
+            w.array(&b.trees)?;
+        }
         w.number(b.size[0] as usize)?;
         w.number(b.size[1] as usize)?;
         w.array(&b.pixels)?;
@@ -140,11 +144,20 @@ pub(super) fn read(path: &Path, key: &[u8; 32], mut budget: usize) -> Option<Roa
         with_sweeps: r.number()?,
         ..Default::default()
     };
-    for map in [&mut layer.missing, &mut layer.missing_models] {
+    for map in [
+        &mut layer.missing,
+        &mut layer.missing_models,
+        &mut layer.model_only,
+    ] {
         for _ in 0..r.records()? {
             if map.insert(r.number()? as u32, r.number()?).is_some() {
                 return None;
             }
+        }
+    }
+    for (id, count) in &layer.model_only {
+        if *count == 0 || count > layer.missing.get(id)? {
+            return None;
         }
     }
     layer.portals = r.array(MAX_BYTES / 60)?;
@@ -166,6 +179,7 @@ pub(super) fn read(path: &Path, key: &[u8; 32], mut budget: usize) -> Option<Roa
             1 => Atlas::Skirt(id),
             2 => Atlas::Model(id),
             3 => Atlas::Part(id),
+            4 => Atlas::Tree(id),
             _ => return None,
         };
         let vertices: Vec<[f32; 5]> = r.array(MAX_BYTES / 20)?;
@@ -176,7 +190,17 @@ pub(super) fn read(path: &Path, key: &[u8; 32], mut budget: usize) -> Option<Roa
         {
             return None;
         }
-        budget = budget.checked_sub(indices.len() / 3)?;
+        let triangles = indices.len() / 3;
+        let trees = if matches!(atlas, Atlas::Tree(_)) {
+            let transforms: Vec<[f32; 16]> = r.array(budget.checked_div(triangles)?)?;
+            if transforms.is_empty() || !transforms.iter().flatten().all(|v| v.is_finite()) {
+                return None;
+            }
+            transforms
+        } else {
+            Vec::new()
+        };
+        budget = budget.checked_sub(triangles.checked_mul(trees.len().max(1))?)?;
         let (w, h) = (r.number()?, r.number()?);
         let size = w.checked_mul(h)?.checked_mul(4)?;
         textures = textures.checked_sub(size)?;
@@ -185,6 +209,7 @@ pub(super) fn read(path: &Path, key: &[u8; 32], mut budget: usize) -> Option<Roa
             return None;
         }
         let batch = Batch {
+            trees,
             vertices,
             indices,
             pixels,

@@ -411,7 +411,7 @@ impl CityPass {
     ) -> Result<Changes, &'static str> {
         let (next, changes) = Resident::prepare(device, scene, Some((&self.resident, queue)))?;
         self.resident = next;
-        self.roads = None;
+        self.roads.clear();
         self.lots = None;
         self.decals = None;
         self.props = None;

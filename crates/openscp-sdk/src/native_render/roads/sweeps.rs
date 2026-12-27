@@ -22,12 +22,91 @@ fn chains(mut left: Vec<&StateCurve>) -> Vec<Vec<&StateCurve>> {
     result
 }
 
-struct Path {
+// Unmatched junctions have no intersection mesh or trim distances. At an
+// actual shared 3D endpoint, keep trunks out of the adjoining carriageway.
+// Project the trunk (including its lateral offset), not the path center.
+struct Arm {
+    node: Point,
+    normal: [f32; 2],
+    length: f32,
+    width: f32,
+}
+impl Arm {
+    fn blocks(&self, xy: [f32; 2], normal: [f32; 2]) -> bool {
+        let [nx, ny] = self.normal;
+        // Same angular limit as junctions::axes. Ignore the host road and
+        // near-parallel continuations.
+        if (normal[0] * ny - normal[1] * nx).abs() < 0.5 {
+            return false;
+        }
+        let [x, y] = [xy[0] - self.node[0], xy[1] - self.node[1]];
+        (0.0..=self.length).contains(&(y * nx - x * ny)) && (x * nx + y * ny).abs() <= self.width
+    }
+}
+
+fn crossings(curves: &[StateCurve], assets: &RoadAssets) -> BTreeMap<[u32; 3], Vec<Arm>> {
+    let mut nodes = BTreeMap::new();
+    for c in curves {
+        if assets
+            .sweeps
+            .get(&c.entry_id)
+            .is_some_and(|s| s.iter().any(canopy))
+        {
+            for i in [0, 3] {
+                nodes
+                    .entry(c.controls[i].map(f32::to_bits))
+                    .or_insert_with(Vec::new);
+            }
+        }
+    }
+    for c in curves {
+        for i in [0, 3] {
+            let node = c.controls[i];
+            let Some(arms) = nodes.get_mut(&node.map(f32::to_bits)) else {
+                continue;
+            };
+            let width = assets
+                .ribbons
+                .get(&c.entry_id)
+                .into_iter()
+                .flatten()
+                .filter(|r| matches!(ribbon_atlas(r), Atlas::Ribbon(_)))
+                .map(|r| r.offset[0].abs() + (r.world_size[0] * r.scale[0]).abs() * 0.5)
+                .fold(0., f32::max);
+            if width <= 0. {
+                continue;
+            }
+            let arc = ArcTable::new(c.controls);
+            let length = arc.lengths[200];
+            if length > 0. {
+                let normal = if i == 0 {
+                    arc.sample(0.).1
+                } else {
+                    arc.sample(length).1.map(|x| -x)
+                };
+                arms.push(Arm {
+                    node,
+                    normal,
+                    length,
+                    width,
+                });
+            }
+        }
+    }
+    nodes.retain(|_, arms| arms.len() >= 3);
+    nodes
+}
+
+struct Path<'a> {
+    crossings: Vec<&'a Arm>,
     parts: Vec<(f32, ArcTable)>,
     length: f32,
     clipped: Vec<(f32, f32)>,
+    // Allocated only on paths without a ribbon. Count a curve once across
+    // overlapping model copies, never just because the asset lists a sweep.
+    touched: Vec<bool>,
 }
-impl Path {
+impl Path<'_> {
     fn new(chain: &[&StateCurve]) -> Self {
         let mut length = 0.;
         let mut parts = Vec::new();
@@ -42,6 +121,22 @@ impl Path {
             parts,
             length,
             clipped: vec![],
+            crossings: vec![],
+            touched: vec![],
+        }
+    }
+    fn mark(&mut self, lo: f32, hi: f32) {
+        if self.touched.is_empty() || hi < 0. || lo >= self.length {
+            return;
+        }
+        let first = self
+            .parts
+            .partition_point(|(start, arc)| start + arc.lengths[200] <= lo);
+        let end = self.parts.partition_point(|(start, _)| *start < hi);
+        if first < end {
+            self.touched[first..end].fill(true);
+        } else if lo == hi && first < self.touched.len() {
+            self.touched[first] = true;
         }
     }
     fn at(&self, d: f32) -> Point {
@@ -158,8 +253,19 @@ impl Ground<'_> {
     }
 }
 
+// Upright, uniformly scaled tree cards share one local mesh. Other transforms
+// retain the general sweep path, including ground distortion and stacking.
+fn canopy(s: &RoadSweep) -> bool {
+    s.instance
+        && super::super::lot_props::TREES.contains(&s.model)
+        && s.rotation == [0.; 3]
+        && s.scale[0] > 0.
+        && !s.stack_to_ground
+        && !s.relative_to_ground
+}
+
 fn append(
-    path: &Path,
+    path: &mut Path,
     s: &RoadSweep,
     m: &MapModel,
     ground: &Ground,
@@ -169,6 +275,7 @@ fn append(
 ) -> Result<usize, &'static str> {
     let count = m.positions.len() / 3;
     if count == 0
+        || count > 4_000_000
         || m.positions.len() != count * 3
         || m.uvs.len() != count * 2
         || m.indices.is_empty()
@@ -201,6 +308,15 @@ fn append(
     let tile = (max_y - min_y).max(0.001);
     let height = (max_z - min_z).max(0.1);
     let rigid = s.instance || !s.distort;
+    let tree = canopy(s);
+    let span = (!path.touched.is_empty()).then(|| {
+        m.indices
+            .iter()
+            .map(|&i| vertices[i as usize][1] + s.offset[1])
+            .fold([f32::INFINITY, f32::NEG_INFINITY], |[lo, hi], y| {
+                [lo.min(y), hi.max(y)]
+            })
+    });
     let mut copies = 0;
     sections(s, path.length, tile, work, |d, len| {
         // Suppress caps and props within the space reserved for a junction.
@@ -223,10 +339,51 @@ fn append(
             1
         };
         let fixed = path.frame(d);
+        if tree {
+            let (p, n, t) = fixed;
+            let xy = std::array::from_fn(|i| p[i] + n[i] * s.offset[0] + t[i] * s.offset[1]);
+            if path.crossings.iter().any(|arm| arm.blocks(xy, n)) {
+                return Ok(());
+            }
+        }
         for stack in 0..stacks {
             *budget = budget
                 .checked_sub(m.indices.len() / 3)
                 .ok_or("road budget")?;
+            if tree {
+                if batch.indices.is_empty() {
+                    batch.vertices.extend(
+                        m.positions
+                            .chunks_exact(3)
+                            .zip(m.uvs.chunks_exact(2))
+                            .map(|(p, uv)| [p[0], p[1], p[2], uv[0], uv[1]]),
+                    );
+                    batch.indices.extend_from_slice(&m.indices);
+                }
+                let (p, n, t) = fixed;
+                let [side, forward, z] = s.offset;
+                let a = scale[0];
+                batch.trees.push([
+                    n[0] * a,
+                    n[1] * a,
+                    0.,
+                    0.,
+                    t[0] * a,
+                    t[1] * a,
+                    0.,
+                    0.,
+                    0.,
+                    0.,
+                    a,
+                    0.,
+                    p[0] + n[0] * side + t[0] * forward,
+                    p[1] + n[1] * side + t[1] * forward,
+                    p[2] + z,
+                    1.,
+                ]);
+                copies += 1;
+                continue;
+            }
             let base = batch.vertices.len() as u32;
             if batch.vertices.len() + count > 4_000_000 {
                 return Err("road vertex budget");
@@ -270,6 +427,16 @@ fn append(
             }
             copies += 1;
         }
+        if let Some(bounds) = span {
+            let [lo, hi] = bounds.map(|v| {
+                if rigid {
+                    d + v
+                } else {
+                    d + (v - min_y) / tile * len
+                }
+            });
+            path.mark(lo, hi);
+        }
         Ok(())
     })?;
     Ok(copies)
@@ -300,12 +467,16 @@ pub(super) fn build(
                 .push(c);
         }
     }
+    let nodes = crossings(curves, assets);
     let mut work = 2_000_000;
     for ((_, id), group) in groups {
         for chain in chains(group) {
             let mut path = Path::new(&chain);
             for &(start, ref arc) in &path.parts {
                 for (i, pos, sign) in [(0, start, 1.), (3, start + arc.lengths[200], -1.)] {
+                    if let Some(arms) = nodes.get(&arc.controls[i].map(f32::to_bits)) {
+                        path.crossings.extend(arms);
+                    }
                     if let Some(ends) = layout.ends.get(&arc.controls[i].map(f32::to_bits))
                         && let Some((_, cut)) = ends.iter().find(|(idx, _)| {
                             curves[*idx].path == chain[0].path
@@ -320,6 +491,9 @@ pub(super) fn build(
             if path.length < 0.01 {
                 continue;
             }
+            if assets.ribbons.get(&id).is_none_or(Vec::is_empty) {
+                path.touched.resize(path.parts.len(), false);
+            }
             for s in &assets.sweeps[&id] {
                 let Some(m) = assets
                     .models
@@ -329,8 +503,13 @@ pub(super) fn build(
                     *out.missing_models.entry(s.model).or_default() += 1;
                     continue;
                 };
-                let batch = out.batches.entry(Atlas::Model(s.model)).or_default();
-                let copies = append(&path, s, m, &ground, batch, budget, &mut work)?;
+                let atlas = if canopy(s) {
+                    Atlas::Tree(s.model)
+                } else {
+                    Atlas::Model(s.model)
+                };
+                let batch = out.batches.entry(atlas).or_default();
+                let copies = append(&mut path, s, m, &ground, batch, budget, &mut work)?;
                 out.model_copies += copies;
                 // Paired 14 m portal caps, distinct from the repeating tunnel liner.
                 // Only clear the approach and first half of the cap, never the whole bore.
@@ -350,6 +529,10 @@ pub(super) fn build(
                         .map(|(x, y)| corner(x, y * s.length));
                     out.portals.extend([[a, b, c], [c, d, a]]);
                 }
+            }
+            let hits = path.touched.iter().filter(|&&placed| placed).count();
+            if hits != 0 {
+                *out.model_only.entry(id).or_default() += hits;
             }
         }
     }
@@ -416,8 +599,80 @@ mod tests {
         );
     }
     #[test]
+    fn tree_clearance_uses_the_crossing_road_width_and_side() {
+        let crossing = Arm {
+            node: [0.; 3],
+            normal: [0., -1.],
+            width: 32.,
+            length: 70.,
+        };
+        assert!(crossing.blocks([8., 24.], [1., 0.]));
+        assert!(!crossing.blocks([-8., 24.], [1., 0.]));
+        assert!(!crossing.blocks([8., 33.], [1., 0.]));
+        assert!(!crossing.blocks([8., 24.], [0., 1.]));
+    }
+    #[test]
+    fn roadside_trees_share_one_mesh_and_count_only_placed_sections() {
+        let mut path = Path::new(&[&line(0., 6.), &line(6., 12.), &line(12., 18.)]);
+        path.touched.resize(3, false);
+        path.clipped.push((6., 9.));
+        let mut s = sweep();
+        s.model = 0x4df43690;
+        s.instance = true;
+        s.interval = 6.;
+        s.start = 2.;
+        s.offset = [3., 0., 1.];
+        s.scale = [0.25, 1., 1.];
+        let m = MapModel {
+            id: s.model,
+            positions: vec![0., 0., 0., 1., 0., 0., 0., 1., 4.],
+            normals: vec![],
+            uvs: vec![0.; 6],
+            indices: vec![0, 1, 2],
+            diffuse_png_base64: String::new(),
+        };
+        let g = Ground {
+            points: &[
+                [-20., -20., 0.],
+                [20., -20., 0.],
+                [-20., 20., 0.],
+                [20., 20., 0.],
+            ],
+            side: 2,
+        };
+        let mut batch = Batch::default();
+        let mut budget = 2;
+        assert_eq!(
+            append(&mut path, &s, &m, &g, &mut batch, &mut budget, &mut 10),
+            Ok(2)
+        );
+        assert_eq!(
+            (
+                budget,
+                batch.vertices.len(),
+                batch.indices.len(),
+                batch.trees.len()
+            ),
+            (0, 3, 3, 2)
+        );
+        assert_eq!(path.touched, [true, false, true]);
+        for (matrix, x) in batch.trees.iter().zip([2., 14.]) {
+            assert!((matrix[12] - x).abs() < 0.001);
+            assert!((matrix[14] - 4.).abs() < 0.00001);
+            assert_eq!((matrix[13], matrix[10]), (-3., 0.25));
+        }
+        // Zero-length and endpoint-only overlap must not spill into the next segment.
+        path.touched.fill(false);
+        path.mark(0., 6.);
+        path.mark(12., 12.);
+        assert_eq!(path.touched, [true, false, true]);
+        s.rotation[0] = 45.;
+        assert!(!canopy(&s));
+    }
+    #[test]
     fn distorted_mesh_uses_ground_and_continuous_uvs_across_segments() {
-        let path = Path::new(&[&line(0., 6.), &line(6., 12.)]);
+        let mut path = Path::new(&[&line(0., 6.), &line(6., 12.)]);
+        path.touched.resize(2, false);
         let mut s = sweep();
         s.relative_to_ground = true;
         let m = MapModel {
@@ -439,15 +694,16 @@ mod tests {
         };
         let mut batch = Batch::default();
         assert_eq!(
-            append(&path, &s, &m, &g, &mut batch, &mut 2, &mut 10),
+            append(&mut path, &s, &m, &g, &mut batch, &mut 2, &mut 10),
             Ok(2)
         );
         assert_eq!(batch.indices, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(path.touched, [true, true]);
         assert_eq!(batch.vertices[2], batch.vertices[3]);
         assert!((batch.vertices[2][2] - 2.8).abs() < 0.001);
         assert_eq!(batch.vertices[5][4], 3.);
         assert_eq!(
-            append(&path, &s, &m, &g, &mut batch, &mut 1, &mut 10),
+            append(&mut path, &s, &m, &g, &mut batch, &mut 1, &mut 10),
             Err("road budget")
         );
     }
