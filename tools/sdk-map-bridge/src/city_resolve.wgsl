@@ -39,16 +39,18 @@ fn resolve(x: u32, y: u32, c: vec3<f32>) -> vec3<f32> {
 
 @compute @workgroup_size(16,16)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let x=id.x;
+    // Left of the divider the game surface is never overwritten. The
+    // corresponding shared memory is not refreshed and must not be sampled.
+    let middle=frame.width/2u;
+    let x=id.x+select(0u,middle,frame.split!=0u);
     let y=id.y;
     if (x>=frame.width || y>=frame.height) { return; }
     let i=y*frame.pitch+x;
     let original=surface[i];
     var pixel=original;
-    let middle=frame.width/2u;
     if (frame.split!=0u && x==middle) {
         pixel=(original & 0xff000000u) | 0x00ffbc42u;
-    } else if ((frame.split==0u || x>middle) && x>0u && y>0u && x+1u<frame.width && y+1u<frame.height) {
+    } else if (x>0u && y>0u && x+1u<frame.width && y+1u<frame.height) {
         let c=unpack4x8unorm(original);
         let color=resolve(x,y,c.bgr);
         pixel=pack4x8unorm(vec4<f32>(color.bgr,c.a));

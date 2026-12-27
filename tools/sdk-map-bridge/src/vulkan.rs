@@ -397,7 +397,13 @@ impl Resolve {
                     0,
                     &constants[..push_bytes as usize],
                 );
-                d.cmd_dispatch(cmd, width.div_ceil(16), height.div_ceil(16), 1);
+                // The SDR comparison borrows only [width/2, width) in both
+                // directions. Include the divider itself even for odd widths.
+                let columns = match output {
+                    Output::Sdr if variant != 0 => width - width / 2,
+                    _ => width,
+                };
+                d.cmd_dispatch(cmd, columns.div_ceil(16), height.div_ceil(16), 1);
                 let release = barrier
                     .src_queue_family_index(family)
                     .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)

@@ -51,25 +51,36 @@ struct Resolve {
     HMODULE loader=nullptr;
     void* vk=nullptr;
 
+    // All waits on this resolve are serialized. Keep one auto-reset event
+    // for allocator retirement and bounded output waits. Drop it if a late
+    // notification could otherwise wake a different wait.
+    Handle progress;
+    HRESULT waitUntil(UINT64 target,DWORD budgetMs){
+        auto completed=sync->GetCompletedValue();
+        if(completed==UINT64_MAX)return DXGI_ERROR_DEVICE_REMOVED;
+        if(completed>=target)return S_OK;
+        if(!progress.value)progress.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+        if(!progress.value)return E_FAIL;
+        const auto hr=sync->SetEventOnCompletion(target,progress.value);
+        if(FAILED(hr))return hr;
+        const auto result=WaitForSingleObject(progress.value,budgetMs);
+        if(result!=WAIT_OBJECT_0){
+            CloseHandle(progress.value);
+            progress.value=nullptr;
+            return result==WAIT_TIMEOUT?S_FALSE:E_FAIL;
+        }
+        completed=sync->GetCompletedValue();
+        return completed!=UINT64_MAX && completed>=target?S_OK:E_FAIL;
+    }
+
 #ifdef OPENSCP_SKYLINE_FENCE
     // Vulkan only touches the separate heap. Never queue a dependency
     // from the game's destination onto a future Vulkan value on large maps.
     // A slow resolve can finish later without holding up the back buffer.
     bool late=false;
-    bool outputReady(DWORD budgetMs){
-        const auto completed=sync->GetCompletedValue();
-        if(completed==UINT64_MAX)return false;
-        if(completed>=sequence)return true;
-        Handle wake;
-        wake.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
-        if(!wake.value || FAILED(sync->SetEventOnCompletion(sequence,wake.value)))return false;
-        if(WaitForSingleObject(wake.value,budgetMs)!=WAIT_OBJECT_0)return false;
-        auto value=sync->GetCompletedValue();
-        return value!=UINT64_MAX && value>=sequence;
-    }
     bool waitForOutput(bool bounded,DWORD budgetMs=33){
         if(!bounded)return SUCCEEDED(queue->Wait(sync.Get(),sequence));
-        late=!outputReady(budgetMs);
+        late=waitUntil(sequence,budgetMs)!=S_OK;
         return !late;
     }
     bool busy() const {
@@ -85,12 +96,7 @@ struct Resolve {
         // Reset/exit only. Do not wait for a never-submitted fence value.
         if(vk)sdk_vk_close(vk);
         if(loader)FreeLibrary(loader);
-        if(sync && sequence && sync->GetCompletedValue()<sequence){
-            Handle event;
-            event.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
-            if(event.value && SUCCEEDED(sync->SetEventOnCompletion(sequence,event.value)))
-                WaitForSingleObject(event.value,2000);
-        }
+        if(sync && sequence)waitUntil(sequence,2000);
     }
 
 #ifdef OPENSCP_SKYLINE_HDR10
@@ -154,7 +160,7 @@ struct Resolve {
         return sdk_vk_open(proc,id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,&vk);
     }
 
-    HRESULT record(ID3D12Resource* color,DXGI_FORMAT fmt,Slot& slot,bool output){
+    HRESULT record(ID3D12Resource* color,DXGI_FORMAT fmt,Slot& slot,bool output,bool split){
         auto list=output?slot.after.Get():slot.before.Get();
         HRESULT hr=list->Reset(slot.allocator.Get(),nullptr);
         if(FAILED(hr))return hr;
@@ -172,8 +178,14 @@ struct Resolve {
         auto state=output?D3D12_RESOURCE_STATE_COPY_DEST:D3D12_RESOURCE_STATE_COPY_SOURCE;
         transition.Transition={color,0,D3D12_RESOURCE_STATE_COMMON,state};
         list->ResourceBarrier(1,&transition);
-        if(output)list->CopyTextureRegion(&texture,0,0,0,&plane,nullptr);
-        else list->CopyTextureRegion(&plane,0,0,0,&texture,nullptr);
+        // Split is in-place SDR. Keep the original left half on the game
+        // surface. The divider column supplies alpha and the first processed
+        // pixel's left neighbour. Never shift the aligned footprint address.
+        const UINT left=split?width/2:0;
+        const D3D12_BOX box{left,0,0,width,height,1};
+        const auto region=split?&box:nullptr;
+        if(output)list->CopyTextureRegion(&texture,left,0,0,&plane,region);
+        else list->CopyTextureRegion(&plane,left,0,0,&texture,region);
         transition.Transition.StateBefore=state;
         transition.Transition.StateAfter=D3D12_RESOURCE_STATE_COMMON;
         list->ResourceBarrier(1,&transition);
@@ -195,19 +207,12 @@ struct Resolve {
         const bool bounded=authoredMapActive();
 #endif
         auto& slot=slots[index%3];
-        auto completed=sync->GetCompletedValue();
-        if(completed==UINT64_MAX)return -8;
         // An unrestricted Present can outrun all three allocators. Reuse
         // only the oldest one once its copy back is complete. Keep device
         // loss bounded rather than alternating processed and raw frames.
-        if(completed<slot.done){
-            Handle retired;
-            retired.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
-            if(!retired.value || FAILED(sync->SetEventOnCompletion(slot.done,retired.value)))return -16;
-            if(WaitForSingleObject(retired.value,100)!=WAIT_OBJECT_0)return 0;
-            completed=sync->GetCompletedValue();
-            if(completed==UINT64_MAX || completed<slot.done)return -16;
-        }
+        const auto retired=waitUntil(slot.done,100);
+        if(retired==S_FALSE)return 0;
+        if(FAILED(retired))return retired==DXGI_ERROR_DEVICE_REMOVED?-8:-16;
         if(FAILED(slot.allocator->Reset()))return -9;
         ComPtr<ID3D12Resource> color;
         if(FAILED(provider->UnwrapUnderlyingResource(surface,queue.Get(),IID_PPV_ARGS(&color))))return -10;
@@ -235,7 +240,8 @@ struct Resolve {
         }
 #endif
         if(valid && desc.Width==width && desc.Height==height && desc.SampleDesc.Count==1 &&
-           SUCCEEDED(record(color.Get(),fmt,slot,false)) && SUCCEEDED(record(result,outFormat,slot,true))){
+           SUCCEEDED(record(color.Get(),fmt,slot,false,split)) &&
+           SUCCEEDED(record(result,outFormat,slot,true,split))){
             ID3D12CommandList* toGpu=slot.before.Get();
             ID3D12CommandList* toGame=slot.after.Get();
             queue->ExecuteCommandLists(1,&toGpu);

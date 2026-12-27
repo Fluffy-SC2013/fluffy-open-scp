@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <vector>
 // Standalone hardware regression only. The retail renderer never reads
 // back pixels. The test drives the same EndScene and device-reset path.
 extern "C" __declspec(dllexport) DWORD NvOptimusEnablement=1;
@@ -61,6 +62,48 @@ static void checkHdr10(IDirect3DDevice9* dev,UINT w,UINT h){
     printf("PASS Vulkan FP16 to BT.2020/PQ RGB10A2 %ux%u, +/-1 code, source preserved\n",w,h);
 }
 #endif
+
+static void checkSplitPixels(IDirect3DDevice9* dev,IDirect3DSurface9* back,
+                             IDirect3DSurface9* copy,UINT width,UINT height){
+    // Compare both modes against the same non-uniform image. Poison both
+    // shared planes between them so the left half cannot pass by accident.
+    const auto original=[](UINT x,UINT y){
+        return 0xff000000u | ((x*0x2110du+y*0x70413u+(x^y)*53u)&0xffffffu);
+    };
+    std::vector<DWORD> full(size_t(width)*height);
+    const auto first=city_vk::active->index;
+    for(unsigned pass=0;pass<2;++pass){
+        D3DLOCKED_RECT rect{};
+        assert(SUCCEEDED(copy->LockRect(&rect,nullptr,0)));
+        for(UINT y=0;y<height;++y){
+            auto line=reinterpret_cast<DWORD*>(static_cast<BYTE*>(rect.pBits)+y*rect.Pitch);
+            for(UINT x=0;x<width;++x)line[x]=original(x,y);
+        }
+        assert(SUCCEEDED(copy->UnlockRect()));
+        assert(SUCCEEDED(dev->UpdateSurface(copy,nullptr,back,nullptr)));
+        city_vk::finish(dev,true,pass!=0);
+        assert(SUCCEEDED(dev->GetRenderTargetData(back,copy)));
+        assert(SUCCEEDED(copy->LockRect(&rect,nullptr,D3DLOCK_READONLY)));
+        for(UINT y=0;y<height;++y){
+            auto line=reinterpret_cast<const DWORD*>(static_cast<const BYTE*>(rect.pBits)+y*rect.Pitch);
+            for(UINT x=0;x<width;++x){
+                const auto i=size_t(y)*width+x;
+                if(!pass)full[i]=line[x];
+                else{
+                    const auto expected=x<width/2?original(x,y):x==width/2?0xffffbc42u:full[i];
+                    assert(((line[x]^expected)&0xffffffu)==0);
+                }
+            }
+        }
+        assert(SUCCEEDED(copy->UnlockRect()));
+        if(!pass){
+            assert(SUCCEEDED(dev->ColorFill(back,nullptr,0xff221144u)));
+            city_vk::finish(dev,true,false);
+        }
+    }
+    assert(city_vk::active && city_vk::active->index==first+3);
+    printf("PASS split %ux%u original left, divider and exact full-resolve RGB on right\n",width,height);
+}
 
 static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
     using Microsoft::WRL::ComPtr;
@@ -135,8 +178,16 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         for(unsigned n=0;n<9;++n){frame();check(true,false);}
         assert(city_vk::active->index==11);
         if(w==1920){
-            // No readback between frames: exercise actual allocator reuse.
-            for(unsigned i=0;i<120;++i)frame();
+            // No readback between frames. A fast device may never wait,
+            // but all successful waits must share the same event.
+            HANDLE wake=nullptr;
+            for(unsigned i=0;i<120;++i){
+                frame();
+                assert(city_vk::active);
+                const auto current=city_vk::active->progress.value;
+                if(wake)assert(wake==current);
+                wake=current;
+            }
             check(true,false);
             assert(city_vk::active->index==131);
             puts("PASS 120/120 Vulkan submissions without per-frame readback");
@@ -170,6 +221,7 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             assert(delayed->sync->GetCompletedValue()==delayed->sequence);
             ++delayed->sequence;
             assert(!delayed->waitForOutput(true,1) && delayed->busy());
+            assert(!delayed->progress.value); // timed-out notifications cannot be reused
         };
         withhold();
         frame();check(false,false);
@@ -190,6 +242,7 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         authored=false;
         puts("PASS authored Vulkan bounded wait, withheld signal, native frame, deferred cleanup and recovery");
 #endif
+        checkSplitPixels(dev,back.Get(),copy.Get(),w,pp.BackBufferHeight);
         if(GetEnvironmentVariableW(L"OPENSCP_TEST_RESOLVE_COST",nullptr,0)){
             ComPtr<IDirect3D9> api;
             D3DDEVICE_CREATION_PARAMETERS info{};
@@ -203,29 +256,33 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             constexpr unsigned rounds=11, batch=40;
             for(unsigned warm=0;warm<120;++warm)frame();
             check(true,false);
-            double elapsed[2][rounds]={},delta[rounds]={};
+            double elapsed[3][rounds]={},delta[2][rounds]={};
             LARGE_INTEGER hz{};
             assert(QueryPerformanceFrequency(&hz));
             for(unsigned r=0;r<=rounds;++r){
-                for(unsigned j=0;j<2;++j){
-                    const auto mode=(r+j)%2;
-                    frameReady=mode!=0;
+                for(unsigned j=0;j<3;++j){
+                    const auto mode=(r+j)%3;
+                    frameReady=mode==1;
                     const auto first=city_vk::active->index;
                     LARGE_INTEGER t{},end{};
                     assert(QueryPerformanceCounter(&t));
-                    for(unsigned i=0;i<batch;++i)frame();
-                    check(frameReady,false);
+                    for(unsigned i=0;i<batch;++i){
+                        frame();
+                        if(mode==2)city_vk::finish(dev,true,true);
+                    }
+                    check(mode!=0,mode==2);
                     assert(QueryPerformanceCounter(&end));
-                    assert(city_vk::active && city_vk::active->index==first+mode*batch);
+                    assert(city_vk::active && city_vk::active->index==first+(mode?batch:0u));
                     if(r)elapsed[mode][r-1]=double(end.QuadPart-t.QuadPart)*1000./hz.QuadPart/batch;
                 }
-                if(r)delta[r-1]=elapsed[1][r-1]-elapsed[0][r-1];
+                if(r)for(unsigned j=0;j<2;++j)delta[j][r-1]=elapsed[j+1][r-1]-elapsed[0][r-1];
             }
             for(auto& times:elapsed)std::sort(times,times+rounds);
-            std::sort(delta,delta+rounds);
-            printf("BENCH %ux%u 9On12 clear %.4f ms, clear+Vulkan %.4f ms, paired delta %.4f ms (%u x %u)\n",
-                   w,pp.BackBufferHeight,elapsed[0][rounds/2],elapsed[1][rounds/2],
-                   delta[rounds/2],rounds,batch);
+            for(auto& times:delta)std::sort(times,times+rounds);
+            printf("BENCH %ux%u clear %.4f ms, paired Vulkan full %.4f ms, split %.4f ms (%u x %u)\n",
+                   w,pp.BackBufferHeight,elapsed[0][rounds/2],delta[0][rounds/2],
+                   delta[1][rounds/2],rounds,batch);
+            frameReady=true;
         }
         frameReady=false;
         auto resolve=city_vk::active;
