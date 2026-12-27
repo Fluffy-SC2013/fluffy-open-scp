@@ -111,18 +111,24 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
 #ifdef OPENSCP_TRAFFIC64
     auto batch=motion48::current;
     const unsigned (*answers)[8]=nullptr;
+    Byte* cachedAgents[512]={};
+    bool hasCachedAgents=false;
     if(batch && batch->obj==obj && batch->valid() && seg<32768){
         const auto& m=*batch->cache;
-        const auto& link=m.link[2*seg+dir];
-        if(link.seq==m.seq && link.complete && link.n==(end-start)/20 && link.length==length &&
-           link.bounds[0]==seen[0].bound && link.bounds[1]==seen[1].bound && link.bounds[2]==seen[2].bound){
+        const auto& base=m.active();
+        const auto& link=base.link[2*seg+dir];
+        const auto& geom=m.curve[2*seg+dir];
+        if(link.seq==base.seq && link.complete && geom.loaded && link.n==(end-start)/20 && geom.length==length &&
+           geom.bounds[0]==seen[0].bound && geom.bounds[1]==seen[1].bound && geom.bounds[2]==seen[2].bound){
             answers=m.out+link.start;
+            hasCachedAgents=true;
             for(unsigned k=0;k<link.n;k++){
                 auto entry=reinterpret_cast<Byte*>(start+k*20);
-                const auto& row=m.data[m.seq&1][link.start+k];
+                const auto& row=base.data[base.seq&1][link.start+k];
                 auto a=int(word(entry+16))<0?nullptr:lookup(obj,word(entry+16));
+                cachedAgents[k]=a;
                 if(!a || row.value[0]!=word(entry) || row.value[1]!=word(a+0x15c) ||
-                   row.value[2]!=motion48::lanePair(a,count)){answers=nullptr;break;}
+                   row.value[2]!=motion48::lanePair(a,count)){answers=nullptr;hasCachedAgents=false;break;}
             }
         }
     }
@@ -132,7 +138,11 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
         auto entry=reinterpret_cast<Byte*>(p);
         int key=int(word(entry+16));
         if(key<0)continue;
+#ifdef OPENSCP_TRAFFIC64
+        Byte* agent=hasCachedAgents?cachedAgents[(p-start)/20]:lookup(obj,unsigned(key));
+#else
         Byte* agent=lookup(obj,unsigned(key));
+#endif
         float position=real(entry);
         if(!agent || !std::isfinite(position))continue;
         unsigned lane=agent[0x1d2];

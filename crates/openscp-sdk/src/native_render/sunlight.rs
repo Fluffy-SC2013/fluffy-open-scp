@@ -30,17 +30,25 @@ pub(super) fn frame(m: &Matrix) -> [Vec3; 4] {
     let eye = std::array::from_fn(|k| -m[12] * r[k] - m[13] * u[k] - m[15] * f[k]);
     [r, u, f, eye]
 }
-fn shadow_matrix(center: Vec3, span: f32) -> Matrix {
+fn shadow_matrix(center: Vec3, span: f32, map_size: u32) -> Matrix {
     let f = unit([0.96, 0.24, -0.70]);
     let r = unit(cross(f, [0., 0., 1.]));
     let u = cross(r, f);
+    // Align orthographic origin to the light-space texel grid (matching retail
+    // 0x0079F043) so sub-texel camera pans never swim rooftop shadow edges.
+    let texel = span / map_size.max(1) as f32;
+    let snap = |axis: Vec3| {
+        let proj = dot(center, axis);
+        (proj / texel).floor() * texel
+    };
+    let origin = [snap(r), snap(u), dot(center, f)];
     let mut m = [0.; 16];
     for (i, axis) in [r, u, f].into_iter().enumerate() {
         let scale = if i == 2 { 1. / 8192. } else { 2. / span };
         for k in 0..3 {
             m[k * 4 + i] = axis[k] * scale;
         }
-        m[12 + i] = -dot(center, axis) * scale + if i == 2 { 0.5 } else { 0. };
+        m[12 + i] = -origin[i] * scale + if i == 2 { 0.5 } else { 0. };
     }
     m[15] = 1.;
     m
@@ -245,10 +253,14 @@ impl Sunlight {
         look: DaylightLook,
     ) -> Self {
         let center = frame(last)[3];
-        let matrices = [shadow_matrix(center, 640.), shadow_matrix(center, 6000.)];
+        let map_size = 4096.min(device.limits().max_texture_dimension_2d);
+        let matrices = [
+            shadow_matrix(center, 640., map_size),
+            shadow_matrix(center, 6000., map_size),
+        ];
         let size = Extent3d {
-            width: 4096.min(device.limits().max_texture_dimension_2d),
-            height: 4096.min(device.limits().max_texture_dimension_2d),
+            width: map_size,
+            height: map_size,
             depth_or_array_layers: 1,
         };
         let make = |format, usage| {
@@ -527,9 +539,37 @@ fn recovers_camera_and_centers_sun() {
     for i in 0..3 {
         assert!((axes[3][i] - eye[i]).abs() < 0.001);
     }
-    let s = shadow_matrix(eye, 640.);
+    let s = shadow_matrix(eye, 640., 4096);
+    let texel_ndc = 2. / 4096.;
     for i in 0..3 {
         let center = dot([s[i], s[4 + i], s[8 + i]], eye) + s[12 + i];
-        assert!((center - if i == 2 { 0.5 } else { 0. }).abs() < 1e-5);
+        if i == 2 {
+            assert!((center - 0.5).abs() < 1e-5);
+        } else {
+            assert!(center >= -1e-5 && center <= texel_ndc + 1e-5);
+        }
     }
+}
+
+#[test]
+fn shadow_matrix_snaps_to_texel_grid_on_subtexel_pan() {
+    let f = unit([0.96, 0.24, -0.70]);
+    let r = unit(cross(f, [0., 0., 1.]));
+    let u = cross(r, f);
+    let texel = 640. / 4096.;
+    let base = [100., -200., -500.];
+    let p_r = (dot(base, r) / texel).floor() * texel;
+    let p_u = (dot(base, u) / texel).floor() * texel;
+    let p_f = dot(base, f);
+    let aligned = std::array::from_fn(|k| {
+        r[k] * (p_r + 0.2 * texel) + u[k] * (p_u + 0.2 * texel) + f[k] * p_f
+    });
+    let shifted_small = std::array::from_fn(|k| aligned[k] + r[k] * (0.4 * texel));
+    let shifted_step = std::array::from_fn(|k| aligned[k] + r[k] * texel);
+    let a = shadow_matrix(aligned, 640., 4096);
+    let b = shadow_matrix(shifted_small, 640., 4096);
+    let c = shadow_matrix(shifted_step, 640., 4096);
+    assert_eq!(a[12], b[12]);
+    assert_eq!(a[13], b[13]);
+    assert!(((a[12] - c[12]) - 2. / 4096.).abs() < 1e-6);
 }

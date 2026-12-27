@@ -163,7 +163,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             if(!limit)break;
             ++audit.jobs[load42::Approved];
             auto began=load42::now();
-            const unsigned cap=(std::min)(burstLimit,burstMs);
+            const unsigned cap=burstLimit;
             for(unsigned i=0;i<limit;++i){
                 if(elapsed()>=cap){++audit.jobs[load42::Stopped];break;}
                 SwitchToThread();
@@ -171,10 +171,12 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
                     ++audit.jobs[load42::Stopped];break;
                 }
                 unsigned spent=elapsed();
-                if(spent>=cap || cap-spent<budget){++audit.jobs[load42::Stopped];break;}
+                if(spent>=cap){++audit.jobs[load42::Stopped];break;}
+                const unsigned callBudget=(std::min)(budget,cap-spent);
+                if(!callBudget){++audit.jobs[load42::Stopped];break;}
                 ++audit.jobs[load42::Followups];
                 load42::Scope work(load42::Pump);
-                if(jobPump(self,(std::min)(budget,cap-spent))!=1)break;
+                if(jobPump(self,callBudget)!=1)break;
                 ++audit.jobs[load42::Useful];
                 if(i==0)++audit.jobs[load42::Advanced];
             }
@@ -199,9 +201,9 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
         if(yieldToInput()){++audit[load42::InputExit];break;}
         if(next==2 && current() && textureManager()==mgr){
             unsigned spent=elapsed();
-            if(spent>=burstLimit || budget>burstLimit-spent){++audit[load42::Deadline];break;}
+            if(spent>=burstLimit){++audit[load42::Deadline];break;}
             load42::Scope work(load42::Pump);
-            pump(self,frameSlice(phase,budget,spent));
+            pump(self,frameSlice(phase,(std::min)(budget,burstLimit-spent),spent));
         }
     }
 }

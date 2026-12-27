@@ -94,6 +94,12 @@ static void run(settlement::Update& update){
         return receiver;
     };
     auto a=agents[1]+4,b=agents[2]+4;
+    // Default off-mode passes straight to native agentInfo with zero IPC.
+    v::speedOverride=0;
+    stockUpdates=0;
+    integrate(a);
+    assert(stockUpdates==1 && !f.refreshed);
+    v::speedOverride=1;
     put(a+0x160,20.f);put(a+0x34,20.f);
     put(b+0x160,.25f);put(b+0x168,9.75f);
     put(b+0x40,0x11u); // near-stop path from 733ADF through 733B2E
@@ -120,9 +126,28 @@ static void run(settlement::Update& update){
     put(a+0x160,20.f);put(obj+0x29c,.05f);
     integrate(a);
     assert(stockUpdates==2);
+    // Multi-handler isolation: a second 0xD26B84 handler must not poison handler 0's delta baseline.
+    put(obj+0x29c,0.1f);put(a+0x15c,10.f);put(b+0x15c,10.f);
+    send();
+    Byte obj2[0x2b0]={};
+    memcpy(obj2,obj,sizeof(obj2));
+    Byte paths2[56]={},entries2[20]={},agent2[0x1e0]={};
+    Byte* buckets2[]={agent2};
+    put(obj2+0x1d4,unsigned(buckets2));put(obj2+0x1d8,1u);
+    setRange(obj2,0x110,paths2,56);setRange(paths2,24,entries2,20);
+    put(agent2,0u);put(agent2+4,0xd26b20u);agent2[4+0x1d2]=0;agent2[4+0x1d0]=255;
+    put(agent2+4+0x15c,15.f);put(entries2,0.25f);put(entries2+16,0u);
+    v::Frame f2{obj2,update.vehicles};
+    v::current=&f2;
+    until([&]{v::submit(f2);if(!f2.cache){Sleep(1);return false;}return true;});
+    assert(f2.handler==1 && f.handler==0);
+    v::current=&f;
+    send();
+    assert((msg.reset&0xff)==0 && (msg.reset>>8)==0 && msg.words==8);
+    v::speedOverride=-1;
     v::agentInfo=oldInfo;
     check=oldCheck;left=oldLeft;v::inverse=oldInverse;
     v::current=nullptr;v::storage.reset();
-    puts("PASS EA48 live mailbox, zero and single delta, movement adoption, stale speed, neighbour veto and ordered lane change");
+    puts("PASS EA48/49 multi-handler delta isolation, speed opt-in/linear-probe, movement adoption, neighbour veto and ordered lane change");
 }
 }

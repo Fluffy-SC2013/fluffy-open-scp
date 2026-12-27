@@ -333,6 +333,16 @@ fn session(check: bool) -> Result<()> {
     let mut reported = None;
     let mut last_display = None;
     let mut refresh = Instant::now();
+    let log_stats = std::env::var("OPENSCP_LENS_STATS").is_ok_and(|v| v == "1");
+    let mut stats_since = Instant::now();
+    let (
+        mut stat_frames,
+        mut stat_dropped,
+        mut stat_copy,
+        mut stat_map,
+        mut stat_upload,
+        mut stat_draw,
+    ) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     while keys.pump() && pid(hwnd) == id && id != 0 {
         let active = unsafe {
             GetForegroundWindow() == hwnd && IsIconic(hwnd) == 0 && IsWindowVisible(hwnd) != 0
@@ -393,6 +403,7 @@ fn session(check: bool) -> Result<()> {
             .as_mut()
             .unwrap()
             .read(area, |bytes, pitch| lens.upload(bytes, pitch))?;
+        let cap_timing = source.as_ref().unwrap().last_timing;
         let status = (area.size, keys.strength(), keys.focal_plane());
         // A paused scene need not produce another capture for a lens change.
         if got {
@@ -403,6 +414,34 @@ fn session(check: bool) -> Result<()> {
             && (got || keys.shot || reported != Some(status))
             && lens.draw(keys.strength(), keys.focal_plane())?
         {
+            if log_stats && got {
+                stat_frames += 1;
+                stat_dropped += u64::from(cap_timing.dropped_wgc);
+                stat_copy += cap_timing.copy_us;
+                stat_map += cap_timing.map_us;
+                stat_upload += lens.last_upload_us;
+                stat_draw += lens.last_draw_us;
+                let dt = stats_since.elapsed().as_secs_f64();
+                if dt >= 2.0 && stat_frames > 0 {
+                    let n = stat_frames as f64;
+                    eprintln!(
+                        "LensStats · {:.1} fps · dropped={} · avg us: copy={:.0} map={:.0} upload={:.0} draw+present={:.0}",
+                        n / dt,
+                        stat_dropped,
+                        stat_copy as f64 / n,
+                        stat_map as f64 / n,
+                        stat_upload as f64 / n,
+                        stat_draw as f64 / n,
+                    );
+                    stats_since = Instant::now();
+                    stat_frames = 0;
+                    stat_dropped = 0;
+                    stat_copy = 0;
+                    stat_map = 0;
+                    stat_upload = 0;
+                    stat_draw = 0;
+                }
+            }
             if !shown && unsafe { GetForegroundWindow() } == hwnd {
                 win.place(area, true)?;
                 shown = true;

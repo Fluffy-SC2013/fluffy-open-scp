@@ -1,8 +1,8 @@
 // Retail 0469a3f7 / 40212004. Match complete instruction streams after
 // leading comments. Offsets in profiles are DWORD boundaries, never RVAs.
 // r26..31 and c218..223 are unused across all matched permutations.
-mod patch;
 mod cache;
+mod patch;
 pub use cache::ShaderCache;
 mod profiles;
 mod water;

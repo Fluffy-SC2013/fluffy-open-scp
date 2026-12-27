@@ -16,7 +16,10 @@ pub struct Lens<'a> {
     pipeline: RenderPipeline,
     params: Buffer,
     binding: Option<(Texture, BindGroup)>,
+    check_buffer: Option<Buffer>,
     pub measured: Option<[u8; 5]>,
+    pub last_upload_us: u64,
+    pub last_draw_us: u64,
 }
 impl<'a> Lens<'a> {
     pub fn new(win: &'a super::Window, check: bool) -> Result<Self> {
@@ -79,6 +82,14 @@ impl<'a> Lens<'a> {
             usage: BufferUsages::COPY_DST | BufferUsages::UNIFORM,
             mapped_at_creation: false,
         });
+        let check_buffer = check.then(|| {
+            device.create_buffer(&BufferDescriptor {
+                label: Some("lens synthetic readback"),
+                size: 1280,
+                usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        });
         Ok(Self {
             surface,
             adapter,
@@ -91,7 +102,10 @@ impl<'a> Lens<'a> {
             pipeline,
             params,
             binding: None,
+            check_buffer,
             measured: None,
+            last_upload_us: 0,
+            last_draw_us: 0,
         })
     }
     pub fn set_output(&mut self, profile: Option<Hdr>) {
@@ -219,7 +233,8 @@ impl<'a> Lens<'a> {
         });
         self.binding = Some((image, group));
     }
-    pub fn upload(&self, pixels: &[u8], pitch: u32) {
+    pub fn upload(&mut self, pixels: &[u8], pitch: u32) {
+        let t0 = std::time::Instant::now();
         let image = &self.binding.as_ref().unwrap().0;
         self.queue.write_texture(
             image.as_image_copy(),
@@ -231,9 +246,11 @@ impl<'a> Lens<'a> {
             },
             image.size(),
         );
+        self.last_upload_us = t0.elapsed().as_micros() as u64;
     }
     pub fn draw(&mut self, strength: f32, focus: f32) -> Result<bool> {
         use CurrentSurfaceTexture as Frame;
+        let t0 = std::time::Instant::now();
         let frame = match self.surface.get_current_texture() {
             Frame::Suboptimal(t) | Frame::Success(t) => t,
             Frame::Timeout | Frame::Occluded => return Ok(false),
@@ -246,7 +263,9 @@ impl<'a> Lens<'a> {
         let mut enc = self.device.create_command_encoder(&Default::default());
         let view = frame.texture.create_view(&Default::default());
         self.encode(&mut enc, &view, strength, focus);
-        self.finish(frame, enc)
+        let ok = self.finish(frame, enc)?;
+        self.last_draw_us = t0.elapsed().as_micros() as u64;
+        Ok(ok)
     }
     fn encode(&self, enc: &mut CommandEncoder, view: &TextureView, strength: f32, focus: f32) {
         let settings = [
@@ -277,60 +296,55 @@ impl<'a> Lens<'a> {
         }
     }
     fn finish(&mut self, frame: SurfaceTexture, mut enc: CommandEncoder) -> Result<bool> {
-        // Synthetic test only. Sample background, center, toolbar and both sides.
-        let read = self
-            .config
-            .usage
-            .contains(TextureUsages::COPY_SRC)
-            .then(|| {
-                let buffer = self.device.create_buffer(&BufferDescriptor {
-                    label: None,
-                    size: 1280,
-                    usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-                    mapped_at_creation: false,
-                });
-                let h = self.config.height;
-                let w = self.config.width;
-                for (i, (x, y)) in [
-                    (w / 2, h / 6),
-                    (w / 2, h / 2),
-                    (w / 2, h - 5),
-                    (w / 12, h / 2),
-                    (w - w / 12, h / 2),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let mut src = frame.texture.as_image_copy();
-                    src.origin = Origin3d { x: x - 10, y, z: 0 };
-                    enc.copy_texture_to_buffer(
-                        src,
-                        TexelCopyBufferInfo {
-                            buffer: &buffer,
-                            layout: TexelCopyBufferLayout {
-                                offset: i as u64 * 256,
-                                ..Default::default()
-                            },
+        // Synthetic test only. Reuse the preallocated readback buffer instead
+        // of allocating per frame; keep blocking poll strictly in test mode.
+        let has_read =
+            self.config.usage.contains(TextureUsages::COPY_SRC) && self.check_buffer.is_some();
+        if let Some(buffer) = has_read.then(|| self.check_buffer.as_ref().unwrap()) {
+            let h = self.config.height;
+            let w = self.config.width;
+            for (i, (x, y)) in [
+                (w / 2, h / 6),
+                (w / 2, h / 2),
+                (w / 2, h - 5),
+                (w / 12, h / 2),
+                (w - w / 12, h / 2),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut src = frame.texture.as_image_copy();
+                src.origin = Origin3d { x: x - 10, y, z: 0 };
+                enc.copy_texture_to_buffer(
+                    src,
+                    TexelCopyBufferInfo {
+                        buffer,
+                        layout: TexelCopyBufferLayout {
+                            offset: i as u64 * 256,
+                            ..Default::default()
                         },
-                        Extent3d {
-                            width: 20,
-                            height: 1,
-                            depth_or_array_layers: 1,
-                        },
-                    );
-                }
-                buffer
-            });
+                    },
+                    Extent3d {
+                        width: 20,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
         self.queue.submit([enc.finish()]);
         frame.present();
-        if let Some(buf) = read {
+        if let Some(buf) = has_read.then(|| self.check_buffer.as_ref().unwrap()) {
             buf.slice(..).map_async(MapMode::Read, |v| v.unwrap());
             self.device.poll(PollType::wait_indefinitely())?;
-            let bytes = buf.slice(..).get_mapped_range();
-            self.measured = Some([0, 256, 512, 768, 1024].map(|i| {
-                let it = bytes[i..i + 80].iter().skip(2).step_by(4);
-                it.clone().max().unwrap() - it.min().unwrap()
-            }));
+            {
+                let bytes = buf.slice(..).get_mapped_range();
+                self.measured = Some([0, 256, 512, 768, 1024].map(|i| {
+                    let it = bytes[i..i + 80].iter().skip(2).step_by(4);
+                    it.clone().max().unwrap() - it.min().unwrap()
+                }));
+            }
+            buf.unmap();
         }
         Ok(true)
     }

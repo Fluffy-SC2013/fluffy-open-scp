@@ -252,9 +252,9 @@ impl Resident {
                 && ranges.try_reserve_exact(self.draws.len()).is_ok()
             {
                 ranges.extend(
-                    self.draws.iter().filter_map(|d| {
-                        d.mesh.bounds.map(|bounds| (bounds, d.range.clone()))
-                    }),
+                    self.draws
+                        .iter()
+                        .filter_map(|d| d.mesh.bounds.map(|bounds| (bounds, d.range.clone()))),
                 );
                 super::visibility::prepare_ranges(p, &self.state.matrices, &mut ranges);
             }
