@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA70 && !EA69
+#error EA70 requires the EA69 incident logger.
+#endif
 #if EA69 && (!EA68 || !NO_PREVIEW)
 #error EA69 requires the unified EA68 profile.
 #endif
@@ -156,7 +159,7 @@ static class Launch49 {
 #if EA69 && !RESTORE
             try { capture=new EaIncident(Bundle.Incidents); }
             catch(Exception ex) {
-                MessageBox.Show(Launch48.T("无法写入故障日志，游戏可以继续启动。","Incident logging is unavailable. Launch will continue.")+"\n"+ex.Message,"OpenSCP 69-EA");
+                MessageBox.Show(Launch48.T("无法写入故障日志，游戏可以继续启动。","Incident logging is unavailable. Launch will continue.")+"\n"+ex.Message,"OpenSCP "+Bundle.Version+"-EA");
             }
 #endif
 #if !NO_PREVIEW
@@ -182,7 +185,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA69
+#if EA70
+                    MessageBox.Show(Launch48.T("已恢复 69-EA。请运行 Start-69-EA.exe。","Restored 69-EA. Run Start-69-EA.exe."),"OpenSCP");
+#elif EA69
                     MessageBox.Show(Launch48.T("已恢复 68-EA。请运行 Start-68-EA.exe。","Restored 68-EA. Run Start-68-EA.exe."),"OpenSCP");
 #elif EA67
                     MessageBox.Show(Launch48.T("已恢复 66-EA。请运行 Start-66-EA.exe。","Restored 66-EA. Run Start-66-EA.exe."),"OpenSCP");
@@ -280,7 +285,7 @@ static class Launch49 {
 #if !RESTORE
             if(capture!=null)try { capture.Write("launch_error "+e.GetType().Name+" "+e.Message); } catch(IOException) {}
 #endif
-            MessageBox.Show(e.Message,"OpenSCP 69-EA");
+            MessageBox.Show(e.Message,"OpenSCP "+Bundle.Version+"-EA");
 #elif EA68
             MessageBox.Show(e.Message,"OpenSCP 68-EA");
 #elif EA67
