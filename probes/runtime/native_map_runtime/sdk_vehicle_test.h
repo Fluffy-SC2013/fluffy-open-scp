@@ -186,6 +186,39 @@ static void run(){
     setRange(paths,24,entries,0);
     put(agent+0xa0,2u);
     assert(selectLane(obj,agent,0x733c37,1)==0 && !book.heads[2]);
+    book.heads[2]=1;
+    book.slots[1]={32,1,0,1,0};
+    assert(selectLane(obj,agent,0x733c37,1)==1 && !book.heads[2]);
+    book.heads[2]=4097;
+    assert(!book.prune(obj,2) && !book.heads[2]);
+    Byte queued[20*8]={};
+    setRange(paths+56,24,queued,sizeof(queued));
+    for(unsigned k=0;k<8;k++){
+        put(queued+20*k,.9f-.1f*k);
+        put(queued+20*k+8,k==1?2.5f:k==6?1.f:.5f);
+    }
+    float scores[4]={};
+    assert(spaces(Network{obj},2,3,7,scores));
+    // Link 2 uses segment 1 (100 m), nearest occupancy at .2/.3/.8.
+    assert(std::fabs(scores[0]-12.f)<.001f && std::fabs(scores[1]-22.f)<.001f &&
+           std::fabs(scores[2]-72.f)<.001f);
+#ifdef OPENSCP_TRAFFIC64
+    motion48::storage.reset(new motion48::Mirror{});
+    motion48::Frame frame{obj,nullptr};
+    frame.cache=motion48::storage.get();motion48::current=&frame;
+    auto& hint=frame.cache->positionOf(agent);
+    setRange(paths,24,entries,60);
+    unsigned foundId=UINT_MAX;
+    hint=511;
+    assert(vehicleId(obj,agent,0,foundId) && foundId==1 && hint==2);
+    std::swap(entries[16],entries[56]);
+    assert(vehicleId(obj,agent,0,foundId) && foundId==1 && !hint);
+    buckets[1]=nullptr;
+    assert(!vehicleId(obj,agent,0,foundId));
+    buckets[1]=rows[1];
+    motion48::current=nullptr;motion48::storage.reset();
+    puts("PASS EA57 collision cycles, reservation reset, split-lane tail, deep obstruction and reordered IDs");
+#endif
     put(obj+0x30,0u);replay(1);
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     puts("PASS SDK30 owner order, adjacent lanes, veto, escape, turn retention, reservations, consume, despawn, turn cancellation, epoch and non-car fallback");

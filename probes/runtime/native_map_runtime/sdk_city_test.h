@@ -207,6 +207,22 @@ static void check(){
         assert(cursor.slot==buckets+(key==17?7:3));
         assert(cursor.entry==(key==17?&sentinel:key==3?&head:&tail));
     }
+    {
+        unsigned missing=17;
+        tail.next=&head;
+        city14::findAgent(&table,nullptr,&cursor,&missing);
+        assert(cursor.entry==&sentinel && cursor.slot==buckets+7);
+        assert(city14::matchBucket(&head,10)==&tail);
+        tail.next=&tail;
+        assert(!city14::matchBucket(&head,missing));
+        tail.next=nullptr;
+        city14::Agent chain[257]={};
+        for(unsigned i=1;i<257;i++)chain[i-1].next=chain+i;
+        chain[256].key=17;
+        assert(city14::matchBucket(chain,17)==chain+256);
+        chain[256].next=chain+61;
+        assert(!city14::matchBucket(chain,18));
+    }
     assert(city14::share(nullptr,nullptr,1,3,11)==4);
     assert(city14::share(nullptr,nullptr,2,3,11)==3);
     for(int n:{2,3,4,34,35,36,2,3,4})

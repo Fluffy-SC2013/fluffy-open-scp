@@ -39,6 +39,12 @@ struct StoppedSpline {
 };
 struct Mirror {
     StoppedSpline stopped[4096];
+    // A hint is just a list position. Hash collisions, reorders, recycled
+    // addresses and other handlers cannot bypass the live key lookup.
+    unsigned short positions[8192];
+    unsigned short& positionOf(const Byte* agent){
+        return positions[((U(agent)>>2)*2654435761u)>>19];
+    }
     VelocityRow velocity[cars48];
     U fast[8192],corrections[cars48],count;
     U handler=0,curveOrdinal=0,curveEpoch=0;
@@ -162,6 +168,7 @@ static bool build(Frame& f,Mirror& m,Vehicles48& msg,U ordinal){
                 if(!(speed>=0 && speed<=500))continue;
                 m.velocity[cars].key=key;
                 m.velocity[cars].edge=id;
+                if(count>1)m.positionOf(a)=static_cast<unsigned short>(i);
                 rows[cars++]={{word(entry),word(a+0x15c),lanePair(a,lanes)}};
             }
             U size=cars-start;

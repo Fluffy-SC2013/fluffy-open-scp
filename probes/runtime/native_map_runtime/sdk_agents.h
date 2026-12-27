@@ -5,6 +5,21 @@ namespace city14 {
 struct Agent {unsigned key,values[4];Agent* next;};
 struct Table {unsigned reserved;Agent** slots;unsigned count;};
 struct Cursor {Agent* entry;Agent** slot;};
+// A missing key in a cyclic collision chain used to spin forever. Detect
+// repeated nodes without a second pointer chase or truncating valid chains.
+static Agent* matchBucket(Agent* p,unsigned key){
+    Agent* checkpoint=p;
+    unsigned width=1,remaining=1;
+    while(p && p->key!=key){
+        p=p->next;
+        if(p==checkpoint)return nullptr;
+        if(!--remaining){
+            checkpoint=p;
+            remaining=width*=2;
+        }
+    }
+    return p;
+}
 static_assert(sizeof(Agent)==24 && sizeof(Cursor)==8);
 struct Divisor {unsigned count,reciprocal;};
 extern "C" unsigned sdk_agent_bucket(Divisor*,unsigned,unsigned);
@@ -19,8 +34,7 @@ static Cursor* __fastcall findAgent(Table* t,void*,Cursor* out,const unsigned* i
     auto& divisor=buckets[(t->count^(t->count>>4))&15];
     unsigned key=*id;
     auto slot=t->slots+sdk_agent_bucket(&divisor,key,t->count);
-    Agent* p=*slot;
-    while(p && p->key!=key)p=p->next;
+    Agent* p=matchBucket(*slot,key);
     if(!p){slot=t->slots+t->count;p=*slot;}
     *out={p,slot};
     return out;

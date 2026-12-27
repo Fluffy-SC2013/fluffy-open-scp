@@ -18,12 +18,15 @@ struct Reservations {
     const Counts& counts(unsigned link)const{return totals[heads[link]];}
     unsigned epoch;
     unsigned network;
-    void reset(unsigned id){
-        unsigned current=city12::routeEpoch();
-        if(current==epoch && network==id)return;
+    void clear(){
         memset(slots,0,sizeof slots);
         memset(heads,0,sizeof heads);
         memset(totals,0,sizeof totals);
+    }
+    void reset(unsigned id){
+        unsigned current=city12::routeEpoch();
+        if(current==epoch && network==id)return;
+        clear();
         network=id;epoch=current;
     }
     void discard(Entry& item){
@@ -49,16 +52,27 @@ struct Reservations {
     }
     // Resolve IDs through the live table before using any vehicle fields.
     // Only contenders for this directed link can affect the current score.
-    void prune(Byte* obj,unsigned link){
+    bool prune(Byte* obj,unsigned link){
+        unsigned prev=0,remaining=4096;
         for(auto i=heads[link];i;){
+            // All reservations are disposable predictions. A broken chain
+            // must not trap the owner or drive an unchecked unlink.
+            if(!remaining-- || i>4096){clear();return false;}
             auto& item=slots[i];
+            if(!item.key || ((item.key>>4)&32767)!=link || item.prev!=prev ||
+               item.next>4096 || (item.next && slots[item.next].prev!=i)){
+                clear();return false;
+            }
+            auto index=i;
             i=item.next;
             auto v=lookup(obj,item.vehicle);
             if(!v || (unsigned(v)>>2)!=(item.key>>34) ||
                (word(v+0x9c)&65535)!=((item.key>>19)&32767) ||
                (word(v+0xa0)&65535)!=link || v[0x1d2]!=((item.key>>2)&3) ||
                v[0xa3]!=item.turn || (word(v+0x40)&0x20000))discard(item);
+            else prev=index;
         }
+        return true;
     }
 };
 static Reservations book;
@@ -130,10 +144,15 @@ static bool spaces(Network net,unsigned link,unsigned count,unsigned mask,float*
     auto path=reinterpret_cast<Byte*>(range(net.obj,0x110).start)+56*seg;
     auto list=range(path,24+16*dir);
     if(!list.validFor(20))return false;
+    const unsigned cars=(list.end-list.start)/20;
+    for(unsigned n=(std::min)(4096u,cars);n && mask;){
 #ifdef OPENSCP_TRAFFIC64
-    if(ReadAcquire(&traffic37::enabled) && remoteSpaces(link,count,length,row,list,mask,score))return true;
+        // Resolve the nearest four entries first. In a queue this often
+        // settles all candidate lanes without copying the entire list.
+        // Only lanes still missing an obstruction can use the full reply.
+        if(n+4==cars && ReadAcquire(&traffic37::enabled) &&
+           remoteSpaces(link,count,length,row,list,mask,score))return true;
 #endif
-    for(unsigned n=(std::min)(4096u,(list.end-list.start)/20);n && mask;){
         auto item=reinterpret_cast<Byte*>(list.start)+20*(--n);
         float p=real(item),x=real(item+8)-0.5f;
         if(!std::isfinite(p) || !(x>=-0.5f && x<=count-0.5f))continue;
@@ -152,9 +171,26 @@ static bool vehicleId(Byte* obj,Byte* agent,unsigned from,unsigned& id){
     auto path=reinterpret_cast<Byte*>(range(obj,0x110).start)+56*(from>>1);
     auto list=range(path,24+16*(from&1));
     if(!list.validFor(20) || list.end-list.start>4096*20)return false;
+#ifdef OPENSCP_TRAFFIC64
+    auto frame=motion48::current;
+    unsigned short* hint=nullptr;
+    if(frame && frame->obj==obj && frame->cache && list.end-list.start>20){
+        hint=&frame->cache->positionOf(agent);
+        unsigned offset=20u*(*hint);
+        if(offset<list.end-list.start){
+            unsigned key=word(reinterpret_cast<Byte*>(list.start+offset)+16);
+            if(key<=INT_MAX && lookup(obj,key)==agent){id=key;return true;}
+        }
+    }
+#endif
     for(unsigned cursor=list.start;cursor<list.end;cursor+=20){
         unsigned candidate=word(reinterpret_cast<Byte*>(cursor)+16);
-        if(candidate<=INT_MAX && lookup(obj,candidate)==agent){id=candidate;return true;}
+        if(candidate<=INT_MAX && lookup(obj,candidate)==agent){
+#ifdef OPENSCP_TRAFFIC64
+            if(hint)*hint=static_cast<unsigned short>((cursor-list.start)/20);
+#endif
+            id=candidate;return true;
+        }
     }
     return false;
 }
@@ -170,7 +206,7 @@ static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockL
     ReservationGuard guard;
     book.reset(unsigned(obj));
     unsigned id=unsigned(agent)>>2;
-    book.prune(obj,to);
+    if(!book.prune(obj,to))return stockLane;
     auto bucket=book.slots+1+8*((id*0x9e3779b1u)>>23);
     auto key=(static_cast<unsigned long long>(id)<<34)|(from<<19)|(to<<4)|(current<<2);
     unsigned cached=4;
