@@ -7,6 +7,7 @@ param(
     [string]$Root = 'D:\real-ea'
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'EaDeliveryAccess.ps1')
 $pattern = '^\d+-EA(?:-[a-z0-9-]+)?$'
 if ($Current -notmatch $pattern -or $Previous -notmatch $pattern -or $Current -eq $Previous) {
     throw '两个交付目录必须不同 / Supply two distinct EA kit names'
@@ -32,6 +33,7 @@ function Read-EaBundle([string]$Exe) {
 
 $pair = @{}
 foreach ($kit in $kits) {
+    [OpenScp.EaDelivery]::CheckLabel($kit.FullName)
     $files = @{}
     foreach ($line in Get-Content -LiteralPath (Join-Path $kit.FullName 'SHA256SUMS.txt')) {
         if ($line -notmatch '^([a-f0-9]{64})  ([\w.-]+(?:[\\/][\w.-]+)*)$' -or
@@ -42,6 +44,7 @@ foreach ($kit in $kits) {
     }
     $programs = @(Get-ChildItem -LiteralPath $kit.FullName -File -Recurse -Force -Filter '*.exe')
     foreach ($exe in $programs) {
+        [OpenScp.EaDelivery]::CheckLabel($exe.FullName)
         if (!$files.ContainsKey($exe.FullName) -or $exe.Name -notmatch '^(Start|Restore|Audit)-.+\.exe$') {
             throw "未登记或已停用 / Unexpected program $($exe.FullName)"
         }
@@ -59,15 +62,42 @@ foreach ($part in $rollback.Keys) {
 }
 
 $game = Join-Path $Root 'SimCity'
+foreach ($dir in $game, "$game/SimCity", "$game/.scp", "$game/data/config", "$game/test-archive") {
+    $path = (Get-Item -LiteralPath $dir -Force).FullName
+    [OpenScp.EaDelivery]::CheckDirectory($path, $dir -eq "$game/test-archive")
+}
+foreach ($file in 'SimCity/d3d9.dll', '.scp/installed.json', '.scp/manifest.json', 'data/config/settings.json') {
+    $item = Get-Item -LiteralPath (Join-Path $game $file) -Force
+    if ($item.IsReadOnly) { throw "切换文件只读 / Read-only switch file $($item.FullName)" }
+}
 $live = (Get-FileHash -LiteralPath (Join-Path $game 'SimCity\d3d9.dll')).Hash
 if ($live -notin @($pair[$Current].runtime, $pair[$Previous].runtime)) {
     throw "实装不在保留清单内 / Unknown installed runtime $live"
 }
+$installed = @{}
 foreach ($exe in Get-ChildItem -LiteralPath $game -File -Force -Filter '*.exe') {
     if ($exe.Name -notmatch '^(Dawn|Traffic64|Start|Restore)-\d+') { continue }
     $role = @{ Dawn = 'dawn39'; Traffic64 = 'traffic39' }[$Matches[1]]
-    if (!$role -or (Get-FileHash -LiteralPath $exe.FullName).Hash -notin @($pair[$Current][$role], $pair[$Previous][$role])) {
+    [OpenScp.EaDelivery]::CheckLabel($exe.FullName)
+    $hash = (Get-FileHash -LiteralPath $exe.FullName).Hash
+    if (!$role -or $hash -notin @($pair[$Current][$role], $pair[$Previous][$role])) {
         throw "过期程序 / Stale program $($exe.FullName)"
+    }
+    $installed[$exe.Name] = $hash
+}
+# An empty game directory used to pass the stale-program check. Require the
+# actual named files from both builds, even if a launcher's payload is complete.
+foreach ($kit in $kits) {
+    $build = Get-Content -LiteralPath (Join-Path $kit.FullName 'BUILD.txt')
+    foreach ($part in 'dawn39', 'traffic39') {
+        $digest = $pair[$kit.Name][$part]
+        $prefix = if ($part -eq 'dawn39') { 'Dawn' } else { 'Traffic64' }
+        $names = @(foreach ($line in $build) {
+            if ($line -match "^$digest\s+(?:.*[\\/])?($prefix-\d+[\w-]*\.exe)$") { $Matches[1] }
+        })
+        if ($names.Count -ne 1 -or $installed[$names[0]] -ne $digest) {
+            throw "缺少配套程序 / Missing companion $($kit.Name) $prefix $names"
+        }
     }
 }
 $snapshots = @(Get-ChildItem -LiteralPath (Join-Path $game 'test-archive') -Directory -Force -Filter 'switch-*')

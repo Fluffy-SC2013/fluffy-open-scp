@@ -54,6 +54,12 @@ Use `ctx import` to preview existing agent memories, and `ctx import --apply` to
 - 自测通过即提交（2026-12-04）：做完且与改动直接相关的检查通过后，直接 `git commit`，不要
   等用户通知，也不要只汇报“未提交”。按逻辑拆分提交；只提交不推送，推送仍需用户明确要求。
 
+## SDK 实机 EA 必须完整交付（用户约定，2026-12-27）
+
+- 每次只保留当前版与上一版。禁止把带 Low 完整性标签的 `tmp/` 目录直接移动到交付区。在目标目录新建文件并写入已核验的字节，不降低游戏目录权限。
+- 启动及回退所需的 Dawn、Traffic64 必须提前在真实安装目录按文件名和 SHA-256 核实齐全。禁止把首次补齐依赖留给用户。
+- 隔离往返通过后，还须在最终位置运行 `crates/openscp-sdk/examples/lens/Test-EaRetention.ps1 -Current <当前目录名> -Previous <上一目录名>`，检查完整性标签、切换目录权限和实装配套文件。失败先修复，禁止只凭构建或隔离结果宣布可测。不得代启动游戏或切换现用运行库。
+
 ## SQLite startup stability (user directive, 2026-11-22)
 Database location, startup migration and permissions are a frozen boundary;
 see `scripts/SQLITE-FROZEN.md` before changing them. Rendering and asset work
