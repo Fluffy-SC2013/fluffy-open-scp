@@ -22,13 +22,29 @@ function Read-EaBundle([string]$Exe) {
     # Read the embedded bytes of our own verified local launchers without invoking Activate.
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($Exe))
     $bundle = @{}
-    foreach ($name in 'runtime', 'dawn39', 'traffic39') {
+    $names = @('runtime', 'dawn39', 'traffic39')
+    if ('skyline64' -cin $assembly.GetManifestResourceNames()) { $names += 'skyline64' }
+    foreach ($name in $names) {
         $stream = $assembly.GetManifestResourceStream($name)
         if (!$stream) { throw "缺少内置文件 / Missing resource $name in $Exe" }
         try { $bundle[$name] = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
         finally { $stream.Dispose() }
     }
     return $bundle
+}
+
+function Assert-EaGraphicsPair([string]$kitName, [hashtable]$bundle, [string[]]$build,
+                               [string]$live, [string]$workerHash) {
+    $graphics = @($build -match '\sSkyline64\.exe$')
+    if ($bundle.skyline64 -or $graphics.Count -or ($build -match '\bWORKER64\b')) {
+        if (!$bundle.skyline64 -or $graphics.Count -ne 1 -or
+            $graphics[0] -notmatch "^$($bundle.skyline64)\s+Skyline64\.exe$") {
+            throw "图形程序配对失败 / Invalid embedded graphics worker $kitName"
+        }
+        if ($live -eq $bundle.runtime -and $workerHash -ne $bundle.skyline64) {
+            throw "缺少当前图形程序 / Missing active graphics worker $kitName"
+        }
+    }
 }
 
 $pair = @{}
@@ -57,7 +73,7 @@ foreach ($kit in $kits) {
     $pair[$kit.Name] = Read-EaBundle $start[0].FullName
     if ($kit.Name -eq $Current) { $rollback = Read-EaBundle $restore[0].FullName }
 }
-foreach ($part in $rollback.Keys) {
+foreach ($part in @($rollback.Keys) + @($pair[$Previous].Keys) | Sort-Object -Unique) {
     if ($rollback[$part] -ne $pair[$Previous][$part]) { throw "回退不匹配 / Rollback mismatch $part" }
 }
 
@@ -74,6 +90,17 @@ $live = (Get-FileHash -LiteralPath (Join-Path $game 'SimCity\d3d9.dll')).Hash
 if ($live -notin @($pair[$Current].runtime, $pair[$Previous].runtime)) {
     throw "实装不在保留清单内 / Unknown installed runtime $live"
 }
+# The launcher extracts the graphics worker next to the game on first
+# activation. An older rollback can leave that exact, unused file in place.
+$workerPath = Join-Path $game 'SimCity\Skyline64.exe'
+$workerHash = $null
+if (Test-Path -LiteralPath $workerPath) {
+    [OpenScp.EaDelivery]::CheckLabel($workerPath)
+    $workerHash = (Get-FileHash -LiteralPath $workerPath).Hash
+    if ($workerHash -notin @($pair[$Current].skyline64, $pair[$Previous].skyline64)) {
+        throw "图形程序版本不匹配 / Unknown graphics worker $workerPath"
+    }
+}
 $installed = @{}
 foreach ($exe in Get-ChildItem -LiteralPath $game -File -Force -Filter '*.exe') {
     if ($exe.Name -notmatch '^(Dawn|Traffic64|Start|Restore)-\d+') { continue }
@@ -89,6 +116,7 @@ foreach ($exe in Get-ChildItem -LiteralPath $game -File -Force -Filter '*.exe') 
 # actual named files from both builds, even if a launcher's payload is complete.
 foreach ($kit in $kits) {
     $build = Get-Content -LiteralPath (Join-Path $kit.FullName 'BUILD.txt')
+    Assert-EaGraphicsPair $kit.Name $pair[$kit.Name] $build $live $workerHash
     foreach ($part in 'dawn39', 'traffic39') {
         $digest = $pair[$kit.Name][$part]
         $prefix = if ($part -eq 'dawn39') { 'Dawn' } else { 'Traffic64' }
