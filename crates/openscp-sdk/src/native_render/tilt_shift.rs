@@ -7,7 +7,7 @@ pub(super) struct Lens {
     pub(super) overview: FullscreenPass,
     downsample: FullscreenPass,
     aperture: FullscreenPass,
-    half: TextureView,
+    pub(super) half: TextureView,
 }
 
 impl Lens {
@@ -16,7 +16,7 @@ impl Lens {
         Self::from_scene(device, scene)
     }
 
-    fn from_scene(device: &Device, scene: TextureView) -> Self {
+    pub(super) fn from_scene(device: &Device, scene: TextureView) -> Self {
         let hdr = TextureFormat::Rgba16Float;
         let size = scene.texture().size();
         let half =

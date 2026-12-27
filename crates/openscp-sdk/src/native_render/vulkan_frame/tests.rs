@@ -20,8 +20,17 @@ fn host_frames_without_save() {
         unresolved: vec![],
         batches: vec![],
     };
-    let city =
+    let mut city =
         CityPass::upload_daylight(&device, DaylightLook::TiltShift, &geometry, true).unwrap();
+    assert_eq!(
+        city.shadow_side,
+        4096.min(device.limits().max_texture_dimension_2d)
+    );
+    city.set_shadow_resolution(&device, 2048).unwrap();
+    for bad in [0, 1024, 7777, 16384] {
+        assert!(city.set_shadow_resolution(&device, bad).is_err());
+        assert_eq!(city.shadow_side, 2048);
+    }
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut scene = VulkanScene::new(
         &device,
@@ -62,6 +71,24 @@ fn host_frames_without_save() {
         TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
     );
     let dest = out.create_view(&Default::default());
+    let hdr = device
+        .create_texture(&TextureDescriptor {
+            label: Some("native HDR test"),
+            size: scene.depth.texture().size(),
+            format: TextureFormat::Rgb10a2Unorm,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+    let mut empty = device.create_command_encoder(&Default::default());
+    assert!(
+        scene
+            .resolve_hdr10(&mut empty, &hdr, None, 203., 1000.)
+            .is_err()
+    );
     let ui = texture(64, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
     let wrong = texture(32, TextureUsages::TEXTURE_BINDING);
     let result = device.create_buffer(&BufferDescriptor {
@@ -102,6 +129,27 @@ fn host_frames_without_save() {
         } else {
             scene.encode(&mut enc, &dest, frame)?
         };
+        assert!(
+            scene
+                .resolve_hdr10(&mut enc, &dest, None, 203., 1000.)
+                .is_err()
+        );
+        assert!(
+            scene
+                .resolve_hdr10(&mut enc, &hdr, None, f32::NAN, 1000.)
+                .is_err()
+        );
+        assert!(
+            scene
+                .resolve_hdr10(&mut enc, &hdr, None, 1000., 1000.)
+                .is_err()
+        );
+        assert!(
+            scene
+                .resolve_hdr10(&mut enc, &hdr, Some(&out), 203., 1000.)
+                .is_err()
+        );
+        scene.resolve_hdr10(&mut enc, &hdr, Some(&wrong), 203., 1000.)?;
         let mut src = out.as_image_copy();
         src.origin.y = 32;
         enc.copy_texture_to_buffer(
@@ -349,6 +397,10 @@ fn check_rigid_velocities(taa: bool) {
             assert_eq!(report.transform_bytes, if taa { 64 } else { 0 });
         }
         let planes = scene.temporal_inputs().unwrap();
+        let raw = scene.reconstruction_color().unwrap().texture();
+        assert_eq!(raw.format(), TextureFormat::Rgba16Float);
+        assert_eq!(raw.size(), planes.motion.texture().size());
+        assert_eq!(raw == scene.color.texture(), taa);
         assert_eq!(
             planes.raster_shift != [0.; 2],
             taa && planes.previous_camera.is_some()
@@ -453,5 +505,6 @@ fn check_rigid_velocities(taa: bool) {
     queue.submit([enc.finish()]);
     device.poll(PollType::wait_indefinitely()).unwrap();
     assert!(scene.temporal_inputs().is_none());
+    assert!(scene.reconstruction_color().is_none());
     assert!(scene.motion_vectors().is_none());
 }

@@ -197,6 +197,18 @@ impl VulkanScene {
     pub fn motion_vectors(&self) -> Option<&TextureView> {
         self.motion.as_ref().map(|m| &m.output)
     }
+    /// Same accepted frame as temporal_inputs(). Linear, exposed RGBA16F
+    /// before temporal history, aperture, display mapping and UI. Alpha is
+    /// log2(view distance), or 1 for the orthographic-style map overview.
+    /// Consume on the scene's queue before the next encode.
+    pub fn reconstruction_color(&self) -> Option<&TextureView> {
+        self.motion.as_ref()?;
+        if self.taa.is_some() {
+            Some(&self.color)
+        } else {
+            Some(&self.sun.lens.as_ref()?.scene)
+        }
+    }
     pub fn temporal_inputs(&self) -> Option<TemporalInputs<'_>> {
         let m = self.motion.as_ref()?;
         Some(TemporalInputs {

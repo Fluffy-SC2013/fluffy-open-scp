@@ -165,12 +165,13 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
         Output::Interactive,
         false,
         false,
+        None,
     )
 }
 
 enum Output<'a> {
     Interactive,
-    Export(&'a Path),
+    Export(&'a Path, bool),
     CheckPresent,
 }
 
@@ -180,17 +181,34 @@ pub fn vulkan_8k(args: &[OsString], extras: &[OsString]) -> Result<()> {
         [flag, rest @ ..] if flag == "--glass" => (true, false, rest),
         _ => (false, false, args),
     };
+    let (shadow_side, args) = match args {
+        [flag, side, rest @ ..] if flag == "--shadow-size" => {
+            let side = side
+                .to_str()
+                .ok_or("invalid shadow resolution")?
+                .parse::<u32>()?;
+            if !matches!(side, 2048 | 4096 | 8192) {
+                return Err("expected 2048, 4096 or 8192 for --shadow-size".into());
+            }
+            (Some(side), rest)
+        }
+        _ => (None, args),
+    };
     let (mode, args) = match args {
-        [flag, dir, rest @ ..] if flag == "--export" => (Output::Export(Path::new(dir)), rest),
+        [flag, dir, rest @ ..] if flag == "--export" || flag == "--export-hdr10" => (
+            Output::Export(Path::new(dir), flag == "--export-hdr10"),
+            rest,
+        ),
         [flag, rest @ ..] if flag == "--check-present" => (Output::CheckPresent, rest),
         _ => (Output::Interactive, args),
     };
     let [save, data] = args else {
         return Err(
-            "city_present --vulkan-8k [--glass | --taa] [--export DIR | --check-present] CITY.egb|CITY_DIR SimCityData"
+            "city_present --vulkan-8k [--glass | --taa] [--shadow-size 2048|4096|8192] [--export DIR | --export-hdr10 DIR | --check-present] CITY.egb|CITY_DIR SimCityData"
                 .into(),
         );
     };
+    let hdr = matches!(mode, Output::Export(_, true));
     let egb = vk::snapshot(Path::new(save))?.into_os_string();
     eprintln!("snapshot={egb:?}");
     present(
@@ -200,8 +218,9 @@ pub fn vulkan_8k(args: &[OsString], extras: &[OsString]) -> Result<()> {
         DaylightLook::TiltShift,
         None,
         mode,
-        glass,
-        taa,
+        glass || hdr,
+        taa || hdr,
+        shadow_side,
     )
 }
 
@@ -214,6 +233,7 @@ fn present(
     mode: Output<'_>,
     glass: bool,
     taa: bool,
+    shadow_side: Option<u32>,
 ) -> Result<()> {
     let mut desc = InstanceDescriptor::new_without_display_handle();
     desc.backends = scripted.as_ref().map_or(Backends::VULKAN, |s| s.2);
@@ -287,6 +307,13 @@ fn present(
     day.saved.set_glass_mask(glass);
     let light = light_target(&device, SIZE[0], SIZE[1]);
     let mut city = CityPass::upload_daylight(&device, look, &view, true)?;
+    if let Some(side) = shadow_side {
+        city.set_shadow_resolution(&device, side)?;
+        eprintln!(
+            "shadow_cascades=3 side={side} d32_mib={}",
+            12 * side * side / 1048576
+        );
+    }
     if let Some(layer) = &layer {
         city.set_roads(&device, &queue, &layer.0)?;
         city.set_embedded_colors(&device, &queue, &layer.1)?;
@@ -306,7 +333,7 @@ fn present(
     let anchor = flight.poses[2]
         .reversed_matrix(16. / 9., 1., 50000.)
         .ok_or("invalid anchor")?;
-    let dest_format = if matches!(mode, Output::Export(_)) {
+    let dest_format = if matches!(mode, Output::Export(..)) {
         format
     } else {
         config.format
@@ -337,6 +364,7 @@ fn present(
             edits: vec![],
         };
         let check_motion = matches!(mode, Output::CheckPresent);
+        let scratch = matches!(mode, Output::Export(_, true)).then(|| target(format));
         Box::new(move |enc, m, dest, time, overview, cut| {
             packet.camera = Some(*m);
             let frame = VulkanFrame {
@@ -346,7 +374,16 @@ fn present(
                 visual_seconds: time,
                 overview,
             };
-            if taa {
+            if dest.texture().format() == TextureFormat::Rgb10a2Unorm {
+                scene.encode_taa(
+                    enc,
+                    scratch.as_ref().ok_or("missing SDR output")?,
+                    frame,
+                    &[],
+                    cut,
+                )?;
+                scene.resolve_hdr10(enc, dest, None, 203., 1000.)?;
+            } else if taa {
                 scene.encode_taa(enc, dest, frame, &[], cut)?;
             } else if check_motion {
                 scene.encode_with_motion(enc, dest, frame, &[], true)?;
@@ -355,8 +392,14 @@ fn present(
             }
             if check_motion {
                 let planes = scene.temporal_inputs().ok_or("missing motion output")?;
+                let raw = scene
+                    .reconstruction_color()
+                    .ok_or("missing linear input")?
+                    .texture();
                 let t = planes.motion.texture();
                 if t.format() != TextureFormat::Rg16Float
+                    || raw.format() != TextureFormat::Rgba16Float
+                    || raw.size() != t.size()
                     || t.size() != planes.depth.texture().size()
                     || t.size() != planes.hudless.texture().size()
                     || planes.previous_camera.is_some() != (taa && !cut)
@@ -442,7 +485,7 @@ fn present(
         )
     };
     drop((view, layer, day));
-    if let Output::Export(dir) = mode {
+    if let Output::Export(dir, hdr) = mode {
         for (i, pose) in flight.poses.iter().enumerate() {
             let m = pose
                 .reversed_matrix(16. / 9., 1., 50000.)
@@ -455,7 +498,7 @@ fn present(
                     queue.submit([enc.finish()]);
                 }
             }
-            vk::export_frame(&device, &queue, SIZE, dir, i + 1, |enc, dest| {
+            vk::export_frame(&device, &queue, SIZE, dir, i + 1, hdr, |enc, dest| {
                 encode(enc, &m, dest, 0., i == 0, !taa)
             })?;
         }

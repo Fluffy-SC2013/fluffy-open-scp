@@ -55,7 +55,7 @@ fn print_color(c:vec3f,uv:vec2f)->vec3f {
 @fragment fn overview(@builtin(position) p:vec4f)->@location(0) vec4f {
  return vec4f(print_color(textureLoad(scene,vec2i(p.xy),0).rgb, vec2f(.5)),1.);
 }
-@fragment fn aperture(@builtin(position) p:vec4f)->@location(0) vec4f {
+fn lens_color(p:vec4f)->vec3f {
  let size=vec2f(textureDimensions(scene));
  let uv=p.xy/size;
  let center=textureLoad(scene,vec2i(p.xy),0);
@@ -79,5 +79,8 @@ fn print_color(c:vec3f,uv:vec2f)->vec3f {
    }
    color=mix(color,sum/max(total,.0001),smoothstep(.5,2.6,radius)*saturate(total));
  }
- return vec4f(print_color(color,uv),1.);
+ return color;
+}
+@fragment fn aperture(@builtin(position) p:vec4f)->@location(0) vec4f {
+ return vec4f(print_color(lens_color(p),p.xy/vec2f(textureDimensions(scene))),1.);
 }

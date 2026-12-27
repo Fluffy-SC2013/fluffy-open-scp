@@ -49,6 +49,15 @@ fn projection(current: [f32; 16], previous: [f32; 16]) -> [f32; 4] {
 }
 
 impl History {
+    // write is already advanced by accumulate(), so the other slot holds
+    // this frame. Never expose an old history image to the HDR display pass.
+    pub(super) fn current<'a>(&'a self, primary: &'a Lens) -> &'a Lens {
+        if self.write == 1 {
+            primary
+        } else {
+            &self.other
+        }
+    }
     pub(super) fn next_shift(&self) -> [f32; 2] {
         OFFSETS[self.phase].map(|n| n as f32 / 16.)
     }

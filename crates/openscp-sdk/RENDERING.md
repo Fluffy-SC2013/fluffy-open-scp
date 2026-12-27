@@ -1,8 +1,27 @@
 # 城市摄影与 Vulkan 渲染计划
 
-## 56-EA 树冠与地表
+## 原生 Vulkan 光照和 HDR 输出
 
-关闭游戏和 Dawn，运行 [启动 56-EA](D:/real-ea/56-EA/Start-56-EA.exe)。如主菜单长时间卡住，请退出，勿进城或保存。回退时先退出两者，再使用同目录的 Restore 入口，按提示启动上一版。
+这部分在 SDK 的 `VulkanScene` 和 `city_present` 生效。实装 57-EA 仍走系统 D3D9。游戏端还缺少提交场景几何、相机、动态实例和独立 UI 的接口。以下命令只读存档，在独立设备上渲染，不能用来估算游戏帧率。
+
+- 移轴路径烘焙 640、1920、6000 米三张正交阴影图。每张在光源空间对齐纹素，边界平滑混合。默认边长 4096，支持 2048、4096、8192。用 `CityPass::set_shadow_resolution` 在创建场景前设置。三张 D32 依次共占 48、192、768 MiB，烘焙期间另用一张共享颜色附件。静态级联仍需随场景变化重建，动态实例尚不写入阴影图。
+- 模型体积遮蔽之外，沿六个方向分别取三处深度，每个方向取最高遮挡角。常用体积路径从照明后的场景色估算半径 12 米以内的一次漫反射，限制亮点贡献。屏外和被遮挡的光源无法参与，显式指定反弹色的路径不叠加这层估算。
+- `VulkanScene::resolve_hdr10` 在同帧 SDR 输出后复用当前线性 FP16 镜头输入和散焦预滤结果，写入同尺寸 RGB10A2。UI 使用直通 alpha，在转换到 PQ 前以纸白亮度混合。导出使用 203 尼特纸白、1000 尼特峰值目标。16 位 PNG 存放扩展后的 10 位采样，携带 [cICP 和 cLLI](https://www.w3.org/TR/png-3/#cICP-chunk)。实际 HDR10 显示还需宿主协商 [BT.2020 和 ST 2084 色彩空间](https://docs.vulkan.org/refpages/latest/refpages/source/VkColorSpaceKHR.html)。本机 Win32 测试表面只枚举出 sRGB，交互窗口仍输出 SDR。
+- `reconstruction_color()` 提供 TAA、景深和 UI 之前的曝光后线性颜色，与同帧 `temporal_inputs()` 的深度、运动向量、矩阵和抖动配套。在下一帧前消费，切镜时清空历史。下一步是让宿主在时域阶段接管重建并验证遮挡边界，随后再接入 [DLSS 和 DLAA](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md)、Reflex 和[帧生成](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS_G.md)。本次未调用这些功能。
+
+在项目规定的临时目录设置好 TMP、TEMP 和 CARGO_TARGET_DIR 后运行，两个输出目录可相同，已存在的同名图片不会覆盖。
+
+```text
+city_present --vulkan-8k --taa --shadow-size 8192 --export DIR CITY.egb SimCityData
+city_present --vulkan-8k --shadow-size 8192 --export-hdr10 DIR CITY.egb SimCityData
+city_present --vulkan-8k --taa --shadow-size 8192 --check-present CITY.egb SimCityData
+```
+
+实测为 8192 米地图、1920 × 1080 内部分辨率。RTX 5060 Laptop GPU 上，三个机位都完成了 4096² 和 8192² 阴影的 SDR 与 PQ 导出。该存档仍有 57 个单元和 95 条道路曲线未解析，独立画面无法代表完整游戏。
+
+## 56-EA 起的树冠与地表
+
+关闭游戏和 Dawn，运行当前 EA 的 Start 入口。如主菜单长时间卡住，请退出，勿进城或保存。回退时先退出两者，再使用同目录的 Restore 入口，按提示启动上一版。
 
 实机沿用系统 D3D9 和 55-EA 车辆优化。树冠降低镜面高光，稍减饱和，逆光叶缘透出暖色。地表沿用世界坐标的斑纹贴图，增加一层更小的斑纹，在有树影遮罩的路径上保留林下暗部层次。固定同一片秋林，白天看树冠亮边、林缘的草土过渡，傍晚看树下细节，再缓慢缩放检查纹理是否游移。两个快捷键都不切换树木材质。
 

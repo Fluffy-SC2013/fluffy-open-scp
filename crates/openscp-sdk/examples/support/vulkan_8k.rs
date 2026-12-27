@@ -93,13 +93,43 @@ pub fn bookmarks(view: &Overview, sea: f32) -> Result<[Camera; 3]> {
     Ok(cameras(center, top))
 }
 
-/// Render the same FXAA output as the viewer without showing a window.
+// Expand the 10-bit full-range codes to big-endian 16-bit PNG samples.
+// Compute content levels in nits after inverse PQ, never by averaging codes.
+fn hdr_pixels(pixels: &[u8]) -> (Vec<u8>, [u8; 8]) {
+    let nits: [f64; 1024] = std::array::from_fn(|i| {
+        let x = (i as f64 / 1023.).powf(32. / 2523.);
+        10000.
+            * ((x - 3424. / 4096.).max(0.) / (2413. / 128. - 2392. / 128. * x)).powf(16384. / 2610.)
+    });
+    let mut rgb = Vec::with_capacity(pixels.len() / 4 * 6);
+    let mut peak = 0f64;
+    let mut sum = 0.;
+    for p in pixels.chunks_exact(4) {
+        let v = u32::from_le_bytes(p.try_into().unwrap());
+        let [r, g, b] = [0, 10, 20].map(|shift| {
+            let code = (v >> shift) & 1023u32;
+            rgb.extend_from_slice(&(((code * 65535 + 511) / 1023) as u16).to_be_bytes());
+            nits[code as usize]
+        });
+        peak = peak.max(r.max(g).max(b));
+        sum += 0.2627 * r + 0.6780 * g + 0.0593 * b;
+    }
+    let average = sum / (pixels.len() / 4).max(1) as f64;
+    let units = |value: f64| ((value * 10000.).round() as u32).to_be_bytes();
+    let mut levels = [0; 8];
+    levels[..4].copy_from_slice(&units(peak));
+    levels[4..].copy_from_slice(&units(average));
+    (rgb, levels)
+}
+
+/// Read back the viewer's SDR output or the independent PQ resolve.
 pub fn export_frame(
     device: &Device,
     queue: &Queue,
     [width, height]: [u32; 2],
     dir: &Path,
     index: usize,
+    hdr: bool,
     encode: impl FnOnce(&mut CommandEncoder, &TextureView) -> Result<()>,
 ) -> Result<()> {
     let size = Extent3d {
@@ -113,7 +143,11 @@ pub fn export_frame(
         mip_level_count: 1,
         sample_count: 1,
         dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba8UnormSrgb,
+        format: if hdr {
+            TextureFormat::Rgb10a2Unorm
+        } else {
+            TextureFormat::Rgba8UnormSrgb
+        },
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
         view_formats: &[],
     });
@@ -156,12 +190,25 @@ pub fn export_frame(
     drop(bytes);
     buffer.unmap();
     fs::create_dir_all(dir)?;
-    let file = fs::File::create_new(dir.join(format!("{index}.png")))?;
+    let suffix = if hdr { ".pq.png" } else { ".png" };
+    let file = fs::File::create_new(dir.join(format!("{index}{suffix}")))?;
     let mut png = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    png.set_color(png::ColorType::Rgba);
+    if hdr {
+        png.set_color(png::ColorType::Rgb);
+        png.set_depth(png::BitDepth::Sixteen);
+    } else {
+        png.set_color(png::ColorType::Rgba);
+    }
     png.set_compression(png::Compression::Fast);
     let mut writer = png.write_header()?;
-    writer.write_image_data(&pixels)?;
+    if hdr {
+        let (rgb, levels) = hdr_pixels(&pixels);
+        writer.write_chunk(png::chunk::ChunkType(*b"cICP"), &[9, 16, 0, 1])?;
+        writer.write_chunk(png::chunk::ChunkType(*b"cLLI"), &levels)?;
+        writer.write_image_data(&rgb)?;
+    } else {
+        writer.write_image_data(&pixels)?;
+    }
     writer.finish()?;
     Ok(())
 }
@@ -169,6 +216,20 @@ pub fn export_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pq_export_preserves_range_channel_order_and_linear_average() {
+        let (rgb, levels) = hdr_pixels(&[0, 0, 0, 192, 255, 3, 0, 192]);
+        assert_eq!(rgb, [0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0]);
+        assert_eq!(
+            u32::from_be_bytes(levels[..4].try_into().unwrap()),
+            100_000_000
+        );
+        assert_eq!(
+            u32::from_be_bytes(levels[4..].try_into().unwrap()),
+            13_135_000
+        );
+    }
     #[test]
     fn dense_waterfront_beats_empty_center() {
         assert_eq!(

@@ -1,5 +1,6 @@
 //! Vulkan host frame boundary. The caller owns the swapchain and supplies
 //! complete frames. There is no game process, file I/O or readback here.
+mod hdr10;
 mod motion;
 mod taa;
 use super::{
@@ -129,6 +130,7 @@ impl Composite {
 /// reversed Z and lit daylight using the supplied light_target and glass mask.
 /// Rebuild on resource, internal resolution or output format changes.
 pub struct VulkanScene {
+    hdr10: Option<hdr10::Resolve>,
     taa: Option<taa::History>,
     motion: Option<motion::Motion>,
     city: CityPass,
@@ -223,6 +225,7 @@ impl VulkanScene {
             color: out,
         };
         Ok(Self {
+            hdr10: None,
             taa: None,
             motion: None,
             city,
@@ -245,6 +248,7 @@ impl VulkanScene {
         self.city.set_actor_meshes(&self.composite.device, meshes)?;
         self.motion = None;
         self.taa = None;
+        self.last = None;
         Ok(())
     }
     /// Scene after exposure and lens resolve, before FXAA and UI.
