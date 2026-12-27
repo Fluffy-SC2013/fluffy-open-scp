@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA53 && !EA52
+#error EA53 requires the 52-EA city camera pair.
+#endif
 #if EA52 && !EA51
 #error The focus release requires the no-preview 51-EA launch path.
 #endif
@@ -95,7 +98,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA52
+#if EA53
+                    MessageBox.Show(Launch48.T("已恢复 52-EA。请运行 Start-52-EA.exe。","Restored 52-EA. Run Start-52-EA.exe."),"OpenSCP");
+#elif EA52
                     MessageBox.Show(Launch48.T("已恢复 51-EA。请运行 Start-51-EA.exe。","Restored 51-EA. Run Start-51-EA.exe."),"OpenSCP");
 #elif EA51
                     MessageBox.Show(Launch48.T("已恢复 50-EA Lights。请从灯光版入口启动。","Restored 50-EA Lights. Use Start-50-EA-Lights.exe."),"OpenSCP");
@@ -148,7 +153,9 @@ static class Launch49 {
 #endif
             return 0;
         } catch(Exception e) {
-#if EA52
+#if EA53
+            MessageBox.Show(e.Message,"OpenSCP 53-EA");
+#elif EA52
             MessageBox.Show(e.Message,"OpenSCP 52-EA");
 #elif EA51
             MessageBox.Show(e.Message,"OpenSCP 51-EA");

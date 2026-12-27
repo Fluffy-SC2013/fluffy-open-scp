@@ -2,14 +2,19 @@
 //! so the scene-color filter must also work without a bound depth texture.
 use super::{Pass, Patch, bloom_constants, bloom_finish, body_hash, identify};
 
-const INNER: f32 = 0.34;
-const OUTER: f32 = 1.07;
-const HORIZONTAL: f32 = 0.78;
-const RADIUS: f32 = 4.1 / 1080.;
-const DISK: [[f32; 4]; 3] = [
-    [0.38, 0.16, -0.16, 0.38],
-    [0.86, 0.16, -0.16, 0.86],
-    [0.50, 0.72, -0.72, 0.50],
+const INNER: f32 = 0.32;
+const OUTER: f32 = 0.89;
+const HORIZONTAL: f32 = 0.72;
+const RADIUS: f32 = 6.0 / 1080.;
+// Four rotated samples per vector pair. Stagger the three rings so
+// bright window grids do not form rows of repeated highlights.
+const DISK: [[f32; 4]; 6] = [
+    [0.25, 0.12, -0.12, 0.25],
+    [0.59, 0.06, -0.06, 0.59],
+    [0.38, 0.46, -0.46, 0.38],
+    [0.88, 0.23, -0.23, 0.88],
+    [0.64, 0.64, -0.64, 0.64],
+    [0.23, 0.88, -0.88, 0.23],
 ];
 
 /// Match the complete retail programs after comments, using the same input
@@ -33,11 +38,12 @@ fn assemble(body: &[u32], p: &mut Patch<'_>, reference: bool) -> Option<()> {
     p.put(&[0xffff0300])?;
     p.def(217, [-2., 3., 0.72, 0.99996])?;
     p.def(218, [2., -1., HORIZONTAL, INNER])?;
-    p.def(219, [1. / (OUTER - INNER), RADIUS, 1. / 13., 0.000001])?;
+    let taps = (1 + 4 * DISK.len()) as f32;
+    p.def(219, [1. / (OUTER - INNER), RADIUS, 1. / taps, 0.000001])?;
     if scene {
         bloom_constants(p, !reference)?;
         for (i, vectors) in DISK.iter().enumerate() {
-            p.def(214 + i as u32, *vectors)?;
+            p.def(211 + i as u32, *vectors)?;
         }
         // Both combiners have just fetched s0 into r0. Leave s1, the sun
         // exposure clamp, lens flare and the original alpha writes alone.
@@ -99,10 +105,13 @@ fn mask(p: &mut Patch<'_>) -> Option<()> {
     )
 }
 
-// Symmetric two-ring aperture. Convert a fraction of viewport height to
+// Symmetric three-ring aperture. Convert a fraction of viewport height to
 // isotropic UV offsets from the full-screen quad, including ultrawide modes.
 // Clamp before sampling so a wrapping sampler cannot bleed across the frame.
 fn disk(p: &mut Patch<'_>) -> Option<()> {
+    // Grow the radius with w*(2-w) before blending at w. In 52-EA the
+    // radius and opacity both started at w, leaving even quarter-frame
+    // samples within half a pixel of the center tap at 1080p.
     p.asm(
         "dsx r28.x v0.x
          dsy r28.y v0.y
@@ -111,10 +120,12 @@ fn disk(p: &mut Patch<'_>) -> Option<()> {
          rcp r28.z r28.y
          mul r28.xy r28 r28.z
          mul r28.xy r28 c219.y
-         mul r28.xy r28 r26.x
+         add r28.z c218.x -r26.x
+         mul r28.z r28.z r26.x
+         mul r28.xy r28 r28.z
          mov r29.xyz r0",
     )?;
-    for i in 214..=216 {
+    for i in 211..211 + DISK.len() {
         for channels in ["xyxy", "zwzw"] {
             p.asm(&format!("mul r27.xy r28 c{i}.{channels}"))?;
             for offset in ["r27", "-r27"] {
@@ -147,6 +158,9 @@ mod tests {
         };
         assert_eq!(weight(0.5, 0.5), 0.);
         assert_eq!(weight(0.35, 0.39), 0.);
+        let quarter = weight(0.5, 0.25);
+        assert!(quarter > 0.22 && RADIUS * 1080. * quarter * (2. - quarter) > 2.4);
+        assert!(weight(0.5, 0.15) > 0.70);
         assert!(weight(0.5, 0.) > weight(0., 0.5));
         assert!(weight(0., 0.5) > 0.5);
         assert_eq!(weight(0., 0.), 1.);
@@ -154,7 +168,8 @@ mod tests {
             let y = i as f32 / 1000.;
             let w = weight(0.5, y);
             assert!((w - weight(0.5, 1. - y)).abs() < 0.00001);
-            assert!((0.0..0.0042).contains(&(w - weight(0.5, y + 0.001))));
+            let max_step = 0.003 / (OUTER - INNER) + 0.00001;
+            assert!((0.0..max_step).contains(&(w - weight(0.5, y + 0.001))));
         }
     }
 

@@ -90,7 +90,7 @@ static HRESULT WINAPI begin(Device* d){
     const bool inCity=hr==D3D_OK && sdkCityActive();
     showReference=inCity && cityChord(VK_F9);
 #ifdef OPENSCP_SKYLINE_FOCUS
-    showFocus=inCity && focusToggle.update(cityChord(VK_F10));
+    if(inCity)focusToggle.update(cityChord(VK_F10));
 #endif
 #endif
     if(hr==D3DERR_DEVICELOST)sceneDevice::lost();
@@ -108,9 +108,6 @@ static HRESULT WINAPI begin(Device* d){
 static HRESULT WINAPI end(Device* d){
 #ifdef OPENSCP_SKYLINE_COMPARE
     showReference=false;
-#ifdef OPENSCP_SKYLINE_FOCUS
-    showFocus=false;
-#endif
 #endif
     resident::drop();
     current=nullptr;

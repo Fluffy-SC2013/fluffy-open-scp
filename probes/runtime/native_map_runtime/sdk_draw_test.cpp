@@ -219,6 +219,38 @@ static void checkResidency(IDirect3DDevice9* dev){
 static bool authored;
 extern "C" bool authoredMapActive(){return authored;}
 #ifdef OPENSCP_SKYLINE_COMPARE
+#ifdef OPENSCP_SKYLINE_FOCUS
+static void checkPreboundFocus(IDirect3DDevice9* dev,IDirect3DPixelShader9* ps,
+                               const DWORD* input,unsigned n,const DWORD* clear,unsigned size){
+    DWORD focus[contour::SHADER_WORDS],actual[contour::SHADER_WORDS];
+    auto len=contour::sdk_focus_variant(input,n,focus,contour::SHADER_WORDS,false);
+    assert(len>size);
+    auto expect=[&](bool optical){
+        IDirect3DPixelShader9* bound=nullptr;
+        assert(dev->GetPixelShader(&bound)==D3D_OK && bound);
+        UINT bytes=sizeof(actual);
+        assert(bound->GetFunction(actual,&bytes)==D3D_OK);
+        assert(bytes==4*(optical?len:size) && !memcmp(actual,optical?focus:clear,bytes));
+        assert((bound==ps)==optical);
+        bound->Release();
+    };
+    for(bool active:{true,false,true}){
+        city=active;
+        // The device keeps a prebound pixel shader across BeginScene.
+        assert(dev->SetPixelShader(ps)==D3D_OK);
+        assert(dev->BeginScene()==D3D_OK);
+        expect(active);
+        assert(dev->EndScene()==D3D_OK);
+        assert(dev->SetPixelShader(nullptr)==D3D_OK);
+    }
+    assert(!contour::focusToggle.update(true));
+    assert(dev->SetPixelShader(ps)==D3D_OK);
+    expect(false);
+    assert(dev->SetPixelShader(nullptr)==D3D_OK);
+    assert(!contour::focusToggle.update(false));
+    assert(contour::focusToggle.update(true) && contour::focusToggle.update(false));
+}
+#endif
 static void checkLightComparison(IDirect3DDevice9* dev){
     wchar_t path[MAX_PATH]={};
     if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
@@ -240,10 +272,13 @@ static void checkLightComparison(IDirect3DDevice9* dev){
         assert(size>ref);
         IDirect3DPixelShader9* ps=nullptr;
         assert(dev->CreatePixelShader(data,&ps)==D3D_OK && ps);
+#ifdef OPENSCP_SKYLINE_FOCUS
+        checkPreboundFocus(dev,ps,body,n,enhanced,size);
+#endif
         assert(dev->BeginScene()==D3D_OK);
 #ifdef OPENSCP_SKYLINE_FOCUS
-        assert(contour::showFocus);
-        contour::showFocus=false;
+        assert(contour::cityFocus());
+        contour::focusToggle.enabled=false;
 #endif
         for(unsigned i=0;i<5;++i){
             bool held=(i&1)!=0;
@@ -261,14 +296,15 @@ static void checkLightComparison(IDirect3DDevice9* dev){
 #ifdef OPENSCP_SKYLINE_FOCUS
         for(unsigned i=0;i<8;++i){
             authored=i<4;
-            contour::showFocus=(i&2)==0;
+            const bool optical=(i&2)==0;
+            contour::focusToggle.enabled=optical;
             contour::showReference=(i&1)!=0;
             if(i==4)contour::trimCompiled(dev,0);
             DWORD focus[contour::SHADER_WORDS];
             auto len=contour::sdk_focus_variant(body,n,focus,contour::SHADER_WORDS,contour::showReference);
             assert(len>size && len<=contour::SHADER_WORDS);
-            auto expected=contour::showFocus?focus:contour::showReference?reference:enhanced;
-            auto words=contour::showFocus?len:contour::showReference?ref:size;
+            auto expected=optical?focus:contour::showReference?reference:enhanced;
+            auto words=optical?len:contour::showReference?ref:size;
             assert(dev->SetPixelShader(ps)==D3D_OK);
             IDirect3DPixelShader9* bound=nullptr;
             assert(dev->GetPixelShader(&bound)==D3D_OK && bound);
@@ -277,6 +313,7 @@ static void checkLightComparison(IDirect3DDevice9* dev){
             assert(bytesOut==words*4 && !memcmp(expected,actual,bytesOut));
             bound->Release();
         }
+        contour::focusToggle.enabled=true;
 #endif
         assert(dev->SetPixelShader(nullptr)==D3D_OK && dev->EndScene()==D3D_OK);
         assert(!contour::showReference);
@@ -319,19 +356,19 @@ static void checkDepthFocus(IDirect3DDevice9* dev){
         for(unsigned i=0;i<4;++i){
             city=i!=0;
             authored=i==3;
-            assert(dev->BeginScene()==D3D_OK && contour::showFocus==city);
-            if(i==2)contour::showFocus=false;
+            assert(dev->BeginScene()==D3D_OK && contour::cityFocus()==city);
+            contour::focusToggle.enabled=i!=2;
             contour::showReference=i==3;
             assert(dev->SetPixelShader(ps)==D3D_OK);
             IDirect3DPixelShader9* bound=nullptr;
             assert(dev->GetPixelShader(&bound)==D3D_OK && bound);
             UINT len=sizeof(actual);
             assert(bound->GetFunction(actual,&len)==D3D_OK);
-            if(contour::showFocus)assert(len==count*4 && !memcmp(focus,actual,len));
+            if(city && i!=2)assert(len==count*4 && !memcmp(focus,actual,len));
             else assert(len==(n+1)*4 && !memcmp(body,actual+1,n*4));
             bound->Release();
             assert(dev->SetPixelShader(nullptr)==D3D_OK && dev->EndScene()==D3D_OK);
-            assert(!contour::showFocus);
+            contour::focusToggle.enabled=true;
         }
         ps->Release();
         data[bytes/4-2]^=1;
@@ -340,7 +377,7 @@ static void checkDepthFocus(IDirect3DDevice9* dev){
     fclose(f);
     authored=false;
     assert(adaptive==4 && levels==4);
-    puts("PASS 52-EA focus and bloom toggles, 8 depth passes, menu, authored and stock, mismatch");
+    puts("PASS prebound and direct city focus, bloom toggles, 8 depth passes, menu, authored and stock, mismatch");
 }
 #endif
 #endif

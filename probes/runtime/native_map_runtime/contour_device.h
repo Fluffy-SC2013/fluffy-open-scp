@@ -110,7 +110,7 @@ void bind(void* object, unsigned index, Fn replacement, SlotTable<Fn>& table, bo
 // game, cache the compiled 8K twin per (device, shader) so TileCache
 // terrain updates during road dragging never re-run CreatePixelShader, and
 // release the twin immediately when the game's pixel shader reaches refcount 0.
-enum class VariantMode { Terrain, Reference, Focus, FocusReference, Depth };
+enum class VariantMode { Terrain, Reference, ClearBloom, FocusReference, ClearDepth };
 struct Variant {
     IDirect3DPixelShader9* key;
     IDirect3DDevice9* device;
@@ -236,16 +236,18 @@ extern "C" unsigned sdk_bloom_reference(const DWORD*,unsigned,DWORD*,unsigned);
 static thread_local bool showReference;
 #ifdef OPENSCP_SKYLINE_FOCUS
 extern "C" unsigned sdk_focus_variant(const DWORD*,unsigned,DWORD*,unsigned,bool);
-static thread_local bool showFocus;
+extern "C" bool sdkCityActive();
+// A bind can precede BeginScene or come from a different playback thread.
+// Persist the user's choice, never a thread's last BeginScene result.
 struct FocusToggle {
-    bool enabled=true,held=false;
+    std::atomic<bool> enabled{true},held{false};
     bool update(bool pressed){
-        if(pressed && !held)enabled=!enabled;
-        held=pressed;
+        if(!held.exchange(pressed) && pressed)enabled=!enabled;
         return enabled;
     }
 };
-static thread_local FocusToggle focusToggle;
+static FocusToggle focusToggle;
+static bool cityFocus(){return focusToggle.enabled && sdkCityActive();}
 #endif
 static bool cityChord(int key){
     if(!(GetAsyncKeyState(key)&0x8000) || !(GetAsyncKeyState(VK_CONTROL)&0x8000))return false;
@@ -372,7 +374,21 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
             *result=warm;
             return D3D_OK;
         }
-        auto created=originalShader.get(device)(device,material,result);
+        auto create=originalShader.get(device);
+#ifdef OPENSCP_SKYLINE_FOCUS
+        // Use the optical pass as the actual shader, just like the neon
+        // enhancement. A retained binding or a cache eviction must not
+        // silently turn off the lens. Keep the clear program for menus and
+        // opt-out. The residency key stays the exact enhanced source.
+        bool optical=alt->focus[0]==0xffff0300 && count<=SHADER_WORDS;
+        auto created=create(device,optical?alt->focus:material,result);
+        if(optical && FAILED(created)){
+            optical=false;
+            created=create(device,material,result);
+        }
+#else
+        auto created=create(device,material,result);
+#endif
         if(SUCCEEDED(created) && *result){
             bind(*result,2,releaseShader,originalShaderRelease);
 #ifdef OPENSCP_SKYLINE_COMPARE
@@ -385,8 +401,11 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                 };
                 add(alt->light,VariantMode::Reference);
 #ifdef OPENSCP_SKYLINE_FOCUS
-                add(alt->focus,alt->light[0]?VariantMode::Focus:VariantMode::Depth);
-                add(alt->focusReference,VariantMode::FocusReference);
+                if(optical){
+                    memset(material+count,0,(SHADER_WORDS-count)*sizeof(DWORD));
+                    add(material,alt->light[0]?VariantMode::ClearBloom:VariantMode::ClearDepth);
+                    add(alt->focusReference,VariantMode::FocusReference);
+                }
 #endif
                 if(!registered)remember(*result,nullptr);
             }else
@@ -464,7 +483,11 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
     };
     if (!shader) return origSet(device,shader);
     const bool authored=authoredMapActive();
+#if defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
+    if (!authored && !compare && focus) return origSet(device,shader);
+#else
     if (!authored && !compare && !focus) return origSet(device,shader);
+#endif
     IDirect3DPixelShader9* cached = nullptr;
     DWORD code[SHADER_WORDS];
     bool found = false;
@@ -480,9 +503,9 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
         known=true;
         if(v.mode==VariantMode::Terrain && !authored)continue;
         if(v.mode==VariantMode::Reference && (!compare || focus))continue;
-        if(v.mode==VariantMode::Focus && (!focus || compare))continue;
+        if(v.mode==VariantMode::ClearBloom && (focus || compare))continue;
         if(v.mode==VariantMode::FocusReference && (!focus || !compare))continue;
-        if(v.mode==VariantMode::Depth && !focus)continue;
+        if(v.mode==VariantMode::ClearDepth && focus)continue;
         selected=v.mode;
         if (v.device == device && v.compiled) {
             cached = v.compiled;
@@ -538,7 +561,7 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
 
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
 #if defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
-    return selectShader(device,shader,showReference,showFocus);
+    return selectShader(device,shader,showReference,cityFocus());
 #elif defined(OPENSCP_SKYLINE_COMPARE) && defined(OPENSCP_SDK_PRELOAD)
     return selectShader(device,shader,showReference);
 #else
