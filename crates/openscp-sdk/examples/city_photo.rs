@@ -1,4 +1,4 @@
-//! Build a reversible SCMOD update for an existing two-controller camera mod.
+//! Build a reversible SCMOD update or export the shared EA city view defaults.
 //! Reads installed data only. The host owns installation and rollback.
 use openscp_sdk::{
     ResourceId,
@@ -13,6 +13,8 @@ use std::{
     path::Path,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+#[path = "lens/city_defaults.rs"]
+mod city_defaults;
 #[cfg(feature = "rw4")]
 #[path = "lens/skyline.rs"]
 mod skyline;
@@ -276,13 +278,18 @@ impl dist::ArtifactSource for Sources {
 }
 fn main() -> Result<()> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let [flag, old, data, out] = args.as_slice()
+        && flag == "--defaults"
+    {
+        return city_defaults::export(Path::new(old), Path::new(data), Path::new(out));
+    }
     let (archive,camera,data,out,from,to)=match args.as_slice(){
         #[cfg(feature="rw4")]
         [flag,archive,camera,data,out] if flag=="--skyline" => (archive,camera,Some(Path::new(data)),out,"0.1.3","0.1.4"),
         [flag,archive,camera,out] if flag=="--center" => (archive,camera,None,out,"0.1.2","0.1.3"),
         [flag,archive,camera,out] if flag=="--soften" => (archive,camera,None,out,"0.1.1","0.1.2"),
         [archive,camera,data,out] => (archive,camera,Some(Path::new(data)),out,"0.1.0","0.1.1"),
-        _=>return Err("city_photo [--skyline] CAMERA.scmod INSTALLED.package SimCityData OUTPUT_DIR | --soften/--center PHOTO.scmod INSTALLED.package OUTPUT_DIR".into()),
+        _=>return Err("city_photo --defaults SKYLINE.package SimCityData OUTPUT_DIR | [--skyline] CAMERA.scmod INSTALLED.package SimCityData OUTPUT_DIR | --soften/--center PHOTO.scmod INSTALLED.package OUTPUT_DIR".into()),
     };
     let (limits, ctx) = (Limits::default(), OperationContext::default());
     ensure(

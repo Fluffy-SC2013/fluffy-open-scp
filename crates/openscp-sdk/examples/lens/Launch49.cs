@@ -30,11 +30,19 @@ static class Launch49 {
 #error The lighting test must never start the external preview.
 #endif
 #if EA50
-        // The Skyline camera, reflection map and lighting profile stay installed
-        // across both directions. RetailSwitch verifies and journals the pair.
+        // Both sides of the pair share one view profile. Restore must remain
+        // available even if the user removed the profile in Dawn.
         if(!Restore) {
             Launch48.Verify(ini,"65747EB62FA7F6FC34388988399DEAA90595E3986F394D8A3074C3AA36AF8CD6");
-            const string camera="748925309bcdfaeecc8f61632c2e6dc37438ec6e12c1b42f988eff82815cce29";
+            const string skyline="748925309bcdfaeecc8f61632c2e6dc37438ec6e12c1b42f988eff82815cce29";
+#if EA52
+            const string camera="628bbc8750991110ca13237ba1442d2c905346196581ae901e463e76340d6767";
+            if(File.Exists(Path.Combine(root,"SimCityData","OpenSCP_"+skyline+".package")))
+                throw new InvalidDataException(Launch48.T("请先停用旧镜头包「城市摄影」0.1.4，避免与 EA 默认镜头冲突。",
+                    "Disable City Photography 0.1.4 before using the EA camera defaults."));
+#else
+            const string camera=skyline;
+#endif
             Launch48.Verify(Path.Combine(root,"SimCityData","OpenSCP_"+camera+".package"),camera.ToUpperInvariant());
 #if !NO_PREVIEW
             Launch48.Verify(Path.Combine(files,"city_lens.exe"),LensBuild.Sha256);
