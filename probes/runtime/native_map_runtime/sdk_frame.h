@@ -120,7 +120,8 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     Byte* ring=mgr+0xdc;
     const unsigned burstLimit=effectiveBurstMs(phase);
     audit[load42::BudgetMs]=burstLimit;
-    unsigned stalled=0;
+    unsigned stalled=0,remaining=0;
+    bool approved=false;
     for(unsigned round=0;current();++round){
         const unsigned action=sdk_load_round(phase,round,elapsed(),stalled);
         if(!action){++audit[load42::PolicyExit];break;}
@@ -153,35 +154,40 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             audit[load42::PeakPending]=(std::max)(audit[load42::PeakPending],load42::Tick(occupied));
             if(before.any())++audit[memcmp(&before,&after,sizeof(before))?load42::Changed:load42::Unchanged];
         }
-        if(!before.any() || !after.any()){
+        if(!after.any()){
             ++audit[load42::Empty];
-            // Empty texture queue says nothing about native completion work.
-            // Only extend an active first pass; never spin on an empty queue.
-            if(round || before.any() || after.any() || !busy)break;
-            ++audit.jobs[load42::Eligible];
-            unsigned limit=audit.allowance();
-            if(!limit)break;
-            ++audit.jobs[load42::Approved];
+            // The last texture can unblock a completion, and that callback
+            // can in turn enqueue a new texture. Alternate the two queues
+            // under ONE worker grant for this frame, even after a long drain.
+            if(!busy)break;
+            if(!approved){
+                ++audit.jobs[load42::Eligible];
+                remaining=audit.allowance();
+                if(!remaining)break;
+                ++audit.jobs[load42::Approved];
+                approved=true;
+            }
+            if(!remaining)break;
             auto began=load42::now();
-            const unsigned cap=burstLimit;
-            for(unsigned i=0;i<limit;++i){
-                if(elapsed()>=cap){++audit.jobs[load42::Stopped];break;}
-                SwitchToThread();
-                if(!current() || yieldToInput() || audit.id!=ReadAcquire(&load42::sixGeneration)){
-                    ++audit.jobs[load42::Stopped];break;
-                }
-                unsigned spent=elapsed();
-                if(spent>=cap){++audit.jobs[load42::Stopped];break;}
-                const unsigned callBudget=(std::min)(budget,cap-spent);
-                if(!callBudget){++audit.jobs[load42::Stopped];break;}
-                ++audit.jobs[load42::Followups];
+            if(!before.any())SwitchToThread();
+            if(!current() || yieldToInput() || audit.id!=ReadAcquire(&load42::sixGeneration)
+               || textureManager()!=mgr){
+                ++audit.jobs[load42::Stopped];break;
+            }
+            const unsigned spent=elapsed();
+            if(spent>=burstLimit || !budget){++audit.jobs[load42::Stopped];break;}
+            --remaining;
+            ++audit.jobs[load42::Followups];
+            {
                 load42::Scope work(load42::Pump);
-                if(jobPump(self,callBudget)!=1)break;
-                ++audit.jobs[load42::Useful];
-                if(i==0)++audit.jobs[load42::Advanced];
+                busy=jobPump(self,(std::min)(budget,burstLimit-spent))==1;
             }
             audit.jobs[load42::FollowTicks]+=load42::now()-began;
-            break;
+            if(!busy)break;
+            ++audit.jobs[load42::Useful];
+            if(audit.jobs[load42::Followups]==1)++audit.jobs[load42::Advanced];
+            stalled=0;
+            continue;
         }
         if(!current()){++audit[load42::PhaseExit];break;}
         if(!memcmp(&before,&after,sizeof(before))){

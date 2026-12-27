@@ -203,8 +203,11 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
         snapshot.units=size.LowPart;
         slotForFile->receipt=snapshot.id;
         auto& view=slotForFile->archive;
-        sdk_va::Headroom headroom{};
-        bool haveMemory=sdk_va::queryHeadroom(&headroom);
+        // Most neighbour files are smaller than the snapshot floor. Even
+        // eligible files only need a VA walk for a large decoded member.
+        MEMORYSTATUSEX memory={};
+        memory.dwLength=sizeof(memory);
+        const bool haveMemory=GlobalMemoryStatusEx(&memory)!=FALSE;
         bool large=snapshot.id!=0;
 #ifdef OPENSCP_SKYLINE_MEMORY
         // On a switch, do not inflate a >32 MiB member a second time
@@ -212,8 +215,8 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
         large=large && !ReadAcquire(&switched) && !authoredMapActive();
 #endif
         if(haveMemory)
-            snapshot.hit=view.attach(h,size.LowPart,headroom.availVirtualMiB,
-                                     headroom.availPhysMiB,large,headroom.largestFree);
+            snapshot.hit=view.attach(h,size.LowPart,unsigned(memory.ullAvailVirtual>>20),
+                                     unsigned(memory.ullAvailPhys>>20),large);
         if(snapshot.id){
             load42::Lock hold;
             if(load42::generation==snapshot.id){

@@ -120,7 +120,7 @@ struct SaveView {
         return ok;
     }
     bool attach(HANDLE source,unsigned size,unsigned available,unsigned ram=1024,
-                bool allowLarge=false,SIZE_T largestFree=SIZE_T(256u<<20)){
+                bool allowLarge=false){
         result=load42::SnapshotIo;decodedSize=0;reused=false;
         if(data)return reject(load42::SnapshotBusy);
         if(!supported(size,available,ram)){
@@ -136,6 +136,19 @@ struct SaveView {
         if(!view)return false;
         // Extra headroom AND contiguous VA are required while validating a large
         // member (e.g. 48.5 MiB decoded EGB -> ~64 MiB Vec). Only compressed bytes survive.
+        SIZE_T largestFree=0;
+        if(allowLarge){
+            unsigned decoded=0;
+            if(transfer(view+size-4,reinterpret_cast<Byte*>(&decoded),4,false) &&
+               decoded>maxDecoded && decoded<=(64u<<20)){
+                sdk_va::Headroom headroom{};
+                if(sdk_va::queryHeadroom(&headroom)){
+                    available=(std::min)(available,headroom.availVirtualMiB);
+                    ram=(std::min)(ram,headroom.availPhysMiB);
+                    largestFree=headroom.largestFree;
+                }
+            }
+        }
         const bool canLarge=allowLarge && sdk_va::canDecodeLargeSnapshot(available,ram,largestFree);
         bool ok=acquire(view,size,canLarge);
         UnmapViewOfFile(view);

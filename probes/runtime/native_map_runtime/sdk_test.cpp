@@ -34,7 +34,42 @@ static bool aliasFallback(const float*,const float*,const float*,int,float*,floa
     ++calls;
     return false;
 }
+static void compareSegments(){
+    unsigned seed=19;
+    auto random=[&](){seed=seed*1664525u+1013904223u;return float(int(seed>>16)-32768)/1024.f;};
+    float poly[8]={};
+    for(unsigned i=0;i<65536;++i){
+        for(float& x:poly)x=random();
+        if(i%3==0)memcpy(poly+2,poly,8);
+        if(i%7==0){poly[2]=poly[0]+1.f/256.f;poly[3]=poly[1];}
+        float a[]={random(),random()},b[]={random(),random()};
+        if(i%4==0)memcpy(a,poly,8);
+        if(i%5==0)memcpy(b,poly+4,8);
+        if(i%11==0)memcpy(b,a,8);
+        float lo,hi,x,y;
+        unsigned edge=99,z=99;
+        const bool ref=retail::sdk_clip_xy(a,b,poly,4,&lo,&hi,&edge);
+        assert(retail::clipQuad(a,b,poly,&x,&y,&z)==ref);
+        assert(!memcmp(&lo,&x,4) && !memcmp(&hi,&y,4) && z==edge);
+    }
+    float box[]={0,0,0,2,2,2,2,0};
+    unsigned sums[2]={};
+    auto run=[&](bool packed){
+        auto start=std::chrono::steady_clock::now();
+        for(unsigned i=0;i<1048576;++i){
+            float a[]={-1.f,float(i%29)*0.1f},b[]={3.f,float(i%37)*0.1f},lo,hi;
+            unsigned edge=99;
+            bool hit=packed?retail::clipQuad(a,b,box,&lo,&hi,&edge):retail::sdk_clip_xy(a,b,box,4,&lo,&hi,&edge);
+            sums[packed]+=unsigned(hit)+edge+unsigned(lo*100)+unsigned(hi*100);
+        }
+        return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
+    };
+    auto scalar=run(false),packed=run(true);
+    assert(sums[0] && sums[0]==sums[1]);
+    printf("PASS 65536 exact segment comparisons, 1048576 clips scalar=%lldus packed=%lldus\n",scalar,packed);
+}
 static void compareQuad(){
+    compareSegments();
     unsigned seed=17;
     auto random=[&](){seed=seed*1664525u+1013904223u;return float(int(seed>>16)-32768)/1024.f;};
     float poly[8]={},point[2]={};
@@ -212,12 +247,19 @@ static void __fastcall drainMock(Byte* r,void*){
 // available after the native pass returns. This is a structural test,
 // not a prediction of the number of frames saved by a city.
 static unsigned readyBatches,jobCalls,lastJobBudget;
+static bool chainTextures;
 static unsigned char __fastcall jobsMock(void*,void*,unsigned ms){
     assert(!locked && (ms==8 || ms==2 || (ms>0 && ms<=125)));
     lastJobBudget=ms;
     ++jobCalls;
     if(stopOnPump)state[0x78]=0;
     if(!readyBatches)return 0;
+    if(chainTextures){
+        auto tail=fakeManager+0xdc+0x5c;
+        assert(word(tail)==word(tail-16));
+        unsigned next=word(tail)+4;
+        memcpy(tail,&next,4);
+    }
     --readyBatches;
     return 1;
 }
@@ -284,6 +326,19 @@ static void dispatchTests(){
     load42::publish();jobCalls=0;
     retail::publishFrame(state,6,2);
     assert(jobCalls==1 && !locked && !drained);
+    chainTextures=true;
+    readyBatches=24;
+    unsigned frames=0;
+    while(readyBatches && frames<24){frame(6,125);++frames;}
+    assert(frames==4 && drained==24 && !readyBatches && !locked);
+    readyBatches=10;interruptAt=25;
+    assert(frame(6,125)==1 && drained==25 && readyBatches==9 && !locked);
+    interruptAt=UINT_MAX;
+    assert(frame(0,125)==1 && drained==26 && readyBatches==8 && !locked);
+    chainTextures=false;
+    memset(fakeManager+0xdc,0,sizeof(fakeManager)-0xdc);
+    drained=0;
+    puts("PASS alternating 24 jobs and 24 textures in 4 frames at +6, input and zero grant");
     load42::detach(&box);
     assert(frame(6)==1);
     retail::jobPump=nullptr;
