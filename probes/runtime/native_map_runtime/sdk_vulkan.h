@@ -10,6 +10,9 @@
 namespace city_vk {
 using Microsoft::WRL::ComPtr;
 extern "C" int sdk_vk_open(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,void**);
+#ifdef OPENSCP_SKYLINE_HDR10
+extern "C" int sdk_vk_open_hdr10(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,float,float,void**);
+#endif
 extern "C" bool sdk_vk_submit(void*,UINT64,bool);
 extern "C" void sdk_vk_close(void*);
 
@@ -46,9 +49,28 @@ struct Resolve {
         }
     }
 
+#ifdef OPENSCP_SKYLINE_HDR10
+    bool hdr=false;
+    int initHdr10(ID3D12Device* device,UINT w,UINT h,float white,float peak){
+        if(loader || !(white>=1.f && white<peak && peak<=10000.f))return -1;
+        hdr=true;
+        return initStorage(device,w,h,white,peak);
+    }
     int init(ID3D12Device* device,UINT w,UINT h){
+        if(loader || hdr)return -1;
+        return initStorage(device,w,h,0.f,0.f);
+    }
+    int initStorage(ID3D12Device* device,UINT w,UINT h,float white,float peak){
+#else
+    int init(ID3D12Device* device,UINT w,UINT h){
+#endif
         if(!w || !h || w>8192 || h>8192)return -1;
         width=w; height=h; stride=(w*4+255u)&~255u;
+#ifdef OPENSCP_SKYLINE_HDR10
+        // Use the same row pitch for two 32-bit words in and one out.
+        // Keep the second plane 512-byte aligned even at odd heights.
+        if(hdr)stride=(w*8+511u)&~511u;
+#endif
         adapter=device->GetAdapterLuid();
         loader=LoadLibraryExW(L"vulkan-1.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
         auto proc=loader?GetProcAddress(loader,"vkGetInstanceProcAddr"):nullptr;
@@ -56,7 +78,7 @@ struct Resolve {
         D3D12_COMMAND_QUEUE_DESC qdesc{};
         if(FAILED(device->CreateCommandQueue(&qdesc,IID_PPV_ARGS(&queue))) ||
            FAILED(device->CreateFence(0,D3D12_FENCE_FLAG_SHARED,IID_PPV_ARGS(&sync))))return -3;
-        // A single shared heap. Copy the complete, pitched BGRA image to
+        // A single shared heap. Copy the complete, pitched input image to
         // plane zero; Vulkan writes a distinct result into plane one.
         D3D12_RESOURCE_DESC rd{};
         rd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -82,6 +104,9 @@ struct Resolve {
         if(FAILED(device->CreateSharedHandle(heap.Get(),nullptr,GENERIC_ALL,nullptr,&mem.value)) ||
             FAILED(device->CreateSharedHandle(sync.Get(),nullptr,GENERIC_ALL,nullptr,&fence.value)))return -7;
         UINT64 id=(UINT64(UINT(adapter.HighPart))<<32)|adapter.LowPart;
+#ifdef OPENSCP_SKYLINE_HDR10
+        if(hdr)return sdk_vk_open_hdr10(proc,id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak,&vk);
+#endif
         return sdk_vk_open(proc,id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,&vk);
     }
 
@@ -111,7 +136,15 @@ struct Resolve {
         return list->Close();
     }
 
+#ifdef OPENSCP_SKYLINE_HDR10
+    // Encoding only. Presentation must separately establish a PQ color
+    // space. Never write PQ into a surface intended for SDR presentation.
+    int run(IDirect3DDevice9On12* provider,IDirect3DSurface9* surface,bool split,
+            IDirect3DSurface9* pq=nullptr){
+        if(hdr!=bool(pq) || (hdr && (pq==surface || split)))return -17;
+#else
     int run(IDirect3DDevice9On12* provider,IDirect3DSurface9* surface,bool split){
+#endif
         auto& slot=slots[index%3];
         auto completed=sync->GetCompletedValue();
         if(completed==UINT64_MAX)return -8;
@@ -135,9 +168,25 @@ struct Resolve {
         UINT64 ready=0;
         const auto desc=color->GetDesc();
         const DXGI_FORMAT fmt=desc.Format;
-        if((fmt==DXGI_FORMAT_B8G8R8A8_UNORM || fmt==DXGI_FORMAT_B8G8R8X8_UNORM) &&
-           desc.Width==width && desc.Height==height && desc.SampleDesc.Count==1 &&
-           SUCCEEDED(record(color.Get(),fmt,slot,false)) && SUCCEEDED(record(color.Get(),fmt,slot,true))){
+        bool valid=fmt==DXGI_FORMAT_B8G8R8A8_UNORM || fmt==DXGI_FORMAT_B8G8R8X8_UNORM;
+        auto result=color.Get();
+        auto outFormat=fmt;
+#ifdef OPENSCP_SKYLINE_HDR10
+        ComPtr<ID3D12Resource> encoded;
+        if(hdr){
+            valid=false;
+            if(fmt==DXGI_FORMAT_R16G16B16A16_FLOAT &&
+               SUCCEEDED(provider->UnwrapUnderlyingResource(pq,queue.Get(),IID_PPV_ARGS(&encoded)))){
+                result=encoded.Get();
+                const auto out=result->GetDesc();
+                outFormat=out.Format;
+                valid=outFormat==DXGI_FORMAT_R10G10B10A2_UNORM && out.Width==width &&
+                      out.Height==height && out.SampleDesc.Count==1;
+            }
+        }
+#endif
+        if(valid && desc.Width==width && desc.Height==height && desc.SampleDesc.Count==1 &&
+           SUCCEEDED(record(color.Get(),fmt,slot,false)) && SUCCEEDED(record(result,outFormat,slot,true))){
             ID3D12CommandList* toGpu=slot.before.Get();
             ID3D12CommandList* toGame=slot.after.Get();
             queue->ExecuteCommandLists(1,&toGpu);
@@ -161,8 +210,13 @@ struct Resolve {
             }
         }
         auto fence=sync.Get();
-        auto hr=provider->ReturnUnderlyingResource(surface,ready?1:0,ready?&ready:nullptr,ready?&fence:nullptr);
-        return FAILED(hr)?-15:status;
+        auto giveBack=[&](IDirect3DSurface9* borrowed){
+            return provider->ReturnUnderlyingResource(borrowed,ready?1:0,ready?&ready:nullptr,ready?&fence:nullptr);
+        };
+#ifdef OPENSCP_SKYLINE_HDR10
+        if(encoded && FAILED(giveBack(pq)))status=-15;
+#endif
+        return FAILED(giveBack(surface))?-15:status;
     }
 };
 

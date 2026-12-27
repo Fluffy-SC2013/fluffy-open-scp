@@ -11,6 +11,7 @@ skyline-contact = ["skyline-nature", "openscp-sdk/skyline-contact"]
 skyline-optics = ["skyline-contact", "openscp-sdk/skyline-optics"]
 skyline-vulkan = ["skyline-optics", "openscp-sdk/skyline-tile-guard", "dep:ash", "dep:naga"]
 skyline-photo = ["skyline-vulkan", "openscp-sdk/skyline-photo"]
+skyline-hdr10 = ["skyline-photo"]
 
 [build-dependencies]
 naga = { version = "29", optional = true, features = ["wgsl-in", "spv-out"] }

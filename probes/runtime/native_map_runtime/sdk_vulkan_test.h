@@ -2,8 +2,71 @@
 // Standalone hardware regression only. The retail renderer never reads
 // back pixels. The test drives the same EndScene and device-reset path.
 extern "C" __declspec(dllexport) DWORD NvOptimusEnablement=1;
+#ifdef OPENSCP_SKYLINE_HDR10
+static void checkHdr10(IDirect3DDevice9* dev,UINT w,UINT h){
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IDirect3DDevice9On12> provider;
+    ComPtr<ID3D12Device> device;
+    assert(SUCCEEDED(dev->QueryInterface(IID_PPV_ARGS(&provider))));
+    assert(SUCCEEDED(provider->GetD3D12Device(IID_PPV_ARGS(&device))));
+    city_vk::Resolve hdr;
+    assert(hdr.initHdr10(device.Get(),w,h,203,203)<0);
+    assert(hdr.initHdr10(device.Get(),w,h,203,10001)<0);
+    assert(!hdr.heap && hdr.initHdr10(device.Get(),w,h,203,1000)==0);
+    ComPtr<IDirect3DSurface9> src,dst,upload,read;
+    constexpr auto fp=D3DFMT_A16B16G16R16F;
+    constexpr auto ten=D3DFMT_A2B10G10R10;
+    assert(SUCCEEDED(dev->CreateRenderTarget(w,h,fp,D3DMULTISAMPLE_NONE,0,FALSE,&src,nullptr)));
+    assert(SUCCEEDED(dev->CreateRenderTarget(w,h,ten,D3DMULTISAMPLE_NONE,0,FALSE,&dst,nullptr)));
+    assert(SUCCEEDED(dev->CreateOffscreenPlainSurface(w,h,fp,D3DPOOL_SYSTEMMEM,&upload,nullptr)));
+    assert(SUCCEEDED(dev->CreateOffscreenPlainSurface(w,h,ten,D3DPOOL_SYSTEMMEM,&read,nullptr)));
+    // Half float black, 1x/4x neutral, primaries, 16x neutral and negative.
+    constexpr WORD one=0x3c00,four=0x4400,high=0x4c00;
+    constexpr WORD samples[][4]={{0,0,0,one},{one,one,one,0},{four,four,four,one},
+        {one,0,0,one},{0,one,0,one},{0,0,one,one},{high,high,high,one},{0xbc00,0,0,one}};
+    // Independent ST 2084 reference, diffuse white 203 nits / peak 1000 nits.
+    constexpr int codes[][3]={{0,0,0},{594,594,594},{702,702,702},{545,335,225},
+        {479,585,355},{296,201,582},{749,749,749},{0,0,0}};
+    D3DLOCKED_RECT rect{};
+    assert(SUCCEEDED(upload->LockRect(&rect,nullptr,0)));
+    for(UINT y=0;y<h;++y){
+        auto row=static_cast<BYTE*>(rect.pBits)+y*rect.Pitch;
+        for(UINT x=0;x<w;++x)memcpy(row+8*x,samples[(x+y)%8],8);
+    }
+    assert(SUCCEEDED(upload->UnlockRect()));
+    assert(SUCCEEDED(dev->UpdateSurface(upload.Get(),nullptr,src.Get(),nullptr)));
+    assert(hdr.run(provider.Get(),src.Get(),false)==-17);
+    assert(hdr.run(provider.Get(),src.Get(),false,src.Get())==-17);
+    assert(hdr.run(provider.Get(),dst.Get(),false,src.Get())==-11);
+    for(int i=0;i<4;++i)assert(hdr.run(provider.Get(),src.Get(),false,dst.Get())==1);
+    assert(SUCCEEDED(dev->GetRenderTargetData(dst.Get(),read.Get())));
+    assert(SUCCEEDED(read->LockRect(&rect,nullptr,D3DLOCK_READONLY)));
+    for(UINT y=0;y<h;++y){
+        auto row=reinterpret_cast<const DWORD*>(static_cast<const BYTE*>(rect.pBits)+y*rect.Pitch);
+        for(UINT x=0;x<w;++x){
+            assert((row[x]>>30)==3);
+            for(int c=0;c<3;++c){
+                int code=int((row[x]>>(10*c))&1023u);
+                assert(abs(code-codes[(x+y)%8][c])<=1);
+            }
+        }
+    }
+    assert(SUCCEEDED(read->UnlockRect()));
+    // Source must stay linear. Reuse and read the source after the GPU fence.
+    assert(SUCCEEDED(dev->GetRenderTargetData(src.Get(),upload.Get())));
+    assert(SUCCEEDED(upload->LockRect(&rect,nullptr,D3DLOCK_READONLY)));
+    assert(!memcmp(rect.pBits,samples,sizeof(samples)));
+    assert(SUCCEEDED(upload->UnlockRect()));
+    printf("PASS Vulkan FP16 to BT.2020/PQ RGB10A2 %ux%u, +/-1 code, source preserved\n",w,h);
+}
+#endif
+
 static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
     using Microsoft::WRL::ComPtr;
+#ifdef OPENSCP_SKYLINE_HDR10
+    checkHdr10(dev,1351,759);
+    checkHdr10(dev,3840,2160);
+#endif
     constexpr DWORD dark=0x00516273;
     for(UINT w:{1920u,1351u,3840u}){
         pp.BackBufferWidth=w;

@@ -56,6 +56,44 @@ impl Drop for Resolve {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Output {
+    Sdr,
+    #[cfg(feature = "skyline-hdr10")]
+    Hdr10 {
+        white: f32,
+        peak: f32,
+    },
+}
+
+impl Output {
+    fn shader(self, width: u32, pitch: u32) -> Result<(&'static [u8], u32)> {
+        match self {
+            Self::Sdr if width <= pitch => Ok((
+                include_bytes!(concat!(env!("OUT_DIR"), "/city_resolve.spv")),
+                16,
+            )),
+            #[cfg(feature = "skyline-hdr10")]
+            Self::Hdr10 { white, peak }
+                if width <= pitch / 2 && white >= 1. && white < peak && peak <= 10000. =>
+            {
+                Ok((
+                    include_bytes!(concat!(env!("OUT_DIR"), "/city_hdr10.spv")),
+                    20,
+                ))
+            }
+            _ => Err(1),
+        }
+    }
+}
+
+struct Frame {
+    width: u32,
+    height: u32,
+    pitch: u32,
+    output: Output,
+}
+
 impl Resolve {
     unsafe fn init(
         &mut self,
@@ -64,14 +102,20 @@ impl Resolve {
         heap: isize,
         fence: isize,
         bytes: u64,
-        dims: [u32; 3],
+        frame: Frame,
     ) -> Result<()> {
-        let [width, height, pitch] = dims;
+        let Frame {
+            width,
+            height,
+            pitch,
+            output,
+        } = frame;
+        let (shader, push_bytes) = output.shader(width, pitch)?;
         let size = u64::from(pitch)
             .checked_mul(u64::from(height))
             .and_then(|n| n.checked_mul(8))
             .ok_or(1)?;
-        if width == 0 || height == 0 || width > pitch || size > bytes || size > u32::MAX as u64 {
+        if width == 0 || height == 0 || size > bytes || size > u32::MAX as u64 {
             return Err(1);
         }
         unsafe {
@@ -253,7 +297,9 @@ impl Resolve {
                     .buffer_info(&buffers)],
                 &[],
             );
-            let ranges = [vk::PushConstantRange::default().size(16).stage_flags(stage)];
+            let ranges = [vk::PushConstantRange::default()
+                .size(push_bytes)
+                .stage_flags(stage)];
             self.layout = d
                 .create_pipeline_layout(
                     &vk::PipelineLayoutCreateInfo::default()
@@ -262,9 +308,7 @@ impl Resolve {
                     None,
                 )
                 .map_err(|_| 20)?;
-            let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/city_resolve.spv"));
-            let words =
-                ash::util::read_spv(&mut std::io::Cursor::new(bytes.as_slice())).map_err(|_| 21)?;
+            let words = ash::util::read_spv(&mut std::io::Cursor::new(shader)).map_err(|_| 21)?;
             let module = d
                 .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None)
                 .map_err(|_| 22)?;
@@ -337,13 +381,21 @@ impl Resolve {
                     &sets,
                     &[],
                 );
-                let pc = [width, height, pitch, variant as u32];
+                let pc = match output {
+                    Output::Sdr => [width, height, pitch, variant as u32, 0],
+                    #[cfg(feature = "skyline-hdr10")]
+                    Output::Hdr10 { white, peak } => {
+                        [width, height, pitch, white.to_bits(), peak.to_bits()]
+                    }
+                };
+                // The byte slice borrows only initialized u32 words.
+                let constants = slice::from_raw_parts(pc.as_ptr().cast(), size_of_val(&pc));
                 d.cmd_push_constants(
                     cmd,
                     self.layout,
                     stage,
                     0,
-                    slice::from_raw_parts(pc.as_ptr().cast(), 16),
+                    &constants[..push_bytes as usize],
                 );
                 d.cmd_dispatch(cmd, width.div_ceil(16), height.div_ceil(16), 1);
                 let release = barrier
@@ -409,6 +461,68 @@ unsafe extern "C" fn sdk_vk_open(
     pitch: u32,
     out: *mut *mut Resolve,
 ) -> i32 {
+    unsafe {
+        open(
+            proc,
+            luid,
+            heap,
+            fence,
+            bytes,
+            Frame {
+                width,
+                height,
+                pitch,
+                output: Output::Sdr,
+            },
+            out,
+        )
+    }
+}
+
+// Requires an explicit, separate RGB10A2 destination. The SDR entry point
+// never selects the HDR pipeline based on the display or pixel count.
+#[cfg(feature = "skyline-hdr10")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_vk_open_hdr10(
+    proc: Option<vk::PFN_vkGetInstanceProcAddr>,
+    luid: u64,
+    heap: isize,
+    fence: isize,
+    bytes: u64,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    white: f32,
+    peak: f32,
+    out: *mut *mut Resolve,
+) -> i32 {
+    unsafe {
+        open(
+            proc,
+            luid,
+            heap,
+            fence,
+            bytes,
+            Frame {
+                width,
+                height,
+                pitch,
+                output: Output::Hdr10 { white, peak },
+            },
+            out,
+        )
+    }
+}
+
+unsafe fn open(
+    proc: Option<vk::PFN_vkGetInstanceProcAddr>,
+    luid: u64,
+    heap: isize,
+    fence: isize,
+    bytes: u64,
+    frame: Frame,
+    out: *mut *mut Resolve,
+) -> i32 {
     catch_unwind(|| {
         let Some(get_instance_proc_addr) = proc else {
             return 1;
@@ -421,9 +535,7 @@ unsafe extern "C" fn sdk_vk_open(
             let entry = Entry::from_static_fn(ash::StaticFn {
                 get_instance_proc_addr,
             });
-            if let Err(code) =
-                renderer.init(&entry, luid, heap, fence, bytes, [width, height, pitch])
-            {
+            if let Err(code) = renderer.init(&entry, luid, heap, fence, bytes, frame) {
                 return code;
             }
             *out = Box::into_raw(renderer);
@@ -443,5 +555,29 @@ unsafe extern "C" fn sdk_vk_submit(context: *mut Resolve, wait: u64, split: bool
 unsafe extern "C" fn sdk_vk_close(context: *mut Resolve) {
     if !context.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| unsafe { drop(Box::from_raw(context)) }));
+    }
+}
+
+#[cfg(all(test, feature = "skyline-hdr10"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hdr10_requires_fp16_pitch_and_finite_display_levels() {
+        let hdr = |white, peak| Output::Hdr10 { white, peak };
+        let screen = hdr(203., 1000.);
+        assert!(screen.shader(1351, 2701).is_err());
+        assert_eq!(screen.shader(1351, 2702).unwrap().1, 20);
+        assert_eq!(Output::Sdr.shader(1351, 1351).unwrap().1, 16);
+        for (white, peak) in [
+            (0., 1000.),
+            (203., 203.),
+            (1000., 203.),
+            (203., 10001.),
+            (f32::NAN, 1000.),
+            (203., f32::INFINITY),
+        ] {
+            assert!(hdr(white, peak).shader(1351, 2702).is_err());
+        }
     }
 }
