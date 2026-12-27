@@ -73,6 +73,7 @@ static class Launch48 {
                 throw new IOException(T("请先退出 SimCity、Dawn 和旧预览。","Close SimCity, Dawn and the old preview first."));
         }
     }
+#if !NO_PREVIEW
     [STAThread] static int Main() {
         try {
 #if !RESTORE
@@ -140,4 +141,5 @@ static class Launch48 {
             return 1;
         }
     }
+#endif
 }

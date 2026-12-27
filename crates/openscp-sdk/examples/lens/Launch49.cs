@@ -24,7 +24,9 @@ static class Launch49 {
             Launch48.Verify(ini,"65747EB62FA7F6FC34388988399DEAA90595E3986F394D8A3074C3AA36AF8CD6");
             const string camera="748925309bcdfaeecc8f61632c2e6dc37438ec6e12c1b42f988eff82815cce29";
             Launch48.Verify(Path.Combine(root,"SimCityData","OpenSCP_"+camera+".package"),camera.ToUpperInvariant());
+#if !NO_PREVIEW
             Launch48.Verify(Path.Combine(files,"city_lens.exe"),LensBuild.Sha256);
+#endif
         }
         using(var stream=typeof(Launch49).Assembly.GetManifestResourceStream("runtime"))
         using(var reader=new BinaryReader(stream))
@@ -69,7 +71,9 @@ static class Launch49 {
     }
     [STAThread] static int Main() {
         try {
+#if !NO_PREVIEW
             Process viewer;
+#endif
             using(var gate=new Mutex(false,@"Local\OpenSCP-Dawn-EA-Switch")) {
                 if(!gate.WaitOne(0)) throw new IOException(Launch48.T("正在切换版本。","Another switch is in progress."));
                 Launch48.Closed();
@@ -93,18 +97,23 @@ static class Launch49 {
 #endif
                     return 0;
                 }
-                var preview=new ProcessStartInfo(Path.Combine(files,"city_lens.exe"),"--preview"){
-                    UseShellExecute=false,WorkingDirectory=files
-                };
                 var game=new ProcessStartInfo(dawn){UseShellExecute=false,WorkingDirectory=Bundle.Root};
 #if EA50
-                preview.EnvironmentVariables["OPENSCP_LENS_STATS"]="1";
                 game.EnvironmentVariables["OPENSCP_VEHICLE_SPEED"]="0";
 #if STOCK_GLASS
                 game.EnvironmentVariables.Remove("OPENSCP_CUBE_LOD_BIAS");
 #else
                 game.EnvironmentVariables["OPENSCP_CUBE_LOD_BIAS"]="-2.0";
 #endif
+#endif
+#if NO_PREVIEW
+                Process.Start(game);
+#else
+                var preview=new ProcessStartInfo(Path.Combine(files,"city_lens.exe"),"--preview"){
+                    UseShellExecute=false,WorkingDirectory=files
+                };
+#if EA50
+                preview.EnvironmentVariables["OPENSCP_LENS_STATS"]="1";
 #endif
                 viewer=Process.Start(preview);
                 try {
@@ -114,11 +123,14 @@ static class Launch49 {
                     if(!viewer.HasExited) viewer.Kill();
                     throw;
                 }
+#endif
             }
+#if !NO_PREVIEW
             using(viewer) {
                 viewer.WaitForExit();
-                if(viewer.ExitCode!=0) throw new IOException(Launch48.T("预览已停止。请使用窗口模式，并在 Windows 弹窗中选择 SimCity。游戏可以继续运行。","Preview stopped. Use windowed mode and select SimCity in the Windows picker. The game can keep running."));
+                if(viewer.ExitCode!=0) throw new IOException(Launch48.T("外置预览已停止。游戏可以继续运行，只有预览需要采集游戏窗口。","The external preview stopped. You can keep playing. Only the preview needs window capture."));
             }
+#endif
             return 0;
         } catch(Exception e) {
 #if EA50
