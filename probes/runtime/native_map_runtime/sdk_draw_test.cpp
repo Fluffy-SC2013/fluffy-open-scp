@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include "contour_device.h"
 #include "sdk_vertex_pool.h"
 
@@ -327,6 +328,22 @@ static void checkLightComparison(IDirect3DDevice9* dev){
             authored=i<3;
             contour::showReference=held;
             assert(dev->SetPixelShader(ps)==D3D_OK);
+            assert(dev->SetPixelShader(ps)==D3D_OK); // exercise repeats even without timing
+            if(i==1 && !shortPrograms && !longPrograms && GetEnvironmentVariableW(L"OPENSCP_TEST_RESOLVE_COST",nullptr,0)){
+                // Same public entry point for each call, including variant selection.
+                LARGE_INTEGER hz{},start{},stop{};
+                assert(QueryPerformanceFrequency(&hz));
+                constexpr unsigned repeats=100000;
+                double samples[11]={};
+                for(auto& sample:samples){
+                    assert(QueryPerformanceCounter(&start));
+                    for(unsigned j=0;j<repeats;++j)assert(dev->SetPixelShader(ps)==D3D_OK);
+                    assert(QueryPerformanceCounter(&stop));
+                    sample=(stop.QuadPart-start.QuadPart)*1e9/hz.QuadPart/repeats;
+                }
+                std::sort(samples,samples+11);
+                printf("BENCH repeated SetPixelShader median %.2f ns\n",samples[5]);
+            }
             IDirect3DPixelShader9* bound=nullptr;
             assert(dev->GetPixelShader(&bound)==D3D_OK && bound);
             UINT len=sizeof(actual);
@@ -471,13 +488,15 @@ static void checkTerrain(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
         bindings=0;
         for(unsigned i=0;i<256;++i)assert(g::submitShader(dev,ps,countBinding)==D3D_OK);
-        assert(bindings==1);
+        assert(bindings==1 && g::alreadyBound(dev,ps) && !g::alreadyBound(dev,nullptr));
         assert(FAILED(g::submitShader(dev,nullptr,rejectBinding)));
+        assert(!g::alreadyBound(dev,ps));
         assert(g::submitShader(dev,ps,countBinding)==D3D_OK && bindings==2);
         IDirect3DStateBlock9* block=nullptr;
         assert(SUCCEEDED(dev->BeginStateBlock()));
         assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
         assert(SUCCEEDED(dev->EndStateBlock(&block)) && block);
+        assert(!g::alreadyBound(dev,ps));
         assert(g::submitShader(dev,ps,countBinding)==D3D_OK && bindings==3);
         assert(SUCCEEDED(block->Apply()));
         assert(g::submitShader(dev,ps,countBinding)==D3D_OK && bindings==4);

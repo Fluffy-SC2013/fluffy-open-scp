@@ -28,15 +28,17 @@ using ReleaseShader = ULONG (WINAPI*)(IDirect3DPixelShader9*);
 template<class Fn, unsigned Capacity = 8>
 struct SlotTable {
     struct Entry {
-        const void* vtable;
+        std::atomic<const void*> vtable{nullptr};
         std::atomic<Fn> original{nullptr};
     };
     Entry entries[Capacity];
-    volatile LONG count;
+    std::atomic<LONG> count{0};
 
     Fn get(const void* object) const {
         const void* vtable = *reinterpret_cast<const void* const*>(object);
-        const LONG n = InterlockedCompareExchange(const_cast<volatile LONG*>(&count), 0, 0);
+        // Bind publishes the completed entry before installing the wrapper.
+        // An acquire load needs no locked read/modify/write on each draw.
+        const LONG n = count.load(std::memory_order_acquire);
         for (LONG i = 0; i < n; ++i) {
             if (entries[i].vtable == vtable) return entries[i].original.load(std::memory_order_acquire);
         }
@@ -95,11 +97,11 @@ void bind(void* object, unsigned index, Fn replacement, SlotTable<Fn>& table, bo
         const LONG idx = table.count;
         table.entries[idx].vtable = vtable;
         table.entries[idx].original = current;
-        InterlockedExchange(&table.count, idx + 1);
+        table.count.store(idx + 1, std::memory_order_release);
         void* prior = InterlockedCompareExchangePointer(slot, reinterpret_cast<void*>(replacement),
                                                         reinterpret_cast<void*>(current));
         if (prior != reinterpret_cast<void*>(current)) {
-            InterlockedExchange(&table.count, idx);
+            table.count.store(idx, std::memory_order_release);
             table.entries[idx].vtable = nullptr;
             table.entries[idx].original = nullptr;
         }
@@ -139,6 +141,7 @@ static unsigned nextVariant;
 #ifdef OPENSCP_SDK_PRELOAD
 static volatile LONG shaderEpoch;
 namespace draw {
+static bool alreadyBound(IDirect3DDevice9*,IDirect3DPixelShader9*);
 static HRESULT submitShader(IDirect3DDevice9*,IDirect3DPixelShader9*,SetShader);
 }
 #endif
@@ -511,6 +514,14 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
         if(v.mode==VariantMode::ClearDepth && focus)continue;
         selected=v.mode;
         if (v.device == device && v.compiled) {
+#ifdef OPENSCP_SDK_PRELOAD
+            // Compare the selected variant under its existing lifetime lock.
+            // No COM reference or cached shader pointer escapes this fast path.
+            if (draw::alreadyBound(device, v.compiled)) {
+                ReleaseSRWLockShared(&variantLock);
+                return D3D_OK;
+            }
+#endif
             cached = v.compiled;
             cached->AddRef();
         } else {

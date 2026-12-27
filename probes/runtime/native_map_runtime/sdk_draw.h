@@ -68,6 +68,11 @@ static bool eligible(Device* d){
     if(!current && !disabled)invalidate();
     return false;
 }
+static bool alreadyBound(Device* d,IDirect3DPixelShader9* value){
+    return boundPixel.known && boundPixel.address==reinterpret_cast<uintptr_t>(value) &&
+           boundPixel.epoch==shaderEpoch && current==d && stamp==generation &&
+           !disabled && !recording;
+}
 static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader method){
     if(!eligible(d)){
         InterlockedIncrement(&shaderEpoch);
@@ -118,6 +123,11 @@ static HRESULT WINAPI end(Device* d){
     HRESULT hr=stop.get(d)(d);
 #ifdef OPENSCP_SKYLINE_VULKAN
     if(hr==D3D_OK && !recording){
+#ifdef OPENSCP_SKYLINE_ISOLATE
+        // Device selection is fixed for the entire process. A system device
+        // has no Vulkan state to service, including during a map change.
+        if(!city_vk::stockOptIn())return hr;
+#endif
         const bool city=sdkCityActive();
         // The loader also presents frames after publishing the terrain.
         // Leave them alone, including device creation, fences and teardown.
@@ -379,10 +389,14 @@ template<class T,class F> static HRESULT rasterWrite(Device* d,bool rect,const T
     return hr;
 }
 static HRESULT WINAPI setView(Device* d,const D3DVIEWPORT9* p){
-    return rasterWrite(d,false,p,views.get(d));
+    return rasterWrite(d,false,p,[](Device* dev,const D3DVIEWPORT9* view){
+        return views.get(dev)(dev,view);
+    });
 }
 static HRESULT WINAPI setRect(Device* d,const RECT* p){
-    return rasterWrite(d,true,p,scissors.get(d));
+    return rasterWrite(d,true,p,[](Device* dev,const RECT* rect){
+        return scissors.get(dev)(dev,rect);
+    });
 }
 static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface){
     // A target switch can implicitly reset viewport and scissor.
