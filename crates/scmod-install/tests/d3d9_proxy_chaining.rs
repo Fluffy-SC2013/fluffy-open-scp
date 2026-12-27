@@ -388,6 +388,18 @@ fn prepare_stock_installation(root: &Path) -> Targets {
     }
 }
 
+fn write_dgvoodoo_fixture(bin: &Path, bytes: &[u8]) {
+    // Keep dgVoodoo's original spelling on Windows. On case-sensitive volumes
+    // seed the exact destination the installer will replace and roll back.
+    let original = bin.join("D3D9.dll");
+    let destination = bin.join("d3d9.dll");
+    fs::write(&original, bytes).unwrap();
+    if !destination.try_exists().unwrap() {
+        fs::rename(original, &destination).unwrap();
+    }
+    assert_eq!(fs::read(destination).unwrap(), bytes);
+}
+
 #[test]
 fn external_dgvoodoo_wrapper_is_atomically_chained_rolled_back_and_preserved_across_maps() {
     assert_eq!(digest(R12_RUNTIME_BYTES), R12_DLL_SHA256);
@@ -415,8 +427,7 @@ fn external_dgvoodoo_wrapper_is_atomically_chained_rolled_back_and_preserved_acr
     let install_root = work.join("game");
     let targets = prepare_stock_installation(&install_root);
     let dgvoodoo_v1 = synthetic_external_d3d9_dll(0x014c, true, true, 1);
-    // Match real dgVoodoo 2.87.6 uppercase filename in SimCity/.
-    fs::write(install_root.join("SimCity/D3D9.dll"), &dgvoodoo_v1).unwrap();
+    write_dgvoodoo_fixture(&install_root.join("SimCity"), &dgvoodoo_v1);
 
     // 1. Failed commit must roll back both OpenSCP-d3d9-backend.dll and d3d9.dll.
     let stage1 = work.join("stage1");
@@ -618,7 +629,7 @@ fn local_retail_simcity_assets_coexist_with_external_d3d9_wrapper() {
         game_data.join("SimCity_App.package"),
     )
     .unwrap();
-    fs::write(bin.join("D3D9.dll"), &wrapper_bytes).unwrap();
+    write_dgvoodoo_fixture(&bin, &wrapper_bytes);
     fs::write(
         bin.join("dgVoodoo.conf"),
         b"[DirectX]\r\nOutputAPI = d3d11_fl11_0\r\n",
