@@ -21,6 +21,7 @@
 #include "sdk_outline.h"
 #include "sdk_volume_visibility.h"
 #include "sdk_terrain_band.h"
+#include "sdk_load_tiles.h"
 #include "sdk_swarm.h"
 #include "sdk_post_commands.h"
 #include "sdk_particle_state.h"
@@ -152,6 +153,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         trafficFrame::prepare();
         outline::prepare();
         terrainBand::prepare();
+        terrainBand::tiles::prepare();
         if(swarm::matches(image)){
             bindEntry(0x693430,{0x83,0xec,0x40,0x57,0x8b,0xf9},swarm::nativeWorld,swarm::world);
             bindEntry(0x694c40,{0x55,0x8b,0xe9,0x83,0x7d,0x24,0},swarm::nativeGroup,swarm::group);

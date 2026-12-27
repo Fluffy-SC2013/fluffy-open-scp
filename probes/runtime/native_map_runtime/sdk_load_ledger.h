@@ -20,6 +20,13 @@ static Tick words[240];
 static Mailbox* published;
 static HANDLE plannerWake;
 static volatile LONG generation;
+// Terrain selection runs on the frame thread. Publish once at a phase
+// boundary so visiting a visible node never waits for the ledger lock.
+static volatile LONG refinementGeneration;
+static void publishRefinementPhase(){
+    const auto mask=words[Mask];
+    InterlockedExchange(&refinementGeneration,words[World] && (mask==7 || mask==6)?generation:0);
+}
 // Independent of the traffic mailbox. Terrain exists long before the first
 // city frame. The render thread must never take the load lock to check it.
 static volatile LONG frameReady;
@@ -51,6 +58,7 @@ static void detach(Mailbox* dest){
     if(published==dest){publish();published=nullptr;plannerWake=nullptr;}
 }
 static void reset(Tick t){
+    InterlockedExchange(&refinementGeneration,0);
     InterlockedExchange(&frameReady,0);
     InterlockedExchange(&sixGeneration,0);
     memset(words,0,sizeof(words));
@@ -66,11 +74,13 @@ static void world(){
     const Tick t=now();
     if(!words[Start] || words[End] || words[World])reset(t);
     words[World]=t;
+    publishRefinementPhase();
     publish();
 }
 static void retire(){
     if(!enabled)return;
     Lock guard;
+    InterlockedExchange(&refinementGeneration,0);
     InterlockedExchange(&frameReady,0);
     if(!words[End])words[Flags]|=1;
     InterlockedExchange(&sixGeneration,0);InterlockedExchange(&generation,0);
@@ -93,6 +103,7 @@ static void transition(Tick t,unsigned mask){
     if(mask==6)sliceStart(t);
     words[Durations+words[Mask]]+=t-words[Last];
     words[Mask]=mask;words[Last]=t;
+    publishRefinementPhase();
     Tick i=words[Transitions]++;
     if(i<24){words[Edges+i*2]=t;words[Edges+i*2+1]=mask;}
     else words[Flags]|=2;

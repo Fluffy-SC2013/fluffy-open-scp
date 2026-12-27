@@ -1075,7 +1075,7 @@ int wmain(int argc,wchar_t** argv){
             assert(camera==(mismatch?0u:1u));
         }
 #endif
-        assert(patches.size()==(stock?97u:(mismatch?21u:(ea?116u:41u)))+laneEntry+movement+camera+commuteSlot);
+        assert(patches.size()==(stock?100u:(mismatch?21u:(ea?119u:41u)))+laneEntry+movement+camera+commuteSlot);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

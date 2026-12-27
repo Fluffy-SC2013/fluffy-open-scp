@@ -17,7 +17,76 @@ static bool reference(float factor,float blend,float scale,int lod,const float* 
     float low=(left-(left-prev)*blend)*factor*scale;
     return (close>0?close:0)<=high && low<(faraway>0?faraway:0);
 }
+static unsigned issued,passed;
+static bool full;
+static void __fastcall submitTile(Byte* svt,void*,unsigned lod,unsigned x,unsigned y,unsigned){
+    ++passed;
+    if(full || lod)return;
+    auto table=reinterpret_cast<Byte*>(word(svt+0x2f0));
+    auto entries=reinterpret_cast<Byte*>(word(table+8));
+    auto entry=entries+16*(x+y*4);
+    if(!word(entry+12)){
+        sim16::put(entry+12,1u);
+        ++issued;
+    }
+}
+static void checkTiles(){
+    using namespace terrainBand::tiles;
+    Byte svt[0x304]={},lut[24*3]={},cells[16*16]={},root[0x48]={};
+    sim16::put(svt+0x300,3u);sim16::put(svt+0x2f0,lut);
+    sim16::put(svt+0x2f4,lut+sizeof(lut));
+    sim16::put(lut+4,4u);sim16::put(lut+8,cells);sim16::put(lut+12,cells+sizeof(cells));
+    sim16::put(root,2u);sim16::put(root+0x44,9u);
+    for(unsigned i=0;i<16;++i)sim16::put(cells+16*i+8,root);
+    auto old=InterlockedExchange(&active,1);
+    auto terrainBefore=InterlockedExchangePointer(&sdkTerrain,svt);
+    auto original=terrainBand::tiles::pending;
+    loadtest::mock(terrainBand::tiles::pending,submitTile);
+    load42::enabled=true;load42::retire();load42::phase(7,true,false);
+    assert(!load42::refinementGeneration);
+    load42::world();
+    assert(load42::refinementGeneration==load42::generation);
+    auto visit=[&](unsigned frame){
+        for(unsigned j=0;j<16;++j)request(svt,nullptr,0,j%4,j/4,frame);
+    };
+    full=true;visit(99);full=false;
+    assert(!issued && passed==16);
+    visit(99);visit(99);
+    assert(issued==2);
+    load42::phase(6,true,false);
+    for(unsigned j=1;j<8;++j){visit(99+j);assert(issued==2+2*j);}
+    for(unsigned j=0;j<16;++j)sim16::put(cells+16*j+12,0u);
+    issued=passed=0;
+    visit(110);assert(issued==2);
+    request(svt,nullptr,1,0,0,110);request(svt,nullptr,2,0,0,110);
+    assert(passed==4);
+    sim16::put(cells+16*2+8,0u);
+    request(svt,nullptr,0,2,0,110);
+    sim16::put(root+0x44,8u);
+    request(svt,nullptr,0,3,0,110);
+    sim16::put(root+0x44,9u);sim16::put(root+4,1u);
+    request(svt,nullptr,0,0,1,110);
+    sim16::put(root+4,0u);
+    InterlockedExchange(&active,0);request(svt,nullptr,0,1,1,110);
+    InterlockedExchange(&active,1);
+    assert(issued==6);
+    load42::phase(4,true,false);visit(110);assert(issued==16);
+    assert(!load42::refinementGeneration);
+    load42::retire();load42::world();
+    assert(!load42::refinementGeneration);
+    load42::phase(6,true,false);
+    for(unsigned j=0;j<16;++j)sim16::put(cells+16*j+12,0u);
+    sim16::put(cells+16*2+8,root);
+    issued=0;visit(110);assert(issued==2);
+    load42::retire();assert(!load42::refinementGeneration);
+    visit(110);assert(issued==16);
+    load42::enabled=false;
+    terrainBand::tiles::pending=original;
+    InterlockedExchange(&active,old);InterlockedExchangePointer(&sdkTerrain,terrainBefore);
+    puts("PASS EA SVT 16 covered refinements over 8 frames, root, quadrants, missing coverage, pool full, stock and reveal");
+}
 static void check(){
+    checkTiles();
     using namespace terrainBand;
     Bytes region(0x25180),camera(0x3b0);
     auto prior=InterlockedExchangePointer(&sdkTerrain,region.data());
@@ -65,6 +134,20 @@ static void check(){
 }
 static void verify(Byte* base,bool enabled){
     assert(terrainBand::matches(base));
+    assert(terrainBand::tiles::matches(base));
+    for(unsigned at:{0x7fd678u,0x7fd7ceu,0x7fd81du,0x7fd992u,0x80b225u,0x809949u,0x8098fcu,0x809186u}){
+        base[at]^=1;assert(!terrainBand::tiles::matches(base));base[at]^=1;
+    }
+    for(auto at:{0x7fd678u,0x7fd7ceu,0x7fd81du,0x7fd992u}){
+        assert(target(base+at)==base+0x80b1f0);
+        unsigned hits=0;
+        for(const auto& p:patches)if(p.site==base+at){
+            assert(p.after.size()==5 && p.after[0]==0xe8);
+            assert(unsigned(p.site)+5+word(p.after.data()+1)==unsigned(terrainBand::tiles::request));
+            ++hits;
+        }
+        assert(hits==unsigned(enabled && at!=0x7fd678));
+    }
     for(unsigned at:{0x9852bcu,0x7f8830u,0x7f7cb0u,0x7fc9b3u,0x7fca96u}){
         base[at]^=1;assert(!terrainBand::matches(base));base[at]^=1;
     }
