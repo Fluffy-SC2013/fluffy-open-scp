@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA69 && (!EA68 || !NO_PREVIEW)
+#error EA69 requires the unified EA68 profile.
+#endif
 #if EA68 && !EA67
 #error EA68 requires the paired 67-EA profile.
 #endif
@@ -145,7 +148,17 @@ static class Launch49 {
     }
 #endif
     [STAThread] static int Main() {
+#if EA69 && !RESTORE
+        EaIncident capture=null;
+        Process launcher=null;
+#endif
         try {
+#if EA69 && !RESTORE
+            try { capture=new EaIncident(Bundle.Incidents); }
+            catch(Exception ex) {
+                MessageBox.Show(Launch48.T("无法写入故障日志，游戏可以继续启动。","Incident logging is unavailable. Launch will continue.")+"\n"+ex.Message,"OpenSCP 69-EA");
+            }
+#endif
 #if !NO_PREVIEW
             Process viewer;
 #endif
@@ -169,7 +182,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA67
+#if EA69
+                    MessageBox.Show(Launch48.T("已恢复 68-EA。请运行 Start-68-EA.exe。","Restored 68-EA. Run Start-68-EA.exe."),"OpenSCP");
+#elif EA67
                     MessageBox.Show(Launch48.T("已恢复 66-EA。请运行 Start-66-EA.exe。","Restored 66-EA. Run Start-66-EA.exe."),"OpenSCP");
 #elif EA65
                     MessageBox.Show(Launch48.T("已恢复 64-EA。请运行 Start-64-EA.exe。","Restored 64-EA. Run Start-64-EA.exe."),"OpenSCP");
@@ -224,7 +239,9 @@ static class Launch49 {
                 game.EnvironmentVariables["OPENSCP_CUBE_LOD_BIAS"]="-2.0";
 #endif
 #endif
-#if NO_PREVIEW
+#if EA69 && !RESTORE
+                launcher=Process.Start(game);
+#elif NO_PREVIEW
                 Process.Start(game);
 #else
                 var preview=new ProcessStartInfo(Path.Combine(files,"city_lens.exe"),"--preview"){
@@ -243,6 +260,14 @@ static class Launch49 {
                 }
 #endif
             }
+#if EA69 && !RESTORE
+            if(capture!=null && launcher!=null) {
+                try { capture.Watch(launcher,Bundle.Root); }
+                catch(Exception ex) {
+                    try { capture.Write("capture_error "+ex.GetType().Name); } catch(IOException) {}
+                }
+            }
+#endif
 #if !NO_PREVIEW
             using(viewer) {
                 viewer.WaitForExit();
@@ -251,7 +276,12 @@ static class Launch49 {
 #endif
             return 0;
         } catch(Exception e) {
-#if EA68
+#if EA69
+#if !RESTORE
+            if(capture!=null)try { capture.Write("launch_error "+e.GetType().Name+" "+e.Message); } catch(IOException) {}
+#endif
+            MessageBox.Show(e.Message,"OpenSCP 69-EA");
+#elif EA68
             MessageBox.Show(e.Message,"OpenSCP 68-EA");
 #elif EA67
             MessageBox.Show(e.Message,"OpenSCP 67-EA");
@@ -294,5 +324,11 @@ static class Launch49 {
 #endif
             return 1;
         }
+#if EA69 && !RESTORE
+        finally {
+            if(launcher!=null)launcher.Dispose();
+            if(capture!=null)try { capture.Dispose(); } catch(IOException) {}
+        }
+#endif
     }
 }
