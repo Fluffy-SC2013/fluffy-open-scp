@@ -47,6 +47,46 @@ static Byte* __cdecl selectStream(Byte* stream,Byte** wrapper,bool enabled){
     }
     return compress(stream,wrapper,enabled);
 }
+// GetCurrentGameScripts calls FlushLoadedScripts(1) only on a key miss.
+// With the EA capacity of one, this can evict the previous unreferenced
+// version just before the next legacy city needs it again. During the
+// migration reread only, let the native vector hold that second key.
+// Keep native version/add-on matching, refcounts and all later evictions.
+static void (__cdecl *flush)(int);
+static bool (__thiscall *readGame)(Byte*,Byte*,unsigned,int,const unsigned*,unsigned*);
+static const Byte* loaded;
+static thread_local LONG rereading;
+static void __cdecl reserveScripts(int space){
+    if(space==1 && rereading && rereading==ReadAcquire(&load42::generation) &&
+       word(loaded) && word(loaded+4)-word(loaded)==sizeof(void*))space=0;
+    flush(space);
+}
+static bool __fastcall migrateRead(Byte* game,void*,Byte* stream,unsigned version,int count,
+                                   const unsigned* ids,unsigned* versions){
+    struct Restore { LONG prior; ~Restore(){rereading=prior;} } restore{rereading};
+    const LONG id=ReadAcquire(&load42::generation);
+    rereading=0;
+    if(id && stream && word(stream)==streamFast::kVtblMem0){
+        MEMORYSTATUSEX m={};m.dwLength=sizeof(m);
+        if(memoryStatus(&m)){
+            load42::Lock guard;
+            if(id==load42::generation && !load42::words[load42::World] &&
+               room(unsigned(m.ullAvailVirtual>>20),unsigned(m.ullAvailPhys>>20),
+                    load42::extra[load42::MaxDecodedSeen]))rereading=id;
+        }
+    }
+    return readGame(game,stream,version,count,ids,versions);
+}
+static bool scriptMatches(const Byte* base){
+    auto body=[&](unsigned start,unsigned size,unsigned expected){
+        unsigned hash=2166136261u;
+        for(unsigned i=0;i<size;++i)hash=(hash^base[start+i])*16777619u;
+        return hash==expected;
+    };
+    return word(base+0x9f751c)==1 && body(0x1c8720,0x207,0x80f6abb5u) &&
+        body(0x1c8930,0x61,0x5d928a1bu) && body(0x1c8a90,0x136,0xdc43b09cu) &&
+        body(0x1c9530,0x274,0xa2fc382cu);
+}
 static void prepare(Byte* base){
     if(!matches(base))return;
     writeInternal=reinterpret_cast<decltype(writeInternal)>(base+0x1e26f0);
@@ -58,5 +98,12 @@ static void prepare(Byte* base){
     };
     route(0x1ee4ed,migrateWrite);
     route(0x1e2716,selectStream);
+    if(scriptMatches(base)){
+        loaded=base+0xbdcd90;
+        flush=reinterpret_cast<decltype(flush)>(base+0x1c8a90);
+        readGame=reinterpret_cast<decltype(readGame)>(base+0x1ed820);
+        route(0x1ee527,migrateRead);
+        route(0x1c9698,reserveScripts);
+    }
 }
 }

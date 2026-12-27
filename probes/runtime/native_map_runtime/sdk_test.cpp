@@ -912,6 +912,8 @@ int wmain(int argc,wchar_t** argv){
             std::ifstream fixture(argv[2],std::ios::binary);
             fixture.seekg(0x9e5680);
             if(!fixture.read(reinterpret_cast<char*>(data+0x9e5680),16))return 8;
+            fixture.seekg(0x9f751c);
+            if(!fixture.read(reinterpret_cast<char*>(data+0x9f751c),4))return 8;
             fixture.seekg(0xa00254);
             if(!fixture.read(reinterpret_cast<char*>(data+0xa00254),12))return 8;
             for(unsigned i=0;i<2;++i){
@@ -1075,7 +1077,7 @@ int wmain(int argc,wchar_t** argv){
             assert(camera==(mismatch?0u:1u));
         }
 #endif
-        assert(patches.size()==(stock?100u:(mismatch?21u:(ea?119u:41u)))+laneEntry+movement+camera+commuteSlot);
+        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

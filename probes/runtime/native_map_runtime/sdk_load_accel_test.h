@@ -537,6 +537,37 @@ static BOOL WINAPI ample(MEMORYSTATUSEX* info){
     info->ullAvailVirtual=info->ullAvailPhys=1ull<<30;
     return TRUE;
 }
+static unsigned span[2],resident,builds;
+static bool pinned;
+static void __cdecl mockFlush(int space){
+    assert(space==0 || space==1);
+    // Two distinct complete keys, bit 0 legacy without add-ons, bit 1 current.
+    if(space && resident)resident&=pinned?2u:0u;
+}
+static void useScripts(unsigned key){
+    if(resident&key)return;
+    span[0]=0x1000;span[1]=span[0]+4*((resident&1)+(resident>>1));
+    reserveScripts(1);
+    resident|=key;++builds;
+}
+static bool __fastcall mockRead(Byte*,void*,Byte*,unsigned version,int count,const unsigned* ids,unsigned* versions){
+    assert(version==0x1123389e && count==17 && ids && versions);
+    useScripts(2);
+    return false;
+}
+static unsigned replay(Byte* game,Byte* streamObj,bool paired,bool referenced){
+    pinned=referenced;resident=builds=0;
+    unsigned ids[17]={},versions[17]={};
+    for(unsigned i=0;i<17;++i){
+        if(i==0 || i==5 || i==6 || i==11){useScripts(2);continue;}
+        useScripts(1);
+        if(paired){
+            assert(!migrateRead(game,nullptr,streamObj,0x1123389e,17,ids,versions));
+            assert(!rereading);
+        }else useScripts(2);
+    }
+    return builds;
+}
 static Byte* __cdecl mockCompress(Byte* output,Byte** wrapper,bool enabled){
     if(!enabled)return output;
     *wrapper=&codec;return &codec;
@@ -562,6 +593,15 @@ static void check(){
     game[0x404]=game[0x406]=game[0x408]=1;
     load42::enabled=true;load42::phase(0,true,false);
     load42::extra[load42::MaxDecodedSeen]=12595020;
+    loaded=reinterpret_cast<const Byte*>(span);
+    flush=mockFlush;loadtest::mock(readGame,mockRead);
+    assert(replay(game,streamObj,false,false)==27 && replay(game,streamObj,true,false)==3);
+    assert(replay(game,streamObj,false,true)==2 && replay(game,streamObj,true,true)==2);
+    load42::extra[load42::MaxDecodedSeen]=0;
+    assert(replay(game,streamObj,true,false)==27);
+    load42::extra[load42::MaxDecodedSeen]=12595020;
+    resident=3;span[1]=span[0]+8;rereading=load42::generation;
+    reserveScripts(1);assert(!resident);rereading=0;
     expectPlain=true;
     assert(!migrateWrite(game,nullptr,streamObj) && !scratch && game[0x404]==1);
     expectPlain=false;
@@ -571,9 +611,12 @@ static void check(){
         game[offset]=1;
     }
     sim16::put(streamObj,streamFast::kVtblFile0);
+    assert(replay(game,streamObj,true,false)==27);
     assert(!migrateWrite(game,nullptr,streamObj));
     sim16::put(streamObj,streamFast::kVtblMem0);
     load42::world();
+    assert(replay(game,streamObj,true,false)==27);
+    puts("PASS migration script model 17 cities: unpinned 27 -> 3 builds, pinned 2 -> 2, third key, memory, disk and world");
     assert(!migrateWrite(game,nullptr,streamObj));
     load42::retire();load42::enabled=false;
     assert(!migrateWrite(game,nullptr,streamObj));
@@ -630,6 +673,12 @@ static void verify(Byte* data,bool enabled){
     has(0x281ac0,loadAccel::lots::update);
     has(0x4628c0,loadAccel::parcels::poly);
     has(0x1ee4ed,loadAccel::migration::migrateWrite,0xe8);
+    assert(loadAccel::migration::scriptMatches(data));
+    has(0x1ee527,loadAccel::migration::migrateRead,0xe8);
+    has(0x1c9698,loadAccel::migration::reserveScripts,0xe8);
+    for(unsigned at:{0x9f751cu,0x1c8720u,0x1c896bu,0x1c8ab4u,0x1c8af0u,0x1c9698u}){
+        data[at]^=1;assert(!loadAccel::migration::scriptMatches(data));data[at]^=1;
+    }
     has(0x1e2716,loadAccel::migration::selectStream,0xe8);
     has(0x45d2d0,loadAccel::parcels::set);
     has(0x63ee00,loadAccel::uiThrottle::update);
