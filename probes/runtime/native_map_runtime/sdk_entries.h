@@ -7,6 +7,7 @@
 #include "sdk_load_parcels.h"
 #include "sdk_stream_fast.h"
 #include "sdk_load_migration.h"
+#include "sdk_load_groups.h"
 #include "sdk_refpack.h"
 #include "sdk_mesh.h"
 #include "sdk_route.h"
@@ -373,6 +374,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         if(loadAccel::aoCacheGuard::matches(image))
             bindEntry(0x0f90b0,{0x8b,0x44,0x24,0x04,0x83,0xec,0x0c},loadAccel::aoCacheGuard::stock,loadAccel::aoCacheGuard::saveToDb);
         loadAccel::migration::prepare(image);
+        loadAccel::groups::prepare(image);
         if(streamFast::matches(image)){
             if(streamFast::arrayMatches(image))
                 bindEntry(0x4f14c0,{0x8b,0x4c,0x24,0x04,0x8b,0x01,0x8b,0x50,0x30},streamFast::readArrayStock,streamFast::readArray);

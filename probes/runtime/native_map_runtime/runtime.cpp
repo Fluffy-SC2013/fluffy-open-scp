@@ -401,6 +401,7 @@ extern "C" void sdkTrimLoadCaches() {
     files::trimFreeWindows();
 }
 static void releaseCityCaches() {
+    loadAccel::groups::discard();
     sdkTrimLoadCaches();
 #ifdef OPENSCP_TRAFFIC64
     vehicles30::motion48::clear();

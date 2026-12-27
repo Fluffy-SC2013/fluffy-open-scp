@@ -5,6 +5,7 @@
 //   - streamFast (EA::IO::ReadLine, ReadUint32, WriteUint32)
 //   - refpack (bit-exact SSE2 RefPack decompressor)
 #include "sdk_load_parcels_test.h"
+#include "sdk_load_groups_test.h"
 namespace loadAccelTest {
 
 static unsigned initMaskSeen;
@@ -586,6 +587,7 @@ static void check(){
     testStreamFast();
     testRefpack();
     parcelTest::check();
+    groupTest::check();
     migrationTest::check();
 }
 
@@ -600,6 +602,17 @@ static void verify(Byte* data,bool enabled){
     assert(loadAccel::parcels::matches(data));
     assert(refpack::matches(data));
     assert(loadAccel::migration::matches(data));
+    assert(loadAccel::groups::matches(data));
+    unsigned replacements=0;
+    for(auto& p:patches)if(p.site==data+0x92f798 || p.site==data+0x92f740){
+        assert(p.after.size()==4 && word(p.after.data())==(p.site==data+0x92f740?
+            unsigned(loadAccel::groups::keys):unsigned(loadAccel::groups::drop)));
+        ++replacements;
+    }
+    assert(replacements==(enabled?2u:0u));
+    for(unsigned at:{0x92f798u,0x92f740u,0x4ee7d0u,0x4ef56bu,0x54b821u,0x63294u,0x15bcdu,0x9428d4u}){
+        data[at]^=1;assert(!loadAccel::groups::matches(data));data[at]^=1;
+    }
     auto has=[&](unsigned rva,auto handler,unsigned opcode=0xe9){
         unsigned hits=0;
         for(const auto& p:patches)if(p.site==data+rva){
@@ -640,7 +653,7 @@ static void verify(Byte* data,bool enabled){
     for(unsigned at:{0x1ee527u,0x1bd64u,0x520b79u,0x1e2716u,0x1ed880u,0x5dd3bu,0x5dfa0u,0x5df31u}){
         data[at]^=1;assert(!loadAccel::migration::matches(data));data[at]^=1;
     }
-    puts("PASS load-accel 14 EA entries, handlers, and single-byte tamper rejection");
+    puts("PASS load-accel 16 EA entries, handlers, and single-byte tamper rejection");
 }
 
 }
