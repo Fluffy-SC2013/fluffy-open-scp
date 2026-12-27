@@ -424,8 +424,14 @@ static void meshes(){
         dst[2]={other+0x44,other+0x44+88,other+0x44+88,0};
         memset(other+0x44,12,88);
         other[0x390]=1;
+#ifdef OPENSCP_SKYLINE_MEMORY
+        InterlockedExchange(&active,1);
+#endif
         mesh::generate(other,junction,original);
         assert(builds==2 && v2[0]==10 && dst[1].end==i2+6);
+#ifdef OPENSCP_SKYLINE_MEMORY
+        InterlockedExchange(&active,0);
+#endif
         dst[2].first[0]=9;
         mesh::generate(other,junction,original);
         assert(builds==3);

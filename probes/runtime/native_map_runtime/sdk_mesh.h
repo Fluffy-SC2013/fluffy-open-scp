@@ -105,8 +105,14 @@ static void generate(Byte* obj,bool junction,Generator original){
     unsigned phase=retail::loadPhase();
     if(!phase || phase>7)return original(obj);
     if(!meshLive)InterlockedExchange(&meshLive,1);
-    const auto epoch=binding();
     load42::Scope geometryWork(load42::Mesh);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    // Authored maps never populate the local tier below. Without bound
+    // material groups the cross-load tier cannot restore either. Avoid
+    // building the whole road/junction key on that compulsory first miss.
+    if(authoredMapActive() && word(obj+0x30)==word(obj+0x34))return original(obj);
+#endif
+    const auto epoch=binding();
     if(attempt(obj,junction,phase,epoch,false)){geometryWork.hit=true;return;}
     original(obj);
 #ifdef OPENSCP_SKYLINE_MEMORY

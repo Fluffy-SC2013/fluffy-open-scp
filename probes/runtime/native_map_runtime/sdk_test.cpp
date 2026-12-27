@@ -259,6 +259,12 @@ static void __fastcall drainMock(Byte* r,void*){
 // available after the native pass returns. This is a structural test,
 // not a prediction of the number of frames saved by a city.
 static unsigned readyBatches,jobCalls,lastJobBudget;
+static unsigned unblockAt;
+static void __fastcall blockedDrain(Byte* r,void*){
+    assert(locked && r==fakeManager+0xdc);
+    ++drained;
+    if(jobCalls>=unblockAt)memset(r+4,0,8);
+}
 static bool chainTextures;
 static unsigned char __fastcall jobsMock(void*,void*,unsigned ms){
     assert(!locked && (ms==8 || ms==2 || (ms>0 && ms<=125)));
@@ -357,6 +363,33 @@ static void dispatchTests(){
     chainTextures=false;
     memset(fakeManager+0xdc,0,sizeof(fakeManager)-0xdc);
     drained=0;
+    // The last job makes the slot publishable. An idle pump still backs
+    // off, while productive passes need only one lock visit per batch.
+    auto blocked=&blockedDrain;
+    memcpy(&retail::drainTextures,&blocked,sizeof(blocked));
+    auto slot=fakeManager+0xdc+4;
+    *slot=1;
+    auto pending=retail::pending(fakeManager+0xdc);
+    slot[4]=1;
+    auto replaced=retail::pending(fakeManager+0xdc);
+    assert(memcmp(&pending,&replaced,sizeof(pending)));
+    auto waits=load42::extra[load42::WaitCount];
+    readyBatches=unblockAt=24;
+    assert(frame(0,125)==24 && !readyBatches && drained==24 && !locked && !*slot);
+    assert(load42::extra[load42::WaitCount]==waits);
+    *slot=1;drained=0;readyBatches=0;unblockAt=2;
+    assert(frame(0)==2 && drained==17 && !*slot && !locked);
+    *slot=1;drained=0;unblockAt=12;
+    assert(frame(0)==12 && drained==162 && !*slot && !locked);
+    *slot=1;drained=0;readyBatches=1024;unblockAt=1025;
+    assert(frame(6)==512 && drained==512 && !locked && *slot);
+    *slot=1;drained=0;readyBatches=24;interruptAt=1;
+    assert(frame(6)==1 && drained==1 && readyBatches==23 && !locked);
+    interruptAt=UINT_MAX;
+    *slot=0;drained=0;
+    auto normal=&drainMock;
+    memcpy(&retail::drainTextures,&normal,sizeof(normal));
+    puts("PASS dependent slot 24 jobs in 24 drains with zero idle waits, idle backoff and input");
     puts("PASS alternating 24 jobs and 24 textures, 24 vs 4 frames at +6, single exit and input");
     load42::detach(&box);
     assert(frame(6)==1);

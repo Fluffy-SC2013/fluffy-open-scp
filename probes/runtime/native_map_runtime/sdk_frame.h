@@ -74,14 +74,15 @@ static void __fastcall graphics(void* self,void*,float dt,float seconds){
 #include "sdk_textures.h"
 namespace retail {
 struct Pending {
-    unsigned head,tail,slots[4],extra;
+    unsigned head,tail,slots[4],extra,jobs[4];
     bool any() const {
         return extra || head!=tail || slots[0] || slots[1] || slots[2] || slots[3];
     }
 };
 static Pending pending(Byte* ring){
     return {word(ring+0x4c),word(ring+0x5c),
-            {word(ring+4),word(ring+20),word(ring+36),word(ring+52)},textures::mask(ring)};
+            {word(ring+4),word(ring+20),word(ring+36),word(ring+52)},textures::mask(ring),
+            {word(ring+8),word(ring+24),word(ring+40),word(ring+56)}};
 }
 
 // Lock only while visiting the native queue. Neither a job callback nor
@@ -104,11 +105,12 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
     publishing=true;
     struct Reset { ~Reset(){publishing=false;} } reset;
     if(yieldToInput()){++audit[load42::InputExit];return pump(self,budget);}
+    const bool canPump=eaLoading && phase==6 && audit.id && jobPump;
     bool busy=false;
     {
         load42::Scope work(load42::Pump);
         unsigned slice=frameSlice(phase,budget,0);
-        if(eaLoading && phase==6 && audit.id && jobPump){
+        if(canPump){
             busy=jobPump(self,slice)==1;
             ++audit.jobs[load42::Primary];
             audit.jobs[load42::Busy]+=busy;
@@ -146,19 +148,22 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
         if(before.any()){load42::Scope work(load42::Drain);textures::drain(ring,nullptr);}
         Pending after=pending(ring);
         leaveTextures(mgr+0x38);
+        const bool changed=memcmp(&before,&after,sizeof(before))!=0;
         if(audit.id){
             audit[load42::PendingBefore]+=before.any();
             audit[load42::PendingAfter]+=after.any();
             unsigned occupied=(before.head!=before.tail)+(before.extra!=0u);
             for(auto v:before.slots)occupied+=v!=0;
             audit[load42::PeakPending]=(std::max)(audit[load42::PeakPending],load42::Tick(occupied));
-            if(before.any())++audit[memcmp(&before,&after,sizeof(before))?load42::Changed:load42::Unchanged];
+            if(before.any())++audit[changed?load42::Changed:load42::Unchanged];
         }
         if(!after.any()){
             // The last texture can unblock a completion, and that callback
             // can in turn enqueue a new texture. Alternate the two queues
             // under ONE worker grant for this frame, even after a long drain.
-            if(!busy){++audit[load42::Empty];break;}
+            // A later periodic pass can make progress even when the
+            // primary was idle. Only a busy primary qualifies for a grant.
+            if(!busy || !audit.jobs[load42::Busy]){++audit[load42::Empty];break;}
             if(!approved){
                 ++audit.jobs[load42::Eligible];
                 remaining=audit.allowance();
@@ -189,8 +194,25 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             continue;
         }
         if(!current()){++audit[load42::PhaseExit];break;}
-        if(!memcmp(&before,&after,sizeof(before))){
+        if(!changed){
             ++stalled;
+            // A pending texture can itself depend on a main-thread job.
+            // Service the periodic pass BEFORE yielding. Once the 1 ms
+            // backoff starts, check at each wake instead of sleeping up
+            // to 16 times between passes. Never use an empty-ring grant.
+            if(canPump && budget && (busy || stalled>=160 ||
+                                     sdk_load_round(phase,round+1,elapsed(),stalled)==2)){
+                if(audit.id!=ReadAcquire(&load42::sixGeneration)){++audit[load42::PhaseExit];break;}
+                if(yieldToInput()){++audit[load42::InputExit];break;}
+                if(textureManager()!=mgr){++audit[load42::NoManager];break;}
+                const unsigned spent=elapsed();
+                if(spent>=burstLimit){++audit[load42::Deadline];break;}
+                if(!sdk_load_round(phase,round+1,spent,stalled)){++audit[load42::PolicyExit];break;}
+                load42::Scope work(load42::Pump);
+                busy=jobPump(self,frameSlice(phase,(std::min)(budget,burstLimit-spent),spent))==1;
+                if(busy){stalled=0;continue;}
+                if(!current()){++audit[load42::PhaseExit];break;}
+            }
             auto waitStart=audit.id?load42::now():0;
             bool stop=false;
             if(stalled>=160){
@@ -200,6 +222,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             ++audit[load42::WaitCount];
             if(audit.id)audit[load42::WaitTicks]+=load42::now()-waitStart;
             if(stop){++audit[load42::InputExit];break;}
+            if(canPump && budget)continue;
         }else stalled=0;
         unsigned next=sdk_load_round(phase,round+1,elapsed(),stalled);
         if(!next){++audit[load42::PolicyExit];break;}
@@ -208,7 +231,9 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             unsigned spent=elapsed();
             if(spent>=burstLimit){++audit[load42::Deadline];break;}
             load42::Scope work(load42::Pump);
-            pump(self,frameSlice(phase,(std::min)(budget,burstLimit-spent),spent));
+            const auto slice=frameSlice(phase,(std::min)(budget,burstLimit-spent),spent);
+            if(canPump)busy=jobPump(self,slice)==1;
+            else pump(self,slice);
         }
     }
 }
