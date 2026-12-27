@@ -32,8 +32,6 @@ static __forceinline __m128 select(__m128 mask,__m128 yes,__m128 no){
 // interval or edge on rejection. Keep one subject segment per SIMD lane,
 // walk all four parcel edges in native order, reduce only valid distances.
 static bool overlap(const float* p,const float* q,float& depth){
-    // The final two containment checks override every earlier distance.
-    if(retail::insideQuad(q,p) || retail::insideQuad(q,p+2)){depth=0;return true;}
     auto a=_mm_loadu_ps(q),b=_mm_loadu_ps(q+4);
     auto x=_mm_shuffle_ps(a,b,_MM_SHUFFLE(2,0,2,0));
     auto y=_mm_shuffle_ps(a,b,_MM_SHUFFLE(3,1,3,1));
@@ -41,6 +39,24 @@ static bool overlap(const float* p,const float* q,float& depth){
     auto by=_mm_shuffle_ps(y,y,_MM_SHUFFLE(2,1,0,3));
     auto dx=_mm_sub_ps(bx,x),dy=_mm_sub_ps(by,y);
     const auto zero=_mm_setzero_ps(),one=_mm_set1_ps(1.f);
+    // Both front tests and the clipper walk the same four directed edges.
+    // Reuse their endpoints, including identical ray results at equal Y.
+    auto front=[&](float h,__m128& mask){
+        auto py=_mm_set1_ps(h);
+        mask=_mm_xor_ps(_mm_cmpgt_ps(y,py),_mm_cmpgt_ps(by,py));
+        if(!_mm_movemask_ps(mask))return x;
+        auto denom=select(mask,dy,one);
+        return _mm_add_ps(x,_mm_div_ps(_mm_mul_ps(dx,_mm_sub_ps(py,y)),denom));
+    };
+    auto odd=[](__m128 mask,__m128 ray,float px){
+        auto bits=_mm_movemask_ps(_mm_and_ps(mask,_mm_cmpgt_ps(ray,_mm_set1_ps(px))));
+        return ((0x6996u>>bits)&1)!=0;
+    };
+    __m128 mask;
+    auto ray=front(p[1],mask);
+    if(odd(mask,ray,p[0])){depth=0;return true;}
+    if(p[1]!=p[3])ray=front(p[3],mask);
+    if(odd(mask,ray,p[2])){depth=0;return true;}
     const auto eps=_mm_set1_ps(1.f/65536.f);
     auto lo=zero,hi=one,inside=zero;
     // Zero-length segments contribute exactly the point test below.
@@ -51,8 +67,9 @@ static bool overlap(const float* p,const float* q,float& depth){
         auto crosses=_mm_xor_ps(_mm_cmpgt_ps(_mm_set1_ps(p[i+1]),y),
                                 _mm_cmpgt_ps(_mm_set1_ps(p[j+1]),y));
         if(_mm_movemask_ps(crosses)){
-            auto ray=_mm_add_ps(_mm_div_ps(_mm_mul_ps(u,sy),v),_mm_set1_ps(p[i]));
-            inside=_mm_xor_ps(inside,_mm_and_ps(crosses,_mm_cmpgt_ps(ray,x)));
+            auto edgeX=_mm_set1_ps(p[i]);
+            if(p[j]!=p[i])edgeX=_mm_add_ps(_mm_div_ps(_mm_mul_ps(u,sy),v),edgeX);
+            inside=_mm_xor_ps(inside,_mm_and_ps(crosses,_mm_cmpgt_ps(edgeX,x)));
         }
         if(_mm_comilt_ss(_mm_add_ps(_mm_mul_ps(v,v),_mm_mul_ps(u,u)),eps))continue;
         auto den=_mm_xor_ps(_mm_set1_ps(-0.f),_mm_sub_ps(_mm_mul_ps(dy,u),_mm_mul_ps(v,dx)));

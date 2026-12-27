@@ -115,6 +115,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     textures::finish=reinterpret_cast<decltype(textures::finish)>(image+(ea ? 0xf9de0 : 0xf9520));
     expect(image+(ea ? 0x6e930 : 0x6e990),{0x56,0x57,0x85,0xc9,0x74,0x7,0x8d});
     textures::status=reinterpret_cast<decltype(textures::status)>(image+(ea ? 0x6e930 : 0x6e990));
+    retail::batchStatus=ea && retail::statusMatches(image);
     expect(image+(ea ? 0x6e910 : 0x6e970),{0x85,0xc9,0x74,0x5,0x8d,0x41,0xf8});
     textures::retain=reinterpret_cast<decltype(textures::retain)>(image+(ea ? 0x6e910 : 0x6e970));
     expect(image+(ea ? 0x6eff0 : 0x6f010),{0x51,0x85,0xc9,0x74,0x5,0x8d,0x41});

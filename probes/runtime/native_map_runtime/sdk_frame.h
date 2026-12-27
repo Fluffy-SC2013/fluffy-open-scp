@@ -87,6 +87,51 @@ static Pending pending(Byte* ring){
             {word(ring+8),word(ring+24),word(ring+40),word(ring+56)}};
 }
 
+// EA cJob::GetStatus (0x6e930) only locks manager+8 and reads job+0x14.
+// When the native ring has no work it can publish, take that lock once.
+// Never replace submission, publication, forced loads, or the extra slots.
+static bool batchStatus;
+static bool statusMatches(const Byte* base){
+    auto check=[&](unsigned rva,unsigned size,unsigned expected){
+        unsigned hash=2166136261u;
+        for(unsigned i=0;i<size;++i)hash=(hash^base[rva+i])*16777619u;
+        return hash==expected;
+    };
+    return check(0x6e930,0x32,0xca702e05u) && check(0xfb0f0,0x99,0x72dabec5u) &&
+           check(0x4ee110,0xc0,0x7fc43fceu) && check(0x4ee1d0,0x25,0x19f41a47u);
+}
+static bool stillWorking(const Pending& p){
+    if(p.extra)return false;
+    const bool queued=p.head!=p.tail;
+    if(queued){
+#ifdef OPENSCP_SKYLINE_MEMORY
+        if(!authoredMapActive() || load42::canResolve())return false;
+#else
+        return false;
+#endif
+    }
+    Byte* manager=nullptr;
+    unsigned count=0;
+    for(unsigned i=0;i<4;++i){
+        if(!p.slots[i]){
+            if(queued)return false;
+            continue;
+        }
+        if(!p.jobs[i])return false;
+        auto pool=reinterpret_cast<Byte*>(word(reinterpret_cast<Byte*>(p.jobs[i])+0x28));
+        if(!pool || (manager && manager!=pool))return false;
+        manager=pool;++count;
+    }
+    if(count<2 || int(enterTextures(manager+8,&noWait))<=0)return false;
+    bool waiting=true;
+    for(unsigned i=0;i<4;++i)if(p.slots[i]){
+        unsigned status=word(reinterpret_cast<Byte*>(p.jobs[i])+0x14);
+        if(status-7u<=1u){waiting=false;break;}
+    }
+    leaveTextures(manager+8);
+    return waiting;
+}
+
 // Lock only while visiting the native queue. Neither a job callback nor
 // a scheduler yield may be issued while this wrapper holds the manager lock.
 static unsigned loadMillis(){
@@ -154,7 +199,10 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             ++audit[load42::PolicyExit];break;
         }
         Pending before=pending(ring);
-        if(before.any()){load42::Scope work(load42::Drain);textures::drain(ring,nullptr);}
+        if(before.any() && !(canPump && batchStatus && stillWorking(before))){
+            load42::Scope work(load42::Drain);
+            textures::drain(ring,nullptr);
+        }
         Pending after=pending(ring);
         leaveTextures(mgr+0x38);
         const bool changed=memcmp(&before,&after,sizeof(before))!=0;

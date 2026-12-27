@@ -54,6 +54,8 @@ static void check(){
             if(i%7==0)memcpy(q,p,16);
             if(i%11==0){p[0]=0;p[2]=1.f/256;p[3]=p[1];}
             if(i%13==0){q[3]=q[1];q[2]=q[0]+1.f/65536;}
+            if(i%17==0)p[3]=p[1];
+            if(i%19==0){p[0]=p[2];p[4]=p[6];}
             for(unsigned j=0;j<4;++j)memcpy(slots[j],p+2*j,8);
             float expected;
             bool found=reference(p,q,expected);

@@ -292,7 +292,55 @@ static unsigned char __fastcall jobsMockClock(void*,void*,unsigned ms){
     --readyBatches;
     return 1;
 }
+static Byte statusManager[64];
+static unsigned statusVisits;
+static bool statusHeld,statusContended;
+static unsigned __fastcall statusLock(Byte* m,void*,const void* wait){
+    assert(m==statusManager+8 && wait==&retail::noWait && !statusHeld);
+    ++statusVisits;
+    statusHeld=!statusContended;
+    return statusHeld?1u:UINT_MAX;
+}
+static unsigned __fastcall statusUnlock(Byte* m,void*){
+    assert(m==statusManager+8 && statusHeld);
+    statusHeld=false;return 0;
+}
+static void statusTests(){
+    auto acquire=retail::enterTextures;
+    auto release=retail::leaveTextures;
+    auto take=&statusLock;
+    auto give=&statusUnlock;
+    memcpy(&retail::enterTextures,&take,sizeof(take));
+    memcpy(&retail::leaveTextures,&give,sizeof(give));
+    Byte jobsData[4][48]={};
+    retail::Pending p={};
+    for(unsigned i=0;i<4;++i){
+        p.slots[i]=i+1;p.jobs[i]=unsigned(jobsData[i]);
+        sim16::put(jobsData[i]+0x28,statusManager);
+    }
+    for(unsigned i=0;i<10000;++i){
+        unsigned v=i;
+        bool waiting=true;
+        for(auto& job:jobsData){
+            auto s=v%10;v/=10;
+            sim16::put(job+0x14,s);
+            if(s==7 || s==8)waiting=false;
+        }
+        assert(retail::stillWorking(p)==waiting && !statusHeld);
+    }
+    assert(statusVisits==10000);
+    statusContended=true;
+    assert(!retail::stillWorking(p) && !statusHeld);
+    statusContended=false;
+    p.extra=1;assert(!retail::stillWorking(p));p.extra=0;
+    sim16::put(jobsData[1]+0x28,statusManager+4);
+    assert(!retail::stillWorking(p));
+    p.jobs[1]=0;assert(!retail::stillWorking(p) && statusVisits==10001);
+    retail::enterTextures=acquire;retail::leaveTextures=release;
+    puts("PASS 10000 four-job states with one lock per snapshot, completion, mixed owners and contention");
+}
 static void dispatchTests(){
+    statusTests();
     static load42::Mailbox box={};
     auto run=&jobsMock;
     memcpy(&retail::jobPump,&run,sizeof(run));

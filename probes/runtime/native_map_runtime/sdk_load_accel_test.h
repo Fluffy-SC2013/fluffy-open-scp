@@ -603,6 +603,10 @@ static void verify(Byte* data,bool enabled){
     assert(refpack::matches(data));
     assert(loadAccel::migration::matches(data));
     assert(loadAccel::groups::matches(data));
+    assert(retail::statusMatches(data));
+    for(unsigned at:{0x6e941u,0x6e953u,0xfb10cu,0xfb117u}){
+        data[at]^=1;assert(!retail::statusMatches(data));data[at]^=1;
+    }
     unsigned replacements=0;
     for(auto& p:patches)if(p.site==data+0x92f798 || p.site==data+0x92f740){
         assert(p.after.size()==4 && word(p.after.data())==(p.site==data+0x92f740?
