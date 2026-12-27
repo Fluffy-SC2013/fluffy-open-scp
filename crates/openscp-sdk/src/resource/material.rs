@@ -2,6 +2,8 @@
 // leading comments. Offsets in profiles are DWORD boundaries, never RVAs.
 // r26..31 and c218..223 are unused across all matched permutations.
 mod cache;
+#[cfg(feature = "skyline-lights")]
+mod lights;
 mod patch;
 pub use cache::ShaderCache;
 mod profiles;
@@ -281,6 +283,8 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
             // Reduce bright spill more than the soft halo around lamps.
             p.def(220, [0.2126, 0.7152, 0.0722, 0.30])?;
             p.def(221, [0.94, 0., 0., 0.])?;
+            #[cfg(feature = "skyline-lights")]
+            lights::constants(p)?;
             p.at(n - 9)?;
             p.asm(
                 "dp3_sat r30.x r1 c220
@@ -288,6 +292,8 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                 add r30.x c221.x -r30.x
                 mul r1.xyz r1 r30.x",
             )?;
+            #[cfg(feature = "skyline-lights")]
+            lights::enhance(p)?;
         }
         Film => {
             // Linear light, before the game's gamma curve. Preserve

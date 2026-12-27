@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA50_LIGHTS && !NO_PREVIEW
+#error The lighting test must never start the external preview.
+#endif
 #if EA50
         // The Skyline camera, reflection map and lighting profile stay installed
         // across both directions. RetailSwitch verifies and journals the pair.
@@ -86,7 +89,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA50
+#if EA50_LIGHTS
+                    MessageBox.Show(Launch48.T("已恢复原 50-EA。请使用无预览入口。","Restored the original 50-EA. Use the no-preview launcher."),"OpenSCP");
+#elif EA50
                     MessageBox.Show(Launch48.T("已恢复 49-EA。请从 Skyline 入口启动。","Restored 49-EA. Use the Skyline launcher."),"OpenSCP");
 #elif SKYLINE
                     MessageBox.Show(Launch48.T("已恢复 0.1.3 摄影相机、原反射和邻城设置。","Restored camera 0.1.3, reflections and neighboring city settings."),"OpenSCP");

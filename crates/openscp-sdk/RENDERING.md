@@ -1,5 +1,13 @@
 # 城市摄影与 Vulkan 渲染计划
 
+## 50-EA 灯光版（无预览）
+
+适用于已安装原 50-EA、Skyline 0.1.4 摄影包和系统后端的本机。关闭游戏和 Dawn，运行 [灯光版](D:/real-ea/50-EA-Lights/Start-50-EA-Lights.exe)，再从 Dawn 启动游戏。此入口不启动外置预览，无需选择窗口或更换显示模式。若主菜单异常卡住，请直接退出，勿进城或保存。
+
+优先检查夜间的路灯、车灯、亮窗与霓虹灯边缘，再看暗墙、白色屋顶和水面反光。游戏中已有的泛光会增强，其他高光也可能受到影响。游戏没有输出泛光的区域保持原亮度。此版不包含外置移轴或 HDR 预览。若要切回原版，先退出游戏与 Dawn，运行 [恢复原 50-EA](D:/real-ea/50-EA-Lights/Restore-50-EA.exe)，再使用 [原无预览入口](D:/real-ea/50-EA/Start-50-EA-NoPreview.exe)。
+
+构建沿用 `skyline-shadows` 并启用 `skyline-lights`，只在两种完整匹配的泛光合成程序中调整 s1 的贡献，保留原场景颜色、透明度、胶片曲线和采样次数。启动器定义 `EA50_LIGHTS` 和 `NO_PREVIEW`，保留 50-EA 车辆程序与 8K 配置。
+
 ## 50-EA 联合测试
 
 适用于本机的 49-EA 修复版、Skyline 0.1.4 摄影包和系统后端。关闭游戏、Dawn 和旧预览，运行 [启动 50-EA](D:/real-ea/50-EA/Start-50-EA.exe)。在 Dawn 中启动窗口模式的游戏，窗口选择器只选 SimCity。主菜单异常卡住就退出，不进城或保存。退出游戏、Dawn 与预览后可 [恢复 49-EA Skyline](D:/real-ea/50-EA/Restore-49-EA-Skyline.exe)。
