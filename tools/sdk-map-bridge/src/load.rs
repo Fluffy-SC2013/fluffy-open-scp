@@ -289,6 +289,22 @@ unsafe extern "C" fn sdk_material(
 }
 
 use openscp_sdk::resource::material::{ShaderCache, material_profile};
+#[cfg(feature = "skyline-focus")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_focus_variant(
+    body: *const u32, n: u32, out: *mut u32, capacity: u32, reference: bool,
+) -> u32 {
+    if !matches!(n, 40 | 184 | 257 | 84) || body.is_null() || out.is_null() || capacity > 2048 {
+        return 0;
+    }
+    unsafe {
+        openscp_sdk::resource::material::focus_variant(
+            slice::from_raw_parts(body, n as usize),
+            slice::from_raw_parts_mut(out, capacity as usize),
+            reference,
+        ) as u32
+    }
+}
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_bloom_reference(
     body: *const u32, n: u32, out: *mut u32, capacity: u32,

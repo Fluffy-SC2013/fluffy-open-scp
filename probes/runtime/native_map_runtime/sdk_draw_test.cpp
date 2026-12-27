@@ -110,7 +110,13 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
                 repeat=1;
             }else {
                 assert(n>1 && op!=31);
-                if(op==81)assert((dst[j+1]&2047)>=218 && (dst[j+1]&2047)<=223);
+                if(op==81){
+#ifdef OPENSCP_SKYLINE_FOCUS
+                    if(words==84 || words==257)assert((dst[j+1]&2047)>=217 && (dst[j+1]&2047)<=219);
+                    else
+#endif
+                    assert((dst[j+1]&2047)>=218 && (dst[j+1]&2047)<=223);
+                }
                 else assert((dst[j+1]&0x70001800)==0);
             }
             if(op==66){
@@ -235,6 +241,10 @@ static void checkLightComparison(IDirect3DDevice9* dev){
         IDirect3DPixelShader9* ps=nullptr;
         assert(dev->CreatePixelShader(data,&ps)==D3D_OK && ps);
         assert(dev->BeginScene()==D3D_OK);
+#ifdef OPENSCP_SKYLINE_FOCUS
+        assert(contour::showFocus);
+        contour::showFocus=false;
+#endif
         for(unsigned i=0;i<5;++i){
             bool held=(i&1)!=0;
             if(i==3)contour::trimCompiled(dev,0);
@@ -248,6 +258,26 @@ static void checkLightComparison(IDirect3DDevice9* dev){
             assert(len==4*(held?ref:size) && !memcmp(actual,held?reference:enhanced,len));
             bound->Release();
         }
+#ifdef OPENSCP_SKYLINE_FOCUS
+        for(unsigned i=0;i<8;++i){
+            authored=i<4;
+            contour::showFocus=(i&2)==0;
+            contour::showReference=(i&1)!=0;
+            if(i==4)contour::trimCompiled(dev,0);
+            DWORD focus[contour::SHADER_WORDS];
+            auto len=contour::sdk_focus_variant(body,n,focus,contour::SHADER_WORDS,contour::showReference);
+            assert(len>size && len<=contour::SHADER_WORDS);
+            auto expected=contour::showFocus?focus:contour::showReference?reference:enhanced;
+            auto words=contour::showFocus?len:contour::showReference?ref:size;
+            assert(dev->SetPixelShader(ps)==D3D_OK);
+            IDirect3DPixelShader9* bound=nullptr;
+            assert(dev->GetPixelShader(&bound)==D3D_OK && bound);
+            UINT bytesOut=sizeof(actual);
+            assert(bound->GetFunction(actual,&bytesOut)==D3D_OK);
+            assert(bytesOut==words*4 && !memcmp(expected,actual,bytesOut));
+            bound->Release();
+        }
+#endif
         assert(dev->SetPixelShader(nullptr)==D3D_OK && dev->EndScene()==D3D_OK);
         assert(!contour::showReference);
         ps->Release();
@@ -262,6 +292,57 @@ static void checkLightComparison(IDirect3DDevice9* dev){
     assert(shortPrograms==3 && longPrograms==1);
     puts("PASS two bloom combiners, enhanced/reference/release, lazy recreation, mismatch");
 }
+#ifdef OPENSCP_SKYLINE_FOCUS
+static void checkDepthFocus(IDirect3DDevice9* dev){
+    contour::FocusToggle keys;
+    assert(keys.update(false) && !keys.update(true) && !keys.update(true));
+    assert(!keys.update(false) && keys.update(true));
+    wchar_t path[MAX_PATH]={};
+    assert(GetEnvironmentVariableW(L"OPENSCP_FOCUS_FIXTURE",path,MAX_PATH));
+    FILE* f=nullptr;
+    assert(!_wfopen_s(&f,path,L"rb") && f);
+    static DWORD data[65536];
+    DWORD bytes=0,focus[contour::SHADER_WORDS],actual[contour::SHADER_WORDS];
+    unsigned adaptive=0,levels=0;
+    while(fread(&bytes,4,1,f)==1){
+        assert(bytes<=sizeof(data) && fread(data,1,bytes,f)==bytes);
+        const DWORD* body=data+1;
+        while((*body&65535)==65534)body+=1+((*body>>16)&32767);
+        unsigned n=unsigned(data+bytes/4-body);
+        assert(n==84 || n==257);
+        if(n==84)++adaptive;else ++levels;
+        auto count=contour::sdk_focus_variant(body,n,focus,contour::SHADER_WORDS,false);
+        assert(count>n && count<=contour::SHADER_WORDS);
+        verifyInsertions(data,data+bytes/4,focus,4);
+        IDirect3DPixelShader9* ps=nullptr;
+        assert(dev->CreatePixelShader(data,&ps)==D3D_OK && ps);
+        for(unsigned i=0;i<4;++i){
+            city=i!=0;
+            authored=i==3;
+            assert(dev->BeginScene()==D3D_OK && contour::showFocus==city);
+            if(i==2)contour::showFocus=false;
+            contour::showReference=i==3;
+            assert(dev->SetPixelShader(ps)==D3D_OK);
+            IDirect3DPixelShader9* bound=nullptr;
+            assert(dev->GetPixelShader(&bound)==D3D_OK && bound);
+            UINT len=sizeof(actual);
+            assert(bound->GetFunction(actual,&len)==D3D_OK);
+            if(contour::showFocus)assert(len==count*4 && !memcmp(focus,actual,len));
+            else assert(len==(n+1)*4 && !memcmp(body,actual+1,n*4));
+            bound->Release();
+            assert(dev->SetPixelShader(nullptr)==D3D_OK && dev->EndScene()==D3D_OK);
+            assert(!contour::showFocus);
+        }
+        ps->Release();
+        data[bytes/4-2]^=1;
+        assert(!contour::sdk_focus_variant(body,n,focus,contour::SHADER_WORDS,false));
+    }
+    fclose(f);
+    authored=false;
+    assert(adaptive==4 && levels==4);
+    puts("PASS 52-EA focus and bloom toggles, 8 depth passes, menu, authored and stock, mismatch");
+}
+#endif
 #endif
 static unsigned bindings;
 static HRESULT WINAPI countBinding(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
@@ -380,6 +461,9 @@ int main(){
     city=true;
 #ifdef OPENSCP_SKYLINE_COMPARE
     checkLightComparison(dev);
+#ifdef OPENSCP_SKYLINE_FOCUS
+    checkDepthFocus(dev);
+#endif
 #endif
     checkTerrain(dev,pp);
     checkResidency(dev);

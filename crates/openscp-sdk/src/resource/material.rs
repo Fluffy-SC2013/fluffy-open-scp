@@ -2,6 +2,10 @@
 // leading comments. Offsets in profiles are DWORD boundaries, never RVAs.
 // r26..31 and c218..223 are unused across all matched permutations.
 mod cache;
+#[cfg(feature = "skyline-focus")]
+mod focus;
+#[cfg(feature = "skyline-focus")]
+pub use focus::focus_variant;
 #[cfg(feature = "skyline-lights")]
 mod lights;
 mod patch;
@@ -47,13 +51,17 @@ pub fn material_profile(body: &[u32], out: &mut [u32], compact: bool) -> usize {
 }
 
 fn identify(body: &[u32]) -> Option<Pass> {
+    profiles::lookup(body.len(), body_hash(body))
+}
+
+fn body_hash(body: &[u32]) -> u64 {
     let mut hash = 14695981039346656037u64;
     for word in body {
         for byte in word.to_le_bytes() {
             hash = (hash ^ byte as u64).wrapping_mul(1099511628211);
         }
     }
-    profiles::lookup(body.len(), hash)
+    hash
 }
 
 /// Original 50-EA bloom for same-frame comparisons. Never select by size alone.
@@ -72,12 +80,23 @@ pub fn bloom_reference(body: &[u32], out: &mut [u32]) -> usize {
 }
 
 fn bloom(p: &mut Patch<'_>, n: usize, enhanced: bool) -> Option<()> {
+    bloom_constants(p, enhanced)?;
+    bloom_finish(p, n, enhanced)
+}
+
+fn bloom_constants(p: &mut Patch<'_>, enhanced: bool) -> Option<()> {
     p.def(220, [0.2126, 0.7152, 0.0722, 0.30])?;
     p.def(221, [0.94, 0., 0., 0.])?;
     #[cfg(feature = "skyline-lights")]
     if enhanced {
         lights::constants(p)?;
     }
+    #[cfg(not(feature = "skyline-lights"))]
+    let _ = enhanced;
+    Some(())
+}
+
+fn bloom_finish(p: &mut Patch<'_>, n: usize, enhanced: bool) -> Option<()> {
     p.at(n - 9)?;
     p.asm(
         "dp3_sat r30.x r1 c220

@@ -87,7 +87,11 @@ static HRESULT WINAPI begin(Device* d){
     HRESULT hr=start.get(d)(d);
 #ifdef OPENSCP_SKYLINE_COMPARE
     // Read the chord once per scene, outside the shader cache lock.
-    showReference=hr==D3D_OK && sdkCityActive() && compareLights();
+    const bool inCity=hr==D3D_OK && sdkCityActive();
+    showReference=inCity && cityChord(VK_F9);
+#ifdef OPENSCP_SKYLINE_FOCUS
+    showFocus=inCity && focusToggle.update(cityChord(VK_F10));
+#endif
 #endif
     if(hr==D3DERR_DEVICELOST)sceneDevice::lost();
     if(hr==D3D_OK && !disabled && !recording && sdkCityActive()){
@@ -104,6 +108,9 @@ static HRESULT WINAPI begin(Device* d){
 static HRESULT WINAPI end(Device* d){
 #ifdef OPENSCP_SKYLINE_COMPARE
     showReference=false;
+#ifdef OPENSCP_SKYLINE_FOCUS
+    showFocus=false;
+#endif
 #endif
     resident::drop();
     current=nullptr;

@@ -110,11 +110,12 @@ void bind(void* object, unsigned index, Fn replacement, SlotTable<Fn>& table, bo
 // game, cache the compiled 8K twin per (device, shader) so TileCache
 // terrain updates during road dragging never re-run CreatePixelShader, and
 // release the twin immediately when the game's pixel shader reaches refcount 0.
+enum class VariantMode { Terrain, Reference, Focus, FocusReference, Depth };
 struct Variant {
     IDirect3DPixelShader9* key;
     IDirect3DDevice9* device;
     IDirect3DPixelShader9* compiled;
-    bool comparison;
+    VariantMode mode;
     DWORD code[SHADER_WORDS];
 };
 static Variant variants[64];
@@ -164,12 +165,12 @@ static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
 
 static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
                      IDirect3DDevice9* owner=nullptr, IDirect3DPixelShader9* warm=nullptr,
-                     bool comparison=false) {
+                     VariantMode mode=VariantMode::Terrain, bool append=false) {
     IDirect3DPixelShader9* toRelease[65] = {};
     unsigned relCount = 0;
     AcquireSRWLockExclusive(&variantLock);
-    // A new COM object can reuse an address from a released shader.
-    for (auto& v : variants) if (v.key == shader) {
+    // Clear stale identities once, before attaching siblings to the same key.
+    for (auto& v : variants) if (v.key == shader && (!append || v.mode==mode)) {
         v.key = nullptr;
         v.device = nullptr;
         if (v.compiled) {
@@ -187,7 +188,7 @@ static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
             v.compiled = nullptr;
         }
         v.key = shader;
-        v.comparison = comparison;
+        v.mode = mode;
         v.device = warm ? owner : nullptr;
         v.compiled = warm; // adopt the creation reference
         memcpy(v.code, candidate, sizeof(v.code));
@@ -233,8 +234,21 @@ extern "C" unsigned sdk_material_cached(const DWORD*,unsigned,DWORD*,bool,unsign
 #pragma comment(lib,"user32.lib")
 extern "C" unsigned sdk_bloom_reference(const DWORD*,unsigned,DWORD*,unsigned);
 static thread_local bool showReference;
-static bool compareLights(){
-    if(!(GetAsyncKeyState(VK_F9)&0x8000) || !(GetAsyncKeyState(VK_CONTROL)&0x8000))return false;
+#ifdef OPENSCP_SKYLINE_FOCUS
+extern "C" unsigned sdk_focus_variant(const DWORD*,unsigned,DWORD*,unsigned,bool);
+static thread_local bool showFocus;
+struct FocusToggle {
+    bool enabled=true,held=false;
+    bool update(bool pressed){
+        if(pressed && !held)enabled=!enabled;
+        held=pressed;
+        return enabled;
+    }
+};
+static thread_local FocusToggle focusToggle;
+#endif
+static bool cityChord(int key){
+    if(!(GetAsyncKeyState(key)&0x8000) || !(GetAsyncKeyState(VK_CONTROL)&0x8000))return false;
     DWORD pid=0;
     GetWindowThreadProcessId(GetForegroundWindow(),&pid);
     return pid==GetCurrentProcessId();
@@ -283,8 +297,14 @@ static bool compactWater(){
         !strcmp(value,"compact");
 }
 #include "sdk_material_residency.h"
+struct Alternatives {
+    DWORD light[SHADER_WORDS];
+#ifdef OPENSCP_SKYLINE_FOCUS
+    DWORD focus[SHADER_WORDS],focusReference[SHADER_WORDS];
+#endif
+};
 static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,unsigned available,
-                             DWORD* reference){
+                             Alternatives* alt){
     if(!code || (uintptr_t(code)&3) || *code!=0xffff0300)return false;
     const DWORD* body=code+1;
     while((*body&65535)==65534){
@@ -293,22 +313,41 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
     }
     unsigned n=0;
     while(n<1496 && body[n]!=65535)n+=1+((body[n]>>24)&15);
-    if(n>=1496 || !sdk_material_candidate(n+1))return false;
+    bool depth=false;
+#ifdef OPENSCP_SKYLINE_FOCUS
+    depth=alt && (n+1==84 || n+1==257);
+#endif
+    if(n>=1496 || (!depth && !sdk_material_candidate(n+1)))return false;
     // Copy under the adapter exception guard before taking any cache lock.
     DWORD input[1496];
     memcpy(input,body,(n+1)*sizeof(DWORD));
+#ifdef OPENSCP_SKYLINE_FOCUS
+    if(depth){
+        if(!sdk_focus_variant(input,n+1,alt->focus,SHADER_WORDS,false))return 0;
+        // Use the exact retail instructions when focus is off or outside a city.
+        out[0]=0xffff0300;
+        memcpy(out+1,input,(n+1)*sizeof(DWORD));
+        return n+2;
+    }
+#endif
     const unsigned count=sdk_material_cached(input,n+1,out,compact,available);
 #ifdef OPENSCP_SKYLINE_COMPARE
-    if(count && reference && (n+1==40 || n+1==184) &&
-       !sdk_bloom_reference(input,n+1,reference,SHADER_WORDS))reference[0]=0;
+    if(count && alt && (n+1==40 || n+1==184)){
+        if(!sdk_bloom_reference(input,n+1,alt->light,SHADER_WORDS))alt->light[0]=0;
+#ifdef OPENSCP_SKYLINE_FOCUS
+        if(!sdk_focus_variant(input,n+1,alt->focus,SHADER_WORDS,false) ||
+           !sdk_focus_variant(input,n+1,alt->focusReference,SHADER_WORDS,true))
+            alt->focus[0]=alt->focusReference[0]=0;
+#endif
+    }
 #else
-    (void)reference;
+    (void)alt;
 #endif
     return count;
 }
 static unsigned tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=compactWater(),
-                            unsigned available=availableMB(),DWORD* reference=nullptr){
-    __try{return materialCode(code,out,compact,available,reference);}
+                            unsigned available=availableMB(),Alternatives* alt=nullptr){
+    __try{return materialCode(code,out,compact,available,alt);}
     __except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 #endif
@@ -318,14 +357,15 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
     InterlockedIncrement(&shaderEpoch);
     DWORD material[2048];
 #ifdef OPENSCP_SKYLINE_COMPARE
-    DWORD reference[SHADER_WORDS]={};
+    Alternatives alternate={};
+    auto* alt=&alternate;
 #else
-    constexpr DWORD* reference=nullptr;
+    constexpr Alternatives* alt=nullptr;
 #endif
     unsigned count=0,headroom=0;
     if(result && sdkMaterialsEnabled()){
         headroom=availableMB();
-        count=tryMaterial(code,material,compactWater(),headroom,reference);
+        count=tryMaterial(code,material,compactWater(),headroom,alt);
     }
     if(count && count<=2048){
         if(auto warm=resident::lookup(device,material,count,headroom)){
@@ -336,9 +376,19 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
         if(SUCCEEDED(created) && *result){
             bind(*result,2,releaseShader,originalShaderRelease);
 #ifdef OPENSCP_SKYLINE_COMPARE
-            if(reference[0]==0xffff0300 &&
-               (*reinterpret_cast<void***>(*result))[2]==reinterpret_cast<void*>(releaseShader)){
-                remember(*result,reference,device,warmVariant(device,reference,headroom),true);
+            if((*reinterpret_cast<void***>(*result))[2]==reinterpret_cast<void*>(releaseShader)){
+                bool registered=false;
+                auto add=[&](const DWORD* words,VariantMode mode){
+                    if(words[0]!=0xffff0300)return;
+                    remember(*result,words,device,warmVariant(device,words,headroom),mode,registered);
+                    registered=true;
+                };
+                add(alt->light,VariantMode::Reference);
+#ifdef OPENSCP_SKYLINE_FOCUS
+                add(alt->focus,alt->light[0]?VariantMode::Focus:VariantMode::Depth);
+                add(alt->focusReference,VariantMode::FocusReference);
+#endif
+                if(!registered)remember(*result,nullptr);
             }else
 #endif
             remember(*result,nullptr);
@@ -403,7 +453,7 @@ static void checkBinding(IDirect3DDevice9* device, IDirect3DPixelShader9* correc
 }
 
 static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader,
-                            bool compare=false) {
+                            bool compare=false,bool focus=false) {
     const auto method = originalSet.get(device);
     auto origSet=[method](IDirect3DDevice9* d,IDirect3DPixelShader9* value){
 #ifdef OPENSCP_SDK_PRELOAD
@@ -414,7 +464,7 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
     };
     if (!shader) return origSet(device,shader);
     const bool authored=authoredMapActive();
-    if (!authored && !compare) return origSet(device,shader);
+    if (!authored && !compare && !focus) return origSet(device,shader);
     IDirect3DPixelShader9* cached = nullptr;
     DWORD code[SHADER_WORDS];
     bool found = false;
@@ -424,15 +474,16 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
         ReleaseSRWLockShared(&variantLock);
         return origSet(device, shader);
     }
-    bool comparison=false;
+    VariantMode selected=VariantMode::Terrain;
+    bool known=false;
     for (auto& v : variants) if (v.key == shader) {
-        comparison=v.comparison;
-        // Stock cities also use the bloom combiners. Never apply authored
-        // terrain corrections there. Avoid a COM round trip in normal mode.
-        if(comparison ? !compare : !authored){
-            ReleaseSRWLockShared(&variantLock);
-            return origSet(device,shader);
-        }
+        known=true;
+        if(v.mode==VariantMode::Terrain && !authored)continue;
+        if(v.mode==VariantMode::Reference && (!compare || focus))continue;
+        if(v.mode==VariantMode::Focus && (!focus || compare))continue;
+        if(v.mode==VariantMode::FocusReference && (!focus || !compare))continue;
+        if(v.mode==VariantMode::Depth && !focus)continue;
+        selected=v.mode;
         if (v.device == device && v.compiled) {
             cached = v.compiled;
             cached->AddRef();
@@ -443,6 +494,8 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
         break;
     }
     ReleaseSRWLockShared(&variantLock);
+    if(known && !found)return origSet(device,shader);
+    const bool comparison=selected!=VariantMode::Terrain;
     if (cached) {
         const HRESULT hr = origSet(device, cached);
         if (!comparison && SUCCEEDED(hr)) checkBinding(device, cached, false);
@@ -468,7 +521,7 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
     }
 #endif
     AcquireSRWLockExclusive(&variantLock);
-    for (auto& v : variants) if (budget && v.key == shader) {
+    for (auto& v : variants) if (budget && v.key == shader && v.mode==selected) {
         displaced = v.compiled;
         v.device = device;
         v.compiled = corrected;
@@ -484,7 +537,9 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
 }
 
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
-#if defined(OPENSCP_SKYLINE_COMPARE) && defined(OPENSCP_SDK_PRELOAD)
+#if defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
+    return selectShader(device,shader,showReference,showFocus);
+#elif defined(OPENSCP_SKYLINE_COMPARE) && defined(OPENSCP_SDK_PRELOAD)
     return selectShader(device,shader,showReference);
 #else
     return selectShader(device,shader);

@@ -1,0 +1,171 @@
+//! City-only alternatives. The stock camera can disable its depth passes,
+//! so the scene-color filter must also work without a bound depth texture.
+use super::{Pass, Patch, bloom_constants, bloom_finish, body_hash, identify};
+
+const INNER: f32 = 0.34;
+const OUTER: f32 = 1.07;
+const HORIZONTAL: f32 = 0.78;
+const RADIUS: f32 = 4.1 / 1080.;
+const DISK: [[f32; 4]; 3] = [
+    [0.38, 0.16, -0.16, 0.38],
+    [0.86, 0.16, -0.16, 0.86],
+    [0.50, 0.72, -0.72, 0.50],
+];
+
+/// Match the complete retail programs after comments, using the same input
+/// convention as material_profile. The reference flag only affects bloom.
+pub fn focus_variant(body: &[u32], out: &mut [u32], reference: bool) -> usize {
+    let mut p = Patch::new(body, out);
+    match assemble(body, &mut p, reference) {
+        Some(()) => p.len,
+        None => 0,
+    }
+}
+
+fn assemble(body: &[u32], p: &mut Patch<'_>, reference: bool) -> Option<()> {
+    let n = body.len();
+    let scene = match n {
+        40 | 184 if matches!(identify(body), Some(Pass::Bloom)) => true,
+        84 if !reference && body_hash(body) == 0x0656ec41fe063575 => false,
+        257 if !reference && body_hash(body) == 0xc3b80fc8a92f69c6 => false,
+        _ => return None,
+    };
+    p.put(&[0xffff0300])?;
+    p.def(217, [-2., 3., 0.72, 0.99996])?;
+    p.def(218, [2., -1., HORIZONTAL, INNER])?;
+    p.def(219, [1. / (OUTER - INNER), RADIUS, 1. / 13., 0.000001])?;
+    if scene {
+        bloom_constants(p, !reference)?;
+        for (i, vectors) in DISK.iter().enumerate() {
+            p.def(214 + i as u32, *vectors)?;
+        }
+        // Both combiners have just fetched s0 into r0. Leave s1, the sun
+        // exposure clamp, lens flare and the original alpha writes alone.
+        p.at(if n == 40 { 19 } else { 43 })?;
+        mask(p)?;
+        disk(p)?;
+        bloom_finish(p, n, !reference)?;
+    } else if n == 257 {
+        // Maximum of miniColor near CoC and the decoded depth's far CoC,
+        // immediately before the game's four level weights.
+        p.at(219)?;
+        mask(p)?;
+        p.asm(
+            "mad r27.y r2.w c217.x c217.y
+             mul r2.w r2.w r2.w
+             mul r2.w r2.w r27.y
+             mul r2.w r2.w r26.x
+             mul r2.w r2.w c217.z",
+        )?;
+    } else {
+        // Adaptive composition. Keep the depth-derived CoC in r1.x before
+        // the stock 3.03x alpha ramp and before r1 is reused as a texture.
+        p.at(49)?;
+        mask(p)?;
+        p.asm(
+            "mad r27.y r1.x c217.x c217.y
+             mul r27.x r1.x r1.x
+             mul r27.x r27.x r27.y
+             mul r27.x r27.x r26.x",
+        )?;
+        // Use the same coverage for the premultiplied RGB and alpha.
+        p.at(71)?;
+        p.asm(
+            "mul r0.x r27.x c217.z
+             mad r27.y r0.y c217.x c217.y
+             mul r0.y r0.y r0.y
+             mul r0.y r0.y r27.y",
+        )?;
+    }
+    p.at(n)
+}
+
+// Elliptical, shallow horizontal focus band. Zero slope at both ends and
+// zero contribution in the center, even when a tall roof crosses the band.
+fn mask(p: &mut Patch<'_>) -> Option<()> {
+    p.asm(
+        "mad r26.xy v0.xyxy c218.x c218.y
+         mul r26.x r26.x c218.z
+         mul r26.xy r26 r26
+         add r26.x r26.x r26.y
+         max r26.x r26.x c219.w
+         rsq r26.x r26.x
+         rcp r26.x r26.x
+         add r26.x r26.x -c218.w
+         mul_sat r26.x r26.x c219.x
+         mad r26.y r26.x c217.x c217.y
+         mul r26.x r26.x r26.x
+         mul r26.x r26.x r26.y",
+    )
+}
+
+// Symmetric two-ring aperture. Convert a fraction of viewport height to
+// isotropic UV offsets from the full-screen quad, including ultrawide modes.
+// Clamp before sampling so a wrapping sampler cannot bleed across the frame.
+fn disk(p: &mut Patch<'_>) -> Option<()> {
+    p.asm(
+        "dsx r28.x v0.x
+         dsy r28.y v0.y
+         abs r28.xy r28
+         max r28.y r28.y c219.w
+         rcp r28.z r28.y
+         mul r28.xy r28 r28.z
+         mul r28.xy r28 c219.y
+         mul r28.xy r28 r26.x
+         mov r29.xyz r0",
+    )?;
+    for i in 214..=216 {
+        for channels in ["xyxy", "zwzw"] {
+            p.asm(&format!("mul r27.xy r28 c{i}.{channels}"))?;
+            for offset in ["r27", "-r27"] {
+                p.asm(&format!(
+                    "add_sat r30.xy v0.xyxy {offset}
+                     min r30.xy r30 c217.w
+                     texld r31 r30 s0
+                     add r29.xyz r29 r31"
+                ))?;
+            }
+        }
+    }
+    // ps_3_0 rejects LRP when its destination aliases the final source.
+    p.asm(
+        "mad r29.xyz r29 c219.z -r0
+         mad r0.xyz r29 r26.x r0",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn continuous_focus_with_clear_center_and_gradual_edges() {
+        let weight = |x: f32, y: f32| {
+            let d = ((2. * x - 1.) * HORIZONTAL).hypot(2. * y - 1.);
+            let t = ((d - INNER) / (OUTER - INNER)).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        assert_eq!(weight(0.5, 0.5), 0.);
+        assert_eq!(weight(0.35, 0.39), 0.);
+        assert!(weight(0.5, 0.) > weight(0., 0.5));
+        assert!(weight(0., 0.5) > 0.5);
+        assert_eq!(weight(0., 0.), 1.);
+        for i in 0..500 {
+            let y = i as f32 / 1000.;
+            let w = weight(0.5, y);
+            assert!((w - weight(0.5, 1. - y)).abs() < 0.00001);
+            assert!((0.0..0.0042).contains(&(w - weight(0.5, y + 0.001))));
+        }
+    }
+
+    #[test]
+    fn ignore_unrecognized_programs_and_bound_output() {
+        for n in [40, 184, 84, 257] {
+            let mut out = [7; 896];
+            assert_eq!(focus_variant(&vec![0; n], &mut out, false), 0);
+            assert_eq!(out, [7; 896]);
+        }
+        let mut tiny = [0; 32];
+        assert!(disk(&mut Patch::new(&[], &mut tiny)).is_none());
+    }
+}

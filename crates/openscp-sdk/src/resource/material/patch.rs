@@ -15,6 +15,8 @@ fn operand(text: &str, dest: bool) -> Option<u32> {
         b'c' => 0xa0000000,
         b's' => 0xa0000800,
         b'i' => 0xf0000000,
+        #[cfg(feature = "skyline-focus")]
+        b'v' if !dest => 0x90000000,
         _ => return None,
     };
     let id = r.get(1..)?.parse::<u32>().ok()?;
