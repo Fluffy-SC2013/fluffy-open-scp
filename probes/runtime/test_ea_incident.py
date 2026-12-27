@@ -1,0 +1,96 @@
+"""Offline alignment checks for the external EA incident recorder."""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from ea_incident import report
+
+
+class IncidentTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(__file__).resolve().parents[2] / "tmp"
+        base = Path(os.environ["TMP"]).resolve()
+        if not base.is_relative_to(root):
+            raise RuntimeError("Set TMP to a task folder under repository tmp/")
+        scratch = tempfile.TemporaryDirectory(dir=base)
+        self.addCleanup(scratch.cleanup)
+        self.base = Path(scratch.name)
+        self.meta = dict(pid=200, hz=100, start_qpc=1000, end_qpc=9000)
+        self.write("session.json", self.meta)
+        self.first = "100-333-00001.ndjson"
+
+    def write(self, name, *items):
+        (self.base / name).write_text("".join(json.dumps(r)+"\n" for r in items), encoding="utf-8")
+
+    def receipt(self, end=2550, **override):
+        data = dict(play="200-1500", hz=100, session="100-333", reason="tick",
+                    start_qpc=1500, end_qpc=end, load42=[1200, 0, 0, 0, 0, 0, 2400, 0, 0],
+                    tasks={"lane": dict(posted=6, completed=6, pending=0)})
+        return {**data, **override}
+
+    def frames(self, *lines):
+        (self.base / "present.csv").write_text(
+            "pid,qpc_hz,chain,present_qpc\n" + "\n".join(lines), encoding="ascii")
+
+    def test_hang_and_tasks_use_same_clock(self):
+        self.write(self.first, self.receipt(2410, tasks={"lane": dict(posted=5, completed=4, pending=1)}),
+                   self.receipt(), self.receipt(3000), self.receipt(4400))
+        self.write("samples.ndjson", dict(pid=200, qpc=2500, hung=False),
+                   dict(pid=200, qpc=3100, hung=True, gpu_dedicated_bytes=0))
+        self.frames("200,100,A,2300", "200,100,A,2600", "200,100,B,3400",
+                    "203,100,C,2550", "200,1000,D,2500", "200,100,A,9900")
+        result = report(self.base, self.base)
+        self.assertEqual(result["present_count"], 3)
+        self.assertEqual(result["gpu_memory_samples"], 1)
+        city = result["cities"][self.first]
+        self.assertEqual(city["load_seconds"], 12)
+        self.assertEqual(city["tasks_unchanged_s"], 18.5)
+        self.assertEqual(city["task_change_after_s"], .1)
+        self.assertEqual(city["task_change_by_s"], 1.5)
+        self.assertEqual(city["first_window_hung_s"], 7)
+        self.assertEqual(city["swapchains"]["A"]["gap_to_hung_s"], 5)
+        self.assertEqual(city["swapchains"]["B"]["after_hung"], 1)
+        self.assertIsNone(city["swapchains"]["B"]["last_before_hung_s"])
+
+    def test_stale_pid_replay_and_empty_provider_are_not_evidence_of_stall(self):
+        self.write(self.first, self.receipt())
+        for i, fields in enumerate([dict(start_qpc=10), dict(replay=True),
+                                    dict(hz=10), dict(play="3-1500"), dict(end=9100)]):
+            self.write(f"101-111-{i}.ndjson", self.receipt(**fields))
+        self.frames()
+        result = report(self.base, self.base)
+        self.assertEqual(list(result["cities"]), [self.first])
+        self.assertEqual(result["frame_status"], "unavailable")
+        self.assertEqual(result["cities"][self.first]["swapchains"], {})
+
+    def test_reloading_a_second_city_excludes_its_loading_frames_from_first(self):
+        self.write(self.first, self.receipt())
+        self.write("102-444-00001.ndjson", self.receipt(
+            end=8100, play="200-5000", start_qpc=5000, session="102-444",
+            load42=[4800, 0, 0, 0, 0, 0, 0, 0, 7]))
+        self.frames("200,100,A,2490", "200,100,A,4800")
+        first, second = report(self.base, self.base)["cities"].values()
+        self.assertEqual(first["swapchains"]["A"]["presents"], 1)
+        self.assertEqual(second["swapchains"]["A"]["first_after_s"], 0)
+        self.assertIsNone(second["load_seconds"])
+
+    def test_failure_before_worker_start_still_has_os_timeline(self):
+        self.frames("200,100,A,2450", "200,100,B,3300")
+        self.write("samples.ndjson", dict(pid=200, qpc=3050, hung=True))
+        result = report(self.base, self.base)
+        self.assertEqual(result["cities"], {})
+        self.assertEqual(result["last_present_before_first_hung_qpc"], 2450)
+        self.assertEqual(len(result["near_first_hung"]), 1)
+
+    def test_live_snapshot_tolerates_a_partial_last_line(self):
+        self.meta.pop("end_qpc")
+        self.write("session.json", self.meta)
+        self.write("samples.ndjson", dict(pid=200, qpc=2599, hung=True))
+        self.write(self.first, self.receipt(), self.receipt(2699))
+        with (self.base / self.first).open("a", encoding="utf-8") as f:
+            f.write('{"play":')
+        result = report(self.base, self.base)
+        self.assertEqual(result["first_hung_qpc"], 2599)
+        self.assertEqual(result["cities"][self.first]["last_receipt_s"], 1.5)
