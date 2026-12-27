@@ -13,7 +13,8 @@ static DoAgentTest check;
 
 static bool enabled(){
     wchar_t value[2]={};
-    return GetEnvironmentVariableW(L"OPENSCP_WALK_COMMUTE",value,2)==1 && value[0]==L'1';
+    auto n=GetEnvironmentVariableW(L"OPENSCP_WALK_COMMUTE",value,2);
+    return !n || (n==1 && value[0]==L'1');
 }
 
 // AEB 622B9CD7 (5.2.14). The same [0,400) test is also used for

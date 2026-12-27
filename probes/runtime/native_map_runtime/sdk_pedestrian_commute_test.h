@@ -20,6 +20,13 @@ static bool __fastcall test(Byte* self,void*,Byte* u,const commute::Test* t){
     return capacity && attached && (costs[0]<t->maxCost || costs[1]<t->maxCost);
 }
 static void run(){
+    if(!GetEnvironmentVariableW(L"OPENSCP_WALK_COMMUTE",nullptr,0) &&
+       GetLastError()==ERROR_ENVVAR_NOT_FOUND){
+        assert(commute::enabled());
+        assert(SetEnvironmentVariableW(L"OPENSCP_WALK_COMMUTE",L"0") && !commute::enabled());
+        assert(SetEnvironmentVariableW(L"OPENSCP_WALK_COMMUTE",L"1") && commute::enabled());
+        assert(SetEnvironmentVariableW(L"OPENSCP_WALK_COMMUTE",nullptr) && commute::enabled());
+    }
     struct Group {unsigned rules[3],transport,fail,sink;};
     const Group groups[]={
         {{0x978b279d,0x978b279e,0x978b279f},0x8e375d1c,0x616feaa6,0x57bd78a3},
