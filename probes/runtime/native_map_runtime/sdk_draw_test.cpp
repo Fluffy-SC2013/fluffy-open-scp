@@ -538,7 +538,9 @@ static HRESULT send(DWORD x){
 }
 #ifdef OPENSCP_SKYLINE_VULKAN
 static bool frameReady;
+static unsigned trimCalls;
 extern "C" bool sdkCityFrameReady(){return frameReady;}
+extern "C" void sdkTrimLoadCaches(){++trimCalls;}
 #include "sdk_vulkan_test.h"
 #endif
 int main(){

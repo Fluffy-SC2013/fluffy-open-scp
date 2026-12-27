@@ -140,6 +140,16 @@ static bool acquireWindow(Slot& s,unsigned cap){
     ReleaseSRWLockExclusive(&poolLock);
     return s.data!=nullptr;
 }
+static void trimFreeWindows(){
+    AcquireSRWLockExclusive(&poolLock);
+    while(freeCount){
+        Byte* buf=freeWindows[--freeCount];
+        freeWindows[freeCount]=nullptr;
+        if(buf)VirtualFree(buf,0,MEM_RELEASE);
+        if(allocated)--allocated;
+    }
+    ReleaseSRWLockExclusive(&poolLock);
+}
 static void detach(File file){
     AcquireSRWLockExclusive(&poolLock);
     for(unsigned i=0;i<8;++i){
@@ -193,8 +203,8 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
         snapshot.units=size.LowPart;
         slotForFile->receipt=snapshot.id;
         auto& view=slotForFile->archive;
-        MEMORYSTATUSEX info={};info.dwLength=sizeof(info);
-        bool haveMemory=GlobalMemoryStatusEx(&info)!=0;
+        sdk_va::Headroom headroom{};
+        bool haveMemory=sdk_va::queryHeadroom(&headroom);
         bool large=snapshot.id!=0;
 #ifdef OPENSCP_SKYLINE_MEMORY
         // On a switch, do not inflate a >32 MiB member a second time
@@ -202,8 +212,8 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
         large=large && !ReadAcquire(&switched) && !authoredMapActive();
 #endif
         if(haveMemory)
-            snapshot.hit=view.attach(h,size.LowPart,unsigned(info.ullAvailVirtual>>20),
-                                        unsigned(info.ullAvailPhys>>20),large);
+            snapshot.hit=view.attach(h,size.LowPart,headroom.availVirtualMiB,
+                                     headroom.availPhysMiB,large,headroom.largestFree);
         if(snapshot.id){
             load42::Lock hold;
             if(load42::generation==snapshot.id){

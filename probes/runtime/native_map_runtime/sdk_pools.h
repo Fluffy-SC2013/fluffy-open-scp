@@ -84,7 +84,7 @@ static void __fastcall regular(Byte* traffic,void*){
     routes18::PoolScope scope;
     auto cursor=reinterpret_cast<unsigned*>(traffic+0x130);
     const unsigned initial=*cursor;
-    unsigned remaining=2;
+    unsigned remaining=2,steps=0;
     do{
         const auto before=city12::routeEpoch();
         auto pool=method<Next>(traffic,0xb8)(traffic,cursor);
@@ -96,6 +96,7 @@ static void __fastcall regular(Byte* traffic,void*){
             if(!run(traffic,pool,*cursor,true))return;
             --remaining;
         }
+        if(++steps>=(std::min)(live.count+2u,4096u))return;
     }while(remaining && *cursor!=initial);
 }
 static void __fastcall all(Byte* traffic,void*){

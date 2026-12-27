@@ -6,6 +6,9 @@
 #include <new>
 #include <memory>
 #include <initializer_list>
+#include "sdk_va_budget.h"
+
+extern "C" void sdkTrimLoadCaches();
 
 #if defined(OPENSCP_SKYLINE_FENCE) || defined(OPENSCP_SKYLINE_ISOLATE)
 extern "C" bool authoredMapActive();
@@ -29,6 +32,7 @@ extern "C" int sdk_vk_open_hdr10(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,U
 #endif
 extern "C" bool sdk_vk_submit(void*,UINT64,bool);
 extern "C" void sdk_vk_close(void*);
+inline int vaHeadroomOverride=-1; // test-only: -1=live query, 0=force deny, 1=force allow
 
 struct Handle {
     HANDLE value=nullptr;
@@ -93,10 +97,19 @@ struct Resolve {
 #endif
 
     ~Resolve(){
-        // Reset/exit only. Do not wait for a never-submitted fence value.
+        // Reset/exit only. Drain D3D12 work BEFORE destroying Vulkan objects or
+        // unloading vulkan-1.dll, while preserving 63-EA's unresolved-fence guard.
+        bool skipDrain=false;
+#ifdef OPENSCP_SKYLINE_FENCE
+        skipDrain=late;
+#endif
+        if(!skipDrain && queue && sync){
+            const UINT64 drainTarget=sequence+1;
+            if(SUCCEEDED(queue->Signal(sync.Get(),drainTarget)))sequence=drainTarget;
+        }
+        if(sync && sequence)waitUntil(sequence,2000);
         if(vk)sdk_vk_close(vk);
         if(loader)FreeLibrary(loader);
-        if(sync && sequence)waitUntil(sequence,2000);
     }
 
 #ifdef OPENSCP_SKYLINE_HDR10
@@ -121,6 +134,15 @@ struct Resolve {
         // Keep the second plane 512-byte aligned even at odd heights.
         if(hdr)stride=(w*8+511u)&~511u;
 #endif
+        const UINT64 sharedBytes=UINT64(stride)*h*2;
+        sdkTrimLoadCaches();
+        const bool disabled=sdk_va::envFlag("OPENSCP_DISABLE_VULKAN");
+        if(vaHeadroomOverride==0 || disabled)return -17;
+        if(vaHeadroomOverride<0){
+            sdk_va::Headroom headroom{};
+            if(!sdk_va::queryHeadroom(&headroom) ||
+               !sdk_va::admitVulkanResolve(headroom,w,h,sharedBytes,false))return -17;
+        }
         adapter=device->GetAdapterLuid();
         loader=LoadLibraryExW(L"vulkan-1.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
         auto proc=loader?GetProcAddress(loader,"vkGetInstanceProcAddr"):nullptr;

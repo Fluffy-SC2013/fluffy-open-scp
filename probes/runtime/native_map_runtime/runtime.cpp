@@ -255,6 +255,7 @@ static bool inSdkCity() {
     // Aligned x86 pointer load. Publication and teardown remain interlocked.
     return ReadPointerAcquire(&sdkTerrain)!=nullptr;
 }
+static void releaseCityCaches();
 #endif
 static void __fastcall terrainInit(void* object,void*,void* config,void* envProps,void* game,
                                    unsigned newSystem,unsigned ecoSize,unsigned env) {
@@ -262,6 +263,7 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
     terrain=object;
 #ifdef OPENSCP_SDK_PRELOAD
     sim17::stop();
+    releaseCityCaches();
     InterlockedIncrement(&meshEpoch);
     releaseMeshes();
     InterlockedExchange(&meshMap,LONG(env));
@@ -298,6 +300,7 @@ static void __fastcall terrainEnd(void* object,void*) {
         traffic37::retire();
         city12::clearGraphs();
 #endif
+        releaseCityCaches();
         releaseMeshes();
 #endif
         InterlockedExchange(&active,0);terrain=nullptr;log("terrain: deactivated");
@@ -391,6 +394,16 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 #ifdef OPENSCP_SDK_PRELOAD
 extern "C" void openscp_sdk_preload();
 #include "sdk_entries.h"
+extern "C" void sdkTrimLoadCaches() {
+    files::SaveView::trim();
+    files::trimFreeWindows();
+}
+static void releaseCityCaches() {
+    sdkTrimLoadCaches();
+#ifdef OPENSCP_TRAFFIC64
+    vehicles30::motion48::clear();
+#endif
+}
 static bool sdkReady;
 extern "C" bool sdkMaterialsEnabled(){return sdkReady;}
 extern "C" bool sdkCityActive(){return sdkReady && inSdkCity();}

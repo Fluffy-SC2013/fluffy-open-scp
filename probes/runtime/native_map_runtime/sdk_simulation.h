@@ -80,11 +80,21 @@ static void runSimulation47(Byte*,float);
 static void runFrame47(Byte* g,float elapsed){
     {SDK47_PHASE(Before);barrier47(g);}
     g[0x188c]=1;
-    const int count=int(word(g+0x268)-word(g+0x264))>>2;
-    for(int i=0;i<count;i++){
-        auto handler=reinterpret_cast<Byte**>(word(g+0x264))[i];
+    // New handlers first run next frame. A callback may also shrink or
+    // replace the vector, so validate the current range before each read.
+    const unsigned first=word(g+0x264),last=word(g+0x268);
+    const unsigned initial=first && last>=first ? (last-first)/4 : 0;
+    for(unsigned i=0;i<initial;++i){
+        const unsigned begin=word(g+0x264),end=word(g+0x268);
+        if(!begin || end<begin || ((begin|end)&3u))break;
+        const unsigned count=(end-begin)>>2;
+        if(i>=count)break;
+        auto handler=reinterpret_cast<Byte**>(begin)[i];
+        if(!handler)break;
         auto vt=word(handler);
+        if(!vt)break;
         auto fn=reinterpret_cast<Timed>(word(reinterpret_cast<Byte*>(vt)+0x20));
+        if(!fn)break;
         unsigned kind=timing::OtherTransport;
         if(vt==0xd26db4)kind=timing::Walking;
         if(vt==0xd26b84)kind=timing::Driving;

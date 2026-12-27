@@ -46,7 +46,12 @@ struct RuleClock {
         unsigned bytes=l.phase.end-l.phase.start;
         memcpy(rates,reinterpret_cast<void*>(l.rate.start),bytes);
         memcpy(offsets,reinterpret_cast<void*>(l.offset.start),bytes);
-        n=bytes/4;
+        const unsigned entries=bytes/4;
+        for(unsigned i=0;i<entries;++i){
+            if(!std::isfinite(rates[i]) || !std::isfinite(offsets[i]) ||
+               std::fabs(rates[i])>1e6f || std::fabs(offsets[i])>1e7f)return;
+        }
+        n=entries;
     }
     // Keep the extended value alive through the final subtraction.
     // Rounding to float before subtracting loses the sub-period residual.

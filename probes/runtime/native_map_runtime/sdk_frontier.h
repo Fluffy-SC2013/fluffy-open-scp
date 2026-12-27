@@ -173,6 +173,25 @@ static void __fastcall frontier(Byte* r,void*,int budget){
     unsigned stripe=0;
 #ifdef OPENSCP_TRAFFIC64
     unsigned prefix=0;
+    // Retail 0x71edb0 (DoSimulatePools Pass 2) passes budget=2000 (0x7d0).
+    // Chunk any budget > 1000 into <= 1000-pop owner46 slices so the existing
+    // 1000-pop x64 worker contract handles 100% of large-budget turns too.
+    auto runOwner46=[&](bool markWhole)->bool{
+        bool any=false;
+        while(budget>0 && valid(heap) && heap->begin!=heap->end){
+            const int slice=(std::min)(budget,1000);
+            traffic37::U used=0;
+            if(!owner46::turn(r,heap,slice,debit,&used))break;
+            any=true;
+            budget-=int(used);
+            if(heap->begin==heap->end)break;
+        }
+        if(any && (budget<=0 || !valid(heap) || heap->begin==heap->end)){
+            if(markWhole)debit.whole=true;
+            return true;
+        }
+        return false;
+    };
 #ifdef OPENSCP_INDEPENDENT_OWNER
     PendingScope pending;
     const int originalBudget=budget;
@@ -183,7 +202,7 @@ static void __fastcall frontier(Byte* r,void*,int budget){
     {
         if(valid(heap) && heap->begin!=heap->end && ReadAcquire(&traffic37::enabled))
             prefix=localStart(request,unsigned(heap->end-heap->begin),budget);
-        if(!prefix && owner46::turn(r,heap,budget,debit)){debit.whole=true;return;}
+        if(!prefix && runOwner46(true))return;
     }
 #endif
     while(budget>0){
@@ -192,7 +211,7 @@ static void __fastcall frontier(Byte* r,void*,int budget){
 #ifdef OPENSCP_TRAFFIC64
         // A shallow queue can fan out. Transfer its current exact heap once,
         // after the local prefix. On failure continue with the same suffix.
-        if(prefix && stripe==prefix && owner46::turn(r,heap,budget,debit))return;
+        if(prefix && stripe==prefix && runOwner46(false))return;
         // Stop exactly at the handoff boundary. A rejected handoff leaves
         // this owner the remaining budget, never a second full turn.
         if(!stripe || stripe==prefix || !(stripe&7)){

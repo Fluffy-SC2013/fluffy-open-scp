@@ -119,7 +119,8 @@ struct SaveView {
         ReleaseSRWLockExclusive(&guard);
         return ok;
     }
-    bool attach(HANDLE source,unsigned size,unsigned available,unsigned ram=1024,bool allowLarge=false){
+    bool attach(HANDLE source,unsigned size,unsigned available,unsigned ram=1024,
+                bool allowLarge=false,SIZE_T largestFree=SIZE_T(256u<<20)){
         result=load42::SnapshotIo;decodedSize=0;reused=false;
         if(data)return reject(load42::SnapshotBusy);
         if(!supported(size,available,ram)){
@@ -133,9 +134,10 @@ struct SaveView {
         auto view=static_cast<const Byte*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,size));
         CloseHandle(mapping);
         if(!view)return false;
-        // Extra headroom is required only while validating a large
-        // member. Only its compressed bytes survive this call.
-        bool ok=acquire(view,size,allowLarge && available>=512 && ram>=1024);
+        // Extra headroom AND contiguous VA are required while validating a large
+        // member (e.g. 48.5 MiB decoded EGB -> ~64 MiB Vec). Only compressed bytes survive.
+        const bool canLarge=allowLarge && sdk_va::canDecodeLargeSnapshot(available,ram,largestFree);
+        bool ok=acquire(view,size,canLarge);
         UnmapViewOfFile(view);
         return ok;
     }

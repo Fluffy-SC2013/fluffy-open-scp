@@ -129,18 +129,21 @@ static void testLoadAccel(){
     loadAccel::uiThrottle::intervalOverride=UINT_MAX;
     retail::loadTime=retail::loadMillis;
 
-    // 3. Texture TTL freeze zeroes scanPerFrame during phase 2/6 and always restores it.
+    // 3. Texture TTL freeze zeroes scanPerFrame during phase 2/6 and always restores it;
+    // under tight VA pressure it must allow retail TTL eviction to run.
     loadtest::mock(loadAccel::texTtl::stock,texUpdateMock);
     texScanGlobal=256u;texScanSeen=999u;texUpdateCalls=0;
     loadAccel::texTtl::scanPerFrame=&texScanGlobal;
+    loadAccel::texTtl::vaFloorOverride=0u;
     state[0x78]=6;
     loadAccel::texTtl::update(fakeManager,nullptr);
     assert(texUpdateCalls==1 && texScanSeen==0 && texScanGlobal==256u);
     printf("CASE ttl %u %u\n",texScanGlobal,texScanSeen);
-    state[0x78]=4;
+    loadAccel::texTtl::vaFloorOverride=100000u;
     loadAccel::texTtl::update(fakeManager,nullptr);
     assert(texUpdateCalls==2 && texScanSeen==256u && texScanGlobal==256u);
-    state[0x78]=0;
+    loadAccel::texTtl::vaFloorOverride=UINT_MAX;
+    state[0x78]=4;
     loadAccel::texTtl::update(fakeManager,nullptr);
     assert(texUpdateCalls==3 && texScanSeen==256u && texScanGlobal==256u);
 #ifdef OPENSCP_SKYLINE_MEMORY
@@ -154,7 +157,23 @@ static void testLoadAccel(){
     state[0x78]=0;
     puts("PASS authored maps retain native lot flag and phase 2/6 texture expiry");
 #endif
+    state[0x78]=0;
+    loadAccel::texTtl::update(fakeManager,nullptr);
+    assert(texScanSeen==256u && texScanGlobal==256u);
     loadAccel::texTtl::scanPerFrame=nullptr;
+    // Contiguous-VA admission check for large (>32 MiB decoded) snapshots + file-window trim.
+    assert(!sdk_va::canDecodeLargeSnapshot(512u,1024u,SIZE_T(64u)<<20));
+    assert(sdk_va::canDecodeLargeSnapshot(512u,1024u,SIZE_T(256u)<<20));
+    {
+        files::Slot tmp{};
+        assert(files::acquireWindow(tmp,262144u) && tmp.data);
+        AcquireSRWLockExclusive(&files::poolLock);
+        files::freeWindows[files::freeCount++]=tmp.data;
+        ReleaseSRWLockExclusive(&files::poolLock);
+        tmp.data=nullptr;
+        files::trimFreeWindows();
+        assert(files::freeCount==0);
+    }
 
     // 4. 3D AO volume texture guard skips flags & 0x2000, forwards normal 2D textures.
     loadtest::mock(loadAccel::aoCacheGuard::stock,saveDbMock);

@@ -130,6 +130,15 @@ static U lowerRun(Byte* r,Heap* heap,U limit){
     }
     return used;
 }
+static load42::Tick waitLimitTicks(){
+    static const load42::Tick limit=[](){
+        LARGE_INTEGER f={};
+        QueryPerformanceFrequency(&f);
+        const unsigned ms=sdk_va::envRange("OPENSCP_OWNER46_TIMEOUT_MS",8u,2u,50u);
+        return (load42::Tick(f.QuadPart)*ms)/1000u;
+    }();
+    return limit;
+}
 static bool stage(Session& s,Network& net,Heap* heap,U n,U m,U depth,U version,U quota){
     auto r=net.route;
     auto live=range(net.graph,0x6c),penalty=range(net.graph,0x90);
@@ -240,12 +249,12 @@ static bool commit(Session& s,Network& net,Heap* heap,U n,U m,U depth,U version,
     heap->end=heap->begin+left;
     return true;
 }
-// A completion event can be delivered after the intended wait budget
-// under OS pressure. Keep that result, but do not stall successive turns.
+// Cooldown applies only to timed-out turns; a completed turn that succeeds
+// must clear ownerRetry rather than blacking out subsequent x64 handoffs.
 static DWORD retryAfter(load42::Tick elapsed,load42::Tick limit,DWORD now){
-    return elapsed>=limit?now+250u:0u;
+    return elapsed>=limit?now+32u:0u;
 }
-static bool turn(Byte* r,Heap* heap,int budget,traffic37::settlement::Debit& debit){
+static bool turn(Byte* r,Heap* heap,int budget,traffic37::settlement::Debit& debit,U* usedOut=nullptr){
     if(!ReadAcquire(&traffic37::enabled) || budget<=0 || budget>1000 || !valid(heap) || heap->begin==heap->end ||
        !retail::supportedMxcsr(_mm_getcsr()) || !word(r))return false;
     U fn=word(reinterpret_cast<Byte*>(word(r))+12);
@@ -262,23 +271,22 @@ static bool turn(Byte* r,Heap* heap,int budget,traffic37::settlement::Debit& deb
     if(s.status(h)==1 || (s.ownerRetry && int(GetTickCount()-s.ownerRetry)<0))return false;
     auto begin=load42::now();
     bool ok=stage(s,net,heap,n,m,depth,version,U(budget));
-    debit.capture=load42::now()-begin;
+    debit.capture+=load42::now()-begin;
     if(!ok)return false;
     h.aux=depth;h.reserved=magic|retail::mxcsrFtzBit(_mm_getcsr());
     s.post(h,version,pendingIndex,n,m);
     // A timed-out transaction stays owned by the worker. Never reuse
     // its arena until its terminal state is published. A late event is
     // only a hint. Recheck the slot even when a previous turn timed out.
-    static const auto limit=[](){LARGE_INTEGER f={};QueryPerformanceFrequency(&f);
-        return load42::Tick(f.QuadPart)/500;}();
+    const auto limit=waitLimitTicks();
     auto start=load42::now();
     // Most turns complete in ~80 us. Spin briefly in user space before paying
     // a kernel event wait, matching motion48::submit.
     for(U spins=0;spins<512 && ReadAcquire(&h.state)==1;++spins){
         if((spins&63)==63 && load42::now()-start>=limit){
             debit.timedOut=true;
-            debit.wait=load42::now()-start;
-            s.ownerRetry=GetTickCount()+250;return false;
+            debit.wait+=load42::now()-start;
+            s.ownerRetry=retryAfter(limit,limit,GetTickCount());return false;
         }
         YieldProcessor();
     }
@@ -287,17 +295,26 @@ static bool turn(Byte* r,Heap* heap,int budget,traffic37::settlement::Debit& deb
         if(ReadAcquire(&h.state)!=1)break;
         if(load42::now()-start>=limit){
             debit.timedOut=true;
-            debit.wait=load42::now()-start;
-            s.ownerRetry=GetTickCount()+250;return false;
+            debit.wait+=load42::now()-start;
+            s.ownerRetry=retryAfter(limit,limit,GetTickCount());return false;
         }
     }
     auto ready=load42::now();
-    debit.wait=ready-start;
-    s.ownerRetry=retryAfter(debit.wait,limit,GetTickCount());
-    if(ReadAcquire(&h.state)!=2)return false;
+    const auto waited=ready-start;
+    debit.wait+=waited;
+    if(ReadAcquire(&h.state)!=2){
+        s.ownerRetry=retryAfter(waited,limit,GetTickCount());
+        return false;
+    }
+    const U used=s.memory->arena[2];
     ok=commit(s,net,heap,n,m,depth,version,U(budget));
-    debit.commit=load42::now()-ready;
-    if(!ok)return false;
+    debit.commit+=load42::now()-ready;
+    if(!ok){
+        s.ownerRetry=retryAfter(waited,limit,GetTickCount());
+        return false;
+    }
+    s.ownerRetry=0;
+    if(usedOut)*usedOut=used;
     InterlockedExchange(&h.state,4);
     return true;
 }

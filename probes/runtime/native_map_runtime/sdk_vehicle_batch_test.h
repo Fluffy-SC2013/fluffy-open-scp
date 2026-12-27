@@ -109,8 +109,36 @@ static void run(settlement::Update& update){
     if(msg.reset)send();
     assert(!msg.reset && msg.words==8);
     s=v::forward(graph,nullptr,.5f,0,0);
+    // Speed changed (d=s+2 != predicted s+1), curve still valid: inline SSE 0x006C5060
+    // inversion computes exact t=0.52 without calling native inverseStock or inflating InverseHit.
+    const auto invHitsBefore=update.vehicles[v::InverseHit];
     v::advance(graph,nullptr,s+2,0,0,&t,&excess);
-    assert(t==-1 && fallback==1);
+    assert(std::fabs(t-.52f)<1e-6f && excess==0.f && fallback==0 && update.vehicles[v::InverseHit]==invHitsBefore);
+    // Reverse direction inline curve parity check (dir=1, d=s+2 on uniform 10..100 curve -> t=0.48).
+    {
+        float rt=0.f,rover=0.f;
+        assert(v::inlineAdvanceCurve(f.cache->curve[0].curve,1u,52.f,&rt,&rover));
+        assert(std::fabs(rt-.48f)<1e-6f && rover==0.f);
+        assert(v::inlineAdvanceCurve(f.cache->curve[0].curve,0u,105.f,&rt,&rover));
+        assert(rt==1.f && std::fabs(rover-5.f)<1e-6f);
+        assert(v::inlineAdvanceCurve(f.cache->curve[0].curve,1u,105.f,&rt,&rover));
+        assert(rt==0.f && std::fabs(rover-5.f)<1e-6f);
+        assert(!v::inlineAdvanceCurve(f.cache->curve[0].curve,0u,-1.f,&rt,&rover));
+    }
+    // Mutated curve or negative d must still fall back to native inverseStock
+    // (run against a scratch stats array so the EA49 replay audit keeps its exact [3, 2] count).
+    {
+        v::Tick scratchStats[40]={};
+        auto savedStats=f.stats;
+        f.stats=scratchStats;
+        v::advance(graph,nullptr,-1.f,0,0,&t,&excess);
+        assert(t==-1 && fallback==1);
+        curve[0]+=1.f;
+        v::advance(graph,nullptr,s+2,0,0,&t,&excess);
+        assert(t==-1 && fallback==2);
+        curve[0]-=1.f;
+        f.stats=savedStats;
+    }
     put(entries+40,0.3f);
     send();assert(msg.reset || msg.words==10);
     balance(obj,paths+24,0,0,3);
@@ -164,7 +192,7 @@ static void run(settlement::Update& update){
     assert(real(b+0x174)<.5f && !word(tx+0xa4) && word(receiver+0xa4)==unsigned(graph));
     s=v::forward(graph,nullptr,.5f,0,0);
     v::advance(graph,nullptr,s+1.2f,0,0,&t,&excess);
-    assert(std::fabs(t-.512f)<1e-6f && !excess && fallback==1);
+    assert(std::fabs(t-.512f)<1e-6f && !excess && fallback==2);
     put(a+0x15c,10.f);put(a+0x160,15.f);
     integrate(a);
     assert(stockUpdates==1 && real(a+0x15c)==10.f && real(tx+0x58)==.2f);

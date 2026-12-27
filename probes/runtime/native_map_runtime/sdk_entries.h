@@ -1,3 +1,4 @@
+#include "sdk_va_budget.h"
 #include "sdk_device_generation.h"
 #include "sdk_retail.h"
 #include "sdk_files.h"

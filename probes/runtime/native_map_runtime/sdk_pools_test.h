@@ -127,6 +127,33 @@ static void capacityChanges(Byte* vehicleOwner,Byte* pool,Byte** page){
     }));
     assert(got.size()==2 && got[0]==0 && got[1]==5);
     *page=pool-2*0x108;
+    // Regression: shrinking row storage mid-callback must bound suffix to the new extent
+    // and invalidating row storage must stop immediately without stale visits.
+    {
+        std::vector<Byte> smallA(4*20),smallB(4*20);
+        put(smallA.data(),1u);put(smallA.data()+20,1u);
+        put(smallA.data()+40,1u);put(smallA.data()+60,1u);
+        setRange(pool,0xac,smallA.data(),4*20);
+        setRange(pool,0xbc,smallB.data(),4*20);
+        got.clear();
+        assert(pools32::updateCapacity(vehicleOwner,pool,[&](unsigned id){
+            got.push_back(id);
+            if(!id){
+                setRange(pool,0xac,smallA.data(),2*20);
+                setRange(pool,0xbc,smallB.data(),2*20);
+            }
+        }));
+        assert(got.size()==2 && got[0]==0 && got[1]==1);
+        setRange(pool,0xac,smallA.data(),4*20);
+        setRange(pool,0xbc,smallB.data(),4*20);
+        got.clear();
+        assert(pools32::updateCapacity(vehicleOwner,pool,[&](unsigned id){
+            got.push_back(id);
+            if(!id)setRange(pool,0xac,smallA.data(),20); // mismatched lengths -> rows.load fails
+        }));
+        assert(got.size()==1 && got[0]==0);
+    }
+    setRange(pool,0xac,a.data(),20*n);
     setRange(pool,0xbc,b.data(),20*(n-1));
     assert(!pools32::updateCapacity(vehicleOwner,pool,[](unsigned){assert(false);}));
     setRange(vehicleOwner,0x188,nullptr,0);setRange(vehicleOwner,0x198,nullptr,0);

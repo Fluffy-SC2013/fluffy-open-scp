@@ -80,7 +80,11 @@ impl Resident {
     // owner observes ready. Do not charge thread creation to a live substep.
     pub(super) fn prepare(&mut self) {
         self.tables.resize(65536, ArcTable::default());
-        self.handlers[0].spans.resize(65536, Span::default());
+        // Pre-allocate all four handler span arrays up front so EA's 2nd/3rd
+        // 0xD26B84 handlers never stall a live substep allocating 65,536 spans.
+        for h in &mut self.handlers {
+            h.spans.resize(65536, Span::default());
+        }
         self.peer = Tandem::start("traffic48", Jobs::solve).ok();
     }
     pub(super) fn dispatch(&mut self, mem: &[Word]) -> bool {

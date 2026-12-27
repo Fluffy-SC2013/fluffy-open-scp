@@ -71,6 +71,12 @@ struct Mirror {
         b.owner=obj;b.seq=0;b.rebase=true;
         return &b;
     }
+    void invalidateHandler(U idx){
+        if(idx<vehicleHandlers && bases[idx]){
+            bases[idx]->seq=0;
+            bases[idx]->rebase=true;
+        }
+    }
     void invalidateAll(){
         curveOrdinal=0;curveEpoch=0;
         memset(curve,0,sizeof(curve));
@@ -81,6 +87,11 @@ struct Mirror {
 };
 static SRWLOCK gate=SRWLOCK_INIT;
 static std::unique_ptr<Mirror> storage;
+static void clear() noexcept {
+    AcquireSRWLockExclusive(&gate);
+    storage.reset();
+    ReleaseSRWLockExclusive(&gate);
+}
 static void (__thiscall *step)(Byte*);
 static void (__thiscall *inverse)(Byte*,float,U,U,float*,float*);
 struct Frame {
@@ -236,11 +247,19 @@ static void submit(Frame& f){
     ++f.stats[Posts];
     InterlockedExchange(&msg.state,1);
     SetEvent(s->wake.value);
-    static const auto limit=[](){LARGE_INTEGER hz={};QueryPerformanceFrequency(&hz);return Tick(hz.QuadPart)/500;}();
+    static const auto limit=[](){
+        LARGE_INTEGER hz={};QueryPerformanceFrequency(&hz);
+        const unsigned ms=sdk_va::envRange("OPENSCP_VEHICLE_TIMEOUT_MS",6u,2u,50u);
+        return (Tick(hz.QuadPart)*ms)/1000u;
+    }();
+    static const auto backoff=[](){
+        LARGE_INTEGER hz={};QueryPerformanceFrequency(&hz);
+        return (Tick(hz.QuadPart)*32u)/1000u;
+    }();
     for(U spins=0;ReadAcquire(&msg.state)==1;spins++){
         if((spins&63)==0){
             if(now()-sent>=limit){
-                ++f.stats[Timeout];m.invalidateAll();m.curveOrdinal=ordinal;m.retry=now()+125*limit;
+                ++f.stats[Timeout];m.invalidateHandler(f.handler);m.curveOrdinal=ordinal;m.retry=now()+backoff;
                 f.stats[Wait]+=now()-sent;return;
             }
             if(spins>=256)SwitchToThread();
@@ -250,13 +269,13 @@ static void submit(Frame& f){
     auto received=now();
     f.stats[Wait]+=received-sent;
     if(received-sent>=limit){
-        ++f.stats[Timeout];m.invalidateAll();m.curveOrdinal=ordinal;m.retry=received+125*limit;return;
+        ++f.stats[Timeout];m.invalidateHandler(f.handler);m.curveOrdinal=ordinal;m.retry=received+backoff;return;
     }
     auto& b=m.active();
     if(ReadAcquire(&msg.state)!=2 || msg.seq!=b.seq+1 || msg.epoch!=city12::routeEpoch() ||
        msg.cars>cars48 || msg.started<sent || msg.synced<msg.started ||
        msg.finished<msg.synced || msg.finished>received){
-        m.invalidateAll();++f.stats[Reject];return;
+        m.invalidateHandler(f.handler);++f.stats[Reject];return;
     }
     f.stats[Queue]+=msg.started-sent;f.stats[Sync]+=msg.synced-msg.started;
     f.stats[Solve]+=msg.finished-msg.synced;f.stats[Parallel]+=msg.parallel;
@@ -287,6 +306,56 @@ static void __fastcall simulate(Byte* obj,void*){
     if(f.pending)++update->velocity[Late];
     f.stats[StepTime]+=now()-start;
 }
+// Instruction-exact SSE inversion matching retail 0x006C5060 for monotonic
+// 10-point arc-length tables and non-negative finite distance d.
+static bool inlineAdvanceCurve(const U* curveWords,U dir,float d,float* tOut,float* overOut){
+    if(!(d>=0.f && std::isfinite(d)))return false;
+    float c[10];
+    memcpy(c,curveWords,40);
+    const float end=c[9];
+    if(!(end>0.f && std::isfinite(end)))return false;
+    if(d>=end){
+        *tOut=dir?0.f:1.f;
+        *overOut=d>end?(d-end):0.f;
+        return true;
+    }
+    *overOut=0.f;
+    if(!dir){
+        for(int i=0;i<10;++i){
+            if(c[i]>d){
+                if(i==0){
+                    if(!(c[0]>0.f))return false;
+                    *tOut=(d/c[0])*0.1f;
+                }else{
+                    const float span=c[i]-c[i-1];
+                    if(!(span>0.f))return false;
+                    *tOut=((d-c[i-1])/span)*0.1f+float(i)*0.1f;
+                }
+                return true;
+            }
+        }
+        *tOut=1.f;
+        return true;
+    }
+    float start=0.f;
+    for(int i=8;i>=-1;--i){
+        const float stop=i<0?end:(end-c[i]);
+        if(stop>d){
+            if(i<0){
+                if(!(c[0]>0.f))return false;
+                *tOut=0.1f-((d-start)/c[0])*0.1f;
+            }else{
+                const float span=c[i+1]-c[i];
+                if(!(span>0.f))return false;
+                *tOut=float(i+2)*0.1f-((d-start)/span)*0.1f;
+            }
+            return true;
+        }
+        start=stop;
+    }
+    *tOut=0.f;
+    return true;
+}
 // A result is a pure function of the table, direction and position. Equal
 // positions on different agents are interchangeable; speed is rechecked at
 // the inverse call using the actual distance after native acceleration.
@@ -297,13 +366,23 @@ static float __fastcall forward(Byte* road,void*,float t,U seg,U dir){
         if(seg<32768 && dir<2 && f->valid() && road==reinterpret_cast<Byte*>(word(f->obj+0xdc))){
             auto& m=*f->cache;auto& b=m.active();
             auto& link=b.link[2*seg+dir];auto& geom=m.curve[2*seg+dir];
-            if(link.seq==b.seq && geom.loaded && seg<word(road+0x158) &&
+            if(link.seq==b.seq && geom.loaded && seg<word(road+0x158) && word(road+0xa0) &&
                !memcmp(geom.curve,reinterpret_cast<Byte*>(word(road+0xa0))+80*seg,40)){
                 auto rows=b.data[b.seq&1]+link.start;
-                for(U i=link.cursor;i<link.n && i<U(link.cursor)+8;i++){
-                    if(rows[i].value[0]!=word(&t))continue;
-                    link.cursor=static_cast<unsigned short>(i+1);f->edge=2*seg+dir;
-                    f->candidate=m.out[link.start+i];f->corrected=f->ready && m.corrections[link.start+i]!=0;++f->stats[ForwardHit];
+                const U key=word(&t);
+                U found=UINT_MAX;
+                const U winEnd=(std::min)(U(link.n),U(link.cursor)+8u);
+                for(U i=link.cursor;i<winEnd;++i){
+                    if(rows[i].value[0]==key){found=i;break;}
+                }
+                if(found==UINT_MAX){
+                    for(U i=0;i<link.n;++i){
+                        if(rows[i].value[0]==key){found=i;break;}
+                    }
+                }
+                if(found!=UINT_MAX){
+                    link.cursor=static_cast<unsigned short>(found+1);f->edge=2*seg+dir;
+                    f->candidate=m.out[link.start+found];f->corrected=f->ready && m.corrections[link.start+found]!=0;++f->stats[ForwardHit];
                     float value;memcpy(&value,f->candidate,4);return value;
                 }
             }
@@ -316,12 +395,24 @@ static void __fastcall advance(Byte* road,void*,float d,U seg,U dir,float* t,flo
     if(f){
         ++f->stats[Inverse];
         auto hit=f->candidate;f->candidate=nullptr;
-        if(hit && f->edge==2*seg+dir && hit[1]==word(&d)){
-            memcpy(t,hit+2,4);memcpy(over,hit+3,4);
-            ++f->stats[InverseHit];
-            if(f->corrected && traffic37::settlement::activeUpdate)
-                ++traffic37::settlement::activeUpdate->velocity[RevisedMotion];
-            return;
+        if(seg<32768 && dir<2 && f->valid() && road==reinterpret_cast<Byte*>(word(f->obj+0xdc))){
+            auto& m=*f->cache;
+            auto& geom=m.curve[2*seg+dir];
+            const bool curveFresh=geom.loaded && seg<word(road+0x158) && word(road+0xa0) &&
+                !memcmp(geom.curve,reinterpret_cast<Byte*>(word(road+0xa0))+80*seg,40);
+            if(curveFresh){
+                if(hit && f->edge==2*seg+dir && hit[1]==word(&d)){
+                    memcpy(t,hit+2,4);memcpy(over,hit+3,4);
+                    ++f->stats[InverseHit];
+                    if(f->corrected && traffic37::settlement::activeUpdate)
+                        ++traffic37::settlement::activeUpdate->velocity[RevisedMotion];
+                    return;
+                }
+                // When native braking/following altered speed after batch capture,
+                // evaluate the exact 0x006C5060 table inversion inline on L1-cached
+                // curve geometry instead of falling back to native x87 double-dispatch.
+                if(inlineAdvanceCurve(geom.curve,dir,d,t,over))return;
+            }
         }
     }
     inverse(road,d,seg,dir,t,over);

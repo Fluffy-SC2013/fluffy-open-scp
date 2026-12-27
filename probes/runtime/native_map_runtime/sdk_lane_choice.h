@@ -9,12 +9,13 @@ struct Reservations {
         unsigned short prev,next;
         Byte turn;
     };
-    Entry slots[4097]; // one-based handles, zero terminates a directed link
+    static constexpr unsigned maxEntries=8192;
+    Entry slots[maxEntries+1]; // one-based handles, zero terminates a directed link
     unsigned short heads[32768];
     // Only live heads need counters. Move them with the head on insertion
     // and removal instead of reserving four counters for every road.
     using Counts=std::array<unsigned short,4>;
-    Counts totals[4097];
+    Counts totals[maxEntries+1];
     const Counts& counts(unsigned link)const{return totals[heads[link]];}
     unsigned epoch;
     unsigned network;
@@ -53,14 +54,14 @@ struct Reservations {
     // Resolve IDs through the live table before using any vehicle fields.
     // Only contenders for this directed link can affect the current score.
     bool prune(Byte* obj,unsigned link){
-        unsigned prev=0,remaining=4096;
+        unsigned prev=0,remaining=maxEntries;
         for(auto i=heads[link];i;){
             // All reservations are disposable predictions. A broken chain
             // must not trap the owner or drive an unchecked unlink.
-            if(!remaining-- || i>4096){clear();return false;}
+            if(!remaining-- || i>maxEntries){clear();return false;}
             auto& item=slots[i];
             if(!item.key || ((item.key>>4)&32767)!=link || item.prev!=prev ||
-               item.next>4096 || (item.next && slots[item.next].prev!=i)){
+               item.next>maxEntries || (item.next && slots[item.next].prev!=i)){
                 clear();return false;
             }
             auto index=i;
@@ -243,7 +244,7 @@ static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockL
     book.reset(unsigned(obj));
     unsigned id=unsigned(agent)>>2;
     if(!book.prune(obj,to))return stockLane;
-    auto bucket=book.slots+1+8*((id*0x9e3779b1u)>>23);
+    auto bucket=book.slots+1+8*((id*0x9e3779b1u)>>22);
     auto key=(static_cast<unsigned long long>(id)<<34)|(from<<19)|(to<<4)|(current<<2);
     unsigned cached=4;
     for(unsigned i=0;i<8;i++){

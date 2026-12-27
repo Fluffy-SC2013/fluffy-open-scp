@@ -155,6 +155,15 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
 namespace texTtl {
 static void (__thiscall *stock)(Byte*);
 static unsigned* scanPerFrame;
+static unsigned vaFloorOverride=UINT_MAX; // test hook: UINT_MAX=512 MiB live check
+
+static bool lowVirtualHeadroom(){
+    const unsigned floorMb=vaFloorOverride!=UINT_MAX?vaFloorOverride:512u;
+    if(!floorMb)return false;
+    MEMORYSTATUSEX st={};
+    st.dwLength=sizeof(st);
+    return GlobalMemoryStatusEx(&st) && unsigned(st.ullAvailVirtual>>20)<floorMb;
+}
 
 static bool matches(const Byte* base){
     static const Byte pfx[]={0x55,0x8b,0xec,0x83,0xe4,0xf8};
@@ -174,6 +183,8 @@ static void __fastcall update(Byte* self,void*){
     // native expiry of the departing city's textures on authored maps.
     if(authoredMapActive())return stock(self);
 #endif
+    // Never suppress texture TTL eviction when x86 virtual address headroom is tight.
+    if(lowVirtualHeadroom())return stock(self);
     const unsigned saved=*scanPerFrame;
     *scanPerFrame=0;
     struct Restore {

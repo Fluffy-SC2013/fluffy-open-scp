@@ -37,13 +37,21 @@ static void substeps(){
     for(unsigned i=0;i<3;i++){
         put(rows+20*i,1.f-.5f*i);put(rows+60+20*i,.5f*i);
     }
-    s55::sortLists(path,1);
+    assert(s55::sortLists(path,1));
     assert(!sorts[0] && !sorts[1]);
     put(rows+20,1.f);put(rows+80,0.f);
-    s55::sortLists(path,1);
+    assert(s55::sortLists(path,1));
     put(rows,0.f);put(rows+60,1.f);
-    s55::sortLists(path,1);
+    assert(s55::sortLists(path,1));
     assert(sorts[0]==2 && sorts[1]==2);
+    // Regression: malformed per-list ranges must reject without invoking nativeOrder.
+    put(path+24,0u);put(path+28,20u);
+    assert(!s55::sortLists(path,1) && sorts[0]==2 && sorts[1]==2);
+    put(path+24,unsigned(rows+60));put(path+28,unsigned(rows));
+    assert(!s55::sortLists(path,1) && sorts[0]==2 && sorts[1]==2);
+    put(path+24,unsigned(rows));put(path+28,unsigned(rows)+24u);
+    assert(!s55::sortLists(path,1) && sorts[0]==2 && sorts[1]==2);
+    setRange(path,24,rows,60);
     put(rows,0x7fc00000u);
     assert(!s55::ordered(rows,rows+60,false));
     s55::ascending=asc;s55::descending=desc;
