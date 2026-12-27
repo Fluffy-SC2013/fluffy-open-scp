@@ -1,5 +1,24 @@
 # 城市摄影与 Vulkan 渲染计划
 
+## 60-EA 游戏窗口内的 Vulkan 合成
+
+关闭 Dawn 和游戏后运行 `Start-60-EA.exe`。进入城市并让游戏处于前台，按住 Ctrl+F8，左半屏显示合成前的画面，右半屏显示 Vulkan 处理结果。中间的金线只由 Vulkan 着色器绘制，松开后处理全屏。菜单、设备不兼容、未进入城市或未命中主后台缓冲时没有金线。回退使用实际安装过的 58-EA，先退出两者，运行 `Restore-58-EA.exe` 和 `Start-58-EA.exe`。59 的移轴已包含在 60 中。
+
+### 每帧如何经过 Vulkan
+
+游戏原有模型、材质、相机、UI 和呈现流程保留。游戏调用 `Direct3DCreate9(32)`，且创建 MANAGED 纹理，见本地反编译文件 `SimCity-dev-ida.c` 第 359445、359923 行。普通 D3D9 设备无法直接创建此处所需的共享纹理，9Ex 又不支持这些托管资源。因此只在本版的系统提供程序上选用 [Microsoft D3D9On12](https://devblogs.microsoft.com/directx/coming-to-directx-12-d3d9on12-and-d3d11on12-resource-interop-apis/)，保留原 D3D9 调用约定。没有 DXVK、第二个窗口、桌面抓取或额外的游戏探测入口。
+
+1. 沿用 SDK 现有的 `EndScene` 入口，在原调用成功后处理当前城市的主后台缓冲。游戏录制回放、直接绘制和显示分别见反编译文件第 365073、359238、359639 行。只接受非 MSAA 的 X8R8G8B8 和 A8R8G8B8。光照、主场景和 UI 此时已经合成。若屏幕上有 UI，它也会经过色调处理。
+2. C++ 通过 `IDirect3DDevice9On12` 短暂借出资源。将 GPU 颜色复制到共享堆的输入区。Rust 用 ash 选择 LUID 一致的 Vulkan 1.2 设备，导入 [D3D12 共享堆](https://docs.vulkan.org/refpages/latest/refpages/source/VkExternalMemoryHandleTypeFlagBits.html) 和 [共享围栏](https://docs.vulkan.org/refpages/latest/refpages/source/VkExternalSemaphoreHandleTypeFlagBits.html)。构建时 Naga 将 `city_resolve.wgsl` 编译为 SPIR-V 随桥接库嵌入。
+3. Vulkan 计算着色器在独立输出区做斜边平滑、低对比纹理增强和中间调提亮。命令队列把结果复制回同一张后台缓冲，归还资源后由原游戏显示。每帧有两次显存内复制，没有 CPU 像素回读。通过时间线信号量交接，三组命令分配器轮用，耗尽时等待最早一组，超时跳过本次处理。重置设备或退回菜单时释放资源。缺少导入能力时跳过该合成。运行时不采集帧数据。
+4. 当前 Vulkan 只拥有最后的合成。还需要独立场景色、深度、运动向量、相机和 UI 接口，才能推进几何绘制、时域抗锯齿和重建。本版没有游戏内 HDR10、DLSS 或帧生成。
+
+### 构建与验证
+
+x86 桥接库使用 `--features skyline-vulkan`，继承 `skyline-optics`。在 59 的 C++ 定义上增加 `OPENSCP_SKYLINE_VULKAN`，启动器增加 EA60。以 `build-sdk.ps1 -DrawTest` 运行已有材质夹具和 `sdk_vulkan_test.h`。设备测试须有系统 9On12 和兼容 Vulkan 驱动，独立测试可以读取合成像素。实机验收仍需用户启动。
+
+RTX 5060 Laptop GPU 独立 32 位程序在 1920×1080、1351×759 和 3840×2160 检查菜单旁路、离屏目标、分屏、重入与重置。模拟原工厂调用、纯设备、多线程和 COPY 交换链时，连续 120 次呈现都提交了 Vulkan 合成。上述检查只验证设备链路，不表明游戏场景已实测或帧率提高。
+
 ## 59-EA 城市夜景移轴
 
 退出游戏和 Dawn 后运行 `Start-59-EA.exe`，从 Dawn 进入游戏。短按 Ctrl+F10 切换移轴，按住 Ctrl+F9 仅对照泛光。建议在同一夜景机位让窗格居中、路灯在画面上下沿，先暂停对照，再移动镜头检查灯点重影。回退时退出两者，运行 `Restore-58-EA.exe`，再运行 `Start-58-EA.exe`。

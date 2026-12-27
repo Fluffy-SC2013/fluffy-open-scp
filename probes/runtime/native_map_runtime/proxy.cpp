@@ -10,6 +10,9 @@ extern "C" void bootstrap();
 extern "C" void setD3d9BackendLabel(const char*);
 extern "C" FARPROC forwarders[23]={};
 static INIT_ONCE loaded=INIT_ONCE_STATIC_INIT;
+#if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SDK_PRELOAD)
+static bool systemProvider=false;
+#endif
 __declspec(thread) static int factoryCallDepth;
 
 static bool isSafeBackendName(const wchar_t* candidate, const wchar_t* selfName) {
@@ -141,6 +144,9 @@ static BOOL CALLBACK load(PINIT_ONCE,PVOID,PVOID*) {
     wcscat_s(path,L"\\d3d9.dll");
     HMODULE module=LoadLibraryExW(path,nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
     if(!module)return FALSE;
+#if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SDK_PRELOAD)
+    systemProvider=true;
+#endif
     return system_d3d9::resolve(forwarders, [module](LPCSTR name) {
         return GetProcAddress(module, name);
     });
@@ -171,6 +177,16 @@ extern "C" IDirect3D9* WINAPI Proxy37(UINT version) {
     auto create = reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(forwarders[21]);
 #ifdef OPENSCP_GRAPHICS_TEST
     IDirect3D9* factory = graphics_test::create(version, create);
+#elif defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SDK_PRELOAD)
+    // Use the managed-pool-compatible factory. The Ex device cannot load
+    // the retail managed textures. Never reinterpret a third-party export.
+    IDirect3D9* factory = nullptr;
+    if(systemProvider && contourEnabled && forwarders[4]){
+        D3D9ON12_ARGS options{};
+        options.Enable9On12=TRUE;
+        factory=reinterpret_cast<PFN_Direct3DCreate9On12>(forwarders[4])(version,&options,1);
+    }
+    if(!factory)factory=create(version);
 #else
     IDirect3D9* factory = create(version);
 #endif

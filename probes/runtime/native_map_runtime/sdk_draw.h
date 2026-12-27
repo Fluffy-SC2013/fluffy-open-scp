@@ -113,6 +113,14 @@ static HRESULT WINAPI end(Device* d){
     current=nullptr;
     invalidate();
     HRESULT hr=stop.get(d)(d);
+#ifdef OPENSCP_SKYLINE_VULKAN
+    if(hr==D3D_OK && !recording){
+        const bool city=sdkCityActive();
+        city_vk::finish(d,city,city && cityChord(VK_F8));
+    }else if(hr==D3DERR_DEVICELOST){
+        city_vk::reset();
+    }
+#endif
     if(hr==D3DERR_DEVICELOST)sceneDevice::lost();
     return hr;
 }
@@ -156,6 +164,9 @@ static void restoreBindings(Device* d){
 using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
 static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
+#ifdef OPENSCP_SKYLINE_VULKAN
+    city_vk::reset();
+#endif
     resident::drop();
     current=nullptr;
     invalidate();

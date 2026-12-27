@@ -1,0 +1,226 @@
+#pragma once
+// System 9On12 owns the original devices, scene, UI and presentation. Borrow
+// the completed color surface at the existing end-of-scene boundary only.
+#include <d3d9on12.h>
+#include <wrl/client.h>
+#include <new>
+#include <memory>
+#include <initializer_list>
+
+namespace city_vk {
+using Microsoft::WRL::ComPtr;
+extern "C" int sdk_vk_open(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,void**);
+extern "C" bool sdk_vk_submit(void*,UINT64,bool);
+extern "C" void sdk_vk_close(void*);
+
+struct Handle {
+    HANDLE value=nullptr;
+    ~Handle(){ if(value)CloseHandle(value); }
+};
+struct Slot {
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> before,after;
+    UINT64 done=0;
+};
+struct Resolve {
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<ID3D12Heap> heap;
+    ComPtr<ID3D12Resource> buffer;
+    ComPtr<ID3D12Fence> sync;
+    Slot slots[3];
+    UINT width=0,height=0,stride=0,index=0;
+    UINT64 sequence=0;
+    LUID adapter{};
+    HMODULE loader=nullptr;
+    void* vk=nullptr;
+
+    ~Resolve(){
+        // Reset/exit only. Do not wait for a never-submitted fence value.
+        if(vk)sdk_vk_close(vk);
+        if(loader)FreeLibrary(loader);
+        if(sync && sequence && sync->GetCompletedValue()<sequence){
+            Handle event;
+            event.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+            if(event.value && SUCCEEDED(sync->SetEventOnCompletion(sequence,event.value)))
+                WaitForSingleObject(event.value,2000);
+        }
+    }
+
+    int init(ID3D12Device* device,UINT w,UINT h){
+        if(!w || !h || w>8192 || h>8192)return -1;
+        width=w; height=h; stride=(w*4+255u)&~255u;
+        adapter=device->GetAdapterLuid();
+        loader=LoadLibraryExW(L"vulkan-1.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        auto proc=loader?GetProcAddress(loader,"vkGetInstanceProcAddr"):nullptr;
+        if(!proc)return -2;
+        D3D12_COMMAND_QUEUE_DESC qdesc{};
+        if(FAILED(device->CreateCommandQueue(&qdesc,IID_PPV_ARGS(&queue))) ||
+           FAILED(device->CreateFence(0,D3D12_FENCE_FLAG_SHARED,IID_PPV_ARGS(&sync))))return -3;
+        // A single shared heap. Copy the complete, pitched BGRA image to
+        // plane zero; Vulkan writes a distinct result into plane one.
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+        rd.Width=UINT64(stride)*h*2;
+        rd.Height=rd.DepthOrArraySize=rd.MipLevels=1;
+        rd.SampleDesc.Count=1;
+        rd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        D3D12_HEAP_DESC desc{};
+        desc.Properties.Type=D3D12_HEAP_TYPE_DEFAULT;
+        desc.Properties.CreationNodeMask=desc.Properties.VisibleNodeMask=1;
+        desc.SizeInBytes=device->GetResourceAllocationInfo(0,1,&rd).SizeInBytes;
+        desc.Flags=D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+        if(FAILED(device->CreateHeap(&desc,IID_PPV_ARGS(&heap))) ||
+           FAILED(device->CreatePlacedResource(heap.Get(),0,&rd,D3D12_RESOURCE_STATE_COMMON,nullptr,IID_PPV_ARGS(&buffer))))return -4;
+        for(auto& slot:slots){
+            if(FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&slot.allocator))))return -5;
+            for(auto p:{std::addressof(slot.before),std::addressof(slot.after)}){
+                if(FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,slot.allocator.Get(),nullptr,
+                    IID_PPV_ARGS(p->ReleaseAndGetAddressOf()))) || FAILED((*p)->Close()))return -6;
+            }
+        }
+        Handle mem,fence;
+        if(FAILED(device->CreateSharedHandle(heap.Get(),nullptr,GENERIC_ALL,nullptr,&mem.value)) ||
+            FAILED(device->CreateSharedHandle(sync.Get(),nullptr,GENERIC_ALL,nullptr,&fence.value)))return -7;
+        UINT64 id=(UINT64(UINT(adapter.HighPart))<<32)|adapter.LowPart;
+        return sdk_vk_open(proc,id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,&vk);
+    }
+
+    HRESULT record(ID3D12Resource* color,DXGI_FORMAT fmt,Slot& slot,bool output){
+        auto list=output?slot.after.Get():slot.before.Get();
+        HRESULT hr=list->Reset(slot.allocator.Get(),nullptr);
+        if(FAILED(hr))return hr;
+        D3D12_TEXTURE_COPY_LOCATION texture{},plane{};
+        texture.pResource=color;
+        texture.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        plane.pResource=buffer.Get();
+        plane.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        plane.PlacedFootprint.Offset=output?UINT64(stride)*height:0;
+        plane.PlacedFootprint.Footprint={fmt,width,height,1,stride};
+        // The translation layer lends/accepts COMMON. Buffers promote and
+        // decay automatically at each ExecuteCommandLists boundary.
+        D3D12_RESOURCE_BARRIER transition{};
+        transition.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        auto state=output?D3D12_RESOURCE_STATE_COPY_DEST:D3D12_RESOURCE_STATE_COPY_SOURCE;
+        transition.Transition={color,0,D3D12_RESOURCE_STATE_COMMON,state};
+        list->ResourceBarrier(1,&transition);
+        if(output)list->CopyTextureRegion(&texture,0,0,0,&plane,nullptr);
+        else list->CopyTextureRegion(&plane,0,0,0,&texture,nullptr);
+        transition.Transition.StateBefore=state;
+        transition.Transition.StateAfter=D3D12_RESOURCE_STATE_COMMON;
+        list->ResourceBarrier(1,&transition);
+        return list->Close();
+    }
+
+    int run(IDirect3DDevice9On12* provider,IDirect3DSurface9* surface,bool split){
+        auto& slot=slots[index%3];
+        auto completed=sync->GetCompletedValue();
+        if(completed==UINT64_MAX)return -8;
+        // An unrestricted Present can outrun all three allocators. Reuse
+        // only the oldest one once its copy back is complete. Keep device
+        // loss bounded rather than alternating processed and raw frames.
+        if(completed<slot.done){
+            Handle retired;
+            retired.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+            if(!retired.value || FAILED(sync->SetEventOnCompletion(slot.done,retired.value)))return -16;
+            if(WaitForSingleObject(retired.value,100)!=WAIT_OBJECT_0)return 0;
+            completed=sync->GetCompletedValue();
+            if(completed==UINT64_MAX || completed<slot.done)return -16;
+        }
+        if(FAILED(slot.allocator->Reset()))return -9;
+        ComPtr<ID3D12Resource> color;
+        if(FAILED(provider->UnwrapUnderlyingResource(surface,queue.Get(),IID_PPV_ARGS(&color))))return -10;
+        // No IDirect3DDevice9 calls while checked out. Always return the
+        // surface, including unsupported formats and partial submissions.
+        int status=-11;
+        UINT64 ready=0;
+        const auto desc=color->GetDesc();
+        const DXGI_FORMAT fmt=desc.Format;
+        if((fmt==DXGI_FORMAT_B8G8R8A8_UNORM || fmt==DXGI_FORMAT_B8G8R8X8_UNORM) &&
+           desc.Width==width && desc.Height==height && desc.SampleDesc.Count==1 &&
+           SUCCEEDED(record(color.Get(),fmt,slot,false)) && SUCCEEDED(record(color.Get(),fmt,slot,true))){
+            ID3D12CommandList* toGpu=slot.before.Get();
+            ID3D12CommandList* toGame=slot.after.Get();
+            queue->ExecuteCommandLists(1,&toGpu);
+            status=-12;
+            if(SUCCEEDED(queue->Signal(sync.Get(),sequence+1))){
+                ready=++sequence;
+                status=-13;
+                if(sdk_vk_submit(vk,ready,split)){
+                    ++sequence;
+                    status=-14;
+                    if(SUCCEEDED(queue->Wait(sync.Get(),sequence))){
+                        queue->ExecuteCommandLists(1,&toGame);
+                        if(SUCCEEDED(queue->Signal(sync.Get(),sequence+1))){
+                            ready=++sequence;
+                            slot.done=ready;
+                            ++index;
+                            status=1;
+                        }
+                    }
+                }
+            }
+        }
+        auto fence=sync.Get();
+        auto hr=provider->ReturnUnderlyingResource(surface,ready?1:0,ready?&ready:nullptr,ready?&fence:nullptr);
+        return FAILED(hr)?-15:status;
+    }
+};
+
+// No COM reference to the game is retained, including across a Reset. Never
+// run GPU teardown inside DllMain or a static destructor under loader lock.
+inline SRWLOCK lock=SRWLOCK_INIT;
+inline Resolve* active=nullptr;
+inline bool unsupported=false;
+struct Guard{
+    Guard(){AcquireSRWLockExclusive(&lock);}
+    ~Guard(){ReleaseSRWLockExclusive(&lock);}
+};
+inline void reset(){
+    Guard guard;
+    delete active;
+    active=nullptr;
+    unsupported=false;
+}
+
+inline void finish(IDirect3DDevice9* dev,bool city,bool split){
+    Guard guard;
+    if(!city){
+        delete active;
+        active=nullptr;
+        unsupported=false;
+        return;
+    }
+    if(unsupported)return;
+    ComPtr<IDirect3DSurface9> target,back;
+    if(FAILED(dev->GetRenderTarget(0,&target)) ||
+        FAILED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)) ||
+        target.Get()!=back.Get())return;
+    D3DSURFACE_DESC image{};
+    if(FAILED(back->GetDesc(&image)) || image.Width<64 || image.Height<64 ||
+        image.MultiSampleType!=D3DMULTISAMPLE_NONE ||
+        (image.Format!=D3DFMT_A8R8G8B8 && image.Format!=D3DFMT_X8R8G8B8))return;
+    ComPtr<IDirect3DDevice9On12> provider;
+    ComPtr<ID3D12Device> device;
+    if(FAILED(dev->QueryInterface(IID_PPV_ARGS(&provider))) ||
+       FAILED(provider->GetD3D12Device(IID_PPV_ARGS(&device))))return;
+    const auto id=device->GetAdapterLuid();
+    if(active && (image.Width!=active->width || image.Height!=active->height ||
+        id.LowPart!=active->adapter.LowPart || id.HighPart!=active->adapter.HighPart)){
+        delete active;
+        active=nullptr;
+    }
+    if(!active){
+        std::unique_ptr<Resolve> next(new(std::nothrow) Resolve());
+        if(!next || next->init(device.Get(),image.Width,image.Height)!=0){
+            unsupported=true;
+            return;
+        }
+        active=next.release();
+    }
+    if(active->run(provider.Get(),back.Get(),split)<0){
+        delete active;
+        active=nullptr;
+        unsupported=true;
+    }
+}
+}

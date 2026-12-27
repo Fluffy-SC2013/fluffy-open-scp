@@ -1,5 +1,7 @@
 //! Static x86 map-runtime adapter. Bounded prefetch and numeric host operations.
 //! No retained game pointers, save writes or telemetry.
+#[cfg(all(windows, feature = "skyline-vulkan"))]
+mod vulkan;
 use openscp_sdk::{launch::ReadAhead, package::parse_header, save::metadata::SnapshotName};
 use std::{
     fs::{self, File},

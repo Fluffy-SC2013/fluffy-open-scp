@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA60 && !EA59
+#error EA60 requires EA59 optics and the shared camera.
+#endif
 #if EA59 && !EA58
 #error EA59 requires the EA58 contact shadows and shared camera definitions.
 #endif
@@ -191,7 +194,9 @@ static class Launch49 {
 #endif
             return 0;
         } catch(Exception e) {
-#if EA59
+#if EA60
+            MessageBox.Show(e.Message,"OpenSCP 60-EA");
+#elif EA59
             MessageBox.Show(e.Message,"OpenSCP 59-EA");
 #elif EA58
             MessageBox.Show(e.Message,"OpenSCP 58-EA");

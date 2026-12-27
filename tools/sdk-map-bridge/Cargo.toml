@@ -9,9 +9,15 @@ skyline-focus = ["openscp-sdk/skyline-focus"]
 skyline-nature = ["skyline-focus", "openscp-sdk/skyline-nature"]
 skyline-contact = ["skyline-nature", "openscp-sdk/skyline-contact"]
 skyline-optics = ["skyline-contact", "openscp-sdk/skyline-optics"]
+skyline-vulkan = ["skyline-optics", "dep:ash", "dep:naga"]
+
+[build-dependencies]
+naga = { version = "29", optional = true, features = ["wgsl-in", "spv-out"] }
+
 [lib]
 crate-type = ["staticlib"]
 [dependencies]
+ash = { version = "0.38", optional = true, default-features = false, features = ["std"] }
 sha2 = "0.10"
 openscp-sdk = { path = "../../crates/openscp-sdk", default-features = false, features = ["save","package","launch"] }
 [profile.release]

@@ -499,9 +499,18 @@ static HRESULT send(DWORD x){
     ++calls;submitted=x;
     return D3D_OK;
 }
+#ifdef OPENSCP_SKYLINE_VULKAN
+#include "sdk_vulkan_test.h"
+#endif
 int main(){
     namespace g=contour::draw;
+#ifdef OPENSCP_SKYLINE_VULKAN
+    D3D9ON12_ARGS args{};
+    args.Enable9On12=TRUE;
+    auto factory=Direct3DCreate9On12(32,&args,1);
+#else
     auto factory=Direct3DCreate9(D3D_SDK_VERSION);
+#endif
     assert(factory);
     D3DPRESENT_PARAMETERS pp{};
     pp.Windowed=TRUE;
@@ -725,6 +734,9 @@ int main(){
     assert(SUCCEEDED(dev->GetRenderState(D3DRS_FOGCOLOR,&value)) && value==1);
     assert(SUCCEEDED(dev->EndScene()));
     puts("PASS SDK28 device reset, fog, lighting and stage constants");
+#ifdef OPENSCP_SKYLINE_VULKAN
+    checkVulkan(dev,pp);
+#endif
     dev->Release();factory->Release();
     puts("PASS D3D9 device: scalar synthetic 800000 -> 100000, constants, captured and recorded blocks");
 }

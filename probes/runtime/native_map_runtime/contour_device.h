@@ -4,6 +4,9 @@
 #include "contour_shader.h"
 #ifdef OPENSCP_SDK_PRELOAD
 #include "sdk_device_generation.h"
+#ifdef OPENSCP_SKYLINE_VULKAN
+#include "sdk_vulkan.h"
+#endif
 #endif
 
 extern "C" bool authoredMapActive();
