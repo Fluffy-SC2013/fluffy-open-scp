@@ -155,27 +155,26 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             if(before.any())++audit[memcmp(&before,&after,sizeof(before))?load42::Changed:load42::Unchanged];
         }
         if(!after.any()){
-            ++audit[load42::Empty];
             // The last texture can unblock a completion, and that callback
             // can in turn enqueue a new texture. Alternate the two queues
             // under ONE worker grant for this frame, even after a long drain.
-            if(!busy)break;
+            if(!busy){++audit[load42::Empty];break;}
             if(!approved){
                 ++audit.jobs[load42::Eligible];
                 remaining=audit.allowance();
-                if(!remaining)break;
+                if(!remaining){++audit[load42::Empty];break;}
                 ++audit.jobs[load42::Approved];
                 approved=true;
             }
-            if(!remaining)break;
+            if(!remaining){++audit[load42::Empty];break;}
             auto began=load42::now();
             if(!before.any())SwitchToThread();
-            if(!current() || yieldToInput() || audit.id!=ReadAcquire(&load42::sixGeneration)
-               || textureManager()!=mgr){
-                ++audit.jobs[load42::Stopped];break;
-            }
+            auto stop=[&](load42::Metric why){++audit[why];++audit.jobs[load42::Stopped];};
+            if(!current() || audit.id!=ReadAcquire(&load42::sixGeneration)){stop(load42::PhaseExit);break;}
+            if(yieldToInput()){stop(load42::InputExit);break;}
+            if(textureManager()!=mgr){stop(load42::NoManager);break;}
             const unsigned spent=elapsed();
-            if(spent>=burstLimit || !budget){++audit.jobs[load42::Stopped];break;}
+            if(spent>=burstLimit || !budget){stop(load42::Deadline);break;}
             --remaining;
             ++audit.jobs[load42::Followups];
             {
@@ -183,7 +182,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
                 busy=jobPump(self,(std::min)(budget,burstLimit-spent))==1;
             }
             audit.jobs[load42::FollowTicks]+=load42::now()-began;
-            if(!busy)break;
+            if(!busy){++audit[load42::Empty];break;}
             ++audit.jobs[load42::Useful];
             if(audit.jobs[load42::Followups]==1)++audit.jobs[load42::Advanced];
             stalled=0;

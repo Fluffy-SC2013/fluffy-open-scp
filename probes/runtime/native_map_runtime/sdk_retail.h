@@ -278,7 +278,7 @@ static bool __cdecl clip(const float* a,const float* b,const float* poly,int n,f
         ok=ok && valid(out) && separate(out,4,a,8) && separate(out,4,b,8) && separate(out,4,poly,n*8);
     if(!ok || lo==hi || !separate(lo,4,edge,4) || !separate(hi,4,edge,4))
         return segment(a,b,poly,n,lo,hi,edge);
-    if(n==4 && supportedMxcsr(_mm_getcsr()) && retail::eaLoading && load42::generation)
+    if(n==4 && eaLoading && ReadAcquire(&load42::generation) && supportedMxcsr(_mm_getcsr()))
         return clipQuad(a,b,poly,lo,hi,edge);
     return sdk_clip_xy(a,b,poly,n,lo,hi,edge);
 }

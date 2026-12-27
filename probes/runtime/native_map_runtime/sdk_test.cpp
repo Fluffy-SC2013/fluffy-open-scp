@@ -327,18 +327,25 @@ static void dispatchTests(){
     retail::publishFrame(state,6,2);
     assert(jobCalls==1 && !locked && !drained);
     chainTextures=true;
-    readyBatches=24;
-    unsigned frames=0;
-    while(readyBatches && frames<24){frame(6,125);++frames;}
-    assert(frames==4 && drained==24 && !readyBatches && !locked);
-    readyBatches=10;interruptAt=25;
-    assert(frame(6,125)==1 && drained==25 && readyBatches==9 && !locked);
+    for(unsigned grant:{0u,6u}){
+        auto exits=load42::extra[load42::Empty];
+        readyBatches=24;
+        unsigned frames=0;
+        while(readyBatches && frames<24){frame(grant,125);++frames;}
+        assert(frames==(grant?4u:24u) && drained==24 && !readyBatches && !locked);
+        assert(load42::extra[load42::Empty]-exits==frames);
+        drained=0;
+    }
+    auto inputs=load42::extra[load42::InputExit];
+    readyBatches=10;interruptAt=1;
+    assert(frame(6,125)==1 && drained==1 && readyBatches==9 && !locked);
+    assert(load42::extra[load42::InputExit]==inputs+1);
     interruptAt=UINT_MAX;
-    assert(frame(0,125)==1 && drained==26 && readyBatches==8 && !locked);
+    assert(frame(0,125)==1 && drained==2 && readyBatches==8 && !locked);
     chainTextures=false;
     memset(fakeManager+0xdc,0,sizeof(fakeManager)-0xdc);
     drained=0;
-    puts("PASS alternating 24 jobs and 24 textures in 4 frames at +6, input and zero grant");
+    puts("PASS alternating 24 jobs and 24 textures, 24 vs 4 frames at +6, single exit and input");
     load42::detach(&box);
     assert(frame(6)==1);
     retail::jobPump=nullptr;
