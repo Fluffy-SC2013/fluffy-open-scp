@@ -4,6 +4,7 @@
 //   - loadAccel (UpdateLots priming, loading UI throttle, TTL freeze, 3D AO SaveToDB guard)
 //   - streamFast (EA::IO::ReadLine, ReadUint32, WriteUint32)
 //   - refpack (bit-exact SSE2 RefPack decompressor)
+#include "sdk_load_parcels_test.h"
 namespace loadAccelTest {
 
 static unsigned initMaskSeen;
@@ -527,11 +528,65 @@ static void replayRefpack(const wchar_t* path){
     printf("PASS %u real RefPack records, scalar equality and output guards\n",checked);
 }
 
+namespace migrationTest {
+using namespace loadAccel::migration;
+static bool expectPlain;
+static Byte codec;
+static BOOL WINAPI ample(MEMORYSTATUSEX* info){
+    info->ullAvailVirtual=info->ullAvailPhys=1ull<<30;
+    return TRUE;
+}
+static Byte* __cdecl mockCompress(Byte* output,Byte** wrapper,bool enabled){
+    if(!enabled)return output;
+    *wrapper=&codec;return &codec;
+}
+static bool __fastcall mockWrite(Byte*,void*,Byte* output){
+    Byte other={},*wrapper=nullptr;
+    assert(selectStream(&other,&wrapper,true)==&codec);
+    wrapper=nullptr;
+    assert((selectStream(output,&wrapper,true)==output)==expectPlain);
+    assert(bool(wrapper)!=expectPlain);
+    wrapper=nullptr;
+    assert(selectStream(output,&wrapper,true)==&codec);
+    return false; // Preserve a failed writer's result and clear permission.
+}
+static void check(){
+    loadtest::mock(writeInternal,mockWrite);
+    compress=mockCompress;
+    memoryStatus=ample;
+    assert(room(512,1024,32u<<20) && !room(511,1024,1) && !room(512,1023,1));
+    assert(!room(512,1024,0) && !room(512,1024,(32u<<20)+1));
+    Byte game[0x410]={},streamObj[48]={};
+    sim16::put(streamObj,streamFast::kVtblMem0);
+    game[0x404]=game[0x406]=game[0x408]=1;
+    load42::enabled=true;load42::phase(0,true,false);
+    load42::extra[load42::MaxDecodedSeen]=12595020;
+    expectPlain=true;
+    assert(!migrateWrite(game,nullptr,streamObj) && !scratch && game[0x404]==1);
+    expectPlain=false;
+    for(unsigned offset:{0x404u,0x406u,0x408u}){
+        game[offset]=0;
+        assert(!migrateWrite(game,nullptr,streamObj) && !scratch);
+        game[offset]=1;
+    }
+    sim16::put(streamObj,streamFast::kVtblFile0);
+    assert(!migrateWrite(game,nullptr,streamObj));
+    sim16::put(streamObj,streamFast::kVtblMem0);
+    load42::world();
+    assert(!migrateWrite(game,nullptr,streamObj));
+    load42::retire();load42::enabled=false;
+    assert(!migrateWrite(game,nullptr,streamObj));
+    puts("PASS migration-only plain scratch, nested writer, disk, failure, low memory, world and menu");
+    memoryStatus=&GlobalMemoryStatusEx;
+}
+}
 static void check(){
     testJobs();
     testLoadAccel();
     testStreamFast();
     testRefpack();
+    parcelTest::check();
+    migrationTest::check();
 }
 
 static void verify(Byte* data,bool enabled){
@@ -542,11 +597,13 @@ static void verify(Byte* data,bool enabled){
     assert(loadAccel::aoCacheGuard::matches(data));
     assert(streamFast::matches(data));
     assert(streamFast::arrayMatches(data));
+    assert(loadAccel::parcels::matches(data));
     assert(refpack::matches(data));
-    auto has=[&](unsigned rva,auto handler){
+    assert(loadAccel::migration::matches(data));
+    auto has=[&](unsigned rva,auto handler,unsigned opcode=0xe9){
         unsigned hits=0;
         for(const auto& p:patches)if(p.site==data+rva){
-            assert(p.after.size()>=5 && p.after[0]==0xe9);
+            assert(p.after.size()>=5 && p.after[0]==opcode);
             assert(unsigned(p.site)+5+word(p.after.data()+1)==unsigned(handler));
             ++hits;
         }
@@ -554,6 +611,10 @@ static void verify(Byte* data,bool enabled){
     };
     has(0x06f1c0,jobs::initWorkers);
     has(0x281ac0,loadAccel::lots::update);
+    has(0x4628c0,loadAccel::parcels::poly);
+    has(0x1ee4ed,loadAccel::migration::migrateWrite,0xe8);
+    has(0x1e2716,loadAccel::migration::selectStream,0xe8);
+    has(0x45d2d0,loadAccel::parcels::set);
     has(0x63ee00,loadAccel::uiThrottle::update);
     has(0x0fb4a0,loadAccel::texTtl::update);
     has(0x0f90b0,loadAccel::aoCacheGuard::saveToDb);
@@ -573,7 +634,13 @@ static void verify(Byte* data,bool enabled){
     data[0x4f1640]^=1;assert(!streamFast::matches(data));data[0x4f1640]^=1;
     data[0x54c610]^=1;assert(!refpack::matches(data));data[0x54c610]^=1;
     data[0x4f14dd]^=1;assert(!streamFast::arrayMatches(data));data[0x4f14dd]^=1;
-    puts("PASS load-accel 10 EA entries, handlers, and single-byte tamper rejection");
+    for(unsigned at:{0x4629f1u,0x45d336u,0x2dbfc5u,0x2382e1u,0x11e550u,0x11f31bu,0x11f3c5u,0x92a14cu}){
+        data[at]^=1;assert(!loadAccel::parcels::matches(data));data[at]^=1;
+    }
+    for(unsigned at:{0x1ee527u,0x1bd64u,0x520b79u,0x1e2716u,0x1ed880u,0x5dd3bu,0x5dfa0u,0x5df31u}){
+        data[at]^=1;assert(!loadAccel::migration::matches(data));data[at]^=1;
+    }
+    puts("PASS load-accel 14 EA entries, handlers, and single-byte tamper rejection");
 }
 
 }

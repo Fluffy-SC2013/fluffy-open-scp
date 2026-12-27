@@ -4,7 +4,9 @@
 #include "sdk_files.h"
 #include "sdk_jobs.h"
 #include "sdk_load_accel.h"
+#include "sdk_load_parcels.h"
 #include "sdk_stream_fast.h"
+#include "sdk_load_migration.h"
 #include "sdk_refpack.h"
 #include "sdk_mesh.h"
 #include "sdk_route.h"
@@ -357,6 +359,11 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         }
         if(loadAccel::lots::matches(image))
             bindEntry(0x281ac0,{0x83,0xec,0x4c,0x53,0x55,0x56,0x8b,0xf1},loadAccel::lots::stock,loadAccel::lots::update);
+        if(loadAccel::parcels::matches(image)){
+            loadAccel::parcels::zoning=reinterpret_cast<Byte* (__cdecl *)()>(image+0x2382e0);
+            bindEntry(0x4628c0,{0x55,0x8b,0xec,0x83,0xe4,0xf8},loadAccel::parcels::stockPoly,loadAccel::parcels::poly);
+            bindEntry(0x45d2d0,{0x83,0xec,0x08,0x53,0x55},loadAccel::parcels::stockSet,loadAccel::parcels::set);
+        }
         if(loadAccel::uiThrottle::matches(image))
             bindEntry(0x63ee00,{0x81,0xec,0x80,0x00,0x00,0x00,0x53,0x55},loadAccel::uiThrottle::stock,loadAccel::uiThrottle::update);
         if(loadAccel::texTtl::matches(image)){
@@ -365,6 +372,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         }
         if(loadAccel::aoCacheGuard::matches(image))
             bindEntry(0x0f90b0,{0x8b,0x44,0x24,0x04,0x83,0xec,0x0c},loadAccel::aoCacheGuard::stock,loadAccel::aoCacheGuard::saveToDb);
+        loadAccel::migration::prepare(image);
         if(streamFast::matches(image)){
             if(streamFast::arrayMatches(image))
                 bindEntry(0x4f14c0,{0x8b,0x4c,0x24,0x04,0x8b,0x01,0x8b,0x50,0x30},streamFast::readArrayStock,streamFast::readArray);
