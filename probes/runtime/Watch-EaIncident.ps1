@@ -71,41 +71,92 @@ public static class EaWindow {
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
 }
 "@
+# A process name or recycled PID alone is insufficient. The worker already
+# publishes a per-city receipt. Only consult it if normal window discovery
+# is incomplete, and never use it to override a different executable path.
+function Test-CityReceipt([int]$processId,[datetime]$created,[long]$startQpc){
+    $now=[Diagnostics.Stopwatch]::GetTimestamp()
+    $files=Get-ChildItem -LiteralPath $audit -Filter '*-*-*.ndjson' -File -ErrorAction SilentlyContinue |
+        Where-Object {$_.LastWriteTime -ge $created -and $_.Name -match '^\d+-\d+-\d+\.ndjson$'}
+    foreach($f in $files){
+        try{
+            $r=Get-Content -LiteralPath $f.FullName -TotalCount 1 | ConvertFrom-Json
+            if($r.v -eq 1 -and $r.replay -eq $false -and $r.hz -eq $hz -and
+               $r.play -match "^$processId-\d+$" -and $r.session -eq ($f.BaseName -replace '-\d+$','') -and
+               $startQpc -le $r.start_qpc -and $r.start_qpc -le $r.end_qpc -and $r.end_qpc -le $now){
+                return $true
+            }
+        }catch{continue} # rotating file or incomplete first line
+    }
+    return $false
+}
 $hz=[Diagnostics.Stopwatch]::Frequency
 $deadline=[DateTime]::UtcNow.AddSeconds($WaitSeconds)
 Write-State "armed $name $WaitSeconds"
 $candidates=@{}
 do {
     if(Test-Path -LiteralPath "$folder\stop"){Write-State 'cancelled';return}
-    # The launcher also runs a short, windowless SimCity.exe with the same
-    # image name and path. Do not spend the one-shot capture on that PID.
+    # An initial, short-lived bootstrap can have exactly the same image.
     $matchesGame=@(foreach($proc in Get-Process -Name $name -ErrorAction SilentlyContinue){
         try{
-            if($proc.Path -ne $Game -or $proc.HasExited){continue}
-            $key="$($proc.Id)-$($proc.StartTime.Ticks)"
-            if(!$candidates.ContainsKey($key)){
-                $candidates[$key]=$true
-                Write-State "candidate $($proc.Id)"
+            if($proc.HasExited){continue}
+            $created=$proc.StartTime
+            $path=$proc.Path
+            if(!$created -or !$path){
+                $info=Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)" -Property Name,CreationDate,ExecutablePath -ErrorAction SilentlyContinue
+                if($info.Name -eq "$name.exe"){
+                    if(!$created){$created=$info.CreationDate}
+                    if(!$path){$path=$info.ExecutablePath}
+                }
             }
-            $age=([DateTime]::Now-$proc.StartTime).TotalSeconds
-            if($proc.MainWindowHandle -ne [IntPtr]::Zero -and $age -ge 3){$proc}
-        }catch{continue} # a short-lived process may already have exited
+            $key="$($proc.Id)-$($created.Ticks)"
+            if(!$candidates.ContainsKey($key)){
+                $identity=if(!$created){'unknown start'}elseif(!$path){'unknown path'}elseif($path -ne $Game){'other path'}else{'exact path'}
+                Write-State "candidate $($proc.Id) $identity"
+                $candidates[$key]=0
+            }
+            if(!$created -or ($path -and $path -ne $Game)){continue}
+            $age=([DateTime]::Now-$created).TotalSeconds
+            if($age -lt 3){continue}
+            $now=[Diagnostics.Stopwatch]::GetTimestamp()
+            $startQpc=$now-[long]($age*$hz)
+            $window=$proc.MainWindowHandle
+            if($path -eq $Game -and $null -ne $window -and $window -ne [IntPtr]::Zero){
+                $source='window'
+            }elseif(!$Fixture){
+                if($candidates[$key] -gt $now){continue}
+                if($candidates[$key] -ne -1){
+                    $candidates[$key]=$now+2*$hz
+                    if(!(Test-CityReceipt $proc.Id $created $startQpc)){continue}
+                    $candidates[$key]=-1
+                }
+                $source='receipt'
+            }else{continue}
+            [pscustomobject]@{process=$proc;created=$created;start=$startQpc;source=$source;exact=($path -eq $Game)}
+        }catch{
+            $failure="error-$($proc.Id)"
+            if(!$candidates.ContainsKey($failure)){
+                $candidates[$failure]=$true
+                Write-State "candidate $($proc.Id) unavailable: $_"
+            }
+        }
     })
-    if($matchesGame.Count -eq 1 -and !$matchesGame[0].HasExited){break}
+    if($matchesGame.Count -eq 1 -and !$matchesGame[0].process.HasExited){break}
     if([DateTime]::UtcNow -ge $deadline){Write-State 'no matching process';return}
     Start-Sleep -Milliseconds 400
 }while($true)
-$gameProcess=$matchesGame[0]
+$matched=$matchesGame[0]
+$gameProcess=$matched.process
 $gameId=$gameProcess.Id
-$begin=$gameProcess.StartTime
-$start=[Diagnostics.Stopwatch]::GetTimestamp()-[long](([DateTime]::Now-$begin).TotalSeconds*$hz)
-$session=[ordered]@{pid=$gameId;start_qpc=$start;hz=$hz;begin=$begin.ToString('o');fixture=$Fixture.IsPresent}
+$begin=$matched.created
+$session=[ordered]@{pid=$gameId;start_qpc=$matched.start;hz=$hz;begin=$begin.ToString('o');fixture=$Fixture.IsPresent;
+                    identification=$matched.source;path_verified=$matched.exact}
 $runtime=Join-Path (Split-Path $Game -Parent) 'd3d9.dll'
-if(!$Fixture -and (Test-Path -LiteralPath $runtime)){
+if(!$Fixture -and $matched.exact -and (Test-Path -LiteralPath $runtime)){
     $session.runtime_sha256=(Get-FileHash -LiteralPath $runtime).Hash
 }
 Save-Object 'session.json' $session
-Write-State "recording $gameId"
+Write-State "recording $gameId via $($matched.source)"
 $endAt=[DateTime]::UtcNow.AddSeconds($Seconds)
 $paths=@("\GPU Engine(pid_$($gameId)_*)\Utilization Percentage",
          "\GPU Process Memory(pid_$($gameId)_*)\Dedicated Usage",
@@ -118,21 +169,35 @@ if($Api){
         $collector=Start-Process -FilePath $Python -ArgumentList $argsForFrames -WindowStyle Hidden -PassThru -WorkingDirectory $folder -RedirectStandardOutput "$folder\pm.log" -RedirectStandardError "$folder\pm.err"
     }catch{Write-State "PresentMon: $_"}
 }
+function Test-GameExited {
+    $exited=$gameProcess.HasExited
+    if($null -ne $exited){return $exited}
+    # On restricted processes .NET can expose only a subset of properties.
+    $current=Get-Process -Id $gameId -ErrorAction SilentlyContinue
+    if(!$current -or $current.ProcessName -ne $name){return $true}
+    $created=$current.StartTime
+    if(!$created){
+        $created=(Get-CimInstance Win32_Process -Filter "ProcessId=$gameId" -Property CreationDate -ErrorAction SilentlyContinue).CreationDate
+    }
+    return !$created -or [math]::Abs(($created-$begin).TotalMilliseconds) -ge 1
+}
 $last=$null
 $wasHung=$false
 $nextReport=0
 $writer=[IO.StreamWriter]::new("$folder\samples.ndjson",$false,$utf8)
 $writer.AutoFlush=$true
 try{
-    while(!$gameProcess.HasExited -and [DateTime]::UtcNow -lt $endAt -and !(Test-Path -LiteralPath "$folder\stop")){
+    while(!(Test-GameExited) -and [DateTime]::UtcNow -lt $endAt -and !(Test-Path -LiteralPath "$folder\stop")){
         $t=[Diagnostics.Stopwatch]::GetTimestamp()
         try{
             $gameProcess.Refresh()
             $hwnd=$gameProcess.MainWindowHandle
             $row=[ordered]@{pid=$gameId;qpc=$t;at=[DateTimeOffset]::Now.ToString('o');
                 private_bytes=$gameProcess.PrivateMemorySize64;working_set=$gameProcess.WorkingSet64;
-                virtual_bytes=$gameProcess.VirtualMemorySize64;cpu_ms=$gameProcess.TotalProcessorTime.TotalMilliseconds}
-            if($hwnd -ne [IntPtr]::Zero){
+                virtual_bytes=$gameProcess.VirtualMemorySize64}
+            $cpu=$gameProcess.TotalProcessorTime
+            if($null -ne $cpu){$row.cpu_ms=$cpu.TotalMilliseconds}
+            if($null -ne $hwnd -and $hwnd -ne [IntPtr]::Zero){
                 [uint32]$owner=0
                 $tid=[EaWindow]::GetWindowThreadProcessId($hwnd,[ref]$owner)
                 if($owner -eq $gameId){
@@ -149,7 +214,9 @@ try{
             }
             if($last -and $t -gt $last.qpc){
                 $scale=$hz/($t-$last.qpc)/10
-                $row.cpu_pct_core=[math]::Round(($row.cpu_ms-$last.cpu_ms)*$scale,2)
+                if($null -ne $row.cpu_ms -and $null -ne $last.cpu_ms){
+                    $row.cpu_pct_core=[math]::Round(($row.cpu_ms-$last.cpu_ms)*$scale,2)
+                }
                 if($row.window_tid -and $row.window_tid -eq $last.window_tid -and
                    $null -ne $row.window_cpu_ms -and $null -ne $last.window_cpu_ms){
                     $row.window_pct_core=[math]::Round(($row.window_cpu_ms-$last.window_cpu_ms)*$scale,2)
@@ -179,14 +246,14 @@ try{
                 $nextReport=$t+10*$hz
                 try{Save-Report;Write-State "snapshot $t"}catch{Write-State "snapshot error $_"}
             }
-        }catch{if(!$gameProcess.HasExited){Write-State "sample: $_"}}
+        }catch{if(!(Test-GameExited)){Write-State "sample: $_"}}
         $remaining=1000-1000*([Diagnostics.Stopwatch]::GetTimestamp()-$t)/$hz
         if($remaining -gt 0){Start-Sleep -Milliseconds ([int]$remaining)}
     }
 }finally{
     $writer.Dispose()
     $session.end_qpc=[Diagnostics.Stopwatch]::GetTimestamp()
-    $session.exited=$gameProcess.HasExited
+    $session.exited=Test-GameExited
     if($session.exited){try{$session.exit_code=$gameProcess.ExitCode}catch{}}
     Save-Object 'session.json' $session
     [IO.File]::WriteAllText("$folder\stop",'')

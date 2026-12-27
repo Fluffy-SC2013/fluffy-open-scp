@@ -111,6 +111,29 @@ class IncidentTests(unittest.TestCase):
         self.assertIsNone(stats["cpu_wait_ms"])
         self.assertIsNone(stats["low_1pct_hz"])
 
+    def test_over_budget_costs_only_use_matching_foreground_present(self):
+        self.write(self.first, self.receipt())
+        lines = [
+            "pid,qpc_hz,chain,present_qpc,foreground_at_poll,cpu_busy_ms,cpu_wait_ms,gpu_busy_ms,gpu_time_ms",
+            "200,100,A,2900,1,99,99,99,99",
+            "200,100,A,2902,1,10,2,6,8",
+            "200,100,A,2906,1,31,7,0,0",
+            "200,100,A,2999,0,99,99,99,99",
+            "200,100,A,3100,1,99,99,99,99",
+            "200,100,A,3105,1,nan,8,0,-1",
+        ]
+        (self.base / "present.csv").write_text("\n".join(lines), encoding="ascii")
+        city = report(self.base, self.base)["cities"][self.first]
+        stats = city["swapchains"]["A"]["foreground_after_5s"]
+        self.assertEqual(stats["over_30fps_budget"], 2)
+        self.assertEqual(stats["gpu_time_ms"]["p95"], 8)
+        self.assertEqual(stats["cpu_busy_ms"]["n"], 2)
+        late = stats["over_30fps_costs"]
+        self.assertEqual(late["cpu_busy_ms"], dict(n=1, p50=31, p95=31, p99=31))
+        self.assertEqual(late["cpu_wait_ms"]["p95"], 8)
+        self.assertIsNone(late["gpu_busy_ms"])
+        self.assertIsNone(late["gpu_time_ms"])
+
     def test_simulation_uses_valid_exclusive_counters_and_never_implies_fps(self):
         b = [0]*32
         b[0], b[1], b[2], b[3] = 20, 60, 8, 7

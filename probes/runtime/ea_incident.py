@@ -72,7 +72,7 @@ def rows(path):
                 # A producer may still be writing the final row.
 
 
-Present = namedtuple("Present", "stamp foreground gpu_busy cpu_wait")
+Present = namedtuple("Present", "stamp foreground gpu_busy cpu_wait cpu_busy gpu_time")
 
 
 def duration(row, field):
@@ -95,7 +95,8 @@ def presentations(path, pid, hz):
                     if stamp > 0:
                         chains[row["chain"]].append(Present(
                             stamp, row.get("foreground_at_poll") == "1",
-                            duration(row, "gpu_busy_ms"), duration(row, "cpu_wait_ms")))
+                            duration(row, "gpu_busy_ms"), duration(row, "cpu_wait_ms"),
+                            duration(row, "cpu_busy_ms"), duration(row, "gpu_time_ms")))
                 except (TypeError, ValueError):
                     continue
     return {key: sorted(frames, key=lambda f: f.stamp) for key, frames in chains.items()}
@@ -112,6 +113,17 @@ def distribution(values):
     return dict(n=len(values), p50=percentile(50), p95=percentile(95), p99=percentile(99))
 
 
+def frame_costs(frames):
+    # CPU and GPU can overlap. Some adapters only report zero GPU timings.
+    result = {}
+    for key in ("cpu_busy", "cpu_wait", "gpu_busy", "gpu_time"):
+        values = [v for f in frames if (v := getattr(f, key)) is not None]
+        if key.startswith("gpu_") and not any(values):
+            values = []
+        result[key + "_ms"] = distribution(values)
+    return result
+
+
 def frame_stats(frames, hz):
     # Keep real long frames. Never join the two ends of an alt-tab gap.
     pairs = [(a, b) for a, b in pairwise(frames)
@@ -119,16 +131,16 @@ def frame_stats(frames, hz):
     if not pairs:
         return None
     intervals = [1000*(b.stamp-a.stamp)/hz for a, b in pairs]
-    busy = [b.gpu_busy for a, b in pairs if b.gpu_busy is not None]
-    wait = [b.cpu_wait for a, b in pairs if b.cpu_wait is not None]
+    completed = [b for _, b in pairs]
+    late = [b for a, b in pairs if 30*(b.stamp-a.stamp) > hz]
     slow = math.ceil(len(pairs)/100)
     return dict(interval_ms=distribution(intervals),
                 present_rate_hz=round(1000/statistics.mean(intervals), 2),
                 low_1pct_hz=round(1000/statistics.mean(sorted(intervals)[-slow:]), 2)
                 if len(pairs) >= 100 else None,
-                over_30fps_budget=sum(v > 1000/30 for v in intervals),
-                gpu_busy_ms=distribution(busy) if any(busy) else None,
-                cpu_wait_ms=distribution(wait))
+                over_30fps_budget=len(late),
+                over_30fps_costs=frame_costs(late) if late else None,
+                **frame_costs(completed))
 
 
 def simulation_stats(batch, hz):
