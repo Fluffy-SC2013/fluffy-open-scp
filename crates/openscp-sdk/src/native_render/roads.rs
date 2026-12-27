@@ -534,9 +534,10 @@ impl CityPass {
             ..Default::default()
         });
         for (index, (model, b, matrices)) in batches.enumerate() {
+            let tree = photo_props && lot.is_some_and(|layer| layer.props[index].2);
             let sampler = if ground {
                 &margin
-            } else if !model {
+            } else if !model || tree {
                 &tiling
             } else {
                 &sampler
@@ -546,8 +547,17 @@ impl CityPass {
             if width.max(height) > limits.max_texture_dimension_2d {
                 return Err("road texture exceeds device limit");
             }
-            let chain = (detailed || !model)
-                .then(|| super::daylight::linear_mips(&b.pixels, width as usize, height as usize));
+            let chain = if tree {
+                Some(super::leaf_mips::mips(
+                    &b.pixels,
+                    width as usize,
+                    height as usize,
+                ))
+            } else {
+                (detailed || !model).then(|| {
+                    super::daylight::linear_mips(&b.pixels, width as usize, height as usize)
+                })
+            };
             let texture = device.create_texture_with_data(
                 queue,
                 &TextureDescriptor {
@@ -588,7 +598,6 @@ impl CityPass {
             ];
             let crown;
             if photo_props {
-                let tree = lot.is_some_and(|layer| layer.props[index].2);
                 let height = if tree {
                     b.vertices.iter().map(|v| v[2]).fold(0f32, f32::max)
                 } else {

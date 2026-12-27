@@ -48,11 +48,20 @@ struct PlantVertex {
  let axis=vec3f(v.crown.xy*1.6,v.crown.z-.58);
  let outward=axis*inverseSqrt(max(dot(axis,axis),.0001));
  let top=smoothstep(.16,.95,v.crown.z);
- let sky=.42+.58*top;
- let wrap=saturate((dot(outward,sun)+.46)/1.46);
- let tint=mix(vec3f(.86,1.16,1.03),vec3f(1.39,1.22,.69),v.seed);
- let light=vec3f(.42,.56,.62)*sky+vec3f(2.15,1.9,.92)*wrap;
- return vec4f(texel.rgb*tint*light,1.);
+ let facing=dot(outward,sun);
+ let wrap=saturate((facing+.36)/1.36);
+ // The perspective matrix's fourth row gives the view axis without
+ // choosing a front side for a two-sided card. No rim in orthographic views.
+ let axis_w=vec3f(camera[0].w,camera[1].w,camera[2].w);
+ let eye=axis_w*inverseSqrt(max(dot(axis_w,axis_w),.0001));
+ let rim=1.-saturate(abs(dot(outward,eye)));
+ let transmission=max(-facing,0.)*rim*top*min(1.,dot(axis_w,axis_w));
+ let sky=mix(vec3f(.21,.22,.18),vec3f(.47,.59,.72),top);
+ let light=sky+vec3f(1.52,1.39,1.08)*wrap+vec3f(.64,.51,.23)*transmission;
+ let tint=mix(vec3f(.94,1.02,1.04),vec3f(1.12,1.04,.90),v.seed);
+ let y=dot(texel.rgb,vec3f(.2126,.7152,.0722));
+ let leaf=mix(texel.rgb,vec3f(y),.16)*(1.27-.34*y);
+ return vec4f(leaf*tint*light,1.);
 }
 
 // OpenSCP sign.frag.glsl: sample raw channel weights before thresholding.

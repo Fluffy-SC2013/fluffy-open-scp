@@ -74,6 +74,18 @@ fn noise(p:vec2f)->f32{
  return mix(mix(hash(a),hash(a+vec2f(1.,0.)),f.x),
             mix(hash(a+vec2f(0.,1.)),hash(a+1.),f.x),f.y);
 }
+// Derivative of the same smooth value noise in metres. Attenuate
+// sub-pixel bumps before they shimmer under camera motion.
+fn soil_slope(p:vec2f)->vec2f {
+ let cell=floor(p);
+ let uv=fract(p);
+ let blend=uv*uv*(3.-2.*uv);
+ let a=hash(cell);
+ let b=hash(cell+vec2f(1.,0.));
+ let c=hash(cell+vec2f(0.,1.));
+ let d=hash(cell+1.);
+ return 6.*uv*(1.-uv)*vec2f(mix(b-a,d-c,blend.y),mix(c-a,d-b,blend.x));
+}
 @fragment fn terrain(v:Vertex)->@location(0) vec4f{
  let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
  let z=v.world.z-sea;
@@ -118,6 +130,7 @@ fn noise(p:vec2f)->f32{
  let forest=field.g*smoothstep(.4,.72,noise(p/23.))*flatness*smoothstep(2.,8.,z);
  let desert=settings.y==1.45;
  surface=mix(surface,select(vec3f(.041,.107,.040),vec3f(.195,.112,.047),desert),forest*select(.6,.16,desert));
+ var shade=n*sign(n.z);
  if miniature {
    // Break up the 64 m repeat with a rotated, differently scaled sample.
    let q=mat2x2f(.8,.6,-.6,.8)*p/117.;
@@ -125,10 +138,16 @@ fn noise(p:vec2f)->f32{
    let land=flatness*smoothstep(1.,6.,z)*(1.-field.a);
    surface=mix(surface,field_color*settings.y,.32*land);
    let variation=.67*noise(p/52.)+.33*noise(p/12.);
-   let green=mix(vec3f(1.25,1.34,.97),vec3f(1.95,1.8,1.04),variation);
-   let soil=mix(vec3f(.86,.99,1.12),vec3f(1.13,1.17,1.2),variation);
-   surface*=mix(vec3f(1.),mix(soil,green,grass),land);
-   surface*=1.-.26*forest;
+   let green=mix(vec3f(.86,1.01,.91),vec3f(1.35,1.23,.91),variation);
+   let soil=mix(vec3f(.86,.91,.95),vec3f(1.16,1.10,1.02),variation);
+   let luma=dot(surface,vec3f(.2126,.7152,.0722));
+   surface=mix(surface,vec3f(luma),.12*land)*mix(vec3f(1.),mix(soil,green,grass),land);
+   surface*=1.-.16*forest;
+   let footprint=max(length(dpdx(p)),length(dpdy(p)));
+   let close=1.-smoothstep(.14,.58,footprint);
+   let middle=1.-smoothstep(.75,3.2,footprint);
+   let slope=.145*close*soil_slope(p/.86)+.085*middle*soil_slope(p/5.3);
+   shade=normalize(shade-vec3f(slope*land,0.));
  }
- return vec4f(surface*(.95+noise(p/8.)*.1)*light(n*sign(n.z)),1.);
+ return vec4f(surface*(.95+noise(p/8.)*.1)*light(shade),1.);
 }

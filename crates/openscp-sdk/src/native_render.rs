@@ -61,6 +61,7 @@ mod roads;
 pub use embedded::EmbeddedColors;
 pub use lots::{DecalState, LotLayer};
 mod forest;
+mod leaf_mips;
 mod ground_mask;
 mod lot_clip;
 mod saved_units;
