@@ -25,6 +25,28 @@ impl State {
         }
         self.valid(index) && self.scalar[index] == value
     }
+    // Vector validity is packed in 32-register words after the scalar flags.
+    // Both callers already checked the bank limits and excluded empty ranges.
+    fn vector_masks(offset: usize, end: usize) -> (usize, usize, u32, u32) {
+        let first = (768 + offset) / 32;
+        let last = (768 + end - 1) / 32;
+        let left = u32::MAX << (offset % 32);
+        let right = u32::MAX >> (31 - (end - 1) % 32);
+        (first, last, left, right)
+    }
+
+    fn vectors_known(&self, offset: usize, end: usize) -> bool {
+        let (first, last, left, right) = Self::vector_masks(offset, end);
+        if first == last {
+            return !self.known[first] & (left & right) == 0;
+        }
+        !self.known[first] & left == 0
+            && !self.known[last] & right == 0
+            && self.known[first + 1..last]
+                .iter()
+                .all(|&word| word == u32::MAX)
+    }
+
     /// Narrow one update without splitting it into multiple driver calls.
     /// Unknown registers always count as dirty, even when the bits are zero.
     pub fn dirty(&self, offset: usize, data: &[[u32; 4]]) -> std::ops::Range<usize> {
@@ -50,11 +72,19 @@ impl State {
         let end = offset + data.len();
         if commit {
             self.constants[offset..end].copy_from_slice(data);
-            for i in offset..end {
-                self.mark(768 + i);
+            // A successful write already establishes equality. Do not reread the
+            // constants or recheck every bit just set.
+            let (first, last, left, right) = Self::vector_masks(offset, end);
+            if first == last {
+                self.known[first] |= left & right;
+            } else {
+                self.known[first] |= left;
+                self.known[first + 1..last].fill(u32::MAX);
+                self.known[last] |= right;
             }
+            return true;
         }
-        self.constants[offset..end] == *data && (offset..end).all(|i| self.valid(768 + i))
+        self.constants[offset..end] == *data && self.vectors_known(offset, end)
     }
 }
 
@@ -98,6 +128,40 @@ fn exact_state_and_overlap() {
 }
 
 #[test]
+fn vector_masks_preserve_bank_edges_and_unknown_equal_data() {
+    let mut state = State {
+        scalar: [0; 768],
+        constants: [[0; 4]; 512],
+        known: [0; 40],
+    };
+    let values = [[0; 4]; 256];
+    for bank in [0, 256] {
+        for first in 0..256 {
+            for count in 1..=256 - first {
+                state.clear();
+                let offset = bank + first;
+                assert!(state.vectors(offset, &values[..count], true));
+                assert!(state.vectors(offset, &values[..count], false));
+                assert_eq!(state.dirty(offset, &values[..count]), count..count);
+                if first > 0 {
+                    assert!(!state.vectors(offset - 1, &values[..count + 1], false));
+                }
+                if first + count < 256 {
+                    assert!(!state.vectors(offset, &values[..count + 1], false));
+                }
+                assert!(!state.vectors(256 - bank + first, &values[..count], false));
+                assert!(!state.scalar(767, 0, false));
+            }
+        }
+        state.clear();
+        assert!(state.vectors(bank, &values[..95], true));
+        assert!(state.vectors(bank + 96, &values[..160], true));
+        assert_eq!(state.dirty(bank, &values), 95..96);
+        assert!(!state.vectors(bank, &values, false));
+    }
+}
+
+#[test]
 fn partial_uploads() {
     let mut s = State {
         scalar: [0; 768],
@@ -129,7 +193,7 @@ impl State {
         if span.len() < 34
             || offset >= 512
             || data.len() > 256 - offset % 256
-            || !(offset + span.start..offset + span.end).all(|i| self.valid(768 + i))
+            || !self.vectors_known(offset + span.start, offset + span.end)
         {
             return [span, 0..0];
         }

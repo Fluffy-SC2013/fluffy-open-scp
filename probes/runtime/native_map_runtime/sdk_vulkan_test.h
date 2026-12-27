@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 // Standalone hardware regression only. The retail renderer never reads
 // back pixels. The test drives the same EndScene and device-reset path.
 extern "C" __declspec(dllexport) DWORD NvOptimusEnablement=1;
@@ -189,6 +190,43 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         authored=false;
         puts("PASS authored Vulkan bounded wait, withheld signal, native frame, deferred cleanup and recovery");
 #endif
+        if(GetEnvironmentVariableW(L"OPENSCP_TEST_RESOLVE_COST",nullptr,0)){
+            ComPtr<IDirect3D9> api;
+            D3DDEVICE_CREATION_PARAMETERS info{};
+            D3DADAPTER_IDENTIFIER9 adapter{};
+            assert(SUCCEEDED(dev->GetDirect3D(&api)) && SUCCEEDED(dev->GetCreationParameters(&info)));
+            assert(SUCCEEDED(api->GetAdapterIdentifier(info.AdapterOrdinal,0,&adapter)));
+            printf("BENCH adapter %04x:%04x %s\n",adapter.VendorId,adapter.DeviceId,adapter.Description);
+            // Compare the same 9On12 device with and without just the final
+            // Vulkan pass. One synchronizing readback at each batch end,
+            // matching both sides. Neither batch times game rendering or FPS.
+            constexpr unsigned rounds=11, batch=40;
+            for(unsigned warm=0;warm<120;++warm)frame();
+            check(true,false);
+            double elapsed[2][rounds]={},delta[rounds]={};
+            LARGE_INTEGER hz{};
+            assert(QueryPerformanceFrequency(&hz));
+            for(unsigned r=0;r<=rounds;++r){
+                for(unsigned j=0;j<2;++j){
+                    const auto mode=(r+j)%2;
+                    frameReady=mode!=0;
+                    const auto first=city_vk::active->index;
+                    LARGE_INTEGER t{},end{};
+                    assert(QueryPerformanceCounter(&t));
+                    for(unsigned i=0;i<batch;++i)frame();
+                    check(frameReady,false);
+                    assert(QueryPerformanceCounter(&end));
+                    assert(city_vk::active && city_vk::active->index==first+mode*batch);
+                    if(r)elapsed[mode][r-1]=double(end.QuadPart-t.QuadPart)*1000./hz.QuadPart/batch;
+                }
+                if(r)delta[r-1]=elapsed[1][r-1]-elapsed[0][r-1];
+            }
+            for(auto& times:elapsed)std::sort(times,times+rounds);
+            std::sort(delta,delta+rounds);
+            printf("BENCH %ux%u 9On12 clear %.4f ms, clear+Vulkan %.4f ms, paired delta %.4f ms (%u x %u)\n",
+                   w,pp.BackBufferHeight,elapsed[0][rounds/2],elapsed[1][rounds/2],
+                   delta[rounds/2],rounds,batch);
+        }
         frameReady=false;
         auto resolve=city_vk::active;
         const auto submits=resolve->index;
