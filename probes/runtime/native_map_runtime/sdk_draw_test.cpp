@@ -488,6 +488,23 @@ static void checkTerrain(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             assert(!memcmp(code,active?after:before,bytes));
             actual->Release();
         }
+        if(!count){
+            const auto source=reinterpret_cast<uintptr_t>(ps);
+            assert(dev->SetPixelShader(ps)==D3D_OK && g::repeated(dev,g::boundPixel.request));
+            const auto request=g::boundPixel.request;
+            assert(request.source==source);
+            for(unsigned bit:{1u,2u,4u})assert(!g::repeated(dev,{source,request.mode^bit}));
+            assert(dev->SetPixelShader(ps)==D3D_OK);
+            // Same source, different mapping, no scene or device switch.
+            contour::remember(ps,nullptr);
+            assert(!g::repeated(dev,request));
+            assert(dev->SetPixelShader(ps)==D3D_OK && g::alreadyBound(dev,ps));
+            assert(dev->SetPixelShader(ps)==D3D_OK && g::repeated(dev,request));
+            contour::remember(ps,after);
+            assert(!g::repeated(dev,request));
+            assert(dev->SetPixelShader(ps)==D3D_OK && twin() && g::alreadyBound(dev,twin()));
+            puts("PASS repeated shader selection, three mode bits and same-key replacement");
+        }
         assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
         bindings=0;
         for(unsigned i=0;i<256;++i)assert(g::submitShader(dev,ps,countBinding)==D3D_OK);

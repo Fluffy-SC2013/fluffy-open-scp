@@ -26,7 +26,9 @@ static SRWLOCK bootLock = SRWLOCK_INIT;
 // 0 = uninitialized, 1 = prepared (deferred install retry), 2 = installed, -1 = permanently disabled
 static volatile LONG bootState;
 static volatile LONG active;
-extern "C" bool authoredMapActive() { return InterlockedCompareExchange(&active,0,0)==1; }
+// Queried on every pixel shader selection. Terrain publication and teardown
+// use InterlockedExchange; the reader needs only the aligned acquire load.
+extern "C" bool authoredMapActive() { return ReadAcquire(&active)==1; }
 #include "map_environments.h"
 static uint32_t environment, configuredEnvironment;
 static void* terrain;

@@ -165,10 +165,28 @@ static unsigned nextVariant;
 #ifdef OPENSCP_SDK_PRELOAD
 static volatile LONG shaderEpoch;
 namespace draw {
+struct Request {
+    uintptr_t source;
+    unsigned mode;
+};
+static bool repeated(IDirect3DDevice9*,Request);
+static void rememberRequest(Request);
 static bool alreadyBound(IDirect3DDevice9*,IDirect3DPixelShader9*);
 static HRESULT submitShader(IDirect3DDevice9*,IDirect3DPixelShader9*,SetShader);
 }
 #endif
+
+// A previous request can only stand for its effective binding until
+// a writer publishes a new selection, including an eviction or replacement
+// at the same address. Invalidate before releasing the exclusive lock.
+static void publishVariants(bool changed=true){
+#ifdef OPENSCP_SDK_PRELOAD
+    if(changed)InterlockedIncrement(&shaderEpoch);
+#else
+    (void)changed;
+#endif
+    ReleaseSRWLockExclusive(&variantLock);
+}
 
 static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
     const ULONG remaining = originalShaderRelease.get(shader)(shader);
@@ -191,7 +209,7 @@ static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
         }
     }
     if (removed) variantIndex.rebuild(variants);
-    ReleaseSRWLockExclusive(&variantLock);
+    publishVariants();
     for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
     return 0;
 }
@@ -240,7 +258,7 @@ static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
         }
     }
     if (changed) variantIndex.rebuild(variants);
-    ReleaseSRWLockExclusive(&variantLock);
+    publishVariants();
     for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
 }
 
@@ -258,7 +276,7 @@ inline void evictCreationCache() {
     }
     variantIndex.rebuild(variants);
     memset(unrelated, 0, sizeof(unrelated));
-    ReleaseSRWLockExclusive(&variantLock);
+    publishVariants();
     for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
 }
 
@@ -318,8 +336,7 @@ static void trimCompiled(IDirect3DDevice9* device,unsigned keep){
         v.compiled=nullptr;
         v.device=nullptr;
     }
-    ReleaseSRWLockExclusive(&variantLock);
-    if(count)InterlockedIncrement(&shaderEpoch);
+    publishVariants(count!=0);
     for(unsigned i=0;i<count;++i)release[i]->Release();
 }
 static unsigned availableMB(){
@@ -510,8 +527,8 @@ static void checkBinding(IDirect3DDevice9* device, IDirect3DPixelShader9* correc
 
 static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader,
                             bool compare=false,bool focus=false) {
-    const auto method = originalSet.get(device);
-    auto origSet=[method](IDirect3DDevice9* d,IDirect3DPixelShader9* value){
+    auto origSet=[](IDirect3DDevice9* d,IDirect3DPixelShader9* value){
+        const auto method=originalSet.get(d);
 #ifdef OPENSCP_SDK_PRELOAD
         return draw::submitShader(d,value,method);
 #else
@@ -525,12 +542,24 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
 #else
     if (!authored && !compare && !focus) return origSet(device,shader);
 #endif
+#ifdef OPENSCP_SDK_PRELOAD
+    const draw::Request request{reinterpret_cast<uintptr_t>(shader),
+        unsigned(authored) | (unsigned(compare)<<1) | (unsigned(focus)<<2)};
+    if(draw::repeated(device,request))return D3D_OK;
+#endif
     IDirect3DPixelShader9* cached = nullptr;
     DWORD code[SHADER_WORDS];
     bool found = false;
     AcquireSRWLockShared(&variantLock);
     const auto& set = unrelated[bucket(shader)];
     if (set[0] == shader || set[1] == shader || set[2] == shader || set[3] == shader) {
+#ifdef OPENSCP_SDK_PRELOAD
+        if(draw::alreadyBound(device,shader)){
+            draw::rememberRequest(request);
+            ReleaseSRWLockShared(&variantLock);
+            return D3D_OK;
+        }
+#endif
         ReleaseSRWLockShared(&variantLock);
         return origSet(device, shader);
     }
@@ -551,6 +580,7 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
             // Compare the selected variant under its existing lifetime lock.
             // No COM reference or cached shader pointer escapes this fast path.
             if (draw::alreadyBound(device, v.compiled)) {
+                draw::rememberRequest(request);
                 ReleaseSRWLockShared(&variantLock);
                 return D3D_OK;
             }
@@ -598,7 +628,7 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
         corrected->AddRef();
         break;
     }
-    ReleaseSRWLockExclusive(&variantLock);
+    publishVariants();
     if (displaced) displaced->Release();
     hr = origSet(device, corrected);
     if (!comparison && SUCCEEDED(hr)) checkBinding(device, corrected, !found);

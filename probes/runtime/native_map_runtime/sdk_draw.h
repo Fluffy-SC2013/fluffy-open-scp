@@ -59,7 +59,7 @@ static thread_local LONG stamp;
 static volatile LONG generation,disabled,recording;
 // Compare the effective binding after contour selection, never the
 // caller's shader. Keep only the numeric identity for the current scene.
-struct PixelBinding {uintptr_t address;LONG epoch;bool known;};
+struct PixelBinding {uintptr_t address;LONG epoch;bool known;Request request;};
 static thread_local PixelBinding boundPixel;
 static void invalidate(){InterlockedIncrement(&generation);}
 static bool eligible(Device* d){
@@ -68,10 +68,19 @@ static bool eligible(Device* d){
     if(!current && !disabled)invalidate();
     return false;
 }
+static bool bindingCurrent(Device* d){
+    return boundPixel.known && boundPixel.epoch==ReadAcquire(&shaderEpoch) &&
+           current==d && stamp==generation && !disabled && !recording;
+}
 static bool alreadyBound(Device* d,IDirect3DPixelShader9* value){
-    return boundPixel.known && boundPixel.address==reinterpret_cast<uintptr_t>(value) &&
-           boundPixel.epoch==shaderEpoch && current==d && stamp==generation &&
-           !disabled && !recording;
+    return boundPixel.address==reinterpret_cast<uintptr_t>(value) && bindingCurrent(d);
+}
+// Retain only numbers, and only after a locked lookup confirmed the
+// actual bound shader. Any new binding starts without a remembered request.
+static void rememberRequest(Request request){boundPixel.request=request;}
+static bool repeated(Device* d,Request request){
+    return boundPixel.request.source==request.source && boundPixel.request.mode==request.mode &&
+           bindingCurrent(d);
 }
 static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader method){
     if(!eligible(d)){
@@ -85,7 +94,7 @@ static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader met
     boundPixel={};
     const HRESULT hr=method(d,value);
     if(hr==D3D_OK && eligible(d) && revision==shaderEpoch)
-        boundPixel={address,revision,true};
+        boundPixel={address,revision,true,{}};
     return hr;
 }
 static HRESULT WINAPI begin(Device* d){
