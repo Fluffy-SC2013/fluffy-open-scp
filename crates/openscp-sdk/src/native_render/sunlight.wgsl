@@ -3,6 +3,7 @@
 struct Frame {
  right:vec4f, up:vec4f, forward:vec4f, eye:vec4f,
  close:mat4x4f, distant:mat4x4f, clip:vec4f, sky:vec4f, weather:vec4f,
+ middle:mat4x4f,
 }
 @group(0) @binding(0) var scene:texture_2d<f32>;
 @group(0) @binding(1) var depth:texture_depth_2d;
@@ -10,6 +11,7 @@ struct Frame {
 @group(0) @binding(3) var near_shadow:texture_depth_2d;
 @group(0) @binding(4) var far_shadow:texture_depth_2d;
 @group(0) @binding(5) var compare:sampler_comparison;
+@group(0) @binding(14) var middle_shadow:texture_depth_2d;
 @vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f{
  return vec4f(f32(i&2u)*2.-1.,f32(i&1u)*4.-1.,0.,1.);
 }
@@ -57,6 +59,19 @@ fn shadow(p:vec3f,cosine:f32)->f32{
  let close=(frame.close*vec4f(p,1.)).xyz;
  let wide=(frame.distant*vec4f(p,1.)).xyz;
  let f=coverage(close);
+ // The 640 -> 6000 m gap otherwise makes the texel footprint jump 9.375x.
+ // Evaluate two filters only in the overlap. The outer fade goes to sunlight.
+ if miniature && f<1. {
+   let mid=(frame.middle*vec4f(p,1.)).xyz;
+   let m=coverage(mid);
+   var shade=1.;
+   if m<1. && coverage(wide)>0. {
+     shade=mix(1.,pcf(far_shadow,wide,6000.,cosine),coverage(wide));
+   }
+   if m>0. {shade=mix(shade,pcf(middle_shadow,mid,1920.,cosine),m);}
+   if f>0. {shade=mix(shade,pcf(near_shadow,close,640.,cosine),f);}
+   return shade;
+ }
  var v=1.;
  if f<1. {v=mix(1.,pcf(far_shadow,wide,6000.,cosine),coverage(wide));}
  if f>0. {v=mix(v,pcf(near_shadow,close,640.,cosine),f);}
@@ -105,18 +120,27 @@ fn optical_depth(world:vec3f,depth_fraction:f32)->f32{
  let surface=textureLoad(scene,pixel,0);
  let c=surface.rgb;
  let ndl=clamp(dot(n,sun),0.,1.);
- let visibility=shadow(world,ndl);
  // The facade already contains colored illumination and reflection.
  // Approximate shadow transfer on the combined target with scalar
  // visibility, without applying a second colored light to the result.
  let p=frame.clip.w;
- var radiance=c*(.38+.62*visibility*ndl)/(.38+.62*ndl);
+ var radiance=c;
  if textureDimensions(light_map).x>1u {
    let light=textureLoad(light_map,pixel,0);
    let stock=light.a==2048.;
    let ambient=select(f32(u32(max(0.,light.a-1.))>>5u)/31.,light.g,stock);
    let bounce=select(light.rgb,vec3f(0.),stock);
+   var visibility=light.r;
+   if !miniature || !stock {visibility=shadow(world,ndl);}
    radiance=select(c,c*(.38*ambient+.62*visibility*ndl+bounce)/(.38+.62*ndl),surface.a>.5);
+   // Only the stock AO path lacks indirect illumination. Read *lit* scene
+   // colour here, never the normals held in the earlier geometry prepass.
+   if miniature && stock && !overview {
+     let fill=diffuse_return(pixel,vec2i(textureDimensions(scene)),world-frame.eye.xyz,n);
+     radiance+=min(c,vec3f(.85))*fill;
+   }
+ } else {
+   radiance=c*(.38+.62*shadow(world,ndl)*ndl)/(.38+.62*ndl);
  }
  if overview {return vec4f(radiance*.35*frame.clip.z,1.);}
  // Linear view depth, not the hardware perspective depth.

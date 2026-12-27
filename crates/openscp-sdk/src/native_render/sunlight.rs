@@ -188,7 +188,7 @@ pub struct Sunlight {
     profile: FilmProfile,
     pub(super) pass: FullscreenPass,
     uniforms: Buffer,
-    matrices: [Matrix; 2],
+    matrices: [Matrix; 3],
     pollution: f32,
 }
 impl Sunlight {
@@ -253,10 +253,12 @@ impl Sunlight {
         look: DaylightLook,
     ) -> Self {
         let center = frame(last)[3];
-        let map_size = 4096.min(device.limits().max_texture_dimension_2d);
+        let miniature = look == DaylightLook::TiltShift;
+        let map_size = city.shadow_side;
         let matrices = [
             shadow_matrix(center, 640., map_size),
             shadow_matrix(center, 6000., map_size),
+            shadow_matrix(center, 1920., map_size),
         ];
         let size = Extent3d {
             width: map_size,
@@ -278,7 +280,7 @@ impl Sunlight {
                 .create_view(&Default::default())
         };
         let scratch = make(city.format, TextureUsages::RENDER_ATTACHMENT);
-        let shadows = matrices.map(|m| {
+        let bake = |m: Matrix| {
             let view = make(
                 TextureFormat::Depth32Float,
                 TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
@@ -317,9 +319,11 @@ impl Sunlight {
             }
             queue.submit([enc.finish()]);
             view
-        });
+        };
+        let shadows = [bake(matrices[0]), bake(matrices[1])];
+        // Only the native miniature path pays for the intermediate map.
+        let middle = miniature.then(|| bake(matrices[2]));
         let cinematic = look != DaylightLook::Original;
-        let miniature = look == DaylightLook::TiltShift;
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("sunlight"),
             source: ShaderSource::Wgsl(
@@ -347,7 +351,7 @@ impl Sunlight {
         let pipeline = fullscreen(device, &shader, output, "sun and atmosphere");
         let uniforms = device.create_buffer(&BufferDescriptor {
             label: Some("daylight frame"),
-            size: 240,
+            size: 304,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -391,6 +395,10 @@ impl Sunlight {
             BindGroupEntry {
                 binding: 5,
                 resource: BindingResource::Sampler(&sampler),
+            },
+            BindGroupEntry {
+                binding: 14,
+                resource: BindingResource::TextureView(middle.as_ref().unwrap_or(&shadows[1])),
             },
         ];
         let bind = |pipeline: &RenderPipeline, entries: &[BindGroupEntry]| {
@@ -498,7 +506,7 @@ impl Sunlight {
             .encode(encoder, output)
     }
     fn update(&self, queue: &Queue, camera: &Matrix, near: f32, far: f32) {
-        let mut data = [0f32; 60];
+        let mut data = [0f32; 76];
         for (i, axis) in frame(camera).into_iter().enumerate() {
             data[i * 4..i * 4 + 3].copy_from_slice(&axis);
         }
@@ -521,6 +529,7 @@ impl Sunlight {
         ]);
         data[52..56].copy_from_slice(&self.profile.sky);
         data[56..60].copy_from_slice(&self.profile.weather(self.pollution, [0.; 2]));
+        data[60..76].copy_from_slice(&self.matrices[2]);
         queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&data));
     }
 }

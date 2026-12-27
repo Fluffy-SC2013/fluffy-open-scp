@@ -61,8 +61,8 @@ mod roads;
 pub use embedded::EmbeddedColors;
 pub use lots::{DecalState, LotLayer};
 mod forest;
-mod leaf_mips;
 mod ground_mask;
+mod leaf_mips;
 mod lot_clip;
 mod saved_units;
 pub use roads::{CacheOutcome as RoadCacheOutcome, RoadCache, RoadLayer};
@@ -81,6 +81,7 @@ use wgpu::{util::DeviceExt, *};
 pub struct CityPass {
     reversed: bool,
     miniature: bool,
+    shadow_side: u32,
     revision: std::sync::atomic::AtomicU64,
     pick: std::sync::OnceLock<(RenderPipeline, BindGroup)>,
     replay: Option<Device>,
@@ -141,6 +142,20 @@ fn check_mesh(vertices: &[[f32; 3]], indices: &[u32]) -> Result<(), &'static str
 }
 
 impl CityPass {
+    /// Configure the next static sunlight bake. Three 8192² D32 maps
+    /// require 768 MiB, plus a shared temporary scene-colour attachment.
+    pub fn set_shadow_resolution(
+        &mut self,
+        device: &Device,
+        side: u32,
+    ) -> Result<(), &'static str> {
+        if !matches!(side, 2048 | 4096 | 8192) || side > device.limits().max_texture_dimension_2d {
+            return Err("unsupported shadow map size");
+        }
+        self.shadow_side = side;
+        Ok(())
+    }
+
     /// Select the scene attachment and material variants before uploading layers.
     pub fn upload_daylight(
         device: &Device,
@@ -177,6 +192,7 @@ impl CityPass {
         Ok(Self {
             reversed,
             miniature: false,
+            shadow_side: 4096.min(device.limits().max_texture_dimension_2d),
             profile: Default::default(),
             clock: device.create_buffer_init(&util::BufferInitDescriptor {
                 label: Some("snapshot seconds"),
