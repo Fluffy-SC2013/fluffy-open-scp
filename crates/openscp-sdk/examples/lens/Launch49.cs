@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA66 && !EA65
+#error EA66 requires the EA65 traffic profile.
+#endif
 #if EA65 && !EA64
 #error EA65 requires the EA64 graphics profile.
 #endif
@@ -144,6 +147,10 @@ static class Launch49 {
                 foreach(var p in Process.GetProcessesByName("Traffic64-49")) using(p)
                     throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
 #if EA50
+#if EA66
+                foreach(var p in Process.GetProcessesByName("Traffic64-66")) using(p)
+                    throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
+#endif
                 foreach(var p in Process.GetProcessesByName("Traffic64-50")) using(p)
                     throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
 #endif
@@ -230,7 +237,9 @@ static class Launch49 {
 #endif
             return 0;
         } catch(Exception e) {
-#if EA65
+#if EA66
+            MessageBox.Show(e.Message,"OpenSCP 66-EA");
+#elif EA65
             MessageBox.Show(e.Message,"OpenSCP 65-EA");
 #elif EA64
             MessageBox.Show(e.Message,"OpenSCP 64-EA");
