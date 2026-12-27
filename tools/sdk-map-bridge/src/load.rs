@@ -290,6 +290,20 @@ unsafe extern "C" fn sdk_material(
 
 use openscp_sdk::resource::material::{ShaderCache, material_profile};
 #[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_bloom_reference(
+    body: *const u32, n: u32, out: *mut u32, capacity: u32,
+) -> u32 {
+    if !matches!(n, 40 | 184) || body.is_null() || out.is_null() || capacity > 2048 {
+        return 0;
+    }
+    unsafe {
+        openscp_sdk::resource::material::bloom_reference(
+            slice::from_raw_parts(body, n as usize),
+            slice::from_raw_parts_mut(out, capacity as usize),
+        ) as u32
+    }
+}
+#[unsafe(no_mangle)]
 extern "C" fn sdk_material_candidate(n: u32) -> bool {
     openscp_sdk::resource::material::material_candidate(n as usize)
 }

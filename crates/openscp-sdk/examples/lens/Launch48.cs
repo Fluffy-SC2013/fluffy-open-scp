@@ -69,8 +69,13 @@ static class Launch48 {
     internal static void Closed() {
         foreach(var p in Process.GetProcesses()) using(p) {
             var n=p.ProcessName.ToLowerInvariant();
+#if EA51
+                if(n=="simcity" || n=="dawn" || n.StartsWith("dawn-"))
+                    throw new IOException(T("请先退出 SimCity 和 Dawn。","Close SimCity and Dawn first."));
+#else
             if(n=="simcity" || n=="dawn" || n.StartsWith("dawn-") || n=="city_lens")
                 throw new IOException(T("请先退出 SimCity、Dawn 和旧预览。","Close SimCity, Dawn and the old preview first."));
+#endif
         }
     }
 #if !NO_PREVIEW

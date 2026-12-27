@@ -114,6 +114,7 @@ struct Variant {
     IDirect3DPixelShader9* key;
     IDirect3DDevice9* device;
     IDirect3DPixelShader9* compiled;
+    bool comparison;
     DWORD code[SHADER_WORDS];
 };
 static Variant variants[64];
@@ -162,7 +163,8 @@ static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
 }
 
 static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
-                     IDirect3DDevice9* owner=nullptr, IDirect3DPixelShader9* warm=nullptr) {
+                     IDirect3DDevice9* owner=nullptr, IDirect3DPixelShader9* warm=nullptr,
+                     bool comparison=false) {
     IDirect3DPixelShader9* toRelease[65] = {};
     unsigned relCount = 0;
     AcquireSRWLockExclusive(&variantLock);
@@ -185,6 +187,7 @@ static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
             v.compiled = nullptr;
         }
         v.key = shader;
+        v.comparison = comparison;
         v.device = warm ? owner : nullptr;
         v.compiled = warm; // adopt the creation reference
         memcpy(v.code, candidate, sizeof(v.code));
@@ -226,6 +229,17 @@ extern "C" unsigned sdk_material(const DWORD*,unsigned,DWORD*,unsigned);
 extern "C" bool sdkMaterialsEnabled();
 extern "C" bool sdk_material_candidate(unsigned);
 extern "C" unsigned sdk_material_cached(const DWORD*,unsigned,DWORD*,bool,unsigned);
+#ifdef OPENSCP_SKYLINE_COMPARE
+#pragma comment(lib,"user32.lib")
+extern "C" unsigned sdk_bloom_reference(const DWORD*,unsigned,DWORD*,unsigned);
+static thread_local bool showReference;
+static bool compareLights(){
+    if(!(GetAsyncKeyState(VK_F9)&0x8000) || !(GetAsyncKeyState(VK_CONTROL)&0x8000))return false;
+    DWORD pid=0;
+    GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+    return pid==GetCurrentProcessId();
+}
+#endif
 // Corrected terrain shaders are immutable and device-local. Prepare
 // only known variants, only for authored maps with ample address space.
 // On pressure or compilation failure retain the existing lazy path.
@@ -269,7 +283,8 @@ static bool compactWater(){
         !strcmp(value,"compact");
 }
 #include "sdk_material_residency.h"
-static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,unsigned available){
+static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,unsigned available,
+                             DWORD* reference){
     if(!code || (uintptr_t(code)&3) || *code!=0xffff0300)return false;
     const DWORD* body=code+1;
     while((*body&65535)==65534){
@@ -282,11 +297,18 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
     // Copy under the adapter exception guard before taking any cache lock.
     DWORD input[1496];
     memcpy(input,body,(n+1)*sizeof(DWORD));
-    return sdk_material_cached(input,n+1,out,compact,available);
+    const unsigned count=sdk_material_cached(input,n+1,out,compact,available);
+#ifdef OPENSCP_SKYLINE_COMPARE
+    if(count && reference && (n+1==40 || n+1==184) &&
+       !sdk_bloom_reference(input,n+1,reference,SHADER_WORDS))reference[0]=0;
+#else
+    (void)reference;
+#endif
+    return count;
 }
 static unsigned tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=compactWater(),
-                            unsigned available=availableMB()){
-    __try{return materialCode(code,out,compact,available);}
+                            unsigned available=availableMB(),DWORD* reference=nullptr){
+    __try{return materialCode(code,out,compact,available,reference);}
     __except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 #endif
@@ -295,10 +317,15 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
 #ifdef OPENSCP_SDK_PRELOAD
     InterlockedIncrement(&shaderEpoch);
     DWORD material[2048];
+#ifdef OPENSCP_SKYLINE_COMPARE
+    DWORD reference[SHADER_WORDS]={};
+#else
+    constexpr DWORD* reference=nullptr;
+#endif
     unsigned count=0,headroom=0;
     if(result && sdkMaterialsEnabled()){
         headroom=availableMB();
-        count=tryMaterial(code,material,compactWater(),headroom);
+        count=tryMaterial(code,material,compactWater(),headroom,reference);
     }
     if(count && count<=2048){
         if(auto warm=resident::lookup(device,material,count,headroom)){
@@ -308,6 +335,12 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
         auto created=originalShader.get(device)(device,material,result);
         if(SUCCEEDED(created) && *result){
             bind(*result,2,releaseShader,originalShaderRelease);
+#ifdef OPENSCP_SKYLINE_COMPARE
+            if(reference[0]==0xffff0300 &&
+               (*reinterpret_cast<void***>(*result))[2]==reinterpret_cast<void*>(releaseShader)){
+                remember(*result,reference,device,warmVariant(device,reference,headroom),true);
+            }else
+#endif
             remember(*result,nullptr);
             if(created==D3D_OK)resident::keep(device,*result,material,count,headroom);
             return created;
@@ -369,7 +402,8 @@ static void checkBinding(IDirect3DDevice9* device, IDirect3DPixelShader9* correc
     if (bound) bound->Release();
 }
 
-static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
+static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader,
+                            bool compare=false) {
     const auto method = originalSet.get(device);
     auto origSet=[method](IDirect3DDevice9* d,IDirect3DPixelShader9* value){
 #ifdef OPENSCP_SDK_PRELOAD
@@ -378,7 +412,9 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
         return method(d,value);
 #endif
     };
-    if (!shader || !authoredMapActive()) return origSet(device, shader);
+    if (!shader) return origSet(device,shader);
+    const bool authored=authoredMapActive();
+    if (!authored && !compare) return origSet(device,shader);
     IDirect3DPixelShader9* cached = nullptr;
     DWORD code[SHADER_WORDS];
     bool found = false;
@@ -388,7 +424,15 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
         ReleaseSRWLockShared(&variantLock);
         return origSet(device, shader);
     }
+    bool comparison=false;
     for (auto& v : variants) if (v.key == shader) {
+        comparison=v.comparison;
+        // Stock cities also use the bloom combiners. Never apply authored
+        // terrain corrections there. Avoid a COM round trip in normal mode.
+        if(comparison ? !compare : !authored){
+            ReleaseSRWLockShared(&variantLock);
+            return origSet(device,shader);
+        }
         if (v.device == device && v.compiled) {
             cached = v.compiled;
             cached->AddRef();
@@ -401,17 +445,20 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     ReleaseSRWLockShared(&variantLock);
     if (cached) {
         const HRESULT hr = origSet(device, cached);
-        if (SUCCEEDED(hr)) checkBinding(device, cached, false);
+        if (!comparison && SUCCEEDED(hr)) checkBinding(device, cached, false);
         cached->Release();
         return hr;
     }
     if (!found) {
         memset(code, 0, sizeof(code));
-        if (!recover(shader, code)) return origSet(device, shader);
+        if (!authored || !recover(shader, code)) return origSet(device, shader);
     }
     IDirect3DPixelShader9* corrected = nullptr;
     HRESULT hr = originalShader.get(device)(device, code, &corrected);
-    if (FAILED(hr) || !corrected) return FAILED(hr) ? hr : E_FAIL;
+    if (FAILED(hr) || !corrected) {
+        if(comparison)return origSet(device,shader);
+        return FAILED(hr) ? hr : E_FAIL;
+    }
     IDirect3DPixelShader9* displaced = nullptr;
     unsigned budget=64;
 #ifdef OPENSCP_SDK_PRELOAD
@@ -431,9 +478,17 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     ReleaseSRWLockExclusive(&variantLock);
     if (displaced) displaced->Release();
     hr = origSet(device, corrected);
-    if (SUCCEEDED(hr)) checkBinding(device, corrected, !found);
+    if (!comparison && SUCCEEDED(hr)) checkBinding(device, corrected, !found);
     corrected->Release();
     return hr;
+}
+
+static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
+#if defined(OPENSCP_SKYLINE_COMPARE) && defined(OPENSCP_SDK_PRELOAD)
+    return selectShader(device,shader,showReference);
+#else
+    return selectShader(device,shader);
+#endif
 }
 
 #ifdef OPENSCP_SDK_PRELOAD

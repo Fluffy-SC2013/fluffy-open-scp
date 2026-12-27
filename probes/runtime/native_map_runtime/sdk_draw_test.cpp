@@ -212,6 +212,57 @@ static void checkResidency(IDirect3DDevice9* dev){
 }
 static bool authored;
 extern "C" bool authoredMapActive(){return authored;}
+#ifdef OPENSCP_SKYLINE_COMPARE
+static void checkLightComparison(IDirect3DDevice9* dev){
+    wchar_t path[MAX_PATH]={};
+    if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
+    FILE* file=nullptr;
+    assert(!_wfopen_s(&file,path,L"rb") && file);
+    static DWORD data[65536];
+    DWORD bytes=0,reference[contour::SHADER_WORDS],enhanced[2048],actual[2048];
+    unsigned shortPrograms=0,longPrograms=0;
+    authored=true;
+    while(fread(&bytes,4,1,file)==1){
+        assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
+        const DWORD* body=data+1;
+        while((*body&65535)==65534)body+=1+((*body>>16)&32767);
+        unsigned n=unsigned(data+bytes/4-body);
+        auto ref=contour::sdk_bloom_reference(body,n,reference,contour::SHADER_WORDS);
+        if(!ref)continue;
+        assert(n==40 || n==184);
+        auto size=contour::tryMaterial(data,enhanced);
+        assert(size>ref);
+        IDirect3DPixelShader9* ps=nullptr;
+        assert(dev->CreatePixelShader(data,&ps)==D3D_OK && ps);
+        assert(dev->BeginScene()==D3D_OK);
+        for(unsigned i=0;i<5;++i){
+            bool held=(i&1)!=0;
+            if(i==3)contour::trimCompiled(dev,0);
+            authored=i<3;
+            contour::showReference=held;
+            assert(dev->SetPixelShader(ps)==D3D_OK);
+            IDirect3DPixelShader9* bound=nullptr;
+            assert(dev->GetPixelShader(&bound)==D3D_OK && bound);
+            UINT len=sizeof(actual);
+            assert(bound->GetFunction(actual,&len)==D3D_OK);
+            assert(len==4*(held?ref:size) && !memcmp(actual,held?reference:enhanced,len));
+            bound->Release();
+        }
+        assert(dev->SetPixelShader(nullptr)==D3D_OK && dev->EndScene()==D3D_OK);
+        assert(!contour::showReference);
+        ps->Release();
+        data[bytes/4-2]^=1;
+        assert(!contour::sdk_bloom_reference(body,n,reference,contour::SHADER_WORDS));
+        if(n==40)++shortPrograms;
+        else ++longPrograms;
+    }
+    fclose(file);
+    authored=false;
+    // The 75 retail fixtures contain three uses of the short combiner.
+    assert(shortPrograms==3 && longPrograms==1);
+    puts("PASS two bloom combiners, enhanced/reference/release, lazy recreation, mismatch");
+}
+#endif
 static unsigned bindings;
 static HRESULT WINAPI countBinding(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
     ++bindings;
@@ -327,6 +378,9 @@ int main(){
     assert(SUCCEEDED(dev->BeginScene()) && !g::eligible(dev));
     assert(SUCCEEDED(dev->EndScene()));
     city=true;
+#ifdef OPENSCP_SKYLINE_COMPARE
+    checkLightComparison(dev);
+#endif
     checkTerrain(dev,pp);
     checkResidency(dev);
     assert(!g::disabled && SUCCEEDED(dev->BeginScene()) && g::eligible(dev));

@@ -36,13 +36,7 @@ pub fn material(body: &[u32], out: &mut [u32]) -> usize {
 
 /// The compact profile changes only the refinement count of the ocean pass.
 pub fn material_profile(body: &[u32], out: &mut [u32], compact: bool) -> usize {
-    let mut hash = 14695981039346656037u64;
-    for word in body {
-        for byte in word.to_le_bytes() {
-            hash = (hash ^ byte as u64).wrapping_mul(1099511628211);
-        }
-    }
-    let Some(pass) = profiles::lookup(body.len(), hash) else {
+    let Some(pass) = identify(body) else {
         return 0;
     };
     let mut p = Patch::new(body, out);
@@ -50,6 +44,54 @@ pub fn material_profile(body: &[u32], out: &mut [u32], compact: bool) -> usize {
         return 0;
     }
     p.len
+}
+
+fn identify(body: &[u32]) -> Option<Pass> {
+    let mut hash = 14695981039346656037u64;
+    for word in body {
+        for byte in word.to_le_bytes() {
+            hash = (hash ^ byte as u64).wrapping_mul(1099511628211);
+        }
+    }
+    profiles::lookup(body.len(), hash)
+}
+
+/// Original 50-EA bloom for same-frame comparisons. Never select by size alone.
+pub fn bloom_reference(body: &[u32], out: &mut [u32]) -> usize {
+    if !matches!(identify(body), Some(Pass::Bloom)) {
+        return 0;
+    }
+    let mut p = Patch::new(body, out);
+    match p.put(&[0xffff0300])
+        .and_then(|_| bloom(&mut p, body.len(), false))
+        .and_then(|_| p.at(body.len()))
+    {
+        Some(()) => p.len,
+        None => 0,
+    }
+}
+
+fn bloom(p: &mut Patch<'_>, n: usize, enhanced: bool) -> Option<()> {
+    p.def(220, [0.2126, 0.7152, 0.0722, 0.30])?;
+    p.def(221, [0.94, 0., 0., 0.])?;
+    #[cfg(feature = "skyline-lights")]
+    if enhanced {
+        lights::constants(p)?;
+    }
+    p.at(n - 9)?;
+    p.asm(
+        "dp3_sat r30.x r1 c220
+         mul r30.x r30.x c220.w
+         add r30.x c221.x -r30.x
+         mul r1.xyz r1 r30.x",
+    )?;
+    #[cfg(feature = "skyline-lights")]
+    if enhanced {
+        lights::enhance(p)?;
+    }
+    #[cfg(not(feature = "skyline-lights"))]
+    let _ = enhanced;
+    Some(())
 }
 // Schlick response from abs(N.V), before the stock code doubles that
 // dot product to build the reflected cube direction. F0 for clear glass
@@ -190,6 +232,16 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                     max r2.xyz r29 c218.w
                     mad r0.xyz r0 -r30.w r0",
                 )?;
+                // Reuse the cubemap luma in r31.x after the color adjustment.
+                // Scale only the glass portion, never its alpha.
+                #[cfg(feature = "skyline-compare")]
+                p.asm(
+                    "mov_sat r29.x r31.x
+                     mad r29.x r29.x c219.w -c219.z
+                     mul r29.x r29.x c221.y
+                     mul r29.x r29.x r27.x
+                     mad r2.xyz r2 r29.x r2",
+                )?;
             }
         }
         Glass => {
@@ -279,22 +331,7 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                 mad r0.x r0.x c220.z c220.w",
             )?;
         }
-        Bloom => {
-            // Reduce bright spill more than the soft halo around lamps.
-            p.def(220, [0.2126, 0.7152, 0.0722, 0.30])?;
-            p.def(221, [0.94, 0., 0., 0.])?;
-            #[cfg(feature = "skyline-lights")]
-            lights::constants(p)?;
-            p.at(n - 9)?;
-            p.asm(
-                "dp3_sat r30.x r1 c220
-                mul r30.x r30.x c220.w
-                add r30.x c221.x -r30.x
-                mul r1.xyz r1 r30.x",
-            )?;
-            #[cfg(feature = "skyline-lights")]
-            lights::enhance(p)?;
-        }
+        Bloom => bloom(p, n, true)?,
         Film => {
             // Linear light, before the game's gamma curve. Preserve
             // faint lights with a multiplicative toe and a soft shoulder.
