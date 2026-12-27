@@ -122,6 +122,39 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             assert(city_vk::active->index==131);
             puts("PASS 120/120 Vulkan submissions without per-frame readback");
         }
+#ifdef OPENSCP_SKYLINE_FENCE
+        authored=true;
+        // Real Vulkan submissions on the protected path, including slot reuse.
+        for(unsigned i=0;i<8;++i){frame();check(true,false);}
+        auto delayed=city_vk::active;
+        assert(!delayed->late);
+        const auto count=delayed->index;
+        // Model a missing output signal on an idle shared fence. No queue
+        // waits for this synthetic value. The same back buffer must stay usable.
+        auto withhold=[&](){
+            assert(delayed->sync->GetCompletedValue()==delayed->sequence);
+            ++delayed->sequence;
+            assert(!delayed->waitForOutput(true,1) && delayed->busy());
+        };
+        withhold();
+        frame();check(false,false);
+        assert(delayed->index==count && delayed->busy());
+        assert(SUCCEEDED(delayed->sync->Signal(delayed->sequence)));
+        frame();check(true,false);
+        assert(delayed->index==count+1 && !delayed->late);
+        withhold();
+        city=false;
+        frame();check(false,false);
+        assert(!city_vk::active && city_vk::retiring==delayed);
+        city=true;
+        frame();check(false,false);
+        assert(!city_vk::active && city_vk::retiring==delayed);
+        assert(SUCCEEDED(delayed->sync->Signal(delayed->sequence)));
+        frame();check(true,false);
+        assert(city_vk::active && !city_vk::retiring);
+        authored=false;
+        puts("PASS authored Vulkan bounded wait, withheld signal, native frame, deferred cleanup and recovery");
+#endif
         frameReady=false;
         auto resolve=city_vk::active;
         const auto submits=resolve->index;

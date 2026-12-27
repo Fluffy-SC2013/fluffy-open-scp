@@ -7,6 +7,9 @@
 #include <memory>
 #include <initializer_list>
 
+#ifdef OPENSCP_SKYLINE_FENCE
+extern "C" bool authoredMapActive();
+#endif
 namespace city_vk {
 using Microsoft::WRL::ComPtr;
 extern "C" int sdk_vk_open(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,void**);
@@ -36,6 +39,36 @@ struct Resolve {
     LUID adapter{};
     HMODULE loader=nullptr;
     void* vk=nullptr;
+
+#ifdef OPENSCP_SKYLINE_FENCE
+    // Vulkan only touches the separate heap. Never queue a dependency
+    // from the game's destination onto a future Vulkan value on large maps.
+    // A slow resolve can finish later without holding up the back buffer.
+    bool late=false;
+    bool outputReady(DWORD budgetMs){
+        const auto completed=sync->GetCompletedValue();
+        if(completed==UINT64_MAX)return false;
+        if(completed>=sequence)return true;
+        Handle wake;
+        wake.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+        if(!wake.value || FAILED(sync->SetEventOnCompletion(sequence,wake.value)))return false;
+        if(WaitForSingleObject(wake.value,budgetMs)!=WAIT_OBJECT_0)return false;
+        auto value=sync->GetCompletedValue();
+        return value!=UINT64_MAX && value>=sequence;
+    }
+    bool waitForOutput(bool bounded,DWORD budgetMs=33){
+        if(!bounded)return SUCCEEDED(queue->Wait(sync.Get(),sequence));
+        late=!outputReady(budgetMs);
+        return !late;
+    }
+    bool busy() const {
+        if(!late)return false;
+        auto value=sync->GetCompletedValue();
+        // A removed device is not a completion signal. Do not enter
+        // vkDeviceWaitIdle on an unresolved external dependency.
+        return value==UINT64_MAX || value<sequence;
+    }
+#endif
 
     ~Resolve(){
         // Reset/exit only. Do not wait for a never-submitted fence value.
@@ -145,6 +178,11 @@ struct Resolve {
 #else
     int run(IDirect3DDevice9On12* provider,IDirect3DSurface9* surface,bool split){
 #endif
+#ifdef OPENSCP_SKYLINE_FENCE
+        if(busy())return 0;
+        late=false;
+        const bool bounded=authoredMapActive();
+#endif
         auto& slot=slots[index%3];
         auto completed=sync->GetCompletedValue();
         if(completed==UINT64_MAX)return -8;
@@ -197,7 +235,15 @@ struct Resolve {
                 if(sdk_vk_submit(vk,ready,split)){
                     ++sequence;
                     status=-14;
+#ifdef OPENSCP_SKYLINE_FENCE
+                    // On timeout give back only the input copy fence (ready).
+                    // The unscheduled copy back must not reach 9On12.
+                    if(!waitForOutput(bounded)){
+                        if(late){slot.done=ready;status=0;}
+                    }else{
+#else
                     if(SUCCEEDED(queue->Wait(sync.Get(),sequence))){
+#endif
                         queue->ExecuteCommandLists(1,&toGame);
                         if(SUCCEEDED(queue->Signal(sync.Get(),sequence+1))){
                             ready=++sequence;
@@ -229,21 +275,52 @@ struct Guard{
     Guard(){AcquireSRWLockExclusive(&lock);}
     ~Guard(){ReleaseSRWLockExclusive(&lock);}
 };
-inline void reset(){
-    Guard guard;
+#ifdef OPENSCP_SKYLINE_FENCE
+// At most one private heap may be outstanding. No new instance until it
+// retires. No borrowed surface, game device or CPU worker is kept here.
+inline Resolve* retiring=nullptr;
+inline bool collect(){
+    if(!retiring)return true;
+    if(retiring->busy())return false;
+    delete retiring;
+    retiring=nullptr;
+    return true;
+}
+#endif
+inline void release(){
+#ifdef OPENSCP_SKYLINE_FENCE
+    if(active && active->busy()){
+        retiring=active;
+        active=nullptr;
+        return;
+    }
+#endif
     delete active;
     active=nullptr;
+}
+inline void reset(){
+    Guard guard;
+    release();
     unsupported=false;
 }
 
 inline void finish(IDirect3DDevice9* dev,bool city,bool split){
     Guard guard;
+#ifdef OPENSCP_SKYLINE_FENCE
+    if(!collect()){
+        if(!city)unsupported=false;
+        return;
+    }
+    if(active && active->busy()){
+        if(!city){release();unsupported=false;}
+        return;
+    }
+#endif
     if(!city){
 #ifdef OPENSCP_SKYLINE_MEMORY
         const bool departing=active!=nullptr;
 #endif
-        delete active;
-        active=nullptr;
+        release();
         unsupported=false;
 #ifdef OPENSCP_SKYLINE_MEMORY
         // Once per city -> menu edge, after the shared queue is retired.
@@ -269,8 +346,7 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
     const auto id=device->GetAdapterLuid();
     if(active && (image.Width!=active->width || image.Height!=active->height ||
         id.LowPart!=active->adapter.LowPart || id.HighPart!=active->adapter.HighPart)){
-        delete active;
-        active=nullptr;
+        release();
     }
     if(!active){
         std::unique_ptr<Resolve> next(new(std::nothrow) Resolve());
@@ -281,8 +357,7 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
         active=next.release();
     }
     if(active->run(provider.Get(),back.Get(),split)<0){
-        delete active;
-        active=nullptr;
+        release();
         unsupported=true;
     }
 }
