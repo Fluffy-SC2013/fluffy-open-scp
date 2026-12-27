@@ -7,6 +7,9 @@
 #include <memory>
 #include <initializer_list>
 #include "sdk_va_budget.h"
+#ifdef OPENSCP_SKYLINE_WORKER64
+#include "sdk_vulkan_remote.h"
+#endif
 
 extern "C" void sdkTrimLoadCaches();
 
@@ -54,8 +57,14 @@ struct Resolve {
     UINT64 outputOffset=0;
     UINT64 sequence=0;
     LUID adapter{};
+#ifdef OPENSCP_SKYLINE_WORKER64
+    Remote remote;
+    bool opened() const {return remote.process.h!=nullptr;}
+#else
     HMODULE loader=nullptr;
     void* vk=nullptr;
+    bool opened() const {return loader!=nullptr;}
+#endif
 
     // All waits on this resolve are serialized. Keep one auto-reset event
     // for allocator retirement and bounded output waits. Drop it if a late
@@ -94,6 +103,11 @@ struct Resolve {
         auto value=sync->GetCompletedValue();
         // A removed device is not a completion signal. Do not enter
         // vkDeviceWaitIdle on an unresolved external dependency.
+#ifdef OPENSCP_SKYLINE_WORKER64
+        // A dead owner can never signal the result. Only the already
+        // submitted input copy must retire. Never recycle this context.
+        if(!remote.alive())return value!=UINT64_MAX && value<sequence-1;
+#endif
         return value==UINT64_MAX || value<sequence;
     }
 #endif
@@ -109,20 +123,25 @@ struct Resolve {
             const UINT64 drainTarget=sequence+1;
             if(SUCCEEDED(queue->Signal(sync.Get(),drainTarget)))sequence=drainTarget;
         }
+#ifdef OPENSCP_SKYLINE_WORKER64
+        remote.stop();
+        if(sync && sequence)waitUntil(skipDrain?sequence-1:sequence,2000);
+#else
         if(sync && sequence)waitUntil(sequence,2000);
         if(vk)sdk_vk_close(vk);
         if(loader)FreeLibrary(loader);
+#endif
     }
 
 #ifdef OPENSCP_SKYLINE_HDR10
     bool hdr=false;
     int initHdr10(ID3D12Device* device,UINT w,UINT h,float white,float peak){
-        if(loader || !(white>=1.f && white<peak && peak<=10000.f))return -1;
+        if(opened() || !(white>=1.f && white<peak && peak<=10000.f))return -1;
         hdr=true;
         return initStorage(device,w,h,white,peak);
     }
     int init(ID3D12Device* device,UINT w,UINT h){
-        if(loader || hdr)return -1;
+        if(opened() || hdr)return -1;
         return initStorage(device,w,h,0.f,0.f);
     }
     int initStorage(ID3D12Device* device,UINT w,UINT h,float white,float peak){
@@ -147,9 +166,11 @@ struct Resolve {
                !sdk_va::admitVulkanResolve(headroom,w,h,sharedBytes,false))return -17;
         }
         adapter=device->GetAdapterLuid();
+#ifndef OPENSCP_SKYLINE_WORKER64
         loader=LoadLibraryExW(L"vulkan-1.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
         auto proc=loader?GetProcAddress(loader,"vkGetInstanceProcAddr"):nullptr;
         if(!proc)return -2;
+#endif
         D3D12_COMMAND_QUEUE_DESC qdesc{};
         if(FAILED(device->CreateCommandQueue(&qdesc,IID_PPV_ARGS(&queue))) ||
            FAILED(device->CreateFence(0,D3D12_FENCE_FLAG_SHARED,IID_PPV_ARGS(&sync))))return -3;
@@ -179,10 +200,25 @@ struct Resolve {
         if(FAILED(device->CreateSharedHandle(heap.Get(),nullptr,GENERIC_ALL,nullptr,&mem.value)) ||
             FAILED(device->CreateSharedHandle(sync.Get(),nullptr,GENERIC_ALL,nullptr,&fence.value)))return -7;
         UINT64 id=(UINT64(UINT(adapter.HighPart))<<32)|adapter.LowPart;
+#ifdef OPENSCP_SKYLINE_WORKER64
+#ifndef OPENSCP_SKYLINE_HDR10
+        constexpr float white=0.f,peak=0.f;
+#endif
+        return remote.launch(id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak)?0:-18;
+#else
 #ifdef OPENSCP_SKYLINE_HDR10
         if(hdr)return sdk_vk_open_hdr10(proc,id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak,&vk);
 #endif
         return sdk_vk_open(proc,id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,&vk);
+#endif
+    }
+
+    bool submit(UINT64 ready,bool split){
+#ifdef OPENSCP_SKYLINE_WORKER64
+        return remote.submit(ready,split);
+#else
+        return sdk_vk_submit(vk,ready,split);
+#endif
     }
 
     HRESULT record(ID3D12Resource* color,DXGI_FORMAT fmt,Slot& slot,bool output,bool split){
@@ -196,13 +232,8 @@ struct Resolve {
         plane.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
         plane.PlacedFootprint.Offset=output?outputOffset:0;
         plane.PlacedFootprint.Footprint={fmt,width,height,1,output?outputStride:stride};
-        // The translation layer lends/accepts COMMON. Buffers promote and
-        // decay automatically at each ExecuteCommandLists boundary.
-        D3D12_RESOURCE_BARRIER transition{};
-        transition.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        auto state=output?D3D12_RESOURCE_STATE_COPY_DEST:D3D12_RESOURCE_STATE_COPY_SOURCE;
-        transition.Transition={color,0,D3D12_RESOURCE_STATE_COMMON,state};
-        list->ResourceBarrier(1,&transition);
+        // The borrowed texture starts in COMMON. Both copy uses promote
+        // implicitly. The read-only use and buffer decay after execution.
         // Split is in-place SDR. Keep the original left half on the game
         // surface. The divider column supplies alpha and the first processed
         // pixel's left neighbour. Never shift the aligned footprint address.
@@ -211,9 +242,13 @@ struct Resolve {
         const auto region=split?&box:nullptr;
         if(output)list->CopyTextureRegion(&texture,left,0,0,&plane,region);
         else list->CopyTextureRegion(&plane,left,0,0,&texture,region);
-        transition.Transition.StateBefore=state;
-        transition.Transition.StateAfter=D3D12_RESOURCE_STATE_COMMON;
-        list->ResourceBarrier(1,&transition);
+        // The write on the direct queue still needs an explicit return.
+        if(output){
+            D3D12_RESOURCE_BARRIER transition{};
+            transition.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            transition.Transition={color,0,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_COMMON};
+            list->ResourceBarrier(1,&transition);
+        }
         return list->Close();
     }
 
@@ -229,7 +264,15 @@ struct Resolve {
 #ifdef OPENSCP_SKYLINE_FENCE
         if(busy())return 0;
         late=false;
+#ifdef OPENSCP_SKYLINE_WORKER64
+        // Startup is asynchronous. Never lend a surface while the child
+        // initializes, or enqueue a GPU wait that depends on its survival.
+        const int state=remote.state();
+        if(state<=0)return state;
+        constexpr bool bounded=true;
+#else
         const bool bounded=authoredMapActive();
+#endif
 #endif
         auto& slot=slots[index%3];
         // An unrestricted Present can outrun all three allocators. Reuse
@@ -274,7 +317,7 @@ struct Resolve {
             if(SUCCEEDED(queue->Signal(sync.Get(),sequence+1))){
                 ready=++sequence;
                 status=-13;
-                if(sdk_vk_submit(vk,ready,split)){
+                if(submit(ready,split)){
                     ++sequence;
                     status=-14;
 #ifdef OPENSCP_SKYLINE_FENCE

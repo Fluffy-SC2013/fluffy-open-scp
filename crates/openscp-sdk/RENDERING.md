@@ -1,5 +1,22 @@
 # 城市摄影与 Vulkan 渲染计划
 
+## 进程外 Vulkan 合成（SDK 可选构建）
+
+`Skyline64.exe` 负责创建 Vulkan 设备和执行现有计算着色器，不创建窗口。32 位宿主继续负责 9On12、场景、UI 和最终呈现。两端按显卡 LUID 匹配，共用一块显存与一条时间线。64 字节控制区只存尺寸、格式参数、同步值和状态。常规运行不把像素读回系统内存。
+
+完整合成依然需要两次 GPU 复制。本机独立测试中，系统后台缓冲的堆标志为 `0x84`，导出共享句柄返回 `0x80070057`。沿用独立共享堆，输入与输出分开提交，利用[微软的资源状态提升与衰减规则](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12)将四次显式状态转换减为回写后的一次。保留完整的 GPU 所有权交接。
+
+### 构建和失败处理
+
+1. 在项目任务临时目录设置 `TMP`、`TEMP` 和 `CARGO_TARGET_DIR`。按原配置构建 i686 桥，同时用 `cargo build --manifest-path tools/sdk-map-bridge/Cargo.toml --locked --release --lib --target x86_64-pc-windows-msvc --features skyline-hdr10` 构建 x64 桥。x64 桥同时包含 SDR 和 FP16 编码入口。
+2. 在原有 66-EA 的 `build-sdk.ps1` 参数上增加 `-VulkanBridge64 <x64 静态库路径>`。保留 `-Bridge` 指向 i686 桥，保留交通程序配对和 `OPENSCP_SKYLINE_VULKAN`、`OPENSCP_SKYLINE_FENCE`、`OPENSCP_SKYLINE_ISOLATE`。脚本将 x64 程序的 SHA-256 编入宿主，独立设备测试也使用相同的配对。省略新参数继续使用原来的进程内构建。
+3. 运行时只从宿主可执行文件同目录查找配对程序。只向子进程传递控制区、唤醒事件、只可等待的父进程句柄、共享堆和围栏。默认启动和 8 公里定制地图仍旁路 Vulkan。只有显式选择原版地图 Vulkan 的设备会使用此通道。
+4. 子进程建立设备期间显示原始帧，超过 5 秒仍未就绪则停止尝试。每帧至多一个请求，输出等待预算 33 毫秒。超时只归还输入复制的围栏，结果迟到时不能覆盖下一帧。配对失败或工作进程退出后维持原画面，到重置或重新进城才可重试。
+
+### 独立测试口径
+
+`-DrawTest` 分别使用默认环境和 `OPENSCP_EA64_VULKAN_2K=1`。以 `OPENSCP_TEST_RESOLVE_COST=1` 记录各尺寸启用前后宿主可用虚拟地址与最大连续空间。只在独立的非隔离围栏测试构建中使用 `OPENSCP_TEST_RESOLVE_BOUNDED=1` 对比两种所有者的有期限等待。将配对测试程序放在缺少或错配工作程序的独立目录，用 `OPENSCP_TEST_WORKER_DENIED=1` 验证拒绝加载。这些测试开关只在测试程序中读取。独立测试结果不能推算游戏帧率，也不能确认 8 公里存档的稳定性。
+
 ## 66-EA 后的渲染优化（SDK 开发中）
 
 - 8 公里地图保留系统设备和载入保护。像素着色器按原始对象查索引，再逐项核对设备、模式和绑定状态。哈希冲突和表尾回绕仍按原槽位顺序选取，索引不持有 COM 引用。

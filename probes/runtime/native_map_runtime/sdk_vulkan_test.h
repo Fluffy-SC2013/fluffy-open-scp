@@ -4,6 +4,14 @@
 // Standalone hardware regression only. The retail renderer never reads
 // back pixels. The test drives the same EndScene and device-reset path.
 extern "C" __declspec(dllexport) DWORD NvOptimusEnablement=1;
+#ifdef OPENSCP_SKYLINE_WORKER64
+static void waitWorker(city_vk::Resolve& resolve){
+    auto& worker=resolve.remote;
+    while(!worker.state())Sleep(2);
+    assert(worker.state()==1);
+    assert(GetProcessId(worker.process.h)!=GetCurrentProcessId());
+}
+#endif
 #ifdef OPENSCP_SKYLINE_HDR10
 static void checkHdr10(IDirect3DDevice9* dev,UINT w,UINT h){
     using Microsoft::WRL::ComPtr;
@@ -15,6 +23,9 @@ static void checkHdr10(IDirect3DDevice9* dev,UINT w,UINT h){
     assert(hdr.initHdr10(device.Get(),w,h,203,203)<0);
     assert(hdr.initHdr10(device.Get(),w,h,203,10001)<0);
     assert(!hdr.heap && hdr.initHdr10(device.Get(),w,h,203,1000)==0);
+#ifdef OPENSCP_SKYLINE_WORKER64
+    waitWorker(hdr);
+#endif
     assert(hdr.stride==2*hdr.outputStride && !(hdr.outputOffset%512));
     assert(hdr.buffer->GetDesc().Width==UINT64(hdr.outputStride)*h*3);
     ComPtr<IDirect3DSurface9> src,dst,upload,read;
@@ -154,6 +165,17 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             city_vk::vaHeadroomOverride=-1;
             city_vk::reset();
             assert(!city_vk::unsupported);
+#ifdef OPENSCP_SKYLINE_WORKER64
+            if(GetEnvironmentVariableW(L"OPENSCP_TEST_WORKER_DENIED",nullptr,0)){
+                for(unsigned i=0;i<2;++i){
+                    assert(SUCCEEDED(dev->BeginScene()) && SUCCEEDED(dev->EndScene()));
+                    assert(!city_vk::active && city_vk::unsupported);
+                }
+                city_vk::reset();
+                puts("PASS missing or mismatched worker leaves system frame available");
+                return;
+            }
+#endif
         }
         ComPtr<IDirect3DSurface9> back,copy,off;
         assert(SUCCEEDED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)));
@@ -177,6 +199,28 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             assert(rgb(10)==(split?dark:rgb(w-2)));
             assert(rgb(w/2)==(split?0xffbc42:rgb(w-2)));
             assert(SUCCEEDED(copy->UnlockRect()));
+        };
+        auto start=[&](){
+            sdk_va::Headroom before{},after{};
+            const bool measure=GetEnvironmentVariableW(L"OPENSCP_TEST_RESOLVE_COST",nullptr,0)!=0;
+            if(measure)assert(sdk_va::queryHeadroom(&before));
+            frame();
+#ifdef OPENSCP_SKYLINE_WORKER64
+            assert(city_vk::active);
+            if(!city_vk::active->index){
+                check(false,false);
+                waitWorker(*city_vk::active);
+                frame();
+            }
+#endif
+            check(true,false);
+            if(measure){
+                assert(sdk_va::queryHeadroom(&after));
+                printf("BENCH host %ux%u VA free %u -> %u MiB, contiguous %u -> %u MiB, loader %u\n",
+                    w,pp.BackBufferHeight,before.availVirtualMiB,after.availVirtualMiB,
+                    unsigned(before.largestFree>>20),unsigned(after.largestFree>>20),
+                    unsigned(GetModuleHandleW(L"vulkan-1.dll")!=nullptr));
+            }
         };
         city=false;
         frame(); check(false,false);
@@ -208,7 +252,7 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         frame();
         assert(!city_vk::active);
         assert(SUCCEEDED(dev->SetRenderTarget(0,back.Get())));
-        frame(); check(true,false);
+        start();
         assert(city_vk::active && city_vk::active->index==1);
         assert(SUCCEEDED(dev->ColorFill(back.Get(),nullptr,0xff000000|dark)));
         city_vk::finish(dev,true,true);
@@ -243,7 +287,7 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         frame();check(false,false);
         assert(!city_vk::active && !city_vk::unsupported);
         authored=false;
-        frame();check(true,false);
+        start();
         assert(city_vk::active && city_vk::active->index==1);
         puts("PASS opted-in stock Vulkan, authored bypass, menu cleanup and stock recovery");
 #elif defined(OPENSCP_SKYLINE_FENCE)
@@ -275,7 +319,7 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         frame();check(false,false);
         assert(!city_vk::active && city_vk::retiring==delayed);
         assert(SUCCEEDED(delayed->sync->Signal(delayed->sequence)));
-        frame();check(true,false);
+        start();
         assert(city_vk::active && !city_vk::retiring);
         authored=false;
         puts("PASS authored Vulkan bounded wait, withheld signal, native frame, deferred cleanup and recovery");
@@ -291,6 +335,11 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             assert(SUCCEEDED(dev->GetDirect3D(&api)) && SUCCEEDED(dev->GetCreationParameters(&info)));
             assert(SUCCEEDED(api->GetAdapterIdentifier(info.AdapterOrdinal,0,&adapter)));
             printf("BENCH adapter %04x:%04x %s\n",adapter.VendorId,adapter.DeviceId,adapter.Description);
+#if defined(OPENSCP_SKYLINE_FENCE) && !defined(OPENSCP_SKYLINE_ISOLATE)
+            // Compare both Vulkan owners with the same host-side fence policy.
+            authored=GetEnvironmentVariableW(L"OPENSCP_TEST_RESOLVE_BOUNDED",nullptr,0)!=0;
+            if(authored)puts("BENCH bounded host waits");
+#endif
             // Compare the same 9On12 device with and without just the final
             // Vulkan pass. One synchronizing readback at each batch end,
             // matching both sides. Neither batch times game rendering or FPS.
@@ -324,6 +373,7 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
                    w,pp.BackBufferHeight,elapsed[0][rounds/2],delta[0][rounds/2],
                    delta[1][rounds/2],rounds,batch);
             frameReady=true;
+            authored=false;
         }
         frameReady=false;
         auto resolve=city_vk::active;
@@ -351,7 +401,24 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
 #endif
         frameReady=true;
         city=true;
-        frame(); check(true,false);
+        start();
+#ifdef OPENSCP_SKYLINE_WORKER64
+        auto& remote=city_vk::active->remote;
+        // Lose the owner with a pending result. We must not wait for an
+        // unreachable fence value, reuse the slot, or respawn each frame.
+        assert(city_vk::active->sync->GetCompletedValue()==city_vk::active->sequence);
+        ++city_vk::active->sequence;
+        assert(!city_vk::active->waitForOutput(true,1) && city_vk::active->busy());
+        remote.stop();
+        assert(WaitForSingleObject(remote.process.h,5000)==WAIT_OBJECT_0);
+        DWORD childExit=1;
+        assert(GetExitCodeProcess(remote.process.h,&childExit) && !childExit);
+        assert(!city_vk::active->busy());
+        frame(); check(false,false);
+        assert(!city_vk::active && city_vk::unsupported);
+        frame(); check(false,false);
+        puts("PASS x64 Vulkan worker shutdown, original frame and no respawn");
+#endif
         printf("PASS Vulkan city %ux%u, menu, loading bypass, offscreen, split, three slots, re-entry and reset\n",w,pp.BackBufferHeight);
     }
     assert(SUCCEEDED(dev->Reset(&pp)) && !city_vk::active);

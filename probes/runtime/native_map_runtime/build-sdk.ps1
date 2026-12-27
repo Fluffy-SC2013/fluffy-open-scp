@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory,[string]$FixtureRoot,[switch]$DrawTest,
-      [string]$EaImage,[string[]]$SavePair,[string]$TrafficWorker)
+      [string]$EaImage,[string[]]$SavePair,[string]$TrafficWorker,[string]$VulkanBridge64)
 $ErrorActionPreference='Stop'
 if($EaImage){
     if(!$FixtureRoot -or $SavePair.Count -ne 2 -or !$env:OPENSCP_MATERIAL_FIXTURE){
@@ -23,6 +23,37 @@ $vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.
 if(!$vs){throw 'x86 MSVC tools unavailable'}
 $vcvars=Join-Path $vs 'VC/Auxiliary/Build/vcvars32.bat'
 $pairHeader=''
+$graphicsHeader=''
+if($VulkanBridge64){
+    # The x86 CL flags may include a Traffic64 pairing header. The compute
+    # worker has no simulation duties and links only the x64 Vulkan entry points.
+    $lib64=(Resolve-Path -LiteralPath $VulkanBridge64).Path
+    $vc64=Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+    $compile64=@"
+@echo off
+set "CL="
+set "_CL_="
+call "$vc64" >nul
+if errorlevel 1 exit /b 1
+cl /nologo /O2 /MT /W4 /WX /EHsc /std:c++17 "$PSScriptRoot/sdk_vulkan_worker.cpp" "$lib64" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib user32.lib /Fe:Skyline64.exe /link /DYNAMICBASE /NXCOMPAT /OPT:REF
+"@
+    [IO.File]::WriteAllText("$output/skyline64.cmd",$compile64)
+    Push-Location $output
+    try{
+        & $env:ComSpec /d /c skyline64.cmd
+        if($LASTEXITCODE){throw 'Skyline64 build failed'}
+        $workerHash=(Get-FileHash -LiteralPath 'Skyline64.exe').Hash.ToLowerInvariant()
+        $pair=@"
+#if !defined(OPENSCP_SKYLINE_VULKAN) || !defined(OPENSCP_SKYLINE_FENCE) || !defined(OPENSCP_SKYLINE_ISOLATE)
+#error Skyline64 builds require Vulkan, fence protection and map isolation
+#endif
+#define OPENSCP_SKYLINE_WORKER64 "$workerHash"
+"@
+        [IO.File]::WriteAllText("$output/skyline-pair.h",$pair)
+        $graphicsHeader='/FI"'+$output.FullName+'\skyline-pair.h"'
+        Get-FileHash -Algorithm SHA256 Skyline64.exe
+    }finally{Pop-Location}
+}
 if($TrafficWorker){
     $TrafficWorker=(Resolve-Path -LiteralPath $TrafficWorker).Path
     $digest=(Get-FileHash -LiteralPath $TrafficWorker).Hash.ToLowerInvariant()
@@ -33,13 +64,13 @@ $batch=@"
 @echo off
 call "$vcvars" >nul
 if not "%errorlevel%"=="0" exit /b 1
-cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD /DOPENSCP_SDK_PRELOAD $pairHeader /I"$include" "$PSScriptRoot/runtime.cpp" "$PSScriptRoot/proxy.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /link /DEF:"$PSScriptRoot/proxy.def" /OUT:d3d9.dll /DYNAMICBASE /NXCOMPAT /MAP:sdk.map
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD /DOPENSCP_SDK_PRELOAD $pairHeader $graphicsHeader /I"$include" "$PSScriptRoot/runtime.cpp" "$PSScriptRoot/proxy.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /link /DEF:"$PSScriptRoot/proxy.def" /OUT:d3d9.dll /DYNAMICBASE /NXCOMPAT /MAP:sdk.map
 if not "%errorlevel%"=="0" exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT "$PSScriptRoot/proxy_smoke.cpp" /Fe:proxy-smoke.exe
 if not "%errorlevel%"=="0" exit /b 1
 proxy-smoke.exe "$output\d3d9.dll"
 if not "%errorlevel%"=="0" exit /b 1
-cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD $pairHeader /I"$include" "$PSScriptRoot/sdk_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /Fe:sdk-test.exe /link /BASE:0x20000000
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD $pairHeader $graphicsHeader /I"$include" "$PSScriptRoot/sdk_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib /Fe:sdk-test.exe /link /BASE:0x20000000
 if not "%errorlevel%"=="0" exit /b 1
 sdk-test.exe
 if not "%errorlevel%"=="0" exit /b 1
@@ -99,11 +130,15 @@ try {
         # Keep the standalone device test away from the proxy DLL.
         $draw=New-Item -ItemType Directory -Force (Join-Path $output 'draw-test')
         if(Test-Path "$draw/d3d9.dll"){throw 'Unexpected local D3D9 provider'}
+        if($VulkanBridge64){
+            [IO.File]::Copy("$output/Skyline64.exe","$draw/Skyline64.exe",$true)
+            if((Get-FileHash -LiteralPath "$draw/Skyline64.exe").Hash -ne $workerHash){throw 'Skyline64 test copy mismatch'}
+        }
         $testBatch=@"
 @echo off
 call "$vcvars" >nul
 if not "%errorlevel%"=="0" exit /b 1
-cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD "$PSScriptRoot/sdk_draw_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib user32.lib d3d9.lib /Fe:draw-test.exe
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /DOPENSCP_SDK_PRELOAD $graphicsHeader "$PSScriptRoot/sdk_draw_test.cpp" "$bridgePath" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib user32.lib d3d9.lib /Fe:draw-test.exe
 if not "%errorlevel%"=="0" exit /b 1
 draw-test.exe
 "@
