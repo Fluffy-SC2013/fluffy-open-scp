@@ -32,7 +32,12 @@ static Byte* refinement(Byte* svt,unsigned lod,unsigned x,unsigned y){
 }
 static void __fastcall request(Byte* svt,void*,unsigned lod,unsigned x,unsigned y,unsigned frame){
     auto pass=[&](){pending(svt,lod,x,y,frame);};
-    const LONG id=ReadAcquire(&load42::refinementGeneration);
+    LONG id=ReadAcquire(&load42::refinementGeneration);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    // Reuse the load-time cap after UI return only while address space is
+    // tight. Negative id separates this window from positive load serials.
+    if(!id && load42::canResolve() && authoredMapActive() && sdk_va::streaming.tight())id=-1;
+#endif
     if(!id || !inSdkCity() || !authoredMapActive())return pass();
     if(window.load!=id || window.frame!=frame)window={id,frame,0};
     auto entry=refinement(svt,lod,x,y);

@@ -93,6 +93,31 @@ inline bool admitVulkanResolve(const Headroom& h, UINT width, UINT height,
     return true;
 }
 
+#ifdef OPENSCP_SKYLINE_MEMORY
+// UI completion does not mean that the first city frame has become resident.
+// Only defer speculative work. The original texture ring and uncovered pages
+// must always make progress. No VirtualQuery walk inside the texture mutex.
+struct StreamingBudget {
+    bool limited=false;
+    ULONGLONG next=0;
+    bool refresh(ULONGLONG now, unsigned availableMiB) noexcept {
+        // One extra 128 MiB allocation above the normal 512 MiB reserve
+        // before re-opening the extra slots, to avoid oscillating at the edge.
+        limited=availableMiB<(limited?640u:512u);
+        next=now+100;
+        return limited;
+    }
+    bool tight() noexcept {
+        const auto now=GetTickCount64();
+        if(now<next)return limited;
+        MEMORYSTATUSEX st={};
+        st.dwLength=sizeof(st);
+        return refresh(now,GlobalMemoryStatusEx(&st)?unsigned(st.ullAvailVirtual>>20):0u);
+    }
+};
+inline thread_local StreamingBudget streaming;
+#endif
+
 inline bool canDecodeLargeSnapshot(unsigned availVirtualMiB, unsigned availPhysMiB,
                                    SIZE_T largestFreeBytes) noexcept {
     if (availVirtualMiB < 512u || availPhysMiB < 1024u) return false;

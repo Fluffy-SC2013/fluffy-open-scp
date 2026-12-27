@@ -78,6 +78,27 @@ static void checkTiles(){
     for(unsigned j=0;j<16;++j)sim16::put(cells+16*j+12,0u);
     sim16::put(cells+16*2+8,root);
     issued=0;visit(110);assert(issued==2);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    auto& room=sdk_va::streaming;
+    const auto savedRoom=room;
+    assert(load42::phase(0,false,true));
+    const auto later=GetTickCount64()+10000;
+    assert(room.refresh(later,74));
+    visit(111);visit(111);assert(issued==4);
+    // Even under pressure a missing ancestor must never leave a hole.
+    sim16::put(cells+16*4+8,0u);
+    request(svt,nullptr,0,0,1,111);
+    assert(issued==5);
+    sim16::put(cells+16*4+8,root);
+    visit(112);assert(issued==7);
+    assert(!room.refresh(later,640));
+    visit(113);assert(issued==16);
+    for(unsigned j=0;j<16;++j)sim16::put(cells+16*j+12,0u);
+    assert(room.refresh(later,74));
+    issued=0;visit(114);assert(issued==2);
+    room=savedRoom;
+    puts("PASS 8K post-UI terrain pressure: 2 covered pages per frame, missing coverage immediate, full recovery");
+#endif
     load42::retire();assert(!load42::refinementGeneration);
     visit(110);assert(issued==16);
     load42::enabled=false;
