@@ -44,8 +44,11 @@ cl /nologo /O2 /MT /W4 /WX /EHsc /std:c++17 "$PSScriptRoot/sdk_vulkan_worker.cpp
         if($LASTEXITCODE){throw 'Skyline64 build failed'}
         $workerHash=(Get-FileHash -LiteralPath 'Skyline64.exe').Hash.ToLowerInvariant()
         $pair=@"
-#if !defined(OPENSCP_SKYLINE_VULKAN) || !defined(OPENSCP_SKYLINE_FENCE) || !defined(OPENSCP_SKYLINE_ISOLATE)
-#error Skyline64 builds require Vulkan, fence protection and map isolation
+#if !defined(OPENSCP_SKYLINE_VULKAN) || !defined(OPENSCP_SKYLINE_FENCE)
+#error Skyline64 builds require Vulkan and fence protection
+#endif
+#if defined(OPENSCP_SKYLINE_ISOLATE) == defined(OPENSCP_SKYLINE_UNIFIED)
+#error Select exactly one Skyline64 policy: stock opt-in or unified city admission
 #endif
 #define OPENSCP_SKYLINE_WORKER64 "$workerHash"
 "@

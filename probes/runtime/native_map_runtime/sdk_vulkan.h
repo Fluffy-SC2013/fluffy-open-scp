@@ -12,6 +12,12 @@
 #endif
 
 extern "C" void sdkTrimLoadCaches();
+#ifdef OPENSCP_SKYLINE_UNIFIED
+#if !defined(OPENSCP_SKYLINE_WORKER64) || !defined(OPENSCP_SKYLINE_FENCE) || defined(OPENSCP_SKYLINE_ISOLATE)
+#error Unified cities require the bounded x64 worker without stock-only gating
+#endif
+extern "C" LONG sdkCityRenderEpoch();
+#endif
 
 #if defined(OPENSCP_SKYLINE_FENCE) || defined(OPENSCP_SKYLINE_ISOLATE)
 extern "C" bool authoredMapActive();
@@ -442,6 +448,18 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
 #endif
         return;
     }
+#ifdef OPENSCP_SKYLINE_UNIFIED
+    // Direct city changes need not pass through a menu frame. Recheck
+    // admission after the new city UI is ready, even at identical extents.
+    // The busy/retiring checks above prevent overlapping private heaps.
+    static LONG admittedEpoch=0;
+    const LONG epoch=sdkCityRenderEpoch();
+    if(admittedEpoch!=epoch){
+        release();
+        unsupported=false;
+        admittedEpoch=epoch;
+    }
+#endif
     if(unsupported)return;
     ComPtr<IDirect3DSurface9> target,back;
     if(FAILED(dev->GetRenderTarget(0,&target)) ||
@@ -454,7 +472,14 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
     ComPtr<IDirect3DDevice9On12> provider;
     ComPtr<ID3D12Device> device;
     if(FAILED(dev->QueryInterface(IID_PPV_ARGS(&provider))) ||
-       FAILED(provider->GetD3D12Device(IID_PPV_ARGS(&device))))return;
+       FAILED(provider->GetD3D12Device(IID_PPV_ARGS(&device)))){
+#ifdef OPENSCP_SKYLINE_UNIFIED
+        // The system device fallback has no 9On12 provider. Do not retry
+        // QueryInterface on every frame of the same city.
+        unsupported=true;
+#endif
+        return;
+    }
     const auto id=device->GetAdapterLuid();
     if(active && (image.Width!=active->width || image.Height!=active->height ||
         id.LowPart!=active->adapter.LowPart || id.HighPart!=active->adapter.HighPart)){

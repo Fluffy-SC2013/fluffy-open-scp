@@ -411,6 +411,9 @@ extern "C" bool sdkMaterialsEnabled(){return sdkReady;}
 extern "C" bool sdkCityActive(){return sdkReady && inSdkCity();}
 #ifdef OPENSCP_SKYLINE_VULKAN
 extern "C" bool sdkCityFrameReady(){return load42::canResolve();}
+#ifdef OPENSCP_SKYLINE_UNIFIED
+extern "C" LONG sdkCityRenderEpoch(){return ReadAcquire(&meshEpoch);}
+#endif
 #endif
 #define OPENSCP_INSTALL_LABEL "installed map + SDK city runtime"
 #else

@@ -300,6 +300,32 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         puts("PASS opted-in stock Vulkan, authored bypass, menu cleanup and stock recovery");
 #elif defined(OPENSCP_SKYLINE_FENCE)
         authored=true;
+#ifdef OPENSCP_SKYLINE_UNIFIED
+        // Switch directly on the same device and resolution. No load frame
+        // can borrow the previous city's surface or admit a new worker.
+        const auto beforeSwitch=trimCalls;
+        const auto submitsBeforeSwitch=city_vk::active->index;
+        ++testRenderEpoch;
+        frameReady=false;
+        for(unsigned i=0;i<8;++i)frame();
+        check(false,false);
+        assert(city_vk::active->index==submitsBeforeSwitch && trimCalls==beforeSwitch);
+        frameReady=true;
+        city_vk::vaHeadroomOverride=0;
+        frame();check(false,false);
+        assert(!city_vk::active && city_vk::unsupported && trimCalls>beforeSwitch);
+        const auto refused=trimCalls;
+        city_vk::vaHeadroomOverride=-1;
+        frame();check(false,false);
+        assert(!city_vk::active && trimCalls==refused);
+        for(bool custom:{false,true}){
+            authored=custom;
+            ++testRenderEpoch;
+            start();
+            assert(city_vk::active->index==1 && !city_vk::unsupported);
+        }
+        puts("PASS one device stock -> low-VA authored fallback -> stock -> authored Vulkan");
+#endif
         // Real Vulkan submissions on the protected path, including slot reuse.
         for(unsigned i=0;i<8;++i){frame();check(true,false);}
         auto delayed=city_vk::active;

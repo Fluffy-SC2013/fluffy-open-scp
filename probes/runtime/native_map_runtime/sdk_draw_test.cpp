@@ -557,6 +557,10 @@ static HRESULT send(DWORD x){
     return D3D_OK;
 }
 #ifdef OPENSCP_SKYLINE_VULKAN
+#ifdef OPENSCP_SKYLINE_UNIFIED
+static LONG testRenderEpoch=1;
+extern "C" LONG sdkCityRenderEpoch(){return testRenderEpoch;}
+#endif
 static bool frameReady;
 static unsigned trimCalls;
 extern "C" bool sdkCityFrameReady(){return frameReady;}
