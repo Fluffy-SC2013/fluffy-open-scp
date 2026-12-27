@@ -483,6 +483,9 @@ static void saveSwitch(const wchar_t* a,const wchar_t* b,bool mixed){
 // Inspect the detached plan as data. A matching total alone cannot tell
 // whether the intended dispatch targets were selected.
 static void verifyP0Entries(Byte* base,bool enabled){
+#ifdef OPENSCP_TRAFFIC64
+    assert(routes18::owner46::setLayout(base));
+#endif
     auto entry=[&](unsigned rva,unsigned source,auto handler,bool selected=true){
         // Check the incoming EA call or vtable slot before the adapter jump.
         // The detached fixture uses the preferred image base for table slots.

@@ -82,9 +82,6 @@ static void __fastcall regular(Byte* traffic,void*){
     // it, even if unrelated bytes happen to form a plausible directory.
     if(!vehicleDirectory(traffic))return regularStock(traffic);
     routes18::PoolScope scope;
-#ifdef OPENSCP_TRAFFIC64
-    routes18::owner46::nextPass();
-#endif
     auto cursor=reinterpret_cast<unsigned*>(traffic+0x130);
     const unsigned initial=*cursor;
     unsigned remaining=2;
@@ -106,9 +103,6 @@ static void __fastcall all(Byte* traffic,void*){
     Directory pools;
     if(!pools.load(traffic))return allStock(traffic);
     routes18::PoolScope scope;
-#ifdef OPENSCP_TRAFFIC64
-    routes18::owner46::nextPass();
-#endif
     const unsigned count=pools.count;
     for(unsigned i=0;i<count;++i){
         if(i && (!pools.load(traffic) || i>=pools.count))return;

@@ -186,13 +186,23 @@ static void __fastcall frontier(Byte* r,void*,int budget){
         if(!prefix && owner46::turn(r,heap,budget,debit)){debit.whole=true;return;}
     }
 #endif
-    for(;budget>0;--budget){
+    while(budget>0){
         if(!valid(heap))return fallback();
         if(heap->begin==heap->end)return;
 #ifdef OPENSCP_TRAFFIC64
         // A shallow queue can fan out. Transfer its current exact heap once,
         // after the local prefix. On failure continue with the same suffix.
         if(prefix && stripe==prefix && owner46::turn(r,heap,budget,debit))return;
+        // Stop exactly at the handoff boundary. A rejected handoff leaves
+        // this owner the remaining budget, never a second full turn.
+        if(!stripe || stripe==prefix || !(stripe&7)){
+            unsigned limit=prefix>stripe?prefix-stripe:unsigned(budget);
+            unsigned consumed=owner46::lowerRun(r,heap,limit);
+            if(consumed){
+                stripe+=consumed;debit.local+=consumed;budget-=int(consumed);
+                continue;
+            }
+        }
 #endif
 #if defined(OPENSCP_TRAFFIC64) && defined(OPENSCP_INDEPENDENT_OWNER)
         if(stripe==8)pending.allow=false;
@@ -213,6 +223,7 @@ static void __fastcall frontier(Byte* r,void*,int budget){
         auto live=range(graph,0x6c),roads=range(graph,0x7c);
         if(!live.validFor(4) || !roads.has(id,28))return fallback();
         eraseAt(heap,v,0);
+        --budget;
 #ifdef OPENSCP_TRAFFIC64
         ++debit.local;
 #endif

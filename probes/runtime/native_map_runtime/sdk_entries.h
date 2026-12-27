@@ -248,6 +248,9 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         expect(image+0x49efdb,{0xd9,0x44,0x11,8});
         method(0x49f0ec,0x238300,routes18::manager);
         method(0x49f0f3,0x2c79b0,routes18::returnAllowed);
+#ifdef OPENSCP_TRAFFIC64
+        routes18::owner46::retailSet=routes18::owner46::setLayout(image);
+#endif
         if(target(image+0x49f332)!=image+0x49f020 || target(image+0x49f69c)!=image+0x49f020 ||
            target(image+0x49f85e)!=image+0x49ee80 || target(image+0x49f877)!=image+0x49eea0 ||
            word(image+0x926b44)!=0x89f480 || word(image+0x926b48)!=0x89f5e0 ||

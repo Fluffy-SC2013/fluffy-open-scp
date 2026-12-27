@@ -6,13 +6,130 @@ namespace owner46 {
 using traffic37::Session;
 using traffic37::U;
 constexpr U slot=14,magic=0x46000000;
-static thread_local U reversePass;
-static void nextPass(){
-    reversePass=reversePass==UINT_MAX?1u:reversePass+1u;
+// 638300 returns the manager. 6C79B0 uses the signed lower_bound at
+// 9072C0 on mgr+24h. Only these exact read-only implementations allow
+// a bulk read. No set node or permission survives the call.
+static bool retailSet;
+static bool setLayout(const Byte* base){
+    auto digest=[&](U begin,U end){
+        U h=2166136261u;
+        for(U i=begin;i<end;++i)h=(h^base[i])*16777619u;
+        return h;
+    };
+    return digest(0x238300,0x238306)==0x957f621fu &&
+           digest(0x2c79b0,0x2c79d5)==0xd10f3d30u &&
+           digest(0x5072c0,0x507306)==0xc44ba6c5u;
+}
+static bool permissions(const Byte* mgr,const U* heads,U n,U m,U* out){
+    // The root is [this+0Ch], smaller keys at +4, larger at +0.
+    // Visit only subtrees intersecting [0,m). Bound depth and reject
+    // cycles / misplaced nodes before publishing any of this turn.
+    struct Branch {U ptr;int lo,hi;};
+    Branch stack[64];
+    U depth=0,visited=0;
+    Branch branch{word(mgr+0x30),INT_MIN,INT_MAX};
+    memset(out,0,m*sizeof(U));
+    for(;;){
+        if(!branch.ptr){
+            if(!depth)return true;
+            branch=stack[--depth];
+        }
+        if((branch.ptr&3) || branch.ptr<65536 || branch.ptr>UINT_MAX-19 ||
+           branch.ptr==U(mgr+0x28) || ++visited>m+128)return false;
+        auto p=reinterpret_cast<const Byte*>(branch.ptr);
+        int key=int(word(p+16));
+        if(key<branch.lo || key>branch.hi)return false;
+        if(U(key)<m)out[key]=U(heads[key]/2<n);
+        U larger=key<int(m)-1?word(p):0;
+        U smaller=key>0?word(p+4):0;
+        if(larger){
+            if(depth==_countof(stack))return false;
+            stack[depth++]={larger,key+1,branch.hi};
+        }
+        branch.ptr=smaller;
+        if(smaller)branch.hi=key-1;
+    }
 }
 #ifdef OPENSCP_INDEPENDENT_OWNER
 static thread_local bool legacyReplay;
 #endif
+// The immediate prefix and a worker fallback often contain consecutive
+// decreases. Check column extents once for that run. All writes use the
+// original heap operations. Stop BEFORE the first unsupported pop so
+// the normal path sees it unchanged, including rank and equal-key order.
+static U lowerRun(Byte* r,Heap* heap,U limit){
+#ifdef OPENSCP_INDEPENDENT_OWNER
+    if(legacyReplay)return 0;
+#endif
+    if(!retailSet || !word(r) || !valid(heap) || heap->begin==heap->end)return 0;
+    U fn=word(reinterpret_cast<Byte*>(word(r))+12);
+    if(fn!=U(&junctionUpdate) && (!image || fn!=U(image+0x49f5e0)))return 0;
+    Network net(r);
+    if(!net.load(0,0))return 0;
+    const U n=net.count(),m=(net.heads.end-net.heads.start)/4;
+    auto stamps=range(net.graph,0x6c),penalties=range(net.graph,0x90);
+    if(n>traffic37::ownerRoads || !stamps.has(n-1,4) || !penalties.has(n-1,4) ||
+       !net.flags.has(n-1,2) || !net.side[0].has(n-1,16) || !net.side[1].has(n-1,16) ||
+       (net.side[0].start<net.side[1].end && net.side[1].start<net.side[0].end))return 0;
+    const float* times[2];
+    const U* loads[2];
+    for(U d=0;d<2;++d){
+        auto p=reinterpret_cast<Byte*>(word(r+8+4*d));
+        if(!p)return 0;
+        auto travel=range(p,0),demand=range(r,0xac+16*d);
+        if(!travel.has(n-1,4) || !demand.has(n-1,20))return 0;
+        times[d]=reinterpret_cast<const float*>(travel.start);
+        loads[d]=reinterpret_cast<const U*>(demand.start);
+    }
+    auto mgr=manager();
+    if(!mgr)return 0;
+    const U version=routeEpoch();
+    U used=0;
+    while(used<limit && heap->begin!=heap->end && inSdkCity() && routeEpoch()==version){
+        auto v=*heap->begin;
+        U d=U(U(v)-net.side[0].start>=16*n),off=U(v)-net.side[d].start;
+        if(off>=16*n || (off&15) || v->rank!=0)break;
+        const U id=off/16;
+        if(reinterpret_cast<const U*>(stamps.start)[id]&1){
+            eraseAt(heap,v,0);++used;continue;
+        }
+        if(!(v->g>v->rhs) || v->rhs>v->cost || heap->limit-heap->end<3 ||
+           heap->end-heap->begin>0x1000000-3)break;
+        U j=net.roads()[id].ends[d];
+        if(j>=m)break;
+        U edge=reinterpret_cast<const U*>(net.heads.start)[j];
+        const U first=edge/2;
+        Approach rows[4];
+        Node* targets[4];
+        U count=0;
+        for(U k=0;k<4 && edge/2<n;++k){
+            U i=edge/2,dir=edge&1,in=dir^1;
+            if(net.enabled(i)){
+                auto target=net.node(i,in);
+                auto source=net.node(i,dir);
+                if(net.oneWay(i) || target==v || (target->rank>=0 &&
+                   (U(target->rank)>=U(heap->end-heap->begin) || heap->begin[target->rank]!=target)))return used;
+                for(U a=0;a<count;++a)if(targets[a]==target || targets[a]==source)return used;
+                int demand=int(loads[in][5*i]);
+                if(!demand && !r[0x104] && reinterpret_cast<Byte*>(net.flags.start)[2*i]==1)
+                    demand=int(loads[dir][5*i]);
+                targets[count]=target;
+                // The root's g becomes rhs before relaxing its junction.
+                rows[count++]={{times[dir][i],reinterpret_cast<const float*>(penalties.start)[i],
+                                source==v?v->rhs:source->g},times[in][i],target->g,demand};
+            }
+            edge=net.roads()[i].links[dir];
+            if(edge/2==first)break;
+        }
+        Relaxed out[4];
+        if(count<2 || !sdk_junction(rows,count,returnAllowed(mgr,j),out))break;
+        eraseAt(heap,v,0);
+        v->g=v->rhs;
+        for(U k=0;k<count;++k)commitCost(heap,targets[k],out[k]);
+        ++used;
+    }
+    return used;
+}
 static bool stage(Session& s,Network& net,Heap* heap,U n,U m,U depth,U version,U quota){
     auto r=net.route;
     auto live=range(net.graph,0x6c),penalty=range(net.graph,0x90);
@@ -76,16 +193,12 @@ static bool stage(Session& s,Network& net,Heap* heap,U n,U m,U depth,U version,U
         memcpy(heads,current,m*4);
         if(!++s.ownerGeneration)++s.ownerGeneration;
     }
-    // EA 0x2c79b0 is a read-only set lookup keyed by (mgr, j) and is independent
-    // of the active route pool. Refresh once per pool pass or whenever topology,
-    // manager, head count or routeEpoch changes; direct calls without a PoolScope
-    // (reversePass == 0) always recompute.
-    const bool refreshReverse=changed || !reversePass || s.ownerReverseMgr!=mgr ||
-        s.ownerReverseCount!=m || s.ownerReverseEpoch!=version || s.ownerReversePass!=reversePass;
-    if(refreshReverse){
+    // The permission set can change independently of the road epoch, even
+    // between two pools or between a rotation and an immediate request.
+    if(retailSet){
+        if(!permissions(static_cast<const Byte*>(mgr),current,n,m,reverse))return false;
+    }else{
         for(U j=0;j<m;j++)reverse[j]=current[j]/2<n && returnAllowed(mgr,j);
-        s.ownerReverseMgr=mgr;s.ownerReverseCount=m;
-        s.ownerReverseEpoch=version;s.ownerReversePass=reversePass;
     }
     if(version!=routeEpoch() || !inSdkCity() || word(r+4)!=U(net.graph))return false;
     s.ownerN=n;s.ownerM=m;s.ownerEpoch=version;

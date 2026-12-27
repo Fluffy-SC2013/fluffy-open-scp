@@ -2,6 +2,34 @@
 // Standalone 32-bit owner and the packaged 64-bit worker, no game access.
 static void __fastcall unchangedCapacity(Byte*,void*,Byte*){}
 #include "sdk_route_study_test.h"
+static unsigned turnManager[16],turnNode[5];
+static void* permissionOwner(){return turnManager;}
+static bool __fastcall permissionAt(void* obj,void*,unsigned j){
+    assert(obj==turnManager);
+    return j==turnNode[4];
+}
+static void checkPermissions(){
+    using routes18::owner46::permissions;
+    unsigned mgr[16]={},heads[]={0,2,4,UINT_MAX,6,8},out[6]={};
+    auto readSet=[&](){return permissions(reinterpret_cast<const Byte*>(mgr),heads,5,6,out);};
+    unsigned empty[6]={};
+    assert(readSet() && !memcmp(out,empty,sizeof(out)));
+    // [larger,smaller,parent,colour,key]. Include an inactive head,
+    // a negative ID and an ID past the end of the graph.
+    unsigned nodes[5][5]={};
+    mgr[12]=unsigned(nodes[0]);
+    nodes[0][4]=3;nodes[0][0]=unsigned(nodes[1]);nodes[0][1]=unsigned(nodes[2]);
+    nodes[1][4]=9;nodes[1][1]=unsigned(nodes[3]);nodes[3][4]=5;
+    nodes[2][4]=UINT_MAX;nodes[2][0]=unsigned(nodes[4]);nodes[4][4]=1;
+    unsigned expected[]={0,1,0,0,0,1};
+    assert(readSet() && !memcmp(out,expected,sizeof(out)));
+    nodes[4][4]=2;expected[1]=0;expected[2]=1;
+    assert(readSet() && !memcmp(out,expected,sizeof(out)));
+    nodes[4][1]=unsigned(nodes[0]);
+    assert(!readSet());
+    nodes[4][1]=unsigned(reinterpret_cast<Byte*>(mgr)+0x28);
+    assert(!readSet());
+}
 template<unsigned width,bool study=false> static void grid39(Session& session,unsigned seeds=0,unsigned shift=0,bool classified=false){
     using namespace replay64;
     namespace remote=routes18::batch39;
@@ -100,10 +128,20 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
         using namespace routes18;
         assert(!owner46::retryAfter(199,200,10) && owner46::retryAfter(200,200,10)==260);
         LARGE_INTEGER hz={};QueryPerformanceFrequency(&hz);
-        std::vector<LONGLONG> native,direct;
+        std::vector<LONGLONG> native,direct,localTimes;
         auto& ledger=session.memory->ledger;
         auto& state46=session.memory->batches[owner46::slot].h.state;
+        auto previousManager=routes18::manager;
+        auto previousAllowed=routes18::returnAllowed;
+        bool previousLayout=owner46::retailSet;
+        turnManager[12]=unsigned(turnNode);
+        routes18::manager=permissionOwner;
+        loadtest::mock(routes18::returnAllowed,permissionAt);
+        owner46::retailSet=true;
         for(unsigned t=0;t<32;t++){
+            // Same manager, dimensions, topology and revision, different
+            // membership between immediate and scheduled turns.
+            turnNode[4]=t&1;
             // Each case is a separate city state. Respect the busy-worker
             // cooldown between fixtures without charging it to the next turn.
             while(session.ownerRetry && int(GetTickCount()-session.ownerRetry)<0)Sleep(1);
@@ -146,13 +184,15 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
             auto used=ledger.local-before;
             auto end=heap->end;
             memcpy(expected,nodes,sizeof(nodes));memcpy(ordered,queue,(end-queue)*4);
-            if(classified && t<2){
+            if(classified){
                 // The worker becomes unavailable before the handoff. Local
                 // continuation must not start again from the original quota.
                 memcpy(nodes,saved,sizeof(nodes));memcpy(queue,initial,depth*4);heap->end=queue+depth;
-                PoolIndex scheduled(UINT_MAX,t?Request::Rotation:Request::Immediate);
+                PoolIndex scheduled(UINT_MAX,t&1?Request::Rotation:Request::Immediate);
                 session.ownerRetry=GetTickCount()+10000;
+                auto beginLocal=study41::clockTicks();
                 frontier(route,nullptr,int(quota));
+                localTimes.push_back(study41::clockTicks()-beginLocal);
                 session.ownerRetry=0;
                 assert(ledger.local==before+2*used && heap->end==end);
                 assert(!memcmp(expected,nodes,sizeof(nodes)) && !memcmp(ordered,queue,(end-queue)*4));
@@ -175,6 +215,8 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
                 printf("EA46 unexpected fallback turn=%u state=%ld used=%llu\n",t,ReadAcquire(&state46),used);
             assert(ledger.local==before+used+prefix && ReadAcquire(&state46)==4);
             assert(session.memory->arena[2]+prefix==used);
+            auto reverseBits=session.memory->arena+4+4*M+N;
+            assert(reverseBits[t&1]==1 && !reverseBits[(t&1)^1]);
             if(!t){
                 Network net(route);
                 assert(net.load(0,0));
@@ -221,7 +263,16 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
                 assert(previousUsed==session.memory->arena[2]);
             }
         }
+        routes18::manager=previousManager;
+        routes18::returnAllowed=previousAllowed;
+        owner46::retailSet=previousLayout;
         std::sort(native.begin(),native.end());std::sort(direct.begin(),direct.end());
+        if(classified){
+            std::sort(localTimes.begin(),localTimes.end());
+            printf("PASS local fallback %u roads 32 turns exact, old/new median %lld/%lld us, p95 %lld/%lld us\n",
+                M,native[16]*1000000/hz.QuadPart,localTimes[16]*1000000/hz.QuadPart,
+                native[30]*1000000/hz.QuadPart,localTimes[30]*1000000/hz.QuadPart);
+        }
         printf("PASS %s %u roads 32 turns exact, local vs RPC median %lld/%lld us, p95 %lld/%lld us\n",
             classified?"EA54 classified":"EA46",
             M,native[16]*1000000/hz.QuadPart,direct[16]*1000000/hz.QuadPart,
@@ -345,6 +396,7 @@ static void studyRoutes41(Session& s){
     }
 }
 static void check39(Session& session,bool classified){
+    checkPermissions();
     routes18::owner46::legacyReplay=true;
     grid39<21>(session);
     grid39<32>(session);

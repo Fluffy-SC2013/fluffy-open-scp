@@ -99,8 +99,6 @@ struct Session {
     U uploaded=0,total=0,version=0;
     bool failed=false;
     U ownerGeneration=0,ownerN=0,ownerM=0,ownerEpoch=0;
-    const void* ownerReverseMgr=nullptr;
-    U ownerReverseCount=0,ownerReverseEpoch=0,ownerReversePass=0;
     DWORD ownerRetry=0;
     DWORD pageTick=0,laneTick=0;
     unsigned pagesLeft=0,lanesLeft=0;
