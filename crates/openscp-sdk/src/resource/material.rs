@@ -8,6 +8,8 @@ mod focus;
 pub use focus::focus_variant;
 #[cfg(feature = "skyline-lights")]
 mod lights;
+#[cfg(feature = "skyline-nature")]
+mod nature;
 mod patch;
 pub use cache::ShaderCache;
 mod profiles;
@@ -18,6 +20,8 @@ use patch::Patch;
 type Site = (usize, &'static str);
 const NONE: Site = (0, "");
 enum Pass {
+    #[cfg(feature = "skyline-nature")]
+    Nature(nature::Surface),
     Water,
     Shallow,
     Glass,
@@ -31,6 +35,10 @@ enum Pass {
 }
 /// Conservative rejection only. A possible size still needs the full body match.
 pub fn material_candidate(words: usize) -> bool {
+    #[cfg(feature = "skyline-nature")]
+    if nature::candidate(words) {
+        return true;
+    }
     profiles::candidate(words)
 }
 
@@ -51,7 +59,12 @@ pub fn material_profile(body: &[u32], out: &mut [u32], compact: bool) -> usize {
 }
 
 fn identify(body: &[u32]) -> Option<Pass> {
-    profiles::lookup(body.len(), body_hash(body))
+    let hash = body_hash(body);
+    #[cfg(feature = "skyline-nature")]
+    if let Some(surface) = nature::lookup(body.len(), hash) {
+        return Some(Pass::Nature(surface));
+    }
+    profiles::lookup(body.len(), hash)
 }
 
 fn body_hash(body: &[u32]) -> u64 {
@@ -134,6 +147,8 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
     use Pass::*;
     p.put(&[0xffff0300])?;
     match pass {
+        #[cfg(feature = "skyline-nature")]
+        Nature(surface) => nature::apply(p, surface)?,
         Building(tint, gloss, sun, normal, eye) => {
             if eye != NONE {
                 // c218: glass spec boost, cubemap saturation lift, envMapStrength ceiling, zero floor.

@@ -6,6 +6,7 @@ publish = false
 [workspace]
 [features]
 skyline-focus = ["openscp-sdk/skyline-focus"]
+skyline-nature = ["skyline-focus", "openscp-sdk/skyline-nature"]
 [lib]
 crate-type = ["staticlib"]
 [dependencies]

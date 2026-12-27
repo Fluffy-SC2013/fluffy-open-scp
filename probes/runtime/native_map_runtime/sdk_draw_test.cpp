@@ -70,9 +70,11 @@ static bool city;
 extern "C" bool sdkMaterialsEnabled(){return true;}
 // Every retail instruction must survive in order, including alpha, light,
 // interior, sampler declarations and all output writes. Only the full
-// water profile can add SSR reads. The optional shadow profile adds
+// water profile can add SSR reads. Only nature ground adds an s5 detail read.
+// The optional shadow profile adds
 // exactly eight projected comparisons on the existing shadow sampler.
-static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,unsigned refine){
+static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,unsigned refine,
+                             bool ground=false){
     assert(*src++==0xffff0300 && *dst==0xffff0300);
     while((*src&65535)==65534)src+=1+((*src>>16)&32767);
     unsigned depth=0,hdr=0,reads=0,defs=0,loops=0,repeat=1;
@@ -82,6 +84,10 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
         if(token==65535){
             assert(src+1==end && *src==65535);
             assert(repeat==1);
+            if(ground){
+                assert(reads==1 && !defs && !loops && !depth && !hdr);
+                return;
+            }
 #ifdef OPENSCP_SKYLINE_SHADOWS
             if(words==121){
                 assert(reads==8 && !defs && !loops && !depth && !hdr);
@@ -122,6 +128,7 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
             if(op==66){
                 ++reads;
                 auto sampler=dst[j+3]&2047;
+                if(ground)assert(token==0x03000042 && n==4 && sampler==5);
 #ifdef OPENSCP_SKYLINE_SHADOWS
                 if(words==121)assert(token==0x03010042 && n==4 && sampler==13);
 #endif
@@ -133,9 +140,9 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
     }
     assert(false);
 }
-static void checkMaterials(IDirect3DDevice9* dev){
+static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
     wchar_t path[MAX_PATH]={};
-    if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
+    if(!GetEnvironmentVariableW(nature?L"OPENSCP_NATURE_FIXTURE":L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
     FILE* file=nullptr;
     assert(!_wfopen_s(&file,path,L"rb") && file);
     DWORD data[65536],output[2048],bytes=0;
@@ -155,7 +162,8 @@ static void checkMaterials(IDirect3DDevice9* dev){
                 if(!compact || n!=688)assert(!memcmp(output,baseline,size*4));
             }
             assert(contour::tryMaterial(data,output,compact));
-            verifyInsertions(data,data+bytes/4,output,compact?2:4);
+            // Nature fixture: eight crowns, then seven ground programs.
+            verifyInsertions(data,data+bytes/4,output,compact?2:4,nature && count>=8);
             IDirect3DPixelShader9* ps=nullptr;
             assert(SUCCEEDED(dev->CreatePixelShader(output,&ps)) && ps);
             assert(SUCCEEDED(dev->SetPixelShader(ps)));
@@ -168,6 +176,11 @@ static void checkMaterials(IDirect3DDevice9* dev){
         ++count;
     }
     fclose(file);
+    if(nature){
+        assert(count==15);
+        puts("PASS 8 foliage and 7 terrain variants, both profiles, original outputs and sampler budgets");
+        return;
+    }
     assert(count==75);
     puts("PASS PR42 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants x 2 profiles, cold/warm/low memory and mismatch");
 }
@@ -490,6 +503,7 @@ int main(){
         D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_MULTITHREADED,&pp,&dev)));
     assert(!contour::sdk_material_candidate(1) && !contour::sdk_material_candidate(2048));
     checkMaterials(dev);
+    checkMaterials(dev,true);
     contour::bind(dev,106,contour::createShader,contour::originalShader);
     contour::bind(dev,107,contour::setShader,contour::originalSet);
     g::install(dev);
