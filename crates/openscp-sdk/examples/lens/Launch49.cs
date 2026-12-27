@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA67 && (!EA66 || !PAIR39)
+#error EA67 requires the paired EA66 traffic profile.
+#endif
 #if EA66 && !EA65
 #error EA66 requires the EA65 traffic profile.
 #endif
@@ -147,6 +150,10 @@ static class Launch49 {
                 foreach(var p in Process.GetProcessesByName("Traffic64-49")) using(p)
                     throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
 #if EA50
+#if EA67
+                foreach(var p in Process.GetProcessesByName("Skyline64")) using(p)
+                    throw new IOException(Launch48.T("请等待图形程序退出。","Wait for the graphics worker to exit."));
+#endif
 #if EA66
                 foreach(var p in Process.GetProcessesByName("Traffic64-66")) using(p)
                     throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
@@ -157,7 +164,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA65
+#if EA67
+                    MessageBox.Show(Launch48.T("已恢复 66-EA。请运行 Start-66-EA.exe。","Restored 66-EA. Run Start-66-EA.exe."),"OpenSCP");
+#elif EA65
                     MessageBox.Show(Launch48.T("已恢复 64-EA。请运行 Start-64-EA.exe。","Restored 64-EA. Run Start-64-EA.exe."),"OpenSCP");
 #elif EA64
                     MessageBox.Show(Launch48.T("已恢复 63-EA。请运行 Start-63-EA.exe。","Restored 63-EA. Run Start-63-EA.exe."),"OpenSCP");
@@ -237,7 +246,9 @@ static class Launch49 {
 #endif
             return 0;
         } catch(Exception e) {
-#if EA66
+#if EA67
+            MessageBox.Show(e.Message,"OpenSCP 67-EA");
+#elif EA66
             MessageBox.Show(e.Message,"OpenSCP 66-EA");
 #elif EA65
             MessageBox.Show(e.Message,"OpenSCP 65-EA");
