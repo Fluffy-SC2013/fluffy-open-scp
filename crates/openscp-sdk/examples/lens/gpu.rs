@@ -298,7 +298,8 @@ impl<'a> Lens<'a> {
     fn finish(&mut self, frame: SurfaceTexture, mut enc: CommandEncoder) -> Result<bool> {
         // Synthetic test only. Reuse the preallocated readback buffer instead
         // of allocating per frame; keep blocking poll strictly in test mode.
-        let has_read = self.config.usage.contains(TextureUsages::COPY_SRC) && self.check_buffer.is_some();
+        let has_read =
+            self.config.usage.contains(TextureUsages::COPY_SRC) && self.check_buffer.is_some();
         if let Some(buffer) = has_read.then(|| self.check_buffer.as_ref().unwrap()) {
             let h = self.config.height;
             let w = self.config.width;

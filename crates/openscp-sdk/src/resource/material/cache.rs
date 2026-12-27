@@ -99,7 +99,10 @@ fn hot_pass_survives_streaming_replacements() {
     cache.resolve(&[0], &mut out, false, 512, fill);
     for n in 1..=512 {
         cache.resolve(&[n], &mut out, false, 512, fill);
-        assert_eq!(cache.resolve(&[0], &mut out, false, 512, |_, _, _| panic!()), 1);
+        assert_eq!(
+            cache.resolve(&[0], &mut out, false, 512, |_, _, _| panic!()),
+            1
+        );
         assert_eq!(out[0], 0);
     }
     assert_eq!(cache.entries.len(), 128);

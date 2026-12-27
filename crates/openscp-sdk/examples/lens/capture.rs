@@ -226,7 +226,8 @@ impl Source {
                     let mut created = Vec::with_capacity(RING_SLOTS);
                     for _ in 0..RING_SLOTS {
                         let mut dst = None;
-                        self.device.CreateTexture2D(&tex_desc, None, Some(&mut dst))?;
+                        self.device
+                            .CreateTexture2D(&tex_desc, None, Some(&mut dst))?;
                         created.push(dst.unwrap());
                     }
                     let slots: [ID3D11Texture2D; RING_SLOTS] = created.try_into().unwrap();

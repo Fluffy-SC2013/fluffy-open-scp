@@ -335,8 +335,14 @@ fn session(check: bool) -> Result<()> {
     let mut refresh = Instant::now();
     let log_stats = std::env::var("OPENSCP_LENS_STATS").is_ok_and(|v| v == "1");
     let mut stats_since = Instant::now();
-    let (mut stat_frames, mut stat_dropped, mut stat_copy, mut stat_map, mut stat_upload, mut stat_draw) =
-        (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let (
+        mut stat_frames,
+        mut stat_dropped,
+        mut stat_copy,
+        mut stat_map,
+        mut stat_upload,
+        mut stat_draw,
+    ) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     while keys.pump() && pid(hwnd) == id && id != 0 {
         let active = unsafe {
             GetForegroundWindow() == hwnd && IsIconic(hwnd) == 0 && IsWindowVisible(hwnd) != 0
