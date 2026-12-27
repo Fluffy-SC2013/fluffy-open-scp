@@ -91,6 +91,22 @@ static int choose(unsigned lane,unsigned count,const Lane* seen,float position,f
 }
 #ifdef OPENSCP_TRAFFIC64
 #include "sdk_vehicle_batch.h"
+// Only an actual lane trial needs the worker's whole-link prediction.
+// Check every row, including cars behind the current car, before using
+// it. Reuse lookups only until the next call into the native manager.
+static bool matchesLanes(Byte* obj,unsigned start,unsigned end,unsigned count,
+                         const motion48::Input* rows,Byte** agents){
+    for(unsigned p=start;p<end;p+=20,++rows){
+        auto entry=reinterpret_cast<Byte*>(p);
+        if(rows->value[0]!=word(entry))return false;
+        unsigned key=word(entry+16);
+        auto a=int(key)<0?nullptr:lookup(obj,key);
+        if(!a || rows->value[1]!=word(a+0x15c) ||
+           rows->value[2]!=motion48::lanePair(a,count))return false;
+        *agents++=a;
+    }
+    return true;
+}
 #endif
 static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned count){
     if(count!=3 || dir>1 || !list || word(obj)!=0xd26b84 || word(obj+0x30)!=0x54abdf8c)return;
@@ -111,8 +127,9 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
 #ifdef OPENSCP_TRAFFIC64
     auto batch=motion48::current;
     const unsigned (*answers)[8]=nullptr;
-    Byte* cachedAgents[512]={};
-    bool hasCachedAgents=false;
+    const motion48::Input* pendingRows=nullptr;
+    Byte* checked[512];
+    Byte** verified=nullptr;
     if(batch && batch->obj==obj && batch->valid() && seg<32768){
         const auto& m=*batch->cache;
         const auto& base=m.active();
@@ -121,15 +138,7 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
         if(link.seq==base.seq && link.complete && geom.loaded && link.n==(end-start)/20 && geom.length==length &&
            geom.bounds[0]==seen[0].bound && geom.bounds[1]==seen[1].bound && geom.bounds[2]==seen[2].bound){
             answers=m.out+link.start;
-            hasCachedAgents=true;
-            for(unsigned k=0;k<link.n;k++){
-                auto entry=reinterpret_cast<Byte*>(start+k*20);
-                const auto& row=base.data[base.seq&1][link.start+k];
-                auto a=int(word(entry+16))<0?nullptr:lookup(obj,word(entry+16));
-                cachedAgents[k]=a;
-                if(!a || row.value[0]!=word(entry) || row.value[1]!=word(a+0x15c) ||
-                   row.value[2]!=motion48::lanePair(a,count)){answers=nullptr;hasCachedAgents=false;break;}
-            }
+            pendingRows=base.data[base.seq&1]+link.start;
         }
     }
 #endif
@@ -139,7 +148,7 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
         int key=int(word(entry+16));
         if(key<0)continue;
 #ifdef OPENSCP_TRAFFIC64
-        Byte* agent=hasCachedAgents?cachedAgents[(p-start)/20]:lookup(obj,unsigned(key));
+        auto agent=verified?verified[(p-start)/20]:lookup(obj,unsigned(key));
 #else
         Byte* agent=lookup(obj,unsigned(key));
 #endif
@@ -157,6 +166,11 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
         if(changes<12 && !(flags&0x14277ea) && remaining>25 && seen[lane].key!=-1){
 #ifdef OPENSCP_TRAFFIC64
             if(batch)++batch->stats[motion48::LaneTrials];
+            if(pendingRows){
+                if(matchesLanes(obj,start,end,count,pendingRows,checked))verified=checked;
+                else answers=nullptr;
+                pendingRows=nullptr;
+            }
             if(answers){
                 const auto result=answers[(p-start)/20];
                 ++batch->stats[motion48::LaneHits];
@@ -171,6 +185,9 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
         }
         if(selected>=0){
             unsigned target=unsigned(selected);
+#ifdef OPENSCP_TRAFFIC64
+            verified=nullptr;
+#endif
             bool allow=check(obj,entry,agent,target,seg,dir,seen);
             if(!allow && seen[target].key==-1 &&
                std::fabs(position-seen[lane].position)*length<20.f && real(agent+0x15c)<4.f &&

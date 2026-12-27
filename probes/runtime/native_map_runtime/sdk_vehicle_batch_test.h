@@ -72,6 +72,23 @@ static void run(settlement::Update& update){
     assert(std::fabs(t-.51f)<1e-6f && excess==0);
     auto oldCheck=check;auto oldLeft=left;
     loadtest::mock(check,permit);loadtest::mock(left,moveLeft);
+    const auto& base=f.cache->active();
+    auto rows=base.data[base.seq&1]+base.link[0].start;
+    Byte* checked[3];
+    auto matches=[&]{return matchesLanes(obj,unsigned(entries),unsigned(entries+60),3,rows,checked);};
+    assert(matches());
+    for(unsigned i=0;i<3;++i)assert(checked[i]==agents[i]+4);
+    // An unchanged lead pair cannot hide a change to the following car.
+    auto tail=agents[2]+4;
+    put(tail+0x15c,9.f);assert(!matches());put(tail+0x15c,10.f);
+    tail[0x1d0]=1;assert(!matches());tail[0x1d0]=255;
+    put(entries+40,.45f);assert(!matches());put(entries+40,.46f);
+    put(entries+56,UINT_MAX);assert(!matches());put(entries+56,2u);
+    assert(matches());
+    put(agents[1]+4+0x40,2u);
+    balance(obj,paths+24,0,0,3);
+    assert(!update.vehicles[v::LaneTrials]);
+    put(agents[1]+4+0x40,0u);
     balance(obj,paths+24,0,0,3);
     assert(agents[1][4+0x1d2]==1 && update.vehicles[v::Blocked]==1);
     auto& msg=activeSession->memory->motion;
@@ -105,10 +122,10 @@ static void run(settlement::Update& update){
     put(b+0x40,0x11u); // near-stop path from 733ADF through 733B2E
     put(agents[0]+4+0x160,10.f);
     stockUpdates=0;
-    v::refresh(f,update.velocity);
-    assert(f.pending==2);
+    // First call posts the work. A separate refresh before integrate
+    // would test a second call whose reply might already be available.
     integrate(a);
-    assert(stockUpdates==1 && !real(tx+0x58)); // never wait at the first car
+    assert(f.pending==2 && stockUpdates==1 && !real(tx+0x58));
     stockUpdates=0;
     until([&]{v::collect(f,update.velocity);return !f.pending;});
     assert(f.ready);
@@ -138,11 +155,19 @@ static void run(settlement::Update& update){
     put(agent2,0u);put(agent2+4,0xd26b20u);agent2[4+0x1d2]=0;agent2[4+0x1d0]=255;
     put(agent2+4+0x15c,15.f);put(entries2,0.25f);put(entries2+16,0u);
     v::Frame f2{obj2,update.vehicles};
-    v::current=&f2;
-    until([&]{v::submit(f2);if(!f2.cache){Sleep(1);return false;}return true;});
-    assert(f2.handler==1 && f.handler==0);
-    v::current=&f;
-    send();
+    for(unsigned attempt=0;;++attempt){
+        auto timeouts=update.vehicles[v::Timeout];
+        v::current=&f2;f2.cache=nullptr;
+        until([&]{v::submit(f2);if(!f2.cache){Sleep(1);return false;}return true;});
+        assert(f2.handler==1 && f.handler==0);
+        v::current=&f;
+        send();
+        if(update.vehicles[v::Timeout]==timeouts)break;
+        // A genuine timeout invalidates BOTH bases. Require handler 0's
+        // full reset, then exercise a fresh uninterrupted 0 -> 1 -> 0.
+        assert(msg.reset==1 && msg.seq==1 && attempt<2);
+        puts("EA48 verified timeout rebase, repeating handler round trip");
+    }
     assert((msg.reset&0xff)==0 && (msg.reset>>8)==0 && msg.words==8);
     v::speedOverride=-1;
     v::agentInfo=oldInfo;
