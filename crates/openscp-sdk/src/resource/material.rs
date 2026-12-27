@@ -2,6 +2,8 @@
 // leading comments. Offsets in profiles are DWORD boundaries, never RVAs.
 // r26..31 and c218..223 are unused across all matched permutations.
 mod cache;
+#[cfg(feature = "skyline-contact")]
+mod contact;
 #[cfg(feature = "skyline-focus")]
 mod focus;
 #[cfg(feature = "skyline-focus")]
@@ -83,7 +85,8 @@ pub fn bloom_reference(body: &[u32], out: &mut [u32]) -> usize {
         return 0;
     }
     let mut p = Patch::new(body, out);
-    match p.put(&[0xffff0300])
+    match p
+        .put(&[0xffff0300])
         .and_then(|_| bloom(&mut p, body.len(), false))
         .and_then(|_| p.at(body.len()))
     {
@@ -205,6 +208,9 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                     _ => return None,
                 };
                 p.at(gloss.0 + 4)?;
+                #[cfg(feature = "skyline-contact")]
+                contact::sky_fill(p, light)?;
+                #[cfg(not(feature = "skyline-contact"))]
                 p.asm(&format!(
                     "mov_sat r31.x {light}.x
                     mad r31.x r31.x c221.w c221.z
@@ -322,6 +328,8 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
             p.def(220, [0.10, 0.90, 0.65, 0.00016])?;
             #[cfg(feature = "skyline-shadows")]
             shadow::constants(p)?;
+            #[cfg(feature = "skyline-contact")]
+            contact::depth_pairs(p)?;
             // Receiver slope in projected depth, bounded at silhouettes.
             // Apply the same correction to all four comparison coordinates.
             p.at(64)?;
@@ -339,6 +347,8 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
             p.at(116)?;
             #[cfg(feature = "skyline-shadows")]
             shadow::filter(p)?;
+            #[cfg(feature = "skyline-contact")]
+            contact::combine(p)?;
             #[cfg(not(feature = "skyline-shadows"))]
             p.asm(
                 "mad r30.x r0.x c220.x c220.y

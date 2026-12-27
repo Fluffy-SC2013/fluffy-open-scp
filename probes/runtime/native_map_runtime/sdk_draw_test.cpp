@@ -90,7 +90,11 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
             }
 #ifdef OPENSCP_SKYLINE_SHADOWS
             if(words==121){
+#ifdef OPENSCP_SKYLINE_CONTACT
+                assert(reads==16 && depth==8 && !defs && !loops && !hdr);
+#else
                 assert(reads==8 && !defs && !loops && !depth && !hdr);
+#endif
                 return;
             }
 #endif
@@ -130,7 +134,13 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
                 auto sampler=dst[j+3]&2047;
                 if(ground)assert(token==0x03000042 && n==4 && sampler==5);
 #ifdef OPENSCP_SKYLINE_SHADOWS
-                if(words==121)assert(token==0x03010042 && n==4 && sampler==13);
+                if(words==121){
+#ifdef OPENSCP_SKYLINE_CONTACT
+                    if(sampler==15)assert(token==0x03000042 && n==4);
+                    else
+#endif
+                    assert(token==0x03010042 && n==4 && sampler==13);
+                }
 #endif
                 if(sampler==15)depth+=repeat;
                 if(sampler==12)hdr+=repeat;

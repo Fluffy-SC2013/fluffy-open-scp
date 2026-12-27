@@ -43,7 +43,7 @@ pub(super) fn filter(p: &mut Patch<'_>) -> Option<()> {
 
 #[test]
 fn preserves_outputs_and_uses_only_projected_shadow_samples() {
-    let mut out = [0; 512];
+    let mut out = [0; 1024];
     let mut body = [0; 121];
     body[116..].copy_from_slice(&[0x03000005, 0x800f0800, 0x80000000, 0x80000000, 0xffff]);
     let mut patch = Patch::new(&body, &mut out);
@@ -53,6 +53,12 @@ fn preserves_outputs_and_uses_only_projected_shadow_samples() {
     let reads: Vec<_> = out[..n].windows(4).filter(|t| t[0] == 0x03010042).collect();
     assert_eq!(reads.len(), 8);
     assert!(reads.iter().all(|t| t[3] == 0xa0e4080d));
+    #[cfg(feature = "skyline-contact")]
+    {
+        let taps: Vec<_> = out[..n].windows(4).filter(|t| t[0] == 0x03000042).collect();
+        assert_eq!(taps.len(), 8);
+        assert!(taps.iter().all(|t| t[3] == 0xa0e4080f));
+    }
     let mut small = [0; 200];
     assert!(super::apply(&mut Patch::new(&body, &mut small), super::Pass::Shadow, 121).is_none());
 }
