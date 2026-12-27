@@ -25,6 +25,19 @@ static Session* start(const wchar_t* file){
 }
 #include "sdk_batch39_test.h"
 static void __fastcall stockFallback(Byte*,void*,int quota){assert(quota==37);}
+static int runEa61(const wchar_t* file){
+    _set_error_mode(_OUT_TO_STDERR);
+    setvbuf(stdout,nullptr,_IONBF,0);
+    auto s=start(file);
+    routes18::owner46::legacyReplay=false;
+    check61Budget2000(*s);
+    HANDLE done=nullptr;
+    assert(DuplicateHandle(GetCurrentProcess(),s->process.value,GetCurrentProcess(),&done,SYNCHRONIZE,FALSE,0));
+    retire();clearGraphs();
+    assert(WaitForSingleObject(done,3000)==WAIT_OBJECT_0);
+    CloseHandle(done);
+    return 0;
+}
 static int run(const wchar_t* file,bool study=false,bool classified=false){
     _set_error_mode(_OUT_TO_STDERR);
     setvbuf(stdout,nullptr,_IONBF,0);

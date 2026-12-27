@@ -13,9 +13,20 @@ struct PoolIndex {
 };
 // 83B690 is the normal rotation return. Immediate readers cannot wait for
 // another pass. Give small queues a bounded local start, never a smaller
-// propagation quota. One or two native stripes amortize the IPC setup.
+// propagation quota. Set OPENSCP_LOCAL_START=0 to route shallow queues to x64.
+static int localStartOverride=-1; // test hook: -1=env/default, 0=off, 1=on
+static bool localStartEnabled(){
+    if(localStartOverride>=0)return localStartOverride!=0;
+    static int cached=-1;
+    if(cached<0){
+        char buf[16]={};
+        DWORD n=GetEnvironmentVariableA("OPENSCP_LOCAL_START",buf,sizeof(buf));
+        cached=(n>0 && n<sizeof(buf) && buf[0]=='0')?0:1;
+    }
+    return cached!=0;
+}
 static unsigned localStart(Request kind,unsigned depth,int budget){
-    if(!depth || budget!=1000 || kind==Request::Full)return 0;
+    if(!depth || budget!=1000 || kind==Request::Full || !localStartEnabled())return 0;
     const unsigned limit=kind==Request::Immediate?16u:8u;
     return depth<=limit?limit:0;
 }

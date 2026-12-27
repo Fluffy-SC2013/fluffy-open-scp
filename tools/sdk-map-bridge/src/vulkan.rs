@@ -94,6 +94,14 @@ struct Frame {
     output: Output,
 }
 
+pub(crate) fn required_bytes(width: u32, height: u32, pitch: u32) -> Option<u64> {
+    if width == 0 || height == 0 || width > pitch {
+        return None;
+    }
+    let size = u64::from(pitch).checked_mul(u64::from(height))?.checked_mul(8)?;
+    (size <= u32::MAX as u64).then_some(size)
+}
+
 impl Resolve {
     unsafe fn init(
         &mut self,
@@ -111,11 +119,8 @@ impl Resolve {
             output,
         } = frame;
         let (shader, push_bytes) = output.shader(width, pitch)?;
-        let size = u64::from(pitch)
-            .checked_mul(u64::from(height))
-            .and_then(|n| n.checked_mul(8))
-            .ok_or(1)?;
-        if width == 0 || height == 0 || size > bytes || size > u32::MAX as u64 {
+        let size = required_bytes(width, height, pitch).ok_or(1)?;
+        if size > bytes {
             return Err(1);
         }
         unsafe {
@@ -558,10 +563,22 @@ unsafe extern "C" fn sdk_vk_close(context: *mut Resolve) {
     }
 }
 
-#[cfg(all(test, feature = "skyline-hdr10"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn required_bytes_validates_dimensions_and_bounds() {
+        assert_eq!(required_bytes(0, 1080, 1920), None);
+        assert_eq!(required_bytes(1920, 0, 1920), None);
+        assert_eq!(required_bytes(1921, 1080, 1920), None);
+        assert_eq!(required_bytes(u32::MAX, 2, u32::MAX), None);
+        assert_eq!(required_bytes(1920, 1080, 1920), Some(1920 * 1080 * 8));
+        assert_eq!(required_bytes(3840, 2160, 3840), Some(3840 * 2160 * 8));
+        assert_eq!(required_bytes(8192, 8192, 8192), Some(8192 * 8192 * 8));
+    }
+
+    #[cfg(feature = "skyline-hdr10")]
     #[test]
     fn hdr10_requires_fp16_pitch_and_finite_display_levels() {
         let hdr = |white, peak| Output::Hdr10 { white, peak };

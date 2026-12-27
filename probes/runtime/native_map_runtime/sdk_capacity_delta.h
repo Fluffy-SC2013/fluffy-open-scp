@@ -53,12 +53,14 @@ template<class Visit> static bool updateCapacity(Byte* vehicleOwner,Byte* pool,V
            word(pool+4)!=graph)return true;
         ++id;
         if(!rows.load(vehicleOwner,pool) || rows.count!=count){
-            // The retail loop captures its initial extent. Use the existing
-            // guarded per-row path for the suffix only. Never replay a callback.
-            for(;id<count;++id){
+            // Never walk past a shrunk or invalidated row range using the old count.
+            if(!rows.load(vehicleOwner,pool))return true;
+            const unsigned limit=(std::min)(count,rows.count);
+            for(;id<limit;++id){
                 visit(id);
                 if(!inSdkCity() || city12::routeEpoch()!=version ||
-                   !dir.owns(vehicleOwner,index,pool) || word(pool+4)!=graph)break;
+                   !dir.owns(vehicleOwner,index,pool) || word(pool+4)!=graph ||
+                   !rows.load(vehicleOwner,pool) || id+1>=rows.count)break;
             }
             return true;
         }

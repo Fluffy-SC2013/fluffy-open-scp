@@ -118,8 +118,10 @@ static void stop(){
     HANDLE h=lane::thread;
     WakeConditionVariable(&lane::wake);
     ReleaseSRWLockExclusive(&lock);
-    // Only the terrain lifecycle joins. The worker never calls the owner.
-    WaitForSingleObject(h,INFINITE);
+    // Only the terrain lifecycle joins. Bound the wait so a wedged worker
+    // never triggers an indefinite main-thread AppHangB1; on timeout leave
+    // exiting=true and retain worker state rather than freeing under it.
+    if(WaitForSingleObject(h,5000)!=WAIT_OBJECT_0)return;
     CloseHandle(h);
     AcquireSRWLockExclusive(&lock);
     lane::thread=nullptr;

@@ -4,12 +4,22 @@
 // The consumer still validates every link. Nested updates get a fresh set.
 struct PoolScope;
 static thread_local PoolScope* activePools;
+static thread_local unsigned reversePass;
+static thread_local unsigned reversePassSeq;
 struct PoolScope {
     PoolScope* prior=activePools;
+    unsigned priorReverse=reversePass;
     unsigned version=routeEpoch(),roads=0;
     struct Slot {unsigned key;Ring ring;} slots[128]={};
-    PoolScope(){activePools=this;}
-    ~PoolScope(){activePools=prior;}
+    PoolScope(){
+        activePools=this;
+        if(!++reversePassSeq)++reversePassSeq;
+        reversePass=reversePassSeq;
+    }
+    ~PoolScope(){
+        activePools=prior;
+        reversePass=priorReverse;
+    }
     Slot& slot(unsigned first){return slots[(first*2654435761u)>>25];}
 };
 struct FrontierBatch {

@@ -67,12 +67,40 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
     checkHdr10(dev,1351,759);
     checkHdr10(dev,3840,2160);
 #endif
+    // Verify x86 VA admission guards before touching Vulkan or 9On12.
+    {
+        sdk_va::Headroom healthy{SIZE_T(2048u)<<20,SIZE_T(1024u)<<20,2048u,8192u};
+        sdk_va::Headroom lowVa{SIZE_T(400u)<<20,SIZE_T(300u)<<20,400u,8192u};
+        sdk_va::Headroom frag{SIZE_T(1500u)<<20,SIZE_T(96u)<<20,1500u,8192u};
+        assert(sdk_va::admit9On12(healthy,false) && !sdk_va::admit9On12(healthy,true));
+        if constexpr (sizeof(void*)==4){
+            assert(!sdk_va::admit9On12(lowVa,false) && !sdk_va::admit9On12(frag,false));
+            assert(sdk_va::admitVulkanResolve(healthy,1920,1080,1920ull*1080*8,false));
+            assert(sdk_va::admitVulkanResolve(healthy,3840,2160,3840ull*2160*8,false));
+            assert(!sdk_va::admitVulkanResolve(healthy,8192,8192,8192ull*8192*8,false));
+            assert(!sdk_va::admitVulkanResolve(lowVa,1920,1080,1920ull*1080*8,false));
+            assert(!sdk_va::admitVulkanResolve(frag,1920,1080,1920ull*1080*8,false));
+        }
+        assert(!sdk_va::admitVulkanResolve(healthy,1920,1080,1920ull*1080*8,true));
+        puts("PASS x86 VA admission guards for 9On12 and Vulkan resolve");
+    }
     constexpr DWORD dark=0x00516273;
     for(UINT w:{1920u,1351u,3840u}){
         pp.BackBufferWidth=w;
         pp.BackBufferHeight=w*9/16;
         assert(SUCCEEDED(dev->Reset(&pp)));
         assert(!city_vk::active);
+        if(w==1920){
+            // Low-VA override must trim load caches and skip Vulkan cleanly without crashing.
+            const unsigned beforeTrim=trimCalls;
+            city_vk::vaHeadroomOverride=0;
+            city=true;frameReady=true;
+            assert(SUCCEEDED(dev->BeginScene()) && SUCCEEDED(dev->EndScene()));
+            assert(!city_vk::active && city_vk::unsupported && trimCalls>beforeTrim);
+            city_vk::vaHeadroomOverride=-1;
+            city_vk::reset();
+            assert(!city_vk::unsupported);
+        }
         ComPtr<IDirect3DSurface9> back,copy,off;
         assert(SUCCEEDED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)));
         assert(SUCCEEDED(dev->CreateOffscreenPlainSurface(w,pp.BackBufferHeight,pp.BackBufferFormat,

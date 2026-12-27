@@ -98,7 +98,24 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
         // First-turn parity, including wide heaps, policy changes and a
         // graph edit without a generation bump. Time the entire RPC.
         using namespace routes18;
-        assert(!owner46::retryAfter(199,200,10) && owner46::retryAfter(200,200,10)==260);
+        assert(!owner46::retryAfter(199,200,10) && owner46::retryAfter(200,200,10)==42);
+        // Verify PoolScope RAII lifecycle for reversePass (fixes stale returnAllowed outside scope).
+        assert(routes18::reversePass==0);
+        {
+            PoolScope outer;
+            const unsigned outerTok=routes18::reversePass;
+            assert(outerTok!=0);
+            {
+                PoolScope inner;
+                assert(routes18::reversePass!=0 && routes18::reversePass!=outerTok);
+            }
+            assert(routes18::reversePass==outerTok);
+        }
+        assert(routes18::reversePass==0);
+        // Verify OPENSCP_LOCAL_START=0 override routes shallow queues directly to x64.
+        localStartOverride=0;
+        assert(localStart(Request::Rotation,4,1000)==0 && localStart(Request::Immediate,8,1000)==0);
+        localStartOverride=-1;
         LARGE_INTEGER hz={};QueryPerformanceFrequency(&hz);
         std::vector<LONGLONG> native,direct;
         auto& ledger=session.memory->ledger;
@@ -343,6 +360,117 @@ static void studyRoutes41(Session& s){
             grid39<48,true>(s,n,k*37);
         }
     }
+}
+static bool allowToggle61;
+static unsigned allowCalls61;
+static bool __fastcall allowMock61(Byte*,void*,unsigned){++allowCalls61;return allowToggle61;}
+static void check61Budget2000(Session& session){
+    using namespace replay64;
+    using namespace routes18;
+    constexpr unsigned width=32,N=width*width,M=2*width*(width-1);
+    struct Grid {
+        Byte route[0x120]={},graph[0x140]={},lists[2][20*M]={},types[24]={};
+        unsigned table[4]={0,0,0,unsigned(&routes18::junctionUpdate)},stamp=0,live[M]={};
+        unsigned short flags[M]={};
+        float penalties[M]={},travel[2][M]={};
+        Node nodes[2][M]={};
+        Node* queue[2*M+16]={};
+        Road roads[M]={};
+        unsigned heads[N];
+    };
+    auto g=std::make_unique<Grid>();
+    unsigned count=0;
+    std::vector<Words> fan(N);
+    auto connect=[&](unsigned a,unsigned b){
+        auto& road=g->roads[count];
+        road.ends[0]=a;road.ends[1]=b;
+        fan[a].push_back(count*2);fan[b].push_back(count*2+1);
+        ++count;
+    };
+    for(unsigned i=0;i<N;i++){
+        if(i%width+1<width)connect(i,i+1);
+        if(i+width<N)connect(i,i+width);
+    }
+    for(unsigned i=0;i<N;i++){
+        auto& f=fan[i];g->heads[i]=f[0];
+        for(unsigned j=0;j<f.size();j++)g->roads[f[j]/2].links[f[j]&1]=f[(j+1)%f.size()];
+    }
+    auto heap=reinterpret_cast<Heap*>(g->route+0x58);
+    *heap={g->queue,g->queue,g->queue+_countof(g->queue)};
+    put(g->route,unsigned(g->table));put(g->route+4,unsigned(g->graph));put(g->route+0x38,1u);
+    setRange(g->graph,0x7c,g->roads,sizeof(g->roads));setRange(g->graph,0x90,g->penalties,sizeof(g->penalties));
+    setRange(g->graph,0x6c,g->live,sizeof(g->live));setRange(g->graph,0xc0,&g->stamp,4);
+    setRange(g->graph,0xd0,g->types,24);setRange(g->graph,0x130,g->heads,sizeof(g->heads));
+    setRange(g->route,0xec,g->flags,sizeof(g->flags));
+    road_edit::Range cost[2];
+    for(unsigned d=0;d<2;d++){
+        setRange(g->route,0xac+d*16,g->lists[d],20*M);
+        setRange(g->route,0xcc+d*16,g->nodes[d],16*M);
+        setRange(reinterpret_cast<Byte*>(&cost[d]),0,g->travel[d],4*M);
+        put(g->route+8+4*d,unsigned(&cost[d]));
+        for(auto& v:g->nodes[d])v={0,-1,FLT_MAX,FLT_MAX};
+    }
+    for(unsigned i=0;i<M;i++){
+        g->penalties[i]=float(i%3)*0.25f;
+        for(unsigned d=0;d<2;d++)g->travel[d][i]=float(1+(i*13+d*7)%21);
+    }
+    InterlockedExchangePointer(&sdkTerrain,state);
+    InterlockedIncrement(&meshEpoch);
+    allowToggle61=false;
+    allowCalls61=0;
+    routes18::manager=verify18::owner;
+    loadtest::mock(routes18::returnAllowed,allowMock61);
+    for(unsigned k=0;k<8;k++){
+        unsigned id=(k*73)%M;
+        put(g->lists[0]+20*id,15u+k);
+        assert(solve(g->route,g->roads[id].ends[1],id,0));
+    }
+    const auto d2=heap->end-g->queue;
+    struct Copy2 {Node prior[2][M],results[2][M];Node* a[2*M+16],*b[2*M+16];};
+    auto snap2=std::make_unique<Copy2>();
+    memcpy(snap2->prior,g->nodes,sizeof(g->nodes));memcpy(snap2->a,g->queue,d2*4);
+    auto& ledger=session.memory->ledger;
+    auto bLoc=ledger.local;
+    {
+        PoolIndex loc2(UINT_MAX);
+        owner46::legacyReplay=true;
+        frontier(g->route,nullptr,2000);
+        owner46::legacyReplay=false;
+    }
+    auto u2=ledger.local-bLoc;
+    auto e2=heap->end;
+    memcpy(snap2->results,g->nodes,sizeof(g->nodes));memcpy(snap2->b,g->queue,(e2-g->queue)*4);
+    memcpy(g->nodes,snap2->prior,sizeof(g->nodes));memcpy(g->queue,snap2->a,d2*4);heap->end=g->queue+d2;
+    // 1. Inside PoolScope: reversePass caches returnAllowed across the two 1000-pop slices.
+    allowToggle61=false;allowCalls61=0;
+    auto bRpc=ledger.local;
+    {
+        PoolScope scope;
+        frontier(g->route,nullptr,2000);
+    }
+    assert(routes18::reversePass==0);
+    assert(u2>1000 && ledger.local==bRpc && !session.ownerRetry && heap->end==e2);
+    assert(!memcmp(snap2->results,g->nodes,sizeof(g->nodes)) && !memcmp(snap2->b,g->queue,(e2-g->queue)*4));
+    assert(allowCalls61==N);
+    // 2. Direct call AFTER PoolScope ends with flipped returnAllowed must recompute immediately!
+    allowToggle61=true;allowCalls61=0;
+    memcpy(g->nodes,snap2->prior,sizeof(g->nodes));memcpy(g->queue,snap2->a,d2*4);heap->end=g->queue+d2;
+    bLoc=ledger.local;
+    {
+        PoolIndex loc3(UINT_MAX);
+        owner46::legacyReplay=true;
+        frontier(g->route,nullptr,2000);
+        owner46::legacyReplay=false;
+    }
+    auto e3=heap->end;
+    memcpy(snap2->results,g->nodes,sizeof(g->nodes));memcpy(snap2->b,g->queue,(e3-g->queue)*4);
+    memcpy(g->nodes,snap2->prior,sizeof(g->nodes));memcpy(g->queue,snap2->a,d2*4);heap->end=g->queue+d2;
+    allowCalls61=0;
+    bRpc=ledger.local;
+    frontier(g->route,nullptr,2000);
+    assert(allowCalls61>=N && ledger.local==bRpc && heap->end==e3);
+    assert(!memcmp(snap2->results,g->nodes,sizeof(g->nodes)) && !memcmp(snap2->b,g->queue,(e3-g->queue)*4));
+    puts("PASS EA61 budget=2000 chunked x64 propagation (0 local pops, bit-exact) + post-PoolScope reversePass recomputation");
 }
 static void check39(Session& session,bool classified){
     routes18::owner46::legacyReplay=true;

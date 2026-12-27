@@ -602,6 +602,7 @@ int wmain(int argc,wchar_t** argv){
 #ifdef OPENSCP_TRAFFIC64
     if(argc==3 && !wcscmp(argv[1],L"--ea41-study"))return test37::run(argv[2],true);
     if(argc==3 && !wcscmp(argv[1],L"--ea54-test"))return test37::run(argv[2],false,true);
+    if(argc==3 && !wcscmp(argv[1],L"--ea61-test"))return test37::runEa61(argv[2]);
     if(argc==3 && (!wcscmp(argv[1],L"--ea37-test") || !wcscmp(argv[1],L"--ea39-test")))return test37::run(argv[2]);
 #endif
     if(argc==3 && !wcscmp(argv[1],L"--save-bench"))return saveBench::run(argv[2]);

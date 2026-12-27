@@ -67,20 +67,27 @@ static void __fastcall transport(Byte* g,void*,float dt,float real){
 }
 #ifdef OPENSCP_TRAFFIC64
 static unsigned sequence47;
+static bool shrinkTable47;
 static void __fastcall barrierTest(Byte* game,void*){
     checkThread();assert(!game[0x188c]);
-    assert(sequence47==0 || sequence47==3 || sequence47==6);++sequence47;
+    if(shrinkTable47)assert(sequence47==0 || sequence47==2 || sequence47==5);
+    else assert(sequence47==0 || sequence47==3 || sequence47==6);
+    ++sequence47;
 }
 static void __fastcall deltaTest(Byte* game,void*){
-    assert(!game[0x188c] && sequence47==4);++sequence47;
+    assert(!game[0x188c] && (shrinkTable47?sequence47==3:sequence47==4));++sequence47;
 }
 static void __fastcall transportTest(Byte* h,void*,float dt){
     auto g=reinterpret_cast<Byte*>(word(h+4));
     assert(dt==0.125f && g[0x188c]==1 && word(h+8)==sequence47);
+    if(shrinkTable47 && sequence47==1){
+        // Shrink g+0x264..0x268 mid-pass from 2 entries to 1; entry 1 must never execute.
+        put(g+0x268,word(g+0x264)+4u);
+    }
     ++sequence47;
 }
 static void __fastcall simulationTest(Byte* game,void*,float dt){
-    assert(!game[0x188c] && sequence47==5 && dt==0.125f);++sequence47;
+    assert(!game[0x188c] && (shrinkTable47?sequence47==4:sequence47==5) && dt==0.125f);++sequence47;
 }
 static void check47(){
     Byte g[0x1908]={};
@@ -93,10 +100,37 @@ static void check47(){
     loadtest::mock(deltas47,deltaTest);
     loadtest::mock(original,simulationTest);
     executing=true;
+    shrinkTable47=false;
     sequence47=0;runFrame47(g,0.125f);
     assert(sequence47==7 && !g[0x188c]);
+    // Regression: mid-frame handler table shrink must stop cleanly without reading stale slot.
+    setRange(g,0x264,table,sizeof(table));
+    shrinkTable47=true;
+    sequence47=0;
+    runFrame47(g,0.125f);
+    assert(sequence47==6 && !g[0x188c]);
+    shrinkTable47=false;
     executing=false;original=old;barrier47=deltas47=nullptr;
-    puts("PASS EA47 three transaction barriers, ordered handlers, deltas and simulation");
+    // Regression: RuleClock::capture must reject NaN/Inf rates or offsets.
+    {
+        bool savedCompat=sim17::ruleClockCompatible;
+        sim17::ruleClockCompatible=true;
+        float rates[2]={1.f,NAN};
+        float offsets[2]={0.f,0.f},phaseBuf[2]={},periodBuf[2]={};
+        setRange(g,0x18b4,rates,sizeof(rates));setRange(g,0x18c4,offsets,sizeof(offsets));
+        setRange(g,0x18d4,phaseBuf,sizeof(phaseBuf));setRange(g,0x18e4,periodBuf,sizeof(periodBuf));
+        sim17::RuleClock rc{};
+        rc.capture(g);
+        assert(rc.n==0);
+        rates[1]=INFINITY;
+        rc.capture(g);
+        assert(rc.n==0);
+        rates[1]=0.5f;
+        rc.capture(g);
+        assert(rc.n==2);
+        sim17::ruleClockCompatible=savedCompat;
+    }
+    puts("PASS EA47 three transaction barriers, ordered handlers, mid-pass shrink, RuleClock finite guard, deltas and simulation");
 }
 #endif
 static void check(){

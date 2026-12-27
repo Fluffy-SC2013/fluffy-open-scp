@@ -32,18 +32,32 @@ static bool ordered(const Byte* first,const Byte* last,bool reverse){
     }
     return true;
 }
-static void sortLists(Byte* paths,U n){
+static bool validListRange(U start,U end){
+    if(start==end)return true;
+    return start!=0 && start<end && !(start&3u) &&
+           ((end-start)%20u)==0 && (end-start)<=65536u*20u;
+}
+static bool sortLists(Byte* paths,U n){
+    // Pre-validate every per-list [start, end) range before sorting so a
+    // transiently malformed or reversed span never reaches ordered() or EASTL.
+    for(U i=0;i<n;i++){
+        auto path=paths+56*i;
+        for(U dir=0;dir<2;dir++){
+            auto list=path+24+16*dir;
+            if(!validListRange(word(list),word(list+4)))return false;
+        }
+    }
     for(U i=0;i<n;i++,paths+=56){
         for(U dir=0;dir<2;dir++){
             auto list=paths+24+16*dir;
             U start=word(list),end=word(list+4);
             if(start==end)continue;
             auto first=reinterpret_cast<Byte*>(start),last=reinterpret_cast<Byte*>(end);
-            if(start && start<end && !(start&3) && (end-start)%20==0 &&
-               ordered(first,last,dir!=0))continue;
+            if(ordered(first,last,dir!=0))continue;
             (dir?ascending:descending)(first,last,0);
         }
     }
+    return true;
 }
 static void __fastcall sortVehicles(Byte* obj,void*){
     using Native=void(__thiscall*)(Byte*);
@@ -53,7 +67,8 @@ static void __fastcall sortVehicles(Byte* obj,void*){
        U(native)!=0x83eda0 || !retail::supportedMxcsr(_mm_getcsr()))return native(obj);
     auto paths=range(obj,0x110);
     if(!paths.validFor(56) || paths.end-paths.start>32768*56)return native(obj);
-    sortLists(reinterpret_cast<Byte*>(paths.start),(paths.end-paths.start)/56);
+    if(!sortLists(reinterpret_cast<Byte*>(paths.start),(paths.end-paths.start)/56))
+        native(obj);
 }
 
 // 624B10 is a pure SSE polynomial of 12 words and t. Compare every

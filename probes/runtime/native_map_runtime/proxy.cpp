@@ -165,6 +165,7 @@ THUNK(28,12) THUNK(29,13) THUNK(30,14) THUNK(31,15) THUNK(32,16) THUNK(33,17)
 THUNK(34,18) THUNK(35,19) THUNK(36,20)
 
 #include "contour_device.h"
+#include "sdk_va_budget.h"
 #ifdef OPENSCP_GRAPHICS_TEST
 #include "graphics_test.h"
 #endif
@@ -178,10 +179,10 @@ extern "C" IDirect3D9* WINAPI Proxy37(UINT version) {
 #ifdef OPENSCP_GRAPHICS_TEST
     IDirect3D9* factory = graphics_test::create(version, create);
 #elif defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SDK_PRELOAD)
-    // Use the managed-pool-compatible factory. The Ex device cannot load
-    // the retail managed textures. Never reinterpret a third-party export.
+    // Use the managed-pool-compatible factory only when x86 VA headroom allows
+    // 9On12 + D3D12 + Vulkan without starving 8K city allocations.
     IDirect3D9* factory = nullptr;
-    if(systemProvider && contourEnabled && forwarders[4]){
+    if(systemProvider && contourEnabled && forwarders[4] && sdk_va::canUse9On12()){
         D3D9ON12_ARGS options{};
         options.Enable9On12=TRUE;
         factory=reinterpret_cast<PFN_Direct3DCreate9On12>(forwarders[4])(version,&options,1);
