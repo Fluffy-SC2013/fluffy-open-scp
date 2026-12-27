@@ -51,6 +51,10 @@ static void compareSegments(){
         const bool ref=retail::sdk_clip_xy(a,b,poly,4,&lo,&hi,&edge);
         assert(retail::clipQuad(a,b,poly,&x,&y,&z)==ref);
         assert(!memcmp(&lo,&x,4) && !memcmp(&hi,&y,4) && z==edge);
+        edge=z=99;
+        const bool tri=retail::sdk_clip_xy(a,b,poly,3,&lo,&hi,&edge);
+        assert(retail::clipQuad(a,b,poly,&x,&y,&z,3)==tri);
+        assert(!memcmp(&lo,&x,4) && !memcmp(&hi,&y,4) && z==edge);
     }
     float box[]={0,0,0,2,2,2,2,0};
     unsigned sums[2]={};
@@ -80,6 +84,7 @@ static void compareQuad(){
         point[0]=i%4?random():poly[0];
         point[1]=i%2?random():poly[1];
         assert(retail::insideQuad(poly,point)==retail::sdk_clip_xy(point,nullptr,poly,4,nullptr,nullptr,nullptr));
+        assert(retail::insideQuad(poly,point,3)==retail::sdk_clip_xy(point,nullptr,poly,3,nullptr,nullptr,nullptr));
     }
     float box[]={0,0,0,2,2,2,2,0};
     unsigned sums[2]={};
@@ -198,7 +203,14 @@ static void tests(){
     assert(retail::read(stream,nullptr,menu,4)==4 && pos==4096);
     assert(retail::finish(stream,nullptr));
     assert(load42::extra[load42::Early]==1 && load42::words[29]==4096);
+    retail::contains=[](const float*,int,const float*){return false;};
+    float triangle[]={0,0,0,2,2,0},point[]={0.5f,0.5f};
+    assert(retail::inside(triangle,3,point) && retail::inside(poly,4,point));
+    assert(retail::clip(a,b,triangle,3,&lo,&hi,&edge) && lo==0.25f && hi==0.5f && edge==1);
+    assert(retail::clip(a,b,poly,4,&lo,&hi,&edge) && lo==0.25f && hi==0.75f && edge==1);
     load42::retire();load42::enabled=false;
+    assert(!retail::inside(triangle,3,point) && !retail::clip(a,b,poly,4,&lo,&hi,&edge));
+    puts("PASS pre-terrain triangle/quad and menu fallback, 65536 triangle segment and point comparisons");
     state[0x76]=0;
     assert(retail::begin(stream,nullptr,state));
     assert(retail::read(stream,nullptr,menu,4)==4 && pos==4);
@@ -959,7 +971,7 @@ int wmain(int argc,wchar_t** argv){
             assert(camera==(mismatch?0u:1u));
         }
 #endif
-        assert(patches.size()==(stock?90u:(mismatch?21u:(ea?109u:41u)))+laneEntry+movement+camera+commuteSlot);
+        assert(patches.size()==(stock?91u:(mismatch?21u:(ea?110u:41u)))+laneEntry+movement+camera+commuteSlot);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

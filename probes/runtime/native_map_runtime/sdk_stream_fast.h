@@ -4,6 +4,7 @@
 // virtual calls during city loading and saving.
 #include <stdlib.h>
 namespace streamFast {
+static bool (__cdecl *readArrayStock)(Byte*,unsigned*,unsigned,unsigned);
 static unsigned (__cdecl *readLineStock)(Byte*,char*,unsigned);
 static bool (__cdecl *readU32Stock)(Byte*,unsigned*,unsigned);
 static bool (__cdecl *writeU32Stock)(Byte*,const unsigned*,unsigned,unsigned);
@@ -42,6 +43,45 @@ static bool matches(const Byte* base){
            !memcmp(base+0x4f1640,rlPfx,sizeof(rlPfx)) &&
            !memcmp(base+0x4f15a0,r32Pfx,sizeof(r32Pfx)) &&
            !memcmp(base+0x4f18e0,w32Pfx,sizeof(w32Pfx));
+}
+
+// ReadInt32(array) forwards to ReadUint32(array). The scalar reader has
+// the same prologue, so also pin the complete read/short-read/swap body.
+static bool arrayMatches(const Byte* base){
+    unsigned hash=2166136261u;
+    for(unsigned i=0;i<108;++i)hash=(hash^base[0x4f14c0+i])*16777619u;
+    return hash==0xc532581bu;
+}
+static __forceinline void swapWords(Byte* dst,const Byte* src,unsigned count){
+    for(unsigned i=0;i<count;++i){
+        unsigned v;
+        memcpy(&v,src+4*i,4);
+        v=_byteswap_ulong(v);
+        memcpy(dst+4*i,&v,4);
+    }
+}
+static bool __cdecl readArray(Byte* stream,unsigned* out,unsigned count,unsigned endian){
+    if(!stream || !out || count<16 || count>UINT_MAX/4 || endian==1 ||
+       word(stream)!=kVtblZlibDec || !stream[0x14] || !ReadAcquire(&load42::generation))
+        return readArrayStock(stream,out,count,endian);
+    auto slot=retail::lookup(stream,retail::Action::Find);
+    if(!slot)return readArrayStock(stream,out,count,endian);
+    auto& w=slot->w;
+    const unsigned bytes=count*4;
+    auto dst=reinterpret_cast<Byte*>(out);
+    if(w.start<=w.end && w.end-w.start>=bytes){
+        // Fuse the window copy with conversion. The private window never
+        // aliases the caller's map or slot storage.
+        swapWords(dst,w.data+w.start,count);
+        w.start+=bytes;
+        if(w.start==w.end && slot->eof)stream[0x15]=1;
+        return true;
+    }
+    // Crossing a window can short-read. Leave the entire prefix in wire
+    // order on failure, as the native single Read does.
+    if(retail::read(stream,nullptr,dst,bytes)!=bytes)return false;
+    swapWords(dst,dst,count);
+    return true;
 }
 
 static bool readMemoryU32(Byte* stream,unsigned endian,unsigned* out){

@@ -335,6 +335,30 @@ static void testStreamFast(){
     assert(retail::read(zobj,nullptr,zfirst,4)==4);
     assert(streamFast::readU32(zobj,&val,1u) && val==0x07060504u);
     assert(streamFast::readU32(zobj,&val,0u) && val==0x08090a0bu);
+    streamFast::readArrayStock=[](Byte*,unsigned*,unsigned,unsigned){return false;};
+    std::vector<unsigned> values(17501,0xdeadbeef);
+    assert(!streamFast::readArray(zobj,values.data(),16,0));
+    const bool savedEnabled=load42::enabled;
+    load42::enabled=true;
+    load42::phase(0,true,false);
+    assert(!streamFast::readArray(zobj,values.data(),16,1));
+    assert(!streamFast::readArray(zobj,values.data(),UINT_MAX,0));
+    assert(!streamFast::readArray(zobj,values.data(),15,0));
+    unsigned cursor=12;
+    for(unsigned count:{19u,1024u,16u,17u,18u,16403u}){
+        assert(streamFast::readArray(zobj,values.data(),count,0));
+        for(unsigned i=0;i<count;++i,cursor+=4)
+            assert(values[i]==(unsigned(Byte(cursor))<<24 | unsigned(Byte(cursor+1))<<16 |
+                               unsigned(Byte(cursor+2))<<8 | Byte(cursor+3)));
+    }
+    assert(cursor==70000 && zobj[0x15]);
+    assert(retail::finish(zobj,nullptr) && retail::begin(zobj,nullptr,state));
+    assert(retail::read(zobj,nullptr,zfirst,1)==1);
+    values.back()=0xdeadbeef;
+    assert(!streamFast::readArray(zobj,values.data(),17500,0));
+    for(unsigned i=0;i<69999;++i)assert(reinterpret_cast<Byte*>(values.data())[i]==Byte(i+1));
+    assert(zobj[0x15] && values.back()==0xdeadbeef);
+    load42::retire();load42::enabled=savedEnabled;
     assert(retail::finish(zobj,nullptr));
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     assert(fallbackR32Calls==0);
@@ -355,7 +379,7 @@ static void testStreamFast(){
     writtenStream.clear();writeCalls=0;failWriteAtCall=true;
     assert(!streamFast::writeU32(writer,words.data(),unsigned(words.size()),0u) && writeCalls==2);
     failWriteAtCall=false;
-    puts("PASS streamFast ReadLine, ReadUint32 (Zlib/Buffered/Memory/File), and WriteUint32 batching");
+    puts("PASS streamFast ReadLine, ReadUint32, array window/direct/short reads and WriteUint32 batching");
 }
 
 // Reference byte-by-byte RefPack decoder mirroring 0x94bef0 for differential verification.
@@ -446,6 +470,15 @@ static void testRefpack(){
         assert(decode(input,guard,2)==UINT_MAX && guard[2]==3 && guard[3]==4);
     }
     assert(decode({0x10,0xfb,0,0,3,0,0,0xfc},fastOut.data(),3)==UINT_MAX);
+    // Final 3-byte repeat with one to four source bytes remaining.
+    // The fast literal copy must stay inside the output too.
+    for(unsigned tail:{0u,1u,2u,3u}){
+        Bytes input={0x10,0xfb,0,0,Byte(7+tail),0xe0,1,2,3,4,0,3,Byte(0xfc+tail)};
+        for(unsigned i=0;i<tail;++i)input.push_back(Byte(i+5));
+        Bytes expected(14,0xaa),actual(14,0xaa);
+        assert(refpackReference(expected.data(),input.data())==7+tail);
+        assert(decode(input,actual.data(),7+tail)==7+tail && actual==expected);
+    }
     puts("PASS bounded RefPack SSE2, overlap, truncation, distance and capacity");
 }
 
@@ -508,6 +541,7 @@ static void verify(Byte* data,bool enabled){
     assert(loadAccel::texTtl::matches(data));
     assert(loadAccel::aoCacheGuard::matches(data));
     assert(streamFast::matches(data));
+    assert(streamFast::arrayMatches(data));
     assert(refpack::matches(data));
     auto has=[&](unsigned rva,auto handler){
         unsigned hits=0;
@@ -524,6 +558,7 @@ static void verify(Byte* data,bool enabled){
     has(0x0fb4a0,loadAccel::texTtl::update);
     has(0x0f90b0,loadAccel::aoCacheGuard::saveToDb);
     has(0x4f1640,streamFast::readLine);
+    has(0x4f14c0,streamFast::readArray);
     has(0x4f15a0,streamFast::readU32);
     has(0x4f18e0,streamFast::writeU32);
     has(0x54c610,refpack::decompress);
@@ -537,7 +572,8 @@ static void verify(Byte* data,bool enabled){
     data[0x0f90c3]^=1;assert(!loadAccel::aoCacheGuard::matches(data));data[0x0f90c3]^=1;
     data[0x4f1640]^=1;assert(!streamFast::matches(data));data[0x4f1640]^=1;
     data[0x54c610]^=1;assert(!refpack::matches(data));data[0x54c610]^=1;
-    puts("PASS load-accel 9 EA entries, handlers, and single-byte tamper rejection");
+    data[0x4f14dd]^=1;assert(!streamFast::arrayMatches(data));data[0x4f14dd]^=1;
+    puts("PASS load-accel 10 EA entries, handlers, and single-byte tamper rejection");
 }
 
 }

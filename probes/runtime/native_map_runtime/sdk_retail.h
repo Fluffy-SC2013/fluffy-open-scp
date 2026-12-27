@@ -205,11 +205,18 @@ static void __cdecl sample(const float* p,float length,float offset,float* dist,
     sdk_curve8(key,values,true);
 }
 static bool valid(const void* p) {return p && !(uintptr_t(p)&3);}
+// Repeat the last triangle vertex in lane 3. This adds a zero-length
+// edge at the end without touching a seventh float or renumbering hits.
+static __m128 lastPair(const float* poly,int n){
+    if(n==4)return _mm_loadu_ps(poly+4);
+    auto last=_mm_loadl_pi(_mm_setzero_ps(),reinterpret_cast<const __m64*>(poly+4));
+    return _mm_movelh_ps(last,last);
+}
 // Four directed edges in the order (3,0),(0,1),(1,2),(2,3).
 // Mask non-crossing lanes before arithmetic, keeping the scalar predicate
 // and its exact subtract, multiply, divide, add sequence for the others.
-static bool insideQuad(const float* poly,const float* point){
-    const auto a=_mm_loadu_ps(poly),b=_mm_loadu_ps(poly+4);
+static bool insideQuad(const float* poly,const float* point,int n=4){
+    const auto a=_mm_loadu_ps(poly),b=lastPair(poly,n);
     const auto x=_mm_shuffle_ps(a,b,_MM_SHUFFLE(2,0,2,0));
     const auto y=_mm_shuffle_ps(a,b,_MM_SHUFFLE(3,1,3,1));
     const auto lastY=_mm_shuffle_ps(y,y,_MM_SHUFFLE(2,1,0,3));
@@ -228,20 +235,24 @@ static bool insideQuad(const float* poly,const float* point){
     return ((0x6996u>>bits)&1)!=0;
 }
 static bool __cdecl inside(const float* poly,int n,const float* a) {
-    if(!inSdkCity() || n<3 || n>65536 || !valid(poly) || !valid(a))return contains(poly,n,a);
-    if(n==4 && supportedMxcsr(_mm_getcsr()))return insideQuad(poly,a);
+    if(n<3 || n>65536 || !valid(poly) || !valid(a))return contains(poly,n,a);
+    // Only the stateless numeric operations are safe before terrainInit.
+    const bool city=inSdkCity();
+    if(n<=4 && ((city && n==4) || (eaLoading && ReadAcquire(&load42::generation))) &&
+       supportedMxcsr(_mm_getcsr()))return insideQuad(poly,a,n);
+    if(!city)return contains(poly,n,a);
     return sdk_clip_xy(a,nullptr,poly,n,nullptr,nullptr,nullptr);
 }
 // segment_xy, four edges at once. Fold in winding order: even a rejected
 // segment exposes the partial interval, and equal hits keep the first edge.
-static bool clipQuad(const float* a,const float* b,const float* poly,float* lo,float* hi,unsigned* edge){
+static bool clipQuad(const float* a,const float* b,const float* poly,float* lo,float* hi,unsigned* edge,int n=4){
     *lo=0.f;
     if(a[0]==b[0] && a[1]==b[1]){
         *hi=0.f;
-        return insideQuad(poly,a);
+        return insideQuad(poly,a,n);
     }
     *hi=1.f;
-    const auto p=_mm_loadu_ps(poly),q=_mm_loadu_ps(poly+4);
+    const auto p=_mm_loadu_ps(poly),q=lastPair(poly,n);
     const auto x=_mm_shuffle_ps(p,q,_MM_SHUFFLE(2,0,2,0));
     const auto y=_mm_shuffle_ps(p,q,_MM_SHUFFLE(3,1,3,1));
     const auto u=_mm_sub_ps(_mm_shuffle_ps(x,x,_MM_SHUFFLE(2,1,0,3)),x);
@@ -273,13 +284,14 @@ static bool clipQuad(const float* a,const float* b,const float* poly,float* lo,f
     return true;
 }
 static bool __cdecl clip(const float* a,const float* b,const float* poly,int n,float* lo,float* hi,unsigned* edge) {
-    bool ok=inSdkCity() && n>=3 && n<=65536 && valid(a) && valid(b) && valid(poly);
+    const bool packed=(n==3 || n==4) && eaLoading && ReadAcquire(&load42::generation) &&
+                      supportedMxcsr(_mm_getcsr());
+    bool ok=(packed || inSdkCity()) && n>=3 && n<=65536 && valid(a) && valid(b) && valid(poly);
     for(const void* out:{static_cast<void*>(lo),static_cast<void*>(hi),static_cast<void*>(edge)})
         ok=ok && valid(out) && separate(out,4,a,8) && separate(out,4,b,8) && separate(out,4,poly,n*8);
     if(!ok || lo==hi || !separate(lo,4,edge,4) || !separate(hi,4,edge,4))
         return segment(a,b,poly,n,lo,hi,edge);
-    if(n==4 && eaLoading && ReadAcquire(&load42::generation) && supportedMxcsr(_mm_getcsr()))
-        return clipQuad(a,b,poly,lo,hi,edge);
+    if(packed)return clipQuad(a,b,poly,lo,hi,edge,n);
     return sdk_clip_xy(a,b,poly,n,lo,hi,edge);
 }
 }

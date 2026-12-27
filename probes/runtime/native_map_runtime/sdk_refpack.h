@@ -121,7 +121,13 @@ static unsigned __stdcall decompress(const Byte* src,unsigned bytes,Byte* dst,un
             lit=((op&31u)+1u)<<2;
         }
         if(lit>bytes || lit>left || len>left-lit || dist>size-left+lit)return UINT_MAX;
-        if(lit<=3)copyLitSmall(d,s,lit);
+        // Like copyMatchFast, allow a short speculative suffix within
+        // the declared output only. Never read past the packed input.
+        if(len && bytes>=4 && left>=4){
+            memcpy(d,s,4);
+            s+=lit;d+=lit;
+        }
+        else if(lit<=3)copyLitSmall(d,s,lit);
         else {memcpy(d,s,lit);s+=lit;d+=lit;}
         bytes-=lit;
         left-=lit;
