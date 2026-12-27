@@ -57,17 +57,20 @@ struct Network {
     // own destination. The next eleven route entries begin at +A0.
     bool needed(Byte* vehicle,unsigned seg,unsigned count,float remaining)const{
         int destination=-1;
-        auto begin=word(vehicle+0xcc);
-        if(begin && begin!=word(vehicle+0xd0) && !(begin&3))
+        auto begin=word(vehicle+0xcc),end=word(vehicle+0xd0);
+        if(begin!=end){
+            if(begin<65536 || (begin&3) || end<begin || end-begin<8)return true;
             destination=int(word(reinterpret_cast<Byte*>(begin)+4))>>1;
+        }
         if(int(seg)==destination)return true;
+        if(remaining>160.f)return false;
         float ahead=remaining>=0 && std::isfinite(remaining)?remaining:0;
         for(unsigned k=0;k<11;++k){
             auto step=vehicle+0xa0+4*k;
             short link;memcpy(&link,step,2);
             if(link<0)break;
             unsigned next=unsigned(link)>>1,available;
-            if(!lanes(next,available))return false;
+            if(!lanes(next,available))return true;
             if(available<count)return (!k && remaining<=160.f) || ahead<=110.f;
             if(step[3]==2 || step[3]==3 || int(next)==destination)return ahead<=110.f;
             ahead+=length(next);
@@ -76,16 +79,22 @@ struct Network {
         return false;
     }
 };
-static int choose(unsigned lane,unsigned count,const Lane* seen,float position,float length,float remaining){
+static int choose(unsigned lane,unsigned count,const Lane* seen,float position,float length,float remaining,
+                  unsigned blocked=0){
     if(remaining<=25 || seen[lane].key==-1)return -1;
     float gap=std::fabs(position-seen[lane].position)*length;
     if(!(gap<85.f))return -1;
     float best=gap+12.f;
     int target=-1;
     for(unsigned j:{lane-1,lane+1}){
-        if(j>=count)continue;
+        if(j>=count || (blocked&(1u<<j)))continue;
         float space=std::fabs(position-(seen[j].key==-1?seen[j].bound:seen[j].position))*length;
-        if(space>best){best=space;target=int(j);}
+        if(!(space>gap+12.f))continue;
+        bool empty=seen[j].key==-1;
+        if(target>=0 && empty!=(seen[target].key==-1)){
+            if(!empty)continue;
+        }else if(space<=best)continue;
+        best=space;target=int(j);
     }
     return target;
 }
@@ -120,9 +129,11 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
     float length=net.length(seg);
     if(!length)return;
     Lane seen[4]={};
+    float finish[4];
     for(unsigned j=0;j<4;++j){
         float bound=real(reinterpret_cast<Byte*>(segments.start)+76*seg+16*(dir^1)+4*j);
         seen[j]={nullptr,-1,0,std::isfinite(bound)?bound:float(!dir)};
+        finish[j]=seen[j].bound;
     }
 #ifdef OPENSCP_TRAFFIC64
     auto batch=motion48::current;
@@ -156,14 +167,21 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
         if(!agent || !std::isfinite(position))continue;
         unsigned lane=agent[0x1d2];
         if(lane>=count)continue;
-        float remaining=std::fabs(seen[lane].bound-position)*length;
+        // seen.bound moves to the last leader. It is not the stop line:
+        // a tight queue can still have hundreds of metres to spread out.
+        float remaining=std::fabs(finish[lane]-position)*length;
         unsigned flags=word(agent+0x40);
-        if((flags&0x1c000) && !(flags&0x14237ea) && !net.needed(agent,seg,count,remaining)){
+        bool intent=(flags&0x1c000) && !(flags&0x14237ea);
+        bool trial=changes<12 && !(flags&0x14237ea) && remaining>25 && seen[lane].key!=-1 &&
+                   (agent[0x1d0]>=count || agent[0x1d0]==lane) &&
+                   std::fabs(position-seen[lane].position)*length<85.f;
+        bool required=(intent || trial) && net.needed(agent,seg,count,remaining);
+        if(intent && !required){
             flags&=~0x1c000u;
             sim16::put(agent+0x40,flags);
         }
         int selected=-1;
-        if(changes<12 && !(flags&0x14277ea) && remaining>25 && seen[lane].key!=-1){
+        if(trial && !required){
 #ifdef OPENSCP_TRAFFIC64
             if(batch)++batch->stats[motion48::LaneTrials];
             if(pendingRows){
@@ -176,8 +194,12 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
                 ++batch->stats[motion48::LaneHits];
                 if(result[6]!=UINT_MAX && result[4]<count){
                     ++batch->stats[motion48::Checks];
-                    if(result[5]&(1u<<result[4]))++batch->stats[motion48::Blocked];
+                    // Keep the worker's front/rear veto on every candidate.
+                    // A blocked first choice need not strand an open sibling.
+                    if((result[5]&(1u<<result[4])) || seen[result[4]].key!=-1)
+                        selected=choose(lane,count,seen,position,length,remaining,result[5]);
                     else selected=int(result[4]);
+                    if(selected<0)++batch->stats[motion48::Blocked];
                 }
             }else
 #endif

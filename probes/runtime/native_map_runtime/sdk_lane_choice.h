@@ -129,7 +129,7 @@ static bool remoteSpaces(unsigned link,unsigned count,float length,const Byte* r
 #endif
 // 24A12420: first obstruction in each candidate lane. A vehicle spanning
 // the dividing line occupies both lanes until it finishes moving.
-static bool spaces(Network net,unsigned link,unsigned count,unsigned mask,float* score){
+static bool spaces(Network net,unsigned link,unsigned count,unsigned mask,float* score,unsigned* vacant=nullptr){
     unsigned seg=link>>1,dir=link&1;
     float length=net.length(seg),start[4]={};
     auto rows=range(net.obj,0x21c);
@@ -145,13 +145,22 @@ static bool spaces(Network net,unsigned link,unsigned count,unsigned mask,float*
     auto list=range(path,24+16*dir);
     if(!list.validFor(20))return false;
     const unsigned cars=(list.end-list.start)/20;
+    if(vacant)*vacant=0;
     for(unsigned n=(std::min)(4096u,cars);n && mask;){
 #ifdef OPENSCP_TRAFFIC64
         // Resolve the nearest four entries first. In a queue this often
         // settles all candidate lanes without copying the entire list.
         // Only lanes still missing an obstruction can use the full reply.
         if(n+4==cars && ReadAcquire(&traffic37::enabled) &&
-           remoteSpaces(link,count,length,row,list,mask,score))return true;
+           remoteSpaces(link,count,length,row,list,mask,score)){
+            // A clear lane returns its entire span. A car at the far
+            // stop line already consumes eight metres of that span.
+            if(vacant)for(unsigned i=0;i<count;i++){
+                float end=real(row+(dir^1)*16+i*4);
+                if((mask&(1u<<i)) && score[i]==std::fabs(end-start[i])*length)*vacant|=1u<<i;
+            }
+            return true;
+        }
 #endif
         auto item=reinterpret_cast<Byte*>(list.start)+20*(--n);
         float p=real(item),x=real(item+8)-0.5f;
@@ -165,7 +174,34 @@ static bool spaces(Network net,unsigned link,unsigned count,unsigned mask,float*
             mask&=~(1u<<i);
         }
     }
+    if(vacant && cars<=4096)*vacant=mask;
     return true;
+}
+// A reservation occupies a place even before the car reaches the new
+// segment. Fill empty through lanes first, then prefer the longest
+// remaining gap. Ties keep the native lane or its closest neighbour.
+static unsigned fillThrough(unsigned stock,unsigned mask,unsigned vacant,const float* room,
+                            const Reservations::Counts& booked){
+    // Small differences in stop-line geometry must not pull cars out
+    // of their own free lane and into a neighbouring stream.
+    if((vacant&(1u<<stock)) && !booked[stock] && room[stock]>25.f)return stock;
+    unsigned best=stock;
+    float bestGap=-FLT_MAX;
+    bool clear=false;
+    for(unsigned i=0;i<3;i++){
+        if(!(mask&(1u<<i)))continue;
+        float gap=room[i]-8.f*booked[i];
+        if(!(gap>=12.f))continue;
+        bool open=(vacant&(1u<<i)) && !booked[i] && gap>25.f;
+        if(clear && !open)continue;
+        if(open!=clear || gap>bestGap ||
+           (gap==bestGap && std::abs(int(i)-int(stock))<std::abs(int(best)-int(stock)))){
+            best=i;bestGap=gap;clear=open;
+        }
+    }
+    float own=room[stock]-8.f*booked[stock];
+    if(!clear && own>=12.f && booked[stock]<=booked[best] && bestGap<own+8.f)return stock;
+    return best;
 }
 static bool vehicleId(Byte* obj,Byte* agent,unsigned from,unsigned& id){
     auto path=reinterpret_cast<Byte*>(range(obj,0x110).start)+56*(from>>1);
@@ -227,20 +263,32 @@ static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockL
     unsigned mask=1u<<stockLane;
     if(stockLane && (both || turn==3 || (!consume && turn==1 && before<after)))mask|=1u<<(stockLane-1);
     if(stockLane+1<after && (both || turn==2))mask|=1u<<(stockLane+1);
+    // Only plan a full-width crossing before the intersection spline
+    // is built. An unplanned 72E575 arrival writes the lane directly.
+    bool spread=before==3 && after==3 && turn<=1 && current<3;
+    if(spread){
+        if((flags&(0x14277eau&~0x300u)) || net.needed(agent,to>>1,after,0.f))return stockLane;
+    }
+    unsigned vehicle=0;
+    bool canReserve=!consume && vehicleId(obj,agent,from,vehicle);
+    if(spread && canReserve)mask=7;
     unsigned best=stockLane;
     for(unsigned i=0;i<8;i++)if(bucket[i].key>>34==id)book.discard(bucket[i]);
     float score[4]={};
-    if((mask&(mask-1)) && spaces(net,to,after,mask,score)){
-        for(unsigned i=0;i<after;i++)score[i]-=8.f*book.counts(to)[i];
-        for(unsigned i=0;i<after;i++)
-            if((mask&(1u<<i)) && (!consume || score[i]>=12.f) && score[i]>score[best]+8.f)best=i;
+    unsigned vacant=0;
+    if((mask&(mask-1)) && spaces(net,to,after,mask,score,spread?&vacant:nullptr)){
+        if(spread)best=fillThrough(stockLane,mask,vacant,score,book.counts(to));
+        else{
+            for(unsigned i=0;i<after;i++)score[i]-=8.f*book.counts(to)[i];
+            for(unsigned i=0;i<after;i++)
+                if((mask&(1u<<i)) && (!consume || score[i]>=12.f) && score[i]>score[best]+8.f)best=i;
+        }
     }
-    if(!consume){
+    if(canReserve){
         // 24A12146: an overflowing bucket replaces the route-hashed slot.
         auto place=bucket+(((key>>4)*0x9e3779b97f4a7c15ull)>>61);
         for(unsigned i=0;i<8;i++)if(!bucket[i].key){place=bucket+i;break;}
-        unsigned vehicle;
-        if(vehicleId(obj,agent,from,vehicle))book.reserve(*place,key|best,vehicle,Byte(turn));
+        book.reserve(*place,key|best,vehicle,Byte(turn));
     }
     return best;
 }

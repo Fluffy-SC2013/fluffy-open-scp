@@ -23,11 +23,15 @@ static void __fastcall infoStock(Byte*,void*,Byte*,Byte*){++stockUpdates;}
 static void __fastcall inverseStock(Byte*,void*,float,unsigned,unsigned,float* t,float* over){
     ++fallback;*t=-1;*over=-1;
 }
+static unsigned expectedLane;
 static bool __fastcall permit(Byte*,void*,Byte*,Byte*,unsigned lane,unsigned,unsigned,Lane*){
-    assert(lane==0);return true;
+    assert(lane==expectedLane);return true;
 }
 static void __fastcall moveLeft(Byte*,void*,Byte* a,int key,unsigned){
     assert(key==1 && a[0x1d2]==1);a[0x1d2]=0;
+}
+static void __fastcall moveRight(Byte*,void*,Byte* a,int key,unsigned){
+    assert(key==1 && a[0x1d2]==1);a[0x1d2]=2;
 }
 static void run(settlement::Update& update){
     using sim16::put;
@@ -51,6 +55,7 @@ static void run(settlement::Update& update){
         put(segments+16+4*j,1.f);put(entries+20*j+16,j);
     }
     put(entries,0.8f);put(entries+20,0.5f);put(entries+40,0.46f);
+    put(segments+24,.6f); // no room to escape right yet
     v::storage.reset(new v::Mirror{});
     v::Frame f{obj,update.vehicles};
     v::current=&f;
@@ -70,8 +75,8 @@ static void run(settlement::Update& update){
     assert(s==50);
     v::advance(graph,nullptr,s+1,0,0,&t,&excess);
     assert(std::fabs(t-.51f)<1e-6f && excess==0);
-    auto oldCheck=check;auto oldLeft=left;
-    loadtest::mock(check,permit);loadtest::mock(left,moveLeft);
+    auto oldCheck=check;auto oldLeft=left;auto oldRight=right;
+    loadtest::mock(check,permit);loadtest::mock(left,moveLeft);loadtest::mock(right,moveRight);
     const auto& base=f.cache->active();
     auto rows=base.data[base.seq&1]+base.link[0].start;
     Byte* checked[3];
@@ -91,6 +96,14 @@ static void run(settlement::Update& update){
     put(agents[1]+4+0x40,0u);
     balance(obj,paths+24,0,0,3);
     assert(agents[1][4+0x1d2]==1 && update.vehicles[v::Blocked]==1);
+    // Left has the same rear conflict. Use the newly clear right lane
+    // only after the native manager approves that specific direction.
+    put(segments+24,1.f);expectedLane=2;
+    send();
+    assert(f.cache->out[1][4]==0 && (f.cache->out[1][5]&5)==1);
+    balance(obj,paths+24,0,0,3);
+    assert(agents[1][4+0x1d2]==2 && update.vehicles[v::Changes]==1);
+    agents[1][4+0x1d2]=1;expectedLane=0;
     auto& msg=activeSession->memory->motion;
     send();
     if(msg.reset)send();
@@ -101,7 +114,7 @@ static void run(settlement::Update& update){
     put(entries+40,0.3f);
     send();assert(msg.reset || msg.words==10);
     balance(obj,paths+24,0,0,3);
-    assert(agents[1][4+0x1d2]==0 && update.vehicles[v::Changes]==1);
+    assert(agents[1][4+0x1d2]==0 && update.vehicles[v::Changes]==2);
     // After the lane pass, the native task changes desired speed and brake.
     auto oldInfo=v::agentInfo;loadtest::mock(v::agentInfo,infoStock);
     Byte tx[0xb0]={};
@@ -171,7 +184,7 @@ static void run(settlement::Update& update){
     assert((msg.reset&0xff)==0 && (msg.reset>>8)==0 && msg.words==8);
     v::speedOverride=-1;
     v::agentInfo=oldInfo;
-    check=oldCheck;left=oldLeft;v::inverse=oldInverse;
+    check=oldCheck;left=oldLeft;right=oldRight;v::inverse=oldInverse;
     v::current=nullptr;v::storage.reset();
     puts("PASS EA48/49 multi-handler delta isolation, speed opt-in/linear-probe, movement adoption, neighbour veto and ordered lane change");
 }

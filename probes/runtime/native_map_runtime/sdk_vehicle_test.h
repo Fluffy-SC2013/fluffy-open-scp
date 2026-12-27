@@ -89,6 +89,69 @@ template<int Step> static void __fastcall moveLane(Byte*,void*,Byte* agent,int i
     assert((stage==2 || stage==4) && id==1 && agent[0x1d2]+Step==int(requested));
     agent[0x1d0]=agent[0x1d2];agent[0x1d2]=Byte(requested);stage=5;
 }
+static void parallelQueues(){
+    Byte obj[0x240]={},graph[0xb0]={},paths[112]={},types[32]={},segments[152]={};
+    Byte rows[9][0x1e0]={},entries[180]={};
+    Byte* buckets[9];
+    float lengths[]={200,200};
+    put(obj,0xd26b84u);put(obj+0x30,0x54abdf8cu);put(obj+0xa4,unsigned(graph));
+    put(obj+0x1d4,unsigned(buckets));put(obj+0x1d8,9u);
+    setRange(graph,0x90,lengths,8);setRange(obj,0x110,paths,112);
+    setRange(obj,0xa8,types,32);setRange(obj,0x21c,segments,152);put(types+4,3u);
+    for(unsigned i=0;i<3;i++){
+        put(segments+76+16+4*i,1.f);
+        put(segments+76+48+4*i,1.f);
+    }
+    for(unsigned i=0;i<9;i++){
+        buckets[i]=rows[i];put(rows[i],i);put(rows[i]+4,0xd26b20u);
+        put(entries+20*i+16,i);put(rows[i]+4+0xa4,0xffffu);
+    }
+    for(unsigned dir:{0u,1u})for(unsigned lane:{0u,1u,2u})for(unsigned turn:{0u,1u}){
+        InterlockedIncrement(&meshEpoch);
+        setRange(paths,24+16*dir,entries,sizeof(entries));
+        unsigned selected[9]={};
+        for(unsigned i=0;i<9;i++){
+            auto car=rows[i]+4;
+            put(car+0x9c,dir);put(car+0xa0,(2+dir)|(turn<<24));
+            car[0x1d2]=Byte(lane);car[0x1d0]=255;
+            selected[i]=selectLane(obj,car,0x733c37,lane);
+            assert(selected[i]<3 && (i || selected[i]==lane));
+            assert(selectLane(obj,car,0x722e6f,lane)==selected[i]);
+            if(i%3==2)for(unsigned j=0;j<3;j++){
+                assert(book.counts(2+dir)[j]==(i+1)/3);
+                assert(!book.counts(2+(dir^1))[j]);
+            }
+        }
+        for(unsigned i=9;i>0;--i)
+            assert(selectLane(obj,rows[i-1]+4,0x72e575,lane)==selected[i-1]);
+        assert(!book.heads[2+dir]);
+    }
+    // Keep an empty through lane even when its stop line is staggered.
+    auto car=rows[0]+4;
+    put(car+0x9c,0u);put(car+0xa0,2u);car[0x1d2]=0;
+    put(segments+76+16,.96f);
+    assert(selectLane(obj,car,0x733c37,0)==0);
+    assert(selectLane(obj,car,0x72e575,0)==0);
+    put(segments+76+16,1.f);
+    // Without a planned spline a direct arrival can move only one lane.
+    Byte queue[40]={};
+    put(queue,.1f);put(queue+8,.5f);put(queue+20,.1f);put(queue+28,1.5f);
+    setRange(paths+56,24,queue,40);
+    assert(selectLane(obj,car,0x72e575,0)<2);
+    setRange(paths,24,entries,0);
+    assert(selectLane(obj,car,0x733c37,0)<2 && !book.heads[2]);
+    setRange(paths,24,entries,sizeof(entries));
+    put(car+0xa4,2u|(2u<<24));
+    lengths[1]=90.f;
+    assert(selectLane(obj,car,0x7347b7,0)==0 && !book.heads[2]);
+    put(car+0xa4,0xffffu);lengths[1]=200.f;
+    assert(selectLane(obj,car,0x7347b7,0)==2);
+    assert(selectLane(obj,car,0x72e575,0)==2);
+    put(segments+76+24,.04f);
+    assert(selectLane(obj,car,0x733c37,0)!=2);
+    InterlockedIncrement(&meshEpoch);
+    puts("PASS through queues 3/3/3 both directions, repeated planning, ordered consumption, short lane");
+}
 static void run(){
 #ifdef OPENSCP_TRAFFIC64
     substeps();
@@ -132,6 +195,11 @@ static void run(){
     put(agent+0x40,0x4000u);put(agent+0xa0,2u);replay(1);
     assert(word(agent+0x40)==0x4000);
     put(agent+0xa0,0xffffu);safe=true;replay(5);assert(!word(agent+0x40));
+    // Only six metres behind the leader. Still 102 m to the stop line.
+    put(entries,0.9f);replay(5);
+    put(agent+0xa0,2u);replay(1); // approaching a reduction to two lanes
+    put(agent+0xa0,0xffffu);put(segments+20,.55f);replay(1);
+    put(segments+20,1.f);put(entries,.1f);
     Byte roads[152]={},queue[20]={};
     setRange(obj,0x21c,roads,152);
     put(paths+56+20,0u);
@@ -163,19 +231,19 @@ static void run(){
     assert(selectLane(obj,agent,0x733c37,1)==0);
     auto other=rows[2]+4;
     put(other+0xa0,2u);
-    assert(selectLane(obj,other,0x733c37,1)==0);
+    assert(selectLane(obj,other,0x733c37,1)==2);
     auto third=rows[0]+4;
     put(third+0x40,0u);put(third+0xa0,2u);
-    assert(selectLane(obj,third,0x733c37,1)==2);
-    assert(selectLane(obj,other,0x72e575,1)==0);
-    assert(book.counts(2)[0]==1 && book.counts(2)[2]==1);
+    assert(selectLane(obj,third,0x733c37,1)==0);
+    assert(selectLane(obj,other,0x72e575,1)==2);
+    assert(book.counts(2)[0]==2 && !book.counts(2)[2]);
     assert(selectLane(obj,agent,0x72e575,1)==0);
-    assert(selectLane(obj,third,0x72e575,1)==2);
+    assert(selectLane(obj,third,0x72e575,1)==0);
     assert(!book.counts(2)[0] && !book.counts(2)[2]);
     assert(selectLane(obj,agent,0x733c37,1)==0);
-    assert(selectLane(obj,other,0x733c37,1)==0);
+    assert(selectLane(obj,other,0x733c37,1)==2);
     buckets[1]=nullptr;
-    assert(selectLane(obj,third,0x733c37,1)==0 && book.counts(2)[0]==2);
+    assert(selectLane(obj,third,0x733c37,1)==0 && book.counts(2)[0]==1 && book.counts(2)[2]==1);
     buckets[1]=rows[1];
     other[0xa3]=3;
     third[0x1d2]=2;
@@ -220,6 +288,7 @@ static void run(){
     puts("PASS EA57 collision cycles, reservation reset, split-lane tail, deep obstruction and reordered IDs");
 #endif
     put(obj+0x30,0u);replay(1);
+    parallelQueues();
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     puts("PASS SDK30 owner order, adjacent lanes, veto, escape, turn retention, reservations, consume, despawn, turn cancellation, epoch and non-car fallback");
 }
