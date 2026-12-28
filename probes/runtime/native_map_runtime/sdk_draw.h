@@ -102,6 +102,9 @@ static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader met
         boundPixel={address,revision,true,{}};
     return hr;
 }
+#ifdef OPENSCP_SCENE73
+static bool scenePass(Device* d){return eligible(d);}
+#endif
 static HRESULT WINAPI begin(Device* d){
     resident::drop();
     current=nullptr;
@@ -111,6 +114,11 @@ static HRESULT WINAPI begin(Device* d){
     // Read the chord once per scene, outside the shader cache lock.
     const bool inCity=hr==D3D_OK && sdkCityActive();
     showReference=inCity && cityChord(VK_F9);
+#ifdef OPENSCP_SCENE73
+    if(hr==D3D_OK && !recording)
+        live73::begin(d,inCity && sdkCityFrameReady() && !authoredMapActive() && !disabled,
+                      inCity && cityChord(VK_F7),sdkCityRenderEpoch());
+#endif
 #ifdef OPENSCP_SKYLINE_FOCUS
     if(inCity)focusToggle.update(cityChord(VK_F10));
 #endif
@@ -128,6 +136,16 @@ static HRESULT WINAPI begin(Device* d){
     return hr;
 }
 static HRESULT WINAPI end(Device* d){
+#ifdef OPENSCP_SCENE73
+    if(ReadAcquire(&live73::enabled)){
+        live73::Guard lock(true);
+        auto live=live73::active;
+        if(live && live->device==d && live->bound){
+            if(live->original)originalSet.get(d)(d,live->original.Get());
+            live->unbind();
+        }
+    }
+#endif
     restoreCubeBias(d);
 #ifdef OPENSCP_SKYLINE_COMPARE
     showReference=false;
@@ -212,6 +230,9 @@ static void restoreBindings(Device* d){
 using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
 static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
+#ifdef OPENSCP_SCENE73
+    {live73::Guard lock(true);live73::close();}
+#endif
     if(cubeBias.device==d)cubeBias={};
 #ifdef OPENSCP_SKYLINE_VULKAN
     city_vk::reset();

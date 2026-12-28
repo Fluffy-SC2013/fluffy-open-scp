@@ -1,4 +1,7 @@
 #pragma once
+#ifdef OPENSCP_SCENE73
+#include "sdk_live_input.h"
+#endif
 // EA cVolumeDecalManager::DrawLayer, unit AO only. The actor volumes
 // have a different owner and are deliberately outside this call site.
 // Keep the original sort, material counts, asynchronous requests and
@@ -137,6 +140,15 @@ static void __fastcall layer(Byte* sub,void*,unsigned flags,unsigned id,Byte** v
     if(((flags&15)==2 || (flags&15)==1) && inSdkCity() && views && *views && !restore.old){
         c={sub-24,*views,sceneDevice::current(),city12::epoch(),(flags&15)==1};
         activeLayer=&c;
+#ifdef OPENSCP_SCENE73
+        // The same viewer and mUnitTransforms used by omit(). Submit
+        // only as render inputs, never retain pointers past this pass.
+        if(ReadAcquire(&live73::enabled) && !(c.device&1) && graphics && *graphics){
+            const auto v=city12::road_edit::range(*graphics,0xdc);
+            if(v.validFor(56) && v.start)
+                live73::publish(c.viewer+0xc0,reinterpret_cast<const Byte*>(v.start),(v.end-v.start)/56);
+        }
+#endif
     }
     nativeLayer(sub,flags,id,views,stats);
 }

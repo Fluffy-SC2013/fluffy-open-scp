@@ -6,6 +6,9 @@
 #include "sdk_device_generation.h"
 #ifdef OPENSCP_SKYLINE_VULKAN
 #include "sdk_vulkan.h"
+#ifdef OPENSCP_SCENE73
+#include "sdk_live_scene.h"
+#endif
 #endif
 #endif
 
@@ -165,6 +168,10 @@ static unsigned nextVariant;
 #ifdef OPENSCP_SDK_PRELOAD
 static volatile LONG shaderEpoch;
 namespace draw {
+#ifdef OPENSCP_SCENE73
+extern "C" bool sdkCityFrameReady();
+static bool scenePass(IDirect3DDevice9*);
+#endif
 struct Request {
     uintptr_t source;
     unsigned mode;
@@ -637,6 +644,32 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
 }
 
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
+#if defined(OPENSCP_SCENE73) && defined(OPENSCP_SDK_PRELOAD)
+    // The verified bloom combine writes the city before EA draws UI.
+    // Never substitute the menu, isolated depth pass, or an unknown shader.
+    if(ReadAcquire(&live73::enabled)){
+        live73::Guard lock;
+        auto* live=lock.held?live73::active:nullptr;
+        if(live && live->device==device){
+            live->unbind();
+            bool combine=false;
+            if(shader && sdkCityActive() && draw::sdkCityFrameReady() && !authoredMapActive() &&
+               live->epoch==sdkCityRenderEpoch() && draw::scenePass(device)){
+                AcquireSRWLockShared(&variantLock);
+                for(unsigned link=variantIndex.first(shader);link;link=variantIndex.next[link-1]){
+                    auto& v=variants[link-1];
+                    if(v.key==shader && (!v.device || v.device==device) && v.mode==VariantMode::ClearBloom){combine=true;break;}
+                }
+                ReleaseSRWLockShared(&variantLock);
+            }
+            if(combine && live->bind(originalShader.get(device))){
+                auto hr=draw::submitShader(device,live->shader.Get(),originalSet.get(device));
+                if(hr==D3D_OK){live->original=shader;return hr;}
+                live->unbind();
+            }
+        }
+    }
+#endif
 #if defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
     return selectShader(device,shader,showReference,cityFocus());
 #elif defined(OPENSCP_SKYLINE_COMPARE) && defined(OPENSCP_SDK_PRELOAD)

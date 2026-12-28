@@ -587,6 +587,9 @@ static void checkVariantIndex(){
     puts("PASS variant index collision, ordered siblings, removal and eviction");
 }
 
+#ifdef OPENSCP_SCENE73
+#include "sdk_live_scene_test.h"
+#endif
 int main(){
     checkVariantIndex();
     namespace g=contour::draw;
@@ -605,6 +608,12 @@ int main(){
     D3DPRESENT_PARAMETERS pp{};
     pp.Windowed=TRUE;
     pp.BackBufferWidth=pp.BackBufferHeight=1;
+#ifdef OPENSCP_SCENE73
+    wchar_t poses[MAX_PATH]{};
+    const DWORD count=GetEnvironmentVariableW(L"OPENSCP_TEST_CITY_POSES",poses,MAX_PATH);
+    assert(count<MAX_PATH);
+    if(count){pp.BackBufferWidth=1920;pp.BackBufferHeight=1080;}
+#endif
     pp.SwapEffect=D3DSWAPEFFECT_DISCARD;
     pp.hDeviceWindow=GetDesktopWindow();
     IDirect3DDevice9* dev=nullptr;
@@ -619,6 +628,9 @@ int main(){
     g::cubeLodBiasOverride=1;
     g::cubeLodBiasOverrideBits=0xc0000000u;
     g::install(dev);
+#ifdef OPENSCP_SCENE73
+    if(count){liveTrial(dev,poses);dev->Release();factory->Release();return 0;}
+#endif
 #ifdef OPENSCP_SKYLINE_PHOTO
     checkPhoto(dev);
 #endif

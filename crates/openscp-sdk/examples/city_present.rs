@@ -9,6 +9,9 @@ mod host;
 #[path = "support/inspect.rs"]
 mod inspect;
 #[cfg(windows)]
+#[path = "support/live_scene.rs"]
+mod live_scene;
+#[cfg(windows)]
 #[path = "support/pixel.rs"]
 mod pixel;
 #[cfg(windows)]
@@ -40,6 +43,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     use std::time::{Duration, Instant};
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--scene73") {
+        return live_scene::run(&args[1..]);
+    }
     let extras = scene::extra_packages(&mut args)?;
     if let Some(mode) = args
         .first()

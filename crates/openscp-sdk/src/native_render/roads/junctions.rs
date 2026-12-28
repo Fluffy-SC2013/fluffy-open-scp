@@ -573,6 +573,14 @@ fn junction(
         let columns = if b.hi <= 0. { span.south } else { span.north };
         for (slot, &a) in columns.iter().enumerate() {
             let (id, angle, z) = table.select(a, b, arms.len())?;
+            // A median straddling both quadrants may span a transition
+            // only when both sides select the same mesh, rotation and Z.
+            if b.lo < 0.
+                && b.hi > 0.
+                && table.select(span.south[slot], b, arms.len())? != (id, angle, z)
+            {
+                return None;
+            }
             if let std::collections::btree_map::Entry::Vacant(e) = models.entry(id) {
                 let property = prop(game, 0, id)?;
                 let mesh = key(&property, 0xf9efbb, 0)?;
@@ -697,7 +705,7 @@ pub(super) fn build(
             north: top,
             height,
         };
-        if north != south && (!span.compatible() || rows.iter().any(|b| b.lo < 0. && b.hi > 0.)) {
+        if north != south && !span.compatible() {
             continue;
         }
         let width = span.half();

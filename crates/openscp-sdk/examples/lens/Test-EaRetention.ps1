@@ -24,6 +24,7 @@ function Read-EaBundle([string]$Exe) {
     $bundle = @{}
     $names = @('runtime', 'dawn39', 'traffic39')
     if ('skyline64' -cin $assembly.GetManifestResourceNames()) { $names += 'skyline64' }
+    if ('scene73' -cin $assembly.GetManifestResourceNames()) { $names += 'scene73' }
     foreach ($name in $names) {
         $stream = $assembly.GetManifestResourceStream($name)
         if (!$stream) { throw "缺少内置文件 / Missing resource $name in $Exe" }
@@ -116,6 +117,14 @@ foreach ($exe in Get-ChildItem -LiteralPath $game -File -Force -Filter '*.exe') 
 # actual named files from both builds, even if a launcher's payload is complete.
 foreach ($kit in $kits) {
     $build = Get-Content -LiteralPath (Join-Path $kit.FullName 'BUILD.txt')
+    if ($kit.Name -eq '73-EA' -or $pair[$kit.Name].scene73) {
+        $scene = Join-Path $game 'SimCity/Scene73.exe'
+        [OpenScp.EaDelivery]::CheckLabel($scene)
+        $hash = (Get-FileHash -LiteralPath $scene).Hash
+        if ($hash -ne $pair[$kit.Name].scene73 -or @($build -match "^$hash\s+Scene73\.exe$").Count -ne 1) {
+            throw "场景程序配对失败 / Invalid scene companion $scene"
+        }
+    }
     Assert-EaGraphicsPair $kit.Name $pair[$kit.Name] $build $live $workerHash
     foreach ($part in 'dawn39', 'traffic39') {
         $digest = $pair[$kit.Name][$part]
