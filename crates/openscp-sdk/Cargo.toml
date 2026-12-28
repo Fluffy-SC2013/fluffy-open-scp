@@ -38,6 +38,7 @@ save-share = ["save-context", "sc-save/share"]
 save-visualization = ["restoration", "dep:png"]
 save-editor = ["save", "properties"]
 launch = ["dep:sc-launch"]
+ui-fast = ["package", "launch", "dep:sha2", "dep:serde", "dep:serde_json"]
 save-context = ["save", "launch", "distribution", "dep:serde_json"]
 extensions = ["dep:openscp-extension"]
 extension-host = ["extensions", "dep:openscp-extension-host"]
@@ -110,3 +111,7 @@ required-features = ["properties", "distribution"]
 [[example]]
 name = "package_warmup"
 required-features = ["launch", "package"]
+
+[[example]]
+name = "ui_fast"
+required-features = ["ui-fast"]

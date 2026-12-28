@@ -136,6 +136,25 @@ the API never flattens or rewrites source properties. This is not an automatic g
 | `save` | `save` 重导出 sc-save，raw/gzip 状态头与地图的有界只读解析 | 否 |
 | `save-editor` | `save_editor`，单 EGB 资源格补丁及现有笔刷、风向接口（启用 save/properties） | 否 |
 | `launch` | `launch`，显式启动计划、按 Box ID 载入请求与 Windows 进程拉起 | 否 |
+| `ui-fast` | `resource::UiFastProfile`，按启动配置生成 UI 优化包或返回撤包指令，启用 package 与 launch | 否 |
+
+### UI Fast 3.3 启动器接入
+
+Dawn 等宿主可为每个安装保存一份配置，在下次冷启动前应用。SDK 默认关闭。
+`UiFastProfile::compose(&carrier)` 只在内存中计算，返回 `Result<Option<Vec<u8>>, UiFastError>`。
+[命令行示例](examples/ui_fast.rs)读取配置和本地基包，把候选包写入新文件。
+
+| 配置 | 宿主操作 |
+|---|---|
+| `{"mode":"off"}` | 收到 `None`，核验并撤下由宿主管理的 UI Fast 包，保留其它 MOD |
+| `{"mode":"baseline"}` | 使用原始 V3.2 字节 |
+| `{"mode":"custom","reactive":true,"controls":true,"numbers":true}` | 分别控制派生值更新、行内控件索引、数字模板缓存。三项全关等同 baseline |
+
+1. 将本机 V3.2 基包保存在游戏加载目录外。首版只支持 `UI_FAST_BASE_SHA256` 对应的 EA 组合，含该安装的地图和面板脚本。切换地图、MOD 或游戏版本后先核对资源提供者，不能用别人的基包覆盖本地脚本。SDK 不附带游戏资源。
+2. 由宿主独占部署操作，先构建并核验候选包。调用 `launch::process::ProcessScanner::for_installation(root)?.ensure_stopped()?`，运行中或状态不明时保留配置到下次启动。EA 委托启动也使用此流程，避免依赖环境变量透传。
+3. 比对上次部署回执的文件名、摘要和资源加载顺序，归档原包后仅挂载一份候选包。回读失败则恢复原包并停止启动。关闭时同样检查身份，禁止按通配符删除。宿主记录生效配置和 SHA-256 后按原方式启动。
+
+此开关只管理 UI 包，保留独立的 `OPENSCP_LOAD_UI_MS` 设置。切换时不向已运行的游戏发送脚本或修改进程。当前未改动 Dawn 的设置界面。
 
 0.2.0 更新存档显示口径、六类资源参数/PNG 输出和 Windows 进程检测；保留 0.1.2 的 `distribution::install` 安装入口。
 
