@@ -1,4 +1,5 @@
 //! Offline reconstruction. Package order is supplied by the host.
+mod builtin;
 pub mod facade;
 pub mod feed;
 mod scripts;
@@ -80,6 +81,7 @@ pub struct Binding {
     pub lod_package: usize,
     pub root: ResourceId,
     pub graphics: ResourceId,
+    /// RW4 for package meshes, graphics property owner for an engine primitive.
     pub model: ResourceId,
     pub lod: u8,
 }
@@ -252,7 +254,10 @@ fn effective(
             return Err(Missing::Inheritance(id));
         }
         let file = read(id)?;
-        for hash in [0x0ca5cf4a, 0x0ca5cf4b].into_iter().chain(LOD_MODEL_HASHES) {
+        for hash in [0x0ca5cf4a, 0x0ca5cf4b, 0xfba610, 0xfba611, 0xfba613]
+            .into_iter()
+            .chain(LOD_MODEL_HASHES)
+        {
             if props.get(hash).is_none()
                 && let Some(p) = file.get(hash)
             {
@@ -410,12 +415,26 @@ impl Packages<'_> {
         } {
             let h = LOD_MODEL_HASHES[i];
             if let Some(Value::Key(k)) = g.props.get(h).and_then(|v| v.scalar()) {
-                let model = ResourceId {
-                    type_id: k.type_id,
-                    group: k.group,
-                    instance: k.instance,
+                // cModelWorld resolves the model by group and instance.
+                // Built-ins are registered in memory. Key their baked internal
+                // transform by the exact graphics property, never a fake RW4.
+                let model = if builtin::is_box(k) {
+                    graphics
+                } else {
+                    if !matches!(k.type_id, 0 | visual::RW4) {
+                        continue;
+                    }
+                    ResourceId {
+                        type_id: visual::RW4,
+                        group: if k.group == u32::MAX {
+                            graphics.group
+                        } else {
+                            k.group
+                        },
+                        instance: k.instance,
+                    }
                 };
-                if model.type_id == visual::RW4 && self.index.contains_key(&model) {
+                if self.index.contains_key(&model) {
                     let lod_source = g.owners[i].ok_or(Missing::Lod(graphics))?;
                     choices.push(Binding {
                         lod_source,
@@ -447,6 +466,10 @@ impl Packages<'_> {
             return Err(Missing::Budget);
         }
         let err = Missing::Geometry(model);
+        if model.type_id == PROP {
+            let g = effective(model, |id| self.prop(id))?;
+            return builtin::box_mesh(model, self.index[&model], &g.props, remaining);
+        }
         let scene = visual::scene(self.source(model).ok_or(err)?, self).map_err(|_| err)?;
         let mut vertices = Vec::new();
         let mut indices = Vec::new();

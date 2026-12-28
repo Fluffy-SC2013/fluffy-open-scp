@@ -29,7 +29,7 @@ pub(crate) fn trace_bindings(city: &restoration::City, view: &restoration::Overv
         let s = &unit.state;
         let result = match entries.get(&key) {
             Some(Ok((b, triangles))) => format!(
-                "root={:08x}:{:08x} graphics={:08x}:{:08x} lod={} source={:08x}:{:08x} rw4={:08x}:{:08x} triangles={triangles} preview={}",
+                "root={:08x}:{:08x} graphics={:08x}:{:08x} lod={} source={:08x}:{:08x} {}={:08x}:{:08x} triangles={triangles} preview={}",
                 b.root.group,
                 b.root.instance,
                 b.graphics.group,
@@ -37,6 +37,11 @@ pub(crate) fn trace_bindings(city: &restoration::City, view: &restoration::Overv
                 b.lod,
                 b.lod_source.group,
                 b.lod_source.instance,
+                if b.model.type_id == 0xb1b104 {
+                    "builtin_box_owner"
+                } else {
+                    "rw4"
+                },
                 b.model.group,
                 b.model.instance,
                 b.normal_preview
