@@ -124,7 +124,11 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
    let h=saturate(control.r-pos.z);
    let cone=.5*control.g;
    let step_size=cone*h/max(ratio+cone,1e-5);
-   if h>0. {last=step_size;}
+   // Zero height cannot advance the ray or change the last nonzero
+   // step. A zero cone with positive height still resets last.
+   if h==0. {break;}
+   last=step_size;
+   if step_size==0. {break;}
    pos+=vec3f(ds,1.)*step_size;
  }
  var delta=vec3f(ds,1.)*last;
@@ -144,6 +148,16 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
  let b=dpdy(v.uv.xy);
  let tx=dpdx(v.uv.zw);
  let ty=dpdy(v.uv.zw);
+ var data=vec4f(0.);
+ if textureDimensions(lighting).x>1u {data=textureLoad(lighting,vec2i(v.clip.xy),0);}
+ // The visibility buffer is FP16. Leave room for roundoff and retain
+ // every lane needed by a neighbouring pixel's reflection derivatives.
+ let bound=v.clip.z+abs(dpdx(v.clip.z))+abs(dpdy(v.clip.z));
+ if data.w==2048. && v.clip.z<data.z*.998-1e-7 {
+   let xy=vec2i(v.clip.xy)&vec2i(-2);
+   let z=textureGather(2,lighting,linear_filter,(vec2f(xy)+1.)/vec2f(textureDimensions(lighting)));
+   if all(z*.998-1e-7>vec4f(bound)) {discard;}
+ }
  let det=a.x*b.y-a.y*b.x;
  let stride=arrayLength(&params)/4u;
  let c=min(u32(floor(v.column+.5)),stride-1u);
@@ -160,10 +174,6 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
  if all(abs(top.xy)>vec2f(1e-6)) && all(abs(local-.5)<=vec2f(.5)){
    overlay=tile(tint,local,top,tx,ty);
  }
- let pigment_color=mix(pigment(pal.x,wall,0.),pigment(pal.y,overlay,0.),overlay.a);
- let albedo=pigment_color.rgb;
- var color=albedo;
- var glow=vec3f(0.);
  var ao=1.;
  var normal=n;
  let base=params[c+stride];
@@ -178,7 +188,6 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
    var value=tile(normals,uv,base,a,b);
    if overlay.a>.001 {value=mix(value,tile(normals,local,top,tx,ty),overlay.a);}
    ao=value.a;
-   color*=ao;
    let bump=value.xyz*2.-.9985;
    var basis=mat3x3f(u,w,n);
    let bitangent=cross(v.normal,v.tangent);
@@ -192,9 +201,12 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
  }
  let inv=params[c+3u*stride].zw;
  // Zero disables lighting, negative requests normals, 2048 tags RG visibility.
- var data=vec4f(0.);
- if textureDimensions(lighting).x>1u {data=textureLoad(lighting,vec2i(v.clip.xy),0);}
  if data.w<0. {return vec4f(normal*.5+.5,0.);}
+ let pigment_color=mix(pigment(pal.x,wall,0.),pigment(pal.y,overlay,0.),overlay.a);
+ let albedo=pigment_color.rgb;
+ var color=albedo;
+ var glow=vec3f(0.);
+ color*=ao;
  // Direct and ambient are independent. No RGB bounce in the stock pass.
  let stock=data.w==2048.;
  let packed=u32(max(0.,data.w-1.));

@@ -166,7 +166,7 @@ impl VulkanScene {
             &update.moving,
         );
         if let Some((q, start)) = &self.timing {
-            enc.write_timestamp(q, start + 20);
+            enc.write_timestamp(q, start + 19);
         }
         if taa {
             let lens = self.sun.lens.as_ref().unwrap();
@@ -190,7 +190,7 @@ impl VulkanScene {
                 self.sun.shift_uv,
                 self.timing.as_ref(),
             );
-            self.stamp(enc, 22);
+            self.stamp(enc, 21);
         } else {
             self.taa = None;
         }

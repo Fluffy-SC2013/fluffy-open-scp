@@ -2,6 +2,7 @@
 //! complete frames. There is no game process, file I/O or readback here.
 mod hdr10;
 mod motion;
+mod surfaces;
 mod taa;
 use super::{
     presentation::{FullscreenPass, Fxaa, fullscreen_entry},
@@ -142,6 +143,8 @@ pub struct VulkanScene {
     light: TextureView,
     color: TextureView,
     depth: TextureView,
+    normals_depth: TextureView,
+    surfaces: surfaces::Surfaces,
     glass: VulkanGlass,
     sun: Sunlight,
     composite: Composite,
@@ -177,7 +180,7 @@ impl VulkanScene {
     pub fn new(
         device: &Device,
         queue: &Queue,
-        city: CityPass,
+        mut city: CityPass,
         light: TextureView,
         scene: Option<(&Overview, &SavedBuildings)>,
         anchor: &[f32; 16],
@@ -186,7 +189,8 @@ impl VulkanScene {
         format: TextureFormat,
     ) -> Result<Self, &'static str> {
         let t = light.texture();
-        if !city.reversed
+        if city.format != TextureFormat::Rgba16Float
+            || !city.reversed
             || !city.miniature
             || !srgb(format)
             || !single(t)
@@ -203,15 +207,22 @@ impl VulkanScene {
         }
         let size = [t.width(), t.height()];
         let target = |f| sunlight::target(device, size[0], size[1], f);
-        let color = target(TextureFormat::Rgba16Float);
-        let depth = target(TextureFormat::Depth32Float);
+        // VulkanScene owns this CityPass and replays only building runs.
+        city.view.get_mut().unwrap().bundle = None;
+        let shared = |f, usage| sunlight::target_with_usage(device, size[0], size[1], f, usage);
+        let color = shared(TextureFormat::Rgba16Float, TextureUsages::COPY_SRC);
+        let depth = shared(TextureFormat::Depth32Float, TextureUsages::COPY_SRC);
+        let normals_depth = shared(
+            TextureFormat::Depth32Float,
+            TextureUsages::COPY_DST | TextureUsages::COPY_SRC,
+        );
         let glass = VulkanGlass::new(device, color.texture(), depth.texture())?;
         let sun = Sunlight::bake_scene_with_look(
             device,
             queue,
             &city,
             glass.output(),
-            &depth,
+            &normals_depth,
             anchor,
             Some(&light),
             scene.map(|(view, saved)| (view, saved, size)),
@@ -238,6 +249,8 @@ impl VulkanScene {
             light,
             color,
             depth,
+            normals_depth,
+            surfaces: surfaces::Surfaces::new(device, size),
             glass,
             sun,
             composite,
@@ -262,22 +275,21 @@ impl VulkanScene {
     }
 
     /// Intervals measured by encode_taa_timed, in submission order.
-    pub const GPU_STAGES: [&'static str; 23] = [
-        "normal_terrain",
+    pub const GPU_STAGES: [&'static str; 22] = [
+        "shared_terrain",
+        "terrain_copy",
         "normal_buildings",
         "normal_water",
-        "normal_lots",
-        "normal_roads",
-        "normal_props",
+        "shared_lots",
+        "shared_roads",
+        "shared_props",
+        "normal_resolve",
         "normal_decals_actors",
         "ao_volumes",
         "gather",
-        "lit_terrain",
         "lit_buildings",
         "lit_water",
-        "lit_lots",
-        "lit_roads",
-        "lit_props",
+        "lit_resolve",
         "lit_decals_actors",
         "glass",
         "particles",
@@ -315,36 +327,6 @@ impl VulkanScene {
         if let Some((q, start)) = &self.timing {
             enc.write_timestamp(q, start + i);
         }
-    }
-    fn draw(&self, enc: &mut CommandEncoder, lit: bool) {
-        let target = if lit {
-            &self.color
-        } else {
-            self.glass.output()
-        };
-        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-            label: Some(if lit {
-                "Vulkan lit scene"
-            } else {
-                "Vulkan scene normals"
-            }),
-            color_attachments: &[Some(clear(target, Color::BLACK))],
-            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                view: &self.depth,
-                depth_ops: Some(Operations {
-                    load: LoadOp::Clear(0.),
-                    store: StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        self.city.draw_stages(
-            &mut pass,
-            self.timing
-                .as_ref()
-                .map(|(q, start)| (q, start + if lit { 9 } else { 0 })),
-        );
     }
     /// Supply a full default destination view on this device. Matrices use
     /// PerspectiveCamera::reversed_matrix with 1 m / 50 km clipping.
@@ -430,7 +412,7 @@ impl VulkanScene {
                 ))],
                 ..Default::default()
             }));
-            self.draw(enc, false);
+            self.normals(enc);
             self.sun.gather_stages(
                 queue,
                 enc,
@@ -438,10 +420,10 @@ impl VulkanScene {
                 &m,
                 1.,
                 50000.,
-                self.timing.as_ref().map(|(q, start)| (q, start + 8)),
+                self.timing.as_ref().map(|(q, start)| (q, start + 10)),
             );
-            self.stamp(enc, 9);
-            self.draw(enc, true);
+            self.stamp(enc, 11);
+            self.lit(enc);
             self.glass.encode_city_stages(
                 queue,
                 enc,
@@ -450,9 +432,9 @@ impl VulkanScene {
                 &m,
                 1.,
                 50000.,
-                self.timing.as_ref().map(|(q, start)| (q, start + 17)),
+                self.timing.as_ref().map(|(q, start)| (q, start + 16)),
             )?;
-            self.stamp(enc, 18);
+            self.stamp(enc, 17);
             if sample.is_some() {
                 // Gather already uploaded this camera. The glass resolve
                 // consumed the lit surface, so reuse that target for HDR.
@@ -461,7 +443,7 @@ impl VulkanScene {
                 self.sun
                     .encode(queue, enc, &self.composite.color, &m, 1., 50000.);
             }
-            self.stamp(enc, 19);
+            self.stamp(enc, 18);
             self.last = Some(key);
         }
         Ok(FrameWork {

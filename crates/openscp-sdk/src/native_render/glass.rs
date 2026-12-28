@@ -80,7 +80,13 @@ impl VulkanGlass {
         if !inputs(color, depth) {
             return Err("expected matching single-sample RGBA16F and D32F textures");
         }
-        let output = sunlight::target(device, color.width(), color.height(), color.format());
+        let output = sunlight::target_with_usage(
+            device,
+            color.width(),
+            color.height(),
+            color.format(),
+            TextureUsages::COPY_DST,
+        );
         let module = device.create_shader_module(include_wgsl!("glass.wgsl"));
         let pipeline = fullscreen(device, &module, color.format(), "Vulkan window reflections");
         let uniforms = device.create_buffer(&BufferDescriptor {

@@ -17,19 +17,26 @@ struct Rectangle {
  var hi=vec2f(-1.);
  var front=false;
  var behind=false;
+ var outside=vec4<bool>(true);
+ let jitter=vec2f(2.,-2.)*vec2f(frame.up.w,frame.forward.w);
  for(var j=0u;j<8u;j++){
    let corner=vec3f(f32(j&1u),f32((j>>1u)&1u),f32(j>>2u));
    let v=(box.model*vec4f(box.origin.xyz+corner*box.width.xyz,1.)).xyz-frame.eye.xyz;
    let d=dot(v,frame.forward.xyz);
+   // Test homogeneous half spaces before dividing, including corners behind
+   // the eye. Only reject when every corner misses the same plane.
+   let xy=vec2f(dot(v,frame.right.xyz)/dot(frame.right.xyz,frame.right.xyz),
+                dot(v,frame.up.xyz)/dot(frame.up.xyz,frame.up.xyz));
+   let clip=xy+jitter*d;
+   let miss=vec4f(clip,-clip)>vec4f(d+.01+abs(d)*.0001);
+   outside=select(vec4<bool>(false),outside,miss);
    if d<=0. {behind=true;continue;}
    front=true;
-   let uv=vec2f(dot(v,frame.right.xyz)/dot(frame.right.xyz,frame.right.xyz),
-                dot(v,frame.up.xyz)/dot(frame.up.xyz,frame.up.xyz))/d;
-   let shifted=uv+vec2f(2.,-2.)*vec2f(frame.up.w,frame.forward.w);
+   let shifted=xy/d+jitter;
    lo=min(lo,shifted); hi=max(hi,shifted);
  }
  if behind {lo=vec2f(-1.);hi=vec2f(1.);}
- if !front {hi=lo;}
+ if !front || any(outside) {hi=lo;}
  return Rectangle(vec4f(mix(lo,hi,vec2f(f32(i&1u),f32(i>>1u))),0.,1.),id);
 }
 fn volume_weight(input:Rectangle)->f32{
@@ -43,7 +50,9 @@ fn volume_weight(input:Rectangle)->f32{
  let uvw=(local-box.origin.xyz)/box.width.xyz;
  if any(uvw<vec3f(0.)) || any(uvw>vec3f(1.)){discard;}
  let attr=textureLoad(scene,p,0);
- let n=inv*select(surface_normal(p,size,center),attr.rgb*2.-1.,attr.a<.5);
+ var world_normal=attr.rgb*2.-1.;
+ if attr.a>=.5 {world_normal=surface_normal(p,size,center);}
+ let n=inv*world_normal;
  let normal=n*inverseSqrt(max(1e-15,dot(n,n)));
  let dir_w=textureSampleLevel(field,linear_volume,uvw+normal*box.tuning.z/box.width.xyz,0.);
  let dir=dir_w.xyz*2.-1.;

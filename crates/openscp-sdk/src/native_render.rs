@@ -315,7 +315,7 @@ impl CityPass {
         let mut view = self.view.lock().unwrap();
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, group, &[]);
-        self.resident.draw(pass, &mut view, None, None);
+        self.resident.draw(pass, &mut view, None, delta::Layer::All);
         // Visual actors have no resident pick IDs and use the color pipeline.
         PickFrame {
             camera: self.camera.clone(),
@@ -371,11 +371,24 @@ impl CityPass {
     }
 
     pub fn draw(&self, pass: &mut RenderPass<'_>) {
-        self.draw_stages(pass, None)
+        self.draw_layer(pass, delta::Layer::All);
+        self.draw_water(pass);
+        self.draw_opaque_roads(pass, self.surface_camera(), None);
+        self.finish_city(pass);
     }
-    fn draw_stages(&self, pass: &mut RenderPass<'_>, timing: Option<(&QuerySet, u32)>) {
+    fn surface_camera(&self) -> Option<[f32; 16]> {
+        let view = self.view.lock().unwrap();
+        if view.disabled { None } else { view.camera }
+    }
+    fn finish_city(&self, pass: &mut RenderPass<'_>) {
+        if let Some(d) = &self.decals {
+            d.draw(pass, self.surface_camera());
+        }
+        self.draw_actors(pass);
+    }
+    fn draw_layer(&self, pass: &mut RenderPass<'_>, layer: delta::Layer) {
         let mut view = self.view.lock().unwrap();
-        if timing.is_none()
+        if layer != delta::Layer::Ground
             && let Some(device) = &self.replay
             && let Some((runs, _)) = &view.plan
         {
@@ -394,24 +407,15 @@ impl CityPass {
                     });
                 encoder.set_pipeline(&self.pipeline);
                 encoder.set_bind_group(0, &self.group, &[]);
-                self.resident.record(&mut encoder, runs, self);
+                let start = runs.partition_point(|run| !layer.includes(run.id));
+                self.resident.record(&mut encoder, &runs[start..], self);
                 view.bundle = Some(encoder.finish(&Default::default()));
             }
             pass.execute_bundles(view.bundle.iter());
         } else {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
-            self.resident
-                .draw(pass, &mut view, Some(self), timing.map(|(q, b)| (q, b + 1)));
-        }
-        if let Some((q, base)) = timing {
-            pass.write_timestamp(q, base + 2);
-        }
-        self.draw_water(pass);
-        self.draw_roads(pass, if view.disabled { None } else { view.camera }, timing);
-        self.draw_actors(pass);
-        if let Some((q, base)) = timing {
-            pass.write_timestamp(q, base + 7);
+            self.resident.draw(pass, &mut view, Some(self), layer);
         }
     }
 }

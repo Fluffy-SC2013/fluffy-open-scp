@@ -910,7 +910,7 @@ impl CityPass {
             plan: Default::default(),
         })
     }
-    pub(super) fn draw_roads(
+    pub(super) fn draw_opaque_roads(
         &self,
         pass: &mut RenderPass<'_>,
         camera: Option<[f32; 16]>,
@@ -920,16 +920,15 @@ impl CityPass {
             self.lots.as_slice(),
             self.roads.as_slice(),
             self.props.as_slice(),
-            self.decals.as_slice(),
         ]
         .into_iter()
         .enumerate()
         {
-            if let Some((q, base)) = timing {
-                pass.write_timestamp(q, base + 3 + i as u32);
-            }
             for r in layers {
                 r.draw(pass, camera);
+            }
+            if let Some((q, base)) = timing {
+                pass.write_timestamp(q, base + 1 + i as u32);
             }
         }
     }
@@ -980,7 +979,7 @@ impl GpuRoads {
         }
         plan.camera = Some(camera);
     }
-    fn draw(&self, pass: &mut RenderPass<'_>, camera: Option<[f32; 16]>) {
+    pub(super) fn draw(&self, pass: &mut RenderPass<'_>, camera: Option<[f32; 16]>) {
         let mut plan = self.plan.lock().unwrap();
         self.prepare(&mut plan, camera);
         pass.set_pipeline(&self.pipeline);

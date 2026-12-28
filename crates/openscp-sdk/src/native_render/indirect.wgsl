@@ -42,7 +42,12 @@ fn surface_normal(p:vec2i,size:vec2i,center:vec3f)->vec3f{
      else {ao.a=min(ao.a,contact);}
    }
    // Keep the full UNORM8 visibility instead of reducing it to five bits.
-   if frame.eye.w>0. {return vec4f(direct,ao.g,0.,2048.);}
+   if frame.eye.w>0. {
+     // Only a fully opaque normal writer proves a hidden facade. Water and
+     // decals can transmit a more distant surface. Leave those pixels open.
+     let z=select(0.,textureLoad(depth,p,0),frame.clip.x<0. && textureLoad(scene,p,0).a==0.);
+     return vec4f(direct,ao.g,z,2048.);
+   }
    return vec4f(ao.rgb,1.+round(31.*direct)+32.*round(31.*saturate(ao.a)));
  }
  // Legacy callers without geometry retain screen-space gathering.

@@ -141,6 +141,15 @@ pub(super) fn target(
     height: u32,
     format: TextureFormat,
 ) -> TextureView {
+    target_with_usage(device, width, height, format, TextureUsages::empty())
+}
+pub(super) fn target_with_usage(
+    device: &Device,
+    width: u32,
+    height: u32,
+    format: TextureFormat,
+    extra: TextureUsages,
+) -> TextureView {
     device
         .create_texture(&TextureDescriptor {
             label: Some("deferred lighting"),
@@ -153,7 +162,7 @@ pub(super) fn target(
             sample_count: 1,
             dimension: TextureDimension::D2,
             format,
-            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | extra,
             view_formats: &[],
         })
         .create_view(&Default::default())

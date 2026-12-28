@@ -165,7 +165,7 @@ impl History {
     ) {
         let active = self.accumulate(queue, enc, lens, current, previous, uv);
         if let Some((q, start)) = timing {
-            enc.write_timestamp(q, start + 21);
+            enc.write_timestamp(q, start + 20);
         }
         if overview {
             active.overview.encode(enc, dest);
