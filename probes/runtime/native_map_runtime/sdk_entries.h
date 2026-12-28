@@ -36,6 +36,7 @@
 #include "sdk_vertex_growth.h"
 #include "sdk_web_composition.h"
 #include "sdk_simulation.h"
+#include "sdk_sim_rules.h"
 #include "sdk_pedestrian_order.h"
 #include "sdk_pedestrian_commute.h"
 #include "sdk_frontier.h"
@@ -296,6 +297,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
            target(image+0x1e9c6d)!=image+0x1e76a0)
             throw std::runtime_error("EA pre-transport frame mismatch");
         expect(image+0x1e9c46,{0xd9,0x44,0x24,0x10});
+        simRules::prepare(image);
         method(0x1e56d9,0x1e1d30,sim16::spend);
 #ifdef OPENSCP_TRAFFIC64
         if(!trafficMode::bypass)commute::prepare(image);

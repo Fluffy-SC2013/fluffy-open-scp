@@ -23,6 +23,21 @@ impl LocalResourcePlan {
         }
     }
 
+    /// Live alternative for hosts without a script generation number.
+    /// Only a sorted-table position is retained. Both the first occurrence
+    /// of the key and its mapped value are checked on the current table.
+    pub fn resolve_sorted(entries: &[[u32; 2]], id: u32, hint: &mut usize) -> i32 {
+        let mut i = *hint;
+        if entries.get(i).is_none_or(|row| row[0] != id) || (i != 0 && entries[i - 1][0] >= id) {
+            i = entries.partition_point(|row| row[0] < id);
+            *hint = i;
+        }
+        match entries.get(i) {
+            Some([key, value]) if *key == id => *value as i32,
+            _ => -1,
+        }
+    }
+
     /// Share indices between condition and application. Both phases must
     /// still find the current bin and read its current amount and capacity.
     pub fn indices(&self, generation: u64) -> Option<&[i32]> {
@@ -31,7 +46,7 @@ impl LocalResourcePlan {
 }
 
 /// One distinct layer in a deterministic, cell-local RuleOnly operation.
-/// Sums and modification counters use the retail 32-bit wrapping arithmetic.
+/// The narrow API uses wrapping 32-bit totals. EA uses apply_cell_rule_wide.
 pub struct MapLayer<'a> {
     pub values: &'a mut [i32],
     pub sum: u32,
@@ -102,8 +117,7 @@ macro_rules! apply_layers {
             }
             count
         }
-        let count = run($n, $($layer.values, $op),+);
-        $($layer.finish($op.delta, count);)+
+        run($n, $($layer.values, $op),+)
     }}
 }
 
@@ -111,20 +125,38 @@ macro_rules! apply_layers {
 /// and four-layer forms. Returns false without writes for other layouts.
 /// The caller retains order, history, and all random, diffusion and shift rules.
 pub fn apply_cell_rule(layers: &mut [MapLayer<'_>]) -> bool {
-    let Some(first) = layers.first() else {
+    let Some(count) = run_cells(layers) else {
         return false;
     };
-    let n = first.values.len();
-    if layers.iter().any(|x| x.values.len() != n) {
-        return false;
+    for layer in layers {
+        layer.finish(layer.change().delta, count);
     }
-    match layers {
+    true
+}
+
+/// EA RuleOnly accumulates each signed delta into a 64-bit sum. The host
+/// applies these changes to the existing sums and increments the version
+/// once per nonzero change. Leaves layer metadata alone.
+pub fn apply_cell_rule_wide(layers: &mut [MapLayer<'_>]) -> Option<[i64; 4]> {
+    let count = run_cells(layers)?;
+    let mut totals = [0; 4];
+    for (total, layer) in totals.iter_mut().zip(layers) {
+        *total = i64::from(layer.change().delta) * i64::from(count);
+    }
+    Some(totals)
+}
+
+fn run_cells(layers: &mut [MapLayer<'_>]) -> Option<u32> {
+    let n = layers.first()?.values.len();
+    if n > u32::MAX as usize || layers.iter().any(|x| x.values.len() != n) {
+        return None;
+    }
+    Some(match layers {
         [a] => apply_layers!(n, a: x),
         [a, b] => apply_layers!(n, a: x, b: y),
         [a, b, c, d] => apply_layers!(n, a: x, b: y, c: z, d: w),
-        _ => return false,
-    }
-    true
+        _ => return None,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -137,8 +169,14 @@ pub struct MoodInterval {
 /// GetAgentMoodOnPath uses open intervals in authored order. A later
 /// conditional mood (2) overrides 3, but cannot override 1.
 pub fn path_mood(flags: &[MoodInterval], position: f32) -> u32 {
+    path_mood_iter(flags.iter().copied(), position)
+}
+
+/// The host may borrow a strided flag table without repacking it.
+#[inline]
+pub fn path_mood_iter(flags: impl DoubleEndedIterator<Item = MoodInterval>, position: f32) -> u32 {
     let mut later = 0;
-    for flag in flags.iter().rev() {
+    for flag in flags.rev() {
         if position > flag.start && position < flag.end {
             match flag.id {
                 1349573165 => return 1,
@@ -200,25 +238,29 @@ impl PipeTimers {
         Some(std::mem::replace(dest, timers))
     }
 
+    /// Borrowed spans need no persistent copy of the host's pool membership.
+    #[inline]
+    pub fn advance_span<'a>(times: impl Iterator<Item = &'a mut f32>, elapsed: f32) {
+        let delta = elapsed * 0.15000001_f32;
+        for time in times {
+            *time += delta;
+        }
+    }
+
     /// UpdateAgentPerPointData. Visit active points in slot order, with one
     /// f32 addition per timer and step, even when the input delta repeats.
     pub fn advance(&mut self, elapsed: f32) {
-        let delta = elapsed * 0.15000001_f32;
         // Sequential reads are cheaper than decoding a nearly full bitset.
         if self.occupied >= self.points.len() - self.points.len() / 4 {
             for point in &mut self.points {
-                for (_, time) in point {
-                    *time += delta;
-                }
+                Self::advance_span(point.iter_mut().map(|x| &mut x.1), elapsed);
             }
             return;
         }
         for (word, mut bits) in self.active.iter().copied().enumerate() {
             while bits != 0 {
                 let i = word * 64 + bits.trailing_zeros() as usize;
-                for (_, time) in &mut self.points[i] {
-                    *time += delta;
-                }
+                Self::advance_span(self.points[i].iter_mut().map(|x| &mut x.1), elapsed);
                 bits &= bits - 1;
             }
         }
@@ -228,6 +270,41 @@ impl PipeTimers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_resolution_rechecks_duplicates_and_reloads() {
+        let mut hint = usize::MAX;
+        let mut entries = [[1, 4], [4, 2], [5, 9]];
+        assert_eq!(LocalResourcePlan::resolve_sorted(&entries, 5, &mut hint), 9);
+        entries[1] = [5, 12];
+        assert_eq!(
+            LocalResourcePlan::resolve_sorted(&entries, 5, &mut hint),
+            12
+        );
+        entries[1][1] = 33;
+        assert_eq!(
+            LocalResourcePlan::resolve_sorted(&entries, 5, &mut hint),
+            33
+        );
+        assert_eq!(
+            LocalResourcePlan::resolve_sorted(&entries[..1], 5, &mut hint),
+            -1
+        );
+    }
+
+    #[test]
+    fn wide_totals_include_signed_carries() {
+        let mut x = [1 << 30; 4];
+        let mut y = [0; 4];
+        let mut layers = [layer(&mut x, 1 << 30, 0), layer(&mut y, 0, 1 << 30)];
+        layers[1].capacity = i32::MAX;
+        assert_eq!(
+            apply_cell_rule_wide(&mut layers),
+            Some([-(1i64 << 32), 1i64 << 32, 0, 0])
+        );
+        assert_eq!(x, [0; 4]);
+        assert_eq!(y, [1 << 30; 4]);
+    }
 
     #[test]
     fn binding_preserves_order_and_invalidates_on_reload() {

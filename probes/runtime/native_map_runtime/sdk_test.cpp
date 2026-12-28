@@ -594,6 +594,7 @@ static void frameTests(){
 #include "sdk_web_composition_test.h"
 #include "sdk_road_edit_test.h"
 #include "sdk_simulation_test.h"
+#include "sdk_sim_rules_test.h"
 #include "sdk_relax_test.h"
 #include "sdk_pools_test.h"
 #include "sdk_destinations_test.h"
@@ -881,6 +882,7 @@ int wmain(int argc,wchar_t** argv){
     verify12::check();
     verify13::check();
     verify16::check();
+    verifySimRules::check();
     verify18::check();
     verifyPools::check();
     verifyDestinations::check();
@@ -1077,6 +1079,7 @@ int wmain(int argc,wchar_t** argv){
             assert(camera==(mismatch?0u:1u));
         }
 #endif
+        const unsigned ruleSites=ea?verifySimRules::verify(data,!mismatch):0;
         unsigned growthSites=0;
 #ifdef OPENSCP_SKYLINE_MEMORY
         for(const auto& p:patches)if(p.site==data+0x4e6144 || p.site==data+0x52b274){
@@ -1089,7 +1092,7 @@ int wmain(int argc,wchar_t** argv){
         assert(growthSites==(ea && !mismatch && !sdk_va::envFlag("OPENSCP_DISABLE_HEAP_GC") &&
                             !sdk_va::envFlag("OPENSCP_DISABLE_HEAP_GROWTH")?2u:0u));
 #endif
-        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites);
+        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+ruleSites);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

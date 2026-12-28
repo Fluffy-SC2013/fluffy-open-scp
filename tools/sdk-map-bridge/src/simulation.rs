@@ -1,3 +1,4 @@
+mod rules;
 use openscp_sdk::resource::simulation;
 use std::ffi::c_void;
 #[unsafe(no_mangle)]
