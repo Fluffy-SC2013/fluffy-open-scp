@@ -39,6 +39,26 @@ def run(text, pid=None):
 
 
 class LoadBudget(unittest.TestCase):
+    def test_memory_phase_ownership(self):
+        text = log()
+        a = [0] * 96
+        a[0], a[6], a[26] = 95, 101, 100
+        b = a.copy()
+        b[3], b[9], b[36], b[21] = 97, 3, 862, 0
+        b[48:54] = [98, 7, 99, 6, 101, 0]
+        record = run(text.replace(json.dumps(a), json.dumps(b)))[0]["loads"][0]
+        sections = record["phases"]
+        self.assertEqual([x["phase"] for x in sections], ["before_world", "world", "mask_7", "mask_6"])
+        self.assertEqual([x["samples"] for x in sections], [2, 1, 1, 2])
+        self.assertEqual(sections[0]["sampled_change"]["virtual"], 2400)
+        self.assertEqual(record["retained_vs_before"]["virtual"], 1200)
+        self.assertEqual(record["mesh_requests"], 862)
+        missing = run(log(gap=[8]).replace(json.dumps(a), json.dumps(b)))[0]["loads"][0]
+        self.assertIsNone(missing["phases"][2]["peak"])
+        self.assertIsNone(missing["phases"][3]["sampled_change"])
+        b[9] = 25
+        self.assertEqual(run(text.replace(json.dumps(a), json.dumps(b)))[0]["loads"][0]["phases"], [])
+
     def test_deduplicates_and_handles_start_before_worker(self):
         out = run(log())
         self.assertEqual(gate(out), 0)

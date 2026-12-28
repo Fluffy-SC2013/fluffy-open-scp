@@ -75,6 +75,45 @@ def peaks(samples):
             for i, field in enumerate(FIELDS, 1)} if samples else None
 
 
+def growth(first, last):
+    if first and last:
+        return {key: round(last[key] - first[key], 2) for key in FIELDS}
+
+
+def phase_samples(row, active, before):
+    """Attribute samples by their own time. Never interpolate across short phases."""
+    a = row["load42"]
+    if a[9] > 24 or a[10] or not a[0] <= a[3] <= a[6] or not a[3]:
+        return []
+    edges = [(a[0], "before_world"), (a[3], "world")]
+    previous = a[0]
+    for i in range(a[9]):
+        tick, mask = a[48 + i * 2:50 + i * 2]
+        if not previous <= tick <= a[6] or not 0 <= mask <= 7:
+            return []
+        previous = tick
+        if tick >= a[3]:
+            edges.append((tick, f"mask_{mask}"))
+    edges.append((a[6], "ui"))
+    result = []
+    prior = before
+    for (start, name), (stop, _) in zip(edges, edges[1:]):
+        if start == stop:
+            continue
+        lo, hi = wall(row, start), wall(row, stop)
+        section = [s for s in active if lo <= s[0] < hi]
+        last = section[-1] if section else None
+        # Deltas span actual observation times. Missing samples break the
+        # chain so unseen work cannot be billed to the next observed state.
+        delta = None
+        if prior and last and lo - prior[0] <= 1.5 and hi - last[0] <= 1.5:
+            delta = growth(point(prior), point(last))
+        result.append(dict(phase=name, seconds=round(hi-lo, 3), samples=len(section),
+                           last=point(last), sampled_change=delta, peak=peaks(section)))
+        prior = last
+    return result
+
+
 def profile(row, samples, order, next_load):
     a = row["load42"]
     start, ui, end = (wall(row, t) if t else None for t in (a[0], a[6], row["end_qpc"]))
@@ -91,10 +130,13 @@ def profile(row, samples, order, next_load):
     data.update(load_s=round(ui - start, 3), before=point(before), ui=nearest(active, ui),
                 after_2s=nearest(active, ui + 2), after_60s=nearest(active, ui + 60),
                 entry_peak=peaks(first), city_peak=peaks(active))
+    data["phases"] = phase_samples(row, active, before)
+    data["mesh_requests"], data["mesh_hits"] = a[36], a[21]
     # A returned UI does not prove the city simulated. Never label a forced
     # termination or the following city's memory as a clean menu sample.
     if row["reason"] == "stop" and next_load > end + 60:
         data["post_stop_60s"] = nearest([s for s in samples if end < s[0] < next_load], end + 60)
+        data["retained_vs_before"] = growth(point(before), data["post_stop_60s"])
     room = round(4096 - data["city_peak"]["virtual"], 2)
     data["min_nominal_room"] = room
     times = [start] + [s[0] for s in active] + [end]
