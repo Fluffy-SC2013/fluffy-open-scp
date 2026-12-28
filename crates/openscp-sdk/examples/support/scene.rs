@@ -304,6 +304,7 @@ fn audit_graphics(
         }
     }
     let mut absent = 0;
+    let mut evidence = std::collections::BTreeMap::new();
     for ((group, instance), count) in groups {
         let id = openscp_sdk::ResourceId {
             type_id: 0xb1b104,
@@ -326,10 +327,24 @@ fn audit_graphics(
                 (0xca5cf4a, "states"),
             ],
         );
+        // Count each unit once by its complete set of route types. A
+        // repeated path reference is not a second building or an extra mesh.
+        if links.as_ref().is_some_and(Vec::is_empty) {
+            let kinds = routes
+                .split(',')
+                .filter(|tag| !tag.ends_with("=false"))
+                .map(|tag| tag.split('=').next().unwrap_or_default())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join("+");
+            *evidence.entry(kinds).or_insert(0usize) += count;
+        }
         eprintln!(
             "graphics_source={group:08X}:{instance:08X} units={count} lod_keys={links:X?} routes={routes}"
         );
     }
+    eprintln!("units_without_lod_by_route={evidence:?}");
     eprintln!(
         "units_without_lod_key={absent} unresolved_total={}",
         view.unresolved.len()

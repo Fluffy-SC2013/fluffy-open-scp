@@ -200,7 +200,11 @@ pub(super) fn supplementary(packs: &[Package], assets: &RoadAssets) -> Sections 
             if rs.is_empty() {
                 return None;
             }
-            let path = packs.iter().find_map(|p| prop(p, 0x40e1c400, id))?;
+            // The EP1 path dictionary uses a different C400 group. Retain
+            // base priority and resolve the extrusion in its own package.
+            let path = [0x40e1c400, 0x61f0c400]
+                .into_iter()
+                .find_map(|group| packs.iter().find_map(|p| prop(p, group, id)))?;
             let Value::Key(k) = column(&path, 0x09532375).first()? else {
                 return None;
             };
@@ -643,15 +647,30 @@ pub(super) fn build(
         }
     }
     let mut sections = BTreeMap::new();
+    let audit = std::env::var_os("OPENSCP_ROAD_REJECTIONS").as_deref() == Some("1".as_ref());
     for (key, arms) in nodes {
         if arms.len() < 3 {
             continue;
         }
         out.unmatched_nodes += 1;
+        let reject = |reason: &str| {
+            if audit {
+                let paths = arms
+                    .iter()
+                    .map(|a| curves[a.index].entry_id)
+                    .collect::<Vec<_>>();
+                eprintln!(
+                    "junction_rejected={reason} paths={paths:X?} center={:?}",
+                    key.map(f32::from_bits)
+                );
+            }
+        };
         if arms.len() > 4 {
+            reject("degree");
             continue;
         }
         let Some((mut x, mut y)) = axes(&arms) else {
+            reject("directions");
             continue;
         };
         let entry = |a: &Arm| curves[a.index].entry_id;
@@ -664,14 +683,17 @@ pub(super) fn build(
         };
         if pair(x, y).is_some_and(|(a, b)| a != b) {
             if arms.len() != 4 {
+                reject("asymmetric_tee");
                 continue;
             }
             (x, y) = (y, mul(x, -1.));
         }
         let Some((row_id, opposite)) = pair(x, y) else {
+            reject("missing_pair");
             continue;
         };
         if row_id != opposite {
+            reject("asymmetric_cross");
             continue;
         }
         let horizontal = |a: &Arm| dot(a.dir, x).abs() > dot(a.dir, y).abs();
@@ -680,13 +702,17 @@ pub(super) fn build(
                 .find(|a| !horizontal(a) && dot(a.dir, y) * sign > 0.)
                 .map(entry)
         };
-        let Some(north) = vertical(1.) else { continue };
+        let Some(north) = vertical(1.) else {
+            reject("missing_branch");
+            continue;
+        };
         let south = vertical(-1.).unwrap_or(north);
         if (arms.len() != 4 || north != south)
             && [north, south]
                 .iter()
                 .any(|id| assets.ribbons[id].iter().any(raised_overlay))
         {
+            reject("rail_end");
             continue;
         }
         for id in [row_id, north, south] {
@@ -697,6 +723,7 @@ pub(super) fn build(
         let (Some(rows), Some(top), Some(bottom)) =
             (&sections[&row_id], &sections[&north], &sections[&south])
         else {
+            reject("section");
             continue;
         };
         let height = rows.last().unwrap().hi;
@@ -706,6 +733,7 @@ pub(super) fn build(
             height,
         };
         if north != south && !span.compatible() {
+            reject("transition");
             continue;
         }
         let width = span.half();
@@ -759,7 +787,10 @@ pub(super) fn build(
                 ))
             })
             .collect::<Option<Vec<_>>>();
-        let Some(cuts) = cuts else { continue };
+        let Some(cuts) = cuts else {
+            reject("overlap");
+            continue;
+        };
         let Some(batches) = junction(
             game,
             &table,
@@ -771,6 +802,7 @@ pub(super) fn build(
             &arms,
             &mut layout.models,
         ) else {
+            reject("tile");
             continue;
         };
         for (atlas, batch) in batches {
