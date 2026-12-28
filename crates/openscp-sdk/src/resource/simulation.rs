@@ -1,5 +1,10 @@
 //! A frame is indivisible to the host. Only the final tick reduces bins.
 //! Never drop outstanding ticks or merge a catch-up frame into one update.
+mod rules;
+pub use rules::{
+    LocalResourcePlan, MapLayer, MoodInterval, PipeTimers, apply_cell_rule, path_mood,
+};
+
 pub fn schedule(ticks: u32, mut run: impl FnMut(u32, bool) -> bool) -> bool {
     if !(1..=64).contains(&ticks) {
         return false;
