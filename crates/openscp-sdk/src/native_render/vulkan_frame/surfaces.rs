@@ -150,7 +150,7 @@ impl VulkanScene {
                 LoadOp::Load,
                 LoadOp::Load,
             );
-            self.city.draw_layer(&mut pass, delta::Layer::Buildings);
+            self.city.draw_layer(&mut pass, delta::Layer::Normals);
             self.mark(&mut pass, 3);
             self.city.draw_water(&mut pass);
         }

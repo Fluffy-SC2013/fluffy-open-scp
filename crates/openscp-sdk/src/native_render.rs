@@ -247,7 +247,7 @@ impl CityPass {
         miniature: bool,
     ) -> RenderPipeline {
         let shader = device.create_shader_module(match fragment {
-            "refined" => Self::material_shader(
+            "refined" | "building_normals" => Self::material_shader(
                 "refined",
                 concat!(
                     include_str!("native_render/sky.wgsl"),
@@ -272,7 +272,7 @@ impl CityPass {
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("OpenSCP geometry"),layout:None,
- vertex:VertexState{module:&shader,entry_point:Some(match fragment {"diffuse"=>"vs_uv","facade"|"refined"=>"building","terrain"=>"ground","water"=>"water_vertex","region"=>"region_ground",_=>"vs"}),compilation_options:Default::default(),
+ vertex:VertexState{module:&shader,entry_point:Some(match fragment {"diffuse"=>"vs_uv","facade"|"refined"|"building_normals"=>"building","terrain"=>"ground","water"=>"water_vertex","region"=>"region_ground",_=>"vs"}),compilation_options:Default::default(),
  buffers:&[
  VertexBufferLayout{array_stride:12,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3]},
  VertexBufferLayout{array_stride:64,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4]}
@@ -388,7 +388,7 @@ impl CityPass {
     }
     fn draw_layer(&self, pass: &mut RenderPass<'_>, layer: delta::Layer) {
         let mut view = self.view.lock().unwrap();
-        if layer != delta::Layer::Ground
+        if matches!(layer, delta::Layer::All | delta::Layer::Buildings)
             && let Some(device) = &self.replay
             && let Some((runs, _)) = &view.plan
         {

@@ -10,34 +10,24 @@ struct Rectangle {
  @builtin(position) clip:vec4f,
  @location(0) @interpolate(flat) id:u32,
 }
-// Bound each projected volume once. Use the full screen if it straddles the eye.
+// One back face per covered pixel, even when the camera is inside.
+// Use the same jittered ray basis as surface_point. Depth here is only
+// for clipping, actual membership still uses the sampled scene depth.
 @vertex fn volume_vs(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32)->Rectangle{
  let box=boxes[id];
- var lo=vec2f(1.);
- var hi=vec2f(-1.);
- var front=false;
- var behind=false;
- var outside=vec4<bool>(true);
+ let index=array<u32,36>(
+  1,3,7,1,7,5, 0,4,6,0,6,2, 2,6,7,2,7,3,
+  0,1,5,0,5,4, 4,5,7,4,7,6, 0,2,3,0,3,1);
+ let m=box.model;
+ let mirrored=dot(cross(m[0].xyz,m[1].xyz),m[2].xyz)<0.;
+ let j=index[select(i,i/3u*3u+2u-i%3u,mirrored)];
+ let corner=vec3f(f32(j&1u),f32((j>>1u)&1u),f32(j>>2u));
+ let v=(box.model*vec4f(box.origin.xyz+corner*box.width.xyz,1.)).xyz-frame.eye.xyz;
+ let d=dot(v,frame.forward.xyz);
+ let xy=vec2f(dot(v,frame.right.xyz)/dot(frame.right.xyz,frame.right.xyz),
+              dot(v,frame.up.xyz)/dot(frame.up.xyz,frame.up.xyz));
  let jitter=vec2f(2.,-2.)*vec2f(frame.up.w,frame.forward.w);
- for(var j=0u;j<8u;j++){
-   let corner=vec3f(f32(j&1u),f32((j>>1u)&1u),f32(j>>2u));
-   let v=(box.model*vec4f(box.origin.xyz+corner*box.width.xyz,1.)).xyz-frame.eye.xyz;
-   let d=dot(v,frame.forward.xyz);
-   // Test homogeneous half spaces before dividing, including corners behind
-   // the eye. Only reject when every corner misses the same plane.
-   let xy=vec2f(dot(v,frame.right.xyz)/dot(frame.right.xyz,frame.right.xyz),
-                dot(v,frame.up.xyz)/dot(frame.up.xyz,frame.up.xyz));
-   let clip=xy+jitter*d;
-   let miss=vec4f(clip,-clip)>vec4f(d+.01+abs(d)*.0001);
-   outside=select(vec4<bool>(false),outside,miss);
-   if d<=0. {behind=true;continue;}
-   front=true;
-   let shifted=xy/d+jitter;
-   lo=min(lo,shifted); hi=max(hi,shifted);
- }
- if behind {lo=vec2f(-1.);hi=vec2f(1.);}
- if !front || any(outside) {hi=lo;}
- return Rectangle(vec4f(mix(lo,hi,vec2f(f32(i&1u),f32(i>>1u))),0.,1.),id);
+ return Rectangle(vec4f(xy+jitter*d,.5*d,d),id);
 }
 fn volume_weight(input:Rectangle)->f32{
  let p=vec2i(input.clip.xy);

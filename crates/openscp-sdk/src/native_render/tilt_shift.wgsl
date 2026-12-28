@@ -55,6 +55,14 @@ fn print_color(c:vec3f,uv:vec2f)->vec3f {
 @fragment fn overview(@builtin(position) p:vec4f)->@location(0) vec4f {
  return vec4f(print_color(textureLoad(scene,vec2i(p.xy),0).rgb, vec2f(.5)),1.);
 }
+fn lens_tap(uv:vec2f,dir:vec2f,i:i32,radius:f32,size:vec2f,f:f32)->vec4f {
+ let dist=radius*sqrt((f32(i)+.5)/48.);
+ let q=uv+dir*dist/size;
+ let tap=textureSampleLevel(half_scene,linear_filter,q,0.);
+ let reach=abs(coc(q,tap.a,f,size.y));
+ let weight=smoothstep(dist-1.5,dist+.5,reach);
+ return vec4f(tap.rgb*weight,weight);
+}
 fn lens_color(p:vec4f)->vec3f {
  let size=vec2f(textureDimensions(scene));
  let uv=p.xy/size;
@@ -66,16 +74,19 @@ fn lens_color(p:vec4f)->vec3f {
    var sum=vec3f(0.);
    var total=0.;
    var dir=vec2f(1.,0.);
-   for(var i=0;i<48;i++){
-     let dist=radius*sqrt((f32(i)+.5)/48.);
-     let q=uv+dir*dist/size;
-     let tap=textureSampleLevel(half_scene,linear_filter,q,0.);
-     // A focused neighbour cannot spread onto an out-of-focus surface.
-     let reach=abs(coc(q,tap.a,f,size.y));
-     let weight=smoothstep(dist-1.5,dist+.5,reach);
-     sum+=tap.rgb*weight;
-     total+=weight;
-     dir=mat2x2f(-.7373689,.6754903,-.6754903,-.7373689)*dir;
+   let turn=mat2x2f(-.7373689,.6754903,-.6754903,-.7373689);
+   for(var i=0;i<48;i+=4){
+     let d1=turn*dir;
+     let d2=turn*d1;
+     let d3=turn*d2;
+     // Issue independent taps together. Keep the original accumulation order.
+     let t0=lens_tap(uv,dir,i,radius,size,f);
+     let t1=lens_tap(uv,d1,i+1,radius,size,f);
+     let t2=lens_tap(uv,d2,i+2,radius,size,f);
+     let t3=lens_tap(uv,d3,i+3,radius,size,f);
+     sum=sum+t0.rgb+t1.rgb+t2.rgb+t3.rgb;
+     total=total+t0.a+t1.a+t2.a+t3.a;
+     dir=turn*d3;
    }
    color=mix(color,sum/max(total,.0001),smoothstep(.5,2.6,radius)*saturate(total));
  }

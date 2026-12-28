@@ -3,10 +3,11 @@ use super::*;
 use crate::restoration::facade::{Atlas, Pixels};
 use std::{collections::HashMap, ops::Range};
 
-type Part = (Range<u32>, Option<BindGroup>);
+type Part = (Range<u32>, Option<(BindGroup, Option<BindGroup>)>);
 pub(super) struct Daylight {
     pub(super) water: Option<super::water::Water>,
     pub(super) ground: (RenderPipeline, BindGroup),
+    normals: Option<RenderPipeline>,
     facade: RenderPipeline,
     models: HashMap<usize, Vec<Part>>,
 }
@@ -184,6 +185,8 @@ impl CityPass {
         });
         let reflection = refined
             .then(|| super::biome::Reflection::upload(device, queue, saved.reflection.as_ref()));
+        let normals = (refined && self.miniature && self.reversed)
+            .then(|| Self::make_pipeline(device, self.format, "building_normals", true, true));
         let layout = facade.get_bind_group_layout(0);
         let sampler = device.create_sampler(&SamplerDescriptor {
             min_filter: FilterMode::Linear,
@@ -361,7 +364,14 @@ impl CityPass {
                     entries: &entries,
                 });
                 count += 1;
-                parts.push((range, Some(binding)));
+                let normal_group = normals.as_ref().map(|pipeline| {
+                    device.create_bind_group(&BindGroupDescriptor {
+                        label: Some("building4 normals"),
+                        layout: &pipeline.get_bind_group_layout(0),
+                        entries: &entries,
+                    })
+                });
+                parts.push((range, Some((binding, normal_group))));
             }
             if offset != self.resident.index_count(slot) as usize {
                 return Err("facade mesh mismatch");
@@ -376,6 +386,7 @@ impl CityPass {
             water: super::water::Water::new(self, device, queue, sea, saved, sky.as_ref())?,
             ground: (ground, group),
             facade,
+            normals,
             models,
         });
         self.view.get_mut().unwrap().bundle = None;
@@ -386,6 +397,7 @@ impl CityPass {
     pub(super) fn surfaces<'a>(
         &'a self,
         run: &visibility::Run,
+        normals_only: bool,
         mut emit: impl FnMut(&'a RenderPipeline, &'a BindGroup, Range<u32>),
     ) {
         if let Some(day) = &self.daylight {
@@ -400,8 +412,12 @@ impl CityPass {
                     if indices.is_empty() {
                         continue;
                     }
-                    if let Some(g) = group {
-                        emit(&day.facade, g, indices);
+                    if let Some((g, ng)) = group {
+                        if normals_only && let (Some(p), Some(g)) = (&day.normals, ng) {
+                            emit(p, g, indices);
+                        } else {
+                            emit(&day.facade, g, indices);
+                        }
                     } else {
                         emit(&self.pipeline, &self.group, indices);
                     }

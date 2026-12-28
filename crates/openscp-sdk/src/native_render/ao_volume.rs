@@ -228,7 +228,7 @@ impl Volumes {
                 targets: &[Some(target)],
             }),
             primitive: PrimitiveState {
-                topology: PrimitiveTopology::TriangleStrip,
+                cull_mode: Some(Face::Front),
                 ..Default::default()
             },
             depth_stencil: None,
@@ -391,7 +391,7 @@ impl Volumes {
         pass.set_pipeline(&self.pipeline);
         for (group, count) in &self.draws {
             pass.set_bind_group(0, group, &[]);
-            pass.draw(0..4, 0..*count);
+            pass.draw(0..36, 0..*count);
         }
     }
 }

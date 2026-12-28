@@ -21,6 +21,7 @@ pub(super) type Plan = (Vec<Run>, Submission);
 #[derive(Default)]
 pub(super) struct View {
     pub bundle: Option<wgpu::RenderBundle>,
+    pub order_opaque: bool,
     pub terrain_disabled: bool,
     pub camera: Option<Mat4>,
     pub disabled: bool,
@@ -47,7 +48,7 @@ impl Box3 {
         }
         Self { min, max }
     }
-    fn world(self, m: &Mat4) -> Option<([f32; 3], [f32; 3])> {
+    pub(super) fn world(self, m: &Mat4) -> Option<([f32; 3], [f32; 3])> {
         if [m[3], m[7], m[11], m[15]] != [0., 0., 0., 1.] {
             return None;
         }

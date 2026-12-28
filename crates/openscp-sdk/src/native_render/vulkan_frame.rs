@@ -228,6 +228,9 @@ impl VulkanScene {
             scene.map(|(view, saved)| (view, saved, size)),
             DaylightLook::TiltShift,
         );
+        // Only reorder opaque perspective draws after static shadow baking.
+        city.view.get_mut().unwrap().order_opaque = true;
+        city.invalidate();
         let out = target(TextureFormat::Rgba8UnormSrgb);
         let composite = Composite {
             device: device.clone(),

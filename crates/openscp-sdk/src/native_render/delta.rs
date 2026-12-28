@@ -123,13 +123,14 @@ pub(super) enum Layer {
     All,
     Ground,
     Buildings,
+    Normals,
 }
 impl Layer {
     pub(super) fn includes(self, id: usize) -> bool {
         match self {
             Self::All => true,
             Self::Ground => id == 0,
-            Self::Buildings => id != 0,
+            Self::Buildings | Self::Normals => id != 0,
         }
     }
 }
@@ -254,6 +255,96 @@ impl Resident {
     pub(super) fn len(&self) -> usize {
         self.draws.len()
     }
+    // Preserve submission order for potentially coplanar surfaces. Splitting
+    // a multi-material instanced draw also changes part order, so leave a
+    // batch intact if any two instances in it can touch.
+    fn front_to_back(&self, runs: &[Run], planes: &Planes, m: Mat4) -> Option<Vec<Run>> {
+        type Bounds = ([f32; 3], [f32; 3]);
+        let touch = |(a, b): Bounds, (c, d): Bounds| {
+            (0..3).all(|k| a[k] <= d[k] + 0.05 && c[k] <= b[k] + 0.05)
+        };
+        let mut candidates = Vec::new();
+        for run in runs.iter().filter(|r| r.id != 0) {
+            let b = self.draws[run.id].mesh.bounds?;
+            let start = candidates.len();
+            let mut overlap = false;
+            for k in run.instances.clone() {
+                let mat = &self.state.matrices[k as usize];
+                if !planes.visible(b, mat) {
+                    continue;
+                }
+                let bounds = b.world(mat)?;
+                overlap |= candidates[start..].iter().any(|&(a, _)| touch(a, bounds));
+                candidates.push((
+                    bounds,
+                    Run {
+                        id: run.id,
+                        indices: run.indices.clone(),
+                        instances: k..k + 1,
+                    },
+                ));
+            }
+            if overlap {
+                let mut bounds = candidates[start].0;
+                for (other, _) in candidates.drain(start..) {
+                    for i in 0..3 {
+                        bounds.0[i] = bounds.0[i].min(other.0[i]);
+                        bounds.1[i] = bounds.1[i].max(other.1[i]);
+                    }
+                }
+                candidates.push((
+                    bounds,
+                    Run {
+                        id: run.id,
+                        indices: run.indices.clone(),
+                        instances: run.instances.clone(),
+                    },
+                ));
+            }
+        }
+        // Sort only ready nodes, with an edge per possible depth tie.
+        let mut after = vec![Vec::new(); candidates.len()];
+        let mut blockers = vec![0usize; candidates.len()];
+        let mut ready = Vec::new();
+        for (i, &(bounds, _)) in candidates.iter().enumerate() {
+            for j in 0..i {
+                if touch(bounds, candidates[j].0) {
+                    after[j].push(i);
+                    blockers[i] += 1;
+                }
+            }
+            if blockers[i] == 0 {
+                ready.push(i);
+            }
+        }
+        let depth = candidates
+            .iter()
+            .map(|&((lo, hi), _)| {
+                (0..3)
+                    .map(|i| m[i * 4 + 3] * if m[i * 4 + 3] > 0. { lo[i] } else { hi[i] })
+                    .sum::<f32>()
+            })
+            .collect::<Vec<_>>();
+        let mut order = Vec::with_capacity(candidates.len());
+        while !ready.is_empty() {
+            let slot =
+                (0..ready.len()).min_by(|&a, &b| depth[ready[a]].total_cmp(&depth[ready[b]]))?;
+            let i = ready.swap_remove(slot);
+            let run = &candidates[i].1;
+            order.push(Run {
+                id: run.id,
+                indices: run.indices.clone(),
+                instances: run.instances.clone(),
+            });
+            for &next in &after[i] {
+                blockers[next] -= 1;
+                if blockers[next] == 0 {
+                    ready.push(next);
+                }
+            }
+        }
+        Some(order)
+    }
     pub(super) fn plan<'a>(&self, view: &'a mut View) -> &'a Plan {
         view.plan.get_or_insert_with(|| {
             let planes = view
@@ -309,6 +400,24 @@ impl Resident {
                     instances: range,
                 });
             }
+            if view.order_opaque
+                && stats.instances <= 1024
+                && let (Some(p), Some(m)) = (&planes, view.camera)
+                && let Some(ordered) = self.front_to_back(&runs, p, m)
+            {
+                runs.retain(|r| r.id == 0);
+                runs.extend(ordered);
+                stats.draws = runs.len();
+                stats.instances = runs
+                    .iter()
+                    .filter(|r| r.id != 0)
+                    .map(|r| r.instances.len())
+                    .sum();
+                stats.triangles = runs
+                    .iter()
+                    .map(|r| r.instances.len() as u64 * (r.indices.len() / 3) as u64)
+                    .sum();
+            }
             (runs, stats)
         })
     }
@@ -340,7 +449,7 @@ impl Resident {
             encoder.set_vertex_buffer(0, mesh.vertices.slice(..));
             encoder.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
             if city.daylight.is_some() || city.colors.is_some() {
-                city.surfaces(run, |pipeline, group, indices| {
+                city.surfaces(run, false, |pipeline, group, indices| {
                     encoder.set_pipeline(pipeline);
                     encoder.set_bind_group(0, group, &[]);
                     encoder.draw_indexed(indices, 0, run.instances.clone());
@@ -367,7 +476,7 @@ impl Resident {
             pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
             pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
             if let Some(city) = city.filter(|c| c.daylight.is_some() || c.colors.is_some()) {
-                city.surfaces(run, |pipeline, group, indices| {
+                city.surfaces(run, layer == Layer::Normals, |pipeline, group, indices| {
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, group, &[]);
                     pass.draw_indexed(indices, 0, run.instances.clone());
@@ -603,7 +712,7 @@ impl CityPass {
             return Ok(0);
         }
         // A bundle references the transform buffer, not a copy of its contents.
-        // Only changes in visibility can alter the trimmed draw ranges.
+        // The opaque plan also depends on distances and overlap.
         let view = self.view.get_mut().unwrap();
         let resident = &self.resident;
         let changed = view
@@ -623,7 +732,7 @@ impl CityPass {
                     })
                 })
             });
-        if changed {
+        if changed || view.order_opaque {
             self.invalidate();
         } else {
             self.revision

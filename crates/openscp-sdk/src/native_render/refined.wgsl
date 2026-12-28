@@ -131,6 +131,8 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
    if step_size==0. {break;}
    pos+=vec3f(ds,1.)*step_size;
  }
+ // Both bisections would add or subtract an all-zero vector.
+ if last==0. {return pos.xy;}
  var delta=vec3f(ds,1.)*last;
  pos-=delta;
  for(var i=0;i<2;i++){
@@ -140,7 +142,9 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
  }
  return pos.xy;
 }
-@fragment fn refined(v:Vertex)->@location(0) vec4f{
+@fragment fn refined(v:Vertex)->@location(0) vec4f{return shade(v,false);}
+@fragment fn building_normals(v:Vertex)->@location(0) vec4f{return shade(v,true);}
+fn shade(v:Vertex,normals_only:bool)->vec4f{
  let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
  let dx=dpdx(v.world);
  let dy=dpdy(v.world);
@@ -149,15 +153,10 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
  let tx=dpdx(v.uv.zw);
  let ty=dpdy(v.uv.zw);
  var data=vec4f(0.);
- if textureDimensions(lighting).x>1u {data=textureLoad(lighting,vec2i(v.clip.xy),0);}
- // The visibility buffer is FP16. Leave room for roundoff and retain
- // every lane needed by a neighbouring pixel's reflection derivatives.
- let bound=v.clip.z+abs(dpdx(v.clip.z))+abs(dpdy(v.clip.z));
- if data.w==2048. && v.clip.z<data.z*.998-1e-7 {
-   let xy=vec2i(v.clip.xy)&vec2i(-2);
-   let z=textureGather(2,lighting,linear_filter,(vec2f(xy)+1.)/vec2f(textureDimensions(lighting)));
-   if all(z*.998-1e-7>vec4f(bound)) {discard;}
- }
+ if !normals_only && textureDimensions(lighting).x>1u {data=textureLoad(lighting,vec2i(v.clip.xy),0);}
+ // The visibility buffer is FP16. Leave room for roundoff. Discard
+ // before material fetches, preserving helper invocations for derivatives.
+ if data.w==2048. && v.clip.z<data.z*.998-1e-7 {discard;}
  let det=a.x*b.y-a.y*b.x;
  let stride=arrayLength(&params)/4u;
  let c=min(u32(floor(v.column+.5)),stride-1u);
@@ -201,7 +200,7 @@ fn relief(src:vec2f,r:vec4f,dx:vec3f,dy:vec3f,a:vec2f,b:vec2f,n:vec3f,v:Vertex,g
  }
  let inv=params[c+3u*stride].zw;
  // Zero disables lighting, negative requests normals, 2048 tags RG visibility.
- if data.w<0. {return vec4f(normal*.5+.5,0.);}
+ if normals_only || data.w<0. {return vec4f(normal*.5+.5,0.);}
  let pigment_color=mix(pigment(pal.x,wall,0.),pigment(pal.y,overlay,0.),overlay.a);
  let albedo=pigment_color.rgb;
  var color=albedo;
