@@ -135,6 +135,9 @@ internal sealed class EaIncident : IDisposable {
             long start=0;
             var timer=Stopwatch.StartNew();
             long next=0;
+#if EA71
+            using(var regions=new EaRegions(pid,image,Write)){
+#endif
             while(WaitForSingleObject(h,0)==258){
                 bool hung;
                 string dialog=Windows(pid,out hung);
@@ -149,12 +152,20 @@ internal sealed class EaIncident : IDisposable {
                         p.Refresh();
                         Write("memory virtual="+p.VirtualMemorySize64+" private="+p.PrivateMemorySize64+" working_set="+p.WorkingSet64);
                     });
+#if EA71
+                    regions.Sample();
+                    next=timer.ElapsedMilliseconds+300;
+#else
                     next=timer.ElapsedMilliseconds+1000;
+#endif
                 }
                 if(changed && (hung || dialog!=""))Try("audit",delegate{Receipts(pid,since);});
                 prev=dialog;stalled=hung;
                 if(WaitForSingleObject(h,350)!=258)break;
             }
+#if EA71
+            }
+#endif
             uint status;
             Write("exit pid="+pid+" code="+(GetExitCodeProcess(h,out status)?"0x"+status.ToString("X8"):"unknown")
                 +(stalled?" hung_until_exit_ms="+(timer.ElapsedMilliseconds-start):""));
