@@ -39,6 +39,7 @@ static void entering(){
     InterlockedExchange(&loadAccel::texTtl::remainingScans,0);
     releaseScratch();
     loadAccel::migration::finishScripts();
+    heapGc::run();
 }
 static void menu(Byte* system){
     LONG stage=ReadAcquire(&pending);
@@ -52,6 +53,7 @@ static void menu(Byte* system){
     if(inSdkCity() || ReadAcquire(&load42::generation))return;
     flush(4);
     if(!inSdkCity() && !ReadAcquire(&load42::generation))flush(5);
+    if(!inSdkCity() && !ReadAcquire(&load42::generation))heapGc::run();
     // The native texture pass may have only just dropped the last
     // non-cache reference. Collect once more after the bounded scans.
     if(stage==1 && !inSdkCity() && !ReadAcquire(&load42::generation))

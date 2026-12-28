@@ -167,7 +167,8 @@ static void (__thiscall *stock)(Byte*);
 static unsigned* scanPerFrame;
 #ifdef OPENSCP_SKYLINE_MEMORY
 // The native clock ages one entry per visit, not per frame. On return
-// to the menu give the previous city a bounded window of faster scans.
+// to the menu give the previous city 64-256 faster scans, depending
+// on actual list wraps. Stop on a new load even before terrainInit.
 // The engine still owns the mutex, reference test, TTL and destruction.
 static volatile LONG remainingScans;
 static void retire(){InterlockedExchange(&remainingScans,64);}
@@ -185,6 +186,11 @@ static bool lowVirtualHeadroom(){
 static bool matches(const Byte* base){
     static const Byte pfx[]={0x55,0x8b,0xec,0x83,0xe4,0xf8};
     static const Byte loadScan[]={0x8b,0x0d,0x14,0xa6,0xde,0x00};
+#ifdef OPENSCP_SKYLINE_MEMORY
+    unsigned hash=2166136261u;
+    for(unsigned i=0xfb533;i<0xfb5fb;++i)hash=(hash^base[i])*16777619u;
+    if(hash!=0xd40156f4u || word(base+0xfb4dc)!=0xd0)return false;
+#endif
     return word(base+0x9058dc)==0x4fb4a0u &&
            !memcmp(base+0x0fb4a0,pfx,sizeof(pfx)) &&
            !memcmp(base+0x0fb579,loadScan,sizeof(loadScan)) &&
@@ -195,11 +201,25 @@ static void __fastcall update(Byte* self,void*){
     if(!scanPerFrame || !retail::frameThread)return stock(self);
 #ifdef OPENSCP_SKYLINE_MEMORY
     if(ReadAcquire(&remainingScans)>0){
-        if(inSdkCity())InterlockedExchange(&remainingScans,0);
-        else if(InterlockedDecrement(&remainingScans)>=0 && *scanPerFrame==256){
-            struct Reset {unsigned* p; ~Reset(){*p=256;}} restore{scanPerFrame};
-            *scanPerFrame=1024;
-            return stock(self);
+        if(inSdkCity() || ReadAcquire(&load42::generation))InterlockedExchange(&remainingScans,0);
+        else {
+            auto& sweep=textures::expiry;
+            if(sweep.manager)return stock(self);
+            const LONG left=InterlockedDecrement(&remainingScans);
+            if(left==63)sweep={};
+            if(left>=0 && *scanPerFrame==256){
+                struct Reset {
+                    unsigned* p;
+                    ~Reset(){*p=256;textures::expiry.manager=nullptr;}
+                } restore{scanPerFrame};
+                sweep.manager=self;
+                ++sweep.frames;
+                *scanPerFrame=2048;
+                stock(self);
+                if(!left && sweep.incomplete() && !inSdkCity() && !ReadAcquire(&load42::generation))
+                    InterlockedCompareExchange(&remainingScans,1,0);
+                return;
+            }
         }
     }
 #endif
@@ -209,7 +229,14 @@ static void __fastcall update(Byte* self,void*){
 #ifdef OPENSCP_SKYLINE_MEMORY
     // Keep native expiry moving during both kinds of city load. In
     // particular, stock phase 6 can allocate more than 800 MiB before UI.
-    if(authoredMapActive() || ReadAcquire(&load42::generation))return stock(self);
+    if(authoredMapActive() || ReadAcquire(&load42::generation)){
+        if(phase==6 && *scanPerFrame==256 && sdk_va::streaming.tight()){
+            struct Restore {unsigned* p;~Restore(){*p=256;}} restore{scanPerFrame};
+            *scanPerFrame=1024;
+            return stock(self);
+        }
+        return stock(self);
+    }
 #endif
     // Never suppress texture TTL eviction when x86 virtual address headroom is tight.
     if(lowVirtualHeadroom())return stock(self);

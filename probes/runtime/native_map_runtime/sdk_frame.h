@@ -74,6 +74,9 @@ static void __fastcall graphics(void* self,void*,float dt,float seconds){
 #endif
     if(!frameThread || updating || publishing || !inSdkCity())return graphicsUpdate(self,dt,seconds);
     const unsigned phase=loadPhase();
+#ifdef OPENSCP_SKYLINE_MEMORY
+    if(phase==6)heapGc::phaseSix();
+#endif
     if((eaLoading && phase!=2 && phase!=6) || !sdk_load_round(phase,0,0,0) || yieldToInput())
         return graphicsUpdate(self,dt,seconds);
     updating=true;

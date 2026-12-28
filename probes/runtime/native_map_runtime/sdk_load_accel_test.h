@@ -6,6 +6,9 @@
 //   - refpack (bit-exact SSE2 RefPack decompressor)
 #include "sdk_load_parcels_test.h"
 #include "sdk_load_groups_test.h"
+#ifdef OPENSCP_SKYLINE_MEMORY
+#include "sdk_heap_gc_test.h"
+#endif
 namespace loadAccelTest {
 #ifdef OPENSCP_SKYLINE_MEMORY
 static unsigned flushOrder;
@@ -109,6 +112,41 @@ static unsigned texScanGlobal,texScanSeen,texUpdateCalls;
 static void __fastcall texUpdateMock(Byte*,void*){
     ++texUpdateCalls;texScanSeen=texScanGlobal;
 }
+#ifdef OPENSCP_SKYLINE_MEMORY
+static unsigned textureCursor,totalNodes,visits;
+static void __fastcall longTextureList(Byte* mgr,void*){
+    // Emulate Update's early stop at the sentinel, even with budget left.
+    sim16::put(mgr+0xd0,10u);
+    sim16::put(mgr+0xd8,textureCursor?1u:unsigned(mgr+0x60));
+    textures::expiry.beforeScan(mgr+0xdc);
+    textureCursor+=texScanGlobal;
+    if(textureCursor>=totalNodes){++visits;textureCursor=0;}
+}
+static void expiryCoverage(){
+    loadtest::mock(loadAccel::texTtl::stock,longTextureList);
+    for(unsigned count:{12000u,100000u}){
+        Byte mgr[0x150]={};
+        totalNodes=count;
+        textureCursor=visits=0;
+        loadAccel::texTtl::retire();
+        unsigned frames=0;
+        while(loadAccel::texTtl::remainingScans){
+            loadAccel::texTtl::update(mgr,nullptr);
+            ++frames;
+            assert(frames<=256 && texScanGlobal==256 && !textures::expiry.manager);
+        }
+        if(count==12000)assert(visits==11 && frames==67);
+        else assert(frames==256);
+    }
+    loadtest::mock(loadAccel::texTtl::stock,texUpdateMock);
+    const auto prior=InterlockedExchange(&load42::generation,17);
+    loadAccel::texTtl::retire();
+    loadAccel::texTtl::update(fakeManager,nullptr);
+    assert(!loadAccel::texTtl::remainingScans && texScanSeen==256);
+    InterlockedExchange(&load42::generation,prior);
+    puts("PASS native texture cursor: 12000 entries aged 11 times, bounded slow list, pre-terrain cancel");
+}
+#endif
 
 static unsigned saveDbCalls;
 static bool __fastcall saveDbMock(Byte*,void*,Byte*,void*,unsigned){
@@ -236,6 +274,11 @@ static void testLoadAccel(){
         state[0x78]=6;
         loadAccel::texTtl::update(fakeManager,nullptr);
         assert(texScanSeen==256 && texScanGlobal==256);
+        auto oldBudget=sdk_va::streaming;
+        sdk_va::streaming.refresh(GetTickCount64()+10000,400);
+        loadAccel::texTtl::update(fakeManager,nullptr);
+        assert(texScanSeen==1024 && texScanGlobal==256);
+        sdk_va::streaming=oldBudget;
         load42::retire();load42::enabled=enabledBefore;
         state[0x78]=0;
     }
@@ -247,8 +290,9 @@ static void testLoadAccel(){
     retail::frameThread=true;
     for(unsigned j=0;j<65;++j){
         loadAccel::texTtl::update(fakeManager,nullptr);
-        assert(texScanSeen==(j<64?1024u:256u) && texScanGlobal==256);
+        assert(texScanSeen==(j<64?2048u:256u) && texScanGlobal==256);
     }
+    expiryCoverage();
     loadAccel::texTtl::retire();
     texScanGlobal=128;
     loadAccel::texTtl::update(fakeManager,nullptr);
@@ -751,12 +795,17 @@ static void check(){
     migrationTest::check();
 #ifdef OPENSCP_SKYLINE_MEMORY
     checkCollection();
+    heapGcTest::check();
 #endif
 }
 
 static void verify(Byte* data,bool enabled){
 #ifdef OPENSCP_SKYLINE_MEMORY
     assert(cityGc::matches(data));
+    heapGcTest::verify(data);
+    for(unsigned at:{0xfb4dcu,0xfb539u,0xfb594u,0xfb5f5u}){
+        data[at]^=1;assert(!loadAccel::texTtl::matches(data));data[at]^=1;
+    }
     assert(target(data+0x5bf88)==data+0x306f0 && target(data+0x5bf8f)==data+0x306f0);
     for(unsigned at:{0x5bf83u,0x5bf8du,0x306f0u,0x30302u,0x2ffa0u,0xfb594u}){
         data[at]^=1;assert(!cityGc::matches(data));data[at]^=1;

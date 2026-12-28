@@ -426,7 +426,11 @@ static void slots(){
     assert(textures::extraLimit(2,20)==12 && textures::extraLimit(7,20)==0);
     textures::feed(ring,mgr,textures::extraLimit(6,20));
 #ifdef OPENSCP_SKYLINE_MEMORY
-    assert(head==queue+4 && textures::mask(ring)==15);
+    assert(head==queue && !textures::mask(ring));
+    textures::feed(ring,mgr,12);
+    assert(head==queue+12 && textures::mask(ring)==4095);
+    textures::feed(ring,mgr,textures::extraLimit(6,8));
+    assert(head==queue+12 && !textures::mask(ring));
 #else
     assert(head==queue+12 && textures::mask(ring)==4095);
 #endif

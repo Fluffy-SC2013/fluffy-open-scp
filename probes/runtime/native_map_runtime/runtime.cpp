@@ -266,12 +266,12 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
     terrain=object;
 #ifdef OPENSCP_SDK_PRELOAD
     sim17::stop();
-#ifdef OPENSCP_SKYLINE_MEMORY
-    cityGc::entering();
-#endif
     releaseCityCaches();
     InterlockedIncrement(&meshEpoch);
     releaseMeshes();
+#ifdef OPENSCP_SKYLINE_MEMORY
+    cityGc::entering();
+#endif
     InterlockedExchange(&meshMap,LONG(env));
     InterlockedExchange(&meshScale,LONG(ecoSize));
     InterlockedExchange(&load42::frameReady,0);
@@ -404,16 +404,24 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 #ifdef OPENSCP_SDK_PRELOAD
 extern "C" void openscp_sdk_preload();
 #include "sdk_entries.h"
-extern "C" void sdkTrimLoadCaches() {
+static void trimStreamCaches() {
 #ifdef OPENSCP_SKYLINE_MEMORY
     files::releaseHistory();
 #endif
     files::SaveView::trim();
     files::trimFreeWindows();
 }
+extern "C" void sdkTrimLoadCaches() {
+    trimStreamCaches();
+#ifdef OPENSCP_SKYLINE_MEMORY
+    // Vulkan admission re-queries both total VA and the largest hole.
+    // Never block the render thread on a busy simulation heap.
+    heapGc::run();
+#endif
+}
 static void releaseCityCaches() {
     loadAccel::groups::discard();
-    sdkTrimLoadCaches();
+    trimStreamCaches();
 #ifdef OPENSCP_TRAFFIC64
     vehicles30::motion48::clear();
 #endif

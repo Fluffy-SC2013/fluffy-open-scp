@@ -3,6 +3,25 @@
 // slot. There is one active texture manager. Its existing mutex serializes
 // submit, publication, force and cancellation just as for inline slots.
 namespace textures {
+#ifdef OPENSCP_SKYLINE_MEMORY
+// UpdateManagers calls the ring while holding the texture mutex, just
+// before resuming mNext. Count list wraps without retaining any nodes.
+struct Expiry {
+    Byte* manager=nullptr;
+    unsigned starts=0,goal=0,frames=0;
+    void beforeScan(Byte* ring){
+        if(!manager || ring!=manager+0xdc)return;
+        const unsigned cursor=word(manager+0xd8);
+        if(!cursor || cursor==unsigned(manager+0x60))++starts;
+        // A new traversal after TTL + 1 visits confirms that even the
+        // last node reached the native zero-TTL removal check.
+        const auto ttl=word(manager+0xd0);
+        if(ttl && ttl<=254)goal=(std::max)(goal,ttl+2);
+    }
+    bool incomplete()const{return starts<goal && frames<256;}
+};
+static thread_local Expiry expiry;
+#endif
 extern "C" unsigned sdk_texture_slots();
 extern "C" unsigned sdk_texture_budget(unsigned,unsigned);
 struct Slot { Byte* texture; Byte* job; Byte* data; Byte* resource; };
@@ -100,14 +119,17 @@ static void feed(Byte* ring,Byte* mgr,unsigned budget){
 static unsigned extraLimit(unsigned phase,unsigned queued){
     const unsigned budget=sdk_texture_budget(phase,queued);
 #ifdef OPENSCP_SKYLINE_MEMORY
-    // Limit stock load fan-out to one additional native ring. Reap all
-    // older jobs first in feed(), even if the admission window shrinks.
-    if(phase==6 && budget<=12)return (std::min)(budget,4u);
+    // Leave only the four native slots at peak readiness. Older SDK jobs
+    // are still reaped by feed() before the zero-budget return.
+    if(phase==6)return 0;
 #endif
     return budget;
 }
 static void __fastcall drain(Byte* ring,void*){
     retail::drainTextures(ring);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    expiry.beforeScan(ring);
+#endif
     if(owner!=ring && !inSdkCity())return;
     Byte* mgr=*reinterpret_cast<Byte**>(ring);
     if(!mgr || mgr+0xdc!=ring || word(mgr)!=retail::textureVtable)return;
