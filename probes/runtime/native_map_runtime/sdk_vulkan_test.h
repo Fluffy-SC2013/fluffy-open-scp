@@ -288,8 +288,9 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             // the earlier Vulkan signal proves the older slots reusable.
             const auto& current=*city_vk::active;
             assert(current.confirmed+1==current.sequence);
-            for(unsigned i=0;i<3;++i)
-                assert((current.slots[i].done>current.confirmed)==(i==(current.index-1)%3));
+            static_assert(city_vk::Resolve::slotCount==2);
+            for(unsigned i=0;i<current.slotCount;++i)
+                assert((current.slots[i].done>current.confirmed)==(i==(current.index-1)%current.slotCount));
 #endif
             puts("PASS 120/120 Vulkan submissions without per-frame readback");
         }
@@ -345,9 +346,39 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         frame();check(false,false);
         assert(!city_vk::active && city_vk::unsupported && trimCalls>beforeSwitch);
         const auto refused=trimCalls;
+        assert(!city_vk::retry.due && !city_vk::retry.attempts);
         city_vk::vaHeadroomOverride=-1;
         frame();check(false,false);
         assert(!city_vk::active && trimCalls==refused);
+        // Same stock city, no reset or map change. Drive deadlines without
+        // sleeping on the test GPU. Denials must not trim caches again.
+        authored=false;
+        ++testRenderEpoch;
+        city_vk::vaHeadroomOverride=0;
+        frame();frame();check(false,false);
+        assert(city_vk::unsupported && city_vk::retry.due && city_vk::retry.attempts==1);
+        const auto trimmed=trimCalls;
+        city_vk::retry.due=ULLONG_MAX;
+        for(unsigned n=0;n<8;++n)frame();
+        assert(!city_vk::active && city_vk::unsupported && city_vk::retry.attempts==1);
+        city_vk::retry.due=1;
+        frame();check(false,false);
+        assert(city_vk::unsupported && city_vk::retry.attempts==2);
+        city_vk::vaHeadroomOverride=-1;
+        city_vk::retry.due=1;
+        start();
+        assert(trimCalls==trimmed && !city_vk::retry.due && !city_vk::retry.attempts);
+        city_vk::AdmissionRetry budget;
+        for(unsigned n=0;n<3;++n){
+            budget.denied(city_vk::Resolve::lowAddressSpace,false,50);
+            assert(budget.due==50+(1000ull<<n));
+        }
+        budget.denied(city_vk::Resolve::lowAddressSpace,false,50);
+        assert(!budget.due);
+        budget={};
+        budget.denied(-18,false,50);
+        assert(!budget.due && !budget.attempts);
+        puts("PASS stock Vulkan recovery after transient VA pressure, no extra trim or authored retry");
         for(bool custom:{false,true}){
             authored=custom;
             ++testRenderEpoch;
@@ -491,7 +522,8 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         frame(); check(false,false);
         puts("PASS x64 Vulkan worker shutdown, original frame and no respawn");
 #endif
-        printf("PASS Vulkan city %ux%u, menu, loading bypass, offscreen, split, three slots, re-entry and reset\n",w,pp.BackBufferHeight);
+        printf("PASS Vulkan city %ux%u, menu, loading bypass, offscreen, split, %u slots, re-entry and reset\n",
+               w,pp.BackBufferHeight,city_vk::Resolve::slotCount);
     }
     assert(SUCCEEDED(dev->Reset(&pp)) && !city_vk::active);
 }

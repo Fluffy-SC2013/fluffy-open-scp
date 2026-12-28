@@ -57,7 +57,14 @@ struct Resolve {
     ComPtr<ID3D12Heap> heap;
     ComPtr<ID3D12Resource> buffer;
     ComPtr<ID3D12Fence> sync;
-    Slot slots[3];
+#ifdef OPENSCP_SKYLINE_WORKER64
+    // The host observes the worker signal before submitting copy-back.
+    // The next observed output also retires that preceding copy-back.
+    static constexpr unsigned slotCount=2;
+#else
+    static constexpr unsigned slotCount=3;
+#endif
+    Slot slots[slotCount];
     UINT width=0,height=0,stride=0,index=0;
     UINT outputStride=0;
     UINT64 outputOffset=0;
@@ -163,6 +170,8 @@ struct Resolve {
 #endif
     }
 
+    static constexpr int lowAddressSpace=-19;
+    bool rechecking=false;
 #ifdef OPENSCP_SKYLINE_HDR10
     bool hdr=false;
     int initHdr10(ID3D12Device* device,UINT w,UINT h,float white,float peak){
@@ -187,13 +196,15 @@ struct Resolve {
 #endif
         outputOffset=(UINT64(stride)*h+511u)&~511ull;
         const UINT64 sharedBytes=outputOffset+UINT64(outputStride)*h;
-        sdkTrimLoadCaches();
+        if(!rechecking)sdkTrimLoadCaches();
         const bool disabled=sdk_va::envFlag("OPENSCP_DISABLE_VULKAN");
-        if(vaHeadroomOverride==0 || disabled)return -17;
+        if(disabled)return -17;
+        if(vaHeadroomOverride==0)return lowAddressSpace;
         if(vaHeadroomOverride<0){
             sdk_va::Headroom headroom{};
-            if(!sdk_va::queryHeadroom(&headroom) ||
-               !sdk_va::admitVulkanResolve(headroom,w,h,sharedBytes,false))return -17;
+            if(!sdk_va::queryHeadroom(&headroom))return -17;
+            if(!sdk_va::admitVulkanResolve(headroom,w,h,sharedBytes,false))
+                return w<=4096 && h<=4096?lowAddressSpace:-17;
         }
         adapter=device->GetAdapterLuid();
 #ifndef OPENSCP_SKYLINE_WORKER64
@@ -304,8 +315,8 @@ struct Resolve {
         const bool bounded=authoredMapActive();
 #endif
 #endif
-        auto& slot=slots[index%3];
-        // An unrestricted Present can outrun all three allocators. Reuse
+        auto& slot=slots[index%slotCount];
+        // An unrestricted Present can outrun the allocators. Reuse
         // only the oldest one once its copy back is complete. Keep device
         // loss bounded rather than alternating processed and raw frames.
 #ifdef OPENSCP_SKYLINE_WORKER64
@@ -400,6 +411,22 @@ struct Resolve {
 inline SRWLOCK lock=SRWLOCK_INIT;
 inline Resolve* active=nullptr;
 inline bool unsupported=false;
+#ifdef OPENSCP_SKYLINE_UNIFIED
+// A stock city's upload peak can outlive the loading UI. Recheck only
+// pressure refusals, once at each deadline, with no repeated cache trim.
+struct AdmissionRetry {
+    ULONGLONG due=0;
+    unsigned attempts=0;
+    void denied(int status,bool authored,ULONGLONG now){
+        due=0;
+        if(status==Resolve::lowAddressSpace && !authored && attempts<3){
+            due=now+(1000ull<<attempts);
+            ++attempts;
+        }
+    }
+};
+inline AdmissionRetry retry;
+#endif
 struct Guard{
     Guard(){AcquireSRWLockExclusive(&lock);}
     ~Guard(){ReleaseSRWLockExclusive(&lock);}
@@ -431,6 +458,9 @@ inline void reset(){
     Guard guard;
     release();
     unsupported=false;
+#ifdef OPENSCP_SKYLINE_UNIFIED
+    retry={};
+#endif
 }
 
 #ifdef OPENSCP_SKYLINE_UNIFIED
@@ -458,6 +488,9 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
     if(!stockOptIn() || (city && authoredMapActive()))return;
 #endif
     Guard guard;
+#ifdef OPENSCP_SKYLINE_UNIFIED
+    if(!city)retry={};
+#endif
 #ifdef OPENSCP_SKYLINE_FENCE
     if(!collect()){
         if(!city)unsupported=false;
@@ -492,6 +525,11 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
         unsupported=false;
         admittedEpoch=epoch;
         passFirstBackBuffer=true;
+        retry={};
+    }
+    if(unsupported && retry.due && GetTickCount64()>=retry.due && !authoredMapActive()){
+        retry.due=0;
+        unsupported=false;
     }
 #endif
     if(unsupported)return;
@@ -529,10 +567,20 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
     }
     if(!active){
         std::unique_ptr<Resolve> next(new(std::nothrow) Resolve());
-        if(!next || next->init(device.Get(),image.Width,image.Height)!=0){
+#ifdef OPENSCP_SKYLINE_UNIFIED
+        if(next)next->rechecking=retry.attempts!=0;
+#endif
+        const int status=next?next->init(device.Get(),image.Width,image.Height):-1;
+        if(status!=0){
+#ifdef OPENSCP_SKYLINE_UNIFIED
+            retry.denied(status,authoredMapActive(),GetTickCount64());
+#endif
             unsupported=true;
             return;
         }
+#ifdef OPENSCP_SKYLINE_UNIFIED
+        retry={};
+#endif
         active=next.release();
     }
     if(active->run(provider.Get(),back.Get(),split)<0){
