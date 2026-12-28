@@ -132,6 +132,19 @@ impl VulkanGlass {
         near: f32,
         far: f32,
     ) -> Result<(), &'static str> {
+        self.encode_city_stages(queue, encoder, city, depth, matrix, near, far, None)
+    }
+    pub(super) fn encode_city_stages(
+        &self,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        city: &CityPass,
+        depth: &TextureView,
+        matrix: &[f32; 16],
+        near: f32,
+        far: f32,
+        timing: Option<(&QuerySet, u32)>,
+    ) -> Result<(), &'static str> {
         self.encode(
             queue,
             encoder,
@@ -141,6 +154,9 @@ impl VulkanGlass {
             city.reversed,
             [-0.96, -0.24, 0.70],
         )?;
+        if let Some((q, i)) = timing {
+            encoder.write_timestamp(q, i);
+        }
         if city.sprites.is_some() {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("particles over glass"),

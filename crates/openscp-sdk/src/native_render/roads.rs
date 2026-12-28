@@ -250,7 +250,7 @@ impl RoadLayer {
         assets: &RoadAssets,
         budget: usize,
     ) -> Result<Self, &'static str> {
-        Self::load(curves, assets, None, None, budget)
+        Self::load(curves, assets, None, None, budget, None)
     }
     /// Include path models using the centered terrain grid from inspection().
     pub fn with_models(
@@ -259,7 +259,7 @@ impl RoadLayer {
         terrain: &[Point],
         budget: usize,
     ) -> Result<Self, &'static str> {
-        Self::load(curves, assets, Some(terrain), None, budget)
+        Self::load(curves, assets, Some(terrain), None, budget, None)
     }
     pub fn with_junctions(
         curves: &[StateCurve],
@@ -268,7 +268,38 @@ impl RoadLayer {
         game: &crate::package::Package,
         budget: usize,
     ) -> Result<Self, &'static str> {
-        Self::load(curves, assets, Some(terrain), Some(game), budget)
+        Self::load(curves, assets, Some(terrain), Some(game), budget, None)
+    }
+    /// Resolve model-only regional bridges and tunnels on their actual
+    /// terrain, without expanding the resident city grid.
+    pub fn stock(
+        curves: &[StateCurve],
+        assets: &RoadAssets,
+        terrain: &[Point],
+        game: &crate::package::Package,
+        budget: usize,
+        map: &crate::package::Package,
+        region: u32,
+        center: [i32; 2],
+        cache: Option<(&RoadCache, &[u8])>,
+    ) -> Result<(Self, CacheOutcome), &'static str> {
+        let remote = crate::visual::city::RegionalGround::new(map, region, center);
+        let build = || {
+            Self::load(
+                curves,
+                assets,
+                Some(terrain),
+                Some(game),
+                budget,
+                Some(&remote),
+            )
+        };
+        if let Some((cache, save)) = cache
+            && let Some(key) = cache::stock_key(curves, assets, terrain, game, save, &remote)
+        {
+            return cache.resolve(key, budget, build);
+        }
+        Ok((build()?, CacheOutcome::Uncached))
     }
     fn load(
         curves: &[StateCurve],
@@ -276,6 +307,7 @@ impl RoadLayer {
         terrain: Option<&[Point]>,
         game: Option<&crate::package::Package>,
         mut budget: usize,
+        regional: Option<&crate::visual::city::RegionalGround>,
     ) -> Result<Self, &'static str> {
         let mut out = Self::default();
         let layout = if let Some(game) = game {
@@ -312,7 +344,15 @@ impl RoadLayer {
             out.covered += 1;
         }
         if let Some(grid) = terrain {
-            sweeps::build(&mut out, curves, assets, grid, &mut budget, &layout)?;
+            sweeps::build(
+                &mut out,
+                curves,
+                assets,
+                grid,
+                &mut budget,
+                &layout,
+                regional,
+            )?;
         }
         let mut remaining = 128usize << 20;
         for (key, batch) in &mut out.batches {
@@ -355,16 +395,73 @@ impl RoadLayer {
 use super::*;
 
 struct Draw {
-    transforms: Option<(Buffer, u32)>,
+    transforms: Option<(Vec<[f32; 16]>, visibility::Box3)>,
+    chunks: Vec<visibility::Box3>,
     model: bool,
     group: BindGroup,
     vertices: Buffer,
     indices: Buffer,
     count: u32,
 }
+// Keep ranges in the original triangle order. A road can span several
+// kilometres, so a single box per texture is rarely enough to reject it.
+const CHUNK: usize = 96 * 3;
+const IDENTITY: [f32; 16] = [
+    1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+];
+fn road_ranges(
+    chunks: &[visibility::Box3],
+    count: u32,
+    planes: &visibility::Planes,
+) -> Vec<std::ops::Range<u32>> {
+    let mut runs = Vec::<std::ops::Range<u32>>::new();
+    for (i, b) in chunks.iter().enumerate() {
+        if !planes.visible(*b, &IDENTITY) {
+            continue;
+        }
+        let start = (i * CHUNK) as u32;
+        let end = start.saturating_add(CHUNK as u32).min(count);
+        if let Some(last) = runs.last_mut().filter(|r| r.end == start) {
+            last.end = end;
+        } else {
+            runs.push(start..end);
+        }
+    }
+    runs
+}
+
+fn compact(
+    visible: &mut Vec<[f32; 16]>,
+    matrices: &[[f32; 16]],
+    bounds: visibility::Box3,
+    planes: Option<&visibility::Planes>,
+) {
+    visible.extend(
+        matrices
+            .iter()
+            .filter(|m| planes.is_none_or(|p| p.visible(bounds, m)))
+            .copied(),
+    );
+}
+
+struct SurfaceRun {
+    draw: usize,
+    indices: std::ops::Range<u32>,
+    instances: std::ops::Range<u32>,
+}
+
+#[derive(Default)]
+struct SurfacePlan {
+    camera: Option<Option<[f32; 16]>>,
+    runs: Vec<SurfaceRun>,
+}
+
 pub(super) struct GpuRoads {
     pipeline: RenderPipeline,
     draws: Vec<Draw>,
+    packed: Option<Buffer>,
+    queue: Queue,
+    plan: std::sync::Mutex<SurfacePlan>,
 }
 
 impl CityPass {
@@ -753,16 +850,35 @@ impl CityPass {
                     usage,
                 }))
             };
-            let transforms = if let Some(ms) = matrices {
-                Some((
-                    upload(bytemuck::cast_slice(ms), BufferUsages::VERTEX)?,
-                    ms.len() as u32,
-                ))
+            if b.indices.iter().any(|&i| i as usize >= b.vertices.len()) || b.indices.len() % 3 != 0
+            {
+                return Err("invalid road indices");
+            }
+            let transforms = matrices.map(|ms| {
+                (
+                    ms.to_vec(),
+                    visibility::Box3::from_points(
+                        b.vertices.iter().map(|v| v.first_chunk().unwrap()),
+                    ),
+                )
+            });
+            let chunks = if matrices.is_none() {
+                b.indices
+                    .chunks(CHUNK)
+                    .map(|indices| {
+                        visibility::Box3::from_points(
+                            indices
+                                .iter()
+                                .map(|&i| b.vertices[i as usize].first_chunk().unwrap()),
+                        )
+                    })
+                    .collect()
             } else {
-                None
+                vec![]
             };
             draws.push(Draw {
                 transforms,
+                chunks,
                 model,
                 group,
                 vertices: upload(bytemuck::cast_slice(&b.vertices), BufferUsages::VERTEX)?,
@@ -770,36 +886,154 @@ impl CityPass {
                 count: b.indices.len() as u32,
             });
         }
-        Ok(GpuRoads { pipeline, draws })
-    }
-    pub(super) fn draw_roads(&self, pass: &mut RenderPass<'_>) {
-        for r in self
-            .lots
+        let count: usize = draws
             .iter()
-            .chain(self.roads.iter())
-            .chain(self.props.iter())
-            .chain(self.decals.iter())
+            .filter_map(|d| d.transforms.as_ref().map(|t| t.0.len()))
+            .sum();
+        let size = count as u64 * 64;
+        if size > limits.max_buffer_size {
+            return Err("road transforms exceed device limit");
+        }
+        let packed = instanced.then(|| {
+            device.create_buffer(&BufferDescriptor {
+                label: Some("visible prop placements"),
+                size: size.max(64),
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        Ok(GpuRoads {
+            pipeline,
+            draws,
+            packed,
+            queue: queue.clone(),
+            plan: Default::default(),
+        })
+    }
+    pub(super) fn draw_roads(
+        &self,
+        pass: &mut RenderPass<'_>,
+        camera: Option<[f32; 16]>,
+        timing: Option<(&QuerySet, u32)>,
+    ) {
+        for (i, layers) in [
+            self.lots.as_slice(),
+            self.roads.as_slice(),
+            self.props.as_slice(),
+            self.decals.as_slice(),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            pass.set_pipeline(&r.pipeline);
-            for d in &r.draws {
+            if let Some((q, base)) = timing {
+                pass.write_timestamp(q, base + 3 + i as u32);
+            }
+            for r in layers {
+                r.draw(pass, camera);
+            }
+        }
+    }
+}
+
+impl GpuRoads {
+    // The padded unjittered view is shared by both passes and all TAA
+    // phases. Never reuse the sun view when returning to the city.
+    fn prepare(&self, plan: &mut SurfacePlan, camera: Option<[f32; 16]>) {
+        if plan.camera == Some(camera) {
+            return;
+        }
+        let planes = camera.as_ref().map(visibility::Planes::new);
+        plan.runs.clear();
+        let mut visible = Vec::new();
+        for (draw, d) in self.draws.iter().enumerate() {
+            if let Some((ms, bounds)) = &d.transforms {
+                let start = visible.len() as u32;
+                compact(&mut visible, ms, *bounds, planes.as_ref());
+                let end = visible.len() as u32;
+                if end > start {
+                    plan.runs.push(SurfaceRun {
+                        draw,
+                        indices: 0..d.count,
+                        instances: start..end,
+                    });
+                }
+            } else {
+                // Non-instanced shaders use first_instance to select alpha cutoff.
+                let first = u32::from(d.model);
+                let indices = match &planes {
+                    Some(p) => road_ranges(&d.chunks, d.count, p),
+                    None => vec![0..d.count],
+                };
+                plan.runs
+                    .extend(indices.into_iter().map(|indices| SurfaceRun {
+                        draw,
+                        indices,
+                        instances: first..first + 1,
+                    }));
+            }
+        }
+        if let Some(buffer) = &self.packed
+            && !visible.is_empty()
+        {
+            self.queue
+                .write_buffer(buffer, 0, bytemuck::cast_slice(&visible));
+        }
+        plan.camera = Some(camera);
+    }
+    fn draw(&self, pass: &mut RenderPass<'_>, camera: Option<[f32; 16]>) {
+        let mut plan = self.plan.lock().unwrap();
+        self.prepare(&mut plan, camera);
+        pass.set_pipeline(&self.pipeline);
+        if let Some(buffer) = &self.packed {
+            pass.set_vertex_buffer(1, buffer.slice(..));
+        }
+        let mut last = None;
+        for run in &plan.runs {
+            if last != Some(run.draw) {
+                let d = &self.draws[run.draw];
                 pass.set_bind_group(0, &d.group, &[]);
                 pass.set_vertex_buffer(0, d.vertices.slice(..));
                 pass.set_index_buffer(d.indices.slice(..), IndexFormat::Uint32);
-                if let Some((buffer, n)) = &d.transforms {
-                    pass.set_vertex_buffer(1, buffer.slice(..));
-                    pass.draw_indexed(0..d.count, 0, 0..*n);
-                    continue;
-                }
-                // Instance index selects the alpha cutoff in roads.wgsl.
-                let first = u32::from(d.model);
-                pass.draw_indexed(0..d.count, 0, first..first + 1);
+                last = Some(run.draw);
             }
+            pass.draw_indexed(run.indices.clone(), 0, run.instances.clone());
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn road_runs_merge_adjacent_blocks_preserve_gaps_and_partial_tail() {
+        let p = visibility::Planes::new(&IDENTITY);
+        let inside = visibility::Box3::new(&[[0., 0., 0.5]]);
+        let edge = visibility::Box3::new(&[[1., 0., 0.5], [3., 0., 0.5]]);
+        let outside = visibility::Box3::new(&[[1.1, 0., 0.5]]);
+        let n = CHUNK as u32;
+        assert_eq!(
+            road_ranges(&[inside, edge, outside, inside], 3 * n + 6, &p),
+            [0..2 * n, 3 * n..3 * n + 6]
+        );
+        assert!(road_ranges(&[outside], 3, &p).is_empty());
+    }
+    #[test]
+    fn canopy_compaction_preserves_order_edge_overlap_and_full_reference() {
+        let p = visibility::Planes::new(&IDENTITY);
+        let bounds = visibility::Box3::new(&[[-0.25; 3], [0.25; 3]]);
+        let matrices = [1.25, 2., -1., 3., 0.].map(|x| {
+            let mut m = IDENTITY;
+            m[12] = x;
+            m[14] = 0.5;
+            m
+        });
+        let mut visible = vec![];
+        compact(&mut visible, &matrices, bounds, Some(&p));
+        assert_eq!(visible, [matrices[0], matrices[2], matrices[4]]);
+        visible.clear();
+        compact(&mut visible, &matrices, bounds, None);
+        assert_eq!(visible, matrices);
+    }
 
     fn curve() -> StateCurve {
         StateCurve {

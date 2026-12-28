@@ -165,6 +165,9 @@ impl VulkanScene {
             &self.queue,
             &update.moving,
         );
+        if let Some((q, start)) = &self.timing {
+            enc.write_timestamp(q, start + 20);
+        }
         if taa {
             let lens = self.sun.lens.as_ref().unwrap();
             let history = self.taa.get_or_insert_with(|| {
@@ -185,7 +188,9 @@ impl VulkanScene {
                 self.camera.unwrap(),
                 previous,
                 self.sun.shift_uv,
+                self.timing.as_ref(),
             );
+            self.stamp(enc, 22);
         } else {
             self.taa = None;
         }

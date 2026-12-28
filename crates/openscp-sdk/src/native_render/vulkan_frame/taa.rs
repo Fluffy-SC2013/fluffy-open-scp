@@ -161,8 +161,12 @@ impl History {
         current: [f32; 16],
         previous: Option<[f32; 16]>,
         uv: [f32; 2],
+        timing: Option<&(QuerySet, u32)>,
     ) {
         let active = self.accumulate(queue, enc, lens, current, previous, uv);
+        if let Some((q, start)) = timing {
+            enc.write_timestamp(q, start + 21);
+        }
         if overview {
             active.overview.encode(enc, dest);
         } else {
@@ -294,6 +298,7 @@ fn alternating_lines_reproject_and_reset() {
             m,
             reuse.then_some(m),
             [0.; 2],
+            None,
         );
         let mut src = dest.texture().as_image_copy();
         src.origin = Origin3d { x: 32, y: 16, z: 0 };

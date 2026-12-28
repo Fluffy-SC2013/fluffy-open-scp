@@ -53,7 +53,7 @@ impl RoadCache {
         self.resolve(key, budget, build)
     }
 
-    fn resolve(
+    pub(super) fn resolve(
         &self,
         key: [u8; 32],
         budget: usize,
@@ -83,6 +83,35 @@ impl RoadCache {
         }
         result
     }
+}
+
+pub(super) fn stock_key(
+    curves: &[StateCurve],
+    assets: &RoadAssets,
+    terrain: &[Point],
+    game: &dyn PackageSource,
+    save: &[u8],
+    regional: &crate::visual::city::RegionalGround,
+) -> Option<[u8; 32]> {
+    let mut h = Sha256::new();
+    h.update(b"regional-road-1");
+    h.update(fingerprint(curves, assets, terrain, game, save)?);
+    h.update(regional.group.to_le_bytes());
+    h.update(bytemuck::bytes_of(&regional.center));
+    for e in regional
+        .map
+        .entries()
+        .iter()
+        .filter(|e| e.id.type_id == 0x03e421f0 && e.id.group == regional.group)
+    {
+        h.update(e.id.instance.to_le_bytes());
+        h.update(e.decompressed_size.to_le_bytes());
+        h.update([e.compressed as u8]);
+        let raw = regional.map.read_raw(e).ok()?;
+        h.update((raw.len() as u64).to_le_bytes());
+        h.update(raw);
+    }
+    Some(h.finalize().into())
 }
 
 fn fingerprint(

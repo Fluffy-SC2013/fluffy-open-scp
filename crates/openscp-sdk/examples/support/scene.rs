@@ -182,6 +182,121 @@ fn stock_region(map: &Package, environment: u32) -> Option<(u32, [i32; 2])> {
         .then_some((region.group, center.map(|v| v as i32)))
 }
 
+// Audit the selected graphics document, including inherited columns. Keep
+// the original unresolved rows: absence of a mesh is not a successful draw.
+fn inherited_keys(
+    packs: &[Package],
+    mut id: openscp_sdk::ResourceId,
+    columns: &[u32],
+) -> Option<Vec<openscp_sdk::ResourceId>> {
+    use openscp_sdk::properties::{PARENT_HASH, PropertyFile, Value};
+    let mut seen = std::collections::HashSet::new();
+    let mut pending = columns.to_vec();
+    let mut keys = Vec::new();
+    while seen.len() < 64 && seen.insert(id) {
+        let (p, e) = packs.iter().find_map(|p| Some((p, p.entry(id)?)))?;
+        if e.decompressed_size > 4 << 20 {
+            return None;
+        }
+        let f = PropertyFile::parse(&p.read(e).ok()?).ok()?;
+        for &hash in columns {
+            if !pending.contains(&hash) {
+                continue;
+            }
+            let Some(v) = f.get(hash) else {
+                continue;
+            };
+            let Value::Key(k) = v.scalar()? else {
+                return None;
+            };
+            pending.retain(|&h| h != hash);
+            if k.instance != 0 {
+                keys.push(openscp_sdk::ResourceId {
+                    group: k.group,
+                    instance: k.instance,
+                    type_id: k.type_id,
+                });
+            }
+        }
+        let Some(parent) = f.get(PARENT_HASH) else {
+            return Some(keys);
+        };
+        let Value::Key(k) = parent.scalar().or_else(|| match parent.array()? {
+            [key] => Some(key),
+            _ => None,
+        })?
+        else {
+            return None;
+        };
+        if k.instance == 0 {
+            return Some(keys);
+        }
+        if !matches!(k.type_id, 0 | 0xb1b104) {
+            return None;
+        }
+        if k.group != 0 {
+            id.group = k.group;
+        }
+        id.instance = k.instance;
+    }
+    None
+}
+
+fn audit_graphics(
+    packs: &[Package],
+    view: &restoration::Overview,
+    remaining: &std::collections::BTreeMap<u32, usize>,
+) {
+    let mut groups = std::collections::BTreeMap::new();
+    for (_, why) in &view.unresolved {
+        if let restoration::Missing::Lod(id) = why {
+            *groups.entry((id.group, id.instance)).or_insert(0usize) += 1;
+        }
+    }
+    let mut absent = 0;
+    for ((group, instance), count) in groups {
+        let id = openscp_sdk::ResourceId {
+            type_id: 0xb1b104,
+            group,
+            instance,
+        };
+        let links = inherited_keys(packs, id, &openscp_sdk::properties::LOD_MODEL_HASHES);
+        if links.as_ref().is_some_and(Vec::is_empty) {
+            absent += count;
+        }
+        eprintln!("graphics_source={group:08X}:{instance:08X} units={count} lod_keys={links:X?}");
+    }
+    eprintln!(
+        "units_without_lod_key={absent} unresolved_total={}",
+        view.unresolved.len()
+    );
+    let mut absent = 0;
+    for (&instance, &count) in remaining {
+        // Stock base and EP1 non-simulation PathEntry groups. Ambiguous
+        // matches must not be classified as paths without an appearance.
+        let mut ids = [0x40e1c400, 0x61f0c400]
+            .into_iter()
+            .map(|group| openscp_sdk::ResourceId {
+                type_id: 0xb1b104,
+                group,
+                instance,
+            })
+            .filter(|id| packs.iter().any(|p| p.entry(*id).is_some()));
+        let links = ids
+            .next()
+            .filter(|_| ids.next().is_none())
+            .and_then(|id| inherited_keys(packs, id, &[0x09532375, 0x09532377]));
+        if links.as_ref().is_some_and(Vec::is_empty) {
+            absent += count;
+        }
+        eprintln!("path_entry={instance:08X} curves={count} extrusion_keys={links:X?}");
+    }
+    eprintln!(
+        "curves_without_extrusion_key={absent} missing_geometry_total={}",
+        remaining.values().sum::<usize>()
+    );
+}
+
 pub fn load_profile(
     egb: &OsString,
     map: Option<&OsString>,
@@ -230,6 +345,7 @@ pub fn load_profile(
         eprintln!("terrain_package={:?}", package.path());
         package
     };
+    let mut regional = None;
     let mut view = if let Some(day) = daylight.as_deref_mut() {
         use openscp_sdk::properties::region_map;
         let (region, center_m) = if stock {
@@ -242,6 +358,9 @@ pub fn load_profile(
         } else {
             (city.header.environment, [0; 2])
         };
+        if stock {
+            regional = Some((region, center_m));
+        }
         day.sea = openscp_sdk::native_render::terrain_sea_level(map, region).unwrap_or_else(|| {
             eprintln!("no unambiguous regional water level, using default");
             region_map::WATER_LEVEL_WORLD_Z
@@ -411,10 +530,24 @@ pub fn load_profile(
             &ids.iter().copied().collect::<Vec<_>>(),
         );
         RoadLayer::supplement(&mut assets, &packs, &ids);
-        let layer = if let Some(dir) =
-            std::env::var_os("OPENSCP_ROAD_CACHE_DIR").filter(|v| !v.is_empty())
-        {
-            let cache = openscp_sdk::native_render::RoadCache::new(dir);
+        let cache = std::env::var_os("OPENSCP_ROAD_CACHE_DIR")
+            .filter(|v| !v.is_empty())
+            .map(openscp_sdk::native_render::RoadCache::new);
+        let layer = if let Some((region, center)) = regional {
+            let (layer, outcome) = RoadLayer::stock(
+                &city.curves,
+                &assets,
+                &view.terrain,
+                game,
+                2_000_000,
+                map,
+                region,
+                center,
+                cache.as_ref().map(|c| (c, save.decoded_bytes())),
+            )?;
+            eprintln!("road_cache={outcome:?}");
+            layer
+        } else if let Some(cache) = cache {
             let (layer, outcome) = cache.load(
                 &city.curves,
                 &assets,
@@ -470,6 +603,9 @@ pub fn load_profile(
             models,
             layer.roadside_trees(),
         );
+        if stock && std::env::var_os("OPENSCP_SCENE_BINDINGS").as_deref() == Some("1".as_ref()) {
+            audit_graphics(&packs, &view, &remaining);
+        }
         let colors = openscp_sdk::native_render::EmbeddedColors::read(&view, &packs, 128 << 20);
         let mut ids = colors.models().map(|id| id.instance).collect::<Vec<_>>();
         ids.sort();

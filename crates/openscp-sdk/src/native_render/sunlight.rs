@@ -496,9 +496,24 @@ impl Sunlight {
         near: f32,
         far: f32,
     ) {
+        self.gather_stages(queue, encoder, output, camera, near, far, None)
+    }
+    pub(super) fn gather_stages(
+        &self,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        output: &TextureView,
+        camera: &Matrix,
+        near: f32,
+        far: f32,
+        timing: Option<(&QuerySet, u32)>,
+    ) {
         self.update(queue, camera, near, far);
         if let Some(v) = &self.volumes {
             v.encode(encoder);
+        }
+        if let Some((q, i)) = timing {
+            encoder.write_timestamp(q, i);
         }
         self.gather
             .as_ref()

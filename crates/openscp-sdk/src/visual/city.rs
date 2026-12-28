@@ -232,6 +232,53 @@ pub(crate) fn stock_tile(map: &Package, id: ResourceId, len: u32) -> Result<Vec<
     Ok(map.read(tile)?)
 }
 
+/// Sparse height samples for regional road structures outside the city mesh.
+/// Load just the F0 tiles touched by pier stacks and terrain-following parts.
+#[cfg(feature = "native-render")]
+pub(crate) struct RegionalGround<'a> {
+    pub map: &'a Package,
+    pub group: u32,
+    pub center: [i32; 2],
+    tiles: std::cell::RefCell<std::collections::BTreeMap<u32, Terrain>>,
+}
+#[cfg(feature = "native-render")]
+impl<'a> RegionalGround<'a> {
+    pub fn new(map: &'a Package, group: u32, center: [i32; 2]) -> Self {
+        Self {
+            map,
+            group,
+            center,
+            tiles: Default::default(),
+        }
+    }
+    pub fn height(&self, x: f32, y: f32) -> Result<f32, &'static str> {
+        let axis = |v: f32, k: usize| (v + self.center[k] as f32) / 8. + 2048.;
+        let (x, y) = (axis(x, 0), axis(y, 1));
+        if !(0.0..4095.).contains(&x) || !(0.0..4095.).contains(&y) {
+            return Err("road outside regional F0");
+        }
+        let mut tiles = self.tiles.borrow_mut();
+        let mut sample = |i: usize, j: usize| -> Result<f32, &'static str> {
+            let instance = crate::properties::region_map::SHARED_TILE_GRID[j / 256][i / 256];
+            let id = ResourceId {
+                type_id: 0x03e421f0,
+                group: self.group,
+                instance,
+            };
+            if let std::collections::btree_map::Entry::Vacant(slot) = tiles.entry(instance) {
+                let raw =
+                    stock_tile(self.map, id, 0x20014).map_err(|_| "missing regional road tile")?;
+                slot.insert(Terrain::decode_side(&raw, 256).map_err(|_| "bad regional road tile")?);
+            }
+            Ok(tiles[&instance].vertex(i % 256, j % 256).unwrap()[2])
+        };
+        let (i, j) = (x as usize, y as usize);
+        let mut row = |j| -> Result<f32, &'static str> {
+            Ok(sample(i, j)? * (1. - x.fract()) + sample(i + 1, j)? * x.fract())
+        };
+        Ok(row(j)? * (1. - y.fract()) + row(j + 1)? * y.fract())
+    }
+}
 impl Terrain {
     fn decode(bytes: &[u8]) -> Result<Self, Error> {
         Self::decode_side(bytes, 1024)
@@ -345,6 +392,21 @@ mod tests {
         assert_eq!(out, [1, 2, 2, 17, 18, 18, 17, 18, 18]);
         assert!(tile_window(&grid, 2, [31, 0], 2, |_| Ok(vec![0; 4])).is_err());
         assert!(tile_window(&grid, 2, [0, 0], 2, |_| Ok(vec![0; 3])).is_err());
+    }
+    #[cfg(feature = "native-render")]
+    #[test]
+    #[ignore = "requires OPENSCP_STOCK_TERRAIN pointing to SimCity_RegionTerrain0.package"]
+    fn regional_road_height_matches_full_map_across_four_tiles() {
+        let map = Package::open(std::env::var_os("OPENSCP_STOCK_TERRAIN").unwrap()).unwrap();
+        let group = 0xb12de348;
+        let full = crate::properties::region_3d::assembled_height(&map, group).unwrap();
+        let ground = RegionalGround::new(&map, group, [-1008, -4368]);
+        let z = |i: usize, j: usize| full[j * 4096 + i] as f32 / 65535. * 2048. - 1024.;
+        let expected = (z(2047, 2047) + z(2048, 2047) + z(2047, 2048) + z(2048, 2048)) / 4.;
+        assert!((ground.height(1004., 4364.).unwrap() - expected).abs() < 0.0002);
+        assert_eq!(ground.tiles.borrow().len(), 4);
+        assert!(ground.height(f32::NAN, 100.).is_err());
+        assert!(ground.height(32768., 100.).is_err());
     }
     #[cfg(feature = "native-render")]
     #[test]

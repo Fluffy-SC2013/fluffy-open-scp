@@ -112,8 +112,9 @@ pub fn report_timings(
     queue: &Queue,
     queries: &QuerySet,
     per_view: usize,
+    stride: u32,
 ) -> Result<()> {
-    let count = 6 * per_view as u32;
+    let count = 3 * stride * per_view as u32;
     let size = u64::from(count) * 8;
     let buffer = |usage| {
         device.create_buffer(&BufferDescriptor {
@@ -141,12 +142,42 @@ pub fn report_timings(
     let data = staging.slice(..).get_mapped_range();
     for (view, row) in ["overview", "district", "close"]
         .into_iter()
-        .zip(data.chunks_exact(per_view * 16))
+        .zip(data.chunks_exact(per_view * stride as usize * 8))
     {
-        let (cut, median) =
-            frame_times(row, queue.get_timestamp_period()).ok_or("invalid Vulkan timestamps")?;
+        let pairs = |a: usize, b: usize| {
+            row.chunks_exact(stride as usize * 8)
+                .flat_map(|r| {
+                    r[8 * a..8 * a + 8]
+                        .iter()
+                        .chain(&r[8 * b..8 * b + 8])
+                        .copied()
+                })
+                .collect::<Vec<_>>()
+        };
+        let period = queue.get_timestamp_period();
+        if stride > 2 {
+            for (i, label) in openscp_sdk::native_render::VulkanScene::GPU_STAGES
+                .iter()
+                .enumerate()
+            {
+                let (cut, median) =
+                    frame_times(&pairs(i, i + 1), period).ok_or("invalid stage timestamp")?;
+                eprintln!("stage={label} view={view} cut_ms={cut:.4} median_ms={median:.4}");
+            }
+        }
+        let totals = pairs(0, stride as usize - 1);
+        let (cut, median) = frame_times(&totals, period).ok_or("invalid Vulkan timestamps")?;
+        let peak = totals[16..]
+            .chunks_exact(16)
+            .map(|v| {
+                (u64::from_le_bytes(v[8..].try_into().unwrap())
+                    - u64::from_le_bytes(v[..8].try_into().unwrap())) as f64
+                    * period as f64
+                    / 1e6
+            })
+            .fold(0., f64::max);
         eprintln!(
-            "view={view} cut_gpu_ms={cut:.3} median_gpu_ms={median:.3} samples={}",
+            "view={view} cut_gpu_ms={cut:.3} median_gpu_ms={median:.3} peak_gpu_ms={peak:.3} samples={}",
             per_view - 1
         );
     }
@@ -163,7 +194,10 @@ fn frame_times(row: &[u8], period: f32) -> Option<(f64, f64)> {
     for pair in row.chunks_exact(16) {
         let start = u64::from_le_bytes(pair[..8].try_into().ok()?);
         let end = u64::from_le_bytes(pair[8..].try_into().ok()?);
-        if end <= start {
+        if end < start {
+            return None;
+        }
+        if start == 0 && end == 0 {
             return None;
         }
         ms.push((end - start) as f64 * period as f64 / 1e6);

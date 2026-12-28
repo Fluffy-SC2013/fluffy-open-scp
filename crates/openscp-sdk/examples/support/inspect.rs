@@ -281,10 +281,33 @@ fn present(
     let check = matches!(mode, Output::CheckPresent);
     let timestamps = Features::TIMESTAMP_QUERY | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
     let timed = check && taa && adapter.features().contains(timestamps);
+    let stages = timed
+        && adapter
+            .features()
+            .contains(Features::TIMESTAMP_QUERY_INSIDE_PASSES)
+        && std::env::var_os("OPENSCP_GPU_STAGES").as_deref() == Some("1".as_ref());
+    let timestamps = if stages {
+        timestamps | Features::TIMESTAMP_QUERY_INSIDE_PASSES
+    } else {
+        timestamps
+    };
     let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
         required_features: if timed { timestamps } else { Features::empty() },
         ..Default::default()
     }))?;
+    let per_view = if taa { 9 } else { 1 };
+    let stride = if stages {
+        openscp_sdk::native_render::VulkanScene::GPU_STAGES.len() as u32 + 1
+    } else {
+        2
+    };
+    let timestamps = timed.then(|| {
+        device.create_query_set(&QuerySetDescriptor {
+            label: Some("Vulkan bookmark timings"),
+            ty: QueryType::Timestamp,
+            count: 3 * stride * per_view as u32,
+        })
+    });
     let mut config = surface
         .get_default_config(&adapter, 1, 1)
         .ok_or("unsupported surface")?;
@@ -373,6 +396,7 @@ fn present(
             camera: None,
             edits: vec![],
         };
+        let stage_queries = timestamps.clone().filter(|_| stages);
         let check_motion = matches!(mode, Output::CheckPresent);
         let scratch = matches!(mode, Output::Export(_, true)).then(|| target(format));
         Box::new(move |enc, m, dest, time, overview, cut| {
@@ -393,6 +417,16 @@ fn present(
                     cut,
                 )?;
                 scene.resolve_hdr10(enc, dest, None, 203., 1000.)?;
+            } else if let Some(q) = &stage_queries {
+                scene.encode_taa_timed(
+                    enc,
+                    dest,
+                    frame,
+                    &[],
+                    cut,
+                    q,
+                    packet.sequence as u32 * stride,
+                )?;
             } else if taa {
                 scene.encode_taa(enc, dest, frame, &[], cut)?;
             } else if check_motion {
@@ -516,14 +550,7 @@ fn present(
         return Ok(());
     }
     let mut presented = 0;
-    let per_view = if taa { 9 } else { 1 };
-    let timestamps = timed.then(|| {
-        device.create_query_set(&QuerySetDescriptor {
-            label: Some("Vulkan bookmark timings"),
-            ty: QueryType::Timestamp,
-            count: 6 * per_view as u32,
-        })
-    });
+
     let mut last_bookmark = None;
     if !check {
         win.show();
@@ -598,7 +625,7 @@ fn present(
         last_draw = now;
         let mut enc = device.create_command_encoder(&Default::default());
         if let Some(q) = &timestamps {
-            enc.write_timestamp(q, 2 * presented as u32);
+            enc.write_timestamp(q, stride * presented as u32);
         }
         encode(
             &mut enc,
@@ -609,7 +636,7 @@ fn present(
             previous.is_none() || last_bookmark != Some(flight.bookmark),
         )?;
         if let Some(q) = &timestamps {
-            enc.write_timestamp(q, 2 * presented as u32 + 1);
+            enc.write_timestamp(q, stride * presented as u32 + stride - 1);
         }
         last_bookmark = Some(flight.bookmark);
         queue.submit([enc.finish()]);
@@ -622,7 +649,7 @@ fn present(
                     timeout: Some(Duration::from_secs(10)),
                 })?;
                 if let Some(q) = &timestamps {
-                    vk::report_timings(&device, &queue, q, per_view)?;
+                    vk::report_timings(&device, &queue, q, per_view, stride)?;
                 }
                 eprintln!("vulkan_presented={presented} surface={w}x{h}");
                 return Ok(());

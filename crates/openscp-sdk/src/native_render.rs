@@ -315,7 +315,7 @@ impl CityPass {
         let mut view = self.view.lock().unwrap();
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, group, &[]);
-        self.resident.draw(pass, &mut view, None);
+        self.resident.draw(pass, &mut view, None, None);
         // Visual actors have no resident pick IDs and use the color pipeline.
         PickFrame {
             camera: self.camera.clone(),
@@ -371,8 +371,12 @@ impl CityPass {
     }
 
     pub fn draw(&self, pass: &mut RenderPass<'_>) {
+        self.draw_stages(pass, None)
+    }
+    fn draw_stages(&self, pass: &mut RenderPass<'_>, timing: Option<(&QuerySet, u32)>) {
         let mut view = self.view.lock().unwrap();
-        if let Some(device) = &self.replay
+        if timing.is_none()
+            && let Some(device) = &self.replay
             && let Some((runs, _)) = &view.plan
         {
             if view.bundle.is_none() {
@@ -394,17 +398,21 @@ impl CityPass {
                 view.bundle = Some(encoder.finish(&Default::default()));
             }
             pass.execute_bundles(view.bundle.iter());
-            self.draw_water(pass);
-            self.draw_roads(pass);
-            self.draw_actors(pass);
-            return;
+        } else {
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.group, &[]);
+            self.resident
+                .draw(pass, &mut view, Some(self), timing.map(|(q, b)| (q, b + 1)));
         }
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.group, &[]);
-        self.resident.draw(pass, &mut view, Some(self));
+        if let Some((q, base)) = timing {
+            pass.write_timestamp(q, base + 2);
+        }
         self.draw_water(pass);
-        self.draw_roads(pass);
+        self.draw_roads(pass, if view.disabled { None } else { view.camera }, timing);
         self.draw_actors(pass);
+        if let Some((q, base)) = timing {
+            pass.write_timestamp(q, base + 7);
+        }
     }
 }
 

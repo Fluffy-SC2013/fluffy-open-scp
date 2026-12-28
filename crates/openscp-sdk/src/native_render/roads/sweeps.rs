@@ -233,11 +233,23 @@ fn sections(
 }
 
 struct Ground<'a> {
+    regional: Option<&'a crate::visual::city::RegionalGround<'a>>,
     points: &'a [Point],
     side: usize,
 }
 impl Ground<'_> {
-    fn height(&self, x: f32, y: f32) -> f32 {
+    fn contains(&self, x: f32, y: f32) -> bool {
+        [x, y]
+            .iter()
+            .enumerate()
+            .all(|(k, &v)| v >= self.points[0][k] && v < -self.points[0][k])
+    }
+    fn height(&self, x: f32, y: f32) -> Result<f32, &'static str> {
+        if !self.contains(x, y)
+            && let Some(region) = self.regional
+        {
+            return region.height(x, y);
+        }
         let p = self.points;
         let n = self.side;
         let axis = |v: f32, k: usize, stride: usize| {
@@ -249,7 +261,7 @@ impl Ground<'_> {
         let (i, u) = axis(x, 0, 1);
         let (j, v) = axis(y, 1, n);
         let row = |b: usize| p[b][2] * (1. - u) + p[b + 1][2] * u;
-        row(j * n + i) * (1. - v) + row((j + 1) * n + i) * v
+        Ok(row(j * n + i) * (1. - v) + row((j + 1) * n + i) * v)
     }
 }
 
@@ -328,11 +340,16 @@ fn append(
             return Ok(());
         }
         let center = path.at(d + len * 0.5);
-        if (0..2).any(|k| center[k] < ground.points[0][k] || center[k] >= -ground.points[0][k]) {
+        // Do not lose a model-only bridge or tunnel just because the
+        // inspection window clips its terrain. Ordinary ribbon furniture
+        // still streams only inside the local landscape.
+        if !ground.contains(center[0], center[1])
+            && (ground.regional.is_none() || path.touched.is_empty())
+        {
             return Ok(());
         }
         let stacks = if s.stack_to_ground && !s.relative_to_ground {
-            ((center[2] + s.offset[2] + min_z - ground.height(center[0], center[1])) / height)
+            ((center[2] + s.offset[2] + min_z - ground.height(center[0], center[1])?) / height)
                 .ceil()
                 .clamp(1., 100.) as usize
         } else {
@@ -401,7 +418,7 @@ fn append(
                 };
                 let (x, y) = (xy(0), xy(1));
                 let z = if s.relative_to_ground {
-                    ground.height(x, y)
+                    ground.height(x, y)?
                 } else {
                     p[2]
                 };
@@ -449,12 +466,14 @@ pub(super) fn build(
     terrain: &[Point],
     budget: &mut usize,
     layout: &junctions::Layout,
+    regional: Option<&crate::visual::city::RegionalGround>,
 ) -> Result<(), &'static str> {
     let side = terrain.len().isqrt();
     if side < 2 || side * side != terrain.len() {
         return Err("invalid road terrain");
     }
     let ground = Ground {
+        regional,
         points: terrain,
         side,
     };
@@ -632,6 +651,7 @@ mod tests {
             diffuse_png_base64: String::new(),
         };
         let g = Ground {
+            regional: None,
             points: &[
                 [-20., -20., 0.],
                 [20., -20., 0.],
@@ -684,6 +704,7 @@ mod tests {
             diffuse_png_base64: String::new(),
         };
         let g = Ground {
+            regional: None,
             points: &[
                 [-20., -20., 0.],
                 [20., -20., 4.],

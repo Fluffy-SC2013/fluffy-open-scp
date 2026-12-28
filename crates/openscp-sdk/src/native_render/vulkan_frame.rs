@@ -130,6 +130,7 @@ impl Composite {
 /// reversed Z and lit daylight using the supplied light_target and glass mask.
 /// Rebuild on resource, internal resolution or output format changes.
 pub struct VulkanScene {
+    timing: Option<(QuerySet, u32)>,
     hdr10: Option<hdr10::Resolve>,
     taa: Option<taa::History>,
     motion: Option<motion::Motion>,
@@ -225,6 +226,7 @@ impl VulkanScene {
             color: out,
         };
         Ok(Self {
+            timing: None,
             hdr10: None,
             taa: None,
             motion: None,
@@ -259,6 +261,61 @@ impl VulkanScene {
         &self.depth
     }
 
+    /// Intervals measured by encode_taa_timed, in submission order.
+    pub const GPU_STAGES: [&'static str; 23] = [
+        "normal_terrain",
+        "normal_buildings",
+        "normal_water",
+        "normal_lots",
+        "normal_roads",
+        "normal_props",
+        "normal_decals_actors",
+        "ao_volumes",
+        "gather",
+        "lit_terrain",
+        "lit_buildings",
+        "lit_water",
+        "lit_lots",
+        "lit_roads",
+        "lit_props",
+        "lit_decals_actors",
+        "glass",
+        "particles",
+        "sun",
+        "motion",
+        "taa",
+        "lens",
+        "composite",
+    ];
+    /// Supply a timestamp set with GPU_STAGES.len()+1 free entries at start.
+    /// The caller writes the two outer timestamps around this call. No readback
+    /// or synchronization is added to scene rendering.
+    pub fn encode_taa_timed(
+        &mut self,
+        enc: &mut CommandEncoder,
+        dest: &TextureView,
+        frame: VulkanFrame<'_>,
+        actor_keys: &[u64],
+        cut: bool,
+        queries: &QuerySet,
+        start: u32,
+    ) -> Result<FrameWork, &'static str> {
+        if !self.composite.device.features().contains(
+            Features::TIMESTAMP_QUERY_INSIDE_PASSES | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+        ) || start.checked_add(Self::GPU_STAGES.len() as u32).is_none()
+        {
+            return Err("invalid GPU stage queries");
+        }
+        self.timing = Some((queries.clone(), start));
+        let result = self.encode_taa(enc, dest, frame, actor_keys, cut);
+        self.timing = None;
+        result
+    }
+    fn stamp(&self, enc: &mut CommandEncoder, i: u32) {
+        if let Some((q, start)) = &self.timing {
+            enc.write_timestamp(q, start + i);
+        }
+    }
     fn draw(&self, enc: &mut CommandEncoder, lit: bool) {
         let target = if lit {
             &self.color
@@ -282,7 +339,12 @@ impl VulkanScene {
             }),
             ..Default::default()
         });
-        self.city.draw(&mut pass);
+        self.city.draw_stages(
+            &mut pass,
+            self.timing
+                .as_ref()
+                .map(|(q, start)| (q, start + if lit { 9 } else { 0 })),
+        );
     }
     /// Supply a full default destination view on this device. Matrices use
     /// PerspectiveCamera::reversed_matrix with 1 m / 50 km clipping.
@@ -369,10 +431,28 @@ impl VulkanScene {
                 ..Default::default()
             }));
             self.draw(enc, false);
-            self.sun.gather(queue, enc, &self.light, &m, 1., 50000.);
+            self.sun.gather_stages(
+                queue,
+                enc,
+                &self.light,
+                &m,
+                1.,
+                50000.,
+                self.timing.as_ref().map(|(q, start)| (q, start + 8)),
+            );
+            self.stamp(enc, 9);
             self.draw(enc, true);
-            self.glass
-                .encode_city(queue, enc, &self.city, &self.depth, &m, 1., 50000.)?;
+            self.glass.encode_city_stages(
+                queue,
+                enc,
+                &self.city,
+                &self.depth,
+                &m,
+                1.,
+                50000.,
+                self.timing.as_ref().map(|(q, start)| (q, start + 17)),
+            )?;
+            self.stamp(enc, 18);
             if sample.is_some() {
                 // Gather already uploaded this camera. The glass resolve
                 // consumed the lit surface, so reuse that target for HDR.
@@ -381,6 +461,7 @@ impl VulkanScene {
                 self.sun
                     .encode(queue, enc, &self.composite.color, &m, 1., 50000.);
             }
+            self.stamp(enc, 19);
             self.last = Some(key);
         }
         Ok(FrameWork {

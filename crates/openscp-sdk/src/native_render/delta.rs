@@ -340,9 +340,15 @@ impl Resident {
         pass: &mut wgpu::RenderPass<'_>,
         view: &mut View,
         city: Option<&CityPass>,
+        mut terrain_end: Option<(&wgpu::QuerySet, u32)>,
     ) {
         pass.set_vertex_buffer(1, self.transforms.slice(..));
         for run in &self.plan(view).0 {
+            if run.id != 0
+                && let Some((q, i)) = terrain_end.take()
+            {
+                pass.write_timestamp(q, i);
+            }
             let draw = &self.draws[run.id];
             pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
             pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -355,6 +361,9 @@ impl Resident {
             } else {
                 pass.draw_indexed(run.indices.clone(), 0, run.instances.clone());
             }
+        }
+        if let Some((q, i)) = terrain_end {
+            pass.write_timestamp(q, i);
         }
     }
 }
