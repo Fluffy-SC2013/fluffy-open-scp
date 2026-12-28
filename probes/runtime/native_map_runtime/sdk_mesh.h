@@ -8,6 +8,28 @@ static uint64_t binding(){
     return (uint64_t(sdk_mesh_revision())<<32)|unsigned(InterlockedCompareExchange(&meshEpoch,0,0));
 }
 using Generator=void (__thiscall *)(Byte*);
+#ifdef OPENSCP_SKYLINE_MEMORY
+// Bound the extra owner-local copies per generation across all load jobs.
+// Count replacements against the same allowance. Never refund a failed
+// insert into a later epoch, and never flush a newer owner's cache.
+struct CopyBudget {
+    SRWLOCK lock=SRWLOCK_INIT;
+    uint64_t epoch=0;
+    unsigned used=0;
+    static constexpr unsigned limit=4u<<20;
+    bool admit(uint64_t id,unsigned bytes){
+        if(bytes>limit || !TryAcquireSRWLockExclusive(&lock))return false;
+        bool ok=false;
+        if(id==binding()){
+            if(epoch!=id){epoch=id;used=0;}
+            if(bytes<=limit-used){used+=bytes;ok=true;}
+        }
+        ReleaseSRWLockExclusive(&lock);
+        return ok;
+    }
+};
+static CopyBudget copies;
+#endif
 static Generator path,intersection;
 struct Span {Byte* ptr; unsigned size;};
 struct Geometry {uint64_t epoch;unsigned id,kind;Span key,parts[3];};
@@ -76,7 +98,12 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool 
     }
     io.key={key.data(),key.size()};
     const unsigned groups=unsigned(vec[2].end)-unsigned(vec[2].first);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    const unsigned bytes=io.key.size+io.parts[0].size+io.parts[1].size+groups;
+    const bool local=(!store || copies.admit(epoch,bytes)) && sdk_mesh_bound(&io,store,groups);
+#else
     const bool local=sdk_mesh_bound(&io,store,groups);
+#endif
     if(!store && local){
         for(unsigned i=0;i<3;i++)vec[i].end=vec[i].first+io.parts[i].size;
         return true;
@@ -107,18 +134,13 @@ static void generate(Byte* obj,bool junction,Generator original){
     if(!meshLive)InterlockedExchange(&meshLive,1);
     load42::Scope geometryWork(load42::Mesh);
 #ifdef OPENSCP_SKYLINE_MEMORY
-    // Authored maps never populate the local tier below. Without bound
-    // material groups the cross-load tier cannot restore either. Avoid
-    // building the whole road/junction key on that compulsory first miss.
     if(authoredMapActive() && word(obj+0x30)==word(obj+0x34))return original(obj);
 #endif
     const auto epoch=binding();
     if(attempt(obj,junction,phase,epoch,false)){geometryWork.hit=true;return;}
     original(obj);
 #ifdef OPENSCP_SKYLINE_MEMORY
-    // A miss already has the engine-owned geometry. Avoid filling the
-    // optional 48 MiB duplicate store while loading an authored map.
-    if(authoredMapActive())return;
+    if(authoredMapActive() || sdk_va::streaming.tight())return;
 #endif
     if(inSdkCity() && phase==retail::loadPhase() &&
        epoch==binding())

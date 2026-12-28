@@ -252,7 +252,30 @@ static unsigned __fastcall position(File file,void*,unsigned origin){
 }
 // Retain displaced index, metadata and payload ranges. Grow only on
 // nonsequential misses and never exceed the shared 64-window limit.
+#ifdef OPENSCP_SKYLINE_MEMORY
+// Invoked only by the stream's owner on a miss, after cursor sync.
+// Returning pages to the free list would still reserve their x86 VA.
+// Preserve verified DBPF index pages and never touch the active buffer.
+static void trimPayloadHistory(Slot& s){
+    if(!s.history[0].data)return;
+    AcquireSRWLockExclusive(&poolLock);
+    unsigned kept=0;
+    for(auto& w:s.history){
+        if(!w.data)continue;
+        if(!s.index.priority(w) && VirtualFree(w.data,0,MEM_RELEASE))--allocated;
+        else s.history[kept++]=w;
+    }
+    while(kept<3)s.history[kept++]={};
+    ReleaseSRWLockExclusive(&poolLock);
+}
+#endif
 static void park(Slot& s){
+#ifdef OPENSCP_SKYLINE_MEMORY
+    if(s.index.length && sdk_va::streaming.tight()){
+        trimPayloadHistory(s);
+        if(!s.index.priority(s))return;
+    }
+#endif
     unsigned last=0;
     while(last<3 && s.history[last].size)++last;
     if(last==3)--last;

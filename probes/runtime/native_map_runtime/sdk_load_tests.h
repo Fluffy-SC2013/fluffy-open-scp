@@ -296,6 +296,30 @@ static void windowBudget(){
     files::releaseIdle(false);
     assert(!files::allocated && !files::freeCount);
     puts("PASS release 64 idle windows, preserve active stream through trim");
+    const auto savedRoom=sdk_va::streaming;
+    const auto later=GetTickCount64()+10000;
+    sdk_va::streaming.refresh(later,1024);
+    const unsigned page=files::sdk_file_window();
+    auto pkg=files::bind(owners[0],page*12);
+    assert(pkg && files::acquireWindow(*pkg,page));
+    pkg->index={page*12,page,2*page+64,true};
+    for(unsigned j=0;j<3;++j){
+        pkg->start=(j+1)*page;pkg->size=page;*pkg->data=Byte(j+1);
+        files::park(*pkg);
+    }
+    assert(files::allocated==4);
+    pkg->start=6*page;pkg->size=page;*pkg->data=6;
+    sdk_va::streaming.refresh(later,511);
+    files::park(*pkg);
+    assert(files::allocated==3 && *pkg->data==6 && !pkg->containing(3*page));
+    assert(*pkg->containing(page)->data==1 && *pkg->containing(2*page)->data==2);
+    pkg->index.known=false;
+    files::park(*pkg);
+    assert(files::allocated==1 && !pkg->containing(page) && *pkg->data==6);
+    files::detach(owners[0]);files::releaseIdle(false);
+    sdk_va::streaming=savedRoom;
+    assert(!files::allocated && !files::freeCount);
+    puts("PASS pressure releases only displaced package payloads and preserves both index windows");
 #endif
     Byte entries[513][8]={};
     Byte* seen[512]={};
@@ -379,6 +403,12 @@ static void slots(){
     assert(room.refresh(later,74));
     textures::feed(ring,mgr,12);
     assert(head==queue+8 && !textures::mask(ring));
+    InterlockedExchange(&active,0);
+    textures::feed(ring,mgr,12);
+    assert(head==queue+8 && !textures::mask(ring));
+    assert(!room.refresh(later,640));
+    textures::feed(ring,mgr,4);
+    assert(head==queue+12 && textures::mask(ring)==15);
     room=savedRoom;
     puts("PASS 8K post-UI pressure: 74 MiB drains existing jobs, no dequeue, 640 MiB resumes");
     InterlockedExchange(&active,0);
@@ -400,6 +430,15 @@ static void __fastcall generate(Byte* obj,void*){
     }
 }
 static void meshes(){
+#ifdef OPENSCP_SKYLINE_MEMORY
+    mesh::CopyBudget trial;
+    const auto id=mesh::binding();
+    assert(!trial.admit(id,trial.limit+1) && !trial.admit(id+1,1));
+    assert(trial.admit(id,trial.limit-8) && trial.admit(id,8) && !trial.admit(id,1));
+    InterlockedIncrement(&meshEpoch);
+    assert(trial.admit(mesh::binding(),32) && !trial.admit(id,8) && trial.used==32);
+    puts("PASS owner-local geometry 4 MiB limit, oversize, exact boundary, new city and stale writer");
+#endif
     InterlockedExchangePointer(&sdkTerrain,state);
     state[0x78]=7;
     mesh::Generator original;

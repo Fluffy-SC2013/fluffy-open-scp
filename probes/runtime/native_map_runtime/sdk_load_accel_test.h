@@ -158,6 +158,25 @@ static void testLoadAccel(){
     InterlockedExchange(&active,0);
     state[0x78]=0;
     puts("PASS authored maps retain native lot flag and phase 2/6 texture expiry");
+    loadAccel::texTtl::retire();
+    InterlockedExchangePointer(&sdkTerrain,nullptr);
+    retail::frameThread=false;
+    loadAccel::texTtl::update(fakeManager,nullptr);
+    assert(texScanSeen==256 && loadAccel::texTtl::remainingScans==64);
+    retail::frameThread=true;
+    for(unsigned j=0;j<65;++j){
+        loadAccel::texTtl::update(fakeManager,nullptr);
+        assert(texScanSeen==(j<64?1024u:256u) && texScanGlobal==256);
+    }
+    loadAccel::texTtl::retire();
+    texScanGlobal=128;
+    loadAccel::texTtl::update(fakeManager,nullptr);
+    assert(texScanSeen==128 && texScanGlobal==128);
+    texScanGlobal=256;
+    InterlockedExchangePointer(&sdkTerrain,state);
+    loadAccel::texTtl::update(fakeManager,nullptr);
+    assert(texScanSeen==256 && !loadAccel::texTtl::remainingScans);
+    puts("PASS bounded post-city texture scans, native setting restored, worker and next city unchanged");
 #endif
     state[0x78]=0;
     loadAccel::texTtl::update(fakeManager,nullptr);

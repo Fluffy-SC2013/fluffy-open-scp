@@ -241,6 +241,7 @@ namespace city12 {static void clearGraphs();}
 namespace sim17 {static void stop();}
 #ifdef OPENSCP_SKYLINE_MEMORY
 namespace files {static void releaseIdle(bool retired);}
+namespace loadAccel::texTtl {static void retire();}
 #endif
 static void* volatile sdkTerrain;
 static volatile LONG meshEpoch,meshMap,meshScale;
@@ -295,6 +296,7 @@ static void __fastcall terrainEnd(void* object,void*) {
         sdk_mesh_source(nullptr,0,nullptr);
 #ifdef OPENSCP_SKYLINE_MEMORY
         files::releaseIdle(true);
+        loadAccel::texTtl::retire();
 #endif
         InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
 #ifdef OPENSCP_TRAFFIC64

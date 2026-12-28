@@ -114,7 +114,7 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
         if(!current || !load42::phase(word(current+0x78),current[0x76]!=0,returned))return;
 #ifdef OPENSCP_SKYLINE_MEMORY
         // The load can finish long after terrain creation, including on D3D9.
-        if(authoredMapActive())files::releaseIdle(false);
+        files::releaseIdle(false);
 #endif
     };
     auto run=[&](unsigned dt){
@@ -159,6 +159,13 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
 namespace texTtl {
 static void (__thiscall *stock)(Byte*);
 static unsigned* scanPerFrame;
+#ifdef OPENSCP_SKYLINE_MEMORY
+// The native clock ages one entry per visit, not per frame. On return
+// to the menu give the previous city a bounded window of faster scans.
+// The engine still owns the mutex, reference test, TTL and destruction.
+static volatile LONG remainingScans;
+static void retire(){InterlockedExchange(&remainingScans,64);}
+#endif
 static unsigned vaFloorOverride=UINT_MAX; // test hook: UINT_MAX=512 MiB live check
 
 static bool lowVirtualHeadroom(){
@@ -179,7 +186,18 @@ static bool matches(const Byte* base){
 }
 
 static void __fastcall update(Byte* self,void*){
-    if(!scanPerFrame || !inSdkCity() || !retail::frameThread)return stock(self);
+    if(!scanPerFrame || !retail::frameThread)return stock(self);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    if(ReadAcquire(&remainingScans)>0){
+        if(inSdkCity())InterlockedExchange(&remainingScans,0);
+        else if(InterlockedDecrement(&remainingScans)>=0 && *scanPerFrame==256){
+            struct Reset {unsigned* p; ~Reset(){*p=256;}} restore{scanPerFrame};
+            *scanPerFrame=1024;
+            return stock(self);
+        }
+    }
+#endif
+    if(!inSdkCity())return stock(self);
     const unsigned phase=retail::loadPhase();
     if(phase!=2 && phase!=6)return stock(self);
 #ifdef OPENSCP_SKYLINE_MEMORY
