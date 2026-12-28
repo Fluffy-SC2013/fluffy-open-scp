@@ -42,11 +42,12 @@ static bool valid(const Vector& v,unsigned stride,unsigned cap){
     unsigned a=unsigned(v.first),b=unsigned(v.end),c=unsigned(v.limit);
     return a<=b && b<=c && c-a<=cap && (b-a)%stride==0 && (a || !c);
 }
-static void push(Bytes& key,const void* data,unsigned n){
+using KeyBuffer=sdk_va::ScratchArray<Byte>;
+static void push(KeyBuffer& key,const void* data,unsigned n){
     auto p=static_cast<const Byte*>(data);
     if(n)key.insert(key.end(),p,p+n);
 }
-static bool nested(Bytes& key,Byte* address,unsigned stride){
+static bool nested(KeyBuffer& key,Byte* address,unsigned stride){
     Vector v;
     memcpy(&v,address,sizeof(v));
     if(!valid(v,stride,1<<20))return false;
@@ -54,6 +55,10 @@ static bool nested(Bytes& key,Byte* address,unsigned stride){
     if(key.size()+len+4>2<<20)return false;
     push(key,&len,4);push(key,v.first,len);
     return true;
+}
+static KeyBuffer& localKey(){
+    static thread_local KeyBuffer key;
+    return key;
 }
 static bool transfer(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool store){
     auto vec=reinterpret_cast<Vector*>(obj+0x10);
@@ -63,8 +68,15 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool 
     io.epoch=epoch;io.id=unsigned(obj);io.kind=junction;
     // Synchronous buffer-only bridge calls do not retain this key. Reuse
     // scratch between adjacent roads, cap the capacity retained by each job.
-    static thread_local Bytes key;
-    if(key.capacity()>65536)Bytes{}.swap(key);
+    auto& key=localKey();
+#ifdef OPENSCP_SKYLINE_MEMORY
+    struct Trim {
+        KeyBuffer& buffer;
+        ~Trim(){if(buffer.capacity()>=65536)KeyBuffer{}.swap(buffer);}
+    } trim{key};
+#else
+    if(key.capacity()>65536)KeyBuffer{}.swap(key);
+#endif
     key.clear();
     key.reserve(junction?12000:2048);
     push(key,&phase,4);

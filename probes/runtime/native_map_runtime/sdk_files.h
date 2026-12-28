@@ -58,6 +58,9 @@ struct Slot : Window {
     std::atomic<File> owner{nullptr};
     unsigned handle=0,cursor=0,physicalEnd=0;
     Window history[3];
+#ifdef OPENSCP_SKYLINE_MEMORY
+    SRWLOCK pages=SRWLOCK_INIT;
+#endif
     // Use the most recent containing range. A direct read can leave
     // valid history without an active window or a known native cursor.
     Window* containing(unsigned at){
@@ -82,6 +85,34 @@ static unsigned allocated,freeCount;
 // Save reads precede terrainInit, so authoredMapActive alone cannot protect
 // the second city's gzip import. Retain the small cache and cold-start path.
 static volatile LONG switched;
+struct HistoryUse {
+    Slot& slot;
+    explicit HistoryUse(Slot& s):slot(s){AcquireSRWLockExclusive(&slot.pages);}
+    ~HistoryUse(){ReleaseSRWLockExclusive(&slot.pages);}
+    HistoryUse(const HistoryUse&)=delete;
+    HistoryUse& operator=(const HistoryUse&)=delete;
+};
+// Both pool and slot must be held. Keep any failed release reachable.
+static void discardHistory(Slot& s,bool keepIndex){
+    unsigned kept=0;
+    for(auto& w:s.history){
+        if(!w.data)continue;
+        if((!keepIndex || !s.index.priority(w)) && VirtualFree(w.data,0,MEM_RELEASE))--allocated;
+        else s.history[kept++]=w;
+    }
+    while(kept<3)s.history[kept++]={};
+}
+// poolLock owns the slot registry. A stream may hold pages while it needs
+// poolLock for a refill, so never block on pages during collection.
+static void releaseHistory(){
+    AcquireSRWLockExclusive(&poolLock);
+    for(auto& s:slots){
+        if(!s.owner.load(std::memory_order_relaxed) || !TryAcquireSRWLockExclusive(&s.pages))continue;
+        discardHistory(s,false);
+        ReleaseSRWLockExclusive(&s.pages);
+    }
+    ReleaseSRWLockExclusive(&poolLock);
+}
 static void releaseIdle(bool retired){
     if(retired)InterlockedExchange(&switched,1);
     SaveView::trim(); // skips borrowed compressed bytes
@@ -259,19 +290,14 @@ static unsigned __fastcall position(File file,void*,unsigned origin){
 static void trimPayloadHistory(Slot& s){
     if(!s.history[0].data)return;
     AcquireSRWLockExclusive(&poolLock);
-    unsigned kept=0;
-    for(auto& w:s.history){
-        if(!w.data)continue;
-        if(!s.index.priority(w) && VirtualFree(w.data,0,MEM_RELEASE))--allocated;
-        else s.history[kept++]=w;
-    }
-    while(kept<3)s.history[kept++]={};
+    discardHistory(s,true);
     ReleaseSRWLockExclusive(&poolLock);
 }
 #endif
 static void park(Slot& s){
 #ifdef OPENSCP_SKYLINE_MEMORY
-    if(s.index.length && sdk_va::streaming.tight()){
+    if(s.index.length && ((authoredMapActive() && ReadAcquire(&load42::generation)) ||
+                          sdk_va::streaming.tight())){
         trimPayloadHistory(s);
         if(!s.index.priority(s))return;
     }
@@ -313,6 +339,9 @@ static bool __fastcall reposition(File file,void*,int offset,unsigned origin){
     // Its absolute positions are still valid on this exclusive handle.
     // Relative seeks with no active window must use the native cursor.
     if(!s || (!s->size && origin!=0))return seek(file,offset,origin);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    HistoryUse usingHistory(*s);
+#endif
     if(origin<2){
         long long at=offset;
         if(origin==1)at+=s->start+s->cursor;
@@ -395,6 +424,9 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     }
     // The logical window end may differ from the physical position.
     // A successful external seek drops size, forcing a fresh native tell.
+#ifdef OPENSCP_SKYLINE_MEMORY
+    HistoryUse usingHistory(*s);
+#endif
     unsigned next=s->size?s->start+s->size:UINT_MAX;
     // Each hit strictly advances next. Never overwrite a cached prefix
     // on a failed cursor synchronization.

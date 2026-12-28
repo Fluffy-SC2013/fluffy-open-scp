@@ -97,6 +97,15 @@ static void feed(Byte* ring,Byte* mgr,unsigned budget){
         ++head;
     }
 }
+static unsigned extraLimit(unsigned phase,unsigned queued){
+    const unsigned budget=sdk_texture_budget(phase,queued);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    // Limit stock load fan-out to one additional native ring. Reap all
+    // older jobs first in feed(), even if the admission window shrinks.
+    if(phase==6 && budget<=12)return (std::min)(budget,4u);
+#endif
+    return budget;
+}
 static void __fastcall drain(Byte* ring,void*){
     retail::drainTextures(ring);
     if(owner!=ring && !inSdkCity())return;
@@ -105,6 +114,6 @@ static void __fastcall drain(Byte* ring,void*){
     unsigned phase=inSdkCity()?retail::loadPhase():0;
     const auto head=word(ring+0x4c),tail=word(ring+0x5c),limit=word(ring+0x54);
     const unsigned queued=head && tail>=head && tail<=limit?(tail-head)/4:0;
-    feed(ring,mgr,inSdkCity()?sdk_texture_budget(phase,queued):0);
+    feed(ring,mgr,inSdkCity()?extraLimit(phase,queued):0);
 }
 }

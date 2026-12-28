@@ -4,8 +4,36 @@
 #include <windows.h>
 #include <algorithm>
 #include <cstdlib>
+#include <memory>
+#include <vector>
 
 namespace sdk_va {
+#ifdef OPENSCP_SKYLINE_MEMORY
+// Large render scratch must return the reservation, even if the process
+// heap would keep its high-water mark. Only SDK-owned arrays use this.
+template<class T> struct ScratchAllocator {
+    using value_type=T;
+    ScratchAllocator() noexcept=default;
+    template<class U> ScratchAllocator(const ScratchAllocator<U>&) noexcept {}
+    T* allocate(size_t count){
+        if(count>SIZE_MAX/sizeof(T))throw std::bad_alloc();
+        size_t bytes=count*sizeof(T);
+        if(bytes<65536)return std::allocator<T>{}.allocate(count);
+        void* p=VirtualAlloc(nullptr,bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+        if(!p)throw std::bad_alloc();
+        return static_cast<T*>(p);
+    }
+    void deallocate(T* p,size_t count) noexcept {
+        if(count*sizeof(T)<65536)std::allocator<T>{}.deallocate(p,count);
+        else VirtualFree(p,0,MEM_RELEASE);
+    }
+    template<class U> bool operator==(const ScratchAllocator<U>&)const noexcept{return true;}
+    template<class U> bool operator!=(const ScratchAllocator<U>&)const noexcept{return false;}
+};
+template<class T> using ScratchArray=std::vector<T,ScratchAllocator<T>>;
+#else
+template<class T> using ScratchArray=std::vector<T>;
+#endif
 struct Headroom {
     SIZE_T totalFree = 0;
     SIZE_T largestFree = 0;

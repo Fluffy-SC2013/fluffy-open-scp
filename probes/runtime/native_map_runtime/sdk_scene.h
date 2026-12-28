@@ -118,9 +118,9 @@ static void settle(Byte* set,Byte* rows,unsigned revision,unsigned device,const 
     }
 }
 struct Snapshot {
-    std::vector<Point> points;
-    std::vector<unsigned> slots;
-    Bytes levels;
+    sdk_va::ScratchArray<Point> points;
+    sdk_va::ScratchArray<unsigned> slots;
+    sdk_va::ScratchArray<Byte> levels;
     bool busy=false;
     bool reserve(unsigned count){
         if(busy || count>limit)return false;
@@ -234,8 +234,12 @@ static bool update(Byte* set,const float* eye,float cull,float lod,Snapshot& sna
     for(unsigned k=0;k<p.levels;k++)publish(set+8+96*k);
     return true;
 }
-static void __fastcall submit(Byte* set,void*,const float* eye,float cull,float lod){
+static Snapshot& localSnapshot(){
     static thread_local Snapshot scratch;
+    return scratch;
+}
+static void __fastcall submit(Byte* set,void*,const float* eye,float cull,float lod){
+    auto& scratch=localSnapshot();
     if(!update(set,eye,cull,lod,scratch)){
         lastView(set)={};
         stock(set,eye,cull,lod);

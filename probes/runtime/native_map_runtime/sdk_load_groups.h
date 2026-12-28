@@ -28,7 +28,7 @@ static unsigned (__thiscall *enumerate)(Byte*,List*,const Filter*);
 struct Table {
     struct Row {Key key;unsigned next;};
     unsigned first[256]={};
-    std::vector<Row> rows;
+    sdk_va::ScratchArray<Row> rows;
     static unsigned bin(unsigned g){return (g*2654435769u)>>24;}
     // PFIndexModifiable::GetKeyList supplies native bucket/chain order.
     // Link backwards to preserve that exact order even on hash collisions.

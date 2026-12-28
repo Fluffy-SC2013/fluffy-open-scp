@@ -241,7 +241,7 @@ namespace city12 {static void clearGraphs();}
 namespace sim17 {static void stop();}
 #ifdef OPENSCP_SKYLINE_MEMORY
 namespace files {static void releaseIdle(bool retired);}
-namespace loadAccel::texTtl {static void retire();}
+namespace cityGc {static void retired();static void entering();}
 #endif
 static void* volatile sdkTerrain;
 static volatile LONG meshEpoch,meshMap,meshScale;
@@ -266,6 +266,9 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
     terrain=object;
 #ifdef OPENSCP_SDK_PRELOAD
     sim17::stop();
+#ifdef OPENSCP_SKYLINE_MEMORY
+    cityGc::entering();
+#endif
     releaseCityCaches();
     InterlockedIncrement(&meshEpoch);
     releaseMeshes();
@@ -290,13 +293,13 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
         (object,config,envProps,game,newSystem,ecoSize,env);
 }
 static void __fastcall terrainEnd(void* object,void*) {
-    if(reinterpret_cast<void**>(object)[6]==terrain) {
+    const bool owned=terrain && reinterpret_cast<void**>(object)[6]==terrain;
+    if(owned) {
 #ifdef OPENSCP_SDK_PRELOAD
         sim17::stop();
         sdk_mesh_source(nullptr,0,nullptr);
 #ifdef OPENSCP_SKYLINE_MEMORY
         files::releaseIdle(true);
-        loadAccel::texTtl::retire();
 #endif
         InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
 #ifdef OPENSCP_TRAFFIC64
@@ -310,6 +313,9 @@ static void __fastcall terrainEnd(void* object,void*) {
         InterlockedExchange(&active,0);terrain=nullptr;log("terrain: deactivated");
     }
     reinterpret_cast<void(__thiscall*)(void*)>(endOriginal)(object);
+#if defined(OPENSCP_SDK_PRELOAD) && defined(OPENSCP_SKYLINE_MEMORY)
+    if(owned && !inSdkCity())cityGc::retired();
+#endif
 }
 static void __fastcall zoningInit(void* object,void*,float x0,float y0,float x1,float y1,float parcel) {
     releaseGrid();
@@ -399,6 +405,9 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 extern "C" void openscp_sdk_preload();
 #include "sdk_entries.h"
 extern "C" void sdkTrimLoadCaches() {
+#ifdef OPENSCP_SKYLINE_MEMORY
+    files::releaseHistory();
+#endif
     files::SaveView::trim();
     files::trimFreeWindows();
 }

@@ -40,7 +40,7 @@ struct Sample {
 struct History {
     Cadence vehicles,people,lights;
     Heading headings[2][256]={};
-    std::vector<Sample> slots;
+    sdk_va::ScratchArray<Sample> slots;
     unsigned frame=0,epoch=0,device=0,tick=0;
     float rate=0,alpha=0;
     bool valid=false,effects=false;

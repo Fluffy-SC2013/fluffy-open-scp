@@ -36,9 +36,9 @@ static void __fastcall update(Byte* self,void*,float a,float b){
     load42::Segment lotSegment(load42::Lot);
     load42::Scope lotWork(load42::Lots);
 #ifdef OPENSCP_SKYLINE_MEMORY
-    // Respect the native visibility/lot budget on large maps. Forcing
-    // 0x83c here queues the entire city's RW4 set in a single update.
-    if(authoredMapActive()){
+    // A forced first update in phase 7 can flood the phase 6 queue.
+    // Leave the native flag intact throughout a tracked load.
+    if(authoredMapActive() || ReadAcquire(&load42::generation)){
         primedView=nullptr;
         primedUi=nullptr;
         return stock(self,a,b);
@@ -115,6 +115,12 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
 #ifdef OPENSCP_SKYLINE_MEMORY
         // The load can finish long after terrain creation, including on D3D9.
         files::releaseIdle(false);
+        files::releaseHistory();
+        // Road generation only consumes these copies while loading.
+        // Retire the source revision under the bridge's writer lock:
+        // stale stores fail, disk records remain available on next open.
+        if(inSdkCity() && !ReadAcquire(&load42::generation))
+            sdk_mesh_source(nullptr,0,nullptr);
 #endif
     };
     auto run=[&](unsigned dt){
@@ -201,9 +207,9 @@ static void __fastcall update(Byte* self,void*){
     const unsigned phase=retail::loadPhase();
     if(phase!=2 && phase!=6)return stock(self);
 #ifdef OPENSCP_SKYLINE_MEMORY
-    // Phases 2 and 6 overlap the peak texture queue. Do not freeze
-    // native expiry of the departing city's textures on authored maps.
-    if(authoredMapActive())return stock(self);
+    // Keep native expiry moving during both kinds of city load. In
+    // particular, stock phase 6 can allocate more than 800 MiB before UI.
+    if(authoredMapActive() || ReadAcquire(&load42::generation))return stock(self);
 #endif
     // Never suppress texture TTL eviction when x86 virtual address headroom is tight.
     if(lowVirtualHeadroom())return stock(self);

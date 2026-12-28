@@ -7,6 +7,70 @@
 #include "sdk_load_parcels_test.h"
 #include "sdk_load_groups_test.h"
 namespace loadAccelTest {
+#ifdef OPENSCP_SKYLINE_MEMORY
+static unsigned flushOrder;
+static void __cdecl flushGraphics(unsigned which){
+    assert(which==4 || which==5);
+    flushOrder=flushOrder*10+which;
+}
+static void checkCollection(){
+    auto prev=cityGc::flush;
+    cityGc::prepare(nullptr);
+    cityGc::retired();
+    assert(!cityGc::pending);
+    cityGc::entering();
+    cityGc::flush=flushGraphics;
+    Byte system[0x30]={};
+    sim16::put(system+0x1c,1u);sim16::put(system+0x28,1u);
+    auto& snap=scene::localSnapshot();
+    auto& samples=trafficFrame::history().slots;
+    assert(snap.reserve(scene::limit));
+    samples.resize(65536);
+    const auto points=snap.points.data();
+    const auto cars=samples.data();
+    MEMORY_BASIC_INFORMATION info={};
+    assert(VirtualQuery(points,&info,sizeof(info)) && info.State==MEM_COMMIT);
+    assert(VirtualQuery(cars,&info,sizeof(info)) && info.State==MEM_COMMIT);
+    snap.busy=trafficFrame::inside=true;
+    cityGc::releaseScratch();
+    assert(snap.points.data()==points && samples.data()==cars);
+    snap.busy=trafficFrame::inside=false;
+    cityGc::retired();
+    assert(!snap.points.capacity() && !snap.levels.capacity() && !snap.slots.capacity() && !samples.capacity());
+    assert(VirtualQuery(points,&info,sizeof(info)) && info.State==MEM_FREE);
+    assert(VirtualQuery(cars,&info,sizeof(info)) && info.State==MEM_FREE);
+    auto priorCity=InterlockedExchangePointer(&sdkTerrain,nullptr);
+    const auto priorFrame=retail::frameThread;
+    const auto priorGen=InterlockedExchange(&load42::generation,3);
+    retail::frameThread=true;
+    retail::graphics(system,nullptr,.125f,.003f);
+    assert(!flushOrder);
+    InterlockedExchange(&load42::generation,0);
+    retail::frameThread=false;
+    retail::graphics(system,nullptr,.125f,.003f);
+    assert(!flushOrder);
+    retail::frameThread=true;
+    retail::graphics(system,nullptr,.125f,.003f);
+    retail::graphics(system,nullptr,.125f,.003f);
+    assert(flushOrder==45);
+    InterlockedExchange(&loadAccel::texTtl::remainingScans,0);
+    retail::graphics(system,nullptr,.125f,.003f);
+    retail::graphics(system,nullptr,.125f,.003f);
+    assert(flushOrder==4545 && !cityGc::pending);
+    cityGc::retired();cityGc::entering();
+    retail::graphics(system,nullptr,.125f,.003f);
+    assert(flushOrder==4545 && !cityGc::pending && !loadAccel::texTtl::remainingScans);
+    InterlockedExchange(&load42::generation,priorGen);
+    InterlockedExchangePointer(&sdkTerrain,priorCity);
+    retail::frameThread=priorFrame;
+    cityGc::flush=prev;
+    printf("PASS city GC: %u scratch bytes released, busy preserved, menu 4/5 twice, new city cancels\n",
+           scene::limit*21u+65536u*unsigned(sizeof(trafficFrame::Sample)));
+#ifdef OPENSCP_TRAFFIC64
+    printf("Traffic64 shared view: %u bytes\n",unsigned(sizeof(traffic37::Shared)));
+#endif
+}
+#endif
 
 static unsigned initMaskSeen;
 static bool initResult=true;
@@ -82,6 +146,14 @@ static void testLoadAccel(){
     loadAccel::lots::update(cityView,nullptr,0.016f,0.016f);
     assert(lotCalls==5 && seenFlag83c==1 && cityView[0x83c]==1);
     InterlockedExchange(&active,0);
+    const auto oldGen=InterlockedExchange(&load42::generation,42);
+    cityView[0x83c]=0;
+    for(Byte phase:{Byte(7),Byte(6)}){
+        state[0x78]=phase;
+        loadAccel::lots::update(cityView,nullptr,0.016f,0.016f);
+        assert(!seenFlag83c && !loadAccel::lots::primedView);
+    }
+    InterlockedExchange(&load42::generation,oldGen);
     state[0x78]=0;
 #endif
     // 2. UI throttle runs only in phase 2/6, never in 0/1/3/4/5/7, and respects input & delegates.
@@ -158,6 +230,15 @@ static void testLoadAccel(){
     InterlockedExchange(&active,0);
     state[0x78]=0;
     puts("PASS authored maps retain native lot flag and phase 2/6 texture expiry");
+    {
+        const auto enabledBefore=load42::enabled;
+        load42::enabled=true;load42::phase(6,true,false);
+        state[0x78]=6;
+        loadAccel::texTtl::update(fakeManager,nullptr);
+        assert(texScanSeen==256 && texScanGlobal==256);
+        load42::retire();load42::enabled=enabledBefore;
+        state[0x78]=0;
+    }
     loadAccel::texTtl::retire();
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     retail::frameThread=false;
@@ -202,6 +283,7 @@ static void testLoadAccel(){
         const auto enabled=load42::enabled;
         load42::enabled=true;
         load42::world();
+        const auto beforeUi=mesh::binding();
         auto used=files::bind(live),idle=files::bind(closed);
         assert(used && idle && files::acquireWindow(*used,files::sdk_file_window()));
         *used->data=0x55;
@@ -209,13 +291,15 @@ static void testLoadAccel(){
         files::detach(closed);
         state[0x78]=4;
         loadAccel::uiThrottle::update(uiMgr,nullptr,16);
-        assert(!load42::canResolve() && files::freeCount==1);
+        assert(!load42::canResolve() && files::freeCount==1 && mesh::binding()==beforeUi);
         state[0x78]=0;
         loadAccel::uiThrottle::update(uiMgr,nullptr,16);
         assert(load42::canResolve() && files::allocated==1 && !files::freeCount && *used->data==0x55);
+        const auto afterUi=mesh::binding();
+        assert(afterUi!=beforeUi);
         files::detach(live);
         loadAccel::uiThrottle::update(uiMgr,nullptr,16);
-        assert(files::freeCount==1); // ordinary frames do not trim again
+        assert(files::freeCount==1 && mesh::binding()==afterUi); // only once
         files::releaseIdle(false);
         load42::retire();load42::enabled=enabled;
         InterlockedExchange(&active,wasActive);
@@ -556,12 +640,14 @@ static BOOL WINAPI ample(MEMORYSTATUSEX* info){
     info->ullAvailVirtual=info->ullAvailPhys=1ull<<30;
     return TRUE;
 }
-static unsigned span[2],resident,builds;
+static unsigned span[2],resident,builds,flushes;
 static bool pinned;
 static void __cdecl mockFlush(int space){
     assert(space==0 || space==1);
+    ++flushes;
     // Two distinct complete keys, bit 0 legacy without add-ons, bit 1 current.
     if(space && resident)resident&=pinned?2u:0u;
+    if(!space && resident==3)resident=2;
 }
 static void useScripts(unsigned key){
     if(resident&key)return;
@@ -615,6 +701,18 @@ static void check(){
     loaded=reinterpret_cast<const Byte*>(span);
     flush=mockFlush;loadtest::mock(readGame,mockRead);
     assert(replay(game,streamObj,false,false)==27 && replay(game,streamObj,true,false)==3);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    assert(borrowedSlot==load42::generation && resident==3);
+    span[1]=span[0]+8;
+    auto before=flushes;
+    cityGc::entering();
+    assert(!borrowedSlot && resident==2 && flushes==before+1);
+    borrowedSlot=load42::generation+1;finishScripts();
+    assert(!borrowedSlot && flushes==before+1);
+    borrowedSlot=load42::generation;span[1]=span[0]+4;finishScripts();
+    assert(!borrowedSlot && flushes==before+1);
+    puts("PASS migration slot restored once before terrain, stale load and single key skipped");
+#endif
     assert(replay(game,streamObj,false,true)==2 && replay(game,streamObj,true,true)==2);
     load42::extra[load42::MaxDecodedSeen]=0;
     assert(replay(game,streamObj,true,false)==27);
@@ -651,9 +749,19 @@ static void check(){
     parcelTest::check();
     groupTest::check();
     migrationTest::check();
+#ifdef OPENSCP_SKYLINE_MEMORY
+    checkCollection();
+#endif
 }
 
 static void verify(Byte* data,bool enabled){
+#ifdef OPENSCP_SKYLINE_MEMORY
+    assert(cityGc::matches(data));
+    assert(target(data+0x5bf88)==data+0x306f0 && target(data+0x5bf8f)==data+0x306f0);
+    for(unsigned at:{0x5bf83u,0x5bf8du,0x306f0u,0x30302u,0x2ffa0u,0xfb594u}){
+        data[at]^=1;assert(!cityGc::matches(data));data[at]^=1;
+    }
+#endif
     assert(jobs::matches(data));
     assert(loadAccel::lots::matches(data));
     assert(loadAccel::uiThrottle::matches(data));

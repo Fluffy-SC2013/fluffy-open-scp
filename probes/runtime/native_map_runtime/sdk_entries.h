@@ -18,6 +18,9 @@
 #include "sdk_transport_pose.h"
 #include "sdk_scene.h"
 #include "sdk_traffic_frame.h"
+#ifdef OPENSCP_SKYLINE_MEMORY
+#include "sdk_city_gc.h"
+#endif
 #include "sdk_outline.h"
 #include "sdk_volume_visibility.h"
 #include "sdk_terrain_band.h"
@@ -52,6 +55,9 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     if(ea)expect(image+0x238230,{0xa1,0xbc,0x13,0xfe,0,0xc3});
     else expect(image+0x237320,{0xa1,0x0c,0x04,0xfe,0,0xc3});
     retail::eaLoading=ea;
+#ifdef OPENSCP_SKYLINE_MEMORY
+    cityGc::prepare(ea?image:nullptr);
+#endif
 #ifdef OPENSCP_SKYLINE_PHOTO
     if(ea)photoCamera::prepareVisibility(image);
 #endif

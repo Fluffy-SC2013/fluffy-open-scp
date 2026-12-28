@@ -56,9 +56,26 @@ static void (__cdecl *flush)(int);
 static bool (__thiscall *readGame)(Byte*,Byte*,unsigned,int,const unsigned*,unsigned*);
 static const Byte* loaded;
 static thread_local LONG rereading;
+#ifdef OPENSCP_SKYLINE_MEMORY
+// FlushLoadedScripts walks an unsynchronized native vector. Restore the
+// normal capacity only on the thread and load that borrowed the extra slot.
+static thread_local LONG borrowedSlot;
+static void finishScripts(){
+    const LONG id=borrowedSlot;
+    borrowedSlot=0;
+    if(!id || id!=ReadAcquire(&load42::generation) || rereading || !flush || !loaded)return;
+    const unsigned first=word(loaded),end=word(loaded+4);
+    if(first && end>first && end-first==2*sizeof(void*))flush(0);
+}
+#endif
 static void __cdecl reserveScripts(int space){
     if(space==1 && rereading && rereading==ReadAcquire(&load42::generation) &&
-       word(loaded) && word(loaded+4)-word(loaded)==sizeof(void*))space=0;
+       word(loaded) && word(loaded+4)-word(loaded)==sizeof(void*)){
+#ifdef OPENSCP_SKYLINE_MEMORY
+        borrowedSlot=rereading;
+#endif
+        space=0;
+    }
     flush(space);
 }
 static bool __fastcall migrateRead(Byte* game,void*,Byte* stream,unsigned version,int count,

@@ -62,7 +62,16 @@ static unsigned loadPhase(){
     Byte* state=ui();
     return state?word(state+0x78):0;
 }
+#ifdef OPENSCP_SKYLINE_MEMORY
+} // retail
+namespace cityGc {static void menu(Byte* system);}
+namespace retail {
+#endif
 static void __fastcall graphics(void* self,void*,float dt,float seconds){
+#ifdef OPENSCP_SKYLINE_MEMORY
+    if(frameThread && !updating && !publishing && !inSdkCity())
+        cityGc::menu(static_cast<Byte*>(self));
+#endif
     if(!frameThread || updating || publishing || !inSdkCity())return graphicsUpdate(self,dt,seconds);
     const unsigned phase=loadPhase();
     if((eaLoading && phase!=2 && phase!=6) || !sdk_load_round(phase,0,0,0) || yieldToInput())

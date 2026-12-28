@@ -300,6 +300,30 @@ static void windowBudget(){
     const auto later=GetTickCount64()+10000;
     sdk_va::streaming.refresh(later,1024);
     const unsigned page=files::sdk_file_window();
+    Byte* releasedPages[48]={};
+    for(unsigned j=0;j<16;++j){
+        auto heldFile=files::bind(owners[j],page*12);
+        assert(heldFile && files::acquireWindow(*heldFile,page));
+        for(unsigned k=0;k<3;++k){
+            heldFile->start=k*page;heldFile->size=page;
+            releasedPages[3*j+k]=heldFile->data;
+            files::park(*heldFile);
+        }
+        heldFile->start=3*page;heldFile->size=page;heldFile->cursor=109;
+        *heldFile->data=Byte(j);
+    }
+    assert(files::allocated==64);
+    files::releaseHistory();
+    assert(files::allocated==16);
+    MEMORY_BASIC_INFORMATION info={};
+    for(auto p:releasedPages)assert(VirtualQuery(p,&info,sizeof(info)) && info.State==MEM_FREE);
+    for(unsigned j=0;j<16;++j){
+        auto heldFile=files::find(owners[j]);
+        assert(heldFile && heldFile->cursor==109 && *heldFile->data==Byte(j));
+        files::detach(owners[j]);
+    }
+    files::releaseIdle(false);
+    printf("PASS city GC: %u history bytes released, 16 active cursors preserved\n",48*page);
     auto pkg=files::bind(owners[0],page*12);
     assert(pkg && files::acquireWindow(*pkg,page));
     pkg->index={page*12,page,2*page+64,true};
@@ -309,13 +333,33 @@ static void windowBudget(){
     }
     assert(files::allocated==4);
     pkg->start=6*page;pkg->size=page;*pkg->data=6;
+    {
+        files::HistoryUse borrowed(*pkg);
+        files::releaseHistory();
+        assert(files::allocated==4 && *pkg->containing(page)->data==1);
+    }
     sdk_va::streaming.refresh(later,511);
     files::park(*pkg);
     assert(files::allocated==3 && *pkg->data==6 && !pkg->containing(3*page));
     assert(*pkg->containing(page)->data==1 && *pkg->containing(2*page)->data==2);
+    sdk_va::streaming.refresh(later,1024);
+    const auto priorActive=InterlockedExchange(&active,1);
+    const auto priorLoad=InterlockedExchange(&load42::generation,42);
+    files::park(*pkg);
+    assert(files::allocated==3 && *pkg->data==6 && pkg->containing(page) && pkg->containing(2*page));
+    InterlockedExchange(&load42::generation,priorLoad);
+    InterlockedExchange(&active,priorActive);
+    sdk_va::streaming.refresh(later,511);
     pkg->index.known=false;
     files::park(*pkg);
     assert(files::allocated==1 && !pkg->containing(page) && *pkg->data==6);
+    sdk_va::streaming.refresh(later,1024);
+    files::park(*pkg);
+    assert(files::allocated==2);
+    pkg->start=7*page;pkg->size=page;pkg->cursor=109;
+    *pkg->data=7;
+    files::releaseHistory();
+    assert(files::allocated==1 && !pkg->containing(6*page) && *pkg->data==7 && pkg->cursor==109);
     files::detach(owners[0]);files::releaseIdle(false);
     sdk_va::streaming=savedRoom;
     assert(!files::allocated && !files::freeCount);
@@ -379,6 +423,15 @@ static void slots(){
     textures::clear(ring);
     assert(!textures::mask(ring) && !textures::owner);
     head=queue;
+    assert(textures::extraLimit(2,20)==12 && textures::extraLimit(7,20)==0);
+    textures::feed(ring,mgr,textures::extraLimit(6,20));
+#ifdef OPENSCP_SKYLINE_MEMORY
+    assert(head==queue+4 && textures::mask(ring)==15);
+#else
+    assert(head==queue+12 && textures::mask(ring)==4095);
+#endif
+    textures::clear(ring);
+    head=queue;
     textures::feed(ring,mgr,textures::sdk_texture_budget(0,20));
     assert(head==queue+4 && textures::mask(ring)==15);
 #ifdef OPENSCP_SKYLINE_MEMORY
@@ -438,6 +491,20 @@ static void meshes(){
     InterlockedIncrement(&meshEpoch);
     assert(trial.admit(mesh::binding(),32) && !trial.admit(id,8) && trial.used==32);
     puts("PASS owner-local geometry 4 MiB limit, oversize, exact boundary, new city and stale writer");
+    {
+        Bytes block(1u<<20);
+        mesh::Vector repeated{block.data(),block.data()+block.size(),block.data()+block.size(),0};
+        // Two valid spans exceed the 2 MiB cumulative limit including
+        // headers. Rejection must release the large partial key.
+        alignas(8) Byte road[0x500]={},v[56]={},idx[2]={};
+        auto vec=reinterpret_cast<mesh::Vector*>(road+16);
+        vec[0]={v,v,v+56,0};vec[1]={idx,idx,idx+2,0};
+        vec[2]={road+0x44,road+0x44,road+0x44+88,0};
+        memcpy(road+0x3cc,&repeated,sizeof(repeated));
+        memcpy(road+0x3dc,&repeated,sizeof(repeated));
+        assert(!mesh::attempt(road,false,6,mesh::binding(),false));
+        assert(!mesh::localKey().capacity());
+    }
 #endif
     InterlockedExchangePointer(&sdkTerrain,state);
     state[0x78]=7;
