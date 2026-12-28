@@ -529,6 +529,55 @@ pub(crate) fn build_terrain(
     list: &[Package],
     budget: u32,
     detail: bool,
+    atlas: Option<&mut facade::Atlas>,
+) -> Result<Overview, visual::city::Error> {
+    let mut out = build_models(city, list, budget, detail, atlas)?;
+    let cells = if detail && !out.batches.is_empty() {
+        512u32
+    } else {
+        256
+    };
+    let side = terrain.side() as u32;
+    let cells = cells.min(side);
+    let stride = side / cells;
+    let row = cells + 1;
+    for y in 0..=cells {
+        for x in 0..=cells {
+            out.terrain.push(
+                terrain
+                    .vertex(
+                        (x * stride).min(side - 1) as usize,
+                        (y * stride).min(side - 1) as usize,
+                    )
+                    .ok_or(visual::city::Error::Terrain)?,
+            );
+            let i = y * row + x;
+            if x < cells && y < cells {
+                out.indices
+                    .extend([i, i + 1, i + row, i + 1, i + row + 1, i + row]);
+            }
+        }
+    }
+    if detail && side == 1024 {
+        for batch in &out.batches {
+            for instance in &batch.instances {
+                cutaway(
+                    &mut out.terrain,
+                    batch.local,
+                    instance.bounds,
+                    &instance.matrix,
+                );
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn build_models(
+    city: &City,
+    list: &[Package],
+    budget: u32,
+    detail: bool,
     mut atlas: Option<&mut facade::Atlas>,
 ) -> Result<Overview, visual::city::Error> {
     let host = Packages::indexed(list, atlas.is_some());
@@ -595,44 +644,6 @@ pub(crate) fn build_terrain(
             out.unresolved.push((key, e))
         }
     }
-    let cells = if detail && !out.batches.is_empty() {
-        512u32
-    } else {
-        256
-    };
-    let side = terrain.side() as u32;
-    let cells = cells.min(side);
-    let stride = side / cells;
-    let row = cells + 1;
-    for y in 0..=cells {
-        for x in 0..=cells {
-            out.terrain.push(
-                terrain
-                    .vertex(
-                        (x * stride).min(side - 1) as usize,
-                        (y * stride).min(side - 1) as usize,
-                    )
-                    .ok_or(visual::city::Error::Terrain)?,
-            );
-            let i = y * row + x;
-            if x < cells && y < cells {
-                out.indices
-                    .extend([i, i + 1, i + row, i + 1, i + row + 1, i + row]);
-            }
-        }
-    }
-    if detail && side == 1024 {
-        for batch in &out.batches {
-            for instance in &batch.instances {
-                cutaway(
-                    &mut out.terrain,
-                    batch.local,
-                    instance.bounds,
-                    &instance.matrix,
-                );
-            }
-        }
-    }
     for curve in &city.curves {
         let [a, b, c, d] = curve.controls;
         let mut prev = a;
@@ -649,17 +660,19 @@ pub(crate) fn build_terrain(
     Ok(out)
 }
 impl Overview {
-    /// Use all 1024 samples per axis without duplicating the last sample.
+    /// Use all native 8 m samples without duplicating the last sample.
     pub fn full_ground(
         &mut self,
         terrain: &visual::city::Terrain,
     ) -> Result<(), visual::city::Error> {
         let n = terrain.side();
-        if n != 1024 {
+        if !matches!(n, 768 | 1024) {
             return Err(visual::city::Error::Terrain);
         }
         self.terrain.clear();
         self.indices.clear();
+        self.terrain.reserve(n * n);
+        self.indices.reserve(6 * (n - 1) * (n - 1));
         for y in 0..n {
             for x in 0..n {
                 self.terrain
@@ -685,12 +698,16 @@ impl Overview {
 // cell onto each local axis to include its corners at oblique lots.
 fn cutaway(grid: &mut [Point], local: Bounds, world: Bounds, m: &Mat4) {
     let row = grid.len().isqrt();
-    let step = if row == 1024 { 8. } else { 16. };
+    let (half, step) = match row {
+        768 => (3072., 8.),
+        1024 => (4096., 8.),
+        _ => (4096., 16.),
+    };
     if m[2] != 0. || m[6] != 0. || m[10] <= 0. || local.center[2] + local.extent[2] <= 0. {
         return;
     }
     let range = |i: usize| {
-        let center = (world.center[i] + 4096.) / step;
+        let center = (world.center[i] + half) / step;
         let half = world.extent[i] / step;
         ((center - half).floor() as usize).min(row - 1)
             ..=((center + half).ceil() as usize).min(row - 1)

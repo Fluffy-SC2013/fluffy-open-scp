@@ -184,11 +184,59 @@ pub struct Terrain {
     samples: Vec<u16>,
     side: usize,
 }
+/// Native height samples for three 2048 m tiles across, centered on the city.
+#[cfg(feature = "native-render")]
+pub const STOCK_GROUND_SIDE: usize = 768;
+
+#[cfg(feature = "native-render")]
+pub(crate) fn tile_window<T: Default + Copy>(
+    grid: &[[u32; 16]; 16],
+    tile: usize,
+    [left, top]: [usize; 2],
+    side: usize,
+    mut decode: impl FnMut(u32) -> Result<Vec<T>, Error>,
+) -> Result<Vec<T>, Error> {
+    if tile == 0
+        || side == 0
+        || left.saturating_add(side) > 16 * tile
+        || top.saturating_add(side) > 16 * tile
+    {
+        return Err(Error::Terrain);
+    }
+    let mut samples = vec![T::default(); side * side];
+    for y in top / tile..=(top + side - 1) / tile {
+        for x in left / tile..=(left + side - 1) / tile {
+            let data = decode(grid[y][x])?;
+            if data.len() != tile * tile {
+                return Err(Error::Terrain);
+            }
+            let start = left.max(tile * x);
+            let width = (left + side).min(tile * x + tile) - start;
+            for row in top.max(tile * y)..(top + side).min(tile * y + tile) {
+                let src = (row % tile) * tile + start % tile;
+                let dst = (row - top) * side + start - left;
+                samples[dst..dst + width].copy_from_slice(&data[src..src + width]);
+            }
+        }
+    }
+    Ok(samples)
+}
+
+#[cfg(feature = "native-render")]
+pub(crate) fn stock_tile(map: &Package, id: ResourceId, len: u32) -> Result<Vec<u8>, Error> {
+    let mut entries = map.entries().iter().filter(|e| e.id == id);
+    let tile = entries.next().ok_or(Error::Terrain)?;
+    if entries.next().is_some() || tile.decompressed_size != len || tile.stored_len() > 4 << 20 {
+        return Err(Error::Terrain);
+    }
+    Ok(map.read(tile)?)
+}
+
 impl Terrain {
     fn decode(bytes: &[u8]) -> Result<Self, Error> {
         Self::decode_side(bytes, 1024)
     }
-    #[cfg(feature = "save-visualization")]
+    #[cfg(any(feature = "save-visualization", feature = "native-render"))]
     pub(crate) fn for_grid(city: &City, package: &Package, cells: usize) -> Result<Self, Error> {
         if cells == 512 {
             return city.terrain_8k(package);
@@ -214,6 +262,39 @@ impl Terrain {
     }
     pub(crate) fn side(&self) -> usize {
         self.side
+    }
+    /// Keep the exact city F0 in the middle of the regional terrain.
+    #[cfg(feature = "native-render")]
+    pub(crate) fn with_surroundings(
+        self,
+        map: &Package,
+        region: u32,
+        center_m: [i32; 2],
+    ) -> Result<Self, Error> {
+        use crate::properties::region_map::SHARED_TILE_GRID;
+        let side = STOCK_GROUND_SIDE;
+        if self.side != 256
+            || center_m
+                .iter()
+                .any(|v| v % 8 != 0 || v.unsigned_abs() > 13296)
+        {
+            return Err(Error::Terrain);
+        }
+        let origin = center_m.map(|v| (2048 + v / 8) as usize - side / 2);
+        let mut samples = tile_window(&SHARED_TILE_GRID, 256, origin, side, |instance| {
+            let id = ResourceId {
+                type_id: 0x03e421f0,
+                group: region,
+                instance,
+            };
+            Ok(Self::decode_side(&stock_tile(map, id, 0x20014)?, 256)?.samples)
+        })?;
+        let inset = (side - self.side) / 2;
+        for (y, row) in self.samples.chunks_exact(self.side).enumerate() {
+            let dst = (inset + y) * side + inset;
+            samples[dst..dst + self.side].copy_from_slice(row);
+        }
+        Ok(Self { side, samples })
     }
     fn decode_side(bytes: &[u8], side: usize) -> Result<Self, Error> {
         let header: [u32; 5] = [0, side as u32, side as u32, 7, (side * side * 2) as u32];
@@ -250,6 +331,52 @@ impl Terrain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "native-render")]
+    #[test]
+    fn regional_window_reads_only_intersections_and_preserves_axes() {
+        let grid = std::array::from_fn(|y| std::array::from_fn(|x| (16 * y + x) as u32));
+        let mut visited = vec![];
+        let out = tile_window(&grid, 2, [3, 1], 3, |id| {
+            visited.push(id);
+            Ok(vec![id; 4])
+        })
+        .unwrap();
+        assert_eq!(visited, [1, 2, 17, 18]);
+        assert_eq!(out, [1, 2, 2, 17, 18, 18, 17, 18, 18]);
+        assert!(tile_window(&grid, 2, [31, 0], 2, |_| Ok(vec![0; 4])).is_err());
+        assert!(tile_window(&grid, 2, [0, 0], 2, |_| Ok(vec![0; 3])).is_err());
+    }
+    #[cfg(feature = "native-render")]
+    #[test]
+    #[ignore = "requires OPENSCP_STOCK_TERRAIN pointing to SimCity_RegionTerrain0.package"]
+    fn stock_tiles_keep_local_f0_and_match_region_outside() {
+        let map = Package::open(std::env::var_os("OPENSCP_STOCK_TERRAIN").unwrap()).unwrap();
+        let group = 0xb12de348;
+        let full = crate::properties::region_3d::assembled_height(&map, group).unwrap();
+        let id = ResourceId {
+            type_id: 0x03e421f0,
+            group: 0xf9130a08,
+            instance: 0x8238c400,
+        };
+        let raw = map.read(map.entry(id).unwrap()).unwrap();
+        let local = Terrain::decode_side(&raw, 256).unwrap();
+        let center = [-3584, -2736];
+        let terrain = local.with_surroundings(&map, group, center).unwrap();
+        let n = terrain.side();
+        let inset = (n - 256) / 2;
+        let [left, top] = center.map(|m| (2048 + m / 8) as usize - n / 2);
+        for (i, &height) in terrain.samples.iter().enumerate() {
+            let (x, y) = (i % n, i / n);
+            let inside = inset..inset + 256;
+            if inside.contains(&x) && inside.contains(&y) {
+                let j = 20 + 2 * ((y - inset) * 256 + x - inset);
+                assert_eq!(height, u16::from_le_bytes([raw[j], raw[j + 1]]));
+            } else {
+                assert_eq!(height, full[(top + y) * 4096 + left + x]);
+            }
+        }
+    }
+
     #[test]
     fn f0_header_is_big_endian_and_samples_little_endian() {
         let mut b = vec![0; 0x200014];

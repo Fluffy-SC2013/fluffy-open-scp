@@ -66,7 +66,7 @@ fn density_threshold_and_scale() {
     assert!(tree_scale(21, 20, 0.).unwrap() < 0.31);
 }
 impl LotLayer {
-    /// Populate after clipping roads and lots on the full 8 km inspection grid.
+    /// Populate after clipping roads and lots on the native inspection grid.
     pub fn add_forest(
         &mut self,
         packs: &[Package],
@@ -78,17 +78,23 @@ impl LotLayer {
         if !mat.has_eco() {
             return Ok(0);
         }
-        let n = 1024;
-        if grid.len() != n * n
-            || grid[0][..2] != [-4096., -4096.]
-            || grid[n * n - 1][..2] != [4088., 4088.]
+        let n = grid.len().isqrt();
+        let half = n as f32 * 4.;
+        if !matches!(n, crate::visual::city::STOCK_GROUND_SIDE | 1024)
+            || grid.len() != n * n
+            || grid[0][..2] != [-half; 2]
+            || grid[n * n - 1][..2] != [half - 8.; 2]
         {
-            return Err("expected native 8 km grid");
+            return Err("expected native stock or authored grid");
+        }
+        let field_side = mat.eco_side();
+        if field_side < n / 2 {
+            return Err("regional field smaller than forest");
         }
         let mut occupied = vec![false; n * n];
         let mut mark = |t: [[f32; 5]; 3]| {
             let range = |k: usize| {
-                let v = t.map(|p| ((p[k] + 4096.) / 8.) as usize);
+                let v = t.map(|p| ((p[k] + half) / 8.) as usize);
                 v.into_iter().min().unwrap().saturating_sub(1)
                     ..=v.into_iter().max().unwrap().saturating_add(1).min(n - 1)
             };
@@ -113,21 +119,22 @@ impl LotLayer {
             return Ok(0);
         }
         // DrawLayer repeats the same unit-square buffer on 2048 m tiles.
+        let tiles = n / 256;
         for index in 0..SAMPLES {
             let [x, y, kind] = candidate(index);
             let species = kind * groups.len() as f32;
             let rank = ((index as f32 / SAMPLES as f32) * 255.) as u8;
-            for tile in 0..16 {
-                let wx = (x + (tile % 4) as f32 - 2.) * 2048.;
-                let wy = (y + (tile / 4) as f32 - 2.) * 2048.;
-                let field = |v: f32| ((v + 16384.) / 16.) as usize;
-                let density = mat.eco[4 * (field(wx) + 2048 * field(wy)) + 1];
+            for tile in 0..tiles * tiles {
+                let wx = (x + (tile % tiles) as f32 - tiles as f32 * 0.5) * 2048.;
+                let wy = (y + (tile / tiles) as f32 - tiles as f32 * 0.5) * 2048.;
+                let field = |v: f32| ((v + field_side as f32 * 8.) / 16.) as usize;
+                let density = mat.eco[4 * (field(wx) + field_side * field(wy)) + 1];
                 let Some(s) = tree_scale(density, rank, species.fract()) else {
                     continue;
                 };
-                let u = (wx + 4096.) / 8.;
-                let v = (wy + 4096.) / 8.;
-                if u >= 1023. || v >= 1023. {
+                let u = (wx + half) / 8.;
+                let v = (wy + half) / 8.;
+                if u >= (n - 1) as f32 || v >= (n - 1) as f32 {
                     continue;
                 }
                 let i = v as usize * n + u as usize;

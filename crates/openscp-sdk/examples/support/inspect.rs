@@ -166,6 +166,7 @@ pub fn run(args: &[OsString], extras: &[OsString]) -> Result<()> {
         false,
         false,
         None,
+        false,
     )
 }
 
@@ -175,7 +176,7 @@ enum Output<'a> {
     CheckPresent,
 }
 
-pub fn vulkan_8k(args: &[OsString], extras: &[OsString]) -> Result<()> {
+pub fn vulkan(args: &[OsString], extras: &[OsString], stock: bool) -> Result<()> {
     let (glass, taa, args) = match args {
         [flag, rest @ ..] if flag == "--taa" => (true, true, rest),
         [flag, rest @ ..] if flag == "--glass" => (true, false, rest),
@@ -204,7 +205,7 @@ pub fn vulkan_8k(args: &[OsString], extras: &[OsString]) -> Result<()> {
     };
     let [save, data] = args else {
         return Err(
-            "city_present --vulkan-8k [--glass | --taa] [--shadow-size 2048|4096|8192] [--export DIR | --export-hdr10 DIR | --check-present] CITY.egb|CITY_DIR SimCityData"
+            "city_present (--vulkan-stock | --vulkan-8k) [--glass | --taa] [--shadow-size 2048|4096|8192] [--export DIR | --export-hdr10 DIR | --check-present] CITY.egb|CITY_DIR SimCityData"
                 .into(),
         );
     };
@@ -221,6 +222,7 @@ pub fn vulkan_8k(args: &[OsString], extras: &[OsString]) -> Result<()> {
         glass || hdr,
         taa || hdr,
         shadow_side,
+        stock,
     )
 }
 
@@ -234,6 +236,7 @@ fn present(
     glass: bool,
     taa: bool,
     shadow_side: Option<u32>,
+    stock: bool,
 ) -> Result<()> {
     let mut desc = InstanceDescriptor::new_without_display_handle();
     desc.backends = scripted.as_ref().map_or(Backends::VULKAN, |s| s.2);
@@ -245,18 +248,19 @@ fn present(
         saved: Default::default(),
         lots: Default::default(),
     };
-    let (view, env, tick, layer) = scene::load_scene(
+    let (view, env, tick, layer) = scene::load_profile(
         egb,
         scripted.as_ref().map(|s| s.0),
         data,
         extras,
         true,
         Some(&mut day),
+        stock,
     )?;
     let native = scripted.is_none();
     let mut flight = match scripted {
         Some((_, f, _)) => f,
-        None => Flight::bookmarks(vk::bookmarks(&view, day.sea)?, true),
+        None => Flight::bookmarks(vk::bookmarks(&view, day.sea, stock)?, true),
     };
     let win = Window::new(None)?;
     let gpu = Instance::new(desc);
@@ -274,7 +278,13 @@ fn present(
         "adapter={} backend={:?} device={:?}",
         info.name, info.backend, info.device_type
     );
-    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))?;
+    let check = matches!(mode, Output::CheckPresent);
+    let timestamps = Features::TIMESTAMP_QUERY | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+    let timed = check && taa && adapter.features().contains(timestamps);
+    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+        required_features: if timed { timestamps } else { Features::empty() },
+        ..Default::default()
+    }))?;
     let mut config = surface
         .get_default_config(&adapter, 1, 1)
         .ok_or("unsupported surface")?;
@@ -505,9 +515,15 @@ fn present(
         eprintln!("export_ready env={env:08X} tick={tick}");
         return Ok(());
     }
-    let check = matches!(mode, Output::CheckPresent);
     let mut presented = 0;
     let per_view = if taa { 9 } else { 1 };
+    let timestamps = timed.then(|| {
+        device.create_query_set(&QuerySetDescriptor {
+            label: Some("Vulkan bookmark timings"),
+            ty: QueryType::Timestamp,
+            count: 6 * per_view as u32,
+        })
+    });
     let mut last_bookmark = None;
     if !check {
         win.show();
@@ -581,6 +597,9 @@ fn present(
         };
         last_draw = now;
         let mut enc = device.create_command_encoder(&Default::default());
+        if let Some(q) = &timestamps {
+            enc.write_timestamp(q, 2 * presented as u32);
+        }
         encode(
             &mut enc,
             &m,
@@ -589,6 +608,9 @@ fn present(
             flight.overview(),
             previous.is_none() || last_bookmark != Some(flight.bookmark),
         )?;
+        if let Some(q) = &timestamps {
+            enc.write_timestamp(q, 2 * presented as u32 + 1);
+        }
         last_bookmark = Some(flight.bookmark);
         queue.submit([enc.finish()]);
         image.present();
@@ -599,6 +621,9 @@ fn present(
                     submission_index: None,
                     timeout: Some(Duration::from_secs(10)),
                 })?;
+                if let Some(q) = &timestamps {
+                    vk::report_timings(&device, &queue, q, per_view)?;
+                }
                 eprintln!("vulkan_presented={presented} surface={w}x{h}");
                 return Ok(());
             }

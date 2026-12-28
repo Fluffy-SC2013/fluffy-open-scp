@@ -112,8 +112,28 @@ fn size(w: usize, h: usize, params: bool, remaining: usize) -> Option<usize> {
     let n = w * h * if params { 16 } else { 4 };
     (n <= remaining).then_some(n)
 }
+/// Read a stock 2 km snapshot with its exact, possibly compressed, city F0.
+/// Keep the authored 8 km entry point strict and reuse the decoded height field.
+#[cfg(feature = "native-render")]
+pub fn inspection_stock(
+    city: &City,
+    map: &Package,
+    region: u32,
+    center_m: [i32; 2],
+    sources: &[Package],
+    geometry_budget: u32,
+    texture_bytes: [usize; 3],
+) -> Result<(Overview, Atlas), visual::city::Error> {
+    let terrain = visual::city::Terrain::for_grid(city, map, 128)?
+        .with_surroundings(map, region, center_m)?;
+    let mut atlas = Atlas::with_budgets(texture_bytes);
+    let mut view = super::build_models(city, sources, geometry_budget, true, Some(&mut atlas))?;
+    view.full_ground(&terrain)?;
+    Ok((view, atlas))
+}
+
 impl Atlas {
-    #[cfg(feature = "save-visualization")]
+    #[cfg(any(feature = "save-visualization", feature = "native-render"))]
     pub(crate) fn with_budgets([color, normals, rooms]: [usize; 3]) -> Self {
         Self {
             rooms_enabled: rooms != 0,

@@ -143,7 +143,7 @@ struct PlantVertex {
  var albedo=layer.rgb;
  if mode>0. {
    let p=v.world.xy+16384.;
-   let field=textureSampleLevel(lot_eco,wrapping,p/32768.+.5/2048.,0.);
+   let field=textureSampleLevel(lot_eco,wrapping,(v.world.xy/16.+.5)/vec2f(textureDimensions(lot_eco))+.5,0.);
    let growth=select(sqrt(field.r*field.b)*pow(saturate(mapped.z),16.),0.,mode==3.);
    let dry=textureSample(ground,wrapping,p/30.,0).rgb;
    let grass=textureSample(ground,wrapping,p/30.,1).rgb;

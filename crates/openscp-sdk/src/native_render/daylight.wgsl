@@ -109,7 +109,7 @@ fn soil_slope(p:vec2f)->vec2f {
  let n=normalize(v.uv.xyz);
  let up=abs(n.z);
  let flatness=pow(up,16.);
- let field=textureSampleLevel(eco,tiled,(p+16384.)/32768.+.5/2048.,0.);
+ let field=textureSampleLevel(eco,tiled,(p/16.+.5)/vec2f(textureDimensions(eco))+.5,0.);
  let growth=sqrt(max(0.,field.r*field.b));
  let z=v.world.z-settings.x;
  let beach=noise(p/30.)*2.75-.3875;

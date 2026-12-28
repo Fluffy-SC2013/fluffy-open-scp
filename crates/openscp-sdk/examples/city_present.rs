@@ -41,8 +41,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::{Duration, Instant};
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let extras = scene::extra_packages(&mut args)?;
-    if args.first().is_some_and(|s| s == "--vulkan-8k") {
-        return inspect::vulkan_8k(&args[1..], &extras);
+    if let Some(mode) = args
+        .first()
+        .filter(|s| *s == "--vulkan-8k" || *s == "--vulkan-stock")
+    {
+        return inspect::vulkan(&args[1..], &extras, mode == "--vulkan-stock");
     }
     if args.first().is_some_and(|s| s == "--inspect") {
         return inspect::run(&args[1..], &extras);

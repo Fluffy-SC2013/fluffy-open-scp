@@ -202,6 +202,31 @@ city_present --vulkan-8k --taa --shadow-size 8192 --check-present CITY.egb SimCi
 
 实测为 8192 米地图、1920 × 1080 内部分辨率。RTX 5060 Laptop GPU 上，三个机位都完成了 4096² 和 8192² 阴影的 SDR 与 PQ 导出。这批历史输出的单元及道路统计已由下节的逐项检查更新。
 
+## 原版小城 Vulkan 基线
+
+在项目规定的临时目录设置 TMP、TEMP 和 CARGO_TARGET_DIR，用 `cargo build --locked -p openscp-sdk --features native-render --example city_present` 构建。用原版 2048 米城市的单个快照或城市目录和配套的 SimCityData 替换下方参数。目录输入选择最新快照。省略输出选项可进入独立窗口。此入口只读存档，无需启动游戏。
+
+```text
+city_present --vulkan-stock --taa --shadow-size 2048 --check-present CITY_DIR SimCityData
+city_present --vulkan-stock --taa --shadow-size 2048 --export DIR CITY_DIR SimCityData
+city_present --vulkan-stock --taa --shadow-size 2048 --export-hdr10 DIR CITY_DIR SimCityData
+```
+
+原版存档必须有 128 × 128 的模拟网格和唯一的城市地形。按环境属性 494F8678 的 C1949C4D 引用找到区域，再从地块表取城市中心。保留城市 F0 的 256 × 256 个原始高度样本，外围按需取区域 MIP0 瓦片，组成 768 × 768 网格。镜头选点限于可玩范围，城外地形覆盖宽屏画面。地表和地块共用 16 米间距的生态纹理，边缘多读一圈用于双线性采样。原版路径只读取相交瓦片，单张 RGBA8 上传数据从完整区域的 16 MiB 降至 595,984 字节。这个数字不含驱动分配开销。存档森林与污染只覆盖中心区域。原有 `--vulkan-8k` 仍单独校验地形。
+
+设置 `OPENSCP_STOCK_TERRAIN` 指向原版 SimCity_RegionTerrain0.package 后，运行 `cargo test --locked -p openscp-sdk --features native-render --lib stock_tiles_ -- --ignored`，逐样本比对城内 F0、外围区域高度和区域生态通道。
+
+### 2026-12-28 独立设备实测
+
+RTX 5060 Laptop GPU，Vulkan，内部 1920 × 1080，交换链 938 × 484，三张 2048² 阴影图，开启玻璃反射与 TAA。每个机位提交一次历史重置和八帧采样。支持编码器时间戳时，`--check-present` 在全部帧提交后统一读回，按机位单列首帧和余下八帧的 GPU 中位毫秒数。表中只计绘制命令，不含存档解析、场景准备、窗口等待或游戏模拟。
+
+| 环境与快照 tick | 全景 ms | 街区 ms | 近景 ms | 未解析单元 | 有几何的道路曲线 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| F9130A08 · 29881 | 10.866 | 15.416 | 14.556 | 61 | 411 / 529 |
+| DE69FFB1 · 30413 | 19.541 | 24.031 | 23.924 | 84 | 445 / 567 |
+
+两座城均完成三机位 SDR 导出和 27 帧呈现。第二座有 20,426 个森林实例和 1,703,904 个道路三角形，适合作为较重场景复测。尚未分离各绘制阶段的成本，缺失单元和曲线也需单独核对。结果只覆盖独立渲染的静态快照。
+
 ## 存档模型解析
 
 游戏从存档里的单元身份、脚本版本和图形状态选模型。独立设备只能读快照。切换图形后端不会从游戏里自动获得当前帧的建筑、路网、车辆、材质、相机和界面。实机 EA 可以继续使用游戏的整套选模和模拟逻辑。原生 Vulkan 接入需要游戏侧提供逐帧数据，先验证同机位的对象和变换，再接入绘制与界面合成。独立窗口导出不能作为实机验收。

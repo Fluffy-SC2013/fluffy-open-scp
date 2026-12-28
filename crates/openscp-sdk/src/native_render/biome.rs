@@ -74,8 +74,57 @@ fn cube(bytes: &[u8], faces: &[usize]) -> Option<(u32, u32, Vec<u8>)> {
     Some((side, levels, rgba))
 }
 
+// Keep a one-texel border so bilinear filtering at the last native
+// vertex never wraps to the other side of the local terrain.
+const STOCK_FIELD: usize = crate::visual::city::STOCK_GROUND_SIDE / 2 + 2;
+fn stock_field(map: &Package, region: u32, center_m: [i32; 2]) -> Option<Vec<u8>> {
+    use crate::{
+        properties::region_map::SHARED_ED_GRID,
+        visual::city::{stock_tile, tile_window},
+    };
+    if center_m
+        .iter()
+        .any(|v| v % 8 != 0 || v.unsigned_abs() > 13296)
+    {
+        return None;
+    }
+    let origin =
+        center_m.map(|v| (1024 + (v as f32 / 16.).round() as i32) as usize - STOCK_FIELD / 2);
+    let cells = tile_window(&SHARED_ED_GRID, 128, origin, STOCK_FIELD, |instance| {
+        let id = ResourceId {
+            type_id: 0x03e421ed,
+            group: region,
+            instance,
+        };
+        let data = stock_tile(map, id, 65556)?;
+        Ok(data[20..]
+            .chunks_exact(4)
+            .map(|v| [v[2], v[1], v[0], 0])
+            .collect())
+    })
+    .ok()?;
+    Some(cells.into_flattened())
+}
+
 impl TerrainMaterial {
     pub fn read(map: &Package, group: u32, packs: &[Package]) -> Option<Self> {
+        Self::read_at(map, group, packs, None)
+    }
+    /// Read only the stock city's local ED tiles, including the surrounding landscape.
+    pub fn read_stock(
+        map: &Package,
+        group: u32,
+        packs: &[Package],
+        center_m: [i32; 2],
+    ) -> Option<Self> {
+        Self::read_at(map, group, packs, Some(center_m))
+    }
+    fn read_at(
+        map: &Package,
+        group: u32,
+        packs: &[Package],
+        center: Option<[i32; 2]>,
+    ) -> Option<Self> {
         let region = super::daylight::region_group(map, group)?;
         let entry = map.entry(ResourceId {
             type_id: 0xb1b104,
@@ -95,7 +144,9 @@ impl TerrainMaterial {
         let data = packs.iter().find_map(|p| p.read(p.entry(id)?).ok())?;
         let (side, levels, faces) = cube(&data, &[0, 2, 4, 5, 3])?;
         let mut eco = vec![];
-        if let Some((water, trees, soil)) = region_3d::assembled_ed(map, region) {
+        if let Some(center) = center {
+            eco = stock_field(map, region, center)?;
+        } else if let Some((water, trees, soil)) = region_3d::assembled_ed(map, region) {
             eco.reserve(2048 * 2048 * 4);
             for ((s, t), w) in soil.into_iter().zip(trees).zip(water) {
                 eco.extend([s, t, w, 0]);
@@ -129,6 +180,14 @@ impl TerrainMaterial {
             eco,
         })
     }
+    /// Edge length in 16 m cells. Zero if the material lacks regional data.
+    pub fn eco_side(&self) -> usize {
+        match self.eco.len() {
+            n if n == STOCK_FIELD * STOCK_FIELD * 4 => STOCK_FIELD,
+            n if n == 2048 * 2048 * 4 => 2048,
+            _ => 0,
+        }
+    }
     /// Overlay the centered city grid (16 m cells) on the regional ED.
     /// The fourth channel is ground pollution, independent of the sky.
     pub fn apply_ground_pollution(
@@ -159,7 +218,8 @@ impl TerrainMaterial {
             instance,
         };
         let map = snapshot.maps.iter().find(|m| m.id == id.instance)?;
-        if !self.has_eco() || !matches!(map.side, 128 | 256 | 512) {
+        let side = self.eco_side();
+        if side < map.side || !matches!(map.side, 128 | 256 | 512) {
             return None;
         }
         let props = PropertyFile::parse(&super::lots::Sources(packs).read(id)?).ok()?;
@@ -170,14 +230,14 @@ impl TerrainMaterial {
         Some(write_field(
             channel,
             &mut self.eco,
-            2048,
+            side,
             map.side,
             map.values(),
             cap,
         ))
     }
     pub fn has_eco(&self) -> bool {
-        self.eco.len() == 2048 * 2048 * 4
+        self.eco_side() != 0
     }
 }
 impl CityPass {
@@ -226,7 +286,13 @@ impl CityPass {
             &mat.faces,
         );
         let eco = if mat.has_eco() {
-            texture(2048, 1, 1, TextureFormat::Rgba8Unorm, &mat.eco)
+            texture(
+                mat.eco_side() as u32,
+                1,
+                1,
+                TextureFormat::Rgba8Unorm,
+                &mat.eco,
+            )
         } else {
             texture(1, 1, 1, TextureFormat::Rgba8Unorm, &[0, 0, 0, 0])
         };
@@ -315,6 +381,23 @@ fn write_field(
     }
     count
 }
+#[test]
+#[ignore = "requires OPENSCP_STOCK_TERRAIN pointing to SimCity_RegionTerrain0.package"]
+fn stock_tiles_match_complete_regional_fields() {
+    let map = Package::open(std::env::var_os("OPENSCP_STOCK_TERRAIN").unwrap()).unwrap();
+    let region = 0xb12de348;
+    let (water, trees, soil) = region_3d::assembled_ed(&map, region).unwrap();
+    for center in [[-3584, -2736], [-1008, -4368]] {
+        let field = stock_field(&map, region, center).unwrap();
+        assert_eq!(field.len(), STOCK_FIELD * STOCK_FIELD * 4);
+        let [x, y] = center.map(|m| (1024 + m / 16) as usize - STOCK_FIELD / 2);
+        for (i, texel) in field.chunks_exact(4).enumerate() {
+            let src = (y + i / STOCK_FIELD) * 2048 + x + i % STOCK_FIELD;
+            assert_eq!(texel, [soil[src], trees[src], water[src], 0]);
+        }
+    }
+}
+
 #[test]
 fn pollution_is_centered_and_keeps_soil_forest_water() {
     let mut eco = [1, 2, 3, 0].repeat(16);

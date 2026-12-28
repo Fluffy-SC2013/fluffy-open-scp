@@ -133,7 +133,63 @@ pub fn load_scene(
     data: &OsString,
     extras: &[OsString],
     roads: bool,
+    daylight: Option<&mut Daylight>,
+) -> Result<(restoration::Overview, u32, u64, Option<Layers>), Box<dyn std::error::Error>> {
+    load_profile(egb, map, data, extras, roads, daylight, false)
+}
+
+// Retail region packs contain many city F0s and region descriptors. Follow
+// this environment's explicit region link instead of taking the first one.
+fn stock_region(map: &Package, environment: u32) -> Option<(u32, [i32; 2])> {
+    use openscp_sdk::properties::{PropertyFile, Value};
+    let mut links = map.entries().iter().filter(|e| {
+        e.id.type_id == 0x00b1_b104 && e.id.group == environment && e.id.instance == 0x494f_8678
+    });
+    let link = links.next()?;
+    if links.next().is_some() || link.decompressed_size > 4096 {
+        return None;
+    }
+    let props = PropertyFile::parse(&map.read(link).ok()?).ok()?;
+    let Value::Key(region) = props.get(0xc194_9c4d)?.scalar()? else {
+        return None;
+    };
+    if region.type_id != 0x00b1_b104 || region.instance != 0x51e7_a18d {
+        return None;
+    }
+    let count = map
+        .entries()
+        .iter()
+        .filter(|e| {
+            e.id.type_id == region.type_id
+                && e.id.group == region.group
+                && e.id.instance == region.instance
+        })
+        .count();
+    if count != 1 {
+        return None;
+    }
+    let (_, positions, ids) = openscp_sdk::properties::region_3d::plot_table(map, region.group)?;
+    let mut matches = ids.iter().enumerate().filter(|(_, id)| **id == environment);
+    let (index, _) = matches.next()?;
+    if matches.next().is_some() || positions.len() != ids.len() {
+        return None;
+    }
+    let (x, y) = positions[index];
+    let center = [x, y];
+    center
+        .iter()
+        .all(|v| v.is_finite() && v % 8. == 0. && v.abs() <= 13296.)
+        .then_some((region.group, center.map(|v| v as i32)))
+}
+
+pub fn load_profile(
+    egb: &OsString,
+    map: Option<&OsString>,
+    data: &OsString,
+    extras: &[OsString],
+    roads: bool,
     mut daylight: Option<&mut Daylight>,
+    stock: bool,
 ) -> Result<(restoration::Overview, u32, u64, Option<Layers>), Box<dyn std::error::Error>> {
     let limits = Limits::default();
     let mut input = Vec::new();
@@ -176,21 +232,42 @@ pub fn load_scene(
     };
     let mut view = if let Some(day) = daylight.as_deref_mut() {
         use openscp_sdk::properties::region_map;
-        day.sea = openscp_sdk::native_render::terrain_sea_level(map, city.header.environment)
-            .unwrap_or_else(|| {
-                eprintln!("no unambiguous regional water level, using default");
-                region_map::WATER_LEVEL_WORLD_Z
-            });
+        let (region, center_m) = if stock {
+            let snapshot = save.inspect()?;
+            if snapshot.maps.is_empty() || snapshot.maps.iter().any(|m| m.side != 128) {
+                return Err("expected a stock 128 x 128 simulation grid".into());
+            }
+            stock_region(map, city.header.environment)
+                .ok_or("missing or ambiguous stock region link")?
+        } else {
+            (city.header.environment, [0; 2])
+        };
+        day.sea = openscp_sdk::native_render::terrain_sea_level(map, region).unwrap_or_else(|| {
+            eprintln!("no unambiguous regional water level, using default");
+            region_map::WATER_LEVEL_WORLD_Z
+        });
         let (mut v, atlas) = if day.refined {
-            let scene = restoration::facade::inspection_with_interiors(
-                &city,
-                map,
-                &packs,
-                BUILDING_GEOMETRY_BUDGET,
-                384 << 20,
-                256 << 20,
-                256 << 20,
-            )?;
+            let scene = if stock {
+                restoration::facade::inspection_stock(
+                    &city,
+                    map,
+                    region,
+                    center_m,
+                    &packs,
+                    BUILDING_GEOMETRY_BUDGET,
+                    [384 << 20, 256 << 20, 256 << 20],
+                )?
+            } else {
+                restoration::facade::inspection_with_interiors(
+                    &city,
+                    map,
+                    &packs,
+                    BUILDING_GEOMETRY_BUDGET,
+                    384 << 20,
+                    256 << 20,
+                    256 << 20,
+                )?
+            };
             let surfaces = || scene.1.models.values().flat_map(|m| &m.surfaces);
             println!(
                 "normal_surfaces={} room_surfaces={}",
@@ -207,8 +284,20 @@ pub fn load_scene(
                 384 << 20,
             )?
         };
-        day.terrain =
-            openscp_sdk::native_render::TerrainMaterial::read(map, city.header.environment, &packs);
+        use openscp_sdk::native_render::TerrainMaterial;
+        day.terrain = if stock {
+            let t = TerrainMaterial::read_stock(map, region, &packs, center_m)
+                .ok_or("missing stock terrain material or regional ED tile")?;
+            eprintln!(
+                "stock_origin_m={center_m:?} sea={} eco_side={} eco_bytes={}",
+                day.sea,
+                t.eco_side(),
+                4 * t.eco_side().pow(2)
+            );
+            Some(t)
+        } else {
+            TerrainMaterial::read(map, region, &packs)
+        };
         if let Some(t) = &mut day.terrain {
             if day.refined {
                 let snapshot = save.inspect()?;
@@ -229,7 +318,9 @@ pub fn load_scene(
         }
         use openscp_sdk::native_render::LotLayer;
         day.lots = if day.refined {
-            v.full_ground(&city.terrain_8k(map)?)?;
+            if !stock {
+                v.full_ground(&city.terrain_8k(map)?)?;
+            }
             let unit_ids = city.units.iter().map(|u| (u.key(), u.state.id)).collect();
             day.saved = openscp_sdk::native_render::SavedBuildings::read_with_units(
                 save.decoded_bytes(),
