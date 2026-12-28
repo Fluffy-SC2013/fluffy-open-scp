@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA72 && !EA71
+#error EA72 requires the paired EA71 recovery profile.
+#endif
 #if EA71 && !EA70
 #error EA71 requires the paired EA70 recovery profile.
 #endif
@@ -154,6 +157,11 @@ static class Launch49 {
     }
 #endif
     [STAThread] static int Main() {
+#if EA72 && !RESTORE
+        var args=Environment.GetCommandLineArgs();
+        if(args.Length>1 && args[1]=="--region-reader")
+            return EaRegionReader.Run(args,Path.Combine(Bundle.Root,"SimCity","SimCity.exe"));
+#endif
 #if EA69 && !RESTORE
         EaIncident capture=null;
         Process launcher=null;
@@ -188,7 +196,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA71
+#if EA72
+                    MessageBox.Show(Launch48.T("已恢复 71-EA。请运行 Start-71-EA.exe。","Restored 71-EA. Run Start-71-EA.exe."),"OpenSCP");
+#elif EA71
                     MessageBox.Show(Launch48.T("已恢复 70-EA。请运行 Start-70-EA.exe。","Restored 70-EA. Run Start-70-EA.exe."),"OpenSCP");
 #elif EA70
                     MessageBox.Show(Launch48.T("已恢复 69-EA。请运行 Start-69-EA.exe。","Restored 69-EA. Run Start-69-EA.exe."),"OpenSCP");

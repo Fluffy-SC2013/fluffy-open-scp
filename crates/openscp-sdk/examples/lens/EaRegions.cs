@@ -31,23 +31,60 @@ internal sealed class EaRegions : IDisposable {
     static extern bool QueryFullProcessImageName(SafeWaitHandle h,int flags,StringBuilder path,ref int count);
 
     readonly Action<string> write;
-    readonly SafeWaitHandle process;
+    SafeWaitHandle process;
+    readonly int pid;
+    readonly bool reader;
+    int attempts;
+#if EA72 && !RESTORE
+    EaRegionReader remote;
+#endif
     readonly string worker;
     Dictionary<long,Block> last=new Dictionary<long,Block>();
     int serial,frame,failures;
     long budget=64L<<20;
-    internal EaRegions(int pid,string image,Action<string> output){
+    internal EaRegions(int pid,string image,Action<string> output,bool readerOnly=false){
         write=output;
+        this.pid=pid;
+        reader=readerOnly;
         worker=Path.Combine(Path.GetDirectoryName(image),"Skyline64.exe");
         // EaIncident already holds the verified process handle throughout
         // this scope, preventing PID reuse. A denied query leaves totals on.
-        process=OpenProcess(0x400,false,pid);
-        if(process.IsInvalid || IntPtr.Size!=8){
-            write("regions_unavailable error="+Marshal.GetLastWin32Error()+" pointer="+IntPtr.Size);
-            budget=0;
-        }
+        Open();
     }
-    public void Dispose(){process.Dispose();}
+    internal bool Available {get{return !process.IsInvalid && IntPtr.Size==8;}}
+    void Open(){
+        if(process!=null)process.Dispose();
+        process=OpenProcess(0x400,false,pid);
+        int error=Marshal.GetLastWin32Error();
+#if EA_READER_TEST
+        if(!reader){
+            process.Dispose();
+            process=new SafeWaitHandle(IntPtr.Zero,false);
+            error=5;
+        }
+#endif
+        ++attempts;
+        if(Available){
+            write("regions_ready source="+(reader?"reader":"launcher")+" attempts="+attempts);
+            return;
+        }
+        write("regions_unavailable error="+error+" pointer="+IntPtr.Size+" attempts="+attempts);
+        if(reader || error!=5 || IntPtr.Size!=8){budget=0;return;}
+#if EA72 && !RESTORE
+        if(attempts==6){
+            budget=0;
+            remote=new EaRegionReader(pid);
+        }
+#else
+        budget=0;
+#endif
+    }
+    public void Dispose(){
+#if EA72 && !RESTORE
+        if(remote!=null){remote.Dispose();remote.Drain(write);}
+#endif
+        process.Dispose();
+    }
 
     // A worker observation proves process presence only, not frame delivery.
     void Worker(){
@@ -61,7 +98,17 @@ internal sealed class EaRegions : IDisposable {
         }
     }
     internal void Sample(){
+        // Keep the independent graphics worker visible when a game handle
+        // is denied, the VA stream is capped or the reader is awaiting UAC.
+        if(!reader){
+            try{Worker();}catch(System.ComponentModel.Win32Exception){}
+            catch(InvalidOperationException){}
+        }
+#if EA72 && !RESTORE
+        if(remote!=null){remote.Drain(write);return;}
+#endif
         if(budget<=0)return;
+        if(!Available){Open();if(!Available)return;}
         try{
             var clock=Stopwatch.StartNew();
             var now=new Dictionary<long,Block>(last.Count);
@@ -130,7 +177,5 @@ internal sealed class EaRegions : IDisposable {
         }catch(Exception ex){
             if(++failures<=3)write("regions_skipped "+ex.GetType().Name+" "+ex.Message);
         }
-        try{Worker();}catch(System.ComponentModel.Win32Exception){}
-        catch(InvalidOperationException){}
     }
 }

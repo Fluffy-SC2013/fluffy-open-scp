@@ -154,6 +154,8 @@ def analyze(lines, process):
     workers = [dict(field.split("=") for field in line.split()[2:])
                for line in lines if " skyline pid=" in line and line.endswith("\n")]
     return dict(pid=process["pid"], closed=process["closed"], latest=latest,
+                region_access=[line.strip().partition(" ")[2] for line in lines
+                               if line.partition(" ")[2].startswith(("regions_ready ", "regions_unavailable ", "reader_"))],
                 skipped=sum(" regions_skipped " in line for line in lines),
                 capped=any(" regions_limit" in line for line in lines),
                 min_largest_hole=mib(smallest) if latest else None,
