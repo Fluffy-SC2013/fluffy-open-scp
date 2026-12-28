@@ -505,6 +505,50 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         frameReady=true;
         city=true;
         start();
+#ifdef OPENSCP_SKYLINE_UNIFIED
+        // An old city can lose its worker before the input copy retires.
+        // Neither dropping the heap early nor holding it until the next
+        // city's first usable frame is safe under x86 load pressure.
+        for(unsigned path=0;path<3;++path){
+            const bool viaMenu=path==1,skipLoading=path==2;
+            auto old=city_vk::active;
+            const auto beforeTrim=trimCalls;
+            assert(old && old->sync->GetCompletedValue()==old->sequence);
+            const auto input=old->sequence+1;
+            old->sequence=input+1;
+            assert(!old->waitForOutput(true,1));
+            if(viaMenu){
+                city=false;
+                frame();check(false,false);
+                assert(!city_vk::active && city_vk::retiring==old);
+                city=true;
+            }
+            if(!viaMenu && !skipLoading){
+                old->remote.stop();
+                assert(WaitForSingleObject(old->remote.process.h,5000)==WAIT_OBJECT_0);
+            }
+            ++testRenderEpoch;
+            frameReady=skipLoading;
+            frame();check(false,false);
+            assert((viaMenu?city_vk::retiring:city_vk::active)==old);
+            auto timeline=old->sync;
+            assert(SUCCEEDED(timeline->Signal(input)));
+            frame();check(false,false);
+            if(viaMenu || skipLoading){
+                // Even a live but idle owner with no result must be asked
+                // to stop. Only the independent test waits on the child.
+                assert((viaMenu?city_vk::retiring:city_vk::active)==old && !old->remote.wire);
+                assert(WaitForSingleObject(old->remote.process.h,5000)==WAIT_OBJECT_0);
+                frame();check(false,false);
+            }
+            assert(!city_vk::active && !city_vk::retiring);
+            assert(timeline->GetCompletedValue()==input && trimCalls==beforeTrim);
+            frameReady=true;
+            if(!skipLoading){frame();check(false,false);}
+            start();
+        }
+        puts("PASS worker exit during direct and menu loads, input retired, no fake output, next city recovered");
+#endif
 #ifdef OPENSCP_SKYLINE_WORKER64
         auto& remote=city_vk::active->remote;
         // Lose the owner with a pending result. We must not wait for an

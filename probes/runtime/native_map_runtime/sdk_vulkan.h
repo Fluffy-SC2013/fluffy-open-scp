@@ -127,7 +127,7 @@ struct Resolve {
 #ifdef OPENSCP_SKYLINE_WORKER64
         // A dead owner can never signal the result. Only the already
         // submitted input copy must retire. Never recycle this context.
-        if(!remote.alive())return value!=UINT64_MAX && value<sequence-1;
+        if(remote.exited())return value!=UINT64_MAX && value<sequence-1;
 #endif
         return value==UINT64_MAX || value<sequence;
     }
@@ -135,12 +135,19 @@ struct Resolve {
 
 #ifdef OPENSCP_SKYLINE_UNIFIED
     bool drainedOnLoad=false;
-    bool canRetireOnLoad() const {
-        // Every successful submission has a final signal, including copy
-        // back. A timed-out worker may still be using the other plane.
-        // Never treat DEVICE_REMOVED or a queued signal as completion.
+    bool retireOnLoad(){
         const auto done=sync->GetCompletedValue();
-        return done!=UINT64_MAX && done>=sequence;
+        if(done==UINT64_MAX)return false;
+        if(done>=sequence)return true;
+        // A late frame has no copy-back. Only the input (sequence-1)
+        // was submitted by this host. Keep both planes until it retires.
+        if(!late || done!=sequence-1)return false;
+        // This city is being discarded. Ask the owner to drain and exit
+        // without waiting here. Only observed exit or the actual output
+        // signal permits destruction. Never synthesize a timeline value.
+        if(remote.exited())return true;
+        remote.stop();
+        return false;
     }
 #endif
     ~Resolve(){
@@ -466,17 +473,21 @@ inline void reset(){
 #ifdef OPENSCP_SKYLINE_UNIFIED
 inline LONG admittedEpoch=0;
 inline bool passFirstBackBuffer=false;
+// Under lock. Only discard a retired owner or one from an older city.
+inline bool retirePrevious(Resolve*& prior){
+    if(!prior->retireOnLoad())return false;
+    prior->drainedOnLoad=true;
+    delete prior;
+    prior=nullptr;
+    return true;
+}
 // A direct city switch may never render a menu. Retire the previous
 // private heap while streaming, without borrowing a surface, trimming
 // EA textures or waiting for the render lock, queue or worker.
 inline void loading(){
     if(!TryAcquireSRWLockExclusive(&lock))return;
     Resolve*& prior=retiring?retiring:active;
-    if(prior && (retiring || admittedEpoch!=sdkCityRenderEpoch()) && prior->canRetireOnLoad()){
-        prior->drainedOnLoad=true;
-        delete prior;
-        prior=nullptr;
-    }
+    if(prior && (retiring || admittedEpoch!=sdkCityRenderEpoch()))retirePrevious(prior);
     ReleaseSRWLockExclusive(&lock);
 }
 #endif
@@ -490,6 +501,11 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
     Guard guard;
 #ifdef OPENSCP_SKYLINE_UNIFIED
     if(!city)retry={};
+    // No loading frame is guaranteed after the last input retires. A
+    // missing output must not block the epoch change behind busy().
+    Resolve*& prior=retiring?retiring:active;
+    if(prior && prior->late && (retiring || (city && admittedEpoch!=sdkCityRenderEpoch())) &&
+       !retirePrevious(prior))return;
 #endif
 #ifdef OPENSCP_SKYLINE_FENCE
     if(!collect()){

@@ -106,6 +106,8 @@ struct Remote {
     }
 
     bool alive() const {return process.h && WaitForSingleObject(process.h,0)==WAIT_TIMEOUT;}
+    // WAIT_FAILED cannot establish that the other owner has released its heap.
+    bool exited() const {return process.h && WaitForSingleObject(process.h,0)==WAIT_OBJECT_0;}
     int state() const {
         if(!wire || !alive())return -18;
         const LONG ready=ReadAcquire(&wire->status);
