@@ -36,7 +36,7 @@ function Read-EaBundle([string]$Exe) {
 
 function Assert-EaGraphicsPair([string]$kitName, [hashtable]$bundle, [string[]]$build,
                                [string]$live, [string]$workerHash) {
-    $image = if ($kitName -eq '74-EA') { 'Skyline74.exe' } else { 'Skyline64.exe' }
+    $image = if ($kitName -in '74-EA','75-EA') { 'Skyline74.exe' } else { 'Skyline64.exe' }
     $pattern = [regex]::Escape($image)
     $graphics = @($build -match "\s$pattern$")
     if ($bundle.skyline64 -or $graphics.Count -or ($build -match '\bWORKER64\b')) {
@@ -128,7 +128,7 @@ foreach ($kit in $kits) {
         }
     }
     $graphicsHash = $workerHash
-    if ($kit.Name -eq '74-EA') {
+    if ($kit.Name -in '74-EA','75-EA') {
         $worker74 = Join-Path $game 'SimCity/Skyline74.exe'
         [OpenScp.EaDelivery]::CheckLabel($worker74)
         $graphicsHash = (Get-FileHash -LiteralPath $worker74).Hash

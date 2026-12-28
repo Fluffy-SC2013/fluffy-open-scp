@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA75 && !EA74
+#error EA75 requires the paired EA74 recovery profile.
+#endif
 #if EA74 && !EA73
 #error EA74 needs the EA73 rollback.
 #endif
@@ -200,6 +203,10 @@ static class Launch49 {
                 foreach(var p in Process.GetProcessesByName("Skyline64")) using(p)
                     throw new IOException(Launch48.T("请等待图形程序退出。","Wait for the graphics worker to exit."));
 #endif
+#if EA75
+                foreach(var p in Process.GetProcessesByName("Traffic64-75")) using(p)
+                    throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
+#endif
 #if EA66
                 foreach(var p in Process.GetProcessesByName("Traffic64-66")) using(p)
                     throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
@@ -210,7 +217,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA74
+#if EA75
+                    MessageBox.Show(Launch48.T("已恢复 74-EA。请运行 Start-74-EA.exe。","Restored 74-EA. Run Start-74-EA.exe."),"OpenSCP");
+#elif EA74
                     MessageBox.Show(Launch48.T("已恢复 73-EA。请运行 Start-73-EA.exe。","Restored 73-EA. Run Start-73-EA.exe."),"OpenSCP");
 #elif EA73
                     MessageBox.Show(Launch48.T("已恢复 72-EA。请运行 Start-72-EA.exe。","Restored 72-EA. Run Start-72-EA.exe."),"OpenSCP");
