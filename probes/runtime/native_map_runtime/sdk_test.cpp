@@ -864,6 +864,27 @@ int wmain(int argc,wchar_t** argv){
     assert(misses==46 && remaining==16);
     printf("COUNT vertex_misses %u %u\n",misses,remaining);
     printf("COUNT quad_batches %u %u\n",(16383u/quadUpload::span)+1,(16383u/quadUpload::capacity)+1);
+    // Verify generic particle direction binary search for >16 bins without OOB reads.
+    {
+        for(unsigned bins:{15u,32u,64u}){
+            std::vector<float> thr(bins);
+            for(unsigned k=0;k<bins;++k)thr[k]=-2.f+4.f*float(k+1)/float(bins+1);
+            float axis[3]={1.f,0.f,0.f};
+            city12::Job j{};
+            j.axis=axis;j.bins=bins;j.thresholds=thr.data();
+            for(int s=-20;s<=20;++s){
+                axis[0]=s<0?-0.25f:0.25f;axis[1]=float(s)*0.1f;
+                const float x=axis[0],y=axis[1];
+                float t=y/(y*y+x*x+0.00001f)+1.f;
+                if(x<0)t=-t;
+                unsigned exp=0;
+                while(exp<bins && t>thr[exp])++exp;
+                const float want=exp==bins?0.f:float(exp);
+                assert(city12::direction(j,0)==want);
+            }
+        }
+        puts("PASS particle direction generic binary search (15, 32, 64 bins, exact lower_bound)");
+    }
     tests();
     frameTests();
     loadTests();

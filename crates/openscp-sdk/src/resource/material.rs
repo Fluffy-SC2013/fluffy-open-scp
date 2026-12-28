@@ -368,10 +368,11 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
             #[cfg(feature = "skyline-contact")]
             contact::depth_pairs(p)?;
             // Receiver slope in projected depth, bounded at silhouettes.
-            // Apply the same correction to all four comparison coordinates.
+            // Guard degenerate r1.w <= 0 before rcp and apply to all four comparison coordinates.
             p.at(64)?;
             p.asm(
-                "rcp r28.x r1.w
+                "max r28.x r1.w c220.w
+                rcp r28.x r28.x
                 mul r28.x r28.x r1.z
                 dsx r29.x r28.x
                 dsy r29.y r28.x

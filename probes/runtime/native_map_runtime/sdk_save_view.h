@@ -13,7 +13,7 @@ struct SaveView {
     // Same decoded limit as sdk-map-bridge/src/snapshot.rs. Only a
     // rejection hint: small or wrapped ISIZE never bypasses Save::validate_gzip.
     static constexpr unsigned maxDecoded=32u<<20;
-    struct Snapshot {Byte* bytes;unsigned size,users;};
+    struct Snapshot {Byte* bytes;unsigned size,users;bool stale;};
     static inline Snapshot slots[2]={};
     static inline SRWLOCK guard=SRWLOCK_INIT;
     static inline unsigned victim=0;
@@ -30,7 +30,10 @@ struct SaveView {
     }
     static void trim(){
         AcquireSRWLockExclusive(&guard);
-        for(auto& item:slots)if(!item.users)discard(item);
+        for(auto& item:slots){
+            if(!item.users)discard(item);
+            else item.stale=true;
+        }
         ReleaseSRWLockExclusive(&guard);
     }
     static bool validHeader(const Byte* p){return word(p)==0x00088b1f;}
@@ -50,8 +53,9 @@ struct SaveView {
     void release(){
         if(!owner)return;
         AcquireSRWLockExclusive(&guard);
-        --owner->users;
+        auto* slot=owner;
         owner=nullptr;data=nullptr;length=at=0;
+        if(!--slot->users && slot->stale)discard(*slot);
         InterlockedDecrement(&readers);
         ReleaseSRWLockExclusive(&guard);
     }
@@ -99,7 +103,7 @@ struct SaveView {
         discard(item);
         item.users=1;victim=1-index;
         ReleaseSRWLockExclusive(&guard);
-        auto bytes=static_cast<Byte*>(VirtualAlloc(nullptr,size,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+        auto bytes=static_cast<Byte*>(VirtualAlloc(nullptr,size,MEM_COMMIT|MEM_RESERVE|MEM_TOP_DOWN,PAGE_READWRITE));
         bool ok=false;
         if(!bytes)result=load42::SnapshotMemory;
         else if(!transfer(source,bytes,size,false))result=load42::SnapshotIo;

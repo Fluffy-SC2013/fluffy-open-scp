@@ -11,6 +11,7 @@ static void __fastcall clearBins(Byte* h,void*){
     ++calls;
 }
 static void __fastcall setOption(Byte* h,void*,unsigned index,unsigned value){
+    if(index==11){h[0x898]=value!=0;return;}
     assert((index==4 || index==5) && value>=65536 && !(value&65535));
     sim16::put(h+(index==4?0x8dc:0x8e0),value);
 }
@@ -105,8 +106,10 @@ static void checkPressure(Byte* h,Byte* base){
     Byte self[8]={};
     sim16::put(self,table);sim16::put(self+4,h);
     auto tag=reinterpret_cast<const char*>(base+0x92f7a4);
+    sdk_va::streaming={false,UINT64_MAX};
     auto p=heapGrowth::compressed(self,97096,tag,0);
     assert(p && seenFlags==8 && VirtualQuery(p,&info,sizeof(info)) && info.RegionSize==98304);
+    assert(h[0x898]==1);
     p[97095]=42;
     assert(VirtualFree(p,0,MEM_RELEASE));
     limit=seenFlags=0;
@@ -151,11 +154,21 @@ static void check(){
     sim16::put(fence+12,9u);live->callback=m;
     assert(!heapGc::emptyCore(h,live));
     live->callback=nullptr;
+    // Corrupt 0x40000000 large-bin skip pointers must be rejected.
     sim16::put(live->first+4,word(live->first+4)|0x40000000u);
     assert(!heapGc::emptyCore(h,live));
+    // Valid 0x40000000 skip-list links must be accepted and released.
+    alignas(8) Byte skipHead[32]={};
+    sim16::put(skipHead+16,live->first);sim16::put(skipHead+20,live->first);
+    sim16::put(live->first+16,skipHead);sim16::put(live->first+20,skipHead);
+    assert(heapGc::emptyCore(h,live));
     sim16::put(live->first+4,word(live->first+4)&~0x40000000u);
+    sim16::put(live->first+16,0u);sim16::put(live->first+20,0u);
+    // Mid-core mLastRemainder pins the core; head-of-core mLastRemainder is reclaimable.
     sim16::put(h+0x844,live->first+32);
     assert(!heapGc::emptyCore(h,live));
+    sim16::put(h+0x844,live->first);
+    assert(heapGc::emptyCore(h,live));
     sim16::put(h+0x844,0u);
     sim16::put(fence+4,9u);
     assert(heapGc::emptyCore(h,part) && heapGc::emptyCore(h,full));
@@ -170,8 +183,12 @@ static void check(){
     assert(primary->next==live && live->prev==primary && live->next==top && top->prev==live);
     assert(word(primary->first+8)==unsigned(live->first) && word(live->first+8)==unsigned(top->first));
     assert(heapGc::collect(h,ops) && releases==2 && calls==3 && !m->RecursionCount);
+    // Reclaim an empty core marked with valid 0x40000000 skip-list links AND pinned by mLastRemainder.
     sim16::put(fence+4,8u);
-    assert(heapGc::collect(h,ops) && releases==3 && primary->next==top);
+    sim16::put(live->first+4,word(live->first+4)|0x40000000u);
+    sim16::put(live->first+16,skipHead);sim16::put(live->first+20,skipHead);
+    sim16::put(h+0x844,live->first);
+    assert(heapGc::collect(h,ops) && releases==3 && primary->next==top && !word(h+0x844) && h[0x898]==1);
     auto pinned=makeCore(head,bin,131072);
     sim16::put(pinned->first+4,0x101u);
     pinned->first[48]=0xe1;

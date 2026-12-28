@@ -516,7 +516,38 @@ static void check61Budget2000(Session& session){
     frontier(g->route,nullptr,2000);
     assert(allowCalls61>=N && ledger.local==bRpc && heap->end==e3);
     assert(!memcmp(snap2->results,g->nodes,sizeof(g->nodes)) && !memcmp(snap2->b,g->queue,(e3-g->queue)*4));
-    puts("PASS EA61 budget=2000 chunked x64 propagation (0 local pops, bit-exact) + live permission refresh inside and after PoolScope");
+    // 3. Single-IPC budget=2000 when retailSet bulk permissions are active (real EA path).
+    {
+        auto prevMgr=routes18::manager;
+        auto prevAllow=routes18::returnAllowed;
+        const bool prevRetail=owner46::retailSet;
+        turnManager[12]=unsigned(turnNode);
+        turnNode[4]=0;
+        routes18::manager=permissionOwner;
+        loadtest::mock(routes18::returnAllowed,permissionAt);
+        owner46::retailSet=true;
+        memcpy(g->nodes,snap2->prior,sizeof(g->nodes));memcpy(g->queue,snap2->a,d2*4);heap->end=g->queue+d2;
+        bLoc=ledger.local;
+        {
+            PoolIndex loc4(UINT_MAX);
+            owner46::legacyReplay=true;
+            frontier(g->route,nullptr,2000);
+            owner46::legacyReplay=false;
+        }
+        auto u4=ledger.local-bLoc;
+        auto e4=heap->end;
+        memcpy(snap2->results,g->nodes,sizeof(g->nodes));memcpy(snap2->b,g->queue,(e4-g->queue)*4);
+        memcpy(g->nodes,snap2->prior,sizeof(g->nodes));memcpy(g->queue,snap2->a,d2*4);heap->end=g->queue+d2;
+        bRpc=ledger.local;
+        const auto callsBefore=ledger.calls;
+        frontier(g->route,nullptr,2000);
+        assert(u4>1000 && ledger.local==bRpc && ledger.calls==callsBefore+1 && session.memory->arena[2]==u4);
+        assert(heap->end==e4 && !memcmp(snap2->results,g->nodes,sizeof(g->nodes)) && !memcmp(snap2->b,g->queue,(e4-g->queue)*4));
+        routes18::manager=prevMgr;
+        routes18::returnAllowed=prevAllow;
+        owner46::retailSet=prevRetail;
+    }
+    puts("PASS EA61 budget=2000 chunked & single-IPC (retailSet) x64 propagation (0 local pops, bit-exact) + live permission refresh");
 }
 static void check39(Session& session,bool classified){
     checkPermissions();

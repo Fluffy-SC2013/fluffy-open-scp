@@ -38,9 +38,23 @@ static thread_local Fixed fixedCache;
 using ViewWrite=HRESULT(WINAPI*)(Device*,const D3DVIEWPORT9*);
 using RectWrite=HRESULT(WINAPI*)(Device*,const RECT*);
 using TargetWrite=HRESULT(WINAPI*)(Device*,DWORD,IDirect3DSurface9*);
+using DepthWrite=HRESULT(WINAPI*)(Device*,IDirect3DSurface9*);
 static SlotTable<ViewWrite> views;
 static SlotTable<RectWrite> scissors;
 static SlotTable<TargetWrite> targets;
+#ifdef OPENSCP_SCENE74
+static SlotTable<DepthWrite> depths;
+#endif
+#ifdef OPENSCP_SKYLINE_MEMORY
+extern "C" bool sdkConsumePendingEvict();
+#ifdef OPENSCP_SKYLINE_VULKAN
+using MakeTexture=HRESULT(WINAPI*)(Device*,UINT,UINT,UINT,DWORD,D3DFORMAT,D3DPOOL,IDirect3DTexture9**,HANDLE*);
+using UnlockTex=HRESULT(WINAPI*)(IDirect3DTexture9*,UINT);
+static SlotTable<MakeTexture> makeTexture;
+static SlotTable<UnlockTex> unlockTexture;
+static volatile LONG pacedFlushes;
+#endif
+#endif
 struct Raster {unsigned words[11];};
 static thread_local Raster raster;
 static_assert(sizeof(D3DVIEWPORT9)==24 && sizeof(RECT)==16);
@@ -62,6 +76,14 @@ static thread_local State state;
 static thread_local Device* current;
 static thread_local LONG stamp;
 static volatile LONG generation,disabled,recording;
+static bool drawCacheOff(){
+    static const bool off=[](){
+        char buf[16]={};
+        DWORD n=GetEnvironmentVariableA("OPENSCP_DISABLE_DRAW_CACHE",buf,sizeof(buf));
+        return n>0 && n<sizeof(buf) && (buf[0]=='1' || buf[0]=='y' || buf[0]=='Y' || buf[0]=='t' || buf[0]=='T');
+    }();
+    return off;
+}
 // Compare the effective binding after contour selection, never the
 // caller's shader. Keep only the numeric identity for the current scene.
 struct PixelBinding {uintptr_t address;LONG epoch;bool known;Request request;};
@@ -88,7 +110,7 @@ static bool repeated(Device* d,Request request){
            bindingCurrent(d);
 }
 static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader method){
-    if(!eligible(d)){
+    if(!eligible(d) || drawCacheOff()){
         InterlockedIncrement(&shaderEpoch);
         return method(d,value);
     }
@@ -161,6 +183,12 @@ static HRESULT WINAPI end(Device* d){
     current=nullptr;
     invalidate();
     HRESULT hr=stop.get(d)(d);
+#ifdef OPENSCP_SKYLINE_MEMORY
+    // After cityGc::menu() releases city textures, flush managed GPU copies
+    // on the next menu EndScene even when Vulkan was inactive or stock D3D9 ran.
+    if(hr==D3D_OK && !recording && !sdkCityActive() && sdkConsumePendingEvict())
+        d->EvictManagedResources();
+#endif
 #ifdef OPENSCP_SKYLINE_VULKAN
     if(hr==D3D_OK && !recording
 #ifdef OPENSCP_SCENE74
@@ -264,6 +292,7 @@ static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
     return hr;
 }
 static HRESULT WINAPI endRecord(Device*,Block**);
+static thread_local LONG recordedHere;
 static HRESULT WINAPI beginRecord(Device* d){
     restoreCubeBias(d);
     invalidate();
@@ -272,7 +301,12 @@ static HRESULT WINAPI beginRecord(Device* d){
     if(FAILED(hr))InterlockedDecrement(&recording);
     // The system runtime can switch to a separate dispatch table while
     // recording. EndStateBlock must run through the matching original.
-    else if(!attach(d,61,endRecord,finish))InterlockedExchange(&disabled,1);
+    else if(!attach(d,61,endRecord,finish)){
+        InterlockedExchange(&disabled,1);
+        InterlockedDecrement(&recording);
+    }else{
+        ++recordedHere;
+    }
     return hr;
 }
 static HRESULT WINAPI endRecord(Device* d,Block** out){
@@ -280,13 +314,17 @@ static HRESULT WINAPI endRecord(Device* d,Block** out){
     if(SUCCEEDED(hr)){
         restoreBindings(d);
         watch(out);
+        if(recordedHere>0){--recordedHere;InterlockedDecrement(&recording);}
+    }else if(!out && recordedHere>0){
+        restoreBindings(d);
+        --recordedHere;
         InterlockedDecrement(&recording);
     }
     resume();
     return hr;
 }
 template<class F> static HRESULT scalar(Device* d,unsigned key,DWORD value,F send){
-    if(!eligible(d))return send();
+    if(!eligible(d) || drawCacheOff())return send();
     if(sdk_draw_scalar(&state,key,value,false))return D3D_OK;
     HRESULT hr=send();
     if(hr==D3D_OK && eligible(d))sdk_draw_scalar(&state,key,value,true);
@@ -409,7 +447,7 @@ template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const 
         invalidate();
         return send();
     }
-    if(!eligible(d))return send();
+    if(!eligible(d) || drawCacheOff())return send();
     unsigned index=first+(ps?256:0);
     if(n>=4){
         const auto pair=n>=34?sdk_draw_uploads(&state,index,p,n):sdk_draw_dirty(&state,index,p,n);
@@ -440,7 +478,7 @@ template<unsigned slot> static HRESULT WINAPI setDiscrete(Device* d,UINT first,c
         invalidate();
         return send();
     }
-    if(!eligible(d))return send();
+    if(!eligible(d) || drawCacheOff())return send();
     constexpr unsigned width=slot<2?4:1;
     unsigned base=(slot<2?64*slot:128+16*(slot-2))+first*width;
     if(sdk_draw_discrete(&discrete,base,p,n*width,false))return D3D_OK;
@@ -451,7 +489,7 @@ template<unsigned slot> static HRESULT WINAPI setDiscrete(Device* d,UINT first,c
 }
 template<class F> static HRESULT numeric(Device* d,unsigned key,const void* p,unsigned n,F send){
     if(!p || (unsigned(p)&3)){invalidate();return send();}
-    if(!eligible(d))return send();
+    if(!eligible(d) || drawCacheOff())return send();
     if(sdk_draw_fixed(&fixedCache,key,p,n,false))return D3D_OK;
     HRESULT hr=send();
     if(hr==D3D_OK && eligible(d))sdk_draw_fixed(&fixedCache,key,p,n,true);
@@ -477,7 +515,7 @@ static HRESULT WINAPI setMaterial(Device* d,const D3DMATERIAL9* p){
 }
 template<class T,class F> static HRESULT rasterWrite(Device* d,bool rect,const T* p,F send){
     if(!p || (unsigned(p)&3)){invalidate();return send(d,p);}
-    if(!eligible(d))return send(d,p);
+    if(!eligible(d) || drawCacheOff())return send(d,p);
     if(sdk_draw_raster(&raster,rect,p,false))return D3D_OK;
     HRESULT hr=send(d,p);
     if(hr==D3D_OK && eligible(d))sdk_draw_raster(&raster,rect,p,true);
@@ -504,6 +542,58 @@ static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface)
     if(!slot && eligible(d))raster={};
     return hr;
 }
+#ifdef OPENSCP_SCENE74
+static HRESULT WINAPI setDepth(Device* d,IDirect3DSurface9* surface){
+    if(eligible(d))composite::leavingDepth(d,surface);
+    return depths.get(d)(d,surface);
+}
+#endif
+#if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
+// On D3D9On12, lazily uploading dozens of large D3DPOOL_MANAGED textures on
+// City Frame #1 allocates 16 MiB/4 MiB staging slabs simultaneously and peaks
+// x86 VA by ~380-465 MiB (retained after texture release). PreLoading each
+// large managed texture on final mip UnlockRect outside BeginScene + flushing
+// a transient EventQuery recycles one staging slab with zero COM retention.
+static HRESULT WINAPI unlockManaged(IDirect3DTexture9* tex,UINT level){
+    HRESULT hr=unlockTexture.get(tex)(tex,level);
+    if(FAILED(hr) || !tex || current || recording)return hr;
+    const UINT levels=tex->GetLevelCount();
+    if(!levels || level+1!=levels)return hr;
+    D3DSURFACE_DESC desc{};
+    if(FAILED(tex->GetLevelDesc(0,&desc)) || desc.Pool!=D3DPOOL_MANAGED)return hr;
+    const UINT64 pixels=UINT64(desc.Width)*desc.Height;
+    if(pixels<512ull*512ull)return hr;
+    tex->PreLoad();
+    static thread_local UINT64 pendingPixels=0;
+    pendingPixels+=pixels;
+    if(pendingPixels<1024ull*1024ull)return hr;
+    pendingPixels=0;
+    Microsoft::WRL::ComPtr<IDirect3DDevice9> dev;
+    Microsoft::WRL::ComPtr<IDirect3DDevice9On12> provider;
+    Microsoft::WRL::ComPtr<IDirect3DQuery9> query;
+    if(SUCCEEDED(tex->GetDevice(&dev)) && SUCCEEDED(dev.As(&provider)) &&
+       SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_EVENT,&query)) &&
+       SUCCEEDED(query->Issue(D3DISSUE_END))){
+        const ULONGLONG flushStart=GetTickCount64();
+        while(query->GetData(nullptr,0,D3DGETDATA_FLUSH)==S_FALSE){
+            if(GetTickCount64()-flushStart>=250ull)break;
+            Sleep(0);
+        }
+        InterlockedIncrement(&pacedFlushes);
+    }
+    return hr;
+}
+static HRESULT WINAPI createManagedTexture(Device* d,UINT w,UINT h,UINT levels,DWORD usage,
+                                           D3DFORMAT fmt,D3DPOOL pool,IDirect3DTexture9** out,
+                                           HANDLE* shared){
+    HRESULT hr=makeTexture.get(d)(d,w,h,levels,usage,fmt,pool,out,shared);
+    if(SUCCEEDED(hr) && out && *out && pool==D3DPOOL_MANAGED && !(usage&D3DUSAGE_RENDERTARGET) &&
+       UINT64(w)*h>=512ull*512ull){
+        bind(*out,20,unlockManaged,unlockTexture);
+    }
+    return hr;
+}
+#endif
 #ifdef OPENSCP_SKYLINE_PHOTO
 #include "sdk_photo_tree.h"
 #endif
@@ -516,6 +606,16 @@ static void install(Device* d){
     // Only opt-in reflection profiles need the paired texture write.
     // If unavailable, setSampler leaves the original bias alone.
     if(cubeLodBiasConfig(bias))attach(d,65,setTexture,textures);
+#if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
+    if(!sdk_va::envFlag("OPENSCP_DISABLE_9ON12_PRELOAD")){
+        Microsoft::WRL::ComPtr<IDirect3DDevice9On12> provider;
+        if(SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(&provider))))
+            attach(d,23,createManagedTexture,makeTexture);
+    }
+#endif
+#ifdef OPENSCP_SCENE74
+    attach(d,39,setDepth,depths);
+#endif
     if(!attach(d,16,resetDevice,resets) || !attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
        !attach(d,61,endRecord,finish) || !attach(d,42,end,stop) ||
        !attach(d,37,setTarget,targets) || !attach(d,47,setView,views) ||

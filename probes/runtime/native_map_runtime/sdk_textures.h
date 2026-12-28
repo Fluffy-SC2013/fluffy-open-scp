@@ -75,8 +75,9 @@ static void __fastcall force(Byte* ring,void*,Byte** target){
                 retain(job);retain(job);
                 retail::leaveTextures(mgr+0x38);
                 wait(job);
-                retail::enterTextures(mgr+0x38,retail::lockTimeout);
-                if(owner==ring && s.job==job && s.texture==*target)finish(mgr,&s);
+                if(int(retail::enterTextures(mgr+0x38,retail::lockTimeout))>0){
+                    if(owner==ring && s.job==job && s.texture==*target)finish(mgr,&s);
+                }
                 release(job);release(job);
             }
             break;

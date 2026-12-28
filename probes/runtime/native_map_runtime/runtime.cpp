@@ -403,6 +403,7 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
 
 #ifdef OPENSCP_SDK_PRELOAD
 extern "C" void openscp_sdk_preload();
+extern "C" void sdk_trim_bridge_caches();
 #include "sdk_entries.h"
 static void trimStreamCaches() {
 #ifdef OPENSCP_SKYLINE_MEMORY
@@ -410,6 +411,7 @@ static void trimStreamCaches() {
 #endif
     files::SaveView::trim();
     files::trimFreeWindows();
+    sdk_trim_bridge_caches();
 }
 extern "C" void sdkTrimLoadCaches() {
     trimStreamCaches();
@@ -417,6 +419,13 @@ extern "C" void sdkTrimLoadCaches() {
     // Vulkan admission re-queries both total VA and the largest hole.
     // Never block the render thread on a busy simulation heap.
     heapGc::run();
+#endif
+}
+extern "C" bool sdkConsumePendingEvict() {
+#ifdef OPENSCP_SKYLINE_MEMORY
+    return InterlockedExchange(&cityGc::evictPending,0)!=0;
+#else
+    return false;
 #endif
 }
 static void releaseCityCaches() {

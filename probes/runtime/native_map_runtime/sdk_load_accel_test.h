@@ -13,6 +13,21 @@ namespace loadAccelTest {
 #ifdef OPENSCP_SKYLINE_MEMORY
 static unsigned flushOrder;
 static unsigned registryPasses;
+static unsigned purgePasses;
+static Byte fakeTexMgr[0x60];
+static Byte* __cdecl mockTexMgr(){return fakeTexMgr;}
+static unsigned __fastcall mockEnterTex(Byte* lock,void*,const void*){
+    assert(lock==fakeTexMgr+0x38);
+    return 1u;
+}
+static unsigned __fastcall mockLeaveTex(Byte* lock,void*){
+    assert(lock==fakeTexMgr+0x38);
+    return 0u;
+}
+static void __fastcall mockPurgeUnused(Byte* mgr,void*){
+    assert(mgr==fakeTexMgr && !inSdkCity() && !load42::generation);
+    ++purgePasses;
+}
 static void __cdecl flushAll(unsigned depth){
     assert(depth==1 && !inSdkCity() && !load42::generation);
     ++registryPasses;
@@ -79,10 +94,36 @@ static void checkCollection(){
     InterlockedExchange(&loadAccel::texTtl::remainingScans,0);
     retail::graphics(system,nullptr,.125f,.003f);
     assert(registryPasses==2 && !cityGc::pending && flushOrder==4545);
+    // Verify synchronous cTextureManager::PurgeUnused + evictPending + scan cap.
+    auto prevPurge=cityGc::purgeUnused;
+    auto prevMgr=retail::textureManager;
+    auto prevEnter=retail::enterTextures;
+    auto prevLeave=retail::leaveTextures;
+    auto prevVtbl=retail::textureVtable;
+    sim16::put(fakeTexMgr,0x55aa1234u);
+    retail::textureVtable=0x55aa1234u;
+    retail::textureManager=mockTexMgr;
+    loadtest::mock(retail::enterTextures,mockEnterTex);
+    loadtest::mock(retail::leaveTextures,mockLeaveTex);
+    loadtest::mock(cityGc::purgeUnused,mockPurgeUnused);
+    purgePasses=0;
+    InterlockedExchange(&cityGc::evictPending,0);
+    cityGc::retired();
+    retail::graphics(system,nullptr,.125f,.003f);
+    assert(purgePasses==1 && registryPasses==3 && cityGc::pending==2);
+    assert(ReadAcquire(&loadAccel::texTtl::remainingScans)<=8 && sdkConsumePendingEvict() && !sdkConsumePendingEvict());
+    InterlockedExchange(&loadAccel::texTtl::remainingScans,0);
+    retail::graphics(system,nullptr,.125f,.003f);
+    assert(purgePasses==2 && registryPasses==4 && !cityGc::pending && sdkConsumePendingEvict());
+    cityGc::purgeUnused=prevPurge;
+    retail::textureManager=prevMgr;
+    retail::enterTextures=prevEnter;
+    retail::leaveTextures=prevLeave;
+    retail::textureVtable=prevVtbl;
     cityGc::retired();
     cityGc::entering();
     retail::graphics(system,nullptr,.125f,.003f);
-    assert(registryPasses==2);
+    assert(registryPasses==4);
     cityGc::all=prevAll;
     cityGc::registry=prevRegistry;
     InterlockedExchange(&load42::generation,priorGen);
@@ -829,7 +870,7 @@ static void verify(Byte* data,bool enabled){
         data[at]^=1;assert(!loadAccel::texTtl::matches(data));data[at]^=1;
     }
     assert(target(data+0x5bf88)==data+0x306f0 && target(data+0x5bf8f)==data+0x306f0);
-    for(unsigned at:{0x5bf83u,0x5bf8du,0x306f0u,0x30302u,0x2ffa0u,0xfb594u,0x30756u}){
+    for(unsigned at:{0x5bf83u,0x5bf8du,0x306f0u,0x30302u,0x2ffa0u,0xfb594u,0x30756u,0xfacf8u,0xfac18u,0x9058e4u}){
         data[at]^=1;assert(!cityGc::matches(data));data[at]^=1;
     }
 #endif

@@ -353,3 +353,17 @@ unsafe extern "C" fn sdk_material_cached(
     }
     size as u32
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn sdk_trim_bridge_caches() {
+    if let Ok(mut cache) = MESH.try_lock() {
+        *cache = GeometryCache::default();
+    }
+    if let Ok(mut cache) = RELOAD.try_lock() {
+        *cache = Default::default();
+    }
+    if let Ok(mut cache) = SHADERS.try_lock() {
+        *cache = ShaderCache::default();
+    }
+    crate::host::bump_curve_epoch();
+}

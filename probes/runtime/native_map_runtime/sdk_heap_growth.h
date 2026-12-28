@@ -52,7 +52,10 @@ static Byte* __fastcall grow(Byte* heap,void*,unsigned chunk,unsigned commitAll)
        word(heap+0x860)==unsigned(heap+0x848) || word(heap+0x8d4)!=4096 ||
        word(heap+0x8dc)!=defaultCore || word(heap+0x8e0)!=defaultStep)
         return add(heap,chunk,commitAll);
-    return reserve(heap,chunk,sdk_va::streaming.tight()?2u*granule:1u<<20,add,heapGc::api.option);
+    // Route EA's MMapMalloc top-down (Option 11 = mbMMapTopDown) so transient
+    // mapped records never interleave with bottom-up secondary cores.
+    if(!heap[0x898])heapGc::api.option(heap,11,1);
+    return reserve(heap,chunk,sdk_va::streaming.tight()?2u*granule:4u<<20,add,heapGc::api.option);
 }
 static Byte* record(Byte* self,unsigned size,const char* tag,unsigned flags,
                     Alloc alloc,bool eligible){
@@ -71,8 +74,7 @@ static Byte* __fastcall compressed(Byte* self,unsigned size,const char* tag,unsi
     bool eligible=false;
     if(size>=granule && alloc==coreAlloc && tag==reinterpret_cast<char*>(heapGc::module+0x92f7a4)){
         auto heap=heapGc::owner();
-        eligible=heap && word(self+4)==unsigned(heap) && word(heap+0x8d8)==4096 &&
-                 (size>=4*granule || sdk_va::streaming.tight());
+        eligible=heap && word(self+4)==unsigned(heap) && word(heap+0x8d8)==4096;
     }
     return record(self,size,tag,flags,alloc,eligible);
 }

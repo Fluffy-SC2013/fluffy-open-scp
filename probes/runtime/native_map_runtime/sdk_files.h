@@ -113,6 +113,20 @@ static void releaseHistory(){
     }
     ReleaseSRWLockExclusive(&poolLock);
 }
+static void releaseActiveIdle(){
+    AcquireSRWLockExclusive(&poolLock);
+    for(auto& s:slots){
+        if(!s.owner.load(std::memory_order_relaxed) || !s.index.length || !TryAcquireSRWLockExclusive(&s.pages))continue;
+        if(s.data && (!s.size || (s.cursor==s.size && s.physicalEnd==s.start+s.size))){
+            if(VirtualFree(s.data,0,MEM_RELEASE)){
+                s.data=nullptr;s.start=s.size=s.cursor=0;
+                --allocated;
+            }
+        }
+        ReleaseSRWLockExclusive(&s.pages);
+    }
+    ReleaseSRWLockExclusive(&poolLock);
+}
 static void releaseIdle(bool retired){
     if(retired)InterlockedExchange(&switched,1);
     SaveView::trim(); // skips borrowed compressed bytes
@@ -165,7 +179,7 @@ static bool acquireWindow(Slot& s,unsigned cap){
     AcquireSRWLockExclusive(&poolLock);
     if(freeCount)s.data=freeWindows[--freeCount];
     else if(allocated<64 && cap<=262144){
-        s.data=static_cast<Byte*>(VirtualAlloc(nullptr,cap,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+        s.data=static_cast<Byte*>(VirtualAlloc(nullptr,cap,MEM_COMMIT|MEM_RESERVE|MEM_TOP_DOWN,PAGE_READWRITE));
         if(s.data)++allocated;
     }
     ReleaseSRWLockExclusive(&poolLock);
@@ -187,9 +201,14 @@ static void detach(File file){
         auto& s=slot(file,i);
         if(s.owner.load(std::memory_order_relaxed)!=file)continue;
         s.archive.release();
-        if(s.data)freeWindows[freeCount++]=s.data;
+        auto putFree=[](Byte* buf){
+            if(!buf)return;
+            if(freeCount<_countof(freeWindows))freeWindows[freeCount++]=buf;
+            else if(VirtualFree(buf,0,MEM_RELEASE) && allocated)--allocated;
+        };
+        putFree(s.data);
         for(auto& w:s.history){
-            if(w.data)freeWindows[freeCount++]=w.data;
+            putFree(w.data);
             w={};
         }
         s.data=nullptr;

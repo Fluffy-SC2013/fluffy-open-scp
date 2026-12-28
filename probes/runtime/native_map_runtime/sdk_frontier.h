@@ -174,12 +174,13 @@ static void __fastcall frontier(Byte* r,void*,int budget){
 #ifdef OPENSCP_TRAFFIC64
     unsigned prefix=0;
     // Retail 0x71edb0 (DoSimulatePools Pass 2) passes budget=2000 (0x7d0).
-    // Chunk any budget > 1000 into <= 1000-pop owner46 slices so the existing
-    // 1000-pop x64 worker contract handles 100% of large-budget turns too.
+    // With retailSet bulk permissions enabled, execute up to 4000 pops in ONE
+    // IPC transaction; otherwise chunk into <= 1000-pop slices.
     auto runOwner46=[&](bool markWhole)->bool{
         bool any=false;
+        const int cap=owner46::retailSet?4000:1000;
         while(budget>0 && valid(heap) && heap->begin!=heap->end){
-            const int slice=(std::min)(budget,1000);
+            const int slice=(std::min)(budget,cap);
             traffic37::U used=0;
             if(!owner46::turn(r,heap,slice,debit,&used))break;
             any=true;
