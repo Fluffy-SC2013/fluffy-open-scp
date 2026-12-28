@@ -102,6 +102,8 @@ struct Path<'a> {
     parts: Vec<(f32, ArcTable)>,
     length: f32,
     clipped: Vec<(f32, f32)>,
+    boundaries: Vec<(f32, junctions::Cut)>,
+    shoulder: bool,
     // Allocated only on paths without a ribbon. Count a curve once across
     // overlapping model copies, never just because the asset lists a sweep.
     touched: Vec<bool>,
@@ -121,6 +123,8 @@ impl Path<'_> {
             parts,
             length,
             clipped: vec![],
+            boundaries: vec![],
+            shoulder: false,
             crossings: vec![],
             touched: vec![],
         }
@@ -276,6 +280,19 @@ fn canopy(s: &RoadSweep) -> bool {
         && !s.relative_to_ground
 }
 
+fn trim_shoulder(mut start: f32, len: f32, cuts: &[(f32, f32)]) -> Option<(f32, f32)> {
+    let mut end = start + len;
+    for &(a, b) in cuts {
+        if start >= a && start < b {
+            start = b;
+        }
+        if end > a && end <= b {
+            end = a;
+        }
+    }
+    (end > start).then_some((start, end - start))
+}
+
 fn append(
     path: &mut Path,
     s: &RoadSweep,
@@ -331,6 +348,16 @@ fn append(
     });
     let mut copies = 0;
     sections(s, path.length, tile, work, |d, len| {
+        // Continuous swept shoulders cross the trim plane between tiles.
+        // Retain the visible fraction, unlike point furniture and end caps.
+        let (d, len) = if path.shoulder {
+            let Some(range) = trim_shoulder(d, len, &path.clipped) else {
+                return Ok(());
+            };
+            range
+        } else {
+            (d, len)
+        };
         // Suppress caps and props within the space reserved for a junction.
         if path
             .clipped
@@ -412,7 +439,18 @@ fn append(
                 } else {
                     d + (forward - min_y) / tile * len
                 };
-                let (p, n, t) = if rigid { fixed } else { path.frame(along) };
+                let (p, n, t) = if rigid {
+                    fixed
+                } else if path.shoulder
+                    && let Some((_, cut)) = path
+                        .boundaries
+                        .iter()
+                        .find(|(s, _)| (along - s).abs() < 0.001)
+                {
+                    (cut.center, cut.side, [0.; 2])
+                } else {
+                    path.frame(along)
+                };
                 let xy = |k: usize| {
                     p[k] + n[k] * (vx + s.offset[0]) + if rigid { t[k] * forward } else { 0. }
                 };
@@ -504,6 +542,7 @@ pub(super) fn build(
                     {
                         let edge = pos + sign * cut.distance;
                         path.clipped.push((pos.min(edge), pos.max(edge)));
+                        path.boundaries.push((edge, *cut));
                     }
                 }
             }
@@ -528,6 +567,7 @@ pub(super) fn build(
                     Atlas::Model(s.model)
                 };
                 let batch = out.batches.entry(atlas).or_default();
+                path.shoulder = layout.shoulders.contains(&(id, s.model));
                 let copies = append(&mut path, s, m, &ground, batch, budget, &mut work)?;
                 out.model_copies += copies;
                 // Paired 14 m portal caps, distinct from the repeating tunnel liner.
@@ -586,6 +626,15 @@ mod tests {
             path: 1,
             controls: std::array::from_fn(|i| [x + (end - x) * i as f32 / 3., 0., 3.]),
         }
+    }
+    #[test]
+    fn swept_shoulder_retains_partial_tiles_at_both_ends() {
+        let cuts = [(0., 12.), (36., 48.)];
+        assert_eq!(trim_shoulder(0., 8., &cuts), None);
+        assert_eq!(trim_shoulder(8., 8., &cuts), Some((12., 4.)));
+        assert_eq!(trim_shoulder(32., 8., &cuts), Some((32., 4.)));
+        assert_eq!(trim_shoulder(16., 16., &cuts), Some((16., 16.)));
+        assert_eq!(trim_shoulder(40., 8., &cuts), None);
     }
     #[test]
     fn chains_join_reordered_segments_and_preserve_islands() {

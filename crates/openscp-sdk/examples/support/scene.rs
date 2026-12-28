@@ -539,7 +539,7 @@ pub fn load_profile(
             .filter(|v| !v.is_empty())
             .map(openscp_sdk::native_render::RoadCache::new);
         let layer = if let Some((region, center)) = regional {
-            let (layer, outcome) = RoadLayer::stock(
+            let (layer, outcome) = RoadLayer::stock_with_packages(
                 &city.curves,
                 &assets,
                 &view.terrain,
@@ -549,6 +549,7 @@ pub fn load_profile(
                 region,
                 center,
                 cache.as_ref().map(|c| (c, save.decoded_bytes())),
+                &packs,
             )?;
             eprintln!("road_cache={outcome:?}");
             layer

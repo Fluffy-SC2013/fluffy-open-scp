@@ -268,7 +268,14 @@ impl RoadLayer {
         game: &crate::package::Package,
         budget: usize,
     ) -> Result<Self, &'static str> {
-        Self::load(curves, assets, Some(terrain), Some(game), budget, None)
+        Self::load(
+            curves,
+            assets,
+            Some(terrain),
+            Some((game, &junctions::Sections::new())),
+            budget,
+            None,
+        )
     }
     /// Resolve model-only regional bridges and tunnels on their actual
     /// terrain, without expanding the resident city grid.
@@ -283,13 +290,40 @@ impl RoadLayer {
         center: [i32; 2],
         cache: Option<(&RoadCache, &[u8])>,
     ) -> Result<(Self, CacheOutcome), &'static str> {
+        Self::stock_with_packages(
+            curves,
+            assets,
+            terrain,
+            game,
+            budget,
+            map,
+            region,
+            center,
+            cache,
+            &[],
+        )
+    }
+    /// Supply the same ordered packages used to supplement the road assets.
+    pub fn stock_with_packages(
+        curves: &[StateCurve],
+        assets: &RoadAssets,
+        terrain: &[Point],
+        game: &crate::package::Package,
+        budget: usize,
+        map: &crate::package::Package,
+        region: u32,
+        center: [i32; 2],
+        cache: Option<(&RoadCache, &[u8])>,
+        packages: &[crate::package::Package],
+    ) -> Result<(Self, CacheOutcome), &'static str> {
+        let sections = junctions::supplementary(packages, assets);
         let remote = crate::visual::city::RegionalGround::new(map, region, center);
         let build = || {
             Self::load(
                 curves,
                 assets,
                 Some(terrain),
-                Some(game),
+                Some((game, &sections)),
                 budget,
                 Some(&remote),
             )
@@ -297,7 +331,7 @@ impl RoadLayer {
         if let Some((cache, save)) = cache
             && let Some(key) = cache::stock_key(curves, assets, terrain, game, save, &remote)
         {
-            return cache.resolve(key, budget, build);
+            return cache.resolve(junctions::section_key(key, &sections), budget, build);
         }
         Ok((build()?, CacheOutcome::Uncached))
     }
@@ -305,13 +339,13 @@ impl RoadLayer {
         curves: &[StateCurve],
         assets: &RoadAssets,
         terrain: Option<&[Point]>,
-        game: Option<&crate::package::Package>,
+        game: Option<(&crate::package::Package, &junctions::Sections)>,
         mut budget: usize,
         regional: Option<&crate::visual::city::RegionalGround>,
     ) -> Result<Self, &'static str> {
         let mut out = Self::default();
-        let layout = if let Some(game) = game {
-            junctions::build(game, curves, assets, &mut out, &mut budget)?
+        let layout = if let Some((game, extra)) = game {
+            junctions::build(game, extra, curves, assets, &mut out, &mut budget)?
         } else {
             Default::default()
         };

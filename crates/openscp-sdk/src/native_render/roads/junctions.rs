@@ -84,14 +84,19 @@ impl Table {
         Some(Self { pairs, parts })
     }
     fn select(&self, a: Band, b: Band, arms: usize) -> Option<(u32, f32, f32)> {
-        let tags = [
-            *self.pairs.get(&(a.surface, b.surface))?,
-            self.pairs
-                .get(&(a.role, b.role))
-                .copied()
-                .unwrap_or_default(),
-            if arms == 3 { 0xd622ba81 } else { 0x7d9a9b50 },
-        ];
+        // SimCity-dev-ida.c:741147-741213. Each cross product pair gets
+        // its own exact, right-only, then left-only lookup, in that order.
+        let mut tags = vec![if arms == 3 { 0xd622ba81 } else { 0x7d9a9b50 }];
+        for x in a.tags.into_iter().filter(|&v| v != 0) {
+            for y in b.tags.into_iter().filter(|&v| v != 0) {
+                if let Some(&id) = [(x, y), (0, y), (x, 0)]
+                    .iter()
+                    .find_map(|k| self.pairs.get(k))
+                {
+                    tags.push(id);
+                }
+            }
+        }
         self.parts
             .iter()
             .find(|(set, ..)| set.iter().all(|v| tags.contains(v)))
@@ -99,12 +104,28 @@ impl Table {
     }
 }
 #[derive(Clone, Copy)]
-struct Band {
+pub(super) struct Band {
     lo: f32,
     hi: f32,
-    role: u32,
-    surface: u32,
+    tags: [u32; 7],
     index: usize,
+    shoulder: Option<u32>,
+}
+// InitExtrusionComponents, lines 740691-740708, 740769-740812.
+// An ungrouped component is itself a tag alongside the six optional columns.
+fn component_tags(p: &PropertyFile, i: usize) -> [u32; 7] {
+    let mut tags = [0; 7];
+    if let Some(Value::Key(k)) = column(p, 0xbcc53802).get(i)
+        && k.group == 0
+    {
+        tags[0] = k.instance;
+    }
+    for (slot, h) in tags[1..].iter_mut().zip([
+        0xa49aea4, 0xa49b270, 0xa49b275, 0xa49b278, 0xa49b27c, 0xa49b299,
+    ]) {
+        *slot = key(p, h, i).unwrap_or_default();
+    }
+    tags
 }
 fn bands(game: &Package, id: u32, assets: &RoadAssets) -> Option<Vec<Band>> {
     let path = prop(game, 0x40e1c400, id)?;
@@ -128,13 +149,19 @@ fn bands(game: &Package, id: u32, assets: &RoadAssets) -> Option<Vec<Band>> {
         bands.push(Band {
             lo: r.offset[0] - w,
             hi: r.offset[0] + w,
-            role: key(&p, 0xa49aea4, i)?,
-            surface: key(&p, 0xa49b275, i)?,
+            tags: component_tags(&p, i),
+            shoulder: None,
             index,
         });
     }
+    checked_bands(bands)
+}
+fn checked_bands(mut bands: Vec<Band>) -> Option<Vec<Band>> {
     bands.sort_by(|a, b| a.lo.total_cmp(&b.lo));
-    if !(3..=8).contains(&bands.len())
+    if bands
+        .iter()
+        .any(|b| !b.lo.is_finite() || !b.hi.is_finite() || b.lo >= b.hi)
+        || !(3..=8).contains(&bands.len())
         || bands.windows(2).any(|v| (v[0].hi - v[1].lo).abs() > 0.001)
         || bands
             .iter()
@@ -144,6 +171,146 @@ fn bands(game: &Package, id: u32, assets: &RoadAssets) -> Option<Vec<Band>> {
         return None;
     }
     Some(bands)
+}
+
+// A composite lane owns the intersection tags of its parent component.
+// Keep the exact authored sub-ribbons for the approach, but intersect
+// their continuous extent as one lane. Require a matched, flat swept
+// shoulder on both sides. A partial match must not cut any approach.
+pub(super) type Sections = BTreeMap<u32, Vec<Band>>;
+pub(super) fn supplementary(packs: &[Package], assets: &RoadAssets) -> Sections {
+    assets
+        .ribbons
+        .iter()
+        .filter_map(|(&id, rs)| {
+            if rs.is_empty() {
+                return None;
+            }
+            let path = packs.iter().find_map(|p| prop(p, 0x40e1c400, id))?;
+            let Value::Key(k) = column(&path, 0x09532375).first()? else {
+                return None;
+            };
+            let source = packs.iter().find(|p| {
+                p.entry(ResourceId {
+                    type_id: 0xb1b104,
+                    group: k.group,
+                    instance: k.instance,
+                })
+                .is_some()
+            })?;
+            let p = prop(source, k.group, k.instance)?;
+            let mut bands = vec![];
+            let mut used = std::collections::BTreeSet::new();
+            for (i, v) in column(&p, 0xbcc53802).iter().enumerate() {
+                let Value::Key(c) = v else {
+                    return None;
+                };
+                let tags = component_tags(&p, i);
+                if tags[3] == 0 {
+                    continue;
+                }
+                if vector(&p, 0x0955882c, i)? != [0.; 3]
+                    || vector(&p, 0x96906170, i)? != [0.; 3]
+                    || vector(&p, 0x79f50f26, i)? != [1.; 3]
+                {
+                    return None;
+                }
+                let (lo, hi, shoulder) = if c.group == 0 && key(&p, 0x09558827, i)? == c.instance {
+                    let sweep = assets
+                        .sweeps
+                        .get(&id)?
+                        .iter()
+                        .find(|s| s.model == c.instance)?;
+                    if sweep.instance
+                        || !sweep.distort
+                        || !sweep.repeat_uv
+                        || sweep.scale != [1.; 3]
+                        || sweep.rotation != [0.; 3]
+                        || sweep.offset != [0.; 3]
+                        || sweep.interval != 0.
+                        || sweep.length != 0.
+                        || sweep.start != 0.
+                        || sweep.end != 0.
+                    {
+                        return None;
+                    }
+                    let m = assets.models.get(&c.instance)?;
+                    let mut lo = f32::INFINITY;
+                    let mut hi = f32::NEG_INFINITY;
+                    for v in m.positions.chunks_exact(3) {
+                        if v[2].abs() > 0.001 {
+                            return None;
+                        }
+                        lo = lo.min(v[0]);
+                        hi = hi.max(v[0]);
+                    }
+                    (lo, hi, Some(c.instance))
+                } else {
+                    let sub = prop(source, c.group, c.instance)?;
+                    let mut ranges = vec![];
+                    for (j, k) in column(&sub, 0xbcc53802).iter().enumerate() {
+                        let Value::Key(k) = k else {
+                            return None;
+                        };
+                        let off = vector(&sub, 0x0955882c, j)?;
+                        let (slot, r) = rs
+                            .iter()
+                            .enumerate()
+                            .find(|(_, r)| r.component == k.instance && r.offset == off)?;
+                        if !used.insert(slot) || r.rotation != [0.; 3] || off[1..] != [0.; 2] {
+                            return None;
+                        }
+                        let half = (r.world_size[0] * r.scale[0]).abs() * 0.5;
+                        ranges.push((off[0] - half, off[0] + half));
+                    }
+                    ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    if ranges.windows(2).any(|w| (w[0].1 - w[1].0).abs() > 0.001) {
+                        return None;
+                    }
+                    (ranges.first()?.0, ranges.last()?.1, None)
+                };
+                bands.push(Band {
+                    lo,
+                    hi,
+                    tags,
+                    index: i,
+                    shoulder,
+                });
+            }
+            let bands = checked_bands(bands)?;
+            if used.is_empty()
+                || rs
+                    .iter()
+                    .enumerate()
+                    .any(|(i, r)| !used.contains(&i) && r.rotation[1].abs() != 90.)
+                || bands
+                    .iter()
+                    .enumerate()
+                    .any(|(i, b)| b.shoulder.is_some() != (i == 0 || i + 1 == bands.len()))
+            {
+                return None;
+            }
+            Some((id, bands))
+        })
+        .collect()
+}
+pub(super) fn section_key(key: [u8; 32], sections: &Sections) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    if sections.is_empty() {
+        return key;
+    }
+    let mut hash = Sha256::new();
+    hash.update(key);
+    for (id, bands) in sections {
+        hash.update(id.to_le_bytes());
+        hash.update((bands.len() as u64).to_le_bytes());
+        for b in bands {
+            hash.update(bytemuck::bytes_of(&[b.lo, b.hi]));
+            hash.update(bytemuck::bytes_of(&b.tags));
+            hash.update(b.shoulder.unwrap_or_default().to_le_bytes());
+        }
+    }
+    hash.finalize().into()
 }
 
 #[derive(Clone, Copy)]
@@ -158,6 +325,7 @@ pub(super) type Cuts = BTreeMap<[u32; 3], Vec<(usize, Cut)>>;
 pub(super) struct Layout {
     pub ends: Cuts,
     pub models: BTreeMap<u32, MapModel>,
+    pub shoulders: std::collections::BTreeSet<(u32, u32)>,
 }
 impl Layout {
     pub fn cut(&self, p: Point, i: usize) -> Option<Cut> {
@@ -279,7 +447,12 @@ fn junction(
     for &b in bands {
         if arms.len() == 3 && b.index == bands[0].index {
             // tIntersectionSide reuses the unbroken shoulder opposite the branch.
-            let r = &ribbons[b.index];
+            // T intersections with a mesh shoulder require the native
+            // continuous model, never stretch a neighbouring ribbon here.
+            if b.shoulder.is_some() {
+                return None;
+            }
+            let r = ribbons.get(b.index)?;
             let batch = batches.entry(Atlas::Ribbon(r.texture)).or_default();
             for (x, d) in [(-frame.half, 0.), (frame.half, 2. * frame.half)] {
                 for (y, u) in [(b.lo, r.uv_start[0]), (b.hi, r.uv_end[0])] {
@@ -323,6 +496,7 @@ fn junction(
 
 pub(super) fn build(
     game: &Package,
+    extra: &Sections,
     curves: &[StateCurve],
     assets: &RoadAssets,
     out: &mut RoadLayer,
@@ -384,7 +558,7 @@ pub(super) fn build(
         for id in [row_id, col_id] {
             sections
                 .entry(id)
-                .or_insert_with(|| bands(game, id, assets));
+                .or_insert_with(|| bands(game, id, assets).or_else(|| extra.get(&id).cloned()));
         }
         let (Some(rows), Some(columns)) = (&sections[&row_id], &sections[&col_id]) else {
             continue;
@@ -459,9 +633,72 @@ pub(super) fn build(
                 .indices
                 .extend(batch.indices.into_iter().map(|i| base + i));
         }
+        for (id, bands) in [(row_id, rows), (col_id, columns)] {
+            for b in bands {
+                if let Some(m) = b.shoulder {
+                    layout.shoulders.insert((id, m));
+                }
+            }
+        }
         layout.ends.insert(key, cuts);
         out.unmatched_nodes -= 1;
         out.junctions += 1;
     }
     Ok(layout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn lane(tag: u32) -> Band {
+        Band {
+            lo: -1.,
+            hi: 1.,
+            tags: [0, 0, tag, 0, 0, 0, 0],
+            index: 0,
+            shoulder: None,
+        }
+    }
+    #[test]
+    fn ordered_pair_fallback_and_first_complete_match() {
+        let mut table = Table {
+            pairs: BTreeMap::from([((1, 2), 31), ((0, 2), 32), ((1, 0), 33)]),
+            parts: vec![
+                (vec![33], 3, 0., 0.),
+                (vec![32], 2, 0., 0.),
+                (vec![31, 0x7d9a9b50], 1, 0., 0.),
+            ],
+        };
+        let pick = |t: &Table, arms| t.select(lane(1), lane(2), arms).map(|r| r.0);
+        assert_eq!(pick(&table, 4), Some(1));
+        assert_eq!(pick(&table, 3), None);
+        table.pairs.remove(&(1, 2));
+        assert_eq!(pick(&table, 3), Some(2));
+        table.pairs.remove(&(0, 2));
+        assert_eq!(pick(&table, 3), Some(3));
+        assert!(table.select(lane(0), lane(2), 4).is_none());
+    }
+    #[test]
+    fn sections_require_continuous_symmetric_bands_and_invalidate_cache() {
+        let mut v = vec![
+            Band {
+                lo: -3.,
+                hi: -1.,
+                ..lane(1)
+            },
+            lane(2),
+            Band {
+                lo: 1.,
+                hi: 3.,
+                ..lane(3)
+            },
+        ];
+        assert!(checked_bands(v.clone()).is_some());
+        let mut sections = Sections::from([(1, v.clone())]);
+        let a = section_key([0; 32], &sections);
+        sections.get_mut(&1).unwrap()[1].tags[2] += 1;
+        assert_ne!(a, section_key([0; 32], &sections));
+        v[2].lo = 1.25;
+        assert!(checked_bands(v).is_none());
+    }
 }
