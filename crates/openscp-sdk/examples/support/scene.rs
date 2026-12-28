@@ -189,15 +189,14 @@ fn stock_region(map: &Package, environment: u32) -> Option<(u32, [i32; 2])> {
 
 // Audit the selected graphics document, including inherited columns. Keep
 // the original unresolved rows: absence of a mesh is not a successful draw.
-fn inherited_keys(
+fn inherited_columns(
     packs: &[Package],
     mut id: openscp_sdk::ResourceId,
     columns: &[u32],
-) -> Option<Vec<openscp_sdk::ResourceId>> {
+) -> Option<std::collections::BTreeMap<u32, openscp_sdk::properties::Kind>> {
     use openscp_sdk::properties::{PARENT_HASH, PropertyFile, Value};
     let mut seen = std::collections::HashSet::new();
-    let mut pending = columns.to_vec();
-    let mut keys = Vec::new();
+    let mut keys = std::collections::BTreeMap::new();
     while seen.len() < 64 && seen.insert(id) {
         let (p, e) = packs.iter().find_map(|p| Some((p, p.entry(id)?)))?;
         if e.decompressed_size > 4 << 20 {
@@ -205,22 +204,8 @@ fn inherited_keys(
         }
         let f = PropertyFile::parse(&p.read(e).ok()?).ok()?;
         for &hash in columns {
-            if !pending.contains(&hash) {
-                continue;
-            }
-            let Some(v) = f.get(hash) else {
-                continue;
-            };
-            let Value::Key(k) = v.scalar()? else {
-                return None;
-            };
-            pending.retain(|&h| h != hash);
-            if k.instance != 0 {
-                keys.push(openscp_sdk::ResourceId {
-                    group: k.group,
-                    instance: k.instance,
-                    type_id: k.type_id,
-                });
+            if let Some(v) = f.get(hash) {
+                keys.entry(hash).or_insert_with(|| v.kind.clone());
             }
         }
         let Some(parent) = f.get(PARENT_HASH) else {
@@ -247,6 +232,66 @@ fn inherited_keys(
     None
 }
 
+fn inherited_keys(
+    packs: &[Package],
+    id: openscp_sdk::ResourceId,
+    columns: &[u32],
+) -> Option<Vec<openscp_sdk::ResourceId>> {
+    use openscp_sdk::properties::{Kind, Value};
+    let fields = inherited_columns(packs, id, columns)?;
+    let mut keys = Vec::new();
+    for h in columns {
+        let Some(v) = fields.get(h) else {
+            continue;
+        };
+        let Kind::Scalar(Value::Key(k)) = v else {
+            return None;
+        };
+        if k.instance != 0 {
+            keys.push(openscp_sdk::ResourceId {
+                group: k.group,
+                instance: k.instance,
+                type_id: k.type_id,
+            });
+        }
+    }
+    Some(keys)
+}
+
+// Independent snapshot diagnostics only. A controller, lane or signal key
+// never counts as an extra model, and a missing parent stays unknown.
+fn routes(packs: &[Package], id: openscp_sdk::ResourceId, columns: &[(u32, &str)]) -> String {
+    use openscp_sdk::properties::{Kind, Value};
+    let hashes = columns.iter().map(|x| x.0).collect::<Vec<_>>();
+    let Some(fields) = inherited_columns(packs, id, &hashes) else {
+        return "unknown".into();
+    };
+    let mut tags = vec![];
+    for &(h, name) in columns {
+        let Some(v) = fields.get(&h) else {
+            continue;
+        };
+        let values = match v {
+            Kind::Scalar(x) => std::slice::from_ref(x),
+            Kind::Array(a) => a.as_slice(),
+            _ => continue,
+        };
+        for value in values {
+            match value {
+                Value::Key(k) if k.instance != 0 => {
+                    tags.push(format!("{name}={:08X}:{:08X}", k.group, k.instance))
+                }
+                Value::Bool(b) => tags.push(format!("{name}={b}")),
+                _ => {}
+            }
+        }
+    }
+    if tags.is_empty() {
+        "none".into()
+    } else {
+        tags.join(",")
+    }
+}
 fn audit_graphics(
     packs: &[Package],
     view: &restoration::Overview,
@@ -269,7 +314,21 @@ fn audit_graphics(
         if links.as_ref().is_some_and(Vec::is_empty) {
             absent += count;
         }
-        eprintln!("graphics_source={group:08X}:{instance:08X} units={count} lod_keys={links:X?}");
+        let routes = routes(
+            packs,
+            id,
+            &[
+                (0xfb2db9a, "group"),
+                (0xd7970ed, "attached_ui"),
+                (0xcc8fe7a, "unit_path"),
+                (0x2a907b5, "effect"),
+                (0xce4b739, "connect"),
+                (0xca5cf4a, "states"),
+            ],
+        );
+        eprintln!(
+            "graphics_source={group:08X}:{instance:08X} units={count} lod_keys={links:X?} routes={routes}"
+        );
     }
     eprintln!(
         "units_without_lod_key={absent} unresolved_total={}",
@@ -287,14 +346,30 @@ fn audit_graphics(
                 instance,
             })
             .filter(|id| packs.iter().any(|p| p.entry(*id).is_some()));
-        let links = ids
-            .next()
-            .filter(|_| ids.next().is_none())
-            .and_then(|id| inherited_keys(packs, id, &[0x09532375, 0x09532377]));
+        let path = ids.next().filter(|_| ids.next().is_none());
+        let links = path.and_then(|id| inherited_keys(packs, id, &[0x09532375, 0x09532377]));
+        let routes = path
+            .map(|id| {
+                routes(
+                    packs,
+                    id,
+                    &[
+                        (0x75152c4a, "invalid"),
+                        (0xe250843, "flatten"),
+                        (0xea241ea, "lanes"),
+                        (0xdb60f09, "lights"),
+                        (0xdb60f0d, "stop"),
+                        (0xdb62aad, "sink"),
+                    ],
+                )
+            })
+            .unwrap_or_else(|| "unknown".into());
         if links.as_ref().is_some_and(Vec::is_empty) {
             absent += count;
         }
-        eprintln!("path_entry={instance:08X} curves={count} extrusion_keys={links:X?}");
+        eprintln!(
+            "path_entry={instance:08X} curves={count} extrusion_keys={links:X?} routes={routes}"
+        );
     }
     eprintln!(
         "curves_without_extrusion_key={absent} missing_geometry_total={}",

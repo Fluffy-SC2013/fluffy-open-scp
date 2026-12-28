@@ -133,9 +133,17 @@ fn bands(game: &Package, id: u32, assets: &RoadAssets) -> Option<Vec<Band>> {
         return None;
     };
     let p = prop(game, k.group, k.instance)?;
+    flat_bands(&p, assets.ribbons.get(&id)?)
+}
+// The inset rail ribbons of a through avenue sit above the tagged
+// pavement. Keep these continuous instead of cutting the rails with it.
+pub(super) fn raised_overlay(r: &RoadRibbon) -> bool {
+    r.offset[2] > 0. && r.rotation[1].abs() > 0. && r.rotation[1].abs() < 90.
+}
+fn flat_bands(p: &PropertyFile, ribbons: &[RoadRibbon]) -> Option<Vec<Band>> {
     let mut bands = vec![];
-    for (index, r) in assets.ribbons.get(&id)?.iter().enumerate() {
-        if r.rotation[1].abs() == 90. {
+    for (index, r) in ribbons.iter().enumerate() {
+        if r.rotation[1].abs() == 90. || raised_overlay(r) {
             continue;
         }
         if r.rotation != [0.; 3] || r.offset[2] != 0. {
@@ -154,7 +162,13 @@ fn bands(game: &Package, id: u32, assets: &RoadAssets) -> Option<Vec<Band>> {
             index,
         });
     }
-    checked_bands(bands)
+    let bands = checked_bands(bands)?;
+    if ribbons.iter().filter(|r| raised_overlay(r)).any(|r| {
+        r.offset[0].abs() + 0.5 * (r.world_size[0] * r.scale[0]).abs() > bands.last().unwrap().hi
+    }) {
+        return None;
+    }
+    Some(bands)
 }
 fn checked_bands(mut bands: Vec<Band>) -> Option<Vec<Band>> {
     bands.sort_by(|a, b| a.lo.total_cmp(&b.lo));
@@ -199,6 +213,9 @@ pub(super) fn supplementary(packs: &[Package], assets: &RoadAssets) -> Sections 
                 .is_some()
             })?;
             let p = prop(source, k.group, k.instance)?;
+            if let Some(flat) = flat_bands(&p, rs) {
+                return Some((id, flat));
+            }
             let mut bands = vec![];
             let mut used = std::collections::BTreeSet::new();
             for (i, v) in column(&p, 0xbcc53802).iter().enumerate() {
@@ -390,11 +407,49 @@ fn axes(arms: &[Arm]) -> Option<(XY, XY)> {
     Some((mul(x, 1. / sin.abs()), mul(y, 1. / sin.abs())))
 }
 
+// SCMeshExtrusion.cpp, 746849-746970: pair adjacent extrusions by
+// quadrant. A transition may have different extents on opposite arms.
+// Keep each end exactly on its own band boundaries, including the cuts.
+struct Transition<'a> {
+    south: &'a [Band],
+    north: &'a [Band],
+    height: f32,
+}
+impl Transition<'_> {
+    fn compatible(&self) -> bool {
+        self.south.len() == self.north.len()
+            && self.south.iter().zip(self.north).all(|(a, b)| {
+                a.lo.signum() == b.lo.signum()
+                    && a.hi.signum() == b.hi.signum()
+                    && a.tags[2..] == b.tags[2..]
+                    && a.tags[2..].iter().any(|t| *t != 0)
+            })
+    }
+    fn edge(&self, s: f32, n: f32, y: f32) -> f32 {
+        if s == n {
+            s
+        } else {
+            (s + n) * 0.5 + (n - s) * 0.5 * (y / self.height)
+        }
+    }
+    fn half(&self) -> f32 {
+        self.edge(
+            self.south.last().unwrap().hi,
+            self.north.last().unwrap().hi,
+            0.,
+        )
+    }
+    fn slope(&self) -> f32 {
+        (self.north.last().unwrap().hi - self.south.last().unwrap().hi) / (2. * self.height)
+    }
+}
+
 fn patch(
     batch: &mut Batch,
     m: &MapModel,
     frame: &Frame,
-    a: Band,
+    span: &Transition,
+    slot: usize,
     b: Band,
     angle: f32,
     z: f32,
@@ -424,7 +479,9 @@ fn patch(
     for (i, p) in points.iter().enumerate() {
         let axis =
             |k: usize, band: Band| band.lo + (band.hi - band.lo) * (p[k] - lo[k]) / (hi[k] - lo[k]);
-        let [x, y, h] = frame.at(axis(0, a), axis(1, b), z + m.positions[i * 3 + 2]);
+        let y = axis(1, b);
+        let x = span.edge(axis(0, span.south[slot]), axis(0, span.north[slot]), y);
+        let [x, y, h] = frame.at(x, y, z + m.positions[i * 3 + 2]);
         batch
             .vertices
             .push([x, y, h, m.uvs[2 * i], m.uvs[2 * i + 1]]);
@@ -433,12 +490,52 @@ fn patch(
     Some(())
 }
 
+// tIntersectionSide preserves the uninterrupted outside component.
+// Same lateral position and repeatUV period as sweeps::append.
+fn continuous_side(batch: &mut Batch, m: &MapModel, frame: &Frame, b: Band) -> Option<()> {
+    let count = m.positions.len() / 3;
+    if count * 3 != m.positions.len()
+        || m.uvs.len() != count * 2
+        || m.indices.is_empty()
+        || m.indices.len() % 3 != 0
+        || m.indices.iter().any(|&v| v as usize >= count)
+    {
+        return None;
+    }
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    for v in m.positions.chunks_exact(3) {
+        if v[0] < b.lo - 0.001
+            || v[0] > b.hi + 0.001
+            || v[2].abs() > 0.001
+            || v.iter().any(|x| !x.is_finite())
+        {
+            return None;
+        }
+        lo = lo.min(v[1]);
+        hi = hi.max(v[1]);
+    }
+    let tile = hi - lo;
+    if tile < 0.001 || !tile.is_finite() {
+        return None;
+    }
+    let base = batch.vertices.len() as u32;
+    for (i, v) in m.positions.chunks_exact(3).enumerate() {
+        let along = (v[1] - lo) / tile * 2. * frame.half;
+        let [x, y, z] = frame.at(frame.half - along, v[0], v[2]);
+        batch.vertices.push([x, y, z, m.uvs[2 * i], along / tile]);
+    }
+    batch.indices.extend(m.indices.iter().map(|i| i + base));
+    Some(())
+}
+
 fn junction(
     game: &Package,
     table: &Table,
-    columns: &[Band],
+    span: &Transition,
     bands: &[Band],
     ribbons: &[RoadRibbon],
+    assets: &RoadAssets,
     frame: &Frame,
     arms: &[Arm],
     models: &mut BTreeMap<u32, MapModel>,
@@ -447,10 +544,14 @@ fn junction(
     for &b in bands {
         if arms.len() == 3 && b.index == bands[0].index {
             // tIntersectionSide reuses the unbroken shoulder opposite the branch.
-            // T intersections with a mesh shoulder require the native
-            // continuous model, never stretch a neighbouring ribbon here.
-            if b.shoulder.is_some() {
-                return None;
+            if let Some(id) = b.shoulder {
+                continuous_side(
+                    batches.entry(Atlas::Model(id)).or_default(),
+                    assets.models.get(&id)?,
+                    frame,
+                    b,
+                )?;
+                continue;
             }
             let r = ribbons.get(b.index)?;
             let batch = batches.entry(Atlas::Ribbon(r.texture)).or_default();
@@ -469,7 +570,8 @@ fn junction(
             batch.indices.extend([0, 2, 1, 1, 2, 3]);
             continue;
         }
-        for &a in columns {
+        let columns = if b.hi <= 0. { span.south } else { span.north };
+        for (slot, &a) in columns.iter().enumerate() {
             let (id, angle, z) = table.select(a, b, arms.len())?;
             if let std::collections::btree_map::Entry::Vacant(e) = models.entry(id) {
                 let property = prop(game, 0, id)?;
@@ -484,7 +586,8 @@ fn junction(
                 batches.entry(Atlas::Part(id)).or_default(),
                 &models[&id],
                 frame,
-                a,
+                span,
+                slot,
                 b,
                 angle,
                 z,
@@ -540,31 +643,64 @@ pub(super) fn build(
         if arms.len() > 4 {
             continue;
         }
-        let Some((x, y)) = axes(&arms) else { continue };
-        let horizontal = |a: &Arm| dot(a.dir, x).abs() > dot(a.dir, y).abs();
+        let Some((mut x, mut y)) = axes(&arms) else {
+            continue;
+        };
         let entry = |a: &Arm| curves[a.index].entry_id;
-        let Some(row_id) = arms.iter().find(|a| horizontal(a)).map(entry) else {
+        let pair = |x: XY, y: XY| {
+            let mut ids = arms
+                .iter()
+                .filter(|a| dot(a.dir, x).abs() > dot(a.dir, y).abs())
+                .map(entry);
+            ids.next().zip(ids.next())
+        };
+        if pair(x, y).is_some_and(|(a, b)| a != b) {
+            if arms.len() != 4 {
+                continue;
+            }
+            (x, y) = (y, mul(x, -1.));
+        }
+        let Some((row_id, opposite)) = pair(x, y) else {
             continue;
         };
-        let Some(col_id) = arms.iter().find(|a| !horizontal(a)).map(entry) else {
+        if row_id != opposite {
             continue;
+        }
+        let horizontal = |a: &Arm| dot(a.dir, x).abs() > dot(a.dir, y).abs();
+        let vertical = |sign: f32| {
+            arms.iter()
+                .find(|a| !horizontal(a) && dot(a.dir, y) * sign > 0.)
+                .map(entry)
         };
-        if arms
-            .iter()
-            .any(|a| entry(a) != if horizontal(a) { row_id } else { col_id })
+        let Some(north) = vertical(1.) else { continue };
+        let south = vertical(-1.).unwrap_or(north);
+        if (arms.len() != 4 || north != south)
+            && [north, south]
+                .iter()
+                .any(|id| assets.ribbons[id].iter().any(raised_overlay))
         {
             continue;
         }
-        for id in [row_id, col_id] {
+        for id in [row_id, north, south] {
             sections
                 .entry(id)
                 .or_insert_with(|| bands(game, id, assets).or_else(|| extra.get(&id).cloned()));
         }
-        let (Some(rows), Some(columns)) = (&sections[&row_id], &sections[&col_id]) else {
+        let (Some(rows), Some(top), Some(bottom)) =
+            (&sections[&row_id], &sections[&north], &sections[&south])
+        else {
             continue;
         };
-        let width = columns.last().unwrap().hi;
         let height = rows.last().unwrap().hi;
+        let span = Transition {
+            south: bottom,
+            north: top,
+            height,
+        };
+        if north != south && (!span.compatible() || rows.iter().any(|b| b.lo < 0. && b.hi > 0.)) {
+            continue;
+        }
+        let width = span.half();
         let frame = Frame {
             center: key.map(f32::from_bits),
             x,
@@ -575,9 +711,15 @@ pub(super) fn build(
             .iter()
             .map(|a| {
                 let (axis, side, half, radius) = if horizontal(a) {
-                    (x, y, width, height)
+                    let slope = span.slope() * dot(a.dir, x).signum();
+                    (x, [y[0] + slope * x[0], y[1] + slope * x[1]], width, height)
                 } else {
-                    (y, x, height, width)
+                    (
+                        y,
+                        x,
+                        height,
+                        if dot(a.dir, y) > 0. { top } else { bottom }.last()?.hi,
+                    )
                 };
                 let sign = dot(a.dir, axis).signum();
                 let center = frame.at(
@@ -613,9 +755,10 @@ pub(super) fn build(
         let Some(batches) = junction(
             game,
             &table,
-            columns,
+            &span,
             rows,
             &assets.ribbons[&row_id],
+            assets,
             &frame,
             &arms,
             &mut layout.models,
@@ -633,7 +776,7 @@ pub(super) fn build(
                 .indices
                 .extend(batch.indices.into_iter().map(|i| base + i));
         }
-        for (id, bands) in [(row_id, rows), (col_id, columns)] {
+        for (id, bands) in [(row_id, rows), (north, top), (south, bottom)] {
             for b in bands {
                 if let Some(m) = b.shoulder {
                     layout.shoulders.insert((id, m));
@@ -658,6 +801,62 @@ mod tests {
             index: 0,
             shoulder: None,
         }
+    }
+    #[test]
+    fn transition_meets_both_approaches_without_a_center_seam() {
+        let south = [Band {
+            lo: -12.,
+            hi: 12.,
+            ..lane(1)
+        }];
+        let mut north = [Band {
+            lo: -12.05,
+            hi: 12.05,
+            ..lane(1)
+        }];
+        let t = Transition {
+            south: &south,
+            north: &north,
+            height: 12.,
+        };
+        assert!(t.compatible());
+        for y in [-12., 0., 12.] {
+            assert!((t.edge(12., 12.05, y) - (t.half() + t.slope() * y)).abs() < 1e-5);
+        }
+        assert!((t.edge(8., 7.05, -12.) - 8.).abs() < 1e-5);
+        assert!((t.edge(8., 7.05, 12.) - 7.05).abs() < 1e-5);
+        north[0].tags[2] = 2;
+        assert!(
+            !Transition {
+                south: &south,
+                north: &north,
+                height: 12.
+            }
+            .compatible()
+        );
+    }
+    #[test]
+    fn continuous_model_keeps_uv_period_and_rejects_raised_geometry() {
+        let mut model = MapModel {
+            id: 7,
+            positions: vec![-1., 0., 0., 1., 0., 0., -1., 16., 0.],
+            uvs: vec![0., 0., 1., 0., 0., 1.],
+            indices: vec![0, 1, 2],
+            normals: vec![],
+            diffuse_png_base64: String::new(),
+        };
+        let frame = Frame {
+            center: [0.; 3],
+            x: [1., 0.],
+            y: [0., 1.],
+            half: 12.,
+        };
+        let mut batch = Batch::default();
+        continuous_side(&mut batch, &model, &frame, lane(1)).unwrap();
+        assert_eq!(batch.vertices[2], [-12., -1., 0.12, 0., 1.5]);
+        model.positions[2] = 0.5;
+        assert!(continuous_side(&mut batch, &model, &frame, lane(1)).is_none());
+        assert_eq!(batch.indices, vec![0, 1, 2]);
     }
     #[test]
     fn ordered_pair_fallback_and_first_complete_match() {

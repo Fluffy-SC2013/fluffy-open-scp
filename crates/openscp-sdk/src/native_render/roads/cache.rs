@@ -10,7 +10,7 @@ use std::{
 };
 
 mod codec;
-const FORMAT: &[u8; 8] = b"OSCPRD03";
+const FORMAT: &[u8; 8] = b"OSCPRD06";
 const MAX_BYTES: usize = 256 << 20;
 const MAX_RECORDS: usize = 65536;
 

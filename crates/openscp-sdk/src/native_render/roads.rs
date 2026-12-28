@@ -370,10 +370,16 @@ impl RoadLayer {
                 budget = budget
                     .checked_sub(steps.checked_mul(2).ok_or("road budget")?)
                     .ok_or("road budget")?;
-                out.batches
-                    .entry(ribbon_atlas(r))
-                    .or_default()
-                    .append(&arc, r, steps, cuts);
+                out.batches.entry(ribbon_atlas(r)).or_default().append(
+                    &arc,
+                    r,
+                    steps,
+                    if junctions::raised_overlay(r) {
+                        [None; 2]
+                    } else {
+                        cuts
+                    },
+                );
             }
             out.covered += 1;
         }
