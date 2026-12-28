@@ -116,6 +116,7 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
         // The load can finish long after terrain creation, including on D3D9.
         files::releaseIdle(false);
         files::releaseHistory();
+        heapGc::run();
         // Road generation only consumes these copies while loading.
         // Retire the source revision under the bridge's writer lock:
         // stale stores fail, disk records remain available on next open.

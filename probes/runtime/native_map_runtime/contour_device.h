@@ -118,7 +118,7 @@ void bind(void* object, unsigned index, Fn replacement, SlotTable<Fn>& table, bo
 // game, cache the compiled 8K twin per (device, shader) so TileCache
 // terrain updates during road dragging never re-run CreatePixelShader, and
 // release the twin immediately when the game's pixel shader reaches refcount 0.
-enum class VariantMode { Terrain, Reference, ClearBloom, FocusReference, ClearDepth };
+enum class VariantMode { Terrain, Reference, ClearBloom, FocusReference, ClearDepth, SimpleQuad };
 struct Variant {
     IDirect3DPixelShader9* key;
     IDirect3DDevice9* device;
@@ -416,6 +416,27 @@ static unsigned tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=co
 #endif
 #if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
 #include "sdk_atlas_gradient.h"
+// Exact retail simpleQuad (0x708020c8) PS body identical across all 4 quality
+// tiers (T0..T3): dcl_texcoord_pp v0.xy; dcl_2d s0; texld_pp oC0, v0, s0; end.
+static bool isSimpleQuadCode(const DWORD* code){
+    if(!code || (uintptr_t(code)&3) || *code!=0xffff0300)return false;
+    const DWORD* body=code+1;
+    while((*body&65535)==65534){
+        body+=1+((*body>>16)&32767);
+        if(body-code>65536)return false;
+    }
+    static constexpr DWORD kSimpleQuad[11]={
+        0x0200001fu,0x80000005u,0x90230000u,
+        0x0200001fu,0x90000000u,0xa00f0800u,
+        0x03000042u,0x802f0800u,0x90e40000u,0xa0e40800u,
+        0x0000ffffu
+    };
+    return !memcmp(body,kSimpleQuad,sizeof(kSimpleQuad));
+}
+static bool trySimpleQuad(const DWORD* code){
+    __try{return isSimpleQuadCode(code);}
+    __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
 #endif
 static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                                    IDirect3DPixelShader9** result) {
@@ -505,6 +526,12 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
     }
 #endif
     remember(*result, changed ? candidate : nullptr,device,warm);
+#if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
+    if(!changed && trySimpleQuad(code)){
+        DWORD marker[SHADER_WORDS]={0xffff0300};
+        remember(*result,marker,device,nullptr,VariantMode::SimpleQuad);
+    }
+#endif
     return hr;
 }
 
@@ -588,6 +615,7 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
         if (v.key != shader) continue;
         known=true;
         if(v.mode==VariantMode::Terrain && !authored)continue;
+        if(v.mode==VariantMode::SimpleQuad)continue;
         if(v.mode==VariantMode::Reference && (!compare || focus))continue;
         if(v.mode==VariantMode::ClearBloom && (focus || compare))continue;
         if(v.mode==VariantMode::FocusReference && (!focus || !compare))continue;

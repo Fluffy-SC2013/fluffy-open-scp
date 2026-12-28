@@ -233,10 +233,43 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], done: HANDLE, version: u32)
         },
         Release,
     );
+    let mut hot_spins: u32 = 0;
+    let owner_slot_state = if version >= 46 && batches.len() > 14 * batch::SLOT {
+        Some(&batches[14 * batch::SLOT])
+    } else {
+        None
+    };
+    let motion_state = if version >= 48 && !vehicles.is_empty() {
+        Some(&vehicles[0])
+    } else {
+        None
+    };
     loop {
-        // SAFETY: inherited handles owned by this executable until exit.
-        let timeout = if audit.is_some() { 1000 } else { u32::MAX };
-        let signal = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout) };
+        let mut signal = 1u32;
+        if hot_spins > 0 {
+            // Brief user-space poll across back-to-back simulation turns
+            // (~150 us) avoids kernel WaitForMultipleObjects wake latency.
+            let mut ready = false;
+            for _ in 0..hot_spins {
+                if header[1].load(Acquire) != 0
+                    || owner_slot_state.is_some_and(|s| s.load(Acquire) == 1)
+                    || motion_state.is_some_and(|s| s.load(Acquire) == 1)
+                {
+                    ready = true;
+                    break;
+                }
+                std::hint::spin_loop();
+            }
+            hot_spins = 0;
+            if !ready {
+                let timeout = if audit.is_some() { 1000 } else { u32::MAX };
+                signal = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout) };
+            }
+        } else {
+            // SAFETY: inherited handles owned by this executable until exit.
+            let timeout = if audit.is_some() { 1000 } else { u32::MAX };
+            signal = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout) };
+        }
         match signal {
             0 => {
                 if let Some(a) = audit {
@@ -263,11 +296,13 @@ fn serve(memory: &[AtomicU32], handles: [HANDLE; 2], done: HANDLE, version: u32)
             // SAFETY: same inherited completion event as route turns. Each
             // operation must acquire its own slot state before using output.
             unsafe { windows_sys::Win32::System::Threading::SetEvent(done) };
+            hot_spins = 2048;
         }
         if version >= 46 && owner.dispatch(arena, batches, audit.as_mut()) {
             // SAFETY: the paired owner inherited this event exclusively for
             // whole turns. Release of the slot is the result, not the wake.
             unsafe { windows_sys::Win32::System::Threading::SetEvent(done) };
+            hot_spins = 2048;
         }
         if version >= 45 {
             planner.update(load);

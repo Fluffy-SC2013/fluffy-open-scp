@@ -7,10 +7,20 @@ use openscp_sdk::{
     },
     save::DecodedWindow,
 };
-use std::{cell::RefCell, slice};
+use std::{
+    cell::RefCell,
+    slice,
+    sync::atomic::{AtomicU32, Ordering},
+};
+
+static CURVE_EPOCH: AtomicU32 = AtomicU32::new(1);
+
+pub(super) fn bump_curve_epoch() {
+    CURVE_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
 
 thread_local! {
-    static CURVES:RefCell<CurveCache>=RefCell::new(CurveCache::bounded());
+    static CURVES:RefCell<(u32, CurveCache)>=RefCell::new((0, CurveCache::bounded()));
     static SLICES:RefCell<openscp_sdk::launch::CompletionSlices>=RefCell::new(Default::default());
 }
 
@@ -42,10 +52,16 @@ unsafe extern "C" fn sdk_curve8(
         fp_mode: k[14],
     };
     let out = unsafe { &mut *values };
+    let epoch = CURVE_EPOCH.load(Ordering::Relaxed);
     CURVES
         .try_with(|cache| {
+            let mut guard = cache.borrow_mut();
+            if guard.0 != epoch {
+                guard.1 = CurveCache::bounded();
+                guard.0 = epoch;
+            }
             if store {
-                cache.borrow_mut().insert(
+                guard.1.insert(
                     input,
                     CurveSamples {
                         distance: out[..8].try_into().unwrap(),
@@ -53,7 +69,7 @@ unsafe extern "C" fn sdk_curve8(
                     },
                 );
                 true
-            } else if let Some(hit) = cache.borrow().get(&input) {
+            } else if let Some(hit) = guard.1.get(&input) {
                 out[..8].copy_from_slice(&hit.distance);
                 out[8..].copy_from_slice(&hit.curvature);
                 true

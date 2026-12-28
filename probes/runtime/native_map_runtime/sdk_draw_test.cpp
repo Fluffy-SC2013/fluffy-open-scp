@@ -575,6 +575,9 @@ static HRESULT send(DWORD x){
     ++calls;submitted=x;
     return D3D_OK;
 }
+#ifdef OPENSCP_SKYLINE_MEMORY
+extern "C" bool sdkConsumePendingEvict(){return false;}
+#endif
 #ifdef OPENSCP_SKYLINE_VULKAN
 #ifdef OPENSCP_SKYLINE_UNIFIED
 static LONG testRenderEpoch=1;
@@ -874,6 +877,16 @@ int main(){
     assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)));
     assert(SUCCEEDED(dev->EndStateBlock(&block)));
     assert(!g::recording && g::eligible(dev));
+    // Failed nested BeginStateBlock and stray EndStateBlock must not leak g::recording.
+    assert(SUCCEEDED(dev->BeginStateBlock()));
+    assert(FAILED(dev->BeginStateBlock()));
+    assert(g::recording==1);
+    IDirect3DStateBlock9* nested=nullptr;
+    assert(SUCCEEDED(dev->EndStateBlock(&nested)) && nested);
+    nested->Release();
+    assert(!g::recording && g::eligible(dev));
+    assert(FAILED(dev->EndStateBlock(&nested)));
+    assert(!g::recording && g::eligible(dev));
     assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
     assert(SUCCEEDED(block->Apply()));
     assert(SUCCEEDED(dev->GetRenderState(D3DRS_ZWRITEENABLE,&value)) && value==TRUE);
@@ -901,6 +914,33 @@ int main(){
     assert(SUCCEEDED(dev->EndScene()));
     puts("PASS SDK28 device reset, fog, lighting and stage constants");
 #ifdef OPENSCP_SKYLINE_VULKAN
+#ifdef OPENSCP_SKYLINE_MEMORY
+    // Hardware verification of D3D9On12 paced PreLoad + EventQuery flush on large MANAGED textures.
+    {
+        sdk_va::Headroom before{},peak{},after{};
+        assert(sdk_va::queryHeadroom(&before));
+        const LONG flushesBefore=g::pacedFlushes;
+        std::vector<Microsoft::WRL::ComPtr<IDirect3DTexture9>> bigTex;
+        for(unsigned k=0;k<8;++k){
+            Microsoft::WRL::ComPtr<IDirect3DTexture9> t;
+            assert(SUCCEEDED(dev->CreateTexture(1024,1024,11,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&t,nullptr)));
+            for(UINT m=0;m<11;++m){
+                D3DLOCKED_RECT lr{};
+                assert(SUCCEEDED(t->LockRect(m,&lr,nullptr,0)));
+                memset(lr.pBits,int(0x20+k),size_t(lr.Pitch)*(1024u>>m));
+                assert(SUCCEEDED(t->UnlockRect(m)));
+            }
+            bigTex.push_back(t);
+        }
+        assert(sdk_va::queryHeadroom(&peak));
+        bigTex.clear();
+        dev->EvictManagedResources();
+        assert(sdk_va::queryHeadroom(&after));
+        assert(g::pacedFlushes-flushesBefore>=8);
+        printf("PASS 9On12 paced large-texture PreLoad: flushes=%ld VA free %u -> %u -> %u MiB\n",
+               g::pacedFlushes-flushesBefore,before.availVirtualMiB,peak.availVirtualMiB,after.availVirtualMiB);
+    }
+#endif
     checkVulkan(dev,pp);
 #endif
     dev->Release();factory->Release();

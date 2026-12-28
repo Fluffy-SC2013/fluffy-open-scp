@@ -57,13 +57,18 @@ static bool (__thiscall *readGame)(Byte*,Byte*,unsigned,int,const unsigned*,unsi
 static const Byte* loaded;
 static thread_local LONG rereading;
 #ifdef OPENSCP_SKYLINE_MEMORY
-// FlushLoadedScripts walks an unsynchronized native vector. Restore the
-// normal capacity only on the thread and load that borrowed the extra slot.
-static thread_local LONG borrowedSlot;
+// FlushLoadedScripts walks an unsynchronized native vector. Track the
+// borrowed generation atomically so menu/city entry on any thread can
+// restore normal capacity when no migration reread is active.
+static volatile LONG borrowedSlot;
 static void finishScripts(){
-    const LONG id=borrowedSlot;
-    borrowedSlot=0;
+    const LONG id=InterlockedExchange(&borrowedSlot,0);
     if(!id || id!=ReadAcquire(&load42::generation) || rereading || !flush || !loaded)return;
+    const unsigned first=word(loaded),end=word(loaded+4);
+    if(first && end>first && end-first==2*sizeof(void*))flush(0);
+}
+static void finishScriptsOnMenu(){
+    if(!InterlockedExchange(&borrowedSlot,0) || rereading || !flush || !loaded)return;
     const unsigned first=word(loaded),end=word(loaded+4);
     if(first && end>first && end-first==2*sizeof(void*))flush(0);
 }
@@ -72,7 +77,7 @@ static void __cdecl reserveScripts(int space){
     if(space==1 && rereading && rereading==ReadAcquire(&load42::generation) &&
        word(loaded) && word(loaded+4)-word(loaded)==sizeof(void*)){
 #ifdef OPENSCP_SKYLINE_MEMORY
-        borrowedSlot=rereading;
+        InterlockedExchange(&borrowedSlot,rereading);
 #endif
         space=0;
     }

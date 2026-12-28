@@ -63,7 +63,29 @@ static void movingSeam(IDirect3DDevice9* dev){
     }
     assert(white[0] && !white[1]);
     assert(dev->SetRenderTarget(0,old.Get())==S_OK && state->Apply()==S_OK);
-    printf("PASS scrolling atlas false coarse pixels %u -> %u, required coarse mip preserved\n",white[0],white[1]);
+    // Multi-site rewrite + r26..r28 liveness guard check.
+    {
+        std::vector<DWORD> dual{0xffff0300,0x0200001f,0x80010005,0x900f0001,
+            0x0200001f,0x80050005,0x900f0005,0x0200001f,0x90000000,0xa00f0800};
+        dual.insert(dual.end(),sample,sample+_countof(sample));
+        dual.insert(dual.end(),sample,sample+_countof(sample));
+        dual.insert(dual.end(),{0x02000001,0x800f0800,0x80e40001,0xffff});
+        DWORD outDual[2048]{};
+        const unsigned lenDual=contour::atlas::gradient(dual.data(),unsigned(dual.size()),outDual);
+        assert(lenDual>dual.size());
+        unsigned texlddCount=0;
+        for(unsigned k=1;k<lenDual;k+=(outDual[k]==0xffffu)?1u:(1u+((outDual[k]>>24)&15u)))
+            if(outDual[k]==0x0500005du)++texlddCount;
+        assert(texlddCount==2);
+        // Any shader already using r27 must be declined to prevent scratch clobber.
+        std::vector<DWORD> busyReg{0xffff0300,0x0200001f,0x80010005,0x900f0001,
+            0x0200001f,0x80050005,0x900f0005,0x0200001f,0x90000000,0xa00f0800,
+            0x02000001,0x800f001b,0x90e40001};
+        busyReg.insert(busyReg.end(),sample,sample+_countof(sample));
+        busyReg.insert(busyReg.end(),{0x02000001,0x800f0800,0x80e40001,0xffff});
+        assert(!contour::atlas::gradient(busyReg.data(),unsigned(busyReg.size()),outDual));
+    }
+    printf("PASS scrolling atlas false coarse pixels %u -> %u, required coarse mip preserved, dual-site + liveness guard\n",white[0],white[1]);
 }
 // Independent hardware exercise. Only this harness reads the result back.
 static void sceneTrial(IDirect3DDevice9* dev){
@@ -131,6 +153,59 @@ static void sceneTrial(IDirect3DDevice9* dev){
         assert(read->UnlockRect()==S_OK);
     }
     assert(center[0]==center[1] && center[1]!=center[2]);
+    // Verify retail HDRColor -> offscreen ClearBloom -> selectionDepth switch -> BackBuffer simpleQuad boundary.
+    {
+        static constexpr DWORD kSimpleQuadFull[12]={
+            0xffff0300u,
+            0x0200001fu,0x80000005u,0x90230000u,
+            0x0200001fu,0x90000000u,0xa00f0800u,
+            0x03000042u,0x802f0800u,0x90e40000u,0xa0e40800u,
+            0x0000ffffu
+        };
+        ComPtr<IDirect3DPixelShader9> simpleQuad;
+        assert(SUCCEEDED(dev->CreatePixelShader(kSimpleQuadFull,&simpleQuad)));
+        ComPtr<Surface> hdr,selZ;
+        assert(SUCCEEDED(dev->CreateRenderTarget(desc.Width,desc.Height,D3DFMT_A16B16G16R16F,
+            D3DMULTISAMPLE_NONE,0,FALSE,&hdr,nullptr)));
+        assert(SUCCEEDED(dev->CreateDepthStencilSurface(desc.Width,desc.Height,D3DFMT_D24S8,
+            D3DMULTISAMPLE_NONE,0,FALSE,&selZ,nullptr)));
+        assert(dev->BeginScene()==S_OK);
+        const unsigned baseIdx=r->index;
+        // 1. Opaque scene pass on HDRColor + main depthSurface (z).
+        assert(dev->SetRenderTarget(0,hdr.Get())==S_OK);
+        assert(dev->SetDepthStencilSurface(z.Get())==S_OK);
+        assert(dev->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE)==S_OK);
+        assert(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)==S_OK);
+        assert(dev->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff202020,0.25f,0)==S_OK);
+        // 2. Trailing transparent pass leaves ZWRITEENABLE=FALSE, then switches to selectionDepth.
+        assert(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)==S_OK);
+        assert(dev->SetDepthStencilSurface(selZ.Get())==S_OK);
+        assert(frame.depth==z.Get());
+        // 3. Offscreen applyBloom on HDRColor must NOT arm combine.
+        assert(dev->SetPixelShader(bloom.Get())==S_OK && !frame.combine);
+        // 4. Final simpleQuad blit to BackBuffer arms combine; next shader resolves once pre-UI.
+        assert(dev->SetRenderTarget(0,back.Get())==S_OK);
+        assert(dev->SetDepthStencilSurface(nullptr)==S_OK);
+        assert(dev->SetPixelShader(simpleQuad.Get())==S_OK && frame.combine==simpleQuad.Get());
+        assert(dev->Clear(0,nullptr,D3DCLEAR_TARGET,0xff202020,1.f,0)==S_OK);
+        assert(dev->SetPixelShader(nullptr)==S_OK);
+        assert(frame.done && r->index==baseIdx+1 && r->frameMode==4u && frame.depth==z.Get());
+        D3DRECT ui={50,8,155,24};
+        assert(dev->Clear(1,&ui,D3DCLEAR_TARGET,0xff57c184,1,0)==S_OK);
+        assert(dev->EndScene()==S_OK && r->index==baseIdx+1 && !frame.depth);
+        // 5. Busy worker during pre-UI must leave frame.done=false so EndScene fallback stays armed.
+        assert(dev->BeginScene()==S_OK);
+        assert(dev->SetRenderTarget(0,back.Get())==S_OK);
+        assert(dev->SetPixelShader(simpleQuad.Get())==S_OK && frame.combine==simpleQuad.Get());
+        const UINT64 savedSeq=r->sequence;
+        ++r->sequence;
+        r->late=true;
+        assert(dev->SetPixelShader(nullptr)==S_OK && !frame.done);
+        r->late=false;
+        r->sequence=savedSeq;
+        assert(dev->EndScene()==S_OK);
+        puts("PASS retail HDRColor->simpleQuad pre-UI boundary, RT[12] depth preserved across selectionDepth, busy fallback intact");
+    }
     assert(dev->SetDepthStencilSurface(nullptr)==S_OK);
     city=false;
     assert(dev->BeginScene()==S_OK && dev->EndScene()==S_OK && !city_vk::active);

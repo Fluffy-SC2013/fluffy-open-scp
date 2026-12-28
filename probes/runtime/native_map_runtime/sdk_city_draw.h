@@ -123,8 +123,8 @@ static float direction(const Job& j,unsigned i){
     float t=y/(y*y+x*x+0.00001f)+1.f;
     if(x<0)t=-t;
     unsigned low=0,high=j.bins;
-    for(unsigned step=0;step<4;step++){
-        unsigned mid=(low+high)/2;
+    while(low<high){
+        unsigned mid=low+(high-low)/2;
         if(t>j.thresholds[mid])low=mid+1;else high=mid;
     }
     return low==j.bins?0.f:float(low);

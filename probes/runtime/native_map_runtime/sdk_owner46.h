@@ -177,26 +177,35 @@ static bool stage(Session& s,Network& net,Heap* heap,U n,U m,U depth,U version,U
     bool changed=s.ownerN!=n || s.ownerM!=m || s.ownerEpoch!=version ||
         memcmp(heads,current,m*4)!=0;
     s.ownerN=0; // An interrupted capture invalidates the next cache hit.
+    const auto* roadArr=net.roads();
+    const auto* liveArr=reinterpret_cast<const U*>(live.start);
+    const auto* d0=reinterpret_cast<const U*>(demand[0].start);
+    const auto* d1=reinterpret_cast<const U*>(demand[1].start);
+    const bool shareAllowed=!r[0x104];
+    const U oneWayBits=8u|(dir<<4);
     for(U i=0;i<n;i++){
-        const auto& road=net.roads()[i];
+        const auto& road=roadArr[i];
         U* row=roads+4*i;
-        if(row[0]!=road.ends[0] || row[1]!=road.ends[1] ||
-           row[2]!=road.links[0] || row[3]!=road.links[1]){
-            memcpy(row,road.ends,8);memcpy(row+2,road.links,8);changed=true;
+        if(((row[0]^road.ends[0])|(row[1]^road.ends[1])|
+            (row[2]^road.links[0])|(row[3]^road.links[1]))!=0){
+            row[0]=road.ends[0];row[1]=road.ends[1];
+            row[2]=road.links[0];row[3]=road.links[1];
+            changed=true;
         }
-        bool removed=(reinterpret_cast<const U*>(live.start)[i]&1)!=0;
+        bool removed=(liveArr[i]&1)!=0;
         // Deleted roots are discarded on pop. Until the ring is detached,
         // the type mask independently controls incoming relaxations.
         U accept=compact?U(road.index<typeCount && allowed[road.index]):U(net.enabled(i));
         U bits=(removed?4u:0u)|accept;
-        if((flags[i]&255)==1 && !r[0x104])bits|=2;
-        if(flags[i]>>8 && (bits&1)){
+        const unsigned short fl=flags[i];
+        if((fl&255)==1 && shareAllowed)bits|=2;
+        if((fl>>8) && (bits&1)){
             if(dir>1)return false;
-            bits|=8|(dir<<4);
+            bits|=oneWayBits;
         }
         policy[i]=bits;
-        loads[i]=reinterpret_cast<const U*>(demand[0].start)[5*i];
-        loads[n+i]=reinterpret_cast<const U*>(demand[1].start)[5*i];
+        loads[i]=d0[5*i];
+        loads[n+i]=d1[5*i];
     }
     if(changed){
         memcpy(heads,current,m*4);
@@ -244,7 +253,21 @@ static bool commit(Session& s,Network& net,Heap* heap,U n,U m,U depth,U version,
         if(id>=2*n || at(id).rank!=int(k) || !std::isfinite(at(id).cost) ||
            (k && at(order[(k-1)/2]).cost>at(id).cost))return false;
     }
-    for(U d=0;d<2;d++)memcpy(net.node(0,d),nodes+d*n,16*n);
+    const auto* payload=reinterpret_cast<const U*>(&s.memory->batches[slot])+8;
+    const U dirtyCap=sizeof(traffic37::Batch39)/sizeof(U)-9u;
+    const U dirtyCount=payload[0];
+    if(dirtyCount!=UINT_MAX && dirtyCount<=dirtyCap){
+        for(U k=0;k<dirtyCount;++k)if(payload[1+k]>=2*n)return false;
+        Node* dst0=net.node(0,0);
+        Node* dst1=net.node(0,1);
+        for(U k=0;k<dirtyCount;++k){
+            const U idx=payload[1+k];
+            if(idx<n)dst0[idx]=nodes[idx];
+            else dst1[idx-n]=nodes[idx];
+        }
+    }else{
+        for(U d=0;d<2;d++)memcpy(net.node(0,d),nodes+d*n,16*n);
+    }
     for(U k=0;k<left;k++)heap->begin[k]=net.node(order[k]/2,order[k]&1);
     heap->end=heap->begin+left;
     return true;
@@ -255,7 +278,8 @@ static DWORD retryAfter(load42::Tick elapsed,load42::Tick limit,DWORD now){
     return elapsed>=limit?now+32u:0u;
 }
 static bool turn(Byte* r,Heap* heap,int budget,traffic37::settlement::Debit& debit,U* usedOut=nullptr){
-    if(!ReadAcquire(&traffic37::enabled) || budget<=0 || budget>1000 || !valid(heap) || heap->begin==heap->end ||
+    const int maxBudget=retailSet?4000:1000;
+    if(!ReadAcquire(&traffic37::enabled) || budget<=0 || budget>maxBudget || !valid(heap) || heap->begin==heap->end ||
        !retail::supportedMxcsr(_mm_getcsr()) || !word(r))return false;
     U fn=word(reinterpret_cast<Byte*>(word(r))+12);
     if(fn!=U(&junctionUpdate) && (!image || fn!=U(image+0x49f5e0)))return false;
@@ -280,9 +304,9 @@ static bool turn(Byte* r,Heap* heap,int budget,traffic37::settlement::Debit& deb
     // only a hint. Recheck the slot even when a previous turn timed out.
     const auto limit=waitLimitTicks();
     auto start=load42::now();
-    // Most turns complete in ~80 us. Spin briefly in user space before paying
-    // a kernel event wait, matching motion48::submit.
-    for(U spins=0;spins<512 && ReadAcquire(&h.state)==1;++spins){
+    // Most turns complete in ~80-250 us. Spin briefly in user space before paying
+    // a kernel event wait, matching motion48::submit and avoiding 1 ms timer lag.
+    for(U spins=0;spins<2048 && ReadAcquire(&h.state)==1;++spins){
         if((spins&63)==63 && load42::now()-start>=limit){
             debit.timedOut=true;
             debit.wait+=load42::now()-start;

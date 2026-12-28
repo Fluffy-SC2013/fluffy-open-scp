@@ -19,7 +19,7 @@ template<class T> struct ScratchAllocator {
         if(count>SIZE_MAX/sizeof(T))throw std::bad_alloc();
         size_t bytes=count*sizeof(T);
         if(bytes<65536)return std::allocator<T>{}.allocate(count);
-        void* p=VirtualAlloc(nullptr,bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+        void* p=VirtualAlloc(nullptr,bytes,MEM_RESERVE|MEM_COMMIT|MEM_TOP_DOWN,PAGE_READWRITE);
         if(!p)throw std::bad_alloc();
         return static_cast<T*>(p);
     }

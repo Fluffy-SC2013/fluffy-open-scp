@@ -68,20 +68,36 @@ static bool emptyCore(Byte* heap,Core* c){
        c->callback || c->context || c->reserved>(16u<<20) || (c->reserved&65535) ||
        c->committed<65536 || c->committed>c->reserved || (c->committed&65535) ||
        c->first!=start+sizeof(Core))return false;
-    // The current top, last remainder and initial top are not bin owners.
-    for(unsigned offset:{0x840u,0x844u,0x8d0u})
+    // The current top and initial top are not bin owners.
+    // Ignore mLastRemainder (+0x844) only when explicitly checking whether
+    // clearing it allows releasing an otherwise completely empty core.
+    for(unsigned offset:{0x840u,0x8d0u})
         if(word(heap+offset)-unsigned(start)<c->reserved)return false;
+    const unsigned lastRem=word(heap+0x844);
+    if(lastRem-unsigned(start)<c->reserved && lastRem!=unsigned(c->first))return false;
     auto p=c->first;
     const unsigned bytes=c->committed-sizeof(Core)-16;
     // One coalesced chunk up to AddDoubleFencepost. The first fence's
     // PREV_INUSE bit must be zero. A same-sized live allocation fails here.
-    // TrimCore re-inserts trimmed nodes in the unsorted bin. Leave any
-    // remaining size-sorted skip list entries to the allocator.
-    if(word(p+4)!=(bytes|1u) || !privateCore(c))return false;
+    // Native UnlinkChunk (0x4e56f0) also unlinks 0x40000000 large-bin skip-list
+    // nodes once their skip links (or same-size predecessor) are verified.
+    const unsigned hdr=word(p+4);
+    const bool tree=(hdr&0x40000000u)!=0;
+    if((hdr&~0x40000000u)!=(bytes|1u) || !privateCore(c))return false;
     auto fence=p+bytes;
     if(word(fence)!=bytes || word(fence+4)!=8 || word(fence+8)!=8 || word(fence+12)!=9)return false;
     auto prev=reinterpret_cast<Byte*>(word(p+8)),next=reinterpret_cast<Byte*>(word(p+12));
-    return prev && next && prev!=p && next!=p && word(prev+12)==unsigned(p) && word(next+8)==unsigned(p);
+    if(!prev || !next || prev==p || next==p ||
+       word(prev+12)!=unsigned(p) || word(next+8)!=unsigned(p))return false;
+    if(tree){
+        const bool samePrev=bytes>=65488u && (word(prev+4)&0x3ffffff8u)==bytes;
+        if(!samePrev){
+            auto sp=reinterpret_cast<Byte*>(word(p+16)),sn=reinterpret_cast<Byte*>(word(p+20));
+            if(!sp || !sn || sp==p || sn==p ||
+               word(sp+20)!=unsigned(p) || word(sn+16)!=unsigned(p))return false;
+        }
+    }
+    return true;
 }
 static bool collect(Byte* heap,const Api& ops){
     auto mutex=reinterpret_cast<CRITICAL_SECTION*>(heap+0x8f0);
@@ -96,6 +112,7 @@ static bool collect(Byte* heap,const Api& ops){
     auto head=reinterpret_cast<Core*>(heap+0x848);
     if(!head->next || !head->prev || head->next==head || head->next->canFree ||
        head->next->prev!=head || head->prev->next!=head)return false;
+    if(!heap[0x898])ops.option(heap,11,1);
     if(word(heap+4)&1u)ops.consolidate(heap);
     // TrimCore only decommits a tail in half-increment steps. Temporarily
     // use a 64 KiB step while exclusively locked. Restore before unlocking.
@@ -108,6 +125,8 @@ static bool collect(Byte* heap,const Api& ops){
         Core* prior=c->prev;
         if(!prior || prior==c || prior->next!=c || !c->next || c->next->prev!=c)break;
         if(emptyCore(heap,c)){
+            if(word(heap+0x844)==unsigned(c->first))
+                *reinterpret_cast<unsigned*>(heap+0x844)=0;
             ops.unlinkChunk(heap,c->first);
             ops.unlinkCore(heap,c);
             ops.freeCore(heap,c,false);
@@ -134,7 +153,19 @@ static bool run(){
 }
 static void phaseSix(){
     static thread_local LONG done;
+    static thread_local ULONGLONG nextTight;
     const LONG id=ReadAcquire(&load42::generation);
-    if(id && id!=done && run())done=id;
+    if(!id)return;
+    if(id!=done){
+        if(run()){done=id;nextTight=GetTickCount64()+1000ull;}
+        return;
+    }
+    if(sdk_va::streaming.tight()){
+        const auto now=GetTickCount64();
+        if(now>=nextTight){
+            nextTight=now+1000ull;
+            run();
+        }
+    }
 }
 }

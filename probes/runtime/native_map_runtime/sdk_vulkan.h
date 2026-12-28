@@ -112,7 +112,10 @@ struct Resolve {
     UINT64 confirmed=0;
 #endif
     bool waitForOutput(bool bounded,DWORD budgetMs=33){
-        if(!bounded)return SUCCEEDED(queue->Wait(sync.Get(),sequence));
+        if(!bounded){
+            if(sync->GetCompletedValue()==UINT64_MAX)return false;
+            return SUCCEEDED(queue->Wait(sync.Get(),sequence));
+        }
         late=waitUntil(sequence,budgetMs)!=S_OK;
 #ifdef OPENSCP_SKYLINE_WORKER64
         if(!late)confirmed=sequence;
@@ -137,7 +140,11 @@ struct Resolve {
     bool drainedOnLoad=false;
     bool retireOnLoad(){
         const auto done=sync->GetCompletedValue();
-        if(done==UINT64_MAX)return false;
+        if(done==UINT64_MAX){
+            if(remote.exited())return true;
+            remote.stop();
+            return false;
+        }
         if(done>=sequence)return true;
         // A late frame has no copy-back. Only the input (sequence-1)
         // was submitted by this host. Keep both planes until it retires.
@@ -453,6 +460,8 @@ struct Resolve {
                             slot.done=ready;
                             ++index;
                             status=1;
+                        }else{
+                            slot.done=sequence;
                         }
                     }
                 }
@@ -551,7 +560,7 @@ inline void loading(){
 }
 #endif
 
-inline void finish(IDirect3DDevice9* dev,bool city,bool split
+inline bool finish(IDirect3DDevice9* dev,bool city,bool split
 #ifdef OPENSCP_SCENE74
                    ,IDirect3DSurface9* depth=nullptr,bool preUI=false
 #endif
@@ -559,40 +568,45 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split
 #ifdef OPENSCP_SKYLINE_ISOLATE
     // Never borrow an authored map's surface, even after switching from
     // a stock city on an opted-in device. Keep menu/reset cleanup intact.
-    if(!stockOptIn() || (city && authoredMapActive()))return;
+    if(!stockOptIn() || (city && authoredMapActive()))return false;
 #endif
     Guard guard;
+#ifdef OPENSCP_SKYLINE_MEMORY
+    static bool hadCity=false;
+    if(city)hadCity=true;
+#endif
 #ifdef OPENSCP_SKYLINE_UNIFIED
     if(!city)retry={};
     // No loading frame is guaranteed after the last input retires. A
     // missing output must not block the epoch change behind busy().
     Resolve*& prior=retiring?retiring:active;
     if(prior && prior->late && (retiring || (city && admittedEpoch!=sdkCityRenderEpoch())) &&
-       !retirePrevious(prior))return;
+       !retirePrevious(prior))return false;
 #endif
 #ifdef OPENSCP_SKYLINE_FENCE
     if(!collect()){
         if(!city)unsupported=false;
-        return;
+        return false;
     }
     if(active && active->busy()){
         if(!city){release();unsupported=false;}
-        return;
+        return false;
     }
 #endif
     if(!city){
 #ifdef OPENSCP_SKYLINE_MEMORY
-        const bool departing=active!=nullptr;
+        const bool departing=hadCity || active!=nullptr;
+        hadCity=false;
 #endif
         release();
         unsupported=false;
 #ifdef OPENSCP_SKYLINE_MEMORY
-        // Once per city -> menu edge, after the shared queue is retired.
+        // Once per city -> menu edge, even when Vulkan was inactive or denied.
         // Trim only the managed GPU copies. System copies stay with EA.
         // Never run this during a load, inside BeginScene or each menu frame.
         if(departing)dev->EvictManagedResources();
 #endif
-        return;
+        return false;
     }
 #ifdef OPENSCP_SKYLINE_UNIFIED
     // Direct city changes need not pass through a menu frame. Recheck
@@ -611,21 +625,21 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split
         unsupported=false;
     }
 #endif
-    if(unsupported)return;
+    if(unsupported)return false;
     ComPtr<IDirect3DSurface9> target,back;
     if(FAILED(dev->GetRenderTarget(0,&target)) ||
         FAILED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)) ||
-        target.Get()!=back.Get())return;
+        target.Get()!=back.Get())return false;
     D3DSURFACE_DESC image{};
     if(FAILED(back->GetDesc(&image)) || image.Width<64 || image.Height<64 ||
         image.MultiSampleType!=D3DMULTISAMPLE_NONE ||
-        (image.Format!=D3DFMT_A8R8G8B8 && image.Format!=D3DFMT_X8R8G8B8))return;
+        (image.Format!=D3DFMT_A8R8G8B8 && image.Format!=D3DFMT_X8R8G8B8))return false;
 #ifdef OPENSCP_SKYLINE_UNIFIED
     // UI return is not a Present. Let the first eligible main scene
     // through before VA scans, heap creation and process startup.
     if(passFirstBackBuffer){
         passFirstBackBuffer=false;
-        return;
+        return false;
     }
 #endif
     ComPtr<IDirect3DDevice9On12> provider;
@@ -637,7 +651,7 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split
         // QueryInterface on every frame of the same city.
         unsupported=true;
 #endif
-        return;
+        return false;
     }
     const auto id=device->GetAdapterLuid();
     if(active && (image.Width!=active->width || image.Height!=active->height ||
@@ -667,20 +681,23 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split
             retry.denied(status,authoredMapActive(),GetTickCount64());
 #endif
             unsupported=true;
-            return;
+            return false;
         }
 #ifdef OPENSCP_SKYLINE_UNIFIED
         retry={};
 #endif
         active=next.release();
     }
-    if(active->run(provider.Get(),back.Get(),split
+    const int ran=active->run(provider.Get(),back.Get(),split
 #ifdef OPENSCP_SCENE74
-                   ,depth,preUI
+                              ,depth,preUI
 #endif
-                   )<0){
+                              );
+    if(ran<0){
         release();
         unsupported=true;
+        return false;
     }
+    return ran>0;
 }
 }
