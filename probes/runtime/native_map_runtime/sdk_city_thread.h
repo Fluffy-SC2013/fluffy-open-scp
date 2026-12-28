@@ -50,7 +50,11 @@ static void loop(){
         try{
             valid=valid && job->plan.build(job->plan.base,job->predicted);
             if(valid)job->clock.prepare(job->plan.base,job->predicted);
-            if(valid && job->size){
+            if(valid && job->mode==TotalsMode::Live){
+                // Only the owner sees live inventory. Recycled scratch has
+                // no relationship to the next tick's resource values.
+                valid=job->size && job->sum.size()==job->size;
+            }else if(valid && job->size){
                 unsigned lanes=sdk_city_workers(unsigned(job->input.rows.size()),job->size,
                                                 info.dwNumberOfProcessors,limit);
                 valid=reduceCity(*job,lanes);

@@ -214,12 +214,22 @@ static void check(){
     advance(game,0.25f);
     assert(nativeCalls==1 && ends==70 && result[1]==7*16383);
     waitIdle();
-    // The worker must own a copy, including transactions and globals.
+    // The normal frame queues the clock without copying a single bin.
+    assert(sim17::ready && sim17::ready->mode==sim17::TotalsMode::Live);
+    assert(sim17::ready->input.rows.empty() && sim17::ready->input.cuts.empty());
+    // Even a late invalid transaction must leave the published totals intact.
+    trade[0]=3;item[1]=12;
+    assert(!sim17::ready->commit(game) && !sim17::ready->reusable);
+    assert(result[0]==3 && result[1]==7*16383 && result[2]==11);
+    trade[0]=2;
     item[1]=9;global[1]=99;stamps[0]=1;units[896+101]=1;
     advance(game,0.75f);
     assert(nativeCalls==1 && ends==73 && logs==73 && fallbacks==2);
     assert(result[0]==99 && result[1]==9*16382 && result[2]==0);
     waitIdle();
+    assert(sim17::ready && sim17::ready->mode==sim17::TotalsMode::Live);
+    assert(sim17::ready->input.rows.empty() && sim17::ready->sum.size()==3);
+    puts("PASS live totals after drain, no snapshot, atomic rejection and scratch reuse");
     advance(game,0.f);
     assert(!sim17::take(73) && nativeCalls==2 && ends==73);
     sim17::submit(game,1);
@@ -300,10 +310,15 @@ static void check(){
     assert(!ticket && ends==138 && remainder==0.25f && number(game+0x179c)==0.5f);
     assert(word(game+0x1890)==2);
     waitIdle();
+    // A fractional frame can queue a complete plan even above 8192 units.
+    assert(!sim17::partial && sim17::ready && sim17::ready->mode==sim17::TotalsMode::Live);
+    global[1]=101;
     beginFrame(game,nullptr,0.125f,0.25f);
     assert(ends==139 && remainder==0 && nativeCalls==priorCalls);
     waitIdle();
-    assert(ends==139 && logs==139 && fallbacks==3);
+    assert(ends==139 && logs==139 && fallbacks==2);
+    assert(result[0]==101+512 && result[1]==(16382u-129)*item[1] && result[2]==0);
+    global[1]=99;
     // Direct lane tests require a published ticket. A busy worker is a
     // supported nonblocking miss. Exercise it explicitly before waiting
     // for an idle slot, without retrying real beginFrame submissions.

@@ -32,22 +32,30 @@ struct View {
             globals.validFor(12) && stamps.validFor(4) && slots.validFor(200) &&
             (stamps.end-stamps.start)/4 <= (slots.end-slots.start)/200;
     }
-    bool add(unsigned* dst,Range v,bool global=false)const{
-        return v.validFor(12) && (v.end==v.start ||
-            sdk_sim_bins(dst,size,reinterpret_cast<const Byte*>(v.start),(v.end-v.start)/12,global));
-    }
-    bool reduce(unsigned* dst,bool worker)const{
-        unsigned count=(units.end-units.start)/896;
-        unsigned first=worker?0:count/2,last=worker?count/2:count;
-        for(unsigned i=first;i<last;++i){
-            auto p=reinterpret_cast<Byte*>(units.start+i*896);
-            if(word(p+12) && !p[101] && !add(dst,range(p,0x210)))return false;
+    // Keep the snapshot path's row limit. Publish only after every live
+    // span has passed validation, including the final transaction.
+    bool publishLive(std::vector<unsigned>& scratch)const{
+        if(scratch.size()!=size)return false;
+        std::fill(scratch.begin(),scratch.end(),0u);
+        unsigned remaining=1048576;
+        auto consume=[&](Range span,bool global=false){
+            if(!span.validFor(12))return false;
+            unsigned n=(span.end-span.start)/12;
+            if(n>remaining || (n && !sdk_sim_bins(scratch.data(),size,
+                    reinterpret_cast<const Byte*>(span.start),n,global)))return false;
+            remaining-=n;
+            return true;
+        };
+        if(!consume(globals,true))return false;
+        for(unsigned p=units.start;p<units.end;p+=896){
+            auto unit=reinterpret_cast<const Byte*>(p);
+            if(word(unit+12) && !unit[101] && !consume(range(unit,0x210)))return false;
         }
-        if(worker)return true;
-        if(!add(dst,globals,true))return false;
-        for(unsigned i=0;i<(stamps.end-stamps.start)/4;i++)
-            if(!(word(reinterpret_cast<Byte*>(stamps.start+4*i))&1) &&
-                !add(dst,range(reinterpret_cast<Byte*>(slots.start+200*i),28)))return false;
+        for(unsigned i=0;i<(stamps.end-stamps.start)/4;i++){
+            if(!(word(reinterpret_cast<const Byte*>(stamps.start+4*i))&1) &&
+               !consume(range(reinterpret_cast<const Byte*>(slots.start+200*i),28)))return false;
+        }
+        memcpy(reinterpret_cast<void*>(output.start),scratch.data(),size*4);
         return true;
     }
 };
@@ -196,8 +204,7 @@ static bool dispatch(Byte* g,float delta,sim17::Solve* solved=nullptr,const Prog
                 bool ok=false;
                 if(v.init(g))try{
                     std::vector<unsigned> sum(v.size);
-                    ok=v.reduce(sum.data(),true) && v.reduce(sum.data(),false);
-                    if(ok)memcpy(reinterpret_cast<void*>(v.output.start),sum.data(),v.size*4);
+                    ok=v.publishLive(sum);
                 }catch(const std::bad_alloc&){}
                 if(!ok)totals(g);
             }
@@ -231,12 +238,12 @@ static void advance(Byte* g,float dt){
     SDK47_PHASE(Prepare);
     float upcoming=number(g+0x1798)*dt+number(g+0x179c);
     if(upcoming>=0.f && upcoming<65.f){
-        // Spread input capture over fractional frames. Accelerated time
-        // gets a complete snapshot when the next frame is due to tick.
+        // Prepare the clock only. Resource values are sampled after drain,
+        // once, at the existing final-tick publication point.
         unsigned predicted=(std::max)(1u,unsigned(upcoming));
         if(sim17::recycle(result,word(g+0x17a0),predicted,g))return;
         result.reset();
-        sim17::submit(g,predicted,upcoming<1.f?8192u:1048576u);
+        sim17::submit(g,predicted,sim17::TotalsMode::Live);
     }
 }
 static void runSimulation47(Byte* g,float dt){

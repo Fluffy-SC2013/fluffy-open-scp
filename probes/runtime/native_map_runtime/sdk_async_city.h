@@ -97,6 +97,7 @@ struct Plan {
     }
 };
 #include "sdk_rule_clock.h"
+enum class TotalsMode { Snapshot, Live };
 struct Solve {
     RuleClock clock;
     unsigned generation,size,predicted,copied;
@@ -104,10 +105,15 @@ struct Solve {
     Plan plan;
     std::vector<unsigned> sum;
     bool reusable=false;
+    TotalsMode mode=TotalsMode::Snapshot;
     bool commit(Byte* game){
         reusable=false;
         View live;
         if(!live.init(game) || size!=live.size)return false;
+        if(mode==TotalsMode::Live){
+            reusable=live.publishLive(sum);
+            return reusable;
+        }
         Correction correction{input,sum,{}};
         if(!visit(live,correction,0,(live.units.end-live.units.start)/896,true) ||
             !correction.flush(true))return false;
@@ -136,8 +142,8 @@ static std::unique_ptr<Solve> take(unsigned tick){
     if(result && (result->generation!=unsigned(generation) || result->plan.base!=tick))result.reset();
     return result;
 }
-// Transfer a validated numeric snapshot once, without a second scan of
-// the city's 896-byte units. No rule/transaction callback leaves the owner.
+// Reuse the scratch allocation in live mode, or transfer a validated
+// snapshot. No rule/transaction callback leaves the owner.
 static bool recycle(std::unique_ptr<Solve>& job,unsigned tick,unsigned predicted,Byte* game){
     if(!job || !job->reusable || !TryAcquireSRWLockExclusive(&lock))return false;
     bool ok=!running && !ready && !partial && job->generation==unsigned(generation);
@@ -152,7 +158,7 @@ static bool recycle(std::unique_ptr<Solve>& job,unsigned tick,unsigned predicted
     InterlockedExchange(&running,0);
     return false;
 }
-static void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
+static void submit(Byte* g,unsigned predicted,TotalsMode mode,unsigned budget=1048576){
     if(running || !TryAcquireSRWLockExclusive(&lock))return;
     unsigned base=word(g+0x17a0),version=unsigned(generation);
     std::unique_ptr<Solve> stale;
@@ -180,13 +186,22 @@ static void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
         View view;
         if(view.init(g)){
             unsigned count=(view.units.end-view.units.start)/896;
-            if(!job || job->plan.base!=base || job->size!=view.size || job->copied>count){
+            if(!job || job->mode!=mode || job->plan.base!=base || job->size!=view.size || job->copied>count){
                 job=std::make_unique<Solve>();
                 job->generation=version;job->size=view.size;job->plan.base=base;
-                job->input.rows.reserve(count);
-                job->input.cuts.reserve(count/128+2);
+                job->mode=mode;
+                if(mode==TotalsMode::Snapshot){
+                    job->input.rows.reserve(count);
+                    job->input.cuts.reserve(count/128+2);
+                }
             }
             job->predicted=predicted;
+            if(mode==TotalsMode::Live){
+                job->sum.resize(view.size);
+                job->clock.capture(g);
+                if(!lane::enqueue(job))InterlockedExchange(&running,0);
+                return;
+            }
             unsigned end=(std::min)(count,job->copied+budget);
             if(!visit(view,job->input,job->copied,end,end==count)){
                 if(clockOnly())return;
@@ -206,5 +221,8 @@ static void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
         }else if(clockOnly())return;
     }catch(const std::bad_alloc&){}
     InterlockedExchange(&running,0);
+}
+static inline void submit(Byte* g,unsigned predicted,unsigned budget=1048576){
+    submit(g,predicted,TotalsMode::Snapshot,budget);
 }
 }
