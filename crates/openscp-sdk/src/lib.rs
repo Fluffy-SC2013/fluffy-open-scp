@@ -54,6 +54,10 @@ pub mod distribution {
     #[cfg(feature = "package")]
     pub use generate::{GenerationError, StaticPackageCache};
     pub use scmod_install as install;
+    #[cfg(feature = "ui-fast-installed")]
+    mod ui_fast;
+    #[cfg(feature = "ui-fast-installed")]
+    pub use ui_fast::{UiFastInstallation, UiFastManaged, UiFastProvider, UiFastSourceError};
 
     /// Select only the interface majors authorized for this material owner.
     /// Use the result as MaterialCatalog.capabilities for the current scope.

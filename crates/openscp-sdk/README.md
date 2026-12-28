@@ -137,24 +137,53 @@ the API never flattens or rewrites source properties. This is not an automatic g
 | `save-editor` | `save_editor`，单 EGB 资源格补丁及现有笔刷、风向接口（启用 save/properties） | 否 |
 | `launch` | `launch`，显式启动计划、按 Box ID 载入请求与 Windows 进程拉起 | 否 |
 | `ui-fast` | `resource::UiFastProfile`，按启动配置生成 UI 优化包或返回撤包指令，启用 package 与 launch | 否 |
+| `ui-fast-installed` | `distribution::UiFastInstallation`，从当前安装的有序资源集合合成 UI 包，启用 ui-fast 与 distribution | 否 |
 
 ### UI Fast 3.3 启动器接入
 
-Dawn 等宿主可为每个安装保存一份配置，在下次冷启动前应用。SDK 默认关闭。
-`UiFastProfile::compose(&carrier)` 只在内存中计算，返回 `Result<Option<Vec<u8>>, UiFastError>`。
-[命令行示例](examples/ui_fast.rs)读取配置和本地基包，把候选包写入新文件。
+Dawn 等宿主使用 `ui-fast-installed`，按安装保存一份配置，在下次冷启动前应用。SDK 默认关闭。
+动态入口从本地原版脚本和本次生效的 MOD 生成候选包，无需 V3.2 文件。
+旧入口 `UiFastProfile::compose(&carrier)` 保留给已有的固定基包调用方。
 
 | 配置 | 宿主操作 |
 |---|---|
 | `{"mode":"off"}` | 收到 `None`，核验并撤下由宿主管理的 UI Fast 包，保留其它 MOD |
-| `{"mode":"baseline"}` | 使用原始 V3.2 字节 |
+| `{"mode":"baseline"}` | 动态入口在当前资源上应用截至 3.2 的优化。旧入口返回原始 V3.2 字节 |
 | `{"mode":"custom","reactive":true,"controls":true,"numbers":true}` | 分别控制派生值更新、行内控件索引、数字模板缓存。三项全关等同 baseline |
 
-1. 将本机 V3.2 基包保存在游戏加载目录外。首版只支持 `UI_FAST_BASE_SHA256` 对应的 EA 组合，含该安装的地图和面板脚本。切换地图、MOD 或游戏版本后先核对资源提供者，不能用别人的基包覆盖本地脚本。SDK 不附带游戏资源。
+1. 宿主完成 MOD 启用和排序后，提供完整包路径列表，优先级从高到低，包含原版包。用上一次回执中的路径和 SHA-256 排除唯一的自管包。第一次使用时传 `None`。不要按文件名前缀排除，也不要假定目录遍历顺序就是优先级。
 2. 由宿主独占部署操作，先构建并核验候选包。调用 `launch::process::ProcessScanner::for_installation(root)?.ensure_stopped()?`，运行中或状态不明时保留配置到下次启动。EA 委托启动也使用此流程，避免依赖环境变量透传。
 3. 比对上次部署回执的文件名、摘要和资源加载顺序，归档原包后仅挂载一份候选包。回读失败则恢复原包并停止启动。关闭时同样检查身份，禁止按通配符删除。宿主记录生效配置和 SHA-256 后按原方式启动。
 
 此开关只管理 UI 包，保留独立的 `OPENSCP_LOAD_UI_MS` 设置。切换时不向已运行的游戏发送脚本或修改进程。当前未改动 Dawn 的设置界面。
+
+#### 动态合成
+
+```rust
+use openscp_sdk::{distribution::{UiFastInstallation, UiFastManaged}, resource::UiFastProfile};
+use std::path::PathBuf;
+
+fn prepare(paths: &[PathBuf], old: Option<&UiFastManaged>, profile: UiFastProfile)
+    -> Result<Option<Vec<u8>>, openscp_sdk::distribution::UiFastSourceError>
+{
+    if profile == UiFastProfile::Off {
+        return Ok(None);
+    }
+    let snapshot = UiFastInstallation::scan(paths, old)?;
+    snapshot.compose(profile)
+}
+```
+
+非 Rust 宿主可参考[命令行示例](examples/ui_fast.rs)，以 `--features ui-fast-installed` 编译。
+示例参数为 `ui_fast profile.json --installed sources.json staged.package`。
+清单结构如 `{"paths":["D:/Games/SimCity/SimCityData/SimCity_Game.package","D:/Games/SimCity/SimCityData/SimCity_App.package"],"managed":null}`。
+已有自管包时，列表中需包含该路径，`managed` 填写 `{"path":"完整路径","sha256":"上次部署的完整摘要"}`。
+输出仅写入不存在的暂存文件。关闭时输出 `detach`，宿主核实原包再撤下。
+
+- `providers()` 记录 Game、SCRUI、Launcher 三个资源的候选文件和解码摘要。每个资源分别选第一份，低优先级的整份脚本仍按游戏原有规则被遮住。SDK 不猜测如何合并两份互相冲突的完整脚本。
+- `selection_key(profile)` 只在同一 SDK 构建内复用。用这个键和 SDK 构建号缓存已验收字节，并校验缓存摘要。变更 MOD 或切换配置后重新扫描，发布前再次确认输入未变。即使键相同也应更新来源回执。
+- 当前模板支持已核验的 EA 原版、地图和面板脚本组合及四种主菜单脚本。Game 保留原有脚本主体、绑定和命名补丁。游戏脚本模板中的 G、S 字节区间分别来自本机经校验的原版 Game 和 SCRUI。模板只在内存中展开。
+- 若出现未知脚本、损坏回执、已占用的 ingame.ui 作用域或旧包身份不符，停止输出并向用户展示冲突。旧包可能基于另一套 MOD，不能静默继续加载它。优先让用户选择按原 MOD 启动或取消。独立作用域依赖 MOD 正确声明，静态回执无法验证任意第三方代码的运行行为。
 
 0.2.0 更新存档显示口径、六类资源参数/PNG 输出和 Windows 进程检测；保留 0.1.2 的 `distribution::install` 安装入口。
 

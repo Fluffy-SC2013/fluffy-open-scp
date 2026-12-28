@@ -48,13 +48,13 @@ const fn id(instance: u32) -> ResourceId {
         instance,
     }
 }
-const GAME: ResourceId = id(0x7ccc548c);
-const MENU: ResourceId = id(0x696447ea);
-const SHARED: ResourceId = id(0x7d14be70);
-const RECEIPT: &str = "\n/* OpenSCPPanelBundleReceipt:";
+pub(crate) const GAME: ResourceId = id(0x7ccc548c);
+pub(crate) const MENU: ResourceId = id(0x696447ea);
+pub(crate) const SHARED: ResourceId = id(0x7d14be70);
+pub(crate) const RECEIPT: &str = "\n/* OpenSCPPanelBundleReceipt:";
 const JS: &str = include_str!("ui_fast.js");
 
-fn sha(bytes: &[u8]) -> String {
+pub(crate) fn sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 type Result<T> = std::result::Result<T, UiFastError>;
@@ -77,42 +77,21 @@ impl UiFastProfile {
         if base.len() != 5_060_864 || sha(base) != UI_FAST_BASE_SHA256 {
             return Err(UiFastError::BaseMismatch);
         }
-        let Self::Custom {
-            reactive,
-            controls,
-            numbers,
-        } = self
-        else {
-            return Ok(Some(base.to_vec()));
-        };
-        if !reactive && !controls && !numbers {
+        if self == Self::Baseline
+            || self
+                == (Self::Custom {
+                    reactive: false,
+                    controls: false,
+                    numbers: false,
+                })
+        {
             return Ok(Some(base.to_vec()));
         }
         let src = MemoryPackage::parse(base)?;
         let mut entries = Vec::new();
         for key in [GAME, SHARED, MENU] {
             let mut bytes = src.read(src.entry(key).ok_or(InvalidScript)?, base.len())?;
-            if key != SHARED {
-                let ingame = key == GAME;
-                let text = std::str::from_utf8(&bytes).map_err(|_| InvalidScript)?;
-                let special = if ingame && reactive {
-                    bindings(text)?
-                } else {
-                    String::new()
-                };
-                let js = JS
-                    .replace("/*bindings*/", &special)
-                    .replace("/*city*/false", &ingame.to_string())
-                    .replace("/*reactive*/false", &reactive.to_string())
-                    .replace("/*controls*/false", &controls.to_string())
-                    .replace("/*numbers*/false", &numbers.to_string());
-                let patch = format!("\n{}\n", js.replace("\r\n", "\n"));
-                if ingame {
-                    bytes = append(text, &patch)?
-                } else {
-                    bytes.extend_from_slice(patch.as_bytes())
-                }
-            }
+            self.apply(key, &mut bytes)?;
             entries.push(OverlayEntry::new(key, bytes));
         }
         let blob = package::write_uncompressed_overlay(&entries)?;
@@ -123,6 +102,42 @@ impl UiFastProfile {
             }
         }
         Ok(Some(blob))
+    }
+    pub(crate) fn apply(self, key: ResourceId, bytes: &mut Vec<u8>) -> Result<()> {
+        let Self::Custom {
+            reactive,
+            controls,
+            numbers,
+        } = self
+        else {
+            return Ok(());
+        };
+        if !reactive && !controls && !numbers {
+            return Ok(());
+        }
+        if key != SHARED {
+            let ingame = key == GAME;
+            let text = std::str::from_utf8(bytes).map_err(|_| InvalidScript)?;
+            let special = if ingame && reactive {
+                bindings(text)?
+            } else {
+                String::new()
+            };
+            let js = JS
+                .replace("/*bindings*/", &special)
+                .replace("/*city*/false", &ingame.to_string())
+                .replace("/*reactive*/false", &reactive.to_string())
+                .replace("/*controls*/false", &controls.to_string())
+                .replace("/*numbers*/false", &numbers.to_string());
+            let patch = format!("\n{}\n", js.replace("\r\n", "\n"));
+            if ingame {
+                *bytes = append(text, &patch)?
+            } else {
+                bytes.extend_from_slice(patch.as_bytes())
+            }
+        }
+
+        Ok(())
     }
 }
 

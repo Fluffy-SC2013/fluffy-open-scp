@@ -40,6 +40,6 @@ pub mod material;
 pub mod native_load;
 pub mod simulation;
 #[cfg(feature = "ui-fast")]
-mod ui_fast;
+pub(crate) mod ui_fast;
 #[cfg(feature = "ui-fast")]
 pub use ui_fast::{UiFastError, UiFastProfile, UI_FAST_BASE_SHA256};
