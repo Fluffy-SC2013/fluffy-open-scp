@@ -36,10 +36,12 @@ function Read-EaBundle([string]$Exe) {
 
 function Assert-EaGraphicsPair([string]$kitName, [hashtable]$bundle, [string[]]$build,
                                [string]$live, [string]$workerHash) {
-    $graphics = @($build -match '\sSkyline64\.exe$')
+    $image = if ($kitName -eq '74-EA') { 'Skyline74.exe' } else { 'Skyline64.exe' }
+    $pattern = [regex]::Escape($image)
+    $graphics = @($build -match "\s$pattern$")
     if ($bundle.skyline64 -or $graphics.Count -or ($build -match '\bWORKER64\b')) {
         if (!$bundle.skyline64 -or $graphics.Count -ne 1 -or
-            $graphics[0] -notmatch "^$($bundle.skyline64)\s+Skyline64\.exe$") {
+            $graphics[0] -notmatch "^$($bundle.skyline64)\s+$pattern$") {
             throw "图形程序配对失败 / Invalid embedded graphics worker $kitName"
         }
         if ($live -eq $bundle.runtime -and $workerHash -ne $bundle.skyline64) {
@@ -125,7 +127,16 @@ foreach ($kit in $kits) {
             throw "场景程序配对失败 / Invalid scene companion $scene"
         }
     }
-    Assert-EaGraphicsPair $kit.Name $pair[$kit.Name] $build $live $workerHash
+    $graphicsHash = $workerHash
+    if ($kit.Name -eq '74-EA') {
+        $worker74 = Join-Path $game 'SimCity/Skyline74.exe'
+        [OpenScp.EaDelivery]::CheckLabel($worker74)
+        $graphicsHash = (Get-FileHash -LiteralPath $worker74).Hash
+        if ($graphicsHash -ne $pair[$kit.Name].skyline64) { throw "图形程序配对失败 / Invalid worker $worker74" }
+    } elseif ($kit.Name -eq '73-EA' -and $workerHash -ne $pair[$kit.Name].skyline64) {
+        throw "图形程序配对失败 / Invalid worker $workerPath"
+    }
+    Assert-EaGraphicsPair $kit.Name $pair[$kit.Name] $build $live $graphicsHash
     foreach ($part in 'dawn39', 'traffic39') {
         $digest = $pair[$kit.Name][$part]
         $prefix = if ($part -eq 'dawn39') { 'Dawn' } else { 'Traffic64' }

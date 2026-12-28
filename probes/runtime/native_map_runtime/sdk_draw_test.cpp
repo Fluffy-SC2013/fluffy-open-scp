@@ -166,6 +166,9 @@ static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
     unsigned count=0;
 #ifdef OPENSCP_SKYLINE_VULKAN
     unsigned testedTiles=0;
+#ifdef OPENSCP_SCENE74
+    unsigned stable=0;
+#endif
 #endif
     while(fread(&bytes,4,1,file)==1){
         assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
@@ -180,6 +183,18 @@ static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
         if(nature && n==974){
             checkTerrainTiles(dev,body,baseline,size);
             ++testedTiles;
+        }
+#endif
+#ifdef OPENSCP_SCENE74
+        DWORD corrected[2048]{};
+        if(auto words=contour::atlas::gradient(baseline,size,corrected)){
+            assert(!nature && words<=2048 && words>size && corrected[words-1]==0xffff);
+            IDirect3DPixelShader9* compiled=nullptr;
+            const HRESULT hr=dev->CreatePixelShader(corrected,&compiled);
+            if(FAILED(hr))fprintf(stderr,"gradient failure %u, %lx\n",n,hr);
+            assert(hr==S_OK && compiled);
+            compiled->Release();
+            ++stable;
         }
 #endif
         for(bool compact:{false,true}){
@@ -211,6 +226,10 @@ static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
         return;
     }
     assert(count==75);
+#ifdef OPENSCP_SCENE74
+    assert(stable==16);
+    puts("PASS 16 retail wrapped building programs compiled with explicit gradients");
+#endif
     puts("PASS PR42 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants x 2 profiles, cold/warm/low memory and mismatch");
 }
 static void checkResidency(IDirect3DDevice9* dev){
@@ -589,6 +608,8 @@ static void checkVariantIndex(){
 
 #ifdef OPENSCP_SCENE73
 #include "sdk_live_scene_test.h"
+#elif defined(OPENSCP_SCENE74)
+#include "sdk_scene_composite_test.h"
 #endif
 int main(){
     checkVariantIndex();
@@ -608,6 +629,10 @@ int main(){
     D3DPRESENT_PARAMETERS pp{};
     pp.Windowed=TRUE;
     pp.BackBufferWidth=pp.BackBufferHeight=1;
+#ifdef OPENSCP_SCENE74
+    const bool trial=GetEnvironmentVariableW(L"OPENSCP_TEST_COMPOSITE",nullptr,0)!=0;
+    if(trial){pp.BackBufferWidth=1282;pp.BackBufferHeight=721;}
+#endif
 #ifdef OPENSCP_SCENE73
     wchar_t poses[MAX_PATH]{};
     const DWORD count=GetEnvironmentVariableW(L"OPENSCP_TEST_CITY_POSES",poses,MAX_PATH);
@@ -630,6 +655,8 @@ int main(){
     g::install(dev);
 #ifdef OPENSCP_SCENE73
     if(count){liveTrial(dev,poses);dev->Release();factory->Release();return 0;}
+#elif defined(OPENSCP_SCENE74)
+    if(trial){sceneTrial(dev);dev->Release();factory->Release();return 0;}
 #endif
 #ifdef OPENSCP_SKYLINE_PHOTO
     checkPhoto(dev);

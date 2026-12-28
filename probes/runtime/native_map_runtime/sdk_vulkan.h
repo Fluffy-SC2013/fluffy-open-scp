@@ -1,6 +1,6 @@
 #pragma once
 // System 9On12 owns the original devices, scene, UI and presentation. Borrow
-// the completed color surface at the existing end-of-scene boundary only.
+// the completed scene before UI when matched, otherwise at EndScene.
 #include <d3d9on12.h>
 #include <wrl/client.h>
 #include <new>
@@ -179,6 +179,29 @@ struct Resolve {
 
     static constexpr int lowAddressSpace=-19;
     bool rechecking=false;
+    bool sceneStorage=false;
+    UINT frameMode=0;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT depthPlane{};
+    // A depth surface must match the exact color extent. D24S8 is planar.
+    // Use only plane zero, never the adjacent stencil plane or a scaled view.
+    UINT depthMode(ID3D12Resource* z){
+        const auto desc=z->GetDesc();
+        if(desc.Width!=width || desc.Height!=height || desc.SampleDesc.Count!=1 ||
+           desc.Dimension!=D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.DepthOrArraySize!=1 ||
+           desc.MipLevels!=1 || !(desc.Flags&D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))return 0;
+        const bool d24=desc.Format==DXGI_FORMAT_R24G8_TYPELESS || desc.Format==DXGI_FORMAT_D24_UNORM_S8_UINT;
+        if(!d24 && desc.Format!=DXGI_FORMAT_R32_TYPELESS && desc.Format!=DXGI_FORMAT_D32_FLOAT)return 0;
+        ComPtr<ID3D12Device> device;
+        if(FAILED(z->GetDevice(IID_PPV_ARGS(&device))))return 0;
+        UINT rows=0;
+        UINT64 bytes=0;
+        device->GetCopyableFootprints(&desc,0,1,2*outputOffset,&depthPlane,&rows,&bytes,nullptr);
+        const UINT pitch=(width*4+511u)&~511u;
+        if(rows!=height || bytes!=4*width || depthPlane.Offset!=2*outputOffset ||
+           depthPlane.Footprint.RowPitch>pitch)return 0;
+        depthPlane.Footprint.RowPitch=pitch;
+        return d24?4u:6u;
+    }
 #ifdef OPENSCP_SKYLINE_HDR10
     bool hdr=false;
     int initHdr10(ID3D12Device* device,UINT w,UINT h,float white,float peak){
@@ -202,7 +225,8 @@ struct Resolve {
         if(hdr)stride*=2;
 #endif
         outputOffset=(UINT64(stride)*h+511u)&~511ull;
-        const UINT64 sharedBytes=outputOffset+UINT64(outputStride)*h;
+        UINT64 sharedBytes=outputOffset+UINT64(outputStride)*h;
+        if(sceneStorage)sharedBytes=2*outputOffset+UINT64((stride+511u)&~511u)*h;
         if(!rechecking)sdkTrimLoadCaches();
         const bool disabled=sdk_va::envFlag("OPENSCP_DISABLE_VULKAN");
         if(disabled)return -17;
@@ -252,7 +276,7 @@ struct Resolve {
 #ifndef OPENSCP_SKYLINE_HDR10
         constexpr float white=0.f,peak=0.f;
 #endif
-        return remote.launch(id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak)?0:-18;
+        return remote.launch(id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak,sceneStorage)?0:-18;
 #else
 #ifdef OPENSCP_SKYLINE_HDR10
         if(hdr)return sdk_vk_open_hdr10(proc,id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak,&vk);
@@ -263,13 +287,13 @@ struct Resolve {
 
     bool submit(UINT64 ready,bool split){
 #ifdef OPENSCP_SKYLINE_WORKER64
-        return remote.submit(ready,split);
+        return remote.submit(ready,frameMode | UINT(split));
 #else
         return sdk_vk_submit(vk,ready,split);
 #endif
     }
 
-    HRESULT record(ID3D12Resource* color,DXGI_FORMAT fmt,Slot& slot,bool output,bool split){
+    HRESULT record(ID3D12Resource* color,DXGI_FORMAT fmt,Slot& slot,bool output,bool split,ID3D12Resource* depth=nullptr){
         auto list=output?slot.after.Get():slot.before.Get();
         HRESULT hr=list->Reset(slot.allocator.Get(),nullptr);
         if(FAILED(hr))return hr;
@@ -290,6 +314,20 @@ struct Resolve {
         const auto region=split?&box:nullptr;
         if(output)list->CopyTextureRegion(&texture,left,0,0,&plane,region);
         else list->CopyTextureRegion(&plane,left,0,0,&texture,region);
+        if(depth){
+            // Depth resources cannot rely on implicit promotion. Restore
+            // ownership in COMMON before returning the borrowed surface.
+            D3D12_RESOURCE_BARRIER bar{};
+            bar.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            bar.Transition={depth,0,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_SOURCE};
+            list->ResourceBarrier(1,&bar);
+            texture.pResource=depth;
+            plane.PlacedFootprint=depthPlane;
+            list->CopyTextureRegion(&plane,0,0,0,&texture,nullptr);
+            bar.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;
+            bar.Transition.StateAfter=D3D12_RESOURCE_STATE_COMMON;
+            list->ResourceBarrier(1,&bar);
+        }
         // The write on the direct queue still needs an explicit return.
         if(output){
             D3D12_RESOURCE_BARRIER transition{};
@@ -307,7 +345,8 @@ struct Resolve {
             IDirect3DSurface9* pq=nullptr){
         if(hdr!=bool(pq) || (hdr && (pq==surface || split)))return -17;
 #else
-    int run(IDirect3DDevice9On12* provider,IDirect3DSurface9* surface,bool split){
+    int run(IDirect3DDevice9On12* provider,IDirect3DSurface9* surface,bool split,
+            IDirect3DSurface9* depth=nullptr,bool preUI=false){
 #endif
 #ifdef OPENSCP_SKYLINE_FENCE
         if(busy())return 0;
@@ -364,9 +403,26 @@ struct Resolve {
 #else
         constexpr bool overlap=false;
 #endif
+        frameMode=0;
+        ComPtr<ID3D12Resource> z;
+        ID3D12Resource* sourceDepth=nullptr;
+#if defined(OPENSCP_SCENE74) && !defined(OPENSCP_SKYLINE_HDR10)
+        if(sceneStorage && preUI){
+            frameMode=2;
+            if(depth && depth!=surface &&
+               SUCCEEDED(provider->UnwrapUnderlyingResource(depth,queue.Get(),IID_PPV_ARGS(&z)))){
+                if(const auto mode=depthMode(z.Get())){
+                    frameMode=mode;
+                    sourceDepth=z.Get();
+                }
+            }
+        }
+#elif !defined(OPENSCP_SKYLINE_HDR10)
+        (void)depth;(void)preUI;
+#endif
         auto recordOutput=[&](){return SUCCEEDED(record(result,outFormat,slot,true,split));};
         if(valid && desc.Width==width && desc.Height==height && desc.SampleDesc.Count==1 &&
-           SUCCEEDED(record(color.Get(),fmt,slot,false,split)) && (overlap || recordOutput())){
+           SUCCEEDED(record(color.Get(),fmt,slot,false,split,sourceDepth)) && (overlap || recordOutput())){
             ID3D12CommandList* toGpu=slot.before.Get();
             ID3D12CommandList* toGame=slot.after.Get();
             queue->ExecuteCommandLists(1,&toGpu);
@@ -408,6 +464,9 @@ struct Resolve {
         };
 #ifdef OPENSCP_SKYLINE_HDR10
         if(encoded && FAILED(giveBack(pq)))status=-15;
+#endif
+#if defined(OPENSCP_SCENE74) && !defined(OPENSCP_SKYLINE_HDR10)
+        if(z && FAILED(giveBack(depth)))status=-15;
 #endif
         return FAILED(giveBack(surface))?-15:status;
     }
@@ -492,7 +551,11 @@ inline void loading(){
 }
 #endif
 
-inline void finish(IDirect3DDevice9* dev,bool city,bool split){
+inline void finish(IDirect3DDevice9* dev,bool city,bool split
+#ifdef OPENSCP_SCENE74
+                   ,IDirect3DSurface9* depth=nullptr,bool preUI=false
+#endif
+                   ){
 #ifdef OPENSCP_SKYLINE_ISOLATE
     // Never borrow an authored map's surface, even after switching from
     // a stock city on an opted-in device. Keep menu/reset cleanup intact.
@@ -586,7 +649,19 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
 #ifdef OPENSCP_SKYLINE_UNIFIED
         if(next)next->rechecking=retry.attempts!=0;
 #endif
-        const int status=next?next->init(device.Get(),image.Width,image.Height):-1;
+#ifdef OPENSCP_SCENE74
+        if(next)next->sceneStorage=!authoredMapActive();
+#endif
+        int status=next?next->init(device.Get(),image.Width,image.Height):-1;
+#ifdef OPENSCP_SCENE74
+        // A low-VA rejection precedes all allocations. Preserve the legacy
+        // two-plane path where the third plane would exclude the city.
+        if(next && next->sceneStorage && status==Resolve::lowAddressSpace){
+            next->sceneStorage=false;
+            next->rechecking=true;
+            status=next->init(device.Get(),image.Width,image.Height);
+        }
+#endif
         if(status!=0){
 #ifdef OPENSCP_SKYLINE_UNIFIED
             retry.denied(status,authoredMapActive(),GetTickCount64());
@@ -599,7 +674,11 @@ inline void finish(IDirect3DDevice9* dev,bool city,bool split){
 #endif
         active=next.release();
     }
-    if(active->run(provider.Get(),back.Get(),split)<0){
+    if(active->run(provider.Get(),back.Get(),split
+#ifdef OPENSCP_SCENE74
+                   ,depth,preUI
+#endif
+                   )<0){
         release();
         unsupported=true;
     }

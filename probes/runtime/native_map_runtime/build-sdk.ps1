@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory,[string]$FixtureRoot,[switch]$DrawTest,
-      [string]$EaImage,[string[]]$SavePair,[string]$TrafficWorker,[string]$VulkanBridge64)
+      [string]$EaImage,[string[]]$SavePair,[string]$TrafficWorker,[string]$VulkanBridge64,[switch]$Scene74)
 $ErrorActionPreference='Stop'
 if($EaImage){
     if(!$FixtureRoot -or $SavePair.Count -ne 2 -or !$env:OPENSCP_MATERIAL_FIXTURE){
@@ -24,6 +24,8 @@ if(!$vs){throw 'x86 MSVC tools unavailable'}
 $vcvars=Join-Path $vs 'VC/Auxiliary/Build/vcvars32.bat'
 $pairHeader=''
 $graphicsHeader=''
+if($Scene74 -and !$VulkanBridge64){throw 'Scene74 requires VulkanBridge64'}
+$graphicsExe=if($Scene74){'Skyline74.exe'}else{'Skyline64.exe'}
 if($VulkanBridge64){
     # The x86 CL flags may include a Traffic64 pairing header. The compute
     # worker has no simulation duties and links only the x64 Vulkan entry points.
@@ -35,14 +37,14 @@ set "CL="
 set "_CL_="
 call "$vc64" >nul
 if errorlevel 1 exit /b 1
-cl /nologo /O2 /MT /W4 /WX /EHsc /std:c++17 "$PSScriptRoot/sdk_vulkan_worker.cpp" "$lib64" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib user32.lib /Fe:Skyline64.exe /link /DYNAMICBASE /NXCOMPAT /OPT:REF
+cl /nologo /O2 /MT /W4 /WX /EHsc /std:c++17 "$PSScriptRoot/sdk_vulkan_worker.cpp" "$lib64" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib user32.lib /Fe:$graphicsExe /link /DYNAMICBASE /NXCOMPAT /OPT:REF
 "@
     [IO.File]::WriteAllText("$output/skyline64.cmd",$compile64)
     Push-Location $output
     try{
         & $env:ComSpec /d /c skyline64.cmd
         if($LASTEXITCODE){throw 'Skyline64 build failed'}
-        $workerHash=(Get-FileHash -LiteralPath 'Skyline64.exe').Hash.ToLowerInvariant()
+        $workerHash=(Get-FileHash -LiteralPath $graphicsExe).Hash.ToLowerInvariant()
         $pair=@"
 #if !defined(OPENSCP_SKYLINE_VULKAN) || !defined(OPENSCP_SKYLINE_FENCE)
 #error Skyline64 builds require Vulkan and fence protection
@@ -52,9 +54,10 @@ cl /nologo /O2 /MT /W4 /WX /EHsc /std:c++17 "$PSScriptRoot/sdk_vulkan_worker.cpp
 #endif
 #define OPENSCP_SKYLINE_WORKER64 "$workerHash"
 "@
+        if($Scene74){$pair+="`r`n#define OPENSCP_SCENE74 1`r`n"}
         [IO.File]::WriteAllText("$output/skyline-pair.h",$pair)
         $graphicsHeader='/FI"'+$output.FullName+'\skyline-pair.h"'
-        Get-FileHash -Algorithm SHA256 Skyline64.exe
+        Get-FileHash -Algorithm SHA256 $graphicsExe
     }finally{Pop-Location}
 }
 if($TrafficWorker){
@@ -134,8 +137,8 @@ try {
         $draw=New-Item -ItemType Directory -Force (Join-Path $output 'draw-test')
         if(Test-Path "$draw/d3d9.dll"){throw 'Unexpected local D3D9 provider'}
         if($VulkanBridge64){
-            [IO.File]::Copy("$output/Skyline64.exe","$draw/Skyline64.exe",$true)
-            if((Get-FileHash -LiteralPath "$draw/Skyline64.exe").Hash -ne $workerHash){throw 'Skyline64 test copy mismatch'}
+            [IO.File]::Copy("$output/$graphicsExe","$draw/$graphicsExe",$true)
+            if((Get-FileHash -LiteralPath "$draw/$graphicsExe").Hash -ne $workerHash){throw 'Skyline64 test copy mismatch'}
         }
         $testBatch=@"
 @echo off

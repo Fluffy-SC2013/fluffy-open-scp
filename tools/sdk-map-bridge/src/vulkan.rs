@@ -26,7 +26,7 @@ struct Resolve {
     layout: vk::PipelineLayout,
     pipeline: vk::Pipeline,
     pool: vk::CommandPool,
-    commands: [vk::CommandBuffer; 2],
+    commands: Vec<vk::CommandBuffer>,
     last: u64,
 }
 
@@ -59,6 +59,7 @@ impl Drop for Resolve {
 #[derive(Clone, Copy)]
 enum Output {
     Sdr,
+    Scene,
     #[cfg(feature = "skyline-hdr10")]
     Hdr10 {
         white: f32,
@@ -69,7 +70,7 @@ enum Output {
 impl Output {
     fn shader(self, width: u32, pitch: u32) -> Result<(&'static [u8], u32)> {
         match self {
-            Self::Sdr if width <= pitch => Ok((
+            Self::Sdr | Self::Scene if width <= pitch => Ok((
                 include_bytes!(concat!(env!("OUT_DIR"), "/city_resolve.spv")),
                 16,
             )),
@@ -90,7 +91,7 @@ impl Output {
         // Pitch is counted in words. Keep the second D3D12 footprint
         // 512-byte aligned even when SDR has an odd number of 256-byte rows.
         let out_pitch = match self {
-            Self::Sdr => pitch,
+            Self::Sdr | Self::Scene => pitch,
             #[cfg(feature = "skyline-hdr10")]
             Self::Hdr10 { .. } if pitch.is_multiple_of(128) => pitch / 2,
             #[cfg(feature = "skyline-hdr10")]
@@ -101,7 +102,14 @@ impl Output {
         }
         let rows = u64::from(height);
         let input = (u64::from(pitch) * rows).checked_next_multiple_of(128)?;
-        let words = input.checked_add(u64::from(out_pitch) * rows)?;
+        let words = if matches!(self, Self::Scene) {
+            let depth_pitch = u64::from(pitch).next_multiple_of(128);
+            input
+                .checked_mul(2)?
+                .checked_add(depth_pitch.checked_mul(rows)?)?
+        } else {
+            input.checked_add(u64::from(out_pitch) * rows)?
+        };
         words.checked_mul(4).filter(|&size| size <= u32::MAX as u64)
     }
 }
@@ -359,10 +367,14 @@ impl Resolve {
                 .allocate_command_buffers(
                     &vk::CommandBufferAllocateInfo::default()
                         .command_pool(self.pool)
-                        .command_buffer_count(2),
+                        .command_buffer_count(if matches!(output, Output::Scene) {
+                            8
+                        } else {
+                            2
+                        }),
                 )
                 .map_err(|_| 25)?;
-            self.commands.copy_from_slice(&cmds);
+            self.commands.clone_from(&cmds);
             for (variant, &cmd) in cmds.iter().enumerate() {
                 d.begin_command_buffer(
                     cmd,
@@ -398,7 +410,7 @@ impl Resolve {
                     &[],
                 );
                 let pc = match output {
-                    Output::Sdr => [width, height, pitch, variant as u32, 0],
+                    Output::Sdr | Output::Scene => [width, height, pitch, variant as u32, 0],
                     #[cfg(feature = "skyline-hdr10")]
                     Output::Hdr10 { white, peak } => {
                         [width, height, pitch, white.to_bits(), peak.to_bits()]
@@ -416,7 +428,7 @@ impl Resolve {
                 // The SDR comparison borrows only [width/2, width) in both
                 // directions. Include the divider itself even for odd widths.
                 let columns = match output {
-                    Output::Sdr if variant != 0 => width - width / 2,
+                    Output::Sdr | Output::Scene if variant & 1 != 0 => width - width / 2,
                     _ => width,
                 };
                 d.cmd_dispatch(cmd, columns.div_ceil(16), height.div_ceil(16), 1);
@@ -438,8 +450,8 @@ impl Resolve {
         }
         Ok(())
     }
-    fn submit(&mut self, wait: u64, split: bool) -> bool {
-        if wait <= self.last || wait == u64::MAX {
+    fn submit(&mut self, wait: u64, mode: usize) -> bool {
+        if mode >= self.commands.len() || wait <= self.last || wait == u64::MAX {
             return false;
         }
         let input = [wait];
@@ -452,7 +464,7 @@ impl Resolve {
             .wait_semaphores(&sem)
             .signal_semaphores(&sem)
             .wait_dst_stage_mask(&[vk::PipelineStageFlags::ALL_COMMANDS])
-            .command_buffers(slice::from_ref(&self.commands[split as usize]))
+            .command_buffers(slice::from_ref(&self.commands[mode]))
             .push_next(&mut values);
         if unsafe {
             self.device
@@ -495,6 +507,36 @@ unsafe extern "C" fn sdk_vk_open(
                 height,
                 pitch,
                 output: Output::Sdr,
+            },
+            out,
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_vk_open_scene(
+    proc: Option<vk::PFN_vkGetInstanceProcAddr>,
+    luid: u64,
+    heap: isize,
+    fence: isize,
+    bytes: u64,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    out: *mut *mut Resolve,
+) -> i32 {
+    unsafe {
+        open(
+            proc,
+            luid,
+            heap,
+            fence,
+            bytes,
+            Frame {
+                width,
+                height,
+                pitch,
+                output: Output::Scene,
             },
             out,
         )
@@ -569,7 +611,18 @@ unsafe fn open(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_vk_submit(context: *mut Resolve, wait: u64, split: bool) -> bool {
     catch_unwind(AssertUnwindSafe(|| unsafe {
-        context.as_mut().is_some_and(|r| r.submit(wait, split))
+        context
+            .as_mut()
+            .is_some_and(|r| r.submit(wait, split as usize))
+    }))
+    .unwrap_or(false)
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_vk_submit_scene(context: *mut Resolve, wait: u64, mode: u32) -> bool {
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        context
+            .as_mut()
+            .is_some_and(|r| r.submit(wait, mode as usize))
     }))
     .unwrap_or(false)
 }
@@ -584,6 +637,19 @@ unsafe extern "C" fn sdk_vk_close(context: *mut Resolve) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn aligned_scene_footprint_includes_the_last_depth_row() {
+        assert_eq!(
+            Output::Scene.required_bytes(1282, 721, 1344),
+            Some(2 * (1344 * 721 * 4 + 256) + 1408 * 721 * 4)
+        );
+        assert_eq!(
+            Output::Scene.required_bytes(1920, 1080, 1920),
+            Some(3 * 1920 * 1080 * 4)
+        );
+        assert_eq!(Output::Scene.required_bytes(1921, 1080, 1920), None);
+        assert_eq!(Output::Scene.required_bytes(1, u32::MAX, u32::MAX), None);
+    }
     #[test]
     fn required_bytes_validates_dimensions_and_bounds() {
         let required_bytes = |w, h, p| Output::Sdr.required_bytes(w, h, p);

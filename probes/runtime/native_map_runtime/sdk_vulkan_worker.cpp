@@ -8,7 +8,8 @@
 static_assert(sizeof(void*)==8);
 extern "C" int sdk_vk_open(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,void**);
 extern "C" int sdk_vk_open_hdr10(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,float,float,void**);
-extern "C" bool sdk_vk_submit(void*,UINT64,bool);
+extern "C" int sdk_vk_open_scene(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,void**);
+extern "C" bool sdk_vk_submit_scene(void*,UINT64,UINT);
 extern "C" void sdk_vk_close(void*);
 
 static int serve(city_vk::Wire& request,HANDLE parent,HANDLE wake,HANDLE heap,HANDLE fence){
@@ -19,14 +20,16 @@ static int serve(city_vk::Wire& request,HANDLE parent,HANDLE wake,HANDLE heap,HA
        pitch!=((w+63u)&~63u)*(hdr?2u:1u) ||
        (hdr && !(white>=1.f && white<peak && peak<=10000.f)))return 3;
     const UINT64 in=(UINT64(pitch)*h*4+511u)&~511ull;
-    const UINT64 total=in+UINT64(pitch)*h*(hdr?2u:4u);
+    const bool scene=request.reserved==1;
+    if(request.reserved>1 || (hdr && scene))return 3;
+    const UINT64 total=scene ? 2*in+UINT64((pitch+127u)&~127u)*h*4 : in+UINT64(pitch)*h*(hdr?2u:4u);
     if(request.bytes<total || request.bytes-total>4*1024*1024)return 4;
     const auto loader=LoadLibraryExW(L"vulkan-1.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
     const auto proc=loader?GetProcAddress(loader,"vkGetInstanceProcAddr"):nullptr;
     if(!proc)return 5;
     void* vk=nullptr;
     const int rc=hdr?sdk_vk_open_hdr10(proc,request.adapter,heap,fence,request.bytes,w,h,pitch,white,peak,&vk)
-                    :sdk_vk_open(proc,request.adapter,heap,fence,request.bytes,w,h,pitch,&vk);
+                    :(scene?sdk_vk_open_scene:sdk_vk_open)(proc,request.adapter,heap,fence,request.bytes,w,h,pitch,&vk);
     if(rc!=0 || !vk)return 6;
     InterlockedExchange(&request.status,1);
     HANDLE events[]={parent,wake};
@@ -35,7 +38,7 @@ static int serve(city_vk::Wire& request,HANDLE parent,HANDLE wake,HANDLE heap,HA
         if(InterlockedCompareExchange(&request.stop,0,0))break;
         const UINT64 wait=request.wait;
         const DWORD split=request.split;
-        if(split>1 || (hdr && split) || !sdk_vk_submit(vk,wait,split!=0)){
+        if(split>(scene?7u:1u) || (hdr && split) || !sdk_vk_submit_scene(vk,wait,split)){
             result=7;
             break;
         }

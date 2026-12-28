@@ -102,7 +102,7 @@ static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader met
         boundPixel={address,revision,true,{}};
     return hr;
 }
-#ifdef OPENSCP_SCENE73
+#if defined(OPENSCP_SCENE73) || defined(OPENSCP_SCENE74)
 static bool scenePass(Device* d){return eligible(d);}
 #endif
 static HRESULT WINAPI begin(Device* d){
@@ -114,6 +114,10 @@ static HRESULT WINAPI begin(Device* d){
     // Read the chord once per scene, outside the shader cache lock.
     const bool inCity=hr==D3D_OK && sdkCityActive();
     showReference=inCity && cityChord(VK_F9);
+#ifdef OPENSCP_SCENE74
+    composite::begin(d,inCity && !recording && !disabled && sdkCityFrameReady() && !authoredMapActive(),
+                     inCity && cityChord(VK_F7));
+#endif
 #ifdef OPENSCP_SCENE73
     if(hr==D3D_OK && !recording)
         live73::begin(d,inCity && sdkCityFrameReady() && !authoredMapActive() && !disabled,
@@ -136,6 +140,9 @@ static HRESULT WINAPI begin(Device* d){
     return hr;
 }
 static HRESULT WINAPI end(Device* d){
+#ifdef OPENSCP_SCENE74
+    const bool resolved=composite::end(d);
+#endif
 #ifdef OPENSCP_SCENE73
     if(ReadAcquire(&live73::enabled)){
         live73::Guard lock(true);
@@ -155,7 +162,11 @@ static HRESULT WINAPI end(Device* d){
     invalidate();
     HRESULT hr=stop.get(d)(d);
 #ifdef OPENSCP_SKYLINE_VULKAN
-    if(hr==D3D_OK && !recording){
+    if(hr==D3D_OK && !recording
+#ifdef OPENSCP_SCENE74
+       && !resolved
+#endif
+    ){
 #ifdef OPENSCP_SKYLINE_ISOLATE
         // Device selection is fixed for the entire process. A system device
         // has no Vulkan state to service, including during a map change.
@@ -230,6 +241,9 @@ static void restoreBindings(Device* d){
 using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
 static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
+#ifdef OPENSCP_SCENE74
+    composite::end(d);
+#endif
 #ifdef OPENSCP_SCENE73
     {live73::Guard lock(true);live73::close();}
 #endif
@@ -481,6 +495,9 @@ static HRESULT WINAPI setRect(Device* d,const RECT* p){
     });
 }
 static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface){
+#ifdef OPENSCP_SCENE74
+    if(!slot && eligible(d))composite::leavingTarget(d,surface);
+#endif
     // A target switch can implicitly reset viewport and scissor.
     if(!slot && eligible(d))raster={};
     HRESULT hr=targets.get(d)(d,slot,surface);

@@ -50,13 +50,18 @@ struct Remote {
     }
 
     bool launch(UINT64 adapter,HANDLE heap,HANDLE fence,UINT64 bytes,
-                UINT w,UINT h,UINT pitch,float white,float peak){
+                UINT w,UINT h,UINT pitch,float white,float peak,bool scene=false){
         wchar_t path[1024]{};
         const DWORD n=GetModuleFileNameW(nullptr,path,_countof(path));
         if(!n || n>=_countof(path))return false;
         auto slash=wcsrchr(path,L'\\');
         if(!slash || slash-path>990)return false;
-        wcscpy_s(slash+1,_countof(path)-(slash+1-path),L"Skyline64.exe");
+#ifdef OPENSCP_SCENE74
+        constexpr auto worker=L"Skyline74.exe";
+#else
+        constexpr auto worker=L"Skyline64.exe";
+#endif
+        wcscpy_s(slash+1,_countof(path)-(slash+1-path),worker);
         Owner file,mapping,parent,heapCopy,fenceCopy;
         file.h=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(!verified(file.h,OPENSCP_SKYLINE_WORKER64))return false;
@@ -76,6 +81,7 @@ struct Remote {
         wire->width=w;
         wire->height=h;
         wire->pitch=pitch;
+        wire->reserved=scene?1u:0u;
         wire->white=white;
         wire->peak=peak;
         SIZE_T size=0;
@@ -88,7 +94,7 @@ struct Remote {
         if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size))return false;
         HANDLE list[]={mapping.h,parent.h,wake.h,heapCopy.h,fenceCopy.h};
         wchar_t cmd[176]{};
-        swprintf_s(cmd,L"Skyline64.exe --skyline-v1 %u %u %u %u %u",
+        swprintf_s(cmd,L"%s --skyline-v1 %u %u %u %u %u",worker,
             HandleToULong(list[0]),HandleToULong(list[1]),HandleToULong(list[2]),
             HandleToULong(list[3]),HandleToULong(list[4]));
         PROCESS_INFORMATION pi{};
@@ -114,11 +120,11 @@ struct Remote {
         if(ready==1)return 1;
         return ready==0 && GetTickCount64()-started<5000?0:-18;
     }
-    bool submit(UINT64 input,bool split){
+    bool submit(UINT64 input,UINT mode){
         // Only reusable after the previous GPU completion. A late output
         // keeps the slot busy, so the worker cannot miss a request.
         wire->wait=input;
-        wire->split=split?1u:0u;
+        wire->split=mode;
         return SetEvent(wake.h)!=FALSE;
     }
     void stop(){

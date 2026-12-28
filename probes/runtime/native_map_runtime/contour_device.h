@@ -168,7 +168,7 @@ static unsigned nextVariant;
 #ifdef OPENSCP_SDK_PRELOAD
 static volatile LONG shaderEpoch;
 namespace draw {
-#ifdef OPENSCP_SCENE73
+#if defined(OPENSCP_SCENE73) || defined(OPENSCP_SCENE74)
 extern "C" bool sdkCityFrameReady();
 static bool scenePass(IDirect3DDevice9*);
 #endif
@@ -414,6 +414,9 @@ static unsigned tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=co
     __except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 #endif
+#if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
+#include "sdk_atlas_gradient.h"
+#endif
 static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                                    IDirect3DPixelShader9** result) {
 #ifdef OPENSCP_SDK_PRELOAD
@@ -442,7 +445,15 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
         // silently turn off the lens. Keep the clear program for menus and
         // opt-out. The residency key stays the exact enhanced source.
         bool optical=alt->focus[0]==0xffff0300 && count<=SHADER_WORDS;
-        auto created=create(device,optical?alt->focus:material,result);
+        const DWORD* program=optical?alt->focus:material;
+#ifdef OPENSCP_SCENE74
+        DWORD stable[2048];
+        if(!optical && atlas::gradient(material,count,stable))program=stable;
+#endif
+        auto created=create(device,program,result);
+#ifdef OPENSCP_SCENE74
+        if(program==stable && FAILED(created))created=create(device,material,result);
+#endif
         if(optical && FAILED(created)){
             optical=false;
             created=create(device,material,result);
@@ -643,7 +654,13 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
     return hr;
 }
 
+#if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
+#include "sdk_scene_composite.h"
+#endif
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
+#if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
+    composite::beforeShader(device,shader);
+#endif
 #if defined(OPENSCP_SCENE73) && defined(OPENSCP_SDK_PRELOAD)
     // The verified bloom combine writes the city before EA draws UI.
     // Never substitute the menu, isolated depth pass, or an unknown shader.

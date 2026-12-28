@@ -8,6 +8,13 @@ extern "C" __declspec(dllexport) DWORD NvOptimusEnablement=1;
 static void waitWorker(city_vk::Resolve& resolve){
     auto& worker=resolve.remote;
     while(!worker.state())Sleep(2);
+    if(worker.state()!=1){
+        DWORD status=0;
+        GetExitCodeProcess(worker.process.h,&status);
+        fprintf(stderr,"Vulkan worker startup failed: %ux%u exit=%lu wire=%ld elapsed=%llu ms\n",
+            resolve.width,resolve.height,status,worker.wire?worker.wire->status:-999L,
+            GetTickCount64()-worker.started);
+    }
     assert(worker.state()==1);
     assert(GetProcessId(worker.process.h)!=GetCurrentProcessId());
 }
