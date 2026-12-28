@@ -5,6 +5,8 @@
 namespace cityGc {
 using Flush=void(__cdecl*)(unsigned);
 static Flush flush;
+static Flush all;
+static Byte* registry;
 static volatile LONG pending;
 static bool matches(const Byte* base){
     auto body=[&](unsigned start,unsigned size,unsigned expected){
@@ -17,10 +19,13 @@ static bool matches(const Byte* base){
     // unregisters only a resource with a single remaining reference.
     return body(0x5bf60,0xad,0x8b6dcb91u) && body(0x306f0,0x37,0x4b0c9cf2u) &&
            body(0x302c0,0x84,0xcf5e0f3fu) && body(0x2ffa0,0x11b,0x6473d455u) &&
-           body(0xfb579,0x82,0xa75b4927u);
+           body(0xfb579,0x82,0xa75b4927u) && body(0x30730,0x41,0xbe9982f4u);
 }
 static void prepare(Byte* base){
     flush=base && matches(base)?reinterpret_cast<Flush>(base+0x306f0):nullptr;
+    all=flush && !sdk_va::envFlag("OPENSCP_DISABLE_FULL_CACHE_GC") ?
+        reinterpret_cast<Flush>(base+0x30730):nullptr;
+    registry=all?base+0xa55f30:nullptr;
 }
 static void releaseScratch(){
     // TLS is only accessed by its own thread. Never invalidate a worker
@@ -51,8 +56,14 @@ static void menu(Byte* system){
     files::releaseHistory();
     files::releaseIdle(false);
     if(inSdkCity() || ReadAcquire(&load42::generation))return;
-    flush(4);
-    if(!inSdkCity() && !ReadAcquire(&load42::generation))flush(5);
+    // FlushAllCaches(1) uses the registry's delayed release list, followed
+    // by all twelve native LRUs. Never force-release a borrowed resource.
+    // Repeat after texture expiry to catch references dropped by dependants.
+    if(all && registry && word(registry))all(1);
+    else {
+        flush(4);
+        if(!inSdkCity() && !ReadAcquire(&load42::generation))flush(5);
+    }
     if(!inSdkCity() && !ReadAcquire(&load42::generation))heapGc::run();
     // The native texture pass may have only just dropped the last
     // non-cache reference. Collect once more after the bounded scans.

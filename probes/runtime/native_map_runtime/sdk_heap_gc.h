@@ -65,7 +65,7 @@ static bool emptyCore(Byte* heap,Core* c){
     // AddCoreInternal: only ordinary, secondary system reservations.
     auto start=reinterpret_cast<Byte*>(c);
     if(c->mapped || c->canFree!=1 || c->canTrim!=1 || c->onShutdown!=1 ||
-       c->callback || c->context || c->reserved!=(16u<<20) ||
+       c->callback || c->context || c->reserved>(16u<<20) || (c->reserved&65535) ||
        c->committed<65536 || c->committed>c->reserved || (c->committed&65535) ||
        c->first!=start+sizeof(Core))return false;
     // The current top, last remainder and initial top are not bin owners.
@@ -116,17 +116,21 @@ static bool collect(Byte* heap,const Api& ops){
     }
     return true;
 }
-static bool run(){
-    if(!module)return false;
+static Byte* owner(){
+    if(!module)return nullptr;
     auto shared=reinterpret_cast<Byte*>(word(module+0xa4f960));
     if(!shared || word(module+0xbf9f94)!=unsigned(shared+0x18) ||
-       word(shared+16)!=11702 || shared[20])return false;
+       word(shared+16)!=11702 || shared[20])return nullptr;
     // Another EA library can publish an OS-global allocator first.
     // Require this factory's name pointer and the post-PreInit handler
     // (0x1a641 replaces the constructor's assertion callback).
     if(word(shared+0x930)!=unsigned(module+0x8f7f58) ||
-       word(shared+0x18+0x8b8)!=unsigned(module+0x17cf0) || word(shared+0x18+0x8bc))return false;
-    return collect(shared+0x18,api);
+       word(shared+0x18+0x8b8)!=unsigned(module+0x17cf0) || word(shared+0x18+0x8bc))return nullptr;
+    return shared+0x18;
+}
+static bool run(){
+    auto heap=owner();
+    return heap && collect(heap,api);
 }
 static void phaseSix(){
     static thread_local LONG done;

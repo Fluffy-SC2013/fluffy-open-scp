@@ -1077,7 +1077,19 @@ int wmain(int argc,wchar_t** argv){
             assert(camera==(mismatch?0u:1u));
         }
 #endif
-        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot);
+        unsigned growthSites=0;
+#ifdef OPENSCP_SKYLINE_MEMORY
+        for(const auto& p:patches)if(p.site==data+0x4e6144 || p.site==data+0x52b274){
+            const bool record=p.site==data+0x52b274;
+            assert(p.after.size()==(record?6u:5u) && p.after[0]==0xe8 && (!record || p.after[5]==0x90));
+            assert(unsigned(p.site)+5+word(p.after.data()+1)==
+                   (record?unsigned(&heapGrowth::compressed):unsigned(&heapGrowth::grow)));
+            ++growthSites;
+        }
+        assert(growthSites==(ea && !mismatch && !sdk_va::envFlag("OPENSCP_DISABLE_HEAP_GC") &&
+                            !sdk_va::envFlag("OPENSCP_DISABLE_HEAP_GROWTH")?2u:0u));
+#endif
+        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

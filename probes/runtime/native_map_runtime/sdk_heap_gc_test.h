@@ -11,8 +11,8 @@ static void __fastcall clearBins(Byte* h,void*){
     ++calls;
 }
 static void __fastcall setOption(Byte* h,void*,unsigned index,unsigned value){
-    assert(index==5 && (value==128u<<10 || value==4u<<20));
-    sim16::put(h+0x8e0,value);
+    assert((index==4 || index==5) && value>=65536 && !(value&65535));
+    sim16::put(h+(index==4?0x8dc:0x8e0),value);
 }
 static unsigned __fastcall trimTail(Byte* h,void*,unsigned pad){
     assert(!pad && word(h+0x8e0)==128u<<10);
@@ -47,8 +47,7 @@ static bool __fastcall freeCore(Byte*,void*,Core* c,bool shutdown){
     sequence=0;
     return true;
 }
-static Core* makeCore(Core* head,Byte* bin,unsigned size){
-    constexpr unsigned reserve=16u<<20;
+static Core* makeCore(Core* head,Byte* bin,unsigned size,unsigned reserve=16u<<20){
     auto c=static_cast<Core*>(VirtualAlloc(nullptr,reserve,MEM_RESERVE,PAGE_READWRITE));
     assert(c && VirtualAlloc(c,size,MEM_COMMIT,PAGE_READWRITE)==c);
     auto first=reinterpret_cast<Byte*>(c+1);
@@ -62,6 +61,61 @@ static Core* makeCore(Core* head,Byte* bin,unsigned size){
     sim16::put(first+bytes,bytes);
     sim16::put(first+bytes+4,8u);sim16::put(first+bytes+8,8u);sim16::put(first+bytes+12,9u);
     return c;
+}
+static unsigned attempts,limit,seenFlags;
+static Byte* __fastcall growMock(Byte* h,void*,unsigned bytes,unsigned commit){
+    ++attempts;
+    const auto length=word(h+0x8dc);
+    assert(!commit && length>=bytes+48 && word(h+0x8e0)<=length);
+    if(length>limit)return nullptr;
+    return reinterpret_cast<Byte*>(makeCore(reinterpret_cast<Core*>(h+0x848),h+0x38,length,length));
+}
+static Byte* __fastcall allocMock(Byte* self,void*,unsigned length,const char*,unsigned flags){
+    seenFlags=16*seenFlags+flags;
+    if(!flags)return self;
+    assert(flags==8);
+    return limit ? static_cast<Byte*>(VirtualAlloc(nullptr,length,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE)):nullptr;
+}
+static void checkPressure(Byte* h,Byte* base){
+    auto save=sdk_va::streaming;
+    auto lock=reinterpret_cast<CRITICAL_SECTION*>(h+0x8f0);
+    loadtest::mock(heapGrowth::add,growMock);
+    loadtest::mock(heapGrowth::coreAlloc,allocMock);
+    sim16::put(h+0x8d8,4096u);
+    h[0x86d]=1;
+    // Captured 71-EA request. Only a 128 KiB reservation fits.
+    limit=131072;
+    assert(!heapGrowth::grow(h,nullptr,97104,0) && attempts==1);
+    EnterCriticalSection(lock);
+    sim16::put(h+0x908,1u);
+    sdk_va::streaming={false,UINT64_MAX};
+    auto first=heapGrowth::grow(h,nullptr,97104,0);
+    assert(first && attempts==3);
+    sdk_va::streaming={true,UINT64_MAX};
+    auto second=heapGrowth::grow(h,nullptr,97104,0);
+    assert(second && attempts==4);
+    assert(!heapGrowth::grow(h,nullptr,131072,0) && attempts==5);
+    assert(word(h+0x8dc)==16u<<20 && word(h+0x8e0)==4u<<20);
+    sim16::put(h+0x908,0u);
+    LeaveCriticalSection(lock);
+    assert(heapGc::run() && releases==5);
+    MEMORY_BASIC_INFORMATION info={};
+    for(auto c:{first,second})assert(VirtualQuery(c,&info,sizeof(info)) && info.State==MEM_FREE);
+    heapGrowth::Alloc table[3]={nullptr,nullptr,heapGrowth::coreAlloc};
+    Byte self[8]={};
+    sim16::put(self,table);sim16::put(self+4,h);
+    auto tag=reinterpret_cast<const char*>(base+0x92f7a4);
+    auto p=heapGrowth::compressed(self,97096,tag,0);
+    assert(p && seenFlags==8 && VirtualQuery(p,&info,sizeof(info)) && info.RegionSize==98304);
+    p[97095]=42;
+    assert(VirtualFree(p,0,MEM_RELEASE));
+    limit=seenFlags=0;
+    assert(heapGrowth::compressed(self,97096,tag,0)==self && seenFlags==0x80);
+    seenFlags=0;
+    assert(heapGrowth::compressed(self,97096,tag+1,0)==self && !seenFlags);
+    assert(heapGrowth::compressed(self,4096,tag,0)==self && !seenFlags);
+    sdk_va::streaming=save;
+    puts("PASS 71-EA 97096-byte request, 128 KiB fragmented fallback, option restore, mapped and ordinary record paths");
 }
 static void check(){
     heapGc::Api ops{};
@@ -143,6 +197,7 @@ static void check(){
            info.State==MEM_RESERVE && info.AllocationBase==pinned);
     sdkTrimLoadCaches();
     assert(calls==before+2 && releases==3);
+    checkPressure(h,base);
     InterlockedExchange(&load42::generation,saveId);
     heapGc::module=savedModule;heapGc::api=savedApi;
     assert(VirtualFree(base,0,MEM_RELEASE) && VirtualFree(pinned,0,MEM_RELEASE));
@@ -151,6 +206,10 @@ static void check(){
     puts("PASS x86 heap GC: 2 empty cores 32 MiB VA / 20 MiB commit, pinned and top retained, second pass and final unpin");
 }
 static void verify(Byte* data){
+    assert(heapGrowth::matches(data) && target(data+0x4e6144)==data+0x4e5840);
+    for(unsigned at:{0x4e6144u,0x52b274u,0x52cd1du,0x4e4d7au,0x4e7684u,0x4e5bb0u,0x92f7a4u}){
+        data[at]^=1;assert(!heapGrowth::matches(data));data[at]^=1;
+    }
     assert(heapGc::matches(data));
     assert(target(data+0x1995)==data+0x4e65a0 && target(data+0x4e68a1)==data+0x4e5360 &&
            target(data+0x4e68af)==data+0x4e5440 && word(data+0x4e56b8)==0x8e5586);

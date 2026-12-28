@@ -1,6 +1,7 @@
 #include "sdk_va_budget.h"
 #ifdef OPENSCP_SKYLINE_MEMORY
 #include "sdk_heap_gc.h"
+#include "sdk_heap_growth.h"
 #endif
 #include "sdk_device_generation.h"
 #include "sdk_retail.h"
@@ -61,6 +62,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
 #ifdef OPENSCP_SKYLINE_MEMORY
     cityGc::prepare(ea?image:nullptr);
     heapGc::prepare(ea?image:nullptr);
+    heapGrowth::prepare(ea?image:nullptr);
 #endif
 #ifdef OPENSCP_SKYLINE_PHOTO
     if(ea)photoCamera::prepareVisibility(image);

@@ -144,6 +144,13 @@ static HRESULT WINAPI end(Device* d){
         if(!city_vk::stockOptIn())return hr;
 #endif
         const bool city=sdkCityActive();
+#if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_UNIFIED)
+        // Drop only our compiled variants on the first menu EndScene.
+        // The immutable bytecode remains available for the next city.
+        static thread_local bool hadCity=false;
+        if(!city && hadCity)trimCompiled(d,0);
+        hadCity=city;
+#endif
         // The loader also presents frames after publishing the terrain.
         // Never submit or start a new worker from a loading frame.
         if(!city || sdkCityFrameReady())

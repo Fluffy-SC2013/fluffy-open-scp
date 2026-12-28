@@ -12,12 +12,19 @@
 namespace loadAccelTest {
 #ifdef OPENSCP_SKYLINE_MEMORY
 static unsigned flushOrder;
+static unsigned registryPasses;
+static void __cdecl flushAll(unsigned depth){
+    assert(depth==1 && !inSdkCity() && !load42::generation);
+    ++registryPasses;
+}
 static void __cdecl flushGraphics(unsigned which){
     assert(which==4 || which==5);
     flushOrder=flushOrder*10+which;
 }
 static void checkCollection(){
     auto prev=cityGc::flush;
+    auto prevAll=cityGc::all;
+    auto prevRegistry=cityGc::registry;
     cityGc::prepare(nullptr);
     cityGc::retired();
     assert(!cityGc::pending);
@@ -63,6 +70,21 @@ static void checkCollection(){
     cityGc::retired();cityGc::entering();
     retail::graphics(system,nullptr,.125f,.003f);
     assert(flushOrder==4545 && !cityGc::pending && !loadAccel::texTtl::remainingScans);
+    cityGc::all=flushAll;
+    cityGc::registry=system+0x1c;
+    cityGc::retired();
+    retail::graphics(system,nullptr,.125f,.003f);
+    retail::graphics(system,nullptr,.125f,.003f);
+    assert(registryPasses==1 && cityGc::pending==2);
+    InterlockedExchange(&loadAccel::texTtl::remainingScans,0);
+    retail::graphics(system,nullptr,.125f,.003f);
+    assert(registryPasses==2 && !cityGc::pending && flushOrder==4545);
+    cityGc::retired();
+    cityGc::entering();
+    retail::graphics(system,nullptr,.125f,.003f);
+    assert(registryPasses==2);
+    cityGc::all=prevAll;
+    cityGc::registry=prevRegistry;
     InterlockedExchange(&load42::generation,priorGen);
     InterlockedExchangePointer(&sdkTerrain,priorCity);
     retail::frameThread=priorFrame;
@@ -807,7 +829,7 @@ static void verify(Byte* data,bool enabled){
         data[at]^=1;assert(!loadAccel::texTtl::matches(data));data[at]^=1;
     }
     assert(target(data+0x5bf88)==data+0x306f0 && target(data+0x5bf8f)==data+0x306f0);
-    for(unsigned at:{0x5bf83u,0x5bf8du,0x306f0u,0x30302u,0x2ffa0u,0xfb594u}){
+    for(unsigned at:{0x5bf83u,0x5bf8du,0x306f0u,0x30302u,0x2ffa0u,0xfb594u,0x30756u}){
         data[at]^=1;assert(!cityGc::matches(data));data[at]^=1;
     }
 #endif
