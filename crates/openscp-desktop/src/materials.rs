@@ -8,7 +8,7 @@ pub(super) struct Pipeline {
     sampler: w::Sampler,
 }
 impl Pipeline {
-    fn new(device: &w::Device, shared: &Pipelines, facade: bool) -> Self {
+    pub(super) fn new(device: &w::Device, shared: &Pipelines, facade: bool) -> Self {
         let format = shared.format;
         let global = &shared.layout;
         let shader = if facade {

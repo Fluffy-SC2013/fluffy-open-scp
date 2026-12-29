@@ -431,6 +431,12 @@ impl Studio {
         cx.notify()
     }
     pub(super) fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
+        if matches!(
+            page,
+            Page::Packages | Page::Maps | Page::Raster | Page::Editor
+        ) {
+            self.prepare_graphics(cx);
+        }
         if page != Page::Editor {
             if self.drag.take().is_some()
                 && let Some(ed) = self.editor.as_mut()

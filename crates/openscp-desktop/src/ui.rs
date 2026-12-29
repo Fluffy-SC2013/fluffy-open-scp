@@ -54,6 +54,7 @@ pub struct Studio {
     language: Locale,
     focus: FocusHandle,
     gpu: Option<Gpu>,
+    graphics_task: Option<Task<anyhow::Result<Gpu>>>,
     prepared: Option<crate::gpu::Painter>,
     preview_clock: light_controls::Clock,
     #[cfg(debug_assertions)]
@@ -85,6 +86,7 @@ impl Studio {
             shell: Shell::new(window, cx),
             focus,
             gpu: None,
+            graphics_task: None,
             prepared: None,
             preview_clock: light_controls::clock(cx),
             #[cfg(debug_assertions)]
@@ -144,6 +146,18 @@ impl Studio {
     pub fn load(&mut self, path: PathBuf, mode: Open, cx: &mut Context<Self>) {
         self.request(false, move || document::open(&path, mode), cx)
     }
+    // A plain dashboard launch doesn't need a second graphics device.
+    // Once the user opens a content browser, overlap DX12 initialization
+    // with package indexing or decoding. Always join on a background worker.
+    fn prepare_graphics(&mut self, cx: &mut Context<Self>) {
+        if self.gpu.is_none() && self.graphics_task.is_none() {
+            self.graphics_task = Some(cx.background_executor().spawn(async {
+                let gpu = Gpu::new().await?;
+                gpu.precompile();
+                Ok(gpu)
+            }));
+        }
+    }
     fn request(
         &mut self,
         keep: bool,
@@ -156,25 +170,28 @@ impl Studio {
         cx.notify();
         #[cfg(debug_assertions)]
         let started = std::time::Instant::now();
+        self.prepare_graphics(cx);
+        let mut initializing = self.graphics_task.take();
         let mut gpu = self.gpu.clone();
         let task = cx.background_executor().spawn(async move {
             let result = op()?;
             let prepared = if let Loaded::Doc(doc) = &result {
-                if gpu.is_none() {
-                    gpu = Some(Gpu::new().await?)
+                if let Some(task) = initializing.take() {
+                    gpu = Some(task.await?)
                 }
                 Some(gpu.as_ref().unwrap().prepare(doc)?)
             } else {
                 None
             };
-            Ok::<_, anyhow::Error>((result, gpu, prepared))
+            Ok::<_, anyhow::Error>((result, gpu, prepared, initializing))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;
                 match result {
-                    Ok((loaded, gpu, prepared)) => {
+                    Ok((loaded, gpu, prepared, initializing)) => {
+                        s.graphics_task = initializing;
                         s.prepared = prepared;
                         if let Some(gpu) = gpu {
                             s.gpu = Some(gpu)

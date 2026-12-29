@@ -18,6 +18,23 @@ pub struct Gpu {
     pipelines: Arc<Mutex<HashMap<w::TextureFormat, Arc<Pipelines>>>>,
 }
 impl Gpu {
+    pub fn precompile(&self) {
+        let common = self.for_format(w::TextureFormat::Bgra8UnormSrgb);
+        common
+            .diffuse
+            .get_or_init(|| materials::Pipeline::new(&self.device, &common, false));
+        common
+            .facade
+            .get_or_init(|| materials::Pipeline::new(&self.device, &common, true));
+    }
+    fn for_format(&self, format: w::TextureFormat) -> Arc<Pipelines> {
+        self.pipelines
+            .lock()
+            .unwrap()
+            .entry(format)
+            .or_insert_with(|| Arc::new(Pipelines::new(&self.device, format)))
+            .clone()
+    }
     /// Compile for the preferred Windows swap-chain format and enqueue the
     /// initial uploads on the loader thread. The first frame reuses this exact
     /// painter; there is no second model or retained staging copy.
@@ -226,13 +243,7 @@ impl Painter {
     }
     fn from_doc(gpu: &Gpu, format: w::TextureFormat, doc: &Document) -> Result<Self> {
         let d = &gpu.device;
-        let pipelines = gpu
-            .pipelines
-            .lock()
-            .unwrap()
-            .entry(format)
-            .or_insert_with(|| Arc::new(Pipelines::new(d, format)))
-            .clone();
+        let pipelines = gpu.for_format(format);
         let uniform = d.create_buffer(&w::BufferDescriptor {
             label: None,
             size: (FLOATS * std::mem::size_of::<f32>()) as u64,
