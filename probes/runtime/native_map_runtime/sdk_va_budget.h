@@ -99,6 +99,47 @@ inline bool queryHeadroom(Headroom* out) noexcept {
     return true;
 }
 
+// Resolve admission asks whether one interval fits, never for an exact
+// maximum. Every candidate starting at cursor or later that could finish
+// before the next region boundary must cover cursor+need-1. If that page
+// is free, verify the last possible start with one contiguous-region query.
+// This skips thousands of small allocations in a fragmented x86 city.
+template<class Query>
+inline bool fitsInterval(uintptr_t cursor,uintptr_t last,SIZE_T need,Query query) noexcept {
+    if(!need)return false;
+    while(cursor<=last && need-1<=last-cursor){
+        const uintptr_t probe=cursor+(need-1);
+        uintptr_t end=0;
+        bool freePage=false;
+        if(!query(probe,end,freePage) || end<probe || end>last)return false;
+        if(freePage){
+            const uintptr_t start=end-(need-1);
+            uintptr_t through=0;
+            bool available=false;
+            if(!query(start,through,available))return false;
+            if(available && through>=end)return true;
+        }
+        if(end==last)break;
+        cursor=end+1;
+    }
+    return false;
+}
+inline SIZE_T resolveInterval(SIZE_T need) noexcept {
+    SYSTEM_INFO si{};
+    GetSystemInfo(&si);
+    const auto first=reinterpret_cast<uintptr_t>(si.lpMinimumApplicationAddress);
+    const auto last=reinterpret_cast<uintptr_t>(si.lpMaximumApplicationAddress);
+    return fitsInterval(first,last,need,[last](uintptr_t at,uintptr_t& end,bool& available){
+        MEMORY_BASIC_INFORMATION mbi{};
+        if(VirtualQuery(reinterpret_cast<LPCVOID>(at),&mbi,sizeof(mbi))!=sizeof(mbi) ||
+           !mbi.RegionSize)return false;
+        const auto base=reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+        end=base+(std::min)(uintptr_t(mbi.RegionSize-1),last-base);
+        available=mbi.State==MEM_FREE;
+        return true;
+    })?need:0;
+}
+
 inline bool admit9On12(const Headroom& h, bool disabled) noexcept {
     if (disabled) return false;
     if constexpr (sizeof(void*) == 4) {

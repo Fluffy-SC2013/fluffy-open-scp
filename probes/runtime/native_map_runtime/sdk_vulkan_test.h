@@ -6,6 +6,9 @@
 extern "C" __declspec(dllexport) DWORD NvOptimusEnablement=1;
 #ifdef OPENSCP_SKYLINE_WORKER64
 static void waitWorker(city_vk::Resolve& resolve){
+    const auto deadline=GetTickCount64()+10000;
+    while(resolve.creating() && GetTickCount64()<deadline)Sleep(1);
+    assert(resolve.creationResult()==0);
     auto& worker=resolve.remote;
     while(!worker.state())Sleep(2);
     if(worker.state()!=1){
@@ -133,6 +136,23 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
 #endif
     // Verify x86 VA admission guards before touching Vulkan or 9On12.
     {
+        // All 12-page layouts, including an interval straddling a probe,
+        // a short trailing hole and a region ending at the address limit.
+        for(UINT mask=0;mask<4096;++mask){
+            for(UINT need=1;need<=13;++need){
+                const UINT run=(1u<<need)-1;
+                bool expected=false;
+                for(UINT i=0;i+need<=12;++i)expected|=((mask>>i)&run)==run;
+                const auto query=[mask](uintptr_t at,uintptr_t& end,bool& available){
+                    assert(at<12);
+                    available=((mask>>at)&1)!=0;
+                    end=at;
+                    while(end<11 && (((mask>>(end+1))&1)!=0)==available)++end;
+                    return true;
+                };
+                assert(sdk_va::fitsInterval(0,11,need,query)==expected);
+            }
+        }
         sdk_va::Headroom healthy{SIZE_T(2048u)<<20,SIZE_T(1024u)<<20,2048u,8192u};
         sdk_va::Headroom lowVa{SIZE_T(400u)<<20,SIZE_T(300u)<<20,400u,8192u};
         sdk_va::Headroom frag{SIZE_T(1500u)<<20,SIZE_T(96u)<<20,1500u,8192u};
@@ -155,6 +175,26 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         assert(!sdk_va::admitVulkanResolve(healthy,1920,1080,1920ull*1080*8,true));
         puts("PASS x86 VA admission guards for 9On12 and Vulkan resolve");
     }
+#if defined(OPENSCP_ASYNC_START) && defined(OPENSCP_SKYLINE_UNIFIED)
+    {
+        // Model a held startup publication, then a failed launch without
+        // a fence. No surface or worker field may be used in either case.
+        auto pending=new city_vk::Resolve();
+        InterlockedExchange(&pending->setupStatus,1);
+        city_vk::active=pending;
+        assert(pending->busy() && !pending->retireOnLoad());
+        assert(!pending->run(nullptr,nullptr,false));
+        city_vk::reset();
+        assert(!city_vk::active && city_vk::retiring==pending && !city_vk::collect());
+        city_vk::loading();
+        assert(city_vk::retiring==pending);
+        InterlockedExchange(&pending->setupStatus,-18);
+        assert(pending->run(nullptr,nullptr,false)==-18);
+        city_vk::loading();
+        assert(!city_vk::retiring);
+        puts("PASS asynchronous reset, load and partial startup failure");
+    }
+#endif
     constexpr DWORD dark=0x00516273;
     // 1282x721 needs 256 bytes of padding before the output plane.
     for(UINT w:{1920u,1351u,1282u,3840u}){
@@ -187,6 +227,14 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             if(GetEnvironmentVariableW(L"OPENSCP_TEST_WORKER_DENIED",nullptr,0)){
                 for(unsigned i=0;i<2;++i){
                     assert(SUCCEEDED(dev->BeginScene()) && SUCCEEDED(dev->EndScene()));
+#ifdef OPENSCP_ASYNC_START
+                    if(auto pending=city_vk::active){
+                        const auto deadline=GetTickCount64()+10000;
+                        while(pending->creating() && GetTickCount64()<deadline)Sleep(1);
+                        assert(pending->creationResult()==-18);
+                        assert(SUCCEEDED(dev->BeginScene()) && SUCCEEDED(dev->EndScene()));
+                    }
+#endif
                     assert(!city_vk::active && city_vk::unsupported);
                 }
                 city_vk::reset();

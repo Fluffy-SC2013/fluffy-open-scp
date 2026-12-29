@@ -53,6 +53,9 @@ struct Handle {
 #if defined(OPENSCP_SCENE78) && defined(OPENSCP_SKYLINE_WORKER64) && !defined(OPENSCP_SKYLINE_HDR10)
 #define OPENSCP_ASYNC_RETURN 1
 #include "sdk_vulkan_handoff.h"
+#ifdef OPENSCP_SCENE80
+#define OPENSCP_ASYNC_START 1
+#endif
 #endif
 struct Slot {
     ComPtr<ID3D12CommandAllocator> allocator;
@@ -89,6 +92,26 @@ struct Resolve {
     void* vk=nullptr;
     bool opened() const {return loader!=nullptr;}
 #endif
+
+#ifdef OPENSCP_ASYNC_START
+    // The render thread owns admission, dimensions, epoch and 9On12.
+    // The one-shot job owns the new private D3D12 objects and Remote until
+    // publication. No D3D9 device, borrowed surface or city lock crosses over.
+    PTP_WORK startup=nullptr;
+    ComPtr<ID3D12Device> setupDevice;
+    UINT64 setupBytes=0;
+    volatile LONG setupStatus=0; // 1 pending, 0 usable, negative init error
+    LONG creationResult() const {return ReadAcquire(&setupStatus);}
+    static void CALLBACK prepare(PTP_CALLBACK_INSTANCE,void* ctx,PTP_WORK){
+        auto& r=*static_cast<Resolve*>(ctx);
+        const int status=r.createStorage(r.setupDevice.Get(),r.width,r.height,r.setupBytes);
+        r.setupDevice.Reset();
+        InterlockedExchange(&r.setupStatus,status);
+    }
+#else
+    LONG creationResult() const {return 0;}
+#endif
+    bool creating() const {return creationResult()>0;}
 
     // All waits on this resolve are serialized. Keep one auto-reset event
     // for allocator retirement and bounded output waits. Drop it if a late
@@ -134,6 +157,7 @@ struct Resolve {
         return !late;
     }
     bool busy() const {
+        if(creating())return true;
         if(!late)return false;
         auto value=sync->GetCompletedValue();
         // A removed device is not a completion signal. Do not enter
@@ -150,6 +174,8 @@ struct Resolve {
 #ifdef OPENSCP_SKYLINE_UNIFIED
     bool drainedOnLoad=false;
     bool retireOnLoad(){
+        const auto status=creationResult();
+        if(status)return status<0;
 #ifdef OPENSCP_ASYNC_RETURN
         if(!handoff.settle(false,late,confirmed))return false;
 #endif
@@ -172,6 +198,16 @@ struct Resolve {
     }
 #endif
     ~Resolve(){
+#ifdef OPENSCP_ASYNC_START
+        if(startup){
+            WaitForThreadpoolWorkCallbacks(startup,FALSE);
+            CloseThreadpoolWork(startup);
+        }
+        if(!sequence){
+            remote.stop();
+            return; // no copy was submitted during startup
+        }
+#endif
 #ifdef OPENSCP_SKYLINE_UNIFIED
         if(drainedOnLoad){
             remote.stop();
@@ -255,10 +291,21 @@ struct Resolve {
         if(vaHeadroomOverride<0){
             sdk_va::Headroom headroom{};
             if(!sdk_va::queryTotals(&headroom))return -17;
-            if(!sdk_va::checkResolve(headroom.availVirtualMiB,w,h,sharedBytes,false,sdk_va::findFreeInterval))
+            if(!sdk_va::checkResolve(headroom.availVirtualMiB,w,h,sharedBytes,false,sdk_va::resolveInterval))
                 return w<=4096 && h<=4096?lowAddressSpace:-17;
         }
         adapter=device->GetAdapterLuid();
+#ifdef OPENSCP_ASYNC_START
+        startup=CreateThreadpoolWork(prepare,this,nullptr);
+        if(!startup)return createStorage(device,w,h,sharedBytes);
+        setupDevice=device;
+        setupBytes=sharedBytes;
+        InterlockedExchange(&setupStatus,1);
+        SubmitThreadpoolWork(startup);
+        return 0;
+    }
+    int createStorage(ID3D12Device* device,UINT w,UINT h,UINT64 sharedBytes){
+#endif
 #ifndef OPENSCP_SKYLINE_WORKER64
         loader=LoadLibraryExW(L"vulkan-1.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
         auto proc=loader?GetProcAddress(loader,"vkGetInstanceProcAddr"):nullptr;
@@ -386,6 +433,8 @@ struct Resolve {
             IDirect3DSurface9* depth=nullptr,bool preUI=false){
 #endif
 #ifdef OPENSCP_SKYLINE_FENCE
+        const auto prepared=creationResult();
+        if(prepared)return prepared>0?0:prepared;
 #ifdef OPENSCP_ASYNC_RETURN
         if(!handoff.settle(true,late,confirmed))return 0;
 #endif
@@ -567,10 +616,11 @@ struct Guard{
 };
 #ifdef OPENSCP_SKYLINE_FENCE
 // At most one private heap may be outstanding. No new instance until it
-// retires. No borrowed surface, game device or CPU worker is kept here.
+// retires. A pending startup may retain only the underlying D3D12 device.
 inline Resolve* retiring=nullptr;
 inline bool collect(){
     if(!retiring)return true;
+    if(retiring->creating())return false;
 #ifdef OPENSCP_ASYNC_RETURN
     if(!retiring->handoff.settle(false,retiring->late,retiring->confirmed))return false;
 #endif
@@ -582,7 +632,7 @@ inline bool collect(){
 #endif
 inline void release(){
 #ifdef OPENSCP_ASYNC_RETURN
-    if(active && !active->handoff.settle(false,active->late,active->confirmed)){
+    if(active && (active->creating() || !active->handoff.settle(false,active->late,active->confirmed))){
         retiring=active;
         active=nullptr;
         return;

@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory,[string]$FixtureRoot,[switch]$DrawTest,
-      [string]$EaImage,[string[]]$SavePair,[string]$TrafficWorker,[string]$VulkanBridge64,[switch]$Scene74,[switch]$Scene77,[switch]$Scene78)
+      [string]$EaImage,[string[]]$SavePair,[string]$TrafficWorker,[string]$VulkanBridge64,[switch]$Scene74,[switch]$Scene77,[switch]$Scene78,[switch]$Scene80)
 $ErrorActionPreference='Stop'
 if($EaImage){
     if(!$FixtureRoot -or $SavePair.Count -ne 2 -or !$env:OPENSCP_MATERIAL_FIXTURE){
@@ -24,10 +24,11 @@ if(!$vs){throw 'x86 MSVC tools unavailable'}
 $vcvars=Join-Path $vs 'VC/Auxiliary/Build/vcvars32.bat'
 $pairHeader=''
 $graphicsHeader=''
+if($Scene80){$Scene78=$true}
 if($Scene78){$Scene77=$true}
 if($Scene77){$Scene74=$true}
 if($Scene74 -and !$VulkanBridge64){throw 'Scene74 requires VulkanBridge64'}
-$graphicsExe=if($Scene78){'Skyline78.exe'}elseif($Scene77){'Skyline77.exe'}elseif($Scene74){'Skyline74.exe'}else{'Skyline64.exe'}
+$graphicsExe=if($Scene80){'Skyline80.exe'}elseif($Scene78){'Skyline78.exe'}elseif($Scene77){'Skyline77.exe'}elseif($Scene74){'Skyline74.exe'}else{'Skyline64.exe'}
 if($VulkanBridge64){
     # The x86 CL flags may include a Traffic64 pairing header. The compute
     # worker has no simulation duties and links only the x64 Vulkan entry points.
@@ -59,6 +60,7 @@ cl /nologo /O2 /MT /W4 /WX /EHsc /std:c++17 "$PSScriptRoot/sdk_vulkan_worker.cpp
         if($Scene74){$pair+="`r`n#define OPENSCP_SCENE74 1`r`n"}
         if($Scene77){$pair+="`r`n#define OPENSCP_SCENE77 1`r`n"}
         if($Scene78){$pair+="`r`n#define OPENSCP_SCENE78 1`r`n"}
+        if($Scene80){$pair+="`r`n#define OPENSCP_SCENE80 1`r`n"}
         [IO.File]::WriteAllText("$output/skyline-pair.h",$pair)
         $graphicsHeader='/FI"'+$output.FullName+'\skyline-pair.h"'
         Get-FileHash -Algorithm SHA256 $graphicsExe
