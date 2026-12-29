@@ -2,6 +2,7 @@
 //! setup is required. Data and build semantics are shared with the old host.
 include!("app_modules.rs");
 mod native_host;
+pub use mod_flow::native as workflow;
 
 use activity::AppState;
 pub use native_host::{AppHandle, Event, Paths};

@@ -258,3 +258,142 @@ fn native_raster_bytes_mips_and_copy_only_contract() {
     assert!(save_raster_pixels(None, wrong).is_err());
     assert!(!root.join("bad.package").exists());
 }
+#[test]
+fn native_graph_persists_nodes_slots_and_dependencies_in_one_revision() {
+    use openscp_app::workflow;
+    let (app, _, _) = fixture();
+    let created = app
+        .block_on(mod_project_create(
+            &app.state,
+            ModProjectCreateRequest {
+                name: "Studio".into(),
+                author: Some("Author".into()),
+                description: Some("Native test".into()),
+                mod_type: Some("assets".into()),
+                group_id: None,
+            },
+        ))
+        .unwrap();
+    let mut graph = workflow::load(&app, &created.rel_path).unwrap().graph;
+    let original = graph.clone();
+    let building = graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "building-asset")
+        .unwrap()
+        .id
+        .clone();
+    let output = graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "output")
+        .unwrap()
+        .id
+        .clone();
+    assert!(graph.connect(&building, &building, None, true).is_err());
+    assert!(graph.connect(&output, &building, Some(1), true).is_err());
+    assert!(
+        graph
+            .connect("texture-input-1", &building, Some(6), true)
+            .is_err()
+    );
+    graph.nodes[0].position = [45., 123.];
+    graph
+        .connect("texture-input-1", &building, Some(4), true)
+        .unwrap();
+    assert_eq!(graph.dependencies[&building].len(), 5);
+    graph
+        .connect("texture-input-1", &building, Some(0), false)
+        .unwrap();
+    assert!(graph.dependencies[&building].contains(&"texture-input-1".into()));
+    graph
+        .update_config(&output, serde_json::json!({"file":"output.package"}))
+        .unwrap();
+    let next = workflow::save(&app, graph).unwrap();
+    assert_ne!(next.graph.revision, original.revision);
+    assert!(workflow::save(&app, original).is_err());
+    let reloaded = workflow::load(&app, &created.rel_path).unwrap().graph;
+    assert_eq!(reloaded.nodes[0].position, [45., 123.]);
+    assert_eq!(reloaded.schema(&building).unwrap().config["slot0"], "");
+    assert_eq!(
+        reloaded.schema(&building).unwrap().config["slot4"],
+        "texture-input-1"
+    );
+    assert_eq!(
+        reloaded.schema(&output).unwrap().config["file"],
+        "output.package"
+    );
+    assert_eq!(
+        reloaded.dependencies[&building],
+        next.graph.dependencies[&building]
+    );
+    let mut incomplete = reloaded.clone();
+    incomplete.schemas.pop();
+    assert!(workflow::save(&app, incomplete).is_err());
+    let mut bad = reloaded.clone();
+    bad.nodes[0].kind = "output".into();
+    assert!(workflow::save(&app, bad).is_err());
+    assert_eq!(
+        workflow::load(&app, &created.rel_path)
+            .unwrap()
+            .graph
+            .revision,
+        reloaded.revision
+    );
+}
+
+#[test]
+fn native_graph_map_artwork_is_staged_by_role_and_survives_project_reopen() {
+    use openscp_app::workflow;
+    let (app, _, _) = fixture();
+    let p = app
+        .block_on(mod_project_create(
+            &app.state,
+            ModProjectCreateRequest {
+                name: "Coast".into(),
+                author: Some("Author".into()),
+                description: Some("Map".into()),
+                mod_type: Some("map".into()),
+                group_id: None,
+            },
+        ))
+        .unwrap();
+    app.block_on(code_flow(&app.state,FlowRequest{project:p.rel_path.clone(),action:"initialize".into(),payload:serde_json::json!({"mod_type":"map","workflow":"half-coast","author":"Author","description":"Map"})})).unwrap();
+    let mut graph = workflow::load(&app, &p.rel_path).unwrap().graph;
+    let recipe = graph
+        .schemas
+        .iter()
+        .find(|n| n.kind == "map-recipe")
+        .unwrap();
+    let mut config = recipe.config.clone();
+    let id = recipe.id.clone();
+    for (kind, w, h, color) in [
+        ("thumb", 640, 400, 31),
+        ("loadingBackdrop", 1280, 720, 71),
+        ("browseSellSheet", 1280, 720, 143),
+    ] {
+        let picture = image::RgbaImage::from_pixel(w, h, image::Rgba([color, 127, 255, 255]));
+        let mut png = std::io::Cursor::new(vec![]);
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        if kind != "thumb" {
+            assert!(workflow::import_artwork(&app, &p.rel_path, "thumb", png.get_ref()).is_err());
+        }
+        let relative = workflow::import_artwork(&app, &p.rel_path, kind, png.get_ref()).unwrap();
+        let bytes = workflow::artwork(&app, &p.rel_path, &relative).unwrap();
+        assert_eq!(
+            image::load_from_memory(&bytes).unwrap().into_rgba8(),
+            picture
+        );
+        config["images"][kind] = relative.into();
+    }
+    assert!(workflow::artwork(&app, &p.rel_path, "../package.json").is_err());
+    assert_eq!(
+        workflow::load(&app, &p.rel_path).unwrap().graph.revision,
+        graph.revision
+    );
+    graph.update_config(&id, config.clone()).unwrap();
+    workflow::save(&app, graph).unwrap();
+    let reopened = workflow::load(&app, &p.rel_path).unwrap().graph;
+    assert_eq!(reopened.schema(&id).unwrap().config, config);
+    assert_eq!(config["artwork"], "generated-isometric-v1");
+}

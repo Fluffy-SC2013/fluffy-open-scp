@@ -79,17 +79,24 @@ pub(super) fn read_menu_image(root: &Path, payload: &Value) -> Result<Value, Str
 // Use separate assets for new crops so an unsaved replacement cannot change
 // the image referenced by the saved recipe. Keep legacy path imports readable.
 fn cropped_map_image(kind: &str, encoded: &str) -> Result<(String, Vec<u8>), String> {
+    if encoded.len() > 8 * 1024 * 1024 {
+        return Err("Cropped map image too large".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded).map_err(|e| e.to_string())?;
+    map_image_bytes(kind, &bytes)
+}
+
+pub(super) fn map_image_bytes(kind: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), String> {
     let (stem, size) = match kind {
         "thumb" => ("region-thumb", (640, 400)),
         "loadingBackdrop" => ("loading-backdrop", (1280, 720)),
         "browseSellSheet" => ("browse-sell-sheet", (1280, 720)),
         _ => return Err("Unknown map image kind".into()),
     };
-    if encoded.len() > 8 * 1024 * 1024 {
+    if bytes.len() > 6 * 1024 * 1024 {
         return Err("Cropped map image too large".into());
     }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded).map_err(|e| e.to_string())?;
     let dimensions = image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png)
         .into_dimensions().map_err(|e| e.to_string())?;
     if dimensions != size {

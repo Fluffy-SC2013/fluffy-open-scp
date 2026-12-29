@@ -47,6 +47,10 @@ mod map_route_smoothing;
 #[path = "mod_flow_map_native_tests.rs"]
 mod map_native_tests;
 
+#[cfg(not(tauri_host))]
+#[path = "../../crates/openscp-app/src/workflow.rs"]
+pub mod native;
+
 pub const FORMAT: &str = "openscp.mod";
 /// Stable resource locations shared by project creation, existing projects and schemas.
 pub fn ensure_project_layout(root: &Path, mod_type: &str) -> Result<Value, String> {
