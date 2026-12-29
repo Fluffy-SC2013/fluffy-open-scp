@@ -53,8 +53,38 @@ static bool permissions(const Byte* mgr,const U* heads,U n,U m,U* out){
 #ifdef OPENSCP_INDEPENDENT_OWNER
 static thread_local bool legacyReplay;
 #endif
-// Check column extents once per run. All writes use the
-// original heap operations. Stop BEFORE the first unsupported pop so
+// Root removal never needs an upward pass. Keep the binary layout and
+// strict comparisons of city::sift, including left priority on a tie.
+static __forceinline void popRoot(Heap* heap,Node* root){
+    // Indexed child selection wins for a hot pointer array, but serializes
+    // cache misses on a large heap. Dispatch on the current working set,
+    // not the city size. See --traffic-heap for the crossover sweep.
+    constexpr U pointerBudget=32*1024;
+    if(U(heap->end-heap->begin)>pointerBudget/sizeof(Node*)){
+        eraseAt(heap,root,0);
+        return;
+    }
+    auto rows=heap->begin;
+    Node* tail=*--heap->end;
+    const U n=U(heap->end-rows);
+    if(n){
+        U pos=0;
+        const float key=tail->cost;
+        while(pos<n/2){
+            U child=2*pos+1;
+            if(child+1<n)child+=U(rows[child]->cost>rows[child+1]->cost);
+            Node* next=rows[child];
+            if(!(key>next->cost))break;
+            rows[pos]=next;
+            next->rank=int(pos);
+            pos=child;
+        }
+        rows[pos]=tail;
+        tail->rank=int(pos);
+    }
+    root->rank=-1;
+}
+// Check column extents once per run. Stop BEFORE the first unsupported pop so
 // the normal path sees it unchanged, including rank and equal-key order.
 static U lowerRun(Byte* r,Heap* heap,U limit){
 #ifdef OPENSCP_INDEPENDENT_OWNER
@@ -93,14 +123,15 @@ static U lowerRun(Byte* r,Heap* heap,U limit){
         if(off>=16*n || (off&15) || v->rank!=0)break;
         const U id=off/16;
         if(reinterpret_cast<const U*>(stamps.start)[id]&1){
-            eraseAt(heap,v,0);++used;continue;
+            if(incremental)popRoot(heap,v);else eraseAt(heap,v,0);
+            ++used;continue;
         }
         const bool lower=v->g>v->rhs;
         if(!lower && !incremental)break;
         const float key=lower?v->rhs:v->g;
         if(key>v->cost){
             if(!incremental)break;
-            eraseAt(heap,v,0);city14::enqueue(heap,nullptr,v,key);++used;continue;
+            popRoot(heap,v);city14::enqueue(heap,nullptr,v,key);++used;continue;
         }
         const int spare=lower?3:4;
         if(heap->limit-heap->end<spare || heap->end-heap->begin>0x1000000-spare)break;
@@ -158,7 +189,7 @@ static U lowerRun(Byte* r,Heap* heap,U limit){
         }
         Relaxed out[4];
         if(count<2 || !sdk_junction(rows,count,returnAllowed(mgr,j),out))break;
-        eraseAt(heap,v,0);
+        if(incremental)popRoot(heap,v);else eraseAt(heap,v,0);
         v->g=updated;
         for(U k=0;k<count;++k)commitCost(heap,targets[k],out[k]);
         if(!lower)commitCost(heap,v,replacement);

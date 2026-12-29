@@ -126,7 +126,7 @@ static unsigned throughExits(const Network& net,unsigned incoming,unsigned dir,u
     }
     return used;
 }
-static unsigned candidates(Byte* route,unsigned id,unsigned dir,unsigned* ids,float* costs,bool vehicle){
+static unsigned scalarCandidates(Byte* route,unsigned id,unsigned dir,unsigned* ids,float* costs,bool vehicle){
     Network net(route);
     if(!inSdkCity() || !ids || !costs || !net.load(id,dir))return filterStock(route,id,dir,ids,costs);
     unsigned edges[4],used=0;
@@ -163,6 +163,7 @@ static unsigned candidates(Byte* route,unsigned id,unsigned dir,unsigned* ids,fl
     }
     return used;
 }
+#include "sdk_shared_exits.h"
 static unsigned __fastcall filter(Byte* route,void*,unsigned id,unsigned dir,unsigned* ids,float* costs){
     return candidates(route,id,dir,ids,costs,trafficMode::assisted && _ReturnAddress()==image+0x49c154);
 }

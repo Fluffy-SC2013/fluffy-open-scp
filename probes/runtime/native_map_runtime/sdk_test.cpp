@@ -808,6 +808,9 @@ int wmain(int argc,wchar_t** argv){
     if(argc==3 && !wcscmp(argv[1],L"--traffic-growth"))return test37::scale::runGrowth(argv[2]);
     if(argc==3 && !wcscmp(argv[1],L"--traffic-fleet"))return test37::fleet::run(argv[2]);
     if(argc==2 && !wcscmp(argv[1],L"--traffic-queues"))return test37::fleet::queues();
+    if(argc==2 && !wcscmp(argv[1],L"--traffic-sharing"))return test37::sharing::run();
+    if(argc==2 && !wcscmp(argv[1],L"--traffic-pools"))return test37::sharing::run(true);
+    if(argc==2 && !wcscmp(argv[1],L"--traffic-heap"))return test37::sharing::queues();
     if(argc==3 && (!wcscmp(argv[1],L"--ea37-test") || !wcscmp(argv[1],L"--ea39-test")))return test37::run(argv[2]);
 #endif
     if(argc==3 && !wcscmp(argv[1],L"--save-bench"))return saveBench::run(argv[2]);

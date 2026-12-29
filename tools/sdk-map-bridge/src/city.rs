@@ -27,6 +27,37 @@ extern "C" fn sdk_shadow_period(size: u32) -> u32 {
     city::shadow_period(size)
 }
 #[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_group_vehicle_exits(
+    incoming: *const u32,
+    count: u32,
+    directed: u32,
+    scratch: *mut u32,
+    keys: *mut u32,
+) -> u32 {
+    if count == 0
+        || directed == 0
+        || incoming.is_null()
+        || keys.is_null()
+        || scratch.is_null()
+        || count as usize > isize::MAX as usize / 4
+    {
+        return 0;
+    }
+    // Owner supplies three disjoint numeric slices. The scratch bitmap
+    // needs ceil(directed / 32) words and at most min(count, directed)
+    // keys can be emitted. Never retain pointers to the owner's buffers.
+    unsafe {
+        city::group_vehicle_exits(
+            std::slice::from_raw_parts(incoming, count as usize),
+            directed,
+            std::slice::from_raw_parts_mut(scratch, directed.div_ceil(32) as usize),
+            std::slice::from_raw_parts_mut(keys, count.min(directed) as usize),
+        )
+        .unwrap_or(0) as u32
+    }
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_route_snapshot(links: *const [u32; 2], out: *mut [u32; 4], n: u32) {
     let links = unsafe { std::slice::from_raw_parts(links, n as usize) };
     for i in 0..2 * n {

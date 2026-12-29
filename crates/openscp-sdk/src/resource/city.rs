@@ -1,5 +1,72 @@
 //! Numeric kernels shared by the city host. No native objects or render handles.
 pub const NO_EDGE: u32 = u32::MAX;
+
+/// Collect distinct directed approaches in road order for one immutable
+/// destination and policy. Compute the exits for these keys once, then use
+/// the original input keys to consume the answers in vehicle order.
+/// Exclude per-car detours. A missing key, invalid edge or short buffer
+/// returns None, in which case the caller must process the batch normally.
+///
+/// Supply ceil(directed_count / 32) scratch words and space for at most
+/// min(incoming.len(), directed_count) keys. Scratch needs no initialization
+/// between calls. Nothing scales with the vehicle count beyond reading it.
+pub fn group_vehicle_exits(
+    incoming: &[u32],
+    directed_count: u32,
+    scratch: &mut [u32],
+    keys: &mut [u32],
+) -> Option<usize> {
+    let words = scratch.get_mut(..directed_count.div_ceil(32) as usize)?;
+    words.fill(0);
+    for &edge in incoming {
+        if edge >= directed_count {
+            return None;
+        }
+        words[(edge >> 5) as usize] |= 1 << (edge & 31);
+    }
+    let mut count = 0;
+    for (i, &word) in words.iter().enumerate() {
+        let mut bits = word;
+        while bits != 0 {
+            *keys.get_mut(count)? = (i as u32) * 32 + bits.trailing_zeros();
+            bits &= bits - 1;
+            count += 1;
+        }
+    }
+    Some(count)
+}
+
+#[test]
+fn grouped_exits_clear_stale_keys_and_reject_overrides() {
+    let mut words = [u32::MAX; 3];
+    let mut out = [88; 7];
+    let keys = [64, 33, 3, 32, 31, 0, 3, 31, 33];
+    assert_eq!(
+        group_vehicle_exits(&keys, 65, &mut words, &mut out),
+        Some(6)
+    );
+    assert_eq!(out, [0, 3, 31, 32, 33, 64, 88]);
+    assert_eq!(
+        group_vehicle_exits(&[1; 64], 65, &mut words, &mut out),
+        Some(1)
+    );
+    assert_eq!(out[0], 1);
+    assert_eq!(group_vehicle_exits(&keys, 64, &mut words, &mut out), None);
+    assert_eq!(
+        group_vehicle_exits(&[NO_EDGE], 65, &mut words, &mut out),
+        None
+    );
+    assert_eq!(
+        group_vehicle_exits(&keys, 65, &mut words[..2], &mut out),
+        None
+    );
+    assert_eq!(
+        group_vehicle_exits(&keys, 65, &mut words, &mut out[..5]),
+        None
+    );
+    assert_eq!(group_vehicle_exits(&[], 0, &mut [], &mut []), Some(0));
+}
+
 pub fn exits(first: u32, links: &[[u32; 2]]) -> [u32; 4] {
     let mut out = [NO_EDGE; 4];
     let mut edge = first;
