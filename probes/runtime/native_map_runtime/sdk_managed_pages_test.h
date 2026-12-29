@@ -2,7 +2,7 @@
 // Independent 9On12 device only. Pyramid colors differ at every level.
 // Render + read back to check native uploads separately from the CPU view.
 static void checkPagedPixels(IDirect3DDevice9* dev,IDirect3DTexture9* tex,DWORD color=0x80402010u,
-                             UINT changed=UINT_MAX,DWORD replacement=0){
+                             UINT changed=UINT_MAX,DWORD replacement=0,UINT band=UINT_MAX){
     using Microsoft::WRL::ComPtr;
     ComPtr<IDirect3DStateBlock9> state;
     ComPtr<IDirect3DSurface9> original,rt,copy;
@@ -19,8 +19,9 @@ static void checkPagedPixels(IDirect3DDevice9* dev,IDirect3DTexture9* tex,DWORD 
     assert(dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1)==D3D_OK);
     assert(dev->SetSamplerState(0,D3DSAMP_MIPFILTER,D3DTEXF_POINT)==D3D_OK);
     struct Vertex{float x,y,z,w,u,v;} quad[4];
+    const float v=band==UINT_MAX?.75f:(float(band)+.5f)/8.f;
     for(int i=0;i<4;++i)
-        quad[i]={float(i&1)*2-.5f,float(i/2)*2-.5f,0,1,.75f,.75f};
+        quad[i]={float(i&1)*2-.5f,float(i/2)*2-.5f,0,1,.75f,v};
     for(UINT m=0;m<12;++m){
         assert(dev->SetSamplerState(0,D3DSAMP_MAXMIPLEVEL,m)==D3D_OK);
         assert(dev->BeginScene()==D3D_OK);
@@ -29,7 +30,8 @@ static void checkPagedPixels(IDirect3DDevice9* dev,IDirect3DTexture9* tex,DWORD 
         assert(dev->GetRenderTargetData(rt.Get(),copy.Get())==D3D_OK);
         D3DLOCKED_RECT r{};
         assert(copy->LockRect(&r,nullptr,D3DLOCK_READONLY)==D3D_OK);
-        assert(*static_cast<DWORD*>(r.pBits)==(m==changed?replacement:color+m));
+        const DWORD expected=color+m+(band==UINT_MAX?0u:(band>>m)*256u);
+        assert(*static_cast<DWORD*>(r.pBits)==(m==changed?replacement:expected));
         assert(copy->UnlockRect()==D3D_OK);
     }
     assert(dev->SetRenderTarget(0,original.Get())==D3D_OK);
@@ -148,6 +150,52 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         assert(tex->UnlockRect(11)==D3D_OK && !page->dirty);
     }
     puts("PASS 9On12 atlas: bind while locked, all 12 old colors then 12 new, one flush, readonly tail");
+    {
+        const bool priorCity=city,priorReady=frameReady;
+        const auto priorBudget=sdk_va::streaming;
+        const auto priorWrites=pages::rewrites;
+        city=frameReady=true;
+        sdk_va::streaming={false,UINT64_MAX};
+        assert(!page->interactiveAtlas());
+        assert(tex->AddDirtyRect(nullptr)==D3D_OK && page->interactiveAtlas());
+        sdk_va::streaming.limited=true;
+        assert(!page->interactiveAtlas());
+        sdk_va::streaming.limited=false;
+        frameReady=false;
+        assert(!page->interactiveAtlas());
+        frameReady=true;
+        assert(page->resolve()==D3D_OK);
+        for(bool bands:{true,false}){
+            for(UINT m=0;m<12;++m){
+                D3DLOCKED_RECT r{};
+                assert(tex->LockRect(m,&r,nullptr,0)==D3D_OK);
+                for(UINT y=0;y<(2048u>>m);++y){
+                    const DWORD delta=bands?(y/256u)*256u:0;
+                    std::fill_n(reinterpret_cast<DWORD*>(static_cast<BYTE*>(r.pBits)+r.Pitch*y),
+                                2048u>>m,0x80402010u+m+delta);
+                }
+            }
+            for(UINT m=0;m<11;++m)assert(tex->UnlockRect(m)==D3D_OK);
+            if(bands)checkPagedPixels(dev,tex.Get());
+            assert(tex->UnlockRect(11)==D3D_OK && !page->dirty && !page->locked());
+            if(bands)for(UINT b=0;b<8;++b)
+                checkPagedPixels(dev,tex.Get(),0x80402010u,UINT_MAX,0,b);
+        }
+        checkPagedPixels(dev,tex.Get());
+        UINT attempts=0;
+        assert(pages::submitAtlas(true,[&](bool strips){
+            assert(strips==(attempts++==0));
+            return strips?D3DERR_INVALIDCALL:D3D_OK;
+        })==D3D_OK && attempts==2);
+        assert(pages::submitAtlas(true,[&](bool strips){
+            assert(strips);++attempts;return D3DERR_DEVICELOST;
+        })==D3DERR_DEVICELOST && attempts==3);
+        city=priorCity;
+        frameReady=priorReady;
+        sdk_va::streaming=priorBudget;
+        pages::rewrites=priorWrites;
+        puts("PASS 9On12 256-row atlas: eight positions x 12 mips, full retry, device loss and VA gate");
+    }
     {
         const bool priorCity=city,priorReady=frameReady;
         const auto priorBudget=sdk_va::streaming;

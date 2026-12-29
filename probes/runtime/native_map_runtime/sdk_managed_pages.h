@@ -50,6 +50,18 @@ struct RewriteBudget {
 };
 static thread_local RewriteBudget rewrites;
 
+// A full 2048-square interactive atlas can reuse a 2 MiB system surface
+// instead of committing 16 MiB for every edit. Keep ordinary uploads whole.
+constexpr UINT stripRows=256;
+template<class Upload>
+static HRESULT submitAtlas(bool strips,Upload send){
+    HRESULT hr=send(strips);
+    // The first scratch surface has been released. Retry any incomplete
+    // level in full, including rows already accepted by the device.
+    if(strips && FAILED(hr) && hr!=D3DERR_DEVICELOST)hr=send(false);
+    return hr;
+}
+
 struct Level {
     UINT width=0,height=0,offset=0;
     void* view=nullptr;
@@ -87,6 +99,25 @@ struct Level {
             hr=target->UnlockRect(index);
         }
         if(!borrowed)unmap();
+        return hr;
+    }
+    HRESULT transferRows(Device* d,HANDLE file,Texture* staging,IDirect3DSurface9* src,
+                         IDirect3DSurface9* dst){
+        // All atlas views have been released. Fault this mip only once,
+        // then reuse the same scratch rows until its last texel is sent.
+        if(!map(file))return E_OUTOFMEMORY;
+        HRESULT hr=D3D_OK;
+        for(UINT y=0;y<height;y+=stripRows){
+            const UINT n=(std::min)(stripRows,height-y);
+            const RECT region{0,LONG(y),LONG(width),LONG(y+n)};
+            hr=copy(staging,0,file,&region);
+            if(FAILED(hr))break;
+            const RECT rows{0,0,LONG(width),LONG(n)};
+            const POINT at{0,LONG(y)};
+            hr=d->UpdateSurface(src,&rows,dst,&at);
+            if(FAILED(hr))break;
+        }
+        unmap();
         return hr;
     }
 };
@@ -280,7 +311,11 @@ struct Page final : Texture {
     // Resolve in descending dimensions. UpdateSurface consumes the source
     // synchronously, so its next smaller mip may reuse the same scratch
     // allocation. No staging surface is retained across resolves or Reset.
-    HRESULT upload(UINT single){
+    bool interactiveAtlas()const{
+        return initialized && count==12 && levels[0].width==2048 && dirty==0xfffu &&
+               sdkCityActive() && sdkCityFrameReady() && !sdk_va::streaming.tight();
+    }
+    HRESULT upload(UINT single,bool strips=false){
         ComPtr<Texture> staging;
         ComPtr<IDirect3DSurface9> src;
         Device* d=device.Get();
@@ -290,28 +325,33 @@ struct Page final : Texture {
             const UINT w=part?UINT(part->right-part->left):mip.width;
             const UINT h=part?UINT(part->bottom-part->top):mip.height;
             if(!staging){
-                HRESULT hr=makeTexture.get(d)(d,w,h,1,0,format,D3DPOOL_SYSTEMMEM,&staging,nullptr);
+                const UINT rows=strips?stripRows:h;
+                HRESULT hr=makeTexture.get(d)(d,w,rows,1,0,format,D3DPOOL_SYSTEMMEM,&staging,nullptr);
                 if(FAILED(hr))return hr;
                 hr=staging->GetSurfaceLevel(0,&src);
                 if(FAILED(hr))return hr;
             }
-            HRESULT hr=mip.copy(staging.Get(),0,file,part);
-            if(FAILED(hr))return hr;
             ComPtr<IDirect3DSurface9> dst;
-            hr=native->GetSurfaceLevel(i,&dst);
+            HRESULT hr=native->GetSurfaceLevel(i,&dst);
             if(FAILED(hr))return hr;
-            const RECT box{0,0,LONG(w),LONG(h)};
-            const POINT at{part?part->left:0,part?part->top:0};
-            hr=d->UpdateSurface(src.Get(),&box,dst.Get(),&at);
+            if(strips && h>stripRows){
+                hr=mip.transferRows(d,file,staging.Get(),src.Get(),dst.Get());
+            }else{
+                hr=mip.copy(staging.Get(),0,file,part);
+                if(FAILED(hr))return hr;
+                const RECT box{0,0,LONG(w),LONG(h)};
+                const POINT at{part?part->left:0,part?part->top:0};
+                hr=d->UpdateSurface(src.Get(),&box,dst.Get(),&at);
+            }
             if(FAILED(hr))return hr;
             dirty&=~(1u<<i);
             mip.synced=true;
         }
         return D3D_OK;
     }
-    HRESULT resolve(UINT single=UINT_MAX){
+    HRESULT resolve(){
         if(managed || (native && !dirty))return D3D_OK;
-        if(locked(single))return D3DERR_INVALIDCALL;
+        if(locked())return D3DERR_INVALIDCALL;
         const bool restoring=!native;
         if(restoring){
             Device* d=device.Get();
@@ -321,7 +361,7 @@ struct Page final : Texture {
             native->SetPriority(priority);
             identity.store(native.Get(),std::memory_order_release);
         }
-        const HRESULT hr=upload(single);
+        const HRESULT hr=upload(UINT_MAX);
         if(FAILED(hr))return hr;
         if(restoring)paceUpload(device.Get());
         return D3D_OK;
@@ -389,7 +429,9 @@ struct Page final : Texture {
             // A pending write (including Reset or AddDirtyRect) requires
             // the full level. Only an isolated write may use its lock box.
             if(!single)mip.unmap();
-            const HRESULT hr=resolve(single?i:UINT_MAX);
+            const HRESULT hr=submitAtlas(!single && interactiveAtlas(),[&](bool strips){
+                return upload(single?i:UINT_MAX,strips);
+            });
             if(single)mip.unmap();
             if(FAILED(hr))return D3D_OK;
             if(uploaded)initialized=true;
