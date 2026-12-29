@@ -31,7 +31,6 @@ pub(super) struct Dashboard {
     pub operations: Vec<sc_store::Operation>,
     telemetry: Option<sc_store::RenderTelemetrySummary>,
     telemetry_error: Option<String>,
-    expanded: bool,
     loaded: bool,
     charts: charts::Charts,
     pub stats: Option<PackageStatisticsResponse>,
@@ -168,14 +167,7 @@ impl Dashboard {
             Err(e) => self.telemetry_error = Some(error_text(e)),
         }
     }
-    fn statistics(
-        &self,
-        p: Palette,
-        wide: bool,
-        medium: bool,
-        hover: &Entity<Hover>,
-        cx: &Context<Studio>,
-    ) -> Div {
+    fn statistics(&self, p: Palette, wide: bool, medium: bool, hover: &Entity<Hover>) -> Div {
         let l = p.language;
         let description = l.t(
             "按资源类型、覆盖率、容量与压缩效率拆开的互补指标（历史打开的 package）。",
@@ -438,14 +430,7 @@ impl Dashboard {
                 .child(compression)
                 .child(rank)
         };
-        section = section.child(cards).child(charts::breakdown(
-            p,
-            stats,
-            &self.charts,
-            self.expanded,
-            cx,
-        ));
-        section
+        section.child(cards)
     }
 }
 impl Studio {
@@ -559,7 +544,6 @@ impl Studio {
                     layout.analytics_columns == 4,
                     layout.analytics_columns >= 2,
                     &hover,
-                    cx,
                 ))
                 .child(d.timings(p, layout.analytics_columns == 1, w, cx))
                 .child(d.recent(p, !layout.summary_pairs, layout.list_limit, cx));

@@ -67,7 +67,6 @@ const SECTIONS: &[Section] = &[
         "Mods / Assets",
         &[
             (Page::Projects, IconName::Building2),
-            (Page::Overrides, IconName::Inspector),
             (Page::Maps, IconName::Map),
             (Page::Raster, IconName::Palette),
         ],
@@ -146,7 +145,6 @@ fn nav_icon(page: Page, fallback: IconName) -> Icon {
         Page::Notes => "StickyNote",
         Page::Packages => "Package",
         Page::Projects => "Rocket",
-        Page::Overrides => "Shield",
         Page::Maps => "Map",
         Page::Raster | Page::Rendering => "Image",
         Page::Runtime => "Activity",
@@ -649,7 +647,6 @@ impl Studio {
                     Page::Notes => "/notes",
                     Page::Packages => "/packages",
                     Page::Projects => "/studio",
-                    Page::Overrides => "/studio/diagnostics",
                     Page::Maps => "/studio/map",
                     Page::Raster => "/studio/raster",
                     Page::Runtime => "/runtime-observer",
@@ -789,7 +786,8 @@ impl Studio {
                     // must not steal the first match or the keyboard selection.
                     .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
                         let nav = &mut s.shell.navigation;
-                        if nav.pointer.replace(e.position) != Some(e.position) && nav.selected != i {
+                        if nav.pointer.replace(e.position) != Some(e.position) && nav.selected != i
+                        {
                             nav.selected = i;
                             cx.notify()
                         }
@@ -880,9 +878,13 @@ fn command_line(text: String, width: Pixels, title: bool, cx: &App) -> Div {
 impl Studio {
     pub(super) fn verify_palette(&self, w: &Window, cx: &App) {
         let rows = self.results(cx);
-        assert!(rows.len() >= 14);
+        let menu_size = SECTIONS
+            .iter()
+            .map(|section| section.2.len())
+            .sum::<usize>();
+        assert!(rows.len() >= menu_size);
         let width = px(640.).min(w.viewport_size().width - px(32.)) - px(34.);
-        for (i, (_, title, path)) in rows.into_iter().take(14).enumerate() {
+        for (i, (_, title, path)) in rows.into_iter().take(menu_size).enumerate() {
             assert_eq!(
                 &**command_label(title.clone(), width, true, cx),
                 title.as_str()
@@ -916,6 +918,18 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::{Page, adjacent};
+    #[test]
+    fn studio_menu_has_only_projects_maps_and_raster() {
+        let pages = super::SECTIONS
+            .iter()
+            .find(|section| section.2.iter().any(|(p, _)| *p == Page::Projects))
+            .unwrap()
+            .2;
+        assert_eq!(
+            pages.iter().map(|(page, _)| *page).collect::<Vec<_>>(),
+            [Page::Projects, Page::Maps, Page::Raster]
+        );
+    }
     #[test]
     fn tabs_cycle_in_both_directions() {
         let pages = [Page::Overview, Page::Workflow, Page::Files];

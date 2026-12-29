@@ -118,7 +118,7 @@ fn example_stats() -> super::PackageStatisticsResponse {
 }
 
 #[test]
-fn expanded_breakdown_remains_in_page_flow_and_switches_language() {
+fn summary_charts_lead_directly_into_timings_and_switch_language() {
     let mut app = TestAppContext::single();
     let (view, cx) = fixture(&mut app);
     cx.update(|_, cx| {
@@ -164,9 +164,10 @@ fn expanded_breakdown_remains_in_page_flow_and_switches_language() {
         assert_eq!(entries.origin.y == capacity.origin.y, columns > 1);
         assert_eq!(entries.origin.y == dominant.origin.y, columns == 4);
         assert!(entries.origin.y > mix.bottom().max(coverage.bottom()));
-        let toggle = cx.debug_bounds("breakdown").unwrap();
-        assert!(toggle.origin.y > dominant.bottom());
-        assert!(toggle.size.width < px(260.));
+        let timings = cx.debug_bounds("overview-timings").unwrap();
+        // GPUI snaps the two row edges independently to physical pixels.
+        let gap = timings.origin.y - dominant.bottom();
+        assert!((gap - px(12.)).abs() <= px(1.), "gap {gap:?}");
     }
     for id in ["count-bar-0", "entry-spark-0", "capacity-spark-4"] {
         let target = cx.debug_bounds(id).expect(id);
@@ -182,23 +183,13 @@ fn expanded_breakdown_remains_in_page_flow_and_switches_language() {
         );
     }
     cx.simulate_mouse_move(gpui::point(px(1.), px(1.)), None, Default::default());
-    let before = cx.debug_bounds("overview-timings").unwrap();
-    let toggle = cx.debug_bounds("breakdown").unwrap();
-    cx.simulate_click(toggle.center(), Default::default());
-    assert!(cx.debug_bounds("breakdown-title").is_some());
-    let first = cx.debug_bounds("package-detail-0").unwrap();
-    let fifth = cx.debug_bounds("package-detail-4").unwrap();
-    let after = cx.debug_bounds("overview-timings").unwrap();
-    assert!(fifth.origin.y > first.bottom());
-    assert!(after.origin.y > fifth.bottom() && after.origin.y > before.origin.y);
-    cx.simulate_click(toggle.center(), Default::default());
-    assert_eq!(
-        cx.debug_bounds("overview-timings").unwrap().origin.y,
-        before.origin.y
-    );
+    let old = cx.debug_bounds("open-docs").unwrap();
     cx.update(|_, cx| view.update(cx, |s, cx| s.change_language(cx)));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("breakdown").unwrap().size.width > toggle.size.width);
+    assert_ne!(
+        cx.debug_bounds("open-docs").unwrap().size.width,
+        old.size.width
+    );
     cx.update(|_, cx| assert!(view.read(cx).shell.dashboard.loaded));
 }
 

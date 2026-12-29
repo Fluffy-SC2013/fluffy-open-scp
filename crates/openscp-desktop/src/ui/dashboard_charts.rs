@@ -8,7 +8,6 @@ pub(super) struct Charts {
     pub sizes: Ranked,
     pub entries: Ranked,
     pub capacity: Ranked,
-    packages: Vec<Ranked>,
 }
 fn top(ext: &[ExtensionStat], size: bool, take: usize) -> Ranked {
     ranks(ext, size)
@@ -45,11 +44,6 @@ impl Charts {
             sizes: top(&stats.extensions, true, 6),
             entries: sparks(stats, false),
             capacity: sparks(stats, true),
-            packages: stats
-                .packages
-                .iter()
-                .map(|p| top(&p.extensions, true, 5))
-                .collect(),
         }
     }
 }
@@ -320,87 +314,6 @@ pub(super) fn ranking(p: Palette, items: &Ranked, total: u64) -> Div {
             )
     }))
 }
-pub(super) fn breakdown(
-    p: Palette,
-    stats: &PackageStatisticsResponse,
-    charts: &Charts,
-    expanded: bool,
-    cx: &Context<Studio>,
-) -> Div {
-    let l = p.language;
-    let (icon, label) = if expanded {
-        ("ChevronUp", l.t("收起明细", "Hide breakdown"))
-    } else {
-        (
-            "ChevronDown",
-            l.t("展开 package 明细", "Show package breakdown"),
-        )
-    };
-    let root = stack().flex_none().gap(px(12.)).child(
-        div().flex().child(
-            row()
-                .id("package-breakdown-toggle")
-                .debug_selector(|| "breakdown".into())
-                .gap(px(7.))
-                .px(px(13.))
-                .bg(rgb(p.surface))
-                .text_size(px(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .h(px(34.))
-                .justify_center()
-                .border_1()
-                .border_color(rgb(p.line))
-                .rounded(px(4.))
-                .cursor_pointer()
-                .text_color(rgb(p.muted))
-                .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
-                .child(symbol(icon, 16.))
-                .child(label)
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.shell.dashboard.expanded = !s.shell.dashboard.expanded;
-                    cx.notify();
-                })),
-        ),
-    );
-    if !expanded {
-        return root;
-    }
-    // Like the Vue section, detail cards extend the outer scroll area. Each
-    // package has its own intrinsic height (0 to 5 extension rows).
-    let mut list = stack().gap(px(8.)).flex_none().child(
-        heading(l.t("按 package 明细", "Per-package breakdown"))
-            .debug_selector(|| "breakdown-title".into()),
-    );
-    for (i, (pkg, sizes)) in stats.packages.iter().zip(&charts.packages).enumerate() {
-        let total = pkg.known_decompressed + pkg.unknown_decompressed;
-        let tip = pkg.path.clone();
-        list = list.child(
-            card(p)
-                .debug_selector(move || format!("package-detail-{i}"))
-                .child(
-                    row()
-                        .gap(px(8.))
-                        .child(
-                            heading(pkg.name.clone())
-                                .id(("overview-package-detail", i))
-                                .text_size(px(13.))
-                                .flex_1()
-                                .min_w_0()
-                                .whitespace_nowrap()
-                                .overflow_hidden()
-                                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
-                        )
-                        .child(
-                            muted(p, format!("{} · {}", number(pkg.entry_count), bytes(total)))
-                                .flex_none(),
-                        ),
-                )
-                .child(ranking(p, sizes, total)),
-        );
-    }
-    root.child(list)
-}
-
 #[cfg(test)]
 mod tests {
     use super::axis;

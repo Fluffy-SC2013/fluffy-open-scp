@@ -57,7 +57,7 @@ impl Studio {
                     .await;
                 let done = this
                     .update_in(cx, |s, w, cx| {
-                        if s.busy || s.shell.working || s.shell.analysis.scanning || s.shell.desk.pending.is_some() {
+                        if s.busy || s.shell.working || s.shell.desk.pending.is_some() {
                             return false;
                         }
                         // A completed camera read or save schedules the new form
@@ -260,7 +260,6 @@ impl Studio {
                             }
                             43=>{
                                 assert!(s.saved);
-                                std::fs::copy(root.join("a.package"),root.join("b.package")).unwrap();
                                 s.browse(root.join("a.package").display().to_string(),cx)
                             }
                             44=>{
@@ -268,19 +267,9 @@ impl Studio {
                                 let doc=document::entry(&s.shell.services.as_ref().unwrap().package(v.package.package_id).unwrap(),0).unwrap();
                                 assert_eq!(doc.raster_id.unwrap().instance,0xef);
                                 assert!(matches!(doc.content,Content::Texture(bytes) if bytes==vec![255;256]));
-                                s.go(Page::Overrides,w,cx)
+                                s.go(Page::Overview,w,cx);
+                                step=47;
                             }
-                            45=>{
-                                s.shell.analysis.game.update(cx,|input,cx|input.set_value(root.display().to_string(),w,cx));
-                                s.scan_overrides(cx)
-                            }
-                            46=>{
-                                let report=s.shell.analysis.report.as_ref().unwrap();
-                                assert!(report.conflicts.iter().any(|v|v.instance_id==0xef&&v.chain.len()==2&&v.chain.last().unwrap().wins));
-                                s.change_language(cx);
-                                assert_eq!(Page::Overrides.title(s.language),"Override detection");
-                            }
-                            47=>{s.change_language(cx);s.go(Page::Overview,w,cx)}
                             48=>{
                                 use sc_properties::{Property,PropertyFile,PropType,PropertyEncoding,Kind,Value};
                                 let data=PropertyFile{claimed_count:2,values:vec![

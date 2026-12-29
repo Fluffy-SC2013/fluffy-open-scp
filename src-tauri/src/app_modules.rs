@@ -50,6 +50,7 @@ pub mod road_asset;
 pub mod road_appearance_preview;
 pub mod mod_project;
 pub mod mod_project_repo;
+#[cfg(tauri_host)]
 pub mod overrides;
 pub mod package_browser;
 pub mod package_service;

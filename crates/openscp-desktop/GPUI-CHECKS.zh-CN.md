@@ -20,7 +20,6 @@
 | 笔记工作区 | workspace/notes.vue | notes、packages/notes。资源与效果分类、筛选、TGI 批注与跨页访问 | 长文本、批量记录与失效引用的全部空态未逐项确认 |
 | 源文件解析 | packages/index.vue | packages 下的 explorer、workspace、rows、inspect、notes 和 mesh。目录、多包标签、可调三栏、虚拟列表、五列资源、筛选、右键、批注、十六进制及属性查看、网格导出 | 仍需按资源类型逐项核对预览、专用属性编辑器与全部快捷键 |
 | 开发工作台 | studio/index.vue、studio/components | projects、project_forms、project_dashboard、behavior。项目和分组、日历、项目总览、行为表单、已有图编辑、保存回读和 Actions 入口 | 尚缺旧图自由拖线、空工程创建全套建筑场景和日历方向键。未覆盖所有项目模板 |
-| 复写检测 | studio/panels/diagnostics.vue | analysis。双来源输入、扫描、统计、展开覆盖链和分页 | 大规模跨目录冲突及失效路径提示需逐项比对 |
 | 地图面板 | studio/panels/map.vue | studio_tools/region、scope。真实区域、资源层、地块和道路。独立 GPU 编辑器支持地形编辑 | 面板是俯视图，旧版内嵌 3D 仍缺。末轮调试版真实区域生成概览耗时 3.74 秒 |
 | Raster 绘制 | studio/panels/raster.vue | studio_tools/raster。用途、目录筛选、输入和 PNG、JSON 导出 | 高级招牌、涂鸦配方及字典写回仍缺 |
 | devtool | runtime-observer | analysis。已存事件、离线日志和筛选，列表复用读取结果 | 未在游戏进程内做实时采集，未验证实时监控 |
@@ -42,7 +41,7 @@ cargo test --locked -p openscp-desktop --features shell-smoke,overview-tests -- 
 
 - 页头随页面滚动。分别点击文档、package、日志和查看全部，验证目标路由。四项指标按原版展示，资产沿用 data-source.ts 的预留值 0。
 - 验证载入、空数据、失败和刷新保留快照。按 600、620、720、850、1100 像素的断点检查不同组件。打开侧栏时另测 960、1101、1280、1920 像素的中文深色与英文浅色界面。
-- 在多包样本上核对数量图、两张趋势图的悬停位置、明细展开和收起、语言切换与各卡片边界。690 像素单列布局必须容纳 228 像素的八行图表。
+- 在多包样本上核对数量图、两张趋势图的悬停位置、语言切换与各卡片边界。汇总卡片与渲染耗时之间只保留 12 像素间隔。690 像素单列布局必须容纳 228 像素的八行图表。
 - 在独立数据库中打开合成 DBPF 的历史记录，核对索引、未变化时不重扫、近七天渲染耗时的排序、取消清空及确认清空后的数据库回读。
 - 尚待实机核对字体、图标、指针命中、滚动流畅度与过渡动画。数值采用位移和透明度动画，未复现 CSS 三维翻转。日志文案按当前原生监控台实际能力显示。未验收后续菜单。
 

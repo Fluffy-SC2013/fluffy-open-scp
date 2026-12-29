@@ -249,15 +249,14 @@ impl Studio {
                     (191., Page::Notes),
                     (266., Page::Packages),
                     (341., Page::Projects),
-                    (375., Page::Overrides),
-                    (409., Page::Maps),
-                    (443., Page::Raster),
-                    (518., Page::Runtime),
-                    (552., Page::Settings),
-                    (627., Page::Knowledge),
-                    (661., Page::Rendering),
-                    (695., Page::Engine),
-                    (770., Page::Feedback),
+                    (375., Page::Maps),
+                    (409., Page::Raster),
+                    (484., Page::Runtime),
+                    (518., Page::Settings),
+                    (593., Page::Knowledge),
+                    (627., Page::Rendering),
+                    (661., Page::Engine),
+                    (736., Page::Feedback),
                 ] {
                     if y < height {
                         press!(78., y);

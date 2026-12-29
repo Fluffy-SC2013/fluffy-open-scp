@@ -207,7 +207,6 @@ pub fn init(cx: &mut App) {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Page {
     Overview,
-    Overrides,
     Maps,
     Raster,
     Runtime,
@@ -233,7 +232,6 @@ impl Page {
         match self {
             Self::Maps => l.t("地图面板", "Map panel"),
             Self::Raster => l.t("Raster 绘制", "Raster painting"),
-            Self::Overrides => l.t("复写检测", "Override detection"),
             Self::Runtime => "devtool",
             Self::Rendering => l.t("渲染管线简介", "Rendering pipeline"),
             Self::Engine => l.t("GlassBox 引擎简介", "GlassBox engine"),
@@ -603,7 +601,6 @@ impl Studio {
             Page::Distribution => self.inventory(cx),
             Page::Overview => self.load_dashboard(cx),
             Page::Maps | Page::Raster => self.list_sources(cx),
-            Page::Overrides => self.load_roots(cx),
             Page::Camera | Page::Knowledge | Page::Rendering | Page::Engine => {}
             Page::Workflow => self.load_flow(cx),
             Page::Files => self.fetch_files(cx),
@@ -624,7 +621,6 @@ impl Studio {
             Page::Feedback => self.feedback_view(p, w, cx),
             Page::Distribution => self.distribution_view(p, cx),
             Page::Knowledge | Page::Rendering | Page::Engine => self.knowledge_view(p, w, cx),
-            Page::Overrides => self.override_view(p, cx),
             Page::Runtime => self.logs_view(p, cx),
             Page::Maps | Page::Raster => self.source_view(p, cx),
             Page::Camera => self.camera_view(p, cx),
@@ -665,7 +661,6 @@ impl Studio {
                         | Page::Knowledge
                         | Page::Rendering
                         | Page::Engine
-                        | Page::Overrides
                 ),
                 |d| {
                     d.gap(px(12.)).py(px(12.)).px(px(16.)).child(
@@ -722,8 +717,6 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.mount_override_folder(w, cx);
-        self.mount_picked_root(w, cx);
         self.mount_buffer(w, cx);
         self.mount_camera(w, cx);
         self.mount_variant(w, cx);
