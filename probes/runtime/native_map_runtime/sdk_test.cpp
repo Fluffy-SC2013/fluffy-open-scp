@@ -935,6 +935,8 @@ int wmain(int argc,wchar_t** argv){
             std::ifstream fixture(argv[2],std::ios::binary);
             fixture.seekg(0x9e5680);
             if(!fixture.read(reinterpret_cast<char*>(data+0x9e5680),16))return 8;
+            fixture.seekg(0x9e7be8);
+            if(!fixture.read(reinterpret_cast<char*>(data+0x9e7be8),24))return 8;
             fixture.seekg(0x9f751c);
             if(!fixture.read(reinterpret_cast<char*>(data+0x9f751c),4))return 8;
             fixture.seekg(0xa00254);
@@ -1113,7 +1115,8 @@ int wmain(int argc,wchar_t** argv){
         assert(growthSites==(ea && !mismatch && !sdk_va::envFlag("OPENSCP_DISABLE_HEAP_GC") &&
                             !sdk_va::envFlag("OPENSCP_DISABLE_HEAP_GROWTH")?2u:0u));
 #endif
-        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+ruleSites);
+        const unsigned terrainSites=ea && !mismatch?8u:0u;
+        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+ruleSites+terrainSites);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

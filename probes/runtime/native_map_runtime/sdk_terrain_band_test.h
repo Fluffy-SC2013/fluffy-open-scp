@@ -1,4 +1,5 @@
 #pragma once
+#include "sdk_terrain_frustum_test.h"
 namespace bandTest {
 static unsigned misses;
 static bool __fastcall fallback(Byte*,void*,const Byte*,const float*,const float*,int){
@@ -108,6 +109,7 @@ static void checkTiles(){
 }
 static void check(){
     checkTiles();
+    frustumTest::check();
     using namespace terrainBand;
     Bytes region(0x25180),camera(0x3b0);
     auto prior=InterlockedExchangePointer(&sdkTerrain,region.data());
@@ -115,7 +117,12 @@ static void check(){
     loadtest::mock(native,fallback);
     unsigned seed=29,accepted=0;
     auto number=[&](){seed=1664525*seed+1013904223;return float(int(seed>>9)-4194304)/4194304.f;};
-    for(unsigned j=0;j<131072;j++){
+    for(unsigned trial=0;trial<262144;trial++){
+        const auto j=trial%131072;
+        if(trial==131072){
+            seed=29;
+            _mm_setcsr(0x9f80);
+        }
         const float size=(j&1)?2048.f:8192.f;
         float a[3]={number()*size,number()*size,number()*200};
         float span=1+float((j>>2)%128);
@@ -131,7 +138,7 @@ static void check(){
         assert(hit==reference(factor,blend,scale,lod,eye,a,b));
         accepted+=unsigned(hit);
     }
-    assert(accepted && accepted<131072 && !misses);
+    assert(accepted && accepted<262144 && !misses);
     float a[3]={0,0,-100},b[3]={0,0,100};
     for(int lod=0;lod<30;lod++){
         Band limits=band(1,0,1,lod);
@@ -144,16 +151,19 @@ static void check(){
     }
     assert(selectBand(nullptr,nullptr,nullptr,nullptr,nullptr,-1));
     assert(selectBand(nullptr,nullptr,nullptr,nullptr,nullptr,30));
+    _mm_setcsr(0x3f80);
+    assert(selectBand(nullptr,nullptr,nullptr,nullptr,nullptr,1));
     _mm_setcsr(0x9fc0);
     assert(selectBand(nullptr,nullptr,nullptr,nullptr,nullptr,1));
     _mm_setcsr(saved);
     InterlockedExchangePointer(&sdkTerrain,nullptr);
     assert(selectBand(nullptr,nullptr,nullptr,nullptr,nullptr,1));
     InterlockedExchangePointer(&sdkTerrain,prior);
-    assert(misses==4);
-    printf("PASS EA terrain bands 131072 comparisons, %u hits, 90 edge checks, 4 fallbacks\n",accepted);
+    assert(misses==5);
+    printf("PASS EA terrain bands 262144 comparisons (FTZ off/on), %u hits, 90 edge checks, 5 fallbacks\n",accepted);
 }
 static void verify(Byte* base,bool enabled){
+    frustumTest::verify(base,enabled);
     assert(terrainBand::matches(base));
     assert(terrainBand::tiles::matches(base));
     for(unsigned at:{0x7fd678u,0x7fd7ceu,0x7fd81du,0x7fd992u,0x80b225u,0x809949u,0x8098fcu,0x809186u}){

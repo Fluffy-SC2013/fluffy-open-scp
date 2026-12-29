@@ -1,4 +1,5 @@
 #pragma once
+#include "sdk_terrain_frustum.h"
 // EA BFC850 cTerrainRegion::LODSelect uses BF8830 twice. Unlike the
 // earlier retail build, the radius excludes Z and BF7CB0 expands both
 // band edges independently. Keep the existing recursion and mode tests.
@@ -28,7 +29,9 @@ static bool intersects(Band limits,const float* eye,const float* lo,const float*
     return !(nearEdge>limits.maxDistance || limits.minDistance>=farEdge);
 }
 static bool __fastcall selectBand(Byte* region,void*,const Byte* camera,const float* lo,const float* hi,int lod){
-    if(!inSdkCity() || unsigned(lod)>29 || (_mm_getcsr()&0xffc0)!=0x1f80)
+    // EA starts with FTZ (0x9f80). SQRTPS and the retail SQRTSS obey
+    // the same MXCSR. Reject DAZ, unmasked exceptions and directed rounding.
+    if(!inSdkCity() || unsigned(lod)>29 || !retail::supportedMxcsr(_mm_getcsr()))
         return native(region,camera,lo,hi,lod);
     float eye[3];memcpy(eye,camera+0x3a4,sizeof(eye));
     Band limits=band(scene::scalar(region+0x25100),scene::scalar(region+0x25104),
@@ -46,6 +49,7 @@ static bool matches(const Byte* base){
 }
 static void prepare(){
     if(!matches(image))return;
+    frustum::prepare();
     native=reinterpret_cast<Intersect>(image+0x7f8830);
     for(unsigned rva:{0x7fc9b3u,0x7fca96u}){
         auto site=image+rva;
