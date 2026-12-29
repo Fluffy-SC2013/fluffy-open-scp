@@ -9,6 +9,8 @@ license.workspace = true
 shell-smoke = []
 
 [dependencies]
+sha2 = "0.10"
+sc-audio = { path = "../sc-audio" }
 sc-store = { path = "../sc-store" }
 gpui = "=0.2.2"
 gpui-component-assets = "=0.5.1"
@@ -32,4 +34,4 @@ bytemuck = { version = "1", features = ["derive"] }
 raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }
+windows = { version = "0.62", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_Media_Multimedia"] }

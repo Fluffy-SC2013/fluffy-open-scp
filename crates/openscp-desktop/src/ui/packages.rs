@@ -1,4 +1,6 @@
 use super::*;
+#[path = "media.rs"]
+mod media;
 #[path = "property.rs"]
 mod property;
 #[path = "resource_preview.rs"]
@@ -7,6 +9,7 @@ use package::{ExportFormat as Format, TgiDto as Tgi};
 pub(super) struct Browser {
     edit: Option<property::PropertyDraft>,
     preview: Option<resource_preview::Preview>,
+    media: Option<media::Panel>,
     regions: Vec<sc_properties::region_map::RegionSummary>,
     files: Vec<PackageFile>,
     pub(super) current: Option<package::OpenPackageResponse>,
@@ -24,6 +27,7 @@ impl Browser {
         Self {
             edit: None,
             preview: None,
+            media: None,
             regions: vec![],
             files: vec![],
             current: None,
@@ -38,6 +42,9 @@ impl Browser {
         }
     }
     fn clear(&mut self, cx: &mut Context<Studio>) {
+        if let Some(media) = self.media.take() {
+            media.release(cx)
+        }
         if let Some(resource_preview::Preview::Image { image, .. }) = self.preview.take() {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
@@ -341,11 +348,26 @@ impl Studio {
         )
     }
     fn export_file(&mut self, format: Format, ext: &str, cx: &mut Context<Self>) {
-        let Some((package_id, tgi)) = self.shell.browser.selected() else {
+        let Some(media::Target {
+            package_id,
+            tgi,
+            media_id,
+        }) = self.shell.browser.export_target(format)
+        else {
+            self.failed = Some(
+                self.language
+                    .t(
+                        "请先在音频预览中选择音源。",
+                        "Select a source in the audio preview first.",
+                    )
+                    .into(),
+            );
+            cx.notify();
             return;
         };
+        let suffix = media_id.map(|id| format!("-{id:08X}")).unwrap_or_default();
         let name = format!(
-            "{:08X}-{:08X}-{:08X}.{ext}",
+            "{:08X}-{:08X}-{:08X}{suffix}.{ext}",
             tgi.type_id, tgi.group, tgi.instance
         );
         let path =
@@ -357,7 +379,7 @@ impl Studio {
                     tgi,
                     format,
                     output_path: file.display().to_string(),
-                    media_id: None,
+                    media_id,
                 };
                 let _ = this.update(cx, |s, cx| {
                     s.service(
@@ -624,13 +646,28 @@ impl Studio {
                             move |s, _, cx| s.inspect(c.clone(), 0, true, cx),
                         ))
                     })
-                    .child(ctl(
-                        "graphics",
-                        l.t("在视图中打开", "Viewport"),
-                        true,
-                        cx,
-                        |s, w, cx| s.confirm_view(w, cx, |s, cx| s.viewport_resource(cx)),
-                    ))
+                    .when(media::supported(t.type_id), |d| {
+                        d.child(ctl(
+                            "preview-media",
+                            if t.type_id == 0x3768_40D7 {
+                                l.t("视频", "Video")
+                            } else {
+                                l.t("音频", "Audio")
+                            },
+                            b.media.is_some(),
+                            cx,
+                            |s, w, cx| s.open_media(w, cx),
+                        ))
+                    })
+                    .when(!media::supported(t.type_id), |d| {
+                        d.child(ctl(
+                            "graphics",
+                            l.t("在视图中打开", "Viewport"),
+                            true,
+                            cx,
+                            |s, w, cx| s.confirm_view(w, cx, |s, cx| s.viewport_resource(cx)),
+                        ))
+                    })
                     .child(ctl(
                         "annotate",
                         l.t("批注", "Annotate"),
@@ -670,6 +707,9 @@ impl Studio {
                 .into_iter()
                 .enumerate()
                 {
+                    if !media::show_format(t.type_id, format) {
+                        continue;
+                    }
                     let ext = format!("{format:?}").to_ascii_lowercase();
                     formats = formats.child(ctl(
                         ("format", i),
@@ -697,6 +737,17 @@ impl Studio {
                     v.error.as_deref().unwrap_or_default()
                 ),
             ))
+        }
+        if let Some(media) = &b.media {
+            return stack().flex_1().gap_3().child(top).child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .flex_1()
+                    .min_h_0()
+                    .child(left)
+                    .child(right.child(media.display(p, cx))),
+            );
         }
         if let Some(preview) = &b.preview {
             return stack().flex_1().gap_3().child(top).child(
