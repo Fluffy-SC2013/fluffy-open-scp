@@ -487,14 +487,14 @@ inline SRWLOCK lock=SRWLOCK_INIT;
 inline Resolve* active=nullptr;
 inline bool unsupported=false;
 #ifdef OPENSCP_SKYLINE_UNIFIED
-// A stock city's upload peak can outlive the loading UI. Recheck only
+// Either city's upload peak can outlive the loading UI. Recheck only
 // pressure refusals, once at each deadline, with no repeated cache trim.
 struct AdmissionRetry {
     ULONGLONG due=0;
     unsigned attempts=0;
-    void denied(int status,bool authored,ULONGLONG now){
+    void denied(int status,ULONGLONG now){
         due=0;
-        if(status==Resolve::lowAddressSpace && !authored && attempts<3){
+        if(status==Resolve::lowAddressSpace && attempts<3){
             due=now+(1000ull<<attempts);
             ++attempts;
         }
@@ -620,7 +620,7 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
         passFirstBackBuffer=true;
         retry={};
     }
-    if(unsupported && retry.due && GetTickCount64()>=retry.due && !authoredMapActive()){
+    if(unsupported && retry.due && GetTickCount64()>=retry.due){
         retry.due=0;
         unsupported=false;
     }
@@ -678,7 +678,7 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
 #endif
         if(status!=0){
 #ifdef OPENSCP_SKYLINE_UNIFIED
-            retry.denied(status,authoredMapActive(),GetTickCount64());
+            retry.denied(status,GetTickCount64());
 #endif
             unsupported=true;
             return false;

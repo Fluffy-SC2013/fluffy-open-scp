@@ -353,10 +353,16 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         frame();check(false,false);
         assert(!city_vk::active && city_vk::unsupported && trimCalls>beforeSwitch);
         const auto refused=trimCalls;
-        assert(!city_vk::retry.due && !city_vk::retry.attempts);
+        assert(city_vk::retry.due && city_vk::retry.attempts==1);
+        city_vk::retry.due=ULLONG_MAX;
         city_vk::vaHeadroomOverride=-1;
         frame();check(false,false);
         assert(!city_vk::active && trimCalls==refused);
+        city_vk::retry.due=1;
+        start();
+        assert(trimCalls==refused && !city_vk::retry.due && !city_vk::retry.attempts);
+        assert(city_vk::active && !city_vk::active->sceneStorage);
+        puts("PASS authored Vulkan resumes in the same city after VA recovery, no extra trim");
         // Same stock city, no reset or map change. Drive deadlines without
         // sleeping on the test GPU. Denials must not trim caches again.
         authored=false;
@@ -377,15 +383,15 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         assert(trimCalls==trimmed && !city_vk::retry.due && !city_vk::retry.attempts);
         city_vk::AdmissionRetry budget;
         for(unsigned n=0;n<3;++n){
-            budget.denied(city_vk::Resolve::lowAddressSpace,false,50);
+            budget.denied(city_vk::Resolve::lowAddressSpace,50);
             assert(budget.due==50+(1000ull<<n));
         }
-        budget.denied(city_vk::Resolve::lowAddressSpace,false,50);
+        budget.denied(city_vk::Resolve::lowAddressSpace,50);
         assert(!budget.due);
         budget={};
-        budget.denied(-18,false,50);
+        budget.denied(-18,50);
         assert(!budget.due && !budget.attempts);
-        puts("PASS stock Vulkan recovery after transient VA pressure, no extra trim or authored retry");
+        puts("PASS stock Vulkan recovery after transient VA pressure, no extra trim");
         for(bool custom:{false,true}){
             authored=custom;
             ++testRenderEpoch;
