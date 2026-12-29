@@ -221,3 +221,40 @@ fn real_native_package_and_viewport_share_an_open_file() {
         );
     });
 }
+
+#[test]
+fn native_raster_bytes_mips_and_copy_only_contract() {
+    use openscp_app::{package_service::TgiDto, raster_edit::*};
+    let (_, root, _) = fixture();
+    let file = root.join("overlay.package");
+    let rgba = (0..256).map(|n| (n * 11) as u8).collect::<Vec<_>>();
+    let tgi = TgiDto {
+        type_id: 0x2f4e681c,
+        group: 0x11223344,
+        instance: 0x47,
+    };
+    let request = || RasterOverlay {
+        width: 8,
+        height: 8,
+        rgba: &rgba,
+        tgi: tgi.clone(),
+        output_path: file.display().to_string(),
+        generate_mips: true,
+        companion_property: None,
+    };
+    let result = save_raster_pixels(None, request()).unwrap();
+    assert!(result.mip_count > 1);
+    let bytes = fs::read(&file).unwrap();
+    assert!(save_raster_pixels(None, request()).is_err());
+    assert_eq!(bytes, fs::read(&file).unwrap());
+    let p = dbpf::Package::open(&file).unwrap();
+    let data = p.read(p.entry(tgi.clone().into()).unwrap()).unwrap();
+    let image = rw4::RasterImage::parse(&data).unwrap();
+    assert_eq!(image.decode_top_mip_rgba().unwrap(), rgba);
+    assert_eq!(image.mip_count, result.mip_count);
+    let mut wrong = request();
+    wrong.tgi.type_id = 0;
+    wrong.output_path = root.join("bad.package").display().to_string();
+    assert!(save_raster_pixels(None, wrong).is_err());
+    assert!(!root.join("bad.package").exists());
+}

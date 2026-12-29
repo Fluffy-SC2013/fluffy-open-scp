@@ -16,14 +16,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::host::State;
 use base64::Engine;
 use dbpf::{OverlayEntry, ResourceId};
 use rw4::RasterImage;
 use serde::{Deserialize, Serialize};
-use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
-use crate::package_service::{TgiDto, find_raster_entry, write_export};
+use crate::package_service::{find_raster_entry, write_export, TgiDto};
 
 const RASTER_TYPE_ID: u32 = 0x2F4E_681C;
 const PROPERTY_TYPE_ID: u32 = 0x00B1_B104;
@@ -252,65 +252,115 @@ pub async fn save_raster_overlay(
         let rgba = STANDARD
             .decode(request.rgba_base64.as_bytes())
             .map_err(|_| RasterEditError::InvalidPath)?;
-        let image = RasterImage::build_raw_bgra(
-            request.width,
-            request.height,
-            &rgba,
-            request.generate_mips,
-        )?;
-        let raster_bytes = image.to_bytes();
-
-        // 与包内解码口径互检：编码产物必须能原样解回（防手滑写坏格式）。
-        let reparsed = RasterImage::parse(&raster_bytes)?;
-        debug_assert_eq!(reparsed.mip_count, image.mip_count);
-
-        let raster_id = ResourceId {
-            type_id: RASTER_TYPE_ID,
-            group: request.tgi.group,
-            instance: request.tgi.instance,
-        };
-        let mut entries = vec![OverlayEntry::new(raster_id, raster_bytes.clone())];
-        let mut resources = vec![request.tgi.clone()];
-        if let Some(companion) = request.companion_property.as_ref() {
-            let companion_id: ResourceId = companion.tgi.clone().into();
-            if companion_id.type_id != PROPERTY_TYPE_ID {
-                return Err(RasterEditError::InvalidCompanion(companion_id.type_id));
-            }
-            let package = manager.get(companion.package_id)?;
-            let entry = package
-                .entry(companion_id)
-                .ok_or(RasterEditError::NotFound)?;
-            if u64::from(entry.decompressed_size) > crate::package_service::RESOURCE_DATA_MAX {
-                return Err(RasterEditError::CompanionTooLarge);
-            }
-            let data = package.read(entry)?;
-            resources.push(companion.tgi.clone());
-            entries.push(OverlayEntry::new(companion_id, data));
-        }
-
-        let overlay = dbpf::write_uncompressed_overlay(&entries)
-            .map_err(|error| RasterEditError::Overlay(error.to_string()))?;
-
-        let output_path = PathBuf::from(&request.output_path);
-        // 前端 save 对话框已确保目标不存在；再次确认防覆盖。
-        if output_path.exists() {
-            return Err(RasterEditError::OutputExists(
-                output_path.to_string_lossy().into_owned(),
-            ));
-        }
-        write_export(&output_path, &overlay)?;
-
-        Ok(SaveRasterOverlayResult {
-            output_path: output_path.to_string_lossy().into_owned(),
-            tgi: request.tgi,
-            raster_bytes: raster_bytes.len() as u64,
-            mip_count: image.mip_count,
-            resources,
-        })
+        encode_overlay(
+            Some(&manager),
+            RasterOverlay {
+                width: request.width,
+                height: request.height,
+                rgba: &rgba,
+                tgi: request.tgi,
+                output_path: request.output_path,
+                generate_mips: request.generate_mips,
+                companion_property: request.companion_property,
+            },
+        )
     })
     .await
     .map_err(|error| CommandError::internal(error.to_string()))?
     .map_err(CommandError::from)
+}
+
+/// Borrow the native editor's pixel buffer for the duration of a background save.
+/// The legacy transport decodes into this same writer at its boundary.
+pub struct RasterOverlay<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: &'a [u8],
+    pub tgi: TgiDto,
+    pub output_path: String,
+    pub generate_mips: bool,
+    pub companion_property: Option<CompanionPropertyRef>,
+}
+
+pub fn save_raster_pixels(
+    state: Option<&AppState>,
+    request: RasterOverlay<'_>,
+) -> Result<SaveRasterOverlayResult, CommandError> {
+    encode_overlay(state.map(|s| s.packages.as_ref()), request).map_err(Into::into)
+}
+
+fn encode_overlay(
+    manager: Option<&crate::package_service::PackageManager>,
+    request: RasterOverlay<'_>,
+) -> Result<SaveRasterOverlayResult, RasterEditError> {
+    if request.tgi.type_id != RASTER_TYPE_ID || request.output_path.is_empty() {
+        return Err(RasterEditError::InvalidArgument(
+            "invalid_raster_target".into(),
+        ));
+    }
+    let image = RasterImage::build_raw_bgra(
+        request.width,
+        request.height,
+        request.rgba,
+        request.generate_mips,
+    )?;
+    let raster_bytes = image.to_bytes();
+
+    // 与包内解码口径互检：编码产物必须能原样解回（防手滑写坏格式）。
+    let reparsed = RasterImage::parse(&raster_bytes)?;
+    if reparsed.mip_count != image.mip_count
+        || reparsed.width != request.width
+        || reparsed.height != request.height
+        || reparsed.decode_top_mip_rgba()?.as_slice() != request.rgba
+    {
+        return Err(RasterEditError::Overlay("raster_roundtrip_mismatch".into()));
+    }
+
+    let raster_id = ResourceId {
+        type_id: RASTER_TYPE_ID,
+        group: request.tgi.group,
+        instance: request.tgi.instance,
+    };
+    let mut entries = vec![OverlayEntry::new(raster_id, raster_bytes.clone())];
+    let mut resources = vec![request.tgi.clone()];
+    if let Some(companion) = request.companion_property.as_ref() {
+        let companion_id: ResourceId = companion.tgi.clone().into();
+        if companion_id.type_id != PROPERTY_TYPE_ID {
+            return Err(RasterEditError::InvalidCompanion(companion_id.type_id));
+        }
+        let package = manager
+            .ok_or(RasterEditError::NotFound)?
+            .get(companion.package_id)?;
+        let entry = package
+            .entry(companion_id)
+            .ok_or(RasterEditError::NotFound)?;
+        if u64::from(entry.decompressed_size) > crate::package_service::RESOURCE_DATA_MAX {
+            return Err(RasterEditError::CompanionTooLarge);
+        }
+        let data = package.read(entry)?;
+        resources.push(companion.tgi.clone());
+        entries.push(OverlayEntry::new(companion_id, data));
+    }
+
+    let overlay = dbpf::write_uncompressed_overlay(&entries)
+        .map_err(|error| RasterEditError::Overlay(error.to_string()))?;
+
+    let output_path = PathBuf::from(&request.output_path);
+    // 前端 save 对话框已确保目标不存在；再次确认防覆盖。
+    if output_path.exists() {
+        return Err(RasterEditError::OutputExists(
+            output_path.to_string_lossy().into_owned(),
+        ));
+    }
+    write_export(&output_path, &overlay)?;
+
+    Ok(SaveRasterOverlayResult {
+        output_path: output_path.to_string_lossy().into_owned(),
+        tgi: request.tgi,
+        raster_bytes: raster_bytes.len() as u64,
+        mip_count: image.mip_count,
+        resources,
+    })
 }
 
 // ── 文档扫描：lot 覆盖目标 / decal atlas 注册目标 ──
@@ -542,8 +592,12 @@ pub async fn read_lot_material(
             sc_properties::ParseLimits::default(),
         )
         .map_err(|error| RasterEditError::Properties(error.to_string()))?;
-        let properties =
-            crate::package_service::resolve_lot_properties(raw_properties, &package, &manager, &store);
+        let properties = crate::package_service::resolve_lot_properties(
+            raw_properties,
+            &package,
+            &manager,
+            &store,
+        );
         let document = sc_properties::LotEditorDocument::from_property_file(properties);
         let (colors, colors_authored) = crate::package_service::lot_colors(&document);
         let (border_colors, border_widths, border_pattern_indices) =
@@ -1113,18 +1167,16 @@ mod tests {
             PropType::Vector2,
             Value::Vector2([48.0, 96.0]),
         )]);
-        assert!(
-            summarize_property_document(
-                DocumentKind::Lot,
-                TgiDto {
-                    type_id: PROPERTY_TYPE_ID,
-                    group: 0,
-                    instance: 1
-                },
-                &bytes
-            )
-            .is_none()
-        );
+        assert!(summarize_property_document(
+            DocumentKind::Lot,
+            TgiDto {
+                type_id: PROPERTY_TYPE_ID,
+                group: 0,
+                instance: 1
+            },
+            &bytes
+        )
+        .is_none());
     }
 
     #[test]
@@ -1154,18 +1206,16 @@ mod tests {
         assert_eq!(summary.entry_count, Some(2));
 
         // 非 decal 家族 group 不列出。
-        assert!(
-            summarize_property_document(
-                DocumentKind::Decal,
-                TgiDto {
-                    type_id: PROPERTY_TYPE_ID,
-                    group: 0x40e1_c000,
-                    instance: 0x5678
-                },
-                &bytes
-            )
-            .is_none()
-        );
+        assert!(summarize_property_document(
+            DocumentKind::Decal,
+            TgiDto {
+                type_id: PROPERTY_TYPE_ID,
+                group: 0x40e1_c000,
+                instance: 0x5678
+            },
+            &bytes
+        )
+        .is_none());
     }
 
     #[test]
