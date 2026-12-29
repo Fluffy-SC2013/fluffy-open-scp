@@ -387,6 +387,15 @@ fn item(
     act: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
 ) -> Stateful<Div> {
     let p = *cx.global::<Palette>();
+    list_item(id, active, p, cx, act)
+}
+fn list_item(
+    id: impl Into<ElementId>,
+    active: bool,
+    p: Palette,
+    cx: &Context<Studio>,
+    act: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+) -> Stateful<Div> {
     row()
         .id(id)
         .w_full()

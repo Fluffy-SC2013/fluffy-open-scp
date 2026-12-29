@@ -185,23 +185,34 @@ impl Studio {
                 .and_then(|m| m.parse::<u64>().ok())
                 .unwrap_or(0);
             if pause > 0 {
-                for page in [
-                    Page::Overview,
-                    Page::Docs,
-                    Page::Notes,
-                    Page::Packages,
-                    Page::Projects,
-                    Page::Overrides,
-                    Page::Maps,
-                    Page::Raster,
-                    Page::Runtime,
-                    Page::Settings,
-                    Page::Knowledge,
-                    Page::Rendering,
-                    Page::Engine,
-                    Page::Feedback,
+                // Verify the real sidebar hit targets, including section gaps,
+                // rather than calling the routing function directly.
+                let height = cx
+                    .update(|w, _| f32::from(w.viewport_size().height))
+                    .unwrap();
+                for (y, page) in [
+                    (80., Page::Overview),
+                    (157., Page::Docs),
+                    (191., Page::Notes),
+                    (266., Page::Packages),
+                    (341., Page::Projects),
+                    (375., Page::Overrides),
+                    (409., Page::Maps),
+                    (443., Page::Raster),
+                    (518., Page::Runtime),
+                    (552., Page::Settings),
+                    (627., Page::Knowledge),
+                    (661., Page::Rendering),
+                    (695., Page::Engine),
+                    (770., Page::Feedback),
                 ] {
-                    this.update_in(cx, |s, w, cx| s.go(page, w, cx)).unwrap();
+                    if y < height {
+                        press!(78., y);
+                        eprintln!("Window sidebar click {page:?} at {y}");
+                    } else {
+                        eprintln!("Window sidebar offscreen {page:?}");
+                        this.update_in(cx, |s, w, cx| s.go(page, w, cx)).unwrap();
+                    }
                     wait!(300);
                     this.update(cx, |s, _| assert_eq!(s.shell.page, page))
                         .unwrap();

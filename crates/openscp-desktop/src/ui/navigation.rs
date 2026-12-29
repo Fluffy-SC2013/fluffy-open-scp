@@ -542,6 +542,13 @@ impl Studio {
     }
     pub(super) fn sidebar(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
+        // SidebarNav.vue uses its own hover and active colors. Resolve the CSS
+        // brand alpha against the actual sidebar instead of the surface.
+        let (selected, hover, foreground) = if p.dark {
+            (0x0e2f5d, p.hover, p.ink)
+        } else {
+            (0xe3effe, 0xedf3f7, 0x0757bb)
+        };
         let mut list = scroll("navigation").gap_0().pt(px(15.));
         for (i, &(zh, en, pages)) in SECTIONS.iter().enumerate().take(SECTIONS.len() - 1) {
             if i > 0 {
@@ -562,16 +569,28 @@ impl Studio {
                 let page = *page;
                 let active = page == self.shell.page;
                 list = list.child(
-                    item(("nav", page as usize), active, cx, move |s, w, cx| {
-                        if page != s.shell.page {
-                            s.go(page, w, cx)
-                        }
-                    })
+                    list_item(
+                        ("nav", page as usize),
+                        active,
+                        Palette {
+                            active: selected,
+                            hover,
+                            brand: foreground,
+                            ink: if active { foreground } else { p.ink },
+                            ..p
+                        },
+                        cx,
+                        move |s, w, cx| {
+                            if page != s.shell.page {
+                                s.go(page, w, cx)
+                            }
+                        },
+                    )
                     .h(px(34.))
                     .px(px(8.))
                     .gap(px(8.))
                     .rounded(px(3.))
-                    .text_color(rgb(if active { p.ink } else { p.muted }))
+                    .text_color(rgb(if active { foreground } else { p.muted }))
                     .child(nav_icon(page, name.clone()).size(px(16.)))
                     .child(div().min_w_0().truncate().child(page.title(l))),
                 );
