@@ -2,37 +2,22 @@ use super::*;
 use gpui_component::text::TextView;
 use serde_json::{Value, json};
 use service::{distribution as dist, github_feedback as feedback};
+#[path = "distribution.rs"]
+mod distribution;
 pub(super) struct Support {
     pub(super) topic: usize,
-    installed: Vec<Installed>,
-    warnings: Vec<String>,
-    archives: Vec<String>,
-    preview: Option<Archive>,
+    library: distribution::Library,
     status: Value,
     login: Option<(u64, String)>,
     submitted: Option<u64>,
     title: Entity<InputState>,
     body: Entity<InputState>,
 }
-struct Installed {
-    id: String,
-    directory: String,
-    files: Vec<(String, u64, bool)>,
-}
-struct Archive {
-    path: String,
-    hash: String,
-    size: u64,
-    n: usize,
-}
 impl Support {
     pub fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         Self {
             topic: 0,
-            installed: vec![],
-            warnings: vec![],
-            archives: vec![],
-            preview: None,
+            library: distribution::Library::new(w, cx),
             status: Value::Null,
             login: None,
             submitted: None,
@@ -46,6 +31,7 @@ impl Shell {
         self.flow.changed(cx)
             || self.browser.property_changed(cx)
             || self.camera.changed(cx)
+            || self.support.library.changed(cx)
             || !val(&self.support.title, cx).is_empty()
             || !val(&self.support.body, cx).is_empty()
     }
@@ -109,159 +95,6 @@ impl Studio {
                 .scrollable(true),
             ),
         )
-    }
-    pub(super) fn inventory(&mut self, cx: &mut Context<Self>) {
-        self.service(
-            cx,
-            |a| {
-                let overview = a.block_on(dist::distribution_library(&a.state))?;
-                let installed = overview
-                    .installed
-                    .into_iter()
-                    .map(|m| Installed {
-                        id: m.id,
-                        directory: m.directory,
-                        files: m
-                            .files
-                            .into_iter()
-                            .map(|f| (f.name, f.size, f.present))
-                            .collect(),
-                    })
-                    .collect();
-                Ok((installed, overview.warnings))
-            },
-            |s, (mods, warnings), _| {
-                s.shell.support.installed = mods;
-                s.shell.support.warnings = warnings
-            },
-        )
-    }
-    fn inspect_archive(&mut self, path: String, cx: &mut Context<Self>) {
-        self.shell.support.preview = None;
-        self.service(
-            cx,
-            move |a| {
-                let v = a.block_on(dist::distribution_inspect_file(path))?;
-                Ok(Archive {
-                    path: v.path,
-                    hash: v.sha256,
-                    size: v.size,
-                    n: v.package_count,
-                })
-            },
-            |s, v, _| s.shell.support.preview = Some(v),
-        )
-    }
-    fn choose_archive(&self, folder: bool, cx: &mut Context<Self>) {
-        let q = cx.prompt_for_paths(PathPromptOptions {
-            files: !folder,
-            directories: folder,
-            multiple: false,
-            prompt: Some(self.language.t("选择来源", "Choose source").into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(mut paths))) = q.await
-                && let Some(path) = paths.pop()
-            {
-                let path = path.display().to_string();
-                let _ = this.update(cx, |s, cx| {
-                    if folder {
-                        s.service(
-                            cx,
-                            move |a| a.block_on(dist::distribution_scan_folder(path)),
-                            |s, paths, _| {
-                                s.shell.support.archives = paths;
-                                s.shell.support.preview = None
-                            },
-                        )
-                    } else {
-                        s.inspect_archive(path, cx)
-                    }
-                });
-            }
-        })
-        .detach()
-    }
-    pub(super) fn distribution_view(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = self.language;
-        let d = &self.shell.support;
-        let mut files = scroll("installed");
-        for warning in &d.warnings {
-            files = files.child(div().text_color(rgb(p.danger)).child(warning.clone()))
-        }
-        for m in &d.installed {
-            files = files
-                .child(heading(m.id.clone()).pt_2())
-                .child(muted(p, m.directory.clone()));
-            for (name, size, present) in &m.files {
-                files = files.child(
-                    row()
-                        .child(div().truncate().flex_1().child(name.clone()))
-                        .child(muted(
-                            p,
-                            if *present {
-                                format!("{size} B")
-                            } else {
-                                l.t("文件缺失", "Missing").into()
-                            },
-                        )),
-                )
-            }
-        }
-        if d.installed.is_empty() {
-            files = files.child(muted(p, l.t("没有安装记录", "No recorded installations")))
-        }
-        let mut archives = scroll("archives");
-        for (i, path) in d.archives.iter().enumerate() {
-            let file = path.clone();
-            archives = archives.child(
-                item(("scmod", i), false, cx, move |s, _, cx| {
-                    s.inspect_archive(file.clone(), cx)
-                })
-                .child(div().truncate().child(path.clone())),
-            )
-        }
-        let mut right = panel(p).flex_1().child(
-            row()
-                .child(ctl(
-                    "inspect",
-                    l.t("校验 .scmod", "Verify .scmod"),
-                    true,
-                    cx,
-                    |s, _, cx| s.choose_archive(false, cx),
-                ))
-                .child(ctl(
-                    "scan",
-                    l.t("扫描目录", "Scan folder"),
-                    false,
-                    cx,
-                    |s, _, cx| s.choose_archive(true, cx),
-                )),
-        );
-        if let Some(v) = &d.preview {
-            right = right
-                .child(heading(l.t("校验通过", "Verified")))
-                .child(muted(p, v.path.clone()))
-                .child(format!(
-                    "{} {}   ·   {} B",
-                    v.n,
-                    l.t("个包", "packages"),
-                    v.size
-                ))
-                .child(muted(p, format!("SHA-256  {}", v.hash)))
-        }
-        div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .gap_3()
-            .child(
-                panel(p)
-                    .flex_1()
-                    .child(heading(l.t("已安装", "Installed")))
-                    .child(files),
-            )
-            .child(right.child(archives))
     }
     pub(super) fn feedback_status(&mut self, cx: &mut Context<Self>) {
         self.service(
