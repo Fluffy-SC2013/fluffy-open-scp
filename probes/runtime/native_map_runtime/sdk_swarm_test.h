@@ -57,13 +57,35 @@ static void check(){
     assert(split(&real,0x693c8a,nullptr,dt,stats)==dt);
     assert(split(nullptr,0x693c55,nullptr,dt,stats)==dt);
     assert(step(-1,dt)==-1);
+    // Child transforms have already been published and dirty bit 4
+    // cleared by A95110. A changed stamp must not wait for a 20 Hz step.
+    assert(step(dt,dt)==dt);
+    assert(!step(dt,dt));
+    sim16::put(a+0x108,0xffff0004u);
+    assert(step(dt,dt)==2*dt);
+    sim16::put(a+0x108,4u); // source modification count wraps
+    assert(step(dt,dt)==dt);
+    assert(!step(dt,dt));
+    sim16::put(a+0xd0,0x10000u);
+    assert(!step(0,dt));
+    assert(step(dt,dt)==2*dt); // paused movement, then resume
+    for(unsigned i=2;i<66;++i){
+        sim16::put(a+0xd0,i<<16);
+        assert(step(dt,dt)==dt);
+    }
+    assert(!step(dt,dt)); // a stationary source can batch again
+    sim16::put(a+0x108,0x10004u);
+    assert(step(.06f,.06f)==.0667f);
+    sim16::put(a+0x108,0x20004u);
+    assert(std::fabs(step(dt,dt)-(2*dt+.06f-.0667f))<.000001f);
     clocks->serial=UINT_MAX;
     assert(step(dt,dt)==dt);
     puts("PASS EA Swarm 64 frames, 20 game-time steps in two groups, real-time, pause, fast-forward, LOD, reuse, device, wrap");
 }
 static void verify(Byte* base,bool enabled){
     assert(swarm::matches(base));
-    for(unsigned at:{0x968068u,0x9680acu,0x8f7eecu,0x68f545u,0x693c53u,0x693c88u,0x694d35u}){
+    for(unsigned at:{0x968068u,0x9680acu,0x8f7eecu,0x68f545u,0x693c53u,0x693c88u,0x694d35u,
+                     0x6952c8u,0x6952d9u,0xbba35u}){
         base[at]^=1;assert(!swarm::matches(base));base[at]^=1;
     }
     for(unsigned at:{0x693430u,0x694c40u}){

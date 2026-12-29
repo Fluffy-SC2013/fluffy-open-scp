@@ -11,7 +11,7 @@ struct World {
 };
 struct Group {
     Byte* address;
-    unsigned serial,desc,lod,begin,end;
+    unsigned serial,desc,lod,begin,end,rigid,source;
     double phase,pending;
 };
 struct Clocks {
@@ -48,14 +48,22 @@ static float elapsed(Pass& p,Byte* component,float dt){
     unsigned lo=word(component+0x140),hi=word(component+0x144);
     if(!desc || !lod || !lo || hi<=lo || (hi-lo)%0x58 || (word(component+0x28)&0x1101) ||
        !(scene::scalar(component+0x160)<0) || !(dt>=0 && dt<=.5f))return dt;
+    // A95110 clears the dirty bit before this call. A952C2 then copies
+    // the effective source/rigid transforms to effect+10C/+D4. The first
+    // DWORD holds flags and the 16-bit revision incremented at 4BBA35.
+    const unsigned rigid=word(component+0xd0),source=word(component+0x108);
     auto& g=p.clocks->groups[((unsigned(component)>>4)*0x9e3779b9u)>>20];
     if(!p.previous || g.serial!=p.previous || g.address!=component ||
        g.desc!=desc || g.lod!=lod || g.begin!=lo || g.end!=hi){
-        g={component,p.current,desc,lod,lo,hi,0,0};
+        g={component,p.current,desc,lod,lo,hi,rigid,source,0,0};
         return dt;
     }
     g.serial=p.current;
     if(!dt)return dt;
+    // A zero time step leaves the emitter at its last sampled location.
+    // Consume pending time on movement, including the first unpaused step.
+    const bool moved=g.rigid!=rigid || g.source!=source;
+    g.rigid=rigid;g.source=source;
     // v5.6.1 23B1EE93 / 23B1EFF2 limit accumulated time to 66.7 ms.
     // A long native step passes through unchanged. Never spin to catch up.
     constexpr double limit=.0667;
@@ -65,8 +73,8 @@ static float elapsed(Pass& p,Byte* component,float dt){
     }
     g.phase+=20.*p.real;
     g.pending+=dt;
-    if(g.phase<1 && g.pending<limit)return 0;
-    g.phase=g.phase<1?0:g.phase-unsigned(g.phase);
+    if(!moved && g.phase<1 && g.pending<limit)return 0;
+    g.phase=moved || g.phase<1?0:g.phase-unsigned(g.phase);
     const double use=(std::min)(limit,g.pending);
     g.pending-=use;
     return float(use);
@@ -106,6 +114,7 @@ static bool matches(const Byte* base){
     };
     return word(base+0x968068)==0xa93430 && word(base+0x9680ac)==0xa94c40 &&
         word(base+0x8f7eec)==0 && dig(0x693430,0x979,0xc2131b25) &&
-        dig(0x68f515,0x4c,0x0ee1e89d) && dig(0x694c40,0x107,0xbc4137b2);
+        dig(0x68f515,0x4c,0x0ee1e89d) && dig(0x694c40,0x107,0xbc4137b2) &&
+        dig(0x6952c2,0x25,0xf604a9ff) && dig(0xbb9d0,0x72,0x5179bef5);
 }
 }
