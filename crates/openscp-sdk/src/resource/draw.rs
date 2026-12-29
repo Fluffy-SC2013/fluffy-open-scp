@@ -47,6 +47,18 @@ impl State {
                 .all(|&word| word == u32::MAX)
     }
 
+    // A fixed-size reduction allows SSE2 comparisons without calling
+    // the x86 CRT memcmp for each block.
+    fn block_equal(old: &[[u32; 4]], data: &[[u32; 4]], i: usize) -> bool {
+        let a = old[i..i + 16].as_flattened();
+        let b = data[i..i + 16].as_flattened();
+        let mut diff = 0;
+        for j in 0..64 {
+            diff |= a[j] ^ b[j];
+        }
+        diff == 0
+    }
+
     /// Narrow one update without splitting it into multiple driver calls.
     /// Unknown registers always count as dirty, even when the bits are zero.
     pub fn dirty(&self, offset: usize, data: &[[u32; 4]]) -> std::ops::Range<usize> {
@@ -54,12 +66,25 @@ impl State {
         if offset >= 512 || n > 256 - offset % 256 {
             return 0..n;
         }
-        let same = |i: usize| self.valid(768 + offset + i) && self.constants[offset + i] == data[i];
         let mut lo = 0;
+        let mut hi = n;
+        // Long instance batches often keep most of their leading or
+        // trailing transforms. Compare 256-byte blocks as raw words once
+        // the complete register range is known, including both edges.
+        if n >= 34 && self.vectors_known(offset, offset + n) {
+            let old = &self.constants[offset..offset + n];
+            let block = |i| Self::block_equal(old, data, i);
+            while hi - lo >= 16 && block(lo) {
+                lo += 16;
+            }
+            while hi - lo >= 16 && block(hi - 16) {
+                hi -= 16;
+            }
+        }
+        let same = |i: usize| self.valid(768 + offset + i) && self.constants[offset + i] == data[i];
         while lo < n && same(lo) {
             lo += 1;
         }
-        let mut hi = n;
         while hi > lo && same(hi - 1) {
             hi -= 1;
         }
@@ -197,18 +222,40 @@ impl State {
         {
             return [span, 0..0];
         }
+        // Both endpoints changed. Probe the last register of a window:
+        // a mismatch rules out every start in it for a gap of this size.
+        // On a hit expand the complete run, retaining the first tie.
+        let same = |i: usize| self.constants[offset + i] == data[i];
+        let block = |i| Self::block_equal(&self.constants[offset..], data, i);
         let mut gap = 0..0;
-        let mut start = span.start;
-        for i in span.clone() {
-            if self.constants[offset + i] != data[i] {
-                if i - start > gap.len() {
-                    gap = start..i;
-                }
-                start = i + 1;
+        let mut start = span.start + 1;
+        let mut needed = 32;
+        while start + needed < span.end {
+            let mut left = start + needed - 1;
+            if !same(left) {
+                start = left + 1;
+                continue;
             }
+            let mut right = left + 1;
+            while left - start >= 16 && block(left - 16) {
+                left -= 16;
+            }
+            while span.end - right >= 16 && block(right) {
+                right += 16;
+            }
+            while left > start && same(left - 1) {
+                left -= 1;
+            }
+            while right < span.end && same(right) {
+                right += 1;
+            }
+            if right - left >= needed {
+                gap = left..right;
+                needed = gap.len() + 1;
+            }
+            start = right + 1;
         }
-        // Avoid a second driver call unless it saves at least 512 bytes.
-        if gap.len() < 32 {
+        if gap.is_empty() {
             return [span, 0..0];
         }
         [span.start..gap.start, gap.end..span.end]
@@ -236,6 +283,58 @@ fn split_known_sparse_constants() {
                 }
             }
             assert!(s.vectors(offset, &src, false));
+        }
+    }
+}
+
+#[test]
+fn batched_uploads_match_the_scalar_scan() {
+    let mut s = State {
+        scalar: [0; 768],
+        constants: [[0; 4]; 512],
+        known: [u32::MAX; 40],
+    };
+    let mut seed = 17u32;
+    for n in 1..=256 {
+        for variant in 0..32 {
+            let base = (variant % 2) * 256 + (variant * 31) % (257 - n);
+            let mut values = [[0; 4]; 256];
+            let data = &mut values[..n];
+            s.known.fill(u32::MAX);
+            if matches!(variant, 2 | 4) {
+                let bit = 768 + base + n / 2;
+                s.known[bit / 32] &= !(1 << (bit % 32));
+            }
+            for (i, v) in data.iter_mut().enumerate() {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let change = match variant {
+                    0 | 2 => false,
+                    1 => i % 33 == 0, // Equal gaps of exactly 512 bytes.
+                    3 | 4 => i == 0 || i == n - 1,
+                    _ => (seed >> 24) < variant as u32 * 2,
+                };
+                if change {
+                    v[i % 4] = if i % 2 == 0 { 0x80000000 } else { 0x7fc00001 };
+                }
+            }
+            let dirty = |i: usize| !s.valid(768 + base + i) || data[i] != [0; 4];
+            let lo = (0..n).find(|&i| dirty(i)).unwrap_or(n);
+            let hi = (0..n).rfind(|&i| dirty(i)).map_or(n, |i| i + 1);
+            assert_eq!(s.dirty(base, data), lo..hi);
+            let mut gap = 0..0;
+            let mut start = lo;
+            for i in (lo..hi).filter(|&i| dirty(i)) {
+                if i - start > gap.len() {
+                    gap = start..i;
+                }
+                start = i + 1;
+            }
+            let expected = if gap.len() >= 32 && (lo..hi).all(|i| s.valid(768 + base + i)) {
+                [lo..gap.start, gap.end..hi]
+            } else {
+                [lo..hi, 0..0]
+            };
+            assert_eq!(s.uploads(base, data), expected, "base={base} n={n}");
         }
     }
 }
