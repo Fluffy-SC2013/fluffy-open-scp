@@ -18,7 +18,7 @@ static class Launch49 {
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
 #if EA84 && !EA83
-#error EA84 requires the EA83 launcher and rollback profile.
+#error EA84 requires the EA83 launcher checks.
 #endif
 #if EA83 && !EA82
 #error EA83 requires the EA82 launcher and rollback profile.
@@ -192,6 +192,15 @@ static class Launch49 {
 #endif
     }
 #endif
+#if EA84 && !RESTORE
+    // Opt in only for this Dawn child. Preserve explicit overrides and the
+    // runtime's trafficBypass veto without editing the shared installation.
+    internal static void SelectTraffic(ProcessStartInfo dawn) {
+        const string key="OPENSCP_TRAFFIC_OPTIMIZATIONS";
+        if(!dawn.EnvironmentVariables.ContainsKey(key))
+            dawn.EnvironmentVariables[key]="1";
+    }
+#endif
     [STAThread] static int Main() {
 #if EA72 && !RESTORE && !EA77
         var args=Environment.GetCommandLineArgs();
@@ -273,7 +282,9 @@ static class Launch49 {
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
 #if EA84
-                    MessageBox.Show(Launch48.T("已恢复 83-EA。请运行 Start-83-EA.exe。","Restored 83-EA. Run Start-83-EA.exe."),"OpenSCP");
+                    var restored=Bundle.Version+"-EA";
+                    MessageBox.Show(Launch48.T("已恢复 "+restored+"。请运行 Start-"+restored+".exe。",
+                        "Restored "+restored+". Run Start-"+restored+".exe."),"OpenSCP");
 #elif EA83
                     MessageBox.Show(Launch48.T("已恢复 82-EA。请运行 Start-82-EA.exe。","Restored 82-EA. Run Start-82-EA.exe."),"OpenSCP");
 #elif EA82
@@ -346,6 +357,9 @@ static class Launch49 {
                     return 0;
                 }
                 var game=new ProcessStartInfo(dawn){UseShellExecute=false,WorkingDirectory=Bundle.Root};
+#if EA84 && !RESTORE
+                SelectTraffic(game);
+#endif
 #if EA64
                 SelectGraphics(game,Environment.GetCommandLineArgs());
 #endif
