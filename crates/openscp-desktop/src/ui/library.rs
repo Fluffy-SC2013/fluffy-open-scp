@@ -104,6 +104,7 @@ impl Studio {
         }
         let mut drafts = std::mem::take(&mut self.shell.desk.tabs.restore);
         let restoring = !drafts.is_empty();
+        let reveal = restoring || self.shell.desk.pending.is_some();
         if let Some(d) = self.shell.desk.pending.take() {
             drafts.push(d)
         }
@@ -157,6 +158,9 @@ impl Studio {
         }
         if restoring {
             self.shell.desk.tabs.select_restored()
+        }
+        if reveal {
+            self.shell.desk.tabs.reveal(&self.shell.document_strip);
         }
     }
     pub(super) fn read_desk(&mut self, cx: &mut Context<Self>) {

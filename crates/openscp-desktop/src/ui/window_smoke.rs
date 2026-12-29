@@ -4,7 +4,7 @@ use super::*;
 use std::time::Instant;
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, ShowWindowAsync};
 
-fn click(w: &mut Window, _: &mut App, x: f32, y: f32) {
+pub(super) fn click(w: &mut Window, _: &mut App, x: f32, y: f32) {
     let x = if x < 0. {
         f32::from(w.viewport_size().width) + x
     } else {

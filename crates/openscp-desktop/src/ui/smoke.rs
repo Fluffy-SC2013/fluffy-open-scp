@@ -30,6 +30,11 @@ impl Studio {
         self.shell_test = true;
         let (app, root) = isolated();
         self.shell.services = Some(app);
+        #[cfg(windows)]
+        if std::env::var_os("OPENSCP_DOCUMENT_SMOKE").is_some() {
+            self.document_window(&root, w, cx);
+            return;
+        }
         self.go(Page::Overview, w, cx);
         #[cfg(windows)]
         if std::env::var_os("OPENSCP_WINDOW_SMOKE").is_some(){

@@ -125,6 +125,11 @@ impl Documents {
         let session = json!({"root":root,"paths":self.tabs.iter().map(Tab::path).collect::<Vec<_>>(),"activePath":self.active});
         let _ = openscp_project::write_atomic(file, session.to_string().as_bytes(), true);
     }
+    pub(super) fn reveal(&self, strip: &ScrollHandle) {
+        if let Some(index) = self.tabs.iter().position(|t| t.path() == self.active) {
+            strip.scroll_to_item(index);
+        }
+    }
     pub(super) fn select_new(&mut self) {
         self.selected = self.active.clone()
     }
@@ -143,6 +148,12 @@ impl Documents {
             })
         }
         self.action = None;
+    }
+    #[cfg(all(feature = "shell-smoke", debug_assertions, windows))]
+    pub(super) fn previewing(&self) -> bool {
+        self.tabs
+            .iter()
+            .any(|v| v.path() == self.active && v.preview)
     }
     pub(super) fn current(&self) -> Option<&Buffer> {
         self.tabs
@@ -213,7 +224,12 @@ impl Studio {
         })
         .detach()
     }
-    pub(super) fn activate_document(&mut self, path: String, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn activate_document(
+        &mut self,
+        path: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.shell.working {
             return;
         }
@@ -222,6 +238,7 @@ impl Studio {
         tabs.action = None;
         if let Some(tab) = tabs.tabs.iter().find(|t| t.path() == path) {
             tabs.active = path;
+            tabs.reveal(&self.shell.document_strip);
             if self
                 .shell
                 .buffer
@@ -251,6 +268,7 @@ impl Studio {
                 .unwrap_or_default()
                 .into()
         }
+        tabs.reveal(&self.shell.document_strip);
         if tabs.selected == path {
             tabs.selected = tabs.active.clone()
         }
@@ -633,60 +651,118 @@ impl Studio {
         let docs = &d.tabs;
         let mut tabs = row()
             .id("document-tabs")
+            .track_scroll(&self.shell.document_strip)
             .flex_1()
             .min_w_0()
             .overflow_x_scroll()
             .gap_0();
+        let elevated = rgb(if p.dark { 0x182542 } else { 0xfbfcfe });
         for (i, t) in docs.tabs.iter().enumerate() {
             let path = t.path().to_string();
+            let tooltip = path.clone();
+            let middle = path.clone();
             let close = path.clone();
-            let title = name(&path).to_owned();
             let active = path == docs.active;
+            let changed = t.buffer.changed(cx);
+            let title = cx
+                .text_system()
+                .line_wrapper(font("Segoe UI"), px(12.))
+                .truncate_line(
+                    name(&path).to_owned().into(),
+                    px(if changed { 154. } else { 166. }),
+                    "…",
+                    &mut Vec::new(),
+                );
+            let close_tip = format!("{} · {}", name(&path), l.t("关闭文档", "Close document"));
             tabs = tabs.child(
                 row()
+                    .relative()
+                    .id(("document-tab", i))
                     .flex_none()
-                    .gap_1()
-                    .h(px(40.))
-                    .px_2()
+                    .max_w(px(220.))
+                    .gap_0()
+                    .h(px(34.))
+                    .text_size(px(12.))
                     .border_r_1()
                     .border_color(rgb(p.line))
+                    .text_color(rgb(if active { p.ink } else { p.muted }))
+                    .when(!active, |d| {
+                        d.hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
+                    })
                     .when(active, |d| {
-                        d.bg(rgb(p.bg)).border_b_2().border_color(rgb(p.brand))
+                        d.bg(elevated).font_weight(FontWeight::SEMIBOLD).child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top_0()
+                                .h(px(2.))
+                                .bg(rgb(p.primary)),
+                        )
                     })
                     .child(
                         row()
-                            .id(("document-tab", i))
+                            .id(("document-main", i))
                             .h_full()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .pl(px(12.))
+                            .pr(px(4.))
                             .cursor_pointer()
-                            .gap_1()
-                            .child(Icon::new(IconName::File).size(px(14.)))
-                            .child(div().truncate().max_w(px(176.)).child(title))
-                            .when(t.buffer.changed(cx), |r| {
-                                r.child(div().text_color(rgb(p.brand)).child("•"))
+                            .when(changed, |d| {
+                                d.child(
+                                    div()
+                                        .size(px(6.))
+                                        .rounded_full()
+                                        .flex_none()
+                                        .bg(rgb(p.primary)),
+                                )
                             })
+                            .child(div().whitespace_nowrap().overflow_hidden().child(title))
+                            .tooltip(move |w, cx| {
+                                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(w, cx)
+                            })
+                            .on_mouse_down(
+                                MouseButton::Middle,
+                                cx.listener(move |s, _, w, cx| {
+                                    w.prevent_default();
+                                    cx.stop_propagation();
+                                    s.close_document(middle.clone(), w, cx);
+                                }),
+                            )
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 s.activate_document(path.clone(), w, cx)
                             })),
                     )
                     .child(
-                        tool(
-                            ("close-document", i),
-                            l.t("关闭文档", "Close document"),
-                            lucide("X"),
-                            p,
-                            cx,
-                            move |s, w, cx| s.close_document(close.clone(), w, cx),
-                        )
-                        .size(px(20.)),
+                        row()
+                            .id(("close-document", i))
+                            .size(px(20.))
+                            .mr(px(6.))
+                            .justify_center()
+                            .flex_none()
+                            .cursor_pointer()
+                            .rounded(px(3.))
+                            .text_color(rgb(if p.dark { 0x78899f } else { 0x52667d }))
+                            .hover(move |d| d.text_color(rgb(p.ink)).bg(rgba((p.ink << 8) | 36)))
+                            .tooltip(move |w, cx| {
+                                gpui_component::tooltip::Tooltip::new(close_tip.clone())
+                                    .build(w, cx)
+                            })
+                            .child(lucide("X").size(px(12.)))
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.close_document(close.clone(), w, cx)
+                            })),
                     ),
-            )
+            );
         }
         let mut top = row()
             .bg(rgb(p.surface))
             .border_b_1()
             .border_color(rgb(p.line))
-            .h(px(41.))
-            .pr_2()
+            .h(px(35.))
+            .pr(px(8.))
+            .gap(px(6.))
             .flex_none()
             .child(tabs);
         let mut status = row()
@@ -701,39 +777,69 @@ impl Studio {
             let b = &t.buffer;
             let text = b.input.read(cx).value();
             let dirty = b.changed(cx);
-            for (i, mode, title) in [
-                (0, false, l.t("编辑", "Edit")),
-                (1, true, l.t("预览", "Preview")),
+            let mut modes = row()
+                .gap_0()
+                .rounded(px(3.))
+                .overflow_hidden()
+                .flex_none()
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.hover));
+            for (i, mode, title, icon) in [
+                (0usize, false, l.t("编辑", "Edit"), "Pencil"),
+                (1, true, l.t("预览", "Preview"), "Eye"),
             ] {
-                top = top.child(
-                    ctl(
-                        ("document-mode", i as usize),
-                        title,
-                        false,
-                        cx,
-                        move |s, _, cx| {
+                modes = modes.child(
+                    row()
+                        .id(("document-mode", i))
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(p.muted))
+                        .gap(px(5.))
+                        .h(px(24.))
+                        .px(px(9.))
+                        .when(t.preview == mode, |d| d.bg(elevated).text_color(rgb(p.ink)))
+                        .hover(move |d| d.text_color(rgb(p.ink)))
+                        .child(lucide(icon).size(px(13.)))
+                        .child(title)
+                        .on_click(cx.listener(move |s, _, w, cx| {
                             let tabs = &mut s.shell.desk.tabs;
                             if let Some(t) = tabs.tabs.iter_mut().find(|t| t.path() == tabs.active)
                             {
-                                t.preview = mode
+                                t.preview = mode;
+                                if !mode {
+                                    t.buffer.input.update(cx, |v, cx| v.focus(w, cx));
+                                }
                             }
-                            cx.notify()
-                        },
-                    )
-                    .when(t.preview == mode, |d| {
-                        d.bg(rgb(p.active)).text_color(rgb(p.brand))
-                    }),
-                )
+                            cx.notify();
+                        })),
+                );
             }
-            top = top.child(
-                ctl(
-                    "document-save",
-                    l.t("保存", "Save"),
-                    true,
-                    cx,
-                    |s, _, cx| s.save_text(cx),
-                )
-                .when(!dirty, |d| d.opacity(0.5)),
+            top = top.child(modes).child(
+                row()
+                    .id("document-save")
+                    .flex_none()
+                    .gap(px(5.))
+                    .h(px(26.))
+                    .px(px(8.))
+                    .bg(rgb(p.primary))
+                    .rounded(px(3.))
+                    .text_size(px(12.))
+                    .whitespace_nowrap()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(0xffffff))
+                    .child(lucide("Save").size(px(13.)))
+                    .child(l.t("保存", "Save"))
+                    .tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(l.t("保存 (Ctrl+S)", "Save (Ctrl+S)"))
+                            .build(w, cx)
+                    })
+                    .when(!dirty || self.shell.working, |d| d.opacity(0.45))
+                    .when(dirty && !self.shell.working, |d| {
+                        d.cursor_pointer()
+                            .on_click(cx.listener(|s, _, _, cx| s.save_text(cx)))
+                    }),
             );
             if t.preview {
                 body = body.child(
@@ -749,43 +855,44 @@ impl Studio {
                     ),
                 )
             } else {
-                body = body.child(markdown::toolbar(p, cx)).child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .px_4()
-                        .py_3()
-                        .capture_key_down(
-                            cx.listener(|s, e: &KeyDownEvent, w, cx| s.markdown_key(e, w, cx)),
-                        )
-                        .child(
-                            Input::new(&b.input)
-                                .disabled(self.shell.working)
-                                .h_full()
-                                .appearance(false),
-                        ),
-                );
-                if let Some(n) = markdown::unclosed(&text) {
-                    body = body.child(
-                        muted(
-                            p,
-                            format!(
-                                "{}  ·  {}",
-                                l.t("代码块未闭合，起始行", "Unclosed code block at line"),
-                                n
+                body = body
+                    .child(markdown::toolbar(p, markdown::unclosed(&text), cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .max_w(px(880.))
+                            .mx_auto()
+                            .font_family("Consolas")
+                            .text_size(px(13.))
+                            .line_height(px(22.75))
+                            .p(px(16.))
+                            .pb(px(24.))
+                            .capture_key_down(
+                                cx.listener(|s, e: &KeyDownEvent, w, cx| s.markdown_key(e, w, cx)),
+                            )
+                            .child(
+                                Input::new(&b.input)
+                                    .disabled(self.shell.working)
+                                    .h_full()
+                                    .appearance(false),
                             ),
-                        )
-                        .text_color(rgb(p.danger))
-                        .mx_3()
-                        .mb_2(),
-                    )
-                }
+                    );
             }
             let (words, chars) = markdown::counts(&text);
             status = status
                 .child(muted(p, t.path().to_owned()).flex_1().truncate())
                 .when(dirty, |r| {
-                    r.child(muted(p, l.t("未保存", "Unsaved")).text_color(rgb(p.brand)))
+                    r.child(
+                        muted(p, l.t("未保存", "Unsaved"))
+                            .text_color(rgb(p.primary))
+                            .bg(rgb(p.active))
+                            .px(px(8.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
                 })
                 .child(muted(
                     p,
@@ -802,7 +909,7 @@ impl Studio {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .child(Icon::new(IconName::File).size(px(26.)))
+                .child(lucide("FileText").size(px(26.)))
                 .child(heading(l.t("选择文档", "Select a document")))
                 .child(muted(
                     p,

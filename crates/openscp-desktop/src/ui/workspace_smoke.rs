@@ -159,3 +159,89 @@ impl Studio {
         }
     }
 }
+
+#[cfg(windows)]
+impl Studio {
+    pub(in crate::ui::shell) fn document_window(
+        &mut self,
+        root: &std::path::Path,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let first = "README.md";
+        let second = "文档与功能测试.md";
+        std::fs::write(root.join(first),"# 项目简介\n\nMarkdown **preview**\n\n```js\nconst val = 18\nconsole.log('hellow world', val)\n```\n\n```\nSchema / Theme JSON\n  → Runtime\n```").unwrap();
+        std::fs::write(root.join(second), "Hello world").unwrap();
+        self.go(Page::Docs, w, cx);
+        cx.spawn_in(w, async move |this, cx| {
+            macro_rules! wait {
+                ($ms:expr) => {
+                    cx.background_executor()
+                        .timer(Duration::from_millis($ms))
+                        .await
+                };
+            }
+            let hold = std::env::var("OPENSCP_DOCUMENT_SMOKE")
+                .ok()
+                .and_then(|n| n.parse::<u64>().ok())
+                .unwrap_or(0);
+            for path in [first, second, first] {
+                for _ in 0..240 {
+                    wait!(35);
+                    if this.update(cx, |s, _| !s.shell.working).unwrap() {
+                        break;
+                    }
+                }
+                this.update_in(cx, |s, w, cx| s.activate_document(path.into(), w, cx))
+                    .unwrap();
+                for _ in 0..240 {
+                    wait!(35);
+                    if this
+                        .update(cx, |s, _| {
+                            s.shell
+                                .desk
+                                .tabs
+                                .current()
+                                .is_some_and(|v| v.original.path == path)
+                        })
+                        .unwrap()
+                    {
+                        break;
+                    }
+                }
+                this.update(cx, |s, _| {
+                    assert_eq!(s.shell.desk.tabs.current().unwrap().original.path, path)
+                })
+                .unwrap();
+            }
+            this.update_in(cx, |s, w, cx| {
+                let input = s.shell.desk.tabs.current().unwrap().input.clone();
+                let old = input.read(cx).value().to_string();
+                input.update(cx, |v, cx| v.set_value(format!("{old}\n"), w, cx));
+                assert!(s.shell.desk.documents_changed(cx));
+            })
+            .unwrap();
+            wait!(400);
+            eprintln!("Document editor ready");
+            wait!(hold);
+            cx.update(|w, cx| {
+                super::super::window_smoke::click(w, cx, -107., 84.);
+            })
+            .unwrap();
+            wait!(500);
+            this.update(cx, |s, _| assert!(s.shell.desk.tabs.previewing()))
+                .unwrap();
+            eprintln!("Document preview ready");
+            wait!(hold);
+            this.update_in(cx, |s, w, cx| s.close_document(second.into(), w, cx))
+                .unwrap();
+            this.update(cx, |s, _| {
+                assert_eq!(s.shell.desk.tabs.current().unwrap().original.path, first)
+            })
+            .unwrap();
+            cx.update(|w, _| w.remove_window()).unwrap();
+            eprintln!("GPUI document window passed");
+        })
+        .detach();
+    }
+}

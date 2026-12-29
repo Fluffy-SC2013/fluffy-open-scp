@@ -315,52 +315,61 @@ impl Studio {
         }
     }
 }
-pub(super) fn toolbar(p: Palette, cx: &Context<Studio>) -> Div {
+pub(super) fn toolbar(p: Palette, warning: Option<usize>, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let mut bar = row()
-        .px_2()
-        .py_1()
-        .gap_1()
+        .px(px(8.))
+        .py(px(4.))
+        .gap(px(2.))
         .flex_wrap()
         .flex_none()
         .border_b_1()
         .border_color(rgb(p.line));
-    for (i, (key, title, tip)) in [
-        ("#", "H1", l.t("一级标题", "Heading 1")),
-        ("##", "H2", l.t("二级标题", "Heading 2")),
-        ("###", "H3", l.t("三级标题", "Heading 3")),
-        ("**", "B", l.t("粗体", "Bold")),
-        ("*", "I", l.t("斜体", "Italic")),
-        ("~~", "S", l.t("删除线", "Strikethrough")),
-        ("`", "<>", l.t("行内代码", "Inline code")),
-        ("block", "{ }", l.t("代码块", "Code block")),
-        ("quote", "❞", l.t("引用", "Quote")),
-        ("bullet", "• ≡", l.t("无序列表", "Bullets")),
-        ("ordered", "1.", l.t("有序列表", "Numbered list")),
-        ("task", "☑", l.t("任务列表", "Task list")),
-        ("link", l.t("链接", "Link"), l.t("插入链接", "Insert link")),
-        (
-            "table",
-            l.t("表格", "Table"),
-            l.t("插入表格", "Insert table"),
-        ),
+    for (i, (key, icon, tip)) in [
+        ("#", "Heading1", l.t("一级标题", "Heading 1")),
+        ("##", "Heading2", l.t("二级标题", "Heading 2")),
+        ("**", "Bold", l.t("粗体", "Bold")),
+        ("*", "Italic", l.t("斜体", "Italic")),
+        ("`", "CodeXml", l.t("行内代码", "Inline code")),
+        ("block", "Braces", l.t("代码块", "Code block")),
+        ("quote", "Quote", l.t("引用", "Quote")),
+        ("bullet", "List", l.t("无序列表", "Bullet list")),
+        ("ordered", "ListOrdered", l.t("有序列表", "Numbered list")),
+        ("task", "ListTodo", l.t("任务列表", "Task list")),
+        ("link", "Link", l.t("插入链接", "Insert link")),
+        ("table", "Table2", l.t("插入表格", "Insert table")),
     ]
     .into_iter()
     .enumerate()
     {
         bar = bar.child(
-            ctl(("markdown-op", i), title, false, cx, move |s, w, cx| {
-                s.format_markdown(key, w, cx);
-            })
-            .h(px(24.))
-            .min_w(px(24.))
-            .px_1()
-            .bg(rgb(p.bg))
-            .border_0()
-            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx)),
-        )
+            tool(
+                ("markdown-op", i),
+                tip,
+                lucide(icon),
+                p,
+                cx,
+                move |s, w, cx| {
+                    s.format_markdown(key, w, cx);
+                },
+            )
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default()),
+        );
     }
-    bar
+    bar.when_some(warning, |d, line| {
+        d.child(
+            row()
+                .ml_auto()
+                .gap(px(5.))
+                .text_size(px(12.))
+                .text_color(rgb(0xe2b341))
+                .child(lucide("Info").size(px(12.)))
+                .child(format!(
+                    "{} {line}",
+                    l.t("代码块未闭合，起始行", "Unclosed code block at line")
+                )),
+        )
+    })
 }
 #[cfg(test)]
 mod tests {

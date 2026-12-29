@@ -171,6 +171,75 @@ const ICONS: &[(&str, &[u8])] = &[
         "lucide/CircleUserRound.svg",
         include_bytes!("../assets/lucide/CircleUserRound.svg"),
     ),
+    (
+        "lucide/Heading1.svg",
+        include_bytes!("../assets/lucide/Heading1.svg"),
+    ),
+    (
+        "lucide/Heading2.svg",
+        include_bytes!("../assets/lucide/Heading2.svg"),
+    ),
+    (
+        "lucide/Bold.svg",
+        include_bytes!("../assets/lucide/Bold.svg"),
+    ),
+    (
+        "lucide/Italic.svg",
+        include_bytes!("../assets/lucide/Italic.svg"),
+    ),
+    (
+        "lucide/CodeXml.svg",
+        include_bytes!("../assets/lucide/CodeXml.svg"),
+    ),
+    (
+        "lucide/Braces.svg",
+        include_bytes!("../assets/lucide/Braces.svg"),
+    ),
+    (
+        "lucide/Quote.svg",
+        include_bytes!("../assets/lucide/Quote.svg"),
+    ),
+    (
+        "lucide/List.svg",
+        include_bytes!("../assets/lucide/List.svg"),
+    ),
+    (
+        "lucide/ListOrdered.svg",
+        include_bytes!("../assets/lucide/ListOrdered.svg"),
+    ),
+    (
+        "lucide/ListTodo.svg",
+        include_bytes!("../assets/lucide/ListTodo.svg"),
+    ),
+    (
+        "lucide/Link.svg",
+        include_bytes!("../assets/lucide/Link.svg"),
+    ),
+    (
+        "lucide/Table2.svg",
+        include_bytes!("../assets/lucide/Table2.svg"),
+    ),
+    ("lucide/Eye.svg", include_bytes!("../assets/lucide/Eye.svg")),
+    (
+        "lucide/Pencil.svg",
+        include_bytes!("../assets/lucide/Pencil.svg"),
+    ),
+    (
+        "lucide/Save.svg",
+        include_bytes!("../assets/lucide/Save.svg"),
+    ),
+    (
+        "lucide/FileText.svg",
+        include_bytes!("../assets/lucide/FileText.svg"),
+    ),
+    (
+        "lucide/Info.svg",
+        include_bytes!("../assets/lucide/Info.svg"),
+    ),
+    (
+        "lucide/Check.svg",
+        include_bytes!("../assets/lucide/Check.svg"),
+    ),
 ];
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
