@@ -54,6 +54,11 @@ incremental = false
 [profile.dev.package."*"]
 opt-level = 2
 
+# Keep the production terrain filters responsive when editing large maps
+# in a development build. The shell keeps its normal debug settings.
+[profile.dev.package.sc-map]
+opt-level = 3
+
 # libsqlite3-sys builds the bundled sqlite3.c through cc-rs.  With any Rust
 # debug level enabled cc-rs adds MSVC /Z7, which can fail with D8050 when the
 # compiler cannot create its C debug record (often mistaken for an ACL error).

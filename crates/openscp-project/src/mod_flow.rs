@@ -60,7 +60,49 @@ pub struct MapProject {
     revisions: Vec<(String, String)>,
 }
 
+/// Only the most recent verified terrain is retained (at most 4096² u16s).
+/// A fresh session still reads and validates every input. Retaining the
+/// compiler result separately prevents brush edits from changing the snapshot.
+struct RecentHeights {
+    root: PathBuf,
+    revisions: Vec<(String, String)>,
+    draft: map_editor::Draft,
+    samples: std::sync::Arc<[u16]>,
+}
+static RECENT_HEIGHTS: std::sync::Mutex<Option<RecentHeights>> = std::sync::Mutex::new(None);
+
 impl MapProject {
+    fn remember(&self, samples: &[u16]) {
+        let entry = RecentHeights {
+            root: self.root.clone(),
+            revisions: self.revisions.clone(),
+            draft: self.draft.clone(),
+            samples: samples.into(),
+        };
+        if let Ok(mut last) = RECENT_HEIGHTS.lock() {
+            *last = Some(entry)
+        }
+    }
+    fn open_heights(&self) -> Result<Vec<u16>, String> {
+        let cached = RECENT_HEIGHTS.lock().ok().and_then(|last| {
+            last.as_ref()
+                .filter(|entry| {
+                    entry.root == self.root
+                        && entry.revisions == self.revisions
+                        && entry.draft == self.draft
+                })
+                .map(|entry| entry.samples.clone())
+        });
+        if let Some(samples) = cached {
+            return Ok(samples.to_vec());
+        }
+        let heights = map_editor_terrain::height_field(&self.root, &self.draft)?;
+        // The compiler opens the source image itself. Never associate a
+        // concurrent external save with an earlier source revision.
+        self.unchanged()?;
+        self.remember(&heights);
+        Ok(heights)
+    }
     pub fn open(root: &Path) -> Result<(Self, Vec<u16>), String> {
         let manifest = read_json(&safe_path(root, "package.json")?)?;
         if manifest["mod_type"] != "map"
@@ -83,8 +125,7 @@ impl MapProject {
         for node in nodes {
             let file = safe_path(root, &node.schema)?;
             let value = read_json(&file)?;
-            let schema: Schema =
-                serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            let schema: Schema = serde_json::from_value(value).map_err(|e| e.to_string())?;
             if schema.id != node.id
                 || schema.kind != node.kind
                 || schema.schema_version != 1
@@ -102,17 +143,15 @@ impl MapProject {
             let asset = &draft.generation.asset;
             revisions.push((asset.clone(), file_digest(&safe_path(root, asset)?)?));
         }
-        let heights = map_editor_terrain::height_field(root, &draft)?;
-        Ok((
-            Self {
-                root: root.to_owned(),
-                manifest,
-                draft,
-                schemas,
-                revisions,
-            },
-            heights,
-        ))
+        let project = Self {
+            root: root.to_owned(),
+            manifest,
+            draft,
+            schemas,
+            revisions,
+        };
+        let heights = project.open_heights()?;
+        Ok((project, heights))
     }
     pub fn side(&self) -> usize {
         (self.draft.side_meters / 8.).round() as usize
@@ -179,13 +218,15 @@ impl MapProject {
     pub fn save(&mut self, heights: &[u16]) -> Result<(), String> {
         self.unchanged()?;
         let mut draft = self.draft.clone();
-        if heights.len() != self.side() * self.side() || heights.iter().any(|&v| v > self.maximum())
-        {
+        let maximum = self.maximum();
+        if heights.len() != self.side() * self.side() || heights.iter().any(|&v| v > maximum) {
             return Err("map.terrain.invalidGrid".into());
         }
         safe_path(&self.root, "assets/maps/heightmaps")?;
         map_editor_terrain::bake_field(&self.root, &mut draft, heights)?;
         map_editor::validate(&draft)?;
+        let asset = draft.generation.asset.clone();
+        let asset_hash = file_digest(&safe_path(&self.root, &asset)?)?;
         if map_editor_terrain::height_field(&self.root, &draft)? != heights {
             return Err("mapEditor.heightMismatch".into());
         }
@@ -207,8 +248,9 @@ impl MapProject {
         let readback: map_editor::Draft =
             serde_json::from_value(read_json(&path)?).map_err(|e| e.to_string())?;
         map_editor::validate(&readback)?;
-        let asset = draft.generation.asset.clone();
-        let asset_hash = file_digest(&safe_path(&self.root, &asset)?)?;
+        if file_digest(&safe_path(&self.root, &asset)?)? != asset_hash {
+            return Err("mapEditor.projectChanged".into());
+        }
         let mut manifest = self.manifest.clone();
         manifest["map_editor"] = json!({"version":1,"schema":relative,"grayscale":null});
         map_project::register(&mut manifest, &self.schemas);
@@ -219,6 +261,7 @@ impl MapProject {
         self.revisions.push((asset, asset_hash));
         self.draft = draft;
         self.manifest = manifest;
+        self.remember(heights);
         Ok(())
     }
 }
