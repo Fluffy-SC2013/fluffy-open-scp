@@ -34,7 +34,7 @@ fn flatten(nodes: Vec<CodeTreeNode>, out: &mut Vec<CodeTreeNode>) {
     }
 }
 impl Studio {
-    fn choose_project(&mut self, p: ModProjectView, cx: &mut Context<Self>) {
+    pub(super) fn choose_project(&mut self, p: ModProjectView, cx: &mut Context<Self>) {
         if self.shell.project.selected.as_ref().map(|v| v.id) != Some(p.id) {
             let generation = self.shell.project.generation + 1;
             self.shell.project = Project {

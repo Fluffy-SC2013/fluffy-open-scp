@@ -6,10 +6,10 @@ version.workspace = true
 license.workspace = true
 
 [features]
-shell-smoke = ["dep:sc-store"]
+shell-smoke = []
 
 [dependencies]
-sc-store = { path = "../sc-store", optional = true }
+sc-store = { path = "../sc-store" }
 gpui = "=0.2.2"
 gpui-component-assets = "=0.5.1"
 gpui-component = { version = "=0.5.1", default-features = false }

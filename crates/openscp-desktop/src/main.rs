@@ -32,7 +32,7 @@ fn main() {
                     window_min_size: Some(size(px(920.), px(610.))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("OpenSCP".into()),
-                        ..Default::default()
+                        ..gpui_component::TitleBar::title_bar_options()
                     }),
                     ..Default::default()
                 },

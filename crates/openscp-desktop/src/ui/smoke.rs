@@ -1,7 +1,7 @@
 //! Render the real desktop routes against a fresh database under project tmp.
 //! Only compiled into debug builds with the opt-in shell-smoke feature.
 use super::*;
-fn isolated() -> Arc<Services> {
+fn isolated() -> (Arc<Services>, PathBuf) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
         "../../tmp/shell-smoke-{}-{}",
         std::process::id(),
@@ -21,17 +21,18 @@ fn isolated() -> Arc<Services> {
         resources: path,
     })
     .unwrap();
-    Arc::new(app)
+    (Arc::new(app), docs)
 }
 impl Studio {
     pub(crate) fn smoke_shell(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.smoke = true;
-        self.shell.services = Some(isolated());
+        let (app, root) = isolated();
+        self.shell.services = Some(app);
         self.go(Page::Overview, w, cx);
         cx.spawn_in(w, async move |this, cx| {
             let mut step = 0;
             for _ in 0..600 {
-                if std::env::var_os("OPENSCP_SMOKE_REVIEW").is_some() && matches!(step, 15 | 30) {
+                if std::env::var_os("OPENSCP_SMOKE_REVIEW").is_some() && step==34 {
                     cx.background_executor()
                         .timer(Duration::from_secs(12))
                         .await;
@@ -41,7 +42,7 @@ impl Studio {
                     .await;
                 let done = this
                     .update_in(cx, |s, w, cx| {
-                        if s.shell.working || s.shell.desk.pending.is_some() {
+                        if s.busy || s.shell.working || s.shell.desk.pending.is_some() {
                             return false;
                         }
                         if step != 11 {
@@ -197,6 +198,58 @@ impl Studio {
                                 s.go(Page::Overview, w, cx)
                             }
 
+                            33=>{
+                                if s.shell.dashboard.scanning{return false}
+                                assert!(s.shell.dashboard.stats.as_ref().unwrap().totals.entry_count>0);
+                                assert!(s.language.0);s.change_language(cx);s.theme(true,w,cx);
+                            }
+                            34=>s.show_search(w,cx),
+                            35=>{
+                                assert_eq!(s.shell.navigation.back,Page::Overview);assert!(!s.shell.desk.projects.is_empty());
+                                s.shell.navigation.query.update(cx,|v,cx|v.set_value("raster",w,cx));
+                            }
+                            36=>s.go(Page::Rendering,w,cx),
+                            37=>{assert_eq!(s.shell.support.topic,1);s.go(Page::Engine,w,cx)}
+                            38=>{assert_eq!(s.shell.support.topic,2);s.go(Page::Runtime,w,cx)}
+                            39=>{
+                                let file=root.join("test.jsonl");
+                                std::fs::write(&file,"{\"event\":\"raw\"}\nplain error\n").unwrap();
+                                s.open_log(file,cx)
+                            }
+                            40=>{
+                                assert_eq!(s.shell.analysis.log.as_ref().unwrap().1.len(),2);
+                                s.go(Page::Maps,w,cx)
+                            }
+                            41=>s.go(Page::Raster,w,cx),
+                            42=>{
+                                let doc=document::Document::texture("test".into(),8,8,vec![255;256]).unwrap();
+                                s.editor=Some(Editor::new(doc));
+                                s.shell.tools.instance=field(w,cx,"000000ef");
+                                s.write_raster(root.join("a.package"),cx);
+                            }
+                            43=>{
+                                assert!(s.saved);
+                                std::fs::copy(root.join("a.package"),root.join("b.package")).unwrap();
+                                s.browse(root.join("a.package").display().to_string(),cx)
+                            }
+                            44=>{
+                                let v=s.shell.browser.current.as_ref().unwrap();
+                                let doc=document::entry(&s.shell.services.as_ref().unwrap().package(v.package.package_id).unwrap(),0).unwrap();
+                                assert_eq!(doc.raster_id.unwrap().instance,0xef);
+                                assert!(matches!(doc.content,Content::Texture(bytes) if bytes==vec![255;256]));
+                                s.go(Page::Overrides,w,cx)
+                            }
+                            45=>{
+                                s.shell.analysis.roots=vec![root.display().to_string()];
+                                s.scan_overrides(cx)
+                            }
+                            46=>{
+                                let report=s.shell.analysis.report.as_ref().unwrap();
+                                assert!(report.conflicts.iter().any(|v|v.instance_id==0xef&&v.chain.len()==2&&v.chain.last().unwrap().wins));
+                                s.change_language(cx);
+                                assert_eq!(Page::Overrides.title(s.language),"Override detection");
+                            }
+                            47=>{s.change_language(cx);s.go(Page::Overview,w,cx)}
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();

@@ -91,6 +91,7 @@ impl Studio {
         if self.shell.working {
             return;
         }
+        let raster = self.shell.page == Page::Raster;
         self.navigate(Page::Packages, cx);
         let old = self
             .shell
@@ -119,13 +120,16 @@ impl Studio {
                     Ok((opened, regions))
                 })
             },
-            |s, (v, regions), _| {
+            move |s, (v, regions), cx| {
                 let b = &mut s.shell.browser;
                 b.clear();
                 b.regions = regions;
                 b.current = Some(v);
                 b.filter = None;
-                b.selected = None
+                b.selected = None;
+                if raster {
+                    s.page_resources(0, Some(studio_tools::RASTER), cx)
+                }
             },
         )
     }

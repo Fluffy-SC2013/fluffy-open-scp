@@ -3,7 +3,7 @@ use gpui_component::text::TextView;
 use serde_json::{Value, json};
 use service::{distribution as dist, github_feedback as feedback};
 pub(super) struct Support {
-    topic: usize,
+    pub(super) topic: usize,
     installed: Vec<Installed>,
     warnings: Vec<String>,
     archives: Vec<String>,
@@ -86,9 +86,12 @@ impl Studio {
                 *title,
                 index == current,
                 cx,
-                move |s, _, cx| {
-                    s.shell.support.topic = index;
-                    cx.notify()
+                move |s, w, cx| {
+                    s.go(
+                        [Page::Knowledge, Page::Rendering, Page::Engine][index],
+                        w,
+                        cx,
+                    )
                 },
             ))
         }

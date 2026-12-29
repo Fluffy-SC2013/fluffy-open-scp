@@ -12,12 +12,20 @@ use openscp_app::{
     workspace::*,
 };
 use std::{sync::Arc, time::Duration};
+#[path = "analysis.rs"]
+mod analysis;
 #[path = "camera.rs"]
 mod camera;
+#[path = "dashboard.rs"]
+mod dashboard;
 #[path = "library.rs"]
 mod library;
+#[path = "navigation.rs"]
+mod navigation;
 #[path = "packages.rs"]
 mod packages;
+#[path = "studio_tools.rs"]
+mod studio_tools;
 #[path = "support.rs"]
 mod support;
 #[path = "workbench.rs"]
@@ -54,12 +62,12 @@ impl Palette {
                 surface: 0x131e36,
                 side: 0x101a30,
                 hover: 0x1d2b40,
-                active: 0x18365d,
+                active: 0x102e59,
                 ink: 0xedf3f7,
                 muted: 0x9caabc,
                 line: 0x223349,
                 brand: 0x6cabff,
-                primary: 0x065ed7,
+                primary: 0x0878fe,
                 danger: 0xff968d,
             }
         } else {
@@ -94,7 +102,7 @@ pub fn init(cx: &mut App) {
         .map(|s| s == "en-US")
         .unwrap_or(saved["language"] == "en-US");
     gpui_component::set_locale(if en { "en" } else { "zh-CN" });
-    let dark = saved["theme"] == "dark";
+    let dark = saved["theme"] != "light";
     Theme::change(
         if dark {
             ThemeMode::Dark
@@ -109,6 +117,13 @@ pub fn init(cx: &mut App) {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Page {
     Overview,
+    Overrides,
+    Maps,
+    Raster,
+    Runtime,
+    Rendering,
+    Engine,
+    Search,
     Docs,
     Notes,
     Packages,
@@ -126,18 +141,25 @@ pub(super) enum Page {
 impl Page {
     fn title(self, l: Locale) -> &'static str {
         match self {
+            Self::Search => l.t("搜索", "Search"),
+            Self::Maps => l.t("地图面板", "Map panel"),
+            Self::Raster => l.t("Raster 绘制", "Raster painting"),
+            Self::Overrides => l.t("复写检测", "Override detection"),
+            Self::Runtime => "devtool",
+            Self::Rendering => l.t("渲染管线简介", "Rendering pipeline"),
+            Self::Engine => l.t("GlassBox 引擎简介", "GlassBox engine"),
             Self::Camera => l.t("城市相机", "City camera"),
-            Self::Knowledge => l.t("知识库", "Knowledge"),
-            Self::Feedback => l.t("反馈", "Feedback"),
+            Self::Knowledge => l.t("常见文件类型", "Common file types"),
+            Self::Feedback => l.t("反馈与建议", "Feedback"),
             Self::Distribution => l.t("模组库", "Mod library"),
             Self::Overview => l.t("概览", "Overview"),
-            Self::Docs => l.t("文档", "Documents"),
-            Self::Notes => l.t("资源笔记", "Resource notes"),
-            Self::Projects => l.t("模组工作室", "Mod studio"),
+            Self::Docs => l.t("文档工作区", "Document workspace"),
+            Self::Notes => l.t("笔记工作区", "Notes workspace"),
+            Self::Projects => l.t("开发工作台", "Development studio"),
             Self::Files => l.t("项目文件", "Project files"),
             Self::Actions => "Actions",
             Self::Editor => l.t("场景与地图", "Scene & map"),
-            Self::Packages => l.t("资源包", "Packages"),
+            Self::Packages => l.t("源文件解析", "Package explorer"),
             Self::Activity => l.t("活动记录", "Activity"),
             Self::Settings => l.t("设置", "Settings"),
         }
@@ -145,6 +167,10 @@ impl Page {
 }
 pub(super) struct Shell {
     page: Page,
+    dashboard: dashboard::Dashboard,
+    navigation: navigation::Navigation,
+    analysis: analysis::Analysis,
+    tools: studio_tools::Tools,
     tabs: Vec<Page>,
     tab_scroll: ScrollHandle,
     compact: bool,
@@ -176,6 +202,10 @@ impl Shell {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         Self {
             page: Page::Overview,
+            dashboard: Default::default(),
+            navigation: navigation::Navigation::new(w, cx),
+            analysis: analysis::Analysis::new(w, cx),
+            tools: studio_tools::Tools::new(w, cx),
             tab_scroll: ScrollHandle::new(),
             tabs: vec![Page::Overview],
             compact: false,
@@ -395,6 +425,12 @@ impl Studio {
             self.shell.tabs.push(page)
         }
         self.shell.page = page;
+        match page {
+            Page::Knowledge => self.shell.support.topic = 0,
+            Page::Rendering => self.shell.support.topic = 1,
+            Page::Engine => self.shell.support.topic = 2,
+            _ => {}
+        }
         if let Some(index) = self.shell.tabs.iter().position(|p| *p == page) {
             self.shell.tab_scroll.scroll_to_item(index)
         }
@@ -420,115 +456,15 @@ impl Studio {
         match self.shell.page {
             Page::Feedback => self.feedback_status(cx),
             Page::Distribution => self.inventory(cx),
-            Page::Camera | Page::Knowledge => {}
+            Page::Overview => self.load_dashboard(cx),
+            Page::Maps | Page::Raster => self.list_sources(cx),
+            Page::Overrides => self.load_roots(cx),
+            Page::Camera | Page::Knowledge | Page::Rendering | Page::Engine | Page::Search => {}
             Page::Files => self.fetch_files(cx),
             Page::Actions => self.fetch_jobs(cx),
             Page::Packages => self.scan_packages(cx),
             _ => self.read_desk(cx),
         }
-    }
-    fn sidebar(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = self.language;
-        let mut nav = stack()
-            .w(px(if self.shell.compact { 52. } else { 244. }))
-            .flex_none()
-            .h_full()
-            .border_r_1()
-            .border_color(rgb(p.line))
-            .bg(rgb(p.side))
-            .p_2()
-            .gap_1();
-        let mut brand = row().h(px(42.)).px_1();
-        brand = brand.child(ctl(
-            "sidebar",
-            if self.shell.compact { "›" } else { "‹" },
-            false,
-            cx,
-            |s, _, cx| {
-                s.shell.compact = !s.shell.compact;
-                cx.notify()
-            },
-        ));
-        if !self.shell.compact {
-            brand = brand.child(
-                div()
-                    .text_size(px(18.))
-                    .font_weight(FontWeight::BOLD)
-                    .child("OpenSCP"),
-            )
-        }
-        nav = nav.child(brand);
-        let mut links = scroll("navigation");
-        for (group, pages) in [
-            (
-                l.t("工作区", "Workspace"),
-                vec![
-                    (Page::Overview, IconName::LayoutDashboard),
-                    (Page::Docs, IconName::File),
-                    (Page::Notes, IconName::GalleryVerticalEnd),
-                    (Page::Packages, IconName::Inbox),
-                    (Page::Distribution, IconName::Folder),
-                ],
-            ),
-            (
-                l.t("开发", "Development"),
-                vec![
-                    (Page::Projects, IconName::Building2),
-                    (Page::Files, IconName::FolderOpen),
-                    (Page::Actions, IconName::SquareTerminal),
-                    (Page::Editor, IconName::Map),
-                    (Page::Camera, IconName::Frame),
-                ],
-            ),
-            (
-                l.t("系统", "System"),
-                vec![
-                    (Page::Knowledge, IconName::BookOpen),
-                    (Page::Feedback, IconName::GitHub),
-                    (Page::Activity, IconName::ChartPie),
-                    (Page::Settings, IconName::Settings),
-                ],
-            ),
-        ] {
-            if !self.shell.compact {
-                links = links.child(
-                    muted(p, group)
-                        .pt_3()
-                        .pb_1()
-                        .pl_2()
-                        .font_weight(FontWeight::MEDIUM),
-                )
-            }
-            for (page, icon) in pages {
-                if matches!(page, Page::Files | Page::Actions)
-                    && self.shell.project.selected.is_none()
-                {
-                    continue;
-                }
-                links = links.child(
-                    item(
-                        ("nav", page as usize),
-                        self.shell.page == page,
-                        cx,
-                        move |s, w, cx| s.go(page, w, cx),
-                    )
-                    .child(Icon::new(icon).size(px(16.)))
-                    .when(!self.shell.compact, |d| d.child(page.title(l))),
-                )
-            }
-        }
-        nav.child(links).child(
-            muted(
-                p,
-                if self.shell.compact {
-                    ""
-                } else {
-                    env!("CARGO_PKG_VERSION")
-                },
-            )
-            .pl_2()
-            .pb_2(),
-        )
     }
     fn content(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let page = self.shell.page;
@@ -539,9 +475,13 @@ impl Studio {
         let body = match page {
             Page::Feedback => self.feedback_view(p, cx),
             Page::Distribution => self.distribution_view(p, cx),
-            Page::Knowledge => self.knowledge_view(p, w, cx),
+            Page::Knowledge | Page::Rendering | Page::Engine => self.knowledge_view(p, w, cx),
+            Page::Search => self.search_view(p, cx),
+            Page::Overrides => self.override_view(p, cx),
+            Page::Runtime => self.logs_view(p, cx),
+            Page::Maps | Page::Raster => self.source_view(p, cx),
             Page::Camera => self.camera_view(p, cx),
-            Page::Overview => self.overview(p, cx),
+            Page::Overview => self.overview(p, w, cx),
             Page::Settings => self.settings_view(p, cx),
             Page::Docs | Page::Notes | Page::Files => self.library_view(p, w, cx),
             Page::Projects => self.projects_view(p, cx),
@@ -553,7 +493,7 @@ impl Studio {
         stack()
             .flex_1()
             .gap_3()
-            .p_4()
+            .p_3()
             .child(
                 row()
                     .justify_between()
@@ -563,15 +503,56 @@ impl Studio {
                             .text_size(px(18.))
                             .child(page.title(l)),
                     )
-                    .when(!matches!(page, Page::Camera | Page::Knowledge), |d| {
-                        d.child(ctl(
-                            "refresh",
-                            l.t("刷新", "Refresh"),
-                            false,
-                            cx,
-                            |s, _, cx| s.refresh(cx),
-                        ))
-                    }),
+                    .when(page == Page::Overview, |d| {
+                        d.child(
+                            row()
+                                .child(
+                                    ctl(
+                                        "open-docs",
+                                        l.t("打开文档", "Open documents"),
+                                        false,
+                                        cx,
+                                        |s, w, cx| s.go(Page::Docs, w, cx),
+                                    )
+                                    .child(Icon::new(IconName::BookOpen).size(px(15.)))
+                                    .flex_row_reverse(),
+                                )
+                                .child(
+                                    ctl(
+                                        "open-dbpf",
+                                        l.t("打开 package", "Open package"),
+                                        true,
+                                        cx,
+                                        |s, _, cx| s.pick_package(cx),
+                                    )
+                                    .child(Icon::new(IconName::Inbox).size(px(15.)))
+                                    .flex_row_reverse(),
+                                ),
+                        )
+                    })
+                    .when(
+                        !matches!(
+                            page,
+                            Page::Overview
+                                | Page::Camera
+                                | Page::Knowledge
+                                | Page::Rendering
+                                | Page::Engine
+                                | Page::Search
+                        ),
+                        |d| {
+                            d.child(ctl(
+                                "refresh",
+                                l.t("刷新", "Refresh"),
+                                false,
+                                cx,
+                                |s, _, cx| s.refresh(cx),
+                            ))
+                        },
+                    )
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(rgb(p.line)),
             )
             .child(body)
             .when(self.failed.is_some(), |d| {
@@ -639,8 +620,8 @@ impl Render for Studio {
             )
         }
         let top = row()
-            .h(px(40.))
-            .px_3()
+            .h(px(32.))
+            .px_2()
             .flex_none()
             .bg(rgb(p.surface))
             .border_b_1()
@@ -649,27 +630,38 @@ impl Render for Studio {
             .when(self.shell.working || self.busy, |d| {
                 d.child(muted(p, l.t("正在处理…", "Working…")))
             })
-            .child(ctl(
-                "lang",
-                l.t("English", "简体中文"),
-                false,
-                cx,
-                |s, _, cx| s.change_language(cx),
-            ));
-        div()
+            .child(self.tab_actions(p, cx));
+        stack()
             .size_full()
-            .flex()
+            .track_focus(&self.focus)
             .font_family("Segoe UI")
             .text_size(px(13.))
             .bg(rgb(p.bg))
             .text_color(rgb(p.ink))
-            .child(self.sidebar(p, cx))
+            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
+                    && e.keystroke.key == "k"
+                {
+                    cx.stop_propagation();
+                    s.show_search(w, cx)
+                } else if s.shell.page == Page::Search && e.keystroke.key == "escape" {
+                    s.go(s.shell.navigation.back, w, cx)
+                }
+            }))
+            .child(self.title_bar(p, w, cx))
             .child(
-                stack()
+                div()
+                    .flex()
                     .flex_1()
-                    .h_full()
-                    .child(top)
-                    .child(self.content(p, w, cx)),
+                    .min_h_0()
+                    .child(self.sidebar(p, cx))
+                    .child(
+                        stack()
+                            .flex_1()
+                            .h_full()
+                            .child(top)
+                            .child(self.content(p, w, cx)),
+                    ),
             )
     }
 }

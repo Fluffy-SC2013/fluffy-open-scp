@@ -936,7 +936,6 @@ impl Studio {
             .w_full()
             .flex_1()
             .min_h_0()
-            .track_focus(&self.focus)
             .flex()
             .flex_col()
             .bg(rgb(p.bg))
@@ -957,6 +956,12 @@ impl Studio {
                 s.action(action, w, cx)
             }))
             .child(bar)
+            .when_some(
+                self.editor
+                    .as_ref()
+                    .filter(|v| matches!(v.doc.content, Content::Texture(_))),
+                |d, ed| d.child(self.raster_controls(ed, cx)),
+            )
             .child(body)
             .child(
                 row()

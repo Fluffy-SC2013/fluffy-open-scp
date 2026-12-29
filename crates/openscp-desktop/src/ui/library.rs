@@ -7,7 +7,7 @@ pub(super) struct Desk {
     pub groups: Vec<service::ModProjectGroup>,
     docs: Vec<WorkspaceEntry>,
     notes: Vec<ResourceAnnotation>,
-    events: Vec<service::ActivityEvent>,
+    pub(super) events: Vec<service::ActivityEvent>,
     recent: Vec<service::Package>,
     game: Option<String>,
     workspace: Option<String>,
@@ -128,24 +128,18 @@ impl Studio {
                             }
                         };
                     }
-                    if matches!(page, Page::Overview | Page::Projects) {
+                    if matches!(page, Page::Projects) {
                         fetch!(projects, mod_project_list(s));
                         fetch!(groups, mod_group_list(s));
                     }
-                    if matches!(page, Page::Overview | Page::Docs) {
+                    if matches!(page, Page::Docs) {
                         fetch!(docs, workspace_list(s));
                     }
-                    if matches!(page, Page::Overview | Page::Notes) {
+                    if matches!(page, Page::Notes) {
                         fetch!(notes, annotations_list(s, None));
                     }
-                    if matches!(page, Page::Overview | Page::Activity) {
-                        fetch!(
-                            events,
-                            activity_list_events(
-                                s,
-                                Some(if page == Page::Overview { 10 } else { 500 })
-                            )
-                        );
+                    if matches!(page, Page::Activity | Page::Runtime) {
+                        fetch!(events, activity_list_events(s, Some(500)));
                         fetch!(recent, activity_list_packages(s, Some(50)));
                     }
                     if page == Page::Settings {
@@ -161,17 +155,17 @@ impl Studio {
             },
             move |s, (desk, errors), _| {
                 let d = &mut s.shell.desk;
-                if matches!(page, Page::Overview | Page::Projects) {
+                if matches!(page, Page::Projects) {
                     d.projects = desk.projects;
                     d.groups = desk.groups
                 }
-                if matches!(page, Page::Overview | Page::Docs) {
+                if matches!(page, Page::Docs) {
                     d.docs = desk.docs
                 }
-                if matches!(page, Page::Overview | Page::Notes) {
+                if matches!(page, Page::Notes) {
                     d.notes = desk.notes
                 }
-                if matches!(page, Page::Overview | Page::Activity) {
+                if matches!(page, Page::Activity | Page::Runtime) {
                     d.events = desk.events;
                     d.recent = desk.recent
                 }
@@ -361,93 +355,6 @@ impl Studio {
             }
         }
         stack().flex_1().child(page)
-    }
-    pub(super) fn overview(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = self.language;
-        let d = &self.shell.desk;
-        let mut metrics = row().gap_3();
-        for (page, n) in [
-            (Page::Projects, d.projects.len()),
-            (
-                Page::Docs,
-                d.docs.iter().filter(|i| i.kind != "folder").count(),
-            ),
-            (Page::Notes, d.notes.len()),
-            (Page::Packages, d.recent.len()),
-        ] {
-            metrics = metrics.child(
-                panel(p)
-                    .id(("metric", page as usize))
-                    .flex_1()
-                    .gap_2()
-                    .cursor_pointer()
-                    .hover(move |v| v.border_color(rgb(p.brand)))
-                    .child(muted(
-                        p,
-                        if page == Page::Packages {
-                            l.t("最近的资源包", "Recent packages")
-                        } else {
-                            page.title(l)
-                        },
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(24.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(n.to_string()),
-                    )
-                    .on_click(cx.listener(move |s, _, w, cx| s.go(page, w, cx))),
-            )
-        }
-        let mut left = panel(p)
-            .flex_1()
-            .child(heading(l.t("最近的资源包", "Recent packages")));
-        let mut recent = scroll("recent");
-        for (i, v) in d.recent.iter().enumerate() {
-            let path = v.path.clone();
-            let label = PathBuf::from(&path)
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            recent = recent.child(
-                item(("recent", i), false, cx, move |s, _, cx| {
-                    s.browse(path.clone(), cx)
-                })
-                .child(div().flex_1().truncate().child(label))
-                .child(muted(p, v.entry_count.to_string())),
-            )
-        }
-        if d.recent.is_empty() {
-            recent = recent.child(muted(p, l.t("暂无打开记录", "No recent packages")))
-        }
-        left = left.child(recent).child(
-            row()
-                .child(ctl(
-                    "browse",
-                    l.t("打开资源包", "Open package"),
-                    true,
-                    cx,
-                    |s, _, cx| s.pick_package(cx),
-                ))
-                .child(ctl(
-                    "studio",
-                    l.t("进入工作室", "Mod studio"),
-                    false,
-                    cx,
-                    |s, w, cx| s.go(Page::Projects, w, cx),
-                )),
-        );
-        stack().flex_1().gap_3().child(metrics).child(
-            div()
-                .flex()
-                .gap_2()
-                .flex_1()
-                .min_h_0()
-                .gap_3()
-                .child(left)
-                .child(self.activity_view(p, cx)),
-        )
     }
     pub(super) fn activity_view(&self, p: Palette, _: &Context<Self>) -> Div {
         let l = self.language;

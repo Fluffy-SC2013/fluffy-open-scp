@@ -44,6 +44,7 @@ pub struct Document {
     pub sea: f32,
     pub limit: u16,
     pub scale: f32,
+    pub raster_id: Option<dbpf::ResourceId>,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Open {
@@ -83,6 +84,7 @@ pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
             extent: project.meters() as f32,
             sea: project.water() as f32,
             limit: project.maximum(),
+            raster_id: None,
             scale: project.raw_per_meter() as f32,
             content: Content::Height {
                 data,
@@ -107,7 +109,11 @@ pub fn entry(file: &dbpf::Package, index: usize) -> Result<Document> {
         .get(index)
         .ok_or_else(|| anyhow!("entry.index"))?;
     ensure!(row.decompressed_size <= 512 * 1024 * 1024, "input.size");
-    Document::decode(row.id.to_string(), &file.read(row)?, Open::Auto)
+    let mut doc = Document::decode(row.id.to_string(), &file.read(row)?, Open::Auto)?;
+    if row.id.type_id == 0x2f4e681c {
+        doc.raster_id = Some(row.id)
+    }
+    Ok(doc)
 }
 fn bounds(w: u32, h: u32) -> Result<()> {
     ensure!(
@@ -180,6 +186,7 @@ impl Document {
                     extent,
                     sea: 0.,
                     limit: 0,
+                    raster_id: None,
                     scale: 1.,
                 });
             }
@@ -212,6 +219,7 @@ impl Document {
             extent: 8192.,
             sea: -870.,
             limit: 65535,
+            raster_id: None,
             scale: sc_map::native_height::RAW_PER_METER as f32,
         }
     }
@@ -249,6 +257,7 @@ impl Document {
             extent: w.max(h) as f32,
             sea: 0.,
             limit: 0,
+            raster_id: None,
             scale: 1.,
         })
     }
@@ -305,6 +314,7 @@ impl Document {
             extent,
             sea: 0.,
             limit: 0,
+            raster_id: None,
             scale: 1.,
         })
     }
