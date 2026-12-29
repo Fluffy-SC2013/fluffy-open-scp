@@ -4,7 +4,13 @@ use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use sc_properties::region_map::{self, RegionSummary};
 use serde_json::{Value, json};
 use service::resources::{self, Brush, Document, POLLUTION, WIND};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+#[path = "resource_tiles.rs"]
+mod tiles;
+use tiles::Tiles;
 const LAYERS: [(u32, &str, &str, u32); 7] = [
     (0xd779c976, "煤炭", "Coal", 0xbba99a),
     (0xd74af22b, "矿石", "Ore", 0xe9ba68),
@@ -37,7 +43,7 @@ pub(super) struct Fields {
     last: Option<Vec2>,
     controls: Vec<Entity<SliderState>>,
     bounds: Rc<Cell<(Vec2, f32)>>,
-    image: Option<Arc<RenderImage>>,
+    tiles: Rc<RefCell<Tiles>>,
 }
 fn error(e: String, l: Locale) -> CommandError {
     let message = match e.as_str() {
@@ -64,10 +70,24 @@ fn world(bounds: [f64; 4], pos: Vec2) -> [f64; 2] {
         y0 + (y1 - y0) * f64::from(pos.y),
     ]
 }
+// Interpolate only pointer drags. Explicit keyboard stamps and wind arrows
+// always represent exactly one edit.
+fn drag_steps(bounds: [f64; 4], from: Vec2, to: Vec2, radius: f64) -> usize {
+    let a = world(bounds, from);
+    let b = world(bounds, to);
+    let distance = (a[0] - b[0]).hypot(a[1] - b[1]);
+    // Keep small deposits connected when event delivery is coalesced.
+    ((distance / radius).ceil() as usize).clamp(1, 4096)
+}
 impl Fields {
     pub fn release(&mut self, cx: &mut Context<Studio>) {
-        if let Some(old) = self.image.take() {
-            cx.defer(move |cx| cx.drop_image(old, None))
+        let images = self.tiles.borrow_mut().release();
+        if !images.is_empty() {
+            cx.defer(move |cx| {
+                for image in images {
+                    cx.drop_image(image, None)
+                }
+            })
         }
     }
     fn install(&mut self, doc: Document, changed: bool, cx: &mut Context<Studio>) {
@@ -128,29 +148,27 @@ impl Fields {
                 .detach();
             self.controls.push(slider)
         }
-        self.redraw(cx)
+        let size = d.sites[city]
+            .grids
+            .iter()
+            .find(|m| m.id == LAYERS[self.layer].0)
+            .map(|m| m.size);
+        self.release(cx);
+        if let Some(side) = size {
+            self.tiles = Rc::new(RefCell::new(Tiles::new(side)))
+        }
+        cx.notify()
     }
     fn control(&self, i: usize, cx: &App) -> Option<f32> {
         self.controls.get(i).map(|v| v.read(cx).value().start())
     }
-    fn redraw(&mut self, cx: &mut Context<Studio>) {
-        self.release(cx);
-        let Some(doc) = &self.doc else { return };
-        let (id, _, _, color) = LAYERS[self.layer];
-        if let Some(map) = doc.sites[self.city].grids.iter().find(|m| m.id == id) {
-            let size = map.size as u32;
-            let frame = image::RgbaImage::from_fn(size, size, |x, y| {
-                let v = map.values[(y * size + x) as usize].clamp(0, 65535) as u32;
-                let mix =
-                    |channel: u32, base: u32| ((base * (65535 - v) + channel * v) / 65535) as u8;
-                image::Rgba([
-                    mix(color & 255, 45),
-                    mix((color >> 8) & 255, 32),
-                    mix(color >> 16, 20),
-                    255,
-                ])
-            });
-            self.image = Some(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
+    fn invalidate(&mut self, cx: &mut Context<Studio>) {
+        let Some(doc) = &mut self.doc else { return };
+        let mut tiles = self.tiles.borrow_mut();
+        for patch in doc.drain_changes() {
+            if patch.site == self.city && patch.layer == LAYERS[self.layer].0 {
+                tiles.invalidate(patch)
+            }
         }
         cx.notify()
     }
@@ -270,6 +288,25 @@ impl Studio {
             },
         )
     }
+    fn drag_field(&mut self, pos: Vec2, cx: &mut Context<Self>) {
+        if self.shell.working {
+            return;
+        }
+        let f = &self.shell.flow.fields;
+        if f.gesture.is_some()
+            && LAYERS[f.layer].0 != WIND
+            && let (Some(from), Some(doc), Some(radius)) = (f.last, &f.doc, f.control(0, cx))
+        {
+            let steps = drag_steps(doc.sites[f.city].bounds, from, pos, f64::from(radius));
+            for i in 1..steps {
+                self.field_stamp(from.lerp(pos, i as f32 / steps as f32), false, cx);
+                if self.shell.flow.fields.gesture.is_none() {
+                    return;
+                }
+            }
+        }
+        self.field_stamp(pos, false, cx)
+    }
     pub(super) fn field_stamp(&mut self, pos: Vec2, begin: bool, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
@@ -300,16 +337,17 @@ impl Studio {
         }
         let Some(gesture) = f.gesture else { return };
         let site = &d.sites[f.city];
+        let center = world(site.bounds, pos);
         if f.last.is_some_and(|v| {
-            v.distance(pos) * ((site.bounds[2] - site.bounds[0]) as f32)
-                < (radius as f32 * 0.14).max(0.25)
+            let last = world(site.bounds, v);
+            (last[0] - center[0]).hypot(last[1] - center[1]) < (radius * 0.14).max(0.25)
         }) {
             return;
         }
         let brush = Brush {
             site: f.city,
             layer,
-            center: world(site.bounds, pos),
+            center,
             radius,
             value,
         };
@@ -322,7 +360,7 @@ impl Studio {
         f.last = Some(pos);
         self.saved = false;
         self.failed = None;
-        f.redraw(cx)
+        f.invalidate(cx)
     }
     pub(super) fn field_history(&mut self, redo: bool, cx: &mut Context<Self>) {
         if self.shell.working {
@@ -347,7 +385,7 @@ impl Studio {
         f.gesture = None;
         f.modified = true;
         self.saved = false;
-        f.redraw(cx)
+        f.invalidate(cx)
     }
 }
 
@@ -369,7 +407,12 @@ impl Fields {
         let d = self.doc.as_ref().unwrap();
         let site = &d.sites[self.city];
         let layer = LAYERS[self.layer].0;
-        let image = self.image.clone();
+        let tiles = self.tiles.clone();
+        if let Some(grid) = site.grids.iter().find(|m| m.id == layer) {
+            // Every event mutates the canonical grid immediately. Only the
+            // last values in this frame produce textures, once per dirty tile.
+            tiles.borrow_mut().update(grid, LAYERS[self.layer].3);
+        }
         let bounds = self.bounds.clone();
         let cursor = self.cursor;
         let wind = site.wind.filter(|_| layer == WIND);
@@ -390,9 +433,7 @@ impl Fields {
                 }
                 let rect = Bounds::new(point_at(top), gpui::size(px(side), px(side)));
                 w.paint_quad(fill(rect, rgb(0x14202d)));
-                if let Some(image) = &image {
-                    let _ = w.paint_image(rect, Corners::default(), image.clone(), 0, false);
-                }
+                tiles.borrow_mut().paint(w, top, side);
                 if let Some(degrees) = wind {
                     let dir = Vec2::from_angle(((degrees - 90) as f32).to_radians());
                     let center = top + Vec2::splat(side * 0.5);
@@ -435,12 +476,22 @@ impl Fields {
                     f.gesture = None
                 }
                 if let Some(v) = f.pointer(e.position) {
-                    s.field_stamp(v, false, cx)
+                    s.drag_field(v, cx)
+                } else {
+                    f.last = None;
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|s, _, _, _| s.shell.flow.fields.gesture = None),
+                cx.listener(|s, e: &MouseUpEvent, _, cx| {
+                    let f = &s.shell.flow.fields;
+                    if f.gesture.is_some()
+                        && let Some(v) = f.pointer(e.position)
+                    {
+                        s.drag_field(v, cx);
+                    }
+                    s.shell.flow.fields.gesture = None;
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
@@ -473,6 +524,8 @@ impl Studio {
         if f.city != city || f.layer != i {
             f.set_layer(city, i, cx)
         }
+        f.last = None;
+        f.gesture = None;
         f.mode = mode;
         cx.notify()
     }

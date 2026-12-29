@@ -16,6 +16,15 @@ pub struct Site {
     pub wind: Option<i32>,
     pub grids: Vec<Grid>,
 }
+/// Cells whose values changed, in grid coordinates. Both corners are inclusive.
+#[derive(Clone, Copy, Debug)]
+pub struct GridChange {
+    pub site: usize,
+    pub layer: u32,
+    pub min: [usize; 2],
+    pub max: [usize; 2],
+}
+
 pub struct Document {
     pub sites: Vec<Site>,
     pub revision: Option<String>,
@@ -24,10 +33,11 @@ pub struct Document {
     history: Vec<Delta>,
     redo: Vec<Vec<Value>>,
     cells: usize,
+    changes: Vec<GridChange>,
 }
 enum Delta {
     Direction(usize, Option<i32>),
-    Map(usize, usize, Vec<(usize, i32)>),
+    Map(usize, usize, Vec<(usize, i32)>, Option<GridChange>),
 }
 pub struct Brush {
     pub site: usize,
@@ -130,11 +140,19 @@ impl Document {
             history: vec![],
             redo: vec![],
             cells: 0,
+            changes: Vec::new(),
         };
         for record in prior {
-            doc.apply(record)?
+            doc.replay(record)?
         }
+        // The first paint already covers the whole restored layer.
+        doc.changes.clear();
         Ok(doc)
+    }
+    /// Deltas have already been applied to the corresponding in-memory grids.
+    /// The preview may batch any number of these before its next draw.
+    pub fn drain_changes(&mut self) -> impl Iterator<Item = GridChange> + '_ {
+        self.changes.drain(..)
     }
     pub fn count(&self) -> usize {
         self.history.len()
@@ -147,25 +165,39 @@ impl Document {
     }
     pub fn stamp(&mut self, b: Brush, gesture: usize) -> Result<(), String> {
         let site = self.sites.get(b.site).ok_or("resource.site")?;
-        let profile = if b.layer == WIND {
-            "direction"
+        let (profile, name) = if b.layer == WIND {
+            (BrushProfile::Direction, "direction")
         } else if b.value == 0 {
-            "flat"
+            (BrushProfile::Flat, "flat")
         } else {
-            "feathered"
+            (BrushProfile::Feathered, "feathered")
         };
         if gesture > self.count() {
             return Err("resource.strokes".into());
         }
-        self.apply(json!({"site":site.uid,"layer":b.layer,"center":b.center,"radius":b.radius,"value":b.value,"gesture":gesture,"profile":profile}))?;
+        let record = json!({"site":site.uid,"layer":b.layer,"center":b.center,"radius":b.radius,"value":b.value,"gesture":gesture,"profile":name});
+        self.apply(
+            Stroke {
+                site: site.uid.clone(),
+                layer: b.layer,
+                center: b.center,
+                radius: b.radius,
+                value: b.value,
+                profile,
+            },
+            record,
+        )?;
         self.redo.clear();
         Ok(())
     }
-    fn apply(&mut self, record: Value) -> Result<(), String> {
+    fn replay(&mut self, record: Value) -> Result<(), String> {
+        let stroke = Stroke::deserialize(&record).map_err(|e| e.to_string())?;
+        self.apply(stroke, record)
+    }
+    fn apply(&mut self, stroke: Stroke, record: Value) -> Result<(), String> {
         if self.count() >= 4096 {
             return Err("resource.limit".into());
         }
-        let stroke: Stroke = serde_json::from_value(record.clone()).map_err(|e| e.to_string())?;
         let (i, city) = self
             .sites
             .iter_mut()
@@ -216,17 +248,34 @@ impl Document {
             }
             self.cells += edits.len();
             let mut previous = Vec::with_capacity(edits.len());
+            let mut area = GridChange {
+                site: i,
+                layer: m.id,
+                min: [m.size; 2],
+                max: [0; 2],
+            };
             for cell in edits {
                 let at = cell.y * m.size + cell.x;
                 let v = &mut m.values[at];
                 previous.push((at, *v));
-                *v = if feathered {
+                let next = if feathered {
                     (*v).max(cell.value)
                 } else {
                     cell.value
+                };
+                if *v != next {
+                    *v = next;
+                    area.min[0] = area.min[0].min(cell.x);
+                    area.min[1] = area.min[1].min(cell.y);
+                    area.max[0] = area.max[0].max(cell.x);
+                    area.max[1] = area.max[1].max(cell.y);
                 }
             }
-            Delta::Map(i, j, previous)
+            let damage = (area.min[0] < m.size).then_some(area);
+            if let Some(update) = damage {
+                self.changes.push(update)
+            }
+            Delta::Map(i, j, previous, damage)
         };
         self.history.push(delta);
         self.schema["strokes"].as_array_mut().unwrap().push(record);
@@ -247,7 +296,10 @@ impl Document {
         for _ in &group {
             match self.history.pop().unwrap() {
                 Delta::Direction(i, previous) => self.sites[i].wind = previous,
-                Delta::Map(i, j, previous) => {
+                Delta::Map(i, j, previous, damage) => {
+                    if let Some(update) = damage {
+                        self.changes.push(update)
+                    }
                     self.cells -= previous.len();
                     let grid = &mut self.sites[i].grids[j];
                     for (at, v) in previous.into_iter().rev() {
@@ -261,7 +313,7 @@ impl Document {
     pub fn redo(&mut self) -> Result<(), String> {
         if let Some(group) = self.redo.pop() {
             for record in group {
-                self.apply(record)?
+                self.replay(record)?
             }
         }
         Ok(())
