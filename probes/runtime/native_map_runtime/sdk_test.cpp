@@ -880,12 +880,12 @@ int wmain(int argc,wchar_t** argv){
     // Synthetic request sweep, with isolated, idle 4/8 KiB buffers.
     // Counts exact-size misses, without issuing any graphics commands.
     vertexPool::Entry big{state,8192,0,nullptr,nullptr};
-    vertexPool::Entry small{state,4096,0,nullptr,&big};
+    vertexPool::Entry smallerBuffer{state,4096,0,nullptr,&big};
     unsigned misses=0,remaining=0;
     for(unsigned bytes=256;bytes<=12288;bytes+=256){
         auto match=[](unsigned n){return n==4096 || n==8192;};
         misses+=!match(bytes);
-        remaining+=!match(vertexPool::request(&small,bytes));
+        remaining+=!match(vertexPool::request(&smallerBuffer,bytes));
     }
     assert(misses==46 && remaining==16);
     printf("COUNT vertex_misses %u %u\n",misses,remaining);
@@ -1131,8 +1131,23 @@ int wmain(int argc,wchar_t** argv){
         }
 #endif
         const unsigned ruleSites=ea?verifySimRules::verify(data,!mismatch):0;
-        unsigned growthSites=0;
+        unsigned growthSites=0,captureSites=0;
 #ifdef OPENSCP_SKYLINE_MEMORY
+        if(ea){
+            assert(screenshot::matches(data));
+            for(unsigned addr:{0x370c85u,0x3925abu,0x3925f1u,0x3926ebu,0xba20u,0x86430u,0x36880u}){
+                data[addr]^=1;
+                assert(!screenshot::matches(data));
+                data[addr]^=1;
+            }
+            for(auto site:screenshot::sites)for(const auto& p:patches)if(p.site==data+site.at){
+                assert(p.before==Bytes(p.site,p.site+5) && p.after.size()==5 && p.after[0]==0xe8);
+                assert(unsigned(p.site)+5+word(p.after.data()+1)==unsigned(site.target));
+                ++captureSites;
+            }
+            assert(captureSites==(!mismatch && !sdk_va::envFlag("OPENSCP_DISABLE_SCREENSHOT_READBACK")?4u:0u));
+            puts("PASS EA frame capture call sites and whole-function mismatch guards");
+        }
         for(const auto& p:patches)if(p.site==data+0x4e6144 || p.site==data+0x52b274){
             const bool record=p.site==data+0x52b274;
             assert(p.after.size()==(record?6u:5u) && p.after[0]==0xe8 && (!record || p.after[5]==0x90));
@@ -1147,7 +1162,7 @@ int wmain(int argc,wchar_t** argv){
         // 22 route and capacity bindings, two pose and eight traffic frame sites.
         const unsigned omitted=ea && !mismatch && trafficMode::bypass?32u:0u;
         const unsigned assistedSites=ea && !mismatch && trafficMode::assisted?5u:0u;
-        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+ruleSites+terrainSites+assistedSites-omitted);
+        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+captureSites+ruleSites+terrainSites+assistedSites-omitted);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),
