@@ -27,10 +27,7 @@ fn render(scene: &mut Scene, id: u32, pass: &str) -> Vec<u8> {
     pixels.to_vec()
 }
 
-#[test]
-#[ignore = "requires DX12, OPENSCP_DESKTOP_GRAPHICS and the original Game and EP1 packages"]
-fn asset_layers_reach_preview_pixels() {
-    let path = PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
+fn services() -> Arc<Services> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tmp")
         .join(format!("asset-pixels-{}", uuid::Uuid::new_v4()));
@@ -48,6 +45,14 @@ fn asset_layers_reach_preview_pixels() {
         })
         .unwrap(),
     );
+    app
+}
+
+#[test]
+#[ignore = "requires DX12, OPENSCP_DESKTOP_GRAPHICS and the original Game and EP1 packages"]
+fn asset_layers_reach_preview_pixels() {
+    let path = PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
+    let app = services();
     let gpu = pollster::block_on(Gpu::new()).unwrap();
     for (file, group, instance) in [
         ("SimCityDataEP1.package", 0x42E1C000, 0x2F0F5C2A),
@@ -160,4 +165,94 @@ fn asset_layers_reach_preview_pixels() {
             assert!(compare(facade, "glass") > 100);
         }
     }
+}
+
+// GPUI TestPlatform provides an in-memory surface, events and clipboard.
+// Deliberately start at the same Property resource as the reported viewer.
+#[cfg(all(feature = "overview-tests", feature = "shell-smoke", debug_assertions))]
+#[test]
+#[ignore = "requires OPENSCP_DESKTOP_GRAPHICS, EP1 and DX12"]
+fn package_real_property_card_opens_asset_and_returns() {
+    use super::{Locale, Page, Palette, Studio, apply_controls, asset::Layer};
+    use gpui::{AppContext, TestAppContext, px, size};
+    let app = services();
+    let file = PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap())
+        .with_file_name("SimCityDataEP1.package");
+    let source = app
+        .block_on(package::open_package(
+            &app.state,
+            package::OpenPackageRequest {
+                path: file.display().to_string(),
+            },
+        ))
+        .unwrap();
+    let tgi = Tgi {
+        type_id: sc_properties::PROPERTY_RESOURCE_TYPE,
+        group: 0x42E1C000,
+        instance: 0x2F0F5C2A,
+    };
+    let mut test = TestAppContext::single();
+    test.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx)
+    });
+    let mut handle = None;
+    let (_, cx) = test.add_window_view(|w, cx| {
+        let root = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.services = Some(app);
+            s.shell.page = Page::Packages;
+            s.shell
+                .browser
+                .workspace
+                .remember(source.clone(), Default::default());
+            s.shell.browser.current = Some(source);
+            s
+        });
+        handle = Some(root.clone());
+        gpui_component::Root::new(root, w, cx)
+    });
+    let view = handle.unwrap();
+    cx.simulate_resize(size(px(1580.), px(860.)));
+    cx.update(|_, cx| view.update(cx, |s, cx| s.inspect(tgi.clone(), 0, true, cx)));
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.failed.is_none(), "{:?}", s.failed);
+        let b = &s.shell.browser;
+        assert_eq!(b.selected.as_ref(), Some(&tgi));
+        assert_eq!(
+            b.props
+                .as_ref()
+                .and_then(|v| v.semantic.as_ref())
+                .map(|v| v.id.as_str()),
+            Some("unit")
+        );
+    });
+    let open = cx
+        .debug_bounds("property-viewer")
+        .expect("Property preview action");
+    cx.simulate_click(open.center(), Default::default());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.asset_viewer_open(), "viewer did not open: {:?}", s.failed);
+        let m = s.shell.browser.deck.model.as_ref().unwrap();
+        assert!(m.frame.is_some() && m.white);
+        assert_eq!(m.viewer.counts, [1, 1, 1, 0, 16, 7, 13, 0, 0]);
+        assert!(m.viewer.on(Layer::Dimensions) && !m.viewer.on(Layer::Decals));
+    });
+    let menu = cx.debug_bounds("asset-lod-menu").unwrap();
+    cx.simulate_click(menu.center(), Default::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(!s.asset_viewer_open());
+        assert!(s.shell.browser.deck.model.is_none());
+        assert_eq!(s.shell.browser.selected().unwrap().1, tgi);
+        assert!(s.shell.browser.props.is_some());
+    });
 }

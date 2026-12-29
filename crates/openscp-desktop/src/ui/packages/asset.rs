@@ -102,6 +102,7 @@ pub(super) struct Viewer {
     can_animate: bool,
     info: bool,
     clock: bool,
+    lod_menu: bool,
     hours: Option<f32>,
 }
 impl Viewer {
@@ -189,6 +190,19 @@ impl Viewer {
     }
     pub(super) fn expanded(&self) -> bool {
         self.inline.is_some()
+    }
+    // PropertyEditorStatusBar.vue counts authored units (including zero
+    // groups), independent of visibility or extra decal projection passes.
+    fn status_counts(&self) -> [(Layer, usize); 6] {
+        [
+            Layer::Lights,
+            Layer::Decals,
+            Layer::Props,
+            Layer::Effects,
+            Layer::Spawners,
+            Layer::Paths,
+        ]
+        .map(|layer| (layer, self.counts[layer as usize]))
     }
     pub(super) fn on(&self, layer: Layer) -> bool {
         self.visible[layer as usize]
@@ -293,6 +307,7 @@ impl Panel {
         self.viewer.powered = true;
         self.viewer.info = false;
         self.viewer.clock = false;
+        self.viewer.lod_menu = false;
     }
 }
 impl Studio {
@@ -596,12 +611,19 @@ pub(super) fn screen(
         .py_2()
         .gap_2()
         .flex_wrap()
-        .child(heading(l.t("资产预览器", "Asset Viewer")))
-        .child(muted(p, model.name.clone()).max_w(px(230.)).truncate())
-        .when_some(id, |d, t| {
-            d.child(muted(p, format!("0x{:08X}", t.instance)).font_family("Consolas"))
-        })
-        .child(div().flex_1());
+        .child(
+            stack()
+                .min_w_0()
+                .flex_1()
+                .child(heading(l.t("资产预览器", "Asset Viewer")))
+                .child(
+                    muted(
+                        p,
+                        id.map_or_else(|| model.name.clone(), |t| format!("0x{:08X}", t.instance)),
+                    )
+                    .truncate(),
+                ),
+        );
     if v.meshes > 0 || v.counts[Layer::Props as usize] > 0 {
         top = top
             .child(ctl(
@@ -664,7 +686,7 @@ pub(super) fn screen(
     if !s.shell.working && model.frame.is_some() {
         top = top.child(icon(
             "asset-save",
-            "Image",
+            "Camera",
             l.t("导出渲染图", "Export render"),
             false,
             p,
@@ -675,7 +697,7 @@ pub(super) fn screen(
     if !s.shell.working && b.deck.prop.slots.is_some() && v.session.is_some() {
         top = top.child(icon(
             "asset-blend",
-            "Package",
+            "Box",
             l.t("导出 Blend 文件", "Export Blend file"),
             false,
             p,
@@ -702,37 +724,67 @@ pub(super) fn screen(
         .border_color(rgb(p.line))
         .rounded(px(6.))
         .p_1();
+    let mut lod_popup = None;
     if let Some(session) = &v.session
         && session.model_lods.iter().flatten().count() > 1
         && !s.shell.working
     {
-        let list = session
-            .model_lods
-            .iter()
-            .enumerate()
-            .filter_map(|(i, view)| {
-                view.as_ref()?;
-                let session = session.clone();
-                let name = model.name.clone();
-                Some(ctl(
-                    ("asset-lod", i),
-                    format!("LOD{}", i + 1),
-                    i == v.lod,
-                    cx,
-                    move |s, _, cx| {
-                        if s.shell
-                            .browser
-                            .deck
-                            .model
-                            .as_ref()
-                            .is_some_and(|m| m.viewer.lod != i)
-                        {
-                            s.show_package_scene(session.clone(), i, name.clone(), cx)
-                        }
-                    },
-                ))
-            });
-        tools = tools.children(list)
+        tools = tools.child(icon(
+            "asset-lod-menu",
+            "Layers",
+            l.t("细节级别", "Level of detail"),
+            v.lod_menu,
+            p,
+            cx,
+            |s, _, cx| {
+                if let Some(m) = &mut s.shell.browser.deck.model {
+                    m.viewer.lod_menu = !m.viewer.lod_menu;
+                    m.viewer.info = false;
+                    m.viewer.clock = false;
+                    cx.notify()
+                }
+            },
+        ));
+        if v.lod_menu {
+            let list = session
+                .model_lods
+                .iter()
+                .enumerate()
+                .filter_map(|(i, view)| {
+                    view.as_ref()?;
+                    let session = session.clone();
+                    let name = model.name.clone();
+                    Some(ctl(
+                        ("asset-lod", i),
+                        format!("LOD{}", i + 1),
+                        i == v.lod,
+                        cx,
+                        move |s, _, cx| {
+                            let Some(m) = &mut s.shell.browser.deck.model else {
+                                return;
+                            };
+                            m.viewer.lod_menu = false;
+                            cx.notify();
+                            if m.viewer.lod != i {
+                                s.show_package_scene(session.clone(), i, name.clone(), cx)
+                            }
+                        },
+                    ))
+                });
+            lod_popup = Some(
+                row()
+                    .absolute()
+                    .top(px(60.))
+                    .right(px(12.))
+                    .gap_1()
+                    .p_1()
+                    .bg(rgb(p.surface))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .rounded(px(6.))
+                    .children(list),
+            );
+        }
     }
     if !model.white {
         tools = tools.child(icon(
@@ -745,6 +797,7 @@ pub(super) fn screen(
             |s, _, cx| {
                 if let Some(m) = &mut s.shell.browser.deck.model {
                     m.viewer.clock = !m.viewer.clock;
+                    m.viewer.lod_menu = false;
                     m.viewer.info = false;
                     cx.notify()
                 }
@@ -762,6 +815,7 @@ pub(super) fn screen(
             |s, _, cx| {
                 if let Some(m) = &mut s.shell.browser.deck.model {
                     m.viewer.info = !m.viewer.info;
+                    m.viewer.lod_menu = false;
                     m.viewer.clock = false;
                     cx.notify()
                 }
@@ -784,7 +838,9 @@ pub(super) fn screen(
         .child(stage);
     viewport = inspector::overlay(viewport, model, p);
     viewport = viewport.child(layer_panel(model, p, cx)).child(tools);
-    if v.info {
+    if let Some(list) = lod_popup {
+        viewport = viewport.child(list)
+    } else if v.info {
         viewport = viewport.child(
             inspector::summary(model, p)
                 .absolute()
@@ -855,24 +911,39 @@ pub(super) fn screen(
         );
         viewport = viewport.child(clock)
     }
+    let selected = v.selected.and_then(|i| v.units.get(i)).map_or_else(
+        || l.t("未选中", "Nothing selected").to_owned(),
+        |unit| format!("{} #{}", unit.layer.label(l), unit.index + 1),
+    );
     let mut footer = row()
         .min_h(px(28.))
         .flex_none()
-        .gap_3()
+        .gap_2()
         .px_3()
         .flex_wrap()
         .bg(rgb(p.surface))
         .border_t_1()
         .border_color(rgb(p.line))
-        .child(muted(p, l.t("只读", "Read only")))
+        .child(
+            div()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(selected),
+        )
+        .child(muted(p, "·"))
         .child(muted(
             p,
-            l.t(
-                "左键旋转 · 右键平移 · 滚轮缩放",
-                "Drag to orbit · Right drag to pan · Scroll to zoom",
-            ),
+            if v.meshes > 0 {
+                l.t("模型已加载", "Model loaded")
+            } else {
+                l.t("模型缺失", "Model missing")
+            },
         ))
-        .child(div().flex_1());
+        .child(muted(p, "·"));
+    for (layer, count) in v.status_counts() {
+        footer = footer.child(muted(p, format!("{} {count}", layer.label(l))));
+    }
+    footer = footer.child(div().flex_1());
     if let Some(e) = &s.failed {
         footer = footer.child(muted(p, e.clone()).text_color(rgb(p.danger)))
     } else if s.shell.working || model.frame.is_none() {
@@ -904,6 +975,8 @@ mod tests {
     #[test]
     fn package_viewer_layer_identity_and_hidden_hit_testing() {
         let mut v = Viewer::default();
+        v.counts = [1, 1, 1, 0, 16, 7, 13, 0, 0];
+        assert_eq!(v.status_counts().map(|(_, n)| n), [0, 7, 16, 13, 0, 0]);
         v.measurement = Some((point(px(50.), px(36.)), [640., 400.]));
         v.logical = Vec2::new(640., 400.);
         v.extent = 42.;
