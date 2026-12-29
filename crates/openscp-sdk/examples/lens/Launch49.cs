@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA81 && !EA80
+#error EA81 requires the EA80 launcher and EA79 rollback profile.
+#endif
 #if EA80 && !EA79
 #error EA80 requires the EA79 rollback profile.
 #endif
@@ -206,6 +209,10 @@ static class Launch49 {
                 foreach(var p in Process.GetProcessesByName("Traffic64-49")) using(p)
                     throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
 #if EA50
+#if EA81
+                foreach(var p in Process.GetProcessesByName("Skyline81")) using(p)
+                    throw new IOException(Launch48.T("请等待图形程序退出。","Wait for the graphics worker to exit."));
+#endif
 #if EA80
                 foreach(var p in Process.GetProcessesByName("Skyline80")) using(p)
                     throw new IOException(Launch48.T("请等待图形程序退出。","Wait for the graphics worker to exit."));
