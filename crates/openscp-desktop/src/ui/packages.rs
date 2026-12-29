@@ -1,4 +1,25 @@
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+#[path = "packages/headless.rs"]
+mod headless;
 use super::*;
+#[path = "packages/deck.rs"]
+mod deck;
+#[path = "packages/effect.rs"]
+mod effect;
+#[path = "packages/font.rs"]
+mod font;
+#[path = "packages/model.rs"]
+mod model;
+#[path = "packages/properties.rs"]
+mod properties;
+#[path = "packages/sections.rs"]
+mod sections;
+
 #[path = "packages/inspect.rs"]
 mod details;
 #[path = "packages/explorer.rs"]
@@ -22,12 +43,14 @@ use package::{ExportFormat as Format, TgiDto as Tgi};
 pub(super) struct Browser {
     notes: Option<notes::Sheet>,
     edit: Option<property::PropertyDraft>,
+    deck: deck::Deck,
     preview: Option<resource_preview::Preview>,
     media: Option<media::Panel>,
     regions: Vec<sc_properties::region_map::RegionSummary>,
     workspace: Workspace,
     pub(super) current: Option<package::OpenPackageResponse>,
     query: Entity<InputState>,
+    effect_query: Entity<InputState>,
     filter: Option<u32>,
     selected: Option<Tgi>,
     pub(super) hex: Option<package::ResourceBytes>,
@@ -48,9 +71,17 @@ impl Browser {
             },
         )
         .detach();
+        let effect_query = field(w, cx, "");
+        cx.subscribe(
+            &effect_query,
+            |_, _, _: &gpui_component::input::InputEvent, cx| cx.notify(),
+        )
+        .detach();
         Self {
+            effect_query,
             notes: None,
             edit: None,
+            deck: Default::default(),
             preview: None,
             media: None,
             regions: vec![],
@@ -73,6 +104,7 @@ impl Browser {
         if let Some(resource_preview::Preview::Image { image, .. }) = self.preview.take() {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
+        self.deck.release(cx);
         self.hex = None;
         self.props = None;
         self.stats = None;
@@ -212,7 +244,10 @@ impl Studio {
             return;
         }
         let b = &mut self.shell.browser;
+        let unsupported = b.selected.as_ref() == Some(&t) && b.deck.unsupported;
+        let props = props && b.can_preview(&t);
         b.clear(cx);
+        b.deck.unsupported = unsupported;
         b.selected = Some(t.clone());
         b.workspace.preview_mode = props;
         b.workspace.hex_scroll = UniformListScrollHandle::new();
@@ -230,7 +265,7 @@ impl Studio {
                         },
                     ))
                 },
-                |s, v, _| s.shell.browser.props = Some(v),
+                |s, v, cx| s.present_property(v, cx),
             )
         } else {
             self.service(
@@ -245,6 +280,15 @@ impl Studio {
                     } else {
                         entry.stored_len()
                     };
+                    if size == 0 {
+                        return Ok(package::ResourceBytes {
+                            package_id: id,
+                            tgi: t,
+                            offset: 0,
+                            total_length: 0,
+                            bytes: Vec::new(),
+                        });
+                    }
                     let length = size
                         .saturating_sub(offset)
                         .min(package::RESOURCE_BYTES_MAX as u64)
@@ -259,7 +303,15 @@ impl Studio {
                         },
                     ))
                 },
-                |s, v, _| s.shell.browser.hex = Some(v),
+                |s, v, cx| {
+                    let empty = v.total_length == 0;
+                    s.shell.browser.hex = Some(v);
+                    if empty {
+                        s.shell.browser.deck.unsupported = true
+                    } else {
+                        s.package_hex_actions(cx)
+                    }
+                },
             )
         }
     }
@@ -304,30 +356,6 @@ impl Studio {
                 content: String::new(),
                 created_at: 0,
                 updated_at: 0,
-            },
-            cx,
-        )
-    }
-    fn viewport_resource(&mut self, cx: &mut Context<Self>) {
-        let Some((id, t)) = self.shell.browser.selected() else {
-            return;
-        };
-        let Some(app) = self.shell.services.clone() else {
-            return;
-        };
-        self.request(
-            false,
-            move || {
-                let file = app
-                    .package(id)
-                    .map_err(|e| anyhow::anyhow!(error_text(e)))?;
-                let t: dbpf::ResourceId = t.into();
-                let i = file
-                    .entries()
-                    .iter()
-                    .position(|v| v.id == t)
-                    .ok_or_else(|| anyhow::anyhow!("entry.index"))?;
-                document::entry_with_state(&file, i, Some(&app.state)).map(Loaded::Doc)
             },
             cx,
         )

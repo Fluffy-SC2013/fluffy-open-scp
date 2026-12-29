@@ -13,6 +13,8 @@ overview-tests = ["gpui/test-support"]
 chrono = "0.4"
 sha2 = "0.10"
 sc-audio = { path = "../sc-audio" }
+sc-exporter = { path = "../sc-exporter" }
+ttf-parser = "0.25.1"
 sc-store = { path = "../sc-store" }
 gpui = "=0.2.2"
 gpui-component-assets = "=0.5.1"

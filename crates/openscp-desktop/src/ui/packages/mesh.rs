@@ -130,22 +130,10 @@ impl Studio {
             cx.notify();
             return;
         }
-        self.service(
-            cx,
-            move |app| {
-                let session = app.block_on(package::read_lot_editor_session(
-                    &app.state,
-                    package::LotEditorSessionRequest { package_id, tgi },
-                ))?;
-                Ok(session
-                    .model_lods
-                    .into_iter()
-                    .enumerate()
-                    .filter_map(|(i, lod)| lod.map(|m| (format!("LOD{}", i + 1), m)))
-                    .collect::<Vec<_>>())
-            },
-            |s, models, _| s.shell.browser.workspace.mesh_targets = Some(models),
-        );
+        if !b.deck.prop.models.is_empty() {
+            b.workspace.mesh_targets = Some(b.deck.prop.models.clone());
+            cx.notify();
+        }
     }
     pub(super) fn save_white_mesh(&mut self, model: package::LodModelRef, cx: &mut Context<Self>) {
         let name = format!("0x{:08x}-white.glb", model.tgi.instance);
@@ -169,7 +157,7 @@ impl Studio {
                             },
                         ))?;
                         let glb = white_glb(&payload).map_err(support::invalid)?;
-                        std::fs::write(file, glb).map_err(support::invalid)
+                        sections::save_new(&file, &glb).map_err(support::invalid)
                     },
                     |s, _, _| s.saved = true,
                 )

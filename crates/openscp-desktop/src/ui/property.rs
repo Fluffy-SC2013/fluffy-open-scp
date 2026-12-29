@@ -355,6 +355,11 @@ impl Studio {
                 continue;
             }
             if count / 80 == d.page {
+                if matches!(property.kind, Kind::Empty) {
+                    list = list.child(muted(p, label).truncate().px_2().h(px(32.)).flex_none());
+                    count += 1;
+                    continue;
+                }
                 let modified = d.fields.get(&i).is_some_and(|e| e.changed(cx));
                 list = list.child(
                     item(
@@ -366,7 +371,6 @@ impl Studio {
                     .when(modified, |d| {
                         d.child(div().text_color(rgb(p.brand)).child("●"))
                     })
-                    .when(matches!(property.kind, Kind::Empty), |d| d.opacity(0.5))
                     .child(div().truncate().child(label)),
                 );
             }

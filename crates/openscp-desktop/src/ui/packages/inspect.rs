@@ -55,41 +55,21 @@ impl Studio {
     pub(super) fn export_links(&self, mut right: Div, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
         let b = &self.shell.browser;
-        if let Some(t) = &b.selected {
-            if b.formats {
-                let mut formats = row().flex_wrap();
-                for (i, format) in [
-                    Format::Raw,
-                    Format::Obj,
-                    Format::Glb,
-                    Format::Png,
-                    Format::Jpg,
-                    Format::Gif,
-                    Format::Tga,
-                    Format::Dds,
-                    Format::Wav,
-                    Format::Mp3,
-                    Format::Ogg,
-                    Format::Flac,
-                    Format::Vp6,
-                    Format::Mp4,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if !media::show_format(t.type_id, format) {
-                        continue;
-                    }
-                    let ext = format!("{format:?}").to_ascii_lowercase();
-                    formats = formats.child(ctl(
-                        ("format", i),
-                        ext.to_uppercase(),
-                        false,
-                        cx,
-                        move |s, _, cx| s.export_file(format, &ext, cx),
-                    ))
-                }
-                right = right.child(formats)
+        if b.formats {
+            let options = b.package_formats();
+            if !options.is_empty() {
+                right = right.child(deck::toolbar(p).children(
+                    options.into_iter().enumerate().map(|(i, format)| {
+                        let ext = format!("{format:?}").to_ascii_lowercase();
+                        ctl(
+                            ("format", i),
+                            ext.to_uppercase(),
+                            false,
+                            cx,
+                            move |s, _, cx| s.export_file(format, &ext, cx),
+                        )
+                    }),
+                ));
             }
         }
         if let Some(v) = &b.export {
@@ -119,24 +99,28 @@ impl Studio {
         if self.shell.working {
             return;
         }
+        if !self.shell.browser.can_preview(&t) {
+            self.inspect(t, 0, false, cx);
+            return;
+        }
         let b = &mut self.shell.browser;
         b.clear(cx);
         b.selected = Some(t.clone());
         b.workspace.preview_mode = true;
-        match t.type_id {
-            rows::PROP => self.inspect(t, 0, true, cx),
-            kind if media::supported(kind) => self.open_media(w, cx),
-            studio_tools::RASTER => {
-                self.preview_resource(false, Some(rw4::raster::RasterView::Quantized), cx)
-            }
-            kind if rows::text_type(kind) => self.preview_resource(true, None, cx),
-            _ => self.preview_resource(false, None, cx),
+        if media::supported(t.type_id) {
+            self.open_media(w, cx);
+        } else {
+            self.load_package_preview(cx);
         }
     }
     pub(super) fn package_detail(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
         let b = &self.shell.browser;
-        let right = stack().bg(rgb(p.side));
+        let right = stack()
+            .bg(rgb(p.side))
+            .overflow_hidden()
+            .text_size(px(12.))
+            .line_height(px(18.));
         if let Some(v) = &b.stats {
             return right
                 .child(heading(l.t("资源统计", "Resource statistics")).p_3())
@@ -161,6 +145,7 @@ impl Studio {
                 ),
             ));
         };
+        let tip = label(t);
         let copied = b.workspace.copied == Some(id(t));
         let name = b
             .workspace
@@ -174,6 +159,13 @@ impl Studio {
             let t = t.clone();
             row()
                 .id(("pkg-mode", mode as usize))
+                .debug_selector(move || {
+                    if mode {
+                        "pkg-mode-preview".into()
+                    } else {
+                        "pkg-mode-hex".into()
+                    }
+                })
                 .justify_center()
                 .flex_1()
                 .h_full()
@@ -190,6 +182,9 @@ impl Studio {
                     "Hex"
                 })
                 .on_click(cx.listener(move |s, _, w, cx| {
+                    if mode == preview {
+                        return;
+                    }
                     if mode {
                         s.resource_preview(t.clone(), w, cx)
                     } else {
@@ -203,79 +198,129 @@ impl Studio {
                     .flex_none()
                     .px_3()
                     .py_2()
-                    .child(row().child(heading(name).flex_1().truncate()).when(
-                        t.type_id == rows::RW4 || t.type_id == rows::PROP && b.workspace.unit,
-                        |d| {
-                            d.child(
-                                ctl(
-                                    "pkg-mesh",
-                                    l.t("导出 Mesh", "Export mesh"),
-                                    false,
-                                    cx,
-                                    |s, _, cx| s.mesh_targets(cx),
-                                )
-                                .h(px(23.))
-                                .child(Icon::new(IconName::ChevronDown).size(px(11.))),
+                    .child(
+                        row()
+                            .child(
+                                heading(name.clone())
+                                    .text_size(px(13.))
+                                    .line_height(px(20.))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .id("package-preview-title")
+                                    .tooltip(move |w, cx| {
+                                        gpui_component::tooltip::Tooltip::new(name.clone())
+                                            .build(w, cx)
+                                    }),
                             )
-                        },
-                    ))
+                            .when(
+                                b.deck.meshes
+                                    || t.type_id == rows::PROP
+                                        && b.workspace.unit
+                                        && !b.deck.prop.models.is_empty(),
+                                |d| {
+                                    d.child(
+                                        ctl(
+                                            "pkg-mesh",
+                                            l.t("导出 Mesh", "Export mesh"),
+                                            false,
+                                            cx,
+                                            |s, _, cx| s.mesh_targets(cx),
+                                        )
+                                        .debug_selector(|| "pkg-mesh".into())
+                                        .h(px(23.))
+                                        .child(Icon::new(IconName::ChevronDown).size(px(11.))),
+                                    )
+                                },
+                            ),
+                    )
                     .child(
                         row()
                             .gap_1()
                             .child(
                                 muted(p, label(t))
+                                    .text_size(px(11.))
                                     .font_family("Consolas")
+                                    .min_w_0()
                                     .flex_1()
-                                    .truncate(),
+                                    .truncate()
+                                    .id("package-preview-tgi")
+                                    .tooltip(move |w, cx| {
+                                        gpui_component::tooltip::Tooltip::new(tip.clone())
+                                            .build(w, cx)
+                                    }),
+                            )
+                            .child(
+                                small_button(
+                                    "pkg-copy",
+                                    if copied {
+                                        IconName::Check
+                                    } else {
+                                        IconName::Copy
+                                    },
+                                    if copied {
+                                        l.t("已复制", "Copied")
+                                    } else {
+                                        l.t("复制 TGI", "Copy TGI")
+                                    },
+                                    p,
+                                    cx,
+                                    |s, _, cx| {
+                                        let Some((_, t)) = s.shell.browser.selected() else {
+                                            return;
+                                        };
+                                        cx.write_to_clipboard(ClipboardItem::new_string(label(&t)));
+                                        let tag = id(&t);
+                                        s.shell.browser.workspace.copied = Some(tag);
+                                        cx.spawn(async move |this, cx| {
+                                            cx.background_executor()
+                                                .timer(Duration::from_millis(1500))
+                                                .await;
+                                            let _ = this.update(cx, |s, cx| {
+                                                if s.shell.browser.workspace.copied == Some(tag) {
+                                                    s.shell.browser.workspace.copied = None;
+                                                    cx.notify()
+                                                }
+                                            });
+                                        })
+                                        .detach();
+                                        cx.notify();
+                                    },
+                                )
+                                .debug_selector(|| "pkg-copy".into()),
                             )
                             .child(small_button(
-                                "pkg-copy",
-                                if copied {
-                                    IconName::Check
-                                } else {
-                                    IconName::Copy
-                                },
-                                if copied {
-                                    l.t("已复制", "Copied")
-                                } else {
-                                    l.t("复制 TGI", "Copy TGI")
-                                },
+                                "pkg-new-note",
+                                IconName::BookOpen,
+                                l.t("批注", "Notes"),
                                 p,
                                 cx,
-                                |s, _, cx| {
-                                    let Some((_, t)) = s.shell.browser.selected() else {
-                                        return;
-                                    };
-                                    cx.write_to_clipboard(ClipboardItem::new_string(label(&t)));
-                                    let tag = id(&t);
-                                    s.shell.browser.workspace.copied = Some(tag);
-                                    cx.spawn(async move |this, cx| {
-                                        cx.background_executor()
-                                            .timer(Duration::from_millis(1500))
-                                            .await;
-                                        let _ = this.update(cx, |s, cx| {
-                                            if s.shell.browser.workspace.copied == Some(tag) {
-                                                s.shell.browser.workspace.copied = None;
+                                |s, w, cx| s.guard(w, cx, |s, _, cx| s.note(cx)),
+                            ))
+                            .when(!b.package_formats().is_empty(), |d| {
+                                d.child(
+                                    small_button(
+                                        "pkg-export",
+                                        IconName::ExternalLink,
+                                        l.t("导出", "Export"),
+                                        p,
+                                        cx,
+                                        |s, _, cx| {
+                                            let b = &mut s.shell.browser;
+                                            let formats = b.package_formats();
+                                            if let [format] = formats.as_slice() {
+                                                let ext =
+                                                    format!("{format:?}").to_ascii_lowercase();
+                                                s.export_file(*format, &ext, cx)
+                                            } else {
+                                                b.formats = !b.formats;
                                                 cx.notify()
                                             }
-                                        });
-                                    })
-                                    .detach();
-                                    cx.notify();
-                                },
-                            ))
-                            .child(small_button(
-                                "pkg-export",
-                                IconName::ExternalLink,
-                                l.t("导出", "Export"),
-                                p,
-                                cx,
-                                |s, _, cx| {
-                                    let b = &mut s.shell.browser;
-                                    b.formats = !b.formats;
-                                    cx.notify()
-                                },
-                            )),
+                                        },
+                                    )
+                                    .debug_selector(|| "pkg-export".into()),
+                                )
+                            }),
                     ),
             )
             .child(
@@ -286,7 +331,7 @@ impl Studio {
                     .border_b_1()
                     .border_color(rgb(p.line))
                     .child(tab(false))
-                    .child(tab(true)),
+                    .when(b.can_preview(t), |d| d.child(tab(true))),
             );
         let right = self.export_links(right, p, cx).when_some(
             b.workspace.mesh_targets.as_ref(),
@@ -308,133 +353,36 @@ impl Studio {
                 )
             },
         );
-        let tools = row()
-            .flex_none()
-            .flex_wrap()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .child(ctl(
-                "pkg-view",
-                l.t("视口", "Viewport"),
-                false,
-                cx,
-                |s, w, cx| s.confirm_view(w, cx, |s, cx| s.viewport_resource(cx)),
-            ))
-            .when(preview, |d| {
-                d.child(ctl(
-                    "pkg-text",
-                    l.t("文本", "Text"),
-                    false,
-                    cx,
-                    |s, _, cx| s.preview_resource(true, None, cx),
-                ))
-                .child(ctl(
-                    "pkg-image",
-                    l.t("图像", "Image"),
-                    false,
-                    cx,
-                    |s, _, cx| s.preview_resource(false, None, cx),
-                ))
-            })
-            .when(t.type_id == rows::PROP, |d| {
-                d.child(ctl(
-                    "pkg-edit",
-                    l.t("编辑属性", "Edit properties"),
-                    false,
-                    cx,
-                    |s, w, cx| s.edit_properties(w, cx),
-                ))
-            })
-            .child(small_button(
-                "pkg-new-note",
-                IconName::BookOpen,
-                l.t("批注", "Notes"),
-                p,
-                cx,
-                |s, w, cx| s.guard(w, cx, |s, _, cx| s.note(cx)),
-            ));
         let body = if let Some(media) = &b.media {
             media.display(p, cx)
+        } else if b.deck.busy || b.deck.error.is_some() {
+            self.package_preview_status(p, cx)
+        } else if b.deck.model.is_some() {
+            self.package_model(p, cx)
         } else if let Some(v) = &b.preview {
-            v.display(p, cx)
+            v.display(p, cx, b.deck.zoom)
         } else if let Some(v) = &b.props {
             self.property_summary(v, p, cx)
         } else if let Some(v) = &b.hex {
             self.hex_panel(v, p, cx)
+        } else if let Some(v) = &b.deck.content {
+            v.display(p, cx, b)
+        } else if b.workspace.preview_mode {
+            self.package_preview_status(p, cx)
         } else if self.shell.working {
             blank(p, "", l.t("正在读取…", "Loading…"))
         } else {
             blank(p, "", l.t("暂无可用的预览。", "No preview available."))
         };
-        right.child(tools).child(body)
-    }
-    fn property_summary(
-        &self,
-        v: &package::PropertyPreviewData,
-        p: Palette,
-        cx: &Context<Self>,
-    ) -> Div {
-        let owner = cx.weak_entity();
-        stack()
-            .flex_1()
-            .px_2()
-            .child(
-                muted(
-                    p,
-                    format!(
-                        "{} · {}",
-                        p.language.t("属性", "Properties"),
-                        number(v.claimed_count as usize)
-                    ),
-                )
-                .py_1(),
-            )
-            .child(
-                uniform_list("pkg-properties", v.entries.len(), move |range, _, cx| {
-                    let Some(entity) = owner.upgrade() else {
-                        return vec![];
-                    };
-                    let Some(v) = &entity.read(cx).shell.browser.props else {
-                        return vec![];
-                    };
-                    range
-                        .filter_map(|i| {
-                            let e = v.entries.get(i)?;
-                            let name = e
-                                .name
-                                .clone()
-                                .unwrap_or_else(|| format!("0x{:08x}", e.hash));
-                            Some(
-                                stack()
-                                    .h(px(44.))
-                                    .justify_center()
-                                    .border_b_1()
-                                    .border_color(rgb(p.line))
-                                    .child(
-                                        row()
-                                            .text_size(px(12.))
-                                            .child(div().flex_1().truncate().child(name))
-                                            .child(muted(p, e.type_name.clone()).truncate()),
-                                    )
-                                    .child(
-                                        muted(p, e.value.clone())
-                                            .truncate()
-                                            .font_family("Consolas"),
-                                    ),
-                            )
-                        })
-                        .collect()
-                })
-                .w_full()
-                .min_h_0()
-                .flex_1(),
-            )
+        right.child(body.min_h_0().min_w_0().overflow_hidden())
     }
     fn hex_panel(&self, v: &package::ResourceBytes, p: Palette, cx: &Context<Self>) -> Div {
         let owner = cx.weak_entity();
         let l = self.language;
         let bytes = v.bytes.len();
+        if bytes == 0 {
+            return blank(p, "", l.t("空资源", "Empty resource"));
+        }
         let prev = v.offset.saturating_sub(package::RESOURCE_BYTES_MAX as u64);
         let next = v.offset + bytes as u64;
         let page = |forward: bool| {
@@ -465,7 +413,6 @@ impl Studio {
                     }
                 },
             )
-            .when(!enabled, |d| d.opacity(0.42).cursor_default())
         };
         stack()
             .flex_1()
@@ -473,7 +420,7 @@ impl Studio {
                 row()
                     .px_2()
                     .flex_none()
-                    .child(page(false))
+                    .when(v.offset > 0, |d| d.child(page(false)))
                     .child(
                         muted(
                             p,
@@ -487,11 +434,12 @@ impl Studio {
                         .flex_1()
                         .truncate(),
                     )
-                    .child(page(true)),
+                    .when(next < v.total_length, |d| d.child(page(true))),
             )
             .child(
                 div()
                     .id("pkg-hex-scroll")
+                    .debug_selector(|| "pkg-hex-bytes".into())
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -509,7 +457,8 @@ impl Studio {
                                     let line = hex_line(v.offset, &v.bytes, i)?;
                                     Some(
                                         div()
-                                            .h(px(18.))
+                                            .h(px(20.))
+                                            .line_height(px(18.))
                                             .px_2()
                                             .text_size(px(11.))
                                             .font_family("Consolas")

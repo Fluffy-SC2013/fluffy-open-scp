@@ -1,0 +1,685 @@
+//! Type routing follows src/api/data-source.ts::tauriPreview. The right pane
+//! owns its own read generation: selecting a new item cannot replace a project
+//! document, or install a late result on a different package.
+use super::*;
+use resource_preview::Preview;
+use workspace::{number, size};
+
+#[derive(Default)]
+pub(super) struct Deck {
+    pub(super) content: Option<ContentView>,
+    pub(super) prop: properties::State,
+    pub(super) channels: Vec<Preview>,
+    pub(super) model: Option<model::Panel>,
+    pub(super) error: Option<String>,
+    pub(super) busy: bool,
+    pub(super) unsupported: bool,
+    pub(super) generation: u64,
+    pub(super) zoom: Option<f32>,
+    pub(super) meshes: bool,
+    pub(super) textures: bool,
+    pub(super) sections_scroll: UniformListScrollHandle,
+}
+impl Deck {
+    pub(super) fn release(&mut self, cx: &mut Context<Studio>) {
+        self.prop.release(cx);
+        for old in self.channels.drain(..) {
+            if let Preview::Image { image, .. } = old {
+                resource_preview::release_image(image, cx)
+            }
+        }
+        if let Some(m) = self.model.take() {
+            m.release(cx)
+        }
+        if let Some(ContentView::Sections(mut s)) = self.content.take() {
+            s.release(cx)
+        }
+        *self = Self {
+            generation: self.generation.wrapping_add(1),
+            ..Default::default()
+        };
+    }
+}
+pub(super) enum ContentView {
+    Sections(sections::Sections),
+    Erz(package::ErzPreviewData),
+    Eco(package::EcoGamePreviewData),
+    Effect(effect::Directory),
+    Font(super::font::Specimen),
+}
+enum Read {
+    Standard(Preview),
+    Structured(ContentView),
+    Property(package::PropertyPreviewData),
+    Unsupported(package::ResourceBytes),
+}
+#[derive(Debug, PartialEq, Eq)]
+enum Kind {
+    Property,
+    Model,
+    Image,
+    Generic,
+    Raster,
+    Erz,
+    Eco,
+    Effect,
+    Font,
+    Text,
+    Probe,
+    Media,
+}
+fn kind(t: u32) -> Kind {
+    match t {
+        rows::PROP => Kind::Property,
+        rows::RW4 => Kind::Model,
+        0x2f7d0004 | 0x3f8662ea | 0x2f7d0007 => Kind::Image,
+        0x2f7d0006 | 0x02393756 | 0x03e421ec | 0x03e421ed | 0x03e421f0 => Kind::Generic,
+        studio_tools::RASTER => Kind::Raster,
+        0x08068aeb => Kind::Erz,
+        0x08068aed | 0x08068aee => Kind::Eco,
+        0xea5118b0 => Kind::Effect,
+        0x276ca4b9 => Kind::Font,
+        t if rows::text_type(t) => Kind::Text,
+        t if media::supported(t) => Kind::Media,
+        _ => Kind::Probe,
+    }
+}
+pub(super) fn exportable(t: u32, f: Format) -> bool {
+    if matches!(f, Format::Raw) {
+        return true;
+    }
+    match kind(t) {
+        Kind::Model => matches!(
+            f,
+            Format::Obj | Format::Glb | Format::Png | Format::Jpg | Format::Tga | Format::Dds
+        ),
+        Kind::Image => matches!(f, Format::Png | Format::Jpg | Format::Gif),
+        Kind::Media => media::show_format(t, f),
+        _ => false,
+    }
+}
+const FORMATS: [Format; 14] = [
+    Format::Raw,
+    Format::Obj,
+    Format::Glb,
+    Format::Png,
+    Format::Jpg,
+    Format::Gif,
+    Format::Tga,
+    Format::Dds,
+    Format::Wav,
+    Format::Mp3,
+    Format::Ogg,
+    Format::Flac,
+    Format::Vp6,
+    Format::Mp4,
+];
+fn available(t: u32, total: Option<u64>, mesh: bool, texture: bool, source: bool) -> Vec<Format> {
+    if !total.is_some_and(|n| n > 0 && n <= package::RESOURCE_DECOMPRESSED_MAX) {
+        return Vec::new();
+    }
+    FORMATS
+        .into_iter()
+        .filter(|&format| {
+            exportable(t, format)
+                && match (t, format) {
+                    (_, Format::Raw) => true,
+                    (rows::RW4, Format::Obj | Format::Glb) => mesh,
+                    (rows::RW4, _) => texture,
+                    (0x0a4d8d09, _) => source,
+                    _ => true,
+                }
+        })
+        .collect()
+}
+impl Browser {
+    pub(super) fn package_formats(&self) -> Vec<Format> {
+        let Some((_, t)) = self.selected() else {
+            return Vec::new();
+        };
+        let size = self.hex.as_ref().map(|v| v.total_length).or_else(|| {
+            self.current
+                .as_ref()?
+                .resources
+                .items
+                .iter()
+                .find(|r| r.tgi == t)
+                .map(|r| {
+                    if r.compressed {
+                        r.decompressed_size
+                    } else {
+                        r.stored_size
+                    }
+                })
+        });
+        available(
+            t.type_id,
+            size,
+            self.deck.meshes,
+            self.deck.textures,
+            self.export_target(Format::Wav).is_some(),
+        )
+    }
+}
+impl Deck {
+    pub(super) fn rw4_flags(&mut self, v: &package::Rw4PreviewData) {
+        self.meshes = v
+            .sections
+            .iter()
+            .any(|s| s.type_code == rw4::SectionType::MESH && s.size > 0);
+        self.textures = v
+            .sections
+            .iter()
+            .any(|s| s.type_code == rw4::SectionType::TEXTURE && s.size > 0);
+    }
+}
+impl Studio {
+    pub(super) fn package_hex_actions(&mut self, cx: &mut Context<Self>) {
+        let Some(app) = self.shell.services.clone() else {
+            return;
+        };
+        let b = &self.shell.browser;
+        let Some((package_id, tgi)) = b.selected() else {
+            return;
+        };
+        if tgi.type_id != rows::RW4 && !(tgi.type_id == rows::PROP && b.workspace.unit) {
+            return;
+        }
+        let token = b.deck.generation;
+        let job = cx.background_executor().spawn(async move {
+            if tgi.type_id == rows::RW4 {
+                (
+                    app.block_on(package::read_rw4_preview(
+                        &app.state,
+                        package::ReadResourceDataRequest { package_id, tgi },
+                    ))
+                    .ok(),
+                    Vec::new(),
+                )
+            } else {
+                let lods = app
+                    .block_on(package::read_lot_editor_session(
+                        &app.state,
+                        package::LotEditorSessionRequest { package_id, tgi },
+                    ))
+                    .ok()
+                    .map(|s| {
+                        s.model_lods
+                            .into_iter()
+                            .enumerate()
+                            .filter_map(|(i, m)| m.map(|m| (format!("LOD{}", i + 1), m)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (None, lods)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let (rw4, lods) = job.await;
+            let _ = this.update(cx, |s, cx| {
+                let d = &mut s.shell.browser.deck;
+                if d.generation != token {
+                    return;
+                }
+                if let Some(v) = rw4 {
+                    d.rw4_flags(&v)
+                }
+                d.prop.models = lods;
+                cx.notify()
+            });
+        })
+        .detach();
+    }
+}
+fn binary_fallback(package_id: u64, tgi: Tgi, mut bytes: Vec<u8>) -> Read {
+    let total_length = bytes.len() as u64;
+    bytes.truncate(package::RESOURCE_BYTES_MAX);
+    bytes.shrink_to_fit();
+    Read::Unsupported(package::ResourceBytes {
+        package_id,
+        tgi,
+        offset: 0,
+        total_length,
+        bytes,
+    })
+}
+fn preview_allowed(size: Option<u64>, unsupported: bool) -> bool {
+    !unsupported && size != Some(0)
+}
+impl Browser {
+    pub(super) fn unsupported_resource(&mut self, hex: package::ResourceBytes) {
+        self.deck.unsupported = true;
+        self.workspace.preview_mode = false;
+        self.workspace.hex_scroll = UniformListScrollHandle::new();
+        self.hex = Some(hex);
+    }
+    pub(super) fn can_preview(&self, t: &Tgi) -> bool {
+        let same = self.selected.as_ref() == Some(t);
+        let length = self
+            .hex
+            .as_ref()
+            .filter(|v| v.tgi == *t)
+            .map(|v| v.total_length)
+            .or_else(|| {
+                let row = self
+                    .current
+                    .as_ref()?
+                    .resources
+                    .items
+                    .iter()
+                    .find(|r| r.tgi == *t)?;
+                Some(if row.compressed {
+                    row.decompressed_size
+                } else {
+                    row.stored_size
+                })
+            });
+        preview_allowed(length, same && self.deck.unsupported)
+    }
+}
+fn read(a: &Services, package_id: u64, tgi: Tgi, l: Locale) -> Result<Read, CommandError> {
+    let request = || package::ReadResourceDataRequest {
+        package_id,
+        tgi: tgi.clone(),
+    };
+    let tag = kind(tgi.type_id);
+    Ok(match tag {
+        Kind::Property => Read::Property(a.block_on(package::read_property_preview(
+            &a.state,
+            package::ReadPropertyPreviewRequest {
+                package_id,
+                tgi,
+                lang: Some(l.t("zh-CN", "en-US").into()),
+            },
+        ))?),
+        Kind::Model => Read::Structured(ContentView::Sections(sections::Sections::new(
+            a.block_on(package::read_rw4_preview(&a.state, request()))?,
+        ))),
+        Kind::Generic => {
+            let v = a.block_on(package::read_image_preview(
+                &a.state,
+                package::RasterPreviewRequest {
+                    package_id,
+                    tgi,
+                    channel: None,
+                },
+            ))?;
+            Read::Standard(resource_preview::png(&v.png_base64)?)
+        }
+        Kind::Erz => Read::Structured(ContentView::Erz(
+            a.block_on(package::read_erz_preview(&a.state, request()))?,
+        )),
+        Kind::Eco => Read::Structured(ContentView::Eco(
+            a.block_on(package::read_ecogame_preview(&a.state, request()))?,
+        )),
+        Kind::Effect => Read::Structured(ContentView::Effect(effect::Directory::read(
+            a, package_id, tgi,
+        )?)),
+        Kind::Media => return Err(support::invalid("media.preview")),
+        _ => {
+            let pkg = a.package(package_id)?;
+            let row = pkg
+                .entry(tgi.clone().into())
+                .ok_or_else(|| support::invalid("resource.notFound"))?;
+            let total = if row.compressed {
+                u64::from(row.decompressed_size)
+            } else {
+                row.stored_len()
+            };
+            if total > package::RESOURCE_DATA_MAX {
+                return Err(support::invalid("input.size"));
+            }
+            let bytes = pkg.read(row).map_err(support::invalid)?;
+            if bytes.is_empty() {
+                return Ok(binary_fallback(package_id, tgi, bytes));
+            }
+            match tag {
+                Kind::Image => Read::Standard(resource_preview::preview_image(&bytes, None)?),
+                Kind::Raster => Read::Standard(resource_preview::preview_image(
+                    &bytes,
+                    Some(rw4::raster::RasterView::Quantized),
+                )?),
+                Kind::Font => {
+                    Read::Structured(ContentView::Font(super::font::Specimen::read(&bytes)?))
+                }
+                Kind::Text => Read::Standard(resource_preview::text_bytes(tgi.type_id, &bytes)?),
+                _ if resource_preview::looks_text(&bytes) => {
+                    Read::Standard(resource_preview::text_bytes(tgi.type_id, &bytes)?)
+                }
+                _ => binary_fallback(package_id, tgi, bytes),
+            }
+        }
+    })
+}
+impl Studio {
+    pub(super) fn load_package_preview(&mut self, cx: &mut Context<Self>) {
+        let Some((id, t)) = self.shell.browser.selected() else {
+            return;
+        };
+        let Some(app) = self.shell.services.clone() else {
+            return;
+        };
+        let l = self.language;
+        let deck = &mut self.shell.browser.deck;
+        deck.busy = true;
+        deck.error = None;
+        let token = deck.generation;
+        let task = cx
+            .background_executor()
+            .spawn(async move { read(&app, id, t, l) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                let b = &mut s.shell.browser;
+                if b.deck.generation != token {
+                    return;
+                }
+                b.deck.busy = false;
+                match result {
+                    Ok(Read::Standard(v)) => b.preview = Some(v),
+                    Ok(Read::Structured(v)) => {
+                        if let ContentView::Sections(data) = &v {
+                            b.deck.rw4_flags(&data.source);
+                        }
+                        b.deck.content = Some(v)
+                    }
+                    Ok(Read::Property(v)) => s.present_property(v, cx),
+                    Ok(Read::Unsupported(hex)) => b.unsupported_resource(hex),
+                    Err(e) => b.deck.error = Some(error_text(e)),
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+        cx.notify()
+    }
+    pub(super) fn package_preview_status(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let l = p.language;
+        let deck = &self.shell.browser.deck;
+        if deck.busy {
+            return explorer::blank(p, "", l.t("正在读取…", "Loading…"));
+        }
+        let fallback = if deck.error.is_some() {
+            l.t("预览失败", "Preview failed")
+        } else {
+            l.t("此类型没有专用预览。", "No preview for this resource type.")
+        };
+        explorer::blank(p, fallback, "")
+            .gap_2()
+            .when_some(deck.error.clone(), |d, e| {
+                d.child(muted(p, e).text_color(rgb(p.danger)))
+            })
+            .when(!self.shell.working, |d| {
+                d.child(ctl(
+                    "pkg-retry",
+                    l.t("重试", "Retry"),
+                    false,
+                    cx,
+                    |s, w, cx| {
+                        if let Some((_, t)) = s.shell.browser.selected() {
+                            s.resource_preview(t, w, cx)
+                        }
+                    },
+                ))
+            })
+    }
+}
+pub(super) fn pair(p: Palette, label: impl Into<SharedString>, value: impl ToString) -> Div {
+    row()
+        .flex_none()
+        .w_full()
+        .items_start()
+        .py_1()
+        .border_b_1()
+        .border_color(rgb(p.line))
+        .child(muted(p, label).w(relative(0.4)).flex_none())
+        .child(div().min_w_0().flex_1().child(value.to_string()))
+}
+pub(super) fn title(p: Palette, label: impl Into<SharedString>) -> Div {
+    heading(label)
+        .flex_none()
+        .text_size(px(13.))
+        .line_height(px(20.))
+        .text_color(rgb(p.ink))
+        .py_1()
+}
+pub(super) fn toolbar(p: Palette) -> Div {
+    row()
+        .flex_none()
+        .flex_wrap()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .border_b_1()
+        .border_color(rgb(p.line))
+}
+pub(super) fn list_block(p: Palette, name: &str, lines: Vec<String>) -> Div {
+    stack()
+        .flex_none()
+        .gap_1()
+        .child(title(p, format!("{name}  ·  {}", number(lines.len()))))
+        .child(
+            div()
+                .font_family("Consolas")
+                .text_size(px(12.))
+                .child(lines.join("\n")),
+        )
+}
+impl ContentView {
+    pub(super) fn display(&self, p: Palette, cx: &Context<Studio>, b: &Browser) -> Div {
+        let l = p.language;
+        let yes = |v: bool| {
+            if v {
+                l.t("是", "Yes")
+            } else {
+                l.t("否", "No")
+            }
+        };
+        let list = scroll("package-detail-list").px_3().py_2().gap_1();
+        let body = match self {
+            Self::Sections(s) => {
+                return s.display(p, cx, b.deck.zoom, b.deck.sections_scroll.clone());
+            }
+            Self::Effect(e) => return e.display(p, cx, &b.effect_query),
+            Self::Font(f) => return f.display(p),
+            Self::Erz(v) => {
+                let n = |n: u32| number(n as usize);
+                list.child(title(p, l.t("ERZ · 编译规则库", "ERZ · Compiled rules")))
+                    .child(pair(
+                        p,
+                        l.t("文件大小", "Size"),
+                        size(v.total_length as u64),
+                    ))
+                    .child(pair(
+                        p,
+                        l.t("布局版本", "Layout"),
+                        format!(
+                            "{}.{} · {}  0x{:02X}",
+                            v.layout_major, v.layout_minor, v.layout_record, v.flag
+                        ),
+                    ))
+                    .child(pair(
+                        p,
+                        l.t("布局支持", "Supported layout"),
+                        yes(v.layout_supported),
+                    ))
+                    .when(v.layout_supported, |d| {
+                        d.child(pair(p, l.t("完整解析", "Exact parse"), yes(v.exact)))
+                            .child(pair(p, l.t("规则数", "Rules"), n(v.rule_count)))
+                            .child(pair(
+                                p,
+                                l.t("记录 A / B / C", "Records A / B / C"),
+                                format!(
+                                    "{} / {} / {}",
+                                    n(v.rec_a_count),
+                                    n(v.rec_b_count),
+                                    n(v.rec_c_count)
+                                ),
+                            ))
+                            .child(pair(
+                                p,
+                                l.t("常量数", "Constants"),
+                                number(v.constant_count),
+                            ))
+                            .child(pair(
+                                p,
+                                l.t("对象 / 条目 D", "Objects / entries D"),
+                                format!("{} / {}", n(v.d_objects), n(v.d_entries)),
+                            ))
+                            .child(pair(
+                                p,
+                                l.t("对象 / 条目 E", "Objects / entries E"),
+                                format!("{} / {}", n(v.e_objects), n(v.e_entries)),
+                            ))
+                            .child(pair(p, l.t("数据块", "Blob"), size(v.blob_length as u64)))
+                            .child(list_block(
+                                p,
+                                l.t("规则哈希", "Rule hashes"),
+                                v.rule_name_hashes
+                                    .iter()
+                                    .map(|v| format!("0x{v:08X}"))
+                                    .collect(),
+                            ))
+                            .child(list_block(
+                                p,
+                                l.t("常量", "Constants"),
+                                v.constants
+                                    .iter()
+                                    .map(|v| {
+                                        format!(
+                                            "0x{:08X}   {}   0x{:08X}",
+                                            v.hash, v.value, v.value
+                                        )
+                                    })
+                                    .collect(),
+                            ))
+                            .child(list_block(p, l.t("字符串", "Strings"), v.strings.clone()))
+                    })
+            }
+            Self::Eco(v) => {
+                let opt = |v: Option<usize>| v.map(number).unwrap_or_else(|| "—".into());
+                list.child(title(p, v.type_name.clone()))
+                    .child(pair(p, l.t("大小", "Size"), size(v.total_length as u64)))
+                    .child(pair(p, l.t("已压缩", "Compressed"), yes(v.compressed)))
+                    .when_some(v.decompressed_length, |d, v| {
+                        d.child(pair(p, l.t("解压大小", "Unpacked size"), size(v as u64)))
+                    })
+                    .child(pair(
+                        p,
+                        l.t("版本", "Version"),
+                        opt(v.version.map(|n| n as usize)),
+                    ))
+                    .child(pair(
+                        p,
+                        l.t("环境", "Environment"),
+                        opt(v.environment.map(|n| n as usize)),
+                    ))
+                    .child(pair(p, l.t("地图", "Maps"), opt(v.map_count)))
+                    .child(pair(p, l.t("单元", "Units"), opt(v.unit_count)))
+                    .child(pair(p, l.t("曲线", "Curves"), opt(v.curve_count)))
+                    .child(pair(p, l.t("完整解析", "Exact parse"), yes(v.exact)))
+                    .when_some(v.error.clone(), |d, e| {
+                        d.child(muted(p, e).text_color(rgb(p.danger)))
+                    })
+                    .when(!v.table_words.is_empty(), |d| {
+                        d.child(list_block(
+                            p,
+                            l.t("表数据", "Table words"),
+                            v.table_words
+                                .iter()
+                                .enumerate()
+                                .map(|(i, n)| format!("{:08X}   0x{n:08X}   {n}", i * 4))
+                                .collect(),
+                        ))
+                    })
+            }
+        };
+        stack().flex_1().child(body)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{Format, Kind, available, exportable, kind, package, rows};
+    #[test]
+    fn binary_fallback_is_scoped_and_keeps_first_hex_page() {
+        let tgi = package::TgiDto {
+            type_id: 0xdeadbeef,
+            group: 0,
+            instance: 1,
+        };
+        let len = package::RESOURCE_BYTES_MAX + 31;
+        let super::Read::Unsupported(bytes) =
+            super::binary_fallback(7, tgi.clone(), vec![0xfe; len])
+        else {
+            panic!()
+        };
+        assert_eq!(bytes.package_id, 7);
+        assert_eq!(bytes.tgi, tgi);
+        assert_eq!(bytes.bytes.len(), package::RESOURCE_BYTES_MAX);
+        assert_eq!(bytes.total_length, len as u64);
+        assert!(!super::preview_allowed(Some(0), false));
+        assert!(!super::preview_allowed(Some(bytes.total_length), true));
+        assert!(super::preview_allowed(Some(bytes.total_length), false));
+        assert!(super::preview_allowed(None, false));
+    }
+    #[test]
+    fn hide_empty_and_inapplicable_actions() {
+        for bytes in [None, Some(0), Some(package::RESOURCE_DECOMPRESSED_MAX + 1)] {
+            assert!(available(rows::RW4, bytes, true, true, true).is_empty());
+        }
+        let options = |t, m, x, a| available(t, Some(128), m, x, a);
+        assert!(matches!(
+            options(rows::RW4, false, false, false).as_slice(),
+            [Format::Raw]
+        ));
+        assert!(matches!(
+            options(rows::RW4, true, false, false).as_slice(),
+            [Format::Raw, Format::Obj, Format::Glb]
+        ));
+        assert!(matches!(
+            options(rows::RW4, false, true, false).as_slice(),
+            [
+                Format::Raw,
+                Format::Png,
+                Format::Jpg,
+                Format::Tga,
+                Format::Dds
+            ]
+        ));
+        assert!(matches!(
+            options(0x0a4d8d09, false, false, false).as_slice(),
+            [Format::Raw]
+        ));
+        assert!(options(0x0a4d8d09, false, false, true).len() > 1);
+        assert!(matches!(
+            options(0xdeadbeef, false, false, false).as_slice(),
+            [Format::Raw]
+        ));
+    }
+    #[test]
+    fn type_routing_and_exports_match_the_service() {
+        for (id, expected) in [
+            (rows::PROP, Kind::Property),
+            (rows::RW4, Kind::Model),
+            (0x08068aeb, Kind::Erz),
+            (0x08068aed, Kind::Eco),
+            (0x08068aee, Kind::Eco),
+            (0x276ca4b9, Kind::Font),
+            (0xea5118b0, Kind::Effect),
+            (0x03e421f0, Kind::Generic),
+            (0x2f7d0004, Kind::Image),
+            (0x0a98eaf0, Kind::Text),
+            (0x376840d7, Kind::Media),
+            (0x0d9e5710, Kind::Media),
+            (0x2f4e681c, Kind::Raster),
+            (0xdeadbeef, Kind::Probe),
+        ] {
+            assert_eq!(kind(id), expected);
+            assert!(exportable(id, Format::Raw));
+        }
+        assert!(exportable(rows::RW4, Format::Glb));
+        assert!(!exportable(rows::PROP, Format::Obj));
+        assert!(!exportable(rows::RW4, Format::Gif));
+        assert!(!exportable(0x2f7d0004, Format::Dds));
+    }
+}

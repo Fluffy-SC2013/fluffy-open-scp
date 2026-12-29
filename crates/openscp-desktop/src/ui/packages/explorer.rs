@@ -79,7 +79,7 @@ fn strip(
         .border_b_1()
         .border_color(rgb(p.line))
         .overflow_hidden()
-        .child(arrow(false))
+        .when(handle.offset().x < px(0.), |d| d.child(arrow(false)))
         .child(
             row()
                 .gap_0()
@@ -91,7 +91,9 @@ fn strip(
                 .track_scroll(handle)
                 .children(items),
         )
-        .child(arrow(true))
+        .when(-handle.offset().x < handle.max_offset().width, |d| {
+            d.child(arrow(true))
+        })
 }
 impl Studio {
     fn package_toolbar(&self, p: Palette, cx: &Context<Self>) -> Div {

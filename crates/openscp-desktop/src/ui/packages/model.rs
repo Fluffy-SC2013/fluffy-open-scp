@@ -1,0 +1,686 @@
+//! The inline viewer uses the same material resolver and WGPU painter as
+//! the editor. Upload once and coalesce drag events during readback.
+use super::*;
+use crate::gpu::Painter;
+use anyhow::{Context as _, Result, ensure};
+use wgpu as w;
+// Match the measured GPUI stage, not the whole right column. Alignment is
+// applied to the COPY pitch only, never to the camera aspect or display size.
+// Keep very large monitors within the region viewer's render-pixel budget.
+fn dimensions(logical: [f32; 2], scale: f32) -> [u32; 2] {
+    let [width, height] = logical.map(|n| if n.is_finite() { n.max(0.) } else { 0. });
+    let scale = if scale.is_finite() && scale > 0. {
+        scale
+    } else {
+        1.
+    };
+    let scale = scale
+        .min(4096. / width.max(height).max(1.))
+        .min((2560. * 1800. / (width * height).max(1.)).sqrt());
+    [width, height].map(|v| (v * scale).round().max(1.) as u32)
+}
+fn pitch(width: u32) -> u32 {
+    (width * 4).next_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT)
+}
+fn compact_rows(bytes: &[u8], [width, height]: [u32; 2]) -> Vec<u8> {
+    let stride = pitch(width) as usize;
+    let row = width as usize * 4;
+    if row == stride {
+        return bytes.to_vec();
+    }
+    let mut out = Vec::with_capacity(row * height as usize);
+    for src in bytes.chunks_exact(stride).take(height as usize) {
+        out.extend_from_slice(&src[..row]);
+    }
+    out
+}
+fn update_size(current: &mut Option<[u32; 2]>, size: [u32; 2]) -> bool {
+    if *current == Some(size) {
+        return false;
+    }
+    *current = Some(size);
+    true
+}
+struct Target {
+    dimensions: [u32; 2],
+    texture: w::Texture,
+    view: w::TextureView,
+    staging: w::Buffer,
+}
+impl Target {
+    fn new(gpu: &Gpu, dimensions: [u32; 2]) -> Self {
+        let [width, height] = dimensions;
+        // Painter owns the editor's MSAA color/depth attachments and resolves
+        // to this single-sampled texture. Camera changes reuse all attachments.
+        let texture = gpu.device.create_texture(&w::TextureDescriptor {
+            label: Some("package-preview"),
+            size: w::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: w::TextureDimension::D2,
+            format: w::TextureFormat::Bgra8UnormSrgb,
+            usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let staging = gpu.device.create_buffer(&w::BufferDescriptor {
+            label: Some("package-preview-readback"),
+            size: u64::from(pitch(width)) * u64::from(height),
+            usage: w::BufferUsages::MAP_READ | w::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            dimensions,
+            texture,
+            view,
+            staging,
+        }
+    }
+}
+struct Scene {
+    gpu: Gpu,
+    painter: Painter,
+    editor: Editor,
+    target: Option<Target>,
+}
+pub(super) struct Panel {
+    engine: Option<Box<Scene>>,
+    frame: Option<Arc<RenderImage>>,
+    requested: Option<[u32; 2]>,
+    camera: Camera,
+    home: Camera,
+    white: bool,
+    night: bool,
+    drag: Option<Point<Pixels>>,
+    pending: bool,
+    name: String,
+}
+impl Scene {
+    fn new(gpu: Gpu, doc: document::Document) -> Result<Self> {
+        let painter = gpu.prepare(&doc)?;
+        let mut editor = Editor::new(doc);
+        editor.geometry_dirty = false;
+        editor.dirty = None;
+        Ok(Self {
+            gpu,
+            painter,
+            editor,
+            target: None,
+        })
+    }
+    fn paint(&mut self, dimensions: [u32; 2]) -> Result<Arc<RenderImage>> {
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|t| t.dimensions != dimensions)
+        {
+            self.target = Some(Target::new(&self.gpu, dimensions));
+        }
+        let target = self.target.as_ref().context("texture.size")?;
+        let [width, height] = dimensions;
+        self.painter
+            .draw(&self.gpu, &mut self.editor, dimensions, &target.view)?;
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            target.texture.as_image_copy(),
+            w::TexelCopyBufferInfo {
+                buffer: &target.staging,
+                layout: w::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(pitch(width)),
+                    rows_per_image: Some(height),
+                },
+            },
+            target.texture.size(),
+        );
+        self.gpu.queue.submit([encoder.finish()]);
+        let slice = target.staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(w::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.gpu.device.poll(w::PollType::wait_indefinitely())?;
+        rx.recv()??;
+        let data = compact_rows(&slice.get_mapped_range(), dimensions);
+        target.staging.unmap();
+        let frame = image::RgbaImage::from_raw(width, height, data).context("texture.size")?;
+        Ok(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
+    }
+}
+fn retain_section(doc: &mut document::Document, source: &[u8], number: u32) -> Result<()> {
+    let Content::Mesh(mesh) = &mut doc.content else {
+        anyhow::bail!("mesh.missing")
+    };
+    let file = rw4::Rw4File::parse(source)?;
+    let mut ordinal = 0;
+    let mut found = false;
+    for s in file.sections_of_type(rw4::SectionType::MESH) {
+        let value = file.decode_mesh(source, s.number)?;
+        if !value.is_exportable() || value.triangles.is_empty() {
+            continue;
+        }
+        if s.number == number {
+            found = true;
+            break;
+        }
+        ordinal += 1;
+    }
+    ensure!(found && ordinal < mesh.parts.len(), "mesh.section");
+    let mut part = mesh.parts.swap_remove(ordinal);
+    let vertices = &mesh.vertices[part.range.start as usize..part.range.end as usize];
+    let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    for v in vertices {
+        let p = Vec3::from_array(v.pos);
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    let center = (lo + hi) * 0.5;
+    let span = (hi - lo).max_element() * 1.45;
+    ensure!(span.is_finite() && span > 0., "mesh.position");
+    let mut radius = 0f32;
+    let vertices: Vec<_> = vertices
+        .iter()
+        .copied()
+        .map(|mut v| {
+            let p = (Vec3::from_array(v.pos) - center) / span;
+            radius = radius.max(p.length_squared());
+            v.pos = p.to_array();
+            v
+        })
+        .collect();
+    part.range = 0..vertices.len() as u32;
+    mesh.vertices = vertices;
+    mesh.parts = vec![part];
+    mesh.radius = radius.sqrt();
+    doc.extent *= span;
+    Ok(())
+}
+impl Panel {
+    pub(super) fn from_doc(
+        gpu: Option<Gpu>,
+        doc: document::Document,
+        name: String,
+    ) -> Result<Self> {
+        ensure!(doc.has_models(), "mesh.missing");
+        let gpu = match gpu {
+            Some(g) => g,
+            None => pollster::block_on(Gpu::new())?,
+        };
+        let engine = Box::new(Scene::new(gpu, doc)?);
+        let camera = engine.editor.camera;
+        Ok(Self {
+            engine: Some(engine),
+            frame: None,
+            requested: None,
+            home: camera,
+            camera,
+            white: false,
+            night: false,
+            drag: None,
+            pending: false,
+            name,
+        })
+    }
+    pub(super) fn open(
+        a: &Services,
+        gpu: Option<Gpu>,
+        model: package::LodModelRef,
+        section: Option<u32>,
+        name: String,
+    ) -> Result<Self> {
+        let file = a
+            .package(model.package_id)
+            .map_err(|e| anyhow::anyhow!(error_text(e)))?;
+        let id: dbpf::ResourceId = model.tgi.into();
+        let i = file
+            .entries()
+            .iter()
+            .position(|r| r.id == id)
+            .context("entry.index")?;
+        let mut doc = document::entry_with_state(&file, i, Some(&a.state))?;
+        if let Some(n) = section {
+            retain_section(&mut doc, &file.read(&file.entries()[i])?, n)?;
+        }
+        Self::from_doc(gpu, doc, name)
+    }
+    pub(super) fn release(self, cx: &mut Context<Studio>) {
+        if let Some(frame) = self.frame {
+            resource_preview::release_image(frame, cx)
+        }
+    }
+}
+impl Studio {
+    pub(super) fn show_package_model(
+        &mut self,
+        target: package::LodModelRef,
+        section: Option<u32>,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let gpu = self.gpu.clone();
+        let token = self.shell.browser.deck.generation;
+        self.service(
+            cx,
+            move |a| Panel::open(a, gpu, target, section, name).map_err(support::invalid),
+            move |s, m, cx| {
+                if s.shell.browser.deck.generation == token {
+                    if s.gpu.is_none() {
+                        s.gpu = m.engine.as_ref().map(|e| e.gpu.clone())
+                    }
+                    if let Some(old) = s.shell.browser.deck.model.replace(m) {
+                        old.release(cx)
+                    }
+                }
+            },
+        )
+    }
+    fn package_camera(&mut self, op: impl FnOnce(&mut Panel), cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.shell.browser.deck.model else {
+            return;
+        };
+        op(viewer);
+        self.render_package_camera(cx)
+    }
+    fn render_package_camera(&mut self, cx: &mut Context<Self>) {
+        let token = self.shell.browser.deck.generation;
+        let Some(viewer) = &mut self.shell.browser.deck.model else {
+            return;
+        };
+        let Some(dimensions) = viewer.requested else {
+            return;
+        };
+        let Some(mut scene) = viewer.engine.take() else {
+            viewer.pending = true;
+            return;
+        };
+        viewer.pending = false;
+        scene.editor.camera = viewer.camera;
+        scene.editor.white_model = viewer.white;
+        scene.editor.time_of_day = if viewer.night { 0. } else { 12. };
+        let job = cx.background_executor().spawn(async move {
+            let result = scene.paint(dimensions);
+            (scene, result)
+        });
+        cx.spawn(async move |this, cx| {
+            let (scene, result) = job.await;
+            let _ = this.update(cx, |s, cx| {
+                let deck = &mut s.shell.browser.deck;
+                if deck.generation != token {
+                    return;
+                }
+                let Some(view) = &mut deck.model else { return };
+                if view.engine.is_some() {
+                    return;
+                }
+                view.engine = Some(scene);
+                match result {
+                    Ok(frame) => {
+                        if view.requested == Some(dimensions)
+                            && let Some(old) = view.frame.replace(frame)
+                        {
+                            resource_preview::release_image(old, cx);
+                        }
+                    }
+                    Err(e) => s.failed = Some(e.to_string()),
+                }
+                if view.pending {
+                    s.render_package_camera(cx)
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(super) fn package_model(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let l = p.language;
+        let Some(m) = &self.shell.browser.deck.model else {
+            return stack();
+        };
+        let token = self.shell.browser.deck.generation;
+        let owner = cx.weak_entity();
+        let requested = m.requested;
+        let measure = canvas(
+            |_, _, _| (),
+            move |bounds, _, w, cx| {
+                let logical = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
+                if logical.iter().any(|&v| v <= 0.) {
+                    return;
+                }
+                let size = dimensions(logical, w.scale_factor());
+                if requested == Some(size) {
+                    return;
+                }
+                cx.defer(move |cx| {
+                    let _ = owner.update(cx, |s, cx| {
+                        if s.shell.page != Page::Packages
+                            || s.shell.browser.deck.generation != token
+                        {
+                            return;
+                        }
+                        let Some(panel) = &mut s.shell.browser.deck.model else {
+                            return;
+                        };
+                        if update_size(&mut panel.requested, size) {
+                            s.render_package_camera(cx)
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_full();
+        let mut stage = div()
+            .id("pkg-model-canvas")
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .relative()
+            .overflow_hidden()
+            .bg(rgb(p.bg))
+            .cursor(CursorStyle::Crosshair)
+            .child(measure)
+            .when_some(m.frame.clone(), |d, image| {
+                d.child(img(image).size_full().object_fit(ObjectFit::Contain))
+            })
+            .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
+                cx.stop_propagation();
+                let delta: f32 = e.delta.pixel_delta(px(28.)).y.into();
+                s.package_camera(|v| v.camera.zoom_at(Vec2::ZERO, delta), cx);
+            }))
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                let Some(start) = s.shell.browser.deck.model.as_ref().and_then(|v| v.drag) else {
+                    return;
+                };
+                if !matches!(
+                    e.pressed_button,
+                    Some(MouseButton::Left | MouseButton::Right)
+                ) {
+                    return;
+                }
+                let x = f32::from(e.position.x - start.x);
+                let y = f32::from(e.position.y - start.y);
+                s.package_camera(
+                    |v| {
+                        v.drag = Some(e.position);
+                        if e.pressed_button == Some(MouseButton::Right) {
+                            v.camera.pan += Vec2::new(x, -y) * 0.006;
+                        } else {
+                            v.camera.yaw += x * 0.012;
+                            v.camera.pitch = (v.camera.pitch + y * 0.012).clamp(-1.56, 1.56);
+                        }
+                    },
+                    cx,
+                )
+            }));
+        for button in [MouseButton::Left, MouseButton::Right] {
+            stage = stage
+                .on_mouse_down(
+                    button,
+                    cx.listener(|s, e: &MouseDownEvent, _, _| {
+                        if let Some(v) = &mut s.shell.browser.deck.model {
+                            v.drag = Some(e.position)
+                        }
+                    }),
+                )
+                .on_mouse_up(
+                    button,
+                    cx.listener(|s, _, _, _| {
+                        if let Some(v) = &mut s.shell.browser.deck.model {
+                            v.drag = None
+                        }
+                    }),
+                )
+                .on_mouse_up_out(
+                    button,
+                    cx.listener(|s, _, _, _| {
+                        if let Some(v) = &mut s.shell.browser.deck.model {
+                            v.drag = None
+                        }
+                    }),
+                );
+        }
+        stack()
+            .flex_1()
+            .child(
+                deck::toolbar(p)
+                    .child(ctl(
+                        "pkg-model-back",
+                        l.t("返回", "Back"),
+                        false,
+                        cx,
+                        |s, _, cx| {
+                            let d = &mut s.shell.browser.deck;
+                            if let Some(view) = d.model.take() {
+                                view.release(cx)
+                            }
+                            d.generation = d.generation.wrapping_add(1);
+                            cx.notify();
+                        },
+                    ))
+                    .child(deck::title(p, m.name.clone())),
+            )
+            .child(
+                deck::toolbar(p)
+                    .child(ctl(
+                        "pkg-model-material",
+                        l.t("精细", "Detailed"),
+                        !m.white,
+                        cx,
+                        |s, _, cx| s.package_camera(|v| v.white = false, cx),
+                    ))
+                    .child(ctl(
+                        "pkg-model-white",
+                        l.t("白模", "White"),
+                        m.white,
+                        cx,
+                        |s, _, cx| s.package_camera(|v| v.white = true, cx),
+                    ))
+                    .when(!m.white, |d| {
+                        d.child(ctl(
+                            "pkg-model-night",
+                            if m.night {
+                                l.t("日间", "Day")
+                            } else {
+                                l.t("夜间", "Night")
+                            },
+                            false,
+                            cx,
+                            |s, _, cx| s.package_camera(|v| v.night = !v.night, cx),
+                        ))
+                    })
+                    .child(ctl(
+                        "pkg-model-home",
+                        l.t("复位", "Reset"),
+                        false,
+                        cx,
+                        |s, _, cx| s.package_camera(|v| v.camera = v.home, cx),
+                    )),
+            )
+            .child(stage)
+            .child(
+                muted(
+                    p,
+                    l.t(
+                        "左键旋转 · 右键平移 · 滚轮缩放",
+                        "Drag to orbit · Right drag to pan · Scroll to zoom",
+                    ),
+                )
+                .flex_none()
+                .p_2(),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compact_rows, dimensions, pitch, update_size};
+    #[test]
+    fn preview_uses_logical_bounds_and_fractional_dpi() {
+        assert_eq!(dimensions([800., 520.], 1.25), [1000, 650]);
+        assert_eq!(dimensions([800., 520.], 1.5), [1200, 780]);
+        assert_eq!(dimensions([275., 451.], 1.5), [413, 677]);
+        assert_eq!(dimensions([32., 24.], 1.), [32, 24]);
+        assert_eq!(dimensions([0., 0.], 1.5), [1, 1]);
+        assert_eq!(dimensions([0., 24.], 1.25), [1, 30]);
+        assert_eq!(dimensions([5120., 3600.], 2.), [2560, 1800]);
+    }
+    #[test]
+    fn resize_reuses_targets_when_physical_dimensions_are_unchanged() {
+        let mut current = None;
+        for (width, changed) in [
+            (400., true),
+            (400., false),
+            (400.1, false),
+            (401., true),
+            (450., true),
+            (450., false),
+            (400., true),
+        ] {
+            assert_eq!(
+                update_size(&mut current, dimensions([width, 365.], 1.25)),
+                changed
+            );
+        }
+        assert!(update_size(&mut current, dimensions([400., 365.], 1.5)));
+        assert_eq!(current, Some([600, 548]));
+    }
+    #[test]
+    fn unaligned_texture_rows_do_not_affect_aspect_or_pixels() {
+        for width in [1, 63, 64, 65, 413, 641, 1200] {
+            let stride = pitch(width) as usize;
+            assert_eq!(stride % 256, 0);
+            let mut padded = vec![0xff; stride * 3];
+            for y in 0..3 {
+                padded[y * stride..y * stride + 4 * width as usize].fill(y as u8);
+            }
+            let packed = compact_rows(&padded, [width, 3]);
+            assert_eq!(packed.len(), 12 * width as usize);
+            assert!(
+                packed
+                    .chunks_exact(4 * width as usize)
+                    .enumerate()
+                    .all(|(y, row)| row.iter().all(|&v| v == y as u8))
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires OPENSCP_DESKTOP_GRAPHICS and a DX12 adapter"]
+    fn package_model_dx12_layout_rotation_and_materials() {
+        use super::{Gpu, Panel, document, w};
+        use std::path::PathBuf;
+
+        // Same first exportable multi-mesh as workspace's package smoke.
+        // Use independent read-only DBPF handles, without a window or a store.
+        let path = PathBuf::from(
+            std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").expect("OPENSCP_DESKTOP_GRAPHICS"),
+        );
+        let package = dbpf::Package::open(path).unwrap();
+        let (index, section) = package
+            .entries()
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.id.type_id == super::rows::RW4)
+            .find_map(|(index, row)| {
+                let bytes = package.read(row).ok()?;
+                let rw = rw4::Rw4File::parse(&bytes).ok()?;
+                let sections = rw
+                    .sections_of_type(rw4::SectionType::MESH)
+                    .filter_map(|s| {
+                        let m = rw.decode_mesh(&bytes, s.number).ok()?;
+                        m.is_exportable().then_some((m.triangles.len(), s.number))
+                    })
+                    .collect::<Vec<_>>();
+                if sections.len() < 2 {
+                    return None;
+                }
+                Some((index, sections.into_iter().max()?.1))
+            })
+            .expect("multi-mesh model");
+        let row = &package.entries()[index];
+        let mut doc = document::entry_with_state(&package, index, None).unwrap();
+        super::retain_section(&mut doc, &package.read(row).unwrap(), section).unwrap();
+
+        let gpu = pollster::block_on(Gpu::new()).unwrap();
+        #[cfg(windows)]
+        assert_eq!(gpu.adapter.get_info().backend, w::Backend::Dx12);
+        let supports_msaa = gpu
+            .adapter
+            .get_texture_format_features(w::TextureFormat::Bgra8UnormSrgb)
+            .flags
+            .contains(
+                w::TextureFormatFeatureFlags::MULTISAMPLE_X4
+                    | w::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+            )
+            && gpu
+                .adapter
+                .get_texture_format_features(w::TextureFormat::Depth32Float)
+                .flags
+                .contains(w::TextureFormatFeatureFlags::MULTISAMPLE_X4);
+        let mut panel = Panel::from_doc(Some(gpu), doc, "RW4".to_string()).unwrap();
+        let scene = panel.engine.as_mut().unwrap();
+        assert_eq!(
+            scene.painter.sample_count(),
+            if supports_msaa { 4 } else { 1 }
+        );
+        assert!(scene.target.is_none());
+        let render = |engine: &mut super::Scene, size: [u32; 2]| {
+            let image = engine.paint(size).unwrap();
+            let dims = image.size(0);
+            assert_eq!([u32::from(dims.width), u32::from(dims.height)], size);
+            let pixels = image.as_bytes(0).unwrap();
+            assert_eq!(pixels.len(), (size[0] * size[1] * 4) as usize);
+            let visible = pixels
+                .chunks_exact(4)
+                .filter(|p| p[3] != 0 && p[..3] != pixels[..3])
+                .count();
+            assert!(visible > 64, "empty preview {size:?}: {visible}");
+            pixels.to_vec()
+        };
+        let changes = |a: &[u8], b: &[u8]| {
+            a.chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count()
+        };
+        let small = dimensions([329., 405.], 1.25);
+        let large = dimensions([523., 487.], 1.5);
+        assert_eq!(small, [411, 506]);
+        assert_eq!(large, [785, 731]);
+        let before = render(scene, small);
+        let upload = scene.painter.uploaded;
+        let target = scene.target.as_ref().unwrap().texture.clone();
+        let staging = scene.target.as_ref().unwrap().staging.clone();
+        scene.editor.white_model = true;
+        let white = render(scene, small);
+        let material_delta = changes(&before, &white);
+        assert!(material_delta > 64, "material delta: {material_delta}");
+        scene.editor.white_model = false;
+        let restored = render(scene, small);
+        assert!(
+            restored == before,
+            "detailed pass did not restore the same pixels"
+        );
+        assert_eq!(scene.target.as_ref().unwrap().texture, target);
+        assert_eq!(scene.target.as_ref().unwrap().staging, staging);
+        let resized = render(scene, large);
+        assert_ne!(scene.target.as_ref().unwrap().texture, target);
+        assert_ne!(scene.target.as_ref().unwrap().staging, staging);
+        let next = scene.target.as_ref().unwrap().texture.clone();
+        scene.editor.camera.yaw += 0.56;
+        let orbit = render(scene, large);
+        let orbit_delta = changes(&resized, &orbit);
+        assert!(orbit_delta > 64, "orbit delta: {orbit_delta}");
+        assert_eq!(scene.target.as_ref().unwrap().texture, next);
+        assert_eq!(scene.painter.uploaded, upload);
+        eprintln!(
+            "RW4 {:08X} section {section}, MSAA {}x, {small:?} to {large:?}, material delta {material_delta}, orbit delta {orbit_delta}, zero geometry reupload",
+            row.id.instance,
+            scene.painter.sample_count()
+        );
+    }
+}

@@ -145,7 +145,7 @@ impl Studio {
                     let menu_owner = owner.clone();
                     let row = row()
                         .gap_0()
-                        .h(px(40.))
+                        .h(px(44.))
                         .w_full()
                         .relative()
                         .px_1()
@@ -163,6 +163,7 @@ impl Studio {
                             )
                         })
                         .text_size(px(12.))
+                        .line_height(px(17.))
                         .cursor_pointer()
                         .when(selected, |d| d.bg(rgb(p.active)))
                         .hover(move |d| d.bg(rgb(if selected { p.active } else { p.hover })))
@@ -188,6 +189,9 @@ impl Studio {
                         .child(
                             cell(1).child(
                                 stack()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .line_height(px(17.))
                                     .child(div().truncate().child(ty))
                                     .when_some(subtype, |d, text| {
                                         d.child(muted(p, text).text_size(px(11.)).truncate())
@@ -244,7 +248,7 @@ impl Studio {
                                     }),
                             )
                         });
-                    Some(div().id(("pkg-context", i)).h(px(40.)).w_full().child(row))
+                    Some(div().id(("pkg-context", i)).h(px(44.)).w_full().child(row))
                 })
                 .collect()
         })
@@ -284,7 +288,6 @@ impl Studio {
                 },
             )
             .h(px(24.))
-            .when(!enabled, |d| d.opacity(0.46).cursor_default())
         };
         panel.child(rows).child(
             row()
@@ -294,9 +297,9 @@ impl Studio {
                 .px_2()
                 .h(px(38.))
                 .child(muted(p, summary).flex_1().truncate())
-                .child(page(false))
+                .when(current > 1, |d| d.child(page(false)))
                 .child(muted(p, format!("{current} / {pages}")).flex_none())
-                .child(page(true)),
+                .when(current < pages, |d| d.child(page(true))),
         )
     }
 }
