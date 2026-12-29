@@ -1,3 +1,5 @@
+#[path = "ui/route_controls.rs"]
+mod route_controls;
 mod shell;
 use super::{
     document::{self, Content, Loaded, Open, Package},
@@ -26,6 +28,7 @@ enum Action {
     Strength(i32),
     Ink([u8; 4]),
     Channel(u32),
+    Route(crate::edit::RouteAction),
     Nudge(Vec3),
     CycleUnit(i32),
     Close,
@@ -290,12 +293,23 @@ impl Studio {
                     Action::Undo => ed.history(false),
                     Action::Redo => ed.history(true),
                     Action::Fit => {
+                        if ed.tool == Tool::Route {
+                            ed.geometry_dirty = true
+                        }
                         ed.camera = Camera::default();
                         ed.tool = Tool::Pan;
                         ed.cursor = None
                     }
+                    Action::Route(cmd) => {
+                        if let Err(e) = ed.route_action(cmd) {
+                            self.failed = Some(e)
+                        }
+                    }
                     Action::Select(t) => {
-                        if t.brush() || t == Tool::Move {
+                        if ed.tool == Tool::Route || t == Tool::Route {
+                            ed.geometry_dirty = true
+                        }
+                        if t.brush() || matches!(t, Tool::Move | Tool::Route) {
                             ed.camera.pitch = 0.;
                             ed.camera.yaw = 0.
                         }
@@ -361,6 +375,11 @@ impl Studio {
                 ed.camera.yaw += delta.x * 2.;
                 ed.camera.pitch = (ed.camera.pitch + delta.y * 2.).clamp(0., 1.48)
             }
+            Tool::Route => {
+                if let Err(e) = ed.route_pointer(ndc, view, down) {
+                    self.failed = Some(e)
+                }
+            }
             Tool::Move if down => ed.select(ndc, view),
             Tool::Move => ed.translate(
                 (delta * view / (2. * ed.camera.zoom * view.min_element()) * ed.doc.extent)
@@ -424,7 +443,7 @@ fn caption(text: impl Into<SharedString>) -> Div {
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
-fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
+fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Stateful<Div> {
     let p = *cx.global::<Palette>();
     let mut side = div()
         .flex()
@@ -481,12 +500,17 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                     .child(channels);
             }
             if let Some(p) = project {
-                side = side.child(caption(format!(
-                    "{} m  ·  {} {}",
-                    p.meters(),
-                    p.routes().count(),
-                    l.t("条路线", "routes")
-                )))
+                side = side
+                    .child(caption(format!(
+                        "{} m  ·  {} {}",
+                        p.meters(),
+                        p.routes().count(),
+                        l.t("条路线", "routes")
+                    )))
+                    .child(b(Tool::Route, l.t("编辑路线", "Edit routes")));
+                if ed.tool == Tool::Route {
+                    side = side.child(route_controls::controls(ed, l, cx))
+                }
             }
         }
         Content::Texture(_) => {
@@ -634,7 +658,7 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
             );
         }
     }
-    side
+    side.id("editor-tools").overflow_y_scroll()
 }
 impl Studio {
     fn editor_view(&self, cx: &Context<Self>) -> Div {
@@ -769,6 +793,9 @@ impl Studio {
                                     + Vec2::new(-1., 1.);
                                 ed.camera
                                     .zoom_at(ndc, e.delta.pixel_delta(px(40.)).y.into());
+                                if ed.tool == Tool::Route {
+                                    ed.geometry_dirty = true
+                                }
                                 cx.notify()
                             }
                         }))
@@ -793,6 +820,24 @@ impl Studio {
                                                     let view = cx.weak_entity();
                                                     window.defer(cx, move |w, cx| {
                                                         let _ = view.update(cx, |s, cx| {
+                                                            if s.editor.as_ref().is_some_and(|ed| {
+                                                                matches!(
+                                                                    &ed.doc.content,
+                                                                    Content::Height {
+                                                                        project: Some(_),
+                                                                        ..
+                                                                    }
+                                                                )
+                                                            }) {
+                                                                s.action(
+                                                                    Action::Select(Tool::Route),
+                                                                    w,
+                                                                    cx,
+                                                                );
+                                                                eprintln!(
+                                                                    "OpenSCP route controls ready"
+                                                                );
+                                                            }
                                                             s.action(Action::Language, w, cx)
                                                         });
                                                     });
@@ -951,6 +996,10 @@ impl Studio {
                 "mapEditor.notMap" => l.t(
                     "请选择已有地图项目的 package.json",
                     "Choose package.json from a saved map project",
+                ),
+                "mapEditor.invalidRoute" => l.t(
+                    "路线无效，请检查控制点位置、高度及数量。",
+                    "Invalid route. Check control point positions, elevation and count.",
                 ),
                 "scene.empty" | "scene.units" => {
                     l.t("场景没有可移动的单元", "No movable units in this scene")

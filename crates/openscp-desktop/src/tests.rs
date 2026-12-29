@@ -447,3 +447,80 @@ fn real_rw4_texture_changes_rendered_pixels() {
     }
     panic!("No visible textured RW4 mesh in the graphics package");
 }
+
+#[path = "../../openscp-project/tests/support/mod.rs"]
+mod project_support;
+
+#[test]
+fn route_undo_and_save_roundtrip() {
+    use crate::document::{Loaded, open};
+    use crate::edit::RouteAction::*;
+    let root = project_dir("routes");
+    project_support::fixture(&root);
+    let Loaded::Doc(doc) = open(&root, Open::Auto).unwrap() else {
+        panic!()
+    };
+    let mut ed = Editor::new(doc);
+    ed.tool = Tool::Route;
+    let view = Vec2::splat(512.);
+    ed.route_action(New("highway")).unwrap();
+    assert!(ed.routes()[0].snap_to_ground.unwrap());
+    for position in [-0.5f32, 0.5] {
+        ed.route_pointer(Vec2::new(position, 0.), view, true)
+            .unwrap();
+        ed.finish();
+    }
+    let before = ed.routes()[0].vertices.clone();
+    assert_eq!(ed.route_vertices().len(), 18);
+    ed.route_pointer(Vec2::new(-0.5, 0.), view, true).unwrap();
+    ed.route_pointer(Vec2::new(-0.5, 0.15), view, false)
+        .unwrap();
+    ed.route_pointer(Vec2::new(-0.5, 0.25), view, false)
+        .unwrap();
+    ed.finish();
+    let after = ed.routes()[0].vertices.clone();
+    assert_ne!(before[0], after[0]);
+    assert_eq!(before[1], after[1]);
+    ed.history(false);
+    assert_eq!(ed.routes()[0].vertices, before);
+    ed.history(true);
+    assert_eq!(ed.routes()[0].vertices, after);
+    ed.route_action(Smooth(false)).unwrap();
+    ed.route_action(DeletePoint).unwrap();
+    assert_eq!(ed.routes()[0].vertices.len(), 1);
+    ed.history(false);
+    ed.route_action(New("rail")).unwrap();
+    ed.route_action(DeleteRoute).unwrap();
+    assert_eq!(ed.routes().len(), 1);
+    let Content::Height {
+        project: Some(ref mut p),
+        ..
+    } = ed.doc.content
+    else {
+        panic!()
+    };
+    let mut invalid = p.lanes().to_vec();
+    invalid[0].manual_elevation = Some(true);
+    invalid[0].vertices[0][2] = 121.;
+    assert!(p.replace_lanes(invalid).is_err());
+    assert_eq!(p.lanes()[0].vertices, after);
+    ed.doc.save(None).unwrap();
+    let Loaded::Doc(reopened) = open(&root, Open::Auto).unwrap() else {
+        panic!()
+    };
+    let Content::Height {
+        data,
+        project: Some(project),
+        ..
+    } = reopened.content
+    else {
+        panic!()
+    };
+    assert_eq!(project.lanes()[0].vertices, after);
+    assert_eq!(project.lanes()[0].smooth, Some(false));
+    assert_eq!(project.lanes()[0].kind, "highway");
+    let Content::Height { data: prior, .. } = ed.doc.content else {
+        panic!()
+    };
+    assert!(data == prior);
+}

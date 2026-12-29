@@ -1,6 +1,9 @@
 use crate::document::{Content, Document};
 use glam::{Mat4, Vec2, Vec3};
 use std::collections::VecDeque;
+#[path = "routes.rs"]
+mod routes;
+pub use routes::RouteAction;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -65,6 +68,7 @@ pub enum Tool {
     Paint,
     Erase,
     Move,
+    Route,
 }
 impl Tool {
     pub fn brush(self) -> bool {
@@ -76,6 +80,7 @@ impl Tool {
 }
 #[derive(Clone)]
 enum Change {
+    Routes(Vec<openscp_project::Route>, routes::Selection),
     Patch(Rect, Vec<u8>),
     Move(usize, Vec3),
 }
@@ -94,6 +99,7 @@ pub struct Editor {
     pub radius: u32,
     pub power: u32,
     pub color: [u8; 4],
+    pub route: routes::Selection,
     pub selected: Option<usize>,
     pub dirty: Option<Rect>,
     pub geometry_dirty: bool,
@@ -124,6 +130,7 @@ impl Editor {
             radius: 12,
             power: 8,
             color: [56, 186, 150, 255],
+            route: Default::default(),
             selected: None,
             dirty,
             geometry_dirty: true,
@@ -348,6 +355,19 @@ impl Editor {
         stroke.changes.reverse();
         for change in &mut stroke.changes {
             match change {
+                Change::Routes(previous, selection) => {
+                    if let Content::Height {
+                        project: Some(p), ..
+                    } = &mut self.doc.content
+                    {
+                        let other = p
+                            .replace_lanes(std::mem::take(previous))
+                            .expect("validated history");
+                        *previous = other;
+                        std::mem::swap(selection, &mut self.route);
+                        self.geometry_dirty = true;
+                    }
+                }
                 Change::Move(i, pos) => {
                     if let Content::Scene { units, .. } = &mut self.doc.content {
                         std::mem::swap(&mut units[*i].position, pos);

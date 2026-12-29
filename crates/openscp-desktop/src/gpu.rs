@@ -302,6 +302,12 @@ impl Painter {
                 let markers;
                 let vertices: &[Vertex] = match &ed.doc.content {
                     Content::Mesh(v) => v,
+                    Content::Height {
+                        project: Some(_), ..
+                    } if ed.tool == crate::edit::Tool::Route => {
+                        markers = ed.route_vertices();
+                        &markers
+                    }
                     Content::Scene { units, .. } => {
                         markers = units
                             .iter()

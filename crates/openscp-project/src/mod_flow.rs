@@ -47,6 +47,8 @@ mod map_route_smoothing;
 #[path = "map_shore.rs"]
 mod map_shore;
 
+pub use map_editor::Route;
+
 /// Host-neutral map session. Retain the authored document and all input
 /// revisions separately from the editable GPU upload buffer.
 #[derive(Clone)]
@@ -136,6 +138,29 @@ impl MapProject {
             .routes
             .iter()
             .map(|r| (r.kind.as_str(), r.vertices.as_slice()))
+    }
+    pub fn lanes(&self) -> &[Route] {
+        &self.draft.routes
+    }
+    pub fn replace_lanes(&mut self, lanes: Vec<Route>) -> Result<Vec<Route>, String> {
+        let prev = std::mem::replace(&mut self.draft.routes, lanes);
+        if let Err(e) = map_editor::validate(&self.draft) {
+            self.draft.routes = prev;
+            return Err(e);
+        }
+        Ok(prev)
+    }
+    pub fn height_at(&self, heights: &[u16], x: f32, y: f32) -> Result<f32, String> {
+        if heights.len() != self.side() * self.side() || !x.is_finite() || !y.is_finite() {
+            return Err("map.terrain.invalidGrid".into());
+        }
+        Ok(map_ground_routes::sample_height(
+            &self.draft,
+            heights,
+            self.side(),
+            x,
+            y,
+        ))
     }
     fn unchanged(&self) -> Result<(), String> {
         let changed = "mapEditor.projectChanged";

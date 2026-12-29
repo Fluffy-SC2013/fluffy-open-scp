@@ -3,7 +3,7 @@
 mod atomic_fs;
 mod mod_flow;
 
-pub use mod_flow::MapProject;
+pub use mod_flow::{MapProject, Route};
 
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8], replace: bool) -> std::io::Result<()> {
     atomic_fs::write_atomic(path, bytes, replace)
