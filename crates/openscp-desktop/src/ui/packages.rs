@@ -13,6 +13,8 @@ mod deck;
 mod effect;
 #[path = "packages/font.rs"]
 mod font;
+#[path = "packages/asset_scene.rs"]
+mod asset_scene;
 #[path = "packages/model.rs"]
 mod model;
 #[path = "packages/properties.rs"]

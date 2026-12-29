@@ -267,6 +267,26 @@ fn lot_source_white(pt:vec2f,cell:vec2i)->vec3f{
     let bottom=mix(lot_flat_pixel(vec2i(a.x,b.y),cell),lot_flat_pixel(b,cell),t.x);
     return mix(top,bottom,t.y);
 }
+// Ground with geometry but without an editable four-channel weight map.
+// Three's albedo fallback is already row-flipped by package_service.
+fn lot_flat_source(uv:vec2f)->vec3f{
+    let p=clamp(uv*c.dims.xy-0.5,vec2f(0.),c.dims.xy-1.);
+    let lo=vec2i(p);
+    let hi=min(lo+1,vec2i(c.dims.xy)-1);
+    let t=fract(p);
+    let a=lot_linear(vec3f(sample_raw(lo).rgb)/255.);
+    let b=lot_linear(vec3f(sample_raw(vec2i(hi.x,lo.y)).rgb)/255.);
+    let d=lot_linear(vec3f(sample_raw(vec2i(lo.x,hi.y)).rgb)/255.);
+    let e=lot_linear(vec3f(sample_raw(hi).rgb)/255.);
+    return mix(mix(a,b,t.x),mix(d,e,t.x),t.y);
+}
+fn lot_package_fallback(v:Vary,dx:vec2f,dy:vec2f)->vec4f{
+    let pixel=max(sqrt(dx*dx+dy*dy),vec2f(1e-7));
+    let edge=min(v.uv,1.-v.uv)/pixel;
+    if min(edge.x,edge.y)<1. {return vec4f(lot_linear(vec3f(154.,164.,184.)/255.),1.);}
+    if c.lot[0].a==4. {return vec4f(lot_flat_source(v.uv),1.);}
+    return vec4f(lot_linear(vec3f(107.,118.,137.)/255.),0.08);
+}
 fn lot_scene(v:Vary,dx:vec2f,dy:vec2f)->vec3f{
     let pt=v.uv*c.dims.xy;
     let surface_size=vec2i(vec2f(c.lot_frame[0].w,c.lot_frame[1].w));
@@ -354,6 +374,7 @@ fn lot_scene(v:Vary,dx:vec2f,dy:vec2f)->vec3f{
     }else if c.settings.x==3. {
         color=lot_linear(lot_color(i));
     }else if c.settings.x==5. {
+        if c.lot[0].a>=3. {return lot_package_fallback(v,dx_uv,dy_uv);}
         color=lot_scene(v,dx_uv,dy_uv);
     }else if c.settings.x==1.{
         let rgba=vec4f(sample_raw(i))/255.;

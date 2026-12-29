@@ -21,10 +21,21 @@ pub struct Gpu {
 impl Gpu {
     /// The region preview shares the editor's sRGB mip generator.
     pub(crate) fn color_mips(&self, dims: (u32, u32), data: &[u8]) -> w::TextureView {
+        self.preview_mips(dims, data, w::TextureFormat::Rgba8UnormSrgb)
+    }
+    pub(crate) fn mask_mips(&self, dims: (u32, u32), data: &[u8]) -> w::TextureView {
+        self.preview_mips(dims, data, w::TextureFormat::Rgba8Unorm)
+    }
+    fn preview_mips(
+        &self,
+        dims: (u32, u32),
+        data: &[u8],
+        format: w::TextureFormat,
+    ) -> w::TextureView {
         // Map layers need a downsampler, but never the editor's brush or
         // viewport shaders. Do not compile them on first region open.
         let mut batch = mipmaps::Batch::region(self);
-        let view = batch.upload(dims, w::TextureFormat::Rgba8UnormSrgb, data);
+        let view = batch.upload(dims, format, data);
         batch.finish();
         view
     }
@@ -77,9 +88,17 @@ impl Gpu {
     /// initial uploads on the loader thread. The first frame reuses this exact
     /// painter; there is no second model or retained staging copy.
     pub fn prepare(&self, doc: &Document) -> Result<Painter> {
+        self.prepare_document(doc, false)
+    }
+    fn prepare_document(&self, doc: &Document, preview: bool) -> Result<Painter> {
         let mut painter = Painter::from_doc(self, w::TextureFormat::Bgra8UnormSrgb, doc)?;
         match &doc.content {
             Content::Mesh(model) => painter.set_geometry(self, doc, &model.vertices)?,
+            Content::Scene { .. } if preview => {
+                // The read-only overlays use a single set of instanced glyphs,
+                // not the editable scene's per-unit selection pyramids.
+                painter.upload(self, doc, Rect::full(doc.size));
+            }
             Content::Scene { units, .. } => {
                 let vertices = units
                     .iter()
@@ -92,6 +111,17 @@ impl Gpu {
         }
         // Flush the queue's pending texture writes without blocking for the GPU.
         self.queue.submit([]);
+        Ok(painter)
+    }
+    pub fn prepare_preview(&self, doc: &Document, bounds: Option<[Vec3; 2]>) -> Result<Painter> {
+        let mut painter = self.prepare_document(doc, true)?;
+        painter.preview = Some(preview::Layers::new(
+            self,
+            &painter.pipelines,
+            doc,
+            bounds,
+            &mut painter.uploaded,
+        )?);
         Ok(painter)
     }
     pub async fn new() -> Result<Self> {
@@ -151,9 +181,13 @@ mod materials;
 mod mipmaps;
 // The surface format determines pipeline compatibility. Documents keep their
 // own mutable bindings, but can share immutable pipelines on the same device.
+#[path = "preview_layers.rs"]
+mod preview;
 #[path = "refine.rs"]
 mod refine;
+pub(crate) use preview::preview_bounds;
 struct Pipelines {
+    overlays: OnceLock<preview::OverlayPipelines>,
     resolve: OnceLock<w::RenderPipeline>,
     shadow: OnceLock<w::RenderPipeline>,
     samples: u32,
@@ -287,7 +321,11 @@ impl Pipelines {
                     module: &shader,
                     entry_point: Some("shade"),
                     compilation_options: Default::default(),
-                    targets: &[Some(format.into())],
+                    targets: &[Some(w::ColorTargetState {
+                        format,
+                        blend: (name == "grid").then_some(w::BlendState::ALPHA_BLENDING),
+                        write_mask: w::ColorWrites::ALL,
+                    })],
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -324,6 +362,7 @@ impl Pipelines {
             shader,
             grid,
             mesh,
+            overlays: OnceLock::new(),
             resolve: OnceLock::new(),
             shadow: OnceLock::new(),
             diffuse: OnceLock::new(),
@@ -388,9 +427,12 @@ pub struct Painter {
     last_offset: [f32; 2],
     shadow: shadow::Shadow,
     scene: Option<SceneModels>,
+    preview: Option<preview::Layers>,
+    decals: Option<crate::asset_surface::gpu::Decals>,
     pipelines: Arc<Pipelines>,
     materials: Option<w::RenderBundle>,
     last_uniform: Option<[f32; FLOATS]>,
+    last_layers: u8,
     uniform: w::Buffer,
     input: w::Texture,
     bindings: w::BindGroup,
@@ -611,9 +653,23 @@ impl Painter {
             last_offset: [0.; 2],
             shadow,
             scene,
+            preview: None,
+            decals: match &doc.content {
+                Content::Scene { decals, .. } if !decals.is_empty() => {
+                    Some(crate::asset_surface::gpu::Decals::new(
+                        gpu,
+                        format,
+                        pipelines.samples,
+                        &pipelines.layout,
+                        decals,
+                    ))
+                }
+                _ => None,
+            },
             pipelines,
             materials: None,
             last_uniform: None,
+            last_layers: 0,
             uniform,
             input,
             bindings,
@@ -709,6 +765,9 @@ impl Painter {
             || ed.geometry_dirty
             || self.targets.as_ref().is_none_or(|a| a.size != size)
             || self.last_uniform != Some(uniform(ed, size))
+            || self.preview.is_some()
+                && (self.last_layers != preview::visibility(ed)
+                    || ed.neon_anim && ed.show_decals && !ed.white_model)
     }
     pub fn draw(
         &mut self,
@@ -793,6 +852,7 @@ impl Painter {
         }
         let attachments = self.targets.as_ref().unwrap();
         let msaa = attachments.multisampled.as_ref();
+        self.last_layers = preview::visibility(ed);
         let base = uniform(ed, size);
         let mut params = base;
         let cells = params[21] as u32;
@@ -837,11 +897,15 @@ impl Painter {
                     depth_slice: None,
                     resolve_target: msaa.map(|_| target),
                     ops: w::Operations {
-                        load: w::LoadOp::Clear(w::Color {
-                            r: 0.009,
-                            g: 0.014,
-                            b: 0.022,
-                            a: 1.,
+                        load: w::LoadOp::Clear(if ed.asset_preview {
+                            preview::BACKGROUND
+                        } else {
+                            w::Color {
+                                r: 0.009,
+                                g: 0.014,
+                                b: 0.022,
+                                a: 1.,
+                            }
                         }),
                         store: if msaa.is_some() {
                             w::StoreOp::Discard
@@ -861,7 +925,14 @@ impl Painter {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.bindings, &[]);
-            if !matches!(ed.doc.content, Content::Mesh(_)) {
+            if ed.asset_preview
+                && let Some(layers) = &self.preview
+            {
+                layers.grid(&mut pass);
+            }
+            if !matches!(ed.doc.content, Content::Mesh(_))
+                && (self.preview.is_none() || params[20] == 5.)
+            {
                 pass.set_pipeline(&self.pipelines.grid);
                 pass.draw(0..2 * (cells + 1), 0..cells);
             }
@@ -870,7 +941,7 @@ impl Painter {
                     let visible = if mesh.instances.start == 0 {
                         ed.show_building
                     } else {
-                        ed.show_props
+                        ed.show_props && !(self.preview.is_some() && ed.white_model)
                     };
                     if !visible {
                         continue;
@@ -888,7 +959,11 @@ impl Painter {
                 pass.set_bind_group(0, &self.bindings, &[]);
             }
             if let Some((v, n)) = &self.geometry
-                && (ed.show_units || !matches!(ed.doc.content, Content::Scene { .. }))
+                && match ed.doc.content {
+                    Content::Mesh(_) => ed.show_building,
+                    Content::Scene { .. } => ed.show_units && self.preview.is_none(),
+                    _ => true,
+                }
             {
                 if let Some(bundle) = self.materials.as_ref().filter(|_| !ed.white_model) {
                     pass.execute_bundles([bundle]);
@@ -912,6 +987,20 @@ impl Painter {
                         pass.draw(0..*n, 0..1);
                     }
                 }
+            }
+            // Executing a render bundle clears the pass bindings.
+            if ed.show_decals
+                && !ed.white_model
+                && let Some(decals) = &self.decals
+            {
+                pass.set_bind_group(0, &self.bindings, &[]);
+                decals.draw(&mut pass, ed.neon_anim);
+            }
+            if ed.show_units
+                && let Some(layers) = &self.preview
+            {
+                pass.set_bind_group(0, &self.bindings, &[]);
+                layers.draw(&mut pass, ed);
             }
         }
         gpu.queue.submit([encoder.finish()]);
@@ -973,6 +1062,8 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
         params[115] = u8::from(ed.show_props) as f32;
     }
     let detailed = matches!(ed.doc.content, Content::Mesh(_))
+        || (ed.show_decals
+            && matches!(&ed.doc.content, Content::Scene{decals,..} if !decals.is_empty()))
         || (ed.show_props && matches!(ed.doc.content, Content::Scene { props: Some(_), .. }))
         || (ed.show_building
             && matches!(

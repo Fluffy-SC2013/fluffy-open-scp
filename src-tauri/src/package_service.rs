@@ -2516,6 +2516,29 @@ pub async fn read_lot_editor_session(
     .await
 }
 
+/// The package viewer consumes declared audio bindings, but never the
+/// cross-package sound dependency report. Keep discovery on the full editor
+/// and export paths so opening a model need not rescan the audio catalog.
+#[cfg(not(tauri_host))]
+pub async fn read_asset_viewer_session(
+    state: State<'_, AppState>,
+    request: LotEditorSessionRequest,
+) -> Result<LotEditorSession, CommandError> {
+    let bundled_registry = bundled_registry_path(&state.app);
+    read_resource_with(
+        Arc::clone(&state.packages),
+        Arc::clone(&state.store),
+        request.package_id,
+        request.tgi.clone(),
+        move |data, package, manager, store| {
+            assemble_lot_editor_session(
+                data, package, manager, store, request, bundled_registry.as_deref(), false,
+            )
+        },
+    )
+    .await
+}
+
 fn build_lot_editor_session(
     data: &[u8],
     package: &Package,
@@ -2523,6 +2546,18 @@ fn build_lot_editor_session(
     store: &sc_store::Store,
     request: LotEditorSessionRequest,
     bundled_registry: Option<&Path>,
+) -> Result<LotEditorSession, PackageError> {
+    assemble_lot_editor_session(data, package, manager, store, request, bundled_registry, true)
+}
+
+fn assemble_lot_editor_session(
+    data: &[u8],
+    package: &Package,
+    manager: &PackageManager,
+    store: &sc_store::Store,
+    request: LotEditorSessionRequest,
+    bundled_registry: Option<&Path>,
+    discover_audio_sources: bool,
 ) -> Result<LotEditorSession, PackageError> {
     let backend_started = std::time::Instant::now();
     // decal 的 Lot Textures 查找只扫已打开包；先注册 EcoGame，否则第一次
@@ -2715,7 +2750,7 @@ fn build_lot_editor_session(
     let audio_bindings = sc_audio::references::bindings(&document.properties);
     let inspect_audio = !audio_bindings.is_empty()
         || matches!(tgi.group, 0x40E0C000 | 0x40E1C000 | 0x42E1C000 | 0x40E0C700 | 0x40E1C700 | 0x40E0C600 | 0x40E1C600);
-    let audio_sources = if !inspect_audio { None } else {
+    let audio_sources = if !discover_audio_sources || !inspect_audio { None } else {
         match crate::audio_native::discovery::for_source(manager, package, tgi.clone()) {
             Ok(report) => Some(report),
             Err(error) => {

@@ -1,4 +1,5 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+mod asset_surface;
 mod assets;
 mod document;
 mod edit;

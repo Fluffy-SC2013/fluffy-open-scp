@@ -42,6 +42,20 @@ impl Camera {
         camera.fit_radius(radius);
         camera
     }
+    // ThreeViewer.frameContent computes its sphere from the union of the
+    // building and Lot. Decorative objects must never change the framing.
+    pub(crate) fn frame_asset(&mut self, [min, max]: [Vec3; 2]) {
+        // ThreeViewer.resetView starts along (0.35, 0.4, 1) in Three's
+        // Y-up axes. This camera is Z-up and its yaw rotates the scene.
+        let eye = Vec3::new(0.35, -1., 0.4).normalize();
+        self.yaw = -eye.x.atan2(-eye.y);
+        self.pitch = eye.z.acos();
+        self.pivot = (max + min) * 0.5;
+        self.perspective = true;
+        self.orbit_distance = (1.5 * (max - min).length()).max(0.03);
+        self.pan = Vec2::ZERO;
+        self.zoom = BASE_ZOOM;
+    }
     fn fit_radius(&mut self, radius: f32) {
         // Tangent to the bounding sphere at every yaw, with 3% margin on
         // each side of the shorter dimension. Preserve the 45 degree lens.

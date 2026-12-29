@@ -92,7 +92,11 @@ fn tree(seed: u32, index: usize, n: usize) -> (usize, f32) {
     )
 }
 
-fn decode(candidate: &Candidate, budget: &mut usize) -> Option<(Model, f32)> {
+fn decode(
+    candidate: &Candidate,
+    budget: &mut usize,
+    state: Option<&openscp_app::activity::AppState>,
+) -> Option<(Model, f32)> {
     let package = &candidate.package;
     let entry = package.entry(candidate.id)?;
     if entry.decompressed_size > 32 * 1024 * 1024 {
@@ -105,7 +109,7 @@ fn decode(candidate: &Candidate, budget: &mut usize) -> Option<(Model, f32)> {
         candidate.id.to_string(),
         &bytes,
         Open::Auto,
-        Some((package, None)),
+        Some((package, state)),
         Some(1.),
     )
     .ok()?;
@@ -140,6 +144,30 @@ pub(super) fn load(json: &Value, units: &[Unit], root: &Path) -> Option<Box<Prop
         return None;
     }
     let catalog = Catalog::open(root)?;
+    assemble(json, units, catalog, None)
+}
+
+/// Consume the Explorer's handles, including any still-live cross-package
+/// textures. Missing models fall back to their original slot markers.
+pub(crate) fn from_package(
+    json: &Value,
+    units: &[Unit],
+    state: &openscp_app::activity::AppState,
+    package_id: u64,
+) -> Option<Box<Props>> {
+    if !units.iter().any(|u| u.family.starts_with("props:")) {
+        return None;
+    }
+    let catalog = Catalog::from_state(state, package_id)?;
+    assemble(json, units, catalog, Some(state))
+}
+
+fn assemble(
+    json: &Value,
+    units: &[Unit],
+    catalog: Catalog,
+    state: Option<&openscp_app::activity::AppState>,
+) -> Option<Box<Props>> {
     let mut resources = HashMap::new();
     let mut cache = HashMap::new();
     let mut groups = Vec::new();
@@ -193,7 +221,7 @@ pub(super) fn load(json: &Value, units: &[Unit], root: &Path) -> Option<Box<Prop
         }
         for c in candidates[start..].iter().chain(&candidates[..start]) {
             let Some(group) = *cache.entry(c.id).or_insert_with(|| {
-                let (model, extent) = decode(c, &mut budget)?;
+                let (model, extent) = decode(c, &mut budget, state)?;
                 groups.push((model, extent, Vec::new()));
                 Some(groups.len() - 1)
             }) else {

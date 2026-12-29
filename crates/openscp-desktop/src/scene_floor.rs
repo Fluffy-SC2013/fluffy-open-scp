@@ -53,7 +53,7 @@ fn dimensions(lot: &Value) -> Option<[f32; 2]> {
         .then_some(size)
 }
 
-fn placement(lot: &Value, fallback: Option<[f32; 2]>) -> Option<[[f32; 4]; 3]> {
+pub(crate) fn placement(lot: &Value, fallback: Option<[f32; 2]>) -> Option<[[f32; 4]; 3]> {
     let [w, h] = dimensions(lot)?;
     let (basis, offset) = if lot["placement"].is_null() {
         (Mat3::IDENTITY, Vec3::ZERO)
@@ -180,6 +180,33 @@ fn normal_edge(dims: [u32; 2], tiles: [f32; 2], cell: u32) -> f32 {
 }
 
 impl Floor {
+    /// Only the package viewer creates the two untextured/flat fallback
+    /// modes. Project masks retain their original 1 (authored) and 2 (source)
+    /// palette tags. Fallback planes retain the same authored placement.
+    pub(crate) fn package_fallback(
+        axes: [[f32; 4]; 3],
+        flat: Option<image::RgbaImage>,
+    ) -> (Self, [u32; 2]) {
+        let (mask, dims, tag) = if let Some(p) = flat {
+            let dims = [p.width(), p.height()];
+            (p.into_raw(), dims, 4.)
+        } else {
+            // A single texel satisfies the common grid binding. Its value is
+            // never sampled, including on white/refined switches.
+            (vec![0; 4], [1, 1], 3.)
+        };
+        let mut palette = [[0.; 4]; 4];
+        palette[0][3] = tag;
+        (
+            Self {
+                mask,
+                axes,
+                palette,
+                material: [0.; 36],
+            },
+            dims,
+        )
+    }
     pub(crate) fn configure(&mut self, meta: &Value, dims: [u32; 2], atlas: Option<&Atlas>) {
         // The xyz rows transform the plane. Their spare w components carry
         // the two independent sheet dimensions without a second binding.

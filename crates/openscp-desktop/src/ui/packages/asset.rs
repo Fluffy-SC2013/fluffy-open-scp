@@ -1,0 +1,1067 @@
+//! Read-only full-window Asset Viewer for packages. The editor retains its
+//! own camera, document and history. No second GPUI or platform window.
+use super::super::asset_scene;
+use super::*;
+use gpui_component::{Sizable, switch::Switch, tooltip::Tooltip};
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub(super) enum Layer {
+    Model,
+    Lot,
+    Dimensions,
+    Lights,
+    Props,
+    Decals,
+    Effects,
+    Spawners,
+    Paths,
+}
+pub(super) const LAYERS: [Layer; 9] = [
+    Layer::Model,
+    Layer::Lot,
+    Layer::Dimensions,
+    Layer::Lights,
+    Layer::Props,
+    Layer::Decals,
+    Layer::Effects,
+    Layer::Spawners,
+    Layer::Paths,
+];
+impl Layer {
+    pub(super) fn label(self, l: Locale) -> &'static str {
+        match self {
+            Self::Model => l.t("模型", "Model"),
+            Self::Lot => l.t("地面", "Lot"),
+            Self::Dimensions => l.t("尺度标注", "Dimensions"),
+            Self::Lights => l.t("灯光", "Lights"),
+            Self::Props => l.t("道具", "Props"),
+            Self::Decals => l.t("贴花", "Decals"),
+            Self::Effects => l.t("效果", "Effects"),
+            Self::Spawners => l.t("演出", "Performances"),
+            Self::Paths => l.t("路径", "Paths"),
+        }
+    }
+    fn family(name: &str) -> Option<Self> {
+        Some(match name.split(':').next()? {
+            "lights" => Self::Lights,
+            "props" => Self::Props,
+            "decals" => Self::Decals,
+            "effects" => Self::Effects,
+            "spawners" => Self::Spawners,
+            "paths" => Self::Paths,
+            _ => return None,
+        })
+    }
+}
+pub(super) struct Unit {
+    pub(super) index: usize,
+    pub(super) layer: Layer,
+    pub(super) location: Vec3,
+    pub(super) basis: [f32; 9],
+}
+pub(super) struct Inline {
+    visible: [bool; 9],
+    camera: Camera,
+    requested: Option<[u32; 2]>,
+    frame: Option<Arc<RenderImage>>,
+    white: bool,
+    night: bool,
+}
+#[derive(Default)]
+pub(super) struct Viewer {
+    pub(super) session: Option<Arc<package::LotEditorSession>>,
+    pub(super) lod: usize,
+    pub(super) model_id: Option<Tgi>,
+    inline: Option<Inline>,
+    direct: bool,
+    pub(super) original_lod: Option<Box<Panel>>,
+    pub(super) measurement: Option<(Point<Pixels>, [f32; 2])>,
+    pub(super) logical: Vec2,
+    pub(super) visible: [bool; 9],
+    pub(super) counts: [usize; 9],
+    pub(super) bounds: Option<[Vec3; 2]>,
+    pub(super) floor_axes: Option<[Vec3; 3]>,
+    pub(super) units: Vec<Unit>,
+    pub(super) extent: f32,
+    pub(super) meshes: usize,
+    pub(super) triangles: usize,
+    pub(super) mapped: usize,
+    pub(super) facades: usize,
+    pub(super) selected: Option<usize>,
+    pub(super) tab: usize,
+    pub(super) load_ms: f64,
+    pub(super) frames: u64,
+    pub(super) last_ms: f64,
+    pub(super) total_ms: f64,
+    pub(super) history: std::collections::VecDeque<f64>,
+    pub(super) powered: bool,
+    pub(super) relief: bool,
+    neon: bool,
+    can_animate: bool,
+    info: bool,
+    clock: bool,
+    hours: Option<f32>,
+}
+impl Viewer {
+    pub(super) fn from_document(doc: &document::Document) -> Self {
+        let mut v = Self {
+            visible: [true; 9],
+            extent: doc.extent,
+            logical: Vec2::ONE,
+            powered: true,
+            ..Default::default()
+        };
+        v.visible[Layer::Dimensions as usize] = false;
+        let building = match &doc.content {
+            Content::Mesh(model) => Some(model),
+            Content::Scene {
+                building,
+                floor,
+                units,
+                decals,
+                ..
+            } => {
+                v.counts[Layer::Lot as usize] = usize::from(floor.is_some());
+                v.floor_axes = floor
+                    .as_ref()
+                    .map(|f| f.axes.map(|axis| Vec3::from_slice(&axis)));
+                if v.floor_axes.is_some() {
+                    v.counts[Layer::Dimensions as usize] = 1
+                }
+                v.can_animate = decals.iter().any(|d| d.plane && d.material[4][1] != 0.);
+                for unit in units {
+                    if let Some(layer) = Layer::family(&unit.family) {
+                        v.counts[layer as usize] += 1;
+                        v.units.push(Unit {
+                            index: unit.index,
+                            location: unit.position,
+                            basis: unit.basis,
+                            layer,
+                        });
+                    }
+                }
+                // Projected and emissive passes can share one source Decal.
+                // Never count a second plane as an extra authored unit.
+                if v.counts[Layer::Decals as usize] == 0 && !decals.is_empty() {
+                    v.counts[Layer::Decals as usize] = decals
+                        .iter()
+                        .map(|d| (d.category, d.index))
+                        .collect::<std::collections::HashSet<_>>()
+                        .len();
+                }
+                building.as_deref()
+            }
+            _ => None,
+        };
+        if let Some(model) = building {
+            v.meshes = model.parts.len();
+            v.triangles = model.vertices.len() / 3;
+            v.mapped = model
+                .parts
+                .iter()
+                .filter(|m| m.texture.is_some() || m.facade.is_some())
+                .count();
+            v.facades = model.parts.iter().filter(|m| m.facade.is_some()).count();
+            let mut min = Vec3::splat(f32::INFINITY);
+            let mut max = -min;
+            for vert in &model.vertices {
+                let a = Vec3::from_array(vert.pos);
+                min = min.min(a);
+                max = max.max(a)
+            }
+            if min.is_finite() && max.is_finite() {
+                v.bounds = Some([min, max]);
+                v.counts[Layer::Model as usize] = 1;
+                v.counts[Layer::Dimensions as usize] = 1
+            }
+        }
+        v
+    }
+    pub(super) fn release(self, cx: &mut Context<Studio>) {
+        if let Some(previous) = self.original_lod {
+            previous.release(cx)
+        }
+        if let Some(frame) = self.inline.and_then(|i| i.frame) {
+            resource_preview::release_image(frame, cx)
+        }
+    }
+    pub(super) fn expanded(&self) -> bool {
+        self.inline.is_some()
+    }
+    pub(super) fn on(&self, layer: Layer) -> bool {
+        self.visible[layer as usize]
+    }
+    pub(super) fn animate(&self, white: bool) -> bool {
+        self.expanded() && !white && self.can_animate && self.neon && self.on(Layer::Decals)
+    }
+    pub(super) fn apply(&self, e: &mut Editor, night: bool) {
+        e.neon_anim = self.animate(e.white_model);
+        e.asset_preview = self.expanded();
+        e.time_of_day = self.hours.unwrap_or(if night { 0. } else { 12. });
+        e.powered = self.powered;
+        e.relief = self.relief;
+        e.show_building = self.on(Layer::Model);
+        e.show_ground = self.on(Layer::Lot);
+        e.show_props = self.on(Layer::Props);
+        e.show_paths = self.on(Layer::Paths);
+        e.show_lights = self.on(Layer::Lights);
+        e.show_effects = self.on(Layer::Effects);
+        e.show_decals = self.on(Layer::Decals);
+        e.show_spawners = self.on(Layer::Spawners);
+    }
+    pub(super) fn rendered(&mut self, time: Duration) {
+        self.frames += 1;
+        self.last_ms = time.as_secs_f64() * 1000.;
+        self.total_ms += self.last_ms;
+        if self.history.len() >= 12 {
+            self.history.pop_back();
+        }
+        self.history.push_front(self.last_ms);
+    }
+    pub(super) fn pick(&mut self, pos: Point<Pixels>, camera: Camera) {
+        let Some((origin, _)) = self.measurement else {
+            return;
+        };
+        let at = Vec2::new((pos.x - origin.x).into(), (pos.y - origin.y).into());
+        self.selected = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| self.on(u.layer))
+            .filter_map(|(i, u)| {
+                let xy = project(camera, self.logical, u.location / self.extent)?;
+                let d = (xy * self.logical - at).length_squared();
+                (d <= 16. * 16.).then_some((i, d))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i);
+    }
+}
+pub(super) fn project(camera: Camera, view: Vec2, point: Vec3) -> Option<Vec2> {
+    let ndc = camera.matrix(view).project_point3(point);
+    if !ndc.is_finite() || !(0.0..=1.0).contains(&ndc.z) {
+        return None;
+    }
+    Some(ndc.truncate() * Vec2::new(0.5, -0.5) + 0.5)
+}
+impl Panel {
+    fn expand(&mut self) {
+        if self.viewer.expanded() {
+            return;
+        }
+        let visible = self.viewer.visible;
+        // usePropertyEditorSession.ts:93-116. Only the initial white viewer
+        // hides decals; LOD, time and material changes preserve user choices.
+        if self.white {
+            self.viewer.visible[Layer::Decals as usize] = false;
+        }
+        self.viewer.visible[Layer::Dimensions as usize] = true;
+        self.viewer.inline = Some(Inline {
+            visible,
+            camera: self.camera,
+            requested: self.requested.take(),
+            frame: self.frame.take(),
+            white: self.white,
+            night: self.night,
+        });
+        self.viewer.measurement = None;
+        self.drag = None;
+        self.origin = None;
+    }
+    fn restore(&mut self, cx: &mut Context<Studio>) {
+        let Some(inline) = self.viewer.inline.take() else {
+            return;
+        };
+        if let Some(old) = self.frame.take() {
+            resource_preview::release_image(old, cx)
+        }
+        self.frame = inline.frame;
+        self.requested = inline.requested;
+        self.camera = inline.camera;
+        self.white = inline.white;
+        self.night = inline.night;
+        self.drag = None;
+        self.origin = None;
+        self.viewer.measurement = None;
+        self.viewer.visible = inline.visible;
+        self.viewer.selected = None;
+        self.viewer.hours = None;
+        self.viewer.relief = false;
+        self.viewer.neon = false;
+        self.viewer.powered = true;
+        self.viewer.info = false;
+        self.viewer.clock = false;
+    }
+}
+impl Studio {
+    pub(in crate::ui::shell) fn asset_viewer_open(&self) -> bool {
+        self.shell.page == Page::Packages
+            && self
+                .shell
+                .browser
+                .deck
+                .model
+                .as_ref()
+                .is_some_and(|v| v.viewer.expanded())
+    }
+    pub(super) fn expand_package_model(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(m) = self.shell.browser.deck.model.as_mut() {
+            m.expand();
+            self.focus.focus(w);
+            cx.notify()
+        }
+    }
+    pub(in crate::ui::shell) fn close_asset_viewer(&mut self, cx: &mut Context<Self>) {
+        let Some(mut m) = self.shell.browser.deck.model.take() else {
+            return;
+        };
+        if m.viewer.direct {
+            m.release(cx);
+        } else {
+            if let Some(original) = m.viewer.original_lod.take() {
+                m.release(cx);
+                m = *original;
+            }
+            m.restore(cx);
+            self.shell.browser.deck.model = Some(m);
+            self.render_package_camera(cx);
+        }
+        cx.notify();
+    }
+    pub(in crate::ui::shell::packages) fn show_package_scene(
+        &mut self,
+        session: Arc<package::LotEditorSession>,
+        lod: usize,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_package_scene(session, lod, name, true, cx);
+    }
+    pub(in crate::ui::shell::packages) fn embed_package_scene(
+        &mut self,
+        session: Arc<package::LotEditorSession>,
+        lod: usize,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_package_scene(session, lod, name, false, cx);
+    }
+    fn request_package_scene(
+        &mut self,
+        session: Arc<package::LotEditorSession>,
+        lod: usize,
+        name: String,
+        expand: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((package_id, _)) = self.shell.browser.selected() else {
+            return;
+        };
+        let gpu = self.gpu.clone();
+        let token = self.shell.browser.deck.generation;
+        let changing = self.asset_viewer_open();
+        let source = session.clone();
+        let start = Instant::now();
+        self.service(
+            cx,
+            move |a| {
+                let doc =
+                    asset_scene::load(a, package_id, &source, lod).map_err(support::invalid)?;
+                Panel::from_doc(gpu, doc, name).map_err(support::invalid)
+            },
+            move |s, mut panel, cx| {
+                if token != s.shell.browser.deck.generation
+                    || s.shell.page != Page::Packages
+                    || changing && !s.asset_viewer_open()
+                {
+                    return;
+                }
+                if s.gpu.is_none() {
+                    s.gpu = panel.engine.as_ref().map(|e| e.gpu.clone())
+                }
+                panel.viewer.model_id = session
+                    .model_lods
+                    .get(lod)
+                    .and_then(|v| v.as_ref())
+                    .map(|m| m.tgi.clone());
+                panel.viewer.lod = lod;
+                panel.viewer.session = Some(session);
+                panel.viewer.load_ms = start.elapsed().as_secs_f64() * 1000.;
+                // The PropertyEditor viewer starts in default (white) mode;
+                // the existing inline LOD button opens the detailed view.
+                panel.white = expand;
+                panel.viewer.direct = expand;
+                if expand {
+                    panel.expand()
+                }
+                if let Some(mut old) = s.shell.browser.deck.model.take() {
+                    if changing {
+                        panel.viewer.visible = old.viewer.visible;
+                        panel.viewer.powered = old.viewer.powered;
+                        panel.viewer.relief = old.viewer.relief;
+                        panel.viewer.neon = old.viewer.neon;
+                        panel.viewer.hours = old.viewer.hours;
+                        panel.viewer.tab = old.viewer.tab;
+                        panel.camera = old.camera;
+                        panel.white = old.white;
+                        panel.night = old.night;
+                        panel.viewer.direct = old.viewer.direct;
+                        // Keep the original embedded renderer and pose when
+                        // switching LOD in the full-window preview.
+                        if !old.viewer.direct {
+                            if let Some(cached) = old.viewer.original_lod.take() {
+                                panel.viewer.original_lod = Some(cached);
+                                old.release(cx);
+                            } else {
+                                panel.viewer.original_lod = Some(Box::new(old));
+                            }
+                        } else {
+                            old.release(cx)
+                        }
+                    } else {
+                        old.release(cx)
+                    }
+                }
+                s.shell.browser.deck.model = Some(panel);
+            },
+        )
+    }
+    fn save_asset_image(&mut self, cx: &mut Context<Self>) {
+        let Some(model) = self.shell.browser.deck.model.as_ref() else {
+            return;
+        };
+        let Some(frame) = model.frame.clone() else {
+            return;
+        };
+        let dims = frame.size(0);
+        let size = Vec2::new(u32::from(dims.width) as f32, u32::from(dims.height) as f32);
+        let labels = measures::projected(model, size);
+        let name = self
+            .shell
+            .browser
+            .selected()
+            .map_or("asset".to_owned(), |(_, v)| format!("0x{:08X}", v.instance));
+        let prompt = cx.prompt_for_new_path(
+            &std::env::current_dir().unwrap_or_default(),
+            Some(&format!("{name}-render.png")),
+        );
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = prompt.await else {
+                return;
+            };
+            let _ = this.update(cx, |s, cx| {
+                s.service(
+                    cx,
+                    move |_| {
+                        let data = png(&frame, &labels).map_err(support::invalid)?;
+                        sections::save_new(&path, &data).map_err(support::invalid)
+                    },
+                    |s, _, _| s.saved = true,
+                )
+            });
+        })
+        .detach()
+    }
+}
+fn png(frame: &RenderImage, labels: &[measures::Measure]) -> anyhow::Result<Vec<u8>> {
+    let dims = frame.size(0);
+    let mut data = frame.as_bytes(0).context("image.frame")?.to_vec();
+    for pixel in data.chunks_exact_mut(4) {
+        pixel.swap(0, 2)
+    }
+    let mut image = image::RgbaImage::from_raw(dims.width.into(), dims.height.into(), data)
+        .context("image.size")?;
+    measures::paint(&mut image, labels);
+    let mut out = std::io::Cursor::new(vec![]);
+    image.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+fn icon(
+    id: &'static str,
+    name: &'static str,
+    tip: &'static str,
+    active: bool,
+    p: Palette,
+    cx: &Context<Studio>,
+    action: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+) -> Stateful<Div> {
+    row()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .justify_center()
+        .size(px(30.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .text_color(rgb(if active { p.brand } else { p.ink }))
+        .when(active, |d| d.bg(rgb(p.active)))
+        .hover(move |d| d.bg(rgb(p.hover)))
+        .child(
+            Icon::default()
+                .path(format!("lucide/{name}.svg"))
+                .size(px(16.)),
+        )
+        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+        .on_click(cx.listener(move |s, _, w, cx| action(s, w, cx)))
+}
+fn layer_panel(model: &Panel, p: Palette, cx: &Context<Studio>) -> Stateful<Div> {
+    let v = &model.viewer;
+    let l = p.language;
+    let mut layers = stack()
+        .id("asset-layers")
+        .overflow_y_scroll()
+        .debug_selector(|| "asset-layer-panel".into())
+        .h(px(
+            10. + 30. * v.counts.iter().filter(|&&n| n > 0).count() as f32
+        ))
+        .absolute()
+        .top(px(12.))
+        .left(px(12.))
+        .max_h(relative(0.86))
+        .w(px(if l.0 { 173. } else { 145. }))
+        .bg(rgb(p.surface))
+        .border_1()
+        .border_color(rgb(p.line))
+        .rounded(px(6.))
+        .p_1()
+        .gap_0();
+    for layer in LAYERS {
+        let count = v.counts[layer as usize];
+        if count == 0 {
+            continue;
+        }
+        let on = v.on(layer);
+        layers = layers.child(
+            row()
+                .flex_none()
+                .px_2()
+                .h(px(30.))
+                .gap_2()
+                .child(
+                    Switch::new(("asset-layer", layer as usize))
+                        .small()
+                        .checked(on)
+                        .on_click(cx.listener(move |s, value: &bool, _, cx| {
+                            s.package_camera(
+                                |m| {
+                                    m.viewer.visible[layer as usize] = *value;
+                                    if !value
+                                        && m.viewer
+                                            .selected
+                                            .is_some_and(|i| m.viewer.units[i].layer == layer)
+                                    {
+                                        m.viewer.selected = None
+                                    }
+                                },
+                                cx,
+                            )
+                        })),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .flex_1()
+                        .text_color(rgb(if on { p.ink } else { p.muted }))
+                        .child(layer.label(l)),
+                )
+                .when(count > 1, |d| d.child(muted(p, count.to_string()))),
+        );
+    }
+    layers
+}
+pub(super) fn screen(
+    s: &Studio,
+    model: &Panel,
+    p: Palette,
+    cx: &Context<Studio>,
+    stage: Stateful<Div>,
+) -> Div {
+    let l = p.language;
+    let b = &s.shell.browser;
+    let v = &model.viewer;
+    let id = v
+        .session
+        .as_ref()
+        .map(|d| &d.tgi)
+        .or(v.model_id.as_ref())
+        .or(b.selected.as_ref());
+    let mut top = row()
+        .flex_none()
+        .bg(rgb(p.surface))
+        .border_b_1()
+        .border_color(rgb(p.line))
+        .px_3()
+        .py_2()
+        .gap_2()
+        .flex_wrap()
+        .child(heading(l.t("资产预览器", "Asset Viewer")))
+        .child(muted(p, model.name.clone()).max_w(px(230.)).truncate())
+        .when_some(id, |d, t| {
+            d.child(muted(p, format!("0x{:08X}", t.instance)).font_family("Consolas"))
+        })
+        .child(div().flex_1());
+    if v.meshes > 0 || v.counts[Layer::Props as usize] > 0 {
+        top = top
+            .child(ctl(
+                "asset-default",
+                l.t("默认", "Default"),
+                model.white,
+                cx,
+                |s, _, cx| s.package_camera(|m| m.white = true, cx),
+            ))
+            .child(ctl(
+                "asset-refined",
+                l.t("精细", "Refined"),
+                !model.white,
+                cx,
+                |s, _, cx| s.package_camera(|m| m.white = false, cx),
+            ));
+    }
+    if !model.white && v.facades > 0 {
+        for (id, label, on) in [
+            ("asset-relief", l.t("浮雕", "Relief"), v.relief),
+            ("asset-power", l.t("供电", "Power"), v.powered),
+        ] {
+            top = top.child(
+                row()
+                    .gap_1()
+                    .child(Switch::new(id).small().checked(on).on_click(cx.listener(
+                        move |s, value: &bool, _, cx| {
+                            s.package_camera(
+                                |m| {
+                                    if id == "asset-power" {
+                                        m.viewer.powered = *value
+                                    } else {
+                                        m.viewer.relief = *value
+                                    }
+                                },
+                                cx,
+                            )
+                        },
+                    )))
+                    .child(div().text_size(px(12.)).child(label)),
+            );
+        }
+    }
+    if !model.white && v.can_animate && v.on(Layer::Decals) {
+        top = top.child(
+            row()
+                .gap_1()
+                .child(Switch::new("asset-neon").small().checked(v.neon).on_click(
+                    cx.listener(|s, on: &bool, _, cx| {
+                        s.package_camera(|m| m.viewer.neon = *on, cx)
+                    }),
+                ))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .child(l.t("动态招牌", "Animated signs")),
+                ),
+        );
+    }
+    if !s.shell.working && model.frame.is_some() {
+        top = top.child(icon(
+            "asset-save",
+            "Image",
+            l.t("导出渲染图", "Export render"),
+            false,
+            p,
+            cx,
+            |s, _, cx| s.save_asset_image(cx),
+        ));
+    }
+    if !s.shell.working && b.deck.prop.slots.is_some() && v.session.is_some() {
+        top = top.child(icon(
+            "asset-blend",
+            "Package",
+            l.t("导出 Blend 文件", "Export Blend file"),
+            false,
+            p,
+            cx,
+            |s, _, cx| s.export_materials(true, cx),
+        ));
+    }
+    top = top.child(icon(
+        "asset-close",
+        "X",
+        l.t("关闭 (Esc)", "Close (Esc)"),
+        false,
+        p,
+        cx,
+        |s, _, cx| s.close_asset_viewer(cx),
+    ));
+    let mut tools = row()
+        .absolute()
+        .top(px(12.))
+        .right(px(12.))
+        .gap_1()
+        .bg(rgb(p.surface))
+        .border_1()
+        .border_color(rgb(p.line))
+        .rounded(px(6.))
+        .p_1();
+    if let Some(session) = &v.session
+        && session.model_lods.iter().flatten().count() > 1
+        && !s.shell.working
+    {
+        let list = session
+            .model_lods
+            .iter()
+            .enumerate()
+            .filter_map(|(i, view)| {
+                view.as_ref()?;
+                let session = session.clone();
+                let name = model.name.clone();
+                Some(ctl(
+                    ("asset-lod", i),
+                    format!("LOD{}", i + 1),
+                    i == v.lod,
+                    cx,
+                    move |s, _, cx| {
+                        if s.shell
+                            .browser
+                            .deck
+                            .model
+                            .as_ref()
+                            .is_some_and(|m| m.viewer.lod != i)
+                        {
+                            s.show_package_scene(session.clone(), i, name.clone(), cx)
+                        }
+                    },
+                ))
+            });
+        tools = tools.children(list)
+    }
+    if !model.white {
+        tools = tools.child(icon(
+            "asset-time",
+            "Clock",
+            l.t("日夜时段", "Time of day"),
+            v.clock,
+            p,
+            cx,
+            |s, _, cx| {
+                if let Some(m) = &mut s.shell.browser.deck.model {
+                    m.viewer.clock = !m.viewer.clock;
+                    m.viewer.info = false;
+                    cx.notify()
+                }
+            },
+        ));
+    }
+    tools = tools
+        .child(icon(
+            "asset-info",
+            "Info",
+            l.t("模型信息", "Model info"),
+            v.info,
+            p,
+            cx,
+            |s, _, cx| {
+                if let Some(m) = &mut s.shell.browser.deck.model {
+                    m.viewer.info = !m.viewer.info;
+                    m.viewer.clock = false;
+                    cx.notify()
+                }
+            },
+        ))
+        .child(icon(
+            "asset-reset",
+            "RotateCcw",
+            l.t("复位视角", "Reset view"),
+            false,
+            p,
+            cx,
+            |s, _, cx| s.package_camera(|m| m.camera = m.home, cx),
+        ));
+    let mut viewport = stack()
+        .relative()
+        .flex_1()
+        .h_full()
+        .overflow_hidden()
+        .child(stage);
+    viewport = inspector::overlay(viewport, model, p);
+    viewport = viewport.child(layer_panel(model, p, cx)).child(tools);
+    if v.info {
+        viewport = viewport.child(
+            inspector::summary(model, p)
+                .absolute()
+                .right(px(12.))
+                .top(px(60.))
+                .w(px(262.))
+                .p_3()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.surface)),
+        );
+    } else if v.clock && !model.white {
+        let time = v.hours.unwrap_or(if model.night { 0. } else { 12. });
+        let mut clock = stack()
+            .absolute()
+            .right(px(12.))
+            .top(px(60.))
+            .p_2()
+            .gap_2()
+            .w(px(222.))
+            .bg(rgb(p.surface))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(rgb(p.line));
+        clock = clock.child(
+            row()
+                .justify_between()
+                .child(muted(p, l.t("预览时间", "Time of day")))
+                .child(ctl(
+                    "asset-clock-minus",
+                    "−",
+                    false,
+                    cx,
+                    move |s, _, cx| {
+                        s.package_camera(|m| m.viewer.hours = Some((time + 23.5) % 24.), cx)
+                    },
+                ))
+                .child(format!(
+                    "{:02}:{:02}",
+                    time as i32,
+                    (time.fract() * 60.) as i32
+                ))
+                .child(ctl("asset-clock-plus", "+", false, cx, move |s, _, cx| {
+                    s.package_camera(|m| m.viewer.hours = Some((time + 0.5) % 24.), cx)
+                })),
+        );
+        clock = clock.child(
+            row().gap_1().flex_wrap().children(
+                [
+                    (6., l.t("清晨", "Dawn")),
+                    (12., l.t("正午", "Noon")),
+                    (19., l.t("黄昏", "Dusk")),
+                    (22., l.t("夜间", "Night")),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (hour, name))| {
+                    ctl(
+                        ("asset-time-preset", i),
+                        name,
+                        time == hour,
+                        cx,
+                        move |s, _, cx| s.package_camera(|m| m.viewer.hours = Some(hour), cx),
+                    )
+                }),
+            ),
+        );
+        viewport = viewport.child(clock)
+    }
+    let mut footer = row()
+        .min_h(px(28.))
+        .flex_none()
+        .gap_3()
+        .px_3()
+        .flex_wrap()
+        .bg(rgb(p.surface))
+        .border_t_1()
+        .border_color(rgb(p.line))
+        .child(muted(p, l.t("只读", "Read only")))
+        .child(muted(
+            p,
+            l.t(
+                "左键旋转 · 右键平移 · 滚轮缩放",
+                "Drag to orbit · Right drag to pan · Scroll to zoom",
+            ),
+        ))
+        .child(div().flex_1());
+    if let Some(e) = &s.failed {
+        footer = footer.child(muted(p, e.clone()).text_color(rgb(p.danger)))
+    } else if s.shell.working || model.frame.is_none() {
+        footer = footer.child(muted(p, l.t("正在处理…", "Working…")))
+    } else if s.saved {
+        footer = footer.child(muted(p, l.t("已保存", "Saved")))
+    }
+    if let Some([w, h]) = model.requested {
+        footer = footer
+            .child(muted(p, format!("{w} × {h}    {:.1} ms", v.last_ms)).font_family("Consolas"));
+    }
+    stack()
+        .size_full()
+        .child(top)
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(viewport)
+                .child(inspector::panel(model, p, cx)),
+        )
+        .child(footer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, Camera, Layer, RenderImage, Unit, Vec2, Vec3, Viewer, png, point, px};
+    #[test]
+    fn package_viewer_layer_identity_and_hidden_hit_testing() {
+        let mut v = Viewer::default();
+        v.measurement = Some((point(px(50.), px(36.)), [640., 400.]));
+        v.logical = Vec2::new(640., 400.);
+        v.extent = 42.;
+        for (i, name) in [
+            "props:6", "paths", "decals", "effects", "lights", "spawners",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let layer = Layer::family(name).unwrap();
+            v.units.push(Unit {
+                index: i,
+                layer,
+                location: Vec3::ZERO,
+                basis: [0.; 9],
+            });
+            v.visible[layer as usize] = true;
+        }
+        for i in 0..=6 {
+            v.pick(point(px(370.), px(236.)), Camera::default());
+            assert_eq!(v.selected, (i < 6).then_some(i));
+            if i < 6 {
+                v.visible[v.units[i].layer as usize] = false
+            }
+        }
+        assert!(Layer::family("unrecognized").is_none());
+    }
+    #[test]
+    fn package_viewer_capture_preserves_format_and_non_square_size() {
+        let bgra =
+            image::RgbaImage::from_raw(2, 1, vec![255, 38, 0, 185, 0, 41, 255, 255]).unwrap();
+        let frame = Arc::new(RenderImage::new(vec![image::Frame::new(bgra)]));
+        let bytes = png(&frame, &[]).unwrap();
+        let pixels = image::load_from_memory(&bytes).unwrap().into_rgba8();
+        assert_eq!(pixels.dimensions(), (2, 1));
+        assert_eq!(pixels.as_raw(), &[0, 38, 255, 185, 255, 41, 0, 255]);
+    }
+}
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+mod headless {
+    use super::{
+        Camera, Layer, Locale, Page, Palette, Panel, Studio, Unit, Vec3, Viewer, apply_controls,
+    };
+    use gpui::{AppContext, TestAppContext, px, size};
+    fn test_panel() -> Panel {
+        let mut camera = Camera::default();
+        camera.pitch = 0.86;
+        camera.zoom = 1.12;
+        let mut viewer = Viewer {
+            extent: 52.,
+            visible: [true; 9],
+            counts: [1; 9],
+            meshes: 2,
+            triangles: 100,
+            bounds: Some([Vec3::splat(-0.25), Vec3::splat(0.25)]),
+            ..Viewer::default()
+        };
+        viewer.units.push(Unit {
+            index: 0,
+            layer: Layer::Props,
+            location: Vec3::ZERO,
+            basis: [0.; 9],
+        });
+        let mut m = Panel {
+            camera,
+            home: Camera::default(),
+            origin: None,
+            serial: std::sync::Arc::new(()),
+            engine: None,
+            frame: None,
+            requested: Some([347, 419]),
+            white: true,
+            night: false,
+            drag: None,
+            pending: false,
+            name: "Test · 资源".into(),
+            viewer,
+        };
+        m.expand();
+        m
+    }
+    #[test]
+    fn package_asset_viewer_esc_close_and_reset_restore_inline_pose() {
+        for english in [false, true] {
+            let mut app = TestAppContext::single();
+            app.update(|cx| {
+                gpui_component::init(cx);
+                apply_controls(Palette::new(Locale(english), true), cx)
+            });
+            let mut handle = None;
+            let (_, cx) = app.add_window_view(|w, cx| {
+                let view = cx.new(|cx| {
+                    let mut s = Studio::new(w, cx);
+                    s.smoke = true;
+                    s.shell.page = Page::Packages;
+                    s.shell.browser.deck.model = Some(test_panel());
+                    s
+                });
+                handle = Some(view.clone());
+                gpui_component::Root::new(view, w, cx)
+            });
+            let view = handle.unwrap();
+            cx.simulate_resize(size(px(1270.), px(795.)));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("asset-save").is_none());
+            assert!(cx.debug_bounds("asset-blend").is_none());
+            let layers = cx.debug_bounds("asset-layer-panel").unwrap();
+            assert!(layers.size.height >= px(270.), "{layers:?}");
+            let reset = cx.debug_bounds("asset-reset").unwrap();
+            cx.simulate_click(reset.center(), Default::default());
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let s = view.read(cx);
+                assert!(s.asset_viewer_open());
+                let m = s.shell.browser.deck.model.as_ref().unwrap();
+                assert_eq!(m.camera.zoom, Camera::default().zoom);
+                assert!(!m.viewer.on(Layer::Decals));
+                assert_ne!(m.requested, Some([347, 419]));
+            });
+            if english {
+                let close = cx.debug_bounds("asset-close").unwrap();
+                cx.simulate_click(close.center(), Default::default());
+            } else {
+                cx.simulate_keystrokes("escape")
+            }
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let s = view.read(cx);
+                assert!(!s.asset_viewer_open());
+                let m = s.shell.browser.deck.model.as_ref().unwrap();
+                assert_eq!(m.camera.zoom, 1.12);
+                assert!(m.viewer.on(Layer::Decals));
+                assert_eq!(m.camera.pitch, 0.86);
+                assert_eq!(m.requested, Some([347, 419]));
+                assert_eq!(s.shell.page, Page::Packages);
+            });
+            cx.update(|_, cx| {
+                view.update(cx, |s, cx| {
+                    let mut from_card = test_panel();
+                    from_card.viewer.direct = true;
+                    s.shell.browser.deck.model = Some(from_card);
+                    s.close_asset_viewer(cx);
+                    assert!(s.shell.browser.deck.model.is_none());
+                    let mut switched = test_panel();
+                    switched.viewer.lod = 2;
+                    switched.viewer.original_lod = Some(Box::new(test_panel()));
+                    s.shell.browser.deck.model = Some(switched);
+                    s.close_asset_viewer(cx);
+                    let original = s.shell.browser.deck.model.as_ref().unwrap();
+                    assert_eq!(original.viewer.lod, 0);
+                    assert_eq!(original.requested, Some([347, 419]));
+                })
+            });
+        }
+    }
+}

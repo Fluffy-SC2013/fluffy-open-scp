@@ -775,6 +775,17 @@ impl Render for Studio {
                     s.command_key(&e.keystroke.key, w, cx);
                     return;
                 }
+                if s.asset_viewer_open() {
+                    let command = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
+                    if e.keystroke.key == "escape" || (command && e.keystroke.key == "w") {
+                        s.close_asset_viewer(cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    if e.keystroke.key != "f11" {
+                        return;
+                    }
+                }
                 if e.keystroke.key == "escape" && s.close_map_fullscreen(cx) {
                     cx.stop_propagation();
                     w.prevent_default();
@@ -809,7 +820,12 @@ impl Render for Studio {
                     s.graph_key(e, cx)
                 }
             }));
-        let frame = if self.map_fullscreen() {
+        let frame = if self.asset_viewer_open() {
+            if !self.focus.is_focused(w) {
+                self.focus.focus(w)
+            }
+            frame.child(self.package_model(p, cx))
+        } else if self.map_fullscreen() {
             frame.child(self.map_source(p, cx))
         } else {
             frame.child(self.title_bar(p, w, cx)).child(

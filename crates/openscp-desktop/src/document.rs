@@ -70,6 +70,9 @@ pub enum Content {
         building: Option<Box<Model>>,
         props: Option<Box<scene_props::Props>>,
         floor: Option<Box<crate::scene_floor::Floor>>,
+        /// Endpoint pairs index the filtered unit list, not the raw property rows.
+        paths: Vec<[usize; 2]>,
+        decals: Vec<crate::asset_surface::Decal>,
         json: Value,
         units: Vec<Unit>,
     },
@@ -258,7 +261,7 @@ impl Document {
     pub fn decode(name: String, bytes: &[u8], mode: Open) -> Result<Self> {
         Self::decode_resource(name, bytes, mode, None, None)
     }
-    fn decode_resource(
+    pub(crate) fn decode_resource(
         name: String,
         bytes: &[u8],
         mode: Open,
@@ -588,6 +591,8 @@ impl Document {
                 building: None,
                 props: None,
                 floor: None,
+                paths: Vec::new(),
+                decals: Vec::new(),
                 json,
                 units,
             },

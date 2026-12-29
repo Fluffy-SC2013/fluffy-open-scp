@@ -13,6 +13,25 @@ pub struct Candidate {
 }
 
 impl Catalog {
+    /// Explorer sessions already own their source and its editor dependencies.
+    /// Keep the selected package first and exclude parallel game installations.
+    pub fn from_state(state: &crate::activity::AppState, source_id: u64) -> Option<Self> {
+        let current = state.packages.get(source_id).ok()?;
+        let directory = current.path().parent()?;
+        let scripts = ecogame_dirs(&[(source_id, current.clone())])
+            .iter()
+            .flat_map(|dir| ecogame_packages(dir))
+            .filter_map(|path| path.canonicalize().ok())
+            .collect::<std::collections::HashSet<_>>();
+        let mut packages = state.packages.all_packages_with_ids().ok()?;
+        packages.retain(|(_, pkg)| {
+            pkg.path().parent() == Some(directory) || scripts.contains(pkg.path())
+        });
+        packages.sort_by_key(|(id, pkg)| (*id != source_id, pkg.path().to_owned(), *id));
+        packages.dedup_by(|a, b| a.1.path() == b.1.path());
+        Some(Self { packages })
+    }
+
     pub fn open(root: &Path) -> Option<Self> {
         let root = crate::game_paths::simcity_data(root)
             .ok()?

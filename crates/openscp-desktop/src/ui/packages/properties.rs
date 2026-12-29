@@ -16,6 +16,8 @@ pub(super) struct State {
     pub(super) specialized: bool,
     pub(super) models: Vec<(String, package::LodModelRef)>,
     probe: bool,
+    pending_viewer: bool,
+    scene: Option<asset_scene::Prepared>,
     pub(super) slots: Option<package::LodModelRef>,
     tools: bool,
     atlas: Option<Gallery>,
@@ -218,19 +220,69 @@ fn icon_ref(v: &Props) -> Option<Tgi> {
         _ => None,
     }
 }
+fn has_viewer(semantic: &str) -> bool {
+    matches!(semantic, "unit" | "agent" | "agent-vehicle-model")
+}
+
 impl Studio {
+    fn property_viewer(&mut self, requested: Option<usize>, cx: &mut Context<Self>) {
+        let b = &mut self.shell.browser;
+        let state = &mut b.deck.prop;
+        if let Some(scene) = &state.scene {
+            let session = scene.session.clone();
+            let lod = requested.unwrap_or_else(|| asset_scene::first_lod(&session));
+            let name = session
+                .asset_name
+                .clone()
+                .unwrap_or_else(|| format!("{:08X}", session.tgi.instance));
+            if requested.is_some() {
+                self.embed_package_scene(session, lod, name, cx);
+            } else {
+                self.show_package_scene(session, lod, name, cx);
+            }
+        } else if state.probe {
+            // A click while the session is loading belongs only to this generation.
+            state.pending_viewer = true;
+            cx.notify();
+        } else if let Some(v) = b.props.take() {
+            state.note = None;
+            state.pending_viewer = true;
+            self.present_property(v, cx);
+        }
+    }
+    fn probe_export_slots(&self, model: package::LodModelRef, token: u64, cx: &mut Context<Self>) {
+        let Some(app) = self.shell.services.clone() else {
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { slots::probe(&app, &model).then_some(model) });
+        cx.spawn(async move |this, cx| {
+            let slots = task.await;
+            let _ = this.update(cx, |s, cx| {
+                let deck = &mut s.shell.browser.deck;
+                if deck.generation == token {
+                    deck.prop.slots = slots;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
     pub(super) fn present_property(&mut self, v: Props, cx: &mut Context<Self>) {
         let b = &mut self.shell.browser;
         let Some((id, t)) = b.selected() else { return };
         let token = b.deck.generation;
         let unit = v.semantic.as_ref().is_some_and(|tag| tag.id == "unit");
+        let viewer = v.semantic.as_ref().is_some_and(|tag| has_viewer(&tag.id));
         b.workspace.unit = unit;
         b.deck.prop.specialized = special(t.group, v.card.is_some());
         b.deck.prop.models = linked_models(&v, id);
-        b.deck.prop.probe = unit;
+        let linked = b.deck.prop.models.clone();
+        b.deck.prop.probe = viewer;
         let icon = icon_ref(&v);
         b.props = Some(v);
-        if !unit && !decal(t.group) && icon.is_none() {
+        if !viewer && !decal(t.group) && icon.is_none() {
             return;
         }
         let Some(app) = self.shell.services.clone() else {
@@ -252,33 +304,11 @@ impl Studio {
                 };
                 Some(image)
             });
-            let mut lods = vec![];
-            let mut slots = None;
-            if unit
-                && let Ok(session) = app.block_on(package::read_lot_editor_session(
-                    &app.state,
-                    package::LotEditorSessionRequest {
-                        package_id: id,
-                        tgi: t,
-                    },
-                ))
-            {
-                lods = session
-                    .model_lods
-                    .into_iter()
-                    .enumerate()
-                    .filter_map(|(i, m)| m.map(|m| (format!("LOD{}", i + 1), m)))
-                    .collect::<Vec<_>>();
-                if let Some((_, model)) = lods.first()
-                    && slots::probe(&app, model)
-                {
-                    slots = Some(model.clone())
-                }
-            }
-            (atlas, icon, lods, slots)
+            let scene = viewer.then(|| asset_scene::read(app, id, t, &linked));
+            (atlas, icon, scene)
         });
         cx.spawn(async move |this, cx| {
-            let (gallery, icon, lods, slots) = task.await;
+            let (gallery, icon, scene) = task.await;
             let _ = this.update(cx, |s, cx| {
                 let d = &mut s.shell.browser.deck;
                 if token != d.generation {
@@ -286,9 +316,26 @@ impl Studio {
                 }
                 let state = &mut d.prop;
                 state.probe = false;
-                state.slots = slots;
-                if !lods.is_empty() {
-                    state.models = lods
+                let mut probe = None;
+                match scene {
+                    Some(Ok(prepared)) => {
+                        let lods = prepared
+                            .session
+                            .model_lods
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, m)| m.clone().map(|m| (format!("LOD{}", i + 1), m)))
+                            .collect::<Vec<_>>();
+                        if unit {
+                            probe = lods.first().map(|(_, m)| m.clone());
+                        }
+                        if !lods.is_empty() {
+                            state.models = lods;
+                        }
+                        state.scene = Some(prepared);
+                    }
+                    Some(Err(error)) => state.note = Some(error_text(error)),
+                    None => {}
                 }
                 state.icon = icon;
                 match gallery {
@@ -298,6 +345,15 @@ impl Studio {
                         state.specialized = false
                     }
                     None => {}
+                }
+                let open = std::mem::take(&mut state.pending_viewer) && state.scene.is_some();
+                if open && s.shell.page == Page::Packages {
+                    s.property_viewer(None, cx);
+                }
+                // LOTM is an export-specific probe. Do not block opening the
+                // native viewport on a second, encoded copy of the model.
+                if let Some(model) = probe {
+                    s.probe_export_slots(model, token, cx);
                 }
                 cx.notify()
             });
@@ -339,6 +395,25 @@ impl Studio {
                             s.edit_properties(w, cx)
                         })
                         .debug_selector(|| "pkg-edit".into()),
+                    )
+                },
+            )
+            .when(
+                v.semantic.as_ref().is_some_and(|tag| has_viewer(&tag.id)),
+                |d| {
+                    d.child(
+                        ctl(
+                            "property-viewer",
+                            l.t("资产预览器", "Asset Viewer"),
+                            false,
+                            cx,
+                            |s, _, cx| s.property_viewer(None, cx),
+                        )
+                        .debug_selector(|| "property-viewer".into())
+                        .tab_index(0)
+                        .focus(|d| d.border_color(rgb(p.brand)))
+                        .flex_row_reverse()
+                        .child(Icon::default().path("lucide/SquarePen.svg").size(px(13.))),
                     )
                 },
             )
@@ -433,6 +508,13 @@ impl Studio {
         if !state.models.is_empty() {
             panel = panel.child(toolbar(p).child(muted(p, l.t("模型", "Model"))).children(
                 state.models.iter().enumerate().map(|(i, (name, target))| {
+                    let lod = state.scene.as_ref().and_then(|scene| {
+                        scene.session.model_lods.iter().position(|entry| {
+                            entry.as_ref().is_some_and(|m| {
+                                m.package_id == target.package_id && m.tgi == target.tgi
+                            })
+                        })
+                    });
                     let target = target.clone();
                     let name = name.clone();
                     ctl(
@@ -441,7 +523,11 @@ impl Studio {
                         false,
                         cx,
                         move |s, _, cx| {
-                            s.show_package_model(target.clone(), None, name.clone(), cx)
+                            if let Some(lod) = lod {
+                                s.property_viewer(Some(lod), cx)
+                            } else {
+                                s.show_package_model(target.clone(), None, name.clone(), cx)
+                            }
                         },
                     )
                 }),
@@ -822,6 +908,15 @@ fn card_body(card: &Card, p: Palette, icon: Option<Arc<RenderImage>>) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{ROAD, entry_labels, package, special};
+    #[test]
+    fn property_viewer_follows_original_semantic_families() {
+        for id in ["unit", "agent", "agent-vehicle-model"] {
+            assert!(super::has_viewer(id));
+        }
+        for id in ["action", "resource-entry", "task", "unknown"] {
+            assert!(!super::has_viewer(id));
+        }
+    }
     #[test]
     fn property_views_keep_subtypes_and_raw_unknown_fields() {
         for group in [0xb185, 0x00001651, 0xff001652] {

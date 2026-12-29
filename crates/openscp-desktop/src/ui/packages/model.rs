@@ -4,6 +4,14 @@ use super::*;
 use crate::gpu::Painter;
 use anyhow::{Context as _, Result, ensure};
 use wgpu as w;
+#[path = "asset.rs"]
+mod asset;
+#[path = "asset_inspector.rs"]
+mod inspector;
+#[path = "asset_dimensions.rs"]
+mod measures;
+use asset::Viewer;
+
 // Match the measured GPUI stage, not the whole right column. Alignment is
 // applied to the COPY pitch only, never to the camera aspect or display size.
 // Keep very large monitors within the region viewer's render-pixel budget.
@@ -96,12 +104,15 @@ pub(super) struct Panel {
     white: bool,
     night: bool,
     drag: Option<Point<Pixels>>,
+    origin: Option<Point<Pixels>>,
+    serial: Arc<()>,
+    viewer: Viewer,
     pending: bool,
     name: String,
 }
 impl Scene {
-    fn new(gpu: Gpu, doc: document::Document) -> Result<Self> {
-        let painter = gpu.prepare(&doc)?;
+    fn new(gpu: Gpu, doc: document::Document, bounds: Option<[Vec3; 2]>) -> Result<Self> {
+        let painter = gpu.prepare_preview(&doc, bounds)?;
         let mut editor = Editor::new(doc);
         editor.geometry_dirty = false;
         editor.dirty = None;
@@ -205,13 +216,25 @@ impl Panel {
         doc: document::Document,
         name: String,
     ) -> Result<Self> {
-        ensure!(doc.has_models(), "mesh.missing");
+        ensure!(
+            doc.has_models() || matches!(doc.content, Content::Scene { .. }),
+            "mesh.missing"
+        );
+        let viewer = Viewer::from_document(&doc);
         let gpu = match gpu {
             Some(g) => g,
             None => pollster::block_on(Gpu::new())?,
         };
-        let engine = Box::new(Scene::new(gpu, doc)?);
-        let camera = engine.editor.camera;
+        let combined = crate::gpu::preview_bounds(&doc, viewer.bounds);
+        let engine = Box::new(Scene::new(gpu, doc, viewer.bounds)?);
+        let mut camera = engine.editor.camera;
+        if let Some(bounds) = combined {
+            camera.frame_asset(bounds)
+        } else if !engine.editor.doc.has_models() {
+            camera.yaw = 0.6;
+            camera.pitch = 0.92;
+            camera.perspective = true
+        }
         Ok(Self {
             engine: Some(engine),
             frame: None,
@@ -220,6 +243,9 @@ impl Panel {
             camera,
             white: false,
             night: false,
+            origin: None,
+            serial: Arc::new(()),
+            viewer,
             drag: None,
             pending: false,
             name,
@@ -245,9 +271,16 @@ impl Panel {
         if let Some(n) = section {
             retain_section(&mut doc, &file.read(&file.entries()[i])?, n)?;
         }
-        Self::from_doc(gpu, doc, name)
+        let mut panel = Self::from_doc(gpu, doc, name)?;
+        panel.viewer.model_id = Some(Tgi {
+            type_id: id.type_id,
+            group: id.group,
+            instance: id.instance,
+        });
+        Ok(panel)
     }
     pub(super) fn release(self, cx: &mut Context<Studio>) {
+        self.viewer.release(cx);
         if let Some(frame) = self.frame {
             resource_preview::release_image(frame, cx)
         }
@@ -283,7 +316,8 @@ impl Studio {
             return;
         };
         op(viewer);
-        self.render_package_camera(cx)
+        self.render_package_camera(cx);
+        cx.notify()
     }
     fn render_package_camera(&mut self, cx: &mut Context<Self>) {
         let token = self.shell.browser.deck.generation;
@@ -300,7 +334,9 @@ impl Studio {
         viewer.pending = false;
         scene.editor.camera = viewer.camera;
         scene.editor.white_model = viewer.white;
-        scene.editor.time_of_day = if viewer.night { 0. } else { 12. };
+        viewer.viewer.apply(&mut scene.editor, viewer.night);
+        let serial = viewer.serial.clone();
+        let started = std::time::Instant::now();
         let job = cx.background_executor().spawn(async move {
             let result = scene.paint(dimensions);
             (scene, result)
@@ -313,10 +349,21 @@ impl Studio {
                     return;
                 }
                 let Some(view) = &mut deck.model else { return };
+                if !Arc::ptr_eq(&view.serial, &serial) {
+                    if let Some(cached) = &mut view.viewer.original_lod
+                        && Arc::ptr_eq(&cached.serial, &serial)
+                        && cached.engine.is_none()
+                    {
+                        cached.engine = Some(scene);
+                    }
+                    return;
+                }
                 if view.engine.is_some() {
                     return;
                 }
                 view.engine = Some(scene);
+                view.viewer.rendered(started.elapsed());
+                let animated = result.is_ok() && view.viewer.animate(view.white);
                 match result {
                     Ok(frame) => {
                         if view.requested == Some(dimensions)
@@ -329,20 +376,37 @@ impl Studio {
                 }
                 if view.pending {
                     s.render_package_camera(cx)
+                } else if animated {
+                    let delay = Duration::from_millis(33).saturating_sub(started.elapsed());
+                    let frames = view.viewer.frames;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(delay).await;
+                        let _ = this.update(cx, |s, cx| {
+                            if s.asset_viewer_open()
+                                && let Some(m) = &s.shell.browser.deck.model
+                                && Arc::ptr_eq(&serial, &m.serial)
+                                && m.engine.is_some()
+                                && m.viewer.frames == frames
+                                && m.viewer.animate(m.white)
+                            {
+                                s.render_package_camera(cx)
+                            }
+                        });
+                    })
+                    .detach()
                 }
                 cx.notify();
             });
         })
         .detach();
     }
-    pub(super) fn package_model(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = p.language;
-        let Some(m) = &self.shell.browser.deck.model else {
-            return stack();
-        };
+    fn package_stage(&self, m: &Panel, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let serial = m.serial.clone();
+        let expanded = m.viewer.expanded();
         let token = self.shell.browser.deck.generation;
         let owner = cx.weak_entity();
         let requested = m.requested;
+        let measured = m.viewer.measurement;
         let measure = canvas(
             |_, _, _| (),
             move |bounds, _, w, cx| {
@@ -351,7 +415,8 @@ impl Studio {
                     return;
                 }
                 let size = dimensions(logical, w.scale_factor());
-                if requested == Some(size) {
+                let origin = bounds.origin;
+                if requested == Some(size) && measured == Some((origin, logical)) {
                     return;
                 }
                 cx.defer(move |cx| {
@@ -364,6 +429,13 @@ impl Studio {
                         let Some(panel) = &mut s.shell.browser.deck.model else {
                             return;
                         };
+                        if !Arc::ptr_eq(&serial, &panel.serial)
+                            || expanded != panel.viewer.expanded()
+                        {
+                            return;
+                        }
+                        panel.viewer.measurement = Some((origin, logical));
+                        panel.viewer.logical = Vec2::from_array(logical);
                         if update_size(&mut panel.requested, size) {
                             s.render_package_camera(cx)
                         }
@@ -397,7 +469,7 @@ impl Studio {
                 };
                 if !matches!(
                     e.pressed_button,
-                    Some(MouseButton::Left | MouseButton::Right)
+                    Some(MouseButton::Left | MouseButton::Middle | MouseButton::Right)
                 ) {
                     return;
                 }
@@ -406,30 +478,41 @@ impl Studio {
                 s.package_camera(
                     |v| {
                         v.drag = Some(e.position);
-                        if e.pressed_button == Some(MouseButton::Right) {
-                            v.camera.pan += Vec2::new(x, -y) * 0.006;
-                        } else {
-                            v.camera.yaw += x * 0.012;
-                            v.camera.pitch = (v.camera.pitch + y * 0.012).clamp(-1.56, 1.56);
+                        if let Some(origin) = v.origin {
+                            let dx = f32::from(e.position.x - origin.x);
+                            let dy = f32::from(e.position.y - origin.y);
+                            if dx.abs() + dy.abs() >= 4. {
+                                v.origin = None
+                            }
                         }
+                        let pan = e.pressed_button != Some(MouseButton::Left) || e.modifiers.shift;
+                        drag_camera(&mut v.camera, Vec2::new(x, y), pan, v.viewer.logical);
                     },
                     cx,
                 )
             }));
-        for button in [MouseButton::Left, MouseButton::Right] {
+        for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             stage = stage
                 .on_mouse_down(
                     button,
                     cx.listener(|s, e: &MouseDownEvent, _, _| {
                         if let Some(v) = &mut s.shell.browser.deck.model {
+                            v.origin = Some(e.position);
                             v.drag = Some(e.position)
                         }
                     }),
                 )
                 .on_mouse_up(
                     button,
-                    cx.listener(|s, _, _, _| {
+                    cx.listener(|s, e: &MouseUpEvent, _, cx| {
                         if let Some(v) = &mut s.shell.browser.deck.model {
+                            if v.origin.take().is_some()
+                                && e.button == MouseButton::Left
+                                && v.viewer.expanded()
+                            {
+                                v.viewer.pick(e.position, v.camera);
+                                cx.notify();
+                            }
                             v.drag = None
                         }
                     }),
@@ -442,6 +525,17 @@ impl Studio {
                         }
                     }),
                 );
+        }
+        stage
+    }
+    pub(in crate::ui::shell) fn package_model(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let l = p.language;
+        let Some(m) = &self.shell.browser.deck.model else {
+            return stack();
+        };
+        let stage = self.package_stage(m, p, cx);
+        if m.viewer.expanded() {
+            return asset::screen(self, m, p, cx, stage);
         }
         stack()
             .flex_1()
@@ -461,7 +555,17 @@ impl Studio {
                             cx.notify();
                         },
                     ))
-                    .child(deck::title(p, m.name.clone())),
+                    .child(deck::title(p, m.name.clone()).min_w_0().flex_1().truncate())
+                    .child(
+                        ctl(
+                            "pkg-model-expand",
+                            l.t("全屏", "Fullscreen"),
+                            false,
+                            cx,
+                            |s, w, cx| s.expand_package_model(w, cx),
+                        )
+                        .debug_selector(|| "asset-open".into()),
+                    ),
             )
             .child(
                 deck::toolbar(p)
@@ -515,8 +619,45 @@ impl Studio {
     }
 }
 
+// ThreeViewer.orbit uses 0.6 degrees per CSS pixel and decreases polar
+// angle on a downward drag. The native view is Z-up; yaw rotates the scene.
+fn drag_camera(camera: &mut Camera, delta: Vec2, pan: bool, logical: Vec2) {
+    if pan {
+        camera.pan += 2. * delta * Vec2::new(1., -1.) / logical.max(Vec2::ONE);
+    } else {
+        let radians = 0.6f32.to_radians();
+        camera.yaw += delta.x * radians;
+        camera.pitch = (camera.pitch - delta.y * radians).clamp(0.02, std::f32::consts::PI - 0.02);
+    }
+}
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn package_drag_front_face_follows_pointer_in_both_projections() {
+        use super::{Camera, Vec2, Vec3, drag_camera};
+        for perspective in [true, false] {
+            let mut camera = Camera::default();
+            camera.perspective = perspective;
+            camera.pitch = 0.92;
+            camera.yaw = 0.6;
+            let view = Vec2::new(850., 650.);
+            let front = camera.eye().truncate().normalize() * 0.2;
+            let project = |c: &Camera, p: Vec3| {
+                c.matrix(view).project_point3(p).truncate() * view * Vec2::new(0.5, -0.5)
+            };
+            let before = project(&camera, front);
+            drag_camera(&mut camera, Vec2::new(7., 18.), false, view);
+            let after = project(&camera, front);
+            assert!(
+                after.x > before.x && after.y > before.y,
+                "{before:?} -> {after:?}"
+            );
+            let delta = Vec2::new(-6., 15.);
+            drag_camera(&mut camera, delta, true, view);
+            assert!((project(&camera, front) - after).abs_diff_eq(delta, 0.001));
+        }
+    }
+
     use super::{compact_rows, dimensions, pitch, update_size};
     #[test]
     fn preview_uses_logical_bounds_and_fractional_dpi() {
@@ -684,3 +825,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "asset_pixels.rs"]
+mod asset_pixels;
