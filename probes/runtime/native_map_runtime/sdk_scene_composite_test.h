@@ -162,6 +162,37 @@ static void movingSeam(IDirect3DDevice9* dev){
     printf("PASS scrolling atlas false coarse pixels %u -> %u, required coarse mip preserved, dual-site + liveness guard\n",white[0],white[1]);
 }
 #ifdef OPENSCP_ASYNC_RETURN
+#ifdef OPENSCP_SCENE84
+// Model a delayed pool notification without touching the worker timeline.
+// The consumer and a private GPU queue are the only possible gate openers.
+static DWORD WINAPI completeTestInput(void* arg){
+    Sleep(2);
+    return DWORD(static_cast<ID3D12Fence*>(arg)->Signal(1));
+}
+static void checkRenderAssist(ID3D12CommandQueue* queue){
+    Microsoft::WRL::ComPtr<ID3D12Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D12Fence> input;
+    assert(queue->GetDevice(IID_PPV_ARGS(&gpu))==S_OK);
+    assert(gpu->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&input))==S_OK);
+    city_vk::Handoff h;
+    assert(h.init(gpu.Get(),input.Get()) && h.arm(1,1000));
+    SetThreadpoolWait(h.wait,nullptr,nullptr);
+    WaitForThreadpoolWaitCallbacks(h.wait,TRUE);
+    assert(!h.outputReady() && !h.claimed);
+    assert(queue->Wait(h.gate.Get(),1)==S_OK);
+    assert(queue->Signal(h.returned.Get(),1)==S_OK);
+    city_vk::Handle producer;
+    producer.value=CreateThread(nullptr,0,completeTestInput,input.Get(),0,nullptr);
+    assert(producer.value);
+    UINT64 confirmed=0;
+    bool late=false;
+    const bool result=h.settle(true,late,confirmed);
+    assert(WaitForSingleObject(producer.value,5000)==WAIT_OBJECT_0);
+    if(!result)h.assist();
+    assert(result && !late && h.assisted && confirmed==1 && !h.pending);
+    puts("PASS private fence: render wait releases real output with pool notification withheld");
+}
+#endif
 // Compare exactly the same two- and three-plane submissions with a blocking
 // return and the bounded queue handoff. No Present, game or frame capture.
 static void compareReturns(IDirect3DDevice9* dev,city_vk::Resolve& owner,
@@ -171,6 +202,9 @@ static void compareReturns(IDirect3DDevice9* dev,city_vk::Resolve& owner,
         assert(owner.handoff.settle(true,owner.late,owner.confirmed) && !owner.late);
     };
     settle();
+#ifdef OPENSCP_SCENE84
+    checkRenderAssist(owner.queue.Get());
+#endif
     auto pixels=[&](){
         assert(dev->GetRenderTargetData(back,read)==S_OK);
         D3DLOCKED_RECT lock{};
