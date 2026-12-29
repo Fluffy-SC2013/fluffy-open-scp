@@ -18,6 +18,7 @@ struct Resolve {
     instance: Option<ash::Instance>,
     device: Option<ash::Device>,
     queue: vk::Queue,
+    sync2: bool,
     timeline: vk::Semaphore,
     buffer: vk::Buffer,
     memory: vk::DeviceMemory,
@@ -121,6 +122,41 @@ struct Frame {
     output: Output,
 }
 
+fn instance_api(loader: u32) -> Result<u32> {
+    match loader {
+        vk::API_VERSION_1_3.. => Ok(vk::API_VERSION_1_3),
+        vk::API_VERSION_1_2.. => Ok(vk::API_VERSION_1_2),
+        _ => Err(2),
+    }
+}
+
+// An ownership transfer has one Vulkan side. The imported D3D12 timeline
+// covers the other side, including the external copies of the shared heap.
+fn storage_barrier(
+    buffer: vk::Buffer,
+    family: u32,
+    acquire: bool,
+) -> vk::BufferMemoryBarrier2<'static> {
+    let stage = vk::PipelineStageFlags2::COMPUTE_SHADER;
+    let access = vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE;
+    let barrier = vk::BufferMemoryBarrier2::default()
+        .buffer(buffer)
+        .size(vk::WHOLE_SIZE);
+    if acquire {
+        barrier
+            .src_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+            .dst_queue_family_index(family)
+            .dst_stage_mask(stage)
+            .dst_access_mask(access)
+    } else {
+        barrier
+            .src_queue_family_index(family)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+            .src_stage_mask(stage)
+            .src_access_mask(access)
+    }
+}
+
 impl Resolve {
     unsafe fn init(
         &mut self,
@@ -143,17 +179,15 @@ impl Resolve {
             return Err(1);
         }
         unsafe {
-            if entry
-                .try_enumerate_instance_version()
-                .map_err(|_| 2)?
-                .unwrap_or(0)
-                < vk::API_VERSION_1_2
-            {
-                return Err(2);
-            }
+            let api = instance_api(
+                entry
+                    .try_enumerate_instance_version()
+                    .map_err(|_| 2)?
+                    .unwrap_or(0),
+            )?;
             let app = vk::ApplicationInfo::default()
                 .application_name(c"OpenSCP City")
-                .api_version(vk::API_VERSION_1_2);
+                .api_version(api);
             self.instance = Some(
                 entry
                     .create_instance(
@@ -163,18 +197,20 @@ impl Resolve {
                     .map_err(|_| 3)?,
             );
             let inst = self.instance.as_ref().unwrap();
-            let gpu = inst
+            let (gpu, gpu_api) = inst
                 .enumerate_physical_devices()
                 .map_err(|_| 4)?
                 .into_iter()
-                .find(|&gpu| {
+                .find_map(|gpu| {
                     let mut id = vk::PhysicalDeviceIDProperties::default();
                     let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut id);
                     inst.get_physical_device_properties2(gpu, &mut props);
-                    props.properties.api_version >= vk::API_VERSION_1_2
+                    let version = props.properties.api_version;
+                    (version >= vk::API_VERSION_1_2
                         && u64::from(props.properties.limits.max_storage_buffer_range) >= size
                         && id.device_luid_valid != 0
-                        && id.device_luid == luid.to_le_bytes()
+                        && id.device_luid == luid.to_le_bytes())
+                    .then_some((gpu, version))
                 })
                 .ok_or(4)?;
             let family = inst
@@ -225,7 +261,38 @@ impl Resolve {
                 .queue_create_infos(&queues)
                 .enabled_extension_names(&extensions)
                 .push_next(&mut features);
-            self.device = Some(inst.create_device(gpu, &create, None).map_err(|_| 8)?);
+            // Keep 1.2 devices on the original timeline path, including
+            // laptops where only the loader or the other GPU supports 1.3.
+            let mut sync = vk::PhysicalDeviceSynchronization2Features::default();
+            if api.min(gpu_api) >= vk::API_VERSION_1_3 {
+                inst.get_physical_device_features2(
+                    gpu,
+                    &mut vk::PhysicalDeviceFeatures2::default().push_next(&mut sync),
+                );
+            }
+            if sync.synchronization2 != 0 {
+                match inst.create_device(gpu, &create.push_next(&mut sync), None) {
+                    Ok(device) => {
+                        self.sync2 =
+                            [c"vkQueueSubmit2", c"vkCmdPipelineBarrier2"]
+                                .iter()
+                                .all(|name| {
+                                    inst.get_device_proc_addr(device.handle(), name.as_ptr())
+                                        .is_some()
+                                });
+                        self.device = Some(device);
+                    }
+                    Err(
+                        vk::Result::ERROR_FEATURE_NOT_PRESENT
+                        | vk::Result::ERROR_EXTENSION_NOT_PRESENT
+                        | vk::Result::ERROR_INITIALIZATION_FAILED,
+                    ) => {}
+                    Err(_) => return Err(8),
+                }
+            }
+            if self.device.is_none() {
+                self.device = Some(inst.create_device(gpu, &create, None).map_err(|_| 8)?);
+            }
             let d = self.device.as_ref().unwrap();
             self.queue = d.get_device_queue(family, 0);
 
@@ -385,24 +452,7 @@ impl Resolve {
                         .flags(vk::CommandBufferUsageFlags::SIMULTANEOUS_USE),
                 )
                 .map_err(|_| 26)?;
-                let compute = vk::PipelineStageFlags::COMPUTE_SHADER;
-                let access = vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE;
-                let barrier = vk::BufferMemoryBarrier::default()
-                    .buffer(self.buffer)
-                    .size(vk::WHOLE_SIZE);
-                let acquire = barrier
-                    .src_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
-                    .dst_queue_family_index(family)
-                    .dst_access_mask(access);
-                d.cmd_pipeline_barrier(
-                    cmd,
-                    vk::PipelineStageFlags::TOP_OF_PIPE,
-                    compute,
-                    vk::DependencyFlags::empty(),
-                    &[],
-                    &[acquire],
-                    &[],
-                );
+                self.transfer(d, cmd, family, true);
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipeline);
                 d.cmd_bind_descriptor_sets(
                     cmd,
@@ -435,48 +485,92 @@ impl Resolve {
                     _ => width,
                 };
                 d.cmd_dispatch(cmd, columns.div_ceil(16), height.div_ceil(16), 1);
-                let release = barrier
-                    .src_queue_family_index(family)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
-                    .src_access_mask(access);
-                d.cmd_pipeline_barrier(
-                    cmd,
-                    compute,
-                    vk::PipelineStageFlags::BOTTOM_OF_PIPE,
-                    vk::DependencyFlags::empty(),
-                    &[],
-                    &[release],
-                    &[],
-                );
+                self.transfer(d, cmd, family, false);
                 d.end_command_buffer(cmd).map_err(|_| 27)?;
             }
         }
         Ok(())
     }
+    unsafe fn transfer(&self, d: &ash::Device, cmd: vk::CommandBuffer, family: u32, acquire: bool) {
+        let scope = storage_barrier(self.buffer, family, acquire);
+        if self.sync2 {
+            let dependency =
+                vk::DependencyInfo::default().buffer_memory_barriers(slice::from_ref(&scope));
+            unsafe { d.cmd_pipeline_barrier2(cmd, &dependency) };
+            return;
+        }
+        let compute = vk::PipelineStageFlags::COMPUTE_SHADER;
+        let access = vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE;
+        let barrier = vk::BufferMemoryBarrier::default()
+            .buffer(scope.buffer)
+            .size(scope.size)
+            .src_queue_family_index(scope.src_queue_family_index)
+            .dst_queue_family_index(scope.dst_queue_family_index);
+        let (from, to, barrier) = if acquire {
+            (
+                vk::PipelineStageFlags::TOP_OF_PIPE,
+                compute,
+                barrier.dst_access_mask(access),
+            )
+        } else {
+            (
+                compute,
+                vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+                barrier.src_access_mask(access),
+            )
+        };
+        unsafe {
+            d.cmd_pipeline_barrier(
+                cmd,
+                from,
+                to,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[barrier],
+                &[],
+            )
+        };
+    }
+
     fn submit(&mut self, wait: u64, mode: usize) -> bool {
         if mode >= self.commands.len() || wait <= self.last || wait == u64::MAX {
             return false;
         }
-        let input = [wait];
-        let output = [wait + 1];
-        let sem = [self.timeline];
-        let mut values = vk::TimelineSemaphoreSubmitInfo::default()
-            .wait_semaphore_values(&input)
-            .signal_semaphore_values(&output);
-        let submit = vk::SubmitInfo::default()
-            .wait_semaphores(&sem)
-            .signal_semaphores(&sem)
-            .wait_dst_stage_mask(&[vk::PipelineStageFlags::ALL_COMMANDS])
-            .command_buffers(slice::from_ref(&self.commands[mode]))
-            .push_next(&mut values);
-        if unsafe {
-            self.device
-                .as_ref()
-                .unwrap()
-                .queue_submit(self.queue, &[submit], vk::Fence::null())
-        }
-        .is_err()
-        {
+        let device = self.device.as_ref().unwrap();
+        let cmd = self.commands[mode];
+        let result = if self.sync2 {
+            // Keep the external ownership transfers inside both semaphore
+            // scopes. The D3D12 queue consumes exactly wait+1 in either API.
+            let sem = vk::SemaphoreSubmitInfo::default()
+                .semaphore(self.timeline)
+                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS);
+            let input = [sem.value(wait)];
+            let output = [sem.value(wait + 1)];
+            let commands = [vk::CommandBufferSubmitInfo::default()
+                .command_buffer(cmd)
+                .device_mask(1)];
+            let submit = vk::SubmitInfo2::default()
+                .wait_semaphore_infos(&input)
+                .signal_semaphore_infos(&output)
+                .command_buffer_infos(&commands);
+            unsafe { device.queue_submit2(self.queue, &[submit], vk::Fence::null()) }
+        } else {
+            let input = [wait];
+            let output = [wait + 1];
+            let sem = [self.timeline];
+            let mut values = vk::TimelineSemaphoreSubmitInfo::default()
+                .wait_semaphore_values(&input)
+                .signal_semaphore_values(&output);
+            let submit = vk::SubmitInfo::default()
+                .wait_semaphores(&sem)
+                .signal_semaphores(&sem)
+                .wait_dst_stage_mask(&[vk::PipelineStageFlags::ALL_COMMANDS])
+                .command_buffers(slice::from_ref(&cmd))
+                .push_next(&mut values);
+            unsafe { device.queue_submit(self.queue, &[submit], vk::Fence::null()) }
+        };
+        // Never resubmit a failed timeline operation through another API.
+        if result.is_err() {
             return false;
         }
         self.last = wait + 1;
@@ -639,6 +733,58 @@ unsafe extern "C" fn sdk_vk_close(context: *mut Resolve) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_timeline_minimum_and_caps_core_api() {
+        assert_eq!(instance_api(0), Err(2));
+        assert_eq!(instance_api(vk::API_VERSION_1_1), Err(2));
+        assert_eq!(
+            instance_api(vk::make_api_version(0, 1, 2, 249)),
+            Ok(vk::API_VERSION_1_2)
+        );
+        assert_eq!(instance_api(vk::API_VERSION_1_3), Ok(vk::API_VERSION_1_3));
+        assert_eq!(
+            instance_api(vk::make_api_version(0, 1, 4, 0)),
+            Ok(vk::API_VERSION_1_3)
+        );
+    }
+
+    #[test]
+    fn shared_heap_has_paired_external_transfers() {
+        use vk::Handle;
+        let buffer = vk::Buffer::from_raw(98);
+        let acquire = storage_barrier(buffer, 2, true);
+        let release = storage_barrier(buffer, 2, false);
+        for barrier in [acquire, release] {
+            assert!(barrier.buffer == buffer);
+            assert_eq!(barrier.offset, 0);
+            assert_eq!(barrier.size, vk::WHOLE_SIZE);
+        }
+        let access = vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE;
+        assert_eq!(acquire.src_queue_family_index, vk::QUEUE_FAMILY_EXTERNAL);
+        assert_eq!(acquire.dst_queue_family_index, 2);
+        assert_eq!(release.src_queue_family_index, 2);
+        assert_eq!(release.dst_queue_family_index, vk::QUEUE_FAMILY_EXTERNAL);
+        assert!(acquire.src_stage_mask.is_empty() && acquire.src_access_mask.is_empty());
+        assert!(release.dst_stage_mask.is_empty() && release.dst_access_mask.is_empty());
+        assert!(acquire.dst_stage_mask == vk::PipelineStageFlags2::COMPUTE_SHADER);
+        assert!(release.src_stage_mask == acquire.dst_stage_mask);
+        assert!(acquire.dst_access_mask == access && release.src_access_mask == access);
+    }
+
+    #[test]
+    fn stale_or_invalid_submissions_never_reach_either_queue_api() {
+        for sync2 in [false, true] {
+            let mut resolve = Resolve::default();
+            resolve.commands.push(vk::CommandBuffer::null());
+            resolve.sync2 = sync2;
+            resolve.last = 4;
+            for (wait, mode) in [(3, 0), (4, 0), (5, 1), (u64::MAX, 0)] {
+                assert!(!resolve.submit(wait, mode));
+                assert_eq!(resolve.last, 4);
+            }
+        }
+    }
 
     #[test]
     fn aligned_scene_footprint_includes_the_last_depth_row() {
