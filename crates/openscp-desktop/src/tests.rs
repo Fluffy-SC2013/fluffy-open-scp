@@ -914,6 +914,9 @@ fn native_variant_scene_keeps_building_resident() {
     let no_props = frame(&mut painter, &mut ed);
     ed.show_building = false;
     let floor_only = frame(&mut painter, &mut ed);
+    ed.time_of_day = 0.;
+    let floor_night = frame(&mut painter, &mut ed);
+    ed.time_of_day = 12.;
     ed.show_building = true;
     ed.white_model = true;
     let white_no_props = frame(&mut painter, &mut ed);
@@ -994,6 +997,17 @@ fn native_variant_scene_keeps_building_resident() {
         "Visible floor {floor_pixels}, props {props_pixels}, foliage {foliage}, white props {white_props} pixels"
     );
     assert!(floor_pixels > 10_000 && props_pixels > 1000 && white_props > 1000);
+    let dimmed = building
+        .chunks_exact(4)
+        .zip(floor_only.chunks_exact(4))
+        .zip(night.chunks_exact(4))
+        .zip(floor_night.chunks_exact(4))
+        .filter(|(((lit, ground), dark), isolated)| {
+            lit == ground && dark == isolated && dark[1] < lit[1] && *ground != &floor_only[..4]
+        })
+        .count();
+    eprintln!("Day to night: {dimmed} dimmed ground pixels also match the isolated floor");
+    assert!(dimmed > 10_000);
     assert!(markers != empty && all != building && all != markers);
     assert!(white != building && night != building && blackout != night);
     ed.show_building = true;

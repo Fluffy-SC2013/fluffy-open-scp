@@ -152,6 +152,11 @@ fn lot_color(p:vec2i)->vec3f{
     }else if c.settings.x==3. || c.settings.x==5.{
         let albedo=lot_color(i);
         color=select(pow((albedo+0.055)/1.055,vec3f(2.4)),albedo/12.92,albedo<=vec3f(0.04045));
+        // Refined scene surfaces share scNightDim. Keep the standalone
+        // paint editor and the white inspection view at neutral exposure.
+        if c.settings.x==5. && c.visibility.z==0. {
+            color *= mix(0.22,1.,c.sun.w);
+        }
     }else if c.settings.x==1.{
         let rgba=vec4f(sample_raw(i))/255.;
         let checker=select(0.16,0.26,((u32(v.pos.x/12.)+u32(v.pos.y/12.))&1u)!=0u);

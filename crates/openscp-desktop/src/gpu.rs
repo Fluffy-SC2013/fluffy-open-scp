@@ -702,9 +702,12 @@ impl Painter {
                     gpu.queue
                         .write_buffer(&scene.uniform, 0, bytemuck::cast_slice(&model));
                 }
-                // Only suppress model lighting. The Lot placement and visibility
-                // flags after the sky uniform also belong to the editing pass.
-                editing[80..100].fill(0.);
+            }
+            // The ground uses the same day factor as the scene. Only disable
+            // the mesh intensity flag on editor markers; preserve the sky
+            // and the following Lot placement regardless of visible layers.
+            if matches!(ed.doc.content, Content::Scene { .. }) {
+                editing[91] = 0.;
             }
             gpu.queue
                 .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&editing));
@@ -862,7 +865,7 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
                     ..
                 }
             ));
-    if !ed.white_model && detailed {
+    if !ed.white_model && (detailed || mode == 5.) {
         let sky = lighting::uniform(ed.time_of_day, ed.powered, ed.relief);
         params[80..100].copy_from_slice(sky.as_flattened());
     }
