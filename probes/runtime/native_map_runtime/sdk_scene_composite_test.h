@@ -1,4 +1,10 @@
 #pragma once
+// A real driver can accept a nominally unsupported resource. Force the
+// rejection deterministically in the standalone device's forwarding table.
+static HRESULT WINAPI rejectReflection(IDirect3DDevice9*,DWORD stage,IDirect3DBaseTexture9*){
+    assert(stage==6);
+    return D3DERR_INVALIDCALL;
+}
 static void checkSelectionHints(IDirect3DDevice9* dev){
     using Microsoft::WRL::ComPtr;
     namespace g=contour::draw;
@@ -40,6 +46,17 @@ static void checkSelectionHints(IDirect3DDevice9* dev){
     };
     check(0,true);
     check(0x3f000000u,true);
+    bool failedBind=false;
+    for(auto& slot:g::textures.entries){
+        if(slot.vtable.load()!=*reinterpret_cast<void**>(dev))continue;
+        const auto prior=slot.original.exchange(rejectReflection);
+        assert(dev->SetTexture(6,flat.Get())==D3DERR_INVALIDCALL);
+        slot.original.store(prior);
+        check(0x3e800000u,true);
+        failedBind=true;
+        break;
+    }
+    assert(failedBind);
     // D3DSBT_PIXELSTATE restores the bias but leaves the texture binding
     // alone on 9On12. Capture the texture too for this transition.
     assert(dev->CreateStateBlock(D3DSBT_ALL,&block)==S_OK);
