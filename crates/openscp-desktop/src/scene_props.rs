@@ -13,6 +13,8 @@ pub struct Template {
 struct Placement {
     unit: usize,
     scale: f32,
+    paint: u8,
+    tree: bool,
     yaw: Option<f32>,
 }
 pub struct Props {
@@ -39,12 +41,14 @@ impl Props {
                 basis.z_axis.length(),
             );
             basis = Mat3::from_rotation_z(yaw) * Mat3::from_diagonal(scale);
+        }
+        if p.tree {
             origin.z = origin.z.max(0.);
         }
         basis *= p.scale / extent;
         [
-            basis.x_axis.extend(u8::from(p.yaw.is_some()) as f32).into(),
-            basis.y_axis.extend(0.).into(),
+            basis.x_axis.extend(u8::from(p.tree) as f32).into(),
+            basis.y_axis.extend(p.paint as f32).into(),
             basis.z_axis.extend(0.).into(),
             (origin / extent).extend(1.).into(),
         ]
@@ -177,7 +181,7 @@ pub(super) fn load(json: &Value, units: &[Unit], root: &Path) -> Option<Box<Prop
             .as_u64()
             .or_else(|| row["slot"].as_u64())
             .map_or(u.index, |v| v as usize);
-        let (start, yaw) = if first.tree {
+        let (start, yaw) = if first.tree && tgi.is_none() {
             let (start, yaw) = tree(id.unwrap_or(first.id.instance), index, candidates.len());
             (start, Some(yaw))
         } else {
@@ -199,6 +203,12 @@ pub(super) fn load(json: &Value, units: &[Unit], root: &Path) -> Option<Box<Prop
             placements.push(Placement {
                 unit,
                 scale: scale * *extent,
+                paint: if c.tree {
+                    0
+                } else {
+                    ((index as f64 * 0.618) as usize % 12 + 1) as u8
+                },
+                tree: c.tree,
                 yaw,
             });
             break;
@@ -224,4 +234,43 @@ pub(super) fn load(json: &Value, units: &[Unit], root: &Path) -> Option<Box<Prop
         });
     }
     Some(Box::new(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scene_props_retain_scale_and_offset_without_baking_translation() {
+        let units = [Unit {
+            basis: [0., 2., 0., -1., 0., 0., 0., 0., 1.],
+            position: Vec3::new(8., 12., -1.),
+            index: 0,
+            family: "props:0".into(),
+        }];
+        let mut props = Props {
+            templates: vec![],
+            slots: vec![Some(1)],
+            placements: vec![Placement {
+                unit: 0,
+                scale: 0.5,
+                paint: 6,
+                tree: false,
+                yaw: None,
+            }],
+        };
+        let m = props.matrix(1, &units, 4.);
+        assert_eq!(m[0], [0., 0.25, 0., 0.]);
+        assert_eq!(m[1], [-0.125, 0., 0., 6.]);
+        assert_eq!(m[3], [2., 3., -0.25, 1.]);
+        let (shape, angle) = tree(0x14984c68, 3, 4);
+        assert_eq!(shape, 1);
+        assert!((angle - 5.198982).abs() < 1e-5);
+        props.placements[0].tree = true;
+        props.placements[0].yaw = Some(angle);
+        let m = props.matrix(1, &units, 4.);
+        assert_eq!(m[0][3], 1.);
+        assert_eq!(m[3], [2., 3., 0., 1.]);
+        assert!((Vec3::from_slice(&m[0]).length() - 0.25).abs() < 1e-6);
+    }
 }

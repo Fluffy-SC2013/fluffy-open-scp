@@ -725,7 +725,11 @@ fn native_variant_scene_missing_source_preserves_units() {
     let root = project_dir("scene-fallback");
     let scene = root.join("asset.lot.json");
     let unit = json!({"kind":"light","transform":{"matrix":[1,0,0,0,1,0,0,0,1,1,2,3]}});
-    let data = json!({"$schema":"openscp.lot-asset/1","units":[unit],"model":{"lods":[
+    let mut prop = unit.clone();
+    prop["kind"] = json!("prop");
+    prop["resourceId"] = json!(0x0AB4DFE1u32);
+    prop["modelPackagePath"] = json!("../other.package");
+    let data = json!({"$schema":"openscp.lot-asset/1","units":[unit,prop],"model":{"lods":[
         {"lod":1,"ref":{"kind":"file","path":"../other.package"}},
         {"lod":2,"ref":{"kind":"tgi","tgi":{"typeId":"0x2F4E681B","group":"0x00000000","instance":"0x94C243EB"}}}
     ]}});
@@ -741,6 +745,7 @@ fn native_variant_scene_missing_source_preserves_units() {
     };
     let Content::Scene {
         building: None,
+        props: None,
         json,
         units,
         ..
@@ -748,7 +753,8 @@ fn native_variant_scene_missing_source_preserves_units() {
     else {
         panic!()
     };
-    assert_eq!(units.len(), 1);
+    assert_eq!(units.len(), 2);
+    assert_eq!(units[1].family, "props:0");
     assert_eq!(units[0].position, Vec3::new(1., 2., 3.));
     assert_eq!(json, data);
 }
@@ -825,17 +831,14 @@ fn native_variant_scene_keeps_building_resident() {
             .collect::<Vec<_>>(),
         doc.size
     );
-    assert_eq!(props.count(),17);
-    assert_eq!(props.templates.len(),5);
-    assert!(props.templates.iter().all(|t|t.model.parts.iter().any(|p|p.texture.is_some()||p.facade.is_some())));
-    for (i,t) in props.templates.iter().enumerate(){
-        for p in &t.model.parts {
-            if let Some(texture)=&p.texture {
-                eprintln!("Prop {i} diffuse {:?}, {} UVs",texture.image.dimensions(),texture.uv.len());
-                texture.image.save(std::path::PathBuf::from(std::env::var_os("TMP").unwrap()).join(format!("prop-{i}.png"))).unwrap();
-            }
-        }
-    }
+    assert_eq!(props.count(), 17);
+    assert_eq!(props.templates.len(), 5);
+    assert!(props.templates.iter().all(|t| {
+        t.model
+            .parts
+            .iter()
+            .any(|p| p.texture.is_some() || p.facade.is_some())
+    }));
     let prop = props.slots.iter().position(Option::is_some).unwrap();
     let matrix = props.matrix(props.slots[prop].unwrap(), units, doc.extent);
     assert!((Vec3::from_slice(&matrix[3]) * doc.extent).abs_diff_eq(units[prop].position, 1e-4));
@@ -903,20 +906,14 @@ fn native_variant_scene_keeps_building_resident() {
     let first = start.elapsed();
     ed.show_units = false;
     let building = frame(&mut painter, &mut ed);
-    let mut im = image::RgbaImage::from_raw(size.width, size.height, building.clone()).unwrap();
-    for pixel in im.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-    im.save(std::path::PathBuf::from(std::env::var_os("TMP").unwrap()).join("scene-props.png"))
-        .unwrap();
     ed.show_ground = false;
     let no_ground = frame(&mut painter, &mut ed);
     ed.show_ground = true;
     ed.show_props = false;
     let no_props = frame(&mut painter, &mut ed);
-    ed.show_building=false;
-    let floor_only=frame(&mut painter,&mut ed);
-    ed.show_building=true;
+    ed.show_building = false;
+    let floor_only = frame(&mut painter, &mut ed);
+    ed.show_building = true;
     ed.white_model = true;
     let white_no_props = frame(&mut painter, &mut ed);
     ed.show_props = true;
@@ -946,12 +943,26 @@ fn native_variant_scene_keeps_building_resident() {
     );
     // Turning off the floor also enables an editing grid, so a mere diff
     // against that frame would not detect a collapsed placement matrix.
-    let floor_pixels = building.chunks_exact(4).zip(floor_only.chunks_exact(4)).zip(no_ground.chunks_exact(4))
-        .filter(|((composite,ground),grid)| composite==ground && *ground!=&floor_only[..4] && ground!=grid).count();
+    let floor_pixels = building
+        .chunks_exact(4)
+        .zip(floor_only.chunks_exact(4))
+        .zip(no_ground.chunks_exact(4))
+        .filter(|((composite, ground), grid)| {
+            composite == ground && *ground != &floor_only[..4] && ground != grid
+        })
+        .count();
+    // The 94C243EB Lot has five trees. Sampling a GLB-flipped V coordinate
+    // against raw RW4 data instead would turn the visible crown gray.
+    let foliage = building
+        .chunks_exact(4)
+        .zip(no_props.chunks_exact(4))
+        .filter(|(p, b)| p != b && p[1] > p[0].saturating_add(15) && p[1] > p[2].saturating_add(10))
+        .count();
+    assert!(foliage > 250);
     let props_pixels = count(&building, &no_props);
     let white_props = count(&white, &white_no_props);
     eprintln!(
-        "Visible floor {floor_pixels}, props {props_pixels}, white props {white_props} pixels"
+        "Visible floor {floor_pixels}, props {props_pixels}, foliage {foliage}, white props {white_props} pixels"
     );
     assert!(floor_pixels > 10_000 && props_pixels > 1000 && white_props > 1000);
     assert!(markers != empty && all != building && all != markers);

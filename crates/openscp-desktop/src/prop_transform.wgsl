@@ -5,9 +5,10 @@ struct Placed {
     pos: vec3f,
     normal: vec3f,
     tree: f32,
+    paint: u32,
 };
 fn place(index:u32, pos:vec3f, normal:vec3f)->Placed {
-    if index==0u { return Placed(pos,normal,0.); }
+    if index==0u { return Placed(pos,normal,0.,0u); }
     let m=placements[index];
     let x=m[0].xyz;
     let y=m[1].xyz;
@@ -16,5 +17,5 @@ fn place(index:u32, pos:vec3f, normal:vec3f)->Placed {
     let cofactor=mat3x3f(cross(y,z),cross(z,x),cross(x,y));
     let transformed=cofactor*normal*sign(dot(x,cofactor[0]));
     let n=select(normal,normalize(transformed),dot(transformed,transformed)>1e-24);
-    return Placed(mat3x3f(x,y,z)*pos+m[3].xyz,n,m[0].w);
+    return Placed(mat3x3f(x,y,z)*pos+m[3].xyz,n,m[0].w,u32(m[1].w));
 }

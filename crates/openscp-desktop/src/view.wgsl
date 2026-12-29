@@ -24,7 +24,7 @@ struct Vary {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec3<f32>,
-    @location(2) @interpolate(flat) tree: f32,
+    @location(2) @interpolate(flat) prop: i32,
 };
 fn sample_raw(p:vec2<i32>)->vec4<u32>{
     return textureLoad(data,clamp(p,vec2<i32>(0),vec2<i32>(c.dims.xy)-1),0);
@@ -40,14 +40,14 @@ fn altitude(p:vec2<i32>)->f32{
     let uv=vec2f(cell)/f32(n);
     if c.settings.x==5. {
         let world=c.lot_frame[2].xyz+c.lot_frame[0].xyz*(uv.x-0.5)+c.lot_frame[1].xyz*(uv.y-0.5);
-        return Vary(c.vp*vec4f(world/c.dims.w,1.),uv,vec3f(0.),0.);
+        return Vary(c.vp*vec4f(world/c.dims.w,1.),uv,vec3f(0.),0);
     }
     let p=(uv-0.5)*c.dims.xy/max(c.dims.x,c.dims.y);
     var z=0.;
     if c.settings.x==0. && n>1 {
         z=(altitude(vec2i(uv*c.dims.xy))-c.settings.z)/c.dims.w;
     }
-    return Vary(c.vp*vec4f(p,z,1.),vec2f(uv.x,select(uv.y,1.-uv.y,c.settings.x==1.)),vec3f(0.),0.);
+    return Vary(c.vp*vec4f(p,z,1.),vec2f(uv.x,select(uv.y,1.-uv.y,c.settings.x==1.)),vec3f(0.),0);
 }
 @vertex fn mesh(@location(0) pos:vec3f,@location(1) normal:vec3f,@location(2) color:vec3f,
                 @builtin(instance_index) instance:u32)->Vary{
@@ -55,7 +55,7 @@ fn altitude(p:vec2<i32>)->f32{
     let light=0.36+0.64*max(0.,dot(normalize(p.normal),normalize(vec3f(-0.48,0.32,0.82))));
     let albedo=select(color, vec3f(0.76,0.78,0.8), c.settings.x==4.);
     let intensity=select(1.,mix(0.22,1.,c.sun.w),c.zenith.w>0.);
-    return Vary(c.vp*vec4f(p.pos,1.),vec2f(-1.),albedo*light*intensity,0.);
+    return Vary(c.vp*vec4f(p.pos,1.),vec2f(-1.),albedo*light*intensity,0);
 }
 // Reproduce edgeMask and lotRegion on the visible pixels. Restrict the
 // shoulder to the original mask and preserve single-pixel stripes.
@@ -172,18 +172,29 @@ fn lot_color(p:vec2i)->vec3f{
 @vertex fn diffuse_vertex(@location(0) pos:vec3f, @location(1) normal:vec3f, @location(2) uv:vec2f,
                           @builtin(instance_index) instance:u32)->Vary {
     let p=place(instance,pos,normal);
-    return Vary(c.vp*vec4f(p.pos,1.),select(uv,vec2f(uv.x,1.-uv.y),p.tree>0.),p.normal,p.tree);
+    // RW4 coordinates are already native. In the old GLB path the exporter
+    // negates V, then getTreeModelObject flips the texture back.
+    return Vary(c.vp*vec4f(p.pos,1.),uv,p.normal,select(i32(p.paint),-1,p.tree>0.));
 }
+// Same linear paint strip and alpha semantics as getPropModelObject.
+const paint_strip=array(
+    vec3f(.92,.92,.9), vec3f(.75,.76,.78), vec3f(.16,.17,.19),
+    vec3f(.55,.57,.6), vec3f(.72,.16,.14), vec3f(.38,.1,.1),
+    vec3f(.16,.28,.55), vec3f(.1,.14,.32), vec3f(.2,.45,.2),
+    vec3f(.14,.36,.34), vec3f(.78,.6,.14), vec3f(.65,.34,.12)
+);
 @fragment fn diffuse_pixel(v:Vary)->@location(0) vec4f {
     let albedo=textureSample(diffuse_map,diffuse_sampler,v.uv);
-    if v.tree>0. && albedo.a<0.5 { discard; }
+    if v.prop<0 && albedo.a<0.5 { discard; }
+    var color=albedo.rgb;
+    if v.prop>0 { color=mix(paint_strip[v.prop-1],color,albedo.a); }
     // Studio key, sky and rim in linear light. The diffuse input and frame
     // are both sRGB. Do not alpha-test vehicle glass or embedded prop maps.
     let eye=-normalize(vec3f(c.vp[0].z,c.vp[1].z,c.vp[2].z));
     let n=normalize(v.color+1e-7*eye);
     let key=max(0.,dot(n,normalize(vec3f(-0.48,0.32,0.82)+eye)));
     let rim=pow(1.-min(1.,abs(dot(n,eye))),3.);
-    let linear=albedo.rgb*(1.6+2.2*key+rim+0.3*n.z)*mix(0.22,1.,c.sun.w);
+    let linear=color*(1.6+2.2*key+rim+0.3*n.z)*mix(0.22,1.,c.sun.w);
     // Hejl filmic curve gives headroom for the key and lifts dark props.
     // The curve returns a display value, so undo its built-in gamma here.
     let x=max(linear-0.004,vec3f(0.));
