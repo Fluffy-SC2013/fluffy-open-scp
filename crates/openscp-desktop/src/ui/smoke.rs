@@ -250,6 +250,40 @@ impl Studio {
                                 assert_eq!(Page::Overrides.title(s.language),"Override detection");
                             }
                             47=>{s.change_language(cx);s.go(Page::Overview,w,cx)}
+                            48=>{
+                                use sc_properties::{Property,PropertyFile,PropType,PropertyEncoding,Kind,Value};
+                                let data=PropertyFile{claimed_count:2,values:vec![
+                                    Property{hash:1,prop_type:PropType::UInt32,kind:Kind::Scalar(Value::UInt32(7)),encoding:PropertyEncoding::default()},
+                                    Property{hash:2,prop_type:PropType::Bool,kind:Kind::Scalar(Value::Bool(true)),encoding:PropertyEncoding::default()}
+                                ]}.encode_canonical().unwrap();
+                                let tgi=dbpf::ResourceId{type_id:sc_properties::PROPERTY_RESOURCE_TYPE,group:123,instance:543};
+                                let package=dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(tgi,data)]).unwrap();
+                                let source=root.join("source.package");
+                                std::fs::write(&source,package).unwrap();
+                                s.browse(source.display().to_string(),cx)
+                            }
+                            49=>{
+                                let v=&s.shell.browser.current.as_ref().unwrap().resources.items[0];
+                                s.inspect(v.tgi.clone(),0,true,cx)
+                            }
+                            50=>s.edit_properties(w,cx),
+                            51=>s.edit_row(0,w,cx),
+                            52=>{
+                                s.smoke_property_input("42",w,cx);
+                                assert!(s.shell.browser.property_changed(cx));
+                                s.edit_row(1,w,cx)
+                            }
+                            53=>s.write_properties(root.join("export.package"),cx),
+                            54=>{
+                                assert!(s.saved);
+                                for (name,target) in [("source.package",7),("export.package",42)]{
+                                    let f=dbpf::Package::open(root.join(name)).unwrap();
+                                    let data=f.read(&f.entries()[0]).unwrap();
+                                    let file=sc_properties::PropertyFile::parse(&data).unwrap();
+                                    assert_eq!(file.get(1).unwrap().scalar(),Some(&sc_properties::Value::UInt32(target)));
+                                    assert_eq!(file.get(2).unwrap().scalar(),Some(&sc_properties::Value::Bool(true)));
+                                }
+                            }
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();

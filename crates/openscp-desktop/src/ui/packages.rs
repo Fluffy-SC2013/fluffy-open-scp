@@ -1,6 +1,9 @@
 use super::*;
+#[path = "property.rs"]
+mod property;
 use package::{ExportFormat as Format, TgiDto as Tgi};
 pub(super) struct Browser {
+    edit: Option<property::PropertyDraft>,
     regions: Vec<sc_properties::region_map::RegionSummary>,
     files: Vec<PackageFile>,
     pub(super) current: Option<package::OpenPackageResponse>,
@@ -16,6 +19,7 @@ pub(super) struct Browser {
 impl Browser {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         Self {
+            edit: None,
             regions: vec![],
             files: vec![],
             current: None,
@@ -69,6 +73,9 @@ impl Studio {
         .detach()
     }
     pub(super) fn scan_packages(&mut self, cx: &mut Context<Self>) {
+        if self.shell.browser.edit.is_some() {
+            return;
+        }
         if self.shell.browser.current.is_some() {
             let b = &self.shell.browser;
             return self.page_resources(0, b.filter, cx);
@@ -91,6 +98,20 @@ impl Studio {
         if self.shell.working {
             return;
         }
+        if self.shell.browser.property_changed(cx) {
+            self.navigate(Page::Packages, cx);
+            self.failed = Some(
+                self.language
+                    .t(
+                        "请先导出或放弃当前属性修改。",
+                        "Export or discard the current property edits first.",
+                    )
+                    .into(),
+            );
+            cx.notify();
+            return;
+        }
+        self.shell.browser.edit = None;
         let raster = self.shell.page == Page::Raster;
         self.navigate(Page::Packages, cx);
         let old = self
@@ -369,6 +390,9 @@ impl Studio {
     pub(super) fn packages_view(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
         let b = &self.shell.browser;
+        if b.edit.is_some() {
+            return self.property_view(p, cx);
+        }
         let mut top = row().child(ctl(
             "open-package",
             l.t("打开资源包", "Open package"),
@@ -679,6 +703,13 @@ impl Studio {
                 )
             }
         } else if let Some(data) = &b.props {
+            right = right.child(row().child(ctl(
+                "edit-properties",
+                l.t("编辑属性", "Edit properties"),
+                true,
+                cx,
+                |s, w, cx| s.edit_properties(w, cx),
+            )));
             for e in &data.entries {
                 details = details.child(
                     stack()

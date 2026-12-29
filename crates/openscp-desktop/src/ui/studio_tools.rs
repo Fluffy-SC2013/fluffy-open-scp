@@ -28,6 +28,18 @@ fn hex(value: &str) -> Option<u32> {
         .then(|| u32::from_str_radix(s, 16).ok())
         .flatten()
 }
+pub(super) fn overlay_destination(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|v| v.eq_ignore_ascii_case("package"))
+        && !path.exists()
+        && path
+            .parent()
+            .and_then(|dir| dir.canonicalize().ok())
+            .is_some_and(|dir| {
+                !dir.components()
+                    .any(|v| v.as_os_str().eq_ignore_ascii_case("SimCityData"))
+            })
+}
 impl Studio {
     pub(super) fn list_sources(&mut self, cx: &mut Context<Self>) {
         let map = self.shell.page == Page::Maps;
@@ -159,13 +171,7 @@ impl Studio {
         let Some(tgi) = self.raster_target(cx) else {
             return;
         };
-        if path
-            .components()
-            .any(|v| v.as_os_str().eq_ignore_ascii_case("SimCityData"))
-            || !path
-                .extension()
-                .is_some_and(|v| v.eq_ignore_ascii_case("package"))
-        {
+        if !overlay_destination(&path) {
             self.failed = Some(
                 self.language
                     .t(

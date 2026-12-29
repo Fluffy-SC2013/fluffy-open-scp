@@ -352,7 +352,7 @@ fn encode_overlay(
             output_path.to_string_lossy().into_owned(),
         ));
     }
-    write_export(&output_path, &overlay)?;
+    crate::package_service::write_new_export(&output_path, &overlay)?;
 
     Ok(SaveRasterOverlayResult {
         output_path: output_path.to_string_lossy().into_owned(),

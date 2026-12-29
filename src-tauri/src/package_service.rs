@@ -4838,7 +4838,10 @@ pub async fn patch_property_overlay(
                 PROPERTY_OVERLAY_MAX,
             )));
         }
+        #[cfg(tauri_host)]
         write_export(&output_path, &overlay).map_err(CommandError::from)?;
+        #[cfg(not(tauri_host))]
+        write_new_export(&output_path, &overlay).map_err(CommandError::from)?;
         Ok(PropertyPatchResult {
             output_path: request.output_path,
             tgi: tgi.into(),
@@ -6622,6 +6625,11 @@ pub(crate) fn export_media(
         let _ = fs::remove_file(&output);
     }
     result
+}
+
+pub(crate) fn write_new_export(path: &Path, bytes: &[u8]) -> Result<(), PackageError> {
+    validate_output_path(path)?;
+    crate::atomic_fs::write_atomic(path, bytes, false).map_err(PackageError::from)
 }
 
 pub(crate) fn write_export(path: &Path, bytes: &[u8]) -> Result<(), PackageError> {
