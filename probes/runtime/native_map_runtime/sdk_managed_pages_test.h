@@ -1,0 +1,162 @@
+#pragma once
+// Independent 9On12 device only. Pyramid colors differ at every level.
+// Render + read back to check native uploads separately from the CPU view.
+static void checkPagedPixels(IDirect3DDevice9* dev,IDirect3DTexture9* tex){
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IDirect3DStateBlock9> state;
+    ComPtr<IDirect3DSurface9> original,rt,copy;
+    assert(dev->CreateStateBlock(D3DSBT_ALL,&state)==D3D_OK);
+    assert(dev->GetRenderTarget(0,&original)==D3D_OK);
+    assert(dev->CreateRenderTarget(2,2,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&rt,nullptr)==D3D_OK);
+    assert(dev->CreateOffscreenPlainSurface(2,2,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,&copy,nullptr)==D3D_OK);
+    assert(dev->SetRenderTarget(0,rt.Get())==D3D_OK);
+    assert(dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1)==D3D_OK);
+    assert(dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE)==D3D_OK);
+    assert(dev->SetRenderState(D3DRS_ZENABLE,FALSE)==D3D_OK);
+    assert(dev->SetTexture(0,tex)==D3D_OK);
+    assert(dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1)==D3D_OK);
+    assert(dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1)==D3D_OK);
+    assert(dev->SetSamplerState(0,D3DSAMP_MIPFILTER,D3DTEXF_POINT)==D3D_OK);
+    struct Vertex{float x,y,z,w,u,v;} quad[4];
+    for(int i=0;i<4;++i)
+        quad[i]={float(i&1)*2-.5f,float(i/2)*2-.5f,0,1,.75f,.75f};
+    for(UINT m=0;m<12;++m){
+        assert(dev->SetSamplerState(0,D3DSAMP_MAXMIPLEVEL,m)==D3D_OK);
+        assert(dev->BeginScene()==D3D_OK);
+        assert(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex))==D3D_OK);
+        assert(dev->EndScene()==D3D_OK);
+        assert(dev->GetRenderTargetData(rt.Get(),copy.Get())==D3D_OK);
+        D3DLOCKED_RECT r{};
+        assert(copy->LockRect(&r,nullptr,D3DLOCK_READONLY)==D3D_OK);
+        assert(*static_cast<DWORD*>(r.pBits)==0x80402010u+m);
+        assert(copy->UnlockRect()==D3D_OK);
+    }
+    assert(dev->SetRenderTarget(0,original.Get())==D3D_OK);
+    assert(state->Apply()==D3D_OK);
+}
+
+static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
+    using Microsoft::WRL::ComPtr;
+    namespace draw=contour::draw;
+    namespace pages=draw::managed;
+    using T=IDirect3DTexture9;
+    auto create=[&](UINT edge,bool paged){
+        ComPtr<T> t;
+        if(paged){
+            assert(dev->CreateTexture(edge,edge,0,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&t,nullptr)==D3D_OK);
+        }else{
+            assert(draw::makeTexture.get(dev)(dev,edge,edge,0,0,D3DFMT_A8R8G8B8,
+                                               D3DPOOL_MANAGED,&t,nullptr)==D3D_OK);
+        }
+        assert(bool(pages::asPage(t.Get()))==(paged && edge>=2048));
+        for(UINT m=0;m<t->GetLevelCount();++m){
+            D3DLOCKED_RECT lr{};
+            assert(t->LockRect(m,&lr,nullptr,0)==D3D_OK);
+            for(UINT row=0;row<(edge>>m);++row)
+                std::fill_n(reinterpret_cast<DWORD*>(static_cast<BYTE*>(lr.pBits)+row*lr.Pitch),
+                            edge>>m,0x80402010u+m);
+            assert(t->UnlockRect(m)==D3D_OK);
+        }
+        return t;
+    };
+    assert(!pages::head);
+    for(UINT n:{1u,12u}){
+        ComPtr<T> t;
+        assert(dev->CreateTexture(2048,2048,n,0,D3DFMT_X8R8G8B8,D3DPOOL_MANAGED,&t,nullptr)==D3D_OK);
+        assert(pages::asPage(t.Get()) && t->GetLevelCount()==n);
+        D3DLOCKED_RECT r{};
+        for(UINT i=n;i;--i){
+            assert(t->LockRect(i-1,&r,nullptr,0)==D3D_OK);
+            memset(r.pBits,0xab,size_t(r.Pitch)*(2048u>>(i-1)));
+            assert(t->UnlockRect(i-1)==D3D_OK);
+        }
+        assert(dev->SetTexture(0,t.Get())==D3D_OK);
+        assert(dev->SetTexture(0,nullptr)==D3D_OK);
+        const auto uploads=draw::pacedFlushes;
+        assert(dev->EvictManagedResources()==D3D_OK);
+        assert(dev->SetTexture(0,t.Get())==D3D_OK && uploads==draw::pacedFlushes);
+        assert(dev->SetTexture(0,nullptr)==D3D_OK);
+    }
+    {
+        ComPtr<T> compressed,smallTex,rt;
+        assert(dev->CreateTexture(2048,2048,1,0,D3DFMT_DXT1,D3DPOOL_MANAGED,&compressed,nullptr)==D3D_OK);
+        assert(dev->CreateTexture(512,512,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&smallTex,nullptr)==D3D_OK);
+        assert(dev->CreateTexture(2048,2048,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,
+                                  D3DPOOL_DEFAULT,&rt,nullptr)==D3D_OK);
+        for(auto* t:{compressed.Get(),smallTex.Get(),rt.Get()})assert(!pages::asPage(t));
+    }
+    ComPtr<T> tex=create(2048,true);
+    auto page=pages::asPage(tex.Get());
+    assert(page && !page->dirty && !page->locked() && !page->managed);
+    ComPtr<IDirect3DBaseTexture9> bound;
+    ComPtr<IDirect3DStateBlock9> captured;
+    assert(dev->BeginStateBlock()==D3D_OK);
+    assert(dev->SetTexture(1,tex.Get())==D3D_OK);
+    assert(dev->EndStateBlock(&captured)==D3D_OK);
+    assert(captured->Apply()==D3D_OK);
+    assert(dev->GetTexture(1,&bound)==D3D_OK && bound.Get()==tex.Get());
+    assert(dev->UpdateTexture(tex.Get(),tex.Get())==D3DERR_INVALIDCALL);
+    assert(dev->SetTexture(1,nullptr)==D3D_OK);
+    captured.Reset();
+    bound.Reset();
+    for(UINT m=0;m<12;++m){
+        D3DSURFACE_DESC desc{};
+        assert(tex->GetLevelDesc(m,&desc)==D3D_OK && desc.Pool==D3DPOOL_MANAGED && desc.Width==(2048u>>m));
+        D3DLOCKED_RECT lr{};
+        assert(tex->LockRect(m,&lr,nullptr,D3DLOCK_READONLY)==D3D_OK);
+        assert(tex->LockRect(m,&lr,nullptr,0)==D3DERR_INVALIDCALL);
+        assert(*static_cast<DWORD*>(lr.pBits)==0x80402010u+m);
+        assert(tex->UnlockRect(m)==D3D_OK && !page->locked());
+        assert(tex->UnlockRect(m)==D3DERR_INVALIDCALL);
+    }
+    RECT box={1,2,2,3};
+    D3DLOCKED_RECT lr{};
+    assert(tex->LockRect(11,&lr,&box,0)==D3DERR_INVALIDCALL);
+    assert(tex->LockRect(0,&lr,&box,0)==D3D_OK);
+    *static_cast<DWORD*>(lr.pBits)=0xdeadbeef;
+    assert(tex->UnlockRect(0)==D3D_OK);
+    checkPagedPixels(dev,tex.Get());
+    assert(dev->SetTexture(0,tex.Get())==D3D_OK);
+    assert(dev->Reset(&pp)==D3D_OK);
+    assert(!page->native && page->file);
+    checkPagedPixels(dev,tex.Get());
+    assert(page->native && !page->managed && !page->dirty);
+    ComPtr<IDirect3DSurface9> surface;
+    assert(dev->SetTexture(0,tex.Get())==D3D_OK && dev->SetTexture(5,tex.Get())==D3D_OK);
+    assert(tex->GetSurfaceLevel(0,&surface)==D3D_OK && page->managed);
+    for(UINT slot:{0u,5u}){
+        assert(dev->GetTexture(slot,&bound)==D3D_OK && bound.Get()==tex.Get());
+        assert(dev->SetTexture(slot,nullptr)==D3D_OK);
+        bound.Reset();
+    }
+    assert(surface->LockRect(&lr,&box,D3DLOCK_READONLY)==D3D_OK);
+    assert(*static_cast<DWORD*>(lr.pBits)==0xdeadbeef);
+    assert(surface->UnlockRect()==D3D_OK);
+    surface.Reset();
+    tex.Reset();
+    assert(!pages::head);
+    puts("PASS 9On12 managed 2048 RGBA: 12 GPU + CPU mips, partial lock, surface, state block and Reset");
+    puts("PASS 9On12 XRGB 1/12 levels, reversed writes, menu eviction, DXT/RT/small bypass, bound promotion");
+    if(!sdk_va::envFlag("OPENSCP_TEST_PAGES_STRESS"))return;
+    for(bool paged:{false,true,true}){
+        sdk_va::Headroom before{},peak{},after{};
+        assert(sdk_va::queryHeadroom(&before));
+        std::vector<ComPtr<T>> retained;
+        for(int n=0;n<22;++n){
+            auto t=create(2048,paged);
+            if(!paged){t->PreLoad();draw::paceUpload(dev);}
+            assert(dev->SetTexture(0,t.Get())==D3D_OK);
+            retained.push_back(t);
+        }
+        assert(dev->SetTexture(0,nullptr)==D3D_OK);
+        assert(sdk_va::queryHeadroom(&peak));
+        retained.clear();
+        assert(!pages::head);
+        dev->EvictManagedResources();
+        assert(sdk_va::queryHeadroom(&after));
+        printf("PASS 22 x 2048 RGBA mode=%s free MiB=%u -> %u -> %u largest=%u -> %u -> %u\n",
+               paged?"paged":"managed",before.availVirtualMiB,peak.availVirtualMiB,after.availVirtualMiB,
+               before.largestFree>>20,peak.largestFree>>20,after.largestFree>>20);
+        if(paged)assert(before.availVirtualMiB<peak.availVirtualMiB+128u);
+    }
+}

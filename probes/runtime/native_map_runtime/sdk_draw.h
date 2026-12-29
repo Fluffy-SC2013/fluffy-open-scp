@@ -53,6 +53,8 @@ using UnlockTex=HRESULT(WINAPI*)(IDirect3DTexture9*,UINT);
 static SlotTable<MakeTexture> makeTexture;
 static SlotTable<UnlockTex> unlockTexture;
 static volatile LONG pacedFlushes;
+static void paceUpload(Device*);
+#include "sdk_managed_pages.h"
 #endif
 #endif
 struct Raster {unsigned words[11];};
@@ -284,6 +286,9 @@ static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
     invalidate();
     sceneDevice::lost();
     trimCompiled(d,0);
+#if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
+    managed::dropGpu(d);
+#endif
     HRESULT hr=resets.get(d)(d,params);
     if(SUCCEEDED(hr)){
         restoreBindings(d);
@@ -292,6 +297,7 @@ static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
     return hr;
 }
 static HRESULT WINAPI endRecord(Device*,Block**);
+static HRESULT WINAPI setTexture(Device*,DWORD,IDirect3DBaseTexture9*);
 static thread_local LONG recordedHere;
 static HRESULT WINAPI beginRecord(Device* d){
     restoreCubeBias(d);
@@ -305,6 +311,10 @@ static HRESULT WINAPI beginRecord(Device* d){
         InterlockedExchange(&disabled,1);
         InterlockedDecrement(&recording);
     }else{
+#if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
+        // Recording may select a separate system dispatch table.
+        if(managed::active())attach(d,65,setTexture,textures);
+#endif
         ++recordedHere;
     }
     return hr;
@@ -409,6 +419,13 @@ static void restoreCubeBias(Device* d){
 // value on a successful unbind or type change even if EA elides its next
 // SetSamplerState. No texture references or extra reads on other stages.
 static HRESULT WINAPI setTexture(Device* d,DWORD i,IDirect3DBaseTexture9* value){
+#if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
+    if(auto page=managed::asPage(value)){
+        const HRESULT status=page->bindTo(d,i,textures.get(d));
+        if(i==6 && status==D3D_OK && cubeBias.device==d && !recording)restoreCubeBias(d);
+        return status;
+    }
+#endif
     const HRESULT hr=textures.get(d)(d,i,value);
 #ifdef OPENSCP_SCENE74
     if(i==0 && hr==D3D_OK && value)composite::sourceBound(d,value);
@@ -573,9 +590,12 @@ static HRESULT WINAPI unlockManaged(IDirect3DTexture9* tex,UINT level){
     pendingPixels=0;
     Microsoft::WRL::ComPtr<IDirect3DDevice9> dev;
     Microsoft::WRL::ComPtr<IDirect3DDevice9On12> provider;
+    if(SUCCEEDED(tex->GetDevice(&dev)) && SUCCEEDED(dev.As(&provider)))paceUpload(dev.Get());
+    return hr;
+}
+static void paceUpload(Device* dev){
     Microsoft::WRL::ComPtr<IDirect3DQuery9> query;
-    if(SUCCEEDED(tex->GetDevice(&dev)) && SUCCEEDED(dev.As(&provider)) &&
-       SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_EVENT,&query)) &&
+    if(SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_EVENT,&query)) &&
        SUCCEEDED(query->Issue(D3DISSUE_END))){
         const ULONGLONG flushStart=GetTickCount64();
         while(query->GetData(nullptr,0,D3DGETDATA_FLUSH)==S_FALSE){
@@ -584,11 +604,13 @@ static HRESULT WINAPI unlockManaged(IDirect3DTexture9* tex,UINT level){
         }
         InterlockedIncrement(&pacedFlushes);
     }
-    return hr;
 }
 static HRESULT WINAPI createManagedTexture(Device* d,UINT w,UINT h,UINT levels,DWORD usage,
                                            D3DFORMAT fmt,D3DPOOL pool,IDirect3DTexture9** out,
                                            HANDLE* shared){
+    if(out && !shared && pool==D3DPOOL_MANAGED && !usage &&
+       managed::eligible(d,w,h,levels,fmt,setTexture) &&
+       managed::create(d,w,h,levels,fmt,out))return D3D_OK;
     HRESULT hr=makeTexture.get(d)(d,w,h,levels,usage,fmt,pool,out,shared);
     if(SUCCEEDED(hr) && out && *out && pool==D3DPOOL_MANAGED && !(usage&D3DUSAGE_RENDERTARGET) &&
        UINT64(w)*h>=512ull*512ull){
@@ -612,8 +634,14 @@ static void install(Device* d){
 #if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
     if(!sdk_va::envFlag("OPENSCP_DISABLE_9ON12_PRELOAD")){
         Microsoft::WRL::ComPtr<IDirect3DDevice9On12> provider;
-        if(SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(&provider))))
+        if(SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(&provider)))){
+            if(!sdk_va::envFlag("OPENSCP_DISABLE_9ON12_PAGES")){
+                attach(d,65,setTexture,textures);
+                attach(d,64,managed::getTexture,managed::reads);
+                attach(d,31,managed::updateTexture,managed::updates);
+            }
             attach(d,23,createManagedTexture,makeTexture);
+        }
     }
 #endif
 #ifdef OPENSCP_SCENE74

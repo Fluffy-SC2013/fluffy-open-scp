@@ -1,0 +1,381 @@
+#pragma once
+// Included inside contour::draw on the system D3D9On12 path. A 2048-square
+// managed RGBA chain occupies 21.34 MiB of *address space* even when evicted.
+// Keep the CPU bytes in an unnamed pagefile section. Only locked levels have
+// a view in x86. This trades system commit for VA, without discarding mips.
+//
+// SimCity-dev-ida.c:299141-299253 Raster::Lock/Unlock uses texture-level
+// locks. cAtlas::CopyPixels (1070734) also reads these after initial upload.
+// Only native textures cross the driver boundary.
+namespace managed {
+using Microsoft::WRL::ComPtr;
+using Texture=IDirect3DTexture9;
+using Base=IDirect3DBaseTexture9;
+using Read=HRESULT(WINAPI*)(Device*,DWORD,Base**);
+using Update=HRESULT(WINAPI*)(Device*,Base*,Base*);
+static SlotTable<Read> reads;
+static SlotTable<Update> updates;
+
+struct Guard {
+    SRWLOCK& lock;
+    explicit Guard(SRWLOCK& value):lock(value){AcquireSRWLockExclusive(&lock);}
+    ~Guard(){ReleaseSRWLockExclusive(&lock);}
+    Guard(const Guard&)=delete;
+    Guard& operator=(const Guard&)=delete;
+};
+struct Page;
+static SRWLOCK listLock=SRWLOCK_INIT;
+static Page* head;
+static std::atomic<const void*> pageTable;
+static bool active(){return pageTable.load(std::memory_order_acquire)!=nullptr;}
+static const void* tableOf(const void* p){return *reinterpret_cast<const void* const*>(p);}
+
+struct Level {
+    UINT width=0,height=0,offset=0;
+    void* view=nullptr;
+    DWORD flags=0;
+    UINT pitch()const{return 4*width;}
+    UINT size()const{return pitch()*height;}
+    BYTE* map(HANDLE file){
+        // Windows requires a 64 KiB aligned view offset, even for a 1x1 mip.
+        const UINT skip=offset&65535u;
+        view=MapViewOfFile(file,FILE_MAP_WRITE,0,offset-skip,size()+skip);
+        return view?static_cast<BYTE*>(view)+skip:nullptr;
+    }
+    void unmap(){if(view){UnmapViewOfFile(view);view=nullptr;}}
+    bool contains(const RECT* r)const{
+        return !r || (r->left>=0 && r->top>=0 && r->right>r->left && r->bottom>r->top &&
+                      UINT(r->right)<=width && UINT(r->bottom)<=height);
+    }
+    HRESULT copy(Texture* target,UINT index,HANDLE file){
+        BYTE* data=map(file);
+        if(!data)return E_OUTOFMEMORY;
+        D3DLOCKED_RECT lr{};
+        HRESULT hr=target->LockRect(index,&lr,nullptr,0);
+        if(SUCCEEDED(hr)){
+            for(UINT row=0;row<height;++row)
+                memcpy(static_cast<BYTE*>(lr.pBits)+row*lr.Pitch,data+row*pitch(),pitch());
+            hr=target->UnlockRect(index);
+        }
+        unmap();
+        return hr;
+    }
+};
+
+struct Page final : Texture {
+    SRWLOCK lock=SRWLOCK_INIT;
+    Page* next=nullptr;
+    volatile LONG refs=1;
+    ComPtr<Device> device;
+    ComPtr<Texture> native;
+    D3DFORMAT format;
+    UINT count;
+    Level levels[13]{};
+    HANDLE file=nullptr;
+    UINT dirty=0;
+    DWORD priority=0;
+    bool managed=false;
+    bool bound=false;
+
+    Page(Device* d,Texture* gpu,D3DFORMAT fmt,UINT n):device(d),native(gpu),format(fmt),count(n){}
+    ~Page(){
+        for(auto& level:levels)level.unmap();
+        if(file)CloseHandle(file);
+    }
+    bool init(UINT w,UINT h){
+        UINT total=0;
+        for(UINT i=0;i<count;++i){
+            levels[i]={w,h,total};
+            total+=levels[i].size();
+            w=(std::max)(1u,w>>1);
+            h=(std::max)(1u,h>>1);
+        }
+        file=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,total,nullptr);
+        if(!file)return false;
+        // Check that the largest lock is possible before publishing the object.
+        if(!levels[0].map(file))return false;
+        levels[0].unmap();
+        Guard guard(listLock);
+        pageTable.store(tableOf(this),std::memory_order_release);
+        next=head;
+        head=this;
+        return true;
+    }
+    HRESULT WINAPI QueryInterface(REFIID id,void** out) override{
+        if(!out)return E_POINTER;
+        *out=nullptr;
+        if(id!=__uuidof(IUnknown) && id!=__uuidof(IDirect3DResource9) &&
+           id!=__uuidof(Base) && id!=__uuidof(Texture))return E_NOINTERFACE;
+        *out=static_cast<Texture*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG WINAPI AddRef() override{return InterlockedIncrement(&refs);}
+    ULONG WINAPI Release() override{
+        {
+            Guard guard(listLock);
+            const LONG n=InterlockedDecrement(&refs);
+            if(n)return ULONG(n);
+            Page** link=&head;
+            while(*link!=this)link=&(*link)->next;
+            *link=next;
+        }
+        delete this;
+        return 0;
+    }
+    HRESULT WINAPI GetDevice(Device** out) override{
+        return out?device.CopyTo(out):D3DERR_INVALIDCALL;
+    }
+    D3DRESOURCETYPE WINAPI GetType() override{return D3DRTYPE_TEXTURE;}
+    DWORD WINAPI GetLevelCount() override{return count;}
+    HRESULT WINAPI GetLevelDesc(UINT i,D3DSURFACE_DESC* out) override{
+        if(!out || i>=count)return D3DERR_INVALIDCALL;
+        *out={format,D3DRTYPE_SURFACE,0,D3DPOOL_MANAGED,D3DMULTISAMPLE_NONE,0,
+              levels[i].width,levels[i].height};
+        return D3D_OK;
+    }
+    bool locked()const{
+        for(UINT i=0;i<count;++i)if(levels[i].view)return true;
+        return false;
+    }
+    HRESULT replaceBindings(Texture* replacement){
+        if(!bound || !native)return D3D_OK;
+        Device* d=device.Get();
+        auto read=reads.get(d);
+        auto write=textures.get(d);
+        DWORD changed[21]{};
+        UINT n=0;
+        for(DWORD i=0;i<21;++i){
+            // 16 pixel samplers, displacement and four vertex samplers.
+            const DWORD slot=i<16?i:D3DDMAPSAMPLER+(i-16);
+            ComPtr<Base> prior;
+            if(FAILED(read(d,slot,&prior)) || prior.Get()!=native.Get())continue;
+            const HRESULT hr=write(d,slot,replacement);
+            if(FAILED(hr)){
+                while(n)write(d,changed[--n],native.Get());
+                return hr;
+            }
+            changed[n++]=slot;
+        }
+        return D3D_OK;
+    }
+    // Nonstandard usage (a surface alias, private data or explicit LOD)
+    // needs native managed semantics. Promote once and preserve all bytes.
+    HRESULT promote(){
+        if(managed)return D3D_OK;
+        if(locked())return D3DERR_INVALIDCALL;
+        ComPtr<Texture> result;
+        Device* d=device.Get();
+        HRESULT hr=makeTexture.get(d)(d,levels[0].width,levels[0].height,count,
+                                      0,format,D3DPOOL_MANAGED,&result,nullptr);
+        if(FAILED(hr))return hr;
+        for(UINT i=0;i<count;++i){
+            hr=levels[i].copy(result.Get(),i,file);
+            if(FAILED(hr))return hr;
+        }
+        result->SetPriority(priority);
+        // RenderWare caches texture identity. It may not call SetTexture
+        // again after a surface write, so update every still-bound stage.
+        hr=replaceBindings(result.Get());
+        if(FAILED(hr))return hr;
+        native.Swap(result);
+        managed=true;
+        CloseHandle(file);
+        file=nullptr;
+        return D3D_OK;
+    }
+    HRESULT WINAPI GetSurfaceLevel(UINT i,IDirect3DSurface9** out) override{
+        if(!out || i>=count)return D3DERR_INVALIDCALL;
+        Guard guard(lock);
+        const HRESULT hr=promote();
+        return FAILED(hr)?hr:native->GetSurfaceLevel(i,out);
+    }
+    HRESULT WINAPI SetPrivateData(REFGUID key,const void* data,DWORD size,DWORD flags) override{
+        {
+            Guard guard(lock);
+            const HRESULT hr=promote();
+            if(FAILED(hr))return hr;
+        }
+        // A D3DSPD_IUNKNOWN callback may release another texture. Never
+        // invoke it under a page lock. A promoted resource survives Reset.
+        return native->SetPrivateData(key,data,size,flags);
+    }
+    HRESULT WINAPI GetPrivateData(REFGUID key,void* data,DWORD* size) override{
+        { Guard guard(lock); if(!managed)return D3DERR_NOTFOUND; }
+        return native->GetPrivateData(key,data,size);
+    }
+    HRESULT WINAPI FreePrivateData(REFGUID key) override{
+        { Guard guard(lock); if(!managed)return D3DERR_NOTFOUND; }
+        return native->FreePrivateData(key);
+    }
+    DWORD WINAPI SetPriority(DWORD p) override{
+        Guard guard(lock);
+        const DWORD old=priority;
+        priority=p;
+        if(native)native->SetPriority(p);
+        return old;
+    }
+    DWORD WINAPI GetPriority() override{Guard guard(lock);return priority;}
+    DWORD WINAPI SetLOD(DWORD n) override{
+        Guard guard(lock);
+        if((!n && !managed) || FAILED(promote()))return 0;
+        return native->SetLOD(n);
+    }
+    DWORD WINAPI GetLOD() override{Guard guard(lock);return managed?native->GetLOD():0;}
+    HRESULT WINAPI SetAutoGenFilterType(D3DTEXTUREFILTERTYPE type) override{
+        Guard guard(lock);
+        const HRESULT hr=promote();
+        return FAILED(hr)?hr:native->SetAutoGenFilterType(type);
+    }
+    D3DTEXTUREFILTERTYPE WINAPI GetAutoGenFilterType() override{
+        Guard guard(lock);
+        return managed?native->GetAutoGenFilterType():D3DTEXF_NONE;
+    }
+    void WINAPI GenerateMipSubLevels() override{
+        Guard guard(lock);
+        if(managed)native->GenerateMipSubLevels();
+    }
+
+    HRESULT upload(UINT i){
+        auto& mip=levels[i];
+        ComPtr<Texture> staging;
+        Device* d=device.Get();
+        HRESULT hr=makeTexture.get(d)(d,mip.width,mip.height,1,0,format,
+                                      D3DPOOL_SYSTEMMEM,&staging,nullptr);
+        if(FAILED(hr))return hr;
+        hr=mip.copy(staging.Get(),0,file);
+        if(FAILED(hr))return hr;
+        ComPtr<IDirect3DSurface9> src,dst;
+        hr=staging->GetSurfaceLevel(0,&src);
+        if(SUCCEEDED(hr))hr=native->GetSurfaceLevel(i,&dst);
+        if(SUCCEEDED(hr))hr=d->UpdateSurface(src.Get(),nullptr,dst.Get(),nullptr);
+        return hr;
+    }
+    HRESULT resolve(){
+        if(managed)return D3D_OK;
+        if(locked())return D3DERR_INVALIDCALL;
+        const bool restoring=!native;
+        if(restoring){
+            Device* d=device.Get();
+            HRESULT hr=makeTexture.get(d)(d,levels[0].width,levels[0].height,count,
+                                          0,format,D3DPOOL_DEFAULT,&native,nullptr);
+            if(FAILED(hr))return hr;
+            native->SetPriority(priority);
+        }
+        for(UINT i=0;i<count;++i)if(dirty&(1u<<i)){
+            const HRESULT hr=upload(i);
+            if(FAILED(hr))return hr;
+            dirty&=~(1u<<i);
+        }
+        if(restoring)paceUpload(device.Get());
+        return D3D_OK;
+    }
+    HRESULT bindTo(Device* d,DWORD slotIndex,TextureWrite send){
+        if(device.Get()!=d)return D3DERR_INVALIDCALL;
+        Guard guard(lock);
+        HRESULT hr=resolve();
+        if(FAILED(hr) && (hr==D3DERR_DEVICELOST || FAILED(promote())))return hr;
+        hr=send(d,slotIndex,native.Get());
+        if(SUCCEEDED(hr))bound=true;
+        return hr;
+    }
+    void WINAPI PreLoad() override{
+        Guard guard(lock);
+        if(SUCCEEDED(resolve()))native->PreLoad();
+    }
+    HRESULT WINAPI LockRect(UINT i,D3DLOCKED_RECT* out,const RECT* rect,DWORD flags) override{
+        if(i>=count || !out || !levels[i].contains(rect))return D3DERR_INVALIDCALL;
+        Guard guard(lock);
+        if(managed)return native->LockRect(i,out,rect,flags);
+        auto& mip=levels[i];
+        if(mip.view || (flags&~(D3DLOCK_READONLY|D3DLOCK_NOSYSLOCK|D3DLOCK_NO_DIRTY_UPDATE)))
+            return D3DERR_INVALIDCALL;
+        BYTE* data=mip.map(file);
+        if(!data)return E_OUTOFMEMORY;
+        mip.flags=flags;
+        out->Pitch=INT(mip.pitch());
+        out->pBits=rect?data+mip.pitch()*rect->top+4*rect->left:data;
+        return D3D_OK;
+    }
+    HRESULT WINAPI UnlockRect(UINT i) override{
+        if(i>=count)return D3DERR_INVALIDCALL;
+        {
+            Guard guard(lock);
+            if(managed)return native->UnlockRect(i);
+            auto& mip=levels[i];
+            if(!mip.view)return D3DERR_INVALIDCALL;
+            mip.unmap();
+            if(mip.flags&(D3DLOCK_READONLY|D3DLOCK_NO_DIRTY_UPDATE))return D3D_OK;
+            dirty|=1u<<i;
+            // CPU ownership succeeds even if the device is lost. Retain the
+            // dirty bits and retry on the next PreLoad or SetTexture.
+            if(!native || FAILED(resolve()))return D3D_OK;
+        }
+        // Pace the largest level itself, irrespective of mip write order.
+        if(!i)paceUpload(device.Get());
+        return D3D_OK;
+    }
+    HRESULT WINAPI AddDirtyRect(const RECT* r) override{
+        Guard guard(lock);
+        if(managed)return native->AddDirtyRect(r);
+        if(!levels[0].contains(r))return D3DERR_INVALIDCALL;
+        dirty=(1u<<count)-1;
+        return D3D_OK;
+    }
+};
+
+static Page* asPage(Base* value){
+    return value && tableOf(value)==pageTable.load(std::memory_order_acquire)?
+        static_cast<Page*>(value):nullptr;
+}
+static void dropGpu(Device* d){
+    Guard guard(listLock);
+    for(Page* p=head;p;p=p->next)if(p->device.Get()==d){
+        Guard hold(p->lock);
+        if(!p->managed){
+            p->native.Reset();
+            p->bound=false;
+            p->dirty=(1u<<p->count)-1;
+        }
+    }
+}
+static HRESULT WINAPI getTexture(Device* d,DWORD slotIndex,Base** out){
+    HRESULT hr=reads.get(d)(d,slotIndex,out);
+    if(FAILED(hr) || !out || !*out || !active())return hr;
+    Guard guard(listLock);
+    for(Page* p=head;p;p=p->next){
+        Guard hold(p->lock);
+        if(p->native.Get()==*out){
+            p->AddRef();
+            (*out)->Release();
+            *out=p;
+            break;
+        }
+    }
+    return hr;
+}
+// A managed texture is neither a SYSTEMMEM source nor a DEFAULT destination.
+static HRESULT WINAPI updateTexture(Device* d,Base* src,Base* dst){
+    if(asPage(src) || asPage(dst))return D3DERR_INVALIDCALL;
+    return updates.get(d)(d,src,dst);
+}
+static bool eligible(Device* d,UINT w,UINT h,UINT levels,D3DFORMAT format,TextureWrite set){
+    if(w!=h || (w!=2048 && w!=4096) || levels>13 ||
+       (format!=D3DFMT_A8R8G8B8 && format!=D3DFMT_X8R8G8B8))return false;
+    auto table=*reinterpret_cast<void***>(d);
+    if(table[65]!=reinterpret_cast<void*>(set) ||
+       table[64]!=reinterpret_cast<void*>(getTexture) ||
+       table[31]!=reinterpret_cast<void*>(updateTexture))return false;
+    ComPtr<IDirect3DDevice9On12> provider;
+    return SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(&provider)));
+}
+static bool create(Device* d,UINT w,UINT h,UINT n,D3DFORMAT fmt,Texture** out){
+    ComPtr<Texture> gpu;
+    if(FAILED(makeTexture.get(d)(d,w,h,n,0,fmt,D3DPOOL_DEFAULT,&gpu,nullptr)))return false;
+    Page* page=new(std::nothrow) Page(d,gpu.Get(),fmt,gpu->GetLevelCount());
+    if(!page)return false;
+    if(!page->count || page->count>13 || !page->init(w,h)){delete page;return false;}
+    *out=page;
+    return true;
+}
+}

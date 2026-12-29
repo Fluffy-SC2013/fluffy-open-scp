@@ -614,6 +614,9 @@ static void checkVariantIndex(){
 #elif defined(OPENSCP_SCENE74)
 #include "sdk_scene_composite_test.h"
 #endif
+#if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
+#include "sdk_managed_pages_test.h"
+#endif
 int main(){
     checkVariantIndex();
     namespace g=contour::draw;
@@ -940,6 +943,7 @@ int main(){
         printf("PASS 9On12 paced large-texture PreLoad: flushes=%ld VA free %u -> %u -> %u MiB\n",
                g::pacedFlushes-flushesBefore,before.availVirtualMiB,peak.availVirtualMiB,after.availVirtualMiB);
     }
+    if(!sdk_va::envFlag("OPENSCP_DISABLE_9ON12_PAGES"))checkPagedTextures(dev,pp);
 #endif
     checkVulkan(dev,pp);
 #endif
