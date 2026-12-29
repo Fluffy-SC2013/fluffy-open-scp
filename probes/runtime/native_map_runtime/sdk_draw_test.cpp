@@ -617,6 +617,9 @@ static void checkVariantIndex(){
 #if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
 #include "sdk_managed_pages_test.h"
 #endif
+#if defined(OPENSCP_SKYLINE_PHOTO) && defined(OPENSCP_SKYLINE_UNIFIED)
+#include "sdk_batch_animation_test.h"
+#endif
 int main(){
     checkVariantIndex();
     namespace g=contour::draw;
@@ -666,6 +669,9 @@ int main(){
 #endif
 #ifdef OPENSCP_SKYLINE_PHOTO
     checkPhoto(dev);
+#ifdef OPENSCP_SKYLINE_UNIFIED
+    checkBatchAnimation(dev);
+#endif
 #endif
     assert(SUCCEEDED(dev->BeginScene()) && !g::eligible(dev));
     assert(SUCCEEDED(dev->EndScene()));

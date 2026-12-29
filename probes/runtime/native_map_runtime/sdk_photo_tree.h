@@ -4,6 +4,9 @@
 extern "C" bool sdk_tree_depth(DWORD*,unsigned);
 using CreateTreeVS=HRESULT(WINAPI*)(Device*,const DWORD*,IDirect3DVertexShader9**);
 static SlotTable<CreateTreeVS> vertexPrograms;
+#ifdef OPENSCP_SKYLINE_UNIFIED
+#include "sdk_batch_animation.h"
+#endif
 
 static bool treeProgram(const DWORD* code,DWORD (&copy)[441]){
     __try{
@@ -23,6 +26,19 @@ static bool treeProgram(const DWORD* code,DWORD (&copy)[441]){
 }
 static HRESULT WINAPI createVertexProgram(Device* d,const DWORD* code,IDirect3DVertexShader9** out){
     auto original=vertexPrograms.get(d);
+#ifdef OPENSCP_SKYLINE_UNIFIED
+    DWORD animation[batchAnimation::capacity];
+    if(out && batchAnimation::rewrite(code,animation)){
+        Microsoft::WRL::ComPtr<IDirect3DDevice9On12> provider;
+        if(SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(&provider)))){
+            Microsoft::WRL::ComPtr<IDirect3DVertexShader9> vs;
+            if(SUCCEEDED(original(d,animation,&vs)) && vs){
+                *out=vs.Detach();
+                return D3D_OK;
+            }
+        }
+    }
+#endif
     DWORD corrected[441];
     if(out && treeProgram(code,corrected)){
         IDirect3DVertexShader9* vs=nullptr;
