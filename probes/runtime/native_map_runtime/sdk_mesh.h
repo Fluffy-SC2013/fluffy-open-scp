@@ -60,7 +60,7 @@ static KeyBuffer& localKey(){
     static thread_local KeyBuffer key;
     return key;
 }
-static bool transfer(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool store){
+static bool transfer(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool store,bool localOnly){
     auto vec=reinterpret_cast<Vector*>(obj+0x10);
     if(!valid(vec[0],56,6<<20) || !valid(vec[1],2,2<<20) ||
        !valid(vec[2],88,440) || vec[2].first!=obj+0x44)return false;
@@ -122,7 +122,7 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool 
     }
     // A new owner must already have its own bindings. A fresh, empty
     // object or a road with registered props still needs native generation.
-    if(!reusable || !groups)return local;
+    if(localOnly || !reusable || !groups)return local;
     key.erase(key.begin()+allocStart,key.begin()+allocEnd);
     const unsigned context[]={io.kind,unsigned(InterlockedCompareExchange(&meshMap,0,0)),
         unsigned(InterlockedCompareExchange(&meshScale,0,0)),groups};
@@ -135,8 +135,8 @@ static bool transfer(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool 
     }
     return true;
 }
-static bool attempt(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool store){
-    try{return transfer(obj,junction,phase,epoch,store);}
+static bool attempt(Byte* obj,bool junction,unsigned phase,uint64_t epoch,bool store,bool localOnly=false){
+    try{return transfer(obj,junction,phase,epoch,store,localOnly);}
     catch(const std::bad_alloc&){return false;}
 }
 static void generate(Byte* obj,bool junction,Generator original){
@@ -145,8 +145,13 @@ static void generate(Byte* obj,bool junction,Generator original){
     if(!phase || phase>7)return original(obj);
     if(!meshLive)InterlockedExchange(&meshLive,1);
     load42::Scope geometryWork(load42::Mesh);
+    // The initial fill creates the native material groups. An identical
+    // fresh owner cannot consume a reload record without those groups.
+    // Keep same-owner reuse, but only seed the cross-owner/disk tier when
+    // this invocation already had bindings before calling the generator.
+    const bool unbound=word(obj+0x30)==word(obj+0x34);
 #ifdef OPENSCP_SKYLINE_MEMORY
-    if(authoredMapActive() && word(obj+0x30)==word(obj+0x34))return original(obj);
+    if(authoredMapActive() && unbound)return original(obj);
 #endif
     const auto epoch=binding();
     if(attempt(obj,junction,phase,epoch,false)){geometryWork.hit=true;return;}
@@ -156,7 +161,7 @@ static void generate(Byte* obj,bool junction,Generator original){
 #endif
     if(inSdkCity() && phase==retail::loadPhase() &&
        epoch==binding())
-        attempt(obj,junction,phase,epoch,true);
+        attempt(obj,junction,phase,epoch,true,unbound);
 }
 static void __fastcall road(Byte* obj,void*){generate(obj,false,path);}
 static void __fastcall junction(Byte* obj,void*){generate(obj,true,intersection);}

@@ -607,6 +607,11 @@ static void meshes(){
         for(int i=0;i<3;i++){vec[i].end=vec[i].first;vec[i].first[0]=0;}
         mesh::generate(obj,junction,original);
         assert(builds==1 && v[0]==10 && idx[0]==0 && obj[0x44]==12);
+        // Fresh bindings are local only. Even with matching materials,
+        // a new owner must generate once before the reload tier is seeded.
+        releaseMeshes();
+        v[0]=77;
+        assert(!mesh::attempt(obj,junction,7,mesh::binding(),false) && v[0]==77);
         obj[0x390]++;
         mesh::generate(obj,junction,original);
         assert(builds==2);
