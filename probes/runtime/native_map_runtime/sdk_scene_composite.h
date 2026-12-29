@@ -1,7 +1,6 @@
 #pragma once
 // One game scene, one compute dispatch. Consume the actual geometry,
-// animation, traffic and lighting after the final scene blit to BackBuffer
-// (simpleQuad) or ClearBloom on BackBuffer, before the next UI shader.
+// animation, traffic and lighting at the final LDR blit, before HUD drawing.
 // No copied game objects and no references survive the frame.
 namespace composite {
 using Device=IDirect3DDevice9;
@@ -11,10 +10,14 @@ using Microsoft::WRL::ComPtr;
 struct Frame {
     Device* device=nullptr;
     Surface* depth=nullptr;
+    Surface* sceneColor=nullptr;
+    Surface* back=nullptr;
+    uintptr_t inheritedZ=0;
     Shader* combine=nullptr;
     UINT width=0,height=0;
     LONG epoch=0;
-    bool depthOpaque=false;
+    bool mainDepth=false;
+    bool simple=false;
     bool done=false;
 };
 static thread_local Frame frame;
@@ -22,6 +25,8 @@ static thread_local bool held=false,enabled=true;
 static bool end(Device* d){
     const bool done=frame.device==d && frame.done;
     if(frame.depth)frame.depth->Release();
+    if(frame.sceneColor)frame.sceneColor->Release();
+    if(frame.back)frame.back->Release();
     frame={};
     return done;
 }
@@ -34,6 +39,7 @@ static void begin(Device* d,bool ready,bool down){
     city_vk::Guard guard;
     auto r=city_vk::active;
     if(!r || !r->sceneStorage || city_vk::admittedEpoch!=sdkCityRenderEpoch())return;
+    if(FAILED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&frame.back)))return;
     frame.device=d;frame.width=r->width;frame.height=r->height;
     frame.epoch=city_vk::admittedEpoch;
 }
@@ -42,18 +48,50 @@ static bool full(Device* d){
     return SUCCEEDED(d->GetViewport(&v)) && !v.X && !v.Y &&
            v.Width==frame.width && v.Height==frame.height;
 }
+static bool usable(Device* d){
+    return draw::scenePass(d) && draw::sdkCityFrameReady() && frame.epoch==sdkCityRenderEpoch() &&
+           sdkCityActive() && !authoredMapActive() && full(d);
+}
+// SCMain D828DE6D blits RT[9] via simpleQuad. In 40212005 the HUD
+// continues on BackBuffer, but in 40212015 layer 4B07FF08 renders it
+// into RT[9] and blits that texture again. Resolve the shared input once
+// when both shader and texture have been bound, in either order.
+// Only accept the full-sized single-mip LDR RT just left for BackBuffer.
+static void sourceBound(Device* d,IDirect3DBaseTexture9* value){
+    if(frame.device!=d || frame.done || !frame.combine || !frame.simple || !frame.sceneColor ||
+       !usable(d) || value->GetType()!=D3DRTYPE_TEXTURE)return;
+    auto* texture=static_cast<IDirect3DTexture9*>(value);
+    ComPtr<Surface> src;
+    if(texture->GetLevelCount()!=1 || FAILED(texture->GetSurfaceLevel(0,&src)) ||
+       src.Get()!=frame.sceneColor)return;
+    ComPtr<Shader> shader;
+    if(FAILED(d->GetPixelShader(&shader)) || shader.Get()!=frame.combine)return;
+    frame.combine=nullptr;
+    frame.done=city_vk::finish(d,true,cityChord(VK_F8),frame.depth,true,src.Get());
+}
+static void shaderBound(Device* d,Shader* shader,HRESULT hr){
+    if(frame.device!=d || !shader || frame.combine!=shader)return;
+    if(FAILED(hr)){frame.combine=nullptr;return;}
+    if(frame.simple && frame.sceneColor){
+        ComPtr<IDirect3DBaseTexture9> src;
+        if(SUCCEEDED(d->GetTexture(0,&src)) && src)sourceBound(d,src.Get());
+    }
+}
 static void rememberDepth(Device* d,bool allowReadOnlyZ=false){
-    // Keep the first full-res opaque scene depth buffer (RT[12] depthSurface)
-    // and never let later selectionDepth/dataVisDepth passes overwrite it.
-    if((frame.depth && frame.depthOpaque) || !full(d))return;
+    // Full resolution alone does not distinguish RT[12] from the default
+    // depth, selectionDepth or dataVisDepth. Prefer the depth paired with
+    // RT[8] HDRColor even when the transparent tail leaves writes disabled.
+    if(frame.mainDepth || !full(d))return;
     DWORD test=0,write=0;
     if(FAILED(d->GetRenderState(D3DRS_ZENABLE,&test)) || test==D3DZB_FALSE ||
        FAILED(d->GetRenderState(D3DRS_ZWRITEENABLE,&write)))return;
-    if(!write && (!allowReadOnlyZ || frame.depth))return;
+    if(!write && !allowReadOnlyZ)return;
     ComPtr<Surface> color;
     D3DSURFACE_DESC rt{};
     if(FAILED(d->GetRenderTarget(0,&color)) || FAILED(color->GetDesc(&rt)) ||
        rt.Width!=frame.width || rt.Height!=frame.height || rt.MultiSampleType!=D3DMULTISAMPLE_NONE)return;
+    const bool hdr=rt.Format==D3DFMT_A16B16G16R16F;
+    if(!hdr && frame.depth)return;
     ComPtr<Surface> z;
     D3DSURFACE_DESC desc{};
     if(SUCCEEDED(d->GetDepthStencilSurface(&z)) && SUCCEEDED(z->GetDesc(&desc)) &&
@@ -62,23 +100,41 @@ static void rememberDepth(Device* d,bool allowReadOnlyZ=false){
        (desc.Format==D3DFMT_D24S8 || desc.Format==D3DFMT_D24X8 || desc.Format==D3DFMT_D32F_LOCKABLE)){
         if(frame.depth)frame.depth->Release();
         frame.depth=z.Detach();
-        frame.depthOpaque=write!=FALSE;
+        frame.mainDepth=hdr;
     }
 }
 static void leavingDepth(Device* d,Surface* next){
     if(frame.device!=d || frame.done)return;
-    if(!frame.depth || !frame.depthOpaque){
+    if(!frame.mainDepth){
         ComPtr<Surface> cur;
-        if(SUCCEEDED(d->GetDepthStencilSurface(&cur)) && cur && cur.Get()!=next)
+        // SetRenderTarget followed by SetDepthStencilSurface briefly pairs
+        // a new camera's color with the old camera's depth.
+        if(SUCCEEDED(d->GetDepthStencilSurface(&cur)) && cur && cur.Get()!=next &&
+           reinterpret_cast<uintptr_t>(cur.Get())!=frame.inheritedZ)
             rememberDepth(d,true);
+        frame.inheritedZ=0;
     }
 }
 static void leavingTarget(Device* d,Surface* next){
     if(frame.device!=d || frame.done)return;
+    if(frame.sceneColor){frame.sceneColor->Release();frame.sceneColor=nullptr;}
+    const bool toBack=next && frame.back==next;
+    if(!frame.mainDepth){
+        ComPtr<Surface> cur;
+        d->GetDepthStencilSurface(&cur);
+        frame.inheritedZ=reinterpret_cast<uintptr_t>(cur.Get());
+    }
+    if(toBack && full(d)){
+        D3DSURFACE_DESC desc{};
+        ComPtr<Surface> old;
+        if(SUCCEEDED(d->GetRenderTarget(0,&old)) && old.Get()!=next &&
+           SUCCEEDED(old->GetDesc(&desc)) && desc.Format==D3DFMT_A8R8G8B8 &&
+           desc.Width==frame.width && desc.Height==frame.height &&
+           desc.MultiSampleType==D3DMULTISAMPLE_NONE && (desc.Usage&D3DUSAGE_RENDERTARGET))
+            frame.sceneColor=old.Detach();
+    }
     if(frame.combine){
-        ComPtr<Surface> back;
-        if(FAILED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)) || back.Get()!=next)
-            frame.combine=nullptr;
+        if(!toBack)frame.combine=nullptr;
     }else rememberDepth(d,true);
 }
 static void beforeShader(Device* d,Shader* shader){
@@ -87,11 +143,9 @@ static void beforeShader(Device* d,Shader* shader){
     if(frame.combine){
         if(frame.combine==shader)return;
         frame.combine=nullptr;
-        if(!draw::sdkCityFrameReady() || frame.epoch!=sdkCityRenderEpoch() || !sdkCityActive() ||
-           authoredMapActive() || !full(d))return;
-        ComPtr<Surface> target,back;
-        if(FAILED(d->GetRenderTarget(0,&target)) ||
-           FAILED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)) || back.Get()!=target.Get())return;
+        if(!usable(d))return;
+        ComPtr<Surface> target;
+        if(FAILED(d->GetRenderTarget(0,&target)) || frame.back!=target.Get())return;
         // Only suppress the EndScene fallback when the pre-UI resolve actually succeeded.
         frame.done=city_vk::finish(d,true,cityChord(VK_F8),frame.depth,true);
         return;
@@ -101,21 +155,21 @@ static void beforeShader(Device* d,Shader* shader){
     // Retail applyBloom targets offscreen HDRColor across all 4 quality tiers;
     // retail simpleQuad blits LDRColor -> BackBuffer directly before HUD UI.
     AcquireSRWLockShared(&variantLock);
-    bool match=false;
+    bool match=false,simple=false;
     for(unsigned link=variantIndex.first(shader);link;link=variantIndex.next[link-1]){
         const auto& v=variants[link-1];
         if(v.key==shader && (!v.device || v.device==d) &&
            (v.mode==VariantMode::SimpleQuad || v.mode==VariantMode::ClearBloom)){
-            match=true;break;
+            match=true;simple=v.mode==VariantMode::SimpleQuad;break;
         }
     }
     ReleaseSRWLockShared(&variantLock);
     if(match && full(d)){
-        ComPtr<Surface> target,back;
-        if(SUCCEEDED(d->GetRenderTarget(0,&target)) &&
-           SUCCEEDED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)) && back.Get()==target.Get()){
+        ComPtr<Surface> target;
+        if(SUCCEEDED(d->GetRenderTarget(0,&target)) && frame.back==target.Get()){
             rememberDepth(d,false);
             frame.combine=shader;
+            frame.simple=simple;
         }
     }
 }

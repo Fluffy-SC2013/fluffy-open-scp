@@ -716,7 +716,11 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     }
 #endif
 #if defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
-    return selectShader(device,shader,showReference,cityFocus());
+    const auto selected=selectShader(device,shader,showReference,cityFocus());
+#ifdef OPENSCP_SCENE74
+    composite::shaderBound(device,shader,selected);
+#endif
+    return selected;
 #elif defined(OPENSCP_SKYLINE_COMPARE) && defined(OPENSCP_SDK_PRELOAD)
     return selectShader(device,shader,showReference);
 #else

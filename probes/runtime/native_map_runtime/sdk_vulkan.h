@@ -562,7 +562,7 @@ inline void loading(){
 
 inline bool finish(IDirect3DDevice9* dev,bool city,bool split
 #ifdef OPENSCP_SCENE74
-                   ,IDirect3DSurface9* depth=nullptr,bool preUI=false
+                   ,IDirect3DSurface9* depth=nullptr,bool preUI=false,IDirect3DSurface9* sceneColor=nullptr
 #endif
                    ){
 #ifdef OPENSCP_SKYLINE_ISOLATE
@@ -688,7 +688,14 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
 #endif
         active=next.release();
     }
-    const int ran=active->run(provider.Get(),back.Get(),split
+    auto* color=back.Get();
+#ifdef OPENSCP_SCENE74
+    if(sceneColor){
+        if(!preUI || !active->sceneStorage)return false;
+        color=sceneColor;
+    }
+#endif
+    const int ran=active->run(provider.Get(),color,split
 #ifdef OPENSCP_SCENE74
                               ,depth,preUI
 #endif

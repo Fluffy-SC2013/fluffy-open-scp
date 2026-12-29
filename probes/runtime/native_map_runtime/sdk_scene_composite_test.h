@@ -183,6 +183,8 @@ static void sceneTrial(IDirect3DDevice9* dev){
         assert(frame.depth==z.Get());
         // 3. Offscreen applyBloom on HDRColor must NOT arm combine.
         assert(dev->SetPixelShader(bloom.Get())==S_OK && !frame.combine);
+        assert(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)==S_OK);
+        assert(dev->Clear(0,nullptr,D3DCLEAR_ZBUFFER,0,0.9f,0)==S_OK);
         // 4. Final simpleQuad blit to BackBuffer arms combine; next shader resolves once pre-UI.
         assert(dev->SetRenderTarget(0,back.Get())==S_OK);
         assert(dev->SetDepthStencilSurface(nullptr)==S_OK);
@@ -193,6 +195,48 @@ static void sceneTrial(IDirect3DDevice9* dev){
         D3DRECT ui={50,8,155,24};
         assert(dev->Clear(1,&ui,D3DCLEAR_TARGET,0xff57c184,1,0)==S_OK);
         assert(dev->EndScene()==S_OK && r->index==baseIdx+1 && !frame.depth);
+        // 40212015 draws its HUD into the sampled LDRColor and then copies
+        // it over BackBuffer. A resolve of the first back-buffer blit vanishes.
+        ComPtr<IDirect3DTexture9> ldr;
+        ComPtr<Surface> color;
+        assert(dev->CreateTexture(desc.Width,desc.Height,1,D3DUSAGE_RENDERTARGET,
+            D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&ldr,nullptr)==S_OK);
+        assert(ldr->GetSurfaceLevel(0,&color)==S_OK);
+        for(bool textureFirst:{false,true}){
+            const unsigned before=r->index;
+            assert(dev->SetDepthStencilSurface(selZ.Get())==S_OK);
+            assert(dev->BeginScene()==S_OK);
+            assert(dev->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE)==S_OK);
+            assert(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)==S_OK);
+            assert(dev->SetRenderTarget(0,hdr.Get())==S_OK);
+            assert(dev->SetDepthStencilSurface(z.Get())==S_OK);
+            assert(dev->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE)==S_OK);
+            assert(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)==S_OK);
+            assert(dev->SetRenderTarget(0,color.Get())==S_OK);
+            assert(dev->SetDepthStencilSurface(nullptr)==S_OK);
+            assert(dev->Clear(0,nullptr,D3DCLEAR_TARGET,0xff202020,1.f,0)==S_OK);
+            assert(dev->SetRenderTarget(0,back.Get())==S_OK);
+            assert(dev->SetRenderState(D3DRS_ZENABLE,FALSE)==S_OK);
+            if(textureFirst)assert(dev->SetTexture(0,ldr.Get())==S_OK && !frame.done);
+            assert(dev->SetPixelShader(simpleQuad.Get())==S_OK);
+            if(!textureFirst)assert(dev->SetTexture(0,ldr.Get())==S_OK);
+            assert(frame.done && r->index==before+1 && r->frameMode==4u && frame.depth==z.Get());
+            assert(dev->SetTexture(0,nullptr)==S_OK && dev->SetPixelShader(nullptr)==S_OK);
+            assert(dev->SetRenderTarget(0,color.Get())==S_OK);
+            assert(dev->Clear(1,&ui,D3DCLEAR_TARGET,0xff57c184,1,0)==S_OK);
+            assert(dev->SetRenderTarget(0,back.Get())==S_OK);
+            assert(dev->StretchRect(color.Get(),nullptr,back.Get(),nullptr,D3DTEXF_NONE)==S_OK);
+            assert(dev->EndScene()==S_OK && r->index==before+1 && !frame.depth && !frame.sceneColor && !frame.back);
+            assert(dev->GetRenderTargetData(back.Get(),read.Get())==S_OK);
+            D3DLOCKED_RECT rect{};
+            assert(read->LockRect(&rect,nullptr,D3DLOCK_READONLY)==S_OK);
+            auto rgb=[&](int x,int y){
+                return reinterpret_cast<DWORD*>(static_cast<BYTE*>(rect.pBits)+y*rect.Pitch)[x]&0xffffff;
+            };
+            assert(rgb(1,1)==0xffffu && rgb(70,12)==0x57c184u && rgb(55,55)>0x202020u);
+            assert(read->UnlockRect()==S_OK);
+        }
+        puts("PASS LDRColor HUD re-blit, both binding orders, old camera and selection depth rejected");
         // 5. Busy worker during pre-UI must leave frame.done=false so EndScene fallback stays armed.
         assert(dev->BeginScene()==S_OK);
         assert(dev->SetRenderTarget(0,back.Get())==S_OK);

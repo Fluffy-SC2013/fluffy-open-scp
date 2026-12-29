@@ -410,6 +410,9 @@ static void restoreCubeBias(Device* d){
 // SetSamplerState. No texture references or extra reads on other stages.
 static HRESULT WINAPI setTexture(Device* d,DWORD i,IDirect3DBaseTexture9* value){
     const HRESULT hr=textures.get(d)(d,i,value);
+#ifdef OPENSCP_SCENE74
+    if(i==0 && hr==D3D_OK && value)composite::sourceBound(d,value);
+#endif
     if(i==6 && hr==D3D_OK && cubeBias.device==d && !recording &&
        (!value || value->GetType()!=D3DRTYPE_CUBETEXTURE))restoreCubeBias(d);
     return hr;
@@ -614,6 +617,7 @@ static void install(Device* d){
     }
 #endif
 #ifdef OPENSCP_SCENE74
+    attach(d,65,setTexture,textures);
     attach(d,39,setDepth,depths);
 #endif
     if(!attach(d,16,resetDevice,resets) || !attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
