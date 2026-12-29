@@ -182,13 +182,23 @@ pub async fn acquire_editor_file(
 
 // Native editors keep the encoded texture and decoded pixels locally. Use the
 // same package scope and atlas as raster_catalog::read_lot_preview_atlases,
-// without the command's intermediate PNG, base64 and normal-map readback.
+// without the command's intermediate PNG and base64 encoding.
 #[cfg(not(tauri_host))]
 pub fn lot_surface(state: &AppState, directory: &str) -> Option<Vec<u8>> {
+    lot_sheet(state, directory, 0xA0DA9E6C)
+}
+
+#[cfg(not(tauri_host))]
+pub fn lot_normal(state: &AppState, directory: &str) -> Option<Vec<u8>> {
+    lot_sheet(state, directory, 0x60E7805D)
+}
+
+#[cfg(not(tauri_host))]
+fn lot_sheet(state: &AppState, directory: &str, instance: u32) -> Option<Vec<u8>> {
     let manager = &state.packages;
     let read = |p: &dbpf::Package| {
         let entry = p.entries().iter().find(|e| {
-            e.id.instance == 0xA0DA9E6C && e.id.type_id == 0x2F4E681B
+            e.id.instance == instance && e.id.type_id == 0x2F4E681B
         })?;
         p.read(entry).ok()
     };
@@ -216,6 +226,17 @@ pub fn scene_ground(
     directory: &str,
     tgi: dbpf::ResourceId,
 ) -> Option<(u32, u32, Vec<u8>)> {
+    scene_ground_with_center(state, directory, tgi).map(|(w, h, raw, _)| (w, h, raw))
+}
+
+/// Also resolve the overlay anchor in the same property read as the mask.
+/// See package_service::read_lot_editor_session and groundStage.ts.
+#[cfg(not(tauri_host))]
+pub fn scene_ground_with_center(
+    state: &AppState,
+    directory: &str,
+    tgi: dbpf::ResourceId,
+) -> Option<(u32, u32, Vec<u8>, Option<[f32; 2]>)> {
     use crate::package_service::{RESOURCE_DATA_MAX, find_raster_entry, resolve_lot_properties};
 
     if tgi.type_id != sc_properties::PROPERTY_RESOURCE_TYPE || directory.trim().is_empty() {
@@ -242,7 +263,17 @@ pub fn scene_ground(
         };
         let root = sc_properties::PropertyFile::parse(&read(current, tgi)?).ok()?;
         let properties = resolve_lot_properties(root, current, &manager, &state.store);
-        let key = sc_properties::LotEditorDocument::from_property_file(properties).lot_mask?;
+        let document = sc_properties::LotEditorDocument::from_property_file(properties);
+        let key = document.lot_mask?;
+        let center = document.lot_offset.or_else(|| {
+            let p = document.properties.get(0x00F9_EFBA)?;
+            match p.scalar().or_else(|| p.array()?.first())? {
+                sc_properties::Value::BoundingBox { min, max } => {
+                    Some([(min[0] + max[0]) / 2., (min[1] + max[1]) / 2.])
+                }
+                _ => None,
+            }
+        });
         let (package, id) = std::iter::once(current)
             .chain(packages.iter())
             .find_map(|p| find_raster_entry(p, key).map(|id| (p, id)))?;
@@ -261,7 +292,7 @@ pub fn scene_ground(
             let (above, below) = rgba.split_at_mut((rows - 1 - y) * stride);
             above[y * stride..(y + 1) * stride].swap_with_slice(&mut below[..stride]);
         }
-        Some((raster.width, raster.height, rgba))
+        Some((raster.width, raster.height, rgba, center))
     })();
     for package in acquired.packages {
         let _ = manager.release_editor_package(package.package_id);

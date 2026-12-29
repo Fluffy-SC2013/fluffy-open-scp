@@ -378,7 +378,8 @@ fn bind(scene: &mut Value, meta: &Value) -> Result<()> {
 }
 
 // Exact authored edge weights, including the narrow-stripe exclusion in relief.ts.
-fn edges(data: &[u8], w: usize, meta: &Value) -> Vec<u8> {
+/// Derive the exported LotMask from editable RGBA rows. Width must be nonzero.
+pub fn edges(data: &[u8], w: usize, meta: &Value) -> Vec<u8> {
     let mut result = data.to_vec();
     let h = data.len() / 4 / w;
     for channel in 0..4 {

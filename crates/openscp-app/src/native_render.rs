@@ -13,8 +13,8 @@ pub enum Paint {
 
 pub struct Facade {
     pub maps: Arc<Maps>,
-    /// Projected FLOAT4, material column + 0.5, interior seed.
-    pub vertices: Vec<[f32; 6]>,
+    /// Projected FLOAT4, material column + 0.5, interior seed, TANGENT0.
+    pub vertices: Vec<[f32; 9]>,
 }
 
 #[derive(Clone)]
@@ -78,6 +78,12 @@ impl Resolver {
                 }
                 // Same attributes as sc-exporter::gltf::export_glb_with_colors
                 // TEXCOORD_1, TEXCOORD_2 and TEXCOORD_3. Expand in draw order.
+                // sc-exporter emits a tangent stream only when every vertex
+                // provides it. Zero denotes the derivative fallback in WGSL.
+                let has_tangents = mesh
+                    .vertices
+                    .iter()
+                    .all(|v| v.tangent().is_some_and(|t| t.iter().all(|c| c.is_finite())));
                 let projected = mesh
                     .vertices
                     .iter()
@@ -97,7 +103,18 @@ impl Resolver {
                                 _ => None,
                             })
                             .unwrap_or_default();
-                        Some([uv[0], uv[1], uv[2], uv[3], column + 0.5, seed])
+                        let [x, y, z] = if has_tangents {
+                            let t = v.tangent()?;
+                            let len = t.iter().map(|a| a * a).sum::<f32>().sqrt();
+                            if len > 1e-6 {
+                                t.map(|a| a / len)
+                            } else {
+                                [1., 0., 0.]
+                            }
+                        } else {
+                            [0.; 3]
+                        };
+                        Some([uv[0], uv[1], uv[2], uv[3], column + 0.5, seed, x, y, z])
                     })
                     .collect::<Option<Vec<_>>>()?;
                 let vertices = mesh
