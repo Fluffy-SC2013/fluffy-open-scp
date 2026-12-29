@@ -99,13 +99,8 @@ impl Buffer {
 }
 impl Studio {
     pub(super) fn mount_buffer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.shell.page == Page::Notes && self.shell.desk.annotations.query.is_none() {
-            let query = field(w, cx, "");
-            cx.subscribe(&query, |_, _, _: &gpui_component::input::InputEvent, cx| {
-                cx.notify()
-            })
-            .detach();
-            self.shell.desk.annotations.query = Some(query);
+        if self.shell.page == Page::Notes {
+            self.shell.desk.annotations.setup(self.language, w, cx);
         }
         let mut drafts = std::mem::take(&mut self.shell.desk.tabs.restore);
         let restoring = !drafts.is_empty();
@@ -251,7 +246,8 @@ impl Studio {
                 }
                 if matches!(page, Page::Notes) {
                     d.notes = desk.notes;
-                    d.annotations.effects = desk.annotations.effects
+                    d.annotations.effects = desk.annotations.effects;
+                    d.annotations.reindex(&d.notes, cx);
                 }
                 if matches!(page, Page::Activity | Page::Runtime) {
                     s.shell.analysis.set_saved_events(&desk.events, cx);
@@ -584,7 +580,10 @@ impl Studio {
         let l = self.language;
         let answer = w.prompt(
             PromptLevel::Warning,
-            l.t("删除这条笔记？", "Delete this note?"),
+            l.t(
+                "删除这条批注？此操作不可恢复。",
+                "Delete this note? This can't be undone.",
+            ),
             None,
             &[l.t("取消", "Cancel"), l.t("删除", "Delete")],
             cx,
@@ -595,8 +594,12 @@ impl Studio {
                     s.service(
                         cx,
                         move |a| a.block_on(annotation_delete(&a.state, id)),
-                        |s, _, cx| {
-                            s.shell.buffer = None;
+                        move |s, _, cx| {
+                            if s.shell.buffer.as_ref().is_some_and(
+                                |b| matches!(&b.original.file, File::Note(n) if n.id==id),
+                            ) {
+                                s.shell.buffer = None;
+                            }
                             s.refresh(cx)
                         },
                     )

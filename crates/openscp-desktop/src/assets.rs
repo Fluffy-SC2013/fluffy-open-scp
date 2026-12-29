@@ -244,6 +244,79 @@ const ICONS: &[(&str, &[u8])] = &[
         "lucide/ChartPie.svg",
         include_bytes!("../assets/lucide/ChartPie.svg"),
     ),
+    (
+        "lucide/RotateCw.svg",
+        include_bytes!("../assets/lucide/RotateCw.svg"),
+    ),
+    ("lucide/Zap.svg", include_bytes!("../assets/lucide/Zap.svg")),
+    (
+        "lucide/Brush.svg",
+        include_bytes!("../assets/lucide/Brush.svg"),
+    ),
+    (
+        "lucide/Eraser.svg",
+        include_bytes!("../assets/lucide/Eraser.svg"),
+    ),
+    (
+        "lucide/Slash.svg",
+        include_bytes!("../assets/lucide/Slash.svg"),
+    ),
+    (
+        "lucide/Spline.svg",
+        include_bytes!("../assets/lucide/Spline.svg"),
+    ),
+    (
+        "lucide/Square.svg",
+        include_bytes!("../assets/lucide/Square.svg"),
+    ),
+    (
+        "lucide/SquarePen.svg",
+        include_bytes!("../assets/lucide/SquarePen.svg"),
+    ),
+    (
+        "lucide/Circle.svg",
+        include_bytes!("../assets/lucide/Circle.svg"),
+    ),
+    (
+        "lucide/GitBranch.svg",
+        include_bytes!("../assets/lucide/GitBranch.svg"),
+    ),
+    (
+        "lucide/PaintBucket.svg",
+        include_bytes!("../assets/lucide/PaintBucket.svg"),
+    ),
+    (
+        "lucide/Pipette.svg",
+        include_bytes!("../assets/lucide/Pipette.svg"),
+    ),
+    (
+        "lucide/Undo2.svg",
+        include_bytes!("../assets/lucide/Undo2.svg"),
+    ),
+    (
+        "lucide/Redo2.svg",
+        include_bytes!("../assets/lucide/Redo2.svg"),
+    ),
+    (
+        "lucide/SlidersHorizontal.svg",
+        include_bytes!("../assets/lucide/SlidersHorizontal.svg"),
+    ),
+    (
+        "lucide/Hand.svg",
+        include_bytes!("../assets/lucide/Hand.svg"),
+    ),
+    (
+        "lucide/ZoomIn.svg",
+        include_bytes!("../assets/lucide/ZoomIn.svg"),
+    ),
+    (
+        "lucide/ZoomOut.svg",
+        include_bytes!("../assets/lucide/ZoomOut.svg"),
+    ),
+    (
+        "lucide/Maximize2.svg",
+        include_bytes!("../assets/lucide/Maximize2.svg"),
+    ),
 ];
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {

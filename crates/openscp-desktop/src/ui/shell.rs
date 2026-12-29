@@ -31,6 +31,8 @@ mod forms;
 mod library;
 #[path = "map_cities.rs"]
 mod map_cities;
+#[path = "motion.rs"]
+mod motion;
 #[path = "navigation.rs"]
 mod navigation;
 #[path = "notices.rs"]

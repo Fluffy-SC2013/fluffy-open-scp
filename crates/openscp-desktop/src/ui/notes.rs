@@ -1,16 +1,25 @@
-//! Property and effect annotations share a topic rail. Rank groups before
-//! filtering and copy the complete group even when only a subset is shown.
+//! Mirrors workspace/notes-model.ts. Build indices on data and query changes
+//! so that hovering a row never reparses all of its siblings.
 use super::*;
+use gpui::{Animation, AnimationExt};
+use gpui_component::tooltip::Tooltip;
 use sc_store::EffectAnnotation;
 use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
+
 #[derive(Default)]
 pub(super) struct Notes {
     pub(super) query: Option<Entity<InputState>>,
     pub(super) effects: Vec<EffectAnnotation>,
     pub(super) effect: bool,
     pub(super) expanded: Option<i64>,
-    topic: [String; 2],
+    selection: [String; 2],
+    index: [Index; 2],
+    feedback: Option<u64>,
+    revision: u64,
+    placeholder_en: Option<bool>,
 }
+
 #[derive(Clone, Copy)]
 enum Annotation<'a> {
     Property(&'a ResourceAnnotation),
@@ -50,15 +59,31 @@ impl<'a> Annotation<'a> {
     fn package(self) -> &'a str {
         self.path().rsplit(['/', '\\']).next().unwrap_or_default()
     }
-    fn time(self) -> String {
+    fn time(self, l: Locale) -> String {
         let timestamp = match self {
-            Self::Property(n) => n.updated_at,
-            Self::Effect(n) => n.updated_at,
+            Self::Property(n) => {
+                if n.updated_at == 0 {
+                    n.created_at
+                } else {
+                    n.updated_at
+                }
+            }
+            Self::Effect(n) => {
+                if n.updated_at == 0 {
+                    n.created_at
+                } else {
+                    n.updated_at
+                }
+            }
         };
         chrono::DateTime::from_timestamp_millis(timestamp)
             .map(|t| {
                 t.with_timezone(&chrono::Local)
-                    .format("%Y-%m-%d %H:%M:%S")
+                    .format(if l.0 {
+                        "%-m/%-d/%y, %-I:%M:%S %p"
+                    } else {
+                        "%Y/%-m/%-d %H:%M:%S"
+                    })
                     .to_string()
             })
             .unwrap_or_default()
@@ -81,57 +106,258 @@ impl<'a> Annotation<'a> {
             || self.tgi().contains(q)
     }
 }
-struct Group<'a> {
-    label: &'a str,
-    original: Vec<Annotation<'a>>,
-    shown: Vec<Annotation<'a>>,
+
+#[derive(Default)]
+struct Index {
+    topics: usize,
+    total: usize,
+    resources: usize,
+    groups: Vec<Group>,
 }
-impl Group<'_> {
-    fn resources(&self) -> usize {
-        self.shown
-            .iter()
-            .map(|n| n.key())
-            .collect::<HashSet<_>>()
-            .len()
-    }
-    fn copy(&self) -> String {
-        self.original
-            .iter()
-            .map(|n| format!("{}  {}", n.title(), n.tgi()))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
+struct Group {
+    label: String,
+    // Indices point into the corresponding immutable desk result set.
+    original: Vec<usize>,
+    shown: Vec<usize>,
+    package: Option<String>,
+    resources: usize,
 }
-fn groups<'a>(items: impl Iterator<Item = Annotation<'a>>, q: &str) -> Vec<Group<'a>> {
-    let needle = q.trim().to_lowercase();
-    let mut map = BTreeMap::new();
-    for item in items {
-        map.entry(item.topic()).or_insert_with(Vec::new).push(item);
-    }
-    let mut groups: Vec<_> = map
-        .into_iter()
-        .filter_map(|(label, original)| {
-            let shown: Vec<_> = original
+impl Index {
+    fn build<'a>(items: impl Iterator<Item = Annotation<'a>>, query: &str) -> Self {
+        let needle = query.trim().to_lowercase();
+        let mut buckets = BTreeMap::<&str, Vec<(usize, Annotation<'a>)>>::new();
+        let mut keys = HashSet::new();
+        let mut total = 0;
+        for (i, item) in items.enumerate() {
+            total += 1;
+            keys.insert(item.key());
+            buckets.entry(item.topic()).or_default().push((i, item));
+        }
+        let topics = buckets.len();
+        let mut groups = Vec::new();
+        for (label, entries) in buckets {
+            let package = entries[0].1.package();
+            let uniform =
+                !package.is_empty() && entries.iter().all(|(_, n)| n.package() == package);
+            let mut visible = HashSet::new();
+            let shown: Vec<_> = entries
                 .iter()
-                .copied()
-                .filter(|n| n.matches(&needle))
+                .filter_map(|(i, n)| {
+                    if !n.matches(&needle) {
+                        return None;
+                    }
+                    visible.insert(n.key());
+                    Some(*i)
+                })
                 .collect();
-            (!shown.is_empty()).then_some(Group {
-                label,
-                original,
-                shown,
+            if !shown.is_empty() {
+                groups.push(Group {
+                    label: label.into(),
+                    original: entries.iter().map(|(i, _)| *i).collect(),
+                    shown,
+                    package: uniform.then(|| package.to_owned()),
+                    resources: visible.len(),
+                });
+            }
+        }
+        groups.sort_by_key(|g| std::cmp::Reverse(g.original.len()));
+        Self {
+            groups,
+            total,
+            topics,
+            resources: keys.len(),
+        }
+    }
+    fn summary(&self, effect: bool, l: Locale) -> String {
+        let (total, count, resources) = (self.total, self.topics, self.resources);
+        match (effect, l.0) {
+            (false, false) => format!("{count} 个分类 · {total} 条批注 · 覆盖 {resources} 个资源"),
+            (false, true) => format!("{count} topics · {total} notes · {resources} resources"),
+            (true, false) => format!("{count} 个标签 · {total} 条批注 · 覆盖 {resources} 个效果"),
+            (true, true) => format!("{count} tags · {total} notes · {resources} effects"),
+        }
+    }
+    fn empty_text(&self, effect: bool, l: Locale) -> &'static str {
+        if self.total > 0 {
+            l.t(
+                "没有匹配的批注——换个关键词试试",
+                "No matching notes — try another keyword",
+            )
+        } else if effect {
+            l.t(
+                "还没有效果标签——在属性查看器中选中效果并创建",
+                "No effect tags yet — select an effect in the property viewer and create one",
+            )
+        } else {
+            l.t(
+                "还没有批注——在源文件解析页右键任意资源行开始",
+                "No notes yet — right-click any resource row in the package browser",
+            )
+        }
+    }
+}
+impl Notes {
+    pub(super) fn reindex(&mut self, items: &[ResourceAnnotation], cx: &App) {
+        let q = self
+            .query
+            .as_ref()
+            .map(|e| e.read(cx).value())
+            .unwrap_or_default();
+        self.index = [
+            Index::build(items.iter().map(Annotation::Property), &q),
+            Index::build(self.effects.iter().map(Annotation::Effect), &q),
+        ];
+        for (i, index) in self.index.iter().enumerate() {
+            if !index.groups.iter().any(|g| self.selection[i] == g.label) {
+                self.selection[i] = index
+                    .groups
+                    .first()
+                    .map(|g| g.label.clone())
+                    .unwrap_or_default();
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+    fn groups(&self) -> &[Group] {
+        &self.index[self.effect as usize].groups
+    }
+    fn selected(&self) -> Option<usize> {
+        self.groups()
+            .iter()
+            .position(|g| g.label == self.selection[self.effect as usize])
+    }
+    fn select(&mut self, i: usize) {
+        if let Some(group) = self.groups().get(i) {
+            self.selection[self.effect as usize] = group.label.clone();
+            self.expanded = None;
+        }
+    }
+    pub(super) fn setup(&mut self, l: Locale, w: &mut Window, cx: &mut Context<Studio>) {
+        if self.query.is_none() {
+            let q = field(w, cx, "");
+            cx.subscribe(&q, |s, _, event: &gpui_component::input::InputEvent, cx| {
+                if matches!(event, gpui_component::input::InputEvent::Change) {
+                    let d = &mut s.shell.desk;
+                    d.annotations.reindex(&d.notes, cx);
+                    cx.notify();
+                }
             })
-        })
-        .collect();
-    groups.sort_by_key(|g| std::cmp::Reverse(g.original.len()));
-    groups
+            .detach();
+            self.query = Some(q);
+        }
+        if self.placeholder_en != Some(l.0) {
+            self.placeholder_en = Some(l.0);
+            if let Some(q) = &self.query {
+                q.update(cx, |v, cx| {
+                    v.set_placeholder(
+                        l.t(
+                            "搜索标题 / TGI / 笔记内容…",
+                            "Search title / TGI / note text…",
+                        ),
+                        w,
+                        cx,
+                    )
+                });
+            }
+        }
+    }
+}
+
+impl Desk {
+    fn annotation(&self, i: usize) -> Option<Annotation<'_>> {
+        if self.annotations.effect {
+            self.annotations.effects.get(i).map(Annotation::Effect)
+        } else {
+            self.notes.get(i).map(Annotation::Property)
+        }
+    }
+    fn copy_group(&self) -> Option<String> {
+        let state = &self.annotations;
+        let group = state.groups().get(state.selected()?)?;
+        Some(
+            group
+                .original
+                .iter()
+                .filter_map(|&i| self.annotation(i))
+                .map(|n| format!("{} {}", n.title(), n.tgi()))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+}
+
+struct Interaction {
+    rail: FocusHandle,
+    scroll: ScrollHandle,
+}
+fn nav_key(key: &str, index: usize, count: usize) -> Option<usize> {
+    let end = count.checked_sub(1)?;
+    Some(match key {
+        "up" => index.saturating_sub(1),
+        "down" => (index + 1).min(end),
+        "home" => 0,
+        "end" => end,
+        _ => return None,
+    })
+}
+fn mode_tabs(state: &Notes, p: Palette, cx: &Context<Studio>) -> Div {
+    let mut tabs = row()
+        .flex_none()
+        .w_full()
+        .gap(px(3.))
+        .p(px(3.))
+        .rounded(px(6.))
+        .bg(rgb(p.surface))
+        .border_1()
+        .border_color(rgb(p.line));
+    for (i, caption) in [
+        p.language.t("Property", "Property"),
+        p.language.t("Effect", "Effect"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let active = state.effect == (i == 1);
+        tabs = tabs.child(
+            row()
+                .id(("notes-mode", i))
+                .debug_selector(move || format!("notes-mode-{i}"))
+                .flex_1()
+                .min_w_0()
+                .h(px(26.))
+                .rounded(px(4.))
+                .text_size(px(12.))
+                .text_color(rgb(p.muted))
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |d| d.text_color(rgb(p.ink)))
+                .when(active, move |d| {
+                    d.bg(rgb(p.active))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(p.ink))
+                })
+                .child(caption)
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    let state = &mut s.shell.desk.annotations;
+                    if state.effect != (i == 1) {
+                        state.effect = i == 1;
+                        state.expanded = None;
+                        cx.notify()
+                    }
+                })),
+        );
+    }
+    tabs
 }
 impl Studio {
     fn delete_effect_note(&mut self, id: i64, w: &mut Window, cx: &mut Context<Self>) {
         let l = self.language;
         let answer = w.prompt(
             PromptLevel::Warning,
-            l.t("删除这条特效批注？", "Delete this effect annotation?"),
+            l.t(
+                "删除这条批注？此操作不可恢复。",
+                "Delete this note? This can't be undone.",
+            ),
             None,
             &[l.t("取消", "Cancel"), l.t("删除", "Delete")],
             cx,
@@ -153,330 +379,20 @@ impl Studio {
         })
         .detach()
     }
-    pub(super) fn notes_view(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let d = &self.shell.desk;
-        let state = &d.annotations;
-        let l = p.language;
-        let q = state.query.as_ref().map(|q| val(q, cx)).unwrap_or_default();
-        let effect = state.effect;
-        let list = if effect {
-            groups(state.effects.iter().map(Annotation::Effect), &q)
-        } else {
-            groups(d.notes.iter().map(Annotation::Property), &q)
-        };
-        let current = list
-            .iter()
-            .find(|g| g.label == state.topic[effect as usize])
-            .or_else(|| list.first());
-        let total: usize = list.iter().map(|g| g.shown.len()).sum();
-        let mut header = row()
-            .flex_none()
-            .h(px(54.))
-            .px_4()
-            .border_b_1()
-            .border_color(rgb(p.line))
-            .child(heading(Page::Notes.title(l)).text_size(px(18.)))
-            .child(
-                muted(
-                    p,
-                    format!(
-                        "{} {}   ·   {} {}",
-                        list.len(),
-                        if effect {
-                            l.t("个标签", "tags")
-                        } else {
-                            l.t("个分类", "topics")
-                        },
-                        total,
-                        l.t("条笔记", "notes")
-                    ),
-                )
-                .flex_1(),
-            );
-        if let Some(query) = &state.query {
-            header = header
-                .child(muted(p, l.t("搜索标题、正文或 TGI", "Search notes or TGI")))
-                .child(
-                    div().w(px(270.)).child(
-                        Input::new(query)
-                            .prefix(Icon::new(IconName::Search).size(px(14.)))
-                            .cleanable(true),
-                    ),
-                )
-        }
-        header = header.child(tool(
-            "notes-refresh",
-            l.t("刷新", "Refresh"),
-            lucide("RefreshCw"),
-            p,
-            cx,
-            |s, _, cx| s.read_desk(cx),
-        ));
-        let mut modes = row().p_2().gap_1().flex_none();
-        for (i, title) in [l.t("资源", "Property"), l.t("特效", "Effect")]
-            .into_iter()
-            .enumerate()
-        {
-            modes = modes.child(
-                ctl(("notes-mode", i), title, false, cx, move |s, _, cx| {
-                    let notes = &mut s.shell.desk.annotations;
-                    notes.effect = i == 1;
-                    notes.expanded = None;
-                    cx.notify()
-                })
-                .flex_1()
-                .when(i == effect as usize, |d| {
-                    d.bg(rgb(p.active)).text_color(rgb(p.brand))
-                }),
-            )
-        }
-        let mut rail = scroll("topics").px_2();
-        for (i, g) in list.iter().enumerate() {
-            let topic = g.label.to_string();
-            rail = rail.child(
-                item(
-                    ("topic", i),
-                    current.is_some_and(|a| a.label == g.label),
-                    cx,
-                    move |s, _, cx| {
-                        let n = &mut s.shell.desk.annotations;
-                        n.topic[effect as usize] = topic.clone();
-                        n.expanded = None;
-                        cx.notify()
-                    },
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(g.label.to_string()),
-                )
-                .child(muted(p, g.shown.len().to_string())),
-            )
-        }
-        let side = stack()
-            .flex_none()
-            .w(px(230.))
-            .bg(rgb(p.side))
-            .border_r_1()
-            .border_color(rgb(p.line))
-            .child(modes)
-            .child(rail);
-        let mut right = stack().flex_1();
-        if !effect
-            && self
-                .shell
-                .buffer
-                .as_ref()
-                .is_some_and(|b| matches!(b.original.file, File::Note(_)))
-        {
-            right = right
-                .p_3()
-                .gap_2()
-                .child(row().child(ctl(
-                    "notes-return",
-                    l.t("返回笔记列表", "Back to notes"),
-                    false,
-                    cx,
-                    |s, w, cx| {
-                        s.guard(w, cx, |s, _, cx| {
-                            s.shell.buffer = None;
-                            cx.notify()
-                        })
-                    },
-                )))
-                .child(self.text_panel(p, w, cx));
-        } else if let Some(group) = current {
-            let shared = group.shown.first().map(|n| n.package()).filter(|path| {
-                !path.is_empty() && group.shown.iter().all(|n| n.package() == *path)
-            });
-            let all = group.copy();
-            right = right.child(
-                row()
-                    .px_4()
-                    .h(px(46.))
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(rgb(p.line))
-                    .child(heading(group.label.to_owned()).truncate())
-                    .child(
-                        muted(
-                            p,
-                            format!(
-                                "{} {}   ·   {}",
-                                group.resources(),
-                                if effect {
-                                    l.t("个特效", "effects")
-                                } else {
-                                    l.t("个资源", "resources")
-                                },
-                                shared.unwrap_or_default()
-                            ),
-                        )
-                        .truncate()
-                        .flex_1(),
-                    )
-                    .child(ctl(
-                        "copy-topic",
-                        l.t("复制全部 TGI", "Copy all TGIs"),
-                        false,
-                        cx,
-                        move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(all.clone()))
-                        },
-                    )),
-            );
-            let mut rows = scroll("note-list").gap_0();
-            for (i, n) in group.shown.iter().copied().enumerate() {
-                let id = n.id();
-                let expanded = state.expanded == Some(id);
-                let key = n.tgi();
-                let mut line = row().gap_1().child(
-                    item(("note-open", i), expanded, cx, move |s, _, cx| {
-                        let state = &mut s.shell.desk.annotations;
-                        state.expanded = if expanded { None } else { Some(id) };
-                        cx.notify()
-                    })
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        Icon::new(if expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(px(13.)),
-                    )
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(n.title().to_owned()),
-                    )
-                    .child(muted(p, format!("{:08x}", n.key().2)))
-                    .child(
-                        muted(
-                            p,
-                            if shared.is_none() { n.package() } else { "" }.to_owned(),
-                        )
-                        .truncate()
-                        .flex_1(),
-                    )
-                    .child(muted(p, n.time())),
-                );
-                if let Annotation::Property(note) = n {
-                    let note = note.clone();
-                    line = line.child(tool(
-                        ("note-edit", i),
-                        l.t("编辑笔记", "Edit note"),
-                        lucide("FilePen"),
-                        p,
-                        cx,
-                        move |s, w, cx| {
-                            let note = note.clone();
-                            s.guard(w, cx, move |s, _, cx| s.open_note(note, cx))
-                        },
-                    ))
-                }
-                line = line
-                    .child(tool(
-                        ("copy-note", i),
-                        l.t("复制 TGI", "Copy TGI"),
-                        Icon::new(IconName::Copy),
-                        p,
-                        cx,
-                        move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(key.clone()))
-                        },
-                    ))
-                    .child(tool(
-                        ("remove-note", i),
-                        l.t("删除笔记", "Delete note"),
-                        lucide("Trash2"),
-                        p,
-                        cx,
-                        move |s, w, cx| {
-                            if effect {
-                                s.delete_effect_note(id, w, cx)
-                            } else {
-                                s.remove_note(id, w, cx)
-                            }
-                        },
-                    ));
-                let mut record = stack()
-                    .flex_none()
-                    .py_1()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(rgb(p.line))
-                    .child(line);
-                if expanded {
-                    let mut body = stack()
-                        .pl_6()
-                        .pb_2()
-                        .pt_1()
-                        .gap_2()
-                        .child(muted(p, format!("{}    {}", n.tgi(), n.path())));
-                    if let Annotation::Effect(e) = n
-                        && let Some(t) = e.source_type_id
-                    {
-                        body = body.child(muted(
-                            p,
-                            format!(
-                                "{}  ·  {t:08x}:{:08x}:{:08x}",
-                                l.t("来源", "Source"),
-                                e.source_group_id.unwrap_or_default(),
-                                e.source_instance.unwrap_or_default()
-                            ),
-                        ))
-                    }
-                    if !n.body().is_empty() {
-                        body = body.child(
-                            gpui_component::text::TextView::markdown(
-                                ("note-markdown", i),
-                                n.body().to_string(),
-                                w,
-                                cx,
-                            )
-                            .selectable(true),
-                        )
-                    } else {
-                        body = body.child(muted(p, l.t("没有正文", "No note text")))
-                    }
-                    record = record.child(body)
-                }
-                rows = rows.child(record)
-            }
-            right = right.child(rows)
-        } else {
-            right = right
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .child(Icon::new(IconName::File).size(px(24.)))
-                .child(heading(if q.trim().is_empty() {
-                    l.t("暂无笔记", "No notes")
-                } else {
-                    l.t("没有匹配的笔记", "No matching notes")
-                }))
-                .child(muted(
-                    p,
-                    l.t(
-                        "可在资源包浏览器中添加批注。",
-                        "Add an annotation in the package browser.",
-                    ),
-                ))
-        }
-        stack()
-            .flex_1()
-            .child(header)
-            .child(div().flex().min_h_0().flex_1().child(side).child(right))
-    }
 }
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+#[path = "note_headless.rs"]
+mod headless;
+#[path = "note_pane.rs"]
+mod pane;
 #[cfg(test)]
 mod tests {
-    use super::{Annotation, EffectAnnotation, groups};
+    use super::{Annotation, Desk, EffectAnnotation, Index, Locale, nav_key};
     #[test]
     fn effects_rank_before_filter_and_copy_all() {
         let row = |id, topic: &str, body: &str| EffectAnnotation {
@@ -497,10 +413,62 @@ mod tests {
             row(2, "z", "TEST"),
             row(3, "z", "other"),
         ];
-        let list = groups(data.iter().map(Annotation::Effect), " test ");
+
+        let mut d = Desk::default();
+        let state = &mut d.annotations;
+        state.effect = true;
+        state.effects = data.to_vec();
+        state.index[1] = Index::build(state.effects.iter().map(Annotation::Effect), " test ");
+        state.select(0);
+        let list = state.groups();
         assert_eq!(list[0].label, "z");
-        assert_eq!(list[0].resources(), 1);
-        assert_eq!(list[0].copy().lines().count(), 2);
-        assert!(list[0].copy().contains("00000001:00000002:00000007"));
+        assert_eq!(list[0].resources, 1);
+        let copy = d.copy_group().unwrap();
+        assert_eq!(copy.lines().count(), 2);
+        assert!(copy.contains("00000001:00000002:00000007"));
+    }
+    #[test]
+    fn package_header_and_global_counts_do_not_depend_on_the_filtered_subset() {
+        let a = super::ResourceAnnotation {
+            id: 1,
+            type_id: 0x12,
+            group_id: 3,
+            instance: 0xabc,
+            topic: "p".into(),
+            title: "Plan".into(),
+            package_path: "D:/one.package".into(),
+            content: "水".into(),
+            created_at: 10,
+            updated_at: 20,
+        };
+        let b = super::ResourceAnnotation {
+            id: 2,
+            title: "other".into(),
+            content: String::new(),
+            package_path: "D:/two.package".into(),
+            ..a.clone()
+        };
+        let idx = Index::build([&a, &b].into_iter().map(Annotation::Property), " plan ");
+        assert_eq!(idx.groups[0].shown, [0]);
+        assert_eq!(idx.groups[0].package, None);
+        assert_eq!(
+            idx.summary(false, Locale(false)),
+            "1 个分类 · 2 条批注 · 覆盖 1 个资源"
+        );
+        assert_eq!(
+            idx.summary(false, Locale(true)),
+            "1 topics · 2 notes · 1 resources"
+        );
+        assert_eq!(
+            Index::build([&a].into_iter().map(Annotation::Property), "00000ABC").groups[0]
+                .package
+                .as_deref(),
+            Some("one.package")
+        );
+        assert_eq!(nav_key("end", 0, 4), Some(3));
+        assert_eq!(nav_key("down", 3, 4), Some(3));
+        assert_eq!(nav_key("up", 0, 4), Some(0));
+        assert_eq!(nav_key("home", 2, 4), Some(0));
+        assert_eq!(nav_key("end", 0, 0), None);
     }
 }
