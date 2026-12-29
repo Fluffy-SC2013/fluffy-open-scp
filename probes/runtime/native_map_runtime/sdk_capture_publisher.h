@@ -17,7 +17,9 @@ struct Publisher {
     Wire* wire=nullptr;
     LONG serial=0;
     UINT64 plane=0,lastFrame=0,firstMs=0;
-    bool connected=false;
+    bool connected=false,sceneSent=false;
+    LONG awaitingSession=0;
+    unsigned firstSlot=0;
     bool open(ID3D12Device* device,UINT w,UINT h){
         if(!ReadAcquire(&installed) || !valid(w,h))return false;
         wchar_t path[1024]{};
@@ -115,6 +117,13 @@ struct Publisher {
         }
         const LONG failed=InterlockedExchange(&wire->failed,0);
         if(failed)InterlockedCompareExchange(&recording,0,failed);
+        // The x64 reader releases the slot only after copying the pixels.
+        // A key press alone must never light the recording indicator.
+        if(awaitingSession && !ReadAcquire(&wire->ring[firstSlot].sequence)){
+            if(ReadAcquire(&recording)==awaitingSession)
+                InterlockedExchange(&received,awaitingSession);
+            awaitingSession=0;
+        }
         if(!ReadAcquire(&recording))stopMovie();
         return true;
     }
@@ -197,7 +206,13 @@ struct Publisher {
             p.session=i==videoSlot?session:0;
             InterlockedExchange(&p.sequence,++serial);
         }
-        if(videoSlot!=slots)lastFrame=frame;
+        if(videoSlot!=slots){
+            lastFrame=frame;
+            if(session!=ReadAcquire(&received) && awaitingSession!=session){
+                awaitingSession=session;
+                firstSlot=videoSlot;
+            }
+        }
         if(photoSlot!=slots)InterlockedDecrement(&pending);
         SetEvent(wake.h);
     }

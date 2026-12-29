@@ -27,7 +27,7 @@ static void* __cdecl movieKey(){
 }
 static void videoEvents(){
     static bool announced=false;
-    const bool running=ReadAcquire(&recording)!=0;
+    const bool running=recordingStarted();
     if(!retailBase || announced==running)return;
     auto server=reinterpret_cast<void* (__cdecl*)()>(retailBase+0x5be0)();
     if(!server)return;
@@ -58,12 +58,15 @@ static bool matches(const Byte* base){
     };
     return base && body(0x374e56,0x75,0x54297a7au) && body(0x37567f,0xf4,0xb8a2701eu) &&
         body(0x392080,0x20,0xddd09071u) && body(0xb9c0,0x3b,0x995a2113u) &&
+        body(0x391f40,0x137,0xc03d6d29u) && body(0x391d40,0x40,0xd0f5de73u) &&
+        body(0x3921c0,0x42,0x57ee9890u) && body(0x370cef,0xb,0x510689dfu) &&
         body(0x5be0,6,0xaab0b3b2u) && body(0x5c30,6,0x66cad2aeu) && body(0x6130,0x30,0x368684bau);
 }
 static void prepare(Byte* base){
     if(!screenshot::matches(base) || !matches(base) || sdk_va::envFlag("OPENSCP_DISABLE_SCREENSHOT_READBACK") ||
        sdk_va::envFlag("OPENSCP_DISABLE_EXTERNAL_CAPTURE"))return;
     retailBase=base;
+    screenshot::requestScene=reinterpret_cast<Request>(base+0x392090);
     for(auto s:keys){
         auto at=base+s.at;
         Bytes code;

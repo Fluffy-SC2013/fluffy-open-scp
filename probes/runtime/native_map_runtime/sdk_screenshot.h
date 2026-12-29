@@ -7,6 +7,7 @@
 #include <d3d9.h>
 #include <wrl/client.h>
 #ifdef OPENSCP_CAPTURE86
+#include "sdk_capture_wire.h"
 namespace frame_export {
 static void videoEvents();
 static bool takeNotice(void*);
@@ -25,10 +26,46 @@ struct Frame {
     ComPtr<Surface> source;
     unsigned bytes=0;
     bool saved=false;
+#ifdef OPENSCP_CAPTURE86
+    bool external=false;
+#endif
 };
 static thread_local Frame* current;
 static Flush original;
 static Write png;
+#ifdef OPENSCP_CAPTURE86
+static void (__thiscall *requestScene)(Byte*);
+// Only the UI tick owns this ticket. Never dereference the saved address.
+// The game can issue its own named requests on the same frame capture object.
+struct SceneTicket {
+    Byte* owner=nullptr;
+    unsigned number=0;
+    bool takeReady(Byte* c){
+        if(!owner)return false;
+        if(owner!=c || !c || word(c+0x14)<number || word(c)!=word(c+4)){
+            *this={};
+            return false;
+        }
+        if(word(c+0x1c)<number)return false;
+        *this={};
+        return true;
+    }
+    void schedule(Byte* c){
+        if(!requestScene || owner || !c || !frame_export::wantsScene() ||
+           !ReadAcquire(&frame_export::available) || !frame_export::submitScene.load() ||
+           !ReadAcquire(&frame_export::needGameScene))return;
+        // 0x391d40 resets the counters immediately after this flush if all
+        // requests were retired. Do not jump ahead of work owned by the game.
+        const auto n=word(c+0x14);
+        if(word(c)!=word(c+4) || word(c+0x10) || n!=word(c+0x1c) || n!=word(c+0x20))return;
+        InterlockedExchange(&frame_export::needGameScene,0);
+        requestScene(c);
+        owner=c;
+        number=n+1;
+    }
+};
+static SceneTicket ticket;
+#endif
 
 // The native vector is always empty, including on exception cleanup. No
 // borrowed driver pointer can reach operator delete at RVA 0x39272d.
@@ -97,6 +134,12 @@ static bool encode(Surface* source,const void* path,unsigned w,unsigned h,Write 
 static bool __cdecl save(const void* path,unsigned w,unsigned h,Byte* pixels,unsigned depth,unsigned alpha){
     auto f=current;
     if(!f || pixels || depth!=32 || alpha || !validSize(w,h,f->bytes))return false;
+#ifdef OPENSCP_CAPTURE86
+    if(f->external){
+        if(auto send=frame_export::submitScene.load())send(f->source.Get());
+        return false; // Only the x64 PNG writer can confirm a saved picture.
+    }
+#endif
     f->saved=encode(f->source.Get(),path,w,h,png);
     return f->saved;
 }
@@ -107,7 +150,16 @@ static bool __fastcall flush(Byte* capture,void*,void* filename){
     Frame f;
     struct Restore { Frame* prior; ~Restore(){current=prior;} } restore{current};
     current=&f;
+#ifdef OPENSCP_CAPTURE86
+    f.external=ticket.takeReady(capture);
+    // If no new render pass ran, retail would flush the stale texture again.
+    const bool waiting=ticket.owner && !word(capture+0x10) &&
+        word(capture+0x1c)==word(capture+0x20);
+    const bool result=!waiting && original(capture,filename) && f.saved;
+    ticket.schedule(capture);
+#else
     const bool result=original(capture,filename) && f.saved;
+#endif
 #ifdef OPENSCP_CAPTURE86
     frame_export::videoEvents();
     return result || frame_export::takeNotice(filename);

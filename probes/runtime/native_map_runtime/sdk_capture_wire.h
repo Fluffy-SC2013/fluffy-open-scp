@@ -2,6 +2,9 @@
 #include <windows.h>
 #include <cstdint>
 #include <cstddef>
+#include <atomic>
+
+struct IDirect3DSurface9;
 
 // x86 -> x64. The shared handle owns only GPU bytes. No game pointers,
 // filenames, user input or process-global audio are carried by this ABI.
@@ -36,6 +39,18 @@ inline UINT pitchFor(UINT w){return ((w+63u)&~63u)*4;}
 // UI and render entry points are in separate translation units.
 inline volatile LONG installed=0,available=0,recording=0,nextSession=0;
 inline volatile LONG photoHud=0,photoScene=0;
+inline volatile LONG received=0;
+// Borrowed only until the GPU copy is submitted, never retained across frames.
+using SubmitScene=void (*)(IDirect3DSurface9*);
+inline std::atomic<SubmitScene> submitScene{};
+inline volatile LONG needGameScene=0;
+inline bool wantsScene(){
+    return ReadAcquire(&photoScene)>0 || ReadAcquire(&recording)<0;
+}
+inline bool recordingStarted(){
+    const auto token=ReadAcquire(&recording);
+    return token && ReadAcquire(&received)==token;
+}
 inline SRWLOCK noticeLock=SRWLOCK_INIT;
 inline wchar_t notice[512]{};
 inline bool photo(bool scene){
@@ -53,6 +68,8 @@ inline bool toggle(bool scene){
 }
 inline void resetRequests(){
     InterlockedExchange(&available,0);
+    InterlockedExchange(&received,0);
+    InterlockedExchange(&needGameScene,0);
     InterlockedExchange(&recording,0);
     InterlockedExchange(&photoHud,0);
     InterlockedExchange(&photoScene,0);

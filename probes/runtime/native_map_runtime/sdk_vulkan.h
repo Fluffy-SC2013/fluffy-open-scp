@@ -608,10 +608,28 @@ struct Resolve {
 inline SRWLOCK lock=SRWLOCK_INIT;
 inline Resolve* active=nullptr;
 #ifdef OPENSCP_CAPTURE86
+// Called after the game's own playback barrier. This is the destination of
+// captureScreenNoUI. Never substitute a back buffer that already contains HUD.
+inline void captureGameScene(IDirect3DSurface9* source){
+    if(!source || !frame_export::wantsScene() || !TryAcquireSRWLockExclusive(&lock))return;
+    struct Unlock {~Unlock(){ReleaseSRWLockExclusive(&lock);}} unlock;
+    if(!active || active->creating())return;
+    ComPtr<IDirect3DDevice9> dev;
+    ComPtr<IDirect3DDevice9On12> provider;
+    D3DSURFACE_DESC desc{};
+    if(SUCCEEDED(source->GetDesc(&desc)) && desc.Width==active->width && desc.Height==active->height &&
+       desc.MultiSampleType==D3DMULTISAMPLE_NONE && SUCCEEDED(source->GetDevice(&dev)) &&
+       SUCCEEDED(dev.As(&provider)))
+        active->capture.offer(provider.Get(),source,active->queue.Get(),true);
+}
 inline void captureEnd(IDirect3DDevice9* dev){
     if(!TryAcquireSRWLockExclusive(&lock))return;
     struct Unlock {~Unlock(){ReleaseSRWLockExclusive(&lock);}} unlock;
     if(!active || active->creating() || !active->capture.service())return;
+    if(!frame_export::submitScene.load())frame_export::submitScene.store(captureGameScene);
+    if(frame_export::wantsScene() && !active->capture.sceneSent)
+        InterlockedExchange(&frame_export::needGameScene,1);
+    active->capture.sceneSent=false;
     if(ReadAcquire(&frame_export::recording)<=0 && !ReadAcquire(&frame_export::photoHud))return;
     ComPtr<IDirect3DDevice9On12> provider;
     ComPtr<IDirect3DSurface9> back;
@@ -884,8 +902,10 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
 #ifdef OPENSCP_ASYNC_RETURN
         direct=direct && !active->handoff.pending;
 #endif
+        const auto before=active->capture.serial;
         active->capture.offer(provider.Get(),color,active->queue.Get(),true,
                               direct?active->buffer.Get():nullptr,active->outputOffset);
+        if(before!=active->capture.serial)active->capture.sceneSent=true;
     }
 #endif
     if(ran<0){
