@@ -613,6 +613,7 @@ static void frameTests(){
 #include "sdk_destinations_test.h"
 #include "sdk_scan_test.h"
 #include "sdk_vehicle_test.h"
+#include "sdk_vehicle_turns_test.h"
 #include "traffic64_replay.h"
 #include "traffic64_handoff_test.h"
 #ifdef OPENSCP_TRAFFIC64
@@ -797,11 +798,16 @@ static void replayIntervals(const wchar_t* path){
     load42::enabled=false;
 }
 int wmain(int argc,wchar_t** argv){
+    _set_error_mode(_OUT_TO_STDERR);
     if(argc==3 && !wcscmp(argv[1],L"--ea44-gaps")){replayIntervals(argv[2]);return 0;}
 #ifdef OPENSCP_TRAFFIC64
     if(argc==3 && !wcscmp(argv[1],L"--ea41-study"))return test37::run(argv[2],true);
     if(argc==3 && !wcscmp(argv[1],L"--ea54-test"))return test37::run(argv[2],false,true);
     if(argc==3 && !wcscmp(argv[1],L"--ea61-test"))return test37::runEa61(argv[2]);
+    if(argc==3 && !wcscmp(argv[1],L"--traffic-scale"))return test37::scale::run(argv[2]);
+    if(argc==3 && !wcscmp(argv[1],L"--traffic-growth"))return test37::scale::runGrowth(argv[2]);
+    if(argc==3 && !wcscmp(argv[1],L"--traffic-fleet"))return test37::fleet::run(argv[2]);
+    if(argc==2 && !wcscmp(argv[1],L"--traffic-queues"))return test37::fleet::queues();
     if(argc==3 && (!wcscmp(argv[1],L"--ea37-test") || !wcscmp(argv[1],L"--ea39-test")))return test37::run(argv[2]);
 #endif
     if(argc==3 && !wcscmp(argv[1],L"--save-bench"))return saveBench::run(argv[2]);
@@ -925,6 +931,7 @@ int wmain(int argc,wchar_t** argv){
     verifyDestinations::check();
     verifyScan36::run(false);
     verifyVehicles::run();
+    verifyTurns::check();
 #ifdef OPENSCP_TRAFFIC64
     verifyCommute::run();
 #endif
@@ -988,6 +995,7 @@ int wmain(int argc,wchar_t** argv){
         if(ea)verifyP0Entries(data,!mismatch);
         if(ea)poseTest::verify(data,!mismatch && !trafficMode::bypass);
         if(ea)trafficTest::verify(data,!mismatch && !trafficMode::bypass);
+        if(ea)verifyTurns::verify(data,!mismatch && trafficMode::assisted);
         if(ea)outlineTest::verify(data,!mismatch);
         if(ea)volumeTest::verify(data,!mismatch);
         if(ea)bandTest::verify(data,!mismatch);
@@ -1135,8 +1143,8 @@ int wmain(int argc,wchar_t** argv){
         const unsigned terrainSites=ea && !mismatch?8u:0u;
         // 22 route and capacity bindings, two pose and eight traffic frame sites.
         const unsigned omitted=ea && !mismatch && trafficMode::bypass?32u:0u;
-        const unsigned gaitSites=ea && !mismatch && trafficMode::assisted?2u:0u;
-        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+ruleSites+terrainSites+gaitSites-omitted);
+        const unsigned assistedSites=ea && !mismatch && trafficMode::assisted?5u:0u;
+        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+ruleSites+terrainSites+assistedSites-omitted);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

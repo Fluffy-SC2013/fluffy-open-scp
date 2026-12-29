@@ -552,14 +552,27 @@ static void check61Budget2000(Session& session){
         frontier(g->route,nullptr,2000);
         assert(u4>1000 && ledger.local==bRpc && ledger.calls==callsBefore+1 && session.memory->arena[2]==u4);
         assert(heap->end==e4 && !memcmp(snap2->results,g->nodes,sizeof(g->nodes)) && !memcmp(snap2->b,g->queue,(e4-g->queue)*4));
-        // The same wave after a local prefix must leave the same heap,
-        // including rank and order of equal-cost nodes.
+        // A 2000-pop slice now fits the local path. Compare ranks and
+        // order of equal-cost nodes as well as costs.
         trafficMode::assisted=true;
         memcpy(g->nodes,snap2->prior,sizeof(g->nodes));memcpy(g->queue,snap2->a,d2*4);heap->end=g->queue+d2;
         bRpc=ledger.local;
         frontier(g->route,nullptr,2000);
-        assert(ledger.local-bRpc==8 && session.memory->arena[2]==u4-8);
+        assert(ledger.local-bRpc==u4);
         assert(heap->end==e4 && !memcmp(snap2->results,g->nodes,sizeof(g->nodes)) && !memcmp(snap2->b,g->queue,(e4-g->queue)*4));
+        // A quota larger than both direction arrays keeps the mixed path.
+        memcpy(g->nodes,snap2->prior,sizeof(g->nodes));memcpy(g->queue,snap2->a,d2*4);heap->end=g->queue+d2;
+        trafficMode::assisted=false;
+        frontier(g->route,nullptr,4000);
+        auto all=heap->end;
+        const auto used=session.memory->arena[2];
+        memcpy(snap2->results,g->nodes,sizeof(g->nodes));memcpy(snap2->b,g->queue,(all-g->queue)*4);
+        memcpy(g->nodes,snap2->prior,sizeof(g->nodes));memcpy(g->queue,snap2->a,d2*4);heap->end=g->queue+d2;
+        trafficMode::assisted=true;
+        bRpc=ledger.local;
+        frontier(g->route,nullptr,4000);
+        assert(ledger.local-bRpc==8 && session.memory->arena[2]==used-8);
+        assert(heap->end==all && !memcmp(snap2->results,g->nodes,sizeof(g->nodes)) && !memcmp(snap2->b,g->queue,(all-g->queue)*4));
         // Isolated short waves. The surrounding roads are already at their
         // sink cost. Eight changed rows should drain without a graph upload.
         for(unsigned d=0;d<2;d++)for(unsigned i=0;i<M;++i){
@@ -587,7 +600,7 @@ static void check61Budget2000(Session& session){
         }
         LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);
         for(auto& series:ticks)std::sort(series,series+rounds);
-        printf("PASS %u roads, eight updates, %u pairs, median %.3f -> %.3f us, mixed 2000-pop heap identical\n",
+        printf("PASS %u roads, eight updates, %u pairs, median %.3f -> %.3f us, local 2000 and mixed 4000 heap identical\n",
                M,rounds,ticks[0][rounds/2]*1.e6/freq.QuadPart,ticks[1][rounds/2]*1.e6/freq.QuadPart);
         trafficMode::assisted=false;
         routes18::manager=prevMgr;

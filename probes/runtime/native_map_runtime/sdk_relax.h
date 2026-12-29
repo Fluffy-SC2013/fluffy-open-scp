@@ -39,54 +39,121 @@ struct Network {
     }
     unsigned exits(unsigned junction,unsigned* ids)const{
         if(junction>=(heads.end-heads.start)/4)return 0;
-        return adjacent(roads(),count(),reinterpret_cast<unsigned*>(heads.start)[junction],ids,true);
+        const unsigned first=reinterpret_cast<unsigned*>(heads.start)[junction];
+        if(!trafficMode::assisted)return adjacent(roads(),count(),first,ids,true);
+        // Sparse edits need only this ring, even on a previously unseen map.
+        unsigned n=0,e=first;
+        while(n<4 && e/2<count()){
+            ids[n++]=e;
+            e=roads()[e/2].links[e&1];
+            if(e/2==first/2)break;
+        }
+        return n;
     }
 };
-// 89C110 is the vehicle next-link selector. A shared reverse distance
-// field can make an empty cul-de-sac look reachable via its own return
-// edge. Exclude only proven empty terminal spurs, before the car enters
-// them. Never change the field itself, a requested reversal, or the last
-// way out. Any sink attachment (also a full or reserved stop) protects it.
-static unsigned throughExits(const Network& net,unsigned incoming,unsigned* ids,float* costs,unsigned n){
+// Scoped to one native stopped-car replan. Never publish an individual
+// vehicle's obstruction to the shared cost field or later lookahead steps.
+struct Detour {
+    Byte* owner;
+    unsigned incoming,blocked;
+};
+static thread_local const Detour* retry;
+static __forceinline bool noStops(const Network& net,unsigned seg){
+    for(unsigned off:{0xacu,0xbcu}){
+        auto list=range(net.route,off);
+        if(!list.has(seg,20))return false;
+        auto row=reinterpret_cast<const Byte*>(list.start)+20*seg;
+        if(word(row))return false;
+        auto sinks=range(row,4);
+        if(sinks.start!=sinks.end || !sinks.validFor(8))return false;
+    }
+    return true;
+}
+// 89C110 selects the next directed link. Preserve target approaches and
+// sole exits. A legal reversal is still driven over the intersection curve.
+static unsigned throughExits(const Network& net,unsigned incoming,unsigned dir,unsigned* ids,float* costs,unsigned n){
+    auto detour=retry;
+    Range roads{};
+    if(detour && word(detour->owner+0xa4)==unsigned(net.graph) && detour->incoming==2*incoming+dir){
+        retry=nullptr;
+        roads=range(detour->owner,0x110);
+    }else detour=nullptr;
     if(n<2)return n;
     const auto live=range(net.graph,0x6c);
-    const auto a=range(net.route,0xac),b=range(net.route,0xbc);
-    unsigned skip=0;
-    bool alternative=false;
+    if(!live.has(net.count()-1,4))return n;
+    const auto stamps=reinterpret_cast<const unsigned*>(live.start);
+    if(stamps[incoming]&1)return n;
+    unsigned skip=0,back=0,open=0,blocked=0;
+    bool alternative=false,progress=false;
+    float current=net.node(incoming,dir)->g;
     for(unsigned k=0;k<n;k++){
         const unsigned edge=ids[k],seg=edge>>1,exitSide=(edge&1)^1;
-        if(seg==incoming)continue;
-        if(!live.has(seg,4) || (reinterpret_cast<const unsigned*>(live.start)[seg]&1))return n;
+        if(seg==incoming){back|=1u<<k;continue;}
+        if(stamps[seg]&1)return n;
         const auto& road=net.roads()[seg];
         const unsigned next=road.links[exitSide]>>1;
         if(next!=seg){
-            if(!net.segments.has(next,28) || !live.has(next,4) ||
-               (reinterpret_cast<const unsigned*>(live.start)[next]&1))return n;
-            alternative|=std::isfinite(costs[k]) && costs[k]<FLT_MAX;
-            continue;
+            if(next>=net.count() || (stamps[next]&1))return n;
+        }else{
+            const unsigned j=road.ends[exitSide];
+            if(!net.heads.has(j,4) || reinterpret_cast<const unsigned*>(net.heads.start)[j]!=(edge^1) ||
+               road.ends[0]==road.ends[1])return n;
+            if(noStops(net,seg)){skip|=1u<<k;continue;}
         }
-        const unsigned j=road.ends[exitSide];
-        if(!net.heads.has(j,4) || reinterpret_cast<const unsigned*>(net.heads.start)[j]!=(edge^1) ||
-           !a.has(seg,20) || !b.has(seg,20) || road.ends[0]==road.ends[1])return n;
-        auto empty=[&](Range rows){
-            auto row=reinterpret_cast<const Byte*>(rows.start)+20*seg;
-            auto sinks=range(row,4);
-            return !word(row) && sinks.validFor(8) && sinks.start==sinks.end;
-        };
-        if(empty(a) && empty(b))skip|=1u<<k;
+        if(detour && edge==detour->blocked)blocked=1u<<k;
+        if(!(costs[k]<FLT_MAX && std::isfinite(costs[k])))continue;
+        alternative=true;
+        progress|=costs[k]<current;
+        if(detour && edge!=detour->blocked && edge<=0x7fff && roads.has(seg,56)){
+            auto row=reinterpret_cast<const Byte*>(roads.start)+56*seg;
+            auto list=range(row,24+16*(edge&1));
+            if(list.validFor(20) && list.start==list.end)open|=1u<<k;
+        }
     }
-    if(!skip || !alternative)return n;
+    if(!alternative)return n;
+    // Avoid forcing a loop if every forward path leads back here. Protect
+    // both sides of a service destination, including reservations.
+    if((back && progress) || (blocked && open)){
+        if(noStops(net,incoming)){
+            if(progress)skip|=back;
+            if(blocked && open && noStops(net,detour->blocked>>1))skip=~open;
+        }
+    }
+    if(!skip)return n;
     unsigned used=0;
     for(unsigned k=0;k<n;k++)if(!(skip&(1u<<k))){
         ids[used]=ids[k];costs[used++]=costs[k];
     }
     return used;
 }
-static unsigned __fastcall filter(Byte* route,void*,unsigned id,unsigned dir,unsigned* ids,float* costs){
+static unsigned candidates(Byte* route,unsigned id,unsigned dir,unsigned* ids,float* costs,bool vehicle){
     Network net(route);
     if(!inSdkCity() || !ids || !costs || !net.load(id,dir))return filterStock(route,id,dir,ids,costs);
     unsigned edges[4],used=0;
-    unsigned n=net.exits(net.roads()[id].ends[dir^1],edges);
+    const auto junction=net.roads()[id].ends[dir^1];
+    if(vehicle && junction<(net.heads.end-net.heads.start)/4 &&
+       net.flags.has(net.count()-1,2) && net.side[0].has(net.count()-1,16) && net.side[1].has(net.count()-1,16)){
+        // Large route pools have separate, cold demand columns. Overlap
+        // those reads with the live ring walk. Never reuse previous costs.
+        for(unsigned off:{0xacu,0xbcu}){
+            const auto list=range(route,off);
+            if(list.has(id,20))_mm_prefetch(reinterpret_cast<const char*>(list.start)+20*id,_MM_HINT_T0);
+        }
+        // The selector already has the live road rows. Read at most four
+        // links directly. Validate column bounds once for the entire ring.
+        const unsigned first=reinterpret_cast<const unsigned*>(net.heads.start)[junction];
+        unsigned e=first;
+        for(unsigned k=0;k<4 && e/2<net.count();++k){
+            const unsigned i=e/2,d=e&1;
+            if((!net.oneWay(i) || d!=(word(route+0x100)^1)) && net.enabled(i)){
+                ids[used]=e;costs[used++]=net.node(i,d)->g;
+            }
+            e=net.roads()[i].links[d];
+            if(e/2==first/2)break;
+        }
+        return throughExits(net,id,dir,ids,costs,used);
+    }
+    const unsigned n=net.exits(junction,edges);
     for(unsigned j=0;j<n;j++){
         unsigned edge=edges[j],i=edge>>1,d=edge&1;
         if(!net.flags.has(i,2) || !net.side[d].has(i,16))continue;
@@ -94,9 +161,10 @@ static unsigned __fastcall filter(Byte* route,void*,unsigned id,unsigned dir,uns
         if(!net.enabled(i))continue;
         ids[used]=edge;costs[used++]=net.node(i,d)->g;
     }
-    if(trafficMode::assisted && _ReturnAddress()==image+0x49c154)
-        return throughExits(net,id,ids,costs,used);
     return used;
+}
+static unsigned __fastcall filter(Byte* route,void*,unsigned id,unsigned dir,unsigned* ids,float* costs){
+    return candidates(route,id,dir,ids,costs,trafficMode::assisted && _ReturnAddress()==image+0x49c154);
 }
 static void commitCost(Heap* heap,Node* v,const Relaxed& next){
     v->rhs=next.rhs;

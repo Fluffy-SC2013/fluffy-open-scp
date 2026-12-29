@@ -45,7 +45,7 @@ static void check(){
         assert(net.load(0,0));
         auto exits=[&](unsigned n,float cost){
             unsigned links[]={0,3,4,7};float costs[]={10,20,cost,40};
-            unsigned result=routes18::throughExits(net,0,links,costs,n);
+            unsigned result=routes18::throughExits(net,0,0,links,costs,n);
             assert(links[0]==0 && costs[0]==10);
             if(result<n)assert(links[1]==4 && costs[1]==cost && links[2]==7 && costs[2]==40);
             return result;

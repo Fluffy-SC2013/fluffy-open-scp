@@ -45,6 +45,7 @@
 #include "sdk_transport.h"
 #include "sdk_capacity_delta.h"
 #include "sdk_vehicle_lanes.h"
+#include "sdk_vehicle_turns.h"
 #include "sdk_lane_choice.h"
 #ifdef OPENSCP_SKYLINE_PHOTO
 #include "sdk_photo_camera.h"
@@ -322,6 +323,20 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         }
 #endif
         bindEntry(0x1e9b90,{0x56,0x8b,0xf1,0x80,0xbe,6,4,0,0,0},sim16::gameUpdate,sim16::beginFrame);
+        if(trafficMode::assisted && vehicles30::turns::layout(image)){
+            namespace t=vehicles30::turns;
+            bindEntry(0x322cf0,{0x81,0xec,0xac,0,0,0},t::nativeSpline,t::spline);
+            method(0x333ad1,0x3294b0,t::nativePlan);
+            method(0x336698,0x49daa0,t::nativeClear);
+            auto replace=[](unsigned offset,auto fn){
+                auto site=image+offset;
+                Bytes code;
+                branch(code,site,reinterpret_cast<Byte*>(fn),0xe8);
+                patches.push_back({site,Bytes(site,site+5),code});
+            };
+            replace(0x333ad1,t::plan);
+            replace(0x336698,t::retain);
+        }
         if(!trafficMode::bypass && vehicles30::enabled()){
             // DoChangeLanePrePass and its existing check, movement and collision routines.
             method(0x334e1d,0x331dc0,vehicles30::check);

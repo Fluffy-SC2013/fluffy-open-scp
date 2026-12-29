@@ -204,10 +204,29 @@ static unsigned fillThrough(unsigned stock,unsigned count,unsigned mask,unsigned
     if(!clear && own>=12.f && booked[stock]<=booked[best] && bestGap<own+8.f)return stock;
     return best;
 }
-static bool vehicleId(Byte* obj,Byte* agent,unsigned from,unsigned& id){
+static bool vehicleId(Byte* obj,Byte* agent,unsigned from,unsigned& id,unsigned transaction=UINT_MAX){
     auto path=reinterpret_cast<Byte*>(range(obj,0x110).start)+56*(from>>1);
     auto list=range(path,24+16*(from&1));
     if(!list.validFor(20) || list.end-list.start>4096*20)return false;
+    if(trafficMode::assisted && transaction<=INT_MAX && list.end-list.start>20){
+        // GetNextLane already supplies the transaction index. A long queue
+        // should take one linear pass to index, not one search per car.
+        // Store only tentative offsets. Check membership, slot identity and
+        // the live agent on every use, including after a reorder or despawn.
+        static thread_local unsigned short offsets[8192];
+        const unsigned n=(list.end-list.start)/20;
+        auto key=[&](unsigned i){return word(reinterpret_cast<const Byte*>(list.start)+20*i+16);};
+        const unsigned pos=offsets[transaction&8191];
+        bool found=pos<n && key(pos)==transaction;
+        if(!found){
+            for(unsigned i=0;i<n;i++){
+                const unsigned k=key(i);
+                if(k<=INT_MAX)offsets[k&8191]=static_cast<unsigned short>(i);
+                found|=k==transaction;
+            }
+        }
+        if(found && lookup(obj,transaction)==agent){id=transaction;return true;}
+    }
 #ifdef OPENSCP_TRAFFIC64
     auto frame=motion48::current;
     unsigned short* hint=nullptr;
@@ -231,7 +250,7 @@ static bool vehicleId(Byte* obj,Byte* agent,unsigned from,unsigned& id){
     }
     return false;
 }
-static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockLane){
+static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockLane,unsigned transaction=UINT_MAX){
     if(!obj || !agent || stockLane>3 || word(obj)!=0xd26b84 || word(obj+0x30)!=0x54abdf8c)return stockLane;
     unsigned flags=word(agent+0x40),from=word(agent+0x9c)&65535,to=word(agent+0xa0)&65535;
     unsigned current=agent[0x1d2],turn=agent[0xa3];
@@ -273,7 +292,7 @@ static unsigned selectLane(Byte* obj,Byte* agent,unsigned caller,unsigned stockL
         if((flags&(0x14277eau&~0x300u)) || net.needed(agent,to>>1,after,0.f))return stockLane;
     }
     unsigned vehicle=0;
-    bool canReserve=!consume && vehicleId(obj,agent,from,vehicle);
+    bool canReserve=!consume && vehicleId(obj,agent,from,vehicle,transaction);
     if(spread && canReserve)mask=(1u<<after)-1;
     unsigned best=stockLane;
     for(unsigned i=0;i<8;i++)if(bucket[i].key>>34==id)book.discard(bucket[i]);
@@ -300,7 +319,7 @@ static unsigned __fastcall nextLane(Byte* obj,void*,Byte* agent,unsigned path,un
     unsigned caller=unsigned(_ReturnAddress())-unsigned(image)+0x400000;
     unsigned result=nextStock(obj,agent,path,offset);
     if(offset || !inSdkCity())return result;
-    unsigned chosen=selectLane(obj,agent,caller,result);
+    unsigned chosen=selectLane(obj,agent,caller,result,path);
     return chosen;
 }
 }

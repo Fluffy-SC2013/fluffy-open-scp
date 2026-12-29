@@ -24,6 +24,8 @@ static Session* start(const wchar_t* file){
     return s;
 }
 #include "sdk_batch39_test.h"
+#include "sdk_traffic_scale_test.h"
+#include "sdk_vehicle_scale_test.h"
 static void __fastcall stockFallback(Byte*,void*,int quota){assert(quota==37);}
 static int runEa61(const wchar_t* file){
     _set_error_mode(_OUT_TO_STDERR);

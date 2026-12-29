@@ -53,8 +53,7 @@ static bool permissions(const Byte* mgr,const U* heads,U n,U m,U* out){
 #ifdef OPENSCP_INDEPENDENT_OWNER
 static thread_local bool legacyReplay;
 #endif
-// The immediate prefix and a worker fallback often contain consecutive
-// decreases. Check column extents once for that run. All writes use the
+// Check column extents once per run. All writes use the
 // original heap operations. Stop BEFORE the first unsupported pop so
 // the normal path sees it unchanged, including rank and equal-key order.
 static U lowerRun(Byte* r,Heap* heap,U limit){
@@ -68,7 +67,9 @@ static U lowerRun(Byte* r,Heap* heap,U limit){
     if(!net.load(0,0))return 0;
     const U n=net.count(),m=(net.heads.end-net.heads.start)/4;
     auto stamps=range(net.graph,0x6c),penalties=range(net.graph,0x90);
-    if(n>traffic37::ownerRoads || !stamps.has(n-1,4) || !penalties.has(n-1,4) ||
+    // The shared arena size bounds transfers only. A local pass uses the
+    // owner's validated extents and four stack rows, even on a larger map.
+    if((!trafficMode::assisted && n>traffic37::ownerRoads) || !stamps.has(n-1,4) || !penalties.has(n-1,4) ||
        !net.flags.has(n-1,2) || !net.side[0].has(n-1,16) || !net.side[1].has(n-1,16) ||
        (net.side[0].start<net.side[1].end && net.side[1].start<net.side[0].end))return 0;
     const float* times[2];
@@ -84,6 +85,7 @@ static U lowerRun(Byte* r,Heap* heap,U limit){
     auto mgr=manager();
     if(!mgr)return 0;
     const U version=routeEpoch();
+    const bool incremental=trafficMode::assisted;
     U used=0;
     while(used<limit && heap->begin!=heap->end && inSdkCity() && routeEpoch()==version){
         auto v=*heap->begin;
@@ -93,10 +95,44 @@ static U lowerRun(Byte* r,Heap* heap,U limit){
         if(reinterpret_cast<const U*>(stamps.start)[id]&1){
             eraseAt(heap,v,0);++used;continue;
         }
-        if(!(v->g>v->rhs) || v->rhs>v->cost || heap->limit-heap->end<3 ||
-           heap->end-heap->begin>0x1000000-3)break;
+        const bool lower=v->g>v->rhs;
+        if(!lower && !incremental)break;
+        const float key=lower?v->rhs:v->g;
+        if(key>v->cost){
+            if(!incremental)break;
+            eraseAt(heap,v,0);city14::enqueue(heap,nullptr,v,key);++used;continue;
+        }
+        const int spare=lower?3:4;
+        if(heap->limit-heap->end<spare || heap->end-heap->begin>0x1000000-spare)break;
+        const float updated=lower?v->rhs:FLT_MAX;
         U j=net.roads()[id].ends[d];
         if(j>=m)break;
+        // A cost increase invalidates the old route before relaxing the
+        // junction. Its own replacement uses the far end's g values. None
+        // of those change during commitCost, which writes only rhs and heap
+        // ranks. Validate both ends before committing either of them.
+        Relaxed replacement{};
+        if(!lower){
+            const U opposite=net.roads()[id].ends[d^1];
+            if(opposite>=m || opposite==j || net.oneWay(id))break;
+            U links[4];
+            const U size=net.exits(opposite,links);
+            if(!size)break;
+            const bool allow=size==1 || returnAllowed(mgr,opposite);
+            Arc arcs[4];
+            U len=0;
+            for(U k=0;k<size;k++){
+                const U i=links[k]/2,dir=links[k]&1;
+                if((i==id && !allow) || !net.enabled(i))continue;
+                auto src=net.node(i,dir);
+                arcs[len++]={times[dir][i],reinterpret_cast<const float*>(penalties.start)[i],
+                             src==v?updated:src->g};
+            }
+            int demand=int(loads[d][5*id]);
+            if(!demand && !r[0x104] && reinterpret_cast<Byte*>(net.flags.start)[2*id]==1)
+                demand=int(loads[d^1][5*id]);
+            sdk_route_relax(arcs,len,times[d][id],updated,demand,&replacement);
+        }
         U edge=reinterpret_cast<const U*>(net.heads.start)[j];
         const U first=edge/2;
         Approach rows[4];
@@ -114,9 +150,8 @@ static U lowerRun(Byte* r,Heap* heap,U limit){
                 if(!demand && !r[0x104] && reinterpret_cast<Byte*>(net.flags.start)[2*i]==1)
                     demand=int(loads[dir][5*i]);
                 targets[count]=target;
-                // The root's g becomes rhs before relaxing its junction.
                 rows[count++]={{times[dir][i],reinterpret_cast<const float*>(penalties.start)[i],
-                                source==v?v->rhs:source->g},times[in][i],target->g,demand};
+                                source==v?updated:source->g},times[in][i],target->g,demand};
             }
             edge=net.roads()[i].links[dir];
             if(edge/2==first)break;
@@ -124,8 +159,9 @@ static U lowerRun(Byte* r,Heap* heap,U limit){
         Relaxed out[4];
         if(count<2 || !sdk_junction(rows,count,returnAllowed(mgr,j),out))break;
         eraseAt(heap,v,0);
-        v->g=v->rhs;
+        v->g=updated;
         for(U k=0;k<count;++k)commitCost(heap,targets[k],out[k]);
+        if(!lower)commitCost(heap,v,replacement);
         ++used;
     }
     return used;

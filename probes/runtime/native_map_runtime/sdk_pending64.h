@@ -30,7 +30,11 @@ static unsigned localStart(Request kind,unsigned depth,int budget,unsigned roads
     // Staging a turn reads every road, even if the heap drains in one pop.
     // Allow one more eight-pop stripe per 4096 roads, bounded to avoid
     // delaying a growing wave. Full and immediate requests keep their quota.
-    if(trafficMode::assisted && roads && roads<=traffic37::ownerRoads){
+    if(trafficMode::assisted && roads){
+        // At one directed link per allowed pop a full transfer already scans
+        // more records than this turn can extract. Work on the live heap
+        // instead. This also covers deep queues and rising costs.
+        if(roads>traffic37::ownerRoads || 2*roads>=unsigned(budget))return unsigned(budget);
         const unsigned stripes=(std::min)(8u,1u+roads/4096u);
         const unsigned limit=(std::min)(unsigned(budget),8u*stripes);
         return depth<=limit?limit:0;

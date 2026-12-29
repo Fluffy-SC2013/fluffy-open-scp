@@ -429,7 +429,9 @@ static float __fastcall forward(Byte* road,void*,float t,U seg,U dir){
                 for(U i=link.cursor;i<winEnd;++i){
                     if(rows[i].value[0]==key){found=i;break;}
                 }
-                if(found==UINT_MAX){
+                // Do not rescan the entire queue for every changed vehicle.
+                // A miss uses the retail distance table below.
+                if(found==UINT_MAX && !trafficMode::assisted){
                     for(U i=0;i<link.n;++i){
                         if(rows[i].value[0]==key){found=i;break;}
                     }
