@@ -222,7 +222,7 @@ impl<'a> Materials<'a> {
     }
 }
 
-fn toggle_relief(style: &mut paint::Style, i: usize, raised: bool) {
+pub(super) fn toggle_relief(style: &mut paint::Style, i: usize, raised: bool) {
     let lot = &mut style.meta["lot"];
     for (key, default, value) in [
         (

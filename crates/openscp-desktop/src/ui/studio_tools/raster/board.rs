@@ -5,7 +5,12 @@ use super::*;
 use gpui_component::tooltip::Tooltip;
 use image::{Frame, RgbaImage};
 
-fn bitmap(w: usize, h: usize, pixels: impl Fn(usize, usize) -> [u8; 4], scale: u32) -> Bitmap {
+pub(super) fn bitmap(
+    w: usize,
+    h: usize,
+    pixels: impl Fn(usize, usize) -> [u8; 4],
+    scale: u32,
+) -> Bitmap {
     let mut img = RgbaImage::new(w as u32, h as u32);
     for (i, p) in img.pixels_mut().enumerate() {
         *p = image::Rgba(pixels(i % w, i / w))
@@ -182,6 +187,7 @@ impl Desk {
         if b.pen == Pen::Picker {
             if let Some(n) = art.pick(pt) {
                 self.brush.slot = n;
+                self.brush.pen = Pen::Brush;
                 if art.profile == 2 {
                     self.brush.strength =
                         art.sample(pt[1] as usize * art.size[0] as usize + pt[0] as usize)[n]

@@ -224,4 +224,58 @@ fn raster_standalone_generate_paint_history_and_replace() {
         assert_eq!(d.brush.slot, 2);
         assert!(d.fold[5]);
     });
+    cx.simulate_resize(gpui::size(px(1360.), px(920.)));
+    cx.update(|w, cx| view.update(cx, |s, cx| s.raster_profile(0, w, cx)));
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Discard");
+    cx.run_until_parked();
+    cx.update(|w, cx| view.update(cx, |s, cx| s.raster_blank([64, 64], w, cx)));
+    cx.run_until_parked();
+    click(cx, "raster-auto");
+    cx.update(|_, cx| {
+        let d = &view.read(cx).shell.tools.raster.desk;
+        assert!(d.planner.enabled);
+        assert!(d.art.as_ref().unwrap().pixels.iter().all(|&v| v == 0));
+    });
+    click(cx, "raster-apply-plan");
+    let plan = cx.update(|_, cx| {
+        let d = &view.read(cx).shell.tools.raster.desk;
+        assert!(!d.planner.enabled);
+        let art = d.art.as_ref().unwrap();
+        assert!(art.pixels.contains(&255));
+        assert_eq!(art.style.meta["lot"]["colors"][0][3], 3);
+        art.pixels.clone()
+    });
+    click(cx, "raster-action-0");
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .shell
+                .tools
+                .raster
+                .desk
+                .art
+                .as_ref()
+                .unwrap()
+                .pixels
+                .iter()
+                .all(|&c| c == 0)
+        )
+    });
+    click(cx, "raster-action-1");
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .shell
+                .tools
+                .raster
+                .desk
+                .art
+                .as_ref()
+                .unwrap()
+                .pixels
+                == plan
+        )
+    });
 }

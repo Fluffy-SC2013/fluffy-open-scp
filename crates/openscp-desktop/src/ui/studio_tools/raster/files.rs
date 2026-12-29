@@ -155,7 +155,53 @@ fn unpack(mut v: Value, l: Locale) -> Result<Art, CommandError> {
             )?
         }
     }
+    let lot = &v["lot"];
+    for key in ["slots", "outlineSlots"] {
+        require(
+            lot[key].is_null() || serde_json::from_value::<[bool; 4]>(lot[key].clone()).is_ok(),
+            l,
+        )?;
+    }
+    require(
+        lot["borderColors"].is_null()
+            || serde_json::from_value::<[[u8; 3]; 4]>(lot["borderColors"].clone()).is_ok(),
+        l,
+    )?;
+    require(
+        lot["borderPatternIndices"].is_null()
+            || serde_json::from_value::<[u8; 4]>(lot["borderPatternIndices"].clone()).is_ok(),
+        l,
+    )?;
+    require(
+        lot["baseTile"].is_null() || lot["baseTile"].as_u64().is_some_and(|n| n < 16),
+        l,
+    )?;
+    // Package IDs are leases valid in the originating process only.
+    // Preserve the TGI but require re-binding to the current catalogue.
+    let valid_tgi = |tgi: &Value| {
+        ["typeId", "group", "instance"]
+            .iter()
+            .all(|key| tgi[*key].as_u64().is_some_and(|v| v <= u32::MAX as u64))
+    };
+    for pointer in ["/source", "/lot/target", "/decal/atlas"] {
+        if let Some(source) = v.pointer_mut(pointer).filter(|s| !s.is_null()) {
+            require(
+                source["name"].is_string()
+                    && (source["tgi"].is_null() || valid_tgi(&source["tgi"])),
+                l,
+            )?;
+            if let Some(fields) = source.as_object_mut() {
+                fields.remove("packageId");
+            }
+        }
+    }
     let d = &v["decal"];
+    require(
+        (d["entryTgi"].is_null() || valid_tgi(&d["entryTgi"]))
+            && (profile != 0 || d["layers"].is_null())
+            && (profile == 1 || d["sign"].is_null()),
+        l,
+    )?;
     require(
         d["aspectRatio"].as_f64().is_some_and(|n| n > 0.)
             && d["entryId"].is_string()
@@ -234,7 +280,7 @@ pub fn import(path: &Path, profile: usize, l: Locale) -> Result<Art, CommandErro
 pub fn entry(
     app: &Services,
     directory: String,
-    source: Source,
+    mut source: Source,
     profile: usize,
     l: Locale,
 ) -> Result<Art, CommandError> {
@@ -247,14 +293,34 @@ pub fn entry(
                 .map(|p| p.package_id)
                 .ok_or_else(|| support::invalid("package.notFound"))
         };
-        let package_id = id(&source.path)?;
         let owner_id = id(&source.owner_path)?;
-        let data = app.block_on(service::raster_catalog::read_raster_source(
-            &app.state,
-            package_id,
-            source.tgi.clone(),
-            false,
-        ))?;
+        let lookup = source.path.is_empty() && source.entry_index.is_some();
+        let read = |package_id| {
+            app.block_on(service::raster_catalog::read_raster_source(
+                &app.state,
+                package_id,
+                source.tgi.clone(),
+                false,
+            ))
+        };
+        let (package_id, data) = if lookup {
+            let mut files = scope.packages.iter().collect::<Vec<_>>();
+            files.sort_by_key(|f| f.package_id != owner_id);
+            let (file, data) = files
+                .into_iter()
+                .find_map(|f| read(f.package_id).ok().map(|data| (f, data)))
+                .ok_or_else(|| {
+                    support::invalid(l.t(
+                        "已打开的包中找不到条目关联的 Raster。",
+                        "The referenced raster was not found in the opened packages.",
+                    ))
+                })?;
+            source.path = file.path.clone();
+            (file.package_id, data)
+        } else {
+            let package_id = id(&source.path)?;
+            (package_id, read(package_id)?)
+        };
         let v = serde_json::to_value(data).map_err(support::invalid)?;
         let size: [u32; 2] =
             serde_json::from_value(json!([v["width"], v["height"]])).map_err(support::invalid)?;
@@ -306,6 +372,23 @@ pub fn entry(
                 .id
                 .as_ref()
                 .ok_or_else(|| support::invalid("resource.notFound"))?;
+            if lookup
+                && (entry.instance.to_string() != source.key
+                    || !item.raster.as_ref().is_some_and(|r| {
+                        r.instance == source.tgi.instance
+                            && r.group == source.tgi.group
+                            && (if r.type_id == 0 {
+                                0x2f4e681c
+                            } else {
+                                r.type_id
+                            }) == source.tgi.type_id
+                    }))
+            {
+                return Err(support::invalid(l.t(
+                    "贴花字典已更新，请重新选择图集。",
+                    "The decal dictionary changed. Reselect the atlas.",
+                )));
+            }
             style.name = format!("Decal 0x{:x}", entry.instance);
             let instance = if profile == 1 {
                 format!("0x{:x}", entry.instance)
@@ -474,6 +557,15 @@ mod tests {
         assert_eq!(result.style.recipe, art.style.recipe);
         assert!(result.style.marquee);
         assert_eq!(result.style.speed, 14);
+        let mut rebound = json.clone();
+        rebound["decal"]["atlas"] = serde_json::json!({"name":"atlas","packageId":77,"tgi":{"typeId":1,"group":2,"instance":3}});
+        let rebound = unpack(rebound, Locale(false)).unwrap();
+        assert!(
+            rebound.style.meta["decal"]["atlas"]
+                .get("packageId")
+                .is_none()
+        );
+        assert_eq!(rebound.style.meta["decal"]["atlas"]["tgi"]["instance"], 3);
         let mut broken = json;
         broken["image"]["width"] = 0.into();
         assert!(unpack(broken, Locale(true)).is_err());

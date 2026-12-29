@@ -223,10 +223,50 @@ impl Studio {
             } else {
                 !locked && d.recipe(cx).is_some()
             };
-            rail=rail.child(row().child(heading(if graffiti{l.t("涂鸦文字","Graffiti text")}else{l.t("招牌文字","Sign text")})).when_some(recipe,|r,v|r.child(muted(p,format!("{} · #{}",l.t(LAYOUTS[v.mode].0,LAYOUTS[v.mode].1),v.seed)))))
- .child(div().h(px(65.)).flex_none().child(Input::new(&d.caption).h_full()))
- .when(!d.free,|v|v.child(muted(p,if locked{l.t("请先解锁所有图层再修改招牌。","Unlock all layers before changing the sign.")}else{l.t("空格或回车分行，每行最多 9 个英文字母或数字。","Separate lines with a space or Enter. Use up to 9 letters or digits per line.")})))
- .child(ctl("raster-create-sign",if d.free{l.t("绘制文字","Paint text")}else if recipe.is_some(){l.t("替换招牌文字","Replace sign text")}else{l.t("生成招牌","Generate sign")},true,cx,move|s,w,cx|if valid{s.raster_generate(None,w,cx)}).debug_selector(||"raster-generate".into()).when(!valid,|v|v.opacity(0.48)));
+            let title = if graffiti {
+                l.t("涂鸦文字", "Graffiti text")
+            } else {
+                l.t("招牌文字", "Sign text")
+            };
+            let header = row()
+                .child(heading(title))
+                .when_some(recipe, |row, recipe| {
+                    let (zh, en) = LAYOUTS[recipe.mode];
+                    row.child(muted(p, format!("{} · #{}", l.t(zh, en), recipe.seed)))
+                });
+            let action = if d.free {
+                l.t("绘制文字", "Paint text")
+            } else if recipe.is_some() {
+                l.t("替换招牌文字", "Replace sign text")
+            } else {
+                l.t("生成招牌", "Generate sign")
+            };
+            rail = rail.child(header).child(
+                div()
+                    .h(px(65.))
+                    .flex_none()
+                    .child(Input::new(&d.caption).h_full()),
+            );
+            if !d.free {
+                let hint = if locked {
+                    l.t(
+                        "请先解锁所有图层再修改招牌。",
+                        "Unlock all layers before changing the sign.",
+                    )
+                } else {
+                    l.t("空格或回车分行，每行最多 9 个英文字母或数字。","Separate lines with a space or Enter. Use up to 9 letters or digits per line.")
+                };
+                rail = rail.child(muted(p, hint));
+            }
+            rail = rail.child(
+                ctl("raster-create-sign", action, true, cx, move |s, w, cx| {
+                    if valid {
+                        s.raster_generate(None, w, cx)
+                    }
+                })
+                .debug_selector(|| "raster-generate".into())
+                .when(!valid, |v| v.opacity(0.48)),
+            );
             if !d.free {
                 rail = rail.child(fold(
                     d,
@@ -520,13 +560,20 @@ impl Studio {
         }
         let slot = d.brush.slot;
         area = area.child(
-            row().child(muted(p, l.t("颜色", "Color"))).child(
-                div().min_w_0().flex_1().child(
-                    Input::new(&d.colors[slot])
-                        .small()
-                        .disabled(style.layers[slot].locked),
+            row()
+                .child(muted(p, l.t("颜色", "Color")))
+                .when(!style.layers[slot].locked, |line| {
+                    line.child(
+                        gpui_component::color_picker::ColorPicker::new(&d.pickers[slot]).small(),
+                    )
+                })
+                .child(
+                    div().min_w_0().flex_1().child(
+                        Input::new(&d.colors[slot])
+                            .small()
+                            .disabled(style.layers[slot].locked),
+                    ),
                 ),
-            ),
         );
         if profile == 2 {
             area = area.child(number(
@@ -674,6 +721,24 @@ impl Studio {
                 }
             }
         }
+        if profile == 0 {
+            if d.art.is_some() {
+                rail = rail.child(self.raster_plan_tabs(cx))
+            }
+            if d.planner.enabled {
+                rail = rail.child(self.raster_planner(p, cx));
+                if stacked {
+                    return rail.w_full().debug_selector(|| "raster-inspector".into());
+                }
+                return stack().h_full().flex_none().child(
+                    rail.h_full()
+                        .id("raster-inspector")
+                        .debug_selector(|| "raster-inspector".into())
+                        .overflow_y_scroll(),
+                );
+            }
+            rail = rail.child(self.raster_meters(p, cx));
+        }
         rail = rail.child(number(
             0,
             l.t("笔宽", "Brush width"),
@@ -752,43 +817,8 @@ impl Studio {
                     })),
             );
             if profile != 0 {
-                let mut atlases = Vec::new();
-                let mut seen = std::collections::BTreeSet::new();
-                for e in &r.catalogue {
-                    if e.entry_index.is_some() && seen.insert(tgi(&e.owner)) {
-                        atlases.push(e)
-                    }
-                }
-                let selected = atlases
-                    .iter()
-                    .position(|e| d.style().meta["decal"]["atlas"]["tgi"] == json!(e.owner));
                 rail = rail
-                    .child(muted(p, l.t("贴花图集", "Decal atlas")))
-                    .child(menu(
-                        "raster-atlas",
-                        atlases.iter().map(|e| tgi(&e.owner)).collect(),
-                        selected,
-                        l.t("选择图集", "Select atlas"),
-                        cx,
-                        |s, i, _, cx| {
-                            let r = &mut s.shell.tools.raster;
-                            let mut seen = std::collections::BTreeSet::new();
-                            if let Some(source) = r
-                                .catalogue
-                                .iter()
-                                .filter(|e| e.entry_index.is_some() && seen.insert(tgi(&e.owner)))
-                                .nth(i)
-                                && let Some(art) = &mut r.desk.art
-                            {
-                                art.owner_path = Some(source.owner_path.clone());
-                                art.change(|v| {
-                                    v.meta["decal"]["atlas"] =
-                                        json!({"name":tgi(&source.owner),"tgi":source.owner})
-                                });
-                                cx.notify()
-                            }
-                        },
-                    ))
+                    .child(self.raster_dictionary(p, cx))
                     .child(muted(
                         p,
                         l.t("条目 ID（留空自动生成）", "Entry ID (blank for automatic)"),
@@ -1020,7 +1050,11 @@ impl Studio {
         } else if d.fold[0] {
             content = content.child(self.raster_browse(p, stacked, cx))
         }
-        let stage = self.raster_stage(p, cx);
+        let stage = if d.planner.enabled {
+            self.raster_plan_view(p)
+        } else {
+            self.raster_stage(p, cx)
+        };
         if stacked {
             content = content.child(
                 div()

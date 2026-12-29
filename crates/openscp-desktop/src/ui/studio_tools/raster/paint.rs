@@ -206,7 +206,19 @@ impl Art {
             !self.undo.is_empty()
         }
     }
-    fn remember_style(&mut self) {
+    pub(super) fn replace_pixels(&mut self, pixels: &[u8]) {
+        assert_eq!(pixels.len(), self.pixels.len());
+        let w = self.size[0] as usize;
+        for tile in 0..self.tile_count() {
+            let [x, y, _, _] = self.tile(tile);
+            self.touch(y * w + x);
+        }
+        self.pixels.copy_from_slice(pixels);
+        if self.base.is_some() {
+            self.touched.fill(1)
+        }
+    }
+    pub(super) fn remember_style(&mut self) {
         if self.pending.style.is_none() {
             self.pending.style = Some(self.style.clone())
         }

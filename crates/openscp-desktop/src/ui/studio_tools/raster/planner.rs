@@ -1,0 +1,576 @@
+//! LotAutoGround.vue and RasterEditor.commitQuick. Derived previews are
+//! isolated from both document bytes and the export snapshot until Apply.
+use super::*;
+use gpui_component::{
+    Sizable,
+    slider::{Slider, SliderEvent, SliderState},
+};
+use plan::{Input as PlanInput, Plan};
+
+pub(super) struct Planner {
+    pub enabled: bool,
+    density: [Entity<SliderState>; 2],
+    seed: usize,
+    generation: u64,
+    draft: Option<Result<(Arc<Plan>, Bitmap), plan::Error>>,
+    margin: Entity<InputState>,
+    dimensions: [Entity<InputState>; 2],
+    running: Option<Task<()>>,
+}
+impl Planner {
+    pub fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
+        let density = [26., 18.].map(|v| {
+            cx.new(|_| {
+                SliderState::new()
+                    .min(0.)
+                    .max(100.)
+                    .step(1.)
+                    .default_value(v)
+            })
+        });
+        for slider in &density {
+            cx.subscribe(slider, |s, _, _: &SliderEvent, cx| {
+                if s.shell.tools.raster.desk.planner.enabled {
+                    s.raster_plan(cx)
+                } else {
+                    cx.notify()
+                }
+            })
+            .detach()
+        }
+        Self {
+            enabled: false,
+            density,
+            seed: 0,
+            generation: 0,
+            draft: None,
+            margin: field(w, cx, "8"),
+            dimensions: [field(w, cx, "48"), field(w, cx, "48")],
+            running: None,
+        }
+    }
+    pub fn cancel(&mut self) {
+        self.enabled = false;
+        self.generation += 1;
+        self.draft = None;
+        self.running = None;
+    }
+    pub fn installed(&mut self, art: Option<&Art>, w: &mut Window, cx: &mut Context<Studio>) {
+        self.cancel();
+        self.seed = 0;
+        let size = art.map(meters).unwrap_or([48., 48.]);
+        for (i, field) in self.dimensions.iter().enumerate() {
+            set(field, size[i].to_string(), w, cx)
+        }
+    }
+    fn request(&self, art: &Art, cx: &App) -> PlanInput {
+        let lot = &art.style.meta["lot"];
+        let locked = lot["target"].is_object().then(|| {
+            let mut used = [false; 4];
+            if let Ok(flags) = serde_json::from_value::<[bool; 4]>(lot["slots"].clone()) {
+                used = flags
+            } else {
+                let width: [f64; 4] =
+                    std::array::from_fn(|i| lot["borderWidths"][i].as_f64().unwrap_or(0.));
+                for i in 0..art.pixels.len() / 4 {
+                    let px = art.sample(i);
+                    if let Some(index) =
+                        (0..4).rev().find(|&n| px[n] as f64 / 255. > 0.5 - width[n])
+                    {
+                        used[index] = true
+                    }
+                }
+            }
+            std::array::from_fn(|i| {
+                used[i].then(|| {
+                    let [_, r, g, b] = art.style.colors[i].to_be_bytes();
+                    [r, g, b, lot["colors"][i][3].as_u64().unwrap_or(0) as u8]
+                })
+            })
+        });
+        PlanInput {
+            size: art.size,
+            meters: meters(art),
+            green: self.density[0].read(cx).value().start() as u32,
+            parking: self.density[1].read(cx).value().start() as u32,
+            seed: self.seed,
+            locked,
+            base: lot["baseTile"].as_u64().unwrap_or(8) as u8,
+        }
+    }
+}
+fn meters(art: &Art) -> [f64; 2] {
+    serde_json::from_value::<[f64; 2]>(art.style.meta["lot"]["size"].clone())
+        .unwrap_or_else(|_| art.size.map(|v| v as f64 * 0.75))
+}
+fn size_for_lot(meters: [f64; 2], previous: f64) -> ([u32; 2], f64) {
+    let mpp = previous.min(1. / 16.).max(meters[0].max(meters[1]) / 2048.);
+    (
+        meters.map(|m| (m / mpp).round().clamp(1., 2048.) as u32),
+        mpp,
+    )
+}
+fn resize(art: &Art, world: [f64; 2], pad: bool) -> Art {
+    let original = meters(art);
+    let (size, mpp) = size_for_lot(
+        world,
+        art.style.meta["sampling"]["metersPerPixel"]
+            .as_f64()
+            .unwrap_or(0.75),
+    );
+    let [w, h] = size.map(|n| n as usize);
+    let mut pixels = vec![0; w * h * 4];
+    let source = |n: usize, c: usize| -> Option<usize> {
+        let previous = art.size[n] as f64;
+        let next = size[n] as f64;
+        let v = if pad {
+            let step = world[n] * previous / (next * original[n]);
+            ((c as f64 + 0.5 - next / 2.) * step + previous / 2.).floor()
+        } else {
+            (c as f64 * previous / next).floor()
+        };
+        (v >= 0. && v < previous).then_some(v as usize)
+    };
+    let cols: Vec<_> = (0..w).map(|x| source(0, x)).collect();
+    for y in 0..h {
+        let Some(row) = source(1, y) else { continue };
+        for (x, col) in cols.iter().enumerate() {
+            let Some(col) = col else { continue };
+            let src = (row * art.size[0] as usize + col) * 4;
+            let dst = (y * w + x) * 4;
+            pixels[dst..dst + 4].copy_from_slice(&art.pixels[src..src + 4]);
+        }
+    }
+    let mut next = Art::new(0, size, pixels);
+    next.style = art.style.clone();
+    next.style.meta["sampling"]["metersPerPixel"] = json!(mpp);
+    next.style.meta["lot"]["size"] = json!(world);
+    next
+}
+fn preview(input: PlanInput) -> Result<(Arc<Plan>, Bitmap), plan::Error> {
+    let data = plan::quick(input)?;
+    let [w, h] = input.size.map(|v| v as usize);
+    let image = board::bitmap(
+        w,
+        h,
+        |x, y| {
+            let i = (y * w + x) * 4;
+            let [r, g, b, _] = data.pixels[i..i + 4]
+                .iter()
+                .position(|n| *n > 0)
+                .and_then(|i| data.slots[i])
+                .unwrap_or([80, 118, 55, 0]);
+            [b, g, r, 255]
+        },
+        1,
+    );
+    Ok((Arc::new(data), image))
+}
+fn apply(art: &mut Art, data: &Plan) {
+    // One undo record includes coverage, slot bindings, tint and curb settings.
+    if !art.style.meta["lot"]["target"].is_object() {
+        art.remember_style();
+        let style = &mut art.style;
+        let mut colors: [[u8; 4]; 4] = serde_json::from_value(style.meta["lot"]["colors"].clone())
+            .unwrap_or_else(|_| {
+                style.colors.map(|v| {
+                    let [_, r, g, b] = v.to_be_bytes();
+                    [r, g, b, 0]
+                })
+            });
+        for (i, entry) in data.slots.iter().enumerate() {
+            let Some(material) = entry else { continue };
+            let lot = &style.meta["lot"];
+            if lot["slots"][i] != true
+                && lot["outlineSlots"][i] != true
+                && ["borderWidths", "colorHeights", "borderHeights"]
+                    .into_iter()
+                    .all(|k| lot[k][i].as_f64().unwrap_or(0.) == 0.)
+            {
+                ground::toggle_relief(style, i, true)
+            }
+            colors[i] = *material;
+            style.colors[i] = files::color(*material);
+        }
+        style.meta["lot"]["colors"] = json!(colors);
+        style.meta["lot"]["slots"] = json!(data.slots.map(|s| s.is_some()));
+    }
+    art.replace_pixels(&data.pixels);
+    art.finish();
+}
+impl Studio {
+    pub(super) fn raster_plan(&mut self, cx: &mut Context<Self>) {
+        let d = &mut self.shell.tools.raster.desk;
+        d.end_path(false);
+        let Some(art) = d.art.as_ref().filter(|a| a.profile == 0) else {
+            return;
+        };
+        let ui = &mut d.planner;
+        ui.enabled = true;
+        ui.draft = None;
+        ui.generation += 1;
+        let generation = ui.generation;
+        let input = ui.request(art, cx);
+        let job = cx
+            .background_executor()
+            .spawn(async move { preview(input) });
+        ui.running = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |s, cx| {
+                let ui = &mut s.shell.tools.raster.desk.planner;
+                if ui.generation == generation {
+                    ui.draft = Some(result);
+                    cx.notify()
+                }
+            });
+        }));
+        cx.notify()
+    }
+    fn raster_use_plan(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let d = &self.shell.tools.raster.desk;
+        let (Some(art), Some(Ok((plan, _)))) = (&d.art, &d.planner.draft) else {
+            return;
+        };
+        let plan = plan.clone();
+        let generation = d.planner.generation;
+        let commit = move |s: &mut Self, w: &mut Window, cx: &mut Context<Self>| {
+            let d = &mut s.shell.tools.raster.desk;
+            if d.planner.generation != generation {
+                return;
+            }
+            if let Some(art) = &mut d.art {
+                apply(art, &plan);
+                for (i, color) in art.style.colors.into_iter().enumerate() {
+                    set(&d.colors[i], format!("#{color:06x}"), w, cx);
+                    d.pickers[i].update(cx, |picker, cx| picker.set_value(rgb(color), w, cx));
+                }
+                d.brush.slot = plan.slots.iter().position(Option::is_some).unwrap_or(0);
+                d.brush.pen = Pen::Brush;
+                d.planner.cancel();
+                d.refresh();
+                cx.notify()
+            }
+        };
+        if art.base.is_none()
+            && !art.pixels.iter().any(|&c| c != 0)
+            && !art.style.meta["lot"]["slots"]
+                .as_array()
+                .is_some_and(|v| v.iter().any(|s| s == true))
+        {
+            commit(self, w, cx);
+            return;
+        }
+        let l = self.language;
+        let ask = w.prompt(
+            PromptLevel::Warning,
+            l.t(
+                "应用新布局将替换当前地面和绘制材质。可撤销恢复，继续吗？",
+                "Replace the current ground and materials? You can undo this change.",
+            ),
+            None,
+            &[l.t("取消", "Cancel"), l.t("应用", "Apply")],
+            cx,
+        );
+        cx.spawn_in(w, async move |this, cx| {
+            if let Ok(1) = ask.await {
+                let _ = this.update_in(cx, commit);
+            }
+        })
+        .detach()
+    }
+    fn raster_resize_lot(&mut self, pad: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let l = self.language;
+        let d = &self.shell.tools.raster.desk;
+        let size = if pad {
+            let Some(margin) = val(&d.planner.margin, cx)
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|n| (1..=100).contains(n))
+            else {
+                self.failed = Some(
+                    l.t(
+                        "扩展边距须为 1 至 100 米。",
+                        "Choose a margin from 1 to 100 m.",
+                    )
+                    .into(),
+                );
+                cx.notify();
+                return;
+            };
+            let Some(art) = &d.art else { return };
+            meters(art).map(|v| v + 2. * margin as f64)
+        } else {
+            std::array::from_fn(|i| {
+                val(&d.planner.dimensions[i], cx)
+                    .trim()
+                    .parse::<f64>()
+                    .unwrap_or(0.)
+            })
+        };
+        if size.iter().any(|n| !n.is_finite() || *n <= 0.) {
+            self.failed = Some(
+                l.t(
+                    "请输入有效的地块宽度和进深。",
+                    "Enter a valid lot width and depth.",
+                )
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        if let Some(art) = &d.art {
+            if art.style.meta["lot"]["target"].is_object() {
+                return;
+            }
+            let key = d.counter;
+            let ask = w.prompt(
+                PromptLevel::Warning,
+                l.t(
+                    "调整地块尺寸将重建画布并清除撤销记录。继续吗？",
+                    "Resizing rebuilds the lot canvas and clears its history. Continue?",
+                ),
+                None,
+                &[l.t("取消", "Cancel"), l.t("继续", "Continue")],
+                cx,
+            );
+            cx.spawn_in(w, async move |this, cx| {
+                if let Ok(1) = ask.await {
+                    let _ = this.update_in(cx, |s, w, cx| {
+                        let d = &s.shell.tools.raster.desk;
+                        if d.counter == key
+                            && let Some(art) = &d.art
+                        {
+                            let resized = resize(art, size, pad);
+                            s.raster_install(0, Some(resized), w, cx);
+                            if pad {
+                                s.raster_plan(cx)
+                            }
+                        }
+                    });
+                }
+            })
+            .detach();
+        } else {
+            let (dims, mpp) = size_for_lot(size, 0.75);
+            let mut art = Art::new(0, dims, vec![0; (dims[0] * dims[1] * 4) as usize]);
+            art.style.meta = json!({"lot":{"size":size},"sampling":{"metersPerPixel":mpp}});
+            self.raster_install(0, Some(art), w, cx);
+        }
+    }
+    pub(super) fn raster_meters(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let d = &self.shell.tools.raster.desk;
+        let l = self.language;
+        let mut form = stack()
+            .gap_2()
+            .flex_none()
+            .child(heading(l.t("地块尺寸（米）", "Lot size (m)")));
+        if let Some(art) = &d.art
+            && art.style.meta["lot"]["target"].is_object()
+        {
+            let [a, b] = meters(art);
+            return form.child(muted(p, format!("{a} × {b} m")));
+        }
+        form = form.child(
+            row()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(Input::new(&d.planner.dimensions[0]).small()),
+                )
+                .child("×")
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(Input::new(&d.planner.dimensions[1]).small()),
+                ),
+        );
+        form.child(ctl(
+            "raster-resize-lot",
+            if d.art.is_some() {
+                l.t("应用尺寸", "Resize lot")
+            } else {
+                l.t("创建地块", "Create lot")
+            },
+            false,
+            cx,
+            |s, w, cx| s.raster_resize_lot(false, w, cx),
+        ))
+    }
+    pub(super) fn raster_plan_tabs(&self, cx: &Context<Self>) -> Div {
+        let l = self.language;
+        let enabled = self.shell.tools.raster.desk.planner.enabled;
+        row()
+            .child(ctl(
+                "raster-manual",
+                l.t("手动绘制", "Manual"),
+                !enabled,
+                cx,
+                |s, _, cx| {
+                    s.shell.tools.raster.desk.planner.cancel();
+                    cx.notify()
+                },
+            ))
+            .child(
+                ctl(
+                    "raster-auto",
+                    l.t("自动铺地", "Auto layout"),
+                    enabled,
+                    cx,
+                    |s, _, cx| s.raster_plan(cx),
+                )
+                .debug_selector(|| "raster-auto".into()),
+            )
+    }
+    pub(super) fn raster_plan_view(&self, p: Palette) -> Div {
+        let ui = &self.shell.tools.raster.desk.planner;
+        let l = self.language;
+        let stage = stack()
+            .flex_1()
+            .h_full()
+            .items_center()
+            .justify_center()
+            .p_4()
+            .bg(rgb(p.bg));
+        match &ui.draft {
+            None => stage.child(muted(p, l.t("正在计算布局…", "Planning the lot…"))),
+            Some(Ok((_, bitmap))) => stage.child(
+                img(bitmap.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            ),
+            Some(Err(plan::Error::Size)) => stage.child(muted(
+                p,
+                l.t(
+                    "快速布局需要每边不超过 512 米且分辨率不低于每 1.5 米一个像素。",
+                    "Use sides up to 512 m and at least one pixel per 1.5 m.",
+                ),
+            )),
+            Some(Err(plan::Error::Slots)) => stage.child(muted(
+                p,
+                l.t(
+                    "此原版地块的材质已锁定，缺少当前布局所需的纹理。",
+                    "The imported lot lacks the locked materials needed for this layout.",
+                ),
+            )),
+        }
+    }
+    pub(super) fn raster_planner(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let d = &self.shell.tools.raster.desk;
+        let l = self.language;
+        let ui = &d.planner;
+        let mut panel=stack().gap_3().flex_none().child(heading(l.t("快速布局","Quick layout")))
+            .child(muted(p,l.t("临街边为 +Y。按整块地的面积分配，预览独立配色，应用后可继续手绘或撤销。","The street faces +Y. The preview uses a separate palette. Apply to paint or undo.")));
+        for (i, slider) in ui.density.iter().enumerate() {
+            let v = slider.read(cx).value().start();
+            let title = if i == 0 {
+                l.t("绿地", "Green space")
+            } else {
+                l.t("停车场", "Parking")
+            };
+            panel = panel
+                .child(format!("{title} · {v:.0}%"))
+                .child(Slider::new(slider))
+        }
+        if let Some(Ok((plan, _))) = &ui.draft {
+            let stats = if l.0 {
+                format!(
+                    "Green {}% · Parking {}% · Access {}% · {} stalls",
+                    plan.green, plan.parking, plan.drive, plan.stalls
+                )
+            } else {
+                format!(
+                    "实际绿地 {}% · 停车场 {}% · 接入道路 {}% · {} 个车位",
+                    plan.green, plan.parking, plan.drive, plan.stalls
+                )
+            };
+            panel = panel.child(muted(p, stats));
+            if plan.stalls == 0 && ui.density[1].read(cx).value().start() > 0. {
+                panel = panel.child(muted(
+                    p,
+                    l.t(
+                        "当前空间或占比不足以布置可接入的车位。",
+                        "No accessible stalls fit within the requested parking area.",
+                    ),
+                ))
+            }
+            panel = panel.child(
+                row()
+                    .child(ctl(
+                        "raster-variant-next",
+                        l.t("换个方案", "Next layout"),
+                        false,
+                        cx,
+                        |s, _, cx| {
+                            s.shell.tools.raster.desk.planner.seed += 1;
+                            s.raster_plan(cx)
+                        },
+                    ))
+                    .child(
+                        ctl(
+                            "raster-apply-plan",
+                            l.t("应用并手绘", "Apply and paint"),
+                            true,
+                            cx,
+                            Studio::raster_use_plan,
+                        )
+                        .debug_selector(|| "raster-apply-plan".into()),
+                    ),
+            )
+        }
+        if d.art
+            .as_ref()
+            .is_some_and(|a| !a.style.meta["lot"]["target"].is_object())
+        {
+            panel = panel
+                .child(muted(p, l.t("向四周扩展（米）", "Margin on each side (m)")))
+                .child(Input::new(&ui.margin).small())
+                .child(ctl(
+                    "raster-expand",
+                    l.t("扩展地块", "Extend lot"),
+                    false,
+                    cx,
+                    |s, w, cx| s.raster_resize_lot(true, w, cx),
+                ));
+        }
+        panel
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Art, PlanInput, apply, plan, resize};
+    #[test]
+    fn raster_quick_lot_application_is_one_revision() {
+        let mut art = Art::new(0, [64, 64], vec![0; 64 * 64 * 4]);
+        let prev = art.style.colors;
+        let plan = plan::quick(PlanInput {
+            size: art.size,
+            meters: [48., 48.],
+            green: 26,
+            parking: 18,
+            seed: 0,
+            locked: None,
+            base: 8,
+        })
+        .unwrap();
+        apply(&mut art, &plan);
+        assert!(art.pixels == plan.pixels);
+        assert_ne!(art.style.colors, prev);
+        art.undo(false);
+        assert!(art.pixels.iter().all(|&n| n == 0));
+        assert_eq!(art.style.colors, prev);
+        art.undo(true);
+        assert!(art.pixels == plan.pixels);
+    }
+    #[test]
+    fn raster_expand_preserves_center_and_world_scale() {
+        let art = Art::new(0, [64, 64], [255, 0, 0, 0].repeat(4096));
+        let next = resize(&art, [64., 64.], true);
+        assert_eq!(next.size, [1024, 1024]);
+        assert_eq!(next.pixels[0], 0);
+        assert_eq!(next.pixels[(512 * 1024 + 512) * 4], 255);
+    }
+}

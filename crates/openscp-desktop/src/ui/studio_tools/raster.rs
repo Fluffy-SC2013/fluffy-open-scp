@@ -27,6 +27,7 @@ fn tgi(v: &package::TgiDto) -> String {
     format!("{:08x}:{:08x}:{:08x}", v.type_id, v.group, v.instance)
 }
 pub(super) struct Panel {
+    browser: dictionary::Browser,
     desk: Desk,
     pub sources: Sources,
     profile: Option<usize>,
@@ -54,6 +55,7 @@ impl Panel {
         )
         .detach();
         Self {
+            browser: dictionary::Browser::new(w, cx),
             desk: Desk::new(w, cx),
             sources: Default::default(),
             profile: None,
@@ -81,6 +83,7 @@ impl Panel {
     }
     pub fn clear(&mut self, _cx: &mut Context<Studio>) {
         self.catalogue.clear();
+        self.browser.reset();
         if self.desk.sheet.take().is_some()
             && let Some(art) = &mut self.desk.art
             && art.profile == 0
@@ -194,6 +197,7 @@ impl Studio {
                             r.desk.refresh()
                         }
 
+                        r.browser.populate(&items);
                         r.catalogue = items;
                         r.listed = true;
                         r.filter(cx);
@@ -377,6 +381,8 @@ mod tests {
 mod board;
 #[path = "raster/controls.rs"]
 mod controls;
+#[path = "raster/dictionary.rs"]
+mod dictionary;
 #[path = "raster/files.rs"]
 mod files;
 #[path = "raster/ground.rs"]
@@ -385,9 +391,14 @@ mod ground;
 mod lettering;
 #[path = "raster/paint.rs"]
 mod paint;
+#[path = "raster/plan.rs"]
+mod plan;
+#[path = "raster/planner.rs"]
+mod planner;
 #[path = "raster/sign.rs"]
 mod sign;
 use files::Format;
+use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState};
 use paint::{Art, Brush, Pen, Pt};
 use sign::Recipe;
 use std::{
@@ -398,6 +409,7 @@ type Bitmap = Arc<RenderImage>;
 
 struct Desk {
     draft: paint::Style,
+    planner: planner::Planner,
     art: Option<Art>,
     brush: Brush,
     radius: i32,
@@ -412,6 +424,7 @@ struct Desk {
     seed: Entity<InputState>,
     name: Entity<InputState>,
     colors: [Entity<InputState>; 4],
+    pickers: [Entity<ColorPickerState>; 4],
     entry: Entity<InputState>,
     replace: Entity<InputState>,
     layout: Rc<Cell<(Vec2, f32)>>,
@@ -450,6 +463,31 @@ impl Desk {
         let name = field(w, cx, "Raster");
         let colors =
             std::array::from_fn(|i| field(w, cx, format!("#{:06x}", sign::SIGN_COLORS[i])));
+        let pickers = std::array::from_fn(|i| {
+            let picker =
+                cx.new(|cx| ColorPickerState::new(w, cx).default_value(rgb(sign::SIGN_COLORS[i])));
+            cx.subscribe_in(
+                &picker,
+                w,
+                move |s, _, ColorPickerEvent::Change(value): &ColorPickerEvent, w, cx| {
+                    let Some(value) = value else { return };
+                    let d = &mut s.shell.tools.raster.desk;
+                    if d.style().layers[i].locked {
+                        return;
+                    }
+                    let rgb = value.to_rgb();
+                    let channel = |v: f32| (v * 255.).round() as u8;
+                    let n = u32::from_be_bytes([0, channel(rgb.r), channel(rgb.g), channel(rgb.b)]);
+                    if d.style().colors[i] != n {
+                        d.change_style(|s| s.colors[i] = n)
+                    }
+                    set(&d.colors[i], format!("#{n:06x}"), w, cx);
+                    cx.notify()
+                },
+            )
+            .detach();
+            picker
+        });
         let entry = field(w, cx, "");
         let replace = field(w, cx, "");
         for (i, input) in [&caption, &seed, &name, &entry, &replace]
@@ -457,9 +495,10 @@ impl Desk {
             .chain(colors.iter())
             .enumerate()
         {
-            cx.subscribe(
+            cx.subscribe_in(
                 input,
-                move |s, f, event: &gpui_component::input::InputEvent, cx| {
+                w,
+                move |s, f, event: &gpui_component::input::InputEvent, w, cx| {
                     if !matches!(event, gpui_component::input::InputEvent::Change) {
                         return;
                     }
@@ -479,7 +518,9 @@ impl Desk {
                                 && let Some(color) = hex(raw)
                                 && d.style().colors[i - 5] != color
                             {
-                                d.change_style(|v| v.colors[i - 5] = color)
+                                d.change_style(|v| v.colors[i - 5] = color);
+                                d.pickers[i - 5]
+                                    .update(cx, |picker, cx| picker.set_value(rgb(color), w, cx))
                             }
                         }
                         _ => {}
@@ -491,6 +532,7 @@ impl Desk {
         }
         Self {
             draft: paint::Style::new(1),
+            planner: planner::Planner::new(w, cx),
             art: None,
             brush: Brush::default(),
             radius: 16,
@@ -505,6 +547,7 @@ impl Desk {
             seed,
             name,
             colors,
+            pickers,
             entry,
             replace,
             layout: Default::default(),
@@ -537,6 +580,7 @@ impl Desk {
         cx: &mut Context<Studio>,
     ) {
         self.counter += 1;
+        self.planner.installed(art.as_ref(), w, cx);
         self.small_screen.set_offset(point(px(0.), px(0.)));
         self.art = None;
         self.draft = paint::Style::new(profile);
@@ -615,8 +659,9 @@ impl Desk {
             w,
             cx,
         );
-        for (input, c) in self.colors.iter().zip(style.colors) {
-            set(input, format!("#{c:06x}"), w, cx)
+        for (i, c) in style.colors.into_iter().enumerate() {
+            set(&self.colors[i], format!("#{c:06x}"), w, cx);
+            self.pickers[i].update(cx, |picker, cx| picker.set_value(rgb(c), w, cx));
         }
         self.art = art;
         self.refresh();
@@ -662,6 +707,14 @@ impl Studio {
         let k = &e.keystroke;
         let command = k.modifiers.control || k.modifiers.platform;
         let d = &mut self.shell.tools.raster.desk;
+        if d.planner.enabled {
+            if k.key == "escape" {
+                d.planner.cancel();
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
         if d.art.is_none() {
             return false;
         }
@@ -997,7 +1050,14 @@ impl Studio {
         self.raster_replace(w, cx, move |s, w, cx| {
             let (size, bytes) = sign::mural(kind, seed);
             let mut art = Art::new(2, size, bytes);
-            art.style.name = format!("{} #{seed}", ["Bot", "Skyline", "Bloom"][kind]);
+            art.style.name = format!(
+                "{} #{seed}",
+                [
+                    s.language.t("像素机器人", "Pixel robot"),
+                    s.language.t("日落街区", "Sunset skyline"),
+                    s.language.t("几何花卉", "Geometric flower")
+                ][kind]
+            );
             s.raster_install(2, Some(art), w, cx);
             set(&s.shell.tools.raster.desk.seed, seed.to_string(), w, cx);
         })
