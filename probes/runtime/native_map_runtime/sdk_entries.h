@@ -3,6 +3,9 @@
 #include "sdk_heap_gc.h"
 #include "sdk_heap_growth.h"
 #include "sdk_screenshot.h"
+#ifdef OPENSCP_CAPTURE86
+#include "sdk_capture_keys.h"
+#endif
 #endif
 #include "sdk_device_generation.h"
 #include "sdk_retail.h"
@@ -67,6 +70,9 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     heapGc::prepare(ea?image:nullptr);
     heapGrowth::prepare(ea?image:nullptr);
     screenshot::prepare(ea?image:nullptr);
+#ifdef OPENSCP_CAPTURE86
+    frame_export::prepare(ea?image:nullptr);
+#endif
 #endif
 #ifdef OPENSCP_SKYLINE_PHOTO
     if(ea)photoCamera::prepareVisibility(image);

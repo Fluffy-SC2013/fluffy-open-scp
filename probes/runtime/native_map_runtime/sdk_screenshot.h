@@ -6,6 +6,12 @@
 // encoder and UI notification. Only the screenshot owns the readback.
 #include <d3d9.h>
 #include <wrl/client.h>
+#ifdef OPENSCP_CAPTURE86
+namespace frame_export {
+static void videoEvents();
+static bool takeNotice(void*);
+}
+#endif
 
 namespace screenshot {
 using Microsoft::WRL::ComPtr;
@@ -101,7 +107,13 @@ static bool __fastcall flush(Byte* capture,void*,void* filename){
     Frame f;
     struct Restore { Frame* prior; ~Restore(){current=prior;} } restore{current};
     current=&f;
-    return original(capture,filename) && f.saved;
+    const bool result=original(capture,filename) && f.saved;
+#ifdef OPENSCP_CAPTURE86
+    frame_export::videoEvents();
+    return result || frame_export::takeNotice(filename);
+#else
+    return result;
+#endif
 }
 static bool matches(const Byte* base){
     auto body=[&](unsigned at,unsigned n,unsigned hash){

@@ -254,6 +254,9 @@ static HRESULT WINAPI end(Device* d){
         city_vk::reset();
     }
 #endif
+#ifdef OPENSCP_CAPTURE86
+    if(hr==D3D_OK && !recording && sdkCityActive() && sdkCityFrameReady())city_vk::captureEnd(d);
+#endif
     if(hr==D3DERR_DEVICELOST)sceneDevice::lost();
     return hr;
 }

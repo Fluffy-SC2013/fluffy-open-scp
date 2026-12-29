@@ -9,6 +9,9 @@
 #include "sdk_va_budget.h"
 #ifdef OPENSCP_SKYLINE_WORKER64
 #include "sdk_vulkan_remote.h"
+#ifdef OPENSCP_CAPTURE86
+#include "sdk_capture_publisher.h"
+#endif
 #endif
 
 extern "C" void sdkTrimLoadCaches();
@@ -63,6 +66,9 @@ struct Slot {
     UINT64 done=0;
 };
 struct Resolve {
+#ifdef OPENSCP_CAPTURE86
+    frame_export::Publisher capture;
+#endif
     ComPtr<ID3D12CommandQueue> queue;
     ComPtr<ID3D12Heap> heap;
     ComPtr<ID3D12Resource> buffer;
@@ -347,7 +353,12 @@ struct Resolve {
 #ifdef OPENSCP_ASYNC_RETURN
         asyncReady=handoff.init(device,sync.Get());
 #endif
-        return remote.launch(id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak,sceneStorage)?0:-18;
+        if(!remote.launch(id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak,sceneStorage))return -18;
+#ifdef OPENSCP_CAPTURE86
+        // This runs in the existing asynchronous device creation job.
+        capture.open(device,w,h);
+#endif
+        return 0;
 #else
 #ifdef OPENSCP_SKYLINE_HDR10
         if(hdr)return sdk_vk_open_hdr10(proc,id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak,&vk);
@@ -596,6 +607,19 @@ struct Resolve {
 // run GPU teardown inside DllMain or a static destructor under loader lock.
 inline SRWLOCK lock=SRWLOCK_INIT;
 inline Resolve* active=nullptr;
+#ifdef OPENSCP_CAPTURE86
+inline void captureEnd(IDirect3DDevice9* dev){
+    if(!TryAcquireSRWLockExclusive(&lock))return;
+    struct Unlock {~Unlock(){ReleaseSRWLockExclusive(&lock);}} unlock;
+    if(!active || active->creating() || !active->capture.service())return;
+    if(ReadAcquire(&frame_export::recording)<=0 && !ReadAcquire(&frame_export::photoHud))return;
+    ComPtr<IDirect3DDevice9On12> provider;
+    ComPtr<IDirect3DSurface9> back;
+    if(SUCCEEDED(dev->QueryInterface(IID_PPV_ARGS(&provider))) &&
+       SUCCEEDED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)))
+        active->capture.offer(provider.Get(),back.Get(),active->queue.Get(),false);
+}
+#endif
 #ifdef OPENSCP_ASYNC_RETURN
 inline void releaseReadyCopy(){
     if(!TryAcquireSRWLockExclusive(&lock))return;
@@ -854,6 +878,16 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
                               ,depth,preUI
 #endif
                               );
+#ifdef OPENSCP_CAPTURE86
+    if(preUI && ran>0 && (ReadAcquire(&frame_export::recording)<0 || ReadAcquire(&frame_export::photoScene))){
+        bool direct=!split && active->outputStride==frame_export::pitchFor(active->width);
+#ifdef OPENSCP_ASYNC_RETURN
+        direct=direct && !active->handoff.pending;
+#endif
+        active->capture.offer(provider.Get(),color,active->queue.Get(),true,
+                              direct?active->buffer.Get():nullptr,active->outputOffset);
+    }
+#endif
     if(ran<0){
         release();
         unsupported=true;

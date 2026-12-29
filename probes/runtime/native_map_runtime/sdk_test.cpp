@@ -1146,6 +1146,22 @@ int wmain(int argc,wchar_t** argv){
                 ++captureSites;
             }
             assert(captureSites==(!mismatch && !sdk_va::envFlag("OPENSCP_DISABLE_SCREENSHOT_READBACK")?4u:0u));
+#ifdef OPENSCP_CAPTURE86
+            assert(frame_export::matches(data));
+            unsigned keys=0;
+            for(auto site:frame_export::keys){
+                data[site.at]^=1;
+                assert(!frame_export::matches(data));
+                data[site.at]^=1;
+                for(const auto& p:patches)if(p.site==data+site.at){
+                    assert(p.before==Bytes(p.site,p.site+5) && p.after.size()==5 && p.after[0]==0xe8);
+                    assert(unsigned(p.site)+5+word(p.after.data()+1)==unsigned(site.target));
+                    ++keys;
+                }
+            }
+            assert(keys==(captureSites && !sdk_va::envFlag("OPENSCP_DISABLE_EXTERNAL_CAPTURE")?3u:0u));
+            captureSites+=keys;
+#endif
             puts("PASS EA frame capture call sites and whole-function mismatch guards");
         }
         for(const auto& p:patches)if(p.site==data+0x4e6144 || p.site==data+0x52b274){

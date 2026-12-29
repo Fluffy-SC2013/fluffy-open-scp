@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$Bridge,[Parameter(Mandatory=$true)][string]$RecipeDirectory,[string]$FixtureRoot,[switch]$DrawTest,
-      [string]$EaImage,[string[]]$SavePair,[string]$TrafficWorker,[string]$VulkanBridge64,[switch]$Scene74,[switch]$Scene77,[switch]$Scene78,[switch]$Scene80,[switch]$Scene81,[switch]$Scene82,[switch]$Scene83,[switch]$Scene84)
+      [string]$EaImage,[string[]]$SavePair,[string]$TrafficWorker,[string]$VulkanBridge64,[switch]$Scene74,[switch]$Scene77,[switch]$Scene78,[switch]$Scene80,[switch]$Scene81,[switch]$Scene82,[switch]$Scene83,[switch]$Scene84,[string]$CaptureEncoder)
 $ErrorActionPreference='Stop'
 if($EaImage){
     if(!$FixtureRoot -or $SavePair.Count -ne 2 -or !$env:OPENSCP_MATERIAL_FIXTURE){
@@ -24,6 +24,7 @@ if(!$vs){throw 'x86 MSVC tools unavailable'}
 $vcvars=Join-Path $vs 'VC/Auxiliary/Build/vcvars32.bat'
 $pairHeader=''
 $graphicsHeader=''
+if($CaptureEncoder){$Scene84=$true}
 if($Scene84){$Scene83=$true}
 if($Scene83){$Scene82=$true}
 if($Scene82){$Scene81=$true}
@@ -69,6 +70,25 @@ cl /nologo /O2 /MT /W4 /WX /EHsc /std:c++17 "$PSScriptRoot/sdk_vulkan_worker.cpp
         if($Scene82){$pair+="`r`n#define OPENSCP_SCENE82 1`r`n"}
         if($Scene83){$pair+="`r`n#define OPENSCP_SCENE83 1`r`n"}
         if($Scene84){$pair+="`r`n#define OPENSCP_SCENE84 1`r`n"}
+        if($CaptureEncoder){
+            $encoder=(Resolve-Path -LiteralPath $CaptureEncoder).Path
+            $digest=(Get-FileHash -LiteralPath $encoder).Hash.ToLowerInvariant()
+            $codec="#define OPENSCP_CAPTURE_CODEC LR`"($encoder)`"`r`n#define OPENSCP_CAPTURE_CODEC_HASH `"$digest`""
+            [IO.File]::WriteAllText("$output/codec.h",$codec)
+            $capture=@"
+@echo off
+set "CL="
+set "_CL_="
+call "$vc64" >nul
+if errorlevel 1 exit /b 1
+cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /O2 /MT /FI"$output/codec.h" "$PSScriptRoot/sdk_capture_worker.cpp" /Fe:Capture86.exe /link /DYNAMICBASE /NXCOMPAT
+"@
+            [IO.File]::WriteAllText("$output/capture.cmd",$capture)
+            & ./capture.cmd
+            if($LASTEXITCODE){throw 'Capture86 build failed'}
+            $captureHash=(Get-FileHash ./Capture86.exe).Hash.ToLowerInvariant()
+            $pair+="`r`n#define OPENSCP_CAPTURE86 `"$captureHash`"`r`n"
+        }
         [IO.File]::WriteAllText("$output/skyline-pair.h",$pair)
         $graphicsHeader='/FI"'+$output.FullName+'\skyline-pair.h"'
         Get-FileHash -Algorithm SHA256 $graphicsExe
