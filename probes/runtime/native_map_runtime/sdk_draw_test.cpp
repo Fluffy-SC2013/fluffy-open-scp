@@ -80,11 +80,17 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
     while((*src&65535)==65534)src+=1+((*src>>16)&32767);
     unsigned depth=0,hdr=0,reads=0,defs=0,loops=0,repeat=1;
     auto words=unsigned(end-src);
+#ifdef OPENSCP_SKYLINE_PHOTO
+    unsigned waterConstants=0;
+#endif
     for(unsigned j=1;j<2048;){
         DWORD token=dst[j];
         if(token==65535){
             assert(src+1==end && *src==65535);
             assert(repeat==1);
+#ifdef OPENSCP_SKYLINE_PHOTO
+            if(words==688)assert(waterConstants==8);
+#endif
             if(ground){
                 assert(reads==1 && !defs && !loops && !depth && !hdr);
                 return;
@@ -122,6 +128,12 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
             }else {
                 assert(n>1 && op!=31);
                 if(op==81){
+#ifdef OPENSCP_SKYLINE_PHOTO
+                    if(words==688){
+                        assert(n==6 && waterConstants<8 && dst[j+1]==0xa00f0000u+216+waterConstants);
+                        ++waterConstants;
+                    }else
+#endif
 #ifdef OPENSCP_SKYLINE_FOCUS
                     if(words==84 || words==257)assert((dst[j+1]&2047)>=217 && (dst[j+1]&2047)<=219);
                     else
@@ -641,6 +653,11 @@ int main(){
 #ifdef OPENSCP_SCENE74
     const bool trial=GetEnvironmentVariableW(L"OPENSCP_TEST_COMPOSITE",nullptr,0)!=0;
     if(trial){pp.BackBufferWidth=1282;pp.BackBufferHeight=721;}
+#ifdef OPENSCP_ASYNC_RETURN
+    if(trial && GetEnvironmentVariableW(L"OPENSCP_TEST_RETURN_COST",nullptr,0)){
+        pp.BackBufferWidth=1920;pp.BackBufferHeight=1080;
+    }
+#endif
 #endif
 #ifdef OPENSCP_SCENE73
     wchar_t poses[MAX_PATH]{};

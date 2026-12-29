@@ -87,6 +87,98 @@ static void movingSeam(IDirect3DDevice9* dev){
     }
     printf("PASS scrolling atlas false coarse pixels %u -> %u, required coarse mip preserved, dual-site + liveness guard\n",white[0],white[1]);
 }
+#ifdef OPENSCP_ASYNC_RETURN
+// Compare exactly the same two- and three-plane submissions with a blocking
+// return and the bounded queue handoff. No Present, game or frame capture.
+static void compareReturns(IDirect3DDevice9* dev,city_vk::Resolve& owner,
+                           IDirect3DSurface9* back,IDirect3DSurface9* read,IDirect3DSurface9* z){
+    assert(owner.asyncReady);
+    auto settle=[&](){
+        assert(owner.handoff.settle(true,owner.late,owner.confirmed) && !owner.late);
+    };
+    settle();
+    auto pixels=[&](){
+        assert(dev->GetRenderTargetData(back,read)==S_OK);
+        D3DLOCKED_RECT lock{};
+        assert(read->LockRect(&lock,nullptr,D3DLOCK_READONLY)==S_OK);
+        std::vector<DWORD> result;
+        result.reserve(owner.width*owner.height);
+        for(UINT y=0;y<owner.height;y++){
+            auto row=reinterpret_cast<DWORD*>(static_cast<BYTE*>(lock.pBits)+y*lock.Pitch);
+            result.insert(result.end(),row,row+owner.width);
+        }
+        assert(read->UnlockRect()==S_OK);
+        return result;
+    };
+    D3DRECT scene={93,61,1111,649},hud={0,50,98,68};
+    for(bool split:{false,true}){
+        std::vector<DWORD> reference;
+        for(bool async:{false,true}){
+            owner.asyncReady=async;
+            assert(dev->Clear(0,nullptr,D3DCLEAR_TARGET,0xff162453,1,0)==S_OK);
+            assert(dev->Clear(1,&scene,D3DCLEAR_TARGET,0xffecd684,1,0)==S_OK);
+            assert(city_vk::finish(dev,true,split,z,true));
+            assert(owner.handoff.pending==async);
+            assert(dev->Clear(1,&hud,D3DCLEAR_TARGET,0xff477653,1,0)==S_OK);
+            auto out=pixels();
+            settle();
+            if(async)assert(out==reference);
+            else reference=std::move(out);
+        }
+    }
+    // Withhold exactly one wake in this isolated fixture. The game's queue
+    // must be released on timeout without copying stale output or signaling
+    // the worker's timeline, even if the previous output was valid.
+    city_vk::Handle held;
+    held.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    assert(held.value);
+    std::swap(held.value,owner.remote.wake.h);
+    assert(dev->ColorFill(back,nullptr,0xff345678)==S_OK);
+    auto before=pixels();
+    assert(city_vk::finish(dev,true,false,z,true) && owner.handoff.pending);
+    assert(pixels()==before);
+    assert(owner.handoff.settle(true,owner.late,owner.confirmed) && owner.late && owner.busy());
+    assert(!city_vk::finish(dev,true,false,z,true));
+    std::swap(held.value,owner.remote.wake.h);
+    assert(SetEvent(owner.remote.wake.h) && owner.waitUntil(owner.sequence,2000)==S_OK);
+    assert(city_vk::finish(dev,true,false,z,true) && pixels()!=before);
+    settle();
+    printf("PASS %u-plane exact return, split, HUD, no stale copy on timeout, delayed resume\n",z?3:2);
+    if(!GetEnvironmentVariableW(L"OPENSCP_TEST_RETURN_COST",nullptr,0))return;
+    LARGE_INTEGER freq{};
+    QueryPerformanceFrequency(&freq);
+    auto ticks=[](){LARGE_INTEGER n{};QueryPerformanceCounter(&n);return n.QuadPart;};
+    for(int us:{0,500}){
+        std::vector<double> submit[2],total[2];
+        constexpr int count=32;
+        for(int batch=0;batch<=7;batch++)for(int i=0;i<2;i++){
+            int mode=(i+batch)%2;
+            owner.asyncReady=mode!=0;
+            LONGLONG cost=0,start=ticks();
+            for(int n=0;n<count;n++){
+                assert(dev->ColorFill(back,nullptr,0xff374251u+n)==S_OK);
+                auto a=ticks();
+                assert(city_vk::finish(dev,true,false,z,true));
+                auto b=ticks();
+                cost+=b-a;
+                assert(dev->Clear(1,&hud,D3DCLEAR_TARGET,0xff477653,1,0)==S_OK);
+                // Fixed CPU budget for post-resolve work. Also test zero.
+                while(ticks()-b<freq.QuadPart*us/1000000)YieldProcessor();
+            }
+            assert(dev->GetRenderTargetData(back,read)==S_OK);
+            settle();
+            if(!batch)continue;
+            const double scale=1e6/double(freq.QuadPart)/count;
+            total[mode].push_back(double(ticks()-start)*scale);
+            submit[mode].push_back(double(cost)*scale);
+        }
+        auto median=[](std::vector<double>& a){std::sort(a.begin(),a.end());return a[a.size()/2];};
+        printf("BENCH %ux%u %u planes CPU=%d us submit %.1f -> %.1f us drained %.1f -> %.1f us\n",
+            owner.width,owner.height,z?3:2,us,median(submit[0]),median(submit[1]),median(total[0]),median(total[1]));
+    }
+    owner.asyncReady=true;
+}
+#endif
 // Independent hardware exercise. Only this harness reads the result back.
 static void sceneTrial(IDirect3DDevice9* dev){
     using Microsoft::WRL::ComPtr;
@@ -238,6 +330,9 @@ static void sceneTrial(IDirect3DDevice9* dev){
         }
         puts("PASS LDRColor HUD re-blit, both binding orders, old camera and selection depth rejected");
         // 5. Busy worker during pre-UI must leave frame.done=false so EndScene fallback stays armed.
+#ifdef OPENSCP_ASYNC_RETURN
+        assert(r->asyncReady && r->handoff.settle(true,r->late,r->confirmed) && !r->late);
+#endif
         assert(dev->BeginScene()==S_OK);
         assert(dev->SetRenderTarget(0,back.Get())==S_OK);
         assert(dev->SetPixelShader(simpleQuad.Get())==S_OK && frame.combine==simpleQuad.Get());
@@ -251,6 +346,9 @@ static void sceneTrial(IDirect3DDevice9* dev){
         puts("PASS retail HDRColor->simpleQuad pre-UI boundary, RT[12] depth preserved across selectionDepth, busy fallback intact");
     }
     assert(dev->SetDepthStencilSurface(nullptr)==S_OK);
+#ifdef OPENSCP_ASYNC_RETURN
+    compareReturns(dev,*r,back.Get(),read.Get(),z.Get());
+#endif
     city=false;
     assert(dev->BeginScene()==S_OK && dev->EndScene()==S_OK && !city_vk::active);
 #ifdef OPENSCP_SCENE77
@@ -290,6 +388,35 @@ static void sceneTrial(IDirect3DDevice9* dev){
         assert(read->UnlockRect()==S_OK);
     }
     printf("PASS two-plane authored pre-HUD light step 255 -> %lu, no history, exact HUD\n",priorPeak-priorSide);
+#ifdef OPENSCP_ASYNC_RETURN
+    compareReturns(dev,*large,back.Get(),read.Get(),nullptr);
+#ifdef OPENSCP_SKYLINE_UNIFIED
+    // Leave the city with an outstanding copy and no output. Quitting the
+    // worker must not be mistaken for permission to copy the previous frame.
+    city_vk::Handle lost;
+    lost.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    assert(lost.value && dev->ColorFill(back.Get(),nullptr,0xff426184)==S_OK);
+    std::swap(lost.value,large->remote.wake.h);
+    assert(city_vk::finish(dev,true,false,nullptr,true) && large->handoff.pending);
+    std::swap(lost.value,large->remote.wake.h);
+    const auto timeline=large->sync;
+    const auto output=large->sequence;
+    city=authored=false;
+    assert(!city_vk::finish(dev,false,false) && !city_vk::active);
+    const auto deadline=GetTickCount64()+3000;
+    while(city_vk::retiring && GetTickCount64()<deadline){
+        city_vk::loading();
+        Sleep(1);
+    }
+    assert(!city_vk::retiring && timeline->GetCompletedValue()==output-1);
+    assert(dev->GetRenderTargetData(back.Get(),read.Get())==S_OK);
+    D3DLOCKED_RECT data{};
+    assert(read->LockRect(&data,nullptr,D3DLOCK_READONLY)==S_OK);
+    assert((static_cast<DWORD*>(data.pBits)[1]&0xffffffu)==0x426184u);
+    assert(read->UnlockRect()==S_OK);
+    puts("PASS unresolved pre-HUD return on menu exit, no stale copy or invented worker signal");
+#endif
+#endif
     city=authored=false;
     assert(dev->BeginScene()==S_OK && dev->EndScene()==S_OK && !city_vk::active);
 #endif

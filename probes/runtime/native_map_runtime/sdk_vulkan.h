@@ -50,6 +50,10 @@ struct Handle {
     HANDLE value=nullptr;
     ~Handle(){ if(value)CloseHandle(value); }
 };
+#if defined(OPENSCP_SCENE78) && defined(OPENSCP_SKYLINE_WORKER64) && !defined(OPENSCP_SKYLINE_HDR10)
+#define OPENSCP_ASYNC_RETURN 1
+#include "sdk_vulkan_handoff.h"
+#endif
 struct Slot {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> before,after;
@@ -60,9 +64,13 @@ struct Resolve {
     ComPtr<ID3D12Heap> heap;
     ComPtr<ID3D12Resource> buffer;
     ComPtr<ID3D12Fence> sync;
+#ifdef OPENSCP_ASYNC_RETURN
+    Handoff handoff;
+    bool asyncReady=false;
+#endif
 #ifdef OPENSCP_SKYLINE_WORKER64
-    // The host observes the worker signal before submitting copy-back.
-    // The next observed output also retires that preceding copy-back.
+    // Synchronous frames retire the previous slot on the next observed
+    // output. A pre-UI handoff instead checks its own copy completion.
     static constexpr unsigned slotCount=2;
 #else
     static constexpr unsigned slotCount=3;
@@ -142,6 +150,9 @@ struct Resolve {
 #ifdef OPENSCP_SKYLINE_UNIFIED
     bool drainedOnLoad=false;
     bool retireOnLoad(){
+#ifdef OPENSCP_ASYNC_RETURN
+        if(!handoff.settle(false,late,confirmed))return false;
+#endif
         const auto done=sync->GetCompletedValue();
         if(done==UINT64_MAX){
             if(remote.exited())return true;
@@ -286,6 +297,9 @@ struct Resolve {
 #ifndef OPENSCP_SKYLINE_HDR10
         constexpr float white=0.f,peak=0.f;
 #endif
+#ifdef OPENSCP_ASYNC_RETURN
+        asyncReady=handoff.init(device,sync.Get());
+#endif
         return remote.launch(id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak,sceneStorage)?0:-18;
 #else
 #ifdef OPENSCP_SKYLINE_HDR10
@@ -322,7 +336,20 @@ struct Resolve {
         const UINT left=split?width/2:0;
         const D3D12_BOX box{left,0,0,width,height,1};
         const auto region=split?&box:nullptr;
-        if(output)list->CopyTextureRegion(&texture,left,0,0,&plane,region);
+        if(output){
+#ifdef OPENSCP_ASYNC_RETURN
+            if(handoff.pending){
+                // Both branches return the texture to COMMON, even if the
+                // copy is skipped and cannot promote the destination.
+                D3D12_RESOURCE_BARRIER bar{};
+                bar.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                bar.Transition={color,0,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_DEST};
+                list->ResourceBarrier(1,&bar);
+                list->SetPredication(handoff.predicate.Get(),0,D3D12_PREDICATION_OP_EQUAL_ZERO);
+            }
+#endif
+            list->CopyTextureRegion(&texture,left,0,0,&plane,region);
+        }
         else list->CopyTextureRegion(&plane,left,0,0,&texture,region);
         if(depth){
             // Depth resources cannot rely on implicit promotion. Restore
@@ -359,6 +386,9 @@ struct Resolve {
             IDirect3DSurface9* depth=nullptr,bool preUI=false){
 #endif
 #ifdef OPENSCP_SKYLINE_FENCE
+#ifdef OPENSCP_ASYNC_RETURN
+        if(!handoff.settle(true,late,confirmed))return 0;
+#endif
         if(busy())return 0;
         late=false;
 #ifdef OPENSCP_SKYLINE_WORKER64
@@ -389,6 +419,7 @@ struct Resolve {
         // surface, including unsupported formats and partial submissions.
         int status=-11;
         UINT64 ready=0;
+        auto fence=sync.Get();
         const auto desc=color->GetDesc();
         const DXGI_FORMAT fmt=desc.Format;
         bool valid=fmt==DXGI_FORMAT_B8G8R8A8_UNORM || fmt==DXGI_FORMAT_B8G8R8X8_UNORM;
@@ -448,29 +479,54 @@ struct Resolve {
                     // without resetting the allocator. The input list is closed.
                     // Retire the submission even if recording fails. Never
                     // give 9On12 a fence for a copy we did not enqueue.
-                    const bool recorded=!overlap || recordOutput();
-                    const bool complete=waitForOutput(bounded);
-                    if(!recorded)status=-11;
-                    else if(!complete){
-                        if(late){slot.done=ready;status=0;}
-                    }else{
-#else
-                    if(SUCCEEDED(queue->Wait(sync.Get(),sequence))){
-#endif
-                        queue->ExecuteCommandLists(1,&toGame);
-                        if(SUCCEEDED(queue->Signal(sync.Get(),sequence+1))){
-                            ready=++sequence;
-                            slot.done=ready;
-                            ++index;
-                            status=1;
+#ifdef OPENSCP_ASYNC_RETURN
+                    if(preUI && asyncReady && handoff.arm(sequence)){
+                        // Queue both the conditional copy and its private
+                        // return signal before returning the borrowed surface.
+                        // The CPU never signals the Vulkan timeline.
+                        if(recordOutput() && SUCCEEDED(queue->Wait(handoff.gate.Get(),sequence))){
+                            queue->ExecuteCommandLists(1,&toGame);
+                            if(SUCCEEDED(queue->Signal(handoff.returned.Get(),sequence))){
+                                fence=handoff.returned.Get();
+                                ready=sequence;
+                                slot.done=sequence;
+                                ++index;
+                                status=1;
+                            }
                         }else{
-                            slot.done=sequence;
+                            // No copy was submitted. Retire the input only,
+                            // without claiming a shared output completion.
+                            queue->Signal(handoff.returned.Get(),sequence);
+                            status=-11;
                         }
+                    }else
+#endif
+                    {
+                        const bool recorded=!overlap || recordOutput();
+                        const bool complete=waitForOutput(bounded);
+                        if(!recorded)status=-11;
+                        else if(!complete){
+                            if(late){slot.done=ready;status=0;}
+                        }else{
+#else
+                        if(SUCCEEDED(queue->Wait(sync.Get(),sequence))){
+#endif
+                            queue->ExecuteCommandLists(1,&toGame);
+                            if(SUCCEEDED(queue->Signal(sync.Get(),sequence+1))){
+                                ready=++sequence;
+                                slot.done=ready;
+                                ++index;
+                                status=1;
+                            }else{
+                                slot.done=sequence;
+                            }
+                        }
+#ifdef OPENSCP_SKYLINE_FENCE
                     }
+#endif
                 }
             }
         }
-        auto fence=sync.Get();
         auto giveBack=[&](IDirect3DSurface9* borrowed){
             return provider->ReturnUnderlyingResource(borrowed,ready?1:0,ready?&ready:nullptr,ready?&fence:nullptr);
         };
@@ -515,6 +571,9 @@ struct Guard{
 inline Resolve* retiring=nullptr;
 inline bool collect(){
     if(!retiring)return true;
+#ifdef OPENSCP_ASYNC_RETURN
+    if(!retiring->handoff.settle(false,retiring->late,retiring->confirmed))return false;
+#endif
     if(retiring->busy())return false;
     delete retiring;
     retiring=nullptr;
@@ -522,6 +581,13 @@ inline bool collect(){
 }
 #endif
 inline void release(){
+#ifdef OPENSCP_ASYNC_RETURN
+    if(active && !active->handoff.settle(false,active->late,active->confirmed)){
+        retiring=active;
+        active=nullptr;
+        return;
+    }
+#endif
 #ifdef OPENSCP_SKYLINE_FENCE
     if(active && active->busy()){
         retiring=active;
@@ -679,6 +745,9 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
     if(active && (image.Width!=active->width || image.Height!=active->height ||
         id.LowPart!=active->adapter.LowPart || id.HighPart!=active->adapter.HighPart)){
         release();
+#ifdef OPENSCP_ASYNC_RETURN
+        if(retiring)return false;
+#endif
     }
     if(!active){
         std::unique_ptr<Resolve> next(new(std::nothrow) Resolve());
