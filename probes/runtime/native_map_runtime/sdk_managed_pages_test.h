@@ -117,6 +117,34 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             puts("PASS 2048 CPU staging, spare handoff, readback, pressure refusal, cancellation and expiry");
         }
     }
+    {
+        const auto saved=pages::rewrites;
+        const bool priorAuthored=authored;
+        pages::rewrites={};
+        constexpr UINT bytes=pages::NextRaster::total;
+        assert(!pages::rewrites.drain(bytes,false,true));
+        assert(pages::rewrites.drain(bytes,true));
+        assert(!pages::rewrites.drain(bytes,true));
+        assert(pages::rewrites.drain(bytes,false,true));
+        assert(!pages::rewrites.drain(bytes,false,true));
+        assert(pages::rewrites.drain(bytes,false));
+        assert(!pages::rewrites.bytes && !pages::rewrites.loading);
+        if(pages::NextRaster::room()){
+            authored=true;
+            const auto before=draw::pacedFlushes;
+            auto first=create(2048,true);
+            const bool pending=pages::rewrites.loading;
+            assert(draw::pacedFlushes==before+(pending?0:1));
+            auto second=create(2048,true);
+            if(pending)assert(!pages::rewrites.loading && draw::pacedFlushes==before+1);
+            checkPagedPixels(dev,first.Get());
+            checkPagedPixels(dev,second.Get());
+            assert(dev->SetTexture(0,nullptr)==D3D_OK);
+            if(pending)puts("PASS 9On12 initial raster pair, one wait, all 24 GPU levels");
+        }
+        authored=priorAuthored;
+        pages::rewrites=saved;
+    }
     for(UINT n:{1u,12u}){
         ComPtr<T> t;
         assert(dev->CreateTexture(2048,2048,n,0,D3DFMT_X8R8G8B8,D3DPOOL_MANAGED,&t,nullptr)==D3D_OK);

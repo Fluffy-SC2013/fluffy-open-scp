@@ -56,6 +56,8 @@ using UnlockTex=HRESULT(WINAPI*)(IDirect3DTexture9*,UINT);
 static SlotTable<MakeTexture> makeTexture;
 static SlotTable<UnlockTex> unlockTexture;
 static volatile LONG pacedFlushes;
+static bool issueUpload(Device*,IDirect3DQuery9**);
+static void waitUpload(IDirect3DQuery9*);
 static void paceUpload(Device*,bool wait=true);
 #include "sdk_managed_pages.h"
 #endif
@@ -635,22 +637,28 @@ static HRESULT WINAPI unlockManaged(IDirect3DTexture9* tex,UINT level){
     if(SUCCEEDED(tex->GetDevice(&dev)) && SUCCEEDED(dev.As(&provider)))paceUpload(dev.Get());
     return hr;
 }
+static bool issueUpload(Device* dev,IDirect3DQuery9** out){
+    return SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_EVENT,out)) &&
+           SUCCEEDED((*out)->Issue(D3DISSUE_END));
+}
+static void waitUpload(IDirect3DQuery9* query){
+    const ULONGLONG flushStart=GetTickCount64();
+    while(query->GetData(nullptr,0,D3DGETDATA_FLUSH)==S_FALSE){
+        if(GetTickCount64()-flushStart>=250ull)break;
+        Sleep(0);
+    }
+    InterlockedIncrement(&pacedFlushes);
+}
 static void paceUpload(Device* dev,bool wait){
     Microsoft::WRL::ComPtr<IDirect3DQuery9> query;
-    if(SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_EVENT,&query)) &&
-       SUCCEEDED(query->Issue(D3DISSUE_END))){
+    if(issueUpload(dev,&query)){
         // Give a resident whole-level rewrite a head start on the GPU.
         // Never keep the query alive or count submission as completion.
         if(!wait){
             query->GetData(nullptr,0,D3DGETDATA_FLUSH);
             return;
         }
-        const ULONGLONG flushStart=GetTickCount64();
-        while(query->GetData(nullptr,0,D3DGETDATA_FLUSH)==S_FALSE){
-            if(GetTickCount64()-flushStart>=250ull)break;
-            Sleep(0);
-        }
-        InterlockedIncrement(&pacedFlushes);
+        waitUpload(query.Get());
     }
 }
 static HRESULT WINAPI createManagedTexture(Device* d,UINT w,UINT h,UINT levels,DWORD usage,

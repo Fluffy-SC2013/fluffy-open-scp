@@ -32,18 +32,20 @@ static std::atomic<const void*> pageTable;
 static bool active(){return pageTable.load(std::memory_order_acquire)!=nullptr;}
 static const void* tableOf(const void* p){return *reinterpret_cast<const void* const*>(p);}
 
-// The initial population, reset and low-VA paths still retire every large
-// upload. A live atlas rewrite already targets resident storage. Let a small
-// burst queue in order without stalling playback on an EVENT per atlas.
-// Keep the pending burst per worker below the 64 MiB staging allowance.
+// A new raster may overlap one subsequent CPU fill. Never stack that
+// allowance with a burst of resident rewrites. A mixed pair drains too.
+// Reset, low VA and other sizes keep the original per-upload wait.
 struct RewriteBudget {
     UINT bytes=0;
-    bool drain(UINT size,bool interactive){
+    bool loading=false;
+    bool drain(UINT size,bool interactive,bool raster=false){
         constexpr UINT limit=64u<<20;
-        if(!interactive || size>=limit-bytes){
+        if(loading || (!interactive && (!raster || bytes)) || size>=limit-bytes){
             bytes=0;
+            loading=false;
             return true;
         }
+        loading=raster;
         bytes+=size;
         return false;
     }
@@ -51,8 +53,8 @@ struct RewriteBudget {
 static thread_local RewriteBudget rewrites;
 #include "sdk_raster_staging.h"
 
-// A full 2048-square interactive atlas can reuse a 2 MiB system surface
-// instead of committing 16 MiB for every edit. Keep ordinary uploads whole.
+// The top of a 2048-square raster can reuse a 2 MiB system surface
+// instead of committing 16 MiB for every fill.
 constexpr UINT stripRows=256;
 template<class Upload>
 static HRESULT submitAtlas(bool strips,Upload send){
@@ -418,6 +420,7 @@ struct Page final : Texture {
     HRESULT WINAPI UnlockRect(UINT i) override{
         if(i>=count)return D3DERR_INVALIDCALL;
         bool rewrite=false,whole=false;
+        ComPtr<IDirect3DQuery9> early;
         UINT uploaded=0;
         {
             Guard guard(lock);
@@ -458,6 +461,13 @@ struct Page final : Texture {
             const HRESULT hr=submitAtlas(sequential || (!single && interactiveAtlas()),[&](bool strips){
                 return upload(single?i:UINT_MAX,strips);
             });
+            // Submit the top before retiring its CPU view. The EVENT stays
+            // local to this call, even if no further level ever arrives.
+            if(SUCCEEDED(hr) && sequential && !i && !rewrite && count==NextRaster::levels &&
+               authoredMapActive() && NextRaster::room()){
+                if(!issueUpload(device.Get(),&early) ||
+                   FAILED(early->GetData(nullptr,0,D3DGETDATA_FLUSH)))early.Reset();
+            }
             mip.unmap();
             releaseGroup();
             if(FAILED(hr))return D3D_OK;
@@ -465,11 +475,12 @@ struct Page final : Texture {
         }
         // Pace the largest level itself, irrespective of mip write order.
         if(uploaded){
-            const bool wait=rewrites.drain(uploaded,rewrite && sdkCityActive() &&
-                                           sdkCityFrameReady() && !sdk_va::streaming.tight());
-            // Overlap earlier uploads with the next CPU fill. Preserve the
-            // same hard drain at the byte limit, on load, or under pressure.
-            if(wait || (whole && levels[0].width==2048))paceUpload(device.Get(),wait);
+            const bool interactive=rewrite && sdkCityActive() && sdkCityFrameReady() &&
+                                   !sdk_va::streaming.tight();
+            const bool wait=rewrites.drain(uploaded,interactive,early && !sdk_va::streaming.tight());
+            if(early){
+                if(wait)waitUpload(early.Get());
+            }else if(wait || (whole && levels[0].width==2048))paceUpload(device.Get(),wait);
         }
         return D3D_OK;
     }
