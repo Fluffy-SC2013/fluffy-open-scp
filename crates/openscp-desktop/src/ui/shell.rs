@@ -26,8 +26,12 @@ mod forms;
 mod library;
 #[path = "navigation.rs"]
 mod navigation;
+#[path = "numeric_labels.rs"]
+mod numeric_labels;
 #[path = "packages.rs"]
 mod packages;
+#[path = "special.rs"]
+mod special;
 #[path = "studio_tools.rs"]
 mod studio_tools;
 #[path = "support.rs"]

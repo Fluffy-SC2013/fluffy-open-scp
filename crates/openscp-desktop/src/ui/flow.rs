@@ -9,6 +9,7 @@ mod board;
 
 #[derive(Default)]
 pub(super) struct Flow {
+    pub special: Option<special::Desk>,
     pub doc: Option<Snapshot>,
     pub form: Form,
     pub selected: usize,
@@ -58,7 +59,10 @@ fn explain(error: String, l: Locale) -> String {
 }
 impl Flow {
     pub fn changed(&self, cx: &App) -> bool {
-        self.modified || self.form.changed(cx) || self.images.cropping()
+        self.special.as_ref().is_some_and(|d| d.changed(cx))
+            || self.modified
+            || self.form.changed(cx)
+            || self.images.cropping()
     }
     pub fn project(&self) -> Option<&str> {
         self.doc.as_ref().map(|s| s.graph.project.as_str())
@@ -176,6 +180,9 @@ impl Studio {
         else {
             return;
         };
+        if let Some(kind) = special::Kind::for_type(&self.shell.project.kind_name) {
+            return self.load_special(project, kind, cx);
+        }
         if self.shell.flow.project() != Some(project.as_str()) {
             self.shell.flow = Flow::default()
         }
@@ -185,7 +192,7 @@ impl Studio {
             |s, doc, _| s.shell.flow.install(doc),
         )
     }
-    fn discard_flow(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn discard_flow(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
         }
@@ -242,6 +249,9 @@ impl Studio {
     pub(super) fn save_flow(&mut self, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
+        }
+        if self.shell.flow.special.is_some() {
+            return self.save_special(cx);
         }
         if let Err(error) = self.shell.flow.flush(cx, self.language) {
             self.failed = Some(error);
@@ -380,6 +390,9 @@ impl Studio {
             .child(ctl("actions", "Actions", false, cx, |s, w, cx| {
                 s.go(Page::Actions, w, cx)
             }));
+        if flow.special.is_some() {
+            return self.special_view(p, cx, top);
+        }
         let Some(state) = &flow.doc else {
             return panel(p).child(top);
         };

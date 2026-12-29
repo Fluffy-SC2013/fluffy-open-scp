@@ -5,6 +5,7 @@ pub(super) struct Project {
     pub selected: Option<ModProjectView>,
     pub entries: Vec<CodeTreeNode>,
     pub map: bool,
+    pub kind_name: String,
     pub camera: bool,
     pub(super) kind: usize,
     group: Option<i64>,
@@ -108,10 +109,17 @@ impl Studio {
                     let camera = manifest["mod_type"] == "camera";
                     let mut entries = vec![];
                     flatten(tree.entries, &mut entries);
-                    Ok((entries, map, camera, tree.truncated))
+                    Ok((
+                        entries,
+                        map,
+                        camera,
+                        tree.truncated,
+                        manifest["mod_type"].as_str().unwrap_or_default().to_owned(),
+                    ))
                 })
             },
-            |s, (entries, map, camera, truncated), _| {
+            |s, (entries, map, camera, truncated, kind), _| {
+                s.shell.project.kind_name = kind;
                 s.shell.project.entries = entries;
                 s.shell.project.map = map;
                 s.shell.project.camera = camera;

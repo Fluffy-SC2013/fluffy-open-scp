@@ -67,7 +67,24 @@ fn field_name(key: &str, l: Locale) -> String {
         "color" => ("颜色", "Color"),
         "nameZh" => ("中文名称", "Chinese name"),
         "nameEn" => ("英文名称", "English name"),
-        _ => return key.to_owned(),
+        "metadata" => ("项目信息", "Project details"),
+        "structures" => ("桥梁与隧道", "Structures"),
+        "bridge" => ("桥梁", "Bridge"),
+        "tunnel" => ("隧道", "Tunnel"),
+        "bridgeSnap" => ("桥梁吸附", "Snap to bridge"),
+        "ornateBridge" => ("装饰桥梁", "Ornate bridge"),
+        "unitCost" => ("单位造价", "Unit cost"),
+        "frontageEnabled" => ("允许临街建筑", "Allow frontage"),
+        "gamePackage" => ("游戏资源包", "Game package"),
+        "scriptsPackage" => ("模拟脚本包", "Scripts package"),
+        "iconPng" => ("图标路径", "Icon path"),
+        "marqueePng" => ("横幅路径", "Marquee path"),
+        "position" => ("菜单位置", "Menu position"),
+        _ => {
+            return numeric_labels::numeric_label(key, l)
+                .unwrap_or(key)
+                .to_owned();
+        }
     };
     l.t(pair.0, pair.1).to_owned()
 }
@@ -125,12 +142,16 @@ impl Form {
         let raw = val(&edit.input, cx);
         if raw != edit.initial {
             let original = self.value.pointer(&edit.path).ok_or("field.path")?;
-            let parsed = if original.is_number() {
+            let nullable = matches!(edit.path.as_str(), "/unitCost" | "/menu/position");
+            let parsed = if nullable && raw.trim().is_empty() {
+                Value::Null
+            } else if original.is_number() || nullable {
                 let number = raw
                     .trim()
                     .parse::<serde_json::Number>()
                     .map_err(|_| l.t("请输入有效数字。", "Enter a valid number."))?;
-                if original.is_i64() && !number.is_i64()
+                if (original.is_i64() && !nullable || edit.path == "/menu/position")
+                    && !number.is_i64()
                     || original.is_u64() && !original.is_i64() && !number.is_u64()
                 {
                     return Err(l

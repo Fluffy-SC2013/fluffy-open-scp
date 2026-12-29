@@ -1,6 +1,7 @@
 //! Render the real desktop routes against a fresh database under project tmp.
 //! Only compiled into debug builds with the opt-in shell-smoke feature.
 use super::*;
+use special::road::RoadAction;
 fn isolated() -> (Arc<Services>, PathBuf) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
         "../../tmp/shell-smoke-{}-{}",
@@ -350,6 +351,57 @@ impl Studio {
                                 s.show_artwork(cx)
                             }
                             75=>s.change_language(cx),
+                            76=>{
+                                let dir=PathBuf::from(std::env::var("OPENSCP_DESKTOP_GRAPHICS").unwrap());
+                                let path=dir.parent().unwrap().to_string_lossy().to_string();
+                                s.service(cx,move|a|a.block_on(settings_set_game_directory(&a.state,GameDirectoryRequest{path})),|_,_,_|{})
+                            }
+                            77=>{
+                                s.shell.target=field(w,cx,"Native roads");
+                                s.shell.project.kind=2;
+                                s.create_project(cx)
+                            }
+                            78=>s.go(Page::Workflow,w,cx),
+                            79=>s.road(RoadAction::Create(0,false),cx),
+                            80=>s.road(RoadAction::Recipe(1),cx),
+                            81=>s.road(RoadAction::Width(0.1),cx),
+                            82=>s.road(RoadAction::Mirror(true),cx),
+                            83=>s.road(RoadAction::Create(1,true),cx),
+                            84=>s.shell.flow.special.as_mut().unwrap().form.select("/unitCost".into(),w,cx,s.language).unwrap(),
+                            85=>{
+                                s.shell.flow.special.as_ref().unwrap().form.set_text("12.5",w,cx);
+                                s.save_flow(cx)
+                            }
+                            86=>{
+                                let v=&s.shell.flow.special.as_ref().unwrap().form.value;
+                                assert_eq!(v["unitCost"],12.5);
+                                assert_eq!(v["width"],3.1);
+                                s.load_flow(cx)
+                            }
+                            87=>{
+                                assert_eq!(s.shell.flow.special.as_ref().unwrap().form.value["unitCost"],12.5);
+                                s.shell.target=field(w,cx,"Native numeric");
+                                s.shell.project.kind=6;
+                                s.create_project(cx)
+                            }
+                            88=>s.go(Page::Workflow,w,cx),
+                            89=>s.numeric_begin("00B1B104:09878A01:1A90129D","Coal plant",w,cx),
+                            90=>s.numeric_update(false,cx),
+                            91=>{
+                                let f=&mut s.shell.flow.special.as_mut().unwrap().form;
+                                assert!(f.value["constructionCost"].is_number());
+                                f.select("/constructionCost".into(),w,cx,s.language).unwrap()
+                            }
+                            92=>{
+                                s.shell.flow.special.as_ref().unwrap().form.set_text("40042",w,cx);
+                                s.save_flow(cx)
+                            }
+                            93=>s.numeric_update(true,cx),
+                            94=>{
+                                assert_eq!(s.shell.flow.special.as_ref().unwrap().form.value["constructionCost"],40042.);
+                                s.change_language(cx)
+                            }
+                            95=>s.change_language(cx),
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();
