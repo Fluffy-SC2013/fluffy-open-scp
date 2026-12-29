@@ -6,6 +6,9 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     slice,
 };
+#[cfg(target_arch = "x86_64")]
+#[path = "vulkan_cache.rs"]
+mod cache;
 
 const HEAP: vk::ExternalMemoryHandleTypeFlags = vk::ExternalMemoryHandleTypeFlags::D3D12_HEAP;
 const FENCE: vk::ExternalSemaphoreHandleTypeFlags =
@@ -407,23 +410,26 @@ impl Resolve {
                 .stage(stage)
                 .module(module)
                 .name(c"main");
-            let pipeline = d.create_compute_pipelines(
-                vk::PipelineCache::null(),
-                &[vk::ComputePipelineCreateInfo::default()
-                    .layout(self.layout)
-                    .stage(cs)],
-                None,
-            );
-            d.destroy_shader_module(module, None);
-            self.pipeline = match pipeline {
-                Ok(ok) => ok[0],
+            let info = [vk::ComputePipelineCreateInfo::default()
+                .layout(self.layout)
+                .stage(cs)];
+            let compile = |cache| match d.create_compute_pipelines(cache, &info, None) {
+                Ok(mut ok) => ok.pop(),
                 Err((partial, _)) => {
                     for p in partial {
                         d.destroy_pipeline(p, None);
                     }
-                    return Err(23);
+                    None
                 }
             };
+            #[cfg(target_arch = "x86_64")]
+            let cached = cache::build(inst, gpu, d, shader, push_bytes, &compile);
+            #[cfg(not(target_arch = "x86_64"))]
+            let cached = None;
+            // Cache I/O, import and driver rejection are all optional.
+            let pipeline = cached.or_else(|| compile(vk::PipelineCache::null()));
+            d.destroy_shader_module(module, None);
+            self.pipeline = pipeline.ok_or(23)?;
             self.pool = d
                 .create_command_pool(
                     &vk::CommandPoolCreateInfo::default().queue_family_index(family),

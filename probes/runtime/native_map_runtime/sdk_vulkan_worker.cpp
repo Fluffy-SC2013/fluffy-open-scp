@@ -1,16 +1,33 @@
 // Optional x64 compute owner. No presentation, game files or input window.
 #define WIN32_LEAN_AND_MEAN
 #include "sdk_vulkan_wire.h"
+#include <shlobj.h>
 #include <cwchar>
 #include <cstdlib>
 #include <cmath>
 
 static_assert(sizeof(void*)==8);
+#pragma comment(lib,"shell32.lib")
+extern "C" void sdk_vk_worker_cache(const wchar_t*,UINT);
 extern "C" int sdk_vk_open(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,void**);
 extern "C" int sdk_vk_open_hdr10(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,float,float,void**);
 extern "C" int sdk_vk_open_scene(FARPROC,UINT64,HANDLE,HANDLE,UINT64,UINT,UINT,UINT,void**);
 extern "C" bool sdk_vk_submit_scene(void*,UINT64,UINT);
 extern "C" void sdk_vk_close(void*);
+
+// Only the standalone owner opts in. Never accept a directory from the
+// shared request, a redirected test environment or a network drive.
+static void enableLocalCache(){
+    wchar_t local[MAX_PATH]{},env[MAX_PATH]{};
+    const auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",env,_countof(env));
+    if(!n || n>=_countof(env) ||
+       SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA|CSIDL_FLAG_DONT_VERIFY,nullptr,
+                        SHGFP_TYPE_CURRENT,local)!=S_OK ||
+       CompareStringOrdinal(local,-1,env,-1,TRUE)!=CSTR_EQUAL ||
+       n<4 || local[1]!=L':' || local[2]!=L'\\')return;
+    const wchar_t drive[]={local[0],L':',L'\\',0};
+    if(GetDriveTypeW(drive)==DRIVE_FIXED)sdk_vk_worker_cache(local,n);
+}
 
 static int serve(city_vk::Wire& request,HANDLE parent,HANDLE wake,HANDLE heap,HANDLE fence){
     const auto w=request.width,h=request.height,pitch=request.pitch;
@@ -27,6 +44,7 @@ static int serve(city_vk::Wire& request,HANDLE parent,HANDLE wake,HANDLE heap,HA
     const auto loader=LoadLibraryExW(L"vulkan-1.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
     const auto proc=loader?GetProcAddress(loader,"vkGetInstanceProcAddr"):nullptr;
     if(!proc)return 5;
+    enableLocalCache();
     void* vk=nullptr;
     const int rc=hdr?sdk_vk_open_hdr10(proc,request.adapter,heap,fence,request.bytes,w,h,pitch,white,peak,&vk)
                     :(scene?sdk_vk_open_scene:sdk_vk_open)(proc,request.adapter,heap,fence,request.bytes,w,h,pitch,&vk);
