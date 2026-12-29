@@ -80,14 +80,14 @@ pub(super) fn sky_fill(p: &mut Patch<'_>, light: &str) -> Option<()> {
     // emissive, reflection and interior terms have not been composed yet.
     p.asm(&format!("mov_sat r31.xy {light}"))?;
     #[cfg(not(feature = "skyline-photo"))]
-    p.asm("mul r31.y r31.y r31.y")?;
+    p.asm("mul r29.y r31.y r31.y")?;
     // One diffuse bounce approximation from the existing sky term v.
     // Interpolating v toward 1 by v yields v + v*(1-v). It preserves
     // both endpoints and only modulates the existing 21% sky correction.
     #[cfg(feature = "skyline-photo")]
-    p.asm("lrp r31.y r31.y c220.x r31.y")?;
+    p.asm("lrp r29.y r31.y c220.x r31.y")?;
     p.asm(&format!(
-        "mad r31.y r31.y c221.w c221.z
+        "mad r31.y r29.y c221.w c221.z
          lrp r29.x r31.x c220.x r31.y
          mul {light}.y {light}.y r29.x"
     ))
