@@ -36,12 +36,20 @@ fn resolve(pixel: vec4<f32>, a: vec3<f32>, b: vec3<f32>, u: vec3<f32>, d: vec3<f
     let high = max(max(a,b),max(u,d));
     let range = luma(high-low);
     let m = (a+b+u+d)*0.25;
-    let g = abs(vec2<f32>(luma(a-b), luma(u-d)));
-    let diagonal = min(g.x,g.y) / max(0.02,max(g.x,g.y));
+    // The AA ramp is zero up to 0.10. Keep the final multiply outside
+    // the branch so the driver can retain the original rounding of detail-aa.
+    var diagonal = 0.0;
+    if (range > 0.10) {
+        let g = abs(vec2<f32>(luma(a-b), luma(u-d)));
+        diagonal = min(g.x,g.y) / max(0.02,max(g.x,g.y));
+    }
     let detail = (1.0-smoothstep(0.065,0.24,range))*0.32;
     let aa = smoothstep(0.10,0.31,range)*diagonal*0.55;
     var base = clamp(c + (c-m)*(detail-aa), min(low,c), max(high,c));
-    if (frame.split>=2u && max(luma(high-c),luma(c-low))>0.18) {
+    // Below the peak threshold every pair has exactly zero flux. Test
+    // all five colors together before computing the contrast and four taps.
+    if (frame.split>=2u && any(max(c,high)>vec3<f32>(0.65)) &&
+        max(luma(high-c),luma(c-low))>0.18) {
         // At full contrast a point keeps 3/4 of its center value. Filter
         // instead of sharpening this peak. Depth-rejected taps equal c.
         let delta = (flux(c,a)+flux(c,b)+flux(c,u)+flux(c,d))*0.0625;
