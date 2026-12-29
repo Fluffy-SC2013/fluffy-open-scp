@@ -3,6 +3,9 @@ mod compile;
 mod configuration;
 mod locale_source;
 mod lut;
+#[cfg(not(tauri_host))]
+#[path = "../../../crates/openscp-app/src/filters.rs"]
+pub mod native;
 mod model;
 mod project;
 mod source;

@@ -2,7 +2,7 @@ use super::*;
 use crate::asset_build_m1::{M1BuildResult, events};
 use std::sync::mpsc::Sender;
 pub const SCHEMA_PATH: &str = "schemas/picture_filter/filters.json";
-fn project(root: &Path) -> Result<Json, String> {
+pub(super) fn project(root: &Path) -> Result<Json, String> {
     if root
         .components()
         .any(|p| p.as_os_str().eq_ignore_ascii_case("SimCityData"))
@@ -18,7 +18,7 @@ fn project(root: &Path) -> Result<Json, String> {
     }
     Ok(m)
 }
-fn raw(root: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn raw(root: &Path) -> Result<Option<Vec<u8>>, String> {
     let path = safe_path(root, SCHEMA_PATH)?;
     match fs::read(path) {
         Ok(b) if b.len() <= 2 * 1024 * 1024 => Ok(Some(b)),
@@ -27,7 +27,7 @@ fn raw(root: &Path) -> Result<Option<Vec<u8>>, String> {
         Err(e) => Err(e.to_string()),
     }
 }
-fn parse(bytes: &[u8]) -> Result<Document, String> {
+pub(super) fn parse(bytes: &[u8]) -> Result<Document, String> {
     let doc: Document = serde_json::from_slice(bytes).map_err(|_| "filter_schema_invalid")?;
     model::validate(&doc)?;
     Ok(doc)

@@ -397,3 +397,25 @@ fn native_graph_map_artwork_is_staged_by_role_and_survives_project_reopen() {
     assert_eq!(reopened.schema(&id).unwrap().config, config);
     assert_eq!(config["artwork"], "generated-isometric-v1");
 }
+
+mod filters {
+    use image::RgbaImage;
+    use openscp_app::filters::sample;
+    #[test]
+    fn strip_sampling_respects_slice_offset_alpha_and_vertical_orientation() {
+        let mut table = vec![0; 32 * 1024 * 4];
+        for i in 0..32 * 1024 {
+            let y = 1023 - i / 32;
+            table[i * 4] = (i % 32) as u8 * 8;
+            table[i * 4 + 1] = (y % 32) as u8 * 8;
+            table[i * 4 + 2] = (y / 32) as u8 * 8;
+        }
+        let image =
+            RgbaImage::from_raw(3, 1, vec![0, 0, 0, 33, 255, 255, 255, 255, 85, 170, 51, 77])
+                .unwrap();
+        assert_eq!(
+            sample(&table, &image).unwrap().into_raw(),
+            [0, 0, 4, 33, 240, 240, 244, 255, 80, 160, 52, 77]
+        );
+    }
+}
