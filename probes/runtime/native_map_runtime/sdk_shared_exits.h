@@ -26,6 +26,10 @@ static U live(Byte* route,U id,U dir,U* ids,float* costs){
     Network net(route);
     if(!net.load(id,dir))return UINT_MAX;
     const U n=net.count();
+    // Overlap the independent incoming columns with the head/link chase.
+    _mm_prefetch(reinterpret_cast<const char*>(net.node(id,dir)),_MM_HINT_T0);
+    _mm_prefetch(reinterpret_cast<const char*>(net.roads()+id),_MM_HINT_T0);
+    _mm_prefetch(reinterpret_cast<const char*>(net.flags.start)+2*id,_MM_HINT_T0);
     for(U off:{0xacu,0xbcu}){
         const auto list=range(route,off);
         if(list.has(id,20))_mm_prefetch(reinterpret_cast<const char*>(list.start)+20*id,_MM_HINT_T0);
@@ -34,6 +38,8 @@ static U live(Byte* route,U id,U dir,U* ids,float* costs){
     if(!net.flags.has(n-1,2) || !net.side[0].has(n-1,16) ||
        !net.side[1].has(n-1,16) || !liveRows.has(n-1,4))return UINT_MAX;
     auto stamps=reinterpret_cast<const U*>(liveRows.start);
+    _mm_prefetch(reinterpret_cast<const char*>(stamps+id),_MM_HINT_T0);
+    _mm_prefetch(reinterpret_cast<const char*>(net.node(id,dir^1)),_MM_HINT_T0);
     const auto rows=net.roads();
     const U j=rows[id].ends[dir^1];
     if(j>=(net.heads.end-net.heads.start)/4 || (stamps[id]&1))return UINT_MAX;
