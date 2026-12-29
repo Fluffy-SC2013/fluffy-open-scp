@@ -25,6 +25,8 @@ mod details;
 ))]
 #[path = "region/headless.rs"]
 mod headless;
+#[path = "region/loading.rs"]
+mod loading;
 #[path = "region/orbit.rs"]
 mod orbit;
 #[path = "region/gpu.rs"]
@@ -56,6 +58,7 @@ pub(super) struct Panel {
     pub regions: Vec<RegionSummaryDto>,
     group: Option<usize>,
     preview: Option<Plan>,
+    loader: loading::Loader,
     generation: u64,
     fullscreen: bool,
     narrow: Option<Pixels>,
@@ -163,7 +166,13 @@ fn coverage(src: Option<&StateSource>) -> [Option<f32>; 9] {
         Some(100. * map.values.iter().filter(|v| **v > 0).count() as f32 / map.values.len() as f32)
     })
 }
-fn prepare(gpu: &Gpu, dto: Region3DDto) -> anyhow::Result<Plan> {
+fn prepare(
+    gpu: &Gpu,
+    dto: Region3DDto,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> anyhow::Result<Plan> {
+    #[cfg(test)]
+    let start = std::time::Instant::now();
     let layers = dto.static_layers.as_ref();
     let sources = layers.map(|v| v.sources.as_slice()).unwrap_or_default();
     let origin = Vec2::from(dto.origin_world);
@@ -200,7 +209,9 @@ fn prepare(gpu: &Gpu, dto: Region3DDto) -> anyhow::Result<Plan> {
             }
         })
         .collect();
-    let engine = Scene::new(gpu, &dto, &fields)?;
+    #[cfg(test)]
+    eprintln!("map prepare state grids: {:?}", start.elapsed());
+    let engine = Scene::new(gpu, &dto, &fields, cancel)?;
     Ok(Plan {
         origin,
         spacing,
@@ -219,6 +230,12 @@ fn prepare(gpu: &Gpu, dto: Region3DDto) -> anyhow::Result<Plan> {
 
 impl Panel {
     pub fn new(cx: &mut Context<Studio>) -> Self {
+        cx.observe_self(|s, _| {
+            if s.shell.page != Page::Maps && s.shell.tools.map.loader.busy() {
+                s.shell.tools.map.loader.cancel();
+            }
+        })
+        .detach();
         let opacity = cx.new(|_| {
             SliderState::new()
                 .min(0.)
@@ -235,6 +252,7 @@ impl Panel {
             regions: vec![],
             group: None,
             preview: None,
+            loader: Default::default(),
             resource: None,
             controls: [true; 4],
             selected: None,
@@ -249,6 +267,7 @@ impl Panel {
         }
     }
     pub fn reset(&mut self, cx: &mut Context<Studio>) {
+        self.loader.reset();
         self.generation = self.generation.wrapping_add(1);
         self.fullscreen = false;
         self.group = None;
@@ -331,56 +350,6 @@ impl Studio {
         cx.notify();
         true
     }
-    fn map_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        let m = &mut self.shell.tools.map;
-        let Some(path) = m.sources.paths.get(index).cloned() else {
-            return;
-        };
-        m.reset(cx);
-        m.regions.clear();
-        m.sources.selected = index;
-        self.service(
-            cx,
-            move |_| map_panel_list_regions(path).map_err(support::invalid),
-            |s, regions, _| s.shell.tools.map.regions = regions,
-        );
-    }
-
-    fn render_map(&mut self, cx: &mut Context<Self>) {
-        let m = &self.shell.tools.map;
-        let Some(index) = m.group else {
-            return;
-        };
-        let (Some(path), Some(entry)) = (m.sources.current(), m.regions.get(index)) else {
-            return;
-        };
-        let group = entry.group.clone();
-        let token = m.generation;
-        let gpu = self.gpu.clone();
-        self.service(
-            cx,
-            move |_| {
-                let dto = map_panel_region_3d(path, group).map_err(support::invalid)?;
-                let gpu = match gpu {
-                    Some(g) => g,
-                    None => pollster::block_on(Gpu::new()).map_err(support::invalid)?,
-                };
-                let plan = prepare(&gpu, dto).map_err(support::invalid)?;
-                Ok((gpu, plan))
-            },
-            move |s, (gpu, view), cx| {
-                let m = &mut s.shell.tools.map;
-                if m.generation != token {
-                    return;
-                }
-                s.gpu.get_or_insert(gpu);
-                m.reset(cx);
-                m.group = Some(index);
-                m.camera = view.home();
-                m.preview = Some(view);
-            },
-        );
-    }
     pub(in crate::ui::shell) fn map_source(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
         let m = &self.shell.tools.map;
@@ -413,16 +382,10 @@ impl Studio {
                 .map(|r| title(l, &r.display_name, &r.display_name_en, &r.group))
                 .unwrap_or_else(|| l.t("选择区域", "Pick a region").into()),
             cx,
-            |s, i, cx| {
-                let m = &mut s.shell.tools.map;
-                if m.group != Some(i) {
-                    m.reset(cx);
-                    m.group = Some(i);
-                    cx.notify()
-                }
-            },
+            |s, i, cx| s.shell.tools.map.select_group(i, cx),
         );
-        let ready = m.group.is_some() && !self.shell.working;
+        let busy = m.loader.busy();
+        let ready = m.group.is_some() && !busy && !self.shell.working;
         let top = stack().flex_1().min_w_0().gap_3().child(
             row()
                 .flex_none()
@@ -445,7 +408,7 @@ impl Studio {
                     row().flex_wrap().child(files).child(regions).child(
                         ctl(
                             "region-render",
-                            if self.shell.working && m.group.is_some() {
+                            if busy && m.group.is_some() {
                                 l.t("渲染中…", "Rendering…")
                             } else {
                                 l.t("渲染", "Render")
@@ -482,6 +445,36 @@ impl Studio {
                     ),
                 ),
         );
+        let top = top.when_some(m.loader.error.as_ref(), |d, error| {
+            d.child(
+                row()
+                    .debug_selector(|| "map-read-error".into())
+                    .border_l_2()
+                    .border_color(rgb(p.danger))
+                    .px_2()
+                    .child(div().flex_1().text_color(rgb(p.danger)).child(format!(
+                        "{} · {error}",
+                        l.t("地图读取失败", "Map read failed")
+                    )))
+                    .child(
+                        ctl(
+                            "map-retry",
+                            l.t("重试", "Retry"),
+                            false,
+                            cx,
+                            |s, _, cx| {
+                                let m = &s.shell.tools.map;
+                                if m.group.is_some() {
+                                    s.render_map(cx)
+                                } else {
+                                    s.map_file(m.sources.selected, cx)
+                                }
+                            },
+                        )
+                        .debug_selector(|| "map-retry".into()),
+                    ),
+            )
+        });
         // flex_1 sets a zero basis, which would collapse the viewer when
         // the workspace switches to a vertically scrolling column.
         let card = panel(p).p_0().gap_0().overflow_hidden().when(
@@ -489,7 +482,9 @@ impl Studio {
             |d| d.flex_1().h_full(),
         );
         let Some(data) = &m.preview else {
-            let hint = if m.sources.paths.is_empty() {
+            let hint = if busy {
+                l.t("正在加载区域数据…", "Loading region data…")
+            } else if m.sources.paths.is_empty() {
                 l.t("未找到区域地形包，请在本页选择 SimCityData 目录。","No region terrain packages found. Choose your SimCityData folder on this page.")
             } else {
                 l.t(
@@ -639,11 +634,12 @@ mod tests {
             .iter()
             .find(|r| r.group.eq_ignore_ascii_case("A0B60DDE"))
             .unwrap();
+        super::loading::check_cache_hit(&path, &entry.group);
         let gpu = pollster::block_on(Gpu::new()).unwrap();
         let start = std::time::Instant::now();
         let dto = map_panel_region_3d(path, entry.group.clone()).unwrap();
         let loaded = start.elapsed();
-        let mut plan = prepare(&gpu, dto).unwrap();
+        let mut plan = prepare(&gpu, dto, &std::sync::atomic::AtomicBool::new(false)).unwrap();
         let prepared = start.elapsed();
         assert_eq!(
             entry.plot_count,

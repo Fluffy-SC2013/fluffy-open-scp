@@ -248,7 +248,8 @@ impl Panel {
                     }
                     Err(e) => {
                         m.fullscreen = false;
-                        s.failed = Some(e.to_string());
+                        m.loader.stamp = None;
+                        m.loader.error = Some(e.to_string());
                     }
                 }
                 cx.notify();

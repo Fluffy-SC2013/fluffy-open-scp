@@ -343,7 +343,22 @@ impl Scene {
     pub fn road_count(&self) -> usize {
         self.roads.len()
     }
-    pub fn new(gpu: &Gpu, dto: &Region3DDto, fields: &[u8]) -> Result<Self> {
+    pub fn new(
+        gpu: &Gpu,
+        dto: &Region3DDto,
+        fields: &[u8],
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self> {
+        #[cfg(test)]
+        let mut checkpoint = {
+            let mut tick = Instant::now();
+            move |name: &str| {
+                eprintln!("map prepare {name}: {:?}", tick.elapsed());
+                tick = Instant::now();
+            }
+        };
+        let current = || !cancel.load(std::sync::atomic::Ordering::Acquire);
+        ensure!(current());
         let d = &gpu.device;
         let heights = decode(&dto.height_png_base64)?;
         let eco = decode(&dto.ground_png_base64)?;
@@ -367,9 +382,14 @@ impl Scene {
         };
         let origin = Vec2::from(dto.origin_world);
         let span = dto.size as f32 * dto.meters_per_pixel;
+        #[cfg(test)]
+        checkpoint("decode heights + ecology");
+        ensure!(current());
         let mut textures = Textures::default();
         let mut palette = palette(dto.biome);
         let maps = textures.terrain(gpu, dto, &mut palette);
+        #[cfg(test)]
+        checkpoint("terrain textures + first mip pipeline");
         let shader = d.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Region preview"),
             source: w::ShaderSource::Wgsl(include_str!("terrain.wgsl").into()),
@@ -495,6 +515,8 @@ impl Scene {
                 },
             ],
         });
+        #[cfg(test)]
+        checkpoint("shader and map layers");
         let shared = d.create_pipeline_layout(&w::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(&layout)],
@@ -560,15 +582,46 @@ impl Scene {
                 instances,
             ],
         );
-        let roads = surface
-            .roads()
+        let terrain = pipeline("terrain", "land", &[]);
+        let lake = pipeline("lake", "waves", &[]);
+        #[cfg(test)]
+        checkpoint("pipelines");
+        ensure!(current());
+        let batches = surface.roads();
+        #[cfg(test)]
+        {
+            checkpoint("road geometry");
+            eprintln!(
+                "map road batches={} vertices={} triangles={}",
+                batches.len(),
+                batches.iter().map(|(_, b)| b.vertices.len()).sum::<usize>(),
+                batches
+                    .iter()
+                    .map(|(_, b)| b.indices.len() / 3)
+                    .sum::<usize>()
+            );
+        }
+        ensure!(current());
+        let roads = batches
             .into_iter()
             .filter_map(|(png, batch)| {
                 Geometry::new(gpu, &material, batch, textures.load(gpu, png)?)
             })
             .collect();
-        let forest = surface
-            .forest()
+        #[cfg(test)]
+        checkpoint("road images and uploads");
+        ensure!(current());
+        let trees = surface.forest();
+        #[cfg(test)]
+        {
+            checkpoint("vegetation placement");
+            eprintln!(
+                "map forest placements={}",
+                trees.iter().map(Vec::len).sum::<usize>()
+            );
+        }
+        ensure!(current());
+        let forest = trees
             .into_iter()
             .enumerate()
             .filter(|(_, v)| !v.is_empty())
@@ -608,13 +661,15 @@ impl Scene {
                 }
             })
             .collect();
+        #[cfg(test)]
+        checkpoint("vegetation batches + uploads");
         let water = dto.water_params.as_ref();
         Ok(Self {
             gpu: gpu.clone(),
             params,
             group,
-            terrain: pipeline("terrain", "land", &[]),
-            lake: pipeline("lake", "waves", &[]),
+            terrain,
+            lake,
             model,
             canopy,
             roads,

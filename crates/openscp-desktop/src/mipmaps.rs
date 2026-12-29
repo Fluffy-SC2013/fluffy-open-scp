@@ -95,14 +95,21 @@ impl Pipeline {
 /// One encoder per model. A single submission covers all material levels.
 pub(super) struct Batch<'a> {
     gpu: &'a Gpu,
-    pipelines: &'a Pipelines,
+    mips: &'a [OnceLock<Pipeline>; 2],
     encoder: Option<w::CommandEncoder>,
 }
 impl<'a> Batch<'a> {
     pub(super) fn new(gpu: &'a Gpu, pipelines: &'a Pipelines) -> Self {
         Self {
             gpu,
-            pipelines,
+            mips: &pipelines.mips,
+            encoder: None,
+        }
+    }
+    pub(super) fn region(gpu: &'a Gpu) -> Self {
+        Self {
+            gpu,
+            mips: &gpu.region_mips,
             encoder: None,
         }
     }
@@ -141,7 +148,7 @@ impl<'a> Batch<'a> {
             size,
         );
         if texture.mip_level_count() > 1 {
-            let pipeline = self.pipelines.mips[usize::from(format.is_srgb())]
+            let pipeline = self.mips[usize::from(format.is_srgb())]
                 .get_or_init(|| Pipeline::new(&gpu.device, format));
             let encoder = self
                 .encoder
@@ -155,6 +162,22 @@ impl<'a> Batch<'a> {
             self.gpu.queue.submit([encoder.finish()]);
         }
     }
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn region_texture_upload_skips_editor_pipelines() {
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let _flat = gpu.color_mips((1, 1), &[0, 64, 255, 255]);
+    assert!(gpu.region_mips[1].get().is_none());
+    let _first = gpu.color_mips((4, 4), &[120; 64]);
+    let pipeline = gpu.region_mips[1].get().unwrap();
+    let other = gpu.clone();
+    let _second = other.color_mips((16, 8), &[255; 512]);
+    assert!(std::ptr::eq(pipeline, other.region_mips[1].get().unwrap()));
+    assert!(gpu.pipelines.lock().unwrap().is_empty());
+    assert!(gpu.region_mips[0].get().is_none());
+    gpu.device.poll(w::PollType::wait_indefinitely()).unwrap();
 }
 
 #[test]

@@ -16,12 +16,14 @@ pub struct Gpu {
     pub device: w::Device,
     pub queue: w::Queue,
     pipelines: Arc<Mutex<HashMap<(w::TextureFormat, u32), Arc<Pipelines>>>>,
+    region_mips: Arc<[OnceLock<mipmaps::Pipeline>; 2]>,
 }
 impl Gpu {
     /// The region preview shares the editor's sRGB mip generator.
     pub(crate) fn color_mips(&self, dims: (u32, u32), data: &[u8]) -> w::TextureView {
-        let common = self.for_format(w::TextureFormat::Bgra8UnormSrgb, false);
-        let mut batch = mipmaps::Batch::new(self, &common);
+        // Map layers need a downsampler, but never the editor's brush or
+        // viewport shaders. Do not compile them on first region open.
+        let mut batch = mipmaps::Batch::region(self);
         let view = batch.upload(dims, w::TextureFormat::Rgba8UnormSrgb, data);
         batch.finish();
         view
@@ -116,6 +118,7 @@ impl Gpu {
             device,
             queue,
             pipelines: Default::default(),
+            region_mips: Default::default(),
         })
     }
 }
