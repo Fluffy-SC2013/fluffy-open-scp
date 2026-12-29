@@ -611,6 +611,13 @@ fn stock_artwork(a: &Services, unit: &str) -> [Picture; 2] {
 }
 #[cfg(all(feature = "shell-smoke", debug_assertions))]
 impl Studio {
+    pub(super) fn variant_mounted(&self) -> bool {
+        self.shell
+            .flow
+            .variant
+            .as_ref()
+            .is_some_and(|v| v.inputs.is_some())
+    }
     pub(super) fn variant_title(&mut self, name: &str, w: &mut Window, cx: &mut Context<Self>) {
         active(self)
             .inputs

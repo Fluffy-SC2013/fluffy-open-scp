@@ -87,6 +87,7 @@ enum Change {
     Routes(Vec<openscp_project::Route>, routes::Selection),
     Patch(Rect, Vec<u8>),
     Move(usize, Vec3),
+    Basis(usize, [f32; 9]),
 }
 #[derive(Default)]
 struct Stroke {
@@ -113,6 +114,9 @@ pub struct Editor {
     pub white_model: bool,
     pub time_of_day: f32,
     pub powered: bool,
+    pub show_building: bool,
+    pub show_units: bool,
+    pub unit_step: f32,
     pub relief: bool,
     pub tool: Tool,
     pub radius: u32,
@@ -137,7 +141,14 @@ pub struct Editor {
 impl Editor {
     pub fn new(doc: Document) -> Self {
         let mut camera = Camera::default();
-        if matches!(doc.content, Content::Mesh(_)) {
+        if matches!(
+            doc.content,
+            Content::Mesh(_)
+                | Content::Scene {
+                    building: Some(_),
+                    ..
+                }
+        ) {
             camera.pitch = 0.92;
             camera.yaw = 0.6
         }
@@ -154,6 +165,9 @@ impl Editor {
             white_model: false,
             time_of_day: 12.,
             powered: true,
+            show_building: true,
+            show_units: true,
+            unit_step: 0.5,
             relief: false,
             tool: Tool::Pan,
             radius: 12,
@@ -258,10 +272,49 @@ impl Editor {
         self.changed_units.extend(self.selected);
         self.geometry_dirty = true;
     }
+    pub fn choose_unit(&mut self, index: usize) {
+        let Content::Scene { units, .. } = &self.doc.content else {
+            return;
+        };
+        if index >= units.len() {
+            return;
+        }
+        self.finish();
+        self.show_units = true;
+        self.tool = Tool::Move;
+        self.changed_units.extend(self.selected);
+        self.selected = Some(index);
+        self.changed_units.insert(index);
+        self.geometry_dirty = true;
+    }
+    pub fn transform_unit(&mut self, change: glam::Mat3) {
+        self.finish();
+        let (Some(i), Content::Scene { units, .. }) = (self.selected, &mut self.doc.content) else {
+            return;
+        };
+        let u = &mut units[i];
+        if u.family == "paths" {
+            return;
+        }
+        let before = glam::Mat3::from_cols_array(&u.basis);
+        let after = change * before;
+        if !after.is_finite() || after == before || after.determinant().abs() < 1e-8 {
+            return;
+        }
+        self.pending.changes.push(Change::Basis(i, u.basis));
+        self.pending.bytes = 64;
+        u.basis = after.to_cols_array();
+        self.changed_units.insert(i);
+        self.geometry_dirty = true;
+        self.finish();
+    }
     pub fn translate(&mut self, delta: Vec3) {
         let (Some(i), Content::Scene { units, .. }) = (self.selected, &mut self.doc.content) else {
             return;
         };
+        if delta == Vec3::ZERO || !(units[i].position + delta).is_finite() {
+            return;
+        }
         if self.pending.changes.is_empty() {
             self.pending
                 .changes
@@ -556,6 +609,13 @@ impl Editor {
                         self.geometry_dirty = true;
                     }
                 }
+                Change::Basis(i, matrix) => {
+                    if let Content::Scene { units, .. } = &mut self.doc.content {
+                        std::mem::swap(&mut units[*i].basis, matrix);
+                        self.changed_units.insert(*i);
+                        self.geometry_dirty = true;
+                    }
+                }
                 Change::Move(i, pos) => {
                     if let Content::Scene { units, .. } = &mut self.doc.content {
                         std::mem::swap(&mut units[*i].position, pos);
@@ -642,5 +702,52 @@ mod performance {
             unreachable!()
         };
         assert_eq!(data[index], raised);
+    }
+}
+
+#[cfg(test)]
+mod scene_transforms {
+    use super::*;
+
+    #[test]
+    fn scene_basis_and_paths_round_trip_without_rewriting_other_columns() {
+        let src = serde_json::json!({"lot":{"original":true},"units":[
+            {"id":"prop:2:1","kind":"prop","bin":2,"transform":{"matrix":[1,0,0,0,1,0,0,0,1,3.14159265358979,4,5],"flags":15}},
+            {"id":"pathPoint:0","kind":"pathPoint","point":[1,2,3],"tangent":[40,0,1],"pointIndex":0},
+            {"id":"light:0","kind":"light","transform":{"matrix":[1,0,0,0,1,0,0,0,1,1.0123456789123,4,5]}}
+        ]});
+        let mut ed = Editor::new(Document::scene("test".into(), src.clone()).unwrap());
+        ed.choose_unit(0);
+        ed.transform_unit(glam::Mat3::from_rotation_z(std::f32::consts::FRAC_PI_2));
+        ed.transform_unit(glam::Mat3::from_diagonal(Vec3::splat(1.1)));
+        ed.history(false);
+        ed.history(false);
+        assert!(!ed.changed());
+        ed.history(true);
+        ed.choose_unit(1);
+        ed.transform_unit(glam::Mat3::from_rotation_z(1.));
+        ed.translate(Vec3::Y);
+        ed.finish();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp")
+            .join(format!("scene-edit-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("asset.lot.json");
+        ed.doc.save(Some(path.clone())).unwrap();
+        let after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            after["units"][0]["transform"]["matrix"][9],
+            src["units"][0]["transform"]["matrix"][9]
+        );
+        assert_eq!(after["units"][0]["transform"]["matrix"][1], 1.);
+        assert_eq!(after["units"][0]["transform"]["flags"], 15);
+        assert_eq!(after["units"][1]["point"][1], 3.);
+        assert_eq!(after["units"][1]["tangent"], src["units"][1]["tangent"]);
+        assert_eq!(after["units"][2], src["units"][2]);
+        assert_eq!(
+            after["editor"]["workbench"]["writes"],
+            serde_json::json!(["props:2", "paths"])
+        );
     }
 }

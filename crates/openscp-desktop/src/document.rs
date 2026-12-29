@@ -3,6 +3,8 @@ use glam::Vec3;
 use image::{DynamicImage, ImageBuffer, ImageFormat};
 use openscp_project::{MapProject, write_atomic};
 use serde_json::{Value, json};
+#[path = "scene_asset.rs"]
+mod scene_asset;
 use std::{
     fs,
     io::Cursor,
@@ -44,6 +46,7 @@ pub enum Content {
     Texture(Vec<u8>),
     Scene {
         source: Option<SceneFile>,
+        building: Option<Box<Model>>,
         json: Value,
         units: Vec<Unit>,
     },
@@ -77,6 +80,7 @@ impl std::ops::Deref for Model {
     }
 }
 pub struct Unit {
+    pub basis: [f32; 9],
     pub index: usize,
     pub family: String,
     pub position: Vec3,
@@ -108,6 +112,9 @@ pub enum Loaded {
     Package(Package),
 }
 pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
+    open_with_game_data(path, mode, None)
+}
+pub fn open_with_game_data(path: &Path, mode: Open, game_data: Option<&Path>) -> Result<Loaded> {
     let name = path
         .file_name()
         .unwrap_or_default()
@@ -152,7 +159,12 @@ pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
     let bytes = fs::read(path)?;
     let mut doc = Document::decode(name, &bytes, mode)?;
     if doc.name.eq_ignore_ascii_case("asset.lot.json")
-        && let Content::Scene { source, .. } = &mut doc.content
+        && let Content::Scene {
+            source,
+            json,
+            building,
+            ..
+        } = &mut doc.content
         && fs::symlink_metadata(path)?.is_file()
         && path.with_file_name("package.json").is_file()
     {
@@ -160,6 +172,12 @@ pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
             path: path.canonicalize()?,
             revision: bytes,
         });
+        if let Some(directory) = game_data
+            && let Some((model, extent)) = scene_asset::load(json, directory, doc.extent)
+        {
+            *building = Some(model);
+            doc.extent = extent;
+        }
     }
     Ok(Loaded::Doc(doc))
 }
@@ -181,6 +199,7 @@ pub fn entry_with_state(
         &file.read(row)?,
         Open::Auto,
         Some((file, state)),
+        None,
     )?;
     if row.id.type_id == 0x2f4e681c {
         doc.raster_id = Some(row.id)
@@ -196,13 +215,14 @@ fn bounds(w: u32, h: u32) -> Result<()> {
 }
 impl Document {
     pub fn decode(name: String, bytes: &[u8], mode: Open) -> Result<Self> {
-        Self::decode_resource(name, bytes, mode, None)
+        Self::decode_resource(name, bytes, mode, None, None)
     }
     fn decode_resource(
         name: String,
         bytes: &[u8],
         mode: Open,
         source: Option<(&dbpf::Package, Option<&openscp_app::activity::AppState>)>,
+        scene_extent: Option<f32>,
     ) -> Result<Self> {
         if name.to_ascii_lowercase().ends_with(".json") {
             return Self::scene(name, serde_json::from_slice(bytes)?);
@@ -334,9 +354,17 @@ impl Document {
                     lo = lo.min(v.pos.into());
                     hi = hi.max(v.pos.into())
                 }
-                let extent = (hi - lo).max_element().max(0.01) * 1.45;
+                // Native Lots and their units share the authored Z-up origin.
+                // As in executeModel, placement inverse belongs to the ground.
+                let (origin, extent) = if let Some(scene) = scene_extent {
+                    let radius = lo.abs().max(hi.abs()).max_element();
+                    (Vec3::ZERO, scene.max(radius * 2.6))
+                } else {
+                    ((hi + lo) * 0.5, (hi - lo).max_element().max(0.01) * 1.45)
+                };
+                ensure!(extent.is_finite(), "mesh.position");
                 for v in &mut vertices {
-                    v.pos = ((Vec3::from(v.pos) - (hi + lo) * 0.5) / extent).into()
+                    v.pos = ((Vec3::from(v.pos) - origin) / extent).into()
                 }
                 return Ok(Self {
                     name,
@@ -456,20 +484,33 @@ impl Document {
                     ensure!(bin < sc_properties::lot_unit::PROP_BINS as u64, "scene.bin");
                     format!("props:{bin}")
                 }
+                Some("pathPoint") if u["point"].is_array() => "paths".into(),
                 Some("light") => "lights".into(),
                 Some("effect") => "effects".into(),
                 Some("decal") => "decals".into(),
                 Some("spawner") => "spawners".into(),
                 _ => continue,
             };
-            let Some(m) = u.pointer("/transform/matrix") else {
-                continue;
+            let (basis, position) = if family == "paths" {
+                let xyz: [f32; 3] = serde_json::from_value(u["point"].clone())?;
+                (glam::Mat3::IDENTITY.to_cols_array(), Vec3::from_array(xyz))
+            } else {
+                let Some(m) = u.pointer("/transform/matrix") else {
+                    continue;
+                };
+                let matrix: [f32; 12] = serde_json::from_value(m.clone())?;
+                (
+                    std::array::from_fn(|j| matrix[j]),
+                    Vec3::from_slice(&matrix[9..]),
+                )
             };
-            let matrix: [f32; 12] = serde_json::from_value(m.clone())?;
-            let position = Vec3::from_slice(&matrix[9..]);
-            ensure!(position.is_finite(), "scene.matrix");
+            ensure!(
+                position.is_finite() && basis.iter().all(|v| v.is_finite()),
+                "scene.matrix"
+            );
             extent = extent.max(position.abs().max_element() * 2.6);
             units.push(Unit {
+                basis,
                 index,
                 position,
                 family,
@@ -481,6 +522,7 @@ impl Document {
             size: [1, 1],
             content: Content::Scene {
                 source: None,
+                building: None,
                 json,
                 units,
             },
@@ -540,6 +582,7 @@ impl Document {
                 source: Some(source),
                 json,
                 units,
+                ..
             } = &mut self.content
             {
                 let (value, dirty) = scene_changes(json, units)?;
@@ -595,12 +638,27 @@ fn scene_changes(json: &Value, units: &[Unit]) -> Result<(Value, bool)> {
     let mut dirty = false;
     for unit in units {
         ensure!(unit.position.is_finite(), "scene.matrix");
-        let m = &mut value["units"][unit.index]["transform"]["matrix"];
         let mut changed = false;
-        for (i, v) in unit.position.to_array().into_iter().enumerate() {
-            if m[i + 9].as_f64().map(|n| n as f32) != Some(v) {
-                m[i + 9] = json!(v);
-                changed = true
+        let row = &mut value["units"][unit.index];
+        let (m, offset) = if unit.family == "paths" {
+            (&mut row["point"], 0)
+        } else {
+            (&mut row["transform"]["matrix"], 9)
+        };
+        // Preserve untouched f64 fields even when the viewport's f32 values
+        // have fewer significant digits than the persisted source.
+        for (i, v) in unit
+            .basis
+            .iter()
+            .copied()
+            .take(offset)
+            .chain(unit.position.to_array())
+            .enumerate()
+        {
+            ensure!(v.is_finite(), "scene.matrix");
+            if m[i].as_f64().map(|n| n as f32) != Some(v) {
+                m[i] = json!(v);
+                changed = true;
             }
         }
         if changed {

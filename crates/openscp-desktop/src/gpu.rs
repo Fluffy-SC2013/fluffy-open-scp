@@ -223,7 +223,18 @@ impl Pipelines {
     }
 }
 const FLOATS: usize = 100;
+// The authored building is immutable across marker edits. Its own camera
+// binding lets white mode and night lighting affect only the model; the
+// scene grid and selected marker colors retain their editing contrast.
+struct Building {
+    vertices: w::Buffer,
+    count: u32,
+    materials: Option<w::RenderBundle>,
+    uniform: w::Buffer,
+    bindings: w::BindGroup,
+}
 pub struct Painter {
+    building: Option<Building>,
     pipelines: Arc<Pipelines>,
     materials: Option<w::RenderBundle>,
     last_uniform: Option<[f32; FLOATS]>,
@@ -244,12 +255,14 @@ impl Painter {
     fn from_doc(gpu: &Gpu, format: w::TextureFormat, doc: &Document) -> Result<Self> {
         let d = &gpu.device;
         let pipelines = gpu.for_format(format);
-        let uniform = d.create_buffer(&w::BufferDescriptor {
-            label: None,
-            size: (FLOATS * std::mem::size_of::<f32>()) as u64,
-            usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let make_uniform = || {
+            d.create_buffer(&w::BufferDescriptor {
+                label: None,
+                size: (FLOATS * std::mem::size_of::<f32>()) as u64,
+                usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
         let fmt = if matches!(doc.content, Content::Texture(_)) {
             w::TextureFormat::Rgba8Uint
         } else {
@@ -294,30 +307,65 @@ impl Painter {
                 ground.size(),
             );
         }
-        let bindings = d.create_bind_group(&w::BindGroupDescriptor {
-            label: None,
-            layout: &pipelines.layout,
-            entries: &[
-                w::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                w::BindGroupEntry {
-                    binding: 1,
-                    resource: w::BindingResource::TextureView(
-                        &input.create_view(&Default::default()),
-                    ),
-                },
-                w::BindGroupEntry {
-                    binding: 2,
-                    resource: w::BindingResource::TextureView(
-                        &ground.create_view(&Default::default()),
-                    ),
-                },
-            ],
-        });
-        let uploaded = bytes.map_or(0, |v| v.len() as u64);
+        let bind = |uniform: &w::Buffer| {
+            d.create_bind_group(&w::BindGroupDescriptor {
+                label: None,
+                layout: &pipelines.layout,
+                entries: &[
+                    w::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    w::BindGroupEntry {
+                        binding: 1,
+                        resource: w::BindingResource::TextureView(
+                            &input.create_view(&Default::default()),
+                        ),
+                    },
+                    w::BindGroupEntry {
+                        binding: 2,
+                        resource: w::BindingResource::TextureView(
+                            &ground.create_view(&Default::default()),
+                        ),
+                    },
+                ],
+            })
+        };
+        let uniform = make_uniform();
+        let bindings = bind(&uniform);
+        let mut uploaded = bytes.map_or(0, |v| v.len() as u64);
+        let building = if let Content::Scene {
+            building: Some(model),
+            ..
+        } = &doc.content
+        {
+            let bytes = bytemuck::cast_slice(&model.vertices);
+            ensure!(
+                bytes.len() as u64 <= gpu.device.limits().max_buffer_size,
+                "input.size"
+            );
+            let vertices = d.create_buffer_init(&w::util::BufferInitDescriptor {
+                label: Some("Lot building"),
+                contents: bytes,
+                usage: w::BufferUsages::VERTEX,
+            });
+            uploaded += bytes.len() as u64;
+            let uniform = make_uniform();
+            let bindings = bind(&uniform);
+            let materials =
+                materials::record(gpu, &pipelines, model, &vertices, &bindings, &mut uploaded);
+            Some(Building {
+                vertices,
+                count: model.vertices.len() as u32,
+                materials,
+                uniform,
+                bindings,
+            })
+        } else {
+            None
+        };
         Ok(Self {
+            building,
             pipelines,
             materials: None,
             last_uniform: None,
@@ -477,8 +525,20 @@ impl Painter {
         let params = uniform(ed, size);
         let cells = params[21] as u32;
         if Some(params) != self.last_uniform {
+            let mut editing = params;
+            if let Some(building) = &self.building {
+                if ed.show_building {
+                    let mut model = params;
+                    if ed.white_model {
+                        model[20] = 4.;
+                    }
+                    gpu.queue
+                        .write_buffer(&building.uniform, 0, bytemuck::cast_slice(&model));
+                }
+                editing[80..].fill(0.);
+            }
             gpu.queue
-                .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&params));
+                .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&editing));
             self.last_uniform = Some(params);
         }
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -513,7 +573,21 @@ impl Painter {
                 pass.set_pipeline(&self.pipelines.grid);
                 pass.draw(0..2 * (cells + 1), 0..cells);
             }
-            if let Some((v, n)) = &self.geometry {
+            if let Some(building) = self.building.as_ref().filter(|_| ed.show_building) {
+                if let Some(bundle) = building.materials.as_ref().filter(|_| !ed.white_model) {
+                    pass.execute_bundles([bundle]);
+                } else {
+                    pass.set_pipeline(&self.pipelines.mesh);
+                    pass.set_bind_group(0, &building.bindings, &[]);
+                    pass.set_vertex_buffer(0, building.vertices.slice(..));
+                    pass.draw(0..building.count, 0..1);
+                }
+                // Executing a bundle clears the render pass's current bindings.
+                pass.set_bind_group(0, &self.bindings, &[]);
+            }
+            if let Some((v, n)) = &self.geometry
+                && (ed.show_units || !matches!(ed.doc.content, Content::Scene { .. }))
+            {
                 if let Some(bundle) = self.materials.as_ref().filter(|_| !ed.white_model) {
                     pass.execute_bundles([bundle]);
                 } else {
@@ -567,7 +641,23 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
             crate::lot_preview::material_params(&lot.meta, ed.doc.size, &mut params[44..80]);
         }
     }
-    if !ed.white_model && matches!(ed.doc.content, Content::Mesh(_)) {
+    // Lot texture controls are unused in a scene. Include its layer flags in
+    // the redraw key without invalidating either geometry buffer.
+    if matches!(ed.doc.content, Content::Scene { .. }) {
+        params[44] = u8::from(ed.show_building) as f32;
+        params[45] = u8::from(ed.show_units) as f32;
+        params[46] = u8::from(ed.white_model) as f32;
+    }
+    let detailed = matches!(ed.doc.content, Content::Mesh(_))
+        || (ed.show_building
+            && matches!(
+                ed.doc.content,
+                Content::Scene {
+                    building: Some(_),
+                    ..
+                }
+            ));
+    if !ed.white_model && detailed {
         let sky = lighting::uniform(ed.time_of_day, ed.powered, ed.relief);
         params[80..].copy_from_slice(sky.as_flattened());
     }
@@ -584,7 +674,18 @@ fn marker(u: &crate::document::Unit, extent: f32, selected: bool) -> [Vertex; 12
         [0.08, 0.74, 0.63]
     };
     let r = if selected { 0.018 } else { 0.011 };
-    let base = [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y];
+    // Show the selected unit's local X direction and its authored scale.
+    let local = if selected {
+        glam::Mat3::from_cols_array(&u.basis)
+    } else {
+        glam::Mat3::IDENTITY
+    };
+    let base = [
+        Vec3::X * if selected { 1.8 } else { 1. },
+        Vec3::Y,
+        -Vec3::X,
+        -Vec3::Y,
+    ];
     std::array::from_fn(|i| {
         let delta = if i % 3 == 2 {
             Vec3::Z * 2.
@@ -592,7 +693,7 @@ fn marker(u: &crate::document::Unit, extent: f32, selected: bool) -> [Vertex; 12
             base[(i / 3 + i % 3) % 4]
         };
         Vertex {
-            pos: (pos + delta * r).into(),
+            pos: (pos + local * delta * r).into(),
             normal: [0., 0., 1.],
             color,
         }

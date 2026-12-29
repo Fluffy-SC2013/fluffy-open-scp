@@ -192,7 +192,7 @@ pub(super) struct Shell {
     tabs: Vec<Page>,
     tab_scroll: ScrollHandle,
     compact: bool,
-    services: Option<Arc<Services>>,
+    pub(super) services: Option<Arc<Services>>,
     pub(super) working: bool,
     support: support::Support,
     camera: camera::CameraDesk,

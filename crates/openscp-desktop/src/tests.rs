@@ -703,6 +703,174 @@ fn real_rw4_detailed_models() {
     }
 }
 
+#[test]
+fn native_variant_scene_missing_source_preserves_units() {
+    use super::document::{Loaded, open_with_game_data};
+    let root = project_dir("scene-fallback");
+    let scene = root.join("asset.lot.json");
+    let unit = json!({"kind":"light","transform":{"matrix":[1,0,0,0,1,0,0,0,1,1,2,3]}});
+    let data = json!({"$schema":"openscp.lot-asset/1","units":[unit],"model":{"lods":[
+        {"lod":1,"ref":{"kind":"file","path":"../other.package"}},
+        {"lod":2,"ref":{"kind":"tgi","tgi":{"typeId":"0x2F4E681B","group":"0x00000000","instance":"0x94C243EB"}}}
+    ]}});
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"vanillaVariant":{"packagePath":"../other.package"}}"#,
+    )
+    .unwrap();
+    std::fs::write(&scene, data.to_string()).unwrap();
+    std::fs::write(root.join("SimCity_Game.package"), b"bad package").unwrap();
+    let Loaded::Doc(doc) = open_with_game_data(&scene, Open::Auto, Some(&root)).unwrap() else {
+        panic!()
+    };
+    let Content::Scene {
+        building: None,
+        json,
+        units,
+        ..
+    } = doc.content
+    else {
+        panic!()
+    };
+    assert_eq!(units.len(), 1);
+    assert_eq!(units[0].position, Vec3::new(1., 2., 3.));
+    assert_eq!(json, data);
+}
+
+#[test]
+#[ignore = "requires OPENSCP_VARIANT_SCENE, OPENSCP_DESKTOP_GRAPHICS and a DX12 adapter"]
+fn native_variant_scene_keeps_building_resident() {
+    use super::document::{Loaded, open_with_game_data};
+    use wgpu as w;
+    let scene = std::path::PathBuf::from(std::env::var_os("OPENSCP_VARIANT_SCENE").unwrap());
+    let graphics = std::path::PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
+    let game = graphics.parent().unwrap();
+    let Loaded::Doc(fallback) = open_with_game_data(&scene, Open::Auto, None).unwrap() else {
+        panic!()
+    };
+    assert!(matches!(
+        fallback.content,
+        Content::Scene { building: None, .. }
+    ));
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    gpu.precompile();
+    let start = std::time::Instant::now();
+    let Loaded::Doc(doc) = open_with_game_data(&scene, Open::Auto, Some(game)).unwrap() else {
+        panic!()
+    };
+    let Content::Scene {
+        building: Some(model),
+        units,
+        ..
+    } = &doc.content
+    else {
+        panic!("missing building")
+    };
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    for vertex in &model.vertices {
+        let p = Vec3::from(vertex.pos) * doc.extent;
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    let facades = model
+        .parts
+        .iter()
+        .filter_map(|p| p.facade.as_ref())
+        .collect::<Vec<_>>();
+    let six = facades
+        .iter()
+        .filter(|f| f.maps.shader.is_some() && f.maps.normal.is_some() && f.maps.interior.is_some())
+        .count();
+    eprintln!(
+        "{} scene units, extent {:.3} m, {} triangles, bounds {lo:?} - {hi:?}, {} parts, {} building4, {six} six-slot. Decode {:?}",
+        units.len(),
+        doc.extent,
+        model.vertices.len() / 3,
+        model.parts.len(),
+        facades.len(),
+        start.elapsed()
+    );
+    // Native variant 94C243EB. Absolute bounds catch either centering the
+    // building like a single preview or applying the Lot's 12 m Y shift twice.
+    assert_eq!(units.len(), 148);
+    assert_eq!(model.vertices.len(), 2848 * 3);
+    assert!(lo.abs_diff_eq(Vec3::new(-42.68757, -26.450003, -0.354685), 1e-3));
+    assert!(hi.abs_diff_eq(Vec3::new(47.45956, 22.58467, 43.11038), 1e-3));
+    assert!(six > 0);
+    let mut ed = Editor::new(doc);
+    let mut painter = gpu.prepare(&ed.doc).unwrap();
+    ed.dirty = None;
+    ed.geometry_dirty = false;
+    let size = w::Extent3d {
+        width: 768,
+        height: 768,
+        depth_or_array_layers: 1,
+    };
+    let target = gpu.device.create_texture(&w::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: w::TextureDimension::D2,
+        format: painter.format(),
+        usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let frame = |painter: &mut Painter, ed: &mut Editor| {
+        let dims = [size.width, size.height];
+        assert!(painter.changed(ed, dims));
+        painter.draw(&gpu, ed, dims, &view).unwrap();
+        assert!(!painter.changed(ed, dims));
+        read_frame(&gpu, &target, size)
+    };
+    let uploaded = painter.uploaded;
+    let all = frame(&mut painter, &mut ed);
+    let first = start.elapsed();
+    ed.show_units = false;
+    let building = frame(&mut painter, &mut ed);
+    ed.white_model = true;
+    let white = frame(&mut painter, &mut ed);
+    ed.white_model = false;
+    ed.time_of_day = 0.;
+    let night = frame(&mut painter, &mut ed);
+    ed.powered = false;
+    let blackout = frame(&mut painter, &mut ed);
+    ed.show_building = false;
+    let empty = frame(&mut painter, &mut ed);
+    ed.show_units = true;
+    let markers = frame(&mut painter, &mut ed);
+    let count = |a: &[u8], b: &[u8]| {
+        a.chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(p, q)| p != q)
+            .count()
+    };
+    eprintln!(
+        "After pipeline warmup, open through first frame and readback {first:?}, {uploaded} bytes, visible model {} pixels, markers {} pixels, white {} pixels, night {} pixels, outage {} pixels",
+        count(&building, &empty),
+        count(&all, &building),
+        count(&building, &white),
+        count(&building, &night),
+        count(&night, &blackout)
+    );
+    assert!(markers != empty && all != building && all != markers);
+    assert!(white != building && night != building && blackout != night);
+    ed.show_building = true;
+    ed.powered = true;
+    ed.time_of_day = 12.;
+    assert!(frame(&mut painter, &mut ed) == all);
+    assert_eq!(painter.uploaded, uploaded);
+    ed.selected = Some(0);
+    ed.translate(Vec3::X);
+    ed.finish();
+    frame(&mut painter, &mut ed);
+    assert_eq!(painter.uploaded - uploaded, 12 * 36);
+    ed.show_units = false;
+    assert!(frame(&mut painter, &mut ed) == building);
+}
+
 #[path = "../../openscp-project/tests/support/mod.rs"]
 mod project_support;
 

@@ -4,6 +4,8 @@ mod light_controls;
 mod lot_controls;
 #[path = "ui/route_controls.rs"]
 mod route_controls;
+#[path = "ui/scene_controls.rs"]
+mod scene_controls;
 mod shell;
 use super::{
     document::{self, Content, Loaded, Open, Package},
@@ -40,6 +42,13 @@ enum Action {
     Route(crate::edit::RouteAction),
     Nudge(Vec3),
     CycleUnit(i32),
+    ChooseUnit(usize),
+    ShowUnits(bool),
+    ShowBuilding(bool),
+    FocusUnit,
+    ScaleUnit(f32),
+    Rotate(f32),
+    MoveStep(f32),
     Close,
 }
 #[derive(Clone, Copy, Default)]
@@ -56,6 +65,7 @@ pub struct Studio {
     gpu: Option<Gpu>,
     graphics_task: Option<Task<anyhow::Result<Gpu>>>,
     prepared: Option<crate::gpu::Painter>,
+    outline: UniformListScrollHandle,
     preview_clock: light_controls::Clock,
     #[cfg(debug_assertions)]
     loading_since: Option<std::time::Instant>,
@@ -88,6 +98,7 @@ impl Studio {
             gpu: None,
             graphics_task: None,
             prepared: None,
+            outline: Default::default(),
             preview_clock: light_controls::clock(cx),
             #[cfg(debug_assertions)]
             loading_since: None,
@@ -144,7 +155,28 @@ impl Studio {
         .detach()
     }
     pub fn load(&mut self, path: PathBuf, mode: Open, cx: &mut Context<Self>) {
-        self.request(false, move || document::open(&path, mode), cx)
+        let services = self.shell.services.clone();
+        self.request(
+            false,
+            move || {
+                if path
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("asset.lot.json"))
+                {
+                    let directory = services
+                        .and_then(|a| {
+                            a.block_on(openscp_app::settings::settings_get(&a.state))
+                                .ok()?
+                                .game_data_path
+                        })
+                        .map(PathBuf::from);
+                    document::open_with_game_data(&path, mode, directory.as_deref())
+                } else {
+                    document::open(&path, mode)
+                }
+            },
+            cx,
+        )
     }
     // A plain dashboard launch doesn't need a second graphics device.
     // Once the user opens a content browser, overlap DX12 initialization
@@ -370,7 +402,14 @@ impl Studio {
                             ed.geometry_dirty = true
                         }
                         ed.camera = Camera::default();
-                        if matches!(ed.doc.content, Content::Mesh(_)) {
+                        if matches!(
+                            ed.doc.content,
+                            Content::Mesh(_)
+                                | Content::Scene {
+                                    building: Some(_),
+                                    ..
+                                }
+                        ) {
                             ed.camera.pitch = 0.92;
                             ed.camera.yaw = 0.6
                         }
@@ -394,6 +433,9 @@ impl Studio {
                             ed.camera.pitch = 0.85;
                             ed.camera.yaw = 0.5
                         }
+                        if t == Tool::Move {
+                            ed.show_units = true;
+                        }
                         ed.tool = t;
                     }
                     Action::Radius(v) => ed.radius = (ed.radius as i32 + v).clamp(1, 256) as u32,
@@ -403,7 +445,47 @@ impl Studio {
                         ed.tool = Tool::Paint
                     }
                     Action::Channel(c) => ed.channel = c,
-                    Action::CycleUnit(direction) => ed.cycle_unit(direction),
+                    Action::CycleUnit(direction) => {
+                        ed.show_units = true;
+                        ed.cycle_unit(direction);
+                        if let Some(i) = ed.selected {
+                            self.outline.scroll_to_item(i, ScrollStrategy::Center);
+                        }
+                    }
+                    Action::ChooseUnit(index) => ed.choose_unit(index),
+                    Action::ShowBuilding(on) => ed.show_building = on,
+                    Action::ShowUnits(on) => {
+                        ed.show_units = on;
+                        if !on && ed.tool == Tool::Move {
+                            ed.tool = Tool::Pan
+                        }
+                    }
+                    Action::MoveStep(step) => ed.unit_step = step,
+                    Action::ScaleUnit(factor) => {
+                        ed.transform_unit(glam::Mat3::from_diagonal(Vec3::splat(factor)))
+                    }
+                    Action::Rotate(degrees) => {
+                        ed.transform_unit(glam::Mat3::from_rotation_z(degrees.to_radians()))
+                    }
+                    Action::FocusUnit => {
+                        if let (Some(i), Content::Scene { units, .. }) =
+                            (ed.selected, &ed.doc.content)
+                        {
+                            let view = Vec2::new(
+                                self.bounds.size.width.into(),
+                                self.bounds.size.height.into(),
+                            );
+                            if view.min_element() > 0. {
+                                ed.camera.zoom = ed.camera.zoom.max(2.);
+                                ed.camera.pan = Vec2::ZERO;
+                                ed.camera.pan = -ed
+                                    .camera
+                                    .matrix(view)
+                                    .transform_point3(units[i].position / ed.doc.extent)
+                                    .truncate();
+                            }
+                        }
+                    }
                     Action::Nudge(delta) => {
                         ed.translate(delta);
                         ed.finish()
@@ -466,7 +548,12 @@ impl Studio {
                     self.failed = Some(e)
                 }
             }
-            Tool::Move if down => ed.select(ndc, view),
+            Tool::Move if down => {
+                ed.select(ndc, view);
+                if let Some(i) = ed.selected {
+                    self.outline.scroll_to_item(i, ScrollStrategy::Center);
+                }
+            }
             Tool::Move => ed.translate(ed.camera.translate_on_plane(delta, view, ed.doc.extent)),
             _ => {
                 if let Some(point) = ed.cursor {
@@ -624,6 +711,7 @@ fn row() -> Div {
 fn tools(
     ed: &Editor,
     clock: &light_controls::Clock,
+    outline: &UniformListScrollHandle,
     l: Locale,
     cx: &Context<Studio>,
 ) -> Stateful<Div> {
@@ -749,54 +837,15 @@ fn tools(
                     })),
                 );
         }
-        Content::Scene { units, .. } => {
-            side = side
-                .child(caption(format!(
-                    "{} {}",
-                    units.len(),
-                    l.t("个场景标记", "scene markers")
-                )))
-                .child(b(Tool::Move, l.t("选择并移动", "Select and move")))
-                .child(
-                    row()
-                        .child(button(
-                            l.t("上一个", "Previous"),
-                            false,
-                            Action::CycleUnit(-1),
-                            cx,
-                        ))
-                        .child(button(
-                            l.t("下一个", "Next"),
-                            false,
-                            Action::CycleUnit(1),
-                            cx,
-                        )),
-                );
-            if let Some(i) = ed.selected {
-                let u = &units[i];
-                side = side
-                    .child(caption(format!("#{}   {}", u.index, u.family)))
-                    .child(caption(format!(
-                        "{:.2}  {:.2}  {:.2}",
-                        u.position.x, u.position.y, u.position.z
-                    )))
-                    .children([("X", Vec3::X), ("Y", Vec3::Y), ("Z", Vec3::Z)].map(
-                        |(label, axis)| {
-                            row()
-                                .child(button(
-                                    format!("{label} −"),
-                                    false,
-                                    Action::Nudge(axis * -0.5),
-                                    cx,
-                                ))
-                                .child(button(
-                                    format!("{label} +"),
-                                    false,
-                                    Action::Nudge(axis * 0.5),
-                                    cx,
-                                ))
-                        },
-                    ))
+        Content::Scene { building, .. } => {
+            side = side.child(scene_controls::controls(ed, outline, l, cx));
+            if ed.show_building
+                && !ed.white_model
+                && building
+                    .as_ref()
+                    .is_some_and(|v| v.parts.iter().any(|p| p.facade.is_some()))
+            {
+                side = side.child(light_controls::controls(ed, clock, l, cx))
             }
         }
         Content::Mesh(v) => {
@@ -1146,7 +1195,7 @@ impl Studio {
                         .overflow_y_scroll()
                         .h_full()
                         .flex_none()
-                        .child(tools(ed, &self.preview_clock, l, cx)),
+                        .child(tools(ed, &self.preview_clock, &self.outline, l, cx)),
                 );
         } else if self.busy {
             body = body.child(
@@ -1330,7 +1379,15 @@ impl Studio {
                     if let Some(ed) = s.editor.as_ref() {
                         let key = e.keystroke.key.as_str();
                         let command = match key {
-                            "w" if matches!(ed.doc.content, Content::Mesh(_)) => {
+                            "w" if matches!(
+                                ed.doc.content,
+                                Content::Mesh(_)
+                                    | Content::Scene {
+                                        building: Some(_),
+                                        ..
+                                    }
+                            ) =>
+                            {
                                 Action::Display(!ed.white_model)
                             }
                             "f" => Action::Fit,

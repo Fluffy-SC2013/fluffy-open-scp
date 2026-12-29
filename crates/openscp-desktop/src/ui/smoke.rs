@@ -52,7 +52,11 @@ impl Studio {
                         }
                         // The asynchronous request can finish in the same tick,
                         // before GPUI has painted the newly installed document.
-                        if matches!(step, 121 | 122 | 127 | 131 | 142 | 148 | 150) && s.failed.is_none() && s.viewport.is_none() {
+                        if matches!(step, 121 | 122 | 127 | 131 | 142 | 148 | 150 | 152 | 161) && s.failed.is_none() && s.viewport.is_none() {
+                            cx.notify();
+                            return false;
+                        }
+                        if matches!(step,135..=139) && s.failed.is_none() && !s.variant_mounted(){
                             cx.notify();
                             return false;
                         }
@@ -610,6 +614,47 @@ impl Studio {
                                     assert_eq!(s.editor.as_ref().unwrap().camera.pitch,0.78)
                                 }
                             }
+                            151=>s.open_project_view("asset.lot.json",w,cx),
+                            152=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                let Content::Scene{units,building,..}=&ed.doc.content else{unreachable!()};
+                                assert!(building.is_some());
+                                assert_eq!(units.len(),148);
+                                let i=units.iter().position(|u|u.family.starts_with("props:")).unwrap();
+                                s.action(Action::ChooseUnit(i),w,cx);
+                                s.action(Action::FocusUnit,w,cx)
+                            }
+                            153=>s.action(Action::Rotate(5.),w,cx),
+                            154=>s.action(Action::ScaleUnit(1.1),w,cx),
+                            155=>{
+                                s.action(Action::Undo,w,cx);
+                                s.action(Action::Undo,w,cx);
+                                assert!(!s.editor.as_ref().unwrap().changed());
+                                s.action(Action::ShowUnits(false),w,cx)
+                            }
+                            156=>s.action(Action::Display(true),w,cx),
+                            157=>{
+                                s.action(Action::Display(false),w,cx);
+                                s.action(Action::ShowBuilding(false),w,cx);
+                                s.action(Action::ShowUnits(true),w,cx)
+                            }
+                            158=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                let Content::Scene{units,..}=&ed.doc.content else{unreachable!()};
+                                let i=units.iter().position(|u|u.family=="paths").unwrap();
+                                s.action(Action::ChooseUnit(i),w,cx);
+                                s.action(Action::Nudge(Vec3::new(0.1,0.,0.)),w,cx)
+                            }
+                            159=>s.action(Action::Save(false),w,cx),
+                            160=>s.open_project_view("asset.lot.json",w,cx),
+                            161=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                let Content::Scene{json,building,..}=&ed.doc.content else{unreachable!()};
+                                assert!(building.is_some()&&!ed.changed());
+                                assert_eq!(json["editor"]["workbench"]["writes"],serde_json::json!(["paths"]));
+                                s.change_language(cx)
+                            }
+                            162=>s.change_language(cx),
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();
