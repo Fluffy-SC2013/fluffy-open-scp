@@ -253,6 +253,46 @@ static void sceneTrial(IDirect3DDevice9* dev){
     assert(dev->SetDepthStencilSurface(nullptr)==S_OK);
     city=false;
     assert(dev->BeginScene()==S_OK && dev->EndScene()==S_OK && !city_vk::active);
+#ifdef OPENSCP_SCENE77
+    // Exercise the actual two-plane large-map path. Move an isolated bright
+    // sample by one pixel and verify symmetric coverage with no history.
+    authored=city=true;
+    ++testRenderEpoch;
+    for(int i=0;i<2;++i)assert(dev->BeginScene()==S_OK && dev->EndScene()==S_OK);
+    auto large=city_vk::active;
+    assert(large && !large->sceneStorage);
+    waitWorker(*large);
+    DWORD priorPeak=0,priorSide=0;
+    for(int x:{96,97}){
+        assert(dev->BeginScene()==S_OK);
+        const auto index=large->index;
+        assert(dev->SetPixelShader(bloom.Get())==S_OK && frame.combine);
+        assert(dev->Clear(0,nullptr,D3DCLEAR_TARGET,0xff000000,1.f,0)==S_OK);
+        D3DRECT light={x,80,x+1,81};
+        assert(dev->Clear(1,&light,D3DCLEAR_TARGET,0xffffffff,1.f,0)==S_OK);
+        assert(dev->SetPixelShader(nullptr)==S_OK && frame.done);
+        assert(!frame.depth && large->frameMode==2 && large->index==index+1);
+        D3DRECT label={80,64,81,65};
+        assert(dev->Clear(1,&label,D3DCLEAR_TARGET,0xffffffff,1.f,0)==S_OK);
+        assert(dev->EndScene()==S_OK && large->index==index+1);
+        assert(dev->GetRenderTargetData(back.Get(),read.Get())==S_OK);
+        D3DLOCKED_RECT rect{};
+        assert(read->LockRect(&rect,nullptr,D3DLOCK_READONLY)==S_OK);
+        auto channel=[&](int col,int y){
+            return reinterpret_cast<DWORD*>(static_cast<BYTE*>(rect.pBits)+y*rect.Pitch)[col]&255;
+        };
+        const auto peak=channel(x,80),side=channel(x-1,80);
+        assert(peak>175 && peak<225 && side>0 && side<32);
+        assert(channel(x+1,80)==side && channel(x,79)==side && channel(x,81)==side);
+        assert(!channel(x-2,80) && channel(80,64)==255 && !channel(81,64));
+        if(priorPeak)assert(peak==priorPeak && side==priorSide);
+        priorPeak=peak;priorSide=side;
+        assert(read->UnlockRect()==S_OK);
+    }
+    printf("PASS two-plane authored pre-HUD light step 255 -> %lu, no history, exact HUD\n",priorPeak-priorSide);
+    city=authored=false;
+    assert(dev->BeginScene()==S_OK && dev->EndScene()==S_OK && !city_vk::active);
+#endif
     printf("PASS pre-UI one dispatch, exact HUD, no-depth %06lx coplanar %06lx separated %06lx, release\n",
         center[0],center[1],center[2]);
 }

@@ -139,7 +139,7 @@ static HRESULT WINAPI begin(Device* d){
     const bool inCity=hr==D3D_OK && sdkCityActive();
     showReference=inCity && cityChord(VK_F9);
 #ifdef OPENSCP_SCENE74
-    composite::begin(d,inCity && !recording && !disabled && sdkCityFrameReady() && !authoredMapActive(),
+    composite::begin(d,inCity && !recording && !disabled && sdkCityFrameReady(),
                      inCity && cityChord(VK_F7));
 #endif
 #ifdef OPENSCP_SCENE73
@@ -185,7 +185,7 @@ static HRESULT WINAPI end(Device* d){
     current=nullptr;
     invalidate();
     HRESULT hr=stop.get(d)(d);
-#ifdef OPENSCP_SKYLINE_MEMORY
+#if defined(OPENSCP_SKYLINE_MEMORY) && !defined(OPENSCP_SKYLINE_UNIFIED)
     // After cityGc::menu() releases city textures, flush managed GPU copies
     // on the next menu EndScene even when Vulkan was inactive or stock D3D9 ran.
     if(hr==D3D_OK && !recording && !sdkCityActive() && sdkConsumePendingEvict())

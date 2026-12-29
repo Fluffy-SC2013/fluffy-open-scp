@@ -16,6 +16,7 @@ struct Frame {
     Shader* combine=nullptr;
     UINT width=0,height=0;
     LONG epoch=0;
+    bool useDepth=false;
     bool mainDepth=false;
     bool simple=false;
     bool done=false;
@@ -38,7 +39,11 @@ static void begin(Device* d,bool ready,bool down){
     // Launch and retire workers only at the normal EndScene boundary.
     city_vk::Guard guard;
     auto r=city_vk::active;
-    if(!r || !r->sceneStorage || city_vk::admittedEpoch!=sdkCityRenderEpoch())return;
+    if(!r || city_vk::admittedEpoch!=sdkCityRenderEpoch())return;
+#ifndef OPENSCP_SCENE77
+    if(!r->sceneStorage || authoredMapActive())return;
+#endif
+    frame.useDepth=r->sceneStorage;
     if(FAILED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&frame.back)))return;
     frame.device=d;frame.width=r->width;frame.height=r->height;
     frame.epoch=city_vk::admittedEpoch;
@@ -50,7 +55,7 @@ static bool full(Device* d){
 }
 static bool usable(Device* d){
     return draw::scenePass(d) && draw::sdkCityFrameReady() && frame.epoch==sdkCityRenderEpoch() &&
-           sdkCityActive() && !authoredMapActive() && full(d);
+           sdkCityActive() && full(d);
 }
 // SCMain D828DE6D blits RT[9] via simpleQuad. In 40212005 the HUD
 // continues on BackBuffer, but in 40212015 layer 4B07FF08 renders it
@@ -81,7 +86,7 @@ static void rememberDepth(Device* d,bool allowReadOnlyZ=false){
     // Full resolution alone does not distinguish RT[12] from the default
     // depth, selectionDepth or dataVisDepth. Prefer the depth paired with
     // RT[8] HDRColor even when the transparent tail leaves writes disabled.
-    if(frame.mainDepth || !full(d))return;
+    if(!frame.useDepth || frame.mainDepth || !full(d))return;
     DWORD test=0,write=0;
     if(FAILED(d->GetRenderState(D3DRS_ZENABLE,&test)) || test==D3DZB_FALSE ||
        FAILED(d->GetRenderState(D3DRS_ZWRITEENABLE,&write)))return;
@@ -105,7 +110,7 @@ static void rememberDepth(Device* d,bool allowReadOnlyZ=false){
 }
 static void leavingDepth(Device* d,Surface* next){
     if(frame.device!=d || frame.done)return;
-    if(!frame.mainDepth){
+    if(frame.useDepth && !frame.mainDepth){
         ComPtr<Surface> cur;
         // SetRenderTarget followed by SetDepthStencilSurface briefly pairs
         // a new camera's color with the old camera's depth.
@@ -119,7 +124,7 @@ static void leavingTarget(Device* d,Surface* next){
     if(frame.device!=d || frame.done)return;
     if(frame.sceneColor){frame.sceneColor->Release();frame.sceneColor=nullptr;}
     const bool toBack=next && frame.back==next;
-    if(!frame.mainDepth){
+    if(frame.useDepth && !frame.mainDepth){
         ComPtr<Surface> cur;
         d->GetDepthStencilSurface(&cur);
         frame.inheritedZ=reinterpret_cast<uintptr_t>(cur.Get());

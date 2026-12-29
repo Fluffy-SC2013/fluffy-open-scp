@@ -367,10 +367,13 @@ impl Resolve {
                 .allocate_command_buffers(
                     &vk::CommandBufferAllocateInfo::default()
                         .command_pool(self.pool)
-                        .command_buffer_count(if matches!(output, Output::Scene) {
-                            8
-                        } else {
-                            2
+                        .command_buffer_count(match output {
+                            Output::Scene => 8,
+                            // The color-only pre-UI variants use the same two
+                            // planes as SDR. Never dispatch depth on this heap.
+                            Output::Sdr => 4,
+                            #[cfg(feature = "skyline-hdr10")]
+                            Output::Hdr10 { .. } => 2,
                         }),
                 )
                 .map_err(|_| 25)?;

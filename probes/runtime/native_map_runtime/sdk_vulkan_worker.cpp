@@ -38,7 +38,9 @@ static int serve(city_vk::Wire& request,HANDLE parent,HANDLE wake,HANDLE heap,HA
         if(InterlockedCompareExchange(&request.stop,0,0))break;
         const UINT64 wait=request.wait;
         const DWORD split=request.split;
-        if(split>(scene?7u:1u) || (hdr && split) || !sdk_vk_submit_scene(vk,wait,split)){
+        // Modes 2/3 need only the two color planes. Never accept a depth
+        // mode on an SDR allocation, or a comparison on an HDR surface.
+        if(split>(scene?7u:3u) || (hdr && split) || !sdk_vk_submit_scene(vk,wait,split)){
             result=7;
             break;
         }

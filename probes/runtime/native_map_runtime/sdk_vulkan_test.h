@@ -401,6 +401,23 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             assert(city_vk::active->index==1 && !city_vk::unsupported);
         }
         puts("PASS one device stock -> low-VA authored fallback -> stock -> authored Vulkan");
+        // Simulate a still-queued copy-back, without a missing worker output.
+        // A menu must never append a second signal to bypass the pending value.
+        {
+            auto pending=city_vk::active;
+            auto timeline=pending->sync;
+            assert(timeline->GetCompletedValue()==pending->sequence && !pending->late);
+            const auto target=++pending->sequence;
+            city=false;
+            frame();check(false,false);
+            assert(!city_vk::active && city_vk::retiring==pending && timeline->GetCompletedValue()==target-1);
+            assert(SUCCEEDED(timeline->Signal(target)));
+            frame();check(false,false);
+            assert(!city_vk::retiring && timeline->GetCompletedValue()==target);
+            city=true;
+            start();
+            puts("PASS nonblocking menu retirement, no synthetic copy completion");
+        }
 #endif
         // Real Vulkan submissions on the protected path, including slot reuse.
         for(unsigned i=0;i<8;++i){frame();check(true,false);}

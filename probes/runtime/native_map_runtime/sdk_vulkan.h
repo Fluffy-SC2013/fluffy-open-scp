@@ -17,6 +17,9 @@ extern "C" void sdkTrimLoadCaches();
 #error Unified cities require the bounded x64 worker without stock-only gating
 #endif
 extern "C" LONG sdkCityRenderEpoch();
+#ifdef OPENSCP_SKYLINE_MEMORY
+extern "C" bool sdkConsumePendingEvict();
+#endif
 #endif
 
 #if defined(OPENSCP_SKYLINE_FENCE) || defined(OPENSCP_SKYLINE_ISOLATE)
@@ -414,9 +417,9 @@ struct Resolve {
         ComPtr<ID3D12Resource> z;
         ID3D12Resource* sourceDepth=nullptr;
 #if defined(OPENSCP_SCENE74) && !defined(OPENSCP_SKYLINE_HDR10)
-        if(sceneStorage && preUI){
+        if(preUI){
             frameMode=2;
-            if(depth && depth!=surface &&
+            if(sceneStorage && depth && depth!=surface &&
                SUCCEEDED(provider->UnwrapUnderlyingResource(depth,queue.Get(),IID_PPV_ARGS(&z)))){
                 if(const auto mode=depthMode(z.Get())){
                     frameMode=mode;
@@ -576,11 +579,28 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
     if(city)hadCity=true;
 #endif
 #ifdef OPENSCP_SKYLINE_UNIFIED
-    if(!city)retry={};
+    if(!city){
+        retry={};
+        unsupported=false;
+#ifdef OPENSCP_SKYLINE_MEMORY
+        // Both triggers used to evict the entire managed pool on the same
+        // menu frame. Consume the notification even on the transition.
+        const bool evict=sdkConsumePendingEvict() || hadCity || active;
+        hadCity=false;
+#endif
+        // The final copy already has a completion value. Do not append a
+        // queue signal and block the first menu frame waiting for its GPU.
+        if(active){retiring=active;active=nullptr;}
+        if(retiring)retirePrevious(retiring);
+#ifdef OPENSCP_SKYLINE_MEMORY
+        if(evict)dev->EvictManagedResources();
+#endif
+        return false;
+    }
     // No loading frame is guaranteed after the last input retires. A
     // missing output must not block the epoch change behind busy().
     Resolve*& prior=retiring?retiring:active;
-    if(prior && prior->late && (retiring || (city && admittedEpoch!=sdkCityRenderEpoch())) &&
+    if(prior && (retiring || (prior->late && admittedEpoch!=sdkCityRenderEpoch())) &&
        !retirePrevious(prior))return false;
 #endif
 #ifdef OPENSCP_SKYLINE_FENCE
@@ -593,6 +613,7 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
         return false;
     }
 #endif
+#ifndef OPENSCP_SKYLINE_UNIFIED
     if(!city){
 #ifdef OPENSCP_SKYLINE_MEMORY
         const bool departing=hadCity || active!=nullptr;
@@ -608,6 +629,7 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
 #endif
         return false;
     }
+#endif
 #ifdef OPENSCP_SKYLINE_UNIFIED
     // Direct city changes need not pass through a menu frame. Recheck
     // admission after the new city UI is ready, even at identical extents.
@@ -691,7 +713,10 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
     auto* color=back.Get();
 #ifdef OPENSCP_SCENE74
     if(sceneColor){
-        if(!preUI || !active->sceneStorage)return false;
+        if(!preUI)return false;
+#ifndef OPENSCP_SCENE77
+        if(!active->sceneStorage)return false;
+#endif
         color=sceneColor;
     }
 #endif
