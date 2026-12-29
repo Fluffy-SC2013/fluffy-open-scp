@@ -1,7 +1,21 @@
 // Water pass 0xc1fc03f06bc14219. Screen normal s14, packed depth s15,
 // opaque HDR s12. No history, extra surfaces, or readback.
 use super::Patch;
+// Median band of the retail coast profile (4.42, 17.15, 29.22, 44.82,
+// 58.64 m). The shelf influence halves here, then keeps falling offshore.
+#[cfg(feature = "skyline-photo")]
+const SHELF: [f32; 4] = [0.88, 1.55, 1.30, -1.0 / 29.22];
+#[cfg(feature = "skyline-photo")]
+const BASIN: [f32; 4] = [0.30, 0.38, 0.73, 1.80];
+
 pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
+    // This exact 688-word body uses r0..7 and c0..31. Reserve r8.x
+    // across the native sky calculation and c216..217 for this pass only.
+    #[cfg(feature = "skyline-photo")]
+    {
+        p.def(216, BASIN)?;
+        p.def(217, SHELF)?;
+    }
     // c218: coarse SSR t0, geometric step ratio, shoreline ramp (1/1.8m), max reflection cap.
     // c219: Fresnel floor, Fresnel span (0.055..0.92), calm SSR normal XY scale, upward R.z floor.
     // c220: shore refraction min/span, Beer-Lambert mix weight, SSR Fresnel floor / highlight shoulder slope.
@@ -23,6 +37,15 @@ pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
     p.asm("mov r26.xy r0")?;
     p.at(214)?;
     p.asm("mul_sat r26.w r0.z c218.z")?;
+    // Before the native foam bias (-1 m), r0.z is water height minus
+    // the five-tap seabed height. Unlike the refracted view path r2.w,
+    // this depth stays with the coast when the camera or waves move.
+    #[cfg(feature = "skyline-photo")]
+    p.asm(
+        "max r8.x r0.z c5.w
+         mul r8.x r8.x c217.w
+         exp r8.x r8.x",
+    )?;
     // Save physical Schlick Fresnel from abs(N.V) into r27.w before the
     // legacy approximation overwrites r0.w.
     p.at(271)?;
@@ -111,6 +134,19 @@ pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
         mul_sat r0.z r0.z r28.x",
     )?;
     p.at(660)?;
+    // Grade the in-scattered basin light only. r5 is the native sky
+    // before squaring or adding sun glints. Fade with its HDR energy at
+    // dusk, retaining a night floor. r26.w protects the foam fringe.
+    #[cfg(feature = "skyline-photo")]
+    p.asm(
+        "mov r30.xyz c217
+         lrp r30.xyz r8.x r30 c216
+         dp3_sat r30.w r5 r5
+         mad_sat r30.w r30.w c216.w c216.y
+         mul r30.xyz r30 r30.w
+         lrp r30.xyz r26.w r30 c7.z
+         mul r30.xyz r30 -c31",
+    )?;
     // Physical coastal Beer-Lambert transmission through the positive water
     // column, followed by 14-step geometric coarse SSR + 4-step binary search
     // in dimensionless relative depth (immune to 1/z_water collapse).
@@ -119,9 +155,14 @@ pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
         mul r28.xyz r28.w c223
         exp r28.x r28.x
         exp r28.y r28.y
-        exp r28.z r28.z
-        lrp r29.xyz r28 r2 -c31
-        lrp r28.xyz c220.z r29 r3
+        exp r28.z r28.z",
+    )?;
+    #[cfg(feature = "skyline-photo")]
+    p.asm("lrp r29.xyz r28 r2 r30")?;
+    #[cfg(not(feature = "skyline-photo"))]
+    p.asm("lrp r29.xyz r28 r2 -c31")?;
+    p.asm(
+        "lrp r28.xyz c220.z r29 r3
         mov r3.xyz r28
         mov r31.xyz c5.w
         max r28.x r26.z c9.w
@@ -208,14 +249,31 @@ pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
         max r1.y r27.w r30.y
         min r1.y r1.y c218.w",
     )?;
-    // Grade only the transmitted basin term before the original Fresnel
-    // blend at word 660. Keep sky/SSR, emissive reflections and foam neutral.
-    #[cfg(feature = "skyline-photo")]
-    p.asm(
-        "mul r28.x r26.w c220.w
-         mad r3.x -r28.x r3.x r3.x
-         mul r28.x r26.w c219.z
-         mad r3.z r28.x r3.z r3.z",
-    )?;
     Some(())
+}
+
+#[cfg(all(test, feature = "skyline-photo"))]
+#[test]
+fn shelf_keeps_depth_bands_and_dusk_without_changing_shore() {
+    let gain = |depth: f32, sky_energy: f32| {
+        let shelf = (depth.max(0.) * SHELF[3]).exp2();
+        let light = (sky_energy * BASIN[3] + BASIN[1]).clamp(0., 1.);
+        let shore = (depth * 0.55).clamp(0., 1.);
+        [0, 1, 2].map(|i| {
+            let color = BASIN[i] + shelf * (SHELF[i] - BASIN[i]);
+            1. + shore * (light * color - 1.)
+        })
+    };
+    for energy in [0., 0.1, 1.] {
+        assert_eq!(gain(-1., energy), [1.; 3]);
+        assert_eq!(gain(0., energy), [1.; 3]);
+        let bands = [4.42, 17.15, 29.22, 44.82, 58.64, 110.].map(|d| gain(d, energy));
+        for pair in bands.windows(2) {
+            let [a, b] = pair else { unreachable!() };
+            assert!(a[1] > b[1] && b[1] > 0.);
+            assert!(a[2] / a[1] < b[2] / b[1]);
+        }
+    }
+    assert!(gain(29.22, 0.)[1] < gain(29.22, 0.1)[1]);
+    assert!(gain(29.22, 0.1)[1] < gain(29.22, 1.)[1]);
 }
