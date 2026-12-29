@@ -585,6 +585,9 @@ struct Resolve {
 #if defined(OPENSCP_SCENE74) && !defined(OPENSCP_SKYLINE_HDR10)
         if(z && FAILED(giveBack(depth)))status=-15;
 #endif
+#ifdef OPENSCP_ASYNC_RETURN
+        handoff.assist();
+#endif
         return FAILED(giveBack(surface))?-15:status;
     }
 };
@@ -593,6 +596,13 @@ struct Resolve {
 // run GPU teardown inside DllMain or a static destructor under loader lock.
 inline SRWLOCK lock=SRWLOCK_INIT;
 inline Resolve* active=nullptr;
+#ifdef OPENSCP_ASYNC_RETURN
+inline void releaseReadyCopy(){
+    if(!TryAcquireSRWLockExclusive(&lock))return;
+    if(active && !active->creating())active->handoff.assist();
+    ReleaseSRWLockExclusive(&lock);
+}
+#endif
 inline bool unsupported=false;
 #ifdef OPENSCP_SKYLINE_UNIFIED
 // Either city's upload peak can outlive the loading UI. Recheck only

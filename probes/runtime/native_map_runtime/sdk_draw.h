@@ -172,6 +172,9 @@ static HRESULT WINAPI begin(Device* d){
 static HRESULT WINAPI end(Device* d){
 #ifdef OPENSCP_SCENE74
     const bool resolved=composite::end(d);
+#ifdef OPENSCP_ASYNC_RETURN
+    if(resolved)city_vk::releaseReadyCopy();
+#endif
 #endif
 #ifdef OPENSCP_SCENE73
     if(ReadAcquire(&live73::enabled)){
@@ -192,6 +195,7 @@ static HRESULT WINAPI end(Device* d){
     invalidate();
     HRESULT hr=stop.get(d)(d);
 #if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
+    managed::expireRows(hr==D3DERR_DEVICELOST || !sdkCityActive());
     if(hr==D3DERR_DEVICELOST)managed::nextRaster.drop();
     else managed::nextRaster.expire();
 #endif

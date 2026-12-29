@@ -290,6 +290,82 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
     {
         const bool priorCity=city,priorReady=frameReady;
         const auto priorBudget=sdk_va::streaming;
+        const auto priorWrites=pages::rewrites;
+        city=frameReady=true;
+        auto idle=[](){
+            for(auto& slot:pages::atlasRows){
+                const auto until=GetTickCount64()+5000;
+                for(;;){
+                    {pages::Guard hold(slot.guard);if(!slot.busy)break;}
+                    assert(GetTickCount64()<until);
+                    Sleep(1);
+                }
+            }
+        };
+        pages::expireRows(true);
+        idle();
+        // Force the constrained branch even on an otherwise empty device.
+        sdk_va::streaming={true,UINT64_MAX};
+        D3DLOCKED_RECT r[12]{};
+        auto lockAll=[&](){
+            for(UINT m=0;m<12;++m)assert(tex->LockRect(m,&r[m],nullptr,0)==D3D_OK);
+        };
+        auto tail=[&](){
+            for(UINT m=2;m<12;++m)assert(tex->UnlockRect(m)==D3D_OK);
+            assert(!page->dirty && !page->grouped);
+            for(auto& level:page->levels)assert(!level.view);
+        };
+        lockAll();
+        assert(tex->UnlockRect(0)==D3D_OK && page->grouped);
+        assert(tex->UnlockRect(1)==D3D_OK);
+        tail();
+        for(auto& slot:pages::atlasRows)assert(!slot.image && !slot.busy);
+        puts("PASS 9On12 constrained atlas reuses locked views and releases every level");
+        sdk_va::streaming.limited=false;
+        if(pages::AtlasRows::room()){
+            lockAll();
+            assert(tex->UnlockRect(0)==D3D_OK && tex->UnlockRect(1)==D3D_OK);
+            tail();
+            idle();
+            lockAll();
+            assert(page->levels[0].watched && page->levels[1].watched);
+            auto row=[&](UINT m,UINT y){
+                return reinterpret_cast<DWORD*>(static_cast<BYTE*>(r[m].pBits)+y*r[m].Pitch);
+            };
+            assert(row(0,1536)[1536]==0x80402010u);
+            row(0,1536)[1536]=0x88553311u;
+            row(1,1023)[1023]=0x11223344u;
+            assert(tex->UnlockRect(0)==D3D_OK);
+            assert(page->levels[0].rows.first==1536 && page->levels[0].rows.end==1537);
+            assert(tex->UnlockRect(1)==D3D_OK);
+            assert(page->levels[1].rows.first==1023 && page->levels[1].rows.end==1024);
+            tail();
+            checkPagedPixels(dev,tex.Get(),0x80402010u,0,0x88553311u);
+            lockAll();
+            assert(row(1,1023)[1023]==0x11223344u);
+            row(0,0)[0]=0x80402010u;
+            row(0,1536)[1536]=0x80402010u;
+            row(1,1023)[1023]=0x80402011u;
+            pages::expireRows(true); // never free the pointers before unlock
+            assert(tex->UnlockRect(0)==D3D_OK && page->levels[0].rows.first==0);
+            assert(page->levels[0].rows.end==1537);
+            assert(tex->UnlockRect(1)==D3D_OK);
+            tail();
+            assert(!pages::atlasRows[0].image && !pages::atlasRows[1].image);
+            assert(tex->LockRect(1,&r[1],nullptr,D3DLOCK_READONLY)==D3D_OK);
+            assert(row(1,1023)[1023]==0x80402011u && tex->UnlockRect(1)==D3D_OK);
+            checkPagedPixels(dev,tex.Get());
+            puts("PASS atlas dirty rows, odd page, last texel, separated rows, CPU/GPU readback, active cancellation");
+        }
+        pages::expireRows(true);
+        city=priorCity;
+        frameReady=priorReady;
+        sdk_va::streaming=priorBudget;
+        pages::rewrites=priorWrites;
+    }
+    {
+        const bool priorCity=city,priorReady=frameReady;
+        const auto priorBudget=sdk_va::streaming;
         city=true;
         frameReady=true;
         sdk_va::streaming={false,UINT64_MAX};

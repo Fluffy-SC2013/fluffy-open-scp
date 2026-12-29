@@ -52,6 +52,7 @@ struct RewriteBudget {
 };
 static thread_local RewriteBudget rewrites;
 #include "sdk_raster_staging.h"
+#include "sdk_atlas_rows.h"
 
 // The top of a 2048-square raster can reuse a 2 MiB system surface
 // instead of committing 16 MiB for every fill.
@@ -71,6 +72,8 @@ struct Level {
     DWORD flags=0;
     RECT box{};
     bool synced=false;
+    bool watched=false;
+    ChangedRows rows{};
     UINT pitch()const{return 4*width;}
     UINT size()const{return pitch()*height;}
     BYTE* map(HANDLE file){
@@ -91,13 +94,13 @@ struct Level {
         BYTE* data=borrowed?static_cast<BYTE*>(view)+(offset&65535u):map(file);
         if(!data)return E_OUTOFMEMORY;
         const UINT bytes=part?4u*(part->right-part->left):pitch();
-        const UINT rows=part?UINT(part->bottom-part->top):height;
+        const UINT lines=part?UINT(part->bottom-part->top):height;
         if(part)data+=pitch()*part->top+4*part->left;
         D3DLOCKED_RECT lr{};
         HRESULT hr=target->LockRect(index,&lr,nullptr,0);
         if(SUCCEEDED(hr)){
-            if(bytes==pitch() && bytes==UINT(lr.Pitch))memcpy(lr.pBits,data,bytes*rows);
-            else for(UINT row=0;row<rows;++row)
+            if(bytes==pitch() && bytes==UINT(lr.Pitch))memcpy(lr.pBits,data,bytes*lines);
+            else for(UINT row=0;row<lines;++row)
                 memcpy(static_cast<BYTE*>(lr.pBits)+row*lr.Pitch,data+row*pitch(),bytes);
             hr=target->UnlockRect(index);
         }
@@ -111,14 +114,15 @@ struct Level {
         const bool borrowed=view!=nullptr;
         if(!borrowed && !map(file))return E_OUTOFMEMORY;
         HRESULT hr=D3D_OK;
-        for(UINT y=0;y<height;y+=stripRows){
-            const UINT n=(std::min)(stripRows,height-y);
+        const UINT end=(std::min)(height,rows.end);
+        for(UINT y=rows.first;y<end;y+=stripRows){
+            const UINT n=(std::min)(stripRows,end-y);
             const RECT region{0,LONG(y),LONG(width),LONG(y+n)};
             hr=copy(staging,0,file,&region);
             if(FAILED(hr))break;
-            const RECT rows{0,0,LONG(width),LONG(n)};
+            const RECT area{0,0,LONG(width),LONG(n)};
             const POINT at{0,LONG(y)};
-            hr=d->UpdateSurface(src,&rows,dst,&at);
+            hr=d->UpdateSurface(src,&area,dst,&at);
             if(FAILED(hr))break;
         }
         if(!borrowed)unmap();
@@ -151,6 +155,10 @@ struct Page final : Texture {
 
     Page(Device* d,Texture* gpu,D3DFORMAT fmt,UINT n):device(d),native(gpu),format(fmt),count(n){}
     ~Page(){
+        for(UINT i=0;i<2;++i){
+            if(levels[i].watched)atlasRows[i].finish(false);
+            else atlasRows[i].forget(&levels[i]);
+        }
         for(auto& level:levels)level.unmap();
         if(file)CloseHandle(file);
     }
@@ -210,7 +218,10 @@ struct Page final : Texture {
     bool locked()const{return locks!=0;}
     void releaseGroup(){
         if(!grouped)return;
-        for(UINT i=0;i<count;++i)if(!(locks&(1u<<i)))levels[i].unmap();
+        for(UINT i=0;i<count;++i){
+            levels[i].rows={};
+            if(!(locks&(1u<<i)))levels[i].unmap();
+        }
         grouped=false;
     }
     HRESULT replaceBindings(Texture* replacement){
@@ -324,6 +335,14 @@ struct Page final : Texture {
         return initialized && count==12 && levels[0].width==2048 && dirty==0xfffu &&
                sdkCityActive() && sdkCityFrameReady() && !sdk_va::streaming.tight();
     }
+    // A tight city used to drop all its views, fault them again and create
+    // a *larger* 16 MiB staging surface. A complete write batch already
+    // owns every source view. Reuse those views and only allocate 2 MiB.
+    // Explicit AddDirtyRect, partial locks and reset still use full replay.
+    bool batchStrips()const{
+        return grouped && initialized && count==12 && levels[0].width==2048 &&
+               dirty==0xfffu && sdkCityActive() && sdkCityFrameReady();
+    }
     HRESULT upload(UINT single,bool strips=false){
         ComPtr<Texture> staging;
         ComPtr<IDirect3DSurface9> src;
@@ -355,6 +374,7 @@ struct Page final : Texture {
             if(FAILED(hr))return hr;
             dirty&=~(1u<<i);
             mip.synced=true;
+            if(grouped && !locked())mip.unmap();
         }
         return D3D_OK;
     }
@@ -410,6 +430,17 @@ struct Page final : Texture {
         untouched=false;
         BYTE* data=mip.view?static_cast<BYTE*>(mip.view):mip.map(file);
         if(!data)return E_OUTOFMEMORY;
+        if(i<2 && !(flags&D3DLOCK_READONLY)){
+            if(!rect && !(flags&D3DLOCK_NO_DIRTY_UPDATE) && initialized && mip.synced &&
+               !dirty && count==12 && levels[0].width==2048 && native &&
+               sdkCityActive() && sdkCityFrameReady()){
+                if(auto cache=atlasRows[i].acquire(&mip,data,mip.size())){
+                    data=cache;
+                    mip.watched=true;
+                }
+            }
+            if(!mip.watched)atlasRows[i].forget(&mip);
+        }
         locks|=1u<<i;
         mip.flags=flags;
         mip.box=rect?*rect:RECT{};
@@ -427,10 +458,20 @@ struct Page final : Texture {
             if(managed)return native->UnlockRect(i);
             auto& mip=levels[i];
             if(!(locks&(1u<<i)))return D3DERR_INVALIDCALL;
-            if(count>1 && locks==(1u<<count)-1 && levels[0].width==2048 &&
-               native && !sdk_va::streaming.tight())grouped=true;
+            if(count>1 && locks==(1u<<count)-1 && levels[0].width==2048 && native &&
+               (!sdk_va::streaming.tight() ||
+                (initialized && count==12 && sdkCityActive() && sdkCityFrameReady())))grouped=true;
             locks&=~(1u<<i);
             const bool single=!dirty;
+            if(mip.watched){
+                const auto span=atlasRows[i].commit(static_cast<BYTE*>(mip.view),mip.size(),mip.pitch());
+                mip.watched=false;
+                if(grouped && mip.synced && !(dirty&(1u<<i)))mip.rows=span;
+            }else if(i<2 && grouped && count==12 && initialized && mip.synced &&
+                     !mip.box.right && !(mip.flags&(D3DLOCK_READONLY|D3DLOCK_NO_DIRTY_UPDATE)) &&
+                     sdkCityActive() && sdkCityFrameReady()){
+                atlasRows[i].prepare(mip.size());
+            }
             if(!(mip.flags&D3DLOCK_READONLY)){
                 if(mip.flags&D3DLOCK_NO_DIRTY_UPDATE)mip.synced=false;
                 else dirty|=1u<<i;
@@ -458,7 +499,7 @@ struct Page final : Texture {
             // A rectangular write needs its original coordinates and pitch.
             const bool sequential=single && !mip.box.right && levels[0].width==2048 &&
                                   mip.height>stripRows && !sdk_va::streaming.tight();
-            const HRESULT hr=submitAtlas(sequential || (!single && interactiveAtlas()),[&](bool strips){
+            const HRESULT hr=submitAtlas(sequential || (!single && (batchStrips() || interactiveAtlas())),[&](bool strips){
                 return upload(single?i:UINT_MAX,strips);
             });
             // Submit the top before retiring its CPU view. The EVENT stays
@@ -488,6 +529,7 @@ struct Page final : Texture {
         Guard guard(lock);
         if(managed)return native->AddDirtyRect(r);
         if(!levels[0].contains(r))return D3DERR_INVALIDCALL;
+        for(auto& mip:levels)mip.rows={};
         dirty=(1u<<count)-1;
         return D3D_OK;
     }
@@ -499,6 +541,7 @@ static Page* asPage(Base* value){
 }
 static void dropGpu(Device* d){
     nextRaster.drop();
+    expireRows(true);
     Guard guard(listLock);
     for(Page* p=head;p;p=p->next)if(p->device.Get()==d){
         Guard hold(p->lock);

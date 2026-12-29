@@ -22,6 +22,7 @@ struct Resolve {
     device: Option<ash::Device>,
     queue: vk::Queue,
     sync2: bool,
+    sync_ext: Option<khr::synchronization2::Device>,
     timeline: vk::Semaphore,
     buffer: vk::Buffer,
     memory: vk::DeviceMemory,
@@ -160,6 +161,20 @@ fn storage_barrier(
     }
 }
 
+fn compute_queues(families: &[vk::QueueFamilyProperties]) -> Result<(u32, u32)> {
+    let usable = |q: &vk::QueueFamilyProperties| {
+        q.queue_count != 0 && q.queue_flags.contains(vk::QueueFlags::COMPUTE)
+    };
+    let first = families.iter().position(usable).ok_or(5)? as u32;
+    // The shared heap is externally owned between dispatches. No graphics
+    // or presentation commands are recorded by the compute owner.
+    let compute = families
+        .iter()
+        .position(|q| usable(q) && !q.queue_flags.contains(vk::QueueFlags::GRAPHICS))
+        .map_or(first, |i| i as u32);
+    Ok((compute, first))
+}
+
 impl Resolve {
     unsafe fn init(
         &mut self,
@@ -216,11 +231,8 @@ impl Resolve {
                     .then_some((gpu, version))
                 })
                 .ok_or(4)?;
-            let family = inst
-                .get_physical_device_queue_family_properties(gpu)
-                .iter()
-                .position(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE))
-                .ok_or(5)? as u32;
+            let (preferred, fallback) =
+                compute_queues(&inst.get_physical_device_queue_family_properties(gpu))?;
             let mut ext = vk::ExternalBufferProperties::default();
             inst.get_physical_device_external_buffer_properties(
                 gpu,
@@ -255,34 +267,64 @@ impl Resolve {
                 khr::external_memory_win32::NAME.as_ptr(),
                 khr::external_semaphore_win32::NAME.as_ptr(),
             ];
-            let queues = [vk::DeviceQueueCreateInfo::default()
-                .queue_family_index(family)
-                .queue_priorities(&[1.0])];
-            let mut features =
-                vk::PhysicalDeviceTimelineSemaphoreFeatures::default().timeline_semaphore(true);
-            let create = vk::DeviceCreateInfo::default()
-                .queue_create_infos(&queues)
-                .enabled_extension_names(&extensions)
-                .push_next(&mut features);
-            // Keep 1.2 devices on the original timeline path, including
-            // laptops where only the loader or the other GPU supports 1.3.
+            let core = api.min(gpu_api) >= vk::API_VERSION_1_3;
+            let khr_sync = !core
+                && inst
+                    .enumerate_device_extension_properties(gpu)
+                    .is_ok_and(|list| {
+                        list.iter().any(|ext| {
+                            ext.extension_name_as_c_str() == Ok(khr::synchronization2::NAME)
+                        })
+                    });
             let mut sync = vk::PhysicalDeviceSynchronization2Features::default();
-            if api.min(gpu_api) >= vk::API_VERSION_1_3 {
+            if core || khr_sync {
                 inst.get_physical_device_features2(
                     gpu,
                     &mut vk::PhysicalDeviceFeatures2::default().push_next(&mut sync),
                 );
             }
+            let extended = [
+                extensions[0],
+                extensions[1],
+                khr::synchronization2::NAME.as_ptr(),
+            ];
+            let create = |family, modern| {
+                let queues = [vk::DeviceQueueCreateInfo::default()
+                    .queue_family_index(family)
+                    .queue_priorities(&[1.0])];
+                let mut timeline =
+                    vk::PhysicalDeviceTimelineSemaphoreFeatures::default().timeline_semaphore(true);
+                let mut feature =
+                    vk::PhysicalDeviceSynchronization2Features::default().synchronization2(true);
+                let mut info = vk::DeviceCreateInfo::default()
+                    .queue_create_infos(&queues)
+                    .enabled_extension_names(if modern && khr_sync {
+                        &extended
+                    } else {
+                        &extensions
+                    })
+                    .push_next(&mut timeline);
+                if modern {
+                    info = info.push_next(&mut feature);
+                }
+                inst.create_device(gpu, &info, None)
+            };
+            let mut family = preferred;
             if sync.synchronization2 != 0 {
-                match inst.create_device(gpu, &create.push_next(&mut sync), None) {
+                match create(family, true) {
                     Ok(device) => {
-                        self.sync2 =
+                        let names = if core {
                             [c"vkQueueSubmit2", c"vkCmdPipelineBarrier2"]
-                                .iter()
-                                .all(|name| {
-                                    inst.get_device_proc_addr(device.handle(), name.as_ptr())
-                                        .is_some()
-                                });
+                        } else {
+                            [c"vkQueueSubmit2KHR", c"vkCmdPipelineBarrier2KHR"]
+                        };
+                        self.sync2 = names.iter().all(|name| {
+                            inst.get_device_proc_addr(device.handle(), name.as_ptr())
+                                .is_some()
+                        });
+                        if self.sync2 && khr_sync {
+                            self.sync_ext = Some(khr::synchronization2::Device::new(inst, &device));
+                        }
                         self.device = Some(device);
                     }
                     Err(
@@ -294,7 +336,8 @@ impl Resolve {
                 }
             }
             if self.device.is_none() {
-                self.device = Some(inst.create_device(gpu, &create, None).map_err(|_| 8)?);
+                family = fallback;
+                self.device = Some(create(family, false).map_err(|_| 8)?);
             }
             let d = self.device.as_ref().unwrap();
             self.queue = d.get_device_queue(family, 0);
@@ -502,7 +545,11 @@ impl Resolve {
         if self.sync2 {
             let dependency =
                 vk::DependencyInfo::default().buffer_memory_barriers(slice::from_ref(&scope));
-            unsafe { d.cmd_pipeline_barrier2(cmd, &dependency) };
+            if let Some(ext) = &self.sync_ext {
+                unsafe { ext.cmd_pipeline_barrier2(cmd, &dependency) };
+            } else {
+                unsafe { d.cmd_pipeline_barrier2(cmd, &dependency) };
+            }
             return;
         }
         let compute = vk::PipelineStageFlags::COMPUTE_SHADER;
@@ -559,7 +606,11 @@ impl Resolve {
                 .wait_semaphore_infos(&input)
                 .signal_semaphore_infos(&output)
                 .command_buffer_infos(&commands);
-            unsafe { device.queue_submit2(self.queue, &[submit], vk::Fence::null()) }
+            if let Some(ext) = &self.sync_ext {
+                unsafe { ext.queue_submit2(self.queue, &[submit], vk::Fence::null()) }
+            } else {
+                unsafe { device.queue_submit2(self.queue, &[submit], vk::Fence::null()) }
+            }
         } else {
             let input = [wait];
             let output = [wait + 1];
@@ -739,6 +790,27 @@ unsafe extern "C" fn sdk_vk_close(context: *mut Resolve) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compute_owner_prefers_a_separate_family_and_keeps_the_original_fallback() {
+        let general = vk::QueueFamilyProperties {
+            queue_flags: vk::QueueFlags::COMPUTE | vk::QueueFlags::GRAPHICS,
+            queue_count: 1,
+            ..Default::default()
+        };
+        let dedicated = vk::QueueFamilyProperties {
+            queue_flags: vk::QueueFlags::COMPUTE,
+            ..general
+        };
+        let empty = vk::QueueFamilyProperties {
+            queue_count: 0,
+            ..dedicated
+        };
+        assert_eq!(compute_queues(&[general, empty, dedicated]), Ok((2, 0)));
+        assert_eq!(compute_queues(&[empty, general]), Ok((1, 1)));
+        assert_eq!(compute_queues(&[dedicated]), Ok((0, 0)));
+        assert_eq!(compute_queues(&[empty]), Err(5));
+    }
 
     #[test]
     fn keeps_timeline_minimum_and_caps_core_api() {
