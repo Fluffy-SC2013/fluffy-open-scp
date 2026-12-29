@@ -1,7 +1,8 @@
 #pragma once
 // Independent 9On12 device only. Pyramid colors differ at every level.
 // Render + read back to check native uploads separately from the CPU view.
-static void checkPagedPixels(IDirect3DDevice9* dev,IDirect3DTexture9* tex,DWORD color=0x80402010u){
+static void checkPagedPixels(IDirect3DDevice9* dev,IDirect3DTexture9* tex,DWORD color=0x80402010u,
+                             UINT changed=UINT_MAX,DWORD replacement=0){
     using Microsoft::WRL::ComPtr;
     ComPtr<IDirect3DStateBlock9> state;
     ComPtr<IDirect3DSurface9> original,rt,copy;
@@ -28,7 +29,7 @@ static void checkPagedPixels(IDirect3DDevice9* dev,IDirect3DTexture9* tex,DWORD 
         assert(dev->GetRenderTargetData(rt.Get(),copy.Get())==D3D_OK);
         D3DLOCKED_RECT r{};
         assert(copy->LockRect(&r,nullptr,D3DLOCK_READONLY)==D3D_OK);
-        assert(*static_cast<DWORD*>(r.pBits)==color+m);
+        assert(*static_cast<DWORD*>(r.pBits)==(m==changed?replacement:color+m));
         assert(copy->UnlockRect()==D3D_OK);
     }
     assert(dev->SetRenderTarget(0,original.Get())==D3D_OK);
@@ -180,6 +181,28 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         checkPagedPixels(dev,tex.Get());
         puts("PASS 9On12 atlas: lock-independent GetTexture, four live writes one drain, low VA/load/menu each drain");
     }
+    // A 3x4 lock must preserve its native pitch and land at the right
+    // destination position. Mip 6 starts inside a 64 KiB-aligned view.
+    for(UINT m:{0u,6u}){
+        const LONG p=1536>>m;
+        const RECT area{p-1,p-2,p+2,p+2};
+        const RECT other{1,2,2,3};
+        D3DLOCKED_RECT r{};
+        assert(tex->LockRect(m,&r,&area,0)==D3D_OK && r.Pitch==INT(8192u>>m));
+        auto pixel=[&](){return reinterpret_cast<DWORD*>(static_cast<BYTE*>(r.pBits)+2*r.Pitch)+1;};
+        *pixel()=0xadbccbdau;
+        assert(tex->UnlockRect(m)==D3D_OK && !page->dirty && !page->locked());
+        checkPagedPixels(dev,tex.Get(),0x80402010u,m,0xadbccbdau);
+        assert(tex->LockRect(m,&r,&area,D3DLOCK_NO_DIRTY_UPDATE)==D3D_OK);
+        *pixel()=0x80402010u+m;
+        assert(tex->UnlockRect(m)==D3D_OK && !page->dirty && !page->locked());
+        checkPagedPixels(dev,tex.Get(),0x80402010u,m,0xadbccbdau);
+        // Unpublished CPU bytes force a complete upload on the next write.
+        assert(tex->LockRect(m,&r,&other,0)==D3D_OK);
+        assert(tex->UnlockRect(m)==D3D_OK && !page->dirty && !page->locked());
+        checkPagedPixels(dev,tex.Get());
+    }
+    puts("PASS 9On12 partial upload: mip 0 and 6, offset, pitch, no-dirty then complete resync");
     RECT box={1,2,2,3};
     D3DLOCKED_RECT lr{};
     assert(tex->LockRect(11,&lr,&box,0)==D3DERR_INVALIDCALL);

@@ -54,6 +54,8 @@ struct Level {
     UINT width=0,height=0,offset=0;
     void* view=nullptr;
     DWORD flags=0;
+    RECT box{};
+    bool synced=false;
     UINT pitch()const{return 4*width;}
     UINT size()const{return pitch()*height;}
     BYTE* map(HANDLE file){
@@ -67,17 +69,24 @@ struct Level {
         return !r || (r->left>=0 && r->top>=0 && r->right>r->left && r->bottom>r->top &&
                       UINT(r->right)<=width && UINT(r->bottom)<=height);
     }
-    HRESULT copy(Texture* target,UINT index,HANDLE file){
-        BYTE* data=map(file);
+    HRESULT copy(Texture* target,UINT index,HANDLE file,const RECT* part=nullptr){
+        // The last writer still owns its view. Reusing it avoids mapping
+        // and faulting every source page a second time on a single unlock.
+        const bool borrowed=view!=nullptr;
+        BYTE* data=borrowed?static_cast<BYTE*>(view)+(offset&65535u):map(file);
         if(!data)return E_OUTOFMEMORY;
+        const UINT bytes=part?4u*(part->right-part->left):pitch();
+        const UINT rows=part?UINT(part->bottom-part->top):height;
+        if(part)data+=pitch()*part->top+4*part->left;
         D3DLOCKED_RECT lr{};
         HRESULT hr=target->LockRect(index,&lr,nullptr,0);
         if(SUCCEEDED(hr)){
-            for(UINT row=0;row<height;++row)
-                memcpy(static_cast<BYTE*>(lr.pBits)+row*lr.Pitch,data+row*pitch(),pitch());
+            if(bytes==pitch() && bytes==UINT(lr.Pitch))memcpy(lr.pBits,data,bytes*rows);
+            else for(UINT row=0;row<rows;++row)
+                memcpy(static_cast<BYTE*>(lr.pBits)+row*lr.Pitch,data+row*pitch(),bytes);
             hr=target->UnlockRect(index);
         }
-        unmap();
+        if(!borrowed)unmap();
         return hr;
     }
 };
@@ -160,8 +169,8 @@ struct Page final : Texture {
               levels[i].width,levels[i].height};
         return D3D_OK;
     }
-    bool locked()const{
-        for(UINT i=0;i<count;++i)if(levels[i].view)return true;
+    bool locked(UINT except=UINT_MAX)const{
+        for(UINT i=0;i<count;++i)if(i!=except && levels[i].view)return true;
         return false;
     }
     HRESULT replaceBindings(Texture* replacement){
@@ -268,24 +277,41 @@ struct Page final : Texture {
         if(managed)native->GenerateMipSubLevels();
     }
 
-    HRESULT upload(UINT i){
-        auto& mip=levels[i];
+    // Resolve in descending dimensions. UpdateSurface consumes the source
+    // synchronously, so its next smaller mip may reuse the same scratch
+    // allocation. No staging surface is retained across resolves or Reset.
+    HRESULT upload(UINT single){
         ComPtr<Texture> staging;
+        ComPtr<IDirect3DSurface9> src;
         Device* d=device.Get();
-        HRESULT hr=makeTexture.get(d)(d,mip.width,mip.height,1,0,format,
-                                      D3DPOOL_SYSTEMMEM,&staging,nullptr);
-        if(FAILED(hr))return hr;
-        hr=mip.copy(staging.Get(),0,file);
-        if(FAILED(hr))return hr;
-        ComPtr<IDirect3DSurface9> src,dst;
-        hr=staging->GetSurfaceLevel(0,&src);
-        if(SUCCEEDED(hr))hr=native->GetSurfaceLevel(i,&dst);
-        if(SUCCEEDED(hr))hr=d->UpdateSurface(src.Get(),nullptr,dst.Get(),nullptr);
-        return hr;
+        for(UINT i=0;i<count;++i)if(dirty&(1u<<i)){
+            auto& mip=levels[i];
+            const RECT* part=i==single && mip.synced && mip.box.right?&mip.box:nullptr;
+            const UINT w=part?UINT(part->right-part->left):mip.width;
+            const UINT h=part?UINT(part->bottom-part->top):mip.height;
+            if(!staging){
+                HRESULT hr=makeTexture.get(d)(d,w,h,1,0,format,D3DPOOL_SYSTEMMEM,&staging,nullptr);
+                if(FAILED(hr))return hr;
+                hr=staging->GetSurfaceLevel(0,&src);
+                if(FAILED(hr))return hr;
+            }
+            HRESULT hr=mip.copy(staging.Get(),0,file,part);
+            if(FAILED(hr))return hr;
+            ComPtr<IDirect3DSurface9> dst;
+            hr=native->GetSurfaceLevel(i,&dst);
+            if(FAILED(hr))return hr;
+            const RECT box{0,0,LONG(w),LONG(h)};
+            const POINT at{part?part->left:0,part?part->top:0};
+            hr=d->UpdateSurface(src.Get(),&box,dst.Get(),&at);
+            if(FAILED(hr))return hr;
+            dirty&=~(1u<<i);
+            mip.synced=true;
+        }
+        return D3D_OK;
     }
-    HRESULT resolve(){
+    HRESULT resolve(UINT single=UINT_MAX){
         if(managed || (native && !dirty))return D3D_OK;
-        if(locked())return D3DERR_INVALIDCALL;
+        if(locked(single))return D3DERR_INVALIDCALL;
         const bool restoring=!native;
         if(restoring){
             Device* d=device.Get();
@@ -295,11 +321,8 @@ struct Page final : Texture {
             native->SetPriority(priority);
             identity.store(native.Get(),std::memory_order_release);
         }
-        for(UINT i=0;i<count;++i)if(dirty&(1u<<i)){
-            const HRESULT hr=upload(i);
-            if(FAILED(hr))return hr;
-            dirty&=~(1u<<i);
-        }
+        const HRESULT hr=upload(single);
+        if(FAILED(hr))return hr;
         if(restoring)paceUpload(device.Get());
         return D3D_OK;
     }
@@ -330,6 +353,7 @@ struct Page final : Texture {
         BYTE* data=mip.map(file);
         if(!data)return E_OUTOFMEMORY;
         mip.flags=flags;
+        mip.box=rect?*rect:RECT{};
         out->Pitch=INT(mip.pitch());
         out->pBits=rect?data+mip.pitch()*rect->top+4*rect->left:data;
         return D3D_OK;
@@ -343,12 +367,18 @@ struct Page final : Texture {
             if(managed)return native->UnlockRect(i);
             auto& mip=levels[i];
             if(!mip.view)return D3DERR_INVALIDCALL;
-            mip.unmap();
-            if(!(mip.flags&(D3DLOCK_READONLY|D3DLOCK_NO_DIRTY_UPDATE)))dirty|=1u<<i;
+            const bool single=!dirty;
+            if(!(mip.flags&D3DLOCK_READONLY)){
+                if(mip.flags&D3DLOCK_NO_DIRTY_UPDATE)mip.synced=false;
+                else dirty|=1u<<i;
+            }
             // cAtlas::LockAddAllUnlock locks every mip, then releases
             // them in ascending order (1070873-1070920). The last unlock
             // can be a read lock, or a 1x1 mip, while level zero is dirty.
-            if(!dirty || !native || locked())return D3D_OK;
+            if(!dirty || !native || locked(i)){
+                mip.unmap();
+                return D3D_OK;
+            }
             if(dirty&1u){
                 rewrite=initialized;
                 // Charge the complete pyramid even on a single-level write.
@@ -356,7 +386,12 @@ struct Page final : Texture {
             }
             // CPU ownership succeeds even if the device is lost. Retain the
             // dirty bits and retry on the next PreLoad or SetTexture.
-            if(FAILED(resolve()))return D3D_OK;
+            // A pending write (including Reset or AddDirtyRect) requires
+            // the full level. Only an isolated write may use its lock box.
+            if(!single)mip.unmap();
+            const HRESULT hr=resolve(single?i:UINT_MAX);
+            if(single)mip.unmap();
+            if(FAILED(hr))return D3D_OK;
             if(uploaded)initialized=true;
         }
         // Pace the largest level itself, irrespective of mip write order.
