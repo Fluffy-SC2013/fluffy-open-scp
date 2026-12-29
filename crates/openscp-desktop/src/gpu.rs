@@ -86,8 +86,12 @@ fn texture(
         view_formats: &[],
     })
 }
+#[path = "lighting.rs"]
+mod lighting;
 #[path = "materials.rs"]
 mod materials;
+#[path = "mipmaps.rs"]
+mod mipmaps;
 // The surface format determines pipeline compatibility. Documents keep their
 // own mutable bindings, but can share immutable pipelines on the same device.
 struct Pipelines {
@@ -96,6 +100,7 @@ struct Pipelines {
     shader: w::ShaderModule,
     diffuse: OnceLock<materials::Pipeline>,
     facade: OnceLock<materials::Pipeline>,
+    mips: [OnceLock<mipmaps::Pipeline>; 2],
     grid: w::RenderPipeline,
     mesh: w::RenderPipeline,
 }
@@ -196,10 +201,11 @@ impl Pipelines {
             mesh,
             diffuse: OnceLock::new(),
             facade: OnceLock::new(),
+            mips: Default::default(),
         }
     }
 }
-const FLOATS: usize = 80;
+const FLOATS: usize = 100;
 pub struct Painter {
     pipelines: Arc<Pipelines>,
     materials: Option<w::RenderBundle>,
@@ -549,6 +555,10 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
         if let Some(lot) = &ed.doc.lot {
             crate::lot_preview::material_params(&lot.meta, ed.doc.size, &mut params[44..80]);
         }
+    }
+    if !ed.white_model && matches!(ed.doc.content, Content::Mesh(_)) {
+        let sky = lighting::uniform(ed.time_of_day, ed.powered, ed.relief);
+        params[80..].copy_from_slice(sky.as_flattened());
     }
     params
 }

@@ -9,6 +9,11 @@ struct Camera {
     period: vec4f,
     borders: array<vec4f, 4>,
     style: array<vec4f, 4>,
+    sun: vec4f,
+    sunlight: vec4f,
+    zenith: vec4f,
+    horizon: vec4f,
+    ground: vec4f,
 };
 @group(0) @binding(0) var<uniform> c: Camera;
 @group(0) @binding(1) var data: texture_2d<u32>;
@@ -40,7 +45,8 @@ fn altitude(p:vec2<i32>)->f32{
 @vertex fn mesh(@location(0) pos:vec3f,@location(1) normal:vec3f,@location(2) color:vec3f)->Vary{
     let light=0.36+0.64*max(0.,dot(normalize(normal),normalize(vec3f(-0.48,0.32,0.82))));
     let albedo=select(color, vec3f(0.76,0.78,0.8), c.settings.x==4.);
-    return Vary(c.vp*vec4f(pos,1.),vec2f(-1.),albedo*light);
+    let intensity=select(1.,mix(0.22,1.,c.sun.w),c.zenith.w>0.);
+    return Vary(c.vp*vec4f(pos,1.),vec2f(-1.),albedo*light*intensity);
 }
 // Reproduce edgeMask and lotRegion on the visible pixels. Restrict the
 // shoulder to the original mask and preserve single-pixel stripes.
@@ -165,7 +171,7 @@ fn lot_color(p:vec2i)->vec3f{
     let n=normalize(v.color+1e-7*eye);
     let key=max(0.,dot(n,normalize(vec3f(-0.48,0.32,0.82)+eye)));
     let rim=pow(1.-min(1.,abs(dot(n,eye))),3.);
-    let linear=albedo.rgb*(1.6+2.2*key+rim+0.3*n.z);
+    let linear=albedo.rgb*(1.6+2.2*key+rim+0.3*n.z)*mix(0.22,1.,c.sun.w);
     // Hejl filmic curve gives headroom for the key and lifts dark props.
     // The curve returns a display value, so undo its built-in gamma here.
     let x=max(linear-0.004,vec3f(0.));

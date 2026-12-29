@@ -50,6 +50,8 @@ impl Pipeline {
             address_mode_v: w::AddressMode::Repeat,
             mag_filter: w::FilterMode::Linear,
             min_filter: w::FilterMode::Linear,
+            mipmap_filter: w::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
             ..Default::default()
         });
         let pipeline_layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
@@ -113,13 +115,12 @@ impl Pipeline {
             sampler,
         }
     }
-    fn upload(&self, gpu: &Gpu, diffuse: &Diffuse) -> w::BindGroup {
+    fn upload(&self, gpu: &Gpu, diffuse: &Diffuse, mips: &mut mipmaps::Batch<'_>) -> w::BindGroup {
         let device = &gpu.device;
         let layout = &self.layout;
         let sampler = &self.sampler;
         let image = &diffuse.image;
-        let texture = map_view(
-            gpu,
+        let texture = mips.upload(
             image.dimensions(),
             w::TextureFormat::Rgba8UnormSrgb,
             image.as_raw(),
@@ -144,6 +145,7 @@ impl Pipeline {
         gpu: &Gpu,
         maps: &Maps,
         cache: &mut ViewCache,
+        mips: &mut mipmaps::Batch<'_>,
         uploaded: &mut u64,
     ) -> w::BindGroup {
         let bytes = bytemuck::cast_slice(&maps.params);
@@ -151,29 +153,34 @@ impl Pipeline {
         let params = map_view(gpu, (maps.columns, 4), w::TextureFormat::Rgba32Float, bytes);
         // Separate sRGB colors from linear control maps. Palette alpha and
         // interior alpha are numeric data even when the RGB channels are sRGB.
-        let mut view = |image: Option<&Arc<image::RgbaImage>>, srgb: bool, fallback: [u8; 4]| {
-            let key = (image.map(Arc::as_ptr), srgb, fallback);
-            cache
-                .entry(key)
-                .or_insert_with(|| {
-                    let (dims, data) = image
-                        .map(|i| (i.dimensions(), i.as_raw().as_slice()))
-                        .unwrap_or(((1, 1), &fallback));
-                    *uploaded += data.len() as u64;
-                    let format = if srgb {
-                        w::TextureFormat::Rgba8UnormSrgb
-                    } else {
-                        w::TextureFormat::Rgba8Unorm
-                    };
-                    map_view(gpu, dims, format, data)
-                })
-                .clone()
-        };
-        let tint = view(Some(&maps.tint), false, [0; 4]);
-        let normal = view(maps.normal.as_ref(), false, [128, 128, 255, 255]);
-        let shader = view(maps.shader.as_ref(), false, [0, 0, 0, 255]);
-        let palette = view(Some(&maps.palette), true, [0; 4]);
-        let interior = view(maps.interior.as_ref(), true, [0; 4]);
+        let mut view =
+            |image: Option<&Arc<image::RgbaImage>>, srgb: bool, filter: bool, fallback: [u8; 4]| {
+                let key = (image.map(Arc::as_ptr), srgb, filter, fallback);
+                cache
+                    .entry(key)
+                    .or_insert_with(|| {
+                        let (dims, data) = image
+                            .map(|i| (i.dimensions(), i.as_raw().as_slice()))
+                            .unwrap_or(((1, 1), &fallback));
+                        *uploaded += data.len() as u64;
+                        let format = if srgb {
+                            w::TextureFormat::Rgba8UnormSrgb
+                        } else {
+                            w::TextureFormat::Rgba8Unorm
+                        };
+                        if filter {
+                            mips.upload(dims, format, data)
+                        } else {
+                            map_view(gpu, dims, format, data)
+                        }
+                    })
+                    .clone()
+            };
+        let tint = view(Some(&maps.tint), false, true, [0; 4]);
+        let normal = view(maps.normal.as_ref(), false, true, [128, 128, 255, 255]);
+        let shader = view(maps.shader.as_ref(), false, true, [0, 0, 0, 255]);
+        let palette = view(Some(&maps.palette), true, false, [0; 4]);
+        let interior = view(maps.interior.as_ref(), true, true, [0; 4]);
         let entries = [&tint, &params, &normal, &shader, &palette, &interior]
             .into_iter()
             .zip([0, 2, 3, 4, 5, 6])
@@ -194,7 +201,7 @@ impl Pipeline {
     }
 }
 
-type ViewCache = HashMap<(Option<*const image::RgbaImage>, bool, [u8; 4]), w::TextureView>;
+type ViewCache = HashMap<(Option<*const image::RgbaImage>, bool, bool, [u8; 4]), w::TextureView>;
 
 fn map_view(gpu: &Gpu, size: (u32, u32), format: w::TextureFormat, data: &[u8]) -> w::TextureView {
     gpu.device
@@ -292,6 +299,7 @@ pub(super) fn record(
     let mut images: HashMap<(u32, u32), Vec<(&[u8], w::BindGroup)>> = HashMap::new();
     let mut facades = HashMap::new();
     let mut maps = ViewCache::new();
+    let mut mips = mipmaps::Batch::new(gpu, pipelines);
     encoder.set_bind_group(0, bindings, &[]);
     for part in &model.parts {
         let range = part.range.clone();
@@ -301,9 +309,9 @@ pub(super) fn record(
             let material = pipelines
                 .facade
                 .get_or_init(|| Pipeline::new(&gpu.device, pipelines, true));
-            let binding = facades
-                .entry(Arc::as_ptr(&layer.maps))
-                .or_insert_with(|| material.bind_facade(gpu, &layer.maps, &mut maps, uploaded));
+            let binding = facades.entry(Arc::as_ptr(&layer.maps)).or_insert_with(|| {
+                material.bind_facade(gpu, &layer.maps, &mut maps, &mut mips, uploaded)
+            });
             encoder.set_pipeline(&material.pipeline);
             encoder.set_bind_group(1, &*binding, &[]);
             encoder.set_vertex_buffer(1, uv.slice(offset..));
@@ -321,7 +329,7 @@ pub(super) fn record(
             {
                 binding.clone()
             } else {
-                let binding = material.upload(gpu, layer);
+                let binding = material.upload(gpu, layer, &mut mips);
                 if same_size.len() == 8 {
                     same_size.remove(0);
                 }
@@ -338,6 +346,7 @@ pub(super) fn record(
         }
         encoder.draw(0..range.end - range.start, 0..1);
     }
+    mips.finish();
     Some(encoder.finish(&w::RenderBundleDescriptor {
         label: Some("RW4 model"),
     }))

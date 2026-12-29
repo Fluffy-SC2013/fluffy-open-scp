@@ -607,6 +607,48 @@ fn real_rw4_detailed_models() {
             assert!(visible.len() > 10000 && avg > 50.0);
             continue;
         }
+        // Use the same painter for time, lighting, relief and white mode.
+        let mut frame = |ed: &mut Editor| {
+            assert!(painter.changed(ed, dims));
+            painter.draw(&gpu, ed, dims, &target).unwrap();
+            assert_eq!(painter.uploaded, uploaded);
+            assert!(!painter.changed(ed, dims));
+            read_frame(&gpu, &texture, size)
+        };
+        ed.time_of_day = 0.;
+        let night = frame(&mut ed);
+        ed.powered = false;
+        let outage = frame(&mut ed);
+        let changed_pixels = |a: &[u8], b: &[u8]| {
+            a.chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .filter(|(p, q)| p != q)
+                .count()
+        };
+        let day_delta = changed_pixels(&before, &night);
+        let power_delta = changed_pixels(&night, &outage);
+        assert!(day_delta > 80_000);
+        assert!(power_delta > 32 && power_delta < day_delta);
+        assert!(night.iter().zip(&outage).all(|(n, o)| n >= o));
+        assert!(
+            night.iter().map(|v| u64::from(*v)).sum::<u64>()
+                < before.iter().map(|v| u64::from(*v)).sum::<u64>()
+        );
+        ed.white_model = true;
+        assert!(frame(&mut ed) == white);
+        ed.white_model = false;
+        ed.powered = true;
+        assert!(frame(&mut ed) == night);
+        ed.time_of_day = 12.;
+        ed.relief = true;
+        let relief = frame(&mut ed);
+        let relief_delta = changed_pixels(&before, &relief);
+        eprintln!(
+            "day/night {day_delta}, night/outage {power_delta}, relief {relief_delta} pixels changed, 0 additional mesh/texture bytes"
+        );
+        assert!(relief_delta > 32);
+        ed.relief = false;
+        assert!(frame(&mut ed) == before);
         let yaw = ed.camera.yaw;
         let mut times = vec![];
         for frame in 0..60 {

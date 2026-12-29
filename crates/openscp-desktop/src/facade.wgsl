@@ -4,6 +4,13 @@
 struct Camera {
     vp: mat4x4f,
     dims: vec4f,
+    // view.wgsl settings, brush, Lot and atlas controls occupy 15 vectors.
+    reserved: array<vec4f,15>,
+    sun: vec4f,      // direction + day factor
+    sunlight: vec4f, // color + power
+    zenith: vec4f,   // color + spherical average luminance
+    horizon: vec4f,  // color + relief
+    ground: vec4f,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var tint_map: texture_2d<f32>;
@@ -28,11 +35,11 @@ struct Surface {
 }
 
 // Guard against adjacent atlas tiles, including negative-scale mirrored windows.
-fn atlas(tex:texture_2d<f32>, uv:vec2f, region:vec4f) -> vec4f {
+fn atlas(tex:texture_2d<f32>, uv:vec2f, region:vec4f, gradient:mat2x2f) -> vec4f {
     let inset=min(0.5/vec2f(textureDimensions(tex)),abs(region.xy)*0.5);
     let lo=min(region.zw,region.zw+region.xy)+inset;
     let hi=max(region.zw,region.zw+region.xy)-inset;
-    return textureSampleLevel(tex,linear,clamp(uv,lo,hi),0.);
+    return textureSampleGrad(tex,linear,clamp(uv,lo,hi),gradient[0],gradient[1]);
 }
 
 fn cubic(t:f32) -> vec4f {
@@ -47,7 +54,7 @@ fn cubic(t:f32) -> vec4f {
 fn base_tint(uv:vec2f, region:vec4f, dx:vec2f, dy:vec2f) -> vec4f {
     let size=vec2f(textureDimensions(tint_map));
     let footprint=max(length(dx*size),length(dy*size));
-    let bilinear=atlas(tint_map,uv,region);
+    let bilinear=atlas(tint_map,uv,region,mat2x2f(dx,dy));
     if footprint>=1. {return bilinear;}
     let p=uv*size-0.5;
     let xw=cubic(fract(p.x));
@@ -59,7 +66,7 @@ fn base_tint(uv:vec2f, region:vec4f, dx:vec2f, dy:vec2f) -> vec4f {
     var sum=vec4f(0.);
     for(var y=0;y<3;y++){
         for(var x=0;x<3;x++){
-            sum+=atlas(tint_map,vec2f(u[x],v[y])/size,region)*wx[x]*wy[y];
+            sum+=atlas(tint_map,vec2f(u[x],v[y])/size,region,mat2x2f())*wx[x]*wy[y];
         }
     }
     var low=vec4f(1.);
@@ -67,7 +74,7 @@ fn base_tint(uv:vec2f, region:vec4f, dx:vec2f, dy:vec2f) -> vec4f {
     for(var y=0;y<2;y++){
         for(var x=0;x<2;x++){
             let tap=(floor(p)+vec2f(f32(x),f32(y))+0.5)/size;
-            let data=atlas(tint_map,tap,region);
+            let data=atlas(tint_map,tap,region,mat2x2f());
             low=min(low,data);
             high=max(high,data);
         }
@@ -94,7 +101,7 @@ fn tangent_frame(n:vec3f, px:vec3f, py:vec3f, ux:vec2f, uy:vec2f)->mat3x3f {
     return mat3x3f(normalize(t),normalize(b),n);
 }
 
-fn relief(source:vec2f, eye:vec3f, region:vec4f) -> vec2f {
+fn relief(source:vec2f, eye:vec3f, region:vec4f, gradient:mat2x2f) -> vec2f {
     let ray=-eye.xy*0.16/(max(abs(region.xy),vec2f(1e-4))*max(eye.z,1e-4));
     let ds=vec3f(ray,1.);
     let ratio=length(ray*region.xy);
@@ -102,7 +109,7 @@ fn relief(source:vec2f, eye:vec3f, region:vec4f) -> vec2f {
     var last=0.;
     for(var i=0;i<8;i++){
         let uv=saturate(p.xy)*region.xy+region.zw;
-        let value=atlas(control,uv,region);
+        let value=atlas(control,uv,region,gradient);
         let cone=value.g*0.5;
         let height=saturate(value.r-p.z);
         let step=cone*height/max(ratio+cone,1e-5);
@@ -114,7 +121,7 @@ fn relief(source:vec2f, eye:vec3f, region:vec4f) -> vec2f {
     for(var j=0;j<2;j++){
         delta*=0.5;
         let uv=saturate(p.xy)*region.xy+region.zw;
-        p+=select(-delta,delta,atlas(control,uv,region).r>=p.z);
+        p+=select(-delta,delta,atlas(control,uv,region,gradient).r>=p.z);
     }
     return p.xy;
 }
@@ -124,7 +131,7 @@ fn noise(seed:vec3f)->f32 {
     return fract(v.z*fract(v.x*fract(v.y)));
 }
 
-fn interior(eye:vec3f,uv:vec2f,position:vec3f,seed:f32,selection:vec2f)->vec4f {
+fn interior(eye:vec3f,uv:vec2f,position:vec3f,seed:f32,selection:vec2f,gradient:mat2x2f)->vec4f {
     // Clip a view ray against the interior box. Parallel axes do not
     // constrain the intersection (notably on front-facing camera angles).
     let dir=eye*vec3f(1.,1.,0.5);
@@ -136,7 +143,15 @@ fn interior(eye:vec3f,uv:vec2f,position:vec3f,seed:f32,selection:vec2f)->vec4f {
     let key=select(seed,noise(vec3f(q,seed)),seed<0.5);
     let room=noise(vec3f(floor(uv),key))*4.;
     let variant=floor(room)*4.+floor(fract(room)*4.);
-    return textureSampleLevel(rooms,linear,projected*selection.x+vec2f(variant*selection.x,selection.y),0.);
+    let coord=projected*selection.x+vec2f(variant*selection.x,selection.y);
+    return textureSampleGrad(rooms,linear,coord,gradient[0],gradient[1]);
+}
+
+fn sky_radiance(dir:vec3f)->vec3f {
+    let up=clamp(dir.z,-1.,1.);
+    let glow=pow(saturate(dot(dir,camera.sun.xyz)),8.)*0.30;
+    let sky=mix(camera.horizon.rgb,camera.zenith.rgb,pow(saturate(up),0.45));
+    return mix(camera.ground.rgb,sky+camera.sunlight.rgb*glow,smoothstep(-0.15,0.05,up));
 }
 
 @fragment fn facade_pixel(v:Surface)->@location(0) vec4f {
@@ -156,50 +171,75 @@ fn interior(eye:vec3f,uv:vec2f,position:vec3f,seed:f32,selection:vec2f)->vec4f {
     let uy=dpdy(v.uv);
     let frame=tangent_frame(forward,px,py,ux.xy,uy.xy);
     let base_uv=fract(v.uv.xy)*base.xy+base.zw;
-    let tint=base_tint(base_uv,base,ux.xy*base.xy,uy.xy*base.xy);
+    // Differentiate the unwrapped coordinates. Tile boundaries and large
+    // padding must not trigger coarse atlas levels or blur the window motif.
+    let base_grad=mat2x2f(ux.xy*base.xy,uy.xy*base.xy);
+    let top_grad=mat2x2f(ux.zw*top.xy,uy.zw*top.xy);
+    let tint=base_tint(base_uv,base,base_grad[0],base_grad[1]);
     if tint.a<0.5 {discard;}
-    var normal=atlas(normals,base_uv,base);
-    var shader=atlas(control,base_uv,base);
+    var normal=atlas(normals,base_uv,base,base_grad);
+    var shader=atlas(control,base_uv,base,base_grad);
     var color=pal(tint,vec2f(origin.x,0.));
     var surface=pal(tint,vec2f(origin.x,0.875));
     var brightness=tint.b;
     if all(abs(top.xy)>vec2f(1e-6)) {
         var tile=fract(v.uv.zw)*(1.+padding.xy)-padding.xy*0.5;
-        if textureDimensions(control).x>1u {
+        if camera.horizon.w>0. && textureDimensions(control).x>1u {
             let layer=tangent_frame(forward,px,py,ux.zw,uy.zw);
-            tile=relief(tile,eye*layer,top);
+            tile=relief(tile,eye*layer,top,base_grad);
         }
         if all(tile>=vec2f(0.)) && all(tile<=vec2f(1.)) {
             let uv=tile*top.xy+top.zw;
-            let overlay=atlas(tint_map,uv,top);
+            let overlay=atlas(tint_map,uv,top,top_grad);
             let a=overlay.a;
             color=mix(color,pal(overlay,vec2f(origin.y,0.)),a);
             surface=mix(surface,pal(overlay,vec2f(origin.y,0.875)),a);
             brightness=mix(brightness,overlay.b,a);
             if a>0.001 {
-                normal=mix(normal,atlas(normals,uv,top),a);
-                shader=mix(shader,atlas(control,uv,top),a);
+                normal=mix(normal,atlas(normals,uv,top,top_grad),a);
+                shader=mix(shader,atlas(control,uv,top,top_grad),a);
             }
         }
     }
     brightness*=2.;
     let direction=frame*(normal.rgb*2.-0.9985);
     let mapped=select(forward,normalize(direction),dot(direction,direction)>1e-10);
-    let sun=normalize(vec3f(-0.48,0.32,0.82));
-    let sky=mix(vec3f(0.14,0.12,0.1),vec3f(0.57,0.74,0.94),saturate(mapped.z+0.5));
-    let light=0.25+sky*0.58+max(0.,dot(mapped,sun))*0.9;
+    let sun=camera.sun.xyz;
+    let sky_lum=dot(sky_radiance(mapped),vec3f(0.2126,0.7152,0.0722));
+    let factor=mix(1.,clamp(sky_lum/camera.zenith.w,0.25,2.5),0.6);
+    let daylight=mix(0.22,1.,camera.sun.w);
+    let sun_mod=saturate(dot(sun,mapped));
+    let light=daylight*(0.50*factor+sun_mod*camera.sunlight.rgb);
     let exterior=color.rgb*brightness*normal.a;
-    let spec=select(shader.b,shader.g,shader.a>=0.5)*2.;
-    let gloss=color.a*brightness;
-    let shine=pow(saturate(dot(mapped,normalize(eye+sun))),gloss*gloss*gloss*2048.+1.);
-    let specular=spec*brightness*(surface.a*shine+surface.g*sky*0.3);
+    // effectiveSpecMode() selects B. Sun follows building4DeferredPS:
+    // normalized Blinn-Phong with Schlick, plus independent glass reflection.
+    let spec=shader.b*2.;
+    let alpha=color.a*brightness;
+    let exponent=alpha*alpha*alpha*2048.+1.;
+    let half_dir=normalize(sun-eye+mapped*1e-7);
+    let shine=pow(saturate(dot(mapped,half_dir)),exponent)*((exponent+2.)/8.);
+    let reflectance=surface.a*brightness;
+    let schlick=mix(reflectance,1.,exp2(-8.656170*saturate(dot(sun,half_dir))));
+    let direct=shine*schlick*sun_mod*camera.sunlight.rgb;
+    var bent=eye;
+    bent.z+=2.*saturate(-bent.z)*(1.-saturate(mapped.z));
+    let gloss=saturate(alpha*spec);
+    let reflected=normalize(mix(mapped,reflect(normalize(bent),mapped),gloss*0.75));
+    let specular=spec*(direct+sky_radiance(reflected)*(surface.g*brightness*0.3));
     var diffuse=exterior;
-    var emission=exterior*surface.r*brightness;
+    let power=camera.sunlight.w;
+    var emission=exterior*surface.r*brightness*power;
     if textureDimensions(rooms).x>1u && shader.a<0.999 && origin.z>0. {
         let uv=v.uv.xy*base.xy*padding.zw;
-        let room=interior((eye*frame)*padding.zwz,uv,v.model,v.material.y,origin.zw);
+        let scale=padding.zw*origin.z;
+        let room_grad=mat2x2f(base_grad[0]*scale,base_grad[1]*scale);
+        let room=interior((eye*frame)*padding.zwz,uv,v.model,v.material.y,origin.zw,room_grad);
         diffuse=mix(room.rgb,exterior,shader.a);
-        emission=mix(room.rgb*(room.a*16.),emission,shader.a);
+        // Interior light is additive after ambient dimming. A blackout keeps
+        // room geometry and glass intact and removes only powered emission.
+        let glow=room.rgb*(room.a*16.*power*(1.-shader.a));
+        let shoulder=select(glow,2.-1./max(glow,vec3f(1.)),glow>vec3f(1.));
+        emission=shoulder+emission*shader.a;
     }
     return vec4f(light*diffuse+emission+specular,1.);
 }

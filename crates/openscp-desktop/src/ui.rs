@@ -1,3 +1,5 @@
+#[path = "ui/light_controls.rs"]
+mod light_controls;
 #[path = "ui/lot_controls.rs"]
 mod lot_controls;
 #[path = "ui/route_controls.rs"]
@@ -26,6 +28,9 @@ enum Action {
     Save(bool),
     Fit,
     Display(bool),
+    Time(f32),
+    Power(bool),
+    Relief(bool),
     Lot(crate::edit::LotAction),
     Select(Tool),
     Radius(i32),
@@ -50,6 +55,9 @@ pub struct Studio {
     focus: FocusHandle,
     gpu: Option<Gpu>,
     prepared: Option<crate::gpu::Painter>,
+    preview_clock: light_controls::Clock,
+    #[cfg(debug_assertions)]
+    loading_since: Option<std::time::Instant>,
     lot_sheets: crate::lot_preview::SheetCache,
     viewport: Option<Viewport>,
     editor: Option<Editor>,
@@ -78,6 +86,9 @@ impl Studio {
             focus,
             gpu: None,
             prepared: None,
+            preview_clock: light_controls::clock(cx),
+            #[cfg(debug_assertions)]
+            loading_since: None,
             lot_sheets: Default::default(),
             viewport: None,
             editor: None,
@@ -143,6 +154,8 @@ impl Studio {
         self.failed = None;
         self.saved = false;
         cx.notify();
+        #[cfg(debug_assertions)]
+        let started = std::time::Instant::now();
         let mut gpu = self.gpu.clone();
         let task = cx.background_executor().spawn(async move {
             let result = op()?;
@@ -177,6 +190,16 @@ impl Studio {
                         match loaded {
                             Loaded::Doc(doc) => {
                                 let mut ed = Editor::new(doc);
+                                ed.time_of_day = s.preview_clock.read(cx).value().start();
+                                #[cfg(debug_assertions)]
+                                if s.smoke {
+                                    s.loading_since = Some(started);
+                                    eprintln!(
+                                        "OpenSCP document prepared {:?} {}",
+                                        started.elapsed(),
+                                        ed.doc.name
+                                    );
+                                }
                                 if s.prepared.is_some() {
                                     ed.dirty = None;
                                     ed.geometry_dirty = false
@@ -315,6 +338,13 @@ impl Studio {
                 ed.finish();
                 match a {
                     Action::Display(white) => ed.white_model = white,
+                    Action::Time(hour) => {
+                        ed.time_of_day = hour;
+                        self.preview_clock
+                            .update(cx, |v, cx| v.set_value(hour, window, cx));
+                    }
+                    Action::Power(on) => ed.powered = on,
+                    Action::Relief(on) => ed.relief = on,
                     Action::Lot(cmd) => ed.lot_action(cmd),
                     Action::Undo => ed.history(false),
                     Action::Redo => ed.history(true),
@@ -507,7 +537,18 @@ impl Studio {
                 self.prepared.take(),
             )?)
         }
-        self.viewport.as_mut().unwrap().draw(bounds, window, ed)?;
+        let viewport = self.viewport.as_mut().unwrap();
+        viewport.draw(bounds, window, ed)?;
+        #[cfg(debug_assertions)]
+        if viewport.presented
+            && let Some(start) = self.loading_since.take()
+        {
+            eprintln!(
+                "OpenSCP request through first present {:?} {}",
+                start.elapsed(),
+                ed.doc.name
+            );
+        }
         Ok(())
     }
 }
@@ -563,7 +604,12 @@ fn caption(text: impl Into<SharedString>) -> Div {
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
-fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Stateful<Div> {
+fn tools(
+    ed: &Editor,
+    clock: &light_controls::Clock,
+    l: Locale,
+    cx: &Context<Studio>,
+) -> Stateful<Div> {
     let p = *cx.global::<Palette>();
     let mut side = div()
         .flex()
@@ -769,6 +815,10 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Stateful<Div> {
                     v.colored,
                     l.t("调色网格", "tinted meshes")
                 )))
+                .when(
+                    !ed.white_model && v.parts.iter().any(|p| p.facade.is_some()),
+                    |d| d.child(light_controls::controls(ed, clock, l, cx)),
+                )
         }
     }
     if matches!(ed.doc.content, Content::Texture(_) | Content::Height { .. }) {
@@ -1079,7 +1129,7 @@ impl Studio {
                         .overflow_y_scroll()
                         .h_full()
                         .flex_none()
-                        .child(tools(ed, l, cx)),
+                        .child(tools(ed, &self.preview_clock, l, cx)),
                 );
         } else if self.busy {
             body = body.child(

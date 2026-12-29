@@ -99,6 +99,8 @@ mod platform {
     }
 }
 pub struct Viewport {
+    #[cfg(debug_assertions)]
+    pub presented: bool,
     surface: w::Surface<'static>,
     child: platform::Child,
     config: w::SurfaceConfiguration,
@@ -138,6 +140,8 @@ impl Viewport {
             surface,
             child,
             config,
+            #[cfg(debug_assertions)]
+            presented: false,
             rect: [0; 4],
             painter,
             gpu,
@@ -206,6 +210,10 @@ impl Viewport {
             &frame.texture.create_view(&Default::default()),
         )?;
         frame.present();
+        #[cfg(debug_assertions)]
+        {
+            self.presented = true;
+        }
         Ok(())
     }
 }

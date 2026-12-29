@@ -52,7 +52,7 @@ impl Studio {
                         }
                         // The asynchronous request can finish in the same tick,
                         // before GPUI has painted the newly installed document.
-                        if matches!(step, 122 | 127 | 131) && s.failed.is_none() && s.viewport.is_none() {
+                        if matches!(step, 121 | 122 | 127 | 131 | 142 | 148 | 150) && s.failed.is_none() && s.viewport.is_none() {
                             cx.notify();
                             return false;
                         }
@@ -574,6 +574,42 @@ impl Studio {
                                 s.change_language(cx)
                             }
                             140=>s.change_language(cx),
+                            141=>s.request(false,move||{
+                                let path=PathBuf::from(std::env::var("OPENSCP_DESKTOP_GRAPHICS")?).with_file_name("SimCity_Game.package");
+                                let file=dbpf::Package::open(path)?;
+                                let index=file.entries().iter().position(|v|v.id.type_id==0x2f4e681b&&v.id.instance==0x4de9912b).unwrap();
+                                Ok(Loaded::Doc(document::entry(&file,index)?))
+                            },cx),
+                            142=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                let Content::Mesh(mesh)=&ed.doc.content else{unreachable!()};
+                                assert!(mesh.parts.iter().any(|p| p.facade.is_some()));
+                                assert!(ed.powered&&!ed.relief);
+                                s.action(Action::Time(22.),w,cx)
+                            }
+                            143=>s.action(Action::Power(false),w,cx),
+                            144=>s.action(Action::Relief(true),w,cx),
+                            145=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                assert!(ed.time_of_day==22.&&!ed.powered&&ed.relief&&!ed.changed());
+                                s.change_language(cx)
+                            }
+                            146=>s.change_language(cx),
+                            147|149=>{
+                                if let Some(path)=std::env::var_os("OPENSCP_NATIVE_PROJECT"){
+                                    s.load(path.into(),Open::Auto,cx)
+                                }
+                            }
+                            148|150=>{
+                                if std::env::var_os("OPENSCP_NATIVE_PROJECT").is_some(){
+                                    let ed=s.editor.as_mut().unwrap();
+                                    assert!(matches!(ed.doc.content,Content::Height{..})&&ed.doc.project()&&!ed.changed());
+                                    ed.camera.pitch=0.78;
+                                    ed.camera.yaw=0.32;
+                                    s.action(Action::Select(Tool::Raise),w,cx);
+                                    assert_eq!(s.editor.as_ref().unwrap().camera.pitch,0.78)
+                                }
+                            }
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();
