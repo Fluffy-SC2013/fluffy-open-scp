@@ -40,13 +40,19 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
     namespace draw=contour::draw;
     namespace pages=draw::managed;
     using T=IDirect3DTexture9;
+    const bool pressure=sdk_va::envFlag("OPENSCP_TEST_PAGES_LIMITED");
     auto create=[&](UINT edge,bool paged){
         ComPtr<T> t;
         if(paged){
             assert(dev->CreateTexture(edge,edge,0,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&t,nullptr)==D3D_OK);
         }else{
-            assert(draw::makeTexture.get(dev)(dev,edge,edge,0,0,D3DFMT_A8R8G8B8,
-                                               D3DPOOL_MANAGED,&t,nullptr)==D3D_OK);
+            const HRESULT hr=draw::makeTexture.get(dev)(dev,edge,edge,0,0,D3DFMT_A8R8G8B8,
+                                                        D3DPOOL_MANAGED,&t,nullptr);
+            if(pressure && (hr==E_OUTOFMEMORY || hr==D3DERR_OUTOFVIDEOMEMORY)){
+                printf("9On12 native managed CreateTexture exhausted memory hr=0x%08lx\n",hr);
+                return t;
+            }
+            assert(hr==D3D_OK);
         }
         assert(bool(pages::asPage(t.Get()))==(paged && edge>=2048));
         for(UINT m=0;m<t->GetLevelCount();++m){
@@ -137,26 +143,44 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
     assert(!pages::head);
     puts("PASS 9On12 managed 2048 RGBA: 12 GPU + CPU mips, partial lock, surface, state block and Reset");
     puts("PASS 9On12 XRGB 1/12 levels, reversed writes, menu eviction, DXT/RT/small bypass, bound promotion");
-    if(!sdk_va::envFlag("OPENSCP_TEST_PAGES_STRESS"))return;
-    for(bool paged:{false,true,true}){
+    if(!pressure && !sdk_va::envFlag("OPENSCP_TEST_PAGES_STRESS"))return;
+    // Reserve VA without charging system commit. Keep the same fragmented
+    // layout for two city cycles and the native managed control. The exact
+    // point at which that control runs out of VA is driver-dependent.
+    std::vector<void*> held;
+    if(pressure){
+        for(unsigned unit:{64u,16u,4u,1u})for(;;){
+            sdk_va::Headroom h{};
+            assert(sdk_va::queryHeadroom(&h));
+            if(h.availVirtualMiB<520+unit)break;
+            auto p=VirtualAlloc(nullptr,unit<<20,MEM_RESERVE,PAGE_NOACCESS);
+            if(!p)break;
+            held.push_back(p);
+        }
+    }
+    for(bool paged:{true,true,false}){
         sdk_va::Headroom before{},peak{},after{};
         assert(sdk_va::queryHeadroom(&before));
         std::vector<ComPtr<T>> retained;
         for(int n=0;n<22;++n){
             auto t=create(2048,paged);
+            if(!t){assert(pressure && !paged);break;}
             if(!paged){t->PreLoad();draw::paceUpload(dev);}
             assert(dev->SetTexture(0,t.Get())==D3D_OK);
             retained.push_back(t);
         }
         assert(dev->SetTexture(0,nullptr)==D3D_OK);
         assert(sdk_va::queryHeadroom(&peak));
+        const auto completed=retained.size();
+        if(paged)assert(completed==22);
         retained.clear();
         assert(!pages::head);
         dev->EvictManagedResources();
         assert(sdk_va::queryHeadroom(&after));
-        printf("PASS 22 x 2048 RGBA mode=%s free MiB=%u -> %u -> %u largest=%u -> %u -> %u\n",
-               paged?"paged":"managed",before.availVirtualMiB,peak.availVirtualMiB,after.availVirtualMiB,
+        printf("9On12 %zu/22 x 2048 RGBA mode=%s free MiB=%u -> %u -> %u largest=%u -> %u -> %u\n",
+               completed,paged?"paged":"managed",before.availVirtualMiB,peak.availVirtualMiB,after.availVirtualMiB,
                before.largestFree>>20,peak.largestFree>>20,after.largestFree>>20);
         if(paged)assert(before.availVirtualMiB<peak.availVirtualMiB+128u);
     }
+    for(auto p:held)assert(VirtualFree(p,0,MEM_RELEASE));
 }
