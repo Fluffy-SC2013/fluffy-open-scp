@@ -144,6 +144,13 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
             assert(!sdk_va::admitVulkanResolve(healthy,8192,8192,8192ull*8192*8,false));
             assert(!sdk_va::admitVulkanResolve(lowVa,1920,1080,1920ull*1080*8,false));
             assert(!sdk_va::admitVulkanResolve(frag,1920,1080,1920ull*1080*8,false));
+            unsigned scans=0;
+            auto interval=[&](SIZE_T min){++scans;assert(min==128u<<20);return SIZE_T(128u<<20);};
+            assert(!sdk_va::checkResolve(0,1920,1080,1920ull*1080*8,false,interval) && !scans);
+            assert(sdk_va::checkResolve(4095,1920,1080,1920ull*1080*8,false,interval) && scans==1);
+            assert(!sdk_va::checkResolve(4095,4096,4096,4096ull*4096*8,false,[](SIZE_T min){
+                assert(min==192u<<20);return min-1;
+            }));
         }
         assert(!sdk_va::admitVulkanResolve(healthy,1920,1080,1920ull*1080*8,true));
         puts("PASS x86 VA admission guards for 9On12 and Vulkan resolve");

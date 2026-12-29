@@ -59,7 +59,7 @@ inline unsigned envRange(const char* name, unsigned fallback, unsigned lo, unsig
                                (std::max)(static_cast<unsigned long>(lo), v)));
 }
 
-inline bool queryHeadroom(Headroom* out) noexcept {
+inline bool queryTotals(Headroom* out) noexcept {
     if (!out) return false;
     *out = {};
     MEMORYSTATUSEX st = {};
@@ -69,6 +69,12 @@ inline bool queryHeadroom(Headroom* out) noexcept {
     out->availPhysMiB = unsigned(st.ullAvailPhys >> 20);
     out->totalFree = static_cast<SIZE_T>(
         (std::min)(st.ullAvailVirtual, static_cast<DWORDLONG>(SIZE_MAX)));
+    return true;
+}
+
+// Admission only needs one sufficiently large free interval. Keep the full
+// maximum for the save decoder and callers reporting exact headroom.
+inline SIZE_T findFreeInterval(SIZE_T sufficient) noexcept {
     SYSTEM_INFO si = {};
     GetSystemInfo(&si);
     const uintptr_t limit = reinterpret_cast<uintptr_t>(si.lpMaximumApplicationAddress);
@@ -77,11 +83,19 @@ inline bool queryHeadroom(Headroom* out) noexcept {
     MEMORY_BASIC_INFORMATION mbi = {};
     while (addr < limit &&
            VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == sizeof(mbi)) {
-        if (mbi.State == MEM_FREE && mbi.RegionSize > best) best = mbi.RegionSize;
+        if (mbi.State == MEM_FREE && mbi.RegionSize > best) {
+            best = mbi.RegionSize;
+            if (best >= sufficient) break;
+        }
         if (!mbi.RegionSize || mbi.RegionSize > limit - addr) break;
         addr += mbi.RegionSize;
     }
-    out->largestFree = best;
+    return best;
+}
+
+inline bool queryHeadroom(Headroom* out) noexcept {
+    if (!queryTotals(out)) return false;
+    out->largestFree = findFreeInterval(SIZE_MAX);
     return true;
 }
 
@@ -103,22 +117,29 @@ inline bool canUse9On12() noexcept {
     return admit9On12(h, false);
 }
 
-inline bool admitVulkanResolve(const Headroom& h, UINT width, UINT height,
-                               UINT64 sharedBytes, bool disabled) noexcept {
+template<class Largest>
+inline bool checkResolve(unsigned availableMiB, UINT width, UINT height,
+                         UINT64 sharedBytes, bool disabled, Largest largest) noexcept {
     if (disabled || !width || !height || width > 8192u || height > 8192u || !sharedBytes)
         return false;
     if constexpr (sizeof(void*) == 4) {
         if ((width > 4096u || height > 4096u) && !envFlag("OPENSCP_VK_ALLOW_8K_BACKBUFFER"))
             return false;
         const unsigned minVa = envRange("OPENSCP_VK_MIN_VA_MB", 512u, 128u, 3072u);
-        if (h.availVirtualMiB < minVa) return false;
+        if (availableMiB < minVa) return false;
         const UINT64 needed = sharedBytes + (64ull << 20);
         const SIZE_T minContig = needed > (128ull << 20)
             ? static_cast<SIZE_T>((std::min)(needed, static_cast<UINT64>(SIZE_MAX)))
             : SIZE_T(128u << 20);
-        if (h.largestFree < minContig) return false;
+        if (largest(minContig) < minContig) return false;
     }
     return true;
+}
+
+inline bool admitVulkanResolve(const Headroom& h, UINT width, UINT height,
+                               UINT64 sharedBytes, bool disabled) noexcept {
+    return checkResolve(h.availVirtualMiB,width,height,sharedBytes,disabled,
+                        [&](SIZE_T){return h.largestFree;});
 }
 
 #ifdef OPENSCP_SKYLINE_MEMORY

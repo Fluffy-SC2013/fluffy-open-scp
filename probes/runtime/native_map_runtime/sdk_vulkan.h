@@ -254,8 +254,8 @@ struct Resolve {
         if(vaHeadroomOverride==0)return lowAddressSpace;
         if(vaHeadroomOverride<0){
             sdk_va::Headroom headroom{};
-            if(!sdk_va::queryHeadroom(&headroom))return -17;
-            if(!sdk_va::admitVulkanResolve(headroom,w,h,sharedBytes,false))
+            if(!sdk_va::queryTotals(&headroom))return -17;
+            if(!sdk_va::checkResolve(headroom.availVirtualMiB,w,h,sharedBytes,false,sdk_va::findFreeInterval))
                 return w<=4096 && h<=4096?lowAddressSpace:-17;
         }
         adapter=device->GetAdapterLuid();
