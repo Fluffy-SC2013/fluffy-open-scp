@@ -5,6 +5,9 @@ mod documents;
 mod markdown;
 #[path = "notes.rs"]
 mod notes;
+#[path = "preview.rs"]
+mod preview;
+pub(super) use preview::syntax_theme;
 #[path = "settings_page.rs"]
 mod settings_page;
 #[cfg(all(feature = "shell-smoke", debug_assertions))]
@@ -17,6 +20,8 @@ pub(super) struct Desk {
     tabs: documents::Documents,
     annotations: notes::Notes,
     legacy: Option<LegacySyncStatus>,
+    documents_syncing: bool,
+    synced_documents: Option<u64>,
     pub projects: Vec<ModProjectView>,
     pub groups: Vec<service::ModProjectGroup>,
     docs: Vec<WorkspaceEntry>,
@@ -413,7 +418,9 @@ impl Studio {
         self.read_desk(cx)
     }
     pub(super) fn create_entry(&mut self, folder: bool, cx: &mut Context<Self>) {
-        let mut relative_path = val(&self.shell.name, cx);
+        self.create_entry_at(folder, val(&self.shell.name, cx), cx)
+    }
+    fn create_entry_at(&mut self, folder: bool, mut relative_path: String, cx: &mut Context<Self>) {
         let project = self
             .shell
             .project
@@ -458,6 +465,9 @@ impl Studio {
                 })
             },
             |s, d, cx| {
+                if s.shell.page == Page::Docs {
+                    s.shell.desk.tabs.finish_action()
+                }
                 s.shell.desk.pending = d;
                 s.refresh(cx)
             },
@@ -471,6 +481,10 @@ impl Studio {
         };
         let Some(b) = source else { return };
         let file = b.original.file.clone();
+        if matches!(file, File::Markdown) && b.original.revision.is_empty() {
+            return;
+        }
+        let markdown_path = matches!(file, File::Markdown).then(|| b.original.path.clone());
         let relative_path = b.original.path.clone();
         let content = val(&b.input, cx);
         let expected_revision = Some(b.original.revision.clone());
@@ -479,7 +493,7 @@ impl Studio {
         self.service(
             cx,
             move |a| {
-                a.block_on(async {
+                Ok(a.block_on(async {
                     let s = &a.state;
                     match file {
                         File::Code(project) => code_write_text(
@@ -534,9 +548,20 @@ impl Studio {
                             }
                         }
                     }
-                })
+                }))
             },
-            |s, d, cx| {
+            move |s, result, cx| {
+                let d = match result {
+                    Ok(d) => d,
+                    Err(e) => {
+                        if let Some(path) = markdown_path {
+                            s.shell.desk.tabs.failed(&path, error_text(e));
+                        } else {
+                            s.failed = Some(error_text(e))
+                        }
+                        return;
+                    }
+                };
                 if matches!(d.file, File::Markdown) {
                     s.shell.desk.tabs.saved(d.clone());
                     if let Some(b) = &mut s.shell.buffer

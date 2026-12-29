@@ -9,7 +9,7 @@ pub(super) struct Documents {
     tabs: Vec<Tab>,
     selected: String,
     active: String,
-    collapsed: HashSet<String>,
+    targets_open: bool,
     session: Option<(PathBuf, String)>,
     pub(super) loaded: bool,
     pub(super) restore: Vec<Draft>,
@@ -17,6 +17,8 @@ pub(super) struct Documents {
 }
 struct Tab {
     buffer: Buffer,
+    loading: bool,
+    error: Option<String>,
     preview: bool,
 }
 impl Tab {
@@ -24,7 +26,7 @@ impl Tab {
         &self.buffer.original.path
     }
 }
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Operation {
     File,
     Folder,
@@ -34,10 +36,10 @@ enum Operation {
 impl Operation {
     fn title(self, l: Locale) -> &'static str {
         match self {
-            Self::File => l.t("新建文档", "New document"),
-            Self::Folder => l.t("新建目录", "New folder"),
+            Self::File => l.t("新建 Markdown 文件", "New Markdown file"),
+            Self::Folder => l.t("新建文件夹", "New folder"),
             Self::Rename => l.t("重命名", "Rename"),
-            Self::Move => l.t("移动到", "Move to"),
+            Self::Move => l.t("移动到目标文件夹", "Move to target folder"),
         }
     }
 }
@@ -118,6 +120,9 @@ impl Documents {
         }
         self.selected = data["activePath"].as_str().unwrap_or_default().into();
     }
+    pub(super) fn finish_action(&mut self) {
+        self.action = None;
+    }
     pub(super) fn persist(&self) {
         let Some((file, root)) = &self.session else {
             return;
@@ -141,10 +146,18 @@ impl Documents {
     }
     pub(super) fn install(&mut self, buffer: Buffer) {
         self.active = buffer.original.path.clone();
-        if !self.tabs.iter().any(|t| t.path() == self.active) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.path() == self.active) {
+            if tab.loading {
+                tab.buffer = buffer;
+                tab.loading = false;
+                tab.error = None;
+            }
+        } else {
             self.tabs.push(Tab {
                 buffer,
                 preview: false,
+                loading: false,
+                error: None,
             })
         }
         self.action = None;
@@ -161,8 +174,15 @@ impl Documents {
             .find(|t| t.path() == self.active)
             .map(|t| &t.buffer)
     }
+    pub(super) fn failed(&mut self, path: &str, message: String) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.path() == path) {
+            tab.loading = false;
+            tab.error = Some(message);
+        }
+    }
     pub(super) fn saved(&mut self, d: Draft) {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.path() == d.path) {
+            tab.error = None;
             tab.buffer.original = d
         }
     }
@@ -172,14 +192,6 @@ impl Documents {
         for t in &mut self.tabs {
             rebase(&mut t.buffer.original.path, from, to)
         }
-        self.collapsed = self
-            .collapsed
-            .drain()
-            .map(|mut p| {
-                rebase(&mut p, from, to);
-                p
-            })
-            .collect();
         self.action = None;
         self.persist()
     }
@@ -238,6 +250,11 @@ impl Studio {
         tabs.action = None;
         if let Some(tab) = tabs.tabs.iter().find(|t| t.path() == path) {
             tabs.active = path;
+            if !tab.preview {
+                tab.buffer.input.update(cx, |v, cx| v.focus(w, cx));
+            } else {
+                self.focus.focus(w);
+            }
             tabs.reveal(&self.shell.document_strip);
             if self
                 .shell
@@ -250,7 +267,34 @@ impl Studio {
             tabs.persist();
             cx.notify()
         } else {
-            self.guard(w, cx, move |s, _, cx| s.open_text(path, None, cx))
+            self.guard(w, cx, move |s, w, cx| {
+                // Open a tab immediately, including when a stale index points
+                // at a missing file. Never expose its empty buffer for writing.
+                s.shell.desk.pending = Some(Draft {
+                    file: File::Markdown,
+                    path: path.clone(),
+                    text: String::new(),
+                    revision: String::new(),
+                });
+                s.mount_buffer(w, cx);
+                if let Some(tab) = s.shell.desk.tabs.tabs.iter_mut().find(|t| t.path() == path) {
+                    tab.loading = true;
+                }
+                let relative_path = path.clone();
+                s.service(
+                    cx,
+                    move |a| {
+                        Ok(a.block_on(workspace_read_markdown(
+                            &a.state,
+                            RelativePathRequest { relative_path },
+                        )))
+                    },
+                    move |s, result, _| match result {
+                        Ok(doc) => s.shell.desk.pending = Some(Draft::doc(doc)),
+                        Err(e) => s.shell.desk.tabs.failed(&path, error_text(e)),
+                    },
+                );
+            })
         }
     }
     fn drop_document(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -300,10 +344,14 @@ impl Studio {
         let l = self.language;
         let answer = w.prompt(
             PromptLevel::Warning,
-            l.t(
-                "关闭并放弃文档修改？",
-                "Close and discard document changes?",
-            ),
+            &if l.0 {
+                format!(
+                    "\"{}\" has unsaved changes that will be lost. Close anyway?",
+                    name(&path)
+                )
+            } else {
+                format!("「{}」有未保存的修改，关闭后将丢失。", name(&path))
+            },
             Some(&path),
             &[l.t("继续编辑", "Keep editing"), l.t("放弃修改", "Discard")],
             cx,
@@ -326,15 +374,15 @@ impl Studio {
             .docs
             .iter()
             .any(|e| e.kind == "folder" && e.relative_path == *path);
-        let mut dir = if folder { path.as_str() } else { parent(path) };
         let text = match op {
-            Operation::File | Operation::Folder => child(dir, ""),
-            Operation::Move => {
-                dir = parent(path);
-                dir.to_owned()
-            }
+            Operation::File => self.language.t("未命名.md", "Untitled.md").to_owned(),
+            Operation::Folder => String::new(),
+            Operation::Move if folder => String::new(),
+            Operation::Move => parent(path).to_owned(),
             Operation::Rename => name(path).to_owned(),
         };
+        tabs.targets_open = false;
+        self.failed = None;
         tabs.action = Some(op);
         self.shell.name = field(w, cx, text);
         self.shell.name.update(cx, |v, cx| v.focus(w, cx));
@@ -344,14 +392,30 @@ impl Studio {
         let Some(action) = self.shell.desk.tabs.action else {
             return;
         };
+        if self.shell.working {
+            return;
+        }
+        let input = val(&self.shell.name, cx);
+        let label = input.trim();
+        if action != Operation::Move {
+            if label.is_empty() {
+                return;
+            }
+            if label.contains(['/', '\\']) || matches!(label, "." | "..") {
+                self.failed = Some(
+                    self.language
+                        .t("名称中不能包含路径。", "Enter a name without a path.")
+                        .to_owned(),
+                );
+                cx.notify();
+                return;
+            }
+        }
         match action {
             Operation::File | Operation::Folder => {
-                let path = val(&self.shell.name, cx);
-                let tabs = &mut self.shell.desk.tabs;
-                tabs.collapsed.remove(parent(&path));
-                tabs.action = None;
+                let path = child(&self.shell.desk.tabs.selected, label);
                 self.guard(w, cx, move |s, _, cx| {
-                    s.create_entry(action == Operation::Folder, cx)
+                    s.create_entry_at(action == Operation::Folder, path, cx)
                 })
             }
             Operation::Move | Operation::Rename => {
@@ -424,10 +488,32 @@ impl Studio {
     }
     fn sync_documents(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.guard_root(w, cx, |s, _, cx| {
+            s.shell.desk.documents_syncing = true;
             s.service(
                 cx,
-                |a| a.block_on(workspace_sync_legacy(&a.state)),
-                |s, _, cx| {
+                |a| Ok(a.block_on(workspace_sync_legacy(&a.state))),
+                |s, result, cx| {
+                    s.shell.desk.documents_syncing = false;
+                    let outcome = match result {
+                        Ok(v) => v,
+                        Err(e) => {
+                            s.failed = Some(error_text(e));
+                            return;
+                        }
+                    };
+                    if outcome.copied_count > 0 {
+                        s.shell.desk.synced_documents = Some(outcome.copied_count);
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_secs(3))
+                                .await;
+                            let _ = this.update(cx, |s, cx| {
+                                s.shell.desk.synced_documents = None;
+                                cx.notify()
+                            });
+                        })
+                        .detach();
+                    }
                     s.shell.desk.tabs = Default::default();
                     if matches!(
                         s.shell.buffer.as_ref().map(|b| &b.original.file),
@@ -442,213 +528,28 @@ impl Studio {
     }
 }
 
-fn tree(d: &Desk, entry_name: &Entity<InputState>, p: Palette, cx: &Context<Studio>) -> Div {
-    let l = p.language;
-    let state = &d.tabs;
-    let mut tools = row()
-        .h(px(42.))
-        .px_2()
-        .flex_none()
-        .child(heading(l.t("文档", "Documents")).flex_1());
-    for (i, op, icon) in [
-        (0, Operation::File, IconName::Plus),
-        (1, Operation::Folder, IconName::Folder),
-    ] {
-        tools = tools.child(tool(
-            ("doc-tree", i as usize),
-            op.title(l),
-            Icon::new(icon),
-            p,
-            cx,
-            move |s, w, cx| s.begin_document(op, w, cx),
-        ))
-    }
-    tools = tools.child(tool(
-        "document-reload",
-        l.t("刷新", "Refresh"),
-        lucide("RefreshCw"),
-        p,
-        cx,
-        |s, _, cx| s.read_desk(cx),
-    ));
-    let mut rail = stack()
-        .flex_none()
-        .w(px(248.))
-        .bg(rgb(p.side))
-        .border_r_1()
-        .border_color(rgb(p.line))
-        .child(tools);
-    if let Some(status) = d
-        .legacy
-        .as_ref()
-        .filter(|s| s.legacy_dir.is_some() && s.can_sync)
-    {
-        rail = rail.child(
-            ctl(
-                "docs-sync",
-                format!(
-                    "{}  ·  {}",
-                    l.t("同步旧目录", "Sync old directory"),
-                    status.pending_count
-                ),
-                false,
-                cx,
-                |s, w, cx| s.sync_documents(w, cx),
-            )
-            .mx_2(),
-        )
-    }
-    if let Some(op) = state.action {
-        let mut dialog = stack()
-            .gap_2()
-            .p_2()
-            .bg(rgb(p.surface))
-            .flex_none()
-            .child(heading(op.title(l)));
-        if op == Operation::Move {
-            let mut dirs = scroll("document-folders").flex_none().max_h(px(152.));
-            let selected = val(entry_name, cx);
-            for (i, dir) in std::iter::once("")
-                .chain(
-                    d.docs
-                        .iter()
-                        .filter(|e| {
-                            e.kind == "folder" && !inside(&e.relative_path, &state.selected)
-                        })
-                        .map(|e| e.relative_path.as_str()),
-                )
-                .enumerate()
-            {
-                let target = dir.to_owned();
-                let title = if dir.is_empty() {
-                    l.t("根目录", "Workspace root")
-                } else {
-                    dir
-                };
-                dirs = dirs.child(
-                    item(("move-folder", i), selected == dir, cx, move |s, w, cx| {
-                        s.shell.name = field(w, cx, target.clone());
-                        cx.notify()
-                    })
-                    .child(div().truncate().child(title.to_string())),
-                )
-            }
-            dialog = dialog.child(dirs)
-        } else {
-            dialog = dialog.child(Input::new(entry_name))
-        }
-        rail = rail.child(
-            dialog.child(
-                row()
-                    .child(ctl(
-                        "document-apply",
-                        l.t("确定", "Confirm"),
-                        true,
-                        cx,
-                        |s, w, cx| s.apply_document(w, cx),
-                    ))
-                    .child(ctl(
-                        "document-cancel",
-                        l.t("取消", "Cancel"),
-                        false,
-                        cx,
-                        |s, _, cx| {
-                            s.shell.desk.tabs.action = None;
-                            cx.notify()
-                        },
-                    )),
-            ),
-        )
-    }
-    let mut list = scroll("workspace-tree").gap_0().px_1();
-    for (i, entry) in d.docs.iter().enumerate() {
-        let path = entry.relative_path.as_str();
-        if state
-            .collapsed
-            .iter()
-            .any(|dir| dir != path && inside(path, dir))
-        {
-            continue;
-        }
-        let depth = path.matches('/').count();
-        let folder = entry.kind == "folder";
-        let key = path.to_owned();
-        let mut tree_item = item(
-            ("doc-entry", i),
-            path == state.selected,
-            cx,
-            move |s, w, cx| {
-                if s.shell.working {
-                    return;
-                }
-                if folder {
-                    let t = &mut s.shell.desk.tabs;
-                    t.action = None;
-                    t.selected = key.clone();
-                    if !t.collapsed.remove(&key) {
-                        t.collapsed.insert(key.clone());
-                    }
-                    cx.notify()
-                } else {
-                    s.activate_document(key.clone(), w, cx)
-                }
-            },
-        )
-        .pl(px(7. + 14. * depth.min(10) as f32))
-        .gap_1()
-        .h(px(29.));
-        if folder {
-            let closed = state.collapsed.contains(path);
-            tree_item = tree_item
-                .child(
-                    Icon::new(if closed {
-                        IconName::ChevronRight
-                    } else {
-                        IconName::ChevronDown
-                    })
-                    .size(px(12.)),
-                )
-                .child(
-                    Icon::new(if closed {
-                        IconName::FolderClosed
-                    } else {
-                        IconName::FolderOpen
-                    })
-                    .size(px(14.)),
-                )
-        } else {
-            tree_item = tree_item.child(Icon::new(IconName::File).size(px(14.)).ml_4())
-        }
-        list = list.child(tree_item.child(div().truncate().child(name(path).to_owned())))
-    }
-    if d.docs.is_empty() {
-        list = list.child(muted(p, l.t("暂无文档", "No documents")).p_2())
-    }
-    rail = rail.child(list);
-    if !state.selected.is_empty() && state.action.is_none() {
-        let mut actions = row()
-            .p_2()
-            .border_t_1()
-            .border_color(rgb(p.line))
-            .flex_none();
-        for (i, op) in [Operation::Rename, Operation::Move].into_iter().enumerate() {
-            actions = actions.child(ctl(
-                ("doc-op", i),
-                op.title(l),
-                false,
-                cx,
-                move |s, w, cx| s.begin_document(op, w, cx),
-            ));
-        }
-        rail = rail.child(actions)
-    }
-    rail
-}
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+#[path = "document_headless.rs"]
+mod document_headless;
+#[path = "document_tree.rs"]
+mod document_tree;
+
 impl Studio {
     pub(super) fn documents_view(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let l = p.language;
         let d = &self.shell.desk;
         let docs = &d.tabs;
+        if docs.loaded && d.workspace.is_none() {
+            return div().flex().flex_1().items_center().justify_center().child(
+                row().max_w(px(760.)).mx_4().p(px(24.)).gap(px(12.)).bg(rgb(p.surface)).rounded(px(8.)).border_1().border_color(rgb(p.line))
+                .child(row().size(px(42.)).flex_none().justify_center().bg(rgb(p.active)).rounded(px(6.)).text_color(rgb(p.primary)).child(lucide("FolderPlus").size(px(22.))))
+                .child(stack().flex_1().gap_1().child(heading(l.t("内部文档目录不可用","Managed documents folder unavailable"))).child(muted(p,l.t("文档目录由应用在安装（首次启动）时自动创建于安装目录下；当前不可用，请检查应用数据目录权限后重启。","The documents folder is created automatically next to the app on first run; it is currently unavailable. Check the app data directory permissions and restart.")))));
+        }
         let mut tabs = row()
             .id("document-tabs")
             .track_scroll(&self.shell.document_strip)
@@ -663,6 +564,7 @@ impl Studio {
             let middle = path.clone();
             let close = path.clone();
             let active = path == docs.active;
+            let loading = t.loading;
             let changed = t.buffer.changed(cx);
             let title = cx
                 .text_system()
@@ -673,7 +575,7 @@ impl Studio {
                     "…",
                     &mut Vec::new(),
                 );
-            let close_tip = format!("{} · {}", name(&path), l.t("关闭文档", "Close document"));
+            let close_tip = format!("{} · {}", name(&path), l.t("关闭页签", "Close tab"));
             tabs = tabs.child(
                 row()
                     .relative()
@@ -703,6 +605,7 @@ impl Studio {
                     .child(
                         row()
                             .id(("document-main", i))
+                            .debug_selector(move || format!("doc-tab-{i}"))
                             .h_full()
                             .min_w_0()
                             .gap(px(6.))
@@ -718,6 +621,7 @@ impl Studio {
                                         .bg(rgb(p.primary)),
                                 )
                             })
+                            .when(loading, |d| d.child(lucide("LoaderCircle").size(px(12.))))
                             .child(div().whitespace_nowrap().overflow_hidden().child(title))
                             .tooltip(move |w, cx| {
                                 gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(w, cx)
@@ -792,6 +696,13 @@ impl Studio {
                 modes = modes.child(
                     row()
                         .id(("document-mode", i))
+                        .debug_selector(move || {
+                            if mode {
+                                "preview-tab".into()
+                            } else {
+                                "edit-tab".into()
+                            }
+                        })
                         .cursor_pointer()
                         .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -819,6 +730,7 @@ impl Studio {
             top = top.child(modes).child(
                 row()
                     .id("document-save")
+                    .debug_selector(|| "doc-save".into())
                     .flex_none()
                     .gap(px(5.))
                     .h(px(26.))
@@ -830,10 +742,12 @@ impl Studio {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(0xffffff))
                     .child(lucide("Save").size(px(13.)))
-                    .child(l.t("保存", "Save"))
+                    .child(l.t("保存 Markdown", "Save Markdown"))
                     .tooltip(move |w, cx| {
-                        gpui_component::tooltip::Tooltip::new(l.t("保存 (Ctrl+S)", "Save (Ctrl+S)"))
-                            .build(w, cx)
+                        gpui_component::tooltip::Tooltip::new(
+                            l.t("保存（Ctrl+S）", "Save (Ctrl+S)"),
+                        )
+                        .build(w, cx)
                     })
                     .when(!dirty || self.shell.working, |d| d.opacity(0.45))
                     .when(dirty && !self.shell.working, |d| {
@@ -841,19 +755,26 @@ impl Studio {
                             .on_click(cx.listener(|s, _, _, cx| s.save_text(cx)))
                     }),
             );
-            if t.preview {
+            if let Some(error) = &t.error {
                 body = body.child(
-                    div().flex_1().min_h_0().p_4().child(
-                        gpui_component::text::TextView::markdown(
-                            "workspace-preview",
-                            text.clone(),
-                            w,
-                            cx,
-                        )
-                        .selectable(true)
-                        .scrollable(true),
-                    ),
-                )
+                    muted(p, error.clone())
+                        .debug_selector(|| "doc-error".into())
+                        .px(px(14.))
+                        .pt(px(10.))
+                        .text_color(rgb(p.danger)),
+                );
+            }
+            if t.loading {
+                body = body.child(
+                    row()
+                        .p_3()
+                        .child(lucide("LoaderCircle").size(px(14.)))
+                        .child(l.t("加载中…", "Loading…")),
+                );
+            } else if b.original.revision.is_empty() && t.error.is_some() {
+                // The load failed. Keep the failure attached to this tab.
+            } else if t.preview {
+                body = body.child(preview::render(p, t.path(), text.clone(), w, cx));
             } else {
                 body = body
                     .child(markdown::toolbar(p, markdown::unclosed(&text), cx))
@@ -881,8 +802,18 @@ impl Studio {
                     );
             }
             let (words, chars) = markdown::counts(&text);
+            let path = t.path().to_owned();
             status = status
-                .child(muted(p, t.path().to_owned()).flex_1().truncate())
+                .child(
+                    div()
+                        .id("document-path")
+                        .flex_1()
+                        .min_w_0()
+                        .child(muted(p, path.clone()).truncate())
+                        .tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(path.clone()).build(w, cx)
+                        }),
+                )
                 .when(dirty, |r| {
                     r.child(
                         muted(p, l.t("未保存", "Unsaved"))
@@ -899,9 +830,9 @@ impl Studio {
                     format!(
                         "{} {}   ·   {} {}",
                         words,
-                        l.t("词", "words"),
+                        l.t("个词", "words"),
                         chars,
-                        l.t("字符", "characters")
+                        l.t("个字符", "characters")
                     ),
                 ))
         } else {
@@ -910,21 +841,49 @@ impl Studio {
                 .justify_center()
                 .gap_2()
                 .child(lucide("FileText").size(px(26.)))
-                .child(heading(l.t("选择文档", "Select a document")))
+                .child(heading(l.t("没有打开的文档","No document open")))
                 .child(muted(
                     p,
                     l.t(
-                        "在左侧打开 Markdown 文件，或新建文档。",
-                        "Open a Markdown file in the tree or create a document.",
+                        "从左侧文档树打开 Markdown 文件，或右键新建。",
+                        "Open a Markdown file from the tree on the left, or right-click to create one.",
                     ),
                 ));
-            status = status.child(muted(p, d.workspace.clone().unwrap_or_default()).truncate())
+            status = status
+                .child(
+                    muted(p, d.workspace.clone().unwrap_or_default())
+                        .flex_1()
+                        .truncate(),
+                )
+                .child(muted(p, l.t("0 个词 · 0 个字符", "0 words · 0 characters")))
         }
         div()
+            .relative()
             .flex()
             .flex_1()
             .min_h_0()
-            .child(tree(d, &self.shell.name, p, cx))
+            .when_some(d.synced_documents, |e, count| {
+                e.child(deferred(
+                    row()
+                        .absolute()
+                        .right(px(16.))
+                        .top(px(16.))
+                        .rounded(px(6.))
+                        .shadow_md()
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(p.surface))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .child(lucide("CircleCheck").size(px(16.)))
+                        .child(if l.0 {
+                            format!("Synced {count} items to the managed folder")
+                        } else {
+                            format!("已同步 {count} 项到内部目录")
+                        }),
+                ))
+            })
+            .child(document_tree::tree(d, p, cx))
             .child(
                 stack()
                     .flex_1()

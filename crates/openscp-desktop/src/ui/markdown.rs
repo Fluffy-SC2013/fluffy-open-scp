@@ -107,7 +107,7 @@ fn byte(text: &str, utf16: usize) -> usize {
 struct Change {
     range: Range<usize>,
     text: String,
-    caret: usize,
+    selection: Range<usize>,
 }
 fn transform(text: &str, range: Range<usize>, key: &str, l: Locale) -> Option<Change> {
     let mut r = range;
@@ -115,7 +115,7 @@ fn transform(text: &str, range: Range<usize>, key: &str, l: Locale) -> Option<Ch
     let start = text[..r.start].rfind('\n').map_or(0, |i| i + 1);
     let end = text[r.end..].find('\n').map_or(text.len(), |i| i + r.end);
     let lead = if start == r.start { "" } else { "\n" };
-    let mut caret = None;
+    let mut selection = None;
     let payload = match key {
         "enter" => {
             if !selected.is_empty() || open(&text[..end]).is_some() {
@@ -132,35 +132,41 @@ fn transform(text: &str, range: Range<usize>, key: &str, l: Locale) -> Option<Ch
         }
         "**" | "*" | "`" | "~~" => {
             let n = key.len();
-            if !selected.is_empty()
-                && text[..r.start].ends_with(key)
-                && text[r.end..].starts_with(key)
-            {
+            if text[..r.start].ends_with(key) && text[r.end..].starts_with(key) {
                 r = r.start - n..r.end + n;
+                selection = Some(0..selected.len());
                 selected.into()
             } else {
-                let body = if selected.is_empty() {
-                    l.t("文字", "text")
-                } else {
+                let body = if !selected.is_empty() {
                     selected
+                } else {
+                    match key {
+                        "**" => l.t("加粗文字", "bold text"),
+                        "*" => l.t("斜体文字", "italic text"),
+                        "`" => l.t("代码", "code"),
+                        _ => l.t("文字", "text"),
+                    }
                 };
-                caret = Some(n + body.len());
+                selection = Some(n..n + body.len());
                 format!("{key}{body}{key}")
             }
         }
         "link" => {
             let title = if selected.is_empty() {
-                l.t("链接", "Link")
+                l.t("链接文字", "link text")
             } else {
                 selected
             };
-            caret = Some(title.len() + 11);
-            format!("[{title}](https://)")
+            let url = "https://example.com";
+            let offset = title.len() + 3;
+            selection = Some(offset..offset + url.len());
+            format!("[{title}]({url})")
         }
         "table" => {
-            let col = l.t("列", "Column");
-            caret = Some(lead.len() + 2 + col.len() + 2);
-            format!("{lead}| {col} 1 | {col} 2 | {col} 3 |\n| --- | --- | --- |\n|  |  |  |\n")
+            let col = l.t("列标题", "Column");
+            let offset = lead.len() + 2;
+            selection = Some(offset..offset + col.len());
+            format!("{lead}| {col} | {col} | {col} |\n| --- | --- | --- |\n| | | |\n")
         }
         "block" => {
             let line_end = text[r.start..]
@@ -180,7 +186,7 @@ fn transform(text: &str, range: Range<usize>, key: &str, l: Locale) -> Option<Ch
                     fence(lines[*j]).is_some_and(|(c, k, empty)| c == chr && k >= n && empty)
                 });
                 r = offset(i)..offset(last.map_or(i + 1, |j| j + 1));
-                caret = Some(0);
+                selection = Some(0..0);
                 if let Some(j) = last {
                     let mut body = lines[i + 1..j].join("\n");
                     if j + 1 < lines.len() {
@@ -194,7 +200,8 @@ fn transform(text: &str, range: Range<usize>, key: &str, l: Locale) -> Option<Ch
                 if selected.lines().any(|line| fence(line).is_some()) {
                     return None;
                 }
-                caret = Some(lead.len() + 4 + selected.len());
+                let body = lead.len() + 4;
+                selection = Some(body..body + selected.len());
                 format!("{lead}```\n{selected}\n```\n")
             }
         }
@@ -218,12 +225,15 @@ fn transform(text: &str, range: Range<usize>, key: &str, l: Locale) -> Option<Ch
                     }
                     if key.starts_with('#') {
                         let n = line.bytes().take_while(|c| *c == b'#').count();
-                        let title = if (1..=6).contains(&n) && line[n..].starts_with(' ') {
-                            line[n..].trim_start()
-                        } else {
-                            line
-                        };
-                        return if n == key.len() && title != *line {
+                        let title =
+                            if (1..=6).contains(&n) && line[n..].starts_with(char::is_whitespace) {
+                                line[n..].trim_start()
+                            } else {
+                                line
+                            };
+                        return if line.strip_prefix(key).and_then(|s| s.strip_prefix(' '))
+                            == Some(title)
+                        {
                             title.to_string()
                         } else {
                             format!("{key} {title}")
@@ -250,12 +260,48 @@ fn transform(text: &str, range: Range<usize>, key: &str, l: Locale) -> Option<Ch
                 .join("\n")
         }
     };
+    let selection = selection.unwrap_or_else(|| {
+        let end = payload.len();
+        if key == "enter" || (key == "indent" && selected.is_empty()) {
+            end..end
+        } else {
+            0..end
+        }
+    });
     Some(Change {
-        caret: r.start + caret.unwrap_or(payload.len()),
+        selection: r.start + selection.start..r.start + selection.end,
         range: r,
         text: payload,
     })
 }
+fn apply_change(
+    state: &mut InputState,
+    change: Change,
+    w: &mut Window,
+    cx: &mut Context<InputState>,
+) {
+    let text = state.value();
+    let start = text[..change.range.start].encode_utf16().count();
+    let end = start + text[change.range.clone()].encode_utf16().count();
+    state.replace_text_in_range(Some(start..end), &change.text, w, cx);
+    state.focus(w, cx);
+    let selection = change.selection;
+    let pos = state.text().offset_to_position(selection.end);
+    state.set_cursor_position(pos, w, cx);
+    if !selection.is_empty() {
+        // gpui-component 0.5.1 has no public range setter. Its input handler
+        // applies each endpoint relative to the corresponding end of the
+        // replaced range. Reaffirm the selected bytes, then finish composing
+        // immediately. The edit above remains the single Change notification.
+        let head = selection.start - change.range.start;
+        let body = &change.text[head..head + selection.len()];
+        let a = start + change.text[..head].encode_utf16().count();
+        let b = a + body.encode_utf16().count();
+        state.replace_and_mark_text_in_range(Some(a..b), body, Some(0..0), w, cx);
+        state.unmark_text(w, cx);
+    }
+}
+
 impl Studio {
     pub(super) fn format_markdown(
         &mut self,
@@ -282,11 +328,7 @@ impl Studio {
             let Some(change) = transform(&text, pos, key, l) else {
                 return false;
             };
-            let range = text[..change.range.start].encode_utf16().count()
-                ..text[..change.range.end].encode_utf16().count();
-            state.replace_text_in_range(Some(range), &change.text, w, cx);
-            let position = state.text().offset_to_position(change.caret);
-            state.set_cursor_position(position, w, cx);
+            apply_change(state, change, w, cx);
             true
         });
         if applied {
@@ -328,16 +370,16 @@ pub(super) fn toolbar(p: Palette, warning: Option<usize>, cx: &Context<Studio>) 
     for (i, (key, icon, tip)) in [
         ("#", "Heading1", l.t("一级标题", "Heading 1")),
         ("##", "Heading2", l.t("二级标题", "Heading 2")),
-        ("**", "Bold", l.t("粗体", "Bold")),
-        ("*", "Italic", l.t("斜体", "Italic")),
+        ("**", "Bold", l.t("加粗（Ctrl+B）", "Bold (Ctrl+B)")),
+        ("*", "Italic", l.t("斜体（Ctrl+I）", "Italic (Ctrl+I)")),
         ("`", "CodeXml", l.t("行内代码", "Inline code")),
         ("block", "Braces", l.t("代码块", "Code block")),
         ("quote", "Quote", l.t("引用", "Quote")),
         ("bullet", "List", l.t("无序列表", "Bullet list")),
         ("ordered", "ListOrdered", l.t("有序列表", "Numbered list")),
         ("task", "ListTodo", l.t("任务列表", "Task list")),
-        ("link", "Link", l.t("插入链接", "Insert link")),
-        ("table", "Table2", l.t("插入表格", "Insert table")),
+        ("link", "Link", l.t("链接", "Link")),
+        ("table", "Table2", l.t("表格", "Table")),
     ]
     .into_iter()
     .enumerate()
@@ -353,6 +395,7 @@ pub(super) fn toolbar(p: Palette, warning: Option<usize>, cx: &Context<Studio>) 
                     s.format_markdown(key, w, cx);
                 },
             )
+            .debug_selector(move || format!("doc-op-{key}"))
             .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default()),
         );
     }
@@ -364,10 +407,7 @@ pub(super) fn toolbar(p: Palette, warning: Option<usize>, cx: &Context<Studio>) 
                 .text_size(px(12.))
                 .text_color(rgb(0xe2b341))
                 .child(lucide("Info").size(px(12.)))
-                .child(format!(
-                    "{} {line}",
-                    l.t("代码块未闭合，起始行", "Unclosed code block at line")
-                )),
+                .child(if l.0 {format!("The code fence on line {line} is unclosed; the preview treats everything after it as code")}else{format!("第 {line} 行的代码围栏未闭合，预览会把它后面的内容都当作代码")}),
         )
     })
 }
@@ -390,5 +430,61 @@ mod tests {
         assert_eq!(apply("```rs\n- test"), None);
         assert_eq!(unclosed("\n~~~\n```\n"), Some(2));
         assert_eq!(unclosed("```rust\nfoo\n```\n"), None);
+    }
+
+    #[test]
+    fn original_placeholders_and_ranges() {
+        let zh = Locale(false);
+        let prefix = "🌳中文";
+        for (key, expected) in [
+            ("**", "加粗文字"),
+            ("*", "斜体文字"),
+            ("`", "代码"),
+            ("link", "https://example.com"),
+            ("table", "列标题"),
+        ] {
+            let change = transform(prefix, prefix.len()..prefix.len(), key, zh).unwrap();
+            let text = format!("{prefix}{}", change.text);
+            assert_eq!(&text[change.selection], expected);
+        }
+        for key in ["**", "*", "`", "block"] {
+            let x = transform(prefix, 0..prefix.len(), key, zh).unwrap();
+            assert_eq!(&x.text[x.selection.clone()], prefix);
+            let y = transform(&x.text, x.selection, key, zh).unwrap();
+            assert_eq!(y.text.trim_end(), prefix);
+        }
+        for key in ["#", "##", "quote", "ordered", "task", "bullet", "indent"] {
+            let text = "alpha\n乙";
+            let x = transform(text, 1..text.len(), key, zh).unwrap();
+            assert_eq!(x.selection, 0..x.text.len());
+            let undo = if key == "indent" { "outdent" } else { key };
+            assert_eq!(
+                transform(&x.text, x.selection, undo, zh).unwrap().text,
+                text
+            );
+        }
+    }
+    #[cfg(feature = "overview-tests")]
+    #[test]
+    fn input_selects_url_and_replaces_only_placeholder_after_unicode() {
+        use super::{InputState, apply_change};
+        use gpui::{AppContext, EntityInputHandler, TestAppContext};
+        let mut app = TestAppContext::single();
+        app.update(gpui_component::init);
+        let (_, cx) = app.add_window_view(|w, cx| InputState::new(w, cx).multi_line(true));
+        cx.update(|w, cx| {
+            let text = "你好🌳标题";
+            let input = cx.new(|cx| InputState::new(w, cx).multi_line(true).default_value(text));
+            input.update(cx, |s, cx| {
+                let change =
+                    transform(text, "你好🌳".len()..text.len(), "link", Locale(false)).unwrap();
+                apply_change(s, change, w, cx);
+                assert!(s.marked_text_range(w, cx).is_none());
+                let range = s.selected_text_range(false, w, cx).unwrap().range;
+                assert_eq!(range, 9..28);
+                s.replace_text_in_range(None, "test", w, cx);
+                assert_eq!(s.value().as_str(), "你好🌳[标题](test)");
+            });
+        });
     }
 }

@@ -153,6 +153,7 @@ fn apply_controls(p: Palette, cx: &mut App) {
     theme.font_family = "Segoe UI".into();
     theme.font_size = px(13.);
     theme.mono_font_family = "Consolas".into();
+    theme.highlight_theme = library::syntax_theme(p.dark);
     let t = &mut theme.colors;
     t.background = rgb(if p.dark { p.bg } else { p.surface }).into();
     t.foreground = rgb(p.ink).into();
@@ -698,21 +699,26 @@ impl Studio {
                 },
             )
             .child(body)
-            .when(page != Page::Overview && self.failed.is_some(), |d| {
-                d.child(
-                    div()
-                        .id("error")
-                        .max_h(px(120.))
-                        .overflow_y_scroll()
-                        .text_color(rgb(p.danger))
-                        .child(format!(
-                            "{} · {}",
-                            l.t("操作失败", "Operation failed"),
-                            self.failed.as_deref().unwrap_or_default()
-                        )),
-                )
+            .when(
+                page != Page::Overview && !self.document_dialog_open() && self.failed.is_some(),
+                |d| {
+                    d.child(
+                        div()
+                            .id("error")
+                            .max_h(px(120.))
+                            .overflow_y_scroll()
+                            .text_color(rgb(p.danger))
+                            .child(format!(
+                                "{} · {}",
+                                l.t("操作失败", "Operation failed"),
+                                self.failed.as_deref().unwrap_or_default()
+                            )),
+                    )
+                },
+            )
+            .when(self.saved && page != Page::Docs, |d| {
+                d.child(muted(p, l.t("已保存", "Saved")))
             })
-            .when(self.saved, |d| d.child(muted(p, l.t("已保存", "Saved"))))
     }
 }
 impl Render for Studio {
@@ -753,6 +759,10 @@ impl Render for Studio {
             .bg(rgb(p.bg))
             .text_color(rgb(p.ink))
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if s.document_dialog_open() {
+                    s.document_dialog_key(e, w, cx);
+                    return;
+                }
                 if s.shell.notices.open && e.keystroke.key == "escape" {
                     s.shell.notices.open = false;
                     cx.stop_propagation();
@@ -805,6 +815,9 @@ impl Render for Studio {
                             .child(self.content(p, w, cx)),
                     ),
             )
+            .when(self.document_dialog_open(), |d| {
+                d.child(self.document_dialog(p, cx))
+            })
             .when(self.shell.notices.open, |d| {
                 d.child(self.notices_panel(p, cx))
             })

@@ -16,7 +16,7 @@
 | 页面 | 旧版参照（src/pages 下） | 原生组件与已核对内容 | 差异或尚未覆盖 |
 | --- | --- | --- | --- |
 | 概览 | overview/index.vue、overview/components、usePackageStats、useRenderTelemetry | dashboard、dashboard_summary、dashboard_charts、dashboard_hover、dashboard_timings、dashboard_recent。原生组件的离线核对见下文 | 待实机对照。日志入口可查已保存事件与离线日志，未提供进程捕获 |
-| 文档工作区 | workspace/index.vue | documents、markdown。文档树、多标签独立草稿、撤销、保存后重新打开 | Markdown 工具栏处理多行选区、切页后恢复选区仍需对齐 |
+| 文档工作区 | workspace/index.vue | documents、document_tree、markdown、preview。文档树、弹窗、标签、选区和预览的离线核对见下文 | 实机视觉和输入法待核对 |
 | 笔记工作区 | workspace/notes.vue | notes、packages/notes。资源与效果分类、筛选、TGI 批注与跨页访问 | 长文本、批量记录与失效引用的全部空态未逐项确认 |
 | 源文件解析 | packages/index.vue | packages 下的 explorer、workspace、rows、inspect、notes 和 mesh。目录、多包标签、可调三栏、虚拟列表、五列资源、筛选、右键、批注、十六进制及属性查看、网格导出 | 仍需按资源类型逐项核对预览、专用属性编辑器与全部快捷键 |
 | 开发工作台 | studio/index.vue、studio/components | projects、project_forms、project_dashboard、behavior。项目和分组、日历、项目总览、行为表单、已有图编辑、保存回读和 Actions 入口 | 尚缺旧图自由拖线、空工程创建全套建筑场景和日历方向键。未覆盖所有项目模板 |
@@ -44,6 +44,20 @@ cargo test --locked -p openscp-desktop --features shell-smoke,overview-tests -- 
 - 在多包样本上核对数量图、两张趋势图的悬停位置、语言切换与各卡片边界。汇总卡片与渲染耗时之间只保留 12 像素间隔。690 像素单列布局必须容纳 228 像素的八行图表。
 - 在独立数据库中打开合成 DBPF 的历史记录，核对索引、未变化时不重扫、近七天渲染耗时的排序、取消清空及确认清空后的数据库回读。
 - 尚待实机核对字体、图标、指针命中、滚动流畅度与过渡动画。数值采用位移和透明度动画，未复现 CSS 三维翻转。日志文案按当前原生监控台实际能力显示。未验收后续菜单。
+
+## 文档工作区的单页回归
+
+以 `workspace/index.vue`、`WorkspaceTree.vue`、`DocumentTabs.vue`、`DocumentStatusBar.vue`、`MarkdownEditor.vue`、`markdown-input.ts`、`FMarkdown.vue` 和 `FCode.vue` 为对照。按项目约定设好 TMP 和 TEMP 后运行。
+
+~~~powershell
+cargo test --locked -p openscp-desktop --features shell-smoke,overview-tests -- ui::shell::library::documents:: ui::shell::library::markdown:: ui::shell::library::preview:: --test-threads=1
+cargo test --locked -p openscp-app --test native workspace_versions_notes_events_and_configuration_survive_restart -- --exact --test-threads=1
+~~~
+
+- 测试平台启动完整的 GPUI 根组件和文档页，使用独立数据库、文档目录与模拟剪贴板。通过鼠标和键盘分别从空白处、目录、文件打开菜单，检查 28 像素行高、400 像素弹窗、移动目标选择以及取消。
+- 新建子目录和文档，插入加粗占位文本，切换标签后直接输入中文和表情符号。更名和移动父目录后再保存，重读会话检查新路径和内容。另测同名冲突、文件丢失、外部修改后的保存冲突、旧目录同步和中键关闭。
+- 编辑器分别核对标题、引用、列表、缩进、围栏、链接、表格和行内格式的文本与选区。预览核对宽度、折叠与展开后的高度、复制内容，以及 JS 和 TS 在明暗主题的关键字、数字、字符串颜色。
+- 原版预览使用 Shiki。GPUI 使用 Tree-sitter，以上测试不覆盖所有语言和语法组合。嵌套在列表或引用里的围栏交给原生 Markdown 组件渲染。真实字体、系统输入法、缩放和动效仍需 Windows 实机对照。
 
 ## 渲染与交互
 
