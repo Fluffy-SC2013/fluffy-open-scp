@@ -25,8 +25,17 @@ static bool localStartEnabled(){
     }
     return cached!=0;
 }
-static unsigned localStart(Request kind,unsigned depth,int budget){
-    if(!depth || budget!=1000 || kind==Request::Full || !localStartEnabled())return 0;
+static unsigned localStart(Request kind,unsigned depth,int budget,unsigned roads=0){
+    if(!depth || budget<=0 || !localStartEnabled())return 0;
+    // Staging a turn reads every road, even if the heap drains in one pop.
+    // Allow one more eight-pop stripe per 4096 roads, bounded to avoid
+    // delaying a growing wave. Full and immediate requests keep their quota.
+    if(trafficMode::assisted && roads && roads<=traffic37::ownerRoads){
+        const unsigned stripes=(std::min)(8u,1u+roads/4096u);
+        const unsigned limit=(std::min)(unsigned(budget),8u*stripes);
+        return depth<=limit?limit:0;
+    }
+    if(budget!=1000 || kind==Request::Full)return 0;
     const unsigned limit=kind==Request::Immediate?16u:8u;
     return depth<=limit?limit:0;
 }

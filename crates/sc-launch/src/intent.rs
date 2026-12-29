@@ -43,6 +43,18 @@ impl LaunchIntent {
         self
     }
 
+    /// Select SDK traffic assistance for this child only. Apply after
+    /// `with_environment`. The runtime's emergency bypass remains authoritative.
+    /// Omitting this option preserves existing installations' traffic policy.
+    pub fn with_traffic_optimizations(mut self, enabled: bool) -> Self {
+        const KEY: &str = "OPENSCP_TRAFFIC_OPTIMIZATIONS";
+        self.environment
+            .retain(|key, _| !key.eq_ignore_ascii_case(KEY));
+        self.environment
+            .insert(KEY.into(), if enabled { "1" } else { "0" }.into());
+        self
+    }
+
     pub fn command(&self) -> Command {
         let mut cmd = Command::new(&self.executable);
         cmd.current_dir(&self.directory)
@@ -80,6 +92,32 @@ impl From<&crate::LaunchPlan> for LaunchIntent {
             args: plan.args.clone(),
             environment: BTreeMap::new(),
         }
+    }
+}
+
+#[test]
+fn traffic_optimizations_are_per_launch_and_replace_case_aliases() {
+    use std::ffi::OsStr;
+
+    let root = std::env::current_dir().unwrap();
+    let intent = LaunchIntent::new(root.join("SimCity.exe"), root, vec![]).unwrap();
+    assert_eq!(intent.command().get_envs().count(), 0);
+    let intent = intent.with_environment(BTreeMap::from([
+        ("openscp_traffic_optimizations".into(), "0".into()),
+        ("OPENSCP_TRAFFIC_BYPASS".into(), "1".into()),
+    ]));
+    for (enabled, expected) in [(true, "1"), (false, "0")] {
+        let cmd = intent.clone().with_traffic_optimizations(enabled).command();
+        let env: BTreeMap<_, _> = cmd.get_envs().collect();
+        assert_eq!(env.len(), 2);
+        assert_eq!(
+            env[OsStr::new("OPENSCP_TRAFFIC_OPTIMIZATIONS")],
+            Some(OsStr::new(expected))
+        );
+        assert_eq!(
+            env[OsStr::new("OPENSCP_TRAFFIC_BYPASS")],
+            Some(OsStr::new("1"))
+        );
     }
 }
 

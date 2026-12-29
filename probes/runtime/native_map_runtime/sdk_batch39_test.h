@@ -233,7 +233,7 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
                 Network net(route);
                 assert(net.load(0,0));
                 auto reject=[&](unsigned version){
-                    assert(!owner46::commit(session,net,heap,M,N,unsigned(end-queue),version,quota));
+                    assert(!owner46::commit(session,net,heap,M,N,unsigned(end-queue),version,quota-prefix));
                     assert(heap->end==end && !memcmp(ordered,queue,(end-queue)*4));
                     assert(!memcmp(expected,nodes,sizeof(nodes)));
                 };
@@ -245,6 +245,15 @@ template<unsigned width,bool study=false> static void grid39(Session& session,un
                 auto oldLimit=heap->limit;
                 heap->limit=heap->end-1;
                 reject(routeEpoch());heap->limit=oldLimit;
+                // Legacy replies have no sparse count. The heap must
+                // never advance independently of its authoritative ranks.
+                auto& dirty=session.memory->batches[owner46::slot].road[0].id;
+                for(unsigned marker:{0u,UINT_MAX}){
+                    dirty=marker;
+                    queue[0]->rank=-1;
+                    assert(owner46::commit(session,net,heap,M,N,unsigned(end-queue),routeEpoch(),quota-prefix));
+                    assert(queue[0]->rank==0 && !memcmp(expected,nodes,sizeof(nodes)));
+                }
             }
             if(memcmp(nodes,expected,sizeof(nodes))){
                 printf("DIFF turn=%u width=%u depth=%d/%d\n",t,width,end-queue,heap->end-queue);
@@ -543,6 +552,44 @@ static void check61Budget2000(Session& session){
         frontier(g->route,nullptr,2000);
         assert(u4>1000 && ledger.local==bRpc && ledger.calls==callsBefore+1 && session.memory->arena[2]==u4);
         assert(heap->end==e4 && !memcmp(snap2->results,g->nodes,sizeof(g->nodes)) && !memcmp(snap2->b,g->queue,(e4-g->queue)*4));
+        // The same wave after a local prefix must leave the same heap,
+        // including rank and order of equal-cost nodes.
+        trafficMode::assisted=true;
+        memcpy(g->nodes,snap2->prior,sizeof(g->nodes));memcpy(g->queue,snap2->a,d2*4);heap->end=g->queue+d2;
+        bRpc=ledger.local;
+        frontier(g->route,nullptr,2000);
+        assert(ledger.local-bRpc==8 && session.memory->arena[2]==u4-8);
+        assert(heap->end==e4 && !memcmp(snap2->results,g->nodes,sizeof(g->nodes)) && !memcmp(snap2->b,g->queue,(e4-g->queue)*4));
+        // Isolated short waves. The surrounding roads are already at their
+        // sink cost. Eight changed rows should drain without a graph upload.
+        for(unsigned d=0;d<2;d++)for(unsigned i=0;i<M;++i){
+            put(g->lists[d]+20*i,16u);
+            g->nodes[d][i]={-16.f,-1,-16.f,-16.f};
+        }
+        heap->end=heap->begin;
+        memcpy(snap2->results,g->nodes,sizeof(g->nodes));
+        constexpr unsigned rounds=64;
+        unsigned long long ticks[2][rounds]={};
+        for(unsigned i=0;i<rounds;i++)for(unsigned trial=0;trial<2;trial++){
+            const unsigned mode=trial^(i&1);
+            trafficMode::assisted=mode!=0;
+            for(unsigned k=0;k<8;k++){
+                auto v=&g->nodes[k&1][(i*17+k*73)%M];
+                v->g=-15.f;
+                city14::enqueue(heap,nullptr,v,-16.f);
+            }
+            const auto local=ledger.local;
+            auto begin=load42::now();
+            frontier(g->route,nullptr,2000);
+            ticks[mode][i]=load42::now()-begin;
+            assert(ledger.local-local==8u*mode && heap->end==heap->begin);
+            assert(!memcmp(snap2->results,g->nodes,sizeof(g->nodes)));
+        }
+        LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);
+        for(auto& series:ticks)std::sort(series,series+rounds);
+        printf("PASS %u roads, eight updates, %u pairs, median %.3f -> %.3f us, mixed 2000-pop heap identical\n",
+               M,rounds,ticks[0][rounds/2]*1.e6/freq.QuadPart,ticks[1][rounds/2]*1.e6/freq.QuadPart);
+        trafficMode::assisted=false;
         routes18::manager=prevMgr;
         routes18::returnAllowed=prevAllow;
         owner46::retailSet=prevRetail;

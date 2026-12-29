@@ -256,7 +256,9 @@ static bool commit(Session& s,Network& net,Heap* heap,U n,U m,U depth,U version,
     const auto* payload=reinterpret_cast<const U*>(&s.memory->batches[slot])+8;
     const U dirtyCap=sizeof(traffic37::Batch39)/sizeof(U)-9u;
     const U dirtyCount=payload[0];
-    if(dirtyCount!=UINT_MAX && dirtyCount<=dirtyCap){
+    // Every successful pop changes at least its rank. A zero count is
+    // never permission to publish the new heap without its node state.
+    if(dirtyCount && dirtyCount<=dirtyCap){
         for(U k=0;k<dirtyCount;++k)if(payload[1+k]>=2*n)return false;
         Node* dst0=net.node(0,0);
         Node* dst1=net.node(0,1);
@@ -297,6 +299,9 @@ static bool turn(Byte* r,Heap* heap,int budget,traffic37::settlement::Debit& deb
     bool ok=stage(s,net,heap,n,m,depth,version,U(budget));
     debit.capture+=load42::now()-begin;
     if(!ok)return false;
+    // Legacy workers only update the arena. Invalidate the optional
+    // sparse list before every handoff, including a reused mailbox.
+    s.memory->batches[slot].road[0].id=UINT_MAX;
     h.aux=depth;h.reserved=magic|retail::mxcsrFtzBit(_mm_getcsr());
     s.post(h,version,pendingIndex,n,m);
     // A timed-out transaction stays owned by the worker. Never reuse

@@ -201,8 +201,14 @@ static void __fastcall frontier(Byte* r,void*,int budget){
     }else
 #endif
     {
-        if(valid(heap) && heap->begin!=heap->end && ReadAcquire(&traffic37::enabled))
-            prefix=localStart(request,unsigned(heap->end-heap->begin),budget);
+        if(valid(heap) && heap->begin!=heap->end && ReadAcquire(&traffic37::enabled)){
+            unsigned roads=0;
+            if(trafficMode::assisted && owner46::retailSet){
+                const auto side=range(r,0xcc);
+                if(side.validFor(16))roads=(side.end-side.start)/16;
+            }
+            prefix=localStart(request,unsigned(heap->end-heap->begin),budget,roads);
+        }
         if(!prefix && runOwner46(true))return;
     }
 #endif
