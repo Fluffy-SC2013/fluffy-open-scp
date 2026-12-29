@@ -78,3 +78,14 @@ fn altitude(p:vec2<i32>)->f32{
     }
     return vec4f(color,1.);
 }
+
+@group(1) @binding(0) var diffuse_map: texture_2d<f32>;
+@group(1) @binding(1) var diffuse_sampler: sampler;
+@vertex fn diffuse_vertex(@location(0) pos:vec3f, @location(1) normal:vec3f, @location(2) uv:vec2f)->Vary {
+    let light=0.36+0.64*max(0.,dot(normalize(normal),normalize(vec3f(-0.48,0.32,0.82))));
+    return Vary(c.vp*vec4f(pos,1.),uv,vec3f(light));
+}
+@fragment fn diffuse_pixel(v:Vary)->@location(0) vec4f {
+    let albedo=textureSample(diffuse_map,diffuse_sampler,v.uv);
+    return vec4f(albedo.rgb*v.color,1.);
+}

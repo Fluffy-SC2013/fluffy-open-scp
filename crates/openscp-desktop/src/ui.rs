@@ -588,11 +588,19 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
             }
         }
         Content::Mesh(v) => {
-            side = side.child(caption(format!(
-                "{} {}",
-                v.len() / 3,
-                l.t("个三角面", "triangles")
-            )))
+            side = side
+                .child(caption(format!(
+                    "{} {}",
+                    v.len() / 3,
+                    l.t("个三角面", "triangles")
+                )))
+                .child(caption(format!(
+                    "{} {} · {} {}",
+                    v.parts.iter().filter(|p| p.texture.is_some()).count(),
+                    l.t("贴图网格", "textured meshes"),
+                    v.colored,
+                    l.t("调色网格", "tinted meshes")
+                )))
         }
     }
     if matches!(ed.doc.content, Content::Texture(_) | Content::Height { .. }) {

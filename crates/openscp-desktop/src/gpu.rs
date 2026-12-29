@@ -60,7 +60,10 @@ fn texture(
         view_formats: &[],
     })
 }
+#[path = "materials.rs"]
+mod materials;
 pub struct Painter {
+    materials: Option<materials::Materials>,
     grid: w::RenderPipeline,
     mesh: w::RenderPipeline,
     uniform: w::Buffer,
@@ -217,7 +220,17 @@ impl Painter {
                 attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3],
             }],
         );
+        let mut uploaded = ecology.map_or(0, |v| v.len() as u64);
+        let materials = if let Content::Mesh(model) = &ed.doc.content {
+            for layer in model.parts.iter().filter_map(|p| p.texture.as_ref()) {
+                uploaded += layer.image.len() as u64 + (layer.uv.len() * 8) as u64;
+            }
+            materials::Materials::new(gpu, model, &layout, &shader, format)
+        } else {
+            None
+        };
         Ok(Self {
+            materials,
             grid,
             mesh,
             uniform,
@@ -225,7 +238,7 @@ impl Painter {
             bindings,
             depth: None,
             geometry: None,
-            uploaded: ecology.map_or(0, |v| v.len() as u64),
+            uploaded,
         })
     }
     fn upload(&mut self, gpu: &Gpu, ed: &mut Editor) {
@@ -404,9 +417,13 @@ impl Painter {
                 pass.draw(0..6 * cells * cells, 0..1);
             }
             if let Some((v, n)) = &self.geometry {
-                pass.set_pipeline(&self.mesh);
-                pass.set_vertex_buffer(0, v.slice(..));
-                pass.draw(0..*n, 0..1);
+                if let Some(materials) = &self.materials {
+                    materials.draw(&mut pass, v, &self.mesh)
+                } else {
+                    pass.set_pipeline(&self.mesh);
+                    pass.set_vertex_buffer(0, v.slice(..));
+                    pass.draw(0..*n, 0..1);
+                }
             }
         }
         gpu.queue.submit([encoder.finish()]);

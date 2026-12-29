@@ -335,7 +335,7 @@ impl Studio {
                     .iter()
                     .position(|v| v.id == t)
                     .ok_or_else(|| anyhow::anyhow!("entry.index"))?;
-                document::entry(&file, i).map(Loaded::Doc)
+                document::entry_with_state(&file, i, Some(&app.state)).map(Loaded::Doc)
             },
             cx,
         )

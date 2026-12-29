@@ -47,7 +47,7 @@ pub enum Content {
         json: Value,
         units: Vec<Unit>,
     },
-    Mesh(Vec<Vertex>),
+    Mesh(Model),
 }
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -55,6 +55,25 @@ pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 3],
+}
+pub struct Model {
+    pub vertices: Vec<Vertex>,
+    pub parts: Vec<Part>,
+    pub colored: usize,
+}
+pub struct Part {
+    pub range: std::ops::Range<u32>,
+    pub texture: Option<Diffuse>,
+}
+pub struct Diffuse {
+    pub image: image::RgbaImage,
+    pub uv: Vec<[f32; 2]>,
+}
+impl std::ops::Deref for Model {
+    type Target = [Vertex];
+    fn deref(&self) -> &Self::Target {
+        &self.vertices
+    }
 }
 pub struct Unit {
     pub index: usize,
@@ -140,12 +159,24 @@ pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
     Ok(Loaded::Doc(doc))
 }
 pub fn entry(file: &dbpf::Package, index: usize) -> Result<Document> {
+    entry_with_state(file, index, None)
+}
+pub fn entry_with_state(
+    file: &dbpf::Package,
+    index: usize,
+    state: Option<&openscp_app::activity::AppState>,
+) -> Result<Document> {
     let row = file
         .entries()
         .get(index)
         .ok_or_else(|| anyhow!("entry.index"))?;
     ensure!(row.decompressed_size <= 512 * 1024 * 1024, "input.size");
-    let mut doc = Document::decode(row.id.to_string(), &file.read(row)?, Open::Auto)?;
+    let mut doc = Document::decode_resource(
+        row.id.to_string(),
+        &file.read(row)?,
+        Open::Auto,
+        Some((file, state)),
+    )?;
     if row.id.type_id == 0x2f4e681c {
         doc.raster_id = Some(row.id)
     }
@@ -160,6 +191,14 @@ fn bounds(w: u32, h: u32) -> Result<()> {
 }
 impl Document {
     pub fn decode(name: String, bytes: &[u8], mode: Open) -> Result<Self> {
+        Self::decode_resource(name, bytes, mode, None)
+    }
+    fn decode_resource(
+        name: String,
+        bytes: &[u8],
+        mode: Open,
+        source: Option<(&dbpf::Package, Option<&openscp_app::activity::AppState>)>,
+    ) -> Result<Self> {
         if name.to_ascii_lowercase().ends_with(".json") {
             return Self::scene(name, serde_json::from_slice(bytes)?);
         }
@@ -179,7 +218,12 @@ impl Document {
             return Self::texture(name, w, h, im.into_rgba8().into_raw());
         }
         if let Ok(file) = rw4::Rw4File::parse(bytes) {
+            use openscp_app::package_service::{MeshPaint, mesh_paint};
             let mut vertices = Vec::new();
+            let mut parts = Vec::new();
+            let mut colored = 0;
+            let bindings = file.decode_mesh_material_bindings(bytes);
+            let mut texture_bytes = 0usize;
             for s in file.sections_of_type(rw4::SectionType::MESH) {
                 let mesh = file.decode_mesh(bytes, s.number)?;
                 if !mesh.is_exportable() {
@@ -189,6 +233,40 @@ impl Document {
                     vertices.len() + mesh.triangles.len() * 3 <= 6_000_000,
                     "input.size"
                 );
+                let start = vertices.len() as u32;
+                let binding = bindings.iter().find(|b| b.mesh_section == s.number);
+                let paint = source.and_then(|(pkg, state)| {
+                    mesh_paint(state, pkg, &file, bytes, binding?.material_section, &mesh)
+                });
+                let mut colors = None;
+                let image = match paint {
+                    Some(MeshPaint::Palette(values)) => {
+                        colors = Some(values);
+                        colored += 1;
+                        None
+                    }
+                    Some(MeshPaint::Diffuse(png)) => {
+                        image::load_from_memory_with_format(&png, ImageFormat::Png)
+                            .ok()
+                            .map(|v| v.into_rgba8())
+                    }
+                    None if binding.is_none() || source.is_none() => file
+                        .sections_of_type(rw4::SectionType::TEXTURE)
+                        .next()
+                        .and_then(|v| {
+                            let tex = file.decode_texture(bytes, v.number).ok()?;
+                            let (w, h) = (u32::from(tex.width), u32::from(tex.height));
+                            bounds(w, h).ok()?;
+                            image::RgbaImage::from_raw(w, h, tex.decode_top_mip_rgba().ok()?)
+                        }),
+                    None => None,
+                };
+                let mut uv = Vec::new();
+                if let Some(img) = &image {
+                    bounds(img.width(), img.height())?;
+                    texture_bytes += img.len();
+                    ensure!(texture_bytes <= 512 * 1024 * 1024, "input.size");
+                }
                 for tri in mesh.triangles {
                     for i in tri {
                         let v = mesh
@@ -197,12 +275,31 @@ impl Document {
                             .ok_or_else(|| anyhow!("mesh.index"))?;
                         let pos = v.position().ok_or_else(|| anyhow!("mesh.position"))?;
                         ensure!(Vec3::from(pos).is_finite(), "mesh.position");
+                        if image.is_some()
+                            && let Some(coord) = v.uv().filter(|v| v.iter().all(|f| f.is_finite()))
+                        {
+                            uv.push(coord)
+                        }
                         vertices.push(Vertex {
                             pos,
                             normal: v.normal().unwrap_or([0., 0., 1.]),
-                            color: [0.52, 0.68, 0.72],
+                            color: colors
+                                .as_ref()
+                                .and_then(|c| c.get(i as usize))
+                                .copied()
+                                .unwrap_or([0.52, 0.68, 0.72]),
                         });
                     }
+                }
+                let end = vertices.len() as u32;
+                if start < end {
+                    let texture = image
+                        .filter(|_| uv.len() == (end - start) as usize)
+                        .map(|image| Diffuse { image, uv });
+                    parts.push(Part {
+                        range: start..end,
+                        texture,
+                    })
                 }
             }
             if !vertices.is_empty() {
@@ -218,7 +315,11 @@ impl Document {
                 return Ok(Self {
                     name,
                     size: [1, 1],
-                    content: Content::Mesh(vertices),
+                    content: Content::Mesh(Model {
+                        vertices,
+                        parts,
+                        colored,
+                    }),
                     extent,
                     sea: 0.,
                     limit: 0,

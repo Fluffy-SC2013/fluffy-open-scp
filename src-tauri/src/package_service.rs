@@ -3853,6 +3853,37 @@ mod prop_preview_audit;
 mod prop_preview_uv;
 use prop_preview_uv::prop_preview_uv_kind;
 
+/// Color inputs for the native mesh preview. Keep material lookup, palette
+/// coordinates and the vehicle/prop slot-0 rule shared with the lot editor.
+#[cfg(not(tauri_host))]
+pub enum MeshPaint {
+    Palette(Vec<[f32; 3]>),
+    Diffuse(Vec<u8>),
+}
+
+#[cfg(not(tauri_host))]
+pub fn mesh_paint(
+    state: Option<&AppState>,
+    package: &Package,
+    file: &rw4::Rw4File,
+    data: &[u8],
+    material_section: u32,
+    mesh: &rw4::DecodedMesh,
+) -> Option<MeshPaint> {
+    let local;
+    let manager = if let Some(state) = state {
+        state.packages.as_ref()
+    } else {
+        local = PackageManager::new();
+        &local
+    };
+    let resources = resolve_material_resources(file, data, package, manager, material_section);
+    if let Some(bake) = resources.bake {
+        return bake_vertex_colors(mesh, &bake).map(MeshPaint::Palette);
+    }
+    resources.slot0_png.or(resources.base_color_png).map(MeshPaint::Diffuse)
+}
+
 fn resolve_material_resources(
     file: &rw4::Rw4File,
     data: &[u8],

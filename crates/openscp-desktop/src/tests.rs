@@ -338,3 +338,112 @@ fn project_scene_save_undo_export_and_conflict() {
         json!(["terrain", "props:3", "lights"])
     );
 }
+
+#[test]
+#[ignore = "set OPENSCP_DESKTOP_GRAPHICS and provide a DX12 adapter"]
+fn real_rw4_texture_changes_rendered_pixels() {
+    use wgpu as w;
+    let path = std::path::PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
+    let pkg = dbpf::Package::open(path).unwrap();
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let format = w::TextureFormat::Bgra8UnormSrgb;
+    let size = w::Extent3d {
+        width: 256,
+        height: 256,
+        depth_or_array_layers: 1,
+    };
+    let texture = gpu.device.create_texture(&w::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: w::TextureDimension::D2,
+        format,
+        usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    let render = |ed: &mut Editor| {
+        let mut painter = Painter::new(&gpu, format, ed).unwrap();
+        ed.geometry_dirty = true;
+        painter.draw(&gpu, ed, [256, 256], &target).unwrap();
+        let upload = painter.uploaded;
+        painter.draw(&gpu, ed, [256, 256], &target).unwrap();
+        assert_eq!(upload, painter.uploaded);
+        let pixels = gpu.device.create_buffer(&w::BufferDescriptor {
+            label: None,
+            size: 256 * 256 * 4,
+            usage: w::BufferUsages::MAP_READ | w::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            w::TexelCopyBufferInfo {
+                buffer: &pixels,
+                layout: w::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(1024),
+                    rows_per_image: Some(256),
+                },
+            },
+            size,
+        );
+        gpu.queue.submit([encoder.finish()]);
+        let slice = pixels.slice(..);
+        slice.map_async(w::MapMode::Read, |result| result.unwrap());
+        gpu.device.poll(w::PollType::wait_indefinitely()).unwrap();
+        let data = slice.get_mapped_range().to_vec();
+        pixels.unmap();
+        data
+    };
+    for (index, entry) in pkg
+        .entries()
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.id.type_id == 0x2f4e681b)
+    {
+        let Ok(bytes) = pkg.read(entry) else { continue };
+        let Ok(file) = rw4::Rw4File::parse(&bytes) else {
+            continue;
+        };
+        if file
+            .sections_of_type(rw4::SectionType::MESH)
+            .next()
+            .is_none()
+        {
+            continue;
+        }
+        let Ok(doc) = super::document::entry(&pkg, index) else {
+            continue;
+        };
+        let Content::Mesh(model) = &doc.content else {
+            continue;
+        };
+        if !model.parts.iter().any(|v| v.texture.is_some()) {
+            continue;
+        }
+        let mut ed = Editor::new(doc);
+        let before = render(&mut ed);
+        let Content::Mesh(model) = &mut ed.doc.content else {
+            unreachable!()
+        };
+        for part in &mut model.parts {
+            part.texture = None
+        }
+        let after = render(&mut ed);
+        let changed = before
+            .chunks_exact(4)
+            .zip(after.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        if changed >= 32 {
+            eprintln!(
+                "RW4 {} textured vs plain: {changed} changed pixels",
+                entry.id
+            );
+            return;
+        }
+    }
+    panic!("No visible textured RW4 mesh in the graphics package");
+}
