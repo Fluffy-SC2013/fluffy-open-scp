@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::tooltip::Tooltip;
 pub(super) struct Navigation {
     pub back: Page,
     pub query: Entity<InputState>,
@@ -46,6 +47,7 @@ const SECTIONS: &[Section] = &[
             (Page::Projects, IconName::Building2),
             (Page::Overrides, IconName::Inspector),
             (Page::Maps, IconName::Map),
+            (Page::Editor, IconName::Frame),
             (Page::Raster, IconName::Palette),
         ],
     ),
@@ -71,7 +73,6 @@ const SECTIONS: &[Section] = &[
         "更多工具",
         "More tools",
         &[
-            (Page::Editor, IconName::Map),
             (Page::Camera, IconName::Eye),
             (Page::Distribution, IconName::FolderOpen),
             (Page::Activity, IconName::ChartPie),
@@ -88,9 +89,28 @@ fn symbol(
     cx: &Context<Studio>,
     f: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
 ) -> Stateful<Div> {
+    let l = p.language;
+    let tip = match id {
+        "menu" => l.t("展开或收起侧栏", "Toggle sidebar"),
+        "theme" => {
+            if p.dark {
+                l.t("切换浅色主题", "Use light theme")
+            } else {
+                l.t("切换深色主题", "Use dark theme")
+            }
+        }
+        "events" => Page::Activity.title(l),
+        "full-screen" => l.t("切换全屏", "Toggle full screen"),
+        "settings" => Page::Settings.title(l),
+        "close-others" => l.t("关闭其他页签", "Close other tabs"),
+        "close-tabs" => l.t("关闭所有页签", "Close all tabs"),
+        _ => unreachable!("navigation icon without an accessible name"),
+    };
     row()
         .id(id)
-        .size(px(27.))
+        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+        .size(px(28.))
+        .flex_none()
         .justify_center()
         .rounded_sm()
         .cursor_pointer()
@@ -99,7 +119,163 @@ fn symbol(
         .child(Icon::new(name).size(px(16.)))
         .on_click(cx.listener(move |s, _, w, cx| f(s, w, cx)))
 }
+fn tab_icon(page: Page) -> IconName {
+    if page == Page::Search {
+        return IconName::Search;
+    }
+    SECTIONS
+        .iter()
+        .flat_map(|s| s.2.iter())
+        .find(|(p, _)| *p == page)
+        .map(|(_, icon)| icon.clone())
+        .unwrap_or(IconName::File)
+}
+fn adjacent(tabs: &[Page], page: Page, back: bool) -> Page {
+    let n = tabs.len();
+    let Some(i) = tabs.iter().position(|v| *v == page) else {
+        return Page::Overview;
+    };
+    tabs[if back { (i + n - 1) % n } else { (i + 1) % n }]
+}
 impl Studio {
+    fn changed_tab(&self, page: Page, cx: &App) -> bool {
+        match page {
+            Page::Workflow => self.shell.flow.changed(cx),
+            Page::Editor => self.changed(),
+            Page::Packages => self.shell.browser.property_changed(cx),
+            Page::Camera => self.shell.camera.changed(cx),
+            _ => false,
+        }
+    }
+    fn keep_tabs(&mut self, current: bool, cx: &mut Context<Self>) {
+        let protect_text = self.shell.text_changed(cx);
+        self.shell.tabs = self
+            .shell
+            .tabs
+            .iter()
+            .copied()
+            .filter(|&page| {
+                page == Page::Overview
+                    || current && page == self.shell.page
+                    || self.changed_tab(page, cx)
+                    || protect_text && matches!(page, Page::Docs | Page::Notes | Page::Files)
+            })
+            .collect();
+        if let Some(i) = self.shell.tabs.iter().position(|v| *v == self.shell.page) {
+            self.shell.tab_scroll.scroll_to_item(i)
+        }
+        cx.notify()
+    }
+    pub(super) fn close_tab(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
+        if page == Page::Overview || self.shell.working || self.busy {
+            return;
+        }
+        let Some(i) = self.shell.tabs.iter().position(|v| *v == page) else {
+            return;
+        };
+        self.shell.tabs.remove(i);
+        if self.shell.page == page {
+            let next = self
+                .shell
+                .tabs
+                .get(i)
+                .or_else(|| self.shell.tabs.last())
+                .copied()
+                .unwrap_or(Page::Overview);
+            self.go(next, w, cx);
+        } else {
+            cx.notify()
+        }
+    }
+    pub(super) fn cycle_tabs(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let next = adjacent(&self.shell.tabs, self.shell.page, back);
+        if self.shell.page != next {
+            self.go(next, w, cx)
+        }
+    }
+    pub(super) fn tabs_view(&self, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let l = p.language;
+        let mut tabs = row()
+            .id("tabs")
+            .gap_0()
+            .overflow_x_scroll()
+            .track_scroll(&self.shell.tab_scroll)
+            .flex_1()
+            .min_w_0();
+        for &page in &self.shell.tabs {
+            let selected = self.shell.page == page;
+            let dirty = self.changed_tab(page, cx);
+            let title = page.title(l);
+            let tip = if dirty {
+                format!("{}  ·  {}", title, l.t("未保存", "Unsaved"))
+            } else {
+                title.to_owned()
+            };
+            tabs = tabs.child(
+                row()
+                    .id(("tab", page as usize))
+                    .gap_1()
+                    .h(px(33.))
+                    .pl_3()
+                    .pr_2()
+                    .cursor_pointer()
+                    .flex_none()
+                    .text_size(px(12.))
+                    .border_b_2()
+                    .border_color(rgb(if selected { p.primary } else { p.surface }))
+                    .text_color(rgb(if selected { p.ink } else { p.muted }))
+                    .when(selected, |tab| {
+                        tab.bg(rgb(p.bg)).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .hover(move |tab| tab.bg(rgb(p.hover)).text_color(rgb(p.ink)))
+                    .child(
+                        Icon::new(tab_icon(page))
+                            .size(px(14.))
+                            .text_color(rgb(if selected { p.brand } else { p.muted })),
+                    )
+                    .child(div().px_1().child(title))
+                    .when(dirty, |tab| {
+                        tab.child(div().rounded_full().size(px(6.)).bg(rgb(p.brand)))
+                    })
+                    .when(page != Page::Overview, |tab| {
+                        tab.child(
+                            div()
+                                .id(("close-tab", page as usize))
+                                .flex()
+                                .justify_center()
+                                .items_center()
+                                .size(px(18.))
+                                .rounded_sm()
+                                .text_color(rgb(p.muted))
+                                .hover(move |d| d.bg(rgb(p.active)).text_color(rgb(p.ink)))
+                                .child(Icon::new(IconName::Close).size(px(11.)))
+                                .tooltip(move |w, cx| {
+                                    Tooltip::new(l.t("关闭页签  ·  Ctrl W", "Close tab  ·  Ctrl W"))
+                                        .build(w, cx)
+                                })
+                                .on_click(cx.listener(move |s, _, w, cx| {
+                                    cx.stop_propagation();
+                                    s.close_tab(page, w, cx)
+                                })),
+                        )
+                    })
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |s, _, w, cx| {
+                            cx.stop_propagation();
+                            s.close_tab(page, w, cx)
+                        }),
+                    )
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        if s.shell.page != page {
+                            s.go(page, w, cx)
+                        }
+                    })),
+            );
+        }
+        tabs
+    }
     pub(super) fn title_bar(
         &self,
         p: Palette,
@@ -116,10 +292,20 @@ impl Studio {
                     .min_w_0()
                     .pl_2()
                     .pr_3()
-                    .child(symbol("menu", IconName::Menu, p, cx, |s, _, cx| {
-                        s.shell.compact = !s.shell.compact;
-                        cx.notify()
-                    }))
+                    .child(symbol(
+                        "menu",
+                        if self.shell.compact {
+                            IconName::PanelLeftOpen
+                        } else {
+                            IconName::PanelLeftClose
+                        },
+                        p,
+                        cx,
+                        |s, _, cx| {
+                            s.shell.compact = !s.shell.compact;
+                            cx.notify()
+                        },
+                    ))
                     .child(
                         row()
                             .id("home")
@@ -195,7 +381,15 @@ impl Studio {
                     })
                     .mt_2()
                     .text_color(rgb(p.muted))
-                    .child(Icon::new(IconName::Menu).size(px(15.)))
+                    .child(
+                        Icon::new(if self.shell.navigation.more {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(px(15.)),
+                    )
+                    .tooltip(move |w, cx| Tooltip::new(l.t(zh, en)).build(w, cx))
                     .when(!compact, |d| d.child(l.t(zh, en))),
                 );
                 if !self.shell.navigation.more {
@@ -205,10 +399,10 @@ impl Studio {
                 list = list.child(
                     muted(p, l.t(zh, en))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .opacity(0.77)
+                        .text_size(px(11.))
                         .px_2()
-                        .mt_4()
-                        .mb_2()
+                        .mt_3()
+                        .mb_1()
                         .flex_none(),
                 )
             }
@@ -217,12 +411,24 @@ impl Studio {
                 let active = page == self.shell.page;
                 list = list.child(
                     item(("nav", page as usize), active, cx, move |s, w, cx| {
-                        s.go(page, w, cx)
+                        if page != s.shell.page {
+                            s.go(page, w, cx)
+                        }
                     })
-                    .h(px(34.))
+                    .h(px(32.))
+                    .when(compact, |v| {
+                        v.justify_center()
+                            .tooltip(move |w, cx| Tooltip::new(page.title(l)).build(w, cx))
+                    })
                     .text_color(rgb(if active { p.ink } else { p.muted }))
-                    .child(Icon::new(name.clone()).size(px(16.)))
-                    .when(!compact, |d| d.child(page.title(l))),
+                    .child(
+                        Icon::new(name.clone())
+                            .size(px(16.))
+                            .text_color(rgb(if active { p.brand } else { p.muted })),
+                    )
+                    .when(!compact, |d| {
+                        d.child(div().min_w_0().truncate().child(page.title(l)))
+                    }),
                 );
             }
         }
@@ -248,15 +454,15 @@ impl Studio {
                 p,
                 cx,
                 |s, _, cx| {
-                    s.shell
-                        .tabs
-                        .retain(|page| *page == s.shell.page || *page == Page::Overview);
-                    cx.notify()
+                    if s.shell.working || s.busy {
+                        return;
+                    }
+                    s.keep_tabs(true, cx);
                 },
             ))
             .child(symbol("close-tabs", IconName::Delete, p, cx, |s, w, cx| {
                 if !s.shell.working && !s.busy {
-                    s.shell.tabs.retain(|page| *page == Page::Overview);
+                    s.keep_tabs(false, cx);
                     s.go(Page::Overview, w, cx)
                 }
             }))
@@ -347,5 +553,18 @@ impl Studio {
                 d.child(muted(p, l.t("无匹配结果", "No matches")))
             })
             .child(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Page, adjacent};
+    #[test]
+    fn tabs_cycle_in_both_directions() {
+        let pages = [Page::Overview, Page::Workflow, Page::Files];
+        assert_eq!(adjacent(&pages, Page::Files, false), Page::Overview);
+        assert_eq!(adjacent(&pages, Page::Overview, true), Page::Files);
+        assert_eq!(adjacent(&pages, Page::Workflow, true), Page::Overview);
+        assert_eq!(adjacent(&[], Page::Overview, false), Page::Overview)
     }
 }

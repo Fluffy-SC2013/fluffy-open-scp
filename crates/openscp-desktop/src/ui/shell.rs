@@ -608,50 +608,10 @@ impl Render for Studio {
         self.mount_camera(w, cx);
         let p = *cx.global::<Palette>();
         let l = self.language;
-        let mut tabs = row()
-            .id("tabs")
-            .overflow_x_scroll()
-            .track_scroll(&self.shell.tab_scroll)
-            .flex_1()
-            .min_w_0();
-        for &page in &self.shell.tabs {
-            let selected = self.shell.page == page;
-            tabs = tabs.child(
-                row()
-                    .id(("tab", page as usize))
-                    .px_3()
-                    .h(px(32.))
-                    .cursor_pointer()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .border_b_2()
-                    .border_color(rgb(if selected { p.brand } else { p.surface }))
-                    .text_color(rgb(if selected { p.brand } else { p.muted }))
-                    .hover(move |d| d.bg(rgb(p.hover)))
-                    .child(page.title(l))
-                    .when(selected && page != Page::Overview, |tab| {
-                        tab.child(
-                            div()
-                                .id(("close-tab", page as usize))
-                                .child(Icon::new(IconName::Close).size(px(12.)))
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    cx.stop_propagation();
-                                    if s.shell.working || s.busy {
-                                        return;
-                                    }
-                                    s.shell.tabs.retain(|v| *v != page);
-                                    let next =
-                                        s.shell.tabs.last().copied().unwrap_or(Page::Overview);
-                                    s.go(next, w, cx)
-                                })),
-                        )
-                    })
-                    .on_click(cx.listener(move |s, _, w, cx| s.go(page, w, cx))),
-            )
-        }
+        let tabs = self.tabs_view(p, cx);
         let top = row()
-            .h(px(32.))
-            .px_2()
+            .h(px(34.))
+            .pr_2()
             .flex_none()
             .bg(rgb(p.surface))
             .border_b_1()
@@ -669,13 +629,20 @@ impl Render for Studio {
             .bg(rgb(p.bg))
             .text_color(rgb(p.ink))
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                if (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
-                    && e.keystroke.key == "k"
-                {
+                let command = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
+                if command && e.keystroke.key == "tab" {
+                    cx.stop_propagation();
+                    s.cycle_tabs(e.keystroke.modifiers.shift, w, cx)
+                } else if command && e.keystroke.key == "w" {
+                    cx.stop_propagation();
+                    s.close_tab(s.shell.page, w, cx);
+                } else if command && e.keystroke.key == "k" {
                     cx.stop_propagation();
                     s.show_search(w, cx)
                 } else if s.shell.page == Page::Search && e.keystroke.key == "escape" {
                     s.go(s.shell.navigation.back, w, cx)
+                } else if s.shell.page == Page::Workflow && s.focus.is_focused(w) {
+                    s.graph_key(e, cx)
                 }
             }))
             .child(self.title_bar(p, w, cx))

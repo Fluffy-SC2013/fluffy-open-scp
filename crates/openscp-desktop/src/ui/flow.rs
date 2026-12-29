@@ -21,6 +21,7 @@ pub(super) struct Flow {
     zoom: f32,
     drag: Option<(Option<usize>, Vec2)>,
     source: Option<String>,
+    board: board::Board,
     images: art::Artwork,
     show_images: bool,
     history: Vec<Graph>,
@@ -94,6 +95,7 @@ impl Flow {
     }
     fn install(&mut self, snapshot: Snapshot) {
         let same = self.project() == Some(snapshot.graph.project.as_str());
+        self.cancel_link();
         let zoom = if same { self.zoom } else { 0.8 };
         let origin = if same { self.origin } else { Vec2::ZERO };
         let selected = if same && self.selected < snapshot.graph.nodes.len() {
@@ -101,7 +103,13 @@ impl Flow {
         } else {
             0
         };
+        let board = if same {
+            std::mem::take(&mut self.board)
+        } else {
+            Default::default()
+        };
         *self = Self {
+            board,
             doc: Some(snapshot),
             selected,
             zoom,
@@ -155,12 +163,35 @@ impl Flow {
             std::mem::swap(&mut state.graph, &mut graph);
             to.push(graph);
             self.modified = true;
-            self.source = None;
+            self.cancel_link();
             self.reset_form()
         }
     }
 }
 impl Studio {
+    pub(super) fn graph_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let f = &mut self.shell.flow;
+        if self.shell.working
+            || f.show_images
+            || !f.doc.as_ref().is_some_and(|d| !d.graph.nodes.is_empty())
+        {
+            return;
+        }
+        let command = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
+        let key = e.keystroke.key.as_str();
+        match (command, key) {
+            (false, "escape") if f.source.is_some() => f.cancel_link(),
+            (false, "f") if e.keystroke.modifiers.shift => f.frame_selected(),
+            (false, "f") => f.fit(),
+            (true, "z" | "y") => {
+                let redo = key == "y" || e.keystroke.modifiers.shift;
+                self.edit_flow(cx, |f| f.history(redo))
+            }
+            _ => return,
+        }
+        cx.notify();
+        cx.stop_propagation()
+    }
     pub(super) fn flow_guard(&mut self, cx: &mut Context<Self>) -> bool {
         if self.shell.flow.changed(cx) {
             self.navigate(Page::Workflow, cx);
@@ -333,11 +364,18 @@ impl Studio {
             match graph.connect(from, to, slot, connect) {
                 Err(e) => error = Some(e),
                 Ok(()) => {
+                    if graph.dependencies == s.graph.dependencies
+                        && graph.schema(to).map(|s| &s.config)
+                            == s.graph.schema(to).map(|s| &s.config)
+                    {
+                        flow.cancel_link();
+                        return;
+                    }
                     flow.remember();
                     flow.doc.as_mut().unwrap().graph = graph;
                     flow.modified = true;
                     flow.reset_form();
-                    flow.source = None;
+                    flow.cancel_link();
                 }
             }
         });
@@ -498,7 +536,7 @@ impl Studio {
                 .child(top)
                 .child(self.artwork_view(p, cx));
         }
-        let mut side = panel(p).w(px(312.)).flex_none().min_h_0();
+        let mut side = panel(p).p_3().gap_2().w(px(300.)).flex_none().min_h_0();
         let target = &g.nodes[flow.selected];
         let id = target.id.clone();
         side = side
@@ -546,7 +584,10 @@ impl Studio {
             bottom = bottom.child(
                 item(("issue", i), false, cx, move |s, _, cx| {
                     if let Some(i) = n {
-                        s.choose_flow_node(i, cx)
+                        s.choose_flow_node(i, cx);
+                        if s.failed.is_none() {
+                            s.shell.flow.frame_selected()
+                        }
                     }
                 })
                 .child(div().text_color(rgb(p.danger)).child(d.code.clone()))
