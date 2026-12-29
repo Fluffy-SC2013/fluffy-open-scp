@@ -521,11 +521,7 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
         Content::Mesh(_) if ed.white_model => 4.,
         _ => 2.,
     };
-    let cells = if mode == 0. && ed.camera.pitch > 0. {
-        ed.doc.size[0].min(640)
-    } else {
-        1
-    };
+    let cells = if mode == 0. { ed.terrain_cells() } else { 1 };
     let mut params = [0f32; FLOATS];
     params[..16].copy_from_slice(&ed.camera.matrix(view).to_cols_array());
     let [w, h] = ed.doc.size;

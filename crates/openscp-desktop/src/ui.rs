@@ -339,7 +339,7 @@ impl Studio {
                         if ed.tool == Tool::Route || t == Tool::Route {
                             ed.geometry_dirty = true
                         }
-                        if t.brush() || matches!(t, Tool::Move | Tool::Route) {
+                        if t == Tool::Route {
                             ed.camera.pitch = 0.;
                             ed.camera.yaw = 0.
                         }
@@ -397,8 +397,9 @@ impl Studio {
             ed.finish();
             self.drag = Some(ndc)
         }
+        let last_hit = ed.cursor;
         if ed.tool.brush() {
-            ed.cursor = Some(ed.pick(ndc, view))
+            ed.cursor = ed.brush_hit(ndc, view)
         }
         if self.drag.is_none() {
             if ed.tool.brush() {
@@ -419,11 +420,17 @@ impl Studio {
                 }
             }
             Tool::Move if down => ed.select(ndc, view),
-            Tool::Move => ed.translate(
-                (delta * view / (2. * ed.camera.zoom * view.min_element()) * ed.doc.extent)
-                    .extend(0.),
-            ),
-            _ => ed.line(ed.pick(prev, view), ed.pick(ndc, view)),
+            Tool::Move => ed.translate(ed.camera.translate_on_plane(delta, view, ed.doc.extent)),
+            _ => {
+                if let Some(point) = ed.cursor {
+                    let from = if down {
+                        point
+                    } else {
+                        last_hit.unwrap_or(point)
+                    };
+                    ed.line(from, point)
+                }
+            }
         }
         self.drag = Some(ndc);
         self.saved = false;
@@ -440,13 +447,13 @@ impl Studio {
             && (!matches!(
                 ed.doc.content,
                 Content::Mesh(_) | Content::Scene { .. } | Content::Height { .. }
-            ) || ed.tool.brush()
-                || matches!(ed.tool, Tool::Move | Tool::Route))
+            ) || ed.tool == Tool::Route)
         {
             return;
         }
         ed.finish();
         self.focus.focus(window);
+        ed.cursor = None;
         self.navigation_drag = Some((e.button, xy(e.position)));
         cx.notify()
     }

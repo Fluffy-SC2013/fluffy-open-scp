@@ -1,6 +1,8 @@
 use crate::document::{Content, Document};
 use glam::{Mat4, Vec2, Vec3};
 use std::collections::VecDeque;
+#[path = "picking.rs"]
+mod picking;
 #[path = "routes.rs"]
 mod routes;
 pub use routes::RouteAction;
