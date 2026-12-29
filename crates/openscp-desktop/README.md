@@ -36,6 +36,12 @@ Windows 开发入口使用 GPUI 0.2.2 与 wgpu 29，三维视口需要支持 Dir
 
 `pnpm run dev:desktop:tauri` 保留完整工作台。原生端仍缺少完整的建筑行为图和材质渲染、道路和城市布局工具、资源与音视频的高级编辑和写回、部分分发和诊断流程。非 Windows 入口及正式打包仍使用旧宿主。完成这些流程及界面对照验收前，不移除旧入口。
 
+## Windows 原生打包
+
+使用 Python 3.10 或更高版本执行 `python scripts/package_native_desktop.py`，或运行 `pnpm run build:desktop`。默认使用 release 配置。开发版使用 `python scripts/package_native_desktop.py --profile dev`。脚本检查原生依赖树，读取 Cargo 本次构建返回的程序路径，从资源目录读取数据库、图集清单及每组五张贴图。压缩包在 `tmp/native-desktop-日期/` 下，附带 SHA-256 清单，写入完成后逐文件读回验证。
+
+把完整 ZIP 解压到具有正常用户权限的独立目录，保留 `OpenSCP.exe` 与 `resources/` 的相对位置。不要将低完整性构建目录直接移动到安装目录。原生程序使用现有应用的数据目录。此压缩包用于原生工作台验收，旧宿主的安装包发布流程暂时保留。
+
 ## 回归检查
 
 请在仓库根目录的 PowerShell 中执行。真实包只读，写入用的数据库、项目和输出位于项目 `tmp/` 中。隔离窗口检查仅在显式启用 `shell-smoke` 的调试构建中提供，不会启动游戏。

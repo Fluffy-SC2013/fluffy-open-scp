@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:desktop": "node scripts/native-desktop.mjs",
+    "build:desktop": "python scripts/package_native_desktop.py",
     "dev:desktop:tauri": "node scripts/dev-desktop.mjs",
     "build": "node scripts/build.mjs",
     "check": "vue-tsc -b --noEmit",
