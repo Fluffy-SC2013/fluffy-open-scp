@@ -17,6 +17,7 @@ pub(crate) mod asset_build_m0;
 pub mod asset_build_m1;
 pub(crate) mod asset_build_samples;
 mod asset_dependencies;
+#[path = "../../crates/openscp-project/src/atomic_fs.rs"]
 mod atomic_fs;
 mod audio_native;
 mod building_animation_preview;

@@ -1632,7 +1632,7 @@ mod tests {
 
     #[test]
     fn san_diego_v6_csv_portal_tangent_bay_bridge_and_chord_spacing() {
-        let csv = include_str!("../../docs/re/san-diego-v6-highway-points.csv");
+        let csv = include_str!("../../../docs/re/san-diego-v6-highway-points.csv");
         let pts: Vec<[f32; 3]> = csv
             .lines()
             .skip(1)

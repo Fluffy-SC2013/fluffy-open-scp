@@ -1,0 +1,214 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+include!("io.rs");
+include!("schema.rs");
+pub fn digest(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+
+mod map_project {
+    use super::*;
+    include!("registry.rs");
+}
+
+#[allow(dead_code)]
+mod map_editor {
+    use super::*;
+    use base64::Engine;
+    use std::io::Cursor;
+    include!("document.rs");
+    include!("preview_png.rs");
+}
+#[allow(dead_code)]
+#[path = "map_editor_generation.rs"]
+mod map_editor_generation;
+#[allow(dead_code)]
+#[path = "map_editor_terrain.rs"]
+mod map_editor_terrain;
+#[allow(dead_code)]
+#[path = "map_exits.rs"]
+mod map_exits;
+#[allow(dead_code)]
+#[path = "map_gray.rs"]
+mod map_gray;
+#[allow(dead_code)]
+#[path = "map_ground_routes.rs"]
+mod map_ground_routes;
+#[allow(dead_code)]
+#[path = "map_route_smoothing.rs"]
+mod map_route_smoothing;
+#[allow(dead_code)]
+#[path = "map_shore.rs"]
+mod map_shore;
+
+/// Host-neutral map session. Retain the authored document and all input
+/// revisions separately from the editable GPU upload buffer.
+#[derive(Clone)]
+pub struct MapProject {
+    root: PathBuf,
+    manifest: Value,
+    draft: map_editor::Draft,
+    schemas: Vec<Schema>,
+    revisions: Vec<(String, String)>,
+}
+
+impl MapProject {
+    pub fn open(root: &Path) -> Result<(Self, Vec<u16>), String> {
+        let manifest = read_json(&safe_path(root, "package.json")?)?;
+        if manifest["mod_type"] != "map"
+            || manifest["format"] != "openscp.mod"
+            || manifest["manifest_version"] != 2
+            || manifest["engine"]["enabled"] != true
+            || manifest["engine"]["version"] != 1
+            || manifest["origin"] != "openscp"
+            || !manifest["map_editor"]["schema"].is_string()
+        {
+            return Err("mapEditor.notMap".into());
+        }
+        let nodes: Vec<Node> =
+            serde_json::from_value(manifest["nodes"].clone()).map_err(|e| e.to_string())?;
+        if nodes.len() > 128 {
+            return Err("mapEditor.invalidDraft".into());
+        }
+        let mut revisions = Vec::new();
+        let mut schemas = Vec::<Schema>::new();
+        for node in nodes {
+            let file = safe_path(root, &node.schema)?;
+            let value = read_json(&file)?;
+            let schema: Schema =
+                serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            if schema.id != node.id
+                || schema.kind != node.kind
+                || schema.schema_version != 1
+                || schemas.iter().any(|s| s.id == node.id)
+            {
+                return Err("mapEditor.invalidDraft".into());
+            }
+            revisions.push((node.schema, file_digest(&file)?));
+            schemas.push(schema);
+        }
+        let path = manifest["map_editor"]["schema"].as_str().unwrap();
+        revisions.push((path.to_owned(), file_digest(&safe_path(root, path)?)?));
+        let draft = map_editor::load(root, &manifest, 523)?;
+        if matches!(draft.generation.mode.as_str(), "baked" | "grayscale") {
+            let asset = &draft.generation.asset;
+            revisions.push((asset.clone(), file_digest(&safe_path(root, asset)?)?));
+        }
+        let heights = map_editor_terrain::height_field(root, &draft)?;
+        Ok((
+            Self {
+                root: root.to_owned(),
+                manifest,
+                draft,
+                schemas,
+                revisions,
+            },
+            heights,
+        ))
+    }
+    pub fn side(&self) -> usize {
+        (self.draft.side_meters / 8.).round() as usize
+    }
+    pub fn meters(&self) -> f64 {
+        self.draft.side_meters
+    }
+    pub fn water(&self) -> f64 {
+        self.draft.sea_level
+    }
+    pub fn maximum(&self) -> u16 {
+        self.draft
+            .generation
+            .max_elevation
+            .and_then(|h| sc_map::native_height::from_world(h).ok())
+            .unwrap_or(u16::MAX)
+    }
+    pub fn raw_per_meter(&self) -> f64 {
+        map_editor_terrain::raw_per_meter(&self.draft)
+    }
+    pub fn routes(&self) -> impl Iterator<Item = (&str, &[[f32; 3]])> {
+        self.draft
+            .routes
+            .iter()
+            .map(|r| (r.kind.as_str(), r.vertices.as_slice()))
+    }
+    fn unchanged(&self) -> Result<(), String> {
+        let changed = "mapEditor.projectChanged";
+        if read_json(&safe_path(&self.root, "package.json")?)? != self.manifest {
+            return Err(changed.into());
+        }
+        for (relative, original) in &self.revisions {
+            if file_digest(&safe_path(&self.root, relative)?)? != *original {
+                return Err(changed.into());
+            }
+        }
+        Ok(())
+    }
+    /// Commit immutable assets first. Only the final atomic package.json
+    /// replacement makes a new document visible to Actions.
+    pub fn save(&mut self, heights: &[u16]) -> Result<(), String> {
+        self.unchanged()?;
+        let mut draft = self.draft.clone();
+        if heights.len() != self.side() * self.side() || heights.iter().any(|&v| v > self.maximum())
+        {
+            return Err("map.terrain.invalidGrid".into());
+        }
+        safe_path(&self.root, "assets/maps/heightmaps")?;
+        map_editor_terrain::bake_field(&self.root, &mut draft, heights)?;
+        map_editor::validate(&draft)?;
+        if map_editor_terrain::height_field(&self.root, &draft)? != heights {
+            return Err("mapEditor.heightMismatch".into());
+        }
+        let value = json!(draft);
+        let data = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+        if data.len() > 4 * 1024 * 1024 {
+            return Err("mapEditor.invalidDraft".into());
+        }
+        let hash = digest(&data);
+        let relative = format!("schemas/map/editor-{}.json", &hash[..16]);
+        let path = safe_path(&self.root, &relative)?;
+        if !path.exists() {
+            save_json(&self.root, &relative, &value, false)?;
+        }
+        let encoded = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
+        if fs::read(&path).map_err(|e| e.to_string())? != encoded {
+            return Err("mapEditor.projectChanged".into());
+        }
+        let readback: map_editor::Draft =
+            serde_json::from_value(read_json(&path)?).map_err(|e| e.to_string())?;
+        map_editor::validate(&readback)?;
+        let asset = draft.generation.asset.clone();
+        let asset_hash = file_digest(&safe_path(&self.root, &asset)?)?;
+        let mut manifest = self.manifest.clone();
+        manifest["map_editor"] = json!({"version":1,"schema":relative,"grayscale":null});
+        map_project::register(&mut manifest, &self.schemas);
+        self.unchanged()?;
+        save_json(&self.root, "package.json", &manifest, true)?;
+        self.revisions.truncate(self.schemas.len());
+        self.revisions.push((relative, digest(&encoded)));
+        self.revisions.push((asset, asset_hash));
+        self.draft = draft;
+        self.manifest = manifest;
+        Ok(())
+    }
+}
+
+fn file_digest(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut h = Sha256::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", h.finalize()))
+}

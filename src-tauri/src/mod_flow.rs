@@ -23,25 +23,25 @@ mod map_boundary;
 mod map_8k;
 #[path = "mod_flow_map_editor.rs"]
 mod map_editor;
-#[path = "mod_flow_map_editor_generation.rs"]
+#[path = "../../crates/openscp-project/src/map_editor_generation.rs"]
 mod map_editor_generation;
-#[path = "mod_flow_map_exits.rs"]
+#[path = "../../crates/openscp-project/src/map_exits.rs"]
 mod map_exits;
 #[path = "mod_flow_map_editor_assets.rs"]
 mod map_editor_assets;
-#[path = "mod_flow_map_editor_terrain.rs"]
+#[path = "../../crates/openscp-project/src/map_editor_terrain.rs"]
 mod map_editor_terrain;
-#[path = "mod_flow_map_gray.rs"]
+#[path = "../../crates/openscp-project/src/map_gray.rs"]
 mod map_gray;
-#[path = "mod_flow_map_ground_routes.rs"]
+#[path = "../../crates/openscp-project/src/map_ground_routes.rs"]
 mod map_ground_routes;
-#[path = "mod_flow_map_shore.rs"]
+#[path = "../../crates/openscp-project/src/map_shore.rs"]
 mod map_shore;
 #[path = "mod_flow_map_sources.rs"]
 pub(crate) mod map_sources;
 #[path = "mod_flow_map_discovery.rs"]
 mod map_discovery;
-#[path = "mod_flow_map_route_smoothing.rs"]
+#[path = "../../crates/openscp-project/src/map_route_smoothing.rs"]
 mod map_route_smoothing;
 #[cfg(test)]
 #[path = "mod_flow_map_native_tests.rs"]
@@ -325,57 +325,10 @@ fn file_digest(path: &Path) -> Result<String, String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-pub fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    if relative.is_empty() || relative.contains(['\\', ':', '\0']) {
-        return Err("Invalid project path".into());
-    }
-    let mut path = root.to_path_buf();
-    for part in relative.split('/') {
-        if part.is_empty() || part == "." || part == ".." {
-            return Err("Path escapes project".into());
-        }
-        path.push(part);
-        if let Ok(m) = fs::symlink_metadata(&path) {
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                if m.file_attributes() & 0x400 != 0 {
-                    return Err("Reparse point is not allowed".into());
-                }
-            }
-            if m.file_type().is_symlink() {
-                return Err("Symbolic link is not allowed".into());
-            }
-        }
-    }
-    Ok(path)
-}
-fn read_json(path: &Path) -> Result<Value, String> {
-    if fs::metadata(path).map_err(|e| e.to_string())?.len() > 4 * 1024 * 1024 {
-        return Err("JSON exceeds 4 MiB".into());
-    }
-    serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
-}
-fn save_json(root: &Path, relative: &str, v: &Value, replace: bool) -> Result<(), String> {
-    let path = safe_path(root, relative)?;
-    let bytes = serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?;
-    crate::atomic_fs::write_atomic(&path, &bytes, replace).map_err(|e| e.to_string())
-}
+include!("../../crates/openscp-project/src/io.rs");
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Node {
-    pub id: String,
-    pub schema: String,
-    pub kind: String,
-    pub position: [f64; 2],
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Schema {
-    pub schema_version: u32,
-    pub id: String,
-    pub kind: String,
-    pub config: Value,
-}
+include!("../../crates/openscp-project/src/schema.rs");
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntermediateModel {
     pub version: u32,

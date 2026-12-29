@@ -1,0 +1,10 @@
+//! Saved OpenSCP documents. A native host never needs a Tauri runtime.
+//! Keep the existing compiler's module paths for its host-specific tests.
+mod atomic_fs;
+mod mod_flow;
+
+pub use mod_flow::MapProject;
+
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8], replace: bool) -> std::io::Result<()> {
+    atomic_fs::write_atomic(path, bytes, replace)
+}

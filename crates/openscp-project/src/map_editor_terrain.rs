@@ -5,7 +5,7 @@
 //! and brushes into the 1024² city height field plus its derived ground and
 //! water-depth fields and the highway curve the template expects.
 use super::map_editor::{Draft, Stroke};
-use sc_properties::region_authoring::{CoastalRegion, CoastalRegionSpec, ECO_SIDE, HEIGHT_SIDE, generate_coastal_region};
+use sc_properties::region_authoring::{CoastalRegion, CoastalRegionSpec, HEIGHT_SIDE, generate_coastal_region};
 use sc_properties::region_state::StateCurve;
 use sc_map::terrain::Terrain;
 
@@ -330,6 +330,8 @@ pub(super) fn highway(draft: &Draft) -> Result<StateCurve, String> {
     })
 }
 
+const HEIGHT_KINDS: [&str; 4] = ["raise", "lower", "level", "flatten"];
+
 /// Commit every terrain stroke into a 16-bit heightmap asset and clear them.
 ///
 /// The saved document keeps resource strokes (wind, coal, ...) and switches to the `baked`
@@ -337,7 +339,6 @@ pub(super) fn highway(draft: &Draft) -> Result<StateCurve, String> {
 /// editor's stroke budget: the terrain is committed, the undo list empties and the brush
 /// capacity starts over on every save.
 pub(crate) fn bake_height_strokes(root: &std::path::Path, draft: &mut Draft) -> Result<(), String> {
-    const HEIGHT_KINDS: [&str; 4] = ["raise", "lower", "level", "flatten"];
     if !draft
         .strokes
         .iter()
@@ -345,17 +346,22 @@ pub(crate) fn bake_height_strokes(root: &std::path::Path, draft: &mut Draft) -> 
     {
         return Ok(());
     }
-    let (width, height) = dims(draft)?;
     // Commit exactly what the editor previews; the build-only coastal freeboard must not
     // silently reshape the terrain during a save.
     let heights = height_field(root, draft)?;
+    bake_field(root, draft, &heights)
+}
+
+pub(crate) fn bake_field(root: &std::path::Path, draft: &mut Draft, heights: &[u16]) -> Result<(), String> {
+    let (width, height) = dims(draft)?;
+    if heights.len() != width * height { return Err("map.terrain.invalidGrid".into()); }
     let mut raw = Vec::with_capacity(heights.len() * 2);
-    for value in &heights {
+    for value in heights {
         raw.extend_from_slice(&value.to_le_bytes());
     }
     let digest = &crate::mod_flow::digest(&raw)[..24];
     let relative = format!("assets/maps/heightmaps/baked-{digest}.png");
-    let path = root.join(&relative);
+    let path = crate::mod_flow::safe_path(root, &relative)?;
     if !path.exists() {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -566,8 +572,8 @@ mod tests {
         draft.generation.noise = Some(sc_map::procedural::NoiseSettings::default());
         let built = terrain(&root, &draft).unwrap();
         assert_eq!(built.heights.len(), HEIGHT_SIDE * HEIGHT_SIDE);
-        assert_eq!(built.ground.len(), ECO_SIDE * ECO_SIDE);
-        assert_eq!(built.water_depth.len(), ECO_SIDE * ECO_SIDE);
+        assert_eq!(built.ground.len(), sc_properties::region_authoring::ECO_SIDE.pow(2));
+        assert_eq!(built.water_depth.len(), sc_properties::region_authoring::ECO_SIDE.pow(2));
         // Without water there is no water thickness anywhere.
         draft.sea_level = -1000.;
         let dry = terrain(&root, &draft).unwrap();

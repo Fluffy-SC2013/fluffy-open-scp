@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/openscp-project",
     "crates/openscp-sdk",
     "crates/sc-save",
     "crates/sc-launch",
