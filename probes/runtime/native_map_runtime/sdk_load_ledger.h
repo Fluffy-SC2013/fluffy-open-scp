@@ -11,6 +11,10 @@ enum Work:unsigned {File,Inflate,RefPack,Lots,Mesh,Pump,Drain,Terrain};
 enum Field:unsigned {Start,Screen,Egb,World,Pending,Ready,End,Last,Mask,Transitions,Flags,
                      Views,Durations,MeshHits=21,Invalid=22,EgbEnd=23,WorkBase=24,Edges=48};
 static bool enabled;
+// Save entry is a UI policy even when the traffic ledger is disabled.
+// A file open alone (e.g. browsing saves) cannot pause a running city.
+enum SaveEntry:LONG {Idle,Reading,Loading};
+static volatile LONG saveEntry;
 static SRWLOCK gate=SRWLOCK_INIT;
 struct Lock {
     Lock(){AcquireSRWLockExclusive(&gate);}
@@ -78,6 +82,7 @@ static void world(){
     publish();
 }
 static void retire(){
+    InterlockedExchange(&saveEntry,Idle);
     if(!enabled)return;
     Lock guard;
     InterlockedExchange(&refinementGeneration,0);

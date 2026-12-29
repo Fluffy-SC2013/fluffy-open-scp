@@ -399,8 +399,11 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
             bindEntry(0x4628c0,{0x55,0x8b,0xec,0x83,0xe4,0xf8},loadAccel::parcels::stockPoly,loadAccel::parcels::poly);
             bindEntry(0x45d2d0,{0x83,0xec,0x08,0x53,0x55},loadAccel::parcels::stockSet,loadAccel::parcels::set);
         }
-        if(loadAccel::uiThrottle::matches(image))
+        if(loadAccel::uiThrottle::matches(image)){
+            if(loadAccel::uiThrottle::pauseMatches(image))
+                loadAccel::uiThrottle::setPaused=reinterpret_cast<decltype(loadAccel::uiThrottle::setPaused)>(image+0x36b420);
             bindEntry(0x63ee00,{0x81,0xec,0x80,0x00,0x00,0x00,0x53,0x55},loadAccel::uiThrottle::stock,loadAccel::uiThrottle::update);
+        }
         if(loadAccel::texTtl::matches(image)){
             loadAccel::texTtl::scanPerFrame=reinterpret_cast<unsigned*>(image+0x9ea614);
             bindEntry(0x0fb4a0,{0x55,0x8b,0xec,0x83,0xe4,0xf8},loadAccel::texTtl::stock,loadAccel::texTtl::update);

@@ -62,6 +62,35 @@ static void __fastcall update(Byte* self,void*,float a,float b){
 
 namespace uiThrottle {
 static void (__thiscall *stock)(Byte*,unsigned);
+static void (__thiscall *setPaused)(Byte*,bool);
+static constexpr unsigned turtle=0x0adea19fu;
+static bool pauseMatches(const Byte* base){
+    auto matchesRange=[base](unsigned start,unsigned size,unsigned expected){
+        unsigned hash=2166136261u;
+        for(unsigned i=0;i<size;++i)hash=(hash^base[start+i])*16777619u;
+        return hash==expected;
+    };
+    return word(base+0x9278fc)==0x76b420 && word(base+0x927a08)==0x76d5a0 &&
+           matchesRange(0x36b420,0x20f,0xccb3011a) && // cGameUI::SetGamePaused
+           matchesRange(0x37608d,0x1e,0x409ca329) && // finalize pauses under the loading screen
+           matchesRange(0x36ec83,0x24,0x8e16d9b5);   // screen dismissal restores turtle
+}
+static void pauseOnEntry(Byte* ui,unsigned mask,bool visible){
+    using namespace load42;
+    const LONG entry=ReadAcquire(&saveEntry);
+    if(entry==Idle || !setPaused)return;
+    if(visible || mask){
+        if(entry==Reading && visible && mask && mask<=7 && inSdkCity())
+            InterlockedCompareExchange(&saveEntry,Loading,Reading);
+        return;
+    }
+    // Consume before calling the UI. Its notifications can re-enter, and a
+    // second pause would overwrite the speed used by the resume shortcut.
+    if(InterlockedExchange(&saveEntry,Idle)!=Loading || !inSdkCity())return;
+    if(word(ui)==0xd278b4 && word(ui+0x18) && word(ui+0x1c) && !ui[0x20] &&
+       !word(ui+0x24) && word(ui+0x294)==turtle)
+        setPaused(ui,true);
+}
 static unsigned lastPhase;
 static unsigned ticksInPhase;
 static unsigned lastTickMs;
@@ -109,9 +138,13 @@ static void __fastcall update(Byte* self,void*,unsigned dtMs){
     // Only the existing UI operation can acknowledge the return from a
     // normal unthrottled update. Re-resolve the UI after the callback.
     auto record=[self](bool returned){
-        if(!self || !load42::enabled || !retail::ui)return;
+        if(!self || !retail::ui || (!load42::enabled && !ReadAcquire(&load42::saveEntry)))return;
         auto current=retail::ui();
-        if(!current || !load42::phase(word(current+0x78),current[0x76]!=0,returned))return;
+        if(!current)return;
+        const unsigned mask=word(current+0x78);
+        const bool visible=current[0x76]!=0;
+        pauseOnEntry(current,mask,visible);
+        if(!load42::phase(mask,visible,returned))return;
 #ifdef OPENSCP_SKYLINE_MEMORY
         // The load can finish long after terrain creation, including on D3D9.
         files::releaseIdle(false);

@@ -274,6 +274,7 @@ static bool __fastcall begin(File file,void*,unsigned access,unsigned create,uns
         return true;
     }
     if(save){
+        if(!inSdkCity())InterlockedCompareExchange(&load42::saveEntry,load42::Reading,load42::Idle);
         BY_HANDLE_FILE_INFORMATION meta{};
         if(GetFileInformationByHandle(h,&meta)){
             const unsigned identity[]={meta.dwVolumeSerialNumber,meta.nFileIndexHigh,

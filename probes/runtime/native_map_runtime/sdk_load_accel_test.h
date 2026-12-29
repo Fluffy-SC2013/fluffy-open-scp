@@ -171,6 +171,84 @@ static void __fastcall uiMock(Byte*,void*,unsigned dt){
     ++uiCalls;lastUiDt=dt;
 }
 
+static Byte gameUi[0x2a0];
+static Byte* __cdecl currentUi(){return gameUi;}
+static unsigned pauseCalls;
+static void __fastcall pauseMock(Byte* ui,void*,bool pause){
+    assert(ui==gameUi && pause && !ui[0x76] && !word(ui+0x78) && !ui[0x20]);
+    assert(load42::saveEntry==load42::Idle);
+    ++pauseCalls;
+    ui[0x20]=1;
+    sim16::put(ui+0x298,word(ui+0x294));
+    sim16::put(ui+0x294,0x0adea177u);
+}
+static void __fastcall dismissMock(Byte*,void*,unsigned){
+    gameUi[0x76]=0;
+    sim16::put(gameUi+0x294,loadAccel::uiThrottle::turtle);
+}
+static void testEntryPause(){
+    namespace throttle=loadAccel::uiThrottle;
+    auto wasUi=retail::ui;
+    auto wasUpdate=throttle::stock;
+    const bool ledger=load42::enabled;
+    retail::ui=currentUi;
+    loadtest::mock(throttle::setPaused,pauseMock);
+    throttle::intervalOverride=0;
+    Byte manager[0x90]={};
+    auto tick=[&](){throttle::update(manager,nullptr,16);};
+    auto enter=[&](bool saved){
+        loadtest::mock(throttle::stock,uiMock);
+        memset(gameUi,0,sizeof(gameUi));
+        sim16::put(gameUi,0xd278b4u);
+        sim16::put(gameUi+0x18,1u);sim16::put(gameUi+0x1c,1u);
+        gameUi[0x76]=1;
+        if(saved)InterlockedExchange(&load42::saveEntry,load42::Reading);
+        tick();
+        InterlockedExchangePointer(&sdkTerrain,gameUi);
+        load42::world();
+        gameUi[0x78]=7;tick();
+        gameUi[0x78]=0;tick(); // screen still up, pending work drained
+        assert(load42::saveEntry==(saved?load42::Loading:load42::Idle));
+    };
+    auto leave=[](){
+        InterlockedExchangePointer(&sdkTerrain,nullptr);
+        load42::retire();
+    };
+    for(bool enabled:{false,true}){
+        load42::enabled=enabled;
+        pauseCalls=0;
+        enter(true);
+        loadtest::mock(throttle::stock,dismissMock);
+        tick();
+        assert(pauseCalls==1 && gameUi[0x20] && word(gameUi+0x298)==throttle::turtle);
+        // Resume at the original speed, then change speed. Neither re-arms pause.
+        loadtest::mock(throttle::stock,uiMock);
+        gameUi[0x20]=0;sim16::put(gameUi+0x294,word(gameUi+0x298));tick();
+        sim16::put(gameUi+0x294,0x0adea1a3u);tick();
+        assert(pauseCalls==1 && !gameUi[0x20]);
+        leave();
+    }
+    load42::enabled=false;
+    enter(true);leave(); // cancelled load
+    enter(false);
+    dismissMock(nullptr,nullptr,0);tick();leave();
+    for(unsigned offset:{0x20u,0x24u,0x294u,0u}){
+        enter(true);
+        dismissMock(nullptr,nullptr,0);
+        gameUi[offset]^=1;
+        tick();
+        gameUi[offset]^=1;
+        tick(); // never retry on player input
+        assert(load42::saveEntry==load42::Idle);
+        leave();
+    }
+    assert(pauseCalls==1);
+    load42::enabled=ledger;
+    retail::ui=wasUi;throttle::stock=wasUpdate;throttle::setPaused=nullptr;
+    throttle::intervalOverride=UINT_MAX;
+    puts("PASS saved city pauses once on screen dismissal, manual resume, bypass, cancellation and new city");
+}
+
 static unsigned texScanGlobal,texScanSeen,texUpdateCalls;
 static void __fastcall texUpdateMock(Byte*,void*){
     ++texUpdateCalls;texScanSeen=texScanGlobal;
@@ -851,6 +929,7 @@ static void check(){
 static void check(){
     testJobs();
     testLoadAccel();
+    testEntryPause();
     testStreamFast();
     testRefpack();
     parcelTest::check();
@@ -877,6 +956,11 @@ static void verify(Byte* data,bool enabled){
     assert(jobs::matches(data));
     assert(loadAccel::lots::matches(data));
     assert(loadAccel::uiThrottle::matches(data));
+    assert(loadAccel::uiThrottle::pauseMatches(data));
+    if(enabled)assert(reinterpret_cast<Byte*>(loadAccel::uiThrottle::setPaused)==data+0x36b420);
+    for(unsigned at:{0x9278fcu,0x927a08u,0x36b474u,0x37608du,0x36ec94u}){
+        data[at]^=1;assert(!loadAccel::uiThrottle::pauseMatches(data));data[at]^=1;
+    }
     assert(loadAccel::texTtl::matches(data));
     assert(loadAccel::aoCacheGuard::matches(data));
     assert(streamFast::matches(data));
