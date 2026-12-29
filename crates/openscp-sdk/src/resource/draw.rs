@@ -66,25 +66,12 @@ impl State {
         if offset >= 512 || n > 256 - offset % 256 {
             return 0..n;
         }
-        let mut lo = 0;
-        let mut hi = n;
-        // Long instance batches often keep most of their leading or
-        // trailing transforms. Compare 256-byte blocks as raw words once
-        // the complete register range is known, including both edges.
-        if n >= 34 && self.vectors_known(offset, offset + n) {
-            let old = &self.constants[offset..offset + n];
-            let block = |i| Self::block_equal(old, data, i);
-            while hi - lo >= 16 && block(lo) {
-                lo += 16;
-            }
-            while hi - lo >= 16 && block(hi - 16) {
-                hi -= 16;
-            }
-        }
         let same = |i: usize| self.valid(768 + offset + i) && self.constants[offset + i] == data[i];
+        let mut lo = 0;
         while lo < n && same(lo) {
             lo += 1;
         }
+        let mut hi = n;
         while hi > lo && same(hi - 1) {
             hi -= 1;
         }
@@ -214,19 +201,40 @@ fn partial_uploads() {
 // device so a short constant bank cannot turn an invalid call into a partial write.
 impl State {
     pub fn uploads(&self, offset: usize, data: &[[u32; 4]]) -> [std::ops::Range<usize>; 2] {
-        let span = self.dirty(offset, data);
-        if span.len() < 34
+        let n = data.len();
+        // Every unknown register is dirty, so an unknown anywhere in
+        // the request prevents splitting even after trimming the edges.
+        if n < 34
             || offset >= 512
-            || data.len() > 256 - offset % 256
-            || !self.vectors_known(offset + span.start, offset + span.end)
+            || n > 256 - offset % 256
+            || !self.vectors_known(offset, offset + n)
         {
+            return [self.dirty(offset, data), 0..0];
+        }
+        let old = &self.constants[offset..offset + n];
+        let block = |i| Self::block_equal(old, data, i);
+        let same = |i: usize| old[i] == data[i];
+        let mut lo = 0;
+        let mut hi = n;
+        while hi - lo >= 16 && block(lo) {
+            lo += 16;
+        }
+        while hi - lo >= 16 && block(hi - 16) {
+            hi -= 16;
+        }
+        while lo < hi && same(lo) {
+            lo += 1;
+        }
+        while hi > lo && same(hi - 1) {
+            hi -= 1;
+        }
+        let span = lo..hi;
+        if span.len() < 34 {
             return [span, 0..0];
         }
         // Both endpoints changed. Probe the last register of a window:
         // a mismatch rules out every start in it for a gap of this size.
         // On a hit expand the complete run, retaining the first tie.
-        let same = |i: usize| self.constants[offset + i] == data[i];
-        let block = |i| Self::block_equal(&self.constants[offset..], data, i);
         let mut gap = 0..0;
         let mut start = span.start + 1;
         let mut needed = 32;
